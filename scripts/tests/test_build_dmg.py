@@ -39,6 +39,12 @@ class NamesTheRightInstaller(unittest.TestCase):
         self.assertIn("PowerShell", result.stderr)
         self.assertNotIn("comes later", result.stderr)
 
+    def test_on_other_systems_it_names_no_installer(self):
+        result = self.run_with_uname("FreeBSD")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("macOS installer only", result.stderr)
+        self.assertNotIn("build-exe.ps1", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
