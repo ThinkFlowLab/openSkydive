@@ -8,6 +8,10 @@
 and types through your apps to do it. Use any model, including one that runs on your own computer with Ollama
 or LM Studio. Claude Code, Codex, Cursor and other MCP clients can drive it too.
 
+https://github.com/user-attachments/assets/86c48cc8-d33d-4a9b-8b21-6c6cd51c13e8
+
+<p align="center"><sub>openSkydive in 90 seconds. The click test runs in real time. The four tasks are the scripted demos below, sped up. The narration is AI-generated.</sub></p>
+
 <p align="center">
   <b><a href="#download">Download</a></b> ·
   <a href="#what-it-can-do">Demos</a> ·
