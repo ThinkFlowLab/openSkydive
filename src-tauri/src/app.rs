@@ -764,7 +764,10 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
         .build()?;
     above_the_dock(&ink);
     keep_click_through(&ink);
-    show_ink(&ink)?;
+    follow_compositor(&ink);
+    if see_through(&ink) {
+        show_ink(&ink)?;
+    }
     Ok(())
 }
 
@@ -796,6 +799,39 @@ fn keep_click_through(ink: &WebviewWindow) {
 
 #[cfg(not(target_os = "linux"))]
 fn keep_click_through(_ink: &WebviewWindow) {}
+
+/// Without a compositor, X draws the see-through ink as a black screen over everything, so it stays hidden there.
+#[cfg(target_os = "linux")]
+fn see_through(ink: &WebviewWindow) -> bool {
+    use gtk::prelude::WidgetExt;
+    ink.gtk_window()
+        .is_ok_and(|window| window.screen().is_some_and(|screen| screen.is_composited()))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn see_through(_ink: &WebviewWindow) -> bool {
+    true
+}
+
+/// The compositor can stop or start while the app runs: the ink hides with it and comes back with it.
+#[cfg(target_os = "linux")]
+fn follow_compositor(ink: &WebviewWindow) {
+    use gtk::prelude::WidgetExt;
+    let Some(screen) = ink.gtk_window().ok().and_then(|window| window.screen()) else {
+        return;
+    };
+    let ink = ink.clone();
+    screen.connect_composited_changed(move |screen| {
+        if screen.is_composited() {
+            let _ = show_ink(&ink);
+        } else {
+            let _ = ink.hide();
+        }
+    });
+}
+
+#[cfg(not(target_os = "linux"))]
+fn follow_compositor(_ink: &WebviewWindow) {}
 
 /// macOS window levels: the Dock draws at 20, so the ink must sit higher to mark a Dock icon.
 const DOCK_LEVEL: isize = 20;
