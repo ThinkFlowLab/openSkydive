@@ -763,6 +763,7 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
         .visible(false)
         .build()?;
     above_the_dock(&ink);
+    keep_click_through(&ink);
     show_ink(&ink)?;
     Ok(())
 }
@@ -778,6 +779,23 @@ fn show_ink(ink: &WebviewWindow) -> tauri::Result<()> {
     cover_screen(ink);
     Ok(())
 }
+
+/// Openbox reads a click-through shape only when it changes after the window manager takes the window, which is
+/// after `show` returns, so its frame would catch every click: set the shape again on the resize that follows.
+#[cfg(target_os = "linux")]
+fn keep_click_through(ink: &WebviewWindow) {
+    let again = ink.clone();
+    ink.on_window_event(move |event| {
+        if let tauri::WindowEvent::Resized(_) = event {
+            if again.is_visible().unwrap_or(false) {
+                let _ = again.set_ignore_cursor_events(true);
+            }
+        }
+    });
+}
+
+#[cfg(not(target_os = "linux"))]
+fn keep_click_through(_ink: &WebviewWindow) {}
 
 /// macOS window levels: the Dock draws at 20, so the ink must sit higher to mark a Dock icon.
 const DOCK_LEVEL: isize = 20;
