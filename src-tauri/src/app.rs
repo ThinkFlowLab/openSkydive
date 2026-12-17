@@ -763,10 +763,19 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
         .visible(false)
         .build()?;
     above_the_dock(&ink);
+    show_ink(&ink)?;
+    Ok(())
+}
+
+fn show_ink(ink: &WebviewWindow) -> tauri::Result<()> {
+    #[cfg(not(target_os = "linux"))]
     ink.set_ignore_cursor_events(true)?;
     ink.show()?;
+    // Shown first on Linux: tao panics on click-through for a window that is not shown yet (tao#1409).
+    #[cfg(target_os = "linux")]
+    ink.set_ignore_cursor_events(true)?;
     // Placed once it is up: at this level, showing it moves it off the top of the screen.
-    cover_screen(&ink);
+    cover_screen(ink);
     Ok(())
 }
 
