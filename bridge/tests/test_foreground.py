@@ -307,10 +307,11 @@ def test_name_and_bundle_path_are_read_from_the_macos_27_record(monkeypatch, nam
     monkeypatch.setattr(foreground, "_lsappinfo", lambda *args: answers[args])
     opened = []
     monkeypatch.setattr(foreground.subprocess, "run",
-                        lambda command, **kwargs: opened.append(command) or foreground.subprocess.CompletedProcess(command, 0))
+                        lambda command, **kwargs: opened.append((command, kwargs["capture_output"]))
+                        or foreground.subprocess.CompletedProcess(command, 0))
     assert MacForeground().name(64569) == name
     assert MacForeground().bring_back(64569) is True
-    assert opened == [["/usr/bin/open", "-a", path]]
+    assert opened == [(["/usr/bin/open", "-a", path], True)]  # open's output never reaches the bridge's stdout
 
 
 @pytest.mark.skipif(foreground.sys.platform != "darwin", reason="Launch Services is macOS only")
