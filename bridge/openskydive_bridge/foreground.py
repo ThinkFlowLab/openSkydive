@@ -27,14 +27,19 @@ from typing import Callable, Iterable, Protocol
 
 log = logging.getLogger(__name__)
 
-_PID = re.compile(r'"pid"\s*=\s*(\d+)')
-_BUNDLE = re.compile(r'"LSBundlePath"\s*=\s*"([^"]+)"')
-_NAME = re.compile(r'"LSDisplayName"\s*=\s*"([^"]+)"')
-_BUNDLE_ID = re.compile(r'"CFBundleIdentifier"\s*=\s*"([^"]+)"')
+# Each pattern reads "key"="value" lines (macOS 26 and before) and the record macOS 27 prints for -only queries.
+_PID = re.compile(r'"pid"\s*=\s*(\d+)|^\s*pid = (\d+)', re.M)
+_BUNDLE = re.compile(r'"LSBundlePath"\s*=\s*"([^"]+)"|^\s*bundle path="([^"]+)"', re.M)
+_NAME = re.compile(r'"LSDisplayName"\s*=\s*"([^"]+)"|^"([^"]+)" ASN:', re.M)
+_BUNDLE_ID = re.compile(r'"CFBundleIdentifier"\s*=\s*"([^"]+)"|^\s*bundleID="([^"]+)"', re.M)
 # openSkydive's own bar: clicking it to answer a question brings it to the front, but it is
 # never the app keys should go to or the one to bring back (src-tauri/tauri.conf.json).
 OWN_BUNDLE_ID = "dev.thinkflowlab.openskydive"
 _TIMEOUT = 2.0
+
+
+def _value(match: re.Match[str] | None) -> str | None:
+    return None if match is None else next(group for group in match.groups() if group is not None)
 
 
 class Foreground(Protocol):
@@ -64,20 +69,20 @@ class MacForeground:
             if not asn:
                 return None
             info = _lsappinfo("info", "-only", "pid", "-only", "bundleid", asn)  # one call for both (2 before)
-            found, bundle = _PID.search(info), _BUNDLE_ID.search(info)
+            pid, bundle = _value(_PID.search(info)), _value(_BUNDLE_ID.search(info))
         except (OSError, subprocess.SubprocessError):
             return None
-        if bundle is not None and bundle.group(1) == OWN_BUNDLE_ID:
+        if bundle == OWN_BUNDLE_ID:
             return None
-        return int(found.group(1)) if found else None
+        return int(pid) if pid else None
 
     def bring_back(self, app: int) -> bool:
         try:
             asn = _lsappinfo("find", f"pid={app}").strip()
-            found = _BUNDLE.search(_lsappinfo("info", "-only", "bundlepath", asn)) if asn else None
-            if found is None:
+            path = _value(_BUNDLE.search(_lsappinfo("info", "-only", "bundlepath", asn))) if asn else None
+            if path is None:
                 return False  # it has quit, or has no bundle to open
-            opened = subprocess.run(["/usr/bin/open", "-a", found.group(1)], capture_output=True, timeout=_TIMEOUT)
+            opened = subprocess.run(["/usr/bin/open", "-a", path], capture_output=True, timeout=_TIMEOUT)
         except (OSError, subprocess.SubprocessError):
             return False
         return opened.returncode == 0
@@ -85,10 +90,9 @@ class MacForeground:
     def name(self, app: int) -> str | None:
         try:
             asn = _lsappinfo("find", f"pid={app}").strip()
-            found = _NAME.search(_lsappinfo("info", "-only", "name", asn)) if asn else None
+            return _value(_NAME.search(_lsappinfo("info", "-only", "name", asn))) if asn else None
         except (OSError, subprocess.SubprocessError):
             return None
-        return found.group(1) if found else None
 
 
 def _lsappinfo(*args: str) -> str:
