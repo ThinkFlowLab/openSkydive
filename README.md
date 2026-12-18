@@ -478,6 +478,14 @@ in Settings → Updates → *Check for updates*.
   cannot be recognised on the Mac, voice is off and nothing is sent. On Windows it uses the webview's speech
   recognition, which may send your audio to Microsoft; type instead to keep it local. On Linux, voice works
   only where WebKitGTK has speech recognition.
+- **The OSWorld benchmark adapter** (`benchmarks/osworld1/`, developers only, never started by the app).
+  Building its kit downloads pinned packages from the Ubuntu package mirrors, PyPI, GitHub (uv's Python builds),
+  `static.rust-lang.org` and crates.io. A benchmark run sends the task, screenshots and accessibility text of the
+  benchmark desktop to the model provider behind the operator's Nullius relay. Nobody is there to answer
+  openSkydive's questions, so each question, including the model's step title, goes to the ACP client that runs the
+  agent and into the Nullius job record on the operator's host. The adapter does not restrict what the agent does
+  inside the benchmark VM, which can reach the internet. Outside a benchmark run you are asked as before. See
+  [benchmarks/osworld1/README.md](benchmarks/osworld1/README.md).
 
 ## Check your setup
 

@@ -1,0 +1,2 @@
+{"seq": 1, "tool": "computer_use", "parsed": true, "actions": ["type_text"], "intents": ["insert"], "statuses": ["verified"], "isError": false}
+{"seq": 2, "tool": "computer_use", "parsed": true, "actions": ["type_text"], "intents": [], "statuses": [], "isError": true}

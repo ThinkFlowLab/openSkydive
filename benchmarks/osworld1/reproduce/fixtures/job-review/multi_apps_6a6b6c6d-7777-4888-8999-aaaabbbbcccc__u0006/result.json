@@ -1,0 +1,18 @@
+{
+ "task_name": "osworld1/multi_apps__6a6b6c6d-7777-4888-8999-aaaabbbbcccc",
+ "trial_name": "multi_apps_6a6b6c6d-7777-4888-8999-aaaabbbbcccc__u0006",
+ "source": "osworld1",
+ "agent_result": {
+  "cost_from": "provider",
+  "n_model_calls": 5
+ },
+ "standard": {
+  "unit": "multi_apps/6a6b6c6d-7777-4888-8999-aaaabbbbcccc",
+  "job": "job-review"
+ },
+ "verifier_result": {
+  "rewards": {
+   "score": 0.0
+  }
+ }
+}

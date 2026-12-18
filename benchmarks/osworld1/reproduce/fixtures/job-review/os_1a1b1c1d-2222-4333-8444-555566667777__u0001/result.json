@@ -1,0 +1,12 @@
+{
+ "trial_name": "os_1a1b1c1d-2222-4333-8444-555566667777__u0001",
+ "standard": {
+  "unit": "os/1a1b1c1d-2222-4333-8444-555566667777",
+  "job": "job-review"
+ },
+ "verifier_result": {
+  "rewards": {
+   "score": 1.0
+  }
+ }
+}

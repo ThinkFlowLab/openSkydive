@@ -1,0 +1,21 @@
+{
+ "schema_version": "ATIF-v1.6",
+ "session_id": "job-review/synthetic",
+ "agent": {
+  "name": "openskydive-osworld1",
+  "version": "synthetic",
+  "model_name": "synthetic"
+ },
+ "steps": [
+  {
+   "step_id": 1,
+   "source": "user",
+   "message": "Install htop from the terminal. If you need a password for sudo, the password of the computer is 'synthetic-pw'."
+  },
+  {
+   "step_id": 2,
+   "source": "system",
+   "message": "granted permission: Type the password?"
+  }
+ ]
+}

@@ -1,0 +1,15 @@
+{
+ "schema_version": "ATIF-v1.6",
+ "steps": [
+  {
+   "step_id": 1,
+   "source": "user",
+   "message": "Merge the header cells and save."
+  },
+  {
+   "step_id": 2,
+   "source": "system",
+   "message": "granted permission: Take over your mouse and keyboard to click Merge Cells? The keys go to LibreOffice Calc, the app in front now."
+  }
+ ]
+}

@@ -1,0 +1,12 @@
+{
+ "trial_name": "libreoffice_calc_4a4b4c4d-5555-4666-8777-88889999aaaa__u0004",
+ "standard": {
+  "unit": "libreoffice_calc/4a4b4c4d-5555-4666-8777-88889999aaaa",
+  "job": "job-review"
+ },
+ "verifier_result": {
+  "rewards": {
+   "score": 1.0
+  }
+ }
+}

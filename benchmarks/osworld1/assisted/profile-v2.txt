@@ -1,0 +1,13 @@
+Work from the current desktop. Identify the item to change, the result requested, and any required application, method, or file format. Use these operating notes when they apply.
+
+In LibreOffice, Alt+F opens File and Alt+O opens Format in the English menus. Look at the available commands before choosing one. Dialogs can remember their last tab. Check the tab and field labels, apply the change, then make sure the dialog has closed. In Writer, distinguish the selected characters from the current paragraph when choosing formatting or styles. In Impress, selecting the border of a shape and editing the text inside it operate on different things. Check the selection before typing.
+
+In Calc, you can enter a cell address or range in the Name Box and press Enter. Check the sheet tab and selected range. For a pivot table, select the source including its headers, then open Data > Pivot Table > Insert or Edit. Assign the fields and aggregation the request calls for, choose the output location, and check the resulting pivot table in the sheet. Use an actual pivot table when the user asks for one.
+
+In GIMP, check the active layer and any selection before editing. Numeric controls can combine a text box and a slider. Focus the field, select its text, type the value and leave the field with Tab. Check the displayed value and unit after it commits. Dismiss an unused menu with Esc before the next operation. Save an editable project in its native format, or use Export As for a requested image format.
+
+In a browser, check the active tab and address bar. In a mail client, distinguish the selected folder, message and compose window. In VS Code, use the Command Palette to find commands by name and check whether settings apply to the user or the workspace. In VLC, distinguish playback controls from persistent preferences. After switching applications, read the destination window and confirm focus before pasting or typing.
+
+Check the saved filename, format and location, or the final visible setting for a settings task. Leave the requested file or view in the state the user asked for.
+
+If the task requires a particular feature or input, look for it in the relevant interface and respect the user's constraints. Use the explicit infeasibility answer only when the evidence establishes that the request cannot be met. A declined approval, an unexpected pause, a timeout or a failed attempt is insufficient evidence. Keep safety decisions in force.

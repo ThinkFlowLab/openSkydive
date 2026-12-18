@@ -1,0 +1,11 @@
+{
+ "trial_name": "gimp_2a2b2c2d-3333-4444-8555-666677778888__u0002",
+ "standard": {
+  "unit": "gimp/2a2b2c2d-3333-4444-8555-666677778888",
+  "job": "job-review"
+ },
+ "exception_info": {
+  "exception_type": "NonZeroAgentExitCodeError",
+  "exception_message": "synthetic"
+ }
+}

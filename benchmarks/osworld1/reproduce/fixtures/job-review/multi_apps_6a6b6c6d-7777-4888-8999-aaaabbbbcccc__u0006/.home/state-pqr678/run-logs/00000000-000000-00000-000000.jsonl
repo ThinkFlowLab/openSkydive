@@ -1,0 +1,20 @@
+{"event": "task_received", "t_ms": 0.0, "query_len": 579}
+{"event": "agent_built", "t_ms": 870.2, "ms": 870.0}
+{"event": "driver_connected", "t_ms": 975.1, "ms": 104.9}
+{"event": "model_call_started", "t_ms": 980.0, "n": 1}
+{"event": "model_call_ended", "t_ms": 2380.0, "n": 1, "ms": 1400.0}
+{"event": "tool_call", "t_ms": 5780.0, "name": "computer_use", "ms": 3400.0, "skipped": false}
+{"event": "model_call_started", "t_ms": 5780.0, "n": 2}
+{"event": "model_call_ended", "t_ms": 7180.0, "n": 2, "ms": 1400.0}
+{"event": "plan", "t_ms": 37180.0, "before": {"tree_ms": 3350.1, "window": "ok", "on_screen_ms": 3340.2, "on_screen": "listed"}, "steps": [{"kind": "type", "expect": "tree_text", "text_len": 28, "execute_ms": 3412.0, "check_ms": 3358.0, "result": "ok"}, {"kind": "key", "expect": "tree_text", "execute_ms": 3390.0, "check_ms": 3371.0, "result": "ok"}, {"kind": "type", "expect": "none", "text_len": 12, "execute_ms": 9120.0, "result": "ok"}, {"kind": "key", "expect": "tree_text", "execute_ms": 3402.0, "check_ms": 3366.0, "result": "ok"}], "complete": true, "finished": false, "refused": "", "cut": ""}
+{"event": "tool_call", "t_ms": 37180.0, "name": "run_plan", "ms": 30000.0, "skipped": false}
+{"event": "model_call_started", "t_ms": 37180.0, "n": 3}
+{"event": "model_call_ended", "t_ms": 38580.0, "n": 3, "ms": 1400.0}
+{"event": "plan", "t_ms": 68580.0, "before": {"tree_ms": 3349.0, "window": "ok", "on_screen_ms": 3351.7, "on_screen": "listed"}, "steps": [{"kind": "click", "expect": "none", "execute_ms": 3361.0, "result": "ok"}, {"kind": "type", "expect": "none", "text_len": 57, "execute_ms": 3420.0, "result": "ok"}, {"kind": "key", "expect": "screen_change", "execute_ms": 3388.0, "check_ms": 3402.0, "result": "ok"}], "complete": true, "finished": false, "refused": "", "cut": ""}
+{"event": "tool_call", "t_ms": 68580.0, "name": "run_plan", "ms": 30000.0, "skipped": false}
+{"event": "model_call_started", "t_ms": 68580.0, "n": 4}
+{"event": "model_call_ended", "t_ms": 69980.0, "n": 4, "ms": 1400.0}
+{"event": "tool_call", "t_ms": 73380.0, "name": "computer_use", "ms": 3400.0, "skipped": false}
+{"event": "model_call_started", "t_ms": 73380.0, "n": 5}
+{"event": "model_call_ended", "t_ms": 74780.0, "n": 5, "ms": 1400.0}
+{"event": "run_ended", "t_ms": 74785.0, "result": "answered"}

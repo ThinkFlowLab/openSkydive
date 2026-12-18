@@ -1,0 +1,37 @@
+{
+ "_meta": {
+  "computer-use": {
+   "durationMs": 1756.4934070105664,
+   "executionId": 2,
+   "progress": {
+    "completion": "finished",
+    "executionId": 2,
+    "receipts": []
+   },
+   "receipts": []
+  }
+ },
+ "content": [
+  {
+   "text": "Window 0: \"Check\", App: \"Tk\"; computer.app('application:00000000000000000000000000000000').read(window=0).\nReported input window: unknown\nImage: Window 0\nTree: unavailable\nAX: unavailable; Image: collected.\ntree: observation_incomplete: Accessibility root unavailable in this observation.\nimage: observation_incomplete: Window update after capture storage initialization: unconfirmed at capture deadline.\nImage note: Window update after capture storage initialization: unconfirmed at capture deadline.\nwindow: observation_incomplete: Window 0: tree content was not included in this observation.",
+   "type": "text"
+  },
+  {
+   "text": "Image 2.1\nImage: window 1984x1118 px\nWindow reference: 0\nDisplayed pixels from top-left (x right, y down). Coordinate target=computer.app('application:00000000000000000000000000000000').\nImage note: \"Window update after capture storage initialization: unconfirmed at capture deadline.\"\nImage point for window=0: p = computer.app('application:00000000000000000000000000000000').point((x, y), window=0)\nPreview this point: p.preview()\nApp click: computer.app('application:00000000000000000000000000000000').click(at=p)\nGlobal click: computer.click(target=p)",
+   "type": "text"
+  },
+  {
+   "_meta": {
+    "computer-use": {
+     "caption": "Image: window 1984x1118 px\nWindow reference: 0\nDisplayed pixels from top-left (x right, y down). Coordinate target=computer.app('application:00000000000000000000000000000000').\nImage note: \"Window update after capture storage initialization: unconfirmed at capture deadline.\"\nImage point for window=0: p = computer.app('application:00000000000000000000000000000000').point((x, y), window=0)\nPreview this point: p.preview()\nApp click: computer.app('application:00000000000000000000000000000000').click(at=p)\nGlobal click: computer.click(target=p)",
+     "imageId": "2.1",
+     "observationScope": "0000000000000000000000000000000000000000000000000000000000000000"
+    }
+   },
+   "data": "iVBORw0KGgo=",
+   "mimeType": "image/png",
+   "type": "image"
+  }
+ ],
+ "isError": false
+}

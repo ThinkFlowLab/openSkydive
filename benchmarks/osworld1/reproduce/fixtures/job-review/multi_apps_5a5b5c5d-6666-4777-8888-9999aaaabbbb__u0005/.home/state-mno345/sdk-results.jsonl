@@ -1,0 +1,6 @@
+{"tool": "computer_use", "isError": false, "meta": true, "failure": false, "code": null, "effect": null}
+{"tool": "computer_use", "isError": false, "meta": true, "failure": false, "code": null, "effect": null}
+{"tool": "computer_use", "isError": false, "meta": true, "failure": false, "code": null, "effect": null}
+{"tool": "computer_use", "isError": true, "meta": true, "failure": true, "code": "element_not_found", "effect": "none"}
+{"tool": "computer_use", "isError": true, "meta": false, "failure": false, "code": null, "effect": null}
+{"tool": "computer_use", "isError": true, "meta": false, "failure": false, "code": null, "effect": null}

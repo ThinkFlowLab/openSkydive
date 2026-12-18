@@ -1,0 +1,70 @@
+{
+  "schema": "nullius.agent/v1",
+  "key": "openskydive-osworld1",
+  "label": "openSkydive (OSWorld1)",
+  "summary": "The shipping openSkydive agent in a disposable Ubuntu desktop, reached through agent.computer/v1.",
+  "default": "raw-v1",
+  "versions": {
+    "raw-v1": {
+      "env": {
+        "OSD_PROFILE": "raw"
+      },
+      "model": {
+        "apis": [
+          "messages"
+        ],
+        "env": {
+          "OSD_API": "messages",
+          "OSD_BASE_URL": "{base_url}",
+          "OSD_KEY": "{key}",
+          "OSD_MODEL": "{model}"
+        }
+      },
+      "install": {
+        "python": "3.10"
+      }
+    },
+    "assisted-v1": {
+      "env": {
+        "OSD_PROFILE": "assisted-v1"
+      },
+      "model": {
+        "apis": [
+          "messages"
+        ],
+        "env": {
+          "OSD_API": "messages",
+          "OSD_BASE_URL": "{base_url}",
+          "OSD_KEY": "{key}",
+          "OSD_MODEL": "{model}"
+        }
+      },
+      "install": {
+        "python": "3.10"
+      }
+    },
+    "assisted-v2": {
+      "env": {
+        "OSD_PROFILE": "assisted-v2"
+      },
+      "model": {
+        "apis": [
+          "messages"
+        ],
+        "env": {
+          "OSD_API": "messages",
+          "OSD_BASE_URL": "{base_url}",
+          "OSD_KEY": "{key}",
+          "OSD_MODEL": "{model}"
+        }
+      },
+      "install": {
+        "python": "3.10"
+      }
+    }
+  },
+  "upstream": {
+    "repository": "https://github.com/ThinkFlowLab/openSkydive",
+    "license": "Apache-2.0"
+  }
+}

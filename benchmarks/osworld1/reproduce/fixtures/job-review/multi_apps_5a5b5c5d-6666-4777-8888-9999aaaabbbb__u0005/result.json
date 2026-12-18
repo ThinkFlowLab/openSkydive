@@ -1,0 +1,12 @@
+{
+ "trial_name": "multi_apps_5a5b5c5d-6666-4777-8888-9999aaaabbbb__u0005",
+ "standard": {
+  "unit": "multi_apps/5a5b5c5d-6666-4777-8888-9999aaaabbbb",
+  "job": "job-review"
+ },
+ "verifier_result": {
+  "rewards": {
+   "score": 0.0
+  }
+ }
+}

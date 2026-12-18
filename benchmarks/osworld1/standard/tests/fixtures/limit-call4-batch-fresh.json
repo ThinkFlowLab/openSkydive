@@ -1,0 +1,205 @@
+{
+ "_meta": {
+  "computer-use": {
+   "durationMs": 1652.1554060163908,
+   "executionId": 3,
+   "progress": {
+    "completion": "finished",
+    "executionId": 3,
+    "receipts": [
+     {
+      "detail": "Pointer sequence sent; read to verify its effect.",
+      "intent": "click",
+      "number": 1,
+      "status": "dispatched",
+      "target": "Window 0"
+     },
+     {
+      "detail": "Pointer sequence sent; read to verify its effect.",
+      "intent": "click",
+      "number": 2,
+      "status": "dispatched",
+      "target": "Window 0"
+     },
+     {
+      "detail": "Pointer sequence sent; read to verify its effect.",
+      "intent": "click",
+      "number": 3,
+      "status": "dispatched",
+      "target": "Window 0"
+     },
+     {
+      "detail": "Pointer sequence sent; read to verify its effect.",
+      "intent": "click",
+      "number": 4,
+      "status": "dispatched",
+      "target": "Window 0"
+     },
+     {
+      "detail": "Pointer sequence sent; read to verify its effect.",
+      "intent": "click",
+      "number": 5,
+      "status": "dispatched",
+      "target": "Window 0"
+     },
+     {
+      "detail": "Pointer sequence sent; read to verify its effect.",
+      "intent": "click",
+      "number": 6,
+      "status": "dispatched",
+      "target": "Window 0"
+     }
+    ]
+   },
+   "receipts": [
+    {
+     "detail": "Pointer sequence sent; read to verify its effect.",
+     "impact": {
+      "attempts": [
+       {
+        "actual": null,
+        "cleanup": "complete",
+        "declared_global_input": "yes",
+        "dispatch": "dispatched",
+        "foreground_requested": false,
+        "preparation": [],
+        "preparation_only": false,
+        "preparation_potential": null,
+        "route": "linux.x11.xtest"
+       }
+      ],
+      "global_input_allowed": true
+     },
+     "intent": "click",
+     "status": "dispatched",
+     "target": "Window 0"
+    },
+    {
+     "detail": "Pointer sequence sent; read to verify its effect.",
+     "impact": {
+      "attempts": [
+       {
+        "actual": null,
+        "cleanup": "complete",
+        "declared_global_input": "yes",
+        "dispatch": "dispatched",
+        "foreground_requested": false,
+        "preparation": [],
+        "preparation_only": false,
+        "preparation_potential": null,
+        "route": "linux.x11.xtest"
+       }
+      ],
+      "global_input_allowed": true
+     },
+     "intent": "click",
+     "status": "dispatched",
+     "target": "Window 0"
+    },
+    {
+     "detail": "Pointer sequence sent; read to verify its effect.",
+     "impact": {
+      "attempts": [
+       {
+        "actual": null,
+        "cleanup": "complete",
+        "declared_global_input": "yes",
+        "dispatch": "dispatched",
+        "foreground_requested": false,
+        "preparation": [],
+        "preparation_only": false,
+        "preparation_potential": null,
+        "route": "linux.x11.xtest"
+       }
+      ],
+      "global_input_allowed": true
+     },
+     "intent": "click",
+     "status": "dispatched",
+     "target": "Window 0"
+    },
+    {
+     "detail": "Pointer sequence sent; read to verify its effect.",
+     "impact": {
+      "attempts": [
+       {
+        "actual": null,
+        "cleanup": "complete",
+        "declared_global_input": "yes",
+        "dispatch": "dispatched",
+        "foreground_requested": false,
+        "preparation": [],
+        "preparation_only": false,
+        "preparation_potential": null,
+        "route": "linux.x11.xtest"
+       }
+      ],
+      "global_input_allowed": true
+     },
+     "intent": "click",
+     "status": "dispatched",
+     "target": "Window 0"
+    },
+    {
+     "detail": "Pointer sequence sent; read to verify its effect.",
+     "impact": {
+      "attempts": [
+       {
+        "actual": null,
+        "cleanup": "complete",
+        "declared_global_input": "yes",
+        "dispatch": "dispatched",
+        "foreground_requested": false,
+        "preparation": [],
+        "preparation_only": false,
+        "preparation_potential": null,
+        "route": "linux.x11.xtest"
+       }
+      ],
+      "global_input_allowed": true
+     },
+     "intent": "click",
+     "status": "dispatched",
+     "target": "Window 0"
+    },
+    {
+     "detail": "Pointer sequence sent; read to verify its effect.",
+     "impact": {
+      "attempts": [
+       {
+        "actual": null,
+        "cleanup": "complete",
+        "declared_global_input": "yes",
+        "dispatch": "dispatched",
+        "foreground_requested": false,
+        "preparation": [],
+        "preparation_only": false,
+        "preparation_potential": null,
+        "route": "linux.x11.xtest"
+       }
+      ],
+      "global_input_allowed": true
+     },
+     "intent": "click",
+     "status": "dispatched",
+     "target": "Window 0"
+    }
+   ]
+  }
+ },
+ "content": [
+  {
+   "text": "Action [dispatched]: #1 Window 0 / click. Pointer sequence sent; read to verify its effect.\nRelated observation [unavailable] for action #1: Accessibility root unavailable in this observation.; Window 0: tree content was not included in this observation.\nCurrent windows:\nwindow=0 Check\nAction [dispatched]: #2 Window 0 / click. Result detail: same as action #1.\nRelated observation [unavailable] for action #2: Accessibility root unavailable in this observation.; Window 0: tree content was not included in this observation.\nCurrent windows:\nwindow=0 Check\nAction [dispatched]: #3 Window 0 / click. Result detail: same as action #1.\nRelated observation [unavailable] for action #3: Accessibility root unavailable in this observation.; Window 0: tree content was not included in this observation.\nCurrent windows:\nwindow=0 Check\nAction [dispatched]: #4 Window 0 / click. Result detail: same as action #1.\nRelated observation [unavailable] for action #4: Accessibility root unavailable in this observation.; Window 0: tree content was not included in this observation.\nCurrent windows:\nwindow=0 Check\nAction [dispatched]: #5 Window 0 / click. Result detail: same as action #1.\nRelated observation [unavailable] for action #5: Accessibility root unavailable in this observation.; Window 0: tree content was not included in this observation.\nCurrent windows:\nwindow=0 Check\nAction [dispatched]: #6 Window 0 / click. Result detail: same as action #1.",
+   "type": "text"
+  },
+  {
+   "text": "Window 0: \"Check\", App: \"Tk\"; computer.app('application:00000000000000000000000000000000').read(window=0).\nReported input window: unknown\nWindow 0: \"Check\" (current, not expanded); window=0\nTree: unavailable\nAX: unavailable; Image: not requested.\ntree: observation_incomplete: Accessibility root unavailable in this observation.\nwindow: observation_incomplete: Window 0: tree content was not included in this observation.\nAfter action: no newly observed window entries; catalogue complete.",
+   "type": "text"
+  },
+  {
+   "text": "Related observation [unavailable] for action #6: Accessibility root unavailable in this observation.; Window 0: tree content was not included in this observation.\nCurrent windows:\nwindow=0 Check",
+   "type": "text"
+  }
+ ],
+ "isError": false
+}

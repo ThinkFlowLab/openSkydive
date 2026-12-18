@@ -1,0 +1,4 @@
+{"tool": "computer_use", "isError": false, "failure": false, "code": null, "effect": null, "receipts": 1}
+{"tool": "computer_use", "isError": true, "failure": true, "code": "stale_target", "effect": "none", "receipts": 1}
+{"tool": "computer_use", "isError": true, "failure": true, "code": "element_not_found", "effect": "none", "receipts": 1}
+{"tool": "computer_use", "isError": false, "failure": true, "code": "observation_incomplete", "effect": "none", "receipts": 1}
