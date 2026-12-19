@@ -247,10 +247,12 @@ def loop_refusal(offers_watch: bool) -> str:
 # Clicks and keys a run_plan step can take. Not a scroll (how a list is read), nor what no plan step does: a drag,
 # a right-click (its menu pick is where a plan stops), an element's perform_action or invoke.
 _BATCHED = frozenset({"click", "double_click", "press_key"})
-BATCH_HINT = ("Note: this code sent two or more clicks or keys to one app in a single computer_use call, with "
-              "nothing checked between them. Next time, give steps you can already predict as one run_plan call "
-              "instead: it checks each step right after it, with no model turn, and stops at the first that "
-              "fails.")
+BATCH_HINT = ("Note: your call before this one sent several clicks or keys to one app in a single computer_use "
+              "code block, with nothing checked between them. If you now do more of the same on what this shows "
+              "(ticking more rows, pressing more buttons), give them as one run_plan call: a click `at` each place, "
+              "and the scroll to the next ones as its last step. run_plan checks each step with no model turn, and "
+              "after a plan placed by points it gives back the window's picture, so you need no read before the "
+              "next plan.")
 
 
 def _opens_app(node: ast.AST) -> bool:

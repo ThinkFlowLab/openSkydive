@@ -321,3 +321,10 @@ def test_the_two_sections_give_one_rule_for_a_scroll():
     assert "a list scrolls)" not in PROMPT_SECTION  # no longer a reason to stop before the scroll
     looks = " ".join(LOOKS_SECTION.split())
     assert "then scrolling" not in looks and "end the plan with the scroll" in looks
+
+
+def test_the_prompt_says_a_plan_of_points_gives_back_the_windows_picture():
+    from openskydive_bridge.plan_steps import PROMPT_SECTION
+
+    text = " ".join(PROMPT_SECTION.split())
+    assert "gives back the window's picture" in text and "without a computer_use read" in text

@@ -1010,20 +1010,27 @@ async def test_the_local_eye_starts_loading_when_a_task_starts_not_at_its_first_
     agent = _agent(model, Connection())
     try:
         await agent.run("Tick the unread rows", "e1", lambda kind, data: None, _allow)
-        assert eye.starts == [0]  # in the background, before the task's first model call, which it did not hold up
+        # At the build (before the hand) and as the task starts: in the background, before the task's first model
+        # call, which it did not hold up.
+        assert eye.starts == [0, 0]
         await agent.run("And again", "e2", lambda kind, data: None, _allow)
-        assert eye.starts == [0, 1]  # again at the next task: an eye let go when idle loads again
+        assert eye.starts == [0, 0, 1]  # again at the next task: an eye let go when idle loads again
     finally:
         await agent.close()
         model.close()
 
 
-async def test_clicks_batched_in_one_code_block_get_a_hint_to_use_run_plan(needs_computer_use):
-    """A hint only: the code runs as written, through the same checks; the hint comes after its result."""
+async def test_after_clicks_batched_in_one_code_block_the_next_reply_hints_run_plan(needs_computer_use):
+    """GPU round 3: appended to the batch's own reply, the hint was followed 0 times in 10, since the model's next
+    call there is the scroll. It comes on the reply after it, the one the model places its next clicks from. A hint
+    only: the code runs as written, through the same checks."""
     code = "app = computer.app('Chrome')\nfor y in (120, 160, 200):\n    app.click(at=app.point((190, y)))"
+    scroll = "app.scroll('down', at=app.point((600, 450)))\napp.read(view='image')"
     model = ScriptedModel([tool_reply(("computer_use", {"title": "Tick three", "code": code})),
+                           tool_reply(("computer_use", {"title": "Scroll", "code": scroll})),
+                           tool_reply(("computer_use", {"title": "Look", "code": "app.read(view='image')"})),
                            text_reply("Done.")])
-    connection = Connection(lambda name, inputs: "clicked")
+    connection = Connection(lambda name, inputs: "ran")
     agent = _agent(model, connection)
     try:
         await agent.run("Tick the unread rows", "h1", lambda kind, data: None, _allow)
@@ -1031,5 +1038,37 @@ async def test_clicks_batched_in_one_code_block_get_a_hint_to_use_run_plan(needs
         await agent.close()
         model.close()
     assert [inputs["code"] for _, inputs in connection.calls if inputs.get("code") == code] == [code]
-    reply = [m for m in _messages(model.requests[1]) if m["role"] == "tool"][-1]["content"]
-    assert reply.startswith("clicked") and "run_plan" in reply
+    replies = [[m for m in _messages(model.requests[n]) if m["role"] == "tool"][-1]["content"] for n in (1, 2, 3)]
+    assert "run_plan" not in replies[0]  # the batch's own reply
+    assert replies[1].startswith("ran") and "run_plan" in replies[1]  # the scroll's: before the next ticks
+    assert "run_plan" not in replies[2]  # once per batch
+
+async def test_the_build_starts_the_eye_before_the_local_hand_so_its_load_goes_first(needs_computer_use, monkeypatch):
+    from openskydive_bridge import jiuwen_agent, jiuwen_local_tools
+
+    order = []
+
+    class Eye:
+        failed = None
+
+        def ready(self):
+            return False
+
+        def start(self):
+            order.append("eye")
+
+    real = jiuwen_local_tools.local_tools
+
+    def hand(*args, **kwargs):
+        order.append("hand")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(jiuwen_agent, "local_eye", lambda env: Eye())
+    monkeypatch.setattr(jiuwen_local_tools, "local_tools", hand)
+    model = ScriptedModel([])
+    agent = _agent(model, Connection())
+    try:
+        assert order[:2] == ["eye", "hand"]
+    finally:
+        await agent.close()
+        model.close()

@@ -144,7 +144,9 @@ row of checkboxes, a sequence of buttons or points) as one `run_plan` call, rath
 call per step or the same steps batched in one computer_use code block: run_plan checks each step without
 a model turn. Where the tree does not show the targets (a page drawn in a canvas), place the steps with
 `at` and check them with `region_change`. Stop the plan where the screen will change in a way you cannot
-predict (a page loads, a menu or dialog opens). {SCROLL_RULE}
+predict (a page loads, a menu or dialog opens). {SCROLL_RULE} After a plan with `at` steps that leaves the task
+open, run_plan gives back the window's picture as the plan left it: place the next plan from it, without a
+computer_use read.
 
 - `app` is the exact selector you passed to computer.app(...); element numbers are that App's.
 - Each step: `kind` ({", ".join(KINDS)}), `title`, and its place: `element` with `label` (the words

@@ -32,6 +32,7 @@ from typing import Callable, Mapping
 from . import locate_weights
 from .eye_check import EyeNotReady
 from .locate_model import (
+    LOADS,
     BackendError,
     NotNow,
     Unavailable,
@@ -39,6 +40,7 @@ from .locate_model import (
     _out_of_memory,
     _version,
     _why_not_transformers,
+    Turns,
     gpu_present,
 )
 from .locate_weights import Pinned, Source
@@ -145,10 +147,13 @@ class EyeOnDemand:
     """
 
     def __init__(self, name: str, load: Callable[[], object], *, idle: float = IDLE,
-                 clock: Callable[[], float] = time.monotonic, spawn: Callable[[Callable[[], None]], None] = _thread):
+                 clock: Callable[[], float] = time.monotonic, spawn: Callable[[Callable[[], None]], None] = _thread,
+                 turns: Turns = LOADS):
         self.name = name
         self.failed: str | None = None
         self.load_ms: float | None = None
+        self.waited_ms: float | None = None  # how long its last load waited for another model's (Turns)
+        self._turns = turns
         self._load, self._idle, self._clock, self._spawn = load, idle, clock, spawn
         self._backend = None
         self._loading = False
@@ -178,10 +183,17 @@ class EyeOnDemand:
             if self._loading or self.failed is not None:
                 return
             self._loading = True
-        self._spawn(self._load_now)
+            place = self._turns.take()  # now, so a load asked for after this one (the hand's) goes after it
+            asked = self._clock()
+        self._spawn(lambda: self._load_in_turn(place, asked))
 
     def wait_loaded(self, timeout: float) -> bool:
         return self._loaded.wait(timeout)
+
+    def _load_in_turn(self, place: int, asked: float) -> None:
+        with self._turns.turn(place):
+            self.waited_ms = round((self._clock() - asked) * 1000, 1)
+            self._load_now()
 
     def _load_now(self) -> None:
         started = self._clock()
@@ -201,7 +213,8 @@ class EyeOnDemand:
             self._used = self._clock()
         if backend is not None:
             self.load_ms = round((self._clock() - started) * 1000, 1)
-            _LOG.info("Loaded the local eye %s in %.0f ms", self.name, self.load_ms)
+            _LOG.info("Loaded the local eye %s in %.0f ms, after %.0f ms waiting for another model's load",
+                      self.name, self.load_ms, self.waited_ms or 0)
             self._loaded.set()
             self._schedule()
         elif failed:

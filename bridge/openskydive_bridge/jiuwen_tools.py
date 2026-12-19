@@ -4,6 +4,7 @@ They need openJiuwen, so import this module only once it loads. What a plan does
 ``plan_runner`` and ``plan_steps``, which are tested without it.
 """
 
+import base64
 from typing import Callable
 
 from openjiuwen.core.foundation.llm import ToolMessage
@@ -46,14 +47,30 @@ class RunPlanTool(Tool):
             raise
         self._record(outcome)
         self._state.ran(outcome)
-        return ToolOutput(success=outcome.complete, data={"content": outcome.text},
-                          error=None if outcome.complete else outcome.text)
+        data = {"content": outcome.text}
+        if outcome.picture is not None:
+            data = with_picture(outcome.text, outcome.picture)
+        return ToolOutput(success=outcome.complete, data=data, error=None if outcome.complete else outcome.text)
 
     async def stream(self, inputs, **kwargs):
         yield await self.invoke(inputs, **kwargs)
 
     def render_for_llm(self, output):
         return output.data["content"]
+
+
+def with_picture(text: str, frame) -> dict:
+    """The plan's text, and the window's picture after it as an image the model sees (openJiuwen's ``multimodal``
+    items, as computer_use's own pictures), labelled with the driver's caption so its points can be used."""
+    mime = "image/jpeg" if frame.data[:3] == b"\xff\xd8\xff" else "image/png"
+    label = f"Image {frame.image_id}" if frame.image_id else "Image"
+    if frame.caption:
+        label += "\n" + frame.caption
+    note = (f"The window's picture after the plan is attached ({label.splitlines()[0]}): place the next steps from "
+            "it, with no read of your own.")
+    return {"content": f"{text}\n\n{note}",
+            "multimodal": [{"type": "image", "source": "run_plan", "source_path": label, "mime_type": mime,
+                            "data_url": f"data:{mime};base64,{base64.b64encode(frame.data).decode('ascii')}"}]}
 
 
 class PlanRail(AgentRail):

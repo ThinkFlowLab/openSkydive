@@ -76,9 +76,9 @@ async def test_a_change_around_the_point_passes_and_the_tree_is_read_after_it():
     outcome = await runner(canvas)(plan(tap(), tap(120, 60, "Tap the next star")))
     assert outcome.complete, outcome.text
     # Read before the plan, list windows; per step: asked (act), picture after the yes, the step, picture
-    # (changed), tree read.
+    # (changed), tree read; then the window's picture for the model (test_plan_picture).
     assert kinds(canvas.log) == ["read", "list", "act", "picture", "picture", "read",
-                                 "act", "picture", "picture", "read"]
+                                 "act", "picture", "picture", "read", "picture"]
     assert [r["result"] for r in outcome.records] == ["ok", "ok"]
     assert "pixels around (40, 30) changed" in outcome.text
 
@@ -141,7 +141,7 @@ async def test_a_step_held_while_asked_about_takes_its_picture_again():
     canvas.held_once = True
     outcome = await runner(canvas)(plan(tap()))
     assert outcome.complete, outcome.text
-    assert kinds(canvas.log)[2:] == ["held", "act", "picture", "picture", "read"]
+    assert kinds(canvas.log)[2:] == ["held", "act", "picture", "picture", "read", "picture"]  # last: for the model
 
 
 async def test_a_point_outside_the_picture_is_not_clicked():

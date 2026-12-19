@@ -28,6 +28,7 @@ import shutil
 import logging
 import platform
 import sys
+import contextlib
 import threading
 import time
 from dataclasses import dataclass, field
@@ -257,6 +258,40 @@ def cpu_named(env: Mapping[str, str]) -> bool:
     return (env.get("OPENSKYDIVE_LOCATE_DEVICE") or "").strip().lower() == "cpu"
 
 
+class Turns:
+    """One local model loads at a time, in the order the loads were asked for (``take`` gives the place).
+
+    Two loads at once (the eye and the hand) each took about twice as long as alone (GPU round 3: the eye 40-51 s
+    beside the hand, 22-27 s alone), so whichever was asked for first is ready in its own time, not both late.
+    Every place taken must be used with ``turn``, which hands it on even when the load fails.
+    """
+
+    def __init__(self):
+        self._changed = threading.Condition()
+        self._taken = 0
+        self._serving = 0
+
+    def take(self) -> int:
+        with self._changed:
+            place = self._taken
+            self._taken += 1
+            return place
+
+    @contextlib.contextmanager
+    def turn(self, place: int):
+        with self._changed:
+            self._changed.wait_for(lambda: self._serving == place)
+        try:
+            yield
+        finally:
+            with self._changed:
+                self._serving += 1
+                self._changed.notify_all()
+
+
+LOADS = Turns()  # the eye's and the hand's loads, one after the other
+
+
 class OnFirstUse:
     """A backend loaded at its first use, once, however many calls come at once.
 
@@ -264,9 +299,11 @@ class OnFirstUse:
     ``NotNow``, which is tried again. ``load_ms`` is how long the load that succeeded took.
     """
 
-    def __init__(self, name: str, load: Callable[[], Backend], clock: Callable[[], float] = time.monotonic):
+    def __init__(self, name: str, load: Callable[[], Backend], clock: Callable[[], float] = time.monotonic,
+                 turns: Turns = LOADS):
         self.name = name
         self._load = load
+        self._turns = turns
         self._clock = clock
         self._loaded: Backend | None = None
         self.failed: BackendError | None = None
@@ -283,9 +320,10 @@ class OnFirstUse:
                 return self._loaded
             if self.failed is not None:
                 raise self.failed
-            started = self._clock()
             try:
-                self._loaded = self._load()
+                with self._turns.turn(self._turns.take()):
+                    started = self._clock()
+                    self._loaded = self._load()
             except NotNow:
                 raise
             except BackendError as error:

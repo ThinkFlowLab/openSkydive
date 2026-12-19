@@ -16,6 +16,8 @@ It has two tools:
   opens, or when you pause, stop or change the instruction. A step the plan counts as risky (one the gate
   would ask about, a shortcut not known to be harmless, keys it cannot read, typing into whatever has the focus)
   is asked about first. In a dry run and in Guide mode each step is shown in turn and none runs.
+  After a `computer_use` call that sent two or more clicks or keys to one app, the next `computer_use` answer
+  carries a one-sentence suggestion to give such steps as one `run_plan` instead; nothing is held back.
 
 With the local model installed it has two more, `locate` and `watch_and_click` (below).
 
@@ -65,7 +67,9 @@ naming the variable and its values, so a misspelling never runs an agent you did
 What it sends to the model provider: your task, and the screenshots and accessibility text of the app it works in
 (as v1 did). `run_plan`'s answer to the model holds the app's accessibility
 text after the plan and, when a check fails, up to three short lines of what the app shows instead, with
-keys held in the bridge's environment replaced.
+keys held in the bridge's environment replaced. After a plan placed by points (`at`) that leaves the task open,
+it also holds the app window's picture as the plan left it, the same kind of screenshot the model would otherwise
+ask for next (so one model call fewer); none in Private mode beyond the shared app, or while you pause.
 
 It keeps a run log on this computer, one JSONL file per run, the latest 20, in `runs` beside the file the app
 writes for the bridge (or in the folder `OPENSKYDIVE_RUN_LOGS` names; `off` turns it off). It holds timings
