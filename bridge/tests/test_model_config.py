@@ -7,6 +7,7 @@ from openskydive_bridge.model_config import (
 
 KEYS = {
     "OPENROUTER_API_KEY": "k-or", "OPENAI_API_KEY": "k-oa", "ANTHROPIC_API_KEY": "k-an", "GEMINI_API_KEY": "k-ge",
+    "DEEPSEEK_API_KEY": "k-ds",
 }
 
 
@@ -15,6 +16,7 @@ KEYS = {
     [
         ("openai", "https://api.openai.com/v1", "OPENAI_API_KEY"),
         ("google", "https://generativelanguage.googleapis.com/v1beta/openai/", "GEMINI_API_KEY"),
+        ("deepseek", "https://api.deepseek.com/v1", "DEEPSEEK_API_KEY"),
     ],
 )
 def test_hosted_providers_have_a_fixed_address_and_name_their_key_variable(provider, api_base, key_env):
@@ -66,7 +68,7 @@ def test_an_openrouter_model_it_caches_sends_the_profile():
     assert config.endpoint_profile == "openrouter"
 
 
-@pytest.mark.parametrize("provider", ["openai", "anthropic", "google", "ollama", "lmstudio"])
+@pytest.mark.parametrize("provider", ["openai", "anthropic", "google", "deepseek", "ollama", "lmstudio"])
 def test_only_openrouter_names_an_endpoint_profile(provider):
     assert resolve(provider, "m", KEYS).endpoint_profile is None
     assert resolve("custom", "m", {"OPENSKYDIVE_API_BASE": "https://llm.example/v1"}).endpoint_profile is None
@@ -89,7 +91,7 @@ def test_local_providers_need_no_key(provider, api_base):
 @pytest.mark.parametrize(
     ("provider", "key_env"),
     [("openrouter", "OPENROUTER_API_KEY"), ("openai", "OPENAI_API_KEY"), ("anthropic", "ANTHROPIC_API_KEY"),
-     ("google", "GEMINI_API_KEY")],
+     ("google", "GEMINI_API_KEY"), ("deepseek", "DEEPSEEK_API_KEY")],
 )
 def test_a_missing_key_is_an_error_that_names_the_variable(provider, key_env):
     with pytest.raises(MissingKey) as error:
