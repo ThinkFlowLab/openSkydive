@@ -458,3 +458,139 @@ describe("private mode with no app picked", () => {
     expect(transport.sent).toEqual([{ type: "start", task: "t1", text: "Export this report", mode: "act", ui: ["confirm_picture"] }]);
   });
 });
+
+describe("cloud voice", () => {
+  const on = (fields: Partial<{ on: boolean; connected: boolean; spent_usd: number; reason: string }> = {}): void =>
+    transport.deliver({ type: "live_voice", on: true, connected: false, spent_usd: 0, reason: "", ...fields });
+
+  it("is off until the bridge says it is on, and the switch asks for the opposite of what is shown", () => {
+    expect(last().liveVoice.on).toBe(false);
+    controller.handle({ type: "toggleLiveVoice" });
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true });
+    expect(last().liveVoice.on).toBe(false);
+    on();
+    controller.handle({ type: "toggleLiveVoice" });
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false });
+  });
+
+  it("submits a spoken task exactly as a typed one", () => {
+    on();
+    transport.deliver({ type: "voice_request", text: "Open the calculator", heard: "open the calculator", submit: true });
+    expect(transport.sent.at(-1)).toEqual({ type: "start", task: "t1", text: "Open the calculator", mode: "act", ui: ["confirm_picture"] });
+  });
+
+  it("starts no spoken task while one runs", () => {
+    start();
+    const sent = transport.sent.length;
+    transport.deliver({ type: "voice_request", text: "Delete everything", heard: "delete everything", submit: true });
+    expect(transport.sent.length).toBe(sent);
+  });
+
+  it("shows what was heard and what voice did with it", () => {
+    on();
+    transport.deliver({ type: "voice_intent", intent: "resume", text: "", heard: "go on", done: false, note: "only a spoken pause" });
+    expect(last().liveVoice.note).toBe('Heard "go on": resume (not done: only a spoken pause)');
+  });
+
+  it("stays on when a task finishes and its result is shown", () => {
+    controller.handle({ type: "open" }); // the switch is in the open panel
+    on();
+    start();
+    transport.deliver({ type: "done", task: "t1", summary: "ok", steps: 1 });
+    expect(last().phase).toBe("done");
+    expect(transport.sent.some((c) => c.type === "set_live_voice")).toBe(false);
+  });
+
+  // External review, 2026-12-19: with the overlay closed nothing on screen says the cloud listens.
+  it("is asked off when the overlay closes, so it never listens unseen", () => {
+    on();
+    start();
+    controller.handle({ type: "stop" });
+    expect(last().phase).toBe("idle");
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false });
+  });
+
+  it("asks it off again when the bridge says it is on after the overlay closed", () => {
+    controller.handle({ type: "open" });
+    controller.handle({ type: "toggleLiveVoice" });
+    controller.handle({ type: "close" });
+    expect(last().phase).toBe("idle");
+    on(); // the bridge's answer to the switch, after the overlay closed
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false });
+  });
+
+  it("sends a spoken change the way typed words go: one at a time, kept in the task's changes", () => {
+    controller.handle({ type: "open" }); // the switch is in the open panel
+    on();
+    start();
+    transport.deliver({ type: "confirm", task: "t1", id: "c1", question: "Send?", allow: "Send" });
+    transport.deliver({ type: "voice_steer", task: "t1", text: "use my work email" });
+    expect(transport.sent.at(-1)).toEqual({ type: "follow_up", task: "t1", text: "use my work email", steer: true, ui: ["confirm_picture"] });
+    expect(last().steering).toMatchObject({ text: "use my work email", state: "sending" });
+    controller.handle({ type: "answer", allow: true }); // the question it may withdraw is not allowed meanwhile
+    controller.handle({ type: "submit", text: "and cc my boss" }); // typed words wait for the bridge's answer
+    expect(transport.sent.map((c) => c.type)).toEqual(["start", "follow_up"]);
+    transport.deliver({ type: "steer", task: "t1", state: "taken" });
+    expect(last()).toMatchObject({ phase: "thinking", confirm: null });
+    expect(last().instructions.map((given) => given.text)).toEqual(["use my work email"]);
+  });
+
+  it("takes no spoken change for another task, or while it is off", () => {
+    start();
+    transport.deliver({ type: "voice_steer", task: "t1", text: "use my work email" });
+    on();
+    transport.deliver({ type: "voice_steer", task: "t9", text: "use my work email" });
+    expect(transport.sent.map((c) => c.type)).toEqual(["start"]);
+  });
+
+  it("keeps a spoken task it may not run by itself after a task finished, in the box for Run", () => {
+    on();
+    start();
+    transport.deliver({ type: "done", task: "t1", summary: "ok", steps: 1 });
+    transport.deliver({ type: "voice_request", text: "now email it", heard: "now email it", submit: false });
+    expect(last().draft).toBe("now email it");
+  });
+
+  const toPrivate = (): void =>
+    controller.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "app", app: "Notes" } } });
+
+  it("Private mode asks the bridge to turn it off, and shows it on until the bridge says it is off", () => {
+    on();
+    toPrivate();
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false });
+    expect(last().liveVoice.on).toBe(true);
+    transport.deliver({ type: "live_voice", on: false, connected: false, spent_usd: 0, reason: "" });
+    expect(last().liveVoice.on).toBe(false);
+  });
+
+  it("cannot be turned on in Private mode or while a task runs, and can always be turned off", () => {
+    toPrivate();
+    controller.handle({ type: "toggleLiveVoice" });
+    expect(transport.sent.some((c) => c.type === "set_live_voice")).toBe(false);
+    controller.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "all" } } });
+    start();
+    controller.handle({ type: "toggleLiveVoice" });
+    expect(transport.sent.some((c) => c.type === "set_live_voice")).toBe(false);
+    on();
+    controller.handle({ type: "toggleLiveVoice" });
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false });
+  });
+
+  it("takes no spoken task while it is off or in Private mode", () => {
+    transport.deliver({ type: "voice_request", text: "open the calculator", heard: "open the calculator", submit: true });
+    expect(transport.sent).toEqual([]);
+    on();
+    toPrivate();
+    const sent = transport.sent.length;
+    transport.deliver({ type: "voice_request", text: "open the calculator", heard: "open the calculator", submit: true });
+    expect(transport.sent.length).toBe(sent);
+  });
+
+  it("puts a spoken task it may not run by itself in the box for Run", () => {
+    on();
+    transport.deliver({ type: "voice_request", text: "open the calculator for me", heard: "open the calculator for me", submit: false });
+    expect(transport.sent.some((c) => c.type === "start")).toBe(false);
+    expect(last().phase).toBe("prompt");
+    expect(last().draft).toBe("open the calculator for me");
+  });
+});
