@@ -1,0 +1,1 @@
+{"seq": 1, "tool": "computer_use", "parsed": true, "actions": ["click", "press_key"], "intents": ["click", "key"], "statuses": ["verified", "dispatched"], "isError": false}

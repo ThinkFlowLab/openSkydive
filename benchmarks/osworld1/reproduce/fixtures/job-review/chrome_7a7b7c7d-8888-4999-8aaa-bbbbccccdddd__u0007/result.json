@@ -1,0 +1,12 @@
+{
+ "trial_name": "chrome_7a7b7c7d-8888-4999-8aaa-bbbbccccdddd__u0007",
+ "standard": {
+  "unit": "chrome/7a7b7c7d-8888-4999-8aaa-bbbbccccdddd",
+  "job": "job-review"
+ },
+ "verifier_result": {
+  "rewards": {
+   "score": 0.0
+  }
+ }
+}

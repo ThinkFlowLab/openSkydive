@@ -1,0 +1,2 @@
+{"tool": "computer_use", "isError": false, "failure": false, "code": null, "effect": null}
+{"tool": "computer_use", "isError": true, "failure": true, "code": "input_unavailable", "effect": "possible"}

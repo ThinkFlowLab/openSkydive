@@ -1,0 +1,4 @@
+{"tool": "computer_use", "parsed": true, "actions": [], "intents": [], "statuses": [], "isError": false, "seq": 1}
+{"tool": "computer_use", "parsed": true, "actions": ["click"], "intents": [], "statuses": [], "isError": true, "seq": 2}
+{"tool": "computer_use", "parsed": true, "actions": ["click"], "intents": [], "statuses": [], "isError": true, "seq": 3}
+{"tool": "computer_use", "parsed": true, "actions": ["click"], "intents": ["click"], "statuses": ["verified"], "isError": false, "seq": 4}

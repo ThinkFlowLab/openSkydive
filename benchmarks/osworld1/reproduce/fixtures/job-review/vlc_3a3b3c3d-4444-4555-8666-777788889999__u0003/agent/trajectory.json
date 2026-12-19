@@ -1,0 +1,37 @@
+{
+ "schema_version": "ATIF-v1.6",
+ "steps": [
+  {
+   "step_id": 1,
+   "source": "user",
+   "message": "Play the video."
+  },
+  {
+   "step_id": 2,
+   "source": "agent",
+   "message": "",
+   "tool_calls": [
+    {
+     "tool_call_id": "c0",
+     "function_name": "Play",
+     "arguments": {
+      "code": "computer.app(0).press_key(\"space\")",
+      "title": "Play"
+     }
+    }
+   ],
+   "observation": {
+    "results": [
+     {
+      "source_call_id": "c0",
+      "content": "Playing"
+     }
+    ]
+   },
+   "extra": {
+    "kind": "other",
+    "status": "completed"
+   }
+  }
+ ]
+}

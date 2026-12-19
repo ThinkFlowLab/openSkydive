@@ -1,0 +1,10 @@
+{
+ "schema_version": "ATIF-v1.6",
+ "steps": [
+  {
+   "step_id": 1,
+   "source": "user",
+   "message": "Find the cheapest flight on the open page and note its price."
+  }
+ ]
+}

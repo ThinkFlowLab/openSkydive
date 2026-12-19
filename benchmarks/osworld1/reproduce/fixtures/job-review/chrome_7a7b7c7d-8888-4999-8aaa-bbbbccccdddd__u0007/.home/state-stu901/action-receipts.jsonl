@@ -1,0 +1,8 @@
+{"seq": 1, "tool": "computer_use", "parsed": true, "actions": [], "intents": [], "statuses": [], "isError": false}
+{"seq": 2, "tool": "computer_use", "parsed": true, "actions": ["click"], "intents": [], "statuses": [], "isError": true}
+{"seq": 3, "tool": "computer_use", "parsed": true, "actions": [], "intents": [], "statuses": [], "isError": false}
+{"seq": 4, "tool": "computer_use", "parsed": true, "actions": ["click"], "intents": [], "statuses": [], "isError": true}
+{"seq": 5, "tool": "computer_use", "parsed": true, "actions": [], "intents": [], "statuses": [], "isError": false}
+{"seq": 6, "tool": "computer_use", "parsed": true, "actions": ["click"], "intents": [], "statuses": [], "isError": true}
+{"seq": 7, "tool": "computer_use", "parsed": true, "actions": ["click"], "intents": [], "statuses": [], "isError": true}
+{"seq": 8, "tool": "computer_use_reset", "parsed": false, "actions": [], "intents": [], "statuses": [], "isError": false}
