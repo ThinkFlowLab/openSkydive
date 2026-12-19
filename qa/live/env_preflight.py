@@ -10,10 +10,11 @@ Each check comes from a run that went wrong on a desktop that was not ready:
   stream     the screen stream helper starts and gives a frame (it had not been built, or Screen Recording was off).
              It is asked for what each platform's helper offers: the main display at a quarter of its pixels on macOS,
              the main display at its own pixels on Windows (scale 1 only), the page's window at its own pixels on
-             Linux (a window only, scale 1 only)
+             Linux (a window only, scale 1 only; a run with no page, the Calculator control, is not checked there)
   page       a window titled --title is on screen, so the page has loaded (the page sets its title when it is ready)
   browser    that window belongs to --browser (#181: the form opened in Microsoft Edge, while the task named Chrome)
-  cpu        the processors are mostly idle (local text recognition had held every core, and the agent was slow)
+  cpu        the processors are mostly idle (local text recognition had held every core, and the agent was slow).
+             Processor use of the bridge itself and what it started is the system under test, not the environment
 A check that cannot be made on this platform is reported as not checked and does not make the run invalid.
 
 Prints one line per check, or JSON with --json. Exits 0 when the environment is fit, 3 when it is not.
@@ -42,6 +43,7 @@ class Facts:
     locked: bool | None = None
     display_off: bool | None = None
     stream_error: str | None = None  # why no frame came; None with a frame
+    stream_skipped: str | None = None  # why there was nothing to capture on this platform (not checked)
     frame_spread: float | None = None  # standard deviation of the frame's grey values
     frame_mean: float | None = None
     windows: list[dict] | None = None  # the helper's list: app, title, layer...
@@ -55,7 +57,7 @@ class Check:
     detail: str
 
 
-def judge(facts: Facts, title: str, browser: str) -> list[Check]:
+def judge(facts: Facts, title: str | None, browser: str) -> list[Check]:
     """The checks, from what was read. Pure: the offline tests call it with made-up facts."""
     out = []
     out.append(Check("lock", None if facts.locked is None else not facts.locked,
@@ -72,10 +74,15 @@ def judge(facts: Facts, title: str, browser: str) -> list[Check]:
         out.append(Check("screen", True, f"a picture with content (spread {facts.frame_spread:.1f})"
                          + (", display on" if facts.display_off is False else "")))
 
-    out.append(Check("stream", facts.stream_error is None,
-                     "gave a frame" if facts.stream_error is None else f"no frame: {facts.stream_error}"))
+    if facts.stream_skipped:
+        out.append(Check("stream", None, f"not checked: {facts.stream_skipped}"))
+    else:
+        out.append(Check("stream", facts.stream_error is None,
+                         "gave a frame" if facts.stream_error is None else f"no frame: {facts.stream_error}"))
 
-    if facts.windows is None:
+    if title is None:  # a run with no page, such as the Calculator task
+        out += [Check("page", None, "this run has no page"), Check("browser", None, "this run has no page")]
+    elif facts.windows is None:
         out += [Check("page", None, "the window list could not be read"), Check("browser", None, "see page")]
     else:
         pages = [w for w in facts.windows if is_page(w, title)]
@@ -113,12 +120,18 @@ def valid(checks: list[Check]) -> bool:
     return all(c.ok is not False for c in checks)
 
 
+BROWSERS = (  # each browser's names: macOS's app name, Windows's process name, X11's WM_CLASS class
+    ("google chrome", "chrome", "google-chrome", "google-chrome-stable", "google-chrome-for-testing"),
+    ("microsoft edge", "msedge"),
+    ("chromium", "chromium-browser"),
+)
+
+
 def _same_browser(app: str, browser: str) -> bool:
-    """The helper names Chrome "Google Chrome" (macOS), "chrome" or "chrome.exe" (Windows) or "google-chrome" (X11)."""
-    a, b = app.casefold().removesuffix(".exe"), browser.casefold()
-    names = {"google chrome": ("google chrome", "chrome", "google-chrome", "google-chrome-stable"),
-             "microsoft edge": ("microsoft edge", "msedge"), "chromium": ("chromium", "chromium-browser")}
-    return a in names.get(b, (b,))
+    """Whether the helper's app name is `browser`, by any of its names. Chrome and Chromium are told apart: the
+    runners pass the browser they opened (demo_platform's browser_app)."""
+    a, b = app.casefold().removesuffix(".exe"), browser.casefold().removesuffix(".exe")
+    return a in next((names for names in BROWSERS if b in names), (b,))
 
 
 # ---------------------------------------------------------------- reading the desktop
@@ -199,14 +212,18 @@ def read_cpu() -> float | None:
     return None
 
 
-def stream_request(platform: str, displays: list[dict], windows: list[dict], title: str) -> dict | str:
-    """What to ask this platform's helper for (ScreenStream's arguments), or why there is nothing to ask for.
+def stream_request(platform: str, displays: list[dict], windows: list[dict], title: str | None) -> dict | str | None:
+    """What to ask this platform's helper for (ScreenStream's arguments), why there is nothing to ask for (a
+    failure), or None when this run has nothing this helper can capture (Linux with no page window: the Calculator
+    control), which is not checked.
 
     The helpers differ: macOS takes a region at any scale; Windows takes a region at scale 1 only
     (bridge/native/screen-stream-win/ScreenStream.cs, --scale); Linux takes one window at its own pixels only, no
     region and no scale (bridge/native/screen-stream-linux/screen_stream.c). The offline tests check the arguments
     these give against those limits."""
     if platform.startswith("linux"):
+        if title is None:
+            return None
         pages = [w for w in windows if is_page(w, title)]
         if len(pages) != 1:
             return f"{len(pages)} windows titled {title!r}: the Linux helper captures one window only"
@@ -218,9 +235,17 @@ def stream_request(platform: str, displays: list[dict], windows: list[dict], tit
     return {"region": region, "fps": 5, "scale": 1.0 if platform == "win32" else 0.25}
 
 
+HOME_PATH = re.compile(r"(/Users/|/home/|[A-Za-z]:\\Users\\)[^/\\\s]+")
+
+
 def reason(error: Exception) -> str:
-    """Why the stream did not start, with no user's folder in it (the helper's path carries the user name)."""
-    from openskydive_bridge.local_status import without_paths
+    """Why something failed, with no user's folder in it (the helper's path carries the user name). Uses the
+    bridge's own without_paths, or, when the bridge cannot be imported, takes out the user's folder name itself."""
+    try:
+        from openskydive_bridge.local_status import without_paths
+    except Exception:  # noqa: BLE001 - the reason must still be given, and still without the user's name
+        def without_paths(text: str) -> str:
+            return HOME_PATH.sub(lambda m: m.group(1) + "…", text)
 
     return f"{type(error).__name__}: {without_paths(str(error))[:200]}"
 
@@ -232,6 +257,9 @@ def read_screen(facts: Facts, title: str) -> None:
     try:
         facts.windows = ss.list_windows()
         request = stream_request(sys.platform, ss.list_displays(), facts.windows, title)
+        if request is None:
+            facts.stream_skipped = "the Linux helper captures one window, and this run has no page window"
+            return
         if isinstance(request, str):
             facts.stream_error = request
             return
@@ -246,12 +274,75 @@ def read_screen(facts: Facts, title: str) -> None:
         facts.stream_error = reason(error)
 
 
-def gather(title: str) -> Facts:
+def gather(title: str | None) -> Facts:
     facts = Facts()
     facts.locked, facts.display_off = read_locked()
     read_screen(facts, title)
     facts.cpu_busy = read_cpu()
     return facts
+
+
+def own_share(pids: list[int], ps: str | None = None) -> float | None:
+    """The % of all processors the processes `pids` and everything they started use (`ps`; None where there is no
+    ps, as on Windows). `ps` (the output of `ps -A -o pid=,ppid=,pcpu=`) is given by the offline tests."""
+    import os
+
+    if ps is None:
+        try:
+            ps = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,pcpu="], capture_output=True, text=True,
+                                timeout=5).stdout
+        except (OSError, subprocess.SubprocessError):
+            return None
+    rows = {}
+    for line in ps.splitlines():
+        parts = line.split()
+        if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
+            rows[int(parts[0])] = (int(parts[1]), float(parts[2].replace(",", ".")))
+    if not rows:
+        return None
+    mine, grew = set(pids) & set(rows), True
+    while grew:
+        more = {pid for pid, (ppid, _) in rows.items() if ppid in mine} - mine
+        mine |= more
+        grew = bool(more)
+    return sum(rows[p][1] for p in mine) / (os.cpu_count() or 1)  # ps gives % of one processor
+
+
+def blame_cpu(checks: list[Check], busy: float | None, own: float | None) -> list[Check]:
+    """A busy processor that the system under test itself keeps busy (the bridge, a local model it left running) is
+    not the environment: without it the processors would be idle enough, so the run counts, slow as it may be."""
+    if busy is None or own is None or busy - own > CPU_BUSY_MOST:
+        return checks
+    return [Check("cpu", True, f"{busy:.0f}% busy, {own:.0f}% of it the bridge and what it started (the system "
+                               f"under test, not the environment)") if c.name == "cpu" and c.ok is False else c
+            for c in checks]
+
+
+def before_run(title: str | None, browser: str = "Google Chrome", read=None, own: list[int] | None = None,
+               share=None) -> dict:
+    """For a live runner, just before it sends a run's task: {"valid", "checks", "failed"}. "failed" says which
+    checks failed and why, for the run's record ("" when valid). Any error while reading the desktop is a failed
+    check, not a crash of the suite. `browser`: the browser the page was opened in. `own`: the bridge's process
+    ids, whose processor use is the system under test's (blame_cpu). `read` (default gather) and `share` (default
+    own_share) are replaced by the offline tests."""
+    try:
+        facts = (read or gather)(title)
+        checks = judge(facts, title, browser)
+        if own:
+            checks = blame_cpu(checks, facts.cpu_busy, (share or own_share)(own))
+    except Exception as error:  # noqa: BLE001 - a desktop that cannot be read is not fit for a run
+        checks = [Check("read", False, f"the desktop could not be read: {reason(error)}")]
+    return {"valid": valid(checks), "checks": [asdict(c) for c in checks],
+            "failed": "; ".join(f"{c.name}: {c.detail}" for c in checks if c.ok is False)}
+
+
+def void_record(env: dict, **fields) -> dict:
+    """The record of a run that was not sent because the environment was invalid: not ok, not valid, so no report
+    counts it as a failure or a result, and no model or input call was made for it."""
+    t = time.time()
+    return {**fields, "start": t, "end": t, "wall_s": 0.0, "ending": "not_run", "n_events": 0, "ok": False,
+            "valid": False, "env_invalid": True, "void": f"environment invalid: {env['failed']}", "env": env["checks"],
+            "asked": 0, "questions": [], "paused": None, "agent_claimed_done": False}
 
 
 def main(argv: list[str] | None = None) -> int:
