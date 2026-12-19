@@ -472,6 +472,14 @@ in Settings → Updates → *Check for updates*.
 - **Run logs** of the agent stay on your computer: one JSONL file per task, the latest 20, in the `runs` folder of
   openSkydive's application data (`~/Library/Application Support/dev.thinkflowlab.openskydive/runs` on macOS). They hold timings and step kinds, not your task, window titles, trees or code; typed
   text only by its length. `OPENSKYDIVE_RUN_LOGS=off` turns them off.
+- **The driver's own log** also stays on your computer, and it is not the run log above. The bundled
+  openJiuwen computer-use runtime writes one JSONL file per session to `~/.computer-use/logs/` (or to
+  `COMPUTER_USE_LOG_DIR`, when that is set). It holds the step code the agent runs, so text the agent
+  types — a password or a private message included — is kept there in plain text. The folder is created
+  mode `0700` and each file mode `0600`, so only your user can read them. No retention limit is known:
+  the computer-use source openSkydive pins creates these files but does not delete old ones, so they
+  stay until you remove them. To delete them, quit openSkydive and remove the files in
+  `~/.computer-use/logs/`.
 - **Text recognition on Linux** (`watch_and_click` and `locate`'s check, with the `local-ocr` extra) runs on your
   computer (RapidOCR); the window pictures it reads are not sent anywhere by it. The text it finds is used as the
   driver's own recognition is on macOS and Windows: in the answers the agent's model gets.
