@@ -15,16 +15,18 @@ pub fn key_variable(provider: &str) -> Option<&'static str> {
         "anthropic" => Some("ANTHROPIC_API_KEY"),
         "openai" => Some("OPENAI_API_KEY"),
         "google" => Some("GEMINI_API_KEY"),
+        "deepseek" => Some("DEEPSEEK_API_KEY"),
         "custom" => Some("OPENSKYDIVE_API_KEY"),
         _ => None,
     }
 }
 
-const KNOWN: [&str; 5] = [
+const KNOWN: [&str; 6] = [
     "OPENROUTER_API_KEY",
     "ANTHROPIC_API_KEY",
     "OPENAI_API_KEY",
     "GEMINI_API_KEY",
+    "DEEPSEEK_API_KEY",
     "OPENSKYDIVE_API_KEY",
 ];
 
@@ -164,6 +166,8 @@ mod tests {
     fn only_known_variables_can_be_stored() {
         assert!(store_key(&MemoryVault::default(), "PATH", "x").is_err());
         assert!(store_key(&MemoryVault::default(), "OPENROUTER_API_KEY", "sk").is_ok());
+        assert_eq!(key_variable("deepseek"), Some("DEEPSEEK_API_KEY"));
+        assert!(store_key(&MemoryVault::default(), "DEEPSEEK_API_KEY", "sk").is_ok());
     }
 
     #[test]

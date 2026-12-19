@@ -3,11 +3,12 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-pub const PROVIDERS: [&str; 8] = [
+pub const PROVIDERS: [&str; 9] = [
     "openrouter",
     "anthropic",
     "openai",
     "google",
+    "deepseek",
     "ollama",
     "lmstudio",
     "custom",
@@ -127,5 +128,12 @@ mod tests {
     fn formats_back_to_the_short_form() {
         let text = "openrouter/anthropic/claude-haiku-5.5";
         assert_eq!(ModelRef::parse(text).unwrap().to_string(), text);
+    }
+
+    #[test]
+    fn parses_the_deepseek_provider() {
+        let parsed = ModelRef::parse("deepseek/deepseek-flash").unwrap();
+        assert_eq!(parsed.provider, "deepseek");
+        assert_eq!(parsed.model, "deepseek-flash");
     }
 }

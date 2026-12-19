@@ -241,7 +241,7 @@ much the agent may do.
 | --- | --- | --- |
 | Systems | macOS 14 or later, Windows x64 and Linux x64 (X11) | The ChatGPT desktop app for Mac, on macOS 26 or later |
 | Access | Free under [Apache-2.0](LICENSE), with no account. You pay your model provider; a model on your own computer costs nothing. | ChatGPT Pro, except in the EEA, the United Kingdom and Switzerland, or a Business Premium seat. Not included in ChatGPT Plus. |
-| Models | Any: OpenRouter, Anthropic, OpenAI, Google, Ollama, LM Studio or an OpenAI-compatible server | OpenAI's models |
+| Models | Any: OpenRouter, Anthropic, OpenAI, Google, DeepSeek, Ollama, LM Studio or an OpenAI-compatible server | OpenAI's models |
 | Source code | Open. You can read it, change it and fork it. | Closed |
 | What the model gets | Your task, and the accessibility text and screenshots of the apps the agent works in, or of one app in [Private mode](#private-mode) | Live video of your screen and audio from your microphone in voice mode |
 | Before risky steps | Tries to ask before sending, deleting or paying. Dry run, Guide and *Ask before every click or keystroke* limit it further. | Asks before it sends a message or shares sensitive information |
@@ -270,7 +270,7 @@ Details for OpenAI Skydive are from OpenAI's [access guide](https://learn.chatgp
   only if still needed, and so is a guide's pointers. Words the agent did not get to before it finished come back
   to the box. Retry, a follow-up and the history keep the changes it read. The classic agent cannot do this and
   says so: stop it and start again.
-- **Any model.** OpenRouter, Anthropic, OpenAI, Google, Ollama, LM Studio, or any OpenAI-compatible server.
+- **Any model.** OpenRouter, Anthropic, OpenAI, Google, DeepSeek, Ollama, LM Studio, or any OpenAI-compatible server.
 - **MCP server.** Claude Code, Codex, Cursor and other MCP clients can start tasks that show in the overlay.
 - **Three looks.** A pill at the top of the screen, a menu bar popover, or Beebou the mascot in a corner.
 - **Local history.** Finished tasks are listed on your computer, with no screenshots.
@@ -397,6 +397,7 @@ provider through its OpenAI-compatible endpoint.
 | Anthropic | `ANTHROPIC_API_KEY` |
 | OpenAI | `OPENAI_API_KEY` |
 | Google | `GEMINI_API_KEY` |
+| DeepSeek | `DEEPSEEK_API_KEY` |
 | Ollama, on this computer | none |
 | LM Studio, on this computer | none |
 | Custom OpenAI-compatible URL | `OPENSKYDIVE_API_BASE`, and `OPENSKYDIVE_API_KEY` if it needs one |
@@ -604,7 +605,7 @@ OpenAI Skydive runs only in the ChatGPT desktop app for Mac.
 
 ### Do I need a ChatGPT subscription?
 
-No. openSkydive does not use ChatGPT. Use a key from OpenRouter, Anthropic, OpenAI or Google, or a model on
+No. openSkydive does not use ChatGPT. Use a key from OpenRouter, Anthropic, OpenAI, Google or DeepSeek, or a model on
 your own computer with no key. See [Models](#models).
 
 ### Can it run with a local model?

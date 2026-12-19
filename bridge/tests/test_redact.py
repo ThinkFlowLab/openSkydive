@@ -90,7 +90,9 @@ def test_text_printed_past_the_logger_is_written_without_the_key(scrubbed_stderr
 
 
 @pytest.mark.parametrize(
-    "variable", ["OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENSKYDIVE_API_KEY"]
+    "variable",
+    ["OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "DEEPSEEK_API_KEY",
+     "OPENSKYDIVE_API_KEY"],
 )
 def test_the_key_of_every_provider_is_scrubbed(variable):
     assert Redactor.from_env({variable: KEY}).scrub(f"refused {KEY}.") == f"refused {REDACTED}."

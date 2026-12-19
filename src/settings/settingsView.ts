@@ -296,7 +296,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       });
       into.append(
         field("Model", input, "provider/model, for example openrouter/anthropic/claude-haiku-5.5 or ollama/qwen3-vl"),
-        el("p", { class: "hint" }, ["Providers: openrouter, anthropic, openai, google, ollama, lmstudio, custom, demo."]),
+        el("p", { class: "hint" }, ["Providers: openrouter, anthropic, openai, google, deepseek, ollama, lmstudio, custom, demo."]),
         submit,
         statusLine,
         el("h3", {}, ["Demo"]),

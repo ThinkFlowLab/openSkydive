@@ -71,6 +71,7 @@ const PROVIDERS: Record<string, { name: string; where: string }> = {
   ANTHROPIC_API_KEY: { name: "Anthropic", where: "console.anthropic.com" },
   OPENAI_API_KEY: { name: "OpenAI", where: "platform.openai.com/api-keys" },
   GEMINI_API_KEY: { name: "Google", where: "aistudio.google.com/apikey" },
+  DEEPSEEK_API_KEY: { name: "DeepSeek", where: "platform.deepseek.com/api_keys" },
   OPENSKYDIVE_API_KEY: { name: "API", where: "your provider" },
 };
 
