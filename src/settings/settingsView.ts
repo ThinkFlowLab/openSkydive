@@ -280,11 +280,11 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       const input = el("input", { type: "text", spellcheck: "false" });
       input.value = formatModelRef(settings.model);
       const submit = el("button", { type: "button", class: "btn primary" }, ["Save"]);
-      submit.addEventListener("click", () => {
+      submit.addEventListener("click", async () => {
         const parsed = parseModelRef(input.value);
         into.querySelector("[role=alert]")?.remove();
         if (!parsed.ok) into.append(alert(parsed.error));
-        else void save({ ...settings, model: parsed.value }, into);
+        else if (await save({ ...settings, model: parsed.value }, into)) await show("models");
       });
       const status = await api.keyStatus();
       const statusLine = el("div", {}, [keyLine(status)]);

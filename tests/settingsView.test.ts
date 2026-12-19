@@ -20,6 +20,17 @@ const DEFAULTS: Settings = {
   checkUpdates: true,
 };
 
+const KEY_VARIABLES: Record<string, string | null> = {
+  openrouter: "OPENROUTER_API_KEY",
+  anthropic: "ANTHROPIC_API_KEY",
+  openai: "OPENAI_API_KEY",
+  google: "GEMINI_API_KEY",
+  custom: "OPENSKYDIVE_API_KEY",
+  ollama: null,
+  lmstudio: null,
+  demo: null,
+};
+
 class FakeApi implements SettingsApi {
   settings: Settings = structuredClone(DEFAULTS);
   saved: Settings[] = [];
@@ -52,8 +63,11 @@ class FakeApi implements SettingsApi {
     this.keyFound = true;
   }
   async keyStatus() {
-    if (this.settings.model.provider === "demo") return { variable: null, found: true, demo: true };
-    return { variable: "OPENROUTER_API_KEY", found: this.keyFound };
+    const provider = this.settings.model.provider;
+    if (provider === "demo") return { variable: null, found: true, demo: true };
+    const variable = KEY_VARIABLES[provider] ?? null;
+    if (variable === null) return { variable: null, found: true };
+    return { variable, found: this.keyFound };
   }
   update: UpdateStatus = { current: "0.1.0", available: null };
   opened = 0;
@@ -286,6 +300,55 @@ describe("models", () => {
     expect(byLabel<HTMLInputElement>("Model").value).toBe("demo/scripted");
     expect(text()).toContain("Demo is on");
     expect(text()).toContain("needs no key");
+  });
+
+  it("refreshes key status and stores the API key under the new provider after saving a model", async () => {
+    api.keyFound = false;
+    await open("models");
+    change(byLabel("Model"), "anthropic/claude-sonnet-5-5");
+    button("Save").click();
+    await flush();
+    expect(text()).toContain("ANTHROPIC_API_KEY is not set");
+    expect(text()).toContain("Stored in the system keychain as ANTHROPIC_API_KEY");
+    expect(text()).not.toContain("OPENROUTER_API_KEY");
+    change(byLabel("API key"), "sk-ant-test");
+    button("Save key").click();
+    await flush();
+    expect(api.storedKeys).toEqual([["ANTHROPIC_API_KEY", "sk-ant-test"]]);
+    expect(text()).toContain("ANTHROPIC_API_KEY is set");
+  });
+
+  it("hides the API key field when switching to a provider that needs no key", async () => {
+    await open("models");
+    change(byLabel("Model"), "ollama/qwen3-vl");
+    button("Save").click();
+    await flush();
+    expect(text()).toContain("This provider needs no key.");
+    expect(root.querySelector("input[type=password]")).toBeNull();
+  });
+
+  it("re-enables Demo and shows the API key field when switching away from Demo", async () => {
+    api.settings.model = { provider: "demo", model: "scripted" };
+    api.keyFound = false;
+    await open("models");
+    expect(button("Demo is on").disabled).toBe(true);
+    expect(root.querySelector("input[type=password]")).toBeNull();
+    change(byLabel("Model"), "openai/gpt-5");
+    button("Save").click();
+    await flush();
+    expect(button("Use Demo").disabled).toBe(false);
+    expect(text()).toContain("OPENAI_API_KEY is not set");
+    expect(byLabel<HTMLInputElement>("API key").type).toBe("password");
+  });
+
+  it("keeps the error alert and typed model when saving fails", async () => {
+    api.rejectWith = "disk full";
+    await open("models");
+    change(byLabel("Model"), "anthropic/claude-sonnet-5-5");
+    button("Save").click();
+    await flush();
+    expect(root.querySelector("[role=alert]")?.textContent).toBe("disk full");
+    expect(byLabel<HTMLInputElement>("Model").value).toBe("anthropic/claude-sonnet-5-5");
   });
 });
 
