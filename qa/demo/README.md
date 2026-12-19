@@ -95,6 +95,34 @@ python3 qa/demo/run_demo.py --agents jiuwen+local --items inbox,calc,form,export
   US$0.003; form 22.9 s, 7 calls, US$0.004; export 20.8 s, 7 calls, US$0.004; whiteboard 26.8 s, 6 calls, US$0.007.
   About US$0.03 and five minutes in all, with the window set-up.
 
+## The local model's floor and canary (`local_floor.py`)
+
+After a run with `jiuwen+local` on `grid` (the blue-box run), `whack` or `counter` (#182), once per platform before a
+merge, and whenever `watch_area`, `screen_stream`, the prompts, the tools or `locate` change:
+
+```sh
+python3 qa/demo/local_floor.py qa/demo/results/<stamp>
+```
+
+Each of `grid`, `whack` and `counter` must be in the folder (`--items` names fewer); one that is missing or was
+skipped fails.
+
+| Check | Passes when |
+| --- | --- |
+| watch | every valid warm run called `watch_and_click` at least once (without it the local fast path never ran) |
+| cache | every valid warm run read cached tokens (prompt caching works; the cold run has nothing to read yet) |
+| ended | in every valid run, each `watch_and_click` call has an ending in the bridge's run log, and none is `too_slow` or `covered`. A call with no ending recorded fails (a call that timed out is exactly the one whose result never comes back) |
+| floor | hits (`grid`, `whack`) or the final quantity (`counter`), median of the warm valid runs, at least 80% of the baseline in `local_floor.json` |
+
+The ending is the bridge's own code, read from its run log: `run_demo.py` points `OPENSKYDIVE_RUN_LOGS` at
+`<results>/run-logs/<config>/` and keeps, per run, only each `watch_and_click` line's `ended` (`watch_ended`). The
+run log holds no user content by its design; no text of a tool's result is read or kept.
+
+Exit codes: 0 every check passes; 1 one fails; 2 no `jiuwen+local` run of these items, or `--baseline` names a file
+that does not exist; 3 everything judged passes but the floor was not judged (no baseline for an item yet).
+`--record` writes the run's numbers to `--baseline` (default `local_floor.json`), only when watch, cache and ended
+pass. Record one per kind of machine from a run you trust.
+
 ## Offline checks (no desktop, no model, no key)
 
 ```sh
