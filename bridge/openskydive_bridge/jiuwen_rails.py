@@ -25,14 +25,16 @@ class HintRail(AgentRail):
         self._hints = ComputerUseRail(toolkit)
         self._turn_begins = False
         self.compacted_turns = 0
+        self.batched = False  # the last computer_use call that ran sent a batch: the next reply carries the hint
 
     async def before_invoke(self, ctx):
         self._turn_begins = True
+        self.batched = False
         await self._hints.before_invoke(ctx)
 
     async def after_tool_call(self, ctx):
         await self._hints.after_tool_call(ctx)
-        _hint_run_plan(ctx)
+        _hint_run_plan(self, ctx)
 
     async def before_model_call(self, ctx):
         if not self._turn_begins or ctx.context is None:
@@ -52,13 +54,18 @@ class HintRail(AgentRail):
             self.compacted_turns += 1
 
 
-def _hint_run_plan(ctx) -> None:
-    """After a computer_use call whose code sent two or more clicks or keys to one app, a note to use run_plan next
-    time. Only words added to the call's reply: the code ran as written, through every check (gate, scope, pause,
-    the person's hands), and nothing is held back or rewritten. Not after a call that was refused or held back
+def _hint_run_plan(rail, ctx) -> None:
+    """After a computer_use call whose code sent two or more clicks or keys to one app, a note to use run_plan, on
+    the next computer_use reply: the one the model places its next clicks from. On the batch's own reply it was
+    followed 0 times in 10 (GPU round 3), since the model's next call there is the scroll or read. A run_plan call
+    in between takes it away. Only words added to a reply: the code ran as written, through every check (gate,
+    scope, pause, the person's hands), and nothing is held back or rewritten. Not after a call that was refused or held back
     (the authorize rail's ``_skip_tool``, or a reply that starts "Not run", as other refusals do) or stopped (a pause, a stop, the time limit), whose code did not finish."""
     inputs = getattr(ctx, "inputs", None)
-    if getattr(inputs, "tool_name", None) != "computer_use" or (getattr(ctx, "extra", None) or {}).get("_skip_tool"):
+    tool = getattr(inputs, "tool_name", None)
+    if tool == "run_plan":
+        rail.batched = False
+    if tool != "computer_use" or (getattr(ctx, "extra", None) or {}).get("_skip_tool"):
         return
     message = getattr(inputs, "tool_msg", None)
     if message is None or not isinstance(message.content, str) or message.content.startswith(("Not run", "Stopped")):
@@ -70,8 +77,9 @@ def _hint_run_plan(ctx) -> None:
         except ValueError:
             return
     code = args.get("code") if isinstance(args, dict) else None
-    if isinstance(code, str) and batches_input(code):
+    if rail.batched:
         message.content += "\n\n" + BATCH_HINT
+    rail.batched = isinstance(code, str) and batches_input(code)
 
 
 class TimingRail(AgentRail):

@@ -77,7 +77,8 @@ from .plan_steps import (
     window_state,
 )
 
-from .window_frames import FrameSource
+from .window_frames import Frame, FrameSource
+from .window_frames import unusable as frame_unusable
 
 log = logging.getLogger(__name__)
 
@@ -175,6 +176,7 @@ class Outcome:
     before: dict = field(default_factory=dict)  # the checks before the first step: what they found, how long
     refused: str = ""  # why the plan was not run at all, as a kind (refusal_kind), for the run log
     cut: str = ""  # why a later step was invalid, its steps from there not run, as a kind
+    picture: "Frame | None" = None  # the window after a plan placed by points that left the task open
 
 
 class _Stop(Exception):
@@ -253,7 +255,23 @@ class PlanRun:
             outcome = await self._ran_all(plan, lines, records)
         outcome.before = self._before
         outcome.cut = refusal_kind(plan.cut) if plan.cut else ""
+        if self._ran and not outcome.finished and any(step.at is not None for step in self._ran):
+            outcome.picture = await self._picture_after(plan.app)
         return outcome
+
+    async def _picture_after(self, app: Selector) -> "Frame | None":
+        """The window as the plan left it, for the model to place its next steps from with no read of its own (a
+        for-loop of clicks in computer_use ends with one). Asked through the bridge as its other looks are; none
+        when it is refused (paused, Private mode), fails or cannot be used."""
+        if self._frames is None:
+            return None
+        try:
+            frame = await self._within_budget(asyncio.wait_for(self._frames.latest(app), REGION_READ_TIMEOUT))
+        except Exception:  # noqa: BLE001 - no picture: the model reads the window itself, as before
+            return None
+        if not isinstance(frame, Frame) or frame_unusable(frame) is not None:
+            return None
+        return frame
 
     async def _plan(self, arguments: object) -> Plan:
         plan = read_plan(arguments, None, eye=self._eye is not None)

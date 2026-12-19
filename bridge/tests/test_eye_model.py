@@ -253,3 +253,63 @@ async def test_a_load_that_fails_on_a_hash_never_tells_the_model_where_the_weigh
     seen = await eye_verdict(eye, None, "Chrome", (0, 0, 100, 40), "ticked", after=0.0)
     assert seen.state == UNKNOWN and "cannot run" in seen.detail
     assert str(tmp_path) not in seen.detail and "/" not in seen.detail
+
+
+def test_one_local_model_loads_at_a_time_in_the_order_they_were_asked_for():
+    """GPU round 3: the eye loading beside the hand took 40-51 s, against 22-27 s alone."""
+    from openskydive_bridge.locate_model import Turns
+
+    turns, order = Turns(), []
+    first, second = turns.take(), turns.take()
+    started = threading.Event()
+
+    def later():
+        started.set()
+        with turns.turn(second):
+            order.append("second")
+
+    thread = threading.Thread(target=later)
+    thread.start()
+    started.wait(1)
+    with turns.turn(first):
+        order.append("first")
+    thread.join(1)
+    assert order == ["first", "second"]
+    with pytest.raises(RuntimeError):  # a load that fails still hands the turn on
+        with turns.turn(turns.take()):
+            raise RuntimeError("load failed")
+    with turns.turn(turns.take()):
+        order.append("third")
+    assert order[-1] == "third"
+
+
+def test_the_eye_asked_for_first_loads_before_the_hand_and_neither_waits_for_both():
+    from openskydive_bridge import locate_model
+    from openskydive_bridge.locate_model import OnFirstUse, Turns
+
+    turns, events = Turns(), []
+    eye_may_end = threading.Event()
+
+    def eye_load():
+        events.append("eye starts")
+        eye_may_end.wait(2)
+        events.append("eye ends")
+        return Backend()
+
+    def hand_load():
+        events.append("hand starts")
+        return object()
+
+    eye = EyeOnDemand("eye", eye_load, turns=turns)
+    hand = OnFirstUse("hand", hand_load, turns=turns)
+    eye.start()  # the agent's build starts the eye first
+    loading = threading.Thread(target=hand.load)
+    loading.start()
+    time_limit = threading.Event()
+    time_limit.wait(0.2)
+    assert "hand starts" not in events  # waits its turn
+    eye_may_end.set()
+    loading.join(2)
+    assert eye.wait_loaded(2)
+    assert events == ["eye starts", "eye ends", "hand starts"]
+    assert eye.waited_ms is not None and locate_model.LOADS is not None

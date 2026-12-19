@@ -208,7 +208,8 @@ class JiuwenAgent(RealAgent):
 
     def _record_plan(self, outcome) -> None:
         self._run_log.mark("plan", before=outcome.before, steps=outcome.records, complete=outcome.complete,
-                           finished=outcome.finished, refused=outcome.refused, cut=outcome.cut)
+                           finished=outcome.finished, refused=outcome.refused, cut=outcome.cut,
+                           picture=outcome.picture is not None)
 
     def _record_local(self, tool: str, record: dict) -> None:
         self._run_log.mark(tool, **record)
@@ -250,12 +251,16 @@ class JiuwenAgent(RealAgent):
         step = lambda name, arguments: toolkit.call(name, arguments)  # noqa: E731
         from .foreground import front_reader
 
+        eye = self._eye = local_eye(self._env)
+        if eye is not None:
+            # Before the hand: a hand preloaded here then waits for the eye's load (locate_model.LOADS), so the
+            # eye is ready by the first plan, in its own load time; the hand's first use is the model's choice.
+            eye.start()
         local, local_prompt = local_tools(
             self._env, call, self._gated, self._record_local, step=step, holds=self.holds, front=front_reader(),
             look=self._looked, **self._agreement_hooks())
         self._offers_watch = any(getattr(getattr(tool, "card", None), "name", None) == "watch_and_click"
                                  for tool in local)
-        eye = self._eye = local_eye(self._env)
         options = {
             "card": card,
             "tools": [*toolkit.tools,
