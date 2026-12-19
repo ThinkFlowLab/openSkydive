@@ -60,3 +60,31 @@ async def test_run_plan_hands_the_picture_to_the_model_as_an_image_after_its_tex
     images = output.data.get("multimodal")
     assert images and images[0]["type"] == "image" and images[0]["data_url"].startswith("data:image/png;base64,")
     assert "picture" in tool.render_for_llm(output) and "attached" in tool.render_for_llm(output)
+
+
+async def test_no_picture_is_read_by_name_after_the_app_quit():
+    """A read by name would open the app again (restart.py): after the app quit, the plan reads nothing more."""
+    from openskydive_bridge.plan_runner import Reply
+
+    from .test_plan_region import runner
+    from .test_plan_runner import STALE
+
+    class QuitsOnClick(Canvas):
+        async def read(self, code):
+            if code == "print(computer.list_apps())":
+                self.log.append(("list_apps", code))
+                return Reply(True, "app=0 'Other' (background app)")
+            return await super().read(code)
+
+        async def act(self, title, code, *, risky=False, ready=None):
+            if ready is not None:
+                await ready()
+            self.log.append(("act", code))
+            return Reply(False, STALE)
+
+    canvas = QuitsOnClick()
+    outcome = await runner(canvas)(plan(tap(40, 30)))
+    log = kinds(canvas.log)
+    assert "The app was not read again" in outcome.text, outcome.text
+    assert log[log.index("list_apps"):] == ["list_apps"], log
+    assert outcome.picture is None

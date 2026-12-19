@@ -3,6 +3,8 @@ dist/
 src-tauri/target/
 src-tauri/gen/
 .venv/
+# A worktree's .venv can be a link to another checkout's; ".venv/" does not match a link.
+.venv
 __pycache__/
 *.pyc
 .pytest_cache/

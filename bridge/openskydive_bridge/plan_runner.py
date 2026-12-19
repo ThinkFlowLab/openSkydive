@@ -262,8 +262,9 @@ class PlanRun:
     async def _picture_after(self, app: Selector) -> "Frame | None":
         """The window as the plan left it, for the model to place its next steps from with no read of its own (a
         for-loop of clicks in computer_use ends with one). Asked through the bridge as its other looks are; none
-        when it is refused (paused, Private mode), fails or cannot be used."""
-        if self._frames is None:
+        when it is refused (paused, Private mode), fails or cannot be used, or the app quit (a read by name would
+        open it again)."""
+        if self._frames is None or self._gone:
             return None
         try:
             frame = await self._within_budget(asyncio.wait_for(self._frames.latest(app), REGION_READ_TIMEOUT))
