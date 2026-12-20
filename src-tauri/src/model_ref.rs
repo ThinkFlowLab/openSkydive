@@ -132,8 +132,8 @@ mod tests {
 
     #[test]
     fn parses_the_deepseek_provider() {
-        let parsed = ModelRef::parse("deepseek/deepseek-chat").unwrap();
+        let parsed = ModelRef::parse("deepseek/deepseek-flash").unwrap();
         assert_eq!(parsed.provider, "deepseek");
-        assert_eq!(parsed.model, "deepseek-chat");
+        assert_eq!(parsed.model, "deepseek-flash");
     }
 }
