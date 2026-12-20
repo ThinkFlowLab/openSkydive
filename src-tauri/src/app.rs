@@ -135,6 +135,7 @@ fn invocation_for(settings: &Settings, dir: &std::path::Path, env_fake: bool, wi
     }
     let pause = if settings.pause_on_input { "1" } else { "0" };
     invocation.env.push(("OPENSKYDIVE_PAUSE_ON_INPUT".into(), pause.into()));
+    invocation.env.push(crate::brain::choice_env(settings));
     invocation.env.push(("PYTHONUNBUFFERED".into(), "1".into()));
     invocation
 }
@@ -153,6 +154,7 @@ fn bridge_invocation(app: &AppHandle) -> Invocation {
             invocation.env.push((name.into(), value));
         }
     }
+    invocation.env.extend(crate::brain::credentials(&settings, &login_env::lookup));
     invocation
 }
 
@@ -646,6 +648,7 @@ fn save_settings(app: AppHandle, core: tauri::State<'_, Core>, settings: Setting
         return Err(format!("{} is used by {}", clash.keys, clash.actions.join(" and ")));
     }
     let before = core.store.load();
+    crate::brain::check(&before, &settings, &login_env::lookup)?;
     core.store.save(&settings).map_err(|e| e.to_string())?;
     if before.private_mode != settings.private_mode {
         core.agent.duplex.stop();
@@ -767,6 +770,13 @@ async fn key_status(app: AppHandle) -> serde_json::Value {
         .map(|name| keys::find_key(name, &login_env::lookup, &SystemVault).is_some())
         .unwrap_or(true);
     serde_json::json!({ "variable": variable, "found": found, "demo": model.is_demo() })
+}
+
+/// Whether the Qwen brain can be picked, and its spending cap, for Settings. Names only, never a value. Async, so a
+/// slow login shell never holds up the main thread; its answers are kept for `save_settings`'s own check.
+#[tauri::command]
+async fn brain_status() -> crate::brain::Status {
+    crate::brain::status(&login_env::lookup)
 }
 
 #[tauri::command]
@@ -1673,6 +1683,7 @@ pub fn run() {
             remove_app_note,
             set_never_send_notes,
             key_status,
+            brain_status,
             store_key,
             open_settings,
             update_status,
@@ -1725,6 +1736,24 @@ mod tests {
             .env
             .contains(&("OPENSKYDIVE_PROVIDER".to_string(), "demo".to_string())));
         assert_eq!(key_variable(&settings.model.provider), None);
+    }
+
+    #[test]
+    fn the_bridge_runs_the_brain_only_when_settings_pick_it_outside_private_mode() {
+        use crate::settings::TaskModel;
+        let brain = |settings: &Settings| {
+            invocation_for(settings, std::path::Path::new("/bridge"), false, false)
+                .env
+                .into_iter()
+                .filter(|(name, _)| name == "OPENSKYDIVE_BRAIN")
+                .map(|(_, value)| value)
+                .collect::<Vec<_>>()
+        };
+        // Always set, so a value the app was started with never turns it on.
+        assert_eq!(brain(&Settings::default()), [""]);
+        let picked = Settings { task_model: TaskModel::QwenOmni, ..Settings::default() };
+        assert_eq!(brain(&picked), ["qwen-omni"]);
+        assert_eq!(brain(&Settings { private_mode: true, ..picked }), [""]);
     }
 
     #[test]
