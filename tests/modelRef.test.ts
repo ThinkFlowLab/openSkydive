@@ -13,9 +13,9 @@ describe("parseModelRef", () => {
     for (const provider of PROVIDERS) {
       expect(parseModelRef(`${provider}/some-model`).ok).toBe(true);
     }
-    expect(parseModelRef("deepseek/deepseek-flash")).toEqual({
+    expect(parseModelRef("deepseek/deepseek-chat")).toEqual({
       ok: true,
-      value: { provider: "deepseek", model: "deepseek-flash" },
+      value: { provider: "deepseek", model: "deepseek-chat" },
     });
   });
 
