@@ -196,3 +196,13 @@ async def test_a4_on_the_brain_path_no_key_is_pressed_by_a_number_of_the_session
             await agent._worker.clear()  # a pause mid-sum, between two of the brain's calls
     assert answer.text == "7006652"
     assert driver.pressed == TARGET and driver.resets == 1  # no key was pressed by a number of session 0 in session 1
+
+
+def test_an_apps_list_names_the_number_of_an_app_read_by_its_name():
+    # The realtime brain opens an app by name and reads it in that open; its clicks name the app's number.
+    ledger = IdLedger()
+    ledger.given('app = computer.app("Notes")\napp.read(full=True)', "Window 0\nTree: full\n3 button New")
+    ledger.given("print(computer.list_apps())", "[app=2 'Notes' (running) · 1 window 'Notes']")
+    ledger.plan()
+    assert not ledger.stale("app = computer.app(2)\napp.element(3).click()")
+    assert ledger.stale("app = computer.app(1)\napp.element(3).click()")

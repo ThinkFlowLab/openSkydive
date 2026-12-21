@@ -43,6 +43,7 @@ from typing import Any, Callable, Mapping
 
 from . import code_loop, live_qwen, preamble
 from .element_labels import ElementLabels
+from .id_ledger import RENUMBERED_SAID, STALE_IDS
 from .gate import needs_confirmation
 
 _LOG = logging.getLogger(__name__)
@@ -222,48 +223,18 @@ GIVEN = {"apps": "The running apps (listed for you):",
 # Actions in one computer_use call at most: the driver stops a call after 15 s and resets its worker, and a touch of
 # the mouse or keyboard pauses the task only between calls, so a call stays short (a few seconds).
 FUSE_MOST = 4
-# A driver whose worker was reset forgets its app and window references: the brain lists the apps and looks again.
-_EXPIRED = re.compile(r"expired session|worker was reset", re.I)
-RELOOKED = ("Not run: the driver was reset (a pause, or a call that ran too long) and its app and window references "
-            "expired. The apps and a new look follow; decide from that picture what is done and what remains. The "
-            "look numbers the elements anew: use only its numbers, none from before.")
-UNREAD = ("Not run: app {app} has not been read in this driver session, so its element and window numbers are not "
-          "known. The apps and a look at it follow; use only that look's numbers.")
-UNREADABLE = ("Not run: app {app} could not be read in this driver session ({n} looks failed), so an element number "
-              "may name another element and a point may be of an older picture. Use keys or typed text, or look at "
-              "it again.")
-
-
-def _aimed(call: dict) -> bool:
-    """Whether an action is aimed by an element number or a point (of the app's picture)."""
-    args = call.get("args") or {}
-    return any(args.get(k) is not None for k in ("element", "at", "from", "to"))
-RELOOK_MOST = 2  # looks the brain makes for one app in one driver session before it stops making them
 # Element numbers belong to one driver session: a reset of its worker (a pause, a stop, a call cut at its limit)
 # starts a new one, which numbers the elements anew, so an old number names another element and a click on it lands
-# there with no error (v5 voice test: 1234, "wait", "go on", then every key two buttons off). Each call the brain makes
-# carries the session its numbers came from (``stamped``); the agent refuses one of an older session (``real_agent``),
-# and the brain's next step after a reset is a whole new look (``LiveBrain.ask``).
-SESSION_LINE = "\n# openSkydive driver session {session}"
-_SESSION_MARK = re.compile(r"\n# openSkydive driver session (\d+)\s*$")
-OLD_SESSION = ("Not run: the driver was reset after this action was planned (a pause, a stop or a call that ran too "
-               "long), and it numbers the elements anew: a number from before now names another element. A new "
-               "whole look follows; decide from it.")
+# there with no error (v5 voice test: 1234, "wait", "go on", then every key two buttons off). The agent checks every
+# brain's calls for that (id_ledger.py): a call with numbers the model did not plan on a read of this session is not
+# run (STALE_IDS), and the first result after a reset says so (RENUMBERED_SAID). The brain only reacts: the rest of a
+# reply's actions, planned before, are dropped, and it lists the apps and looks again without a model call.
+RESET_DROPPED = ("Not run: the driver was reset after this action was planned (a pause, a stop or a call that ran too "
+                 "long), and it numbers the elements anew: a number from before now names another element. A new "
+                 "whole look follows; decide from it.")
+REACT_MOST = 2  # relooks in a row the brain makes for a reset, before an action of the model's goes through
 RENUMBERED = ("The driver was reset (a pause, a stop or a call that ran too long) and numbers every element anew. "
               "This look is whole and new: use only its numbers, none from before.")
-
-
-def session_of(code: str) -> int | None:
-    """The driver session a call's element numbers came from, as the brain stamped it; None if not stamped."""
-    match = _SESSION_MARK.search(code)
-    return int(match.group(1)) if match else None
-
-
-def stamped(call: dict, session: int | None) -> dict:
-    """A computer_use call with the driver session its numbers came from (nothing when no session is known)."""
-    if session is None:
-        return call
-    return {**call, "args": {**call["args"], "code": call["args"]["code"] + SESSION_LINE.format(session=session)}}
 
 
 SAME_AGAIN = ("This picture is the same as the one these same actions gave before: repeating them does the same "
@@ -489,7 +460,6 @@ AFTER = _after()
 # reset, which numbers the elements anew; after open, where an unchanged look left the v6 test aiming at points).
 LOOK = "app.read(view=\"both\", full=True)"
 # A read's tree as the driver gives it: whole, or only what changed since the window's last read in this session.
-_INPUTS = frozenset({"click", "type", "key", "scroll", "drag"})  # the actions that send input to an app
 _TREE_WHOLE = re.compile(r"^Tree: full\b", re.M)
 STORED_TREE = ("The record's last read shows no whole tree. The whole tree of app {app}, from its latest whole read "
                "in this driver session (labels and values may have changed since; the element numbers still hold):")
@@ -929,22 +899,15 @@ class LiveBrain:
         self._failed: dict[str, str] = {}  # an action that failed (as the model wrote it) -> its error, until a picture
         self._offed = False  # whether a final answer that says the result is off was sent back once
         self._labels = ElementLabels()  # what the elements showed in the trees read, as the Authorizer keeps it
-        self._looked: set[tuple] = set()  # (driver session, app) pairs a look has run in
-        self._opened: set[tuple] = set()  # (driver session, app name) an open read whole in that session
-        self._relooks: dict[tuple, int] = {}  # (driver session, app) -> looks the brain made for it
-        self._planned_in: dict[str, int | None] = {}  # a model's call id -> the driver session it was planned in
-        self._relook: int | None = None  # an app whose references a driver reset made stale: listed and looked at
-        # The driver session (counted up at each reset of its worker), as the agent gives it; None: not known.
-        self.session: Callable[[], int] | None = None
+        self._reacted = 0  # relooks made for a reset since an action of the model's last went through
         # The run's log (run_log.RunLog.mark), as the agent gives it: where a point action's numbers are kept on every
         # run, not only with the QA log variable set. None: not given.
         self.mark: Callable[..., None] | None = None
-        self._session: int | None = None  # the session the model's latest input came from: its numbers are of it
         self._app_now: int | None = None  # the app of the latest call made that names one
         self._renumbered: set[str] = set()  # the whole looks made after a reset
-        # (driver session, app) -> the app's latest whole tree as the model read it: a new connection starts from a
+        # app -> its latest whole tree as the model read it in this driver session: a new connection starts from a
         # record and the last picture, with no numbered tree unless the record's last read had one.
-        self._trees: dict[tuple, str] = {}
+        self._trees: dict[int, str] = {}
         self._sequence: dict[int, tuple] = {}  # app -> its latest group's actions (as written), not pictured yet
         self._outcomes: dict[tuple, set[str]] = {}  # a group's actions -> hashes of the pictures they gave
         self._banned: set[tuple] = set()  # groups that gave the same picture twice, until the next look
@@ -1063,15 +1026,11 @@ class LiveBrain:
             self._chinese = bool(_CJK.search(text_of(parts_of(request.get("content")))))
         prints = [fingerprint(m) for m in rest]
         signature = tool_names(tools)
-        session = self.session() if self.session is not None else None
-        if self._session is not None and session != self._session:
-            self._session = session
-            renewed = self._after_reset()
-            if renewed is not None:
-                self.handed += 1
-                self._note({"new_session": session, "handed": self.handed})
-                return Reply(calls=[renewed])
-        self._session = session
+        renewed = self._reset_seen(rest)
+        if renewed is not None:
+            self.handed += 1
+            self._note({"new_session": True, "handed": self.handed})
+            return Reply(calls=[renewed])
         handed = self._hand_out(rest, prints, signature)
         if handed is not None:
             self.handed += 1
@@ -1116,21 +1075,37 @@ class LiveBrain:
                     "said_chars": len(reply.text), "spent": round(self.spent, 6), "context": self._context})
         return reply
 
-    def _after_reset(self) -> dict | None:
-        """The driver session changed: no call planned before it runs (their numbers name other elements now), and
-        the next ones are the apps and a whole look at the app last acted on, made without a model call."""
+    def _reset_seen(self, rest: list[dict]) -> dict | None:
+        """A result the model has not seen says the driver session changed (the agent's RENUMBERED_SAID) or refused
+        old numbers (STALE_IDS): the stored trees are of the old session, and after an action of the model's, the rest
+        of its reply is dropped and the brain lists the apps and looks again (``_after_reset``)."""
+        results = [m for m in rest[len(self._sent):] if m.get("role") == "tool"]
+        texts = {m.get("tool_call_id"): text_of(parts_of(m.get("content"))) for m in results}
+        if any(RENUMBERED_SAID in t for t in texts.values()):
+            self._trees.clear()
+        last = results[-1].get("tool_call_id") if results else None
+        if last is None or last in self._own or last != self._handed:
+            return None
+        said = texts[last]
+        if went_through(said):
+            self._reacted = 0
+        if RENUMBERED_SAID not in said and not said.lstrip().startswith(STALE_IDS):
+            return None
+        if self._reacted >= REACT_MOST:
+            return None  # the model hears it and decides: no relooks in a loop
+        self._reacted += 1
+        return self._after_reset(self._acting.get(last, self._app_now))
+
+    def _after_reset(self, app: int | None) -> dict | None:
+        """The driver session changed: no call of the reply planned before it runs (their numbers name other elements
+        now), and the next ones are the apps and a whole look at the app last acted on, made without a model call."""
         for call in self._queue:
             for member in self._members.get(call["id"], [call["id"]]):
-                self._unrun[member] = OLD_SESSION
-        # Until a whole look at that app has run in this session, the model's actions wait for one: the queued look
-        # below can be dropped (a new instruction, an apps list that failed), and the model's old numbers would then
-        # run stamped with the new session (Fable's re-check of c56156d).
-        self._queue, self._handed, self._relook = [], None, self._app_now
-        self._trees.clear()
-        if self._app_now is None:
+                self._unrun[member] = RESET_DROPPED
+        self._queue, self._handed = [], None
+        if app is None:
             return None
-        self._relooks[(self._session, self._app_now)] = self._relooks.get((self._session, self._app_now), 0) + 1
-        own = [self._own_call("apps", {}), self._own_call("look", {"app": self._app_now})]
+        own = [self._own_call("apps", {}), self._own_call("look", {"app": app})]
         self._renumbered.add(own[1]["id"])
         self._banned.clear()
         self._queue, self._handed = own[1:], own[0]["id"]
@@ -1145,11 +1120,7 @@ class LiveBrain:
         steered = any(m.get("role") == "user" and not _picture_message(m) for m in new)
         if self._queue:
             said = text_of(parts_of(last.get("content"))) if last is not None else ""
-            # A reset worker numbers the elements anew: the rest of the group, aimed by the old numbers, waits for the
-            # relook (v5 voice test: a pause mid-sum, then every key two buttons off).
-            reset = (self.session is None and self._handed not in self._own
-                     and _EXPIRED.search(said[:400]) is not None)
-            if (last is not None and last.get("tool_call_id") == self._handed and not steered and not reset
+            if (last is not None and last.get("tool_call_id") == self._handed and not steered
                     and (went_through(said) or (self._handed in self._own and not said.lstrip()[:200].startswith(
                         ("ComputerUseError", "Not run", "Stopped", "Error"))))):
                 call = self._queue.pop(0)
@@ -1178,12 +1149,10 @@ class LiveBrain:
         self._own.add(call_id)
         self._pending[call_id] = self._names[call_id] = name
         self._args[call_id] = args
-        self._planned_in[call_id] = self._session
         if "app" in args:
             self._acting[call_id] = args["app"]
             self._app_now = args["app"]
-        return stamped({"id": call_id, "name": COMPUTER_USE,
-                        "args": in_language(translate(name, args, None), self._chinese)}, self._session)
+        return {"id": call_id, "name": COMPUTER_USE, "args": in_language(translate(name, args, None), self._chinese)}
 
     async def _open_with(self, signature: tuple, users: list[dict], prints: list[str]) -> None:
         self._clean = False
@@ -1233,20 +1202,6 @@ class LiveBrain:
                     await self._wire.output(c["id"], "Not run.")
                 self._pending[finish[0]["id"]] = FINISH
                 return Reply(text=str(finish[0]["args"].get("answer") or reply.text).strip(), usd=reply.usd)
-            stale = self._unlooked(acting)
-            if stale is not None:
-                # The driver forgot its references, or the model aims by numbers of an app not read whole in this
-                # driver session: its apps and a look first, whatever the model aimed at. Only that look, run, ends it.
-                app = stale
-                said = RELOOKED if app == self._relook else UNREAD.format(app=app)
-                self._relooks[(self._session, app)] = self._relooks.get((self._session, app), 0) + 1
-                for c in reply.calls:
-                    await self._wire.output(c["id"], said)
-                own = [self._own_call("apps", {}), self._own_call("look", {"app": app})]
-                self._banned.clear()
-                self._queue, self._handed = own[1:], own[0]["id"]
-                self._note({"relook": app})
-                return Reply(calls=own[:1], usd=reply.usd)
             # A group: the actions in order, up to the first that may change the picture; finish waits for it.
             # A step the gate may ask about runs on its own, aimed at the newest picture: first in a group, or not yet.
             group: list[dict] = []
@@ -1280,11 +1235,6 @@ class LiveBrain:
                 group = []
             for i, c in enumerate(group):
                 app = self._app_of(c)
-                if app is not None and _aimed(c) and self._capped(app):
-                    # No look at it ran: an element number may be of another session, and a point of an older
-                    # picture; keys and typed text, aimed at nothing, still go.
-                    refusals.append((c, UNREADABLE.format(app=app, n=RELOOK_MOST)))
-                    continue
                 if (c["name"] in ACTIONS and not self._ever_scrolled and self._picked >= 2 and not self._bulk_warned
                         and BULK.search(str(c["args"].get("title") or ""))):
                     self._bulk_warned = True
@@ -1352,8 +1302,7 @@ class LiveBrain:
                 if last_app is not None and group[-1]["name"] not in ("look", "apps", "wait"):
                     self._sequence[last_app] = sequence
                 self._quiet.update(c["id"] for c in calls[:-1])
-                calls = [stamped(c, self._session) for c in self._fuse(group, calls)]
-                self._planned_in.update({c["id"]: self._session for c in group})
+                calls = self._fuse(group, calls)
                 if last_app is not None:
                     self._app_now = last_app
                 self._queue, self._handed = calls[1:], calls[0]["id"]
@@ -1583,22 +1532,6 @@ class LiveBrain:
                 text.strip().splitlines()[0][:160]
         app = self._acting.get(call_id)
         name = self._names.get(call_id)
-        if app is not None and call_id not in self._own and self.session is None and _EXPIRED.search(text[:400]):
-            self._relook = app  # without the agent's session count, the driver's words are what tell of a reset
-        looked = (name == "look" and app is not None and self._planned_in.get(call_id, self._session) == self._session
-                  and not text.lstrip().startswith(("ComputerUseError", "Not run", "Stopped", "Error")))
-        if (name == "open" and _TREE_WHOLE.search(text) and call_id in self._args
-                and self._planned_in.get(call_id, self._session) == self._session
-                and not text.lstrip().startswith(("ComputerUseError", "Not run", "Stopped", "Error"))):
-            # An open reads the app it started whole: that read is the look its next input needs.
-            self._opened.add((self._session, str(self._args[call_id].get("app_name") or "").strip()))
-        if looked:
-            self._looked.add((self._session, app))  # a look at it ran in this driver session (it reads the whole tree)
-        if looked and app == self._relook:
-            # Only a look at that app (every look reads the whole tree), run, ends the relook: not the model's apps
-            # list (a voice hold's reset, then apps, wait, apps, wait... 37 times in one inbox run), and not a look
-            # that was planned but dropped.
-            self._relook = None
         if name == "apps":
             self._windowed = {int(n) for n, _, w in _APP_LINE.findall(text) if int(w) > 0}
             self._running = {int(n): (name, re.findall(r"'([^'\n]*)'", titles))
@@ -1623,63 +1556,25 @@ class LiveBrain:
             await self._wire.output(call_id, GROUP_DONE)
         else:
             await self._wire.output(call_id, slim(text) or "(no output)")
-        self._keep_tree(app, text, self._planned_in.get(call_id, self._session))
+        self._keep_tree(app, text)
         if not quiet:  # a quiet one's pictures (the driver's, after the action) are older than the group's last
             for b64 in pictures:
                 await self._picture(b64, app, whole=not _CROP.search(text))
         return app
 
-    def _unlooked(self, acting: list[dict]) -> int | None:
-        """The first app an input action of the reply is aimed at, in order, that needs a look first and has none
-        before it in the reply: the app a driver reset left stale (until a look at it has run), or, with the agent's
-        session count, an app no look has run at in this driver session (its element numbers and window references
-        may be of the session before a reset)."""
-        looked: set[int] = set()
-        for c in acting:
-            app = self._app_of(c)
-            if app is None:
-                continue
-            if c["name"] == "look":
-                looked.add(app)
-            elif app not in looked and not self._capped(app) and (
-                    (app == self._relook and c["name"] not in ("apps", "open"))  # a wait on its window expires too
-                    or (c["name"] in _INPUTS and self.session is not None and not self._read_now(app))):
-                return app
-        return None
-
-    def _read_now(self, app: int) -> bool:
-        """Whether app was read whole in this driver session: a look at it ran, or an open in this session read the
-        app it started (by its name in the apps list, or, not listed when the apps were, as the app it started)."""
-        if (self._session, app) in self._looked:
-            return True
-        opened = {name for session, name in self._opened if session == self._session}
-        if not opened:
-            return False
-        listed = self._running.get(app)
-        if listed is None or any(_names_app(name, *listed) for name in opened):
-            self._looked.add((self._session, app))
-            return True
-        return False
-
-    def _capped(self, app: int) -> bool:
-        """Whether the brain made its RELOOK_MOST looks for app in this driver session and none ran."""
-        return self._relooks.get((self._session, app), 0) >= RELOOK_MOST and (self._session, app) not in self._looked
-
-    def _keep_tree(self, app: int | None, text: str, session: Any = "now") -> None:
-        """Keep a whole tree the model read, for a new connection (``_stored_tree``), under the driver session its look
-        was planned in: a look from before a reset whose result comes after it is not a tree of the new session."""
-        session = self._session if session == "now" else session
-        if app is not None and _TREE_WHOLE.search(text) and session == self._session:
-            self._trees[(session, app)] = slim(text)
+    def _keep_tree(self, app: int | None, text: str) -> None:
+        """Keep a whole tree the model read, for a new connection (``_stored_tree``); a reset clears them
+        (``_reset_seen``)."""
+        if app is not None and _TREE_WHOLE.search(text):
+            self._trees[app] = slim(text)
 
     def _stored_tree(self, app: int | None, last: str) -> str | None:
         """For a new connection whose record ends on a result without a whole tree: the app's kept one (the model takes
         its element numbers from it; they hold for the whole driver session)."""
-        key = (self._session, app)
-        if app is None or _TREE_WHOLE.search(last) or key not in self._trees:
+        if app is None or _TREE_WHOLE.search(last) or app not in self._trees:
             self._keep_tree(app, last)
             return None
-        return STORED_TREE.format(app=app) + "\n" + self._trees[key]
+        return STORED_TREE.format(app=app) + "\n" + self._trees[app]
 
     def _quiet_last(self, new: list[dict], picture: dict) -> bool:
         """Whether the result just before this picture message is a group's earlier action (its picture is not sent)."""

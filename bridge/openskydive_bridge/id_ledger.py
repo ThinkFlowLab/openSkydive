@@ -36,6 +36,7 @@ _TREE_WHOLE = re.compile(r"^Tree: full\b", re.M)
 # "Window 0, App: \"gnome-calculator\"; ..." or "Window 0: \"Calculator\", App: Calculator"
 _HEADER_APP = re.compile(r"\bApp: \"?([^\";,\n]+?)\"?(?:[;,]|$)", re.M)
 _FAILED = ("ComputerUseError", "Not run", "Stopped", "Error")
+_LISTED = re.compile(r"app=(\d+) '([^'\n]*)'")  # an apps list's line: the session's number of an app, and its name
 
 
 def names_elements(code: str) -> bool:
@@ -113,8 +114,13 @@ class IdLedger:
 
     def given(self, code: str, text: str) -> None:
         """A result given to the model: a read that went through, of a whole tree (asked for, or as the session's first
-        read gives it), makes that app's numbers this session's."""
-        if not _READ.search(code) or text.lstrip()[:200].startswith(_FAILED):
+        read gives it), makes that app's numbers this session's. An apps list names the session's app numbers."""
+        if text.lstrip()[:200].startswith(_FAILED):
+            return
+        if "list_apps" in code:
+            for number, name in _LISTED.findall(text):
+                self._names[("n", int(number))] = ("s", name.strip().lower())
+        if not _READ.search(code):
             return
         if not (_FULL.search(code) or _TREE_WHOLE.search(text)):
             return

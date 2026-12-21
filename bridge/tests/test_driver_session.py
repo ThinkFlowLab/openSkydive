@@ -1,5 +1,5 @@
 """Element numbers belong to one driver session: after a reset of the worker (a pause, a stop, a call cut at its limit)
-the agent refuses a call planned before it (live_brain.SESSION_LINE), so an old number never clicks another element."""
+the agent refuses a call planned before it (id_ledger.py), so an old number never clicks another element."""
 import asyncio
 import sys
 import types
@@ -49,8 +49,8 @@ def agent_with(driver):
     return agent, toolkit
 
 
-def code(element, session):
-    return f"app = computer.app(1)\napp.element({element}).click()" + live_brain.SESSION_LINE.format(session=session)
+def code(element):
+    return f"app = computer.app(1)\napp.element({element}).click()"
 
 
 def said(out):
@@ -68,8 +68,8 @@ async def test_a_call_planned_before_a_reset_is_refused_and_one_after_it_runs(ca
     driver = Driver()
     agent, toolkit = agent_with(driver)
     read_given(agent)
-    await toolkit.call("computer_use", {"title": "1", "code": code(36, 0)})
-    assert driver.ran == [code(36, 0)] and agent.session == 0
+    await toolkit.call("computer_use", {"title": "1", "code": code(36)})
+    assert driver.ran == [code(36)] and agent.session == 0
     if cause == "pause":  # what reset_when_held does at a pause between calls
         await agent._worker.clear()
     elif cause == "stop":
@@ -78,15 +78,14 @@ async def test_a_call_planned_before_a_reset_is_refused_and_one_after_it_runs(ca
     else:  # a call that keeps running past the limit is cut and the worker reset
         monkeypatch.setattr(code_loop, "INPUT_CALL_LIMIT", 0.05)
         monkeypatch.setattr(code_loop, "READ_CALL_LIMIT", 0.05)
-        out = await toolkit.call("computer_use", {"title": "wait", "code": "slow()" + live_brain.SESSION_LINE.format(
-            session=0)})
+        out = await toolkit.call("computer_use", {"title": "wait", "code": "slow()"})
         assert said(out).startswith("Stopped after")
     assert driver.resets == 1 and agent.session == 1
-    out = await toolkit.call("computer_use", {"title": "2", "code": code(44, 0)})
-    assert said(out) == live_brain.OLD_SESSION and driver.ran == [code(36, 0)]  # not clicked
+    out = await toolkit.call("computer_use", {"title": "2", "code": code(44)})
+    assert said(out) == STALE_IDS and driver.ran == [code(36)]  # not clicked
     read_given(agent)
-    await toolkit.call("computer_use", {"title": "2", "code": code(38, 1)})
-    assert driver.ran[-1] == code(38, 1)
+    await toolkit.call("computer_use", {"title": "2", "code": code(38)})
+    assert driver.ran[-1] == code(38)
 
 
 CLICK = "app = computer.app(1)\napp.element(3).click()"
@@ -147,7 +146,7 @@ async def test_the_reset_notice_says_the_old_element_numbers_name_other_elements
     assert RealAgent.RENUMBERED_SAID in said(out)
 
 
-async def test_the_jiuwen_agent_gives_the_brain_its_driver_session(monkeypatch):
+async def test_the_jiuwen_agent_gives_the_brain_its_run_log_and_checks_its_element_numbers(monkeypatch):
     pytest.importorskip("computer_use_agent", reason="the jiuwen agent needs computer-use; CI installs only .[dev,mcp]")
     pytest.importorskip("openjiuwen", reason="the jiuwen agent needs openJiuwen; CI installs only .[dev,mcp]")
     from openskydive_bridge.jiuwen_agent import JiuwenAgent
@@ -161,9 +160,7 @@ async def test_the_jiuwen_agent_gives_the_brain_its_driver_session(monkeypatch):
     try:
         await agent._built()
         brain = made[0]._client.brain
-        assert brain.session() == 0
-        agent.session += 1  # as a reset of the worker counts it
-        assert brain.session() == 1
+        assert not hasattr(brain, "session")  # the agent's ledger checks its numbers (id_ledger), not the brain
         marks = []
         agent._run_log = type("Log", (), {"mark": lambda self, event, **f: marks.append((event, f))})()
         brain.mark("brain_point", point="click")  # the run's log, the one running when it marks

@@ -10,7 +10,6 @@ from typing import Any, Callable, Mapping
 
 from .agent_port import Authorize, OnEvent
 from .code_check import KNOWN, check
-from . import live_brain
 from .code_loop import Cut, Worker, limited, reset_when_held
 from .id_ledger import RENUMBERED_SAID, STALE_IDS, IdLedger, plan_app
 from .model_config import (
@@ -65,10 +64,10 @@ class RealAgent:
         self._offers_watch = False  # whether the model has watch_and_click (code_loop's notes point to it)
         self._worker = Worker()  # the driver's worker: reset on a pause or a stop between calls (code_loop.py)
         self._task_going = False  # a task of several runs (JiuwenAgent's follow-ups) clears the worker at its end
-        # The driver session: counted up at each reset of the worker (a pause, a stop and a call cut at its limit all
-        # reset it through ``Worker.reset``), after which the driver numbers the elements anew
-        # (live_brain.SESSION_LINE). A driver connection replaced or restarted, or one that resets by itself after a
-        # cancelled call, counts too (``_driver_renewed``).
+        # The driver session is the ledger's: counted up at each reset of the worker (a pause, a stop and a call cut at
+        # its limit all reset it through ``Worker.reset``), after which the driver numbers the elements anew. A driver
+        # connection replaced or restarted, or one that resets by itself after a cancelled call, counts too
+        # (``_driver_renewed``).
         self.ledger = IdLedger()  # which element numbers the model may use, per driver session (id_ledger.py)
         self._toolkit = None
         self._driver: int | None = None  # the identity of the driver connection's session, as last seen
@@ -231,12 +230,6 @@ class RealAgent:
             return await call(name, inputs)
         code = inputs.get("code") if isinstance(inputs, dict) else None
         self._driver_renewed()
-        planned = live_brain.session_of(code) if isinstance(code, str) else None
-        if planned is not None and planned != self.session:
-            # Planned in an earlier driver session (held at a pause, say): its element numbers name other elements now.
-            from openjiuwen.core.foundation.tool.schema import ToolOutput
-
-            return ToolOutput(success=False, data={"content": live_brain.OLD_SESSION}, error=live_brain.OLD_SESSION)
         if not plan_step and isinstance(code, str) and self.ledger.stale(code):
             # Numbers of an earlier session, or of an app the model had no read of in this one when it planned the
             # call (a read in this same code included): run_plan's steps are checked by the plan (plan_runner).
