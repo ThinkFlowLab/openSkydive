@@ -589,8 +589,10 @@ class LiveVoice:
         # change is passed on with it, both the user's words: "点那个按钮" + "红色那个" → "点那个按钮，红色那个".
         self._vague: tuple[int, int, str] | None = None
         self._queued: list[str] = []  # new requests said while a task ran, in the user's words: run when it ends
-        self._deferred: tuple[int, str, str] | None = None  # (the newer turn, words, heard): ``WAITS_FOR_NEXT``
-        self._last_ended: _Turn | None = None
+        # Requests that wait for the sentence said after them (``WAITS_FOR_NEXT``): (their turn, task epoch, words, heard).
+        self._deferred: list[tuple[int, int, str, str]] = []
+        self._stop_said = 0  # the last ended sentence that said, or may have said, pause or stop (``_stopped``)
+        self._last_ended_n = 0
         self._on_epoch = 0  # counts the times voice was turned on or off: a connection begun before is not kept
         self._turn: _Turn | None = None  # the user's turn whose reply may carry intents
         # Sentences the model was given, oldest first, each until its reply ends (``turn_done``): the model answers in
@@ -1716,16 +1718,14 @@ class LiveVoice:
                 words = follows(self._hands.last_request(), words)
             # Runs at once with the user's words, whatever the model wrote (user's decision, 2026-12-21).
             done, note, submit = await self._apply(name, model_text, heard, words, said)
-            newer = self._turn if turn is not self._turn else None
-            if newer is None and turn is not self._turn and self._last_ended is not None \
-                    and self._last_ended.n > turn.n:
-                newer = self._last_ended
-            if name == START_TASK and done and note != QUEUED and newer is not None:
-                # No task runs, and the user said more after it: a pause or stop said since keeps it from starting.
-                if self._stopped(newer):
+            if name == START_TASK and done and note != QUEUED and turn is not self._turn:
+                # No task runs, and the user said more after it: a pause or stop said since, in any sentence, keeps it
+                # from starting; one still being said is waited for.
+                if self._stop_said > turn.n:
                     done, note = False, STOPPED_AFTER
-                elif newer is self._turn:
-                    self._deferred, note, submit = (newer.n, words, heard), WAITS_FOR_NEXT, False
+                elif self._turn is not None:
+                    self._deferred.append((turn.n, turn.task_epoch, words, heard))
+                    note, submit = WAITS_FOR_NEXT, False
         turn.intents.append(name)
         if done:
             turn.done.append(name)
@@ -1871,13 +1871,16 @@ class LiveVoice:
                                                   "note": CLARIFY_HELD if turn.asked else hold_note}))
             else:
                 self._hands.release_soft_hold()
-        self._last_ended = turn
-        if self._deferred is not None and self._deferred[0] == turn.n:
-            _, words, heard = self._deferred
-            self._deferred = None
-            if self._stopped(turn):
+        if self._stopped(turn):
+            self._stop_said = max(self._stop_said, turn.n)
+        self._last_ended_n = max(self._last_ended_n, turn.n)
+        # Waiting requests: decided once a later sentence ended (any: one spoken over again never ends by itself).
+        ready = [d for d in self._deferred if d[0] < turn.n]
+        self._deferred = [d for d in self._deferred if d[0] >= turn.n]
+        for n, epoch, words, heard in ready:
+            if self._stop_said > n or epoch != self._task_epoch:
                 self._emit(Event("voice_intent", {"intent": START_TASK, "text": words, "heard": heard, "done": False,
-                                                  "note": STOPPED_AFTER}))
+                                                  "note": STOPPED_AFTER if self._stop_said > n else LOST_EN}))
             elif self._hands.running():  # a task began meanwhile: it waits for that one, as any new request
                 self._queued.append(words)
                 self._say_queue()
@@ -1887,8 +1890,9 @@ class LiveVoice:
 
     @staticmethod
     def _stopped(turn: "_Turn") -> bool:
-        """Whether this sentence said pause or stop, decided or heard (with no task running a pause does nothing)."""
-        return bool({PAUSE, STOP} & set(turn.intents)) or command_of(" ".join(turn.heard)) in (PAUSE, STOP) \
+        """Whether this sentence said, or may have said, pause or stop: decided or heard (with no task running a pause
+        does nothing), or held for a misheard "停" or a failed recognition (``keep_hold``, ``withheld``)."""
+        return turn.keep_hold or turn.withheld or bool({PAUSE, STOP} & set(turn.intents)) or command_of(" ".join(turn.heard)) in (PAUSE, STOP) \
             or control_of(" ".join(turn.heard), False) in (PAUSE, STOP)
 
     async def _billed(self, usd: float) -> None:

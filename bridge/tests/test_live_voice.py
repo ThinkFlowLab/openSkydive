@@ -2009,3 +2009,39 @@ async def test_a_send_stuck_on_a_slow_line_never_turns_voice_off():
 def test_common_controls_are_caught(words, paused, intent):
     from openskydive_bridge.live_voice import control_of
     assert control_of(words, paused) == intent
+
+
+# Review of eb2f20c9: a stop said in ANY sentence after the request keeps it from starting, and a local "取消" or "停"
+# with no task running (nothing decided, no transcript) counts.
+async def test_a_stop_in_a_middle_sentence_keeps_a_spoken_over_request_from_starting():
+    from .test_local_words import FakeSpotter
+    app = App()
+    await app.voice_on()
+    await app.speak("帮我打开浏览器搜索天气")  # turn 1: its reply has not come
+    app.live._spotter = FakeSpotter("等一下")
+    await app.speak()  # turn 2: "等一下", decided here
+    app.live._spotter = None
+    await app.live.speech_start()  # turn 3, still being said when turn 1's call comes
+    await app.live.audio(b"\0" * 3200)
+    await app.backend.says(call("start_task", text="打开浏览器"), LiveEvent("turn_done"))
+    await app.live.speech_end()
+    await app.backend.says(LiveEvent("heard", text="写上明天开会"), LiveEvent("turn_done"))
+    await asyncio.sleep(0.01)
+    assert not app.of("voice_request") and not app.session._running()
+    await app.session.close()
+
+
+async def test_a_local_cancel_with_no_transcript_keeps_a_spoken_over_request_from_starting():
+    from .test_local_words import FakeSpotter
+    app = App()
+    app.live._reply_timeout_s = 0.01
+    await app.voice_on()
+    await app.speak("帮我打开备忘录新建一个笔记")
+    app.live._spotter = FakeSpotter("取消")
+    await app.live.speech_start()
+    await app.live.audio(b"\0" * 3200)
+    await app.backend.says(call("start_task", text="打开备忘录"), LiveEvent("turn_done"))
+    await app.live.speech_end()  # no transcript of "取消" ever comes
+    await asyncio.sleep(0.1)
+    assert not app.of("voice_request") and not app.session._running()
+    await app.session.close()
