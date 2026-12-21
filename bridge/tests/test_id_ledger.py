@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from openskydive_bridge import live_brain
-from openskydive_bridge.id_ledger import RENUMBERED_SAID, STALE_IDS, IdLedger, apps_of
+from openskydive_bridge.id_ledger import RENUMBERED_SAID, STALE_IDS, IdLedger, apps_of, planning
 from openskydive_bridge.real_agent import RealAgent
 
 from .test_live_brain import ENV, SYSTEM, TOOLS, FakeWire, result
@@ -58,6 +58,8 @@ class RenumberingDriver:
                 i = int(clicked.group(1)) - 10 - 2 * self.session
                 self.pressed.append(LABELS[i] if 0 <= i < len(LABELS) else "?")
                 out.append(f"Action [dispatched]: #1 Window 0 / Element {clicked.group(1)} / click.")
+            elif ".press_key(" in line:
+                out.append("Action [dispatched]: #1 Window 0 / key.")
             elif ".read(" in line:
                 self.read = True
                 out.append(self.tree())
@@ -181,11 +183,11 @@ async def test_a4_on_the_brain_path_no_key_is_pressed_by_a_number_of_the_session
     agent, toolkit = agent_with(driver)
     model = CalculatorModel(driver)
     brain = live_brain.LiveBrain(ENV, wire=lambda: model)
-    brain.session = lambda: agent.session  # as jiuwen_agent wires it
+    plan = planning(agent.ledger, brain)  # what the agent's PlanningRail does at each of its model calls
     history = [SYSTEM, {"role": "user", "content": "1234 × 5678"}]
     paused = False
     for _ in range(40):
-        agent.ledger.plan()  # each ask is a model call of the agent: the PlanningRail's part
+        plan()
         answer = await brain.ask(history, TOOLS)
         if not answer.calls:
             break
@@ -206,3 +208,62 @@ def test_an_apps_list_names_the_number_of_an_app_read_by_its_name():
     ledger.plan()
     assert not ledger.stale("app = computer.app(2)\napp.element(3).click()")
     assert ledger.stale("app = computer.app(1)\napp.element(3).click()")
+
+
+async def test_a4_on_the_brain_path_a_reply_written_before_a_reset_keeps_its_plan_across_the_brains_asks():
+    # Fable's review of 777547d4: each brain ask was a model call to the ledger, but the brain hands one Qwen reply out
+    # over several asks. After a reset, the brain's apps call took the notice, "go on" dropped its look, and the next
+    # reply [4 keys, click by an old number] ran: the keys' group read the tree, and the click then passed as planned.
+    driver = RenumberingDriver()
+    agent, toolkit = agent_with(driver)
+    old = {label: 10 + LABELS.index(label) for label in LABELS}
+    keys = [{"id": f"c{i}", "name": "key", "args": {"app": 1, "title": f"Key {k}", "key": k}}
+            for i, k in enumerate("3456", 1)]
+    press = [{"id": "c5", "name": "click", "args": {"app": 1, "title": "Press 7", "element": old["7"]}}]
+    replies = [[{"id": "a0", "name": "look", "args": {"app": 1}}],
+               [{"id": "a1", "name": "click", "args": {"app": 1, "title": "Press 1", "element": old["1"]}}],
+               [{"id": "b1", "name": "click", "args": {"app": 1, "title": "Press 2", "element": old["2"]}}],
+               keys + press, [{"id": "f", "name": "finish", "args": {"answer": "x"}}]]
+    brain = live_brain.LiveBrain(ENV, wire=lambda: FakeWire(replies))
+    plan = planning(agent.ledger, brain)  # what the agent's PlanningRail does at each of its model calls
+    history = [SYSTEM, {"role": "user", "content": "sum"}]
+    for _ in range(30):
+        plan()
+        answer = await brain.ask(history, TOOLS)
+        if not answer.calls:
+            break
+        call = answer.calls[0]
+        out = said(await toolkit.call("computer_use", call["args"]))
+        history += result(call["id"], out)
+        if call["id"] == "a1":
+            await agent._worker.clear()  # a pause between calls
+        if "list_apps" in call["args"]["code"] and driver.session == 1:
+            history.append({"role": "user", "content": "go on"})  # the person speaks while the brain relooks
+    assert driver.session == 1 and driver.pressed == ["1"]  # 7 by its old number would press 4 now
+
+
+def test_a_read_counts_only_for_the_app_it_read_and_only_with_its_tree_given():
+    # Fable's review of 777547d4, non-blocking findings 2 to 5.
+    apps = "[app=1 'Google Chrome' (running) · 1 window 'A',\n app=2 '计算器' (running) · 1 window '计算器',\n " \
+           "app=3 'Google Chrome' (running) · 1 window 'B']"
+    ledger = IdLedger()
+    ledger.given("print(computer.list_apps())", apps)
+    ledger.given('app = computer.app(1)\napp.read(full=True)', 'Window 0: "A", App: "Google Chrome"\nTree: full\n5 x')
+    ledger.plan()
+    assert not ledger.stale("computer.app(1).element(5).click()")
+    assert ledger.stale("computer.app(3).element(5).click()")  # the same name, another app
+    # The tree not given to the model (only what the code printed), or a read that failed after other output.
+    ledger.given('app = computer.app(2)\nt = app.read(full=True)\nprint("7" in str(t))', "True")
+    ledger.given('app = computer.app(2)\nprint(computer.list_apps())\napp.read(full=True)',
+                 apps + "\nComputerUseError: no window | Effect: none")
+    ledger.plan()
+    assert ledger.stale("computer.app(2).element(5).click()")
+    # One code with two apps, one read: only the app its header names.
+    ledger.given('a = computer.app(1)\nb = computer.app(2)\nb.press_key("c")\na.read(full=True)',
+                 'Window 0: "A", App: "Google Chrome"\nTree: full\n5 x')
+    ledger.plan()
+    assert ledger.stale("computer.app(2).element(5).click()")
+    # A header the driver ends with a full stop names the app too: a read by another name counts for its number.
+    ledger.given('app = computer.app("Calculator")\napp.read(full=True)', 'App: "计算器".\nWindow 0 (not expanded)\nTree: full\n5 x')
+    ledger.plan()
+    assert not ledger.stale("computer.app(2).element(5).click()")

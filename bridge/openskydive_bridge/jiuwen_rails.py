@@ -51,12 +51,14 @@ class PlanningRail(AgentRail):
     """Each model call starts what its reply's calls are planned on (id_ledger.IdLedger.plan): the reads given to the
     model so far, in the driver session then. openJiuwen runs a reply's calls after it, in order."""
 
-    def __init__(self, ledger):
+    def __init__(self, ledger, brain=None):
         super().__init__()
-        self._ledger = ledger
+        from .id_ledger import planning
+
+        self._plan = planning(ledger, brain)  # a realtime brain behind the model plans at its own model calls
 
     async def before_model_call(self, ctx):
-        self._ledger.plan()
+        self._plan()
 
 
 class TimingRail(AgentRail):

@@ -21,6 +21,8 @@ read's header gives, so a read by number and a click by name (or the other way r
 import re
 from dataclasses import dataclass, field
 
+from .window_frames import app_of  # the app a read's header names: ``App: "X".`` or ``Window 0: "T", App: "X"``
+
 STALE_IDS = ("Not run: this code names an element number, and no read of its app in the driver's current session was "
              "given to you before you wrote it. The driver's worker was reset since (a pause, a stop or a call cut at "
              "its limit), or the app was not read yet, so the numbers you have may name other elements. Read the window "
@@ -31,10 +33,7 @@ RENUMBERED_SAID = ("Element numbers from before the reset now name other element
 _ELEMENT_NUMBER = re.compile(r"\.element\(\s*\d+\s*[,)]")
 _APP = re.compile(r"computer\.app\(\s*(?:(\d+)|\"([^\"\n]*)\"|'([^'\n]*)')")
 _READ = re.compile(r"\.read\(")
-_FULL = re.compile(r"full\s*=\s*True")
 _TREE_WHOLE = re.compile(r"^Tree: full\b", re.M)
-# "Window 0, App: \"gnome-calculator\"; ..." or "Window 0: \"Calculator\", App: Calculator"
-_HEADER_APP = re.compile(r"\bApp: \"?([^\";,\n]+?)\"?(?:[;,]|$)", re.M)
 _FAILED = ("ComputerUseError", "Not run", "Stopped", "Error")
 _LISTED = re.compile(r"app=(\d+) '([^'\n]*)'")  # an apps list's line: the session's number of an app, and its name
 
@@ -88,11 +87,13 @@ class IdLedger:
         self._planned = Planned(self.session, frozenset(self._read))
 
     def _same(self, keys: set) -> set:
+        """The keys and the other keys of the same app: its number and its name, where the name is of one app."""
         out = set(keys)
         for key in keys:
-            if key in self._names:
-                out.add(self._names[key])
-            out |= {n for n, name in self._names.items() if name == key}
+            name = self._names.get(key, key)
+            numbers = {n for n, other in self._names.items() if other == name}
+            if len(numbers) <= 1:  # two apps of one name (two Chromes): a read of one is not one of the other
+                out |= {name} | numbers
         return out
 
     def stale(self, code: str) -> bool:
@@ -120,17 +121,18 @@ class IdLedger:
         if "list_apps" in code:
             for number, name in _LISTED.findall(text):
                 self._names[("n", int(number))] = ("s", name.strip().lower())
-        if not _READ.search(code):
-            return
-        if not (_FULL.search(code) or _TREE_WHOLE.search(text)):
-            return
+        if not _READ.search(code) or not _TREE_WHOLE.search(text) or "ComputerUseError" in text:
+            return  # only a whole tree the model was given makes the numbers it shows the model's
         apps = apps_of(code)
-        header = _HEADER_APP.search(text)
-        if header is not None:
-            name = ("s", header.group(1).strip().lower())
+        header = app_of(text)
+        name = ("s", header.strip().lower()) if header else None
+        if len(apps) > 1:  # one code with several apps: the read is of the app its header names, or none known
+            self._read |= {name} if name and self._same({name}) & self._same(apps) else set()
+            return
+        if name is not None:
             for app in apps:
                 if app[0] == "n":
-                    self._names[app] = name
+                    self._names.setdefault(app, name)
             apps.add(name)
         self._read |= apps or {("s", "")}
 
@@ -139,12 +141,12 @@ class IdLedger:
         if not _TREE_WHOLE.search(text):
             return
         keys = plan_app(app)
-        header = _HEADER_APP.search(text)
-        if header is not None:
-            name = ("s", header.group(1).strip().lower())
+        header = app_of(text)
+        if header:
+            name = ("s", header.strip().lower())
             for key in keys:
                 if key[0] == "n":
-                    self._names[key] = name
+                    self._names.setdefault(key, name)
             keys.add(name)
         self._read |= keys
 
@@ -152,3 +154,13 @@ class IdLedger:
         """Whether this result is the first after a new session (``RENUMBERED_SAID``), once."""
         due, self._notice_due = self._notice_due, False
         return due
+
+
+def planning(ledger: IdLedger, brain: object = None):
+    """What the agent does at each of its model calls (jiuwen_rails.PlanningRail). A model behind the agent that
+    hands one reply of its own out over several of the agent's calls (live_brain.LiveBrain) plans at its own model
+    calls instead: it is given ``plan``, and the agent's calls take nothing."""
+    if brain is not None and hasattr(brain, "plan"):
+        brain.plan = ledger.plan
+        return lambda: None
+    return ledger.plan

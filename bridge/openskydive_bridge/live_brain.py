@@ -903,6 +903,9 @@ class LiveBrain:
         # The run's log (run_log.RunLog.mark), as the agent gives it: where a point action's numbers are kept on every
         # run, not only with the QA log variable set. None: not given.
         self.mark: Callable[..., None] | None = None
+        # The agent's id ledger (id_ledger.planning): at each model call, what the reply's actions are planned on. The
+        # brain hands one reply out over several of the agent's calls, so it, not the agent's call, plans.
+        self.plan: Callable[[], None] | None = None
         self._app_now: int | None = None  # the app of the latest call made that names one
         self._renumbered: set[str] = set()  # the whole looks made after a reset
         # app -> its latest whole tree as the model read it in this driver session: a new connection starts from a
@@ -1001,6 +1004,8 @@ class LiveBrain:
             self._note({"memo_failed": type(error).__name__})
 
     async def _reply(self) -> Reply:
+        if self.plan is not None:
+            self.plan()
         try:
             reply = await self._wire.reply(self._region, REPLY_SECONDS)
         except Exception as error:

@@ -161,6 +161,7 @@ async def test_the_jiuwen_agent_gives_the_brain_its_run_log_and_checks_its_eleme
         await agent._built()
         brain = made[0]._client.brain
         assert not hasattr(brain, "session")  # the agent's ledger checks its numbers (id_ledger), not the brain
+        assert brain.plan == agent.ledger.plan  # the brain plans at its own model calls (id_ledger.planning)
         marks = []
         agent._run_log = type("Log", (), {"mark": lambda self, event, **f: marks.append((event, f))})()
         brain.mark("brain_point", point="click")  # the run's log, the one running when it marks
