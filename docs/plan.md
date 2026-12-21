@@ -1,5 +1,8 @@
 # openSkydive: design and build plan
 
+> Historical draft. For current features and permissions, see the [README](../README.md),
+> [Cloud voice](live-voice.md) and [Private mode](private-mode.md).
+
 Status: draft for approval, 2026-12-15. Nothing is built yet.
 Mock: https://claude.ai/artifact/CJGJ1NCxj77oiKeGEMRjGE
 

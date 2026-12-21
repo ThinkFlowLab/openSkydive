@@ -73,6 +73,9 @@ pull request is merged, the checks on a pull request from a fork start after a m
 `scripts/test-live.sh` runs the real agent and model in Dry run. It needs `OPENROUTER_API_KEY`, the macOS
 permissions and a few cents of credit. It is optional; say in the pull request whether you ran it.
 
+For [cloud voice](docs/live-voice.md), the GPT-Live loopback uses local peers and synthetic inputs.
+The separate `qa/replay/gpt_live_probe.py --live` probe opens a billable OpenAI session.
+
 ## Where things live
 
 | Area | Start here |
@@ -96,7 +99,7 @@ permissions and a few cents of credit. It is optional; say in the pull request w
 
 1. **Tests never touch your real screen, the network or a model.** Use the scripted agent and the fakes in
    `bridge/tests/` (`desk_fakes.py`, `fake_app.py`). A test that needs the real thing is marked `live` and
-   runs only from `scripts/test-live.sh`.
+   runs only from `scripts/test-live.sh`. Standalone voice probes are separate from this test suite.
 2. **Keep the safety behaviour.** Asking before risky steps, Esc Esc, pausing when you touch the mouse or
    keyboard, and Private mode's one app stay as they are. A change that makes the agent ask less often needs a
    proposal first.

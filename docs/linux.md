@@ -23,7 +23,8 @@ another one. The agent's authors test on Debian 13 and report that listing apps 
 What differs on Linux:
 
 - The overlay can appear in the agent's screenshots. Tauri can't hide a window from screen capture on Linux.
-- Voice works only where WebKitGTK, the Linux webview, has speech recognition. Without it, type the task.
+- Dictation needs speech recognition in WebKitGTK, the Linux webview. If it is unavailable, type the task.
+  [Cloud voice](live-voice.md), including the GPT-Live preview, currently requires macOS.
 - The menu bar popover opens at the top of the screen, where the pill is. openSkydive can't tell where the tray
   icon is, because Tauri reports no tray icon clicks on Linux. The tray menu works.
 - Guide mode places its rings on the whole X screen. With several monitors or display scaling, a ring can land

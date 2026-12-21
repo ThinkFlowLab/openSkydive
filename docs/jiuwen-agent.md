@@ -2,11 +2,10 @@
 
 # The agent (v2, the jiuwen agent)
 
-Every task runs with openSkydive's agent, the jiuwen agent (v2), assembled on openJiuwen's `DeepAgent` with the
-computer-use driver's tools. Nothing needs to be set for it. The agent openSkydive used before it (v1, the
-classic agent) is still there as an option: see [The classic agent (v1)](#the-classic-agent-v1).
+By default, openSkydive runs desktop tasks with the jiuwen agent (v2), built on openJiuwen's `DeepAgent`
+with the computer-use driver's tools. You can also choose [the classic agent (v1)](#the-classic-agent-v1).
 
-It has two tools:
+The jiuwen agent has two tools by default:
 
 - `computer_use`, which runs a few lines of code against the driver: read an app's tree or picture, click,
   type, press keys;
@@ -19,9 +18,13 @@ It has two tools:
 
 With the local model installed it has two more, `locate` and `watch_and_click` (below).
 
-A new instruction while a task runs (a follow-up typed or said in the bar) is read at the agent's next model call,
-in the same run: the step in progress ends first (at most 15 s for a step that sends input), the steps the model
-had planned after it do not run, and a plan stops at its next step.
+To change a running task, type in the bar. On macOS you can also speak the change with
+[Gemini or Qwen](live-voice.md#gemini-and-qwen). Once the agent accepts a change, it finishes the current
+step (at most 15 s for a step that sends input), skips the remaining planned steps and reads the change
+on its next model call in the same run.
+
+The [GPT-Live preview](live-voice.md#gpt-live-12-preview) is for conversation. Speaking pauses a running
+task locally. To change the task, type the new instruction in the bar. Click **Resume** to continue.
 
 The model sees earlier screenshots and text trimmed once, before the first model call of each instruction, so the
 prompt cache holds within one instruction and the conversation grows: on the qa/demo tasks (139 runs, Haiku 5.5)
@@ -62,19 +65,23 @@ naming the variable and its values, so a misspelling never runs an agent you did
 
 ## What leaves your computer, and the run log
 
-What it sends to the model provider: your task, and the screenshots and accessibility text of the app it works in
-(as v1 did). `run_plan`'s answer to the model holds the app's accessibility
-text after the plan and, when a check fails, up to three short lines of what the app shows instead, with
-keys held in the bridge's environment replaced.
+The desktop agent sends your task, screenshots and the app's accessibility text to its model provider.
+`run_plan` returns the app's accessibility text after the plan. When a check fails, it also returns up to
+three short lines of what the app shows instead, with keys held in the bridge's environment replaced.
 
-It keeps a run log on this computer, one JSONL file per run, the latest 20, in `runs` beside the file the app
+[Cloud voice](live-voice.md) uses a separate connection. Qwen and GPT-Live have two independent sharing
+options, both off by default. During a task, you can share the latest screenshot the desktop agent's model
+received. Sharing stops while the task is paused. When no task runs, you can share your whole screen.
+[Private mode](private-mode.md) disables Cloud voice.
+
+The agent keeps a local run log, one JSONL file per run, the latest 20, in `runs` beside the file the app
 writes for the bridge (or in the folder `OPENSKYDIVE_RUN_LOGS` names; `off` turns it off). It holds timings
 and step kinds, not your task, window titles, trees or code; typed text only by its length. From a
 checkout, `uv run scripts/run-times.py` prints where the latest runs spent their time (preparing, the
 model, the driver and each plan step), per run and as medians.
 
 The agent lists the running apps once before a task's first step, and again when an app quit or restarted
-since it was last read, so a read finds the app's new process. The list is not sent to the model.
+since it was last read, so a read finds the app's new process. This internal check keeps the list local.
 
 ## The local model: `locate` (off by default)
 

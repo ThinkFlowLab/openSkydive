@@ -16,11 +16,16 @@ bridge/.venv/bin/python qa/replay/bench.py --seconds 10 --speech-at 6       # a 
 bridge/.venv/bin/python qa/replay/bench.py --audio voice.wav --audio-at 5   # a recorded voice (16-bit WAV)
 ```
 
-**The voice.** When speech starts, the bench sends the arbiter a pause, as the planned voice detector will. That
-detector is not built. With `--audio`, speech is found by loudness alone: three 20 ms blocks above `--threshold-db`.
-This is a stand-in, and its own delay (60 ms) is in the numbers. With `--speech-at`, the pause goes at the moment
-given. Either way, the bench measures what happens after the pause is sent: how many clicks still go out, when the
-last one does, and when the loop ends.
+**Voice interruption.** By default, `--audio` simulates speech detection with three 20 ms blocks above
+`--threshold-db`. That adds 60 ms to the measurement. With `--speech-at`, the pause goes out at the time you set.
+Use `--audio voice.wav --detector live` for the bridge's voice loop with a 16 kHz mono PCM16 WAV, a local
+noise-floor detector and a simulated model. The bench counts clicks after the pause and times the last click
+and the end of the loop. It does not measure microphone or speaker latency.
+
+For a separate [GPT-Live playback check](../../docs/live-voice.md#gpt-live-12-preview), run
+`bridge/.venv/bin/python qa/replay/gpt_live_loopback.py` with the preview dependencies installed.
+It uses two local peers, synthetic tones and changing colours. The optional `gpt_live_probe.py --live`
+calls a **paid** provider.
 
 **What it writes** (in `--out`, default `qa/replay/results/<time>/`, ignored by git):
 

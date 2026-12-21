@@ -21,6 +21,8 @@ unless you would rather not be named.
 
 - The agent acts without asking where it should ask first, or goes on after Esc Esc, a pause or a "No".
 - In Private mode, the agent sees or acts in an app other than the one you shared.
+- Cloud voice sends microphone audio or screen images without consent, shares the wrong window or
+  display, or keeps sending after you turn it off.
 - A key, or text you typed, reaches a log, an event, an error, a model or a place on disk the README does not
   name in [What leaves your computer](README.md#what-leaves-your-computer).
 - Another program or user can start tasks through the MCP socket or the bridge without your consent.

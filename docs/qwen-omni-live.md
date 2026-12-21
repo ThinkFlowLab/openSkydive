@@ -1,5 +1,13 @@
 # Qwen Omni Live feasibility · 2026-12-20
 
+> **历史验证记录**　下文的“当前”指各次实验所用分支和提交。数据和限制仅对应当时版本。
+> [v0.2.0 发布版](https://github.com/ThinkFlowLab/openSkydive/releases/tag/v0.2.0)仅支持语音听写。
+>
+> **当前主线入口**　在 macOS 上按[云语音配置指南](live-voice.md#setup)启动，从面板选择 **Qwen · voice**。
+> 授权后，每句上传的语音最多附带一张有变化的画面。共享任务窗口还会发送更新的步骤数和最近一步的标题。
+> 若要用文字发起桌面任务并由 Qwen 看图执行，可单独设置 `OPENSKYDIVE_BRAIN=qwen-omni`，
+> 详见[任务模型实现](../bridge/openskydive_bridge/live_brain.py)。两个入口默认均关闭。
+
 ## 目标与完成条件
 
 在 #236 上验证中英文开口切音、停手、改令与完成，并为任务 A 提供无语音也能以文字和画面启动的唯一大脑。第 0 步发现后一个条件有缺口，当前语音入口不送屏幕，后端实现了语音回合内的 frame 方法。

@@ -3,10 +3,16 @@
 # Private mode
 
 Turn on Settings → Privacy and safety → *Private mode*, then pick the app to share from the list of running
-apps. The agent then works in that app only. The task is not written to History. While a task runs, the
+apps. New tasks run in that app only and stay out of History. While a task runs, the
 pill and the panel show the app, for example "Sharing: Mail". With Private mode on and no app picked, a task
 does not start. The bar says to pick an app, and Settings opens at Privacy and safety. A task from another agent
 through MCP is turned down with the same reason.
+
+Turning on Private mode immediately stops [Cloud voice](live-voice.md), including microphone audio and
+screen sharing with the voice provider. Cloud voice stays unavailable in Private mode.
+
+A desktop task already in progress keeps the access it had when it started. To limit it to one app,
+stop the task, select the app in Private mode and start a new task.
 
 Before each step runs, openSkydive checks the step's Python code. The check passes a step only if every use of
 the desktop is `computer.app("Mail")`, with the name of the app you picked. It refuses:
