@@ -815,12 +815,30 @@ def test_after_a_reset_the_models_own_apps_list_does_not_end_the_look_it_still_n
     history += result("c3", "[app=1 'gnome-calculator' (running) · 1 windows]")
     nxt = ask(b, history).calls[0]
     assert nxt["id"] != "c4" and ("output", "c4", live_brain.RELOOKED) in sent()  # not another blind wait
-    while nxt["args"]["code"] == "print(computer.list_apps())":
+    for _ in range(2):  # the brain's own apps list, then its look
+        if nxt["args"]["code"] != "print(computer.list_apps())":
+            break
         history += result(nxt["id"], "[app=1 'gnome-calculator' (running) · 1 windows]")
         nxt = ask(b, history).calls[0]
     assert nxt["args"]["code"] == "app = computer.app(1)\napp.read(view=\"both\")"
     history += result(nxt["id"], "Window 0", pic)
     assert ask(b, history).calls[0]["id"] == "c5"
+
+
+def test_after_a_reset_a_look_at_another_app_does_not_end_the_relook():
+    pic = png(100, 100)
+    expired = "ComputerUseError: application reference is unknown or belongs to an expired session | Effect: none"
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Press 1", element=1)], [act(3, "look", app=2)],
+               [act(4, "click", app=1, title="Press C", element=9)]])
+    history = [SYSTEM, {"role": "user", "content": "Go"}]
+    ask(b, history)
+    history += result("c1", "w", pic)
+    ask(b, history)
+    history += result("c2", expired)
+    assert ask(b, history).calls[0]["id"] == "c3"
+    history += result("c3", "Window 0", pic)
+    nxt = ask(b, history).calls[0]
+    assert nxt["id"] != "c4" and ("output", "c4", live_brain.RELOOKED) in sent()
 
 
 def test_the_same_actions_giving_the_same_picture_twice_are_said_and_not_run_a_third_time_before_a_look():

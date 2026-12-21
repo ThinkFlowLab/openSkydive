@@ -977,10 +977,6 @@ class LiveBrain:
                 self._queue, self._handed = own[1:], own[0]["id"]
                 self._note({"relook": app})
                 return Reply(calls=own[:1], usd=reply.usd)
-            if any(c["name"] == "look" for c in acting):
-                # Only a look ends it: the model's own apps list alone left the next action aiming at window
-                # references the reset made stale (a voice hold's reset, then apps, wait, apps, wait... 37 times).
-                self._relook = None
             # A group: the actions in order, up to the first that may change the picture; finish waits for it.
             # A step the gate may ask about runs on its own, aimed at the newest picture: first in a group, or not yet.
             group: list[dict] = []
@@ -1039,6 +1035,11 @@ class LiveBrain:
                 except Refused as why:
                     refusals.append((c, str(why)))
             if not refusals and calls:
+                if any(c["name"] == "look" and self._app_of(c) == self._relook for c in group):
+                    # Only a look at that app, run, ends it: the model's own apps list alone left the next action
+                    # aiming at window references the reset made stale (a voice hold's reset, then apps, wait,
+                    # apps, wait... 37 times in one inbox run).
+                    self._relook = None
                 cut = group[-1]
                 for c in acting + finish:
                     if c in group:
