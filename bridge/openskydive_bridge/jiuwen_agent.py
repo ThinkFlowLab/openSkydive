@@ -208,8 +208,10 @@ class JiuwenAgent(RealAgent):
                 started = log.now()
                 await self._built()  # off the event loop: a pause or a stop during it is heard (RealAgent._built)
                 log.mark("agent_built", ms=log.ms_since(started))
+            self._following = False
             answer = await super().run(query, conversation_id, on_event, authorize)
             # Instructions that came after the last model call: the next turn of the same run.
+            self._following = True
             while left := self._steering.take():
                 update = "\n\n".join(left)
                 if live_brain.chosen(self._env):
@@ -240,6 +242,12 @@ class JiuwenAgent(RealAgent):
                 await self._worker.clear()
             log.mark("run_ended", result=result)
             self._run_log = RunLog.off()
+
+    def _gives_apps(self) -> bool:
+        """The task's first run is given the apps listed at its start (restart.py); a follow-up instruction is not
+        (for the Qwen brain it must start with the steering marker), nor is the Qwen brain, which makes its own
+        first look (live_brain.py)."""
+        return not getattr(self, "_following", False) and not live_brain.chosen(self._env)
 
     def _model_id(self) -> str:
         """The configured model's id, for the run log: the Qwen brain's name, or the provider's model."""

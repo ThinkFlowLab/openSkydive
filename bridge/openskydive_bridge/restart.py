@@ -8,8 +8,12 @@ each run, two of four warm runs spent two model calls on it: a read that failed,
 
 ``Refresher`` does two things, for both agents:
 
-- before a task's first ``computer_use`` call (a rail placed before the authorize rail, so nothing
-  runs between a call's yes and its dispatch) it lists the apps once, unseen by the model;
+- at a task's start, before its first model call, it lists the apps once and the model is given the listing
+  with the request (``opening``, ``with_apps``): without it the model guessed an app's name, the read failed
+  and it listed the apps itself, two model calls in 4 of 5 recorded demo runs; a run that is not given the
+  listing (the Qwen brain, a follow-up instruction) still lists them before its first ``computer_use`` call (a
+  rail placed before the authorize rail, so nothing runs between a call's yes and its dispatch), unseen by the
+  model;
 - after a ``computer_use`` call that fails that way it lists the apps once and tells the model. It
   never runs the call again: a read by name of an app that is not running opens it (the driver's
   ``allow_launch`` is on by default, interaction/read/app_read/pipeline.py), so after a task quit the
@@ -33,6 +37,23 @@ RESTARTED = re.compile(r"target process exited or changed|instance selector expi
 LIST_APPS = "print(computer.list_apps())"
 LIST_TITLE = "List the apps"
 LIST_TIMEOUT = 5.0  # a listing is about 0.2 s on the desktop; it never holds a call up longer than this
+LISTING_CAP = 3000  # characters of the listing given with the request; a longer one is cut at a line
+# The listing given with the request: running apps' names and window counts only. computer.list_apps() also gives
+# every app's window titles (a mail's subject, a document's name); the model sees those of the app it reads, as
+# before, not those of every app with every request. It lists the apps as LIST_APPS does (the driver renews the
+# apps it met), and the gate judges it the same way (a look; Private mode refuses it).
+# Apps with windows first (the most first, else as listed), so a listing cut at LISTING_CAP keeps them.
+OPENING_LIST = ("apps = [a for a in computer.list_apps() if a.is_running]\n"
+                "apps.sort(key=lambda a: -(a.visible_window_count or 0))\n"
+                "for a in apps:\n"
+                "    also = [n for n in dict.fromkeys(getattr(a, 'aliases', None) or ()) if n != a.display_name]\n"
+                "    print(repr(a.display_name), a.visible_window_count or 0,\n"
+                "          'window(s)' + (', also ' + ', '.join(map(repr, also)) if also else ''))")
+# A running app may be listed under its name in the system's language (macOS: 计算器) and also have the names it is
+# installed under (Calculator); the driver opens a closed app only by the latter, so the note says so.
+APPS_NOTE = ("Apps running now, listed by openSkydive just before this task (name, open windows, other names). Use "
+             "these names. An app not listed is not running: reading it opens it, by the name it is installed under "
+             "(like the other names here), not by a name in the system's language:\n")
 RESTART_NOTE = ("\n(The app quit or restarted since it was last read. openSkydive listed the apps once, so a new "
                 "read finds it if it is running; nothing was read or done again. A read by name opens an app "
                 "that is not running: if the task quit it, do not read it again.)")
@@ -44,6 +65,20 @@ NOT_LISTED_NOTE = ("\n(The app quit or restarted since it was last read, and lis
 PROMPT = ("If reading an app says `target process exited or changed`, the app quit or restarted: openSkydive "
           "then lists the apps once for you, and a new read finds it if it is running. A read by name opens an "
           "app that is not running: if the task quit it, do not read it again.")
+
+
+def with_apps(query: str, listing: str | None) -> str:
+    """The request with the task's listing before it: the request's own instructions, whose language rule must
+    come right before the request (preamble.py), stay last."""
+    return f"{APPS_NOTE}{listing}\n\n{query}" if listing else query
+
+
+def _listing_text(result: Any) -> str:
+    parts = [getattr(part, "text", None) for part in (getattr(result, "content", None) or [])]
+    text = "\n".join(part for part in parts if isinstance(part, str)).strip()
+    if len(text) <= LISTING_CAP:
+        return text
+    return text[:LISTING_CAP].rsplit("\n", 1)[0] + "\n(more apps not shown)"
 
 
 def restarted(text: str) -> bool:
@@ -78,6 +113,15 @@ class Refresher:
         """A new task: list the apps again before its first computer_use call."""
         self._listed = False
 
+    async def opening(self) -> str | None:
+        """At a task's start: list the apps, if the run lets it, for the model to be given with the request; the
+        task's first call then lists nothing more. None when nothing was listed (Private mode, a failure, a
+        timeout or an empty listing)."""
+        self._listed = True
+        result = await self._listing("before_task", shared=True, code=OPENING_LIST)
+        text = _listing_text(result) if result is not None and not getattr(result, "isError", False) else ""
+        return text or None
+
     async def before_call(self) -> None:
         """Before a computer_use call is asked about: the task's first lists the apps."""
         if not self._listed:
@@ -96,15 +140,22 @@ class Refresher:
 
     async def list(self, why: str) -> bool:
         """List the apps once, if the run lets it; whether they were listed."""
+        result = await self._listing(why)
+        return result is not None and not getattr(result, "isError", False)
+
+    async def _listing(self, why: str, shared: bool = False, code: str = LIST_APPS) -> Any:
+        """The driver's listing (its raw MCP result), or None when the run does not let it, or it failed or
+        timed out; the run log says which."""
         started = self._clock()
+        extra = {"shared": True} if shared else {}
         may_look = getattr(self._authorize(), "may_look", None)
         try:
-            note = "no run" if may_look is None else await may_look(LIST_APPS)
+            note = "no run" if may_look is None else await may_look(code)
             if note is not None:
                 self._mark("apps_not_listed", why=why)  # Private mode, or no run
-                return False
+                return None
             listing = asyncio.ensure_future(
-                self._connection_call("computer_use", {"title": LIST_TITLE, "code": LIST_APPS}))
+                self._connection_call("computer_use", {"title": LIST_TITLE, "code": code}))
             listing.add_done_callback(_quietly)
             # Not cancelled when it is slow: the driver resets its session after a cancelled call (computer-use
             # 8f79c0b, computer_use_agent/connection.py _invoke), which drops the model's variables and
@@ -113,13 +164,14 @@ class Refresher:
             ok = not getattr(result, "isError", False)
         except TimeoutError:
             self._mark("apps_listed", why=why, ok=False, timed_out=True,
-                       ms=round((self._clock() - started) * 1000, 1))
-            return False
+                       ms=round((self._clock() - started) * 1000, 1), **extra)
+            return None
         except Exception as error:  # noqa: BLE001 - a failed listing leaves the call as it was
             _LOG.info("Listing the apps failed: %s", type(error).__name__)
-            ok = False
-        self._mark("apps_listed", why=why, ok=ok, ms=round((self._clock() - started) * 1000, 1))
-        return ok
+            self._mark("apps_listed", why=why, ok=False, ms=round((self._clock() - started) * 1000, 1), **extra)
+            return None
+        self._mark("apps_listed", why=why, ok=ok, ms=round((self._clock() - started) * 1000, 1), **extra)
+        return result
 
 
 def _quietly(listing: "asyncio.Future") -> None:
