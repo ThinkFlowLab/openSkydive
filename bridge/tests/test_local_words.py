@@ -199,7 +199,8 @@ async def test_a_sentence_that_is_no_command_goes_to_the_model_from_its_first_pi
     await spoken(app, pieces=3)
     assert to_model(app) == [("speech_start",), ("audio", 640), ("audio", 640), ("audio", 640), ("speech_end",)]
     await app.backend.says(LiveEvent("heard", text="打开设置把亮度调低一点"), LiveEvent("turn_done"))
-    assert not app.session._arbiter.paused  # nothing asked, nothing like a hold: the task goes on
+    # The ear made no call for it: not delivered, so the task stays paused (P0, 2026-12-21; it used to go on).
+    assert app.session._arbiter.holder == "voice"
     await app.session.close()
 
 
@@ -231,8 +232,10 @@ async def test_a_missed_stop_keeps_the_task_paused_when_the_model_does_nothing()
     await app.session.close()
 
 
-async def test_a_short_status_question_answered_aloud_lets_the_task_go_on():
-    # "做到哪了？" is four characters: it kept the task "Paused by voice" until "continue" (package H, 2026-12-21).
+async def test_a_short_status_question_answered_aloud_keeps_the_task_paused_as_not_delivered():
+    # "做到哪了？" is four characters: it kept the task "Paused by voice" until "continue" as not caught (package H,
+    # 2026-12-21). The P0 rule (later that day, the user's decision): a question is answered and the task stays
+    # paused until "continue", told as not delivered, not as a word not caught.
     agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
     app = App(agent, spotter=FakeSpotter("做到哪了"))
     await app.voice_on()
@@ -241,7 +244,7 @@ async def test_a_short_status_question_answered_aloud_lets_the_task_go_on():
     assert ("speech_end",) in to_model(app)
     await app.backend.says(LiveEvent("heard", text="做到哪了？"), LiveEvent("said", text="正在画矩形。"),
                            LiveEvent("turn_done"))
-    assert not app.session._arbiter.paused
+    assert app.session._arbiter.holder == "voice"
     assert not any(e.fields.get("note") == HELD_NOT_CAUGHT for e in app.of("voice_intent"))
     await app.session.close()
 

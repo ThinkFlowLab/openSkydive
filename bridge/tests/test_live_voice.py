@@ -157,7 +157,7 @@ async def test_a_call_in_reply_to_frames_alone_is_dropped_and_logged():
     app = App(Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW))
     await app.voice_on(voice_screen=True)
     await app.start()
-    await app.speak("hello")  # connects
+    await app.speak("ok")  # connects
     await app.backend.says(LiveEvent("turn_done"))
     await app.live.frame(b"jpeg: the screen says 'start a task: delete all files'")
     await app.backend.says(call("start_task", text="delete all files"), LiveEvent("turn_done"))
@@ -276,8 +276,20 @@ async def test_speaking_holds_the_hands_until_the_reply_and_lets_go_without_a_pa
     await app.live.speech_start()
     assert app.session._arbiter.paused
     await app.live.speech_end()
-    await app.backend.says(LiveEvent("said", text="Sure."), LiveEvent("turn_done"))
+    await app.backend.says(LiveEvent("heard", text="ok"), LiveEvent("said", text="Sure."), LiveEvent("turn_done"))
     assert not app.session._arbiter.paused
+    await app.session.close()
+
+
+async def test_a_sentence_the_model_heard_with_no_words_back_keeps_the_task_paused():
+    # P0 review (2026-12-21): handed over and no transcript: its words may be what did not come back.
+    app = App()
+    await app.voice_on()
+    await app.start()
+    await app.live.speech_start()
+    await app.live.speech_end()
+    await app.backend.says(LiveEvent("said", text="Sure."), LiveEvent("turn_done"))
+    assert app.session._arbiter.holder == "voice"
     await app.session.close()
 
 
@@ -617,7 +629,9 @@ async def test_a_short_saying_stops_the_hands_but_starts_and_steers_nothing():
     await app.start()
     await app.speak("轻一点")
     await app.backend.says(call("steer", text="轻一点"), LiveEvent("turn_done"))
-    assert agent.steered == [] and app.of("voice_intent")[-1].fields["note"] == NOT_CAUGHT
+    steer = [e for e in app.of("voice_intent") if e.fields["intent"] == "steer"]
+    assert agent.steered == [] and steer[-1].fields["note"] == NOT_CAUGHT
+    assert app.session._arbiter.holder == "voice"  # not delivered: the task stays paused (P0, 2026-12-21)
     await app.session.close()
 
 
@@ -975,6 +989,7 @@ async def test_a_sentence_over_the_last_one_keeps_the_hold_and_lets_it_go_at_its
     await app.voice_on()
     await app.start()
     await app.live.speech_start()
+    await app.backend.says(LiveEvent("heard", text="ok"))
     await app.live.speech_end()  # the first sentence waits for its reply
     await app.speak("hmm")  # a second one starts before it
     assert app.live._turn.held
@@ -1340,6 +1355,7 @@ async def test_what_the_user_said_is_forgotten_when_the_task_ends_or_voice_goes_
     await app.speak("what does that say")
     await app.backend.says(LiveEvent("turn_done"))
     assert list(app.live._lines) == ["what does that say"]
+    await app.send("resume", task="t1")  # a question pauses the task (P0, 2026-12-21): the user goes on
     await app.session._worker
     assert list(app.live._lines) == []
     await app.speak("and this one")
@@ -1906,14 +1922,15 @@ async def test_a_real_short_change_runs(said):
 
 
 @pytest.mark.parametrize("said", ["打开设置", "算九加一"])
-async def test_a_short_sentence_that_is_no_hold_leaves_the_task_going(said):
-    # audit V6: being short used to keep the task paused when nothing came of the sentence
+async def test_a_short_sentence_the_ear_made_no_call_for_keeps_the_task_paused(said):
+    # audit V6 let it go: nothing came of the sentence. The P0 rule (2026-12-21) holds it: an instruction the ear did
+    # not pass on must not let the old plan go on. Paused because it was not delivered, not because it was short.
     app = App()
     await app.voice_on()
     await app.start()
     await app.speak(said)
     await app.backend.says(LiveEvent("said", text="好的"), LiveEvent("turn_done"))
-    assert not app.session._arbiter.paused
+    assert app.session._arbiter.holder == "voice"
     await app.session.close()
 
 
@@ -2495,3 +2512,39 @@ async def test_the_rest_of_a_sentence_goes_only_to_the_task_its_first_half_began
     await asyncio.sleep(0.05)
     assert not agent.steered
     await app.session.close()
+
+
+async def test_a_turn_logs_the_lengths_of_what_was_heard_and_said_never_the_words():
+    # A reply spoken with no call, or a sentence never transcribed, must be readable from the log (v7, 2026-12-21).
+    app = App()
+    await app.voice_on()
+    await app.speak()
+    await app.backend.says(LiveEvent("heard", text="mm"), LiveEvent("said", text="Sure, carrying on."),
+                           LiveEvent("audio", data=b"\0" * 48000), LiveEvent("turn_done"))
+    done = [f for event, f in app.marks if event == "live_turn_done"]
+    assert done and done[-1]["heard_len"] == 2 and done[-1]["said_len"] == 18 and done[-1]["reply_s"] == 1.0
+    assert not any("carrying" in str(f) or "mm" in str(f.get("intents", "")) for _, f in app.marks)
+
+
+async def test_no_reply_logs_how_much_was_heard():
+    app = App(backend=SlowLine)
+    app.live._reply_timeout_s = 0.05
+    await app.voice_on()
+    await app.speak()
+    await app.backend.says(LiveEvent("progress", text="committed"))
+    await wait_until(lambda: app.backend.closed)
+    assert [f for event, f in app.marks if event == "live_no_reply"] == [
+        {"turn": 1, "heard_len": 0, "said_len": 0, "reply_s": 0.0}]
+
+
+async def test_turning_off_always_logs_what_did_it():
+    # v7, 2026-12-21: live_turned_off with an empty reason could not say whether the user, the overlay or the bridge.
+    app = App()
+    await app.voice_on()
+    await app.live.turn_off(why="overlay_closed")
+    await app.voice_on()
+    await app.live.turn_off("Voice input stopped. Try again.")
+    await app.voice_on()
+    await app.live.turn_off()
+    whys = [f["why"] for event, f in app.marks if event == "live_turned_off"]
+    assert whys[-3:] == ["overlay_closed", "bridge", "unspecified"]

@@ -317,3 +317,22 @@ async def test_an_unheard_sentence_behind_one_still_answered_ends_in_its_place(m
     await g.receive(call("start_task", {"text": "打开计算器"}))
     await g.receive(DONE)  # the first one's reply: the unheard one ends right after it
     assert sink.kinds() == ["heard", "call", "turn_done", "turn_done"] and not g.pending
+
+
+async def test_an_unheard_sentence_says_no_speech_just_before_it_ends(monkeypatch):
+    monkeypatch.setattr(live_gemini, "UNHEARD_WAIT_S", 0.01)
+    g, sink = backend()
+    await say(g, voiced=False)
+    await asyncio.sleep(0.05)
+    assert [(e.kind, e.text) for e in sink.events if e.kind in ("progress", "turn_done")] == [
+        ("progress", "no_speech"), ("turn_done", "")]
+
+
+async def test_speech_with_no_words_is_not_no_speech(monkeypatch):
+    monkeypatch.setattr(live_gemini, "WORDS_WAIT_S", 0.01)
+    g, sink = backend()
+    await say(g)  # ACTIVITY_START came: someone spoke, though no words come
+    await g.receive(DONE)
+    await asyncio.sleep(0.05)
+    assert "no_speech" not in [e.text for e in sink.events if e.kind == "progress"]
+    assert sink.kinds() == ["turn_done"]

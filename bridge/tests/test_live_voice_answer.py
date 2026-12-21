@@ -97,7 +97,9 @@ async def test_with_the_switch_off_the_model_gets_no_answer_tool_and_an_answer_c
     assert app.backend.opened_with == (INSTRUCTIONS, tuple(t["name"] for t in TOOLS))
     assert ANSWER not in app.backend.opened_with[1] and app.backend.question is None
     await app.backend.says(call(ANSWER, allow=True), LiveEvent("turn_done"))
-    assert not app.of("voice_answer") and not app.of("voice_intent")
+    assert not app.of("voice_answer")
+    # Not delivered: the task stays paused past the card (P0, 2026-12-21), with the note why.
+    assert [e.fields["intent"] for e in app.of("voice_intent")] == ["pause"]
     assert results(app) == [f"ignored: {ANSWERS_OFF}"]
     assert app.session._open_question() is None
     await app.session.close()
@@ -135,8 +137,10 @@ async def test_no_question_open_answers_nothing():
     await app.speak("可以")
     await app.backend.says(call(ANSWER, allow=True), LiveEvent("turn_done"))
     assert not app.of("voice_answer")
-    assert app.of("voice_intent")[-1].fields["done"] is False
+    answer = [e for e in app.of("voice_intent") if e.fields["intent"] == ANSWER]
+    assert answer[-1].fields["done"] is False
     assert results(app) == ["not done: no question is open"]
+    assert app.session._arbiter.holder == "voice"  # not delivered: the task stays paused (P0, 2026-12-21)
     await app.session.close()
 
 
@@ -280,4 +284,13 @@ async def test_v81_turn_10_a_plain_yes_to_the_delete_card_answers_it(said):
     await app.speak(said)
     await app.backend.says(LiveEvent("turn_done"))
     assert [e.fields["allow"] for e in app.of("voice_answer")] == [True]
+
+
+async def test_the_gpt_live_ear_gets_the_switches_as_gemini_does():
+    app = App(FakeAgent([SEND]))
+    app.live.providers = {"openai": app.live._factory}
+    await app.send("set_live_voice", on=True, voice_provider="openai", voice_answers=True, voice_screen=True,
+                   voice_screen_idle=True)
+    assert app.live.on and app.live.provider == "openai" and app.live.answers is True
+    assert app.session._voice_screen and app.session._voice_screen_idle
     await app.session.close()

@@ -322,6 +322,8 @@ class GeminiLive(TaskRules):
             return
         await self._release(turn)
         self.pending.popleft()
+        if turn.unheard:  # the ear is sure no one spoke in it (a cough, a click): LiveVoice need not hold for it
+            await self._emit(LiveEvent("progress", text="no_speech"))
         await self._emit(LiveEvent("turn_done"))
         if self.pending and self.pending[0].unheard:  # next in line, and nothing of it will come: it ends now
             await self._end(self.pending[0])

@@ -433,6 +433,8 @@ async def test_spoken_correction_reaches_the_task_once_even_if_cancel_finishes_l
         await app.start()
         await app.speak()
         await q.receive(dict(type="input_audio_buffer.committed", item_id="a"))
+        await q.receive(dict(type="conversation.item.input_audio_transcription.completed", item_id="a",
+                             transcript="嗯"))  # words: a sentence with none would keep the task paused (P0)
         await q.receive(dict(type="response.created", response=dict(id="old")))
         await app.speak()
         done = dict(type="response.done", response=dict(id="old", usage=dict(input_tokens=2, output_tokens=1)))
@@ -525,7 +527,8 @@ async def test_early_change_still_needs_words_and_a_current_task(case):
         done = dict(type="response.done", response=dict(id="current"))
         if case == "missing":
             await q.receive(done)
-            assert not app.of("voice_intent")[-1].fields["done"]
+            steer = [e for e in app.of("voice_intent") if e.fields["intent"] == "steer"]
+            assert not steer[-1].fields["done"]
         elif case == "interrupted":
             await app.speak()
         elif case == "changed_task":
@@ -839,3 +842,29 @@ async def test_a_burst_of_speech_and_a_picture_never_waits_on_the_network(monkey
                   "OPENSKYDIVE_QWEN_URL": "ws://127.0.0.1:18611/api-ws/v1/realtime?model=m"})
     await q._connect()
     assert seen["write_limit"] >= 5 * 150_000
+
+
+@pytest.mark.parametrize("final_empty", [True, False])
+async def test_qwen_a_final_empty_transcript_is_no_speech_and_a_missing_one_holds(final_empty):
+    # P0 refinement (2026-12-21): a sentence with no words lets the task go on only on the ear's positive word that
+    # there was no speech: Qwen's final transcript of the item, empty. No transcript at all is a lost command.
+    from .test_live_voice import App, SLOW, Steerable
+    agent = Steerable([("Reading", "app.read()")] * 30, step_delay=SLOW)
+    app = App(agent)
+    q = Offline({"DASHSCOPE_REGION": "cn-beijing"})
+    app.live.providers = {"qwen": lambda: q}
+    try:
+        await app.voice_on(voice_provider="qwen")
+        await app.start()
+        await app.speak()
+        await q.receive(dict(type="input_audio_buffer.committed", item_id="a"))
+        if final_empty:
+            await q.receive(dict(type="conversation.item.input_audio_transcription.completed", item_id="a",
+                                 transcript=""))
+        await q.receive(dict(type="response.created", response=dict(id="r")))
+        await q.receive(dict(type="response.done", response=dict(id="r", usage=dict(input_tokens=2, output_tokens=1))))
+        await asyncio.sleep(0.02)
+        paused = app.session._arbiter.paused and app.session._arbiter.holder == "voice"
+        assert paused is (not final_empty)
+    finally:
+        await app.session.close()
