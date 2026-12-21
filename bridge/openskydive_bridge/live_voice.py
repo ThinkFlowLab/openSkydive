@@ -13,7 +13,8 @@ but receives no tools or task history and cannot execute commands. Only its play
   one when the reply is over (Gemini, GPT-Live). A model's pause, resume or stop call goes through the same function:
   if the words agree it is that decision (``already done`` when they made it first); if they do not, a resume does
   nothing, and a pause or a stop only holds the task (a voice pause), never stops it and never leaves it running.
-  So the model can hold; only the user's words let go or stop.
+  So the model can hold; only the user's words let go or stop. This machine's recognizer alone never stops either:
+  a stop it hears holds at once, and only the cloud transcript of the same sentence stops the task.
 * **An answer to the question on screen is decided from the user's words too** (``answer_of``, from the cloud
   transcript, with the user's switch on): a whole yes or no answers it, anything else answers nothing and the
   question stays open, listening, for the next sentence. The model's answer call goes through the same function.
@@ -128,6 +129,8 @@ NO_WORDS = frozenset({"no", "not", "don't", "dont", "never", "stop", "wait", "ho
 # gets some words right 18 to 20 times in 20 but others 2 in 20 ("Resume", 2026-12-19), so a missed go-on or stop goes
 # on to the cloud transcript; one misheard exactly as a stop sentence stops (accepted with the contract, 2026-12-21).
 CONTROL = (PAUSE, RESUME, STOP)
+STOP_HELD = "stop_held"  # what ``_decide`` says of a stop heard only on this machine: held until the cloud confirms it
+STOP_CONFIRMING = "Paused: checking that you said stop"
 # A new request said while a task runs waits (``_queued``) and starts when that task ends by itself (user's decision,
 # 2026-12-21); a stop, a failure or the cancel button drops it, and so do the user's words for that (``cancels_next``).
 QUEUED = "queued: it starts when this task ends"
@@ -1153,7 +1156,8 @@ class LiveVoice:
                 if self._overlap.checking:
                     self._cut_reply()
                 turn.keep_hold = sounds_like_a_hold(said)
-                if turn.local and await self._decide(turn, said, source="local"):
+                decided = await self._decide(turn, said, source="local") if turn.local else None
+                if decided is not None and decided != STOP_HELD:  # a local stop holds, and goes on to be confirmed
                     turn.spoken = True
                     await self._turn_done()  # its words stay here: not in the summary a later connection gets
                     return
@@ -1225,6 +1229,18 @@ class LiveVoice:
         command = control_of(words, self._hands.paused() and may_resume and not turn.playback_only)
         if command is None or command in turn.done or command in turn.intents:
             return None
+        if command == STOP and source == "local":
+            # This machine's recognizer alone never stops (a stop cannot be undone): it holds at once, and the cloud
+            # transcript of the same sentence stops the task if it says stop too. No transcript, or another sentence:
+            # the task stays held, and "继续" lets it go (2026-12-21).
+            if PAUSE not in turn.done and self._hands.pause():
+                turn.intents.append(PAUSE)
+                turn.done.append(PAUSE)
+                self._mark("live_intent", intent=PAUSE, turn=turn.n, done=True, text_len=0, heard_len=len(words),
+                           words=source, held=STOP)
+                self._emit(Event("voice_intent", {"intent": PAUSE, "text": "", "heard": words, "done": True,
+                                                  "note": STOP_CONFIRMING}))
+            return STOP_HELD
         done, note = await self._control(command)
         turn.intents.append(command)
         if done:

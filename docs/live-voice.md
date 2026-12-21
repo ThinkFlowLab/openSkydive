@@ -12,7 +12,9 @@ Every change to cloud voice is checked against this rule.
 - **The model's own pause, resume and stop calls go through the same function.** If your words agree, that is the
   decision ("already done" when the words made it first). If they do not, a resume does nothing, and a pause or a
   stop only holds the task, never stops it and never leaves it running. The model can hold; only your words let go
-  or stop.
+  or stop. A stop heard only by this machine's recognizer holds the task at once and goes on to the cloud: its
+  transcript of the same sentence stops the task if it says stop too; otherwise, or with no transcript, the task
+  stays held and "继续" lets it go.
 - **A task or a change (start_task, steer) is the model's call, in your words.** What runs is always what you said,
   never the model's text.
 - **An answer to a question on screen is decided by your words too** (`answer_of`, with Approve confirmations by

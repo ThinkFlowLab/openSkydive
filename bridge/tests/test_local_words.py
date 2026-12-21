@@ -107,13 +107,36 @@ async def test_a_short_go_on_with_no_voice_pause_still_goes_to_the_model():
     await app.session.close()
 
 
-async def test_a_short_cancel_while_a_task_runs_is_done_here():
+async def test_a_local_cancel_holds_at_once_and_the_cloud_transcript_stops_the_task():
+    # A stop cannot be undone: this machine's recognizer alone only holds; the transcript of the same sentence stops.
     app = App(spotter=FakeSpotter("取消"))
     await app.voice_on()
     await app.start()
     await spoken(app)
-    assert not app.session._running()  # an exact stop sentence: stopped by the user's words, no model asked
-    assert to_model(app) == []
+    assert app.session._running() and app.session._arbiter.holder == "voice"  # held at once, not stopped
+    assert ("speech_end",) in to_model(app)  # the sentence goes on to be confirmed
+    await app.backend.says(LiveEvent("heard", text="取消"), LiveEvent("turn_done"))
+    assert not app.session._running()
+    await app.session.close()
+
+
+async def test_a_local_cancel_the_transcript_does_not_confirm_leaves_the_task_held():
+    app = App(spotter=FakeSpotter("取消"))
+    await app.voice_on()
+    await app.start()
+    await spoken(app)
+    await app.backend.says(LiveEvent("heard", text="轻一点"), LiveEvent("turn_done"))
+    assert app.session._running() and app.session._arbiter.holder == "voice"  # held, not stopped
+    await app.session.close()
+
+
+async def test_a_local_cancel_with_no_transcript_stays_held():
+    app = App(spotter=FakeSpotter("取消"))
+    await app.voice_on()
+    await app.start()
+    await spoken(app)
+    await app.backend.says(LiveEvent("turn_done"))
+    assert app.session._running() and app.session._arbiter.holder == "voice"
     await app.session.close()
 
 
