@@ -617,7 +617,11 @@ function pillLine(state: OverlayState): PillLine {
     return state.phase === "confirm" ? { ...line, meta: state.handsNotice } : { ...line, title: state.handsNotice, meta: "" };
   }
   // The pill cannot be clicked while the bar lets clicks through: it offers no buttons, only the stop key.
-  if (state.hands !== null) return { title: HANDS_BUSY, meta: "", tag: "", buttons: [] };
+  if (state.hands !== null) return { title: HANDS_BUSY, meta: state.voiceAlert, tag: "", buttons: [] };
+  // What voice could not pass on stays in sight for a few seconds; the line keeps its buttons (Resume, Stop).
+  if (state.voiceAlert !== "") {
+    return state.phase === "confirm" ? { ...line, meta: state.voiceAlert } : { ...line, title: state.voiceAlert, meta: "" };
+  }
   return line;
 }
 

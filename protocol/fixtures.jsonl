@@ -67,3 +67,4 @@
 {"dir":"command","type":"voice_queue_cancel"}
 {"dir":"command","type":"set_live_voice","on":true,"voice_provider":"openai","voice_screen":true,"voice_screen_idle":true,"voice_answers":true}
 {"dir":"event","type":"live_voice","on":true,"connected":true,"spent_usd":0.0031,"reason":"","voice_provider":"openai"}
+{"dir":"event","type":"voice_alert","text":"Didn't get that request: say it again"}

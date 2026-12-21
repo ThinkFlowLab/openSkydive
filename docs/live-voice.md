@@ -179,7 +179,12 @@ desktop agent still uses its own model and sharing settings.
   limit) and nothing is reset or read again, so a "嗯" costs nothing. It becomes a full pause, which cuts the step
   under way at once, when what you said is a pause or a stop ("停", "等一下": the moment this machine's recognizer
   hears it, before the sentence ends), or when you touch the mouse or keyboard. The panel says "Holding…" meanwhile.
-  A change goes to the next step; a new request waits; anything else lets go. A plain "嗯" or "继续" said while only
+  A change goes to the next step; a new request waits; anything else lets go.
+- **A request is never dropped silently** (v8.1 test, 2026-12-21). Said as the task changed: the rest of a sentence
+  begun within 1.5 s of the one whose request just started a task goes to that task as the whole sentence; with
+  another task running a request is queued; with none it starts. A late transcript belongs to the sentence the model
+  heard, never to one still held on this machine. What cannot be passed on is shown on the bar for a few seconds
+  ("say it again"). "确定", "删除吧", "删吧" answer a question yes. A plain "嗯" or "继续" said while only
   this hold holds the task (no card open, no other pause) lets go here and never reaches the model. The Silero VAD model (`~/.cache/openskydive/voice/silero_vad.onnx` or `OPENSKYDIVE_VAD_MODEL`, read
   only) starts it, some 100-250 ms after you start (about 70 ms slower than loudness), so a click, a key, a knock or a
   fan never holds the hands: a hold stops the next click (a full pause cuts the one under way), and noise would do

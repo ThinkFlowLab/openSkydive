@@ -198,6 +198,10 @@ FOLLOWS_ZH = "接着上一个任务（{before}）：{now}"
 FOLLOWS_EN = 'After the last task ("{before}"): {now}'
 LOST_ZH = "没有转交：你说话时任务结束了。请再说一遍"
 LOST_EN = "not passed on: the task ended while you spoke. Say it again"
+SAY_AGAIN = "Didn't catch that request: say it again"  # a request or change with no words heard (``voice_alert``)
+# A sentence begun this soon after the one whose request started the running task is its rest (a breath split it):
+# that task gets the whole sentence (v8.1 test, turns 2 and 3).
+JOIN_GAP_S = 1.5
 STEER_NOT_TAKEN = "not taken: the task goes on as it was"
 SPOKEN_OVER = "the user spoke again"
 NOT_CAUGHT = "Didn't catch that"
@@ -206,8 +210,8 @@ ANSWERS_OFF = "approving by voice is off"
 # its buttons). Voice never sends the user to the mouse (user's rule).
 ANSWER_AGAIN = "say yes or no: the question is still open"
 # Whole-sentence answers, after fillers; a sentence with both, a question or anything else is no answer.
-YES_ZH = ("没问题", "可以", "允许", "同意", "确认", "批准", "好的", "好", "行", "是的", "是", "对")  # never "嗯": a backchannel allows nothing
-NO_ZH = ("不可以", "不允许", "不同意", "不要", "不行", "拒绝", "别", "不", "否")
+YES_ZH = ("没问题", "可以", "确定", "确定删除", "删吧", "删除吧", "删掉吧", "允许", "同意", "确认", "批准", "好的", "好", "行", "是的", "是", "对")  # never "嗯": a backchannel allows nothing
+NO_ZH = ("不删", "别删", "不可以", "不允许", "不同意", "不要", "不行", "拒绝", "别", "不", "否")
 YES_EN = ("go ahead", "do it", "yes", "yeah", "yep", "ok", "okay", "sure", "allow", "allow it", "approve", "fine",
           "alright", "all right")
 NO_EN = ("don't", "do not", "no", "nope", "deny", "not", "don't do it", "do not do it")
@@ -256,6 +260,12 @@ def joined(first: str, then: str) -> str:
     first = first.strip().rstrip("。.!！?？，,;；")
     cjk = bool(_SYLLABLE.search(first + then))
     return f"{first}{'，' if cjk else ', '}{then.strip()}"
+
+
+def whole(first: str, rest: str) -> str:
+    """One sentence a breath split in two, as if said in one go: "帮我把备忘录" + "里的会议记录发给张三"."""
+    first, rest = first.strip(), rest.strip()
+    return f"{first}{rest}" if _SYLLABLE.search(first + rest) else f"{first} {rest}"
 
 
 def follows(before: str, now: str) -> str:
@@ -423,6 +433,8 @@ class _Turn:
     keep_hold: bool = False  # it may have been a holding word, misheard: nothing done keeps the task paused
     answer_note: str = ""  # what came of the spoken answer to the question on screen (``_decide``)
     cut: bool = False  # a holding word was heard while it was said: the run was paused there and then
+    began: float = 0.0  # this machine's clock at its speech start and end
+    ended: float = 0.0
     called: bool = False  # the model made its one call for this sentence: any later call came after a tool result
     playback_only: bool = False  # a reply kept audible through an acknowledgement has no more authority
     progress: float = 0.0  # event-loop time the model last heard more of this sentence
@@ -610,6 +622,8 @@ class LiveVoice:
         # ``_start_queue_head`` start it; once a task begins (``forget``) the queue is that task's, for ``task_ended``.
         self._behind_start = False
         self._started_words = ""
+        self._began_words = ""  # the words of the task that began last (``held_at_start``)
+        self._started_by: tuple[int, float, str, int] | None = None  # (turn, its end, the user's words, task epoch)
         # A request on its way to start when the user said pause or stop: its task is held the moment it begins
         # (``held_at_start``), or ends as stopped (a stop said), as (its words, when, PAUSE or STOP).
         self._hold_start: tuple[str, float, str] | None = None
@@ -1007,10 +1021,12 @@ class LiveVoice:
             self._queued.clear()
         self._say_queue()
 
-    def _request(self, words: str, heard: str, submit: bool) -> None:
-        """A new task in the user's words goes to the app; one sent to start counts as starting until it begins."""
+    def _request(self, words: str, heard: str, submit: bool, by: "tuple[_Turn, str] | None" = None) -> None:
+        """A new task in the user's words goes to the app; one sent to start counts as starting until it begins.
+        ``by``: the sentence it was said in, and the user's own words, for a rest said right after (``JOIN_GAP_S``)."""
         self._emit(Event("voice_request", {"text": words, "heard": heard, "submit": submit}))
         if submit:
+            self._started_by = None if by is None else (by[0].n, by[0].ended, by[1], self._task_epoch)
             self._started_at, self._started_words = self._clock(), words
             if self._hold_start is not None and self._hold_start[0].strip() == words.strip():
                 self._hold_start = None  # asked for again after the stop: the user wants it now (review)
@@ -1035,6 +1051,10 @@ class LiveVoice:
         self._say_queue()
         return True
 
+    def _alert(self, text: str) -> None:
+        """What voice could not pass on, on the bar for a few seconds (the panel's note row went unseen, v8.1 test)."""
+        self._emit(Event("voice_alert", {"text": text}))
+
     def _drop_waiting(self, kind: str = PAUSE) -> None:
         """A pause or stop said while no task runs: queued requests go, with the user told (review of bc724b2e: one
         queued behind a request still starting started after the "停")."""
@@ -1054,6 +1074,7 @@ class LiveVoice:
         """A task begins (Session): PAUSE when it is the voice request the user said pause to before it began (it
         begins held), STOP when they cancelled it (it ends as it begins), else None. Only that request, and only
         within ``START_WAIT_S`` of the words: a task the user starts themselves is theirs."""
+        self._began_words = request.strip()  # which task runs: the rest of a sentence goes only to the one it began
         hold, self._hold_start = self._hold_start, None
         if hold is None or request.strip() != hold[0].strip() or self._clock() - hold[1] >= START_WAIT_S:
             return None
@@ -1137,7 +1158,7 @@ class LiveVoice:
             return
         self._last_speech = self._speech_started = self._checked = self._clock()
         self._turns += 1
-        self._turn = turn = _Turn(self._turns, task_epoch=self._task_epoch)
+        self._turn = turn = _Turn(self._turns, task_epoch=self._task_epoch, began=self._clock())
         turn.held = self._hands.soft_hold()  # first, before anything is connected or sent
         asked = self._hands.question() if self.answers else None
         turn.question = asked[0] if asked else ""
@@ -1294,6 +1315,7 @@ class LiveVoice:
         self._endpoint("")
         self._last_speech = self._clock()
         turn = self._turn
+        turn.ended = self._clock()
         self._mark("live_speech_end", turn=turn.n)
         if turn.withheld:
             turn.spoken = True
@@ -1701,12 +1723,21 @@ class LiveVoice:
                     self._pending[0].said_chars += len(event.text)
             case "heard":
                 # A committed transcript cannot belong to speech still being checked locally.
+                # Such a backend (Qwen, Gemini's ear) transcribes the oldest unanswered sentence: it is that one's even
+                # when the user has begun another (v8.1 test, turn 18 lost its words to turn 19, 0.08 s later).
                 if getattr(source, "transcribes_committed_audio_only", False):
-                    if not self._pending or self._pending[0] is not self._turn:
+                    if not self._pending:
+                        return
+                    if self._pending[0] is not self._turn:
+                        if event.text.strip():
+                            self._pending[0].heard.append(event.text.strip())
                         return
                 # What the user says now is the sentence being spoken; once it ended, a transcript is the oldest
                 # unanswered sentence's: a late one never joins the next sentence.
-                speaking = self._turn if self._turn is not None and not self._turn.spoken else None
+                # A sentence whose audio is still held here (``local``) has not reached the model: no transcript is
+                # its yet; one that comes is an older sentence's (v8.1 test, turn 18 lost its words to turn 19).
+                speaking = (self._turn if self._turn is not None and not self._turn.spoken and not self._turn.local
+                            else None)
                 turn = speaking or (self._pending[0] if self._pending else self._turn)
                 if turn is not None and event.text.strip():
                     turn.heard.append(event.text.strip())
@@ -1767,11 +1798,23 @@ class LiveVoice:
                # it is applied; a resume or an answer is not (the newer sentence may say otherwise).
                else SPOKEN_OVER if turn is not self._turn and name not in (STOP, PAUSE, START_TASK, STEER)
                else ANSWERS_OFF if name == ANSWER and not self.answers else "")
-        carried = (why == OTHER_TASK and name in TAKES_TEXT and turn is self._turn and not turn.playback_only
-                   and not turn.called and self._task_epoch == turn.task_epoch + 1 and not self._hands.running()
-                   and bool(self._hands.last_request()))  # "" after a stop: what was said then starts nothing
-        if carried:  # the task it was said in ended, and none has begun since: it is a new task now
-            why, name = "", START_TASK
+        # Said while the task changed (it ended, or another began): a request is never dropped silently (v8.1 test).
+        carried = rest = False
+        if why == OTHER_TASK and name in TAKES_TEXT and not turn.playback_only and not turn.called:
+            by = self._started_by
+            if (by is not None and by[0] == turn.n - 1 and self._task_epoch == by[3] + 1 and self._hands.running()
+                    and turn.began - by[1] <= JOIN_GAP_S and self._began_words == self._started_words.strip()):
+                # The rest of the sentence whose request just began (a breath split it): that task gets the whole of it
+                why, name, rest = "", STEER, True
+            elif self._hands.running():
+                if name == START_TASK:
+                    why = ""  # another task runs: it is queued behind it
+            else:
+                # The task it was said in ended, and none has begun since: it is a new task now. Also when the user
+                # has begun another sentence (turn 16). "" after a stop: what was said then starts nothing.
+                carried = self._task_epoch == turn.task_epoch + 1 and bool(self._hands.last_request())
+                if carried:
+                    why, name = "", START_TASK
         if turn is not None:
             turn.called = True
         if why:
@@ -1782,6 +1825,9 @@ class LiveVoice:
                 lost = LOST_ZH if _SYLLABLE.search(heard) else LOST_EN
                 self._emit(Event("voice_intent", {"intent": name, "text": heard, "heard": heard, "done": False,
                                                   "note": lost}))
+                self._alert(f"{lost}: “{heard}”")
+            elif why == OTHER_TASK and name in TAKES_TEXT:  # nothing heard of it either: still told
+                self._alert(SAY_AGAIN)
             await self._answer(event, f"ignored: {why}")
             return
         if name in CONTROL:
@@ -1805,8 +1851,16 @@ class LiveVoice:
             said = words  # judged by what the user said, before the line naming the task it follows
             if carried:
                 words = follows(self._hands.last_request(), words)
-            # Runs at once with the user's words, whatever the model wrote (user's decision, 2026-12-21).
-            done, note, submit = await self._apply(name, model_text, heard, words, said)
+            if rest and self._started_by is not None:  # the running task gets the whole sentence
+                words = whole(self._started_by[2], heard)
+            if name in TAKES_TEXT and self._stop_after(turn):
+                # A pause or stop said after it, in any sentence: nothing it asked for starts, changes a task or
+                # waits in the queue until the user goes on (review of the v8.2 fixes).
+                done, note, submit = False, STOPPED_AFTER, False
+                self._alert(f"{STOPPED_AFTER}: \u201c{heard}\u201d")
+            else:
+                # Runs at once with the user's words, whatever the model wrote (user's decision, 2026-12-21).
+                done, note, submit = await self._apply(name, model_text, heard, words, said)
             if name == START_TASK and done and note == "" and any(d[0] < turn.n for d in self._deferred):
                 done, note, submit = True, QUEUED, False  # an earlier sentence's request waits: in the order said
             if name == START_TASK and done and note != QUEUED and turn is not self._turn:
@@ -1817,7 +1871,7 @@ class LiveVoice:
                 elif self._starting():  # an earlier request is on its way: this one waits behind it
                     done, note, submit = True, QUEUED, False
                 elif self._turn is not None:
-                    self._deferred.append((turn.n, turn.task_epoch, words, heard))
+                    self._deferred.append((turn.n, self._task_epoch, words, heard))  # the task epoch now (carried)
                     note, submit = WAITS_FOR_NEXT, False
         turn.intents.append(name)
         if done:
@@ -1834,13 +1888,15 @@ class LiveVoice:
         elif name == START_TASK and done and note == WAITS_FOR_NEXT:
             pass  # ``_turn_done`` of the newer sentence starts it, or not
         elif name == START_TASK and done:
-            self._request(words, heard, submit)
+            self._request(words, heard, submit, by=(turn, said))
         if question is not None:
             await self._answer(event, CLARIFY.format(question=question), speak=True)
             return
         if note == QUEUED:
             await self._answer(event, QUEUED)
             return
+        if name in TAKES_TEXT and not done and note == NOT_CAUGHT and not heard:
+            self._alert(SAY_AGAIN)  # a request with no words heard: never only a note in the panel (v8.1 test)
         await self._answer(event, "started" if done and submit else f"not done: {note}" if not done else "shown to the user")
 
     async def _model_answer(self, turn: _Turn, event: LiveEvent) -> None:
@@ -1988,6 +2044,12 @@ class LiveVoice:
                 self._request(words, heard, True)
         self._start_queue_head()  # one stuck behind a request that never began goes once that one is given up
         self._mark("live_turn_done", turn=turn.n, intents=turn.intents, **_lengths(turn))
+
+    def _stop_after(self, turn: "_Turn") -> bool:
+        """Whether a later sentence said, or may have said, pause or stop: one that ended, or one heard but not yet
+        answered (its call comes after this one's)."""
+        later = [t for t in (*self._pending, self._turn) if t is not None and t.n > turn.n]
+        return self._stop_said > turn.n or any(self._stopped(t) for t in later)
 
     @staticmethod
     def _stopped(turn: "_Turn") -> bool:

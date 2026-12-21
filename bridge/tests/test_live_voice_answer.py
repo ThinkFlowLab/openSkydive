@@ -232,7 +232,7 @@ async def test_the_words_answer_even_when_the_model_says_the_opposite_or_nothing
 @pytest.mark.parametrize("words,allow", [("可以", True), ("行", True), ("好", True), ("是", True), ("不行", False), ("好的，可以", True), ("Yes, go ahead.", True), ("不要", False),
                                          ("no", False), ("嗯", None), ("可以吗？", None), ("可以，不要", None),
                                          ("让我想想", None), ("不要，别发", None), ("no, go ahead", None),
-                                         ("好了", None), ("行了", None), ("对了", None), ("对吧", None), ("可以吧", None),
+                                         ("好了", None), ("行了", None), ("删除吧", True), ("确定", True), ("确定删除", True), ("删吧", True), ("删掉吧", True), ("不删", False), ("对了", None), ("对吧", None), ("可以吧", None),
                                          ("yes 3", None)])
 def test_answer_of_is_the_one_decision(words, allow):
     from openskydive_bridge.live_voice import answer_of
@@ -271,4 +271,13 @@ async def test_the_gpt_live_ear_gets_the_switches_as_gemini_does():
                    voice_screen_idle=True)
     assert app.live.on and app.live.provider == "openai" and app.live.answers is True
     assert app.session._voice_screen and app.session._voice_screen_idle
+
+
+@pytest.mark.parametrize("said", ["删除吧", "确定", "确定删除", "删吧", "删掉吧"])
+async def test_v81_turn_10_a_plain_yes_to_the_delete_card_answers_it(said):
+    # v8.1 test, turn 10: a 3-character yes to the delete card was not taken (answer, done:false).
+    app = await asking()
+    await app.speak(said)
+    await app.backend.says(LiveEvent("turn_done"))
+    assert [e.fields["allow"] for e in app.of("voice_answer")] == [True]
     await app.session.close()

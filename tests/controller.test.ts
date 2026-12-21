@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseEvent, type AgentCommand, type AgentEvent } from "../src/core/protocol";
 import type { OverlayState, Sharing } from "../src/core/overlayState";
 import type { AgentTransport, EventListener } from "../src/transport/transport";
-import { Controller, NOTICE_MS } from "../src/ui/controller";
+import { Controller, NOTICE_MS, VOICE_ALERT_MS } from "../src/ui/controller";
 
 class RecordingTransport implements AgentTransport {
   sent: AgentCommand[] = [];
@@ -859,5 +859,35 @@ describe("cancelling the queued voice request", () => {
   it("sends voice_queue_cancel", () => {
     controller.handle({ type: "cancelVoiceQueue" });
     expect(transport.sent.at(-1)).toEqual({ type: "voice_queue_cancel" });
+  });
+});
+
+describe("the voice alert", () => {
+  const words = "Didn't get that request: say it again";
+  const voiceOn = (): void => transport.deliver({ type: "live_voice", on: true, connected: true, spent_usd: 0, reason: "" });
+
+  it("stays VOICE_ALERT_MS through other voice events, then goes", () => {
+    start();
+    voiceOn();
+    transport.deliver({ type: "voice_alert", text: words });
+    transport.deliver({ type: "voice_listening" });
+    voiceOn();
+    vi.advanceTimersByTime(VOICE_ALERT_MS - 1);
+    expect(last().voiceAlert).toBe(words);
+    vi.advanceTimersByTime(1);
+    expect(last().voiceAlert).toBe("");
+  });
+
+  it("gives a newer alert with the same words its own full time", () => {
+    start();
+    voiceOn();
+    transport.deliver({ type: "voice_alert", text: words });
+    vi.advanceTimersByTime(3_000);
+    transport.deliver({ type: "voice_alert", text: "Didn't get that change: say it again" });
+    transport.deliver({ type: "voice_alert", text: words });
+    vi.advanceTimersByTime(VOICE_ALERT_MS - 1);
+    expect(last().voiceAlert).toBe(words);
+    vi.advanceTimersByTime(1);
+    expect(last().voiceAlert).toBe("");
   });
 });
