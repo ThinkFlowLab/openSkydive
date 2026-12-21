@@ -22,9 +22,10 @@ Rules for the turn-based providers:
   in a reply to a frame, a note or a tool result. Others are dropped and logged.
 * **Words come from the user, not the model.** The text of a task or an instruction is the transcript of
   what the user said, never the model's own text. No transcript, or one too short to be an instruction
-  (``too_short``): no task and no instruction (the hands stay stopped). A task runs by itself only when the
-  model's text and the transcript say the same (``same_words``); otherwise the transcript waits in the input box
-  for the user to run. A resume needs a word for "go on" in the transcript (``asks_to_go_on``).
+  (``too_short``): no task and no instruction (the hands stay stopped). The model's own text decides nothing: a
+  spoken task or change runs with the transcript at once, never waits in the input box (the user's decision,
+  2026-12-21: voice never sends them to the mouse). A resume needs a word for "go on" in the transcript
+  (``asks_to_go_on``).
 * **A vague instruction gets a question, not an action.** A task or a change whose transcript names no thing to act on
   ("点它", "点那个按钮", "click it": ``which_one``) is not passed on, whatever the model made of it: the model is asked to
   say a short question aloud instead (``CLARIFY``), and a running task stays paused: the user's answer goes to the
@@ -52,7 +53,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import difflib
 import hashlib
 import json
 import logging
@@ -99,7 +99,6 @@ GO_ON_WORDS = ("继续", "接着", "恢复", "开始吧", "往下", "続け", "�
 NO_WORDS_CJK = ("不", "别", "没", "勿", "莫", "停", "等", "ない", "말", "안 ", "마")
 NO_WORDS = frozenset({"no", "not", "don't", "dont", "never", "stop", "wait", "hold", "pause", "cancel", "without",
                       "can't", "cannot", "won't", "shouldn't", "didn't", "doesn't", "isn't", "aren't", "nor"})
-SAME_WORDS_RATIO = 0.9  # the model's text and the transcript, normalized, must be this alike to run by itself
 # What a command told on this machine may do by itself: hold. Going on and cancelling change what the hands do, and
 # the local recognizer gets them right 18 to 20 times in 20 for some words but 2 in 20 for others ("Resume", 2026-12-19):
 # until it does better they go to the model, as any sentence, whose resume still needs a word for "go on".
@@ -194,59 +193,6 @@ def follows(before: str, now: str) -> str:
         return now
     zh = bool(_SYLLABLE.search(now))  # in the language of what the user says now
     return (FOLLOWS_ZH if zh else FOLLOWS_EN).format(before=before[:200], now=now.strip())
-
-
-def _plain(text: str) -> str:
-    return "".join(ch for ch in _normal(text) if ch.isalnum())
-
-
-_ZH_DIGITS = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
-_ZH_UNITS = {"十": 10, "百": 100, "千": 1000, "万": 10000}
-_ZH_NUMBER = re.compile("[零〇一二两三四五六七八九十百千万]+")
-
-
-def _zh_number(word: str) -> str:
-    """"一百二十三" → "123", "十二" → "12", "三" → "3"; a run it cannot read stays as it is."""
-    total = section = digit = 0
-    for ch in word:
-        if ch in _ZH_DIGITS:
-            digit = _ZH_DIGITS[ch]
-        elif ch == "万":
-            total, section, digit = (total + section + digit) * 10000, 0, 0
-        else:
-            section += (digit or 1) * _ZH_UNITS[ch]
-            digit = 0
-    if len(word) > 1 and all(ch in _ZH_DIGITS for ch in word):  # read digit by digit: "一二三" → "123"
-        return "".join(str(_ZH_DIGITS[ch]) for ch in word)
-    return str(total + section + digit)
-
-
-def _digits(text: str) -> str:
-    # Numbers said in words and written in digits are the same words ("算一下三加五", "算一下3加5", 2026-12-21).
-    text = re.sub(r"(\d+)([万千百])", lambda m: str(int(m.group(1)) * _ZH_UNITS[m.group(2)]), text)  # "3万" is 30000
-    return _ZH_NUMBER.sub(lambda m: _zh_number(m.group()), text)
-
-
-def same_words(model_text: str, heard: str) -> bool:
-    """Whether the model's text says what the user said, punctuation, case, width and Chinese numerals aside: nearly
-    the same, or the user's words in order with a few around them; not a part of it ("a" or "删" is in most
-    sentences)."""
-    said, wrote = _plain(_digits(heard)), _plain(_digits(model_text))
-    if re.findall(r"\d+", said) != re.findall(r"\d+", wrote):  # every number as said ("转100块" is not "转一千块")
-        return False
-    if not said or not wrote:
-        return False
-    # The model may put words before the user's ("算九加一" → "用计算器算9加1", real Mac 2026-12-21): what runs is the
-    # transcript, so it says the same when it ends with every word of it, in order, and they are half of it or more.
-    # Words after them ("open the calculator and email it") may be words the transcript lost: not the same.
-    if len(said) * 2 >= len(wrote) and wrote.endswith(said[-1]) and _in_order(said, wrote):
-        return True
-    return difflib.SequenceMatcher(None, said, wrote).ratio() >= SAME_WORDS_RATIO
-
-
-def _in_order(part: str, whole: str) -> bool:
-    rest = iter(whole)
-    return all(ch in rest for ch in part)
 
 
 def asks_to_go_on(heard: str) -> bool:
@@ -1375,7 +1321,7 @@ class LiveVoice:
 
     async def _apply(self, name: str, model_text: str, heard: str, words: str = "") -> tuple[bool, str, bool]:
         """(done, note, submit): what voice did. The words of a task or instruction are ``words`` (``heard``, or the
-        sentence it answers with it), never ``model_text``; the model's text is checked against ``heard``."""
+        sentence it answers with it), never ``model_text``, which decides nothing (it is only logged by length)."""
         words = words or heard
         h = self._hands
         if name == STOP:
@@ -1394,15 +1340,11 @@ class LiveVoice:
         if name == STEER:
             if not h.running():
                 return False, "no task is running: say it as a new task", False
-            if not same_words(model_text, heard):
-                return False, f"{NOT_CAUGHT}: say it again, or type it", False
             return (True, "", True) if await h.steer(words) else (False, STEER_NOT_TAKEN, False)
         if name == START_TASK:
             if h.running():
                 return False, "a task is running: stop it first", False
-            # Submitted as typed only when the model's words are the user's; else it waits in the box for Run.
-            submit = same_words(model_text, heard)
-            return True, "" if submit else "in the box: press Run if it is right", submit
+            return True, "", True  # the transcript runs as typed, whatever words the model put in its call
         return False, "unknown", False
 
     async def _answer(self, event: LiveEvent, result: str, speak: bool = False) -> None:

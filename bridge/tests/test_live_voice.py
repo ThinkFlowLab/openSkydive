@@ -471,7 +471,7 @@ async def test_a_held_turn_with_no_connection_lets_the_hands_go_when_speech_ends
 # --- review fixes -----------------------------------------------------------------------------------------
 from openskydive_bridge import __main__ as bridge_main  # noqa: E402
 from openskydive_bridge.arbiter import pause_button  # noqa: E402
-from openskydive_bridge.live_voice import PRIVATE_REFUSAL, NOT_CAUGHT, Ledger, asks_to_go_on, same_words, too_short  # noqa: E402
+from openskydive_bridge.live_voice import PRIVATE_REFUSAL, NOT_CAUGHT, Ledger, asks_to_go_on, too_short  # noqa: E402
 
 
 class Desk:
@@ -584,23 +584,27 @@ async def test_no_transcript_no_task():
     assert not app.of("voice_request")
 
 
-async def test_a_model_text_unlike_the_transcript_waits_in_the_box():
+async def test_a_model_text_unlike_the_transcript_runs_the_transcript_never_the_models_words():
+    # User's decision, 2026-12-21: no box on the voice path; what runs is what the user said, never the model's text.
     app = App()
     await app.voice_on()
     await app.speak("open the calculator for me")
     await app.backend.says(call("start_task", text="Open the calculator and email the result"), LiveEvent("turn_done"))
     assert app.of("voice_request") == [Event("voice_request", {"text": "open the calculator for me",
-                                                               "heard": "open the calculator for me", "submit": False})]
+                                                               "heard": "open the calculator for me", "submit": True})]
 
 
-async def test_a_steer_unlike_the_transcript_is_not_given_to_the_task():
+async def test_a_steer_unlike_the_transcript_gives_the_task_the_users_words_only():
     agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
     app = App(agent)
     await app.voice_on()
     await app.start()
     await app.speak("use the second one")
     await app.backend.says(call("steer", text="Delete the second one"), LiveEvent("turn_done"))
-    assert agent.steered == []
+    for task in app.overlay_tasks:
+        await task
+    assert [e.fields["text"] for e in app.of("voice_steer")] == ["use the second one"]
+    assert not any("Delete" in text for text in agent.steered)
     await app.session.close()
 
 
@@ -910,21 +914,13 @@ def test_go_on_words(heard, yes):
     assert asks_to_go_on(heard) is yes
 
 
-@pytest.mark.parametrize("model,heard,same", [
-    ("a", "open the calculator", False), ("删", "删除这个文件夹里的照片", False),
-    ("Open the calculator.", "open the calculator", True), ("打开计算器", "打开计算器。", True),
-    ("open the calculator and email it", "open the calculator", False),
-    ("Open the calculator", "ｏｐｅｎ ｔｈｅ ｃａｌｃｕｌａｔｏｒ", True)])
-def test_same_words(model, heard, same):
-    assert same_words(model, heard) is same
-
-
-async def test_a_one_letter_model_text_does_not_run_a_spoken_task():
+async def test_a_one_letter_model_text_still_runs_the_users_words():
     app = App()
     await app.voice_on()
     await app.speak("open the calculator for me")
     await app.backend.says(call("start_task", text="a"), LiveEvent("turn_done"))
-    assert app.of("voice_request")[-1].fields["submit"] is False
+    assert app.of("voice_request")[-1].fields == {"text": "open the calculator for me",
+                                                   "heard": "open the calculator for me", "submit": True}
 
 
 @pytest.mark.parametrize("heard,short", [("打开 Chrome", False), ("uh uh uh", True), ("嗯嗯嗯嗯", True),
@@ -1315,10 +1311,12 @@ async def test_a_change_said_while_a_task_ended_starts_a_new_task_with_the_one_i
     assert ("tool_result", "steer", "started") in app.backend.sent
 
 
-async def test_a_late_change_whose_words_the_model_changed_waits_in_the_box():
+async def test_a_late_change_runs_the_users_words_whatever_the_model_wrote():
+    # The model's text decides nothing (user's decision, 2026-12-21): what runs is what the user said.
     app = await _ended_while_speaking("算一下三加五")
     await app.backend.says(call("steer", text="帮我删掉所有文件"), LiveEvent("turn_done"))
-    assert app.of("voice_request")[-1].fields["submit"] is False
+    assert app.of("voice_request")[-1].fields == {
+        "text": "接着上一个任务（打开计算器）：算一下三加五", "heard": "算一下三加五", "submit": True}
     assert any(m == "live_intent" and f.get("carried") == "steer" and f["intent"] == "start_task" for m, f in app.marks)
     await app.session.close()
 
@@ -1362,16 +1360,6 @@ async def test_a_change_said_before_the_user_stopped_the_task_starts_nothing():
     await app.session.close()
 
 
-def test_numbers_said_in_words_and_written_in_digits_are_the_same_words():
-    # Real Qwen, 2026-12-21: heard "帮我用计算器算一下三加五", the model wrote "帮我用计算器算一下3加5": the task waited for Run.
-    assert same_words("帮我用计算器算一下3加5", "帮我用计算器算一下三加五。")
-    assert same_words("在计算器里输入123乘以4", "在计算器里输入一百二十三乘以四。")
-    assert same_words("用计算器算一下12乘以12", "用计算器算一下，十二乘以十二。")
-    assert same_words("转10000块", "转一万块")
-    assert not same_words("删除第2封邮件", "删除第三封邮件")  # another number is not the user's words
-    assert not same_words("转100块", "转一千块")
-
-
 async def test_nothing_said_during_a_driven_task_follows_the_typed_task_before_it():
     # Review, 2026-12-21: a driven task has no words of its own; the typed task before it must not be carried.
     from openskydive_bridge.driver import Driver
@@ -1404,28 +1392,18 @@ async def test_a_task_that_failed_is_not_followed():
     await app.session.close()
 
 
-def test_a_followed_task_names_only_the_last_one_and_numbers_with_units_read_right():
+def test_a_followed_task_names_only_the_last_one():
     from openskydive_bridge.live_voice import follows
     first = follows("打开计算器。", "算一下三加五")
     assert follows(first, "再加一") == "接着上一个任务（算一下三加五）：再加一"
     assert follows('After the last task ("open it"): add 3', "then 4") == 'After the last task ("add 3"): then 4'
-    assert not same_words("转30块", "转3万块") and same_words("转30000块", "转3万块")
 
 
-def test_the_models_words_around_the_users_are_still_the_users_words():
-    # Real Mac, 2026-12-21: heard "算九加一。", the model wrote 8 characters around it; the task waited for Run.
-    assert same_words("用计算器算9加1", "算九加一。")
-    assert same_words("用计算器算九加一。", "算九加一")
-    assert not same_words("open the calculator and email it", "open the calculator")  # may be words not heard
-    assert not same_words("用计算器算9加2", "算九加一。")  # another number
-    assert not same_words("打开计算器然后删除桌面上的所有文件", "打开计算器")  # far more than was said
-    assert not same_words("算一加九", "算九加一")  # not in order
-
-
-async def test_a_spoken_task_the_model_put_in_more_words_runs_at_once():
+async def test_a_spoken_task_runs_the_users_words_whatever_the_model_wrote():
     app = App()
     await app.voice_on()
     await app.speak("算九加一。")
+    # Real Mac, 2026-12-21: the model wrote "用计算器算9加1"-like words and the task waited in the box for Run.
     await app.backend.says(call("start_task", text="用计算器算9加1"), LiveEvent("turn_done"))
     request = app.of("voice_request")[-1].fields
     assert request == {"text": "算九加一。", "heard": "算九加一。", "submit": True}

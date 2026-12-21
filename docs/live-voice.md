@@ -111,8 +111,8 @@ desktop agent still uses its own model and sharing settings.
 | Stop | ends the running task |
 | Pause | holds the hands, as the pause button does |
 | Resume | lets go of a pause made by voice, and only when what you said has a word for "go on" (继续, 接着, continue, go on…); never of the pause button, a pause your hands made, a stop or an open question; no grace for input around it |
-| Steer | a follow-up to the running task, in your words (the transcript), only if the model's text says the same; the bridge hands it to the overlay (`voice_steer`), which sends it exactly as words typed while the task runs (`follow_up` with `"steer": true`): one at a time, a question held back meanwhile and withdrawn (answered no) once it is taken, kept with the task's changes for history and Retry. The hands stay held until the overlay has sent it and the agent took it; if the overlay does not send it within 3 s (another change is on its way, your hands have the desk), it was not taken, and the panel and the model are told so |
-| Start a task | your words go to the overlay, which submits them exactly as typed text when the model's text is nearly the same as them (90% alike, after width, case and punctuation); otherwise they wait in the input box for Run |
+| Steer | a follow-up to the running task, in your words (the transcript), whatever words the model put in its call; the bridge hands it to the overlay (`voice_steer`), which sends it exactly as words typed while the task runs (`follow_up` with `"steer": true`): one at a time, a question held back meanwhile and withdrawn (answered no) once it is taken, kept with the task's changes for history and Retry. The hands stay held until the overlay has sent it and the agent took it; if the overlay does not send it within 3 s (another change is on its way, your hands have the desk), it was not taken, and the panel and the model are told so |
+| Start a task | your words (the transcript, never the model's text) go to the overlay, which submits them at once exactly as typed text |
 | Answer a question, allow a step, pick a choice | **no**: there is no tool for it. Click on the screen |
 
 - **Only your voice asks.** The screen is untrusted. A tool call is taken only in the model's reply to a
@@ -152,12 +152,12 @@ desktop agent still uses its own model and sharing settings.
 - **Words come from you.** A task or an instruction is the transcript of what you said, never the model's text. No
   transcript, or one shorter than 4 Chinese characters (kana and hangul too) or 3 English words: nothing starts or
   changes ("Didn't catch that"); the hands stay stopped. In a mixed sentence a Latin word counts as two characters
-  ("打开 Chrome"); fillers ("uh", "嗯"), digits and punctuation count for nothing. A task runs by itself only when the
-  model's text says the same; numbers said in words and written in digits are the same ("三加五", "3加5"), but
-  every number must match.
+  ("打开 Chrome"); fillers ("uh", "嗯"), digits and punctuation count for nothing. The model's own text decides
+  nothing: a spoken task or change runs with your words at once and never waits in the input box. Known limit: if
+  the transcript lost the end of a sentence, the part that was heard runs.
 - **A sentence said as a task ends is not lost.** Said while a task ran, and the task ended by itself with its answer
   before the reply, a change or a task starts a new task with the one it followed
-  ("接着上一个任务（打开计算器）：算一下三加五"), as any spoken task does. If you stopped the task, it failed, or
+  ("接着上一个任务（打开计算器）：算一下三加五"), at once. If you stopped the task, it failed, or
   another one began meanwhile, nothing starts and the panel says your words were not passed on.
 - **A backchannel leaves the task as it was.** "嗯嗯", "好的" or "Mm-hmm" over an answer neither cuts it nor keeps
   the task held; one with a sound of a holding word in it ("我知道了": "知" is like "止") still keeps it held.

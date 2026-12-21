@@ -502,7 +502,7 @@ async def test_two_follow_up_changes_reach_the_running_task_once_in_either_order
 
 
 @pytest.mark.parametrize("case", ["missing", "different", "interrupted", "changed_task", "closed"])
-async def test_early_change_still_needs_matching_words_and_a_current_task(case):
+async def test_early_change_still_needs_words_and_a_current_task(case):
     from .test_live_voice import App, SLOW, Steerable
     from .test_local_words import FakeSpotter
 
@@ -533,7 +533,10 @@ async def test_early_change_still_needs_matching_words_and_a_current_task(case):
         await q.receive(dict(type="conversation.item.input_audio_transcription.completed", item_id="a",
                              transcript="换成别的文件" if case == "different" else change))
         await q.receive(done)
-        assert not agent.steered and not app.of("voice_steer")
+        if case == "different":  # the transcript is what goes on, whatever the model wrote (2026-12-21)
+            assert [e.fields["text"] for e in app.of("voice_steer")] == ["换成别的文件"]
+        else:
+            assert not agent.steered and not app.of("voice_steer")
     finally:
         await app.session.close()
 
