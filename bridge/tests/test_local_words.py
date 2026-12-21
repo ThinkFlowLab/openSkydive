@@ -136,7 +136,7 @@ async def test_a_go_on_while_only_speaking_holds_lets_go_here_and_never_reaches_
     await app.session.close()
 
 
-@pytest.mark.parametrize("said", ["嗯", "嗯嗯"])  # kept here as possibly short; "好", "ok" go to the model as they come
+@pytest.mark.parametrize("said", ["嗯", "嗯嗯", "好的", "哦哦"])  # backchannels (voice_overlap._ACK; "我知道了" has 知 for 止: held); a bare "好" is no backchannel (a yes)
 async def test_a_backchannel_while_only_speaking_holds_lets_go_here(said):
     # v7 Gemini run: "嗯" handed over held the task until the model's reply, which another sentence then spoke over.
     app = App(spotter=FakeSpotter(said))
