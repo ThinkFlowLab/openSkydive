@@ -124,6 +124,36 @@ class PictureRail(AgentRail):
         self._latest.forget()
 
 
+class HoldRail(AgentRail):
+    """No model call starts while the run is held: paused, stopped, or kept while the user speaks.
+
+    A pause that cuts a call under way gives the model that call's reply as a note ("Stopped: the user paused the
+    task ..."). Asked then, the model may answer with no tool call, and that answer ends the task while it is paused:
+    Resume then has nothing to go on with (Windows, 2026-12-21). So the model is asked only once nothing holds the
+    run (``Authorizer.admitted``). The wait is after each tool call as well as before each model call: openJiuwen
+    reads the steering queue at the top of an iteration, before ``before_model_call``, so an instruction given
+    during a pause reaches the first model call after it only if the wait ends before that read. A stop never lets
+    go here: the session cancels the run.
+    """
+
+    priority = 1000  # before the other rails: nothing they do for a model call should happen while it waits
+
+    def __init__(self, admitted):
+        super().__init__()
+        self._admitted = admitted  # () -> the run's wait until nothing holds it, or None where nothing can
+
+    async def _wait(self) -> None:
+        admitted = self._admitted()
+        if admitted is not None:
+            await admitted()
+
+    async def after_tool_call(self, ctx):
+        await self._wait()
+
+    async def before_model_call(self, ctx):
+        await self._wait()
+
+
 class SteeringRail(AgentRail):
     """Gives ``Steering`` the invoke's steering queue while the invoke runs, and tells it of each model call."""
 

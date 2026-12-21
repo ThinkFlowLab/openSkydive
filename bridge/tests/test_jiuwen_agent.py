@@ -262,6 +262,131 @@ async def test_a_run_after_a_stop_still_works(needs_computer_use):
         model.close()
 
 
+# ---- no model call while the run is held ---------------------------------------------------------
+
+from openskydive_bridge.arbiter import (  # noqa: E402
+    Arbiter, pause_button, resume_button, stop, voice_soft_hold,
+)
+
+
+class Held:
+    """As the bridge's Authorizer here: every step let through, the run held and let go by a real Arbiter."""
+
+    def __init__(self):
+        self.arbiter = Arbiter()
+        self.arbiter.begin(lambda kind, **fields: None)
+
+    async def __call__(self, title: str, code: str, **kwargs) -> str | None:
+        return None
+
+    async def held(self) -> str:
+        return await self.arbiter.held()
+
+    async def admitted(self) -> None:
+        await self.arbiter.admit()
+
+    @property
+    def holds(self) -> int:
+        return self.arbiter.epoch
+
+
+async def _until(condition, limit: float = 5.0) -> None:
+    ends = time.monotonic() + limit
+    while not condition():
+        assert time.monotonic() < ends, "timed out"
+        await asyncio.sleep(0.02)
+
+
+def _held_during_a_call(answer_after: str) -> tuple[ScriptedModel, Connection]:
+    """A model that reads the window, then answers; the read takes a second, so a hold lands while it runs."""
+    model = ScriptedModel([
+        tool_reply(("computer_use", {"title": "Read Notepad", "code": "app = computer.app('Notepad')\napp.read()"})),
+        text_reply(answer_after),
+    ])
+    return model, Connection(delay=1.0)
+
+
+async def test_a_pause_during_a_call_asks_the_model_nothing_until_resume(needs_computer_use):
+    """Windows, 2026-12-21 (w-default-pause-1): the pause cut the call, the model was asked at once with the
+    pause note as its reply, answered with no tool call, and the task ended done while paused."""
+    model, connection = _held_during_a_call("Typed it.")
+    agent, hold = _agent(model, connection), Held()
+    run = asyncio.create_task(agent.run("Type it", "h1", lambda kind, data: None, hold))
+    try:
+        await _until(lambda: connection.calls)
+        hold.arbiter.signal(pause_button("Paused"))
+        await asyncio.sleep(1.5)  # long past the cut call: a model call now would be made while paused
+        assert len(model.requests) == 1 and not run.done()
+        hold.arbiter.signal(resume_button())
+        assert await asyncio.wait_for(run, 5) == "Typed it."
+    finally:
+        run.cancel()
+        await agent.close()
+        model.close()
+    assert len(model.requests) == 2
+    tool = [m for m in _messages(model.requests[1]) if m["role"] == "tool"][-1]
+    assert "the user paused the task" in tool["content"]
+
+
+async def test_a_stop_during_a_call_asks_the_model_nothing_more(needs_computer_use):
+    model, connection = _held_during_a_call("Stopped.")
+    agent, hold = _agent(model, connection), Held()
+    run = asyncio.create_task(agent.run("Type it", "h2", lambda kind, data: None, hold))
+    try:
+        await _until(lambda: connection.calls)
+        hold.arbiter.signal(stop())
+        await asyncio.sleep(1.5)
+        assert len(model.requests) == 1 and not run.done()
+        started = time.monotonic()  # the session then cancels the run (Session._drive)
+        run.cancel()
+        await asyncio.gather(run, return_exceptions=True)
+        assert time.monotonic() - started < STOP_WITHIN
+    finally:
+        run.cancel()
+        await agent.close()
+        model.close()
+    assert len(model.requests) == 1
+
+
+async def test_while_the_user_speaks_no_model_call_starts(needs_computer_use):
+    """The hold kept while the user speaks (voice_soft_hold): the next model call waits until it is let go."""
+    model, connection = _held_during_a_call("Typed it.")
+    agent, hold = _agent(model, connection), Held()
+    run = asyncio.create_task(agent.run("Type it", "h3", lambda kind, data: None, hold))
+    try:
+        await _until(lambda: connection.calls)
+        hold.arbiter.signal(voice_soft_hold())
+        await asyncio.sleep(1.5)
+        assert len(model.requests) == 1 and not run.done()
+        assert hold.arbiter.let_go_of_speaking()
+        assert await asyncio.wait_for(run, 5) == "Typed it."
+    finally:
+        run.cancel()
+        await agent.close()
+        model.close()
+    assert len(model.requests) == 2
+
+
+async def test_a_new_instruction_during_a_pause_is_read_by_the_first_model_call_after_it(needs_computer_use):
+    model, connection = _held_during_a_call("Using 9 now.")
+    agent, hold = _agent(model, connection), Held()
+    run = asyncio.create_task(agent.run("Type 8", "h4", lambda kind, data: None, hold))
+    try:
+        await _until(lambda: connection.calls)
+        hold.arbiter.signal(pause_button("Paused"))
+        await asyncio.sleep(1.5)
+        assert agent.steer("Use 9 instead")
+        hold.arbiter.signal(resume_button())
+        assert await asyncio.wait_for(run, 5) == "Using 9 now."
+    finally:
+        run.cancel()
+        await agent.close()
+        model.close()
+    assert len(model.requests) == 2
+    steering = [m for m in _messages(model.requests[1]) if m["role"] == "user"][-1]
+    assert "Use 9 instead" in steering["content"]
+
+
 # ---- run_plan inside the agent ------------------------------------------------------------------
 
 from openskydive_bridge.run import sends_input  # noqa: E402
