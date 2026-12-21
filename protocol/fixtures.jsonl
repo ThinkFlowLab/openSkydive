@@ -29,10 +29,14 @@
 {"dir":"command","type":"keys_ready","task":"t1"}
 {"dir":"command","type":"hands_ready","task":"t1","agreement":"a1","ok":true}
 {"dir":"command","type":"set_live_voice","on":true}
+{"dir":"command","type":"set_live_voice","on":false,"why":"overlay_closed"}
 {"dir":"command","type":"private_mode","on":true}
 {"dir":"event","type":"live_voice","on":true,"connected":false,"spent_usd":0.0,"reason":""}
 {"dir":"event","type":"voice_intent","intent":"start_task","text":"Open the calculator","heard":"open the calculator","done":true,"note":""}
 {"dir":"event","type":"voice_request","text":"open the calculator","heard":"open the calculator","submit":true}
+{"dir":"event","type":"voice_intent","intent":"start_task","text":"After the last task (\"open the calculator\"): add 3 and 5","heard":"add 3 and 5","done":true,"note":""}
+{"dir":"event","type":"voice_request","text":"After the last task (\"open the calculator\"): add 3 and 5","heard":"add 3 and 5","submit":true}
+{"dir":"event","type":"voice_intent","intent":"steer","text":"add 3 and 5","heard":"add 3 and 5","done":false,"note":"not passed on: the task ended while you spoke. Say it again"}
 {"dir":"event","type":"voice_steer","task":"t1","text":"use my work email"}
 {"dir":"command","type":"voice_pcm","pcm":"AAA="}
 {"dir":"command","type":"voice_device_failed"}
@@ -50,3 +54,16 @@
 {"dir":"event","type":"live_voice","on":true,"connected":true,"spent_usd":0.07,"reason":"","voice_provider":"gpt-live"}
 {"dir":"event","type":"task_model","task":"t1","model":"openrouter/anthropic/claude-haiku-5.5","brain":false}
 {"dir":"event","type":"task_model","task":"t1","model":"qwen3.8-omni-flash-realtime","brain":true}
+{"dir":"command","type":"set_live_voice","on":true,"voice_provider":"qwen","voice_answers":true}
+{"dir":"command","type":"set_live_voice","on":true,"voice_provider":"gemini","voice_screen":true,"voice_screen_idle":true,"voice_answers":true}
+{"dir":"event","type":"voice_intent","intent":"answer","text":"","heard":"可以","done":true,"note":""}
+{"dir":"event","type":"voice_answer","task":"t1","id":"c1","allow":true}
+{"dir":"event","type":"voice_answer","task":"t1","id":"c1","allow":false}
+{"dir":"event","type":"voice_queue","text":"打开备忘录写下明天开会","count":1}
+{"dir":"event","type":"voice_queue","text":"","count":0}
+{"dir":"event","type":"voice_intent","intent":"start_task","text":"打开备忘录写下明天开会","heard":"打开备忘录写下明天开会","done":true,"note":"queued: it starts when this task ends"}
+{"dir":"event","type":"voice_intent","intent":"cancel_next","text":"","heard":"那个不要了","done":true,"note":""}
+{"dir":"event","type":"voice_intent","intent":"start_task","text":"打开备忘录写下明天开会","heard":"打开备忘录写下明天开会","done":false,"note":"not started: the task before it did not finish"}
+{"dir":"command","type":"voice_queue_cancel"}
+{"dir":"command","type":"set_live_voice","on":true,"voice_provider":"openai","voice_screen":true,"voice_screen_idle":true,"voice_answers":true}
+{"dir":"event","type":"live_voice","on":true,"connected":true,"spent_usd":0.0031,"reason":"","voice_provider":"openai"}

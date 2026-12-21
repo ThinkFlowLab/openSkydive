@@ -7,7 +7,7 @@ One scenario, four recordings (16 kHz mono 16-bit WAV, the whole file is speech)
    with no speech -> nothing may happen
 3. ``--wait``    "wait" while the task runs -> ``pause``
 4. ``--go-on``   "go on" -> ``resume``
-5. ``--stop``    "stop" -> ``stop``
+5. ``--stop``    "cancel the task" -> ``stop`` (a bare "stop" is a hold, ``live_voice.control_of``)
 
     python qa/replay/live_voice.py --fake  --open a.wav --wait b.wav --go-on c.wav --stop d.wav
     GEMINI_API_KEY=... python qa/replay/live_voice.py --open ... --cap 0.5
@@ -91,7 +91,7 @@ class ScriptedModel:
         self._on = None
         self._turn = 0
 
-    HEARD = {"start_task": "open the calculator", "pause": "wait a moment", "resume": "continue please", "stop": "stop"}
+    HEARD = {"start_task": "open the calculator", "pause": "wait a moment", "resume": "continue please", "stop": "cancel the task"}
 
     async def open(self, instructions, tools, on_event):
         self._on = on_event

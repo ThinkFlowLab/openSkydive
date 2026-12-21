@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from openskydive_bridge import live_gemini
+from openskydive_bridge import live_gemini, live_voice
 from openskydive_bridge.arbiter import user_input
 from openskydive_bridge.fake_agent import FakeAgent
 from openskydive_bridge.live_port import INTENTS, TOOLS, LiveEvent
@@ -226,8 +226,10 @@ async def test_a_spoken_steer_carries_what_the_user_said_to_the_running_task():
 
 # --- 2. the model can say no yes -----------------------------------------------------------------------
 def test_the_model_gets_no_tool_that_answers_allows_or_chooses():
-    assert tuple(t["name"] for t in TOOLS) == INTENTS
-    assert not {"answer", "allow", "confirm", "choose", "yes"} & set(INTENTS)
+    # By default. Only the user's own Settings switch adds "answer" (test_live_voice_answer.py).
+    assert tuple(t["name"] for t in TOOLS) == tuple(i for i in INTENTS if i != "answer")
+    assert not {"answer", "allow", "confirm", "choose", "yes"} & {t["name"] for t in TOOLS}
+    assert not {"allow", "confirm", "choose", "yes"} & set(INTENTS)
 
 
 async def test_an_answer_call_is_dropped_even_in_reply_to_speech():
@@ -236,7 +238,8 @@ async def test_an_answer_call_is_dropped_even_in_reply_to_speech():
     await app.speak("yes, send it")
     await app.backend.says(call("answer", allow=True), call("choose", target="Send"), LiveEvent("turn_done"))
     assert not app.of("voice_intent")
-    assert [s[2] for s in app.backend.sent if s[0] == "tool_result"] == ["ignored: unknown call"] * 2
+    assert [s[2] for s in app.backend.sent if s[0] == "tool_result"] == [
+        "ignored: approving by voice is off", "ignored: unknown call"]
 
 
 # --- 3. voice resumes only what voice or the pause button held ------------------------------------------
@@ -249,6 +252,7 @@ async def test_voice_does_not_resume_a_pause_your_hands_made():
     await app.backend.says(call("resume"), LiveEvent("turn_done"))
     assert app.session._arbiter.paused
     assert app.of("voice_intent")[0].fields["done"] is False
+    assert app.of("voice_intent")[0].fields["note"] == "paused by your mouse, keyboard or the pause button: press Resume"
     await app.session.close()
 
 
@@ -377,7 +381,7 @@ def test_the_setup_is_the_cheap_way_and_its_system_instruction_is_the_apps_own_t
     assert setup["realtimeInputConfig"] == {"automaticActivityDetection": {"disabled": True}}
     assert setup["generationConfig"]["mediaResolution"] == "MEDIA_RESOLUTION_LOW"
     assert setup["contextWindowCompression"]["triggerTokens"] == 8000
-    assert [f["name"] for f in setup["tools"][0]["functionDeclarations"]] == list(INTENTS)
+    assert [f["name"] for f in setup["tools"][0]["functionDeclarations"]] == [t["name"] for t in TOOLS]
     assert setup["systemInstruction"] == {"parts": [{"text": "be brief"}]}
     context = live_gemini.context_message("Task: none")["clientContent"]
     assert context["turnComplete"] is False and context["turns"][0]["parts"][0]["text"].startswith(live_gemini.CONTEXT_HEAD)
@@ -387,16 +391,6 @@ async def test_the_backend_reads_the_key_only_when_it_connects():
     backend = live_gemini.GeminiLive({})
     with pytest.raises(RuntimeError):
         await backend.open("x", TOOLS, None)
-
-
-# --- Gemini's messages as port events -------------------------------------------------------------------
-def test_server_messages_become_port_events():
-    message = {"toolCall": {"functionCalls": [{"id": "f1", "name": "pause", "args": {"why": "asked"}}]}}
-    assert live_gemini.events_of(message) == [LiveEvent("call", call_id="f1", name="pause", args={"why": "asked"})]
-    content = {"serverContent": {"inputTranscription": {"text": "wait"}, "outputTranscription": {"text": "OK"},
-                                 "turnComplete": True}}
-    assert [e.kind for e in live_gemini.events_of(content)] == ["heard", "said", "turn_done"]
-    assert live_gemini.events_of({"goAway": {"timeLeft": "50s"}})[0] == LiveEvent("going_away", reason="50s")
 
 
 def test_cost_prices_each_modality_and_the_undetailed_rest_as_text():
@@ -471,7 +465,7 @@ async def test_a_held_turn_with_no_connection_lets_the_hands_go_when_speech_ends
 # --- review fixes -----------------------------------------------------------------------------------------
 from openskydive_bridge import __main__ as bridge_main  # noqa: E402
 from openskydive_bridge.arbiter import pause_button  # noqa: E402
-from openskydive_bridge.live_voice import PRIVATE_REFUSAL, NOT_CAUGHT, Ledger, asks_to_go_on, same_words, too_short  # noqa: E402
+from openskydive_bridge.live_voice import PRIVATE_REFUSAL, NOT_CAUGHT, Ledger, asks_to_go_on, too_short  # noqa: E402
 
 
 class Desk:
@@ -584,27 +578,33 @@ async def test_no_transcript_no_task():
     assert not app.of("voice_request")
 
 
-async def test_a_model_text_unlike_the_transcript_waits_in_the_box():
+async def test_a_model_text_unlike_the_transcript_runs_the_transcript_never_the_models_words():
+    # User's decision, 2026-12-21: no box on the voice path; what runs is what the user said, never the model's text.
     app = App()
     await app.voice_on()
     await app.speak("open the calculator for me")
     await app.backend.says(call("start_task", text="Open the calculator and email the result"), LiveEvent("turn_done"))
     assert app.of("voice_request") == [Event("voice_request", {"text": "open the calculator for me",
-                                                               "heard": "open the calculator for me", "submit": False})]
+                                                               "heard": "open the calculator for me", "submit": True})]
 
 
-async def test_a_steer_unlike_the_transcript_is_not_given_to_the_task():
+async def test_a_steer_unlike_the_transcript_gives_the_task_the_users_words_only():
     agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
     app = App(agent)
     await app.voice_on()
     await app.start()
     await app.speak("use the second one")
     await app.backend.says(call("steer", text="Delete the second one"), LiveEvent("turn_done"))
-    assert agent.steered == []
+    for task in app.overlay_tasks:
+        await task
+    assert [e.fields["text"] for e in app.of("voice_steer")] == ["use the second one"]
+    assert not any("Delete" in text for text in agent.steered)
     await app.session.close()
 
 
-@pytest.mark.parametrize("heard,short", [("轻一点", True), ("停一下", True), ("ok", True), ("go on", True),
+# A real short command is long enough (audit V7, 2026-12-21): "保存", "save". "轻一点" (a near miss of "停一下") and "ok"
+# (a backchannel) are refused by their own checks in ``_apply`` (near_a_hold, _backchannel).
+@pytest.mark.parametrize("heard,short", [("保存", False), ("撤销", False), ("save", False), ("停", True), ("嗯", True),
                                          ("打开设置", False), ("open the settings", False), ("换成第二个", False)])
 def test_too_short_to_be_an_instruction(heard, short):
     assert too_short(heard) is short
@@ -655,6 +655,182 @@ async def test_a_reply_that_never_ends_closes_the_turn_and_lets_the_connection_g
             await asyncio.sleep(0.01)
     await app.backend.on_event(call("start_task", text="open the calculator"))
     assert not app.of("voice_request")
+
+
+class SlowLine(FakeBackend):
+    """A model on a slow line: it says when it has all of a sentence, and some speech may wait here to be sent."""
+
+    reports_committed = True
+    backlog_s = 0.0
+
+    def send_backlog_s(self):
+        return self.backlog_s
+
+
+async def wait_until(condition, limit=2.0):
+    async with asyncio.timeout(limit):
+        while not condition():
+            await asyncio.sleep(0.01)
+
+
+async def test_a_sentence_that_reaches_the_model_late_still_gets_its_reply():
+    app = App(backend=SlowLine)
+    app.live._reply_timeout_s = 0.1
+    await app.voice_on()
+    await app.speak()
+    for _ in range(4):  # 0.2 s past the reply timeout, the model is still taking the sentence in
+        await asyncio.sleep(0.05)
+        await app.backend.says(LiveEvent("progress", text="hearing"))
+    await app.backend.says(LiveEvent("progress", text="committed"), LiveEvent("heard", text="open the calculator"),
+                           call("start_task", text="open the calculator"))
+    assert not app.backend.closed and app.of("voice_request")
+    assert any(event == "live_committed" for event, _ in app.marks)
+
+
+async def test_once_the_model_has_the_sentence_the_reply_timeout_counts_from_there():
+    app = App(backend=SlowLine)
+    app.live._reply_timeout_s = 0.1
+    await app.voice_on()
+    await app.speak()
+    await asyncio.sleep(0.06)
+    await app.backend.says(LiveEvent("progress", text="committed"))
+    await asyncio.sleep(0.07)  # past the timeout from speech end, not from the commit
+    assert not app.backend.closed
+    await wait_until(lambda: app.backend.closed)
+    assert any(event == "live_no_reply" for event, _ in app.marks)
+
+
+async def test_a_sentence_that_never_arrives_lets_go_at_the_cap(monkeypatch):
+    monkeypatch.setattr(live_voice, "REPLY_CAP_S", 0.3)
+    app = App(backend=SlowLine)
+    app.live._reply_timeout_s = 0.1
+    await app.voice_on()
+    await app.speak()
+    app.backend.backlog_s = 0.5  # never sent on: the wait goes on, up to the cap
+    await wait_until(lambda: app.backend.closed, limit=1.0)
+    await app.backend.on_event(call("start_task", text="open the calculator"))
+    assert not app.of("voice_request")
+
+
+async def test_speech_backed_up_on_a_slow_line_is_logged_and_shown_once():
+    app = App(backend=SlowLine)
+    await app.voice_on()
+    await app.live.speech_start()
+    await app.live.audio(b"\0" * 3200)
+    app.backend.backlog_s = live_voice.SLOW_SEND_S + 0.5
+    await app.live.audio(b"\0" * 3200)
+    await app.live.audio(b"\0" * 3200)
+    notes = [e for e in app.of("live_voice") if e.fields["reason"] == live_voice.SLOW_NETWORK]
+    assert len(notes) == 1 and notes[0].fields["on"]
+    assert [f for event, f in app.marks if event == "live_slow_send"] == [{"turn": 1, "behind_s": 2.5}]
+    await app.session.close()
+
+
+async def test_a_commit_that_is_slow_to_come_back_shows_the_line_is_slow(monkeypatch):
+    monkeypatch.setattr(live_voice, "SLOW_SEND_S", 0.05)
+    app = App(backend=SlowLine)
+    app.live._reply_timeout_s = 0.3
+    await app.voice_on()
+    await app.speak()
+    await wait_until(lambda: any(event == "live_slow_send" for event, _ in app.marks))
+    assert any(e.fields["reason"] == live_voice.SLOW_NETWORK for e in app.of("live_voice"))
+    await app.session.close()
+
+
+async def test_a_model_that_does_not_report_commits_keeps_the_plain_reply_timeout():
+    app = App()  # FakeBackend: no progress, no backlog
+    app.live._reply_timeout_s = 0.05
+    await app.voice_on()
+    await app.speak()
+    await wait_until(lambda: app.backend.closed, limit=0.5)
+    assert not any(event == "live_slow_send" for event, _ in app.marks)
+
+
+async def kept_open(monkeypatch, backend=FakeBackend, idle=0.05):
+    monkeypatch.setattr(live_voice, "KEEP_TICK_S", 0.01)
+    app = App(backend=backend, idle=idle)
+    app.live.providers = {"qwen": app.live._factory}
+    app.live.keep_open = frozenset({"qwen"})
+    await app.voice_on(voice_provider="qwen")
+    await wait_until(lambda: app.live._backend is not None)
+    return app
+
+
+async def test_a_kept_open_connection_opens_with_voice_and_outlives_the_idle_close(monkeypatch):
+    app = await kept_open(monkeypatch)
+    first = app.backend
+    await asyncio.sleep(0.2)  # four idle closes' worth, and no sentence
+    assert app.live._backend is first and not first.closed and len(app.backends) == 1
+    assert not any(event == "live_idle_close" for event, _ in app.marks)
+    await app.session.close()
+
+
+async def test_a_dropped_kept_open_connection_is_reopened(monkeypatch):
+    app = await kept_open(monkeypatch)
+    monkeypatch.setattr(live_voice, "STEADY_S", 0.0)  # it lived long enough: reopened at once
+    first = app.backend
+    await first.says(LiveEvent("closed", reason="ConnectionClosedError"))
+    await wait_until(lambda: app.live._backend is not None and app.live._backend is not first)
+    assert len(app.backends) == 2
+    await app.session.close()
+
+
+async def test_a_connection_that_keeps_failing_is_retried_further_apart(monkeypatch):
+    class Unreachable(FakeBackend):
+        async def open(self, instructions, tools, on_event):
+            raise ConnectionError("TimeoutError")
+
+    monkeypatch.setattr(live_voice, "KEEP_TICK_S", 0.01)
+    waits = []
+    real_sleep = asyncio.sleep
+
+    async def sleep(seconds, *a):
+        if seconds >= 1.0:
+            waits.append(seconds)
+            seconds = 0
+        await real_sleep(seconds, *a)
+
+    monkeypatch.setattr(live_voice.asyncio, "sleep", sleep)
+    app = App(backend=Unreachable)
+    app.live.providers = {"qwen": app.live._factory}
+    app.live.keep_open = frozenset({"qwen"})
+    await app.voice_on(voice_provider="qwen")
+    await wait_until(lambda: len(waits) >= 6)
+    assert waits[:6] == [1.0, 2.0, 4.0, 8.0, 16.0, 30.0]
+    await app.send("set_live_voice", on=False)
+
+
+async def test_a_kept_open_connection_is_renewed_between_sentences_not_during_one(monkeypatch):
+    class Limited(FakeBackend):
+        renew_after_s = 0.1
+
+    app = await kept_open(monkeypatch, backend=Limited, idle=60)
+    first = app.backend
+    await app.live.speech_start()
+    await app.live.audio(b"\0" * 3200)
+    await asyncio.sleep(0.2)  # past the limit, mid-sentence: kept
+    assert app.live._backend is first and not first.closed
+    await app.live.speech_end()
+    await first.says(LiveEvent("turn_done"))
+    await wait_until(lambda: app.live._backend is not None and app.live._backend is not first)
+    assert first.closed and any(event == "live_renew" for event, _ in app.marks)
+    await app.session.close()
+
+
+async def test_turning_voice_off_closes_a_kept_open_connection_for_good(monkeypatch):
+    app = await kept_open(monkeypatch)
+    await app.send("set_live_voice", on=False)
+    await asyncio.sleep(0.1)
+    assert app.backend.closed and app.live._backend is None and len(app.backends) == 1
+    assert ("live_turned_off", {"reason": "", "why": "overlay"}) in app.marks
+
+
+async def test_a_provider_not_kept_open_still_connects_only_when_spoken_to(monkeypatch):
+    monkeypatch.setattr(live_voice, "KEEP_TICK_S", 0.01)
+    app = App()
+    await app.voice_on()
+    await asyncio.sleep(0.05)
+    assert not app.backends
 
 
 async def test_a_turn_that_would_pass_the_cap_is_not_started(tmp_path):
@@ -910,26 +1086,18 @@ def test_go_on_words(heard, yes):
     assert asks_to_go_on(heard) is yes
 
 
-@pytest.mark.parametrize("model,heard,same", [
-    ("a", "open the calculator", False), ("删", "删除这个文件夹里的照片", False),
-    ("Open the calculator.", "open the calculator", True), ("打开计算器", "打开计算器。", True),
-    ("open the calculator and email it", "open the calculator", False),
-    ("Open the calculator", "ｏｐｅｎ ｔｈｅ ｃａｌｃｕｌａｔｏｒ", True)])
-def test_same_words(model, heard, same):
-    assert same_words(model, heard) is same
-
-
-async def test_a_one_letter_model_text_does_not_run_a_spoken_task():
+async def test_a_one_letter_model_text_still_runs_the_users_words():
     app = App()
     await app.voice_on()
     await app.speak("open the calculator for me")
     await app.backend.says(call("start_task", text="a"), LiveEvent("turn_done"))
-    assert app.of("voice_request")[-1].fields["submit"] is False
+    assert app.of("voice_request")[-1].fields == {"text": "open the calculator for me",
+                                                   "heard": "open the calculator for me", "submit": True}
 
 
 @pytest.mark.parametrize("heard,short", [("打开 Chrome", False), ("uh uh uh", True), ("嗯嗯嗯嗯", True),
                                          ("“” 1 2 3", True), ("설정 열어", False), ("設定を開いて", False),
-                                         ("ｏｐｅｎ ｔｈｅ ｓｅｔｔｉｎｇｓ", False), ("Chrome", True)])
+                                         ("ｏｐｅｎ ｔｈｅ ｓｅｔｔｉｎｇｓ", False), ("Chrome", False)])
 def test_too_short_counts_what_carries_meaning(heard, short):
     assert too_short(heard) is short
 
@@ -1012,7 +1180,9 @@ async def test_a_late_reply_to_the_last_sentence_does_not_end_the_next_one():
     await app.session.close()
 
 
-async def test_a_late_reply_to_the_last_sentence_may_hold_but_not_steer_or_resume():
+async def test_a_late_reply_to_the_last_sentence_still_steers_but_never_resumes():
+    # v8.1 (2026-12-21): a change said before the next sentence is still the user's words: it is applied. A resume
+    # spoken over is not (the newer sentence may say otherwise).
     agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
     app = App(agent)
     await app.voice_on()
@@ -1020,9 +1190,67 @@ async def test_a_late_reply_to_the_last_sentence_may_hold_but_not_steer_or_resum
     await app.speak("use my work email please")
     await app.speak("what does that button say")
     await app.backend.says(call("steer", text="use my work email please"), LiveEvent("turn_done"))
-    assert agent.steered == []
-    assert ("tool_result", "steer", "ignored: the user spoke again") in app.backend.sent
+    for _ in range(200):
+        if agent.steered:
+            break
+        await asyncio.sleep(0.005)
+    assert agent.steered == ["use my work email please"]
     await app.backend.says(LiveEvent("turn_done"))
+    await app.session.close()
+
+
+async def test_a_resume_spoken_over_is_still_dropped():
+    app = App(Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW))
+    await app.voice_on()
+    await app.start()
+    assert app.session._voice_hands().pause()
+    await app.speak("继续")
+    await app.speak("what does that button say")
+    await app.backend.says(call("resume"), LiveEvent("turn_done"))
+    assert ("tool_result", "resume", "ignored: the user spoke again") in app.backend.sent
+    await app.session.close()
+
+
+async def test_a_request_split_by_a_breath_while_a_task_runs_is_queued():
+    # eu-ear run 154638, turn 5: a long request, the next sentence 0.2 s after it, its call after that: it was lost.
+    app = App(Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW))
+    await app.voice_on()
+    await app.start()
+    await app.speak("然后帮我打开备忘录新建一个笔记")
+    await app.live.speech_start()  # the user goes on talking
+    await app.backend.says(call("start_task", text="打开备忘录新建笔记"), LiveEvent("turn_done"))
+    assert app.of("voice_queue")[-1].fields["text"] == "然后帮我打开备忘录新建一个笔记"
+    await app.session.close()
+
+
+async def test_a_request_spoken_over_with_no_task_running_waits_and_a_stop_after_it_keeps_it_from_starting():
+    from .test_local_words import FakeSpotter
+    app = App()
+    await app.voice_on()
+    await app.speak("帮我打开备忘录新建一个笔记")
+    app.live._spotter = FakeSpotter("停")  # the next sentence is heard here as "停"
+    await app.live.speech_start()  # "停", still being said when the request's call comes
+    await app.live.audio(b"\0" * 3200)
+    await app.backend.says(call("start_task", text="打开备忘录"), LiveEvent("turn_done"))
+    assert not app.of("voice_request")  # not started while the user still speaks
+    await app.live.speech_end()
+    await asyncio.sleep(0.01)
+    assert not app.of("voice_request") and not app.session._running()
+    assert app.of("voice_intent")[-1].fields["note"] == "not started: you said stop after it"
+    await app.session.close()
+
+
+async def test_a_request_spoken_over_with_no_task_running_starts_when_the_next_sentence_ends():
+    app = App()
+    await app.voice_on()
+    await app.speak("帮我打开备忘录新建一个笔记")
+    await app.live.speech_start()
+    await app.live.audio(b"\0" * 3200)
+    await app.backend.says(call("start_task", text="打开备忘录"), LiveEvent("turn_done"))
+    assert not app.of("voice_request")
+    await app.live.speech_end()
+    await app.backend.says(LiveEvent("heard", text="写上明天开会"), LiveEvent("turn_done"))
+    assert [e.fields["text"] for e in app.of("voice_request")] == ["帮我打开备忘录新建一个笔记"]
     await app.session.close()
 
 
@@ -1258,15 +1486,18 @@ async def test_a_denied_microphone_on_windows_points_to_windows_settings(monkeyp
     await app.session.close()
 
 
-async def test_native_queue_overflow_fails_closed_and_drops_buffered_audio():
+async def test_native_queue_overflow_holds_the_task_and_drops_buffered_audio_but_keeps_voice_on():
+    # Was: voice turned off. A slow uplink fills the queue (2026-12-21), so that took voice away mid-sentence; now the
+    # same audio goes and the task is held, but the next sentence is still heard.
     app = App()
     await app.voice_on()
     await app.start()
     for _ in range(52):
         app.live.feed(tone(20))
     await asyncio.sleep(.01)
-    assert not app.live.on and app.live._frames.empty()
+    assert app.live.on and app.live._frames.empty()
     assert app.session._arbiter.paused and not app.backends
+    assert any(event == "live_input_behind" for event, _ in app.marks)
     await app.session.close()
 
 
@@ -1290,3 +1521,597 @@ async def test_device_waits_for_local_models_and_close_cancels_the_permission_re
     await asyncio.sleep(0)
     assert len(app.of("voice_ready")) == 1
     await app.session.close()
+
+
+# --- a sentence said while a task ran, answered after it ended ------------------------------------------
+class _Answers:
+    """An agent whose last model call was already under way when the user spoke: it ends when told, held or not."""
+
+    def __init__(self):
+        self.finish = asyncio.Event()
+
+    async def run(self, query, conversation_id, heard, authorize):
+        await self.finish.wait()
+        return "计算器已打开。"
+
+
+async def _ended_while_speaking(heard):
+    """A task that ends while the user says ``heard`` (real Mac, 2026-12-21: "打开计算器" was done before the reply)."""
+    agent = _Answers()
+    app = App(agent)
+    await app.voice_on()
+    await app.send("start", task="t1", text="打开计算器。", mode="act")
+    await app.speak(heard)
+    agent.finish.set()
+    for _ in range(100):
+        if not app.session._running():
+            break
+        await asyncio.sleep(0.02)
+    assert not app.session._running()
+    return app
+
+
+async def test_a_change_said_while_a_task_ended_starts_a_new_task_with_the_one_it_followed():
+    app = await _ended_while_speaking("算一下三加五")
+    await app.backend.says(call("steer", text="算一下三加五"), LiveEvent("turn_done"))
+    assert [e.fields for e in app.of("voice_request")] == [
+        {"text": "接着上一个任务（打开计算器）：算一下三加五", "heard": "算一下三加五", "submit": True}]
+    # Started at once: the user is not sent from voice to the mouse (user's rule, 2026-12-21).
+    assert ("tool_result", "steer", "started") in app.backend.sent
+
+
+async def test_a_late_change_runs_the_users_words_whatever_the_model_wrote():
+    # The model's text decides nothing (user's decision, 2026-12-21): what runs is what the user said.
+    app = await _ended_while_speaking("算一下三加五")
+    await app.backend.says(call("steer", text="帮我删掉所有文件"), LiveEvent("turn_done"))
+    assert app.of("voice_request")[-1].fields == {
+        "text": "接着上一个任务（打开计算器）：算一下三加五", "heard": "算一下三加五", "submit": True}
+    assert any(m == "live_intent" and f.get("carried") == "steer" and f["intent"] == "start_task" for m, f in app.marks)
+    await app.session.close()
+
+
+async def test_a_task_asked_for_while_the_last_one_ended_starts_too():
+    app = await _ended_while_speaking("add three and five")
+    await app.backend.says(call("start_task", text="add three and five"), LiveEvent("turn_done"))
+    assert app.of("voice_request")[-1].fields["text"] == 'After the last task ("打开计算器"): add three and five'
+    await app.session.close()
+
+
+async def test_a_change_is_never_carried_into_a_task_that_began_since_and_the_user_is_told():
+    app = await _ended_while_speaking("算一下三加五")
+    await app.send("start", task="t2", text="Export this report", mode="act")  # typed meanwhile
+    await app.backend.says(call("steer", text="算一下三加五"), LiveEvent("turn_done"))
+    assert not app.of("voice_request")
+    lost = app.of("voice_intent")[-1].fields
+    assert lost["done"] is False and lost["heard"] == "算一下三加五" and "再说一遍" in lost["note"]
+    assert ("tool_result", "steer", "ignored: said while another task ran") in app.backend.sent
+    await app.session.close()
+
+
+async def test_a_stop_said_as_the_task_ended_is_not_turned_into_anything():
+    app = await _ended_while_speaking("停")
+    await app.backend.says(call("stop"), LiveEvent("turn_done"))
+    assert not app.of("voice_request") and not app.of("voice_intent")
+    await app.session.close()
+
+
+async def test_a_change_said_before_the_user_stopped_the_task_starts_nothing():
+    agent = _Answers()
+    app = App(agent)
+    await app.voice_on()
+    await app.send("start", task="t1", text="打开计算器。", mode="act")
+    await app.speak("算一下三加五")
+    await app.send("stop", task="t1")
+    await asyncio.sleep(0.01)
+    assert not app.session._running()
+    await app.backend.says(call("steer", text="算一下三加五"), LiveEvent("turn_done"))
+    assert not app.of("voice_request") and app.of("voice_intent")[-1].fields["done"] is False
+    await app.session.close()
+
+
+async def test_nothing_said_during_a_driven_task_follows_the_typed_task_before_it():
+    # Review, 2026-12-21: a driven task has no words of its own; the typed task before it must not be carried.
+    from openskydive_bridge.driver import Driver
+    app = await _ended_while_speaking("先不说")
+    assert app.session._last_request == "打开计算器。"
+    app.session._conversations["t2"] = "c2"
+    await app.session._begin("t2", "drive", Driver(None))
+    assert app.session._last_request == "" and app.session._asked_for == ""
+    await app.session.close()
+
+
+async def test_a_task_that_failed_is_not_followed():
+    class Fails(_Answers):
+        async def run(self, query, conversation_id, heard, authorize):
+            await self.finish.wait()
+            raise RuntimeError("model down")
+
+    agent = Fails()
+    app = App(agent)
+    await app.voice_on()
+    await app.send("start", task="t1", text="打开计算器。", mode="act")
+    await app.speak("算一下三加五")
+    agent.finish.set()
+    for _ in range(100):
+        if not app.session._running():
+            break
+        await asyncio.sleep(0.02)
+    await app.backend.says(call("steer", text="算一下三加五"), LiveEvent("turn_done"))
+    assert not app.of("voice_request") and app.of("voice_intent")[-1].fields["done"] is False
+    await app.session.close()
+
+
+def test_a_followed_task_names_only_the_last_one():
+    from openskydive_bridge.live_voice import follows
+    first = follows("打开计算器。", "算一下三加五")
+    assert follows(first, "再加一") == "接着上一个任务（算一下三加五）：再加一"
+    assert follows('After the last task ("open it"): add 3', "then 4") == 'After the last task ("add 3"): then 4'
+
+
+async def test_a_spoken_task_runs_the_users_words_whatever_the_model_wrote():
+    app = App()
+    await app.voice_on()
+    await app.speak("算九加一。")
+    # Real Mac, 2026-12-21: the model wrote "用计算器算9加1"-like words and the task waited in the box for Run.
+    await app.backend.says(call("start_task", text="用计算器算9加1"), LiveEvent("turn_done"))
+    request = app.of("voice_request")[-1].fields
+    assert request == {"text": "算九加一。", "heard": "算九加一。", "submit": True}
+    await app.session.close()
+
+
+async def test_a_short_word_said_as_a_task_ended_starts_nothing():
+    # Review, 2026-12-21: the line naming the last task must not make "好的" long enough to be a task.
+    app = await _ended_while_speaking("好的")
+    await app.backend.says(call("steer", text="好的"), LiveEvent("turn_done"))
+    assert not app.of("voice_request")
+    await app.session.close()
+
+
+# --- a go-on or a stop is decided by the user's words, not by the model calling it ----------------------------------
+async def _paused_by_voice(heard, agent=None):
+    agent = agent or Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = App(agent)
+    await app.voice_on()
+    await app.start()
+    await app.speak("暂停一下")
+    await app.backend.says(call("pause"), LiveEvent("turn_done"))
+    assert app.session._arbiter.paused
+    await app.speak(heard)
+    return app
+
+
+async def test_a_spoken_go_on_resumes_a_voice_pause_though_the_model_only_talks():
+    # Linux pre-run, 2026-12-21: "好了，继续吧" got "好嘞，我这就继续…" and no resume call; the task waited 300 s.
+    app = await _paused_by_voice("好了，继续吧")
+    await app.backend.says(LiveEvent("said", text="好嘞，我这就继续"), LiveEvent("turn_done"))
+    assert not app.session._arbiter.paused
+    assert app.of("voice_intent")[-1].fields["intent"] == "resume" and app.of("voice_intent")[-1].fields["done"]
+    await app.session.close()
+
+
+@pytest.mark.parametrize("heard", ["不要继续", "别继续了", "继续了吗？", "要继续吗"])
+async def test_a_no_or_a_question_about_going_on_does_not_resume(heard):
+    app = await _paused_by_voice(heard)
+    await app.backend.says(LiveEvent("said", text="好的"), LiveEvent("turn_done"))
+    assert app.session._arbiter.paused
+    await app.session.close()
+
+
+async def test_a_spoken_go_on_never_lets_go_of_a_pause_your_hands_made():
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = App(agent)
+    await app.voice_on()
+    await app.start()
+    await app.send("pause", task="t1")  # the pause button: not voice's to undo
+    await app.speak("继续")
+    await app.backend.says(LiveEvent("turn_done"))
+    assert app.session._arbiter.paused
+    await app.session.close()
+
+
+async def test_an_exact_stop_sentence_stops_the_task_though_the_model_only_talks():
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = App(agent)
+    await app.voice_on()
+    await app.start()
+    await app.speak("取消任务")
+    await app.backend.says(LiveEvent("said", text="好的"), LiveEvent("turn_done"))
+    assert not app.session._running()
+    assert app.of("voice_intent")[-1].fields["intent"] == "stop"
+    await app.session.close()
+
+
+async def test_a_models_stop_the_words_do_not_say_only_holds_the_task():
+    # One decider (control_of): the model can hold, only the user's words stop. "算了不要了" is no exact stop sentence.
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = App(agent)
+    await app.voice_on()
+    await app.start()
+    await app.speak("算了不要了")
+    await app.backend.says(call("stop"), LiveEvent("turn_done"))
+    assert app.session._running() and app.session._arbiter.holder == "voice"  # held, not stopped, not left running
+    assert ("tool_result", "stop", "held, not stopped: the user's words were no stop") in app.backend.sent
+    await app.session.close()
+
+
+async def test_a_models_resume_the_words_do_not_say_resumes_nothing():
+    app = await _paused_by_voice("好的")
+    await app.backend.says(call("resume"), LiveEvent("turn_done"))
+    assert app.session._arbiter.paused
+    assert app.of("voice_intent")[-1].fields["done"] is False
+    await app.session.close()
+
+
+@pytest.mark.parametrize("words,paused,intent", [
+    ("取消", False, "stop"), ("cancel the task", True, "stop"), ("停一下", False, "pause"), ("stop", False, "pause"),
+    ("好了，继续吧", True, "resume"), ("好了，继续吧", False, None), ("不要继续", True, None), ("继续了吗？", True, None),
+    ("打开计算器", False, None)])
+def test_control_of_is_the_one_decision(words, paused, intent):
+    from openskydive_bridge.live_voice import control_of
+    assert control_of(words, paused) == intent
+
+
+async def test_a_sentence_spoken_over_cannot_let_go_through_a_models_pause():
+    # Review, 2026-12-21: an older sentence ("继续") answered by a pause call may hold, never resume in between.
+    app = await _paused_by_voice("继续吧")
+    assert app.live._pending[0] is app.live._turn
+    await app.live.speech_start()  # spoken over before the reply came
+    await app.backend.says(call("pause"))
+    assert "resume" not in [e.fields["intent"] for e in app.of("voice_intent")]
+    assert app.session._arbiter.paused
+    await app.session.close()
+
+
+async def test_a_failed_recognition_decides_nothing():
+    app = await _paused_by_voice("继续")
+    turn = app.live._turn
+    turn.withheld = True
+    assert await app.live._decide(turn, "继续", source="transcript") is None
+    assert app.session._arbiter.paused
+    await app.session.close()
+
+
+# --- a new request said while a task runs waits, and starts when the task ends by itself ------------------------------
+async def _queued(agent, said="然后帮我打开备忘录写下明天开会"):
+    app = App(agent)
+    await app.voice_on()
+    await app.start()
+    await app.speak(said)
+    await app.backend.says(call("start_task", text="打开备忘录"), LiveEvent("turn_done"))
+    return app
+
+
+async def test_a_new_request_said_while_a_task_runs_waits_and_runs_after_done():
+    agent = _Answers()
+    app = await _queued(agent)
+    assert not app.of("voice_request")  # not now: the task runs
+    assert app.of("voice_queue")[-1].fields == {"text": "然后帮我打开备忘录写下明天开会", "count": 1}
+    assert ("tool_result", "start_task", "queued: it starts when this task ends") in app.backend.sent
+    agent.finish.set()
+    for _ in range(50):
+        if app.of("voice_request"):
+            break
+        await asyncio.sleep(0.01)
+    assert app.of("voice_request")[-1].fields == {"text": "然后帮我打开备忘录写下明天开会",
+                                                   "heard": "然后帮我打开备忘录写下明天开会", "submit": True}
+    assert app.of("voice_queue")[-1].fields == {"text": "", "count": 0}
+    await app.session.close()
+
+
+async def test_a_change_said_while_a_task_runs_still_steers():
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = App(agent)
+    await app.voice_on()
+    await app.start()
+    await app.speak("改成第二个文件")
+    await app.backend.says(call("steer", text="改成第二个文件"), LiveEvent("turn_done"))
+    assert [e.fields["text"] for e in app.of("voice_steer")] == ["改成第二个文件"]
+    assert not app.of("voice_queue")
+    await app.session.close()
+
+
+async def test_a_stop_drops_the_queued_request_and_says_so():
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = await _queued(agent)
+    await app.speak("取消任务")
+    await app.backend.says(LiveEvent("turn_done"))
+    for _ in range(50):
+        if app.of("voice_queue")[-1].fields["count"] == 0:
+            break
+        await asyncio.sleep(0.01)
+    assert not app.of("voice_request")
+    assert app.of("voice_queue")[-1].fields["count"] == 0
+    assert [e.fields["note"] for e in app.of("voice_intent")][-2:] == ["not started: the task before it did not finish", ""]
+    await app.session.close()
+
+
+@pytest.mark.parametrize("said", ["那个不要了", "算了", "never mind"])
+async def test_the_users_words_drop_the_queued_request(said):
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = await _queued(agent)
+    try:
+        await app.speak(said)
+        await app.backend.says(LiveEvent("turn_done"))
+        assert app.of("voice_queue")[-1].fields["count"] == 0 and app.session._running()  # the task goes on
+        assert app.of("voice_intent")[-1].fields["intent"] == "cancel_next"
+    finally:
+        await app.session.close()
+
+
+async def test_the_cancel_button_drops_the_queued_request():
+    app = await _queued(Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW))
+    try:
+        await app.send("voice_queue_cancel")
+        assert app.of("voice_queue")[-1].fields["count"] == 0
+    finally:
+        await app.session.close()
+
+
+@pytest.mark.parametrize("said", ["这个不做了", "这个别做了"])
+async def test_words_for_this_task_stop_it_and_never_only_drop_the_queue(said):
+    app = await _queued(Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW))
+    try:
+        await app.speak(said)
+        await app.backend.says(LiveEvent("turn_done"))
+        assert "cancel_next" not in [e.fields["intent"] for e in app.of("voice_intent")]
+    finally:
+        await app.session.close()
+
+
+class _Fails:
+    def __init__(self):
+        self.finish = asyncio.Event()
+
+    async def run(self, query, conversation_id, heard, authorize):
+        await self.finish.wait()
+        raise RuntimeError("the model failed")
+
+
+async def test_a_failed_task_drops_the_queued_request_and_says_so():
+    agent = _Fails()
+    app = await _queued(agent)
+    try:
+        agent.finish.set()
+        for _ in range(50):
+            if app.of("voice_queue")[-1].fields["count"] == 0:
+                break
+            await asyncio.sleep(0.01)
+        assert not app.of("voice_request") and app.of("voice_queue")[-1].fields["count"] == 0
+        assert app.of("voice_intent")[-1].fields["note"] == "not started: the task before it did not finish"
+    finally:
+        await app.session.close()
+
+
+async def test_typing_a_new_task_drops_the_queued_request():
+    app = await _queued(Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW))
+    try:
+        await app.send("start", task="t2", text="打开设置", mode="act")
+        assert app.of("voice_queue")[-1].fields["count"] == 0 and not app.of("voice_request")
+    finally:
+        await app.session.close()
+
+
+@pytest.mark.parametrize("said", ["保存", "撤销", "save"])
+async def test_a_real_short_change_runs(said):
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = App(agent)
+    await app.voice_on()
+    await app.start()
+    await app.speak(said)
+    await app.backend.says(call("steer", text=said), LiveEvent("turn_done"))
+    for task in app.overlay_tasks:
+        await task
+    assert [e.fields["text"] for e in app.of("voice_steer")] == [said]
+    await app.session.close()
+
+
+@pytest.mark.parametrize("said", ["打开设置", "算九加一"])
+async def test_a_short_sentence_that_is_no_hold_leaves_the_task_going(said):
+    # audit V6: being short used to keep the task paused when nothing came of the sentence
+    app = App()
+    await app.voice_on()
+    await app.start()
+    await app.speak(said)
+    await app.backend.says(LiveEvent("said", text="好的"), LiveEvent("turn_done"))
+    assert not app.session._arbiter.paused
+    await app.session.close()
+
+
+@pytest.mark.parametrize("said", ["ok", "好的", "thanks"])
+async def test_a_backchannel_is_no_instruction(said):
+    app = App()
+    await app.voice_on()
+    await app.speak(said)
+    await app.backend.says(call("start_task", text="Email the file"), LiveEvent("turn_done"))
+    assert not app.of("voice_request")
+
+
+async def test_hands_on_the_desk_during_a_voice_hold_say_which_pause_it_is_and_continue_tells_how_to_go_on():
+    # audit H/S5, 2026-12-21: the voice hold became your hands' pause and "继续" did nothing, unexplained.
+    app, desk = with_desk()
+    await app.voice_on()
+    await app.start()
+    await app.speak("hmm")
+    desk.active = True
+    async with asyncio.timeout(2):
+        while app.session._arbiter.holder != "user_input":
+            await asyncio.sleep(0.005)
+    desk.active = False
+    await app.backend.says(LiveEvent("turn_done"))
+    paused = [e.fields["reason"] for e in app.of("paused")]
+    assert paused[-1] == "Paused: you used the mouse or keyboard while voice held the task. Press Resume"
+    await app.speak("继续")
+    await app.backend.says(LiveEvent("turn_done"))
+    assert app.session._arbiter.holder == "user_input"  # still yours: only Resume
+
+
+async def test_an_idle_kept_open_connection_is_told_it_is_still_wanted(monkeypatch):
+    class Pinged(FakeBackend):
+        keep_alive_s = 0.05
+
+        async def keep_alive(self):
+            self.sent.append(("keep_alive",))
+
+    app = await kept_open(monkeypatch, backend=Pinged, idle=60)
+    await wait_until(lambda: app.backend.sent.count(("keep_alive",)) >= 2)
+    await app.live.speech_start()
+    await app.live.audio(b"\0" * 3200)
+    before = app.backend.sent.count(("keep_alive",))
+    await asyncio.sleep(0.15)  # a sentence is open: nothing is sent into it
+    assert app.backend.sent.count(("keep_alive",)) == before
+    await app.session.close()
+
+
+async def test_a_send_stuck_on_a_slow_line_never_turns_voice_off():
+    # 2026-12-21 (v6, pid 76211): a send waited on a slow uplink, the 1 s input queue filled, and voice turned off
+    # mid-sentence. Now that sentence's cloud audio is dropped, the bar says the line is slow, and voice stays on.
+    import base64
+
+    stuck = asyncio.Event()
+
+    class Stalled(FakeBackend):
+        async def audio(self, pcm):
+            stuck.set()
+            await asyncio.Future()  # the uplink never drains
+
+        async def close(self):
+            self.closed = True
+
+    app = App(detector=SpeechDetector(end_ms=100), backend=Stalled)
+    await app.voice_on()
+    await app.start()
+    frames = [tone(20)] * 120 + [silence(20)] * 20  # 2.4 s of speech, then its end
+    for chunk in frames:
+        await app.send("voice_pcm", pcm=base64.b64encode(chunk).decode())
+        await asyncio.sleep(0)
+    assert stuck.is_set()
+    assert app.live.on and not [e for e in app.of("live_voice") if not e.fields["on"]]
+    assert any(e.fields["reason"] == live_voice.SLOW_NETWORK for e in app.of("live_voice"))
+    behind = [f for event, f in app.marks if event == "live_input_behind"]
+    assert behind and behind[0]["connected"]
+    assert not any(event == "live_turned_off" for event, _ in app.marks)
+    async with asyncio.timeout(1):  # the stuck connection went, freeing the pump; nothing of that sentence acts
+        while not app.backends[0].closed:
+            await asyncio.sleep(0.01)
+    assert not app.of("voice_request") and app.session._arbiter.paused
+    # The next sentence is heard again, on a new connection.
+    for chunk in [tone(20)] * 10:
+        await app.send("voice_pcm", pcm=base64.b64encode(chunk).decode())
+        await asyncio.sleep(0)
+    assert app.live.on
+    await app.session.close()
+
+
+# A Gemini replay (2026-12-21): two common Chinese controls were missed, for every backend.
+@pytest.mark.parametrize("words, paused, intent", [
+    ("取消这个任务。", True, "stop"), ("取消这个任务", False, "stop"), ("Cancel the task.", True, "stop"),
+    ("好了，没问题了，你继续做吧。", True, "resume"), ("Okay, go on.", True, "resume"),
+    ("没问题，不要继续", True, None), ("没事", True, None),
+    # the agreeing phrase counts only where it ends a clause (review, 2026-12-21)
+    ("没事情要继续", True, None), ("没事做就继续", True, None), ("不错过继续", True, None),
+    ("没问题了，你继续做吧", True, "resume"), ("没事，继续", True, "resume")])
+def test_common_controls_are_caught(words, paused, intent):
+    from openskydive_bridge.live_voice import control_of
+    assert control_of(words, paused) == intent
+
+
+# Review of eb2f20c9: a stop said in ANY sentence after the request keeps it from starting, and a local "取消" or "停"
+# with no task running (nothing decided, no transcript) counts.
+async def test_a_stop_in_a_middle_sentence_keeps_a_spoken_over_request_from_starting():
+    from .test_local_words import FakeSpotter
+    app = App()
+    await app.voice_on()
+    await app.speak("帮我打开浏览器搜索天气")  # turn 1: its reply has not come
+    app.live._spotter = FakeSpotter("等一下")
+    await app.speak()  # turn 2: "等一下", decided here
+    app.live._spotter = None
+    await app.live.speech_start()  # turn 3, still being said when turn 1's call comes
+    await app.live.audio(b"\0" * 3200)
+    await app.backend.says(call("start_task", text="打开浏览器"), LiveEvent("turn_done"))
+    await app.live.speech_end()
+    await app.backend.says(LiveEvent("heard", text="写上明天开会"), LiveEvent("turn_done"))
+    await asyncio.sleep(0.01)
+    assert not app.of("voice_request") and not app.session._running()
+    await app.session.close()
+
+
+async def test_a_local_cancel_with_no_transcript_keeps_a_spoken_over_request_from_starting():
+    from .test_local_words import FakeSpotter
+    app = App()
+    app.live._reply_timeout_s = 0.01
+    await app.voice_on()
+    await app.speak("帮我打开备忘录新建一个笔记")
+    app.live._spotter = FakeSpotter("取消")
+    await app.live.speech_start()
+    await app.live.audio(b"\0" * 3200)
+    await app.backend.says(call("start_task", text="打开备忘录"), LiveEvent("turn_done"))
+    await app.live.speech_end()  # no transcript of "取消" ever comes
+    await asyncio.sleep(0.1)
+    assert not app.of("voice_request") and not app.session._running()
+    await app.session.close()
+
+
+# v8.1: a request that fires while another is on its way to start (sent, its task not begun yet) waits behind it,
+# in the order the sentences were said; never two tasks started at once.
+async def test_two_requests_said_one_after_the_other_start_in_order_never_both():
+    app = App()
+    await app.voice_on()
+    await app.speak("帮我打开备忘录新建一个笔记")  # turn 1: its reply has not come
+    await app.live.speech_start()  # turn 2, still being said when turn 1's call comes
+    await app.live.audio(b"\0" * 3200)
+    await app.backend.says(call("start_task", text="打开备忘录"), LiveEvent("turn_done"))
+    await app.backend.says(LiveEvent("heard", text="然后打开计算器算一下九加一"))
+    await app.live.speech_end()
+    await app.backend.says(call("start_task", text="打开计算器"), LiveEvent("turn_done"))
+    assert [e.fields["text"] for e in app.of("voice_request")] == ["帮我打开备忘录新建一个笔记"]
+    assert app.of("voice_queue")[-1].fields["text"] == "然后打开计算器算一下九加一"
+    await app.session.close()
+
+
+async def test_a_request_while_another_is_starting_is_queued():
+    app = App()
+    await app.voice_on()
+    await app.speak("帮我打开备忘录新建一个笔记")
+    await app.backend.says(call("start_task", text="打开备忘录"), LiveEvent("turn_done"))
+    assert len(app.of("voice_request")) == 1  # sent; the app has not begun it yet
+    await app.speak("然后打开计算器算一下九加一")
+    await app.backend.says(call("start_task", text="打开计算器"), LiveEvent("turn_done"))
+    assert len(app.of("voice_request")) == 1
+    assert app.of("voice_queue")[-1].fields["text"] == "然后打开计算器算一下九加一"
+    await app.session.close()
+
+
+async def test_a_turn_logs_the_lengths_of_what_was_heard_and_said_never_the_words():
+    # A reply spoken with no call, or a sentence never transcribed, must be readable from the log (v7, 2026-12-21).
+    app = App()
+    await app.voice_on()
+    await app.speak()
+    await app.backend.says(LiveEvent("heard", text="mm"), LiveEvent("said", text="Sure, carrying on."),
+                           LiveEvent("audio", data=b"\0" * 48000), LiveEvent("turn_done"))
+    done = [f for event, f in app.marks if event == "live_turn_done"]
+    assert done and done[-1]["heard_len"] == 2 and done[-1]["said_len"] == 18 and done[-1]["reply_s"] == 1.0
+    assert not any("carrying" in str(f) or "mm" in str(f.get("intents", "")) for _, f in app.marks)
+
+
+async def test_no_reply_logs_how_much_was_heard():
+    app = App(backend=SlowLine)
+    app.live._reply_timeout_s = 0.05
+    await app.voice_on()
+    await app.speak()
+    await app.backend.says(LiveEvent("progress", text="committed"))
+    await wait_until(lambda: app.backend.closed)
+    assert [f for event, f in app.marks if event == "live_no_reply"] == [
+        {"turn": 1, "heard_len": 0, "said_len": 0, "reply_s": 0.0}]
+
+
+async def test_turning_off_always_logs_what_did_it():
+    # v7, 2026-12-21: live_turned_off with an empty reason could not say whether the user, the overlay or the bridge.
+    app = App()
+    await app.voice_on()
+    await app.live.turn_off(why="overlay_closed")
+    await app.voice_on()
+    await app.live.turn_off("Voice input stopped. Try again.")
+    await app.voice_on()
+    await app.live.turn_off()
+    whys = [f["why"] for event, f in app.marks if event == "live_turned_off"]
+    assert whys[-3:] == ["overlay_closed", "bridge", "unspecified"]

@@ -50,6 +50,10 @@ async def test_speech_while_releasing_esc_invalidates_the_key_step(monkeypatch, 
             await driven.send("resume", task="t1")
         await driven.send("keys_ready", task="t1")
         answer = await driven.answered(1)
+        if resume and provider != "gpt-live":
+            # Speaking only holds softly (2026-12-21): once let go, with nothing decided, the step goes as it was.
+            assert driven.desk.calls and answer.outcome == "ran"
+            return
         assert not driven.desk.calls and answer.outcome == "not_run"
         assert [e.fields["active"] for e in driven.of("keys")] == [True, False]
         assert not driven.of("step")
@@ -80,14 +84,15 @@ async def test_voice_arriving_after_authorization_before_dispatch_cannot_race_a_
         await driven.session.close()
 
 
-async def test_an_interruption_after_yes_invalidates_the_pending_send(monkeypatch):
+async def test_a_spoken_pause_after_yes_invalidates_the_pending_send(monkeypatch):
+    # Speaking alone only holds softly (2026-12-21); a decided pause ("停") still cuts the send that was said yes to.
     driven = await begin(monkeypatch, confirm=True)
     try:
         await driven.step(SEND)
         await driven.until(lambda: driven.of("confirm"))
         await driven.send("answer", task="t1", id=driven.of("confirm")[0].fields["id"], allow=True)
         hands = driven.session._voice_hands()
-        assert hands.soft_hold() and hands.release_soft_hold()
+        assert hands.soft_hold() and hands.pause() and hands.resume()
         assert (await driven.answered(1)).outcome == "not_run"
         assert not driven.desk.calls and not driven.of("step")
     finally:
@@ -232,8 +237,11 @@ async def test_first_local_transcript_never_delays_reset(monkeypatch, provider):
         await driven.until(lambda: driven.desk.calls)
         await microphone(driven, LOUD, LOUD)
         await driven.until(lambda: observed)
-        assert observed == [True]
-        assert (await driven.answered(1)).is_error
+        # Speaking only holds softly (2026-12-21): the call under way is not cut and the worker is not reset; a
+        # decided pause does it (test_a_spoken_pause_during_a_call_cuts_it_at_once). GPT-Live's preview pauses at once.
+        assert observed == ([True] if provider == "gpt-live" else [False])
+        if provider == "gpt-live":
+            assert (await driven.answered(1)).is_error
     finally:
         reset.set()
         await driven.session.close()
@@ -260,4 +268,85 @@ async def test_switching_off_while_the_decoder_runs_discards_the_incomplete_stre
         assert not driven.of("voice_intent")
     finally:
         finish.set()
+        await driven.session.close()
+
+
+# --- speaking holds softly: the call under way goes on; a decided pause cuts it (user's decision, 2026-12-21) ------
+class _Resets(Desk):
+    def __init__(self, slow):
+        super().__init__(slow=slow)
+        self.resets = 0
+
+    async def reset(self):
+        self.resets += 1
+
+
+async def test_a_backchannel_during_a_call_neither_cuts_it_nor_resets_the_worker(monkeypatch):
+    driven = await begin(monkeypatch, "qwen", _Resets(slow=0.2))
+    try:
+        await driven.step(CLICK)
+        await driven.until(lambda: driven.desk.calls)
+        hands = driven.session._voice_hands()
+        holds = driven.session._arbiter.epoch
+        assert hands.soft_hold()  # "嗯": the user speaks
+        assert hands.release_soft_hold()  # nothing decided: let go
+        answer = await driven.answered(1)
+        assert not answer.is_error and driven.desk.resets == 0
+        assert driven.session._arbiter.epoch == holds  # what was read before stays good: the ids are still valid
+    finally:
+        await driven.session.close()
+
+
+async def test_a_spoken_pause_during_a_call_cuts_it_at_once(monkeypatch):
+    driven = await begin(monkeypatch, "qwen", _Resets(slow=20))
+    try:
+        await driven.step(CLICK)
+        await driven.until(lambda: driven.desk.calls)
+        hands = driven.session._voice_hands()
+        assert hands.soft_hold()
+        assert hands.pause()  # "停": decided, a full pause
+        assert (await driven.answered(1)).is_error
+        await driven.until(lambda: driven.desk.resets)
+    finally:
+        await driven.session.close()
+
+
+async def test_hands_while_speaking_cut_the_call_at_once(monkeypatch):
+    from openskydive_bridge.arbiter import user_input
+    driven = await begin(monkeypatch, "qwen", _Resets(slow=20))
+    try:
+        await driven.step(CLICK)
+        await driven.until(lambda: driven.desk.calls)
+        assert driven.session._voice_hands().soft_hold()
+        assert driven.session._arbiter.signal(user_input("Paused: you used the mouse or keyboard"))
+        assert (await driven.answered(1)).is_error
+        await driven.until(lambda: driven.desk.resets)
+    finally:
+        await driven.session.close()
+
+
+async def test_a_holding_word_the_spotter_hears_cuts_the_call_before_the_sentence_ends(monkeypatch):
+    # 2026-12-21: the soft hold must not cost the 100-250 ms cut: "停" as the spotter hears it is a full pause at once.
+    driven = await begin(monkeypatch, "qwen", _Resets(slow=20))
+    driven.session.live._spotter = FakeSpotter("停", partial="停")
+    try:
+        await driven.step(CLICK)
+        await driven.until(lambda: driven.desk.calls)
+        await microphone(driven, LOUD, LOUD)  # still speaking: no quiet came, so no sentence end
+        await driven.until(lambda: driven.desk.resets)
+        assert driven.session.live._turn is not None and not driven.session.live._turn.spoken
+        assert (await driven.answered(1)).is_error
+        assert driven.session._arbiter.holder == "voice"
+    finally:
+        await driven.session.close()
+
+
+async def test_a_soft_hold_says_holding_not_paused_listening(monkeypatch):
+    driven = await begin(monkeypatch, "qwen", _Resets(slow=0.2))
+    try:
+        await driven.step(CLICK)
+        await driven.until(lambda: driven.desk.calls)
+        assert driven.session._voice_hands().soft_hold()
+        assert driven.of("paused")[-1].fields["reason"] == "Holding…"
+    finally:
         await driven.session.close()

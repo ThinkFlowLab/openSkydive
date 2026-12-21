@@ -22,6 +22,8 @@ export type Intent =
    * The panel's cloud voice switch. Only the person can give consent to continuous audio and to each screen scope.
    */
   | { type: "toggleLiveVoice"; provider?: VoiceProvider; continuous?: boolean; screen?: boolean; screenIdle?: boolean }
+  /** Drops the request cloud voice has queued to start when the task ends. */
+  | { type: "cancelVoiceQueue" }
   | { type: "setMode"; mode: Mode }
   | { type: "answer"; allow: boolean }
   /** The panel drew the open question's picture (`shown`), or could not. */

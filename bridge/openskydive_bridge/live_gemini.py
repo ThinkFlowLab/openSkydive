@@ -25,9 +25,14 @@ import base64
 import json
 import logging
 import os
+import socket
+from collections import deque
+from dataclasses import dataclass, field
 from typing import Any, Mapping
 
 from .live_port import LiveEvent, OnEvent
+from .live_qwen import (AUDIO_SENT_BYTES_PER_S, NOT_SENT_LOW_BYTES, PROGRESS_NOTE, QUESTION_NOTE, WAITS_FOR_WORDS,
+                        WRITE_LIMIT, TaskRules)
 
 log = logging.getLogger(__name__)
 
@@ -42,6 +47,13 @@ PRICED_MODELS = frozenset({DEFAULT_MODEL})
 PRICES_IN = {"TEXT": 0.75, "AUDIO": 3.00, "IMAGE": 1.00, "VIDEO": 1.00}
 PRICES_OUT = {"TEXT": 4.50, "AUDIO": 12.00}
 COMPRESS_AT, COMPRESS_TO = 8000, 5000
+# A call that came before its sentence's transcript waits this long after the reply ended for it (it came 30-250 ms
+# after the sentence's end in 30 of 30 measured sentences, always before the call).
+WORDS_WAIT_S = 1.5
+CONTINUATION_WAIT_S = 4.0  # the question after ``respond`` came about 0.7 s after the tool result (measured)
+KEEP_ALIVE_S = 60.0  # the server closes a connection idle for 120 s
+RENEW_AFTER_S = 50 * 60.0  # a connection gets goAway at about 57 minutes
+MAX_FRAME_BYTES = 192 * 1024
 
 
 def available(env: Mapping[str, str]) -> bool:
@@ -59,9 +71,7 @@ def setup_message(model: str, instructions: str, tools: tuple[dict, ...]) -> dic
         "generationConfig": {"responseModalities": ["AUDIO"], "mediaResolution": "MEDIA_RESOLUTION_LOW",
                              "thinkingConfig": {"thinkingLevel": "minimal"}},
         "systemInstruction": {"parts": [{"text": instructions}]},
-        "tools": [{"functionDeclarations": [
-            {"name": t["name"], "description": t["description"], "parametersJsonSchema": t["parameters"]}
-            for t in tools]}],
+        "tools": declarations(tools),
         "realtimeInputConfig": {"automaticActivityDetection": {"disabled": True}},
         "contextWindowCompression": {"triggerTokens": COMPRESS_AT, "slidingWindow": {"targetTokens": COMPRESS_TO}},
         "inputAudioTranscription": {},
@@ -88,34 +98,44 @@ def cost_usd(usage: Mapping[str, Any]) -> float:
     return usd / 1e6
 
 
-def events_of(message: Mapping[str, Any]) -> list[LiveEvent]:
-    """What one server message says, as port events."""
-    events: list[LiveEvent] = []
-    for call in (message.get("toolCall") or {}).get("functionCalls") or []:
-        events.append(LiveEvent("call", call_id=str(call.get("id") or ""), name=str(call.get("name") or ""),
-                                args=call.get("args") if isinstance(call.get("args"), dict) else {}))
-    content = message.get("serverContent") or {}
-    if (content.get("inputTranscription") or {}).get("text"):
-        events.append(LiveEvent("heard", text=content["inputTranscription"]["text"]))
-    if (content.get("outputTranscription") or {}).get("text"):
-        events.append(LiveEvent("said", text=content["outputTranscription"]["text"]))
-    for part in (content.get("modelTurn") or {}).get("parts") or []:
-        data = (part.get("inlineData") or {}).get("data")
-        if data:
-            events.append(LiveEvent("audio", data=base64.b64decode(data)))
-    if message.get("usageMetadata"):
-        usage = message["usageMetadata"]
-        events.append(LiveEvent("usage", usd=cost_usd(usage), tokens={
-            k: usage.get(k) for k in ("promptTokenCount", "responseTokenCount", "thoughtsTokenCount")}))
-    if content.get("turnComplete"):
-        events.append(LiveEvent("turn_done"))
-    if "goAway" in message:
-        events.append(LiveEvent("going_away", reason=str((message.get("goAway") or {}).get("timeLeft") or "")))
-    return events
+def declarations(tools) -> list[dict]:
+    return [{"functionDeclarations": [
+        {"name": t["name"], "description": t["description"], "parametersJsonSchema": t["parameters"]} for t in tools]}]
 
 
-class GeminiLive:
+@dataclass
+class Sentence:
+    """One sentence sent to the model, until its reply ends (``turnComplete``)."""
+
+    words: list[str] = field(default_factory=list)  # its transcript, in the pieces Gemini sent
+    heard: bool = False  # the transcript came: a call may go on
+    told: int = 0  # pieces already passed on as ``heard``
+    interrupted: bool = False  # spoken over: no audio, words or calls but a hold
+    audio_started: bool = False
+    held: LiveEvent | None = None  # its one call, waiting for the transcript
+    ended: bool = False  # the reply ended while the call waited for the transcript
+    gave_up: bool = False  # its words did not come in time: late ones are dropped
+    continue_after: bool = False  # the model is to say something after the tool result (``respond``)
+    continuation: bool = False  # that reply: it has no words of its own
+    started: bool = False  # something of its reply came (audio, words, a call)
+    call_ids: set[str] = field(default_factory=set)
+
+
+class GeminiLive(TaskRules):
+    """Gemini Live with the same rules as Qwen (``live_qwen.TaskRules``): the task state picks the tools and the
+    instructions (sent again with ``contextUpdate`` when it changed, before a sentence), and every call waits for the
+    transcript of its sentence, so the user's words decide (``live_voice.control_of``, ``answer_of``)."""
+
     name = "gemini"
+    # With manual activity, Gemini transcribes a sentence once its end is sent (measured 2026-12-21: one piece,
+    # 30-250 ms after activityEnd, always before the call): like Qwen's committed transcript.
+    transcribes_committed_audio_only = True
+    reports_committed = True  # ``progress`` "committed": the server's ACTIVITY_END, it has all of a sentence
+    buffered_audio_bytes = 6400
+    # The server closes a connection that carried nothing for 120 s (measured 2026-12-21; pings do not count), and a
+    # connection lasts about an hour (``goAway`` before). A kept-open connection is told it is wanted, and renewed.
+    keep_alive_s = KEEP_ALIVE_S
+    renew_after_s = RENEW_AFTER_S
 
     def __init__(self, env: Mapping[str, str] = os.environ, url: str = URL):
         self._env = env
@@ -124,6 +144,12 @@ class GeminiLive:
         self._ws = None
         self._reader: asyncio.Task | None = None
         self._on_event: OnEvent | None = None
+        self.pending: deque[Sentence] = deque()
+        self._waiting: asyncio.Task | None = None
+        self._continuing: asyncio.Task | None = None
+        self._configured = None
+        self.speaking = self.has_audio = self.sent_frame = False
+        self._told_progress = self._told_question = ""
 
     async def open(self, instructions: str, tools: tuple[dict, ...], on_event: OnEvent) -> None:
         key = (self._env.get(KEY_VARIABLE) or "").strip()
@@ -135,12 +161,23 @@ class GeminiLive:
             import websockets  # the "live" extra; only cloud voice needs it
         except ImportError:
             raise RuntimeError("the live extra (websockets) is not installed") from None
+        self._instructions, self._tools = instructions, tuple(tools)
         try:
             self._ws = await websockets.connect(self._url, additional_headers={"x-goog-api-key": key},
-                                                max_size=None, open_timeout=15)
+                                                max_size=None, open_timeout=15, write_limit=WRITE_LIMIT)
         except Exception as error:  # noqa: BLE001 - the message may carry the request: only its kind goes on
             raise ConnectionError(type(error).__name__) from None
-        await self._ws.send(json.dumps(setup_message(self.model, instructions, tools)))
+        # As Qwen's: unsent speech waits in this process, where ``send_backlog_s`` sees it, and sends never block.
+        sock = self._ws.transport.get_extra_info("socket") if getattr(self._ws, "transport", None) else None
+        option = getattr(socket, "TCP_NOTSENT_LOWAT", None)
+        if sock is not None and option is not None:
+            try:
+                sock.setsockopt(socket.IPPROTO_TCP, option, NOT_SENT_LOW_BYTES)
+            except OSError:
+                pass
+        self._configured = self._state()
+        told, offered = self._rules(self._configured)
+        await self._ws.send(json.dumps(setup_message(self.model, told, tuple(offered))))
         while True:  # the setup's answer comes before anything else
             message = json.loads(await asyncio.wait_for(self._ws.recv(), 15))
             if "setupComplete" in message:
@@ -150,17 +187,13 @@ class GeminiLive:
 
     async def context(self, summary: str) -> None:
         if summary:
-            await self._ws.send(json.dumps(context_message(summary)))
+            await self._send(context_message(summary))
 
     async def _read(self) -> None:
         reason = "ended"
         try:
             async for raw in self._ws:
-                for event in events_of(json.loads(raw)):
-                    on_event = self._on_event
-                    if on_event is None:  # closed while this message was read
-                        return
-                    await on_event(event)
+                await self.receive(json.loads(raw))
         except asyncio.CancelledError:
             raise
         except Exception as error:  # noqa: BLE001
@@ -168,36 +201,248 @@ class GeminiLive:
         if self._on_event is not None:
             await self._on_event(LiveEvent("closed", reason=reason))
 
+    async def _emit(self, event: LiveEvent) -> None:
+        if self._on_event is not None:
+            await self._on_event(event)
+
+    async def receive(self, message: Mapping[str, Any]) -> None:
+        """One server message. Every reply ends with ``turnComplete``, a cut one too (``interrupted`` comes first)."""
+        content = message.get("serverContent") or {}
+        turn = self.pending[0] if self.pending else None
+        if turn is not None and (message.get("toolCall") or content.get("modelTurn") or content.get("outputTranscription")
+                                 or content.get("turnComplete") or content.get("interrupted")):
+            turn.started = True
+        if (message.get("voiceActivity") or {}).get("type") == "ACTIVITY_END":
+            await self._emit(LiveEvent("progress", text="committed"))
+        if (content.get("inputTranscription") or {}).get("text"):
+            await self._words(content["inputTranscription"]["text"])
+            turn = self.pending[0] if self.pending else None
+        for call in (message.get("toolCall") or {}).get("functionCalls") or []:
+            await self._call(turn, LiveEvent("call", call_id=str(call.get("id") or ""), name=str(call.get("name") or ""),
+                                             args=call.get("args") if isinstance(call.get("args"), dict) else {}))
+        if content.get("interrupted") and turn is not None:
+            turn.interrupted = True
+        if turn is not None and not turn.interrupted:
+            if (content.get("outputTranscription") or {}).get("text"):
+                await self._emit(LiveEvent("said", text=content["outputTranscription"]["text"]))
+            # Only a reply the user is owed (``respond``: a question back, said in a reply of its own) is played. The
+            # model speaks with every reply, to small talk and next to its calls too: that is never played (the user's
+            # decision after the v7 test, 2026-12-21). Its transcript still counts in the log, as a length.
+            for part in (content.get("modelTurn") or {}).get("parts") or [] if turn.continuation else []:
+                data = (part.get("inlineData") or {}).get("data")
+                if data:
+                    turn.audio_started = True
+                    await self._emit(LiveEvent("audio", data=base64.b64decode(data)))
+        if message.get("usageMetadata"):
+            usage = message["usageMetadata"]
+            await self._emit(LiveEvent("usage", usd=cost_usd(usage), tokens={
+                k: usage.get(k) for k in ("promptTokenCount", "responseTokenCount", "thoughtsTokenCount")}))
+        if content.get("turnComplete") and turn is not None:
+            if turn.held is not None and not turn.heard and not turn.interrupted:
+                turn.ended = True  # the call waits a little longer for the words that decide it
+                self._waiting = asyncio.create_task(self._give_up_on_words(turn))
+            else:
+                await self._end(turn)
+        if "goAway" in message:
+            await self._emit(LiveEvent("going_away", reason=str((message.get("goAway") or {}).get("timeLeft") or "")))
+
+    async def _words(self, text: str) -> None:
+        """A piece of the user's transcript: the newest sentence that has ended is the one it belongs to; while one
+        is being said, it waits for the sentence's end. Passed on only for the oldest unanswered sentence (``heard``
+        is always that one's in LiveVoice), the rest once the sentences before them are answered."""
+        await self._emit(LiveEvent("progress", text="hearing"))
+        # Gemini transcribes a sentence only once its end is sent (measured): words that belong to no sentence that
+        # ended and is still owed its reply are a given-up sentence's late words, and never join the next one.
+        target = next((t for t in reversed(self.pending) if not t.continuation and not t.gave_up), None)
+        if target is None or (self.speaking and target.heard):
+            return
+        target.words.append(text)
+        target.heard = True
+        if target is self.pending[0]:
+            await self._pass_on(target)
+
+    async def _pass_on(self, turn: Sentence) -> None:
+        """Its words so far as ``heard``, then the call that waited for them; then its end, if that came first."""
+        while turn.told < len(turn.words):
+            turn.told += 1
+            await self._emit(LiveEvent("heard", text=turn.words[turn.told - 1]))
+        if turn.heard and turn.held is not None:
+            await self._release(turn)
+            if turn.ended:
+                await self._end(turn)
+
+    async def _call(self, turn: Sentence | None, call: LiveEvent) -> None:
+        if turn is None:  # no sentence is owed a reply: LiveVoice drops it and answers it
+            await self._emit(call)
+            return
+        if call.call_id and call.call_id in turn.call_ids:
+            return  # a call sent twice gets one result
+        turn.call_ids.add(call.call_id)
+        # A call for a sentence the user has spoken over goes on too: LiveVoice decides what of it still counts (a
+        # request said just before the next sentence is not lost; a resume is), as it does for Qwen.
+        if turn.held is not None:
+            await self.tool_result(call.call_id, call.name, "ignored: one call per sentence")
+        elif call.name in WAITS_FOR_WORDS and not turn.heard and not turn.continuation:
+            turn.held = call  # the call can beat the transcript: it waits for the words that decide it
+        else:
+            await self._emit(call)
+
+    async def _release(self, turn: Sentence) -> None:
+        call, turn.held = turn.held, None
+        if call is None:
+            return
+        await self._emit(call)  # spoken over or not: LiveVoice decides (``live_voice._call``)
+
+    async def _give_up_on_words(self, turn: Sentence) -> None:
+        await asyncio.sleep(WORDS_WAIT_S)
+        if turn.ended and turn in self.pending:
+            turn.gave_up = True
+            await self._end(turn)  # with no words LiveVoice refuses the call as unheard
+
+    async def _end(self, turn: Sentence) -> None:
+        if not self.pending or self.pending[0] is not turn:
+            return
+        await self._release(turn)
+        self.pending.popleft()
+        await self._emit(LiveEvent("turn_done"))
+        if self.pending:
+            following = self.pending[0]
+            if not following.interrupted:
+                await self._pass_on(following)
+        if turn.continue_after and not turn.interrupted and not self.speaking and self._on_event is not None:
+            self._expect_continuation()
+
+    def _expect_continuation(self) -> None:
+        """The reply the model owes after ``respond``. It is not sure to come: if nothing of it has come when the user
+        speaks again, or within CONTINUATION_WAIT_S, it ends unanswered, so the next sentence's reply is not taken
+        for it."""
+        turn = Sentence(heard=True, continuation=True)
+        self.pending.append(turn)
+        if self._continuing is not None:
+            self._continuing.cancel()
+        self._continuing = asyncio.create_task(self._end_unanswered(turn, CONTINUATION_WAIT_S))
+
+    async def _end_unanswered(self, turn: Sentence, after: float) -> None:
+        await asyncio.sleep(after)
+        if turn in self.pending and not turn.started:
+            await self._end(turn)
+
     async def _send(self, message: dict) -> None:
         if self._ws is not None:
             await self._ws.send(json.dumps(message))
 
     async def speech_start(self) -> None:
+        # A reply owed after ``respond`` that has not begun ends unanswered: the new activity's reply is not it.
+        while self.pending and self.pending[-1].continuation and not self.pending[-1].started:
+            stale = self.pending[-1]
+            if stale is self.pending[0]:
+                await self._end(stale)
+            else:
+                self.pending.pop()
+        # The new activity cuts the reply in progress on the server; here its late audio and calls are dropped.
+        if self.pending and not self.pending[-1].interrupted:
+            self.pending[-1].interrupted = True
+        await self._refresh_state()
+        await self._refresh_notes()
+        self.sent_frame = self.has_audio = False
+        self.speaking = True
         await self._send({"realtimeInput": {"activityStart": {}}})
 
     async def audio(self, pcm16_16k: bytes) -> None:
-        await self._send({"realtimeInput": {"audio": {"data": base64.b64encode(pcm16_16k).decode(),
-                                                      "mimeType": "audio/pcm;rate=16000"}}})
+        if self.speaking and pcm16_16k:
+            await self._send({"realtimeInput": {"audio": {"data": base64.b64encode(pcm16_16k).decode(),
+                                                          "mimeType": "audio/pcm;rate=16000"}}})
+            self.has_audio = True
 
-    async def speech_end(self) -> None:
-        await self._send({"realtimeInput": {"activityEnd": {}}})
+    def accepts_frame(self) -> bool:
+        return self.speaking and self.has_audio and not self.sent_frame and self._ws is not None
 
     async def frame(self, jpeg: bytes) -> None:
-        await self._send({"realtimeInput": {"video": {"data": base64.b64encode(jpeg).decode(), "mimeType": "image/jpeg"}}})
+        # One picture a sentence, while it is said (``LiveVoice._offer_picture`` checked the permission just before).
+        if self.accepts_frame() and jpeg and len(jpeg) <= MAX_FRAME_BYTES:
+            self.sent_frame = True
+            await self._send({"realtimeInput": {"video": {"data": base64.b64encode(jpeg).decode(),
+                                                          "mimeType": "image/jpeg"}}})
+
+    async def speech_end(self) -> None:
+        self.speaking = False
+        if not self.has_audio:
+            raise ValueError("Gemini requires speech")
+        self.has_audio = False
+        self.pending.append(Sentence())
+        await self._send({"realtimeInput": {"activityEnd": {}}})
 
     async def note(self, text: str) -> None:
         await self._send({"clientContent": {"turns": [{"role": "user", "parts": [{"text": text}]}], "turnComplete": False}})
 
+    async def _refresh_state(self) -> None:
+        if self._running is None:
+            return
+        state = self._state()
+        if state != self._configured:
+            await self._send(self._update(state))
+            self._configured = state
+
+    def _update(self, state) -> dict:
+        told, offered = self._rules(state)
+        return {"contextUpdate": {"systemInstruction": {"parts": [{"text": told}]},
+                                  "tools": {"tools": declarations(offered)}}}
+
+    async def _refresh_notes(self) -> None:
+        """The task's progress and the question on screen, when they changed: status from this machine, as data."""
+        line = self._progress() if self._progress is not None and self._state() in ("running", "paused") else ""
+        if line and line != self._told_progress:
+            self._told_progress = line
+            await self.note(PROGRESS_NOTE + line)
+        asked = self._asking()
+        words = asked[1] if asked else ""
+        if words and words != self._told_question:
+            self._told_question = words
+            await self.note(QUESTION_NOTE + words)
+
+    async def keep_alive(self) -> None:
+        """Tell an idle connection it is still wanted: the current rules again, nothing the model answers."""
+        state = self._state()
+        await self._send(self._update(state))
+        self._configured = state
+
+    def send_backlog_s(self) -> float:
+        """Seconds of speech written here and not yet handed to the network."""
+        transport = getattr(self._ws, "transport", None)
+        return transport.get_write_buffer_size() / AUDIO_SENT_BYTES_PER_S if transport is not None else 0.0
+
     async def tool_result(self, call_id: str, name: str, result: str) -> None:
+        # ``scheduling`` sits beside ``response``: SILENT, the model goes on without a word about it. Inside
+        # ``response`` it was ignored, and the model spoke after every call (measured 2026-12-21).
         await self._send({"toolResponse": {"functionResponses": [
-            {"id": call_id, "name": name, "response": {"result": result, "scheduling": "SILENT"}}]}})
+            {"id": call_id, "name": name, "response": {"result": result}, "scheduling": "SILENT"}]}})
+
+    async def respond(self, call_id: str, name: str, result: str) -> None:
+        """A tool result the model says something after (a question back to the user), in a reply of its own."""
+        turn = self.pending[0] if self.pending else None
+        await self._send({"toolResponse": {"functionResponses": [
+            {"id": call_id, "name": name, "response": {"result": result}, "scheduling": "WHEN_IDLE"}]}})
+        if turn is not None:
+            turn.continue_after = True
+        elif not self.speaking:
+            self._expect_continuation()
+
+    def interrupt_playback(self) -> None:
+        """Stop an audible reply at local speech onset, even if the new words stay on this machine: its late audio
+        and calls are dropped here (the server finishes it unheard; a new activity would cut it there)."""
+        turn = self.pending[-1] if self.pending else None
+        if turn is not None and turn.audio_started:
+            turn.interrupted = True
 
     async def close(self) -> None:
         ws, self._ws = self._ws, None
         self._on_event = None
-        reader, self._reader = self._reader, None
-        if reader is not None and reader is not asyncio.current_task():
-            reader.cancel()
+        self.pending.clear()
+        self.speaking = self.has_audio = False
+        for task in (self._reader, self._waiting, self._continuing):
+            if task is not None and task is not asyncio.current_task():
+                task.cancel()
+        self._reader = self._waiting = self._continuing = None
         if ws is not None:
             try:
                 await asyncio.wait_for(ws.close(), 5)

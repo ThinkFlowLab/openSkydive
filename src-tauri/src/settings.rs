@@ -55,6 +55,10 @@ pub struct Settings {
     /// Let the agent work in the background: the app a task acts on is not brought to the front. Off, so you see it
     /// work: the bridge brings each app forward when the task starts on it.
     pub work_in_background: bool,
+    /// A spoken yes or no through Qwen cloud voice may answer the question on screen, as its buttons do. On by default
+    /// (and in files from before it), so voice does not send the person to the mouse; it can be turned off. The overlay
+    /// reads it, and gives it to the bridge when cloud voice is turned on.
+    pub voice_approvals: bool,
     /// Private mode: the agent sees and uses only `private_app`, and nothing is written to History.
     pub private_mode: bool,
     /// The app Private mode shares, as computer-use names it; none until the person picks one.
@@ -106,6 +110,7 @@ impl Default for Settings {
             confirm_all: false,
             pause_on_input: true,
             work_in_background: false,
+            voice_approvals: true,
             private_mode: false,
             private_app: None,
             keep_history: true,
@@ -270,6 +275,22 @@ mod tests {
     }
 
     #[test]
+    fn approving_by_voice_is_on_by_default_and_in_files_from_before_it_and_stays_off_once_turned_off() {
+        assert!(Settings::default().voice_approvals);
+        let (_dir, store) = store();
+        store.save(&Settings::default()).unwrap();
+        fs::write(&store.path, r#"{"micOn": false}"#).unwrap();
+        assert!(store.load().voice_approvals);
+        let off = Settings {
+            voice_approvals: false,
+            ..Settings::default()
+        };
+        store.save(&off).unwrap();
+        assert!(!store.load().voice_approvals);
+        assert_eq!(serde_json::to_value(&off).unwrap()["voiceApprovals"], false);
+    }
+
+    #[test]
     fn a_private_mode_file_from_before_the_shared_app_loads_into_private_mode_with_no_app_picked() {
         let (_dir, store) = store();
         store.save(&Settings::default()).unwrap();
@@ -351,6 +372,11 @@ mod tests {
             },
             Settings {
                 private_app: Some("Mail".into()),
+                ..before.clone()
+            },
+            // The overlay reads it, and gives it to the bridge when cloud voice is turned on.
+            Settings {
+                voice_approvals: false,
                 ..before.clone()
             },
         ];
