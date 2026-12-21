@@ -636,8 +636,9 @@ in Settings → Updates → *Check for updates*.
     bridge knows, is used. Gemini gets what Qwen gets: the task state (idle, running, paused, a question on screen)
     with the rules and tools for it (`contextUpdate`, sent again before a sentence when it changed), with
     `voice_screen` on the same progress line, with Approve confirmations by voice on the question's words and the
-    `answer` tool, and the pictures below. While Cloud voice stays on with nothing said, the bridge may tell an
-    open connection every 60 s that it is still wanted (the rules again; no audio, nothing the model answers).
+    `answer` tool, and the pictures below. The connection stays open while Cloud voice is on: with nothing said, the
+    bridge tells it every 60 s that it is still wanted (the rules again; no audio, nothing the model answers), since
+    Google closes one idle for 120 s, and replaces it after 50 minutes.
   - *What:* your voice as 16 kHz mono audio for each sentence that is not a holding word: from 300 ms before your
     Mac hears you start (so the first syllable is whole) to about 500 ms after you stop (the quiet that ends the
     sentence), and nothing between sentences. Short status lines (a task is running, paused) and the answers to the model's own calls.
@@ -666,7 +667,7 @@ in Settings → Updates → *Check for updates*.
     changed while it is on.
   - *When:* the microphone stays on while Cloud voice is enabled, including during replies. Audio leaves
     the computer only for detected speech after local command checks. The
-    connection closes after 60 seconds with nothing said and opens again when you next speak.
+    connection stays open while Cloud voice is on (Gemini and Qwen, above) and carries nothing between sentences.
   - *Cost cap:* $5.00 in any rolling hour. The bridge checks before sending more and turns off at the limit.
     Billing arrives after each reply, so the final reply can exceed the remaining budget. A reply whose
     cost the server does not report is counted as $0.05, several times what one costs. What it spent is kept on

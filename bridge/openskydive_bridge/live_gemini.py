@@ -25,12 +25,14 @@ import base64
 import json
 import logging
 import os
+import socket
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Mapping
 
 from .live_port import PAUSE, STOP, LiveEvent, OnEvent
-from .live_qwen import PROGRESS_NOTE, QUESTION_NOTE, WAITS_FOR_WORDS, TaskRules
+from .live_qwen import (AUDIO_SENT_BYTES_PER_S, NOT_SENT_LOW_BYTES, PROGRESS_NOTE, QUESTION_NOTE, WAITS_FOR_WORDS,
+                        WRITE_LIMIT, TaskRules)
 
 log = logging.getLogger(__name__)
 
@@ -52,7 +54,6 @@ CONTINUATION_WAIT_S = 4.0  # the question after ``respond`` came about 0.7 s aft
 KEEP_ALIVE_S = 60.0  # the server closes a connection idle for 120 s
 RENEW_AFTER_S = 50 * 60.0  # a connection gets goAway at about 57 minutes
 MAX_FRAME_BYTES = 192 * 1024
-AUDIO_SENT_BYTES_PER_S = 16000 * 2 * 4 / 3  # 16 kHz PCM16 as base64 in JSON
 
 
 def available(env: Mapping[str, str]) -> bool:
@@ -163,9 +164,17 @@ class GeminiLive(TaskRules):
         self._instructions, self._tools = instructions, tuple(tools)
         try:
             self._ws = await websockets.connect(self._url, additional_headers={"x-goog-api-key": key},
-                                                max_size=None, open_timeout=15)
+                                                max_size=None, open_timeout=15, write_limit=WRITE_LIMIT)
         except Exception as error:  # noqa: BLE001 - the message may carry the request: only its kind goes on
             raise ConnectionError(type(error).__name__) from None
+        # As Qwen's: unsent speech waits in this process, where ``send_backlog_s`` sees it, and sends never block.
+        sock = self._ws.transport.get_extra_info("socket") if getattr(self._ws, "transport", None) else None
+        option = getattr(socket, "TCP_NOTSENT_LOWAT", None)
+        if sock is not None and option is not None:
+            try:
+                sock.setsockopt(socket.IPPROTO_TCP, option, NOT_SENT_LOW_BYTES)
+            except OSError:
+                pass
         self._configured = self._state()
         told, offered = self._rules(self._configured)
         await self._ws.send(json.dumps(setup_message(self.model, told, tuple(offered))))
