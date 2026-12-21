@@ -618,11 +618,14 @@ class LiveVoice:
             text = self._spotter.accept(pcm)
             if self._detector.speaking:
                 self._endpoint(text)
-                if not self._overlap.checking or possible_ack(text, self._detector.speech_s):
+                if not self._overlap.checking:
+                    return
+                self._overlap.observe(pcm, text, self._detector.speech_s)
+                if possible_ack(text, self._detector.speech_s):
                     return
             else:
                 said = self._spotter.finish()
-                if not self._overlap.checking or acknowledgement(said):
+                if not self._overlap.checking or acknowledgement(said) or (self._overlap.faint and not said.strip()):
                     self._overlap.checking = False
                     return
         except Exception as error:

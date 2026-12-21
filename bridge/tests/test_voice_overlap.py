@@ -87,6 +87,50 @@ async def test_preview_listens_through_a_backchannel_but_still_holds_the_desktop
         await voice.turn_off()
 
 
+@pytest.mark.parametrize("tail,cut", [("哦好的", False), ("哦好的，先别提交", True)])
+async def test_background_speech_can_stretch_an_ack_but_not_hide_a_correction(tail, cut):
+    voice, peer, events, pauses = setup()
+    voice._spotter = FakeSpotter(tail, partial="哦好的")
+    try:
+        voice.feed(QUIET)
+        await until(lambda: voice._backend is not None)
+        await peer.emit(LiveEvent("audio", data=OLD))
+        for n in (35, 70):
+            for _ in range(35):
+                voice.feed(LOUD if n == 35 else b"\x08\x02" * 320)
+            await until(lambda: len(peer.uplink) == n)
+        assert not peer.muted
+        voice._spotter.partial = tail
+        voice.feed(LOUD)
+        await until(lambda: len(peer.uplink) == 71)
+        assert peer.muted is cut
+        for block in [LOUD] * 20 + [QUIET] * 15:
+            voice.feed(block)
+        await until(lambda: len(peer.uplink) == 106)
+        assert pauses == [1] and [e.type for e in events].count("voice_cut") == int(cut)
+    finally:
+        await voice.turn_off()
+
+
+@pytest.mark.parametrize("words,level,blocks,cut", [("", 520, 3, False), ("停", 520, 3, True),
+                                                    ("", 520, 12, True), ("", 16384, 3, True)])
+async def test_preview_ignores_only_brief_faint_unrecognized_noise(words, level, blocks, cut):
+    voice, peer, events, pauses = setup()
+    voice._spotter = FakeSpotter(words)
+    try:
+        voice.feed(QUIET)
+        await until(lambda: voice._backend is not None)
+        await peer.emit(LiveEvent("audio", data=OLD))
+        frames = [level.to_bytes(2, "little") * 320] * blocks + [QUIET] * 15
+        for block in frames:
+            voice.feed(block)
+        await until(lambda: len(peer.uplink) == len(frames))
+        assert peer.uplink == frames and pauses == [1]
+        assert [e.type for e in events].count("voice_cut") == int(cut)
+    finally:
+        await voice.turn_off()
+
+
 async def test_qwen_keeps_the_same_reply_through_an_ack_then_cancels_on_stop():
     spotter = FakeSpotter("说一下今天的安排")
     app = App(spotter=spotter, detector=SpeechDetector())
