@@ -22,6 +22,8 @@ export interface Settings {
   pauseOnInput: boolean;
   /** A spoken yes or no through Qwen cloud voice may answer the question on screen. On by default; can be turned off here. */
   voiceApprovals: boolean;
+  /** Windows only. Send input directly to supported app controls. */
+  backgroundInput: boolean;
   /** The agent sees and acts only in `privateApp`, and nothing is written to History. */
   privateMode: boolean;
   /** The app Private mode shares, as computer-use names it; `null` until one is picked. */

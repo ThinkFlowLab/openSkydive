@@ -1005,7 +1005,7 @@ def driver_reply(image, source: tuple[int, int], lines, code: str, window: str |
     out = BytesIO()
     image.save(out, "PNG")
     header = b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + struct.pack(">II", *source)
-    observation = SimpleNamespace(screenshot=header, visual=SimpleNamespace(elements=tuple(lines), detail=""))
+    observation = SimpleNamespace(source_screenshot=header, visual=SimpleNamespace(elements=tuple(lines), detail=""))
     computer = SimpleNamespace(app=lambda selector: SimpleNamespace(read=lambda **options: observation))
     printed = io.StringIO()
     with contextlib.redirect_stdout(printed):

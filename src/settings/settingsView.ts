@@ -193,7 +193,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     }
   };
 
-  type Switch = "confirmRisky" | "confirmAll" | "pauseOnInput" | "voiceApprovals" | "keepHistory" | "mcpEnabled" | "micOn" | "showShortcutHints" | "checkUpdates";
+  type Switch = "confirmRisky" | "confirmAll" | "pauseOnInput" | "backgroundInput" | "voiceApprovals" | "keepHistory" | "mcpEnabled" | "micOn" | "showShortcutHints" | "checkUpdates";
   const toggle = (label: string, key: Switch, hint: string, where: HTMLElement) => {
     const input = el("input", { type: "checkbox" });
     input.checked = settings[key];
@@ -465,6 +465,18 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
             "like its buttons. Mishearing is not guarded against yet. Turn off to answer only by clicking. Applies the next time you turn cloud voice on.",
           into,
         ),
+      );
+      if (api.platform() === "windows") {
+        into.append(
+          toggle(
+            "Use background input",
+            "backgroundInput",
+            "Click and type in supported windows without using global input. Apps may still come forward. Your pause setting above still applies.",
+            into,
+          ),
+        );
+      }
+      into.append(
         ...privateModeRows({
           settings,
           running: () => api.runningApps(),

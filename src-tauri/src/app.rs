@@ -120,6 +120,16 @@ fn demo_from_env() -> bool {
     std::env::var("OPENSKYDIVE_FAKE").is_ok_and(|v| v == "1")
 }
 
+fn background_input(settings: &Settings, env_fake: bool) -> bool {
+    settings.background_input && !env_fake && !settings.model.is_demo()
+}
+
+/// Give the task and the tool availability probe the same policy, including an explicit off value.
+pub(crate) fn background_input_env(windows: bool, enabled: bool) -> Option<(String, String)> {
+    let value = if enabled { "1" } else { "0" };
+    windows.then(|| ("OPENSKYDIVE_BACKGROUND_INPUT".into(), value.into()))
+}
+
 /// How to start the bridge for `settings`, before any key is added. Choosing the Demo model
 /// starts the scripted agent (`--fake`), as `scripts/start.sh --demo` does: no model, no
 /// network and no clicks, so no key is looked up for it.
@@ -138,6 +148,9 @@ fn invocation_for(settings: &Settings, dir: &std::path::Path, env_fake: bool, wi
     }
     let pause = if settings.pause_on_input { "1" } else { "0" };
     invocation.env.push(("OPENSKYDIVE_PAUSE_ON_INPUT".into(), pause.into()));
+    invocation
+        .env
+        .extend(background_input_env(windows, background_input(settings, env_fake)));
     invocation.env.push(crate::brain::choice_env(settings));
     invocation.env.push(("PYTHONUNBUFFERED".into(), "1".into()));
     invocation
@@ -802,8 +815,20 @@ const LOCAL_MODEL_FRESH: std::time::Duration = std::time::Duration::from_secs(60
 
 /// The last answer and when it came. Held across the check, so calls that arrive meanwhile wait for its answer
 /// instead of starting their own.
-static LOCAL_MODEL_LAST: tauri::async_runtime::Mutex<Option<(std::time::Instant, serde_json::Value)>> =
+static LOCAL_MODEL_LAST: tauri::async_runtime::Mutex<Option<LocalModelAnswer>> =
     tauri::async_runtime::Mutex::const_new(None);
+
+struct LocalModelAnswer {
+    when: std::time::Instant,
+    background: bool,
+    answer: serde_json::Value,
+}
+
+impl LocalModelAnswer {
+    fn fresh_for(&self, background: bool) -> bool {
+        self.background == background && self.when.elapsed() < LOCAL_MODEL_FRESH
+    }
+}
 
 /// Whether the fast local model is on, or why not, for Settings: the `--doctor` check's line, from the bridge's
 /// own checks. Answered to this window only: MCP clients never get it. The probe starts the bridge's Python and
@@ -811,22 +836,25 @@ static LOCAL_MODEL_LAST: tauri::async_runtime::Mutex<Option<(std::time::Instant,
 #[tauri::command]
 async fn local_model_status(app: AppHandle) -> serde_json::Value {
     let mut last = LOCAL_MODEL_LAST.lock().await;
-    if let Some((when, answer)) = last.as_ref() {
-        if when.elapsed() < LOCAL_MODEL_FRESH {
-            return answer.clone();
-        }
+    let settings = app.state::<Core>().store.load();
+    let background = cfg!(windows) && background_input(&settings, demo_from_env());
+    if let Some(found) = last.as_ref().filter(|found| found.fresh_for(background)) {
+        return found.answer.clone();
     }
     let dir = bridge_dir(app.path().resource_dir().ok());
-    let model = app.state::<Core>().store.load().model;
     let line = tauri::async_runtime::spawn_blocking(move || {
-        let probe = crate::doctor::probe(&dir, &model, None, false);
+        let probe = crate::doctor::probe(&dir, &settings.model, None, false, background);
         crate::doctor::local_model_line(&probe, dir.join(".venv").is_dir())
     })
     .await;
     match line {
         Ok(line) => {
             let answer = serde_json::json!({ "status": line.status.name(), "text": line.text, "fix": line.fix });
-            *last = Some((std::time::Instant::now(), answer.clone()));
+            *last = Some(LocalModelAnswer {
+                when: std::time::Instant::now(),
+                background,
+                answer: answer.clone(),
+            });
             answer
         }
         Err(error) => {
@@ -1527,7 +1555,13 @@ fn check_setup_if_asked(context: &tauri::Context) {
     let (config, _) = crate::dev_home::folders(home.as_deref(), platform.clone(), platform);
     let settings = FileStore::new(config.join("settings.json")).load();
     let resources = tauri::utils::platform::resource_dir(context.package_info(), &tauri::Env::default());
-    std::process::exit(crate::doctor::check(&bridge_dir(resources.ok()), &settings.model, asked));
+    let background = background_input(&settings, demo_from_env());
+    std::process::exit(crate::doctor::check(
+        &bridge_dir(resources.ok()),
+        &settings.model,
+        asked,
+        background,
+    ));
 }
 
 pub fn run() {
@@ -1757,6 +1791,33 @@ mod tests {
         // Each task says so with its mode (the overlay's Background mode), not the bridge's environment.
         let invocation = invocation_for(&Settings::default(), std::path::Path::new("/bridge"), false, false);
         assert!(!invocation.env.iter().any(|(name, _)| name == "OPENSKYDIVE_WORK_IN_BACKGROUND"));
+    }
+
+    #[test]
+    fn changing_background_input_invalidates_the_local_tool_status() {
+        let old = LocalModelAnswer {
+            when: std::time::Instant::now(),
+            background: false,
+            answer: serde_json::Value::Null,
+        };
+        assert!(old.fresh_for(false));
+        assert!(!old.fresh_for(true));
+    }
+
+    #[test]
+    fn background_input_is_opt_in_for_real_windows_tasks_only() {
+        let background = |settings: &Settings, fake, windows| {
+            invocation_for(settings, std::path::Path::new("/bridge"), fake, windows)
+                .env
+                .into_iter()
+                .find(|(name, _)| name == "OPENSKYDIVE_BACKGROUND_INPUT")
+                .map(|(_, value)| value)
+        };
+        let picked: Settings = serde_json::from_str(r#"{"backgroundInput":true}"#).unwrap();
+        assert_eq!(background(&Settings::default(), false, true).as_deref(), Some("0"));
+        assert_eq!(background(&picked, false, true).as_deref(), Some("1"));
+        assert_eq!(background(&picked, true, true).as_deref(), Some("0"));
+        assert_eq!(background(&picked, false, false), None);
     }
 
     #[test]

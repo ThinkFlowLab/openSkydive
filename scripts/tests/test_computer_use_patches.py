@@ -15,8 +15,8 @@ SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
 import computer_use_patches as cup  # noqa: E402
 
-REF = dict(line.split("=", 1) for line in (SCRIPTS / "computer-use.ref").read_text().splitlines()
-           if line and not line.startswith("#"))["ref"]
+REFS = dict(line.split("=", 1) for line in (SCRIPTS / "computer-use.ref").read_text().splitlines()
+            if line and not line.startswith("#"))
 # Set by the tests workflow's driver-patches job to a checkout of the pinned commit.
 PINNED = os.environ.get("OPENSKYDIVE_CU_CHECKOUT")
 
@@ -31,8 +31,14 @@ def git(*args: str, cwd: Path) -> str:
 
 
 class TheRealPatches(unittest.TestCase):
-    def test_there_is_at_least_the_swift_patch(self):
-        self.assertIn("0001-swift-6.3-memberwise-init.patch", [p.name for p in cup.patches()])
+    def test_each_platform_selects_its_shipped_driver(self):
+        for platform, key in (("win32", "ref"), ("darwin", "ref"), ("linux", "linux_ref")):
+            with self.subTest(platform):
+                self.assertEqual(cup.driver_ref(platform), REFS[key])
+
+    def test_the_driver_includes_the_worker_cleanup_patch(self):
+        # The bridge requires its leftover.py marker before opening a real connection.
+        self.assertIn("0003-end-what-a-call-leaves-running.patch", [p.name for p in cup.patches()])
 
     def test_each_patch_says_what_it_is_for_and_when_it_goes(self):
         for patch in cup.patches():
@@ -40,7 +46,8 @@ class TheRealPatches(unittest.TestCase):
             with self.subTest(patch.name):
                 for field in ("What:", "Default behaviour changed:", "Driver commit:", "Upstream:", "Remove when:"):
                     self.assertIn(field, note)
-                self.assertIn(REF, note, "a patch names the commit it is made for; regenerate it when the ref moves")
+                for key in ("ref", "linux_ref"):
+                    self.assertIn(REFS[key], note, "regenerate the patch when a driver pin moves")
                 self.assertRegex(patch.name, r"^\d{4}-[a-z0-9.-]+\.patch$")
 
     def test_the_patches_have_unix_line_ends(self):
@@ -52,7 +59,7 @@ class TheRealPatches(unittest.TestCase):
     @unittest.skipUnless(PINNED, "needs OPENSKYDIVE_CU_CHECKOUT, a checkout of the pinned commit (CI's driver-patches)")
     def test_every_patch_applies_to_the_pinned_commit(self):
         checkout = Path(PINNED)
-        self.assertEqual(git("rev-parse", "HEAD", cwd=checkout), REF)
+        self.assertEqual(git("rev-parse", "HEAD", cwd=checkout), cup.driver_ref())
         with cup.Checkout(checkout) as c:
             self.assertEqual(c.apply(), [f"{p.name}: applied" for p in cup.patches()])
             self.assertEqual(c.apply(), [f"{p.name}: already applied" for p in cup.patches()])

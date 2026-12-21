@@ -56,6 +56,8 @@ pub struct Settings {
     /// (and in files from before it), so voice does not send the person to the mouse; it can be turned off. The overlay
     /// reads it, and gives it to the bridge when cloud voice is turned on.
     pub voice_approvals: bool,
+    /// Windows only. Send input directly to supported app controls.
+    pub background_input: bool,
     /// Private mode: the agent sees and uses only `private_app`, and nothing is written to History.
     pub private_mode: bool,
     /// The app Private mode shares, as computer-use names it; none until the person picks one.
@@ -107,6 +109,7 @@ impl Default for Settings {
             confirm_all: false,
             pause_on_input: true,
             voice_approvals: true,
+            background_input: false,
             private_mode: false,
             private_app: None,
             keep_history: true,
@@ -137,6 +140,7 @@ impl Settings {
             || self.confirm_risky != after.confirm_risky
             || self.confirm_all != after.confirm_all
             || self.pause_on_input != after.pause_on_input
+            || (cfg!(windows) && self.background_input != after.background_input)
             || self.shared_app() != after.shared_app()
     }
 }
@@ -430,6 +434,16 @@ mod tests {
         for after in &unread {
             assert!(!before.restarts_bridge(after), "{after:?}");
         }
+    }
+
+    #[test]
+    fn background_input_defaults_off_and_restarts_only_the_windows_bridge() {
+        let older: Settings = serde_json::from_str(r#"{"privateMode":true}"#).unwrap();
+        assert_eq!(serde_json::to_value(&older).unwrap()["backgroundInput"], false);
+        let picked: Settings = serde_json::from_str(r#"{"privateMode":true,"backgroundInput":true}"#).unwrap();
+        assert_eq!(serde_json::to_value(&picked).unwrap()["backgroundInput"], true);
+        assert_eq!(older.restarts_bridge(&picked), cfg!(windows));
+        assert_eq!(picked.restarts_bridge(&older), cfg!(windows));
     }
 
     #[test]

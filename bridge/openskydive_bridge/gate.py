@@ -7,6 +7,7 @@ from enum import Enum
 from functools import lru_cache
 from typing import Any
 
+from .driver_options import background_input
 from .protocol import MODES
 from .scope import Scope
 
@@ -616,6 +617,10 @@ class Gate:
         outside = self._scope.refusal(code)
         if outside is not None:
             return OutOfScope(outside)
+        # Also enforced by the MCP worker. Never ask for a takeover it cannot perform.
+        if background_input() and (takes_over or takes_over_input(code)):
+            return OutOfScope("Windows background input is on. Use App or Element only. "
+                              "If the control cannot accept directed input, stop and tell the user.")
         if not is_input(code):
             return Decision.ALLOW
         if always_ask:

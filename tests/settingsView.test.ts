@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { defaultBindings } from "../src/core/shortcuts";
+import { defaultBindings, type Platform } from "../src/core/shortcuts";
 import type { AppNotes, BrainStatus, HistoryItem, LocalModelStatus, Settings, SettingsApi, UpdateStatus } from "../src/settings/api";
 import { createSettingsView, type SettingsView } from "../src/settings/settingsView";
 
@@ -13,6 +13,7 @@ const DEFAULTS: Settings = {
   confirmAll: false,
   pauseOnInput: true,
   voiceApprovals: true,
+  backgroundInput: false,
   privateMode: false,
   privateApp: null,
   keepHistory: true,
@@ -39,8 +40,9 @@ class FakeApi implements SettingsApi {
   async bindings() {
     return { ...defaultBindings("mac"), ...this.settings.shortcuts };
   }
+  os: Platform = "mac";
   platform() {
-    return "mac" as const;
+    return this.os;
   }
   async history() {
     return this.entries;
@@ -833,6 +835,24 @@ describe("privacy and safety", () => {
     change(voice, false);
     await flush();
     expect(api.saved.at(-1)).toMatchObject({ voiceApprovals: false });
+  });
+
+  it("lets Windows users opt into background input independently of pausing for their own input", async () => {
+    api.os = "windows";
+    await open("privacy");
+    const box = byLabel<HTMLInputElement>("Use background input");
+    expect(box.checked).toBe(false);
+    change(box, true);
+    await flush();
+    expect(api.saved.at(-1)).toEqual({ ...DEFAULTS, backgroundInput: true });
+    await view.show("privacy");
+    expect(byLabel<HTMLInputElement>("Use background input").checked).toBe(true);
+  });
+
+  it.each(["mac", "linux"] as const)("hides background input on %s", async (platform) => {
+    api.os = platform;
+    await open("privacy");
+    expect(text()).not.toContain("Use background input");
   });
 
   it("says that spotting risky steps is best effort", async () => {

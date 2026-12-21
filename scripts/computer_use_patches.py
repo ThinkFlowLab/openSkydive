@@ -4,7 +4,8 @@ The setup scripts and the runtime bundlers of all three systems run this, so the
 everywhere. It uses git apply, which every setup has (the checkout is a git checkout) and which reads and writes
 files through git's own line-ending conversion, so a Windows checkout with core.autocrlf is patched like any other.
 
-Usage: computer_use_patches.py apply <checkout>        patch it; a checkout already patched is left as it is
+Usage: computer_use_patches.py ref                     print the driver commit for this platform
+       computer_use_patches.py apply <checkout>        patch it; a checkout already patched is left as it is
        computer_use_patches.py own-changes <checkout>  exit 0 if it has changes other than the patches, 1 if not,
                                                        2 if that cannot be told (the caller stops)
        computer_use_patches.py restore <checkout>      undo the patches (only when own-changes says there are none)
@@ -28,6 +29,14 @@ PATCHED_REF = "refs/openskydive/patched"
 
 class PatchError(Exception):
     pass
+
+
+def driver_ref(platform: str = sys.platform) -> str:
+    """Use the same pin for setup, installers and the matching CI runner."""
+    path = Path(__file__).with_name("computer-use.ref")
+    pins = dict(line.split("=", 1) for line in path.read_text(encoding="utf-8").splitlines()
+                if line and not line.startswith("#"))
+    return pins.get("linux_ref", pins["ref"]) if platform.startswith("linux") else pins["ref"]
 
 
 def patches() -> list[Path]:
@@ -87,10 +96,11 @@ class Checkout:
                check=False).returncode == 0:
             return (f"The patch {patch.name} is already in {where}: upstream has this change. Delete the patch "
                     f"(scripts/computer-use-patches/README.md).")
-        made_for = next((line.split(":", 1)[1].split()[0] for line in patch.read_text().splitlines()
-                         if line.startswith("Driver commit:") and line.split(":", 1)[1].split()), None)
-        if made_for is not None and not head.startswith(made_for):
-            return (f"The patch {patch.name} was made for computer-use {made_for[:7]}, not {where}, and does not "
+        pins = tuple(line.split(":", 1)[1].split()[0] for line in patch.read_text().splitlines()
+                     if line.startswith(("Driver commit:", "Linux driver commit:")) and line.split(":", 1)[1].split())
+        if pins and not head.startswith(pins):
+            made_for = " or ".join(pin[:7] for pin in pins)
+            return (f"The patch {patch.name} was made for computer-use {made_for}, not {where}, and does not "
                     f"apply to it: {reason(r)}. If upstream fixed this another way, delete the patch; otherwise make "
                     f"it again for {head[:7]} (scripts/computer-use-patches/README.md).")
         return f"The patch {patch.name} does not apply to {where}: {reason(r)}"
@@ -181,6 +191,9 @@ class Checkout:
 
 
 def main(argv: list[str]) -> int:
+    if argv[1:] == ["ref"]:
+        print(driver_ref())
+        return 0
     if len(argv) != 3 or argv[1] not in ("apply", "own-changes", "restore"):
         print(__doc__.split("\n\n")[2], file=sys.stderr)
         return 2

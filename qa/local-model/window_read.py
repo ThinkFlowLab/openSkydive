@@ -355,7 +355,7 @@ class StandIn:
         elements = tuple(SimpleNamespace(label=word, rect=((x0 + 8) * scale, (y0 + 4) * scale, (x1 - x0 - 16) * scale,
                                                            (y1 - y0 - 8) * scale))
                          for word, (x0, y0, x1, y1) in self.PATCHES.items())
-        observation = SimpleNamespace(screenshot=header, visual=SimpleNamespace(elements=elements, detail=""))
+        observation = SimpleNamespace(source_screenshot=header, visual=SimpleNamespace(elements=elements, detail=""))
         computer = SimpleNamespace(app=lambda selector: SimpleNamespace(read=lambda **options: observation))
         out = io.StringIO()
         with contextlib.redirect_stdout(out):

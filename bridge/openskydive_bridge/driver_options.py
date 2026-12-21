@@ -1,4 +1,4 @@
-"""Whether the installed driver takes the options of patch 0002 (scripts/computer-use-patches).
+"""Driver input policy and the options of patch 0002 (scripts/computer-use-patches).
 
 Setup and the installers apply the patch, but a Windows development setup made before it does not re-run on its
 own (SETUP_VERSION is read by start.sh, on macOS and Linux), and a setup that stops after installing the driver
@@ -14,13 +14,22 @@ import ast
 import functools
 import importlib.util
 import logging
+import os
+import sys
 from pathlib import Path
+from typing import Mapping
 
 _LOG = logging.getLogger(__name__)
 
 UNPATCHED = ("The computer-use driver installed here does not have openSkydive's patches "
              "(scripts/computer-use-patches), so watch_and_click clicks without its quick options, more slowly. "
              "Run the setup again (scripts\\setup-agent.ps1 on Windows).")
+
+
+def background_input(env: Mapping[str, str] | None = None, system: str | None = None) -> bool:
+    """Windows App/Element input only. The app restarts the bridge when this setting changes."""
+    settings = os.environ if env is None else env
+    return (system or sys.platform) == "win32" and settings.get("OPENSKYDIVE_BACKGROUND_INPUT") == "1"
 
 
 def _source() -> Path | None:

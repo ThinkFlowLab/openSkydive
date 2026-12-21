@@ -356,8 +356,7 @@ jobs:
           tests/test_end_to_end.py::test_chinese_text_and_a_chinese_user_folder_path_come_back_whole_without_pythonioencoding
 
   # Every patch in scripts/computer-use-patches applies to the commit scripts/computer-use.ref pins, and a second run
-  # finds it applied. A shallow fetch of that one commit (about 18 MB, seconds); nothing is built. Windows too: its
-  # git checks out with CRLF line ends (core.autocrlf), as on the people's machines.
+  # finds it applied. On Windows also build and exercise the patched driver, without live desktop input.
   driver-patches:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     strategy:
@@ -365,7 +364,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -375,13 +374,40 @@ jobs:
         shell: bash
         run: |
           repo="$(sed -n 's/^repo=//p' scripts/computer-use.ref)"
-          ref="$(sed -n 's/^ref=//p' scripts/computer-use.ref)"
+          ref="$(python scripts/computer_use_patches.py ref)"
           git init -q "$RUNNER_TEMP/computer-use"
           git -C "$RUNNER_TEMP/computer-use" fetch -q --depth 1 "$repo" "$ref"
           git -C "$RUNNER_TEMP/computer-use" checkout -q FETCH_HEAD
       - run: python -m unittest discover -v -s scripts/tests -p test_computer_use_patches.py
         env:
           OPENSKYDIVE_CU_CHECKOUT: ${{ runner.temp }}/computer-use
+      # The patch tests restore the checkout. Build from the same patch series the installer uses.
+      - name: Build the Windows driver and check the bridge input policy
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          python scripts/computer_use_patches.py apply "$RUNNER_TEMP/computer-use"
+          python -m pip install --quiet -e "bridge[dev]" -e "$RUNNER_TEMP/computer-use[agent]" opentelemetry-exporter-otlp-proto-common
+          python -c "from computer_use_native_tools.native import build_windows; build_windows()"
+          python -m pytest -q -rs bridge/tests/test_background_input.py
+      - name: Test Windows directed input, driver startup and cleanup
+        if: runner.os == 'Windows'
+        working-directory: ${{ runner.temp }}/computer-use
+        shell: bash
+        run: |
+          dotnet run --project tests/native/windows/IntentTests.csproj
+          python -m pytest -o addopts= -q -rs \
+            tests/unit_tests/test_windows_preview_transport.py \
+            tests/unit_tests/test_windows_foreground_click.py \
+            tests/unit_tests/test_windows_background_operations.py \
+            tests/unit_tests/test_windows_background_keyboard.py \
+            tests/unit_tests/test_capture_settle_scope.py \
+            tests/unit_tests/test_click_observe_none.py \
+            tests/regression/test_windows_native_build.py \
+            tests/regression/test_windows_input_guard.py \
+            tests/regression/test_windows_virtual_input.py \
+            tests/regression/test_windows_worker_input.py \
+            tests/regression/compatibility/test_worker_job_strays.py
 
   demo-paths:
     if: github.event_name == 'pull_request' && !github.event.pull_request.draft
@@ -443,6 +469,7 @@ jobs:
             rustup default 1.85.1
             # A restored Cargo target makes cu nonempty. Check out the pin before setup-agent.
             . ./scripts/computer-use.ref
+            ref="$(python3 scripts/computer_use_patches.py ref)"
             git init -q cu
             git -C cu fetch -q --depth=1 "$repo" "$ref"
             git -C cu checkout -q "$ref"

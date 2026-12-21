@@ -231,6 +231,8 @@ scripts\build-exe.ps1 -Install
 ```
 
 `build-exe.ps1 -Install` builds the agent and the setup `.exe`, then installs it for the current user.
+If you already run the bridge from a source checkout, run `scripts\setup-agent.ps1` again after this driver
+upgrade to rebuild the Windows helper.
 `Set-ExecutionPolicy -Scope Process Bypass -Force` lets this PowerShell window run the script. SmartScreen warns
 on first run because the installer is unsigned. Choose More info → Run anyway.
 
@@ -286,6 +288,12 @@ Details for OpenAI Skydive are from OpenAI's [access guide](https://learn.chatgp
   [How sure is "asks first"?](#how-sure-is-asks-first)
 - **Stop and pause.** Esc Esc stops the task. Touching the mouse or keyboard just before the agent acts pauses
   it, except in Background mode.
+- **Windows background input (preview).** Turn on **Settings → Privacy and safety → Use background input**
+  before starting a task. The agent can click or type in supported controls even when another window covers
+  them. Global mouse and keyboard input and repeated clicking are disabled. If a control requires the foreground,
+  the agent needs your help. Keep the window open and restored. Apps may bring themselves forward.
+  **Pause when I use the mouse or keyboard** still pauses the task if enabled. The background switch is
+  off by default and leaves your confirmation settings unchanged.
 - **Change course mid-task.** Type in the panel while it works ("not 30, make it 20") and press Enter: the agent
   reads it before its next step. Clicking and typing in the panel is using the mouse and keyboard, so the agent
   usually pauses meanwhile: press Resume once you have sent it. A question open then is withdrawn and asked again
@@ -571,6 +579,16 @@ in Settings → Updates → *Check for updates*.
 - **Run logs** of the agent stay on your computer: one JSONL file per task, the latest 20, in the `runs` folder of
   openSkydive's application data (`~/Library/Application Support/dev.thinkflowlab.openskydive/runs` on macOS). They hold timings and step kinds, not your task, window titles, trees or code; typed
   text only by its length. `OPENSKYDIVE_RUN_LOGS=off` turns them off.
+- **The driver's own log** is a second log, kept apart from the run logs, and it also stays on your computer. The
+  computer-use driver writes one JSONL file per session to `.computer-use/logs` in your user folder
+  (`~/.computer-use/logs`; on Windows `%USERPROFILE%\.computer-use\logs`). It holds the code of every step. Text
+  the agent types is part of that code and is kept in plain text, a password or a private message included. It
+  also holds the titles and text the agent read from your windows. It holds no pictures. Private mode does not
+  turn it off, and openSkydive has no setting for it. On macOS and Linux other users of the computer cannot read
+  the files: the driver creates the folder with mode `0700` and each file with mode `0600`. On Windows they have
+  the access rights of your user folder. The driver never deletes these files and sets no limit on their number
+  or size, and uninstalling openSkydive leaves them. To remove them, quit openSkydive and delete the files in
+  that folder.
 - **What uninstalling leaves** on Windows: the run logs in `%APPDATA%\dev.thinkflowlab.openskydive` (ticking
   "Delete the application data" in the uninstaller removes them), any PyTorch you added for the local model in
   `%LOCALAPPDATA%\openSkydive\bridge` ([how to remove it](docs/local-model.md#with-the-installed-app)), and the

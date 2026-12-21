@@ -1,5 +1,6 @@
 """What the model is told about a mode in which it must not act."""
 
+from .driver_options import background_input
 from .protocol import MODES
 from .restart import PROMPT as RESTART_PROMPT
 
@@ -19,12 +20,19 @@ _DRY = (
     "Finish with a one-line summary of what you would do."
 )
 # The gate reads step titles to decide when to ask the user, so ask for titles it can read.
-_ACT = (
+_TITLES = (
     "Give each computer_use call a short imperative title that says what it does. "
     "If a step sends, deletes, removes, empties, pays, buys, purchases, submits, posts, publishes "
     "or transfers something, or types a password or passcode, start its title with that English word, "
     "even when the rest of the title is in another language, "
     'such as "Send the reply to Mara" or "Delete the old drafts". '
+)
+_BACKGROUND = (
+    "Windows background input is on. Use only App and Element for input to the selected window. "
+    "Keep allow_foreground=False on reads. If the control cannot be operated in the background, "
+    "stop and tell the user which step needs their help."
+)
+_ACT = _TITLES + (
     # The gate asks before any step that takes over the mouse and keyboard (gate.takes_over_input).
     "Use App and Element calls, such as app.element(...).click() or app.type_text(...), wherever they work: "
     "they act on one app in the background. Input through computer itself, such as computer.click or "
@@ -52,6 +60,8 @@ def mode_preamble(mode: str) -> str:
     """The instruction that goes before a request in this mode."""
     if mode not in _PREAMBLES:
         raise ValueError(f"Unknown mode: {mode}")
+    if mode == "act" and background_input():
+        return _TITLES + _BACKGROUND + _RESTART + _LANGUAGE
     return _PREAMBLES[mode]
 
 
