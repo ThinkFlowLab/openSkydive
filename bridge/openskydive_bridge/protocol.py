@@ -39,6 +39,8 @@ _OPTIONAL: Mapping[str, Callable[[object], bool]] = {
     "voice_continuous": lambda value: isinstance(value, bool),
     "voice_screen": lambda value: isinstance(value, bool),
     "voice_screen_idle": lambda value: isinstance(value, bool),
+    # The Settings switch "Approve confirmations by voice": a spoken yes or no may answer the question on screen.
+    "voice_answers": lambda value: isinstance(value, bool),
     "notes": is_app_notes,
     "front_app": lambda value: isinstance(value, str),
     "ui": lambda value: isinstance(value, list) and all(isinstance(item, str) for item in value),

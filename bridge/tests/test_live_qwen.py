@@ -630,3 +630,33 @@ def test_after_the_question_the_model_is_told_an_answer_is_the_change():
     assert "which thing they meant" not in q._settings(q._state())["instructions"]
     q.bind_task_state(lambda: False, None, lambda: True)
     assert "call start_task with their words" in q._settings(q._state())["instructions"]
+
+
+def test_the_answer_tool_and_its_rule_come_only_while_a_question_is_on_screen():
+    from openskydive_bridge.live_port import ANSWER_TOOL, TOOLS
+    q, _ = backend()
+    q._instructions, q._tools = "Original rules.", (*TOOLS, ANSWER_TOOL)
+    q.bind_task_state(lambda: True, lambda: False)
+    asked = None
+    q.bind_question(lambda: asked)
+    settings = q._settings(q._state())
+    assert "answer" not in {t["function"]["name"] for t in settings["tools"]}
+    assert "allow its next step" not in settings["instructions"]
+    asked = ("c1", "")
+    settings = q._settings(q._state())
+    assert "answer" in {t["function"]["name"] for t in settings["tools"]}
+    assert "allow its next step" in settings["instructions"] and "allow false" in settings["instructions"]
+    q.bind_task_state(lambda: False)  # no task, no question to answer
+    assert "answer" not in {t["function"]["name"] for t in q._settings(q._state())["tools"]}
+
+
+async def test_the_question_words_are_told_once_as_status_before_a_sentence():
+    from openskydive_bridge.live_qwen import QUESTION_NOTE
+    q, sink = backend()
+    q.bind_task_state(lambda: True)
+    q.bind_question(lambda: ("c1", "Send the reply?"))
+    for _ in range(2):
+        await q.speech_start()
+        q.speaking = False
+    notes = [m for m in sink.sent if m["type"] == "conversation.item.create"]
+    assert [n["item"]["content"][0]["text"] for n in notes] == [QUESTION_NOTE + "Send the reply?"]

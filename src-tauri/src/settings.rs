@@ -52,6 +52,9 @@ pub struct Settings {
     pub confirm_all: bool,
     /// Pause before a click or keystroke when you have just used the mouse or keyboard.
     pub pause_on_input: bool,
+    /// A spoken yes or no through Qwen cloud voice may answer the question on screen, as its buttons do. Off until
+    /// the person turns it on; the overlay reads it, and gives it to the bridge when cloud voice is turned on.
+    pub voice_approvals: bool,
     /// Private mode: the agent sees and uses only `private_app`, and nothing is written to History.
     pub private_mode: bool,
     /// The app Private mode shares, as computer-use names it; none until the person picks one.
@@ -102,6 +105,7 @@ impl Default for Settings {
             confirm_risky: true,
             confirm_all: false,
             pause_on_input: true,
+            voice_approvals: false,
             private_mode: false,
             private_app: None,
             keep_history: true,
@@ -255,6 +259,22 @@ mod tests {
     }
 
     #[test]
+    fn approving_by_voice_is_off_by_default_and_in_files_from_before_it() {
+        assert!(!Settings::default().voice_approvals);
+        let (_dir, store) = store();
+        store.save(&Settings::default()).unwrap();
+        fs::write(&store.path, r#"{"micOn": false}"#).unwrap();
+        assert!(!store.load().voice_approvals);
+        let on = Settings {
+            voice_approvals: true,
+            ..Settings::default()
+        };
+        store.save(&on).unwrap();
+        assert!(store.load().voice_approvals);
+        assert_eq!(serde_json::to_value(&on).unwrap()["voiceApprovals"], true);
+    }
+
+    #[test]
     fn a_private_mode_file_from_before_the_shared_app_loads_into_private_mode_with_no_app_picked() {
         let (_dir, store) = store();
         store.save(&Settings::default()).unwrap();
@@ -332,6 +352,11 @@ mod tests {
             },
             Settings {
                 private_app: Some("Mail".into()),
+                ..before.clone()
+            },
+            // The overlay reads it, and gives it to the bridge when cloud voice is turned on.
+            Settings {
+                voice_approvals: true,
                 ..before.clone()
             },
         ];

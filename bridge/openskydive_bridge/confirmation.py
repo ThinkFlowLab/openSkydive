@@ -92,6 +92,11 @@ class Confirmations:
             pending.set_result(False)
         return len(open_now)
 
+    def pending(self, request_id: str) -> "asyncio.Future[bool] | None":
+        """The answer an open question waits for, or None once it is answered or withdrawn (or never was)."""
+        pending = self._open.get(request_id)
+        return pending if pending is not None and not pending.done() else None
+
     def answer(self, request_id: str, allow: bool) -> None:
         pending = self._open.get(request_id)
         if pending is not None and not pending.done():

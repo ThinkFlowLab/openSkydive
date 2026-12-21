@@ -673,6 +673,81 @@ describe("cloud voice", () => {
     expect(transport.sent.map((c) => c.type)).toEqual(["start"]);
   });
 
+  describe("spoken answers to a question", () => {
+    const approvals = (voiceApprovals: boolean): void =>
+      controller.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "all" }, voiceApprovals } });
+    const qwenOn = (): void =>
+      transport.deliver({ type: "live_voice", voice_provider: "qwen", on: true, connected: true, spent_usd: 0, reason: "" });
+    const asked = (id = "c1", preview?: string): void =>
+      transport.deliver({ type: "confirm", task: "t1", id, question: "Send?", allow: "Send", ...(preview === undefined ? {} : { preview }) });
+
+    it("asks the bridge for them only with the Settings switch on, and only for the Qwen voice", () => {
+      controller.handle({ type: "open" });
+      controller.handle({ type: "toggleLiveVoice", provider: "qwen" });
+      expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "qwen" });
+      controller.handle({ type: "toggleLiveVoice" }); // off again
+      approvals(true);
+      controller.handle({ type: "toggleLiveVoice", provider: "qwen" });
+      expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "qwen", voice_answers: true });
+      controller.handle({ type: "toggleLiveVoice" });
+      controller.handle({ type: "toggleLiveVoice", provider: "gemini" });
+      expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "gemini" });
+    });
+
+    it.each([true, false])("answers the open question as its button would (allow %s)", (allow) => {
+      approvals(true);
+      start();
+      qwenOn();
+      asked();
+      transport.deliver({ type: "voice_answer", task: "t1", id: "c1", allow });
+      expect(transport.sent.at(-1)).toEqual({ type: "answer", task: "t1", id: "c1", allow });
+      expect(last().confirm).toBeNull();
+    });
+
+    it("answers nothing with the switch off, for another question or task, or with no question open", () => {
+      start();
+      qwenOn();
+      asked();
+      transport.deliver({ type: "voice_answer", task: "t1", id: "c1", allow: true }); // the switch is off
+      approvals(true);
+      transport.deliver({ type: "voice_answer", task: "t1", id: "c0", allow: true }); // a question no longer open
+      transport.deliver({ type: "voice_answer", task: "t9", id: "c1", allow: true });
+      expect(transport.sent.map((c) => c.type)).toEqual(["start"]);
+      controller.handle({ type: "answer", allow: false });
+      transport.deliver({ type: "voice_answer", task: "t1", id: "c1", allow: true }); // answered already
+      expect(transport.sent.map((c) => c.type)).toEqual(["start", "answer"]);
+    });
+
+    it("answers nothing once voice is off or in Private mode", () => {
+      approvals(true);
+      start();
+      qwenOn();
+      asked();
+      controller.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "app", app: "Notes" }, voiceApprovals: true } });
+      transport.deliver({ type: "voice_answer", task: "t1", id: "c1", allow: true });
+      transport.deliver({ type: "live_voice", voice_provider: "qwen", on: false, connected: false, spent_usd: 0, reason: "" });
+      transport.deliver({ type: "voice_answer", task: "t1", id: "c1", allow: true });
+      expect(transport.sent.some((c) => c.type === "answer")).toBe(false);
+    });
+
+    it("allows nothing the button could not: not before the picture is seen, nor while new words are sent", () => {
+      approvals(true);
+      start();
+      qwenOn();
+      asked("c2", "data:image/png;base64,iVBORw0KGgo=");
+      transport.deliver({ type: "voice_answer", task: "t1", id: "c2", allow: true });
+      expect(transport.sent.map((c) => c.type)).toEqual(["start"]);
+      controller.handle({ type: "picture", id: "c2", shown: true });
+      controller.handle({ type: "seen", id: "c2", part: "picture" });
+      controller.handle({ type: "seen", id: "c2", part: "question" });
+      transport.deliver({ type: "voice_steer", task: "t1", text: "use my work email" });
+      transport.deliver({ type: "voice_answer", task: "t1", id: "c2", allow: true });
+      expect(transport.sent.map((c) => c.type)).toEqual(["start", "follow_up"]);
+      transport.deliver({ type: "voice_answer", task: "t1", id: "c2", allow: false }); // a no still goes
+      expect(transport.sent.at(-1)).toEqual({ type: "answer", task: "t1", id: "c2", allow: false });
+    });
+  });
+
   it("keeps a spoken task it may not run by itself after a task finished, in the box for Run", () => {
     on();
     start();

@@ -46,6 +46,7 @@ export class Controller {
       this.apply(event);
       if (event.type === "voice_request") this.spoken(event.text, event.submit);
       if (event.type === "voice_steer") this.spokenSteer(event.task, event.text);
+      if (event.type === "voice_answer") this.spokenAnswer(event.task, event.id, event.allow);
       // Turned on just before the overlay closed: it does not listen unseen either.
       if (event.type === "live_voice" && event.on && (this.state.phase === "idle" || this.closingVoice)) {
         this.deps.transport.send({ type: "set_live_voice", on: false });
@@ -201,6 +202,7 @@ export class Controller {
       ...(provider === "gpt-live" ? { voice_provider: provider, voice_continuous: true } : provider ? { voice_provider: provider } : {}),
       ...(pictures && screen === true ? { voice_screen: true } : {}),
       ...(pictures && screenIdle === true ? { voice_screen_idle: true } : {}),
+      ...(provider === "qwen" && this.state.voiceApprovals ? { voice_answers: true } : {}),
     });
   }
 
@@ -217,6 +219,17 @@ export class Controller {
   private spokenSteer(task: string, text: string): void {
     if (this.closingVoice || !this.state.liveVoice.on || this.state.sharing.kind !== "all" || this.state.task !== task) return;
     if (takesSteering(this.state) && text.trim() !== "") this.steer(text.trim());
+  }
+
+  /**
+   * A yes or no said aloud to the open question, with "Approve confirmations by voice" on: the same path as its
+   * buttons, so the same checks (its picture on screen, no new instruction on its way), and only for that question.
+   */
+  private spokenAnswer(task: string, id: string, allow: boolean): void {
+    if (this.closingVoice || !this.state.liveVoice.on || this.state.liveVoice.provider !== "qwen") return;
+    if (!this.state.voiceApprovals || this.state.sharing.kind !== "all") return;
+    if (this.state.task !== task || this.state.confirm?.id !== id) return;
+    this.answer(allow);
   }
 
   private stop(): void {

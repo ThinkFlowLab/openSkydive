@@ -87,7 +87,12 @@ export type AgentEvent =
   | { type: "voice_cut" }
   | { type: "voice_ready" }
   | { type: "voice_listening" }
-  | { type: "voice_steer"; task: string; text: string };
+  | { type: "voice_steer"; task: string; text: string }
+  /**
+   * The person's spoken yes (`allow`) or no to the open question `id`, with "Approve confirmations by voice" on: the
+   * overlay answers it exactly as the question's buttons would, with their checks, or not at all.
+   */
+  | { type: "voice_answer"; task: string; id: string; allow: boolean };
 
 export type HandsState = "busy" | "free";
 export type SteerState = "taken" | "read" | "not_taken";
@@ -129,6 +134,8 @@ export type AgentCommand =
       voice_screen?: boolean;
       /** Share the entire screen while no task runs. */
       voice_screen_idle?: boolean;
+      /** "Approve confirmations by voice" is on in Settings (Qwen only). */
+      voice_answers?: boolean;
     } & (
       | { voice_provider?: "qwen" | "gemini"; voice_continuous?: never }
       | { voice_provider: "gpt-live"; voice_continuous: true }
@@ -172,6 +179,7 @@ const EVENT_FIELDS: Record<EventType, Record<string, FieldKind>> = {
   voice_ready: {},
   voice_listening: {},
   voice_steer: { task: "string", text: "string" },
+  voice_answer: { task: "string", id: "string", allow: "boolean" },
 };
 
 export const EVENT_TYPES = Object.keys(EVENT_FIELDS) as EventType[];
