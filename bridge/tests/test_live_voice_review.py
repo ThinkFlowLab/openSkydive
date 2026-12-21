@@ -380,8 +380,9 @@ async def test_a_spoken_change_the_app_does_not_send_is_told_not_taken(monkeypat
     await app.speak("use my work email please")
     await app.backend.says(call("steer", text="use my work email please"), LiveEvent("turn_done"))
     assert agent.steered == []
-    (intent,) = app.of("voice_intent")
+    intent, held = app.of("voice_intent")
     assert intent.fields["done"] is False and "not taken" in intent.fields["note"]
+    assert held.fields["intent"] == "pause" and app.session._arbiter.holder == "voice"  # P0: stays paused
     assert any(s[0] == "tool_result" and s[2].startswith("not done") for s in app.backend.sent)
     await app.session.close()
 

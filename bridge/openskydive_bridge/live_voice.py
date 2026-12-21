@@ -203,6 +203,10 @@ SAY_AGAIN = "Didn't catch that request: say it again"  # a request or change wit
 # that task gets the whole sentence (v8.1 test, turns 2 and 3).
 JOIN_GAP_S = 1.5
 STEER_NOT_TAKEN = "not taken: the task goes on as it was"
+# A change or request said mid-task that was not delivered: the task stays paused, never goes on with the old plan
+# (a customer's requirement, 2026-12-21). On the bar (``voice_alert``) and in the panel.
+UNDELIVERED_ZH = "没听清，任务已暂停，请再说一遍"
+UNDELIVERED_EN = "Didn't catch that: paused. Say it again, or say continue"
 SPOKEN_OVER = "the user spoke again"
 NOT_CAUGHT = "Didn't catch that"
 ANSWERS_OFF = "approving by voice is off"
@@ -2001,6 +2005,13 @@ class LiveVoice:
                 self._mark("live_kept_held", turn=turn.n)
                 self._emit(Event("voice_intent", {"intent": PAUSE, "text": "", "heard": " ".join(turn.heard), "done": True,
                                                   "note": CLARIFY_HELD if turn.asked else hold_note}))
+            elif self._undelivered(turn) and self._hands.pause():
+                heard = " ".join(turn.heard).strip()
+                note = UNDELIVERED_ZH if _SYLLABLE.search(heard) or not heard else UNDELIVERED_EN
+                self._mark("live_kept_held", turn=turn.n, undelivered=True)
+                self._emit(Event("voice_intent", {"intent": PAUSE, "text": "", "heard": heard, "done": True,
+                                                  "note": note}))
+                self._alert(f"{note}: \u201c{heard}\u201d" if heard else note)
             else:
                 self._hands.release_soft_hold()
         if self._stopped(turn):
@@ -2025,6 +2036,12 @@ class LiveVoice:
                 self._request(words, heard, True)
         self._start_queue_head()  # one stuck behind a request that never began goes once that one is given up
         self._mark("live_turn_done", turn=turn.n, intents=turn.intents)
+
+    @staticmethod
+    def _undelivered(turn: "_Turn") -> bool:
+        """Whether a sentence said while a task ran asked for a change or a request that was not delivered: the task
+        stays paused rather than go on with the old plan. Delivered: a change taken, a request queued."""
+        return any(i in TAKES_TEXT and i not in turn.done for i in turn.intents)
 
     def _stop_after(self, turn: "_Turn") -> bool:
         """Whether a later sentence said, or may have said, pause or stop: one that ended, or one heard but not yet

@@ -627,7 +627,9 @@ async def test_a_short_saying_stops_the_hands_but_starts_and_steers_nothing():
     await app.start()
     await app.speak("轻一点")
     await app.backend.says(call("steer", text="轻一点"), LiveEvent("turn_done"))
-    assert agent.steered == [] and app.of("voice_intent")[-1].fields["note"] == NOT_CAUGHT
+    steer = [e for e in app.of("voice_intent") if e.fields["intent"] == "steer"]
+    assert agent.steered == [] and steer[-1].fields["note"] == NOT_CAUGHT
+    assert app.session._arbiter.holder == "voice"  # not delivered: the task stays paused (P0, 2026-12-21)
     await app.session.close()
 
 

@@ -525,7 +525,8 @@ async def test_early_change_still_needs_words_and_a_current_task(case):
         done = dict(type="response.done", response=dict(id="current"))
         if case == "missing":
             await q.receive(done)
-            assert not app.of("voice_intent")[-1].fields["done"]
+            steer = [e for e in app.of("voice_intent") if e.fields["intent"] == "steer"]
+            assert not steer[-1].fields["done"]
         elif case == "interrupted":
             await app.speak()
         elif case == "changed_task":
