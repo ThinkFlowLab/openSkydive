@@ -469,9 +469,9 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       if (api.platform() === "windows") {
         into.append(
           toggle(
-            "Use background input",
+            "Send input directly to controls (Windows)",
             "backgroundInput",
-            "Click and type in supported windows without using global input. Apps may still come forward. Your pause setting above still applies.",
+            "Click and type in supported windows without using global input. Apps may still come forward. Your pause setting above still applies in Act mode.",
             into,
           ),
         );

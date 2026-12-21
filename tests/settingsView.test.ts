@@ -840,19 +840,19 @@ describe("privacy and safety", () => {
   it("lets Windows users opt into background input independently of pausing for their own input", async () => {
     api.os = "windows";
     await open("privacy");
-    const box = byLabel<HTMLInputElement>("Use background input");
+    const box = byLabel<HTMLInputElement>("Send input directly to controls (Windows)");
     expect(box.checked).toBe(false);
     change(box, true);
     await flush();
     expect(api.saved.at(-1)).toEqual({ ...DEFAULTS, backgroundInput: true });
     await view.show("privacy");
-    expect(byLabel<HTMLInputElement>("Use background input").checked).toBe(true);
+    expect(byLabel<HTMLInputElement>("Send input directly to controls (Windows)").checked).toBe(true);
   });
 
   it.each(["mac", "linux"] as const)("hides background input on %s", async (platform) => {
     api.os = platform;
     await open("privacy");
-    expect(text()).not.toContain("Use background input");
+    expect(text()).not.toContain("Send input directly to controls (Windows)");
   });
 
   it("says that spotting risky steps is best effort", async () => {
