@@ -30,10 +30,11 @@ class ScriptedModel:
     ``delay`` holds every answer that long, for stops in the middle of a model call.
     """
 
-    def __init__(self, replies: list[dict], delay: float = 0.0):
+    def __init__(self, replies: list[dict], delay: float = 0.0, *, max_bytes: int | None = None):
         self.replies = list(replies)
         self.delay = delay
         self.requests: list[dict] = []
+        self.sizes: list[int] = []
         owner = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -41,7 +42,12 @@ class ScriptedModel:
                 return
 
             def do_POST(self) -> None:
-                owner.requests.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+                size = int(self.headers["Content-Length"])
+                owner.sizes.append(size)
+                owner.requests.append(json.loads(self.rfile.read(size)))
+                if max_bytes is not None and size > max_bytes:
+                    self.send_error(413, "REQUEST ENTITY TOO LARGE")
+                    return
                 time.sleep(owner.delay)
                 message = owner.replies.pop(0) if owner.replies else text_reply("Done.")
                 finish = "tool_calls" if message.get("tool_calls") else "stop"

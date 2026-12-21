@@ -22,6 +22,7 @@ from .model_config import (
 from . import driver_patches
 from .openjiuwen_shapes import AgentFailed, Call, answer_text, as_sent, read_call
 from .restart import Refresher
+from .screenshot_budget import ScreenshotBudget
 
 GATED_TOOL = "computer_use"
 RESET_TOOL = "computer_use_reset"  # the driver's own tool: kills the worker running code
@@ -50,6 +51,7 @@ class RealAgent:
 
     def __init__(self, env: Mapping[str, str]):
         self._env = env
+        self._screenshots = ScreenshotBudget()
         self._agent = None
         self._building: asyncio.Future | None = None  # the build under way in a worker thread, if any
         self._on_event: OnEvent = _ignore
@@ -64,6 +66,7 @@ class RealAgent:
         self._runs += 1
         try:
             agent = await self._built()
+            self._screenshots.begin(conversation_id)
             self._on_event, self._authorize = on_event, authorize
             if self._refresher is not None:
                 self._refresher.started()
@@ -222,6 +225,7 @@ class RealAgent:
             model_config=ModelRequestConfig(model=settings.model, max_tokens=settings.max_tokens, **thinking),
         )
         install_stream_retry(model)
+        self._screenshots.install(model)
         return model
 
 

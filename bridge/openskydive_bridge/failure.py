@@ -5,9 +5,14 @@ just its class name, so the whole chain of causes is read.
 """
 
 import re
+from collections.abc import Iterator
 
 PLAIN_FAILURE = "The agent stopped unexpectedly"
 _ADDRESS = re.compile(r"https?://\S+?(?=[\s,;)]|$)")
+_HTTP_413 = re.compile(
+    r"""\b(?:HTTP(?:/\d(?:\.\d)?)?|status(?:[ _]code)?|error code|client error)\s*[:=]?\s*['"]?413\b"""
+    r"|\b413\s+(?:(?:payload|content|request(?: entity)?) too large|client error)\b", re.I,
+)
 
 # (pattern, reason). The first match in any message of the chain wins.
 _KNOWN = (
@@ -48,15 +53,28 @@ _KNOWN = (
 )
 
 
-def _messages(error: BaseException) -> list[str]:
-    """The text of the error and of everything that caused it, outermost first."""
-    seen, texts = set(), []
+def _causes(error: BaseException) -> Iterator[BaseException]:
+    """The error and everything that caused it, outermost first."""
+    seen = set()
     current: BaseException | None = error
     while current is not None and id(current) not in seen:
         seen.add(id(current))
-        texts.append(str(current))
+        yield current
         current = current.__cause__ or current.__context__
-    return texts
+
+
+def is_payload_too_large(error: BaseException) -> bool:
+    """Prefer the HTTP status over a wrapper's text. A size complaint alone cannot justify a retry."""
+    matched = False
+    for cause in _causes(error):
+        status = getattr(cause, "status_code", None)
+        if status is None:
+            status = getattr(getattr(cause, "response", None), "status_code", None)
+        if status is not None:
+            return status in (413, "413")
+        if _HTTP_413.search(_ADDRESS.sub("", str(cause))):
+            matched = True
+    return matched
 
 
 def _first_line(text: str) -> str:
@@ -65,7 +83,10 @@ def _first_line(text: str) -> str:
 
 
 def reason_for(error: BaseException) -> str:
-    messages = _messages(error)
+    if is_payload_too_large(error):
+        return ("The model request was too large (HTTP 413). Start a new task for the remaining steps "
+                "or choose a provider that accepts larger requests in Settings → Models.")
+    messages = [str(cause) for cause in _causes(error)]
     for pattern, reason in _KNOWN:
         for text in messages:
             if pattern.search(text):

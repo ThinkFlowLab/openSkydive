@@ -1,6 +1,8 @@
+from types import SimpleNamespace
+
 import pytest
 
-from openskydive_bridge.failure import reason_for
+from openskydive_bridge.failure import is_payload_too_large, reason_for
 
 CREDITS = (
     "Error code: 402 - This request requires more credits, or fewer max_tokens. You requested up to 65536 "
@@ -44,6 +46,52 @@ def test_a_refused_key_says_where_to_paste_a_new_one(message):
 
 def test_rate_limits_ask_to_try_again():
     assert "try again" in reason_for(RuntimeError("Error code: 429 - Rate limit exceeded")).lower()
+
+
+@pytest.mark.parametrize("message", [
+    "Client error '413 REQUEST ENTITY TOO LARGE' for url 'https://example.invalid/chat/402'",
+    "HTTP 413 Payload Too Large",
+    "413 Content Too Large",
+    "413 Request Too Large",
+    "Error code: 413 - Request exceeds the limit",
+])
+def test_oversized_request_explains_the_limit_without_showing_the_endpoint(message):
+    assert is_payload_too_large(wrapped(message))
+    reason = reason_for(wrapped(message))
+    assert "request" in reason and "too large" in reason and "413" in reason
+    assert "new task" in reason and "https://" not in reason
+
+
+@pytest.mark.parametrize("message", [
+    "Content-Length: 413",
+    "Could not open item 413",
+    "Image too large",
+    "HTTP 4130",
+    "Rejected by https://example.invalid/chat?status=413",
+    "Client error '400 Bad Request' for url 'https://example.invalid/tasks/413'",
+])
+def test_a_number_or_size_complaint_alone_does_not_identify_http_413(message):
+    assert not is_payload_too_large(wrapped(message))
+    assert reason_for(wrapped(message)) == message
+
+
+@pytest.mark.parametrize("on_response", [True, False])
+def test_a_wrapped_status_code_works_even_if_the_message_omits_it(on_response):
+    inner = RuntimeError("Request rejected at https://example.invalid/chat")
+    if on_response:
+        inner.response = SimpleNamespace(status_code=413)
+    else:
+        inner.status_code = 413
+    error = FrameworkError("FrameworkError")
+    error.__cause__ = inner
+    assert is_payload_too_large(error)
+    assert "413" in reason_for(error) and "https://" not in reason_for(error)
+
+
+def test_a_rate_limit_mentioning_an_earlier_413_does_not_trigger_a_retry():
+    error = RuntimeError("HTTP 429. Prior HTTP 413.")
+    error.status_code = 429
+    assert not is_payload_too_large(error)
 
 
 def test_an_unknown_model_points_to_settings():
