@@ -95,6 +95,23 @@ body {
 .dot[data-tone="amber"] { background: var(--amber); color: var(--amber); }
 .dot[data-tone="green"] { background: var(--green); color: var(--green); }
 .dot[data-tone="red"] { background: var(--red); color: var(--red); }
+.dot[data-tone="grey"] { background: rgba(255, 255, 255, 0.55); color: rgba(255, 255, 255, 0.35); }
+
+/* How a task ended, in colour only. Done is green for the first seconds and then settles; a failure stays red until it
+   is dismissed or retried; stopped stays neutral. */
+.pill, .result { transition: background-color 400ms ease, box-shadow 400ms ease; }
+.pill[data-outcome="done"][data-fresh="true"],
+.result[data-outcome="done"][data-fresh="true"] {
+  background-color: rgba(52, 168, 96, 0.55);
+  box-shadow: inset 0 0 0 1px var(--green);
+}
+.pill[data-outcome="done"][data-fresh="true"] .title { font-weight: 650; font-size: 15px; }
+.pill[data-outcome="failed"],
+.result[data-outcome="failed"] {
+  background-color: rgba(196, 64, 56, 0.45);
+  box-shadow: inset 0 0 0 1px var(--red);
+}
+.result[data-outcome] { border-radius: 10px; padding: 8px 10px; }
 
 .title {
   flex: 1;

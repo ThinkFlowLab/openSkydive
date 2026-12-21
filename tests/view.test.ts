@@ -2166,3 +2166,48 @@ describe("the request cloud voice queued", () => {
     expect(intents.at(-1)).toEqual({ type: "cancelVoiceQueue" });
   });
 });
+
+describe("how a task ended", () => {
+  const pill = (): HTMLElement => root.querySelector("[data-part=pill]") as HTMLElement;
+  const settle: OverlayInput = { type: "ui/settle" };
+  const done: OverlayInput = { type: "done", task: "t1", summary: "Sent the report to Mara\nand saved a copy", steps: 2 };
+  const failed: OverlayInput = { type: "failed", task: "t1", reason: "Couldn't find Export", detail: "nothing changed" };
+
+  it("turns the pill green with the result's first line, then settles to the plain done pill", () => {
+    show(state([...started, done]));
+    expect(pill().dataset).toMatchObject({ outcome: "done", fresh: "true" });
+    expect(text("[data-part=title]")).toBe("Sent the report to Mara");
+    expect(root.querySelector(".dot")?.getAttribute("data-tone")).toBe("green");
+    show(state([...started, done, settle]));
+    expect(pill().dataset["outcome"]).toBe("done");
+    expect(pill().hasAttribute("data-fresh")).toBe(false);
+    expect(text("[data-part=title]")).toBe("Sent the report to Mara");
+  });
+
+  it("marks a failure in its own colour with the reason and Retry, and keeps it after settling", () => {
+    show(state([...started, failed, settle]));
+    expect(pill().dataset["outcome"]).toBe("failed");
+    expect(text("[data-part=title]")).toBe("Couldn't find Export");
+    expect(text("[data-part=meta]")).toBe("nothing changed");
+    button("Retry").click();
+    expect(intents).toEqual([{ type: "retry" }]);
+  });
+
+  it("says Stopped in a neutral pill with only Dismiss", () => {
+    show(state([...started, { type: "ui/stop" }]));
+    expect(pill().dataset).toMatchObject({ outcome: "stopped", fresh: "true" });
+    expect(text("[data-part=title]")).toBe("Stopped");
+    expect(root.querySelector(".dot")?.getAttribute("data-tone")).toBe("grey");
+    expect([...pill().querySelectorAll("button")].map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["Dismiss"]);
+  });
+
+  it("marks the panel's result the same way when the panel is open", () => {
+    show(state([...started, { type: "ui/open" }, done]));
+    expect((root.querySelector(".result") as HTMLElement).dataset).toMatchObject({ outcome: "done", fresh: "true" });
+  });
+
+  it("leaves a running task unmarked", () => {
+    show(state([...started, { type: "step", task: "t1", n: 1, title: "Reading the window", dry: false }]));
+    expect(pill().hasAttribute("data-outcome")).toBe(false);
+  });
+});
