@@ -160,7 +160,10 @@ desktop agent still uses its own model and sharing settings.
   ("go online", "discontinue" are not), and no word that says no (不, 别, don't, not, stop, wait…): "不要继续" keeps the
   task paused.
 - **Speaking holds the hands** at once, on this machine's own speech detection (`speech_detect.py`), before any model
-  hears a word. The Silero VAD model (`~/.cache/openskydive/voice/silero_vad.onnx` or `OPENSKYDIVE_VAD_MODEL`, read
+  hears a word. The hold is soft (2026-12-21): no next step starts, but the step under way finishes (within its own
+  limit) and nothing is reset or read again, so a "嗯" costs nothing. It becomes a full pause, which cuts the step
+  under way at once, when what you said is a pause or a stop ("停", "等一下"), or when you touch the mouse or keyboard.
+  A change goes to the next step; a new request waits; anything else lets go. The Silero VAD model (`~/.cache/openskydive/voice/silero_vad.onnx` or `OPENSKYDIVE_VAD_MODEL`, read
   only) starts it, some 100-250 ms after you start (about 70 ms slower than loudness), so a click, a key, a knock or a
   fan never holds the hands: a hold cuts the click under way and ends a watch_and_click loop, and noise would do
   that dozens of times a minute. Very loud steady noise (0-5 dB) can make it miss a short sentence. Only in tests,

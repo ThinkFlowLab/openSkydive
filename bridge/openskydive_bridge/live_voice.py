@@ -29,7 +29,8 @@ but receives no tools or task history and cannot execute commands. Only its play
 Rules for the turn-based providers:
 
 * **The hands stop on this machine.** The local detector (``speech_detect``) holds the run the moment the
-  user starts speaking, before any model has heard a word; input from your hands while you speak turns
+  user starts speaking, before any model has heard a word. That hold is soft (``arbiter.VOICE_SOFT``): no next step,
+  but the call under way finishes and the worker is not reset; a decided pause or stop makes it a full pause; input from your hands while you speak turns
   that hold into your hands' pause (``Session``), and the end of the turn lets go of the speaking hold only.
 * **Short commands are told here.** With a local spotter (``local_words``), a sentence that is only a holding word
   ("停一下", "wait"), a go-on while voice paused the task, or a stop sentence is decided here when it ends

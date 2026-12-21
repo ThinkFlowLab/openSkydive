@@ -17,6 +17,10 @@ Rules, as the bridge had them before the arbiter (each has a test in test_sessio
 * A new run starts unpaused.
 * A pause also cancels the computer_use call under way (``held``, code_loop.limited), not only the
   step after it; a stop cancels the whole run, that call included.
+* The hold kept while the user speaks (``VOICE_SOFT``) is soft: no new step is admitted, but it is not a hold for
+  ``held`` (the call under way finishes, within its own limit, and the driver's worker is not reset) and it does not
+  count in ``epoch`` (what was read before it stays good). It becomes a full pause the moment any other pause takes
+  its place: a spoken pause or stop, your hands, the button (user's decision, 2026-12-21: a "嗯" cost 4 to 10 s).
 * A new instruction for the running task (steer) goes to the agent if it can take one mid-run;
   it changes no hold. If the agent cannot, the run goes on as it was and the caller says so.
 """
@@ -156,13 +160,15 @@ class Arbiter:
                     if not gives_way:
                         return False
                     self._hold = signal
+                    self._held.set()  # a soft hold becoming a full pause: the call under way is cut now
                     self.epoch += 1
                     self._say("paused", reason=signal.reason, resumable=True)
                     return True
                 self._hold = signal
                 self._free.clear()
-                self._held.set()
-                self.epoch += 1
+                if signal.source != VOICE_SOFT:  # soft: no next step, but the call under way goes on (see above)
+                    self._held.set()
+                    self.epoch += 1
                 self._say("paused", reason=signal.reason, resumable=True)
                 return True
             case Action.STEER:
