@@ -1228,8 +1228,9 @@ async def test_native_bad_input_and_device_failure_never_start_a_task():
     await app.session.close()
 
 
-async def test_a_device_failure_says_the_cores_reason_and_blames_permission_only_for_a_denial():
+async def test_a_device_failure_says_the_cores_reason_and_blames_permission_only_for_a_denial(monkeypatch):
     # Real Mac, 2026-12-21: echo cancellation failed to start (-10875) and the panel said to allow the microphone.
+    monkeypatch.setattr("openskydive_bridge.session.PLATFORM", "darwin")
     app = App()
     await app.voice_on()
     await app.send("voice_device_failed", reason="Echo cancellation could not start: error -10875.")
@@ -1241,6 +1242,19 @@ async def test_a_device_failure_says_the_cores_reason_and_blames_permission_only
     await app.voice_on()
     await app.send("voice_device_failed")  # a core that does not say why
     assert "Allow Microphone in System Settings" in app.of("live_voice")[-1].fields["reason"]
+    await app.session.close()
+
+
+async def test_a_denied_microphone_on_windows_points_to_windows_settings(monkeypatch):
+    monkeypatch.setattr("openskydive_bridge.session.PLATFORM", "win32")
+    app = App()
+    await app.voice_on()
+    await app.send("voice_device_failed", reason="The microphone is off for desktop apps.", denied=True)
+    said = app.of("live_voice")[-1].fields["reason"]
+    assert "Let desktop apps access your microphone" in said and "System Settings" not in said
+    await app.voice_on()
+    await app.send("voice_device_failed", reason="Echo cancellation could not start: Class not registered (0x80040154).")
+    assert "0x80040154" in app.of("live_voice")[-1].fields["reason"]
     await app.session.close()
 
 
