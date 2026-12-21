@@ -25,7 +25,7 @@ import socket
 from collections import deque
 from dataclasses import dataclass, field
 
-from .live_port import PAUSE, STOP, LiveEvent
+from .live_port import LiveEvent
 from .live_qwen import NOT_SENT_LOW_BYTES, PROGRESS_NOTE, QUESTION_NOTE, WAITS_FOR_WORDS, WRITE_LIMIT, TaskRules
 
 MODEL = "gpt-realtime-2.1"
@@ -265,7 +265,7 @@ class OpenAIRealtime(TaskRules):
                 return
             target.done = response
             if target is turn:
-                if turn.held is not None and turn.transcript is None and not turn.interrupted and not turn.gave_up:
+                if turn.held is not None and turn.transcript is None and not turn.gave_up:
                     # The call waits a little longer for the words that decide it.
                     self._waiting[id(turn)] = asyncio.create_task(self._give_up_on_words(turn))
                 else:
@@ -296,7 +296,7 @@ class OpenAIRealtime(TaskRules):
                 await self._emit(LiveEvent("usage", usd=usd, tokens={"transcription": True}))
             return
         target.usd += transcription_usd(event.get("usage"))
-        if target.interrupted or target.gave_up or target.ending or target.transcript is not None:
+        if target.gave_up or target.ending or target.transcript is not None:
             return  # a given-up sentence's late words decide nothing
         target.transcript = (event.get("transcript") or "") if event["type"].endswith("completed") else ""
         if target is self.pending[0]:
@@ -323,10 +323,10 @@ class OpenAIRealtime(TaskRules):
             await self.tool_result(call_id, name, "ignored: unreadable arguments")
             return
         call = LiveEvent("call", name=name, call_id=call_id, args=args)
+        # A call for a sentence the user has spoken over goes on too: LiveVoice decides what of it still counts (a
+        # request said just before the next sentence is not lost; a resume is), as for Qwen and Gemini.
         if turn.held is not None:
             await self.tool_result(call_id, name, "ignored: one call per sentence")
-        elif turn.interrupted and name not in (PAUSE, STOP):
-            await self.tool_result(call_id, name, "ignored: the user spoke over it")
         elif name in WAITS_FOR_WORDS and turn.transcript is None and not turn.continuation:
             turn.held = call  # the call can beat the transcript: it waits for the words that decide it
         elif turn is self.pending[0]:
@@ -338,11 +338,7 @@ class OpenAIRealtime(TaskRules):
         call, turn.held = turn.held, None
         if call is None:
             return
-        # A pause or stop still goes when the reply was cut: it can only hold the task (``live_voice._model_control``).
-        if not turn.interrupted or call.name in (PAUSE, STOP):
-            await self._emit(call)
-        else:
-            await self.tool_result(call.call_id, call.name, "ignored: the user spoke over it")
+        await self._emit(call)  # spoken over or not: LiveVoice decides (``live_voice._call``)
 
     async def _give_up_on_words(self, turn):
         await asyncio.sleep(WORDS_WAIT_S)
@@ -367,9 +363,9 @@ class OpenAIRealtime(TaskRules):
         await self._emit(LiveEvent("turn_done"))
         if self.pending:
             following = self.pending[0]
-            if not following.interrupted and following.transcript is not None:
+            if following.transcript is not None:
                 await self._pass_on(following)
-            elif following.done is not None and (following.interrupted or following.held is None):
+            elif following.done is not None and following.held is None:
                 await self._end(following)
             elif following.done is not None and following.transcript is None and not following.gave_up:
                 self._waiting[id(following)] = asyncio.create_task(self._give_up_on_words(following))
@@ -405,8 +401,6 @@ class OpenAIRealtime(TaskRules):
             last.interrupted = True
             if last.done is None:
                 await self._send("response.cancel")
-            elif last is self.pending[0]:
-                await self._end(last)  # its reply is over and it waited only for words that now decide nothing
         await self._refresh_state()
         await self._refresh_notes()
         self._up.reset()
