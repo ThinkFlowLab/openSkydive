@@ -2065,3 +2065,26 @@ async def test_a_request_while_another_is_starting_is_queued():
     assert len(app.of("voice_request")) == 1
     assert app.of("voice_queue")[-1].fields["text"] == "然后打开计算器算一下九加一"
     await app.session.close()
+
+
+async def test_a_turn_logs_the_lengths_of_what_was_heard_and_said_never_the_words():
+    # A reply spoken with no call, or a sentence never transcribed, must be readable from the log (v7, 2026-12-21).
+    app = App()
+    await app.voice_on()
+    await app.speak()
+    await app.backend.says(LiveEvent("heard", text="mm"), LiveEvent("said", text="Sure, carrying on."),
+                           LiveEvent("audio", data=b"\0" * 48000), LiveEvent("turn_done"))
+    done = [f for event, f in app.marks if event == "live_turn_done"]
+    assert done and done[-1]["heard_len"] == 2 and done[-1]["said_len"] == 18 and done[-1]["reply_s"] == 1.0
+    assert not any("carrying" in str(f) or "mm" in str(f.get("intents", "")) for _, f in app.marks)
+
+
+async def test_no_reply_logs_how_much_was_heard():
+    app = App(backend=SlowLine)
+    app.live._reply_timeout_s = 0.05
+    await app.voice_on()
+    await app.speak()
+    await app.backend.says(LiveEvent("progress", text="committed"))
+    await wait_until(lambda: app.backend.closed)
+    assert [f for event, f in app.marks if event == "live_no_reply"] == [
+        {"turn": 1, "heard_len": 0, "said_len": 0, "reply_s": 0.0}]
