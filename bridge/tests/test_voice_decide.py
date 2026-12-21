@@ -1,0 +1,71 @@
+"""The one table (RFC v2 step 3, 2026-12-21): state x the ear's kind, with the user's words as evidence."""
+import pytest
+
+from openskydive_bridge.voice_decide import (ANSWER, ASK_WHICH, CANCEL_QUEUED, DEFAULT, EXIT, NOTHING, PAUSE, QUEUE,
+                                             RELEASE, REQUEST, RESUME, STEER, Heard, State, decide, grounded)
+
+IDLE = State()
+RUNNING = State(running=True)
+VOICE_PAUSED = State(running=True, voice_paused=True)
+HANDS_PAUSED = State(running=True, other_paused=True)
+CARD = State(running=True, card=True)
+
+
+def said(kind, words, **more):
+    return Heard(kind=kind, evidence=more.pop("evidence", words), transcript=words, **more)
+
+
+@pytest.mark.parametrize("evidence, transcript, ok", [
+    ("批准粘贴", "批准粘贴。", True), ("可以", "嗯，可以", True), ("go ahead", "Yes, go ahead!", True),
+    ("可以", "不可以吗", True),  # grounded is only "was it said": the ear judges the meaning
+    ("可以", "粘贴", False), ("", "可以", False), ("可以", "", False)])
+def test_grounded_is_whether_the_quoted_words_were_said(evidence, transcript, ok):
+    assert grounded(evidence, transcript) is ok
+
+
+@pytest.mark.parametrize("heard, state, action", [
+    # a stop is a pause; the task ends only on an exit said while paused (the user's decision)
+    (said("stop", "不做了"), RUNNING, PAUSE),
+    (said("stop", "退出吧"), VOICE_PAUSED, EXIT),
+    (said("stop", "退出吧"), HANDS_PAUSED, EXIT),
+    (said("stop", "退出吧", evidence="结束任务"), VOICE_PAUSED, PAUSE),  # not said: no exit
+    (said("stop", "不做了"), IDLE, NOTHING),
+    (said("pause", "等一下"), RUNNING, PAUSE),
+    # going on: by the ear, with the user's words, only from a voice pause
+    (said("resume", "好了，没问题了，你继续做吧", evidence="你继续做吧"), VOICE_PAUSED, RESUME),
+    (said("resume", "继续", evidence="go on"), VOICE_PAUSED, DEFAULT),
+    (said("resume", "继续"), HANDS_PAUSED, DEFAULT),
+    (said("resume", "继续"), RUNNING, RELEASE),
+    # changes and requests
+    (said("change", "改成发给李四"), RUNNING, STEER),
+    (said("change", "改成发给李四"), VOICE_PAUSED, STEER),
+    (said("change", "改成发给李四", evidence="发给王五"), RUNNING, DEFAULT),
+    (said("change", "点那个", needs_which=True), RUNNING, ASK_WHICH),
+    (said("change", "打开计算器"), IDLE, REQUEST),
+    (said("request", "打开计算器"), IDLE, REQUEST),
+    (said("request", "打开计算器"), RUNNING, QUEUE),
+    # answers: by the ear, with the user's words, for the question on screen
+    (said("answer", "批准粘贴", answer="allow"), CARD, ANSWER),
+    (said("answer", "嗯，可以", answer="allow", evidence="可以"), CARD, ANSWER),
+    (said("answer", "跳过", answer="deny"), CARD, ANSWER),
+    (said("answer", "批准粘贴", answer="allow", evidence="可以"), CARD, DEFAULT),
+    (said("answer", "批准粘贴", answer=None), CARD, DEFAULT),
+    (said("answer", "可以", answer="allow"), RUNNING, DEFAULT),
+    (said("answer", "可以", answer="allow"), IDLE, NOTHING),
+    # the rest
+    (said("cancel_queued", "那个不要了"), State(running=True, queued=True), CANCEL_QUEUED),
+    (said("cancel_queued", "那个不要了"), RUNNING, NOTHING),
+    (said("ack", "嗯"), RUNNING, RELEASE),
+    (said("question", "现在做到哪了？"), RUNNING, DEFAULT),
+    (said("question", "现在几点？"), IDLE, NOTHING),
+    (said("chat", "今天天气不错"), RUNNING, DEFAULT),
+    (said("unclear", "呃那个"), RUNNING, DEFAULT),
+    # no call: released only on positive evidence of no speech
+    (Heard(), RUNNING, DEFAULT),
+    (Heard(no_speech=True), RUNNING, RELEASE),
+    (Heard(unsent_noise=True), RUNNING, RELEASE),
+    (Heard(transcript="打开设置", no_speech=True), RUNNING, DEFAULT),
+    (Heard(transcript="打开设置"), IDLE, NOTHING),
+])
+def test_the_table(heard, state, action):
+    assert decide(heard, state)[0] == action

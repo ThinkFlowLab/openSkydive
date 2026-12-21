@@ -1,6 +1,7 @@
 """RFC v2 step 2 (2026-12-21): the ear gets one tool, ``intent``, with the kind of what the user said and the words of
 theirs it rests on; the legacy tools are still taken for one version. Schema and examples:
 protocol/voice_intent_tool.json."""
+import asyncio
 import json
 from pathlib import Path
 
@@ -69,3 +70,89 @@ async def test_a_pause_pauses():
 @pytest.mark.parametrize("legacy", sorted(LEGACY_INTENTS))
 def test_the_legacy_tools_are_still_known(legacy):
     assert legacy in LEGACY_INTENTS
+
+
+# --- step 3: the one table, carried out --------------------------------------------------------------------------
+async def _running_app():
+    app = App(Steerable([("Reading", "app.read()")] * 30, step_delay=SLOW))
+    await app.voice_on()
+    await app.start()
+    return app
+
+
+async def test_a_stop_is_a_pause_and_the_task_goes_on_existing():
+    app = await _running_app()
+    await app.speak("不做了")
+    await app.backend.says(intent("stop", "不做了"), LiveEvent("turn_done"))
+    assert app.session._running() and app.session._arbiter.holder == "voice"
+    assert app.of("voice_intent")[-1].fields["note"].startswith("Paused")
+    await app.session.close()
+
+
+async def test_an_exit_said_while_paused_ends_the_task():
+    app = await _running_app()
+    await app.speak("等一下")
+    await app.backend.says(intent("pause", "等一下"), LiveEvent("turn_done"))
+    await app.speak("退出吧")
+    await app.backend.says(intent("stop", "退出"), LiveEvent("turn_done"))
+    for _ in range(50):
+        if not app.session._running():
+            break
+        await asyncio.sleep(0.01)
+    assert not app.session._running()
+    await app.session.close()
+
+
+async def test_a_stop_by_the_tool_before_it_is_a_pause_too():
+    app = await _running_app()
+    await app.speak("不做了")
+    await app.backend.says(call("stop"), LiveEvent("turn_done"))
+    assert app.session._running() and app.session._arbiter.holder == "voice"
+    await app.session.close()
+
+
+@pytest.mark.parametrize("evidence, goes_on", [("你继续做吧", True), ("continue", False)])
+async def test_going_on_needs_the_users_words(evidence, goes_on):
+    app = await _running_app()
+    await app.speak("等一下")
+    await app.backend.says(intent("pause", "等一下"), LiveEvent("turn_done"))
+    await app.speak("好了，没问题了，你继续做吧")
+    await app.backend.says(intent("resume", evidence), LiveEvent("turn_done"))
+    assert (app.session._arbiter.holder != "voice") is goes_on
+    await app.session.close()
+
+
+async def test_an_ack_lets_the_task_go_on_and_a_question_keeps_it_paused():
+    app = await _running_app()
+    await app.speak("嗯")
+    await app.backend.says(intent("ack", "嗯"), LiveEvent("turn_done"))
+    assert not app.session._arbiter.paused
+    await app.speak("现在做到哪了？")
+    await app.backend.says(intent("question", "现在做到哪了"), LiveEvent("turn_done"))
+    assert app.session._arbiter.holder == "voice"
+    await app.session.close()
+
+
+async def test_a_change_whose_words_were_not_said_runs_nothing_and_holds():
+    app = await _running_app()
+    await app.speak("改成发给李四")
+    await app.backend.says(intent("change", "删除所有文件"), LiveEvent("turn_done"))
+    assert not app.of("voice_steer") and app.session._arbiter.holder == "voice"
+    await app.session.close()
+
+
+async def test_a_change_with_no_task_running_is_a_new_request():
+    app = App()
+    await app.voice_on()
+    await app.speak("打开计算器")
+    await app.backend.says(intent("change", "打开计算器"), LiveEvent("turn_done"))
+    assert app.of("voice_request")[-1].fields["text"] == "打开计算器"
+    await app.session.close()
+
+
+async def test_a_vague_change_asks_which_and_holds():
+    app = await _running_app()
+    await app.speak("点那个")
+    await app.backend.says(intent("change", "点那个", needs_which=True), LiveEvent("turn_done"))
+    assert not app.of("voice_steer") and app.session._arbiter.holder == "voice"
+    await app.session.close()

@@ -536,6 +536,7 @@ class Session:
             # user speaks is no pause: they may ask about it).
             may_show=self._may_show_task,
             paused=lambda: self._running() and self._arbiter.holder == VOICE,
+            paused_by_other=lambda: self._running() and self._arbiter.paused and self._arbiter.holder not in VOICE_HOLDS,
             # With no task: only with its own switch, and never in Private mode or while one app is shared.
             may_show_idle=self._may_show_idle,
             screen_enabled=self._screen_enabled,

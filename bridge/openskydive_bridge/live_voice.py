@@ -100,6 +100,7 @@ from .redact import Redactor
 from .request_language import LATIN, language_of
 from .speech_detect import BLOCK_BYTES, BLOCK_MS, FloorDetector, _rms
 from .voice_numbers import numbers_conflict
+from . import voice_decide as vd
 from .voice_overlap import CONTINUATION_MS, Overlap, acknowledgement, faint_audio, possible_ack, unfinished
 
 log = logging.getLogger(__name__)
@@ -172,6 +173,9 @@ _DROP_EN = ("never mind", "forget it", "forget that", "not that one", "cancel th
 COMMAND_MAX_S = 2.0  # a sentence still going after this is no short command: its audio goes to the model from then
 COMMAND_MAX_HAN, COMMAND_MAX_WORDS = 6, 4  # nor is one whose words so far are more than these
 HELD_NOT_CAUGHT = "Didn't catch that: paused. Say continue, or press Resume"
+# A stop is a pause (the user's decision, 2026-12-21): the task ends on an exit said while it is paused, or the button.
+STOP_IS_PAUSE = "Paused. Say continue, or say exit to end the task"
+WHICH = "Which one do you mean?"
 MAX_SPEECH_S = 30.0  # a sentence longer than this ends here, held, so a loud room cannot keep a turn open
 # A vague instruction (``which_one``): a verb that acts on something, and only a pronoun, "this/that" or a generic noun
 # for what it acts on. Idea from icode-dive's clarification gate (Apache-2.0); the words and code are ours.
@@ -450,6 +454,8 @@ class VoiceHands:
     may_show: Callable[[], bool] = lambda: False
     # Whether voice paused the task (a pause it may resume; not the hold while the user speaks): the model is told.
     paused: Callable[[], bool] = lambda: False
+    # Whether the user's hands or the pause button paused the task: voice never undoes that pause.
+    paused_by_other: Callable[[], bool] = lambda: False
     # Whether the screen may go to the model with a sentence spoken while no task runs: the user's own switch for it,
     # every app shared, not Private mode (``voice_screen``).
     may_show_idle: Callable[[], bool] = lambda: False
@@ -1575,7 +1581,10 @@ class LiveVoice:
                        words=source)
             self._emit(Event("voice_intent", {"intent": CANCEL_NEXT, "text": "", "heard": words, "done": True, "note": ""}))
             return CANCEL_NEXT
-        command = control_of(words, self._hands.paused() and may_resume and not turn.playback_only)
+        # By words alone voice only holds (RFC v2): a stop is a pause, and going on is the ear's (with the user's words).
+        command = control_of(words, False)
+        if command == STOP:
+            command = PAUSE
         if command is None or command in turn.done or command in turn.intents:
             return None
         if command == PAUSE and _standalone_prohibition(words):
@@ -1981,17 +1990,14 @@ class LiveVoice:
             if turn is not None and turn.intent is None:
                 turn.intent = dict(event.args)
             legacy = as_legacy(event.args)
-            if legacy is None:
-                self._mark("live_intent_kind", kind=str(event.args.get("kind"))[:20], turn=turn.n if turn else 0)
-                await self._answer(event, "noted")
-                return
-            event = replace(event, name=legacy[0], args=legacy[1], tool=INTENT)
+            event = replace(event, name=legacy[0] if legacy else INTENT, args=legacy[1] if legacy else dict(event.args),
+                            tool=INTENT)
         # The reply in progress is the oldest unanswered sentence's. It may make one call: anything after that call's
         # tool result is the model answering itself, not the user. A reply to a sentence the user has since spoken over
         # may still hold the hands (stop, pause), never steer, resume or start.
         turn = self._pending[0] if self.on and self._pending else None
         name = event.name
-        why = (DROPPED_NOT_SPOKEN if turn is None else "unknown call" if name not in INTENTS
+        why = (DROPPED_NOT_SPOKEN if turn is None else "unknown call" if name not in INTENTS and name != INTENT
                else OTHER_TASK if turn.task_epoch != self._task_epoch
                else SPOKEN_OVER if turn.playback_only
                else ONE_CALL if turn.called
@@ -2031,15 +2037,28 @@ class LiveVoice:
                 self._alert(SAY_AGAIN)
             await self._answer(event, f"ignored: {why}")
             return
-        if name in CONTROL:
-            await self._model_control(turn, event)
+        if name in CONTROL or name == INTENT:
+            await self._ear_decides(turn, event)
             return
         if name == ANSWER:
             await self._model_answer(turn, event)
             return
         heard = " ".join(turn.heard).strip()
         model_text = str(event.args.get("text") or "").strip() if name in TAKES_TEXT else ""
-        question = which_one(heard) if name in TAKES_TEXT else None
+        ear = turn.intent if event.tool == INTENT else None
+        if ear is not None and not vd.grounded(str(ear.get("evidence") or ""), heard):
+            # The words the ear says it rests on were not said: nothing runs, and a running task stays paused.
+            turn.intents.append(name)
+            self._mark("live_intent", intent=name, turn=turn.n, done=False, text_len=0, heard_len=len(heard),
+                       why=vd.NOT_GROUNDED)
+            self._emit(Event("voice_intent", {"intent": name, "text": heard, "heard": heard, "done": False,
+                                              "note": NOT_CAUGHT}))
+            await self._answer(event, f"not done: {NOT_CAUGHT}")
+            return
+        if ear is not None and name == STEER and not self._hands.running() and not carried:
+            name = START_TASK  # a change with no task running is a new request (the table)
+        question = ((WHICH if ear.get("needs_which") else None) if ear is not None
+                    else which_one(heard) if name in TAKES_TEXT else None)
         words = heard
         if question is not None:  # nothing is passed on: the user is asked which one, and a running task stays held
             done, note, submit = False, question, False
@@ -2150,40 +2169,67 @@ class LiveVoice:
             return False, "answer it on the screen"
         return True, "allowed" if allow else "denied"
 
-    async def _model_control(self, turn: _Turn, event: LiveEvent) -> None:
-        """A model's pause, resume or stop: decided by the same words as any (``_decide``), never by the call alone.
-        If the words do not agree, a resume does nothing and a pause or a stop only holds the task: a hold is undone
-        by a word or a button, a wrong stop or a task left running is not."""
-        name = event.name
-        before = list(turn.intents)
-        decided = await self._decide(turn, " ".join(turn.heard), source="model", may_resume=turn is self._turn)
-        if name in turn.done:
-            await self._answer(event, "done" if decided == name else "already done")
-            return
-        # A committed transcript may already have rejected this resume. Keep its reason and report it once.
-        if name in turn.intents and (name not in before or name == RESUME):
-            await self._answer(event, "not done")
-            return
-        if name == RESUME:
-            heard = " ".join(turn.heard).strip()
-            note = (NOT_CAUGHT if not asks_to_go_on(heard) or _asks_something(heard)
-                    else VOICE_CANNOT_RESUME)
-            turn.intents.append(RESUME)
-            self._mark("live_intent", intent=RESUME, turn=turn.n, done=False, text_len=0, heard_len=len(heard),
-                       why=why_not(note, heard))
-            self._emit(Event("voice_intent", {"intent": RESUME, "text": "", "heard": heard, "done": False, "note": note}))
-            await self._answer(event, f"not done: {note}")
-            return
-        held = PAUSE in turn.done or self._hands.pause()
-        if held and PAUSE not in turn.done:
-            turn.intents.append(PAUSE)
-            turn.done.append(PAUSE)
-            heard = " ".join(turn.heard)
-            self._mark("live_intent", intent=PAUSE, turn=turn.n, done=True, text_len=0, heard_len=len(heard), held=name)
-            self._emit(Event("voice_intent", {"intent": PAUSE, "text": "", "heard": heard, "done": True,
-                                              "note": HELD_NOT_CAUGHT if name == STOP else ""}))
-        await self._answer(event, ("held, not stopped: the user's words were no stop" if name == STOP else "held")
-                           if held else "not done: no task is running")
+    def _state(self, turn: _Turn) -> vd.State:
+        h = self._hands
+        asked = h.question()
+        return vd.State(running=h.running(), voice_paused=h.paused(), other_paused=h.paused_by_other(),
+                        card=bool(turn.question) and asked is not None and asked[0] == turn.question,
+                        queued=bool(self._queued))
+
+    async def _ear_decides(self, turn: _Turn, event: LiveEvent) -> None:
+        """A call with no words to run (stop, pause, resume, cancel_queued, ack, question, chat, unclear), decided by
+        the one table (``voice_decide``) and carried out. A call of the tools before ``intent`` rests on the whole
+        transcript."""
+        heard = " ".join(turn.heard).strip()
+        ear = turn.intent if event.tool == INTENT else None
+        kind = str((ear or {}).get("kind") or event.name)
+        # A call of the tools before ``intent`` quotes no words: it may hold, never go on or end the task.
+        evidence = str(ear.get("evidence") or "") if ear is not None else ""
+        action, reason = vd.decide(vd.Heard(kind=kind, evidence=evidence, transcript=heard), self._state(turn))
+        h = self._hands
+        if action == vd.NOTHING and kind in (PAUSE, STOP) and not h.running():
+            self._drop_waiting()  # said before a request's task began: it begins held, and what waits behind it goes
+        if action == vd.PAUSE:
+            done = PAUSE in turn.done or h.pause() or h.paused()
+            note = STOP_IS_PAUSE if kind == STOP else ""
+            await self._did(turn, PAUSE, done, heard, note, kind=kind)
+            await self._answer(event, "paused" if done else "not done: nothing to pause")
+        elif action == vd.EXIT:
+            await h.stop()
+            await self._did(turn, STOP, True, heard, "", kind=kind)
+            await self._answer(event, "done")
+        elif action == vd.RESUME:
+            done = h.resume()
+            await self._did(turn, RESUME, done, heard, "" if done else VOICE_CANNOT_RESUME, kind=kind)
+            await self._answer(event, "done" if done else f"not done: {VOICE_CANNOT_RESUME}")
+        elif action == vd.CANCEL_QUEUED:
+            self._queued.clear()
+            self._say_queue()
+            await self._did(turn, CANCEL_NEXT, True, heard, "", kind=kind)
+            await self._answer(event, "done")
+        elif action in (vd.RELEASE, vd.NOTHING):
+            turn.handled = True  # nothing to do, or a backchannel: the hold lets go at the end of the sentence
+            self._mark("live_intent_kind", kind=kind[:20], turn=turn.n, action=action, why=reason)
+            await self._answer(event, "noted")
+        else:  # the default: a running task stays paused at the end of the sentence, and the bar says why
+            turn.intents.append(kind)
+            # A go-on not done is said why on the bar; anything else is the pause the end of the sentence says.
+            note = (VOICE_CANNOT_RESUME if reason == vd.CANNOT_RESUME else NOT_CAUGHT if kind == RESUME else "")
+            self._mark("live_intent", intent=kind[:20], turn=turn.n, done=False, text_len=0, heard_len=len(heard),
+                       why=reason)
+            if note:
+                self._emit(Event("voice_intent", {"intent": kind, "text": "", "heard": heard, "done": False,
+                                                  "note": note}))
+            await self._answer(event, f"not done: {note or reason}")
+
+    async def _did(self, turn: _Turn, intent: str, done: bool, heard: str, note: str, kind: str = "") -> None:
+        turn.intents.append(intent)
+        if done:
+            turn.done.append(intent)
+        self._mark("live_intent", intent=intent, turn=turn.n, done=done, text_len=0, heard_len=len(heard),
+                   **({"kind": kind[:20]} if kind and kind != intent else {}),
+                   **({} if done else {"why": why_not(note, heard)}))
+        self._emit(Event("voice_intent", {"intent": intent, "text": "", "heard": heard, "done": done, "note": note}))
 
     async def _apply(self, name: str, model_text: str, heard: str, words: str = "", said: str = "") -> tuple[bool, str, bool]:
         """(done, note, submit): what voice did. The words of a task or instruction are ``words`` (``heard``, or the
@@ -2301,7 +2347,8 @@ class LiveVoice:
         # transcript): it holds (P0 review and refinement, 2026-12-21).
         if heard:
             return _backchannel(heard)
-        return turn.no_speech or (turn.local and not turn.local_words.strip() and turn.ended - turn.began < NOISE_UNDER_S)
+        heard_of = vd.Heard(no_speech=turn.no_speech, unsent_noise=turn.local and turn.ended - turn.began < NOISE_UNDER_S)
+        return vd.decide(heard_of, vd.State(running=True))[0] == vd.RELEASE
 
     def _stop_after(self, turn: "_Turn") -> bool:
         """Whether a later sentence said, or may have said, pause or stop: one that ended, or one heard but not yet

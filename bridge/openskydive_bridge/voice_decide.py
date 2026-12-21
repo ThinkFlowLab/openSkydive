@@ -1,0 +1,108 @@
+"""The one decision of what a spoken sentence does (RFC v2, the user's decision, 2026-12-21).
+
+Every sentence, whenever it is said (no task, a task running, paused, a question on screen, a request on its way),
+is decided here, by one table of state x what the ear says it is (``decide``). Nothing here reads words for their
+meaning: the ear's ``intent`` says what kind of thing was said, and the user's own words it rests on (``evidence``)
+must be in the transcript (``grounded``). What the user cannot take back from here (an answer to the question on
+screen, going on after a pause, ending a task) needs that evidence; anything else unclear takes the one default: a
+running task stays paused and the bar says why, and with no task nothing starts.
+
+A stop is a pause (the user's decision: "默认都是暂停"): the task ends only on an explicit exit said while it is paused,
+or the overlay's button.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from dataclasses import dataclass
+
+# What a sentence does: the actions ``LiveVoice`` carries out.
+PAUSE, EXIT, RESUME, STEER, REQUEST, QUEUE, ANSWER = "pause", "exit", "resume", "steer", "request", "queue", "answer"
+CANCEL_QUEUED, RELEASE, ASK_WHICH, DEFAULT, NOTHING = "cancel_queued", "release", "ask_which", "default", "nothing"
+
+# Why, for the run log: fixed codes, never words.
+NO_CALL, NOT_GROUNDED, NO_CARD, CANNOT_RESUME, NOT_PAUSED, NO_TASK = (
+    "no_call", "not_grounded", "no_card", "not_voice_paused", "not_paused", "no_task")
+
+
+@dataclass(frozen=True)
+class State:
+    """What this machine knows when the sentence is decided; no words."""
+
+    running: bool = False  # a task runs (paused or not)
+    voice_paused: bool = False  # paused by voice: the one pause voice may undo
+    other_paused: bool = False  # paused by the user's hands or the pause button
+    card: bool = False  # the question that was on screen when the sentence began is still open
+    queued: bool = False  # a request waits to start
+
+
+@dataclass(frozen=True)
+class Heard:
+    """What is known of one sentence: the ear's ``intent`` (``kind`` None: it made no call), the transcript, and the
+    evidence that there was no speech in it."""
+
+    kind: str | None = None
+    evidence: str = ""
+    transcript: str = ""
+    answer: str | None = None  # allow or deny, for kind answer
+    needs_which: bool = False
+    no_speech: bool = False  # the ear's positive word of no speech (``progress`` "no_speech")
+    unsent_noise: bool = False  # short, and its audio never left this machine
+
+
+def _plain(text: str) -> str:
+    return re.sub(r"[\W_]+", "", unicodedata.normalize("NFKC", text).casefold())
+
+
+def grounded(evidence: str, transcript: str) -> bool:
+    """Whether the words the ear says it rests on were said: in the transcript, ignoring case, spaces and
+    punctuation. Nothing to rest on is not grounded."""
+    quoted = _plain(evidence)
+    return bool(quoted) and quoted in _plain(transcript)
+
+
+def decide(heard: Heard, state: State) -> tuple[str, str]:
+    """(action, reason): the one table. The reason is a fixed code, "" when it does what was asked."""
+    kind = heard.kind
+    said = bool(heard.transcript.strip())
+    paused = state.voice_paused or state.other_paused
+    if kind is None:  # the ear made no call
+        if not said and (heard.no_speech or heard.unsent_noise):
+            return RELEASE, ""
+        return (DEFAULT, NO_CALL) if state.running else (NOTHING, NO_CALL)
+    proven = said and grounded(heard.evidence, heard.transcript)
+    if kind == "pause":
+        return (PAUSE, "") if state.running else (NOTHING, NO_TASK)
+    if kind == "stop":  # a pause; the task ends only on an exit said while it is paused
+        if not state.running:
+            return NOTHING, NO_TASK
+        return (EXIT, "") if paused and proven else (PAUSE, "")
+    if kind in ("request", "change"):
+        if not proven:
+            return (DEFAULT, NOT_GROUNDED) if state.running else (NOTHING, NOT_GROUNDED)
+        if heard.needs_which:
+            return ASK_WHICH, ""
+        if kind == "change" and state.running:
+            return STEER, ""
+        return (QUEUE, "") if state.running else (REQUEST, "")
+    if kind == "answer":
+        if not state.card:
+            return (DEFAULT, NO_CARD) if state.running else (NOTHING, NO_CARD)
+        if not proven or heard.answer not in ("allow", "deny"):
+            return DEFAULT, NOT_GROUNDED
+        return ANSWER, ""
+    if kind == "resume":
+        if state.other_paused:
+            return DEFAULT, CANNOT_RESUME
+        if state.voice_paused:
+            return (RESUME, "") if proven else (DEFAULT, NOT_GROUNDED)
+        if state.running:
+            return (RELEASE, "") if proven else (DEFAULT, NOT_GROUNDED)
+        return NOTHING, NOT_PAUSED
+    if kind == "cancel_queued":
+        return (CANCEL_QUEUED, "") if state.queued and proven else (NOTHING, "nothing_queued")
+    if kind == "ack":
+        return RELEASE, ""
+    # question, chat, unclear: the ear answers aloud; a running task stays paused (P0) until the user goes on
+    return (DEFAULT, kind) if state.running else (NOTHING, kind)

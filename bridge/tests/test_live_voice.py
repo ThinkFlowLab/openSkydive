@@ -265,7 +265,7 @@ async def test_voice_resumes_its_own_pause():
     await app.backend.says(call("pause"), LiveEvent("turn_done"))
     assert app.session._arbiter.paused and app.of("voice_intent")[-1].fields["done"] is True
     await app.speak("carry on")
-    await app.backend.says(call("resume"), LiveEvent("turn_done"))
+    await app.backend.says(LiveEvent("call", call_id="c1", name="intent", args={"kind": "resume", "evidence": "carry on"}), LiveEvent("turn_done"))
     assert not app.session._arbiter.paused
     await app.session.close()
 
@@ -559,7 +559,7 @@ async def test_voice_does_not_resume_the_pause_button():
     await app.start()
     assert app.session._arbiter.signal(pause_button("Paused"))
     await app.speak("carry on")
-    await app.backend.says(call("resume"), LiveEvent("turn_done"))
+    await app.backend.says(LiveEvent("call", call_id="c1", name="intent", args={"kind": "resume", "evidence": "carry on"}), LiveEvent("turn_done"))
     assert app.session._arbiter.holder == "pause_button"
     await app.session.close()
 
@@ -1064,7 +1064,7 @@ async def test_a_spoken_resume_gives_no_grace_and_hands_take_over_a_spoken_pause
     assert app.session._arbiter.holder == "voice"
     before = desk.started_calls
     await app.speak("continue please")
-    await app.backend.says(call("resume"), LiveEvent("turn_done"))
+    await app.backend.says(LiveEvent("call", call_id="c1", name="intent", args={"kind": "resume", "evidence": "continue please"}), LiveEvent("turn_done"))
     assert not app.session._arbiter.paused and desk.started_calls == before
     await app.speak("wait a moment")
     await app.backend.says(call("pause"), LiveEvent("turn_done"))
@@ -1074,7 +1074,7 @@ async def test_a_spoken_resume_gives_no_grace_and_hands_take_over_a_spoken_pause
             await asyncio.sleep(0.005)
     desk.active = False
     await app.speak("continue please")
-    await app.backend.says(call("resume"), LiveEvent("turn_done"))
+    await app.backend.says(LiveEvent("call", call_id="c1", name="intent", args={"kind": "resume", "evidence": "continue please"}), LiveEvent("turn_done"))
     assert app.session._arbiter.holder == "user_input"
     await app.session.close()
 
@@ -1714,10 +1714,15 @@ async def _paused_by_voice(heard, agent=None):
     return app
 
 
-async def test_a_spoken_go_on_resumes_a_voice_pause_though_the_model_only_talks():
-    # Linux pre-run, 2026-12-21: "好了，继续吧" got "好嘞，我这就继续…" and no resume call; the task waited 300 s.
+async def test_a_spoken_go_on_resumes_a_voice_pause_only_by_the_ears_intent():
+    # Linux pre-run, 2026-12-21: "好了，继续吧" got "好嘞，我这就继续…" and no resume call. RFC v2 (the user's decision):
+    # going on is the ear's, with the user's words quoted; the model only talking leaves the task paused.
     app = await _paused_by_voice("好了，继续吧")
     await app.backend.says(LiveEvent("said", text="好嘞，我这就继续"), LiveEvent("turn_done"))
+    assert app.session._arbiter.holder == "voice"
+    app = await _paused_by_voice("好了，继续吧")
+    await app.backend.says(LiveEvent("call", call_id="c1", name="intent", args={"kind": "resume", "evidence": "继续吧"}),
+                           LiveEvent("turn_done"))
     assert not app.session._arbiter.paused
     assert app.of("voice_intent")[-1].fields["intent"] == "resume" and app.of("voice_intent")[-1].fields["done"]
     await app.session.close()
@@ -1743,15 +1748,16 @@ async def test_a_spoken_go_on_never_lets_go_of_a_pause_your_hands_made():
     await app.session.close()
 
 
-async def test_an_exact_stop_sentence_stops_the_task_though_the_model_only_talks():
+async def test_an_exact_stop_sentence_pauses_the_task_though_the_model_only_talks():
+    # RFC v2 (the user's decision, 2026-12-21): a stop is a pause; the task ends on an exit said while paused.
     agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
     app = App(agent)
     await app.voice_on()
     await app.start()
     await app.speak("取消任务")
     await app.backend.says(LiveEvent("said", text="好的"), LiveEvent("turn_done"))
-    assert not app.session._running()
-    assert app.of("voice_intent")[-1].fields["intent"] == "stop"
+    assert app.session._running() and app.session._arbiter.holder == "voice"
+    assert app.of("voice_intent")[-1].fields["intent"] == "pause"
     await app.session.close()
 
 
@@ -1764,7 +1770,7 @@ async def test_a_models_stop_the_words_do_not_say_only_holds_the_task():
     await app.speak("算了不要了")
     await app.backend.says(call("stop"), LiveEvent("turn_done"))
     assert app.session._running() and app.session._arbiter.holder == "voice"  # held, not stopped, not left running
-    assert ("tool_result", "stop", "held, not stopped: the user's words were no stop") in app.backend.sent
+    assert ("tool_result", "stop", "paused") in app.backend.sent
     await app.session.close()
 
 
@@ -1844,18 +1850,14 @@ async def test_a_change_said_while_a_task_runs_still_steers():
     await app.session.close()
 
 
-async def test_a_stop_drops_the_queued_request_and_says_so():
+async def test_a_stop_holds_the_task_and_keeps_the_queued_request():
     agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
     app = await _queued(agent)
+    # RFC v2: a stop is a pause: the task is held and what waits behind it still waits ("那个不要了" drops it).
     await app.speak("取消任务")
     await app.backend.says(LiveEvent("turn_done"))
-    for _ in range(50):
-        if app.of("voice_queue")[-1].fields["count"] == 0:
-            break
-        await asyncio.sleep(0.01)
-    assert not app.of("voice_request")
-    assert app.of("voice_queue")[-1].fields["count"] == 0
-    assert [e.fields["note"] for e in app.of("voice_intent")][-2:] == ["not started: the task before it did not finish", ""]
+    assert not app.of("voice_request") and app.session._arbiter.holder == "voice"
+    assert app.of("voice_queue")[-1].fields["count"] == 1
     await app.session.close()
 
 
@@ -2213,7 +2215,7 @@ async def test_a_queue_behind_a_running_task_is_not_started_by_a_sentence_end():
 # A stop or pause said while a voice request is on its way to start (sent to the app, not begun) is honoured: the task
 # is held the moment it begins (2026-12-21). A different task the user starts themselves is not held.
 @pytest.mark.parametrize("said, model_call, ends", [("停", "pause", False), ("等一下", "pause", False),
-                                                    ("取消", "stop", True)])
+                                                    ("取消", "stop", False)])  # a stop is a pause (RFC v2)
 async def test_a_stop_said_while_a_request_is_starting_holds_or_ends_its_task_when_it_begins(said, model_call, ends):
     # 停/等一下: it begins held ("继续" lets it go). 取消: the user cancelled it: it ends as stopped as it begins.
     agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)

@@ -111,16 +111,16 @@ async def test_a_short_stop_is_done_here_and_no_model_hears_it():
     await app.session.close()
 
 
-async def test_a_short_go_on_after_a_voice_pause_is_done_here():
-    # B1 on Linux, 2026-12-21: left to the model, "好了，继续吧" got a spoken answer and no resume (300 s held).
+async def test_a_short_go_on_after_a_voice_pause_is_the_ears():
+    # RFC v2 (the user's decision, 2026-12-21): going on is decided by the ear only, never by this machine's words.
     app = App(spotter=FakeSpotter("停一下"))
     await app.voice_on()
     await app.start()
     await spoken(app)
     app.live._spotter.final = app.live._spotter.partial = "好的继续吧"
     await spoken(app)
-    assert not app.session._arbiter.paused  # the user's exact words decided it, no model asked
-    assert to_model(app) == []
+    assert app.session._arbiter.holder == "voice"
+    assert ("speech_end",) in to_model(app)  # the ear gets the sentence
     await app.session.close()
 
 
@@ -158,16 +158,14 @@ async def test_a_backchannel_with_a_holding_sound_still_holds():
     await app.session.close()
 
 
-async def test_a_local_cancel_holds_at_once_and_the_cloud_transcript_stops_the_task():
-    # A stop cannot be undone: this machine's recognizer alone only holds; the transcript of the same sentence stops.
+async def test_a_local_cancel_holds_at_once_and_the_cloud_transcript_keeps_it_paused():
+    # A stop is a pause (RFC v2): held at once here; the transcript of the same sentence ends nothing.
     app = App(spotter=FakeSpotter("取消"))
     await app.voice_on()
     await app.start()
     await spoken(app)
     assert app.session._running() and app.session._arbiter.holder == "voice"  # held at once, not stopped
-    assert ("speech_end",) in to_model(app)  # the sentence goes on to be confirmed
-    await app.backend.says(LiveEvent("heard", text="取消"), LiveEvent("turn_done"))
-    assert not app.session._running()
+    assert to_model(app) == []  # a pause decided here: nothing to confirm
     await app.session.close()
 
 

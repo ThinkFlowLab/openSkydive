@@ -692,8 +692,8 @@ async def test_a_start_or_resume_that_beats_the_transcript_waits_for_the_words(n
         await app.session.close()
 
 
-async def test_the_models_resume_after_the_transcript_resumed_is_told_already_done():
-    # The transcript decides the go-on when it comes (B1, 2026-12-21); the model's call that follows does nothing more.
+async def test_the_ears_resume_with_the_users_words_goes_on():
+    # RFC v2 (the user's decision, 2026-12-21): the transcript alone never goes on; the ear's intent quoting it does.
     from .test_live_voice import App, SLOW, Steerable
     from .test_local_words import FakeSpotter
     from openskydive_bridge.arbiter import voice_pause
@@ -711,13 +711,13 @@ async def test_the_models_resume_after_the_transcript_resumed_is_told_already_do
         await q.receive(dict(type="input_audio_buffer.committed", item_id="a"))
         await q.receive(dict(type="response.created", response=dict(id="r")))
         await q.receive(dict(type="conversation.item.input_audio_transcription.completed", item_id="a", transcript=words))
-        assert not app.session._arbiter.paused  # resumed by the words, before any call
-        await q.receive(dict(type="response.function_call_arguments.done", response_id="r", name="resume", call_id="c",
-                             arguments="{}"))
+        assert app.session._arbiter.paused  # the words alone go on with nothing
+        await q.receive(dict(type="response.function_call_arguments.done", response_id="r", name="intent", call_id="c",
+                             arguments='{"kind": "resume", "evidence": "继续吧"}'))
         await q.receive(dict(type="response.done", response=dict(id="r")))
         outputs = [m["item"]["output"] for m in q.ws.sent if m["type"] == "conversation.item.create"
                    and m["item"]["type"] == "function_call_output"]
-        assert outputs == ["already done"]
+        assert outputs == ["done"] and not app.session._arbiter.paused
         assert [e.fields["intent"] for e in app.of("voice_intent")] == ["resume"]
     finally:
         await app.session.close()

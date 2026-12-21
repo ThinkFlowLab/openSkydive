@@ -113,7 +113,7 @@ async def test_the_backend_learns_whether_voice_paused_the_task():
     await app.backend.says(call("pause"), LiveEvent("turn_done"))
     assert app.backend.running() and app.backend.paused()
     await app.speak("go on please")
-    await app.backend.says(call("resume"), LiveEvent("turn_done"))
+    await app.backend.says(LiveEvent("call", call_id="c1", name="intent", args={"kind": "resume", "evidence": "go on please"}), LiveEvent("turn_done"))
     assert not app.backend.paused()
     await app.session.close()
 
@@ -131,7 +131,7 @@ async def test_saying_which_after_the_question_changes_the_task_and_it_stays_pau
     await app.backend.says(call("steer", text="点屏幕上那个红色按钮"), LiveEvent("turn_done"))
     assert len(agent.steered) == 1 and app.session._arbiter.paused
     await app.speak("好了，继续吧")
-    await app.backend.says(call("resume"), LiveEvent("turn_done"))
+    await app.backend.says(LiveEvent("call", call_id="c1", name="intent", args={"kind": "resume", "evidence": "好了，继续吧"}), LiveEvent("turn_done"))
     assert not app.session._arbiter.paused
     await app.session.close()
 
