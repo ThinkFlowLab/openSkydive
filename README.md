@@ -402,7 +402,7 @@ another app, and whatever the shared app shows goes to the model.
 | Stop | Esc Esc | Esc Esc | anywhere, while a task runs |
 | Pause / resume | ⌘P | Ctrl+P | in the panel |
 | Microphone | ⌘D | Ctrl+D | in the panel |
-| Act / Dry run / Guide / Background | ⌘1 / ⌘2 / ⌘3 / ⌘4 | Ctrl+1 / 2 / 3 / 4 | in the panel |
+| Act / Background / Dry run / Guide | ⌘1 / ⌘2 / ⌘3 / ⌘4 | Ctrl+1 / 2 / 3 / 4 | in the panel |
 | Allow / skip a confirmation | ⌘↩ / ⌘⌫ | Ctrl+Enter / Ctrl+Backspace | in the panel |
 | Run again | ⌘R | Ctrl+R | in the panel |
 | History / Settings | ⌘Y / ⌘, | Ctrl+H / Ctrl+, | in the panel |

@@ -58,11 +58,11 @@ const PANEL_KEYS: [(&str, &str, &str); 11] = [
     // (action, Mac key, Windows and Linux key)
     ("pause", "P", "P"),
     ("mic", "D", "D"),
+    // In the order of the panel's mode buttons.
     ("modeAct", "1", "1"),
-    ("modeDry", "2", "2"),
-    ("modeGuide", "3", "3"),
-    // Fourth, not second as on the panel: Act, Dry run and Guide keep the keys people already know.
-    ("modeBackground", "4", "4"),
+    ("modeBackground", "2", "2"),
+    ("modeDry", "3", "3"),
+    ("modeGuide", "4", "4"),
     ("allow", "Enter", "Enter"),
     ("skip", "Backspace", "Backspace"),
     ("rerun", "R", "R"),
@@ -166,11 +166,13 @@ mod tests {
     }
 
     #[test]
-    fn background_mode_takes_the_fourth_mode_key() {
-        assert_eq!(defaults(Platform::Mac)["modeBackground"], "Cmd+4");
-        assert_eq!(defaults(Platform::Windows)["modeBackground"], "Ctrl+4");
-        assert_eq!(defaults(Platform::Linux)["modeBackground"], "Ctrl+4");
-        assert_eq!(defaults(Platform::Mac)["modeGuide"], "Cmd+3", "the other modes keep their keys");
+    fn mode_keys_follow_the_order_of_the_mode_buttons() {
+        for (platform, modifier) in [(Platform::Mac, "Cmd"), (Platform::Windows, "Ctrl"), (Platform::Linux, "Ctrl")] {
+            let bindings = defaults(platform);
+            for (n, mode) in ["modeAct", "modeBackground", "modeDry", "modeGuide"].iter().enumerate() {
+                assert_eq!(bindings[*mode], format!("{modifier}+{}", n + 1), "{mode}");
+            }
+        }
     }
 
     #[test]

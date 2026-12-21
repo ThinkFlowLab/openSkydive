@@ -77,7 +77,7 @@ openSkydive 基于 openJiuwen 的 DeepAgent 和 [computer-use](https://github.co
 | --- | --- | --- |
 | 展开或收起面板 | ⌥ + 空格 | Ctrl + Shift + 空格 |
 | 暂停或继续 | ⌘ + P | Ctrl + P |
-| 切换 Act、Dry run、Guide、Background | ⌘ + 1、2、3、4 | Ctrl + 1、2、3、4 |
+| 切换 Act、Background、Dry run、Guide | ⌘ + 1、2、3、4 | Ctrl + 1、2、3、4 |
 | 开关麦克风 | ⌘ + D | Ctrl + D |
 | 停止当前任务 | 连按两次 Esc | 连按两次 Esc |
 

@@ -116,7 +116,7 @@ interface ButtonSpec {
   key?: keyof KeyLabels;
 }
 
-/** Background's key is the fourth (Cmd/Ctrl+4): Act, Dry run and Guide keep 1 to 3. */
+/** In this order; their keys, Cmd/Ctrl+1 to 4, follow it. */
 const MODES: { mode: OverlayMode; label: string; hint: string; key?: keyof KeyLabels }[] = [
   { mode: "act", label: "Act", hint: "It clicks and types for you, with the app in front.", key: "modeAct" },
   { mode: "background", label: "Background", hint: "It clicks and types for you, without bringing the app to the front. Your mouse and keyboard don't pause it.", key: "modeBackground" },
