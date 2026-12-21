@@ -6,8 +6,7 @@ import io
 
 from .failure import is_payload_too_large
 
-# Leave space for the prompt, tools and text on gateways with a 1 MiB body limit.
-# This is a target for encoded screenshots, not a limit on the whole HTTP body.
+# Start compressing older captures here. Only a real 413 justifies omitting them.
 IMAGE_BUDGET = 768 * 1024
 COMPACT_BUDGET = 192 * 1024
 _JPEG = "data:image/jpeg;base64,"
@@ -43,7 +42,7 @@ def _image_bytes(messages):
     return sum(len(url) for _, _, urls in _captures(messages) for url in urls.values())
 
 
-def _jpeg(url: str, target: int, compact: bool) -> str:
+def _jpeg(url: str, target: int | None, compact: bool) -> str:
     """Re-encode the same pixels. Resizing would invalidate the coordinates the driver published."""
     try:
         from PIL import Image
@@ -58,11 +57,12 @@ def _jpeg(url: str, target: int, compact: bool) -> str:
                 rgb.paste(rgba, mask=rgba.getchannel("A"))
             else:
                 rgb = image.convert("RGB")
-            # Preserve as much detail as fits. Never drop a tile of the current window.
-            for quality in ((65, 45, 30) if compact else (85, 65, 45, 30)):
+            # Give older frames one encoding pass. Spend more effort on the current window.
+            qualities = (65, 45, 30) if compact else (85, 65, 45, 30)
+            for quality in ((65,) if target is None else qualities):
                 out = io.BytesIO()
                 rgb.save(out, "JPEG", quality=quality, optimize=True)
-                if len(_JPEG) + 4 * ((out.tell() + 2) // 3) <= target:
+                if target is None or len(_JPEG) + 4 * ((out.tell() + 2) // 3) <= target:
                     break
     except Exception:  # A missing codec or unreadable capture must not discard the current observation.
         return url
@@ -82,9 +82,9 @@ async def _fit(messages, *, compact=False):
             remaining -= cost
             continue
         blocks = content.copy()
-        if batch == 0:
+        if batch == 0 or not compact:
             for j, url in urls.items():
-                share = remaining * len(url) // cost
+                share = remaining * len(url) // cost if batch == 0 else None
                 smaller = await asyncio.to_thread(_jpeg, url, share, compact)
                 if smaller != url:
                     image = blocks[j]["image_url"]

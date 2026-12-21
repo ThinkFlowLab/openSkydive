@@ -35,9 +35,10 @@ How it compares with v1 on the same tasks, on macOS, Windows and Linux: [Benchma
 
 ## Desktop screenshots and HTTP 413
 
-Both agents aim to keep encoded tool screenshots within 768 KiB per model request. They omit older
-pictures first and can compress the latest capture as JPEG without changing its pixel dimensions.
-This can reduce fine detail or shorten the cached prefix. The original tool results stay intact.
+Both agents keep every screenshot until the endpoint returns HTTP 413. When the encoded tool screenshots
+exceed 768 KiB, the agent compresses older pictures first. It compresses the latest capture only if that
+capture alone exceeds the threshold. JPEG compression keeps the pixel dimensions but can reduce fine
+detail or shorten the cached prefix. The original tool results stay intact.
 
 If the endpoint rejects a request with HTTP 413 before any output, the agent keeps only the latest
 capture and targets 192 KiB for its images. It retries the model call once if this saves space.

@@ -27,7 +27,21 @@ def url(part):
     return part["image_url"]["url"]
 
 
-async def test_only_old_desktop_pictures_are_omitted_and_history_is_unchanged(monkeypatch):
+async def test_normal_requests_keep_each_screen_even_when_history_exceeds_the_budget():
+    shot = picture((320, 180))
+    messages = [tool(shot) for _ in range(6)]
+    assert budget._image_bytes(messages) > budget.IMAGE_BUDGET
+    sent = await budget._fit(messages)
+    assert len(sent) == len(messages)
+    assert budget._image_bytes(sent) < budget._image_bytes(messages)
+    assert sent[-1] == messages[-1]
+    for message in sent:
+        part, = message["content"]
+        assert part["type"] == "image_url"
+        assert Image.open(io.BytesIO(base64.b64decode(url(part).split(",")[1]))).size == (320, 180)
+
+
+async def test_only_old_desktop_pictures_are_omitted_after_413_and_history_is_unchanged():
     shot = picture()
     reference = {"role": "user", "content": [shot]}
     call = {"role": "assistant", "tool_calls": [{"id": "c1", "extra_content": {"signature": "abc"}}]}
@@ -36,12 +50,13 @@ async def test_only_old_desktop_pictures_are_omitted_and_history_is_unchanged(mo
                 {"role": "user", "content": [shot, shot]}]
     original = deepcopy(messages)
     assert await budget._fit(messages) is messages
-    monkeypatch.setattr(budget, "IMAGE_BUDGET", 2 * len(url(shot)))
-    sent = await budget._fit(messages)
+    sent = await budget._fit(messages, compact=True)
     assert sent[:2] == [reference, call]
     assert sent[2]["content"][0]["type"] == "text" and "omitted" in sent[2]["content"][0]["text"]
     assert sent[2]["content"][1] == receipt and sent[2]["tool_call_id"] == "c1"
-    assert sent[3:] == messages[3:] and messages == original
+    assert sent[3] == messages[3] and messages == original
+    assert len(sent[4]["content"]) == 2
+    assert all(block["type"] == "image_url" for block in sent[4]["content"])
 
 
 @pytest.mark.parametrize("count", [1, 2])
