@@ -1983,7 +1983,7 @@ describe("cloud voice picture switches", () => {
     show(state([{ type: "ui/open" }]));
     const select = root.querySelector("[data-part=cloud-provider]") as HTMLSelectElement;
     expect([...select.options].map((o) => [o.value, o.textContent])).toEqual([
-      ["gemini", "Gemini"], ["qwen", "Qwen · voice"], ["openai", "GPT-Live"], ["gpt-live", "GPT-Live-1.2 · Preview"],
+      ["gemini", "Gemini"], ["qwen", "Qwen · voice"], ["openai", "GPT Realtime"], ["gpt-live", "GPT-Live-1.2 · Preview"],
     ]);
     expect(select.value).toBe("gemini");
     provider("openai");
