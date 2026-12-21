@@ -126,7 +126,8 @@ answers without a gap can still confuse playback.
    opt-in alternative that needs the DashScope variables above.
 4. **Choose the mode** in the panel: **Act** (⌘1 / Ctrl+1) or **Background** (⌘2 / Ctrl+2). In Act, the app a task
    works in comes to the front, and touching the mouse or keyboard pauses the task. In Background, the app stays
-   where it is and your mouse and keyboard don't pause it. See [Modes](../README.md#modes) and
+   where it is and your mouse and keyboard don't pause it, except during a step that takes them over (asked
+   first). See [Modes](../README.md#modes) and
    [Shortcuts](../README.md#shortcuts).
 5. **Turn Cloud voice on.** Open the panel (⌥Space on macOS, Ctrl+Shift+Space elsewhere) before you start a task.
    Pick the ear in the list next to **Cloud voice**, click **Cloud voice**, allow microphone access the first time,

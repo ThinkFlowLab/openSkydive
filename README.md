@@ -286,8 +286,10 @@ on Windows.
 
 **You need**
 
-- **A key for the ear**, the cloud model that hears you: `GEMINI_API_KEY` for Gemini Live, which is what we
-  tested. As an alternative, `OPENAI_API_KEY` for GPT Realtime.
+- **A key for the ear**, the cloud model that hears you. Choose one:
+  - **Gemini** (what we tested): `GEMINI_API_KEY`.
+  - **GPT Realtime**: `OPENAI_API_KEY`.
+  - **Qwen**: `DASHSCOPE_API_KEY`, `DASHSCOPE_REGION` and `DASHSCOPE_WORKSPACE_ID`.
 - **A key for the desktop task model**, the model that does the work: `OPENROUTER_API_KEY`.
 - **The two local speech models**: see [Cloud voice: the two local speech models](#cloud-voice-the-two-local-speech-models).
 - **Microphone access.** macOS asks the first time you turn Cloud voice on. On Windows, turn on *Let desktop apps
@@ -301,32 +303,28 @@ on Windows.
 2. Start the app with the ear's key in its environment.
    - On macOS, an app opened from the Dock doesn't see your shell variables, so start it with
      `open -n /Applications/openSkydive.app --env GEMINI_API_KEY="$GEMINI_API_KEY"`.
+   - For another ear, pass its variables the same way (`--env` once per variable).
    - From source, export the key before `scripts/start.sh`.
    - On Windows, set `GEMINI_API_KEY` as a user environment variable, then start openSkydive.
 3. Set the desktop task model in **Settings → Models**:
-   - enter `openrouter/qwen/qwen4-35b-a3b:nitro` (what we tested) or `openrouter/anthropic/claude-haiku-5.5`;
+   - enter `openrouter/qwen/qwen4-35b-a3b` (Qwen qwen4-35b-a3b, what we tested) or `openrouter/anthropic/claude-haiku-5.5`;
    - paste the OpenRouter key in **API key**, choose **Save key**, then **Save**;
    - leave **Desktop task model** on **Your model**.
 4. Check that **Settings → Privacy and safety → Approve confirmations by voice** is on (the default).
 5. Open the panel (⌥Space, or Ctrl+Shift+Space on Windows) and choose **Act** (⌘1 / Ctrl+1).
-6. Choose **Gemini** in the list next to **Cloud voice**, then click **Cloud voice**. Allow the microphone if asked,
-   and wait a second while the local models load. If a model or the key is missing, the switch says which and
-   stays off.
+6. Choose the ear in the list next to **Cloud voice** (**Gemini**, **GPT Realtime** or **Qwen · voice**). Below it
+   are two boxes, both off by default. **Tick both to repeat our test:**
+   - **Show the task's window**: while a task runs, each sentence you say goes to the ear with one small picture of
+     the task's window, so you can ask about what it is doing.
+   - **Show my screen when no task runs**: while no task runs, each sentence goes with one picture of your whole
+     screen, so you can ask about what you see.
 
-**A two-minute test** (Notes on macOS, Notepad on Windows). Say each line after the previous step is done.
-
-| You | What should happen |
-|---|---|
-| "打开备忘录，新建一条笔记，写上：明天十点开会" (*Open Notes, make a new note: meeting at ten tomorrow*) | The task starts in your words; the panel shows each step and the note app comes to the front. |
-| While it types: "改成十一点" (*make it eleven*) | The bar says **Holding…** while you speak; the step under way finishes, and the change goes to the agent before its next step. The note ends up with 十一点. |
-| While it still runs: "然后把这条笔记的标题改成会议" (*then rename the note to Meeting*) | The panel shows it as **Next: …**. It starts by itself when the current task ends. |
-| "停" | The task pauses at once. |
-| "继续" | It goes on from where it stopped. |
-| In **Act**, move the mouse during a step | The task pauses; the bar says so. Press **Resume** (⌘P / Ctrl+P). |
-| Switch to **Background** (⌘2 / Ctrl+2), start a task, and move the mouse | It doesn't pause, and the app stays where it is. Switch back to **Act** (⌘1) afterwards. |
-| Give a task that asks first, such as "删除这条笔记" (*delete this note*); when the card appears, say "确定" or "可以" | The card is answered yes, as its button would. Say a whole yes or no: "可以吗？" or "嗯" answers nothing, and the card stays open. |
-| Mid-task, mumble something unclear | The task stays paused, and the bar says **没听清，任务已暂停，请再说一遍** (*Didn't catch that: paused*). Say it again, say "继续" to go on, or "取消" (or **Esc Esc**) to stop. |
-| Click **Cloud voice** again, or close the panel | Voice stops listening. Closing the panel always turns it off. |
+   The pictures go to the ear's provider. Cloud voice also turns on with either box, or neither, unticked; the ear
+   then hears you but sees nothing.
+7. Click **Cloud voice**. Allow the microphone if asked, and wait a second while the local models load. If a model
+   or the key is missing, the switch says which and stays off.
+8. Say a task, then talk while it works: change it, pause it ("停", "wait"), go on ("继续"), or stop it ("取消").
+   [Cloud voice](docs/live-voice.md#from-nothing-to-talking-over-a-task) explains each.
 
 **Known limits of this preview**
 
@@ -378,7 +376,7 @@ Details for OpenAI Skydive are from OpenAI's [access guide](https://learn.chatgp
 - **Asks before risky steps.** Before sending, deleting or paying, the agent asks and waits for you. See
   [How sure is "asks first"?](#how-sure-is-asks-first)
 - **Stop and pause.** Esc Esc stops the task. Touching the mouse or keyboard just before the agent acts pauses
-  it, except in Background mode.
+  it, except in Background mode, where only a step that takes over the mouse and keyboard pauses.
 - **Windows direct input to controls (preview).** Turn on **Settings → Privacy and safety → Send input directly to controls (Windows)**
   before starting a task. The agent can click or type in supported controls even when another window covers
   them. Global mouse and keyboard input and repeated clicking are disabled. If a control requires the foreground,
@@ -449,7 +447,7 @@ the keychain. The TypeScript, Rust and Python tests all check the same contract,
 | Mode | What happens |
 | --- | --- |
 | Act | The agent does the task. It brings the app it works in to the front, so you see what it does. It tries to ask first before sending, deleting or paying. |
-| Background | As Act, with the same questions, but the app is left where it is and touching the mouse or keyboard does not pause it: you keep using the computer while it works. A step that needs the real mouse and keyboard, such as a click at a point on the screen, still asks first and brings its app forward. |
+| Background | As Act, with the same questions, but the app is left where it is and touching the mouse or keyboard does not pause it: you keep using the computer while it works. A step that needs the real mouse and keyboard, such as a click at a point on the screen, still asks first and brings its app forward, and while that step runs, touching the mouse or keyboard pauses it as in Act. |
 | Dry run | The agent plans and shows each step; nothing is clicked or typed. |
 | Guide | The agent shows you each step to do yourself. |
 
@@ -459,8 +457,8 @@ after the update.
 
 The screen's edge glows blue while the agent works, and amber when it needs you.
 
-If you touch the mouse or keyboard while the agent works in Act mode, it pauses within a moment (not in Background
-mode, and not with *Pause when I use the mouse or keyboard* off). The bar says so, and
+If you touch the mouse or keyboard while the agent works in Act mode, it pauses within a moment (in Background
+mode only during a step that took over the mouse and keyboard, and not with *Pause when I use the mouse or keyboard* off). The bar says so, and
 **Resume** (or ⌘P in the panel) continues. What you pressed to start the task or to resume doesn't count, and neither do
 the agent's own clicks. While the agent is in the middle of one of its own steps, your input cannot be told apart from
 its clicks and keys: if you keep going, it pauses once that step ends; to stop it at once, press **Esc Esc**. Turn it

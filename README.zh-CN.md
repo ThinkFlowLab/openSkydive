@@ -13,7 +13,7 @@
 | 你想做什么 | 可以这样说 | 选择模式 |
 | --- | --- | --- |
 | 在应用里完成操作 | 在计算器里算 12 乘以 7，把结果留在屏幕上。 | **Act** 允许点击和输入，并把应用切到前台 |
-| 操作时不打断你看别的窗口 | 同上 | **Background** 与 Act 相同（同样会先问），但不把应用切到前台，你动鼠标键盘也不会让它暂停；要接管真实鼠标键盘的步骤仍会先问 |
+| 操作时不打断你看别的窗口 | 同上 | **Background** 与 Act 相同（同样会先问），但不把应用切到前台，你动鼠标键盘也不会让它暂停；要接管真实鼠标键盘的步骤仍会先问，并且在这一步执行期间，你动鼠标键盘会像 Act 一样让它暂停 |
 | 先看操作计划 | 看看这张表，告诉我会怎样导出 PDF。 | **Dry run** 展示步骤，不点击或输入 |
 | 跟着提示自己做 | 指给我看，在哪里修改这个应用的快捷键？ | **Guide** 由你动手操作 |
 
@@ -93,8 +93,10 @@ macOS 上做过的测试，Windows 上步骤相同。
 
 **需要准备**
 
-- **“耳朵”的 key**，也就是听你说话的云端模型：Gemini Live 用 `GEMINI_API_KEY`，我们测试用的就是它。也可以改用
-  GPT Realtime，用 `OPENAI_API_KEY`。
+- **“耳朵”的 key**，也就是听你说话的云端模型。三选一：
+  - **Gemini**（我们测试用的）：`GEMINI_API_KEY`。
+  - **GPT Realtime**：`OPENAI_API_KEY`。
+  - **Qwen**：`DASHSCOPE_API_KEY`、`DASHSCOPE_REGION` 和 `DASHSCOPE_WORKSPACE_ID`。
 - **执行任务的模型的 key**：`OPENROUTER_API_KEY`。
 - **两个本地语音模型**：下载命令见英文 README 的
   [Cloud voice: the two local speech models](README.md#cloud-voice-the-two-local-speech-models)。
@@ -109,31 +111,26 @@ macOS 上做过的测试，Windows 上步骤相同。
 2. 启动 App 时把耳朵的 key 放进环境变量。
    - macOS 从 Dock 打开的 App 读不到终端里的变量，请这样启动：
      `open -n /Applications/openSkydive.app --env GEMINI_API_KEY="$GEMINI_API_KEY"`。
+   - 用别的耳朵时，用同样的方式传它的变量（每个变量一个 `--env`）。
    - 从源码运行时，在 `scripts/start.sh` 之前 export。
    - Windows 把 `GEMINI_API_KEY` 设成用户环境变量后，再打开 openSkydive。
 3. 在 **Settings → Models** 里设置执行任务的模型：
-   - 填 `openrouter/qwen/qwen4-35b-a3b:nitro`（我们测试用的）或 `openrouter/anthropic/claude-haiku-5.5`；
+   - 填 `openrouter/qwen/qwen4-35b-a3b`（Qwen qwen4-35b-a3b，我们测试用的）或 `openrouter/anthropic/claude-haiku-5.5`；
    - 在 **API key** 里粘贴 OpenRouter 的 key，点 **Save key**，再点 **Save**；
    - **Desktop task model** 保持 **Your model**。
 4. 确认 **Settings → Privacy and safety → Approve confirmations by voice** 是打开的（默认打开）。
 5. 打开面板（⌥Space，Windows 上是 Ctrl+Shift+Space），选 **Act**（⌘1 / Ctrl+1）。
-6. 在 **Cloud voice** 旁边的列表里选 **Gemini**，再点 **Cloud voice**。按提示允许麦克风，等一秒钟让本地模型加载。
-   缺模型或缺 key 时，开关会说明缺什么，并保持关闭。
+6. 在 **Cloud voice** 旁边的列表里选耳朵（**Gemini**、**GPT Realtime** 或 **Qwen · voice**）。下面有两个勾选框，默认都不勾。
+   **要重复我们的测试，两个都勾上：**
+   - **Show the task's window**（显示任务窗口）：任务进行时，你说的每句话都会附带一张任务窗口的小截图发给耳朵，
+     这样你可以问它正在做什么。
+   - **Show my screen when no task runs**（没有任务时显示我的屏幕）：没有任务时，每句话附带一张整个屏幕的截图，
+     这样你可以问屏幕上的内容。
 
-**两分钟测试**（macOS 用备忘录，Windows 用记事本）。每句话等上一步做完再说。
-
-| 你说 / 你做 | 应该看到 |
-|---|---|
-| “打开备忘录，新建一条笔记，写上：明天十点开会” | 任务按你的原话开始，面板显示每一步，备忘录被拉到前台。 |
-| 它打字时说：“改成十一点” | 你说话时条上显示 **Holding…**；正在做的那一步做完，修改在下一步之前交给智能体。笔记最后写的是十一点。 |
-| 任务还在进行时说：“然后把这条笔记的标题改成会议” | 面板显示为 **Next: …**，当前任务结束后自动开始。 |
-| “停” | 任务立刻暂停。 |
-| “继续” | 从停下的地方接着做。 |
-| 在 **Act** 下，任务执行某一步时动一下鼠标 | 任务暂停，条上有提示。按 **Resume**（⌘P / Ctrl+P）继续。 |
-| 切到 **Background**（⌘2 / Ctrl+2），开始一个任务，然后动鼠标 | 不会暂停，应用也不会被拉到前台。测完切回 **Act**（⌘1）。 |
-| 给一个会先问的任务，比如“删除这条笔记”；出现确认卡片时说“确定”或“可以” | 卡片被回答“是”，和点按钮一样。必须是完整的“是”或“不”：“可以吗？”或“嗯”不算回答，卡片继续等。 |
-| 任务进行中含糊地说一句听不清的话 | 任务保持暂停，条上显示 **没听清，任务已暂停，请再说一遍**。再说一遍；说“继续”接着做；说“取消”（或按两次 **Esc**）停止。 |
-| 再点一次 **Cloud voice**，或关掉面板 | 停止收听。关掉面板一定会关闭云端语音。 |
+   截图会发给耳朵的服务商。不勾也能打开 Cloud voice，只是耳朵只听得到你，看不到屏幕。
+7. 点 **Cloud voice**。按提示允许麦克风，等一秒钟让本地模型加载。缺模型或缺 key 时，开关会说明缺什么，并保持关闭。
+8. 说一个任务，然后在它工作时跟它说话：改任务、暂停（“停”）、继续（“继续”）或停止（“取消”）。
+   每种说法的详细解释见 [Cloud voice](docs/live-voice.md#from-nothing-to-talking-over-a-task)（英文）。
 
 **这个预览版已知的限制**
 
