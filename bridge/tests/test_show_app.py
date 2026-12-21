@@ -441,15 +441,45 @@ async def test_background_mode_asks_first_as_act_does():
     await overlay.session.close()
 
 
-async def test_background_mode_pauses_when_you_use_the_mouse_as_act_does():
+async def test_background_mode_never_pauses_for_your_mouse_or_keyboard():
+    """In Background you go on using the computer: your hands do not pause the task, before a step or while it thinks."""
+    from .test_session import CLICK, READ, Hands, Overlay
+
+    from openskydive_bridge.fake_agent import FakeAgent
+
+    hands = Hands(active=True)
+    overlay = Overlay(FakeAgent([READ, CLICK], step_delay=0.02), confirm=False, hands_off=hands, show=Shown())
+    await overlay.start(background=True)
+    await overlay.until("done")
+    assert overlay.of("paused") == [] and len(overlay.of("step")) == 2
+
+
+async def test_act_mode_still_pauses_for_your_mouse_or_keyboard_after_a_background_task():
     from .test_session import CLICK, Hands, Overlay
 
     from openskydive_bridge.fake_agent import FakeAgent
 
-    overlay = Overlay(FakeAgent([CLICK]), confirm=False, hands_off=Hands(active=True), show=Shown())
+    hands = Hands(active=True)
+    overlay = Overlay(FakeAgent([CLICK]), confirm=False, hands_off=hands, show=Shown())
     await overlay.start(background=True)
+    await overlay.until("done")
+    overlay.session._agent = FakeAgent([CLICK])
+    await overlay.start(task="t2")
     await overlay.until("paused")
-    assert overlay.of("step") == []
+    assert len(overlay.of("step")) == 1  # the Background task's click only
+    await overlay.session.close()
+
+
+async def test_a_step_that_takes_over_your_mouse_and_keyboard_still_asks_in_background_mode():
+    from .test_session import TAKE_OVER, Hands, Overlay
+
+    from openskydive_bridge.fake_agent import FakeAgent
+
+    overlay = Overlay(FakeAgent([TAKE_OVER]), hands_off=Hands(active=True), show=Shown())
+    await overlay.start(background=True)
+    await overlay.until("confirm")
+    assert overlay.of("confirm")[0].fields["allow"] == "Take over"
+    assert overlay.of("paused") == []
     await overlay.session.close()
 
 

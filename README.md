@@ -285,7 +285,7 @@ Details for OpenAI Skydive are from OpenAI's [access guide](https://learn.chatgp
 - **Asks before risky steps.** Before sending, deleting or paying, the agent asks and waits for you. See
   [How sure is "asks first"?](#how-sure-is-asks-first)
 - **Stop and pause.** Esc Esc stops the task. Touching the mouse or keyboard just before the agent acts pauses
-  it.
+  it, except in Background mode.
 - **Change course mid-task.** Type in the panel while it works ("not 30, make it 20") and press Enter: the agent
   reads it before its next step. Clicking and typing in the panel is using the mouse and keyboard, so the agent
   usually pauses meanwhile: press Resume once you have sent it. A question open then is withdrawn and asked again
@@ -350,7 +350,7 @@ the keychain. The TypeScript, Rust and Python tests all check the same contract,
 | Mode | What happens |
 | --- | --- |
 | Act | The agent does the task. It brings the app it works in to the front, so you see what it does. It tries to ask first before sending, deleting or paying. |
-| Background | As Act, with the same questions and the same pause when you touch the mouse or keyboard, but the app is left where it is. A step that needs the real pointer, such as a click at a point on the screen, still brings its app forward. |
+| Background | As Act, with the same questions, but the app is left where it is and touching the mouse or keyboard does not pause it: you keep using the computer while it works. A step that needs the real mouse and keyboard, such as a click at a point on the screen, still asks first and brings its app forward. |
 | Dry run | The agent plans and shows each step; nothing is clicked or typed. |
 | Guide | The agent shows you each step to do yourself. |
 
@@ -360,7 +360,8 @@ after the update.
 
 The screen's edge glows blue while the agent works, and amber when it needs you.
 
-If you touch the mouse or keyboard while the agent works, it pauses within a moment. The bar says so, and
+If you touch the mouse or keyboard while the agent works in Act mode, it pauses within a moment (not in Background
+mode, and not with *Pause when I use the mouse or keyboard* off). The bar says so, and
 **Resume** (or ⌘P in the panel) continues. What you pressed to start the task or to resume doesn't count, and neither do
 the agent's own clicks. While the agent is in the middle of one of its own steps, your input cannot be told apart from
 its clicks and keys: if you keep going, it pauses once that step ends; to stop it at once, press **Esc Esc**. Turn it

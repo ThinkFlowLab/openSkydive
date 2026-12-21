@@ -119,7 +119,7 @@ interface ButtonSpec {
 /** Background has no shortcut of its own yet: Cmd/Ctrl+1 to 3 stay Act, Dry run and Guide. */
 const MODES: { mode: OverlayMode; label: string; hint: string; key?: keyof KeyLabels }[] = [
   { mode: "act", label: "Act", hint: "It clicks and types for you, with the app in front.", key: "modeAct" },
-  { mode: "background", label: "Background", hint: "It clicks and types for you, without bringing the app to the front." },
+  { mode: "background", label: "Background", hint: "It clicks and types for you, without bringing the app to the front. Your mouse and keyboard don't pause it." },
   { mode: "dry", label: "Dry run", hint: "It plans every step and shows them, but touches nothing.", key: "modeDry" },
   { mode: "guide", label: "Guide", hint: "It points at where to click, and you do the clicking.", key: "modeGuide" },
 ];

@@ -141,9 +141,13 @@ class Session:
         self._show = show  # brings the app a task acts on forward in Act mode; None in the demo
         self._driver: Driver | None = None
         self._mode = DEFAULT_MODE
-        # The overlay's Background mode: Act in every way (gate, questions, pause on your input), except that the app a
-        # task acts on is not brought forward. Sent with start, drive and set_mode; absent means Act shows the app.
+        # The overlay's Background mode: Act in every way (gate, questions), except that the app a task acts on is not
+        # brought forward and your mouse and keyboard never pause it: you go on using the computer while it works. Steps
+        # that take over the real mouse and keyboard still ask first (the gate). Sent with start, drive and set_mode;
+        # absent means Act.
         self._background = False
+        # The current task's pause on your input: ``hands_off`` in Act, None in Background (decided when it begins).
+        self._task_hands_off: HandsOff | None = None
         self._conversations: dict[str, str] = {}
         self._confirmations = Confirmations()
         self._arbiter = Arbiter(confirming=lambda: self._confirmations.waiting)
@@ -445,7 +449,8 @@ class Session:
                 return False
             # Hands on the desk in Act mode: they hold it now. Not while a question is open (your hands answer it), and
             # not in Guide or Dry run, where your hands do the work.
-            hands_on = self._mode == "act" and self._hands_off is not None and self._hands_off.user_active()
+            hands = self._task_hands_off  # none in Background mode: your hands never pause it
+            hands_on = self._mode == "act" and hands is not None and hands.user_active()
             if hands_on and self._arbiter.signal(user_input(YOU_MOVED_WHILE_VOICE)):
                 if self._authorize is not None:
                     self._authorize.paused(by_your_input=True)
@@ -613,6 +618,7 @@ class Session:
             return
         self._driver = agent if isinstance(agent, Driver) else None
         run = Run(task, self._emit, self._keys_timeout, screen=self._screen, hands_timeout=self._hands_timeout)
+        self._task_hands_off = None if self._background else self._hands_off
         self._arbiter.begin(run.say, on_resume=self._resumed, steer=getattr(agent, "steer", None))
         authorize = Authorizer(
             run,
@@ -621,14 +627,14 @@ class Session:
             self._arbiter,
             on_refused=_shown_when_refused(self._mode, run),
             on_allowed=run.pointed if self._mode == "guide" else lambda title, code: None,
-            hands_off=self._hands_off,
+            hands_off=self._task_hands_off,
             foreground=self._foreground,
             pictures=pictures,
             # Guiding or a dry run acts on no app; Background mode acts on it where it is.
             show=self._show if self._mode == "act" and not self._background else None,
         )
-        if self._hands_off is not None:
-            self._hands_off.started()
+        if self._task_hands_off is not None:
+            self._task_hands_off.started()
         self._run = run
         self._authorize = authorize
         said_before = self.live.held_at_start(asked_for) if self.live is not None else None  # as said, no preamble
@@ -682,7 +688,7 @@ class Session:
             if was_live and run.ended:
                 worker.cancel()
 
-        watcher = asyncio.create_task(self._watch(run)) if self._hands_off and self._mode == "act" else None
+        watcher = asyncio.create_task(self._watch(run)) if self._task_hands_off and self._mode == "act" else None
         stopped = finished = False
         try:
             summary = await agent.run(query, conversation_id, heard, authorize)
