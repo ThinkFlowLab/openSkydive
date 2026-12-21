@@ -51,7 +51,11 @@ COMPRESS_AT, COMPRESS_TO = 8000, 5000
 # after the sentence's end in 30 of 30 measured sentences, always before the call).
 WORDS_WAIT_S = 1.5
 CONTINUATION_WAIT_S = 4.0  # the question after ``respond`` came about 0.7 s after the tool result (measured)
-KEEP_ALIVE_S = 60.0  # the server closes a connection idle for 120 s
+KEEP_ALIVE_S = 60.0
+# A sentence with no ACTIVITY_START this long after all of it was sent got none: the server found no speech in it
+# (measured 2026-12-21: ACTIVITY_START comes 0.1-0.4 s after the speech in it is sent).
+UNHEARD_WAIT_S = 2.0
+UNSENT_CAP_S = 10.0  # the most it waits for the sentence to leave this computer first  # the server closes a connection idle for 120 s
 RENEW_AFTER_S = 50 * 60.0  # a connection gets goAway at about 57 minutes
 MAX_FRAME_BYTES = 192 * 1024
 
@@ -119,6 +123,8 @@ class Sentence:
     continuation: bool = False  # that reply: it has no words of its own
     started: bool = False  # something of its reply came (audio, words, a call)
     call_ids: set[str] = field(default_factory=set)
+    voiced: bool = False  # the server found speech in it (``ACTIVITY_START``)
+    unheard: bool = False  # it never did: nothing of it will come, and it ends with no reply
 
 
 class GeminiLive(TaskRules):
@@ -150,6 +156,8 @@ class GeminiLive(TaskRules):
         self._configured = None
         self.speaking = self.has_audio = self.sent_frame = False
         self._told_progress = self._told_question = ""
+        self._voiced = False  # the server found speech in the sentence being said
+        self._checks: set[asyncio.Task] = set()
 
     async def open(self, instructions: str, tools: tuple[dict, ...], on_event: OnEvent) -> None:
         key = (self._env.get(KEY_VARIABLE) or "").strip()
@@ -212,7 +220,17 @@ class GeminiLive(TaskRules):
         if turn is not None and (message.get("toolCall") or content.get("modelTurn") or content.get("outputTranscription")
                                  or content.get("turnComplete") or content.get("interrupted")):
             turn.started = True
-        if (message.get("voiceActivity") or {}).get("type") == "ACTIVITY_END":
+        activity = (message.get("voiceActivity") or {}).get("type")
+        if activity == "ACTIVITY_START":
+            # Speech found in an activity: the one being said, else the oldest ended one still without it (the server
+            # answers in order). One with none gets nothing back at all, no end, words or reply (``_check_heard``).
+            if self.speaking:
+                self._voiced = True
+            else:
+                silent = next((t for t in self.pending if not t.voiced and not t.continuation and not t.unheard), None)
+                if silent is not None:
+                    silent.voiced = True
+        if activity == "ACTIVITY_END":
             await self._emit(LiveEvent("progress", text="committed"))
         if (content.get("inputTranscription") or {}).get("text"):
             await self._words(content["inputTranscription"]["text"])
@@ -305,6 +323,9 @@ class GeminiLive(TaskRules):
         await self._release(turn)
         self.pending.popleft()
         await self._emit(LiveEvent("turn_done"))
+        if self.pending and self.pending[0].unheard:  # next in line, and nothing of it will come: it ends now
+            await self._end(self.pending[0])
+            return
         if self.pending:
             following = self.pending[0]
             if not following.interrupted:
@@ -344,7 +365,7 @@ class GeminiLive(TaskRules):
             self.pending[-1].interrupted = True
         await self._refresh_state()
         await self._refresh_notes()
-        self.sent_frame = self.has_audio = False
+        self.sent_frame = self.has_audio = self._voiced = False
         self.speaking = True
         await self._send({"realtimeInput": {"activityStart": {}}})
 
@@ -369,8 +390,30 @@ class GeminiLive(TaskRules):
         if not self.has_audio:
             raise ValueError("Gemini requires speech")
         self.has_audio = False
-        self.pending.append(Sentence())
+        sentence = Sentence(voiced=self._voiced)
+        self.pending.append(sentence)
         await self._send({"realtimeInput": {"activityEnd": {}}})
+        if not sentence.voiced:
+            check = asyncio.create_task(self._check_heard(sentence))
+            self._checks.add(check)
+            check.add_done_callback(self._checks.discard)
+
+    async def _check_heard(self, sentence: Sentence) -> None:
+        """A sentence in which the server found no speech (no ``ACTIVITY_START`` once all of it is sent, and a
+        while more) gets nothing back: no end, transcript or reply. It ends here with no reply, in its place in the
+        line, instead of the next sentence's reply being taken for it, or the line being given up on as silent
+        (v8.1 test, 2026-12-21: a noise or a word too short, then every later sentence lost on new connections)."""
+        loop = asyncio.get_running_loop()
+        until = loop.time() + UNSENT_CAP_S
+        while self.send_backlog_s() > 0 and loop.time() < until:
+            await asyncio.sleep(0.05)
+        await asyncio.sleep(UNHEARD_WAIT_S)
+        if sentence.voiced or sentence.started or sentence.words or sentence not in self.pending:
+            return
+        sentence.unheard = sentence.gave_up = True
+        log.info("Gemini found no speech in a sentence: it ends with no reply")
+        if self.pending[0] is sentence:
+            await self._end(sentence)
 
     async def note(self, text: str) -> None:
         await self._send({"clientContent": {"turns": [{"role": "user", "parts": [{"text": text}]}], "turnComplete": False}})
@@ -439,7 +482,7 @@ class GeminiLive(TaskRules):
         self._on_event = None
         self.pending.clear()
         self.speaking = self.has_audio = False
-        for task in (self._reader, self._waiting, self._continuing):
+        for task in (self._reader, self._waiting, self._continuing, *self._checks):
             if task is not None and task is not asyncio.current_task():
                 task.cancel()
         self._reader = self._waiting = self._continuing = None
