@@ -229,3 +229,103 @@ async def test_a_no_speech_word_does_not_release_a_sentence_with_words():
     await asyncio.sleep(0.02)
     paused_and_told(app)
     await app.session.close()
+
+
+# Ported from #278 (Codex's fix for the same P0), in RFC v2 terms: the change and the resume are the ear's intents.
+@pytest.mark.parametrize("reason", ["refused", "timeout"])
+async def test_a_failed_spoken_change_blocks_the_next_old_step_until_resume(monkeypatch, reason):
+    from openskydive_bridge import session as session_module
+
+    monkeypatch.setattr(session_module, "VOICE_STEER_WAIT_S", 0.02)
+    # FakeAgent cannot take a change. No real desktop input occurs.
+    app = App(FakeAgent([("Reading", "app.read()"), ("Scrolling", "app.scroll('down')")], step_delay=0.06),
+              overlay=reason != "timeout")
+    try:
+        await app.voice_on()
+        await app.start()
+        await asyncio.sleep(0)
+        assert len(app.of("step")) == 1
+        await app.speak("改成读取最后两行")
+        await app.backend.says(ear("change", "改成读取最后两行"), LiveEvent("turn_done"))
+        await asyncio.sleep(0.1)
+        assert len(app.of("step")) == 1  # the old plan's scroll never came
+        assert not app.of("resumed") and not app.of("done")
+        assert app.session._arbiter.holder == "voice"
+        await app.speak("继续")
+        await app.backend.says(ear("resume", "继续"), LiveEvent("turn_done"))
+        assert not app.session._arbiter.paused
+    finally:
+        await app.session.close()
+
+
+async def test_losing_voice_during_a_change_does_not_release_the_old_plan(monkeypatch):
+    from openskydive_bridge import session as session_module
+
+    monkeypatch.setattr(session_module, "VOICE_STEER_WAIT_S", 0.1)
+    app = App(overlay=False)
+    await app.voice_on()
+    await app.start()
+    await app.speak("改成读取最后两行")
+    sending = asyncio.create_task(app.backend.says(ear("change", "改成读取最后两行")))
+    try:
+        await asyncio.sleep(0)
+        assert app.of("voice_steer")
+        await app.send("set_live_voice", on=False)
+        assert app.session._arbiter.holder == "voice"
+        assert not app.of("resumed")
+    finally:
+        await sending
+        await app.session.close()
+
+
+@pytest.mark.parametrize("cancel", [True, False])
+async def test_an_unacknowledged_change_survives_a_second_sentence(monkeypatch, cancel):
+    from openskydive_bridge import session as session_module
+
+    monkeypatch.setattr(session_module, "VOICE_STEER_WAIT_S", 0.05)
+    app = App(overlay=False)
+    await app.voice_on()
+    await app.start()
+    await app.speak("改成读取最后两行")
+    sending = asyncio.create_task(app.backend.says(ear("change", "改成读取最后两行")))
+    try:
+        await asyncio.sleep(0)
+        assert app.of("voice_steer")
+        await app.speak("现在进度怎么样")
+        if cancel:
+            sending.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await sending
+        else:
+            await sending
+        await app.backend.says(LiveEvent("turn_done"), LiveEvent("turn_done"))
+        assert not app.of("resumed")
+        assert app.session._arbiter.holder == "voice"
+    finally:
+        await app.session.close()
+
+
+async def test_a_late_change_never_lands_on_a_new_run_of_the_same_task(monkeypatch):
+    # Ported from #278: the change was on its way when voice went off and the task was stopped; a new run under the
+    # same task id must not take it, nor be paused or let go by its late result.
+    from openskydive_bridge import session as session_module
+
+    monkeypatch.setattr(session_module, "VOICE_STEER_WAIT_S", 0.1)
+    app = App(overlay=False)
+    await app.voice_on()
+    await app.start()
+    await app.speak("改成读取最后两行")
+    sending = asyncio.create_task(app.backend.says(ear("change", "改成读取最后两行")))
+    try:
+        await asyncio.sleep(0)
+        await app.send("set_live_voice", on=False)
+        await app.send("stop", task="t1")
+        await app.voice_on()
+        await app.start()  # same task id, a new run
+        await app.speak("现在进度怎么样")
+        await sending
+        assert app.session._arbiter.holder == "voice_soft"  # only the new sentence's hold
+        assert not [e for e in app.of("voice_intent") if e.fields.get("intent") == "steer" and e.fields["done"]]
+    finally:
+        await sending
+        await app.session.close()

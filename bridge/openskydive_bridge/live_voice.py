@@ -517,6 +517,7 @@ class LiveVoice:
         self._incomplete: set[int] = set()  # sentences the ear said were cut off mid-request (``complete`` false)
         self._rest_on_start: tuple[str, str, float] | None = None  # (a request on its way, its whole words, when)
         self._rest_task: asyncio.Task | None = None  # that steer, once the task began
+        self._steering = 0  # spoken changes on their way to the task, not yet taken
         # A request on its way to start when the user said pause or stop: its task is held the moment it begins
         # (``held_at_start``), or ends as stopped (a stop said), as (its words, when, PAUSE or STOP).
         self._hold_start: tuple[str, float, str] | None = None
@@ -895,7 +896,10 @@ class LiveVoice:
         self._turn = None
         self._lines.clear()  # what the user said goes with the switch: a later connection starts knowing nothing
         self.cancel_queue()  # nor does a request said while a task ran start after voice is off
-        self._hands.release_soft_hold()  # the hold kept while the user spoke, whichever sentence took it
+        if self._steering and self._hands.running():  # a change still on its way: never on with the old plan (#278)
+            self._hands.pause()
+        else:
+            self._hands.release_soft_hold()  # the hold kept while the user spoke, whichever sentence took it
         epoch = self._on_epoch
         await self._close()
         if connection is not None and connection is not asyncio.current_task():
@@ -1995,7 +1999,12 @@ class LiveVoice:
         if name == STEER:
             if not h.running():
                 return False, "no task is running: say it as a new task", False
-            return (True, "", True) if await h.steer(words) else (False, STEER_NOT_TAKEN, False)
+            self._steering += 1
+            try:
+                taken = await h.steer(words)
+            finally:
+                self._steering -= 1
+            return (True, "", True) if taken else (False, STEER_NOT_TAKEN, False)
         if name == START_TASK:
             self._start_queue_head()  # one queued before it goes first, if nothing runs or starts now
             if h.running() or self._starting():  # a new request while a task runs (or one is starting): it waits
