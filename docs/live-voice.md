@@ -35,7 +35,16 @@ the screen or microphone. A gap in received audio alone cannot establish that th
 
 ### Interrupting an answer
 
-The app stops playback and clears queued audio when it detects your voice. It keeps sending microphone
+With the local X-ASR model (see [Setup](#setup)), all three providers can keep playing through a
+short “嗯嗯” or “mm-hmm”. The app lowers the volume of incoming speech while checking the words.
+A correction, a pause request or an uncertain result cuts the reply. Speech still holds desktop
+actions immediately. Acknowledgements never resume them. The filter cannot identify who is speaking.
+
+Gemini and Qwen keep recognized acknowledgements local. In the GPT-Live preview, the microphone
+continues streaming and the provider may still interrupt its answer. Without X-ASR the preview
+cuts playback immediately on speech detection.
+
+When interrupted, the app stops playback and clears queued audio. GPT-Live keeps receiving microphone
 audio and waits for 300 ms of local quiet before playing a reply. The preview asks GPT-Live to wait through
 hesitations using [low speech eagerness](https://developers.openai.com/api/docs/guides/live-conversations).
 This can add a short pause. Continuing a sentence discards any answer that started during the hesitation.
