@@ -42,8 +42,10 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping
 
 from . import code_loop, live_qwen, preamble
-from .element_labels import ElementLabels
-from .gate import needs_confirmation
+from .element_labels import ElementLabels, tree_labels
+from .gate import _role_and_name, needs_confirmation, risky_words
+from .point_check import MARGIN
+from .window_frames import RULERS
 
 _LOG = logging.getLogger(__name__)
 
@@ -199,6 +201,13 @@ CONTINUE = "Go on with the task from where the record ends: call the next tool, 
 CAPPED = "The realtime brain reached its spending limit (${cap:.2f}); the task stops here."
 NO_PICTURE = "Not run: there is no picture of this app to point in yet. Call look first."
 NO_TARGET = "Not run: give element (a number from the latest look) or at ([x, y], 0-1000)."
+# A point off the grid was clamped to its edge before: the v6 calculator test's points were in another convention
+# (half the x, raw pixels for y), and clamped they still pressed keys, the wrong ones.
+OFF_GRID = ("Not run: {at} is not a point of the picture: at takes [x, y], each from 0 to 1000 (0 the left or top "
+            "edge, 1000 the right or bottom one), not pixels.")
+# Printed by a point click's own code in place of the click (see ``_guarded_click``); ``went_through`` stops a group
+# on it.
+ON_BUTTON = "Not run: the point is on the button"
 NOT_AN_APP = "Not run: app must be a number from apps."
 ALREADY_RUNNING = ("Not run: {name} is running already as app {app}; opening it again could start a second copy. "
                    "Use app {app}.")
@@ -430,9 +439,81 @@ def _pixel(at: Any, size: tuple[int, int] | None) -> tuple[int, int]:
         raise Refused(NO_PICTURE)
     if not (isinstance(at, (list, tuple)) and len(at) == 2 and all(isinstance(v, (int, float)) for v in at)):
         raise Refused(NO_TARGET)
+    if not all(0 <= v <= 1000 for v in at):
+        raise Refused(OFF_GRID.format(at=json.dumps(list(at))))
     w, h = size
-    x, y = (min(max(float(v), 0.0), 1000.0) / 1000 for v in at)
+    x, y = (float(v) / 1000 for v in at)
     return round(x * (w - 1)), round(y * (h - 1))
+
+
+# Roles of elements that are pressed (a button's name is what its picture shows on it, which the text check reads).
+_PRESSED_ROLES = {"check box", "checkbox", "menu item", "link", "tab", "复选框", "菜单项", "链接", "标签页"}
+_INVISIBLE = re.compile(r"[\u200b-\u200f\u2066-\u2069\ufeff]")
+BUTTONS_TEXT_MOST = 2_000_000  # a result longer than this (a tree near 2 MB) is not searched for buttons
+BUTTONS_MOST = 300  # names a point click's code carries at most (the last ones seen): a web page has hundreds
+NAME_MOST = 40  # characters of a button's name that a recognised text line is compared with; longer ones are not
+
+
+def _shown(text: str) -> str:
+    return " ".join(_INVISIBLE.sub("", str(text)).split()).casefold()
+
+
+def pressed_names(tree: str) -> dict[str, int]:
+    """The names of the pressed elements (buttons and the like) a tree shows, as the picture would show them (case
+    and spaces aside), each with its element number; a name two elements share is left out (no one number to give),
+    and so is a name the gate takes for a risky word ("Delete", "Send", "删除"): the click's code carries the names,
+    and the gate would ask about every point click in that window."""
+    found: dict[str, int] = {}
+    shared: set[str] = set()
+    for number, labels in tree_labels(tree).items():
+        role, name = _role_and_name(labels[0]) if labels else ("", "")
+        if not ("button" in role or "按钮" in role or role in _PRESSED_ROLES):
+            continue
+        name = _shown(name.split(", ")[0])
+        if not name or len(name) > NAME_MOST or risky_words(name):
+            continue
+        if found.get(name, number) != number:
+            shared.add(name)
+        found[name] = number
+    return {name: number for name, number in found.items() if name not in shared}
+
+
+def _guarded_click(x: int, y: int, size: tuple[int, int], window: int, option: str, buttons: dict[str, int]) -> str:
+    """A point click that first reads the window's text (the driver's text recognition, a picture read: it moves no
+    tree baseline) and clicks only when no button's name is the text under the point. On a named button it prints
+    which one and its number instead (and ends its call: ``_parts``), and the group stops (``went_through``): the model is to click it by its number (the v6 calculator
+    test pressed keys by points, and hit the neighbours). The point is mapped to the capture as point_check maps it,
+    the window's part of the picture with or without the rulers; with no text recognition (Linux at 8f79c0b) or a
+    picture of another size it clicks as before. No imports and no hidden names, as point_check's check."""
+    w, h = size
+    buttons = dict(list(buttons.items())[-BUTTONS_MOST:])
+    return "\n".join([
+        f"osd_names = {json.dumps(buttons, ensure_ascii=False)}",
+        f"osd_seen = app.read(view=\"image\", visual=\"always\", window={window})",
+        "osd_head = list((osd_seen.screenshot or b\"\")[:24])",
+        "osd_lines = [] if osd_seen.visual is None else list(osd_seen.visual.elements)",
+        "osd_hit = None",
+        "if len(osd_head) == 24 and osd_lines:",
+        "    osd_sw = int.from_bytes(bytes(osd_head[16:20]), \"big\")",
+        "    osd_sh = int.from_bytes(bytes(osd_head[20:24]), \"big\")",
+        f"    for osd_cw, osd_ch in (({w - RULERS[0]}, {h - RULERS[1]}), ({w}, {h})):",
+        f"        if osd_sw > 0 and osd_cw > 0 and osd_ch > 0 and abs(osd_sh * osd_cw / osd_sw - osd_ch) <= 1.5:",
+        f"            if {x} < osd_cw and {y} < osd_ch:",
+        f"                osd_sx, osd_sy = {x} * osd_sw / osd_cw, {y} * osd_sh / osd_ch",
+        f"                osd_m = {MARGIN} * osd_sw / osd_cw",
+        "                for osd_e in osd_lines:",
+        "                    osd_l, osd_t, osd_w, osd_h = osd_e.rect",
+        "                    osd_k = \" \".join(str(osd_e.label).split()).casefold()",
+        "                    if (osd_k in osd_names and osd_l - osd_m <= osd_sx <= osd_l + osd_w + osd_m",
+        "                            and osd_t - osd_m <= osd_sy <= osd_t + osd_h + osd_m):",
+        "                        osd_hit = osd_k",
+        "            break",
+        "if osd_hit is None:",
+        f"    app.click({option}at=app.point(({x}, {y}), window={window}))",
+        "else:",
+        f"    print({ON_BUTTON!r}, repr(osd_hit) + \", element\", osd_names[osd_hit], \"- nothing was clicked. Click it "
+        "by its number: element\", osd_names[osd_hit])",
+    ])
 
 
 def _app(args: dict) -> int:
@@ -490,10 +571,12 @@ def in_language(args: dict, chinese: bool) -> dict:
     return args
 
 
-def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = True, window: int = 0) -> dict:
+def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = True, window: int = 0,
+              buttons: Mapping[str, int] | None = None) -> dict:
     """An action as the agent's ``computer_use`` arguments: one app by reference, the model's title, aimed at an
     element or at pixels of ``size`` (that app's latest picture), and a read of the window to end with (not for an
-    action of a group that another follows: the group's last one reads)."""
+    action of a group that another follows: the group's last one reads). ``buttons``: the names of the pressed
+    elements the app's trees showed, with their numbers; a point click checks it is on none of them."""
     if name == "apps":
         return {"title": "List the running apps", "code": "print(computer.list_apps())"}
     if name == "open":  # the driver starts an app it is given by name, as the agent's own code names one
@@ -519,7 +602,8 @@ def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = 
             act = f"app.element({element}).click({option.rstrip(', ')})"
         elif args.get("at") is not None:
             x, y = _pixel(args.get("at"), size)
-            act = f"app.click({option}at=app.point(({x}, {y}), window={window}))"
+            act = (_guarded_click(x, y, size, window, option, dict(buttons)) if buttons and size is not None
+                   else f"app.click({option}at=app.point(({x}, {y}), window={window}))")
         else:
             raise Refused(NO_TARGET)
     elif name == "type":
@@ -574,7 +658,8 @@ _ENDS_READING = re.compile(r"(?m)^app\.read\([^\n]*\)\s*\Z")  # a read on a line
 
 
 def _parts(acts: list[str], calls: list[dict]) -> list[list[dict]]:
-    """Calls in order as runs of up to FUSE_MOST, a run ending before a target it hit already is hit again."""
+    """Calls in order as runs of up to FUSE_MOST, a run ending before a target it hit already is hit again and
+    after a point click that checks the text under it (on a button it clicks nothing: nothing after it runs)."""
     parts: list[list[dict]] = []
     part: list[dict] = []
     hit: set[str] = set()
@@ -586,13 +671,17 @@ def _parts(acts: list[str], calls: list[dict]) -> list[list[dict]]:
         part.append(call)
         if target is not None:
             hit.add(target)
+        if act.startswith(_GUARDED):
+            parts.append(part)
+            part, hit = [], set()
     if part:
         parts.append(part)
     return parts
 
 
 POINTER_GAP = 0.25  # seconds between pointer actions run as one call
-_POINTER = re.compile(r"^app\.(?:click\((?:ClickOption\(count=2\), )?at=|drag\(|scroll\()")
+_GUARDED = "osd_names = "  # how a point click that checks the text under it starts (``_guarded_click``)
+_POINTER = re.compile(r"^(?:app\.(?:click\((?:ClickOption\(count=2\), )?at=|drag\(|scroll\()|osd_names = )")
 _PLAIN_KEY = re.compile(r"^(?:[A-Za-z0-9]|[-+*/=.,%()]|BackSpace|Backspace|Delete|space|Space)$")
 
 
@@ -614,7 +703,7 @@ def went_through(text: str) -> bool:
     """Whether a group's action was sent: the driver says so; a refusal, a pause, a new instruction or an error does
     not, and stops the group."""
     head = text.lstrip()[:200]
-    return ("Action [dispatched]" in text and "ComputerUseError" not in text
+    return ("Action [dispatched]" in text and "ComputerUseError" not in text and ON_BUTTON not in text
             and not head.startswith(("Not run", "Stopped", "Error")))
 
 
@@ -909,6 +998,9 @@ class LiveBrain:
         self._failed: dict[str, str] = {}  # an action that failed (as the model wrote it) -> its error, until a picture
         self._offed = False  # whether a final answer that says the result is off was sent back once
         self._labels = ElementLabels()  # what the elements showed in the trees read, as the Authorizer keeps it
+        # app -> the names of its pressed elements its trees showed in this driver session, with their numbers: a
+        # point click on one of them is not run (``_guarded_click``)
+        self._buttons: dict[int, dict[str, int]] = {}
         self._relook: int | None = None  # an app whose references a driver reset made stale: listed and looked at
         # The driver session (counted up at each reset of its worker), as the agent gives it; None: not known.
         self.session: Callable[[], int] | None = None
@@ -1097,6 +1189,7 @@ class LiveBrain:
                 self._unrun[member] = OLD_SESSION
         self._queue, self._handed, self._relook = [], None, None
         self._trees.clear()
+        self._buttons.clear()
         if self._app_now is None:
             return None
         own = [self._own_call("apps", {}), self._own_call("look", {"app": self._app_now})]
@@ -1273,7 +1366,8 @@ class LiveBrain:
                     calls.append({"id": c["id"], "name": COMPUTER_USE,
                                   "args": in_language(translate(c["name"], c["args"], self._sizes.get(app),
                                                                 read=i == len(group) - 1,
-                                                                window=self._windows.get(app, 0)), self._chinese)})
+                                                                window=self._windows.get(app, 0),
+                                                                buttons=self._buttons.get(app)), self._chinese)})
                 except Refused as why:
                     refusals.append((c, str(why)))
             if not refusals and calls:
@@ -1547,6 +1641,9 @@ class LiveBrain:
         name = self._names.get(call_id)
         if app is not None and call_id not in self._own and self.session is None and _EXPIRED.search(text[:400]):
             self._relook = app  # without the agent's session count, the driver's words are what tell of a reset
+            self._buttons.pop(app, None)
+        if app is not None and "Tree:" in text and len(text) <= BUTTONS_TEXT_MOST:
+            self._buttons[app] = {**self._buttons.get(app, {}), **pressed_names(text)}
         if name == "apps":
             self._windowed = {int(n) for n, _, w in _APP_LINE.findall(text) if int(w) > 0}
             self._running = {int(n): (name, re.findall(r"'([^'\n]*)'", titles))

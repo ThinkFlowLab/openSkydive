@@ -1299,3 +1299,162 @@ def test_typed_text_that_looks_like_a_read_is_not_taken_for_one():
     history += result("c1", "w", pic)
     call = ask(b, history).calls[0]
     assert call["args"]["code"].endswith('app.read(view="both", window=0)')
+
+
+# ---- point clicks: on the grid, and not on a named button ----------------------------------------------------------
+
+CALCULATOR = ('Window 0: "Calculator", App: Calculator\nTree:\n0 standard window Calculator\n'
+              "\t7 button Delete | 8 button AC | 9 button %\n\t11 button 7 | 12 button 8 | 13 button 9\n"
+              "\t28 radio button Pen, selected | 29 button 8 | 30 button 9 \n\t6 text \"\u200e8\"\n"
+              "\t40 按钮 显示边栏, Activate: perform_action(\"AXPress\")\n")
+
+
+@pytest.mark.parametrize("at", [[1200, 500], [500, -1], [1000.5, 0], [500, 1001]])
+def test_a_point_off_the_grid_is_not_run_rather_than_moved_to_its_edge(at):
+    # The v6 calculator test: points in another convention (raw pixels for y), clamped to the edge, pressed keys.
+    with pytest.raises(live_brain.Refused) as why:
+        live_brain.translate("click", {"app": 1, "at": at}, (294, 446))
+    assert str(why.value) == live_brain.OFF_GRID.format(at=json.dumps(at))
+    with pytest.raises(live_brain.Refused):
+        live_brain.translate("drag", {"app": 1, "from": [10, 10], "to": at}, (294, 446))
+    with pytest.raises(live_brain.Refused):
+        live_brain.translate("scroll", {"app": 1, "at": at}, (294, 446))
+
+
+def test_the_grids_edges_are_on_it():
+    code = live_brain.translate("click", {"app": 1, "at": [0, 1000]}, (294, 446))["code"]
+    assert "app.point((0, 445), window=0)" in code
+    code = live_brain.translate("click", {"app": 1, "at": [1000, 0]}, (294, 446))["code"]
+    assert "app.point((293, 0), window=0)" in code
+
+
+def test_an_off_grid_point_goes_back_to_the_model_unrun():
+    pic = png(294, 446)
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Press 8", at=[300, 2000])],
+               [act(3, "click", app=1, title="Press 8", element=12)]])
+    history = [SYSTEM, {"role": "user", "content": "8"}]
+    ask(b, history)
+    history += result("c1", "Window 0", pic)
+    assert ask(b, history).calls[0]["id"] == "c3"
+    assert ("output", "c2", live_brain.OFF_GRID.format(at="[300, 2000]")) in sent()
+
+
+def test_the_pressed_names_of_a_tree_are_its_buttons_not_its_text_nor_risky_nor_shared_names():
+    names = live_brain.pressed_names(CALCULATOR)
+    # "8" and "9" are on two buttons each: no one number to give. "Delete" is a word the gate asks about.
+    assert names == {"ac": 8, "%": 9, "7": 11, "pen": 28, "显示边栏": 40}
+
+
+class _Line:
+    def __init__(self, label, rect):
+        self.label, self.rect = label, rect
+
+
+class _Seen:
+    def __init__(self, capture, lines):
+        self.screenshot = base64.b64decode(png(*capture)) if capture else None
+        self.visual = None if lines is None else type("V", (), {"elements": lines})()
+
+
+class _App:
+    """The driver's app as a point click's code uses it: a picture read with its text lines, and clicks."""
+
+    def __init__(self, seen):
+        self.seen, self.clicked, self.reads = seen, [], []
+
+    def read(self, **kw):
+        self.reads.append(kw)
+        return self.seen
+
+    def point(self, xy, window=0):
+        return ("point", xy, window)
+
+    def click(self, *option, at=None):
+        self.clicked.append(at)
+
+
+def _run_click(seen, at=(500, 500), buttons=None, size=(294, 446), capsys=None):
+    code = live_brain.translate("click", {"app": 1, "at": list(at)}, size, read=False,
+                                buttons=buttons if buttons is not None else {"8": 12, "ac": 8})["code"]
+    app = _App(seen)
+    exec(code.split("\n", 1)[1], {"app": app})  # noqa: S102 - the brain's own code against a fake app
+    return app
+
+
+def test_a_point_on_a_named_button_clicks_nothing_and_names_its_element(capsys):
+    # The picture is the window (230 x 408) and the rulers; the capture is twice the window's size.
+    # (500, 500) of 294 x 446 is (146, 222): (292, 444) in the capture, on the line "8".
+    app = _run_click(_Seen((460, 816), [_Line("AC", [10, 10, 40, 20]), _Line("8", [280, 430, 20, 30])]))
+    assert app.clicked == [] and app.reads[0]["visual"] == "always" and app.reads[0]["window"] == 0
+    out = capsys.readouterr().out
+    assert out.startswith(live_brain.ON_BUTTON) and "'8'" in out and out.rstrip().endswith("element 12")
+    assert not live_brain.went_through(out + "\n" + DONE)
+
+
+@pytest.mark.parametrize("seen", [
+    _Seen((460, 816), [_Line("8", [10, 10, 20, 20])]),  # the button is elsewhere
+    _Seen((460, 816), [_Line("Total 8", [280, 430, 20, 30])]),  # text that is no button's name
+    _Seen((460, 816), []),  # no text recognised
+    _Seen((460, 816), None),  # no text recognition (Linux at 8f79c0b)
+    _Seen(None, [_Line("8", [280, 430, 20, 30])]),  # no capture
+    _Seen((500, 500), [_Line("8", [280, 430, 20, 30])]),  # the window changed size since its picture
+], ids=["elsewhere", "other_text", "no_text", "no_recognition", "no_capture", "resized"])
+def test_a_point_off_every_named_button_is_clicked(seen, capsys):
+    app = _run_click(seen)
+    assert app.clicked == [("point", (146, 222), 0)] and capsys.readouterr().out == ""
+
+
+def test_a_point_on_the_rulers_is_left_to_the_driver(capsys):
+    app = _run_click(_Seen((460, 816), [_Line("8", [0, 0, 460, 816])]), at=(900, 500))
+    assert app.clicked == [("point", (264, 222), 0)]
+
+
+def test_a_window_without_named_buttons_gets_the_plain_point_click():
+    # A whiteboard or a canvas: points are what the model has; nothing is read before the click.
+    code = live_brain.translate("click", {"app": 1, "at": [500, 500]}, (294, 446), buttons={})["code"]
+    assert "osd_" not in code and "app.click(at=app.point((146, 222), window=0))" in code
+    drag = live_brain.translate("drag", {"app": 1, "from": [1, 1], "to": [500, 500]}, (294, 446),
+                                buttons={"8": 12})["code"]
+    assert "osd_" not in drag
+
+
+def test_the_brain_checks_points_against_the_buttons_its_trees_showed_in_this_driver_session():
+    pic = png(294, 446)
+    session = [0]
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Press 7", at=[500, 500])],
+               [act(3, "look", app=1)], [act(4, "click", app=1, title="Press 7", at=[500, 500])]])
+    b.session = lambda: session[0]
+    history = [SYSTEM, {"role": "user", "content": "7"}]
+    ask(b, history)
+    history += result("c1", CALCULATOR, pic)
+    click = ask(b, history).calls[0]
+    assert click["id"] == "c2" and 'osd_names = {"ac": 8, "%": 9, "7": 11, "pen": 28, "显示边栏": 40}' in \
+        click["args"]["code"]
+    assert not live_brain.needs_confirmation(click["args"]["title"], click["args"]["code"], label="")
+    history += result("c2", "Not run: the point is on the button '7', element 11 - nothing was clicked.", pic)
+    session[0] = 1  # a reset numbers the elements anew: the names' numbers are of the old session
+    listed = ask(b, history).calls[0]
+    history += result(listed["id"], "[app=1 'Calculator' (running) · 1 window 'Calculator']")
+    look = ask(b, history).calls[0]
+    history += result(look["id"], 'Window 0: "Board"\nTree:\n0 standard window Board\n\t3 group Canvas', pic)
+    assert ask(b, history).calls[0]["id"] == "c3"
+    history += result("c3", 'Window 0: "Board"\nTree: unchanged', pic)
+    click = ask(b, history).calls[0]
+    assert click["id"] == "c4" and "osd_" not in click["args"]["code"]
+
+
+def test_a_group_stops_at_a_point_click_on_a_named_button():
+    pic = png(294, 446)
+    b = brain([[act(1, "look", app=1)],
+               [steps(2, 1, {"do": "click", "title": "Press 7", "at": [500, 500]},
+                      {"do": "click", "title": "Press 9", "at": [600, 500]})],
+               [act(3, "finish", answer="no")]])
+    history = [SYSTEM, {"role": "user", "content": "79"}]
+    ask(b, history)
+    history += result("c1", CALCULATOR, pic)
+    first = ask(b, history).calls[0]
+    assert first["id"] == "c2~1" and first["args"]["code"].count("osd_names = ") == 1  # its own call: nothing after it
+    history += result("c2~1", live_brain.ON_BUTTON + " '7', element 11 - nothing was clicked.\n" + DONE, pic)
+    assert ask(b, history).text == "no"  # the group's next click did not run
+    out = next(s[2] for s in sent() if s[0] == "output" and s[1] == "c2")
+    assert live_brain.ON_BUTTON in out
