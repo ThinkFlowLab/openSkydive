@@ -75,6 +75,7 @@ export const sameKeys = (a: string, b: string): boolean => normalize(a) === norm
 export function findClashes(bindings: Bindings): Clash[] {
   const byKeys = new Map<string, Clash>();
   for (const action of ACTIONS) {
+    if (bindings[action] === "") continue; // not set: its default was taken by another action
     const id = normalize(bindings[action]);
     const clash = byKeys.get(id) ?? { keys: bindings[action], actions: [] };
     clash.actions.push(action);

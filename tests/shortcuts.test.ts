@@ -63,6 +63,11 @@ describe("findClashes", () => {
     expect(findClashes(bindings)).toEqual([{ keys: "Cmd+P", actions: ["pause", "mic"] }]);
   });
 
+  it("skips an action left unset because another action took its default keys", () => {
+    const bindings = { ...defaultBindings("mac"), history: "Cmd+4", modeGuide: "" };
+    expect(findClashes(bindings)).toEqual([]);
+  });
+
   it("treats modifier order and letter case as the same keys", () => {
     const bindings = { ...defaultBindings("mac"), mic: "shift+cmd+p", pause: "Cmd+Shift+P" };
     expect(findClashes(bindings)).toHaveLength(1);

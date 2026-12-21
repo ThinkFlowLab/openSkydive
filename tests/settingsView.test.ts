@@ -185,6 +185,12 @@ describe("navigation", () => {
     expect(text()).toContain("Background mode");
   });
 
+  it("shows a mode whose default key another shortcut took as not set", async () => {
+    api.bindings = async () => ({ ...defaultBindings("mac"), history: "Cmd+4", modeGuide: "" });
+    await open("shortcuts");
+    expect(root.querySelector<HTMLButtonElement>('[data-action="modeGuide"]')?.textContent).toBe("Not set (its key is taken)");
+  });
+
   it("can be told to show a pane", async () => {
     await open("models");
     await view.show("shortcuts");
