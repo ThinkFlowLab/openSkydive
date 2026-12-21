@@ -1,4 +1,4 @@
-# Cloud voice on macOS
+# Cloud voice on macOS and Windows
 
 ## GPT-Live-1.2 preview
 
@@ -177,6 +177,11 @@ the next one starts from a summary kept on this machine. Measured on 2026-12-18:
 `gemini-4-live`, one sentence every 30 s. The bridge turns voice off at **$5 in any rolling hour**. Usage is reported after replies, so the last reply can overshoot.
 
 ## Known limits
+
+- **Windows echo cancellation is checked on real laptops only by people.** The microphone goes through the system's
+  Voice Capture DSP (system mode, single-channel echo cancellation), with the default communications speaker as its
+  reference; replies play there through WASAPI. CI and the test VM have no audio hardware: they compile it and run it
+  with `OPENSKYDIVE_VOICE_WAV` (a recording in place of the microphone, development only).
 
 - **Short commands by the cloud model are misheard.** On 2026-12-18 a synthetic "停一下" was heard as "轻一点" 3 times
   in 4. With the local model, short commands no longer go to it; the local recognizer misses some single words too
