@@ -210,7 +210,7 @@ class Session:
         except OSError as error:
             log.info("Stopped the task; the app could not be told (%s)", type(error).__name__)
         if self.live is not None:
-            await self.live.turn_off()
+            await self.live.turn_off(why="bridge_closing")
         if self._driver is not None:
             await self._driver.close()
 
@@ -372,7 +372,7 @@ class Session:
             self._voice_screen = self._voice_screen_idle = self._voice_answers = False
             if self.live is not None:
                 self.live.answers = False
-                await self.live.turn_off()
+                await self.live.turn_off(why=str(command.fields.get("why") or "overlay"))
             else:
                 self._emit(Event("live_voice", {"on": False, "connected": False, "spent_usd": 0.0, "reason": ""}))
             return

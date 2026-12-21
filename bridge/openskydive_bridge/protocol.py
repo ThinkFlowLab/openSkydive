@@ -34,6 +34,9 @@ _REQUIRED: Mapping[str, Mapping[str, tuple]] = {
     "voice_queue_cancel": {},
     "private_mode": {"on": _BOOLEAN},
 }
+# Why the overlay turns cloud voice off: its switch, the overlay closing (it never listens unseen), Private mode, or
+# the overlay going away.
+VOICE_OFF_WHY = ("switch", "overlay_closed", "private", "closing")
 # Fields the core may add to a request; a line that has one must have it in this shape.
 _OPTIONAL: Mapping[str, Callable[[object], bool]] = {
     "voice_provider": lambda value: value in ("gemini", "qwen", "gpt-live"),
@@ -52,6 +55,8 @@ _OPTIONAL: Mapping[str, Callable[[object], bool]] = {
     # microphone permission (only then does the panel point to System Settings).
     "reason": lambda value: isinstance(value, str) and len(value) <= 300,
     "denied": lambda value: isinstance(value, bool),
+    # set_live_voice off: what the overlay turned voice off for (the run log says it; nothing else reads it).
+    "why": lambda value: value in VOICE_OFF_WHY,
 }
 
 
