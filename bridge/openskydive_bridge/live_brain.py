@@ -509,24 +509,38 @@ def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = 
     return {"title": title, "code": head + act + ("\n" + _after(window) if read else "")}
 
 
-# The driver refuses a call that clicks the same element twice ("9", "9" on a calculator): a second click on an element
-# starts the next call.
+# The bridge refuses code that clicks the same target, or presses the same key, twice with no read between
+# (code_loop.clicks_repeatedly): "9", "9" on a calculator, two clicks at one point, Space twice. Such a repeat starts the
+# next call, and the call before it ends with a read (_reads_between).
 _ELEMENT_CLICK = re.compile(r"^app\.element\((\d+)\)\.click\(")
+_REPEATABLE = ("app.click(", "app.press_key(")
+
+
+def _target(act: str) -> str | None:
+    """What a repeat of this action would hit again: an element's number, or the whole pointer click or key press."""
+    hit = _ELEMENT_CLICK.match(act)
+    if hit is not None:
+        return "element " + hit.group(1)
+    return act.strip() if act.startswith(_REPEATABLE) else None
+
+
+_HEAD = re.compile(r"^app = computer\.app\((\d+)\)\n")
+_ENDS_READING = re.compile(r"app\.read\([^\n]*\)\s*$")
 
 
 def _parts(acts: list[str], calls: list[dict]) -> list[list[dict]]:
-    """Calls in order as runs of up to FUSE_MOST, a run ending before an element it clicked already is clicked again."""
+    """Calls in order as runs of up to FUSE_MOST, a run ending before a target it hit already is hit again."""
     parts: list[list[dict]] = []
     part: list[dict] = []
-    clicked: set[str] = set()
+    hit: set[str] = set()
     for act, call in zip(acts, calls):
-        hit = _ELEMENT_CLICK.match(act)
-        if part and (len(part) >= FUSE_MOST or (hit is not None and hit.group(1) in clicked)):
+        target = _target(act)
+        if part and (len(part) >= FUSE_MOST or (target is not None and target in hit)):
             parts.append(part)
-            part, clicked = [], set()
+            part, hit = [], set()
         part.append(call)
-        if hit is not None:
-            clicked.add(hit.group(1))
+        if target is not None:
+            hit.add(target)
     if part:
         parts.append(part)
     return parts
@@ -1252,6 +1266,24 @@ class LiveBrain:
             bool(words) and words[0].lower().strip(".,:;\"'") in RISKY_WORDS)
 
     def _fuse(self, group: list[dict], calls: list[dict]) -> list[dict]:
+        return self._reads_between(self._fused_calls(group, calls))
+
+    def _reads_between(self, calls: list[dict]) -> list[dict]:
+        """Every call of a group but the last that acts on an app ends with a read of it, on every path (a group on
+        several apps, or with apps or a look in it, is not fused): the labels the gate checks the next call against
+        are fresh, so a second click on one element is never sent on a label read before the first
+        (code_loop.clicks_repeatedly's reason: a button may have turned into a paid one)."""
+        out = []
+        for n, call in enumerate(calls):
+            code = call["args"].get("code", "")
+            head = _HEAD.match(code)
+            if n < len(calls) - 1 and head is not None and not _ENDS_READING.search(code):
+                read = "\n" + _after(self._windows.get(int(head.group(1)), 0))
+                call = {**call, "args": {**call["args"], "code": code + read}}
+            out.append(call)
+        return out
+
+    def _fused_calls(self, group: list[dict], calls: list[dict]) -> list[dict]:
         """A group's actions on one app as computer_use calls of up to FUSE_MOST actions each (one step of the
         agent, one driver call each, a few seconds), their titles joined whole for the gate (a step the gate may ask
         about is never in a group with others: see ``_asks``). A group on several apps is left as it is."""

@@ -1103,3 +1103,44 @@ def test_the_brains_own_titles_follow_a_chinese_request():
     english = brain([[act(1, "apps")]])
     assert ask(english, [SYSTEM, {"role": "user", "content": "Open the calculator"}]).calls[0]["args"]["title"] \
         == "List the running apps"
+
+
+@pytest.mark.parametrize("tail", [act(4, "apps"), act(4, "look", app=2)])
+def test_a_second_click_on_one_element_reads_first_in_a_group_that_is_not_fused(tail):
+    # A group with apps or another app's look in it is not fused into one call: its calls still read between them,
+    # so the gate checks the second click on element 9 against a fresh label (Fable's re-check of 836f4de).
+    pic = png(1000, 1000)
+    b = brain([[act(1, "look", app=1)],
+               [act(2, "click", app=1, title="Press 9", element=9), act(3, "click", app=1, title="Press 9", element=9),
+                tail]])
+    history = [SYSTEM, {"role": "user", "content": "Type 99"}]
+    ask(b, history)
+    history += result("c1", "w", pic)
+    codes = []
+    for call_id in ("c2", "c3"):
+        call = ask(b, history).calls[0]
+        assert call["id"] == call_id
+        codes.append(call["args"]["code"])
+        history += result(call_id, DONE, pic)
+    assert all(c.count("app.element(9).click()") == 1 for c in codes)
+    assert codes[0].endswith('app.read(view="both", window=0)')
+    assert not clicks_repeatedly(codes[0] + "\n" + codes[1].split("\n", 1)[1])
+
+
+def test_two_clicks_at_one_point_or_one_key_twice_go_in_calls_of_their_own():
+    pic = png(1000, 1000)
+    b = brain([[act(1, "look", app=1)],
+               [steps(2, 1, {"do": "click", "title": "Tap", "at": [500, 500]}, {"do": "click", "title": "Tap", "at": [500, 500]},
+                      {"do": "type", "title": "Type a", "text": "a"})],
+               [act(3, "finish", answer="ok")]])
+    history = [SYSTEM, {"role": "user", "content": "Tap twice"}]
+    ask(b, history)
+    history += result("c1", "w", pic)
+    codes = []
+    for _ in range(2):
+        call = ask(b, history).calls[0]
+        codes.append(call["args"]["code"])
+        history += result(call["id"], DONE, pic)
+    assert [c.count("app.click(at=") for c in codes] == [1, 1]
+    assert not any(clicks_repeatedly(c) for c in codes)
+    assert live_brain._target('app.press_key("space")') == 'app.press_key("space")'
