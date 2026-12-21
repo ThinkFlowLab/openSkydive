@@ -1503,3 +1503,23 @@ async def test_a_models_resume_the_words_do_not_say_resumes_nothing():
 def test_control_of_is_the_one_decision(words, paused, intent):
     from openskydive_bridge.live_voice import control_of
     assert control_of(words, paused) == intent
+
+
+async def test_a_sentence_spoken_over_cannot_let_go_through_a_models_pause():
+    # Review, 2026-12-21: an older sentence ("继续") answered by a pause call may hold, never resume in between.
+    app = await _paused_by_voice("继续吧")
+    assert app.live._pending[0] is app.live._turn
+    await app.live.speech_start()  # spoken over before the reply came
+    await app.backend.says(call("pause"))
+    assert "resume" not in [e.fields["intent"] for e in app.of("voice_intent")]
+    assert app.session._arbiter.paused
+    await app.session.close()
+
+
+async def test_a_failed_recognition_decides_nothing():
+    app = await _paused_by_voice("继续")
+    turn = app.live._turn
+    turn.withheld = True
+    assert await app.live._decide(turn, "继续", source="transcript") is None
+    assert app.session._arbiter.paused
+    await app.session.close()

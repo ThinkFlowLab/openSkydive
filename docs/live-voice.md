@@ -165,7 +165,8 @@ desktop agent still uses its own model and sharing settings.
   decides them when it comes (Linux, 2026-12-21: "好了，继续吧" got "好嘞，我这就继续…" and no call; the task waited
   300 s). Audio waits on this machine until the sentence is longer than a command (2 s, 6 Chinese
   characters or 4 English words), then goes from its first syllable. Holding words are matched by sound, tones
-  aside ("听一下" is "停一下"); resume and stop only by their exact words, so a mishearing can hold but never act.
+  aside ("听一下" is "停一下"); resume and stop only by their exact words. A mishearing that lands exactly on a go-on or a stop sentence acts:
+  a wrong go-on is undone by a holding word, a wrong stop is not (the task must be started again).
   The two seconds run from the first to the latest voiced block. A pause between words counts once speech resumes.
   Leading and trailing silence do not push a short pause command over the limit. Within those two seconds a
   recognized pause with extra polite words stays local unless the speaker adds more. Qwen gets buffered audio in

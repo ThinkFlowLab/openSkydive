@@ -38,7 +38,7 @@ ACT_FIRST = (
     " user asked, or to say a task's result in one line."
 )
 
-# Calls judged by the user's words (``live_voice._apply``, ``live_voice.control_of``): held until the transcript of the sentence has come.
+# Calls judged by the user's words (``live_voice.control_of``; a task's text is the transcript): held until the transcript of the sentence has come.
 WAITS_FOR_WORDS = (STEER, START_TASK, PAUSE, RESUME, STOP, ANSWER)
 
 RELAY_VARIABLE = "OPENSKYDIVE_QWEN_URL"  # QA: a loopback relay (ws://127.0.0.1:PORT/api-ws/...), nothing else
@@ -221,7 +221,8 @@ class QwenLive:
 
     async def _finish_steer(self, turn):
         call, turn.waiting_steer = turn.waiting_steer, None
-        if call is not None and not turn.interrupted and self.emit:
+        # A pause or stop still goes when the reply was cut: it can only hold the task (``live_voice._model_control``).
+        if call is not None and (not turn.interrupted or call.name in (PAUSE, STOP)) and self.emit:
             await self.emit(call)
 
     def interrupt_playback(self):

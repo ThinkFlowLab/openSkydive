@@ -122,9 +122,9 @@ GO_ON_WORDS = ("继续", "接着", "恢复", "开始吧", "往下", "続け", "�
 NO_WORDS_CJK = ("不", "别", "没", "勿", "莫", "停", "等", "ない", "말", "안 ", "마")
 NO_WORDS = frozenset({"no", "not", "don't", "dont", "never", "stop", "wait", "hold", "pause", "cancel", "without",
                       "can't", "cannot", "won't", "shouldn't", "didn't", "doesn't", "isn't", "aren't", "nor"})
-# What a command told on this machine may do by itself: hold. Going on and cancelling change what the hands do, and
-# the local recognizer gets them right 18 to 20 times in 20 for some words but 2 in 20 for others ("Resume", 2026-12-19):
-# until it does better they go to the model, as any sentence, whose resume still needs a word for "go on".
+# The control intents, all decided from the user's words (``control_of``), on this machine too: the local recognizer
+# gets some words right 18 to 20 times in 20 but others 2 in 20 ("Resume", 2026-12-19), so a missed go-on or stop goes
+# on to the cloud transcript; one misheard exactly as a stop sentence stops (accepted with the contract, 2026-12-21).
 CONTROL = (PAUSE, RESUME, STOP)
 COMMAND_MAX_S = 2.0  # a sentence still going after this is no short command: its audio goes to the model from then
 COMMAND_MAX_HAN, COMMAND_MAX_WORDS = 6, 4  # nor is one whose words so far are more than these
@@ -1135,12 +1135,14 @@ class LiveVoice:
             self._waiting.cancel()
         self._waiting = asyncio.create_task(self._let_go_without_reply(turn))
 
-    async def _decide(self, turn: _Turn, words: str, source: str) -> str | None:
+    async def _decide(self, turn: _Turn, words: str, source: str, may_resume: bool = True) -> str | None:
         """The one place a control intent is decided and done (the contract above): from the user's words, once a
         sentence, the first time words for it come; a later source finds it already in ``turn.done``. Returns what
         was decided, done or not (a stop with no task running is decided, and told so), or None."""
         words = words.strip()
-        if not words or turn.task_epoch != self._task_epoch:
+        # A failed recognition never sets the hands going (nor stops them on half a sentence); a sentence spoken over
+        # (``may_resume``) may still hold, never let go.
+        if not words or turn.task_epoch != self._task_epoch or turn.withheld:
             return None
         # An answer to the question on screen: from the cloud transcript, never this machine's recognizer alone (a
         # yes allows a step); only with the user's switch on, for the question that was open when the sentence began.
@@ -1157,7 +1159,7 @@ class LiveVoice:
                 self._emit(Event("voice_intent", {"intent": ANSWER, "text": "", "heard": words, "done": done,
                                                   "note": note}))
                 return ANSWER
-        command = control_of(words, self._hands.paused())
+        command = control_of(words, self._hands.paused() and may_resume and not turn.playback_only)
         if command is None or command in turn.done or command in turn.intents:
             return None
         done, note = await self._control(command)
@@ -1508,7 +1510,7 @@ class LiveVoice:
         by a word or a button, a wrong stop or a task left running is not."""
         name = event.name
         before = list(turn.intents)
-        decided = await self._decide(turn, " ".join(turn.heard), source="model")
+        decided = await self._decide(turn, " ".join(turn.heard), source="model", may_resume=turn is self._turn)
         if name in turn.done:
             await self._answer(event, "done" if decided == name else "already done")
             return

@@ -763,3 +763,29 @@ def test_with_approving_by_voice_off_a_card_on_screen_is_told_so_a_yes_is_no_sto
     assert "answer" not in {t["function"]["name"] for t in q._settings(q._state())["tools"]}
     q.bind_question(lambda: ("c1", ""))  # with the switch on, the answer rule takes its place
     assert "+card" not in q._state() and "it is not a stop" not in q._settings(q._state())["instructions"]
+
+
+async def test_a_held_stop_from_a_reply_cut_by_new_speech_still_holds_the_task():
+    # Review, 2026-12-21: pause and stop now wait for the transcript; a cut reply must not lose them (it may only hold).
+    from .test_live_voice import App, SLOW, Steerable
+    from .test_local_words import FakeSpotter
+
+    words = "算了这个任务先不要做下去了"  # no exact stop sentence: the model's stop holds
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = App(agent, spotter=FakeSpotter(words))
+    q = Offline({"DASHSCOPE_REGION": "cn-beijing"})
+    app.live.providers = {"qwen": lambda: q}
+    try:
+        await app.voice_on(voice_provider="qwen")
+        await app.start()
+        await app.speak()
+        await q.receive(dict(type="input_audio_buffer.committed", item_id="a"))
+        await q.receive(dict(type="response.created", response=dict(id="r")))
+        await q.receive(dict(type="response.function_call_arguments.done", response_id="r", name="stop", call_id="c",
+                             arguments="{}"))
+        await q.speech_start()  # the user speaks again: the reply is cut before its transcript came
+        await q.receive(dict(type="response.done", response=dict(id="r")))
+        assert app.session._running() and app.session._arbiter.holder == "voice"
+        assert any(e.fields["intent"] == "pause" and e.fields["done"] for e in app.of("voice_intent"))
+    finally:
+        await app.session.close()
