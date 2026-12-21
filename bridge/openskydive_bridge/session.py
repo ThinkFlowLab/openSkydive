@@ -612,8 +612,12 @@ class Session:
             self._hands_off.started()
         self._run = run
         self._authorize = authorize
-        if self.live is not None and self.live.held_at_start(asked_for):  # as typed or said, before any preamble
-            # The user said pause or stop to this voice request before it began: it begins held (2026-12-21).
+        said_before = self.live.held_at_start(asked_for) if self.live is not None else None  # as said, no preamble
+        if said_before == "stop":  # the user cancelled this voice request before it began: it ends as it begins
+            await self._halt()
+            self.live.forget()
+            return
+        if said_before == "pause":  # the user said 停 to it before it began: it begins held ("继续" lets it go)
             self._voice_hands().pause()
         run.say("thinking")
         if self._task_model is not None and self._driver is None:

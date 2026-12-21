@@ -599,8 +599,8 @@ class LiveVoice:
         self._behind_start = False
         self._started_words = ""
         # A request on its way to start when the user said pause or stop: its task is held the moment it begins
-        # (``held_at_start``), as (its words, when).
-        self._hold_start: tuple[str, float] | None = None
+        # (``held_at_start``), or ends as stopped (a stop said), as (its words, when, PAUSE or STOP).
+        self._hold_start: tuple[str, float, str] | None = None
         self._stop_said = 0  # the last ended sentence that said, or may have said, pause or stop (``_stopped``)
         self._last_ended_n = 0
         self._on_epoch = 0  # counts the times voice was turned on or off: a connection begun before is not kept
@@ -1018,11 +1018,13 @@ class LiveVoice:
         self._say_queue()
         return True
 
-    def _drop_waiting(self) -> None:
+    def _drop_waiting(self, kind: str = PAUSE) -> None:
         """A pause or stop said while no task runs: queued requests go, with the user told (review of bc724b2e: one
         queued behind a request still starting started after the "停")."""
-        if self._starting():  # already sent to the app: it may still begin, and is held when it does
-            self._hold_start = (self._started_words, self._clock())
+        if self._starting():  # already sent to the app: it may still begin, and is held (or ends) when it does
+            self._hold_start = (self._started_words, self._clock(), kind)
+        elif kind == STOP and self._hold_start is not None:  # the transcript confirms the stop held here
+            self._hold_start = (*self._hold_start[:2], STOP)
         self._started_at = None
         if self._queued:
             for text in self._queued:
@@ -1031,13 +1033,14 @@ class LiveVoice:
             self._queued.clear()
             self._say_queue()
 
-    def held_at_start(self, request: str) -> bool:
-        """A task begins (Session): whether it is the voice request the user said pause or stop to before it began,
-        so it starts held. Only that request, and only within ``START_WAIT_S`` of the words: a task the user starts
-        themselves is theirs."""
+    def held_at_start(self, request: str) -> str | None:
+        """A task begins (Session): PAUSE when it is the voice request the user said pause to before it began (it
+        begins held), STOP when they cancelled it (it ends as it begins), else None. Only that request, and only
+        within ``START_WAIT_S`` of the words: a task the user starts themselves is theirs."""
         hold, self._hold_start = self._hold_start, None
-        return (hold is not None and request.strip() == hold[0].strip()
-                and self._clock() - hold[1] < START_WAIT_S)
+        if hold is None or request.strip() != hold[0].strip() or self._clock() - hold[1] >= START_WAIT_S:
+            return None
+        return hold[2]
 
     def cancel_queue(self) -> None:
         """The cancel button by the queued request (``voice_queue_cancel``): nothing waits any more."""
@@ -1379,7 +1382,7 @@ class LiveVoice:
         if command is None or command in turn.done or command in turn.intents:
             return None
         if command in (PAUSE, STOP) and source == "local" and not self._hands.running():
-            self._drop_waiting()
+            self._drop_waiting()  # this machine alone never stops: a held start, the transcript may make it a stop
         if command == STOP and source == "local":
             # This machine's recognizer alone never stops (a stop cannot be undone): it holds at once, and the cloud
             # transcript of the same sentence stops the task if it says stop too. No transcript, or another sentence:
@@ -1405,7 +1408,7 @@ class LiveVoice:
         """(done, note): a decided control intent, done to the app."""
         h = self._hands
         if command in (PAUSE, STOP) and not h.running():
-            self._drop_waiting()  # said before a request's task began: what waits behind it never starts
+            self._drop_waiting(command)  # said before a request's task began: what waits behind it never starts
         if command == STOP:
             if not h.running():
                 return False, "no task is running"

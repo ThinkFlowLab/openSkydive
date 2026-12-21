@@ -2173,8 +2173,10 @@ async def test_a_queue_behind_a_running_task_is_not_started_by_a_sentence_end():
 
 # A stop or pause said while a voice request is on its way to start (sent to the app, not begun) is honoured: the task
 # is held the moment it begins (2026-12-21). A different task the user starts themselves is not held.
-@pytest.mark.parametrize("said, model_call", [("停", "pause"), ("取消", "stop")])
-async def test_a_stop_said_while_a_request_is_starting_holds_its_task_when_it_begins(said, model_call):
+@pytest.mark.parametrize("said, model_call, ends", [("停", "pause", False), ("等一下", "pause", False),
+                                                    ("取消", "stop", True)])
+async def test_a_stop_said_while_a_request_is_starting_holds_or_ends_its_task_when_it_begins(said, model_call, ends):
+    # 停/等一下: it begins held ("继续" lets it go). 取消: the user cancelled it: it ends as stopped as it begins.
     agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
     app = App(agent)
     await app.voice_on()
@@ -2184,7 +2186,11 @@ async def test_a_stop_said_while_a_request_is_starting_holds_its_task_when_it_be
     await app.speak(said)
     await app.backend.says(call(model_call), LiveEvent("turn_done"))
     await app.send("start", task="t1", text="帮我导出这份报告", mode="act")  # the app begins it now
-    assert app.session._arbiter.paused and app.session._arbiter.holder == "voice"
+    if ends:
+        assert not app.session._running() and app.of("stopped")
+        assert not agent.steered and app.session._worker is None
+    else:
+        assert app.session._running() and app.session._arbiter.holder == "voice"
     await app.session.close()
 
 
