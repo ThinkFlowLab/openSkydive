@@ -159,7 +159,9 @@ desktop agent still uses its own model and sharing settings.
   behind (`live_slow_send`). With Qwen the connection stays open the whole time voice is on, so a sentence never
   waits for one to open: between sentences it is told every 120 s that it is still wanted (DashScope closes a session
   with no reply for 300 s), renewed before DashScope's 120-minute session limit, and reopened at once if it drops
-  (`live_reconnect`, `live_renew`). Audio still goes only while you speak: an open connection carries no silence. If the line is so slow that this computer falls a second behind your voice, the sentence being said is dropped (none of it reaches the model), the task is held and the bar says "Slow network"; voice stays on and the next sentence is heard (`live_input_behind`). A connection that fails while a sentence
+  (`live_reconnect`, `live_renew`). Gemini's stays open the same way: told every 60 s (Google closes a connection idle
+  for 120 s, measured 2026-12-21; a `contextUpdate` with the current rules, which the model does not answer, keeps it),
+  renewed after 50 minutes (Google sends `goAway` near the hour). Audio still goes only while you speak: an open connection carries no silence. If the line is so slow that this computer falls a second behind your voice, the sentence being said is dropped (none of it reaches the model), the task is held and the bar says "Slow network"; voice stays on and the next sentence is heard (`live_input_behind`). A connection that fails while a sentence
   is sent (its start, its audio or its end) is closed; the sentence goes on here, unsent, and ends when you stop,
   as one with no reply, so a holding word in it still keeps the task paused. A reply to anything said before a task began never acts on it.
 - **"Go on" means go on.** A spoken resume needs a word for it (继续, continue, go on…), English ones as whole words
