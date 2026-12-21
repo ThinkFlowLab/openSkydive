@@ -233,21 +233,29 @@ _ENTRY_ID = re.compile(r'^\s*bundleID="([^"]+)"', re.M)
 
 
 def running_bundle(listing: str, name: str) -> str | None:
-    """The bundle of the running app ``lsappinfo list`` names ``name`` (case ignored), never openSkydive's own."""
+    """The bundle of the running app ``lsappinfo list`` names ``name`` (case ignored), never openSkydive's own.
+
+    computer-use names a running app as macOS shows it, in the person's language (访达); a name the model wrote
+    itself may be the bundle's own (Finder), so that is tried after."""
     wanted = name.strip().casefold()
+    if not wanted:
+        return None
     starts = list(_ENTRY.finditer(listing))
+    apps = []
     for i, entry in enumerate(starts):
-        if entry.group(1).casefold() != wanted:
-            continue
         block = listing[entry.end(): starts[i + 1].start() if i + 1 < len(starts) else len(listing)]
-        if 'type="Foreground"' not in block:
-            continue  # a background agent of the same name has no window to show
-        bundle_id = _ENTRY_ID.search(block)
+        bundle_id, path = _ENTRY_ID.search(block), _ENTRY_PATH.search(block)
+        if 'type="Foreground"' not in block or path is None:
+            continue  # a background agent has no window to show
         if bundle_id is not None and bundle_id.group(1) == OWN_BUNDLE_ID:
             continue
-        path = _ENTRY_PATH.search(block)
-        if path is not None:
-            return path.group(1)
+        apps.append((entry.group(1).casefold(), path.group(1)))
+    for shown, path in apps:
+        if shown == wanted:
+            return path
+    for _, path in apps:
+        if os.path.splitext(os.path.basename(path))[0].casefold() == wanted:
+            return path
     return None
 
 

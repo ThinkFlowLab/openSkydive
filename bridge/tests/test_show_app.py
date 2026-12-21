@@ -185,6 +185,12 @@ def test_the_running_apps_bundle_is_found_by_its_name():
     assert running_bundle(LISTING, "notes") == "/System/Applications/Notes.app"
 
 
+def test_an_app_shown_in_the_persons_language_is_found_by_that_name_or_its_bundles():
+    listing = LISTING.replace('"Notes" ASN', '"备忘录" ASN')
+    assert running_bundle(listing, "备忘录") == "/System/Applications/Notes.app"
+    assert running_bundle(listing, "Notes") == "/System/Applications/Notes.app"
+
+
 @pytest.mark.parametrize("name", ["loginwindow", "openSkydive", "Calculator", ""],
                          ids=["no-window", "own-bar", "not-running", "empty"])
 def test_an_app_with_no_window_openskydive_itself_or_one_not_running_is_not_found(name):
