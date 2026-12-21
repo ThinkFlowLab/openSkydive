@@ -223,7 +223,8 @@ async def test_running_at_open_and_tools_before_audio(monkeypatch):
             assert peer.sent[-1]["type"] == "input_audio_buffer.append"
             update = next(m["session"] for m in reversed(peer.sent) if m["type"] == "session.update")
             names = {t["function"]["name"] for t in update["tools"]}
-            assert names == ({"pause", "resume", "stop", "steer"} if running else {"start_task"})
+            # While a task runs, a new request is start_task too: it waits for the task to end (user's decision, 2026-12-21).
+            assert names == ({"pause", "resume", "stop", "steer", "start_task"} if running else {"start_task"})
             assert update["instructions"].endswith("state: running" if running else "state: idle")
             await q.speech_end()
             await q.receive(dict(type="response.created", response=dict(id=str(i))))
@@ -613,7 +614,7 @@ async def test_a_task_voice_paused_is_told_so_and_continue_means_resume():
         update = next(m for m in reversed(sink.sent) if m["type"] == "session.update")
         rules = update["session"]["instructions"]
         names = {t["function"]["name"] for t in update["session"]["tools"]}
-        assert "resume" in names and "start_task" not in names
+        assert "resume" in names  # start_task too: a new request waits for the task to end
         assert "file location" in rules and "name or spelling" in rules
         if held:
             assert "state: paused" in rules and "call resume" in rules

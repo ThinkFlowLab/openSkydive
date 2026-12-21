@@ -88,6 +88,8 @@ export class Controller {
         return this.apply({ type: "ui/toggleMic" });
       case "toggleLiveVoice":
         return this.toggleLiveVoice(intent);
+      case "cancelVoiceQueue":
+        return this.deps.transport.send({ type: "voice_queue_cancel" });
       case "setMode":
         return this.apply({ type: "ui/setMode", mode: intent.mode });
       case "answer":

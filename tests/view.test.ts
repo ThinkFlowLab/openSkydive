@@ -2131,3 +2131,16 @@ describe("cloud voice picture switches", () => {
     expect(box("cloud-screen-idle").disabled).toBe(true);
   });
 });
+
+describe("the request cloud voice queued", () => {
+  it("shows the next request with its count, and its button cancels the queue", () => {
+    const on = state([{ type: "ui/open" }, { type: "live_voice", voice_provider: "qwen", on: true, connected: true, spent_usd: 0, reason: "" }, { type: "voice_listening" }]);
+    show(on);
+    expect(root.querySelector("[data-part=cloud-next]")?.hasAttribute("hidden")).toBe(true);
+    show(reduce(on, { type: "voice_queue", text: "<b>open notes</b>", count: 3 }));
+    expect(text("[data-part=cloud-next]")).toContain("Next: <b>open notes</b> (+2)");
+    expect(root.querySelector("[data-part=cloud-next] b")).toBeNull();
+    (root.querySelector("[aria-label='Cancel next request']") as HTMLElement).click();
+    expect(intents.at(-1)).toEqual({ type: "cancelVoiceQueue" });
+  });
+});

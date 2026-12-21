@@ -802,3 +802,10 @@ describe("cloud voice", () => {
     expect(last().draft).toBe("open the calculator for me");
   });
 });
+
+describe("cancelling the queued voice request", () => {
+  it("sends voice_queue_cancel", () => {
+    controller.handle({ type: "cancelVoiceQueue" });
+    expect(transport.sent.at(-1)).toEqual({ type: "voice_queue_cancel" });
+  });
+});

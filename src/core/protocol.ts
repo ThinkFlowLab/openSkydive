@@ -92,7 +92,9 @@ export type AgentEvent =
    * The person's spoken yes (`allow`) or no to the open question `id`, with "Approve confirmations by voice" on: the
    * overlay answers it exactly as the question's buttons would, with their checks, or not at all.
    */
-  | { type: "voice_answer"; task: string; id: string; allow: boolean };
+  | { type: "voice_answer"; task: string; id: string; allow: boolean }
+  /** A request said while a task ran, waiting to start when it ends by itself: the next one, and how many wait ("" and 0: none). */
+  | { type: "voice_queue"; text: string; count: number };
 
 export type HandsState = "busy" | "free";
 export type SteerState = "taken" | "read" | "not_taken";
@@ -127,6 +129,8 @@ export type AgentCommand =
   | { type: "hands_ready"; task: string; agreement: string; ok: boolean }
   /** Cloud voice on or off: only the panel's switch sends it. */
   | { type: "set_live_voice"; on: false }
+  /** Drops the request cloud voice queued to start when the task ends. */
+  | { type: "voice_queue_cancel" }
   | ({
       type: "set_live_voice";
       on: true;
@@ -180,6 +184,7 @@ const EVENT_FIELDS: Record<EventType, Record<string, FieldKind>> = {
   voice_listening: {},
   voice_steer: { task: "string", text: "string" },
   voice_answer: { task: "string", id: "string", allow: "boolean" },
+  voice_queue: { text: "string", count: "number" },
 };
 
 export const EVENT_TYPES = Object.keys(EVENT_FIELDS) as EventType[];

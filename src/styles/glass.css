@@ -488,6 +488,10 @@ body {
 /* Cloud voice: loud on purpose while speech and the screen leave the machine. */
 .cloud-switch[aria-pressed="true"] { color: #fff; background: #c2410c; border-color: #fb923c; }
 .cloud-note { margin: 0; font-size: 13px; color: var(--meta); }
+.cloud-next { display: flex; align-items: center; gap: 6px; }
+.cloud-next[hidden] { display: none; }
+.cloud-next-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.cloud-next-cancel { flex: none; border: 0; background: none; color: inherit; cursor: pointer; font-size: 14px; line-height: 1; }
 .cloud-screen { display: flex; flex-direction: column; gap: 4px; margin: 2px 0 6px; font-size: 13px; }
 .cloud-screen[hidden] { display: none; }
 /* Keep questions and answers scrollable below the longer GPT-Live disclosure. */

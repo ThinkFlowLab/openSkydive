@@ -903,3 +903,20 @@ describe("changing course while the task works", () => {
     expect(adoptedRequest(submitted())).toBe("Export this report");
   });
 });
+
+describe("the request cloud voice queued", () => {
+  const voiceOn: OverlayInput = { type: "live_voice", voice_provider: "qwen", on: true, connected: true, spent_usd: 0, reason: "" };
+  it("is kept from voice_queue, dropped at count 0, and cleared when cloud voice turns off", () => {
+    const on = run([voiceOn]);
+    expect(on.voiceNext).toBeNull();
+    const queued = reduce(on, { type: "voice_queue", text: "open notes", count: 2 });
+    expect(queued.voiceNext).toEqual({ text: "open notes", count: 2 });
+    expect(reduce(queued, { type: "voice_queue", text: "", count: 0 }).voiceNext).toBeNull();
+    expect(reduce(queued, { type: "live_voice", on: false, connected: false, spent_usd: 0, reason: "off" }).voiceNext).toBeNull();
+  });
+
+  it("says a cancelled next request in the note", () => {
+    const next = reduce(run([voiceOn]), { type: "voice_intent", intent: "cancel_next", text: "", heard: "never mind that", done: true, note: "" });
+    expect(next.liveVoice.note).toBe('Heard "never mind that": next request cancelled');
+  });
+});

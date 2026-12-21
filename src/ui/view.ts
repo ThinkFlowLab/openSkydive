@@ -750,6 +750,8 @@ class Panel {
   private readonly cloudProvider: HTMLSelectElement;
   private readonly cloudSwitch: HTMLButtonElement;
   private readonly cloudNote: HTMLElement;
+  private readonly cloudNext: HTMLElement;
+  private readonly cloudNextText: HTMLElement;
   private readonly cloudScreen: HTMLElement;
   private readonly cloudPreview: HTMLElement;
   private readonly cloudContinuous: HTMLInputElement;
@@ -893,6 +895,10 @@ class Panel {
       });
     });
     this.cloudNote = el("p", { class: "cloud-note", "data-part": "cloud-note", role: "status" });
+    this.cloudNextText = el("span", { class: "cloud-next-text", "data-part": "cloud-next-text" });
+    const cancelNext = el("button", { type: "button", class: "cloud-next-cancel", "data-part": "cloud-next-cancel", "aria-label": "Cancel next request", title: "Cancel next request" }, ["×"]);
+    cancelNext.addEventListener("click", () => emit({ type: "cancelVoiceQueue" }));
+    this.cloudNext = el("p", { class: "cloud-note cloud-next", "data-part": "cloud-next" }, [this.cloudNextText, cancelNext]);
     this.run = el("button", { type: "button", class: "btn primary" }, ["Run"]);
     this.run.addEventListener("click", () => emit({ type: "submit", text: this.input.value }));
     const segments = MODES.map(({ mode, label, hint, key }) => {
@@ -973,6 +979,7 @@ class Panel {
       el("div", { class: "row" }, [this.mic, this.cloudProvider, this.cloudSwitch, this.input, this.run]),
       this.cloudScreen,
       this.cloudNote,
+      this.cloudNext,
       this.voiceNote,
       this.steerNote,
       this.modesRow,
@@ -1038,6 +1045,9 @@ class Panel {
     setText(this.cloudNote, cloud);
     setAttr(this.cloudNote, "data-on", String(on));
     setShown(this.cloudNote, cloud !== "");
+    const next = state.liveVoice.on ? state.voiceNext : null;
+    setText(this.cloudNextText, next === null ? "" : `Next: ${next.text}${next.count > 1 ? ` (+${next.count - 1})` : ""}`);
+    setShown(this.cloudNext, next !== null);
   }
 
   private updateInput(state: OverlayState): void {

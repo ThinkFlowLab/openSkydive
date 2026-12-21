@@ -192,6 +192,8 @@ export interface OverlayState {
   handsNotice: string;
   /** Cloud voice as the bridge last said it is; off until the bridge says on. */
   liveVoice: LiveVoice;
+  /** The request said while a task ran, which starts when the task ends by itself; `null` when none waits. */
+  voiceNext: { text: string; count: number } | null;
   /** The model this task's run asks, as the bridge said when the run began; `null` until it says. */
   taskModel: TaskModel | null;
 }
@@ -278,6 +280,7 @@ export function initialState(preferences: Preferences = {}): OverlayState {
     hands: null,
     handsNotice: "",
     liveVoice: LIVE_VOICE_OFF,
+    voiceNext: null,
     taskModel: null,
     ...preferences,
     view: defaultView,
@@ -297,6 +300,7 @@ const toIdle = (state: OverlayState): OverlayState => ({
     voiceApprovals: state.voiceApprovals,
   }),
   liveVoice: { ...state.liveVoice, listening: false },
+  voiceNext: state.voiceNext,
 });
 
 /** Where a request can be typed: the prompt, or under the answer of a finished task. */
@@ -449,7 +453,7 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
     case "ui/toggleMic":
       return { ...state, micOn: !state.micOn };
     case "ui/openingVoice":
-      return { ...state, liveVoice: action.provider ? { ...LIVE_VOICE_OFF, opening: action.provider } : LIVE_VOICE_OFF };
+      return { ...state, liveVoice: action.provider ? { ...LIVE_VOICE_OFF, opening: action.provider } : LIVE_VOICE_OFF, voiceNext: null };
     case "ui/setMode":
       return isRunning(state.phase) ? state : { ...state, mode: action.mode };
     case "ui/answer":
@@ -529,7 +533,7 @@ function reduceHeard(state: OverlayState, event: Extract<AgentEvent, { type: "he
 
 function reduceTaskEvent(
   state: OverlayState,
-  event: Exclude<AgentEvent, { type: "heard" | "live_voice" | "voice_intent" | "voice_request" | "voice_steer" | "voice_answer" | "voice_cut" | "voice_ready" | "voice_listening" | "voice_audio" }>,
+  event: Exclude<AgentEvent, { type: "heard" | "live_voice" | "voice_intent" | "voice_request" | "voice_steer" | "voice_answer" | "voice_cut" | "voice_ready" | "voice_listening" | "voice_audio" | "voice_queue" }>,
 ): OverlayState {
   if (event.task !== state.task || !isRunning(state.phase)) return state;
   switch (event.type) {
@@ -604,6 +608,10 @@ function reduceHands(state: OverlayState, event: Extract<AgentEvent, { type: "ha
 export function reduce(state: OverlayState, input: OverlayInput): OverlayState {
   if (isUiAction(input)) return letGoOfPicture(reduceUi(state, input));
   if (input.type === "live_voice") return reduceLiveVoice(state, input);
+  if (input.type === "voice_queue") {
+    const voiceNext = input.count > 0 && input.text !== "" ? { text: input.text, count: input.count } : null;
+    return state.liveVoice.on ? { ...state, voiceNext } : state;
+  }
   if (input.type === "voice_intent") return { ...state, liveVoice: { ...state.liveVoice, note: intentNote(input) } };
   if (input.type === "voice_listening") {
     if (!state.liveVoice.on || state.sharing.kind !== "all" || state.phase === "idle") return state;
@@ -642,12 +650,13 @@ function reduceLiveVoice(state: OverlayState, event: Extract<AgentEvent, { type:
     ...(provider ? { provider } : {}), on, listening: on && state.liveVoice.listening,
     connected: on && event.connected, spentUsd: event.spent_usd, note: event.reason,
   };
-  return { ...state, micOn: on ? false : state.micOn, liveVoice };
+  return { ...state, micOn: on ? false : state.micOn, liveVoice, voiceNext: on ? state.voiceNext : null };
 }
 
 /** What was heard and done, as the bar shows it: the user's words, then what voice did with them. */
 function intentNote(event: Extract<AgentEvent, { type: "voice_intent" }>): string {
   const heard = event.heard === "" ? "" : `Heard "${event.heard}": `;
+  if (event.intent === "cancel_next") return `${heard}next request cancelled`;
   const what =
     event.intent === "answer" && event.done ? event.note || event.intent : event.text === "" ? event.intent : `${event.intent} "${event.text}"`;
   return `${heard}${what}${event.done ? "" : ` (not done: ${event.note})`}`;

@@ -19,6 +19,8 @@ but receives no tools or task history and cannot execute commands. Only its play
   question stays open, listening, for the next sentence. The model's answer call goes through the same function.
 * **Content intents (start_task, steer) are decided by the model**, and their text is always the heard words, never
   the model's.
+  While a task runs, a new request (start_task) waits and starts when it ends by itself (``_queued``,
+  ``task_ended``); a stop or failure drops it, and so does the user's sentence for that (``cancels_next``).
 * **The guards sit at those two places**: no words, nothing; too short or a backchannel, nothing; a sentence that
   might have been a hold keeps the task held; a vague one is asked about; a pause your hands, the pause button or a
   question on screen made is never let go by voice; clicks still ask first.
@@ -126,6 +128,15 @@ NO_WORDS = frozenset({"no", "not", "don't", "dont", "never", "stop", "wait", "ho
 # gets some words right 18 to 20 times in 20 but others 2 in 20 ("Resume", 2026-12-19), so a missed go-on or stop goes
 # on to the cloud transcript; one misheard exactly as a stop sentence stops (accepted with the contract, 2026-12-21).
 CONTROL = (PAUSE, RESUME, STOP)
+# A new request said while a task runs waits (``_queued``) and starts when that task ends by itself (user's decision,
+# 2026-12-21); a stop, a failure or the cancel button drops it, and so do the user's words for that (``cancels_next``).
+QUEUED = "queued: it starts when this task ends"
+NOT_STARTED = "not started: the task before it did not finish"
+CANCEL_NEXT = "cancel_next"  # an intent shown in the panel, decided from the words like the control intents
+_NEXT_ZH = ("刚才说的那个", "刚才那个", "下一个", "后面那个", "那个任务", "那个", "这个", "刚才的")
+_DROP_ZH = ("不要做了", "不要了", "不用了", "不做了", "算了", "不要", "不用", "别做了", "不做")
+_DROP_EN = ("never mind", "forget it", "forget that", "not that one", "cancel that", "cancel the next one",
+            "drop that", "don't do that one", "skip that", "skip it")
 COMMAND_MAX_S = 2.0  # a sentence still going after this is no short command: its audio goes to the model from then
 COMMAND_MAX_HAN, COMMAND_MAX_WORDS = 6, 4  # nor is one whose words so far are more than these
 HELD_NOT_CAUGHT = "Didn't catch that: paused. Say continue, or press Resume"
@@ -263,6 +274,22 @@ def _whole(text: str, yes: tuple[str, ...], no: tuple[str, ...], sep: str) -> bo
     if only(no):
         return False
     return True if only(yes) else None
+
+
+def cancels_next(words: str) -> bool:
+    """Whether the whole sentence drops the request waiting to start ("那个不要了", "算了", "never mind"). Never a stop
+    sentence ("取消": ``control_of``), which stops the task and drops the queue with it."""
+    if command_of(words) is not None:
+        return False
+    text = _normal(words).replace("’", "'").strip()
+    han = "".join(_SYLLABLE.findall(text))
+    if han:
+        rest = "".join(ch for ch in han if ch not in "啊呀吧哦噢的")
+        for word in _NEXT_ZH:
+            rest = rest.replace(word, "", 1) if rest.startswith(word) else rest
+        return rest in _DROP_ZH
+    said = " ".join(re.findall(r"[a-z']+", text))
+    return said in _DROP_EN
 
 
 def control_of(words: str, voice_paused: bool) -> str | None:
@@ -515,6 +542,7 @@ class LiveVoice:
         # The last sentence too vague to act on (``which_one``): (turn, task, words). The very next sentence's task or
         # change is passed on with it, both the user's words: "点那个按钮" + "红色那个" → "点那个按钮，红色那个".
         self._vague: tuple[int, int, str] | None = None
+        self._queued: list[str] = []  # new requests said while a task ran, in the user's words: run when it ends
         self._on_epoch = 0  # counts the times voice was turned on or off: a connection begun before is not kept
         self._turn: _Turn | None = None  # the user's turn whose reply may carry intents
         # Sentences the model was given, oldest first, each until its reply ends (``turn_done``): the model answers in
@@ -850,6 +878,7 @@ class LiveVoice:
         self._on_epoch += 1
         self._turn = None
         self._lines.clear()  # what the user said goes with the switch: a later connection starts knowing nothing
+        self.cancel_queue()  # nor does a request said while a task ran start after voice is off
         self._hands.release_soft_hold()  # the hold kept while the user spoke, whichever sentence took it
         epoch = self._on_epoch
         await self._close()
@@ -857,6 +886,31 @@ class LiveVoice:
             await asyncio.gather(connection, return_exceptions=True)
         if epoch == self._on_epoch:
             self._say_state(reason)
+
+    def task_ended(self, finished: bool) -> None:
+        """A task ended (Session): the request said while it ran starts now, as a typed task in the user's words, if
+        it ended by itself with its answer; after a stop or a failure the queue goes, and the user is told."""
+        if not self._queued:
+            return
+        if finished and self.on:
+            text = self._queued.pop(0)
+            self._mark("live_queue_started", left=len(self._queued))
+            self._emit(Event("voice_request", {"text": text, "heard": text, "submit": True}))
+        else:
+            for text in self._queued:
+                self._emit(Event("voice_intent", {"intent": START_TASK, "text": text, "heard": text, "done": False,
+                                                  "note": NOT_STARTED}))
+            self._queued.clear()
+        self._say_queue()
+
+    def cancel_queue(self) -> None:
+        """The cancel button by the queued request (``voice_queue_cancel``): nothing waits any more."""
+        if self._queued:
+            self._queued.clear()
+            self._say_queue()
+
+    def _say_queue(self) -> None:
+        self._emit(Event("voice_queue", {"text": self._queued[0] if self._queued else "", "count": len(self._queued)}))
 
     def forget(self) -> None:
         """A task ended: the user's earlier words go, so a later connection is not told them, and a reply to anything
@@ -1159,6 +1213,15 @@ class LiveVoice:
                 self._emit(Event("voice_intent", {"intent": ANSWER, "text": "", "heard": words, "done": done,
                                                   "note": note}))
                 return ANSWER
+        if self._queued and CANCEL_NEXT not in turn.intents and may_resume and cancels_next(words):
+            self._queued.clear()
+            self._say_queue()
+            turn.intents.append(CANCEL_NEXT)
+            turn.done.append(CANCEL_NEXT)
+            self._mark("live_intent", intent=CANCEL_NEXT, turn=turn.n, done=True, text_len=0, heard_len=len(words),
+                       words=source)
+            self._emit(Event("voice_intent", {"intent": CANCEL_NEXT, "text": "", "heard": words, "done": True, "note": ""}))
+            return CANCEL_NEXT
         command = control_of(words, self._hands.paused() and may_resume and not turn.playback_only)
         if command is None or command in turn.done or command in turn.intents:
             return None
@@ -1465,10 +1528,16 @@ class LiveVoice:
                    **({"carried": event.name} if carried else {}))
         self._emit(Event("voice_intent", {"intent": name, "text": words if name in TAKES_TEXT else "", "heard": heard,
                                           "done": done, "note": note}))
-        if name == START_TASK and done:
+        if name == START_TASK and done and note == QUEUED:
+            self._queued.append(words)
+            self._say_queue()
+        elif name == START_TASK and done:
             self._emit(Event("voice_request", {"text": words, "heard": heard, "submit": submit}))
         if question is not None:
             await self._answer(event, CLARIFY.format(question=question), speak=True)
+            return
+        if note == QUEUED:
+            await self._answer(event, QUEUED)
             return
         await self._answer(event, "started" if done and submit else f"not done: {note}" if not done else "shown to the user")
 
@@ -1552,8 +1621,8 @@ class LiveVoice:
                 return False, "no task is running: say it as a new task", False
             return (True, "", True) if await h.steer(words) else (False, STEER_NOT_TAKEN, False)
         if name == START_TASK:
-            if h.running():
-                return False, "a task is running: stop it first", False
+            if h.running():  # a new request while a task runs: it waits, and starts when that task ends by itself
+                return True, QUEUED, False
             return True, "", True  # the transcript runs as typed, whatever words the model put in its call
         return False, "unknown", False
 

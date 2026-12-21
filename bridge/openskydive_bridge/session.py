@@ -151,6 +151,7 @@ class Session:
             "set_live_voice": self._set_live_voice,
             "voice_pcm": self._voice_pcm,
             "voice_device_failed": self._device_failed,
+            "voice_queue_cancel": self._voice_queue_cancel,
             "private_mode": self._private_mode,
         }
         # The overlay's switches for pictures to cloud voice (set_live_voice), off until it turns voice on with them.
@@ -321,6 +322,10 @@ class Session:
             return
         if len(frame) == 640:
             self.live.feed(frame)
+
+    async def _voice_queue_cancel(self, command: Command) -> None:
+        if self.live is not None:
+            self.live.cancel_queue()
 
     async def _device_failed(self, command: Command) -> None:
         if self.live is not None and self.live.on:
@@ -630,6 +635,8 @@ class Session:
             if worker is not None:
                 worker.cancel()
                 await asyncio.gather(worker, return_exceptions=True)
+                if self.live is not None:  # also when the worker was cancelled before it began: nothing queued starts
+                    self.live.task_ended(False)
 
     async def _drive(
         self, agent: AgentPort, run: Run, query: str, conversation_id: str, authorize: Authorizer, asked_for: str = ""
@@ -646,7 +653,7 @@ class Session:
                 worker.cancel()
 
         watcher = asyncio.create_task(self._watch(run)) if self._hands_off and self._mode == "act" else None
-        stopped = False
+        stopped = finished = False
         try:
             summary = await agent.run(query, conversation_id, heard, authorize)
         except asyncio.CancelledError:
@@ -659,9 +666,11 @@ class Session:
             run.done(summary)
             if not stopped and run.ended and self._run is run:
                 self._last_request = asked_for  # ended by itself, with its answer
+                finished = True
         finally:
             authorize.ended(stopped)
             if watcher is not None:
                 watcher.cancel()
             if self.live is not None:
                 self.live.forget()  # what was said about this task is not told to a connection for the next
+                self.live.task_ended(finished)  # a request said while it ran starts now, or goes

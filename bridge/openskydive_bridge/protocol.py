@@ -30,6 +30,8 @@ _REQUIRED: Mapping[str, Mapping[str, tuple]] = {
     "set_live_voice": {"on": _BOOLEAN},
     "voice_pcm": {"pcm": _STRING},
     "voice_device_failed": {},
+    # Only the overlay sends it, on the user's click: drops the requests said while a task ran (``voice_queue``).
+    "voice_queue_cancel": {},
     "private_mode": {"on": _BOOLEAN},
 }
 # Fields the core may add to a request; a line that has one must have it in this shape.

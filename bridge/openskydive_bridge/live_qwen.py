@@ -344,7 +344,7 @@ class QwenLive:
         tools = self._tools
         instructions = self._instructions
         if running is not None:
-            excluded = {"start_task"} if running else {"steer", "stop", "pause", "resume"}
+            excluded = set() if running else {"steer", "stop", "pause", "resume"}
             if not confirm:
                 excluded.add(ANSWER)  # only while a question is on screen
             tools = [t for t in tools if t["name"] not in excluded]
@@ -355,6 +355,8 @@ class QwenLive:
                 " even if phrased as a new command. A clear correction of a name or spelling, or a file location"
                 " supplied for this task, can be a change even as a statement. Use only the user's latest words."
                 " If their intent is unclear, ask instead of calling a tool."
+                " A new, different request that is not about this task (\"然后帮我打开备忘录\", \"after that, open"
+                " Notes\") is start_task: it waits and starts when this task ends. A change to this task is steer."
                 if running else
                 " There is no active task. For an explicit new task call start_task. Asking to do something in an"
                 " app (\"用计算器算一下十二乘以十二\", \"在计算器里输入...\") is one, also right after the last task."

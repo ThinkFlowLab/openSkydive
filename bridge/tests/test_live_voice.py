@@ -1523,3 +1523,72 @@ async def test_a_failed_recognition_decides_nothing():
     assert await app.live._decide(turn, "继续", source="transcript") is None
     assert app.session._arbiter.paused
     await app.session.close()
+
+
+# --- a new request said while a task runs waits, and starts when the task ends by itself ------------------------------
+async def _queued(agent, said="然后帮我打开备忘录写下明天开会"):
+    app = App(agent)
+    await app.voice_on()
+    await app.start()
+    await app.speak(said)
+    await app.backend.says(call("start_task", text="打开备忘录"), LiveEvent("turn_done"))
+    return app
+
+
+async def test_a_new_request_said_while_a_task_runs_waits_and_runs_after_done():
+    agent = _Answers()
+    app = await _queued(agent)
+    assert not app.of("voice_request")  # not now: the task runs
+    assert app.of("voice_queue")[-1].fields == {"text": "然后帮我打开备忘录写下明天开会", "count": 1}
+    assert ("tool_result", "start_task", "queued: it starts when this task ends") in app.backend.sent
+    agent.finish.set()
+    for _ in range(50):
+        if app.of("voice_request"):
+            break
+        await asyncio.sleep(0.01)
+    assert app.of("voice_request")[-1].fields == {"text": "然后帮我打开备忘录写下明天开会",
+                                                   "heard": "然后帮我打开备忘录写下明天开会", "submit": True}
+    assert app.of("voice_queue")[-1].fields == {"text": "", "count": 0}
+    await app.session.close()
+
+
+async def test_a_change_said_while_a_task_runs_still_steers():
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = App(agent)
+    await app.voice_on()
+    await app.start()
+    await app.speak("改成第二个文件")
+    await app.backend.says(call("steer", text="改成第二个文件"), LiveEvent("turn_done"))
+    assert [e.fields["text"] for e in app.of("voice_steer")] == ["改成第二个文件"]
+    assert not app.of("voice_queue")
+    await app.session.close()
+
+
+async def test_a_stop_drops_the_queued_request_and_says_so():
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = await _queued(agent)
+    await app.speak("取消任务")
+    await app.backend.says(LiveEvent("turn_done"))
+    for _ in range(50):
+        if app.of("voice_queue")[-1].fields["count"] == 0:
+            break
+        await asyncio.sleep(0.01)
+    assert not app.of("voice_request")
+    assert app.of("voice_queue")[-1].fields["count"] == 0
+    assert [e.fields["note"] for e in app.of("voice_intent")][-2:] == ["not started: the task before it did not finish", ""]
+    await app.session.close()
+
+
+@pytest.mark.parametrize("said", ["那个不要了", "算了", "never mind"])
+async def test_the_users_words_or_the_button_drop_the_queued_request(said):
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = await _queued(agent)
+    await app.speak(said)
+    await app.backend.says(LiveEvent("turn_done"))
+    assert app.of("voice_queue")[-1].fields["count"] == 0 and app.session._running()  # the task goes on
+    assert app.of("voice_intent")[-1].fields["intent"] == "cancel_next"
+    app2 = await _queued(Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW))
+    await app2.send("voice_queue_cancel")
+    assert app2.of("voice_queue")[-1].fields["count"] == 0
+    await app.session.close()
+    await app2.session.close()
