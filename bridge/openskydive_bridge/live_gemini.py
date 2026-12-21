@@ -30,7 +30,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Mapping
 
-from .live_port import PAUSE, STOP, LiveEvent, OnEvent
+from .live_port import LiveEvent, OnEvent
 from .live_qwen import (AUDIO_SENT_BYTES_PER_S, NOT_SENT_LOW_BYTES, PROGRESS_NOTE, QUESTION_NOTE, WAITS_FOR_WORDS,
                         WRITE_LIMIT, TaskRules)
 
@@ -278,10 +278,10 @@ class GeminiLive(TaskRules):
         if call.call_id and call.call_id in turn.call_ids:
             return  # a call sent twice gets one result
         turn.call_ids.add(call.call_id)
+        # A call for a sentence the user has spoken over goes on too: LiveVoice decides what of it still counts (a
+        # request said just before the next sentence is not lost; a resume is), as it does for Qwen.
         if turn.held is not None:
             await self.tool_result(call.call_id, call.name, "ignored: one call per sentence")
-        elif turn.interrupted and call.name not in (PAUSE, STOP):
-            await self.tool_result(call.call_id, call.name, "ignored: the user spoke over it")
         elif call.name in WAITS_FOR_WORDS and not turn.heard and not turn.continuation:
             turn.held = call  # the call can beat the transcript: it waits for the words that decide it
         else:
@@ -291,11 +291,7 @@ class GeminiLive(TaskRules):
         call, turn.held = turn.held, None
         if call is None:
             return
-        # A pause or stop still goes when the reply was cut: it can only hold the task (``live_voice._model_control``).
-        if not turn.interrupted or call.name in (PAUSE, STOP):
-            await self._emit(call)
-        else:
-            await self.tool_result(call.call_id, call.name, "ignored: the user spoke over it")
+        await self._emit(call)  # spoken over or not: LiveVoice decides (``live_voice._call``)
 
     async def _give_up_on_words(self, turn: Sentence) -> None:
         await asyncio.sleep(WORDS_WAIT_S)

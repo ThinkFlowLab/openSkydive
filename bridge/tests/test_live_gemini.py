@@ -101,13 +101,14 @@ async def test_words_after_the_reply_ended_still_decide_the_waiting_call(monkeyp
     await g.close()
 
 
-async def test_a_sentence_spoken_over_keeps_only_a_hold():
+async def test_a_sentence_spoken_over_still_passes_its_call_on_for_live_voice_to_judge():
+    # v7, 2026-12-21: a request said just before the next sentence was lost here; LiveVoice decides now (as for Qwen).
     g, sink = backend()
     await say(g)
     await g.speech_start()  # the user speaks again before the reply
-    await g.receive(call("start_task", {"text": "x"}))
-    assert sink.kinds() == []
-    assert sink.sent[-1]["toolResponse"]["functionResponses"][0]["response"]["result"].startswith("ignored")
+    await g.receive(WORDS("打开计算器"))
+    await g.receive(call("start_task", {"text": "打开计算器"}))
+    assert sink.kinds() == ["heard", "call"]
     g2, sink2 = backend()
     await say(g2)
     await g2.speech_start()
