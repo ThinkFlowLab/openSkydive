@@ -13,7 +13,7 @@ Default behaviour changed: only where the host sets these variables. The server'
   unset variable stays unset. Nothing else of the host's environment is passed.
 Systems: the variables are read on Linux (Gio); macOS and Windows normally have none of them set, and the server
   ignores them there. Applied on all three.
-Driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (after patches 0001-0004)
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0004)
 Upstream: TODO
 Remove when: the pinned commit passes these variables to the MCP server upstream.
 Test: tests/unit_tests/test_connection_desktop_env.py (fails on the pinned commit, passes with the patch).

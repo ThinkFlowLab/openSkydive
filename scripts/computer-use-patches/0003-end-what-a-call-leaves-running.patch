@@ -4,7 +4,8 @@ What: a computer_use call's code can leave a thread or another program running a
   - at the end of each call the worker counts its threads that are not the driver's, told by what they are, not
     by where their code came from (text run through exec, a Timer, a _thread thread running a built-in function
     all count): against the threads running when the worker had started, its event loop's executor threads,
-    asyncio's watcher thread for a process the SDK started, and the SDK's session thread by name.
+    the exit watcher for a process the SDK started (asyncio on POSIX, the driver's own wait thread on Windows),
+    and the SDK's session thread by name.
   - the session lists the processes from outside the worker, so code cannot hide one by changing what the worker
     reports: on POSIX the worker's process group and its descendants (also a grandchild orphaned by
     `sh -c "x &"`, which stays in the group, and a child that called setsid, which stays a descendant); on Windows
@@ -27,16 +28,17 @@ What: a computer_use call's code can leave a thread or another program running a
     open and native cleanup pending); a process that could not be ended is logged and keeps it pending. A process
     that has exited, or is exiting, when it is ended again counts as ended, not as a failure (the job lists it
     until it is gone: OpenProcess gives ERROR_INVALID_PARAMETER, TerminateProcess ERROR_ACCESS_DENIED).
-  - leftover.REVISION (6), which openSkydive's bridge checks before it uses the driver.
+  - leftover.REVISION (7), which openSkydive's bridge checks before it uses the driver.
 Default behaviour changed: yes, only for code that leaves threads or processes running: its call is marked an
   error and the worker is reset (its Python variables are cleared). A call that leaves nothing behaves as before.
 Systems: macOS (libproc), Linux (/proc), Windows (job listing, Toolhelp parent and image map).
-Driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (scripts/computer-use.ref).
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (scripts/computer-use.ref).
 Upstream: issue/PR: TODO (not filed yet).
 Remove when: the pinned commit ends what a call leaves running, upstream.
 Order: independent of 0002 (click-and-read-without-waits): no file in common; applies with or without it.
 Tests added: tests/regression/compatibility/test_worker_job_strays.py (the Windows rule, from the process tree
-  measured there; the POSIX listing, with real processes).
+  measured there, the Windows driver's exit watcher with a stand-in process, and the POSIX listing with real
+  processes).
 Tests changed: two driver test stand-ins for the native helper (a plain child holding its lifetime pipe) start in
   a group of their own, as the helper now does: test_cancel_during_send_drain_preserves_pending_native_cleanup
   (which also announces it, as connection.py does) and the held-lifetime fixture of
@@ -49,10 +51,10 @@ Not covered: native threads made through ctypes; the thread count, which only th
   before it runs (code_check.py); this patch is the next line, not a sandbox.
 
 diff --git a/computer_use_engine/native/connection.py b/computer_use_engine/native/connection.py
-index da4e5ff..7465437 100644
+index 9c132c2..15ad208 100644
 --- a/computer_use_engine/native/connection.py
 +++ b/computer_use_engine/native/connection.py
-@@ -265,7 +265,9 @@ class Connection:
+@@ -289,7 +289,9 @@ class Connection:
                      command,
                      *driver.get("args", []),
                  ]
@@ -60,10 +62,10 @@ index da4e5ff..7465437 100644
 +                # Its own process group: a reset kills the worker's group (what the code started), and this
 +                # helper finishes its own cleanup, as before, holding the lifetime pipe until it has.
 +                options = dict(pass_fds=tuple(fd for fd in (write_fd, lifetime) if fd >= 0), start_new_session=True)
-             child = await asyncio.create_subprocess_exec(
+             start = start_windows_driver if windows else asyncio.create_subprocess_exec
+             child = await start(
                  *program,
-                 stdin=asyncio.subprocess.PIPE,
-@@ -282,6 +284,7 @@ class Connection:
+@@ -309,6 +311,7 @@ class Connection:
              if write_fd >= 0:
                  os.close(write_fd)
          self._child = child
@@ -71,7 +73,7 @@ index da4e5ff..7465437 100644
          self._child_uses_eof = windows
          if preview is not None:
              reader = asyncio.StreamReader()
-@@ -1193,3 +1196,12 @@ class Connection:
+@@ -1248,3 +1251,12 @@ class Connection:
      async def wait_closed(self):
          if self._retiring is not None:
              await asyncio.shield(self._retiring)
@@ -85,23 +87,13 @@ index da4e5ff..7465437 100644
 +        return
 +    own(pid)
 diff --git a/computer_use_engine/native/macos_app.py b/computer_use_engine/native/macos_app.py
-index 43a49c4..948f488 100644
+index 43a49c4..7010ade 100644
 --- a/computer_use_engine/native/macos_app.py
 +++ b/computer_use_engine/native/macos_app.py
-@@ -146,6 +146,7 @@ async def start_app(bundle, *, lifetime_fd, picker_windows=None):
-             stdout=asyncio.subprocess.DEVNULL,
-             stderr=launch_log,
-         )
-+        _own_child(launcher.pid)
-         accepted = asyncio.create_task(loop.sock_accept(listener))
-         exited = asyncio.create_task(launcher.wait())
-         try:
-@@ -177,3 +178,12 @@ async def start_app(bundle, *, lifetime_fd, picker_windows=None):
-                 connection[0].close()
-         host.pop_all()  # The asyncio transports now own their end of each pipe.
-         return MacAppProcess(launcher, pid, stdin, stdout, stderr)
-+
-+
+@@ -92,6 +92,15 @@ async def _reader(loop, file, owner):
+     return reader
+
+
 +def _own_child(pid):
 +    """Tell the worker's leftover check (computer_use_mcp.leftover) that this process is the SDK's own."""
 +    try:
@@ -109,12 +101,25 @@ index 43a49c4..948f488 100644
 +    except ImportError:  # the engine without the MCP worker
 +        return
 +    own(pid)
++
++
+ class MacAppProcess:
+     """The driver's streams and PID, with Launch Services waiting for its exit."""
+
+@@ -146,6 +155,7 @@ async def start_app(bundle, *, lifetime_fd, picker_windows=None):
+             stdout=asyncio.subprocess.DEVNULL,
+             stderr=launch_log,
+         )
++        _own_child(launcher.pid)
+         accepted = asyncio.create_task(loop.sock_accept(listener))
+         exited = asyncio.create_task(launcher.wait())
+         try:
 diff --git a/interface_adapter/mcp/leftover.py b/interface_adapter/mcp/leftover.py
 new file mode 100644
-index 0000000..e3c50da
+index 0000000..c7786ec
 --- /dev/null
 +++ b/interface_adapter/mcp/leftover.py
-@@ -0,0 +1,238 @@
+@@ -0,0 +1,245 @@
 +"""What a call's code left running in the worker after it ended: threads and child processes that are not the
 +driver's own.
 +
@@ -126,8 +131,8 @@ index 0000000..e3c50da
 +Timer, a thread started with _thread are code too):
 +
 +- threads: those running when the worker had started (``started``), the threads of the event loop's default
-+  executor (each call's code runs in one, which then waits for the next), asyncio's thread that waits for a
-+  process the SDK started (its native helper), and the threads the driver starts by itself later, by name
++  executor (each call's code runs in one, which then waits for the next), the watcher waiting for a process
++  the SDK started (asyncio on POSIX, _Driver on Windows), and the threads the driver starts later, by name
 +  (``DRIVER_THREADS``). Every other thread counts, with or without Python frames;
 +- processes: listed by the session (below), less those the SDK started (``own``: its native helper, an app
 +  launcher). Every other one counts, whenever it was started.
@@ -149,14 +154,14 @@ index 0000000..e3c50da
 +import sys
 +import threading
 +
-+# Threads the driver starts in the worker by itself after it has started, by name (computer-use 8f79c0b): the
++# Threads the driver starts in the worker by itself after it has started, by name (computer-use a42ba92): the
 +# SDK's session server (computer_use_engine/client/execution.py). The runtime's own work runs in the event loop's
 +# default executor (asyncio.to_thread), told apart by that executor.
 +DRIVER_THREADS = frozenset({"computer-use-session"})
 +
 +# openSkydive's patch 0003, as its bridge checks for it (bridge/openskydive_bridge/driver_patches.py): raised with
 +# each change to the patch that the bridge relies on.
-+REVISION = 6
++REVISION = 7
 +
 +# Processes the SDK itself started from the worker (its native helper, an app launcher): not the code's.
 +OWNED: set[int] = set()
@@ -184,8 +189,15 @@ index 0000000..e3c50da
 +
 +
 +def _waits_for_owned(thread: threading.Thread) -> bool:
-+    """asyncio's ThreadedChildWatcher thread for a process the SDK started (asyncio.create_subprocess_exec)."""
++    """The SDK helper's exit watcher on Windows, or asyncio's ThreadedChildWatcher on POSIX."""
 +    target = getattr(thread, "_target", None)
++    if getattr(target, "__name__", None) == "_wait_process":
++        from computer_use.native.windows_process import _Driver
++
++        # The Windows driver blocks on its Popen handle across calls. A matching thread name alone is not enough.
++        driver = getattr(target, "__self__", None)
++        return (isinstance(driver, _Driver) and getattr(target, "__func__", None) is _Driver._wait_process
++                and driver.pid in OWNED)
 +    arguments = getattr(thread, "_args", ())
 +    return (getattr(target, "__name__", None) == "_do_waitpid"
 +            and getattr(getattr(target, "__func__", None), "__module__", None) == "asyncio.unix_events"
@@ -354,10 +366,10 @@ index 0000000..e3c50da
 +        sdk |= under
 +    return found - sdk
 diff --git a/interface_adapter/mcp/runtime.py b/interface_adapter/mcp/runtime.py
-index b4c172e..0695738 100644
+index d6baf28..85d408e 100644
 --- a/interface_adapter/mcp/runtime.py
 +++ b/interface_adapter/mcp/runtime.py
-@@ -18,6 +18,8 @@ import sys
+@@ -20,6 +20,8 @@ import types
  from collections import deque
  from contextvars import ContextVar
  from dataclasses import replace
@@ -366,7 +378,7 @@ index b4c172e..0695738 100644
  from itertools import pairwise
  
  from computer_use import Computer
-@@ -1041,6 +1043,10 @@ class Runtime:
+@@ -1087,6 +1089,10 @@ class Runtime:
          scope = application_activity_scope.get()
          if scope:
              result["activityRetained"] = self.executor.has_activity_scope(scope)
@@ -377,7 +389,7 @@ index b4c172e..0695738 100644
          self.send(result)
          return result
  
-@@ -1282,6 +1288,10 @@ async def main(argv=None):
+@@ -1362,6 +1368,10 @@ async def main(argv=None):
      )
      sys.stdout = sys.stderr = ConsoleWriter(runtime)
      builtins.print = runtime.print
@@ -389,7 +401,7 @@ index b4c172e..0695738 100644
          messages.send(dict(ready=True))
          await writer.drain()
 diff --git a/interface_adapter/mcp/session.py b/interface_adapter/mcp/session.py
-index 6024dba..8f02b6e 100644
+index 560e9e8..c572657 100644
 --- a/interface_adapter/mcp/session.py
 +++ b/interface_adapter/mcp/session.py
 @@ -6,6 +6,7 @@
@@ -400,9 +412,9 @@ index 6024dba..8f02b6e 100644
  import socket
  import sys
  from collections import deque
-@@ -29,6 +30,47 @@ from .worker_transport import (
+@@ -29,10 +30,51 @@ from .worker_transport import (
  CLEANUP_TIMEOUT_SECONDS = 5
- 
+
  RESET_NOTICE = "Execution session cleared. Python variables and handles cleared."
 +LEFTOVER_NOTICE = (
 +    "The code left {what} running after it ended. The worker was reset to end them: Python variables and handles "
@@ -411,8 +423,10 @@ index 6024dba..8f02b6e 100644
 +# What the session could not do about it is said too, never left to a log (review 12-18).
 +LEFTOVER_UNLISTED = "The driver could not list the processes the code may have left; it reset the worker to be safe."
 +LEFTOVER_NOT_ENDED = "The driver could not end {count} of the processes the code left: they may still be running."
-+
-+
+
+ _LOG = logging.getLogger(__name__)
+
+
 +def _helper_image():
 +    """The native helper's image name on Windows (computer-use-driver.exe), to tell it in the worker's job; None
 +    when not known (a driver given in its place, as in tests)."""
@@ -445,10 +459,12 @@ index 6024dba..8f02b6e 100644
 +    except OSError:
 +        if child.returncode is None:
 +            child.kill()
- USER_STOP_NOTICE = "Execution stopped by the user (Esc)."
- 
- _LOG = logging.getLogger(__name__)
-@@ -71,6 +113,10 @@ class ExecutionSession:
++
++
+ def execution_error(message):
+     return dict(content=[dict(type="text", text=message)], isError=True)
+
+@@ -67,6 +109,10 @@ class ExecutionSession:
          self.timeout_ms, self.on_preview = timeout_ms, on_preview
          self.preview_stream = None
          self._child = self._pending = self._retiring = self._resetting = self._exited = None
@@ -459,7 +475,7 @@ index 6024dba..8f02b6e 100644
          self._writer = self._reader = None
          self._closed = self._starting = False
          self._start_task = None
-@@ -401,12 +447,21 @@ class ExecutionSession:
+@@ -408,12 +454,21 @@ class ExecutionSession:
  
              def spawned(child, job, listener):
                  self._child = child
@@ -481,18 +497,14 @@ index 6024dba..8f02b6e 100644
 +                        await job.wait_empty()  # a process not ended keeps native cleanup pending, as before
                      finally:
                          job.close()
-                         await listener.wait_closed()
-@@ -454,6 +509,7 @@ class ExecutionSession:
-                 stderr=asyncio.subprocess.PIPE,
-                 pass_fds=(child_socket.fileno(), life_write),
+                         try:
+@@ -466,4 +521,5 @@ class ExecutionSession:
                  env=env,
 +                start_new_session=True,  # its own process group: a reset kills what its code started too
              )
          except BaseException:
              parent_value.close()
-@@ -463,6 +519,9 @@ class ExecutionSession:
-             child_socket.close()
-             os.close(life_write)
+@@ -475,4 +531,7 @@ class ExecutionSession:
          self._child = child
 +        self._helpers = set()
 +        self._worker_pid = None
@@ -500,7 +512,7 @@ index 6024dba..8f02b6e 100644
          worker.attach(child)
          parent_value.setblocking(False)
          self._reader, self._writer = await asyncio.open_connection(sock=parent_value, limit=12 * 1024 * 1024)
-@@ -474,6 +533,7 @@ class ExecutionSession:
+@@ -484,6 +543,7 @@ class ExecutionSession:
          async def exited():
              try:
                  await worker.exited
@@ -508,7 +520,7 @@ index 6024dba..8f02b6e 100644
                  while await lifetime.read(65536):
                      pass
              finally:
-@@ -529,6 +589,16 @@ class ExecutionSession:
+@@ -542,6 +602,16 @@ class ExecutionSession:
                              _LOG.debug("Worker cleanup or notification did not complete.", exc_info=True)
                  elif "diagnostic" in message:
                      event = message["diagnostic"]
@@ -525,7 +537,7 @@ index 6024dba..8f02b6e 100644
                      if isinstance(event, dict):
                          self._journal.record({**event, "executionId": message.get("executionId")})
                          pending = self._pending
-@@ -568,7 +638,28 @@ class ExecutionSession:
+@@ -587,7 +657,28 @@ class ExecutionSession:
                          not is_output(block) for block in message["content"]
                      ):
                          raise ValueError("Execution process returned invalid output.")
@@ -554,7 +566,7 @@ index 6024dba..8f02b6e 100644
          except Exception as failure:
              error = failure
          if self._child is not child:
-@@ -683,6 +774,55 @@ class ExecutionSession:
+@@ -697,6 +788,55 @@ class ExecutionSession:
          if not pending["future"].done():
              pending["future"].set_result(result)
  
@@ -610,7 +622,7 @@ index 6024dba..8f02b6e 100644
      def reset(self, reason="Execution reset requested."):
          if self._resetting is not None:
              return asyncio.shield(self._resetting)
-@@ -705,7 +845,15 @@ class ExecutionSession:
+@@ -717,7 +857,15 @@ class ExecutionSession:
              worker.stop_startup()
          starting = self._start_task
          child, self._child = self._child, None
@@ -626,7 +638,7 @@ index 6024dba..8f02b6e 100644
              try:
                  child.kill()
              except ProcessLookupError:
-@@ -736,7 +884,7 @@ class ExecutionSession:
+@@ -748,7 +896,7 @@ class ExecutionSession:
                  late_worker.stop_startup()
              if late is not None and late.returncode is None:
                  try:
@@ -635,7 +647,7 @@ index 6024dba..8f02b6e 100644
                  except ProcessLookupError:
                      _LOG.debug("Worker cleanup or notification did not complete.", exc_info=True)
              if self._writer is not None:
-@@ -764,6 +912,8 @@ class ExecutionSession:
+@@ -776,6 +924,8 @@ class ExecutionSession:
                  failure = "Native cleanup: pending. Capture stop: unknown."
              except Exception as error:
                  failure = str(error)
@@ -833,10 +845,10 @@ index 1dfd74b..5ff1ddd 100644
  
 diff --git a/tests/regression/compatibility/test_worker_job_strays.py b/tests/regression/compatibility/test_worker_job_strays.py
 new file mode 100644
-index 0000000..3b3f8a3
+index 0000000..0e31d62
 --- /dev/null
 +++ b/tests/regression/compatibility/test_worker_job_strays.py
-@@ -0,0 +1,190 @@
+@@ -0,0 +1,232 @@
 +"""Which processes a call's code left, as the session lists them from outside the worker
 +(interface_adapter/mcp/leftover.py).
 +
@@ -844,10 +856,12 @@ index 0000000..3b3f8a3
 +real interpreter as its child, and Windows attaches a conhost.exe to console processes; both are in the job and
 +are the driver's. POSIX: the worker's process group and descendants, run here with real processes."""
 +
++import asyncio
 +import os
 +import signal
 +import subprocess
 +import sys
++import threading
 +import time
 +
 +import pytest
@@ -864,6 +878,46 @@ index 0000000..3b3f8a3
 +    LAUNCHER_CONSOLE: (LAUNCHER, "conhost.exe"),
 +}
 +DRIVERS = {LAUNCHER, WORKER, HELPER, HELPER_CONSOLE, LAUNCHER_CONSOLE}
++
++
++def test_only_the_exit_watcher_of_an_owned_windows_driver_is_exempt(monkeypatch):
++    """Use the real driver wait method on any OS, with a blocking process stand-in."""
++    from computer_use.native.windows_process import _Driver
++    from interface_adapter.mcp import leftover
++
++    finished = threading.Event()
++
++    class Process:
++        pid = HELPER
++
++        def wait(self):
++            finished.wait()
++            return 0
++
++    async def run():
++        driver = _Driver(Process())
++        watcher = threading.Thread(target=driver._wait_process, args=(asyncio.get_running_loop(),),
++                                   name="computer-use-driver-exit")
++        other = threading.Thread(target=finished.wait, name=watcher.name)
++        monkeypatch.setattr(leftover, "OWNED", {HELPER})
++        monkeypatch.setattr(leftover, "_STARTED_THREADS", set())
++        leftover.started()
++        watcher.start()
++        try:
++            assert leftover.threads() == 0
++            leftover.OWNED.clear()
++            assert leftover.threads() == 1
++            leftover.OWNED.add(HELPER)
++            other.start()
++            assert leftover.threads() == 1
++        finally:
++            finished.set()
++            watcher.join()
++            if other.ident is not None:
++                other.join()
++        assert await driver.wait() == 0
++
++    asyncio.run(run())
 +
 +
 +def strays(members, tree=TREE, reported=WORKER, helpers=(HELPER,), image=IMAGE):

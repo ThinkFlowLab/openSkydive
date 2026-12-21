@@ -135,6 +135,13 @@ fn invocation_for(settings: &Settings, dir: &std::path::Path, env_fake: bool, wi
     }
     let pause = if settings.pause_on_input { "1" } else { "0" };
     invocation.env.push(("OPENSKYDIVE_PAUSE_ON_INPUT".into(), pause.into()));
+    if windows {
+        // Set both values so a launch environment cannot silently override the switch.
+        let background = if settings.background_input && !fake { "1" } else { "0" };
+        invocation
+            .env
+            .push(("OPENSKYDIVE_BACKGROUND_INPUT".into(), background.into()));
+    }
     invocation.env.push(crate::brain::choice_env(settings));
     invocation.env.push(("PYTHONUNBUFFERED".into(), "1".into()));
     invocation
@@ -1736,6 +1743,22 @@ mod tests {
             .env
             .contains(&("OPENSKYDIVE_PROVIDER".to_string(), "demo".to_string())));
         assert_eq!(key_variable(&settings.model.provider), None);
+    }
+
+    #[test]
+    fn background_input_is_opt_in_for_real_windows_tasks_only() {
+        let background = |settings: &Settings, fake, windows| {
+            invocation_for(settings, std::path::Path::new("/bridge"), fake, windows)
+                .env
+                .into_iter()
+                .find(|(name, _)| name == "OPENSKYDIVE_BACKGROUND_INPUT")
+                .map(|(_, value)| value)
+        };
+        let picked: Settings = serde_json::from_str(r#"{"backgroundInput":true}"#).unwrap();
+        assert_eq!(background(&Settings::default(), false, true).as_deref(), Some("0"));
+        assert_eq!(background(&picked, false, true).as_deref(), Some("1"));
+        assert_eq!(background(&picked, true, true).as_deref(), Some("0"));
+        assert_eq!(background(&picked, false, false), None);
     }
 
     #[test]

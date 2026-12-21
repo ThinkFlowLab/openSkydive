@@ -9,23 +9,25 @@ What: two options for a caller that reads the window itself, both off by default
     Sent to the helper as settleInput: false only when it declares nativeCaptureSettleOptional, so an older helper
     is sent nothing new. What is captured, its scope, binding, stale-target and geometry checks, and its text
     recognition are unchanged. macOS and Linux have no such wait and send nothing new.
-Default behaviour changed: no. Without the arguments every request and capture is as before.
+  - In Windows MCP workers with global input disabled, reject allow_foreground=True before a read can
+    raise a window, including when that option comes from a dictionary.
+Default behaviour changed: no. Only explicit foreground preparation in a restricted Windows worker is refused.
 Systems: Python engine (all three) and the Windows C# helper. openSkydive passes both on Windows only
   (watch_click.QUICK_CLICK, watch_area.QUICK_CHECK); the Authorizer refuses them in the model's code.
-Driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (scripts/computer-use.ref).
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (scripts/computer-use.ref).
 Upstream: issue/PR: TODO (to be offered upstream by the maintainer). The upstream version may also document both
   options in interface_adapter/mcp/instructions.py; that hunk is left out here, so that the model is not taught
   options openSkydive refuses from its code.
-Remove when: the pinned commit has caller-chosen ways to skip the read after a click and the input-paint wait
-  before a read, and click_code and check_code use them.
-Checked: Windows Server 2025, A100 (12-18): the helper builds with /warnaserror+; tests/unit_tests/
+Remove when: click_code and check_code can skip the waits through upstream options, and Windows workers with
+  global input disabled also reject foreground preparation on reads.
+Checked on the previous driver (8f79c0b): Windows Server 2025, A100 (12-18): the helper builds with /warnaserror+; tests/unit_tests/
   test_capture_settle_scope.py, test_click_observe_none.py (new) and test_visual_capture_scope.py: 23 passed.
   watch_and_click area mode, blue square seed 1, 60 s, with the screen stream: script-driven 133 clicks/min, 0
   misses (50 before); click p50 78 ms (about 820 before); background check read p50 359 ms (600-750 before). Full
   app path, fast model: 151/min, 0 misses (47 before).
 
 diff --git a/computer_use_engine/client/computer.py b/computer_use_engine/client/computer.py
-index 65a465c..18ba567 100644
+index c641ac0..6608433 100644
 --- a/computer_use_engine/client/computer.py
 +++ b/computer_use_engine/client/computer.py
 @@ -33,11 +33,12 @@ from computer_use.interaction.agent.requests import (
@@ -41,8 +43,8 @@ index 65a465c..18ba567 100644
 +from computer_use.session.capture_options import settle_scope, visual_text_scope
  from computer_use.session.events import drag_result_completed
  from computer_use.session.operations import operation
- from computer_use.skills import compile_skill_directory
-@@ -225,14 +226,21 @@ class Computer:
+ from computer_use.session.results import displayed_read
+@@ -242,14 +243,21 @@ class Computer:
          return operation(lambda: self._controller.run(ObserveDesktop(view, full)))
  
      @synchronous
@@ -67,7 +69,7 @@ index 65a465c..18ba567 100644
  
      @synchronous
      def scroll(self, direction, *, at=None, target=None, pages=1):
-@@ -290,6 +298,14 @@ class Computer:
+@@ -312,6 +320,14 @@ class Computer:
          return operation(lambda: self._controller.run(ComputerInput(Intent(intent, args, global_input=True), points)))
  
  
@@ -82,16 +84,16 @@ index 65a465c..18ba567 100644
  class DragGesture:
      """One bounded global or window-directed left-button pair; observation remains available."""
  
-@@ -630,7 +646,7 @@ class App:
- 
-     @_app_operation
+@@ -685,7 +701,7 @@ class App:
+     @displayed_read
+     @synchronous
      async def read(self, *, view="tree", full=False, menu_path=None, allow_foreground=False, window=None,
 -                   visual="never"):
 +                   visual="never", settle="default"):
-         """Observe the app or window, with optional visual references.
+         """Display and return the app or window observation, with optional visual references.
  
          Foreground preparation is available on Windows.
-@@ -641,12 +657,18 @@ class App:
+@@ -696,12 +712,18 @@ class App:
          both-capture with or without OCR so MCP publishes a single image.
          Image-only ``auto`` stays off-like (no tree was requested).
          ``visual="always"`` forces OCR.
@@ -113,8 +115,17 @@ index 65a465c..18ba567 100644
  
      async def _read(self, *, view="tree", full=False, menu_path=None, allow_foreground=False, window=None,
                      visual="never"):
+@@ -710,6 +732,8 @@ class App:
+         parameters.view(view, full, menu_path)
+         if allow_foreground is not True and allow_foreground is not False:
+             raise local_failure("allow_foreground must be a boolean")
++        if allow_foreground and sys.platform == "win32" and not global_input_allowed():
++            raise local_failure("allow_foreground=True is unavailable with background input")
+         if visual not in ("auto", "always", "never"):
+             raise local_failure("visual must be auto, always, or never")
+         if self._window_title is not None and menu_path is not None:
 diff --git a/computer_use_engine/interaction/write/request/observation.py b/computer_use_engine/interaction/write/request/observation.py
-index 7806fcb..7104dbb 100644
+index 576bb54..c35754a 100644
 --- a/computer_use_engine/interaction/write/request/observation.py
 +++ b/computer_use_engine/interaction/write/request/observation.py
 @@ -5,6 +5,7 @@
@@ -137,7 +148,7 @@ index 7806fcb..7104dbb 100644
  if TYPE_CHECKING:
      from computer_use.interaction.controller import SessionController
      from computer_use.pipeline.core import Control, Step
-@@ -261,6 +267,10 @@ class WriteWithObservation(Node[ExecuteAction, ObservedAction]):
+@@ -268,6 +274,10 @@ class WriteWithObservation(Node[ExecuteAction, ObservedAction]):
              getattr(instance, "directory", None) is None and getattr(instance, "anchor", None) is None
          ):
              return replace(outcome, observation_status="not_requested")
@@ -149,19 +160,19 @@ index 7806fcb..7104dbb 100644
          related_owner = owner if strict_window else getattr(owner, "_app", owner)
          view = "tree"
 diff --git a/computer_use_engine/native/transport.py b/computer_use_engine/native/transport.py
-index 2710ccd..01d075b 100644
+index 620aecb..81bc8b7 100644
 --- a/computer_use_engine/native/transport.py
 +++ b/computer_use_engine/native/transport.py
-@@ -49,7 +49,7 @@ from computer_use.native.queries import NativeNodeQuery, reading_write_result, r
+@@ -51,7 +51,7 @@ from computer_use.native.queries import NativeNodeQuery, reading_write_result, r
  from computer_use.protocol.captures import capture_metadata
  from computer_use.protocol.primitives import utf16_length
  from computer_use.protocol.records import relation_end, relation_slots
 -from computer_use.session.capture_options import visual_text_requested
 +from computer_use.session.capture_options import settle_requested, visual_text_requested
- from computer_use.session.operations import application_activity_scope
+ from computer_use.session.operations import application_activity_scope, current_operation_budget
  
  if TYPE_CHECKING:
-@@ -1147,6 +1147,9 @@ class ConnectionPort:
+@@ -1231,6 +1231,9 @@ class ConnectionPort:
              # OCR evidence is collected only for a read that asked for it. A
              # driver without this capability keeps its existing capture cost.
              parameters["visualText"] = True
@@ -172,10 +183,10 @@ index 2710ccd..01d075b 100644
              parameters["retainedCaptures"] = sorted(self.capture_references)
          if confirm_retained_window:
 diff --git a/computer_use_engine/protocol/execution.py b/computer_use_engine/protocol/execution.py
-index 0af1860..c6af8e8 100644
+index 20f0e7b..382eef0 100644
 --- a/computer_use_engine/protocol/execution.py
 +++ b/computer_use_engine/protocol/execution.py
-@@ -314,6 +314,7 @@ _capture_request = obj(
+@@ -341,6 +341,7 @@ _capture_request = obj(
          maxDimension=number(integer=True, min=1, max=4096),
          retainedCaptures=array(identity).optional(),
          visualText=boolean().optional(),
@@ -215,7 +226,7 @@ index ad36d11..b1a6291 100644
 +    """Whether the current observation's captures wait out recent input first (the default)."""
 +    return _settle_input.get()
 diff --git a/os_adapter/windows/Sources/Capture/NativeCapture.cs b/os_adapter/windows/Sources/Capture/NativeCapture.cs
-index e985262..2a67775 100644
+index 5fc00ce..898b999 100644
 --- a/os_adapter/windows/Sources/Capture/NativeCapture.cs
 +++ b/os_adapter/windows/Sources/Capture/NativeCapture.cs
 @@ -82,10 +82,13 @@ namespace ComputerUse.Windows
@@ -307,24 +318,25 @@ index 01d59bb..ffe26ff 100644
  
      internal interface INativeReadEventBackend : IDisposable
 diff --git a/os_adapter/windows/Sources/Runtime/NativeRuntime.cs b/os_adapter/windows/Sources/Runtime/NativeRuntime.cs
-index 18bb6e9..476da8f 100644
+index a9a41b9..53a4d79 100644
 --- a/os_adapter/windows/Sources/Runtime/NativeRuntime.cs
 +++ b/os_adapter/windows/Sources/Runtime/NativeRuntime.cs
-@@ -41,7 +41,7 @@ namespace ComputerUse.Windows
+@@ -42,7 +42,8 @@ namespace ComputerUse.Windows
                  return ReadCapabilities.Concat(writer == null ? new string[0] : writer.Capabilities)
                      .Concat(reader is INativeReadEventBackend ? new[] { "nativeReadEvents" } : new string[0])
                      .Concat(reader is INativeReadPreparation ? new[] { "nativeObservationPreparation" } : new string[0])
 -                    .Concat(capture == null ? new string[0] : new[] { "nativeCapture", "nativeCaptureKinds", "nativeVisualText" })
-+                    .Concat(capture == null ? new string[0] : new[] { "nativeCapture", "nativeCaptureKinds", "nativeVisualText", "nativeCaptureSettleOptional" })
-                     .Concat(launch == null ? new string[0] : new[] { "nativeLaunch", "nativeWindowsApplicationLookup" })
++                    .Concat(capture == null ? new string[0] : new[] { "nativeCapture", "nativeCaptureKinds", "nativeVisualText",
++                                                                       "nativeCaptureSettleOptional" })
+                     .Concat(launch == null ? new string[0] : new[] { "nativeLaunch", "nativeWindowsApplicationLookup",
+                                                                       "nativeBackgroundApplicationReopen" })
                      .ToArray();
-             }
 diff --git a/tests/unit_tests/test_capture_settle_scope.py b/tests/unit_tests/test_capture_settle_scope.py
 new file mode 100644
-index 0000000..dd84856
+index 0000000..4aef4a9
 --- /dev/null
 +++ b/tests/unit_tests/test_capture_settle_scope.py
-@@ -0,0 +1,90 @@
+@@ -0,0 +1,103 @@
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
 +"""Keep the wait for recent input before a capture, unless one read asks to skip it."""
@@ -415,6 +427,19 @@ index 0000000..dd84856
 +
 +def test_waiting_is_the_default():
 +    assert settle_requested() is True
++
++
++def test_background_windows_read_cannot_bring_a_window_forward(monkeypatch):
++    from types import SimpleNamespace
++
++    import pytest
++    from computer_use import App, ComputerUseError
++    from computer_use.client import computer
++
++    monkeypatch.setattr(computer, "sys", SimpleNamespace(platform="win32"))
++    monkeypatch.setattr(computer, "global_input_allowed", lambda: False)
++    with pytest.raises(ComputerUseError, match="allow_foreground"):
++        asyncio.run(App._read(object(), allow_foreground=True))
 diff --git a/tests/unit_tests/test_click_observe_none.py b/tests/unit_tests/test_click_observe_none.py
 new file mode 100644
 index 0000000..611bdca

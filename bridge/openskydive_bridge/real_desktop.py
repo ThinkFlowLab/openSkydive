@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator, Mapping
 
 from . import driver_patches
+from .driver_options import background_input
 from .openjiuwen_shapes import AgentFailed
 from .real_agent import GATED_TOOL, NOT_INSTALLED, RESET_TOOL
 
@@ -53,5 +54,6 @@ class ComputerUseDesktop:
             except ModuleNotFoundError as error:
                 raise AgentFailed(NOT_INSTALLED) from error
             driver_patches.require()
-            self._connection = McpConnection(AgentConfig().mcp_config())
+            config = AgentConfig(allow_global_input=not background_input())
+            self._connection = McpConnection(config.mcp_config())
         return self._connection

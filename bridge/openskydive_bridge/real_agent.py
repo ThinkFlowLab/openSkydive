@@ -11,6 +11,7 @@ from typing import Any, Callable, Mapping
 from .agent_port import Authorize, OnEvent
 from .code_check import KNOWN, check
 from .code_loop import Cut, Worker, limited, reset_when_held
+from .driver_options import background_input
 from .model_config import (
     ANTHROPIC_CLIENT,
     DROP_OUTDATED_THINKING,
@@ -129,7 +130,8 @@ class RealAgent:
         # which makes it the only tool the authorize rail has to guard.
         # The agent's own wait for an idle desktop stays off: typing the task counts as input
         # to it, and nothing outside can end that wait. openSkydive pauses instead (hands_off.py).
-        return AgentConfig(pause_on_user_input=False, routing=RoutingConfig(enabled=False))
+        return AgentConfig(pause_on_user_input=False, routing=RoutingConfig(enabled=False),
+                           allow_global_input=not background_input(self._env))
 
     async def close(self) -> None:
         building = self._building

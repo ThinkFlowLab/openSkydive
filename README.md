@@ -231,6 +231,8 @@ scripts\build-exe.ps1 -Install
 ```
 
 `build-exe.ps1 -Install` builds the agent and the setup `.exe`, then installs it for the current user.
+If you already run the bridge from a source checkout, run `scripts\setup-agent.ps1` again after this driver
+upgrade to rebuild the Windows helper.
 `Set-ExecutionPolicy -Scope Process Bypass -Force` lets this PowerShell window run the script. SmartScreen warns
 on first run because the installer is unsigned. Choose More info → Run anyway.
 
@@ -286,6 +288,12 @@ Details for OpenAI Skydive are from OpenAI's [access guide](https://learn.chatgp
   [How sure is "asks first"?](#how-sure-is-asks-first)
 - **Stop and pause.** Esc Esc stops the task. Touching the mouse or keyboard just before the agent acts pauses
   it.
+- **Windows background input (preview).** Turn on **Settings → Privacy and safety → Use background input**
+  before starting a task. The agent can click or type in supported controls even when another window covers
+  them. Global mouse and keyboard input and repeated clicking are disabled. If a control requires the foreground,
+  the agent needs your help. Keep the window open and restored. Apps may bring themselves forward.
+  **Pause when I use the mouse or keyboard** still pauses the task if enabled. The background switch is
+  off by default and leaves your confirmation settings unchanged.
 - **Change course mid-task.** Type in the panel while it works ("not 30, make it 20") and press Enter: the agent
   reads it before its next step. Clicking and typing in the panel is using the mouse and keyboard, so the agent
   usually pauses meanwhile: press Resume once you have sent it. A question open then is withdrawn and asked again

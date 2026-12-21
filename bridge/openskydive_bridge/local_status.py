@@ -13,6 +13,7 @@ from typing import Mapping
 
 from . import screen_text
 from .agent_choice import AGENT_VARIABLE, CHOICE, CLASSIC, chosen
+from .driver_options import background_input
 from .locate_model import Unavailable, choose, cpu_named
 from .watch_area import USER_FOLDER, home_names, without_user_folders
 from .watch_click import input_watch
@@ -54,6 +55,8 @@ def watch_unavailable(env: Mapping[str, str], system: str, recognizes: bool, idl
     """Why ``watch_and_click`` is not offered where ``locate`` is, or None. ``recognizes``: the window's text can
     be read (the driver's own on macOS and Windows, ``screen_text`` on Linux); ``idle``: the desktop's idle time
     (``hands_off.desktop_idle``)."""
+    if background_input(env, system):
+        return "repeated clicks need global mouse input, disabled by background input"
     if system not in ("darwin", "win32") and not recognizes:
         why = screen_text.unavailable(system)
         return NO_TEXT + (f", and {why}" if system.startswith("linux") and why else "")

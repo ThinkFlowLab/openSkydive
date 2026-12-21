@@ -24,11 +24,11 @@ Default behaviour changed: where the helper's process comes from: the session's 
   environment; changes model code makes to os.environ no longer reach the helper) and the protocol are the same.
   The SDK used without the MCP session, and Windows, start the helper as before.
 Systems: macOS and Linux. Windows keeps starting the helper in the worker (handles, not descriptors; to follow).
-Driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (after patches 0001-0003)
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0003)
 Upstream: TODO
 Remove when: the pinned commit starts the helper outside the worker upstream.
 diff --git a/computer_use_engine/native/connection.py b/computer_use_engine/native/connection.py
-index 7465437..d37b864 100644
+index 15ad208..c25b347 100644
 --- a/computer_use_engine/native/connection.py
 +++ b/computer_use_engine/native/connection.py
 @@ -20,7 +20,7 @@ from pathlib import Path
@@ -39,8 +39,8 @@ index 7465437..d37b864 100644
 +from computer_use.native import driver_exec, helper_broker
  from computer_use.interaction.read.accessibility.frame import NativeReadFrame
  from computer_use.native.preview import get_preview_handler, read_previews
- from computer_use.paths import installed_backend_unavailable_reason, native_driver
-@@ -222,6 +222,8 @@ class Connection:
+ from computer_use.native.windows_process import start_windows_driver
+@@ -240,6 +240,8 @@ class Connection:
              raise local_failure(
                  "Window picker setup requires the macOS app bundle.", "unsupported_operation", "connection"
              )
@@ -49,9 +49,9 @@ index 7465437..d37b864 100644
          if bundle:
              from computer_use.native.macos_app import start_app
  
-@@ -295,6 +297,45 @@ class Connection:
-             self._track(read_previews(reader, preview))
-         self._track_child(child, command, provenance)
+@@ -327,6 +329,45 @@ class Connection:
+             self._input_guard = release_guard
+             watcher.add_done_callback(lambda _: release_guard())
  
 +    async def _start_brokered(self, driver, command, bundle, deadline):
 +        """Have the MCP session start the default helper (helper_broker), and use its pipes as the child's.
@@ -92,9 +92,9 @@ index 7465437..d37b864 100644
 +        self._track_child(child, command, provenance)
 +        return True
 +
-     def _track_child(self, child, command, provenance):
-         diagnostic(
-             dict(
+     def _bind_guard(self, method, params):
+         if self._input_guard is None or "nativeDeferredInputGuardV1" not in self.capabilities:
+             return
 diff --git a/computer_use_engine/native/helper_broker.py b/computer_use_engine/native/helper_broker.py
 new file mode 100644
 index 0000000..a7d6fdc
@@ -645,10 +645,10 @@ index 0000000..a7d6fdc
 +    finally:
 +        lines.close()
 diff --git a/computer_use_engine/native/macos_app.py b/computer_use_engine/native/macos_app.py
-index 948f488..03499d1 100644
+index 7010ade..c46c735 100644
 --- a/computer_use_engine/native/macos_app.py
 +++ b/computer_use_engine/native/macos_app.py
-@@ -114,6 +114,26 @@ class MacAppProcess:
+@@ -123,6 +123,26 @@ class MacAppProcess:
  async def start_app(bundle, *, lifetime_fd, picker_windows=None):
      """Hand the existing protocol pipes to a fresh Launch Services app instance."""
      loop = asyncio.get_running_loop()
@@ -675,7 +675,7 @@ index 948f488..03499d1 100644
      # Darwin Unix socket paths are limited to 103 bytes. Use a private directory
      # on a short path independent of the installation and TMPDIR.
      with (
-@@ -130,10 +150,6 @@ async def start_app(bundle, *, lifetime_fd, picker_windows=None):
+@@ -139,10 +159,6 @@ async def start_app(bundle, *, lifetime_fd, picker_windows=None):
          input_read, input_write = _pipe(app, host)
          output_read, output_write = _pipe(host, app)
          error_read, error_write = _pipe(host, app)
@@ -686,7 +686,7 @@ index 948f488..03499d1 100644
          arguments = ["--connect-stdio", endpoint]
          if picker_windows is not None:
              arguments.append("--capture-picker-only")
-@@ -163,6 +179,12 @@ async def start_app(bundle, *, lifetime_fd, picker_windows=None):
+@@ -172,6 +188,12 @@ async def start_app(bundle, *, lifetime_fd, picker_windows=None):
              if lifetime_fd >= 0:
                  files.append(lifetime_fd)
              socket.send_fds(peer, [b"J"], files)
@@ -699,18 +699,15 @@ index 948f488..03499d1 100644
          except BaseException:
              # Closing the broker and the pipes also lets a late app exit.
              if launcher.returncode is None:
-@@ -176,8 +198,7 @@ async def start_app(bundle, *, lifetime_fd, picker_windows=None):
+@@ -185,5 +207,4 @@ async def start_app(bundle, *, lifetime_fd, picker_windows=None):
              connection, _ = await asyncio.gather(accepted, exited, return_exceptions=True)
              if isinstance(connection, tuple):
                  connection[0].close()
 -        host.pop_all()  # The asyncio transports now own their end of each pipe.
 -        return MacAppProcess(launcher, pid, stdin, stdout, stderr)
 +        return launcher, pid, tuple(descriptors)
- 
- 
- def _own_child(pid):
 diff --git a/interface_adapter/mcp/session.py b/interface_adapter/mcp/session.py
-index 8f02b6e..36f28f3 100644
+index c572657..54dbb7d 100644
 --- a/interface_adapter/mcp/session.py
 +++ b/interface_adapter/mcp/session.py
 @@ -12,6 +12,7 @@ import sys
@@ -721,7 +718,7 @@ index 8f02b6e..36f28f3 100644
  from computer_use.native.preview import is_preview_event
  from computer_use.session.operations import env_milliseconds
  
-@@ -493,7 +494,12 @@ class ExecutionSession:
+@@ -503,7 +504,12 @@ class ExecutionSession:
              await self._wait_ready(worker)
              return
          parent_value, child_socket = socket.socketpair()
@@ -734,7 +731,7 @@ index 8f02b6e..36f28f3 100644
          try:
              child = await asyncio.create_subprocess_exec(
                  sys.executable,
-@@ -507,17 +513,20 @@ class ExecutionSession:
+@@ -517,17 +523,20 @@ class ExecutionSession:
                  stdin=asyncio.subprocess.DEVNULL,
                  stdout=asyncio.subprocess.DEVNULL,
                  stderr=asyncio.subprocess.PIPE,

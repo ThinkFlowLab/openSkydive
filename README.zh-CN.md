@@ -86,6 +86,7 @@ openSkydive 基于 openJiuwen 的 DeepAgent 和 [computer-use](https://github.co
 
 - **哪些内容会发出去？** 使用云端模型时，任务描述、相关窗口的截图和界面文字可能发送给所选服务商。第一次试用建议打开不含敏感信息的应用。[数据说明](README.md#what-leaves-your-computer)
 - **能否只操作一个应用？** 在 **Settings → Privacy and safety → Private mode** 选择已运行的应用。该模式限制操作范围，也不会把任务写入历史记录。共享应用内的信息仍可能发给模型，隔离能力有[明确边界](docs/private-mode.md)。
+- **Windows 能否在后台操作？** 在 **Settings → Privacy and safety → Use background input** 开启后台输入预览，默认关闭。目标窗口可以被遮挡，请勿最小化。支持的控件可以接收点击和文字输入，无法定向操作时需要人工接手。开启后禁用全局键鼠和连续点击工具。应用仍可能自行切到前台。确认设置保持不变，若开启 **Pause when I use the mouse or keyboard**，操作键鼠时任务仍会暂停。已有 Windows 源码环境需重新运行 `scripts\setup-agent.ps1` 更新驱动。
 - **能否先征得同意？** 默认的风险识别可能漏掉敏感操作。希望逐步确认时，打开 **Ask before every click or keystroke**。涉及发送、付款或删除时，请核对目标和内容。
 
 ## 常见问题

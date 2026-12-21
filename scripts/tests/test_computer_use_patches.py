@@ -31,8 +31,9 @@ def git(*args: str, cwd: Path) -> str:
 
 
 class TheRealPatches(unittest.TestCase):
-    def test_there_is_at_least_the_swift_patch(self):
-        self.assertIn("0001-swift-6.3-memberwise-init.patch", [p.name for p in cup.patches()])
+    def test_the_driver_includes_the_worker_cleanup_patch(self):
+        # The bridge requires its leftover.py marker before opening a real connection.
+        self.assertIn("0003-end-what-a-call-leaves-running.patch", [p.name for p in cup.patches()])
 
     def test_each_patch_says_what_it_is_for_and_when_it_goes(self):
         for patch in cup.patches():

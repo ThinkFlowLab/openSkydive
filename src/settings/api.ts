@@ -20,6 +20,8 @@ export interface Settings {
   confirmAll: boolean;
   /** Pause before a click or keystroke when you have just used the mouse or keyboard. */
   pauseOnInput: boolean;
+  /** Windows only. Send input directly to supported app controls. */
+  backgroundInput: boolean;
   /** The agent sees and acts only in `privateApp`, and nothing is written to History. */
   privateMode: boolean;
   /** The app Private mode shares, as computer-use names it; `null` until one is picked. */
