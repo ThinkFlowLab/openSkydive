@@ -41,7 +41,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping
 
-from . import live_qwen, preamble
+from . import code_loop, live_qwen, preamble
 from .element_labels import ElementLabels
 from .gate import needs_confirmation
 
@@ -513,15 +513,21 @@ def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = 
 # (code_loop.clicks_repeatedly): "9", "9" on a calculator, two clicks at one point, Space twice. Such a repeat starts the
 # next call, and the call before it ends with a read (_reads_between).
 _ELEMENT_CLICK = re.compile(r"^app\.element\((\d+)\)\.click\(")
-_REPEATABLE = ("app.click(", "app.press_key(")
+_KEY = re.compile(r"^app\.press_key\(\"([^\"]*)\"\)")
 
 
 def _target(act: str) -> str | None:
-    """What a repeat of this action would hit again: an element's number, or the whole pointer click or key press."""
+    """What a repeat of this action would hit again, as code_loop counts repeats: an element's number, the whole
+    pointer click, or Enter, Return or Space (other keys, such as Down twice, may repeat in one call)."""
     hit = _ELEMENT_CLICK.match(act)
     if hit is not None:
         return "element " + hit.group(1)
-    return act.strip() if act.startswith(_REPEATABLE) else None
+    if act.startswith("app.click("):
+        return act.strip()
+    key = _KEY.match(act)
+    if key is not None and key.group(1).strip().lower() in code_loop._TRIGGER_KEYS:
+        return act.strip()
+    return None
 
 
 _HEAD = re.compile(r"^app = computer\.app\((\d+)\)\n")

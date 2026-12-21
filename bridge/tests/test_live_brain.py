@@ -1144,3 +1144,4 @@ def test_two_clicks_at_one_point_or_one_key_twice_go_in_calls_of_their_own():
     assert [c.count("app.click(at=") for c in codes] == [1, 1]
     assert not any(clicks_repeatedly(c) for c in codes)
     assert live_brain._target('app.press_key("space")') == 'app.press_key("space")'
+    assert live_brain._target('app.press_key("Down")') is None  # code_loop lets other keys repeat in one call
