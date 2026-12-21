@@ -542,7 +542,7 @@ describe("cloud voice", () => {
     expect(last().liveVoice.provider).toBe("qwen");
   });
 
-  it("treats GPT-Live (openai) as a full ear: pictures, answers, and spoken tasks and changes are taken", () => {
+  it("treats GPT Realtime (openai) as a full ear: pictures, answers, and spoken tasks and changes are taken", () => {
     controller.handle({ type: "toggleLiveVoice", provider: "openai", screen: true, screenIdle: true, continuous: true });
     expect(transport.sent.at(-1)).toEqual({
       type: "set_live_voice", on: true, voice_provider: "openai", voice_screen: true, voice_screen_idle: true, voice_answers: true,
@@ -714,7 +714,7 @@ describe("cloud voice", () => {
       expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "openai", voice_answers: true });
     });
 
-    it("answers the open question through GPT-Live (openai) as through Qwen", () => {
+    it("answers the open question through GPT Realtime (openai) as through Qwen", () => {
       approvals(true);
       start();
       transport.deliver({ type: "live_voice", voice_provider: "openai", on: true, connected: true, spent_usd: 0, reason: "" });

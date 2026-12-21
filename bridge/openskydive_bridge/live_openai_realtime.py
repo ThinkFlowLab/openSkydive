@@ -1,4 +1,4 @@
-"""``LiveBackend`` on the OpenAI Realtime API (WebSocket), shown to the user as "GPT-Live": the cloud voice ear
+"""``LiveBackend`` on the OpenAI Realtime API (WebSocket), shown to the user as "GPT Realtime": the cloud voice ear
 under the same rule as Qwen and Gemini (``live_qwen.TaskRules``).
 
 GPT-Live-1.2 itself is offered only on the continuous WebRTC session API (``live_openai``, the conversation

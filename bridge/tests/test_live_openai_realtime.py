@@ -1,4 +1,4 @@
-"""Offline checks for the GPT-Live ear (OpenAI Realtime) under the voice rules: calls wait for the user's words, the
+"""Offline checks for the GPT Realtime ear (OpenAI) under the voice rules: calls wait for the user's words, the
 task state picks the tools, tool results are silent. No test here reaches the network."""
 import asyncio
 import base64

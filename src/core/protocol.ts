@@ -147,7 +147,7 @@ export type AgentCommand =
       voice_screen?: boolean;
       /** Share the entire screen while no task runs. */
       voice_screen_idle?: boolean;
-      /** "Approve confirmations by voice" is on in Settings (Qwen, Gemini and GPT-Live). */
+      /** "Approve confirmations by voice" is on in Settings (Qwen, Gemini and GPT Realtime). */
       voice_answers?: boolean;
     } & (
       | { voice_provider?: VoiceEar; voice_continuous?: never }

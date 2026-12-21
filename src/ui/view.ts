@@ -859,7 +859,7 @@ class Panel {
     this.cloudSwitch = el("button", { type: "button", class: "btn cloud-switch", "data-part": "cloud-switch" }, ["Cloud voice"]);
     this.cloudProvider = el("select", { "aria-label": "Cloud voice provider", "data-part": "cloud-provider" }, [
       el("option", { value: "gemini" }, ["Gemini"]), el("option", { value: "qwen", title: "Requires speech. Silent screen tasks are unavailable." }, ["Qwen · voice"]),
-      el("option", { value: "openai" }, ["GPT-Live"]),
+      el("option", { value: "openai" }, ["GPT Realtime"]),
       el("option", { value: "gpt-live" }, ["GPT-Live-1.2 · Preview"]),
     ]);
     this.cloudContinuous = el("input", { type: "checkbox", "data-part": "cloud-continuous" });
