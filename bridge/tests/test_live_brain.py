@@ -1092,3 +1092,14 @@ def test_a_hint_about_another_window_does_not_change_the_window_points_name():
     history += result("c1", "Window 2 was observed earlier and is absent now.\nWindow 1: \"Calculator\", App: \"x\"",
                       pic)
     assert "window=1)" in ask(b, history).calls[0]["args"]["code"]
+
+
+def test_the_brains_own_titles_follow_a_chinese_request():
+    pic = png(100, 100)
+    b = brain([[act(1, "look", app=1)], [act(2, "wait", app=1, seconds=1)]])
+    history = [SYSTEM, {"role": "user", "content": "打开计算器算一二三四乘五六七八"}]
+    assert ask(b, history).calls[0]["args"]["title"] == "查看窗口"
+    assert ask(b, history + result("c1", "w", pic)).calls[0]["args"]["title"] == "等待应用"
+    english = brain([[act(1, "apps")]])
+    assert ask(english, [SYSTEM, {"role": "user", "content": "Open the calculator"}]).calls[0]["args"]["title"] \
+        == "List the running apps"

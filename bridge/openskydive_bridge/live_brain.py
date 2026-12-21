@@ -440,6 +440,20 @@ READ = _read()
 AFTER = _after()
 
 
+# The brain's own step titles (the model writes its own in the request's language): in Chinese for a Chinese request,
+# as the overlay shows them. None of them is a step the gate asks about.
+OWN_TITLES_ZH = {"List the running apps": "列出正在运行的应用", "Look at the window": "查看窗口",
+                 "Wait for the app": "等待应用"}
+_CJK = re.compile(r"[\u4e00-\u9fff]")
+
+
+def in_language(args: dict, chinese: bool) -> dict:
+    """A translated call's arguments with the brain's own title in Chinese when the request is."""
+    if chinese and args.get("title") in OWN_TITLES_ZH:
+        return {**args, "title": OWN_TITLES_ZH[args["title"]]}
+    return args
+
+
 def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = True, window: int = 0) -> dict:
     """An action as the agent's ``computer_use`` arguments: one app by reference, the model's title, aimed at an
     element or at pixels of ``size`` (that app's latest picture), and a read of the window to end with (not for an
@@ -801,6 +815,7 @@ class LiveBrain:
         self._args: dict[str, dict] = {}  # call id -> the model's action arguments, for the record
         self._said: list[str] = []
         self._sizes: dict[int, tuple[int, int]] = {}  # app number -> its latest whole picture's size
+        self._chinese = False  # whether the request is in Chinese: the brain's own titles follow it
         self._windows: dict[int, int] = {}  # app number -> the window number its latest read named
         self._acting: dict[str, int] = {}  # call id -> the app it acts on
         self._pictures = 0
@@ -949,6 +964,9 @@ class LiveBrain:
         if COMPUTER_USE not in tool_names(tools):
             raise RuntimeError("the brain needs the agent's computer_use tool")
         rest = _task_messages(messages)
+        request = next((m for m in rest if m.get("role") == "user" and not _picture_message(m)), None)
+        if request is not None:
+            self._chinese = bool(_CJK.search(text_of(parts_of(request.get("content")))))
         prints = [fingerprint(m) for m in rest]
         signature = tool_names(tools)
         handed = self._hand_out(rest, prints, signature)
@@ -1035,7 +1053,7 @@ class LiveBrain:
         self._args[call_id] = args
         if "app" in args:
             self._acting[call_id] = args["app"]
-        return {"id": call_id, "name": COMPUTER_USE, "args": translate(name, args, None)}
+        return {"id": call_id, "name": COMPUTER_USE, "args": in_language(translate(name, args, None), self._chinese)}
 
     async def _open_with(self, signature: tuple, users: list[dict], prints: list[str]) -> None:
         self._clean = False
@@ -1155,8 +1173,9 @@ class LiveBrain:
                     continue
                 try:
                     calls.append({"id": c["id"], "name": COMPUTER_USE,
-                                  "args": translate(c["name"], c["args"], self._sizes.get(app),
-                                                    read=i == len(group) - 1, window=self._windows.get(app, 0))})
+                                  "args": in_language(translate(c["name"], c["args"], self._sizes.get(app),
+                                                                read=i == len(group) - 1,
+                                                                window=self._windows.get(app, 0)), self._chinese)})
                 except Refused as why:
                     refusals.append((c, str(why)))
             if not refusals and calls:
