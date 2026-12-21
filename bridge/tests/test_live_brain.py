@@ -796,6 +796,33 @@ def test_after_a_driver_reset_the_apps_are_listed_and_looked_at_before_anything_
     assert ("output", "c3", live_brain.RELOOKED) in sent()
 
 
+def test_after_a_reset_the_models_own_apps_list_does_not_end_the_look_it_still_needs():
+    # Package H, 2026-12-21: a voice hold reset the worker; the model listed the apps itself, which cleared the
+    # pending look, then waited on window 0 (expired again), listed again... 37 apps calls in one inbox run.
+    pic = png(100, 100)
+    expired = ("Note: the computer_use worker was reset before this call (after a pause, a "
+               "stop or the end of a task).\n\nComputerUseError: window reference is unknown or belongs to an expired "
+               "session | Effect: none")
+    b = brain([[act(1, "look", app=1)], [act(2, "wait", app=1, seconds=2)], [act(3, "apps")],
+               [act(4, "wait", app=1, seconds=2)], [act(5, "click", app=1, title="Press C", element=9)]])
+    history = [SYSTEM, {"role": "user", "content": "Go"}]
+    ask(b, history)
+    history += result("c1", "w", pic)
+    ask(b, history)
+    history += result("c2", expired)
+    listed = ask(b, history).calls[0]
+    assert listed["id"] == "c3"  # the model's own apps list runs
+    history += result("c3", "[app=1 'gnome-calculator' (running) · 1 windows]")
+    nxt = ask(b, history).calls[0]
+    assert nxt["id"] != "c4" and ("output", "c4", live_brain.RELOOKED) in sent()  # not another blind wait
+    while nxt["args"]["code"] == "print(computer.list_apps())":
+        history += result(nxt["id"], "[app=1 'gnome-calculator' (running) · 1 windows]")
+        nxt = ask(b, history).calls[0]
+    assert nxt["args"]["code"] == "app = computer.app(1)\napp.read(view=\"both\")"
+    history += result(nxt["id"], "Window 0", pic)
+    assert ask(b, history).calls[0]["id"] == "c5"
+
+
 def test_the_same_actions_giving_the_same_picture_twice_are_said_and_not_run_a_third_time_before_a_look():
     pic, other = png(100, 100), png(100, 101)
     press = lambda i: steps(i, 1, {"do": "click", "title": "1", "element": 1}, {"do": "click", "title": "+", "element": 2})

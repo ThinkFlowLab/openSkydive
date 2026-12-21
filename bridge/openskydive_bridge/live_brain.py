@@ -213,7 +213,7 @@ GIVEN = {"apps": "The running apps (listed for you):",
 FUSE_MOST = 4
 # A driver whose worker was reset forgets its app and window references: the brain lists the apps and looks again.
 _EXPIRED = re.compile(r"expired session|worker was reset", re.I)
-RELOOKED = ("Not run: the driver was reset (a call ran too long) and its app and window references expired. The apps "
+RELOOKED = ("Not run: the driver was reset (a pause, or a call that ran too long) and its app and window references expired. The apps "
             "and a new look follow; decide from that picture what is done and what remains.")
 SAME_AGAIN = ("This picture is the same as the one these same actions gave before: repeating them does the same "
               "again. Do it another way (another target, an element number, fewer actions at a time). They are not "
@@ -977,7 +977,10 @@ class LiveBrain:
                 self._queue, self._handed = own[1:], own[0]["id"]
                 self._note({"relook": app})
                 return Reply(calls=own[:1], usd=reply.usd)
-            self._relook = None
+            if any(c["name"] == "look" for c in acting):
+                # Only a look ends it: the model's own apps list alone left the next action aiming at window
+                # references the reset made stale (a voice hold's reset, then apps, wait, apps, wait... 37 times).
+                self._relook = None
             # A group: the actions in order, up to the first that may change the picture; finish waits for it.
             # A step the gate may ask about runs on its own, aimed at the newest picture: first in a group, or not yet.
             group: list[dict] = []
