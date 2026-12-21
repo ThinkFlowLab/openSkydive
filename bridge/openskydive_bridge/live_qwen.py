@@ -185,6 +185,14 @@ class QwenLive:
         if self.emit:
             await self.emit(LiveEvent("closed", reason=reason))
 
+    async def _say_heard(self, turn) -> None:
+        """A sentence's final transcript; an empty one is the positive word that there was no speech in it (P0,
+        2026-12-21: a sentence with no words lets a task go on only on such evidence)."""
+        if turn.transcript.strip():
+            await self.emit(LiveEvent("heard", text=turn.transcript))
+        else:
+            await self.emit(LiveEvent("progress", text="no_speech"))
+
     async def receive(self, event):
         kind = event["type"]
         if kind == "error":
@@ -210,7 +218,7 @@ class QwenLive:
             if target and not target.interrupted and target.transcript is None:
                 target.transcript = event["transcript"]
                 if target is turn:
-                    await self.emit(LiveEvent("heard", text=target.transcript))
+                    await self._say_heard(target)
                     await self._finish_steer(turn)
         elif kind == "response.created":
             if turn.response:
@@ -234,7 +242,7 @@ class QwenLive:
             if self.emit and self.pending:
                 following = self.pending[0]
                 if not following.interrupted and following.transcript is not None:
-                    await self.emit(LiveEvent("heard", text=following.transcript))
+                    await self._say_heard(following)
             if self.emit and turn.continue_after and not turn.interrupted and not self.speaking and not self.pending:
                 await self._continue()
         elif turn.response and event.get("response_id") == turn.response and not turn.interrupted:

@@ -842,3 +842,29 @@ async def test_a_burst_of_speech_and_a_picture_never_waits_on_the_network(monkey
                   "OPENSKYDIVE_QWEN_URL": "ws://127.0.0.1:18611/api-ws/v1/realtime?model=m"})
     await q._connect()
     assert seen["write_limit"] >= 5 * 150_000
+
+
+@pytest.mark.parametrize("final_empty", [True, False])
+async def test_qwen_a_final_empty_transcript_is_no_speech_and_a_missing_one_holds(final_empty):
+    # P0 refinement (2026-12-21): a sentence with no words lets the task go on only on the ear's positive word that
+    # there was no speech: Qwen's final transcript of the item, empty. No transcript at all is a lost command.
+    from .test_live_voice import App, SLOW, Steerable
+    agent = Steerable([("Reading", "app.read()")] * 30, step_delay=SLOW)
+    app = App(agent)
+    q = Offline({"DASHSCOPE_REGION": "cn-beijing"})
+    app.live.providers = {"qwen": lambda: q}
+    try:
+        await app.voice_on(voice_provider="qwen")
+        await app.start()
+        await app.speak()
+        await q.receive(dict(type="input_audio_buffer.committed", item_id="a"))
+        if final_empty:
+            await q.receive(dict(type="conversation.item.input_audio_transcription.completed", item_id="a",
+                                 transcript=""))
+        await q.receive(dict(type="response.created", response=dict(id="r")))
+        await q.receive(dict(type="response.done", response=dict(id="r", usage=dict(input_tokens=2, output_tokens=1))))
+        await asyncio.sleep(0.02)
+        paused = app.session._arbiter.paused and app.session._arbiter.holder == "voice"
+        assert paused is (not final_empty)
+    finally:
+        await app.session.close()

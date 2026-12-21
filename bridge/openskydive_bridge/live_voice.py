@@ -460,6 +460,7 @@ class _Turn:
     keep_hold: bool = False  # it may have been a holding word, misheard: nothing done keeps the task paused
     answer_note: str = ""  # what came of the spoken answer to the question on screen (``_decide``)
     cut: bool = False  # a holding word was heard while it was said: the run was paused there and then
+    no_speech: bool = False  # the ear said it found no speech in it (``progress`` "no_speech"): a noise
     handled: bool = False  # decided here (a control, or a backchannel / "继续" letting a soft hold go)
     began: float = 0.0  # this machine's clock at its speech start and end
     ended: float = 0.0
@@ -1776,6 +1777,11 @@ class LiveVoice:
                     if turn is not None:
                         turn.committed = now
                         self._mark("live_committed", turn=turn.n, slow=turn.slow)
+                elif event.text == "no_speech":
+                    # The ear's positive word that the oldest unanswered sentence had no speech in it (Gemini: no
+                    # ACTIVITY_START; Qwen: its final transcript, empty): with no words it lets a task go on.
+                    if self._pending:
+                        self._pending[0].no_speech = True
                 elif self._turn is not None:
                     self._turn.progress = now
             case "call":
@@ -2094,9 +2100,12 @@ class LiveVoice:
         if turn.intents:  # every one of them done: one done does not deliver another (review of the P0 fix)
             return all(i in turn.done for i in turn.intents)
         heard = " ".join(turn.heard).strip()
-        # No words: a short noise lets go only if its audio never left this machine; the model heard a sentence
-        # sent on, and its words may be what did not come back (review of the P0 fix).
-        return _backchannel(heard) if heard else turn.local and turn.ended - turn.began < NOISE_UNDER_S
+        # No words: it lets go only on positive evidence of no speech: the ear said so (``no_speech``), or a short
+        # noise never left this machine. "No transcript arrived (yet)" is a lost command (turn 18, a late Qwen
+        # transcript): it holds (P0 review and refinement, 2026-12-21).
+        if heard:
+            return _backchannel(heard)
+        return turn.no_speech or (turn.local and turn.ended - turn.began < NOISE_UNDER_S)
 
     def _stop_after(self, turn: "_Turn") -> bool:
         """Whether a later sentence said, or may have said, pause or stop: one that ended, or one heard but not yet

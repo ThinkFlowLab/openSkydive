@@ -194,3 +194,40 @@ async def test_only_a_short_noise_that_never_left_this_machine_lets_the_task_go_
     turn.local, turn.ended = True, 11.5
     assert not app.live._handled(turn)  # long: a lost command, not a cough
     await app.session.close()
+
+
+# --- no words: released only on the ear's positive word that there was no speech -------------------------------
+async def _no_words_sentence(app, *events):
+    await app.voice_on()
+    await app.start()
+    await app.live.speech_start()
+    await app.live.audio(b"\0" * 3200)
+    await app.live.speech_end()
+    await app.backend.says(*events, LiveEvent("turn_done"))
+    await asyncio.sleep(0.02)
+
+
+async def test_gemini_a_sentence_the_ear_found_no_speech_in_lets_the_task_go_on():
+    # Gemini: no ACTIVITY_START for it, ended in its place with no reply (the ear's "no_speech").
+    app = running()
+    await _no_words_sentence(app, LiveEvent("progress", text="no_speech"))
+    assert holder(app) is None and not app.of("voice_alert")
+    await app.session.close()
+
+
+async def test_gemini_a_sentence_whose_words_did_not_come_keeps_the_task_paused():
+    app = running()
+    await _no_words_sentence(app)  # only "no transcript arrived": the lost-command case (turn 18)
+    paused_and_told(app)
+    await app.session.close()
+
+
+async def test_a_no_speech_word_does_not_release_a_sentence_with_words():
+    app = running()
+    await app.voice_on()
+    await app.start()
+    await app.speak("改成发给李四")
+    await app.backend.says(LiveEvent("progress", text="no_speech"), LiveEvent("turn_done"))
+    await asyncio.sleep(0.02)
+    paused_and_told(app)
+    await app.session.close()
