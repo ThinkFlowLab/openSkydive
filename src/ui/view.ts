@@ -16,7 +16,7 @@ import {
   type Steering,
 } from "../core/overlayState";
 import type { Intent } from "../core/intent";
-import { isPreviewDataUrl, type Mode } from "../core/protocol";
+import { isPreviewDataUrl, isVoiceEar, type Mode } from "../core/protocol";
 import { NO_KEY_LABELS, type KeyLabels } from "../core/shortcuts";
 import { blocksDictation, VOICE_UNAVAILABLE, type VoiceInfo } from "./voice";
 
@@ -582,7 +582,9 @@ export function cloudLine(state: OverlayState): string {
   const spent = `$${liveVoice.spentUsd.toFixed(2)} so far`;
   const where = liveVoice.provider === "qwen"
     ? "your microphone is on. Speech goes to Qwen, billed to your DashScope key"
-    : "your microphone is on. Speech goes to Gemini, billed to your Gemini key";
+    : liveVoice.provider === "openai"
+      ? "your microphone is on. Speech goes to OpenAI, billed to your OpenAI key"
+      : "your microphone is on. Speech goes to Gemini, billed to your Gemini key";
   return `${CLOUD_ON}: ${where}, ${spent}.${liveVoice.note === "" ? "" : ` ${liveVoice.note}`}`;
 }
 
@@ -853,6 +855,7 @@ class Panel {
     this.cloudSwitch = el("button", { type: "button", class: "btn cloud-switch", "data-part": "cloud-switch" }, ["Cloud voice"]);
     this.cloudProvider = el("select", { "aria-label": "Cloud voice provider", "data-part": "cloud-provider" }, [
       el("option", { value: "gemini" }, ["Gemini"]), el("option", { value: "qwen", title: "Requires speech. Silent screen tasks are unavailable." }, ["Qwen · voice"]),
+      el("option", { value: "openai" }, ["GPT-Live"]),
       el("option", { value: "gpt-live" }, ["GPT-Live-1.2 · Preview"]),
     ]);
     this.cloudContinuous = el("input", { type: "checkbox", "data-part": "cloud-continuous" });
@@ -888,7 +891,7 @@ class Panel {
     this.cloudSwitch.addEventListener("click", () => {
       const provider = this.cloudProvider.value;
       if (this.last?.liveVoice.on || this.last?.liveVoice.opening) return emit({ type: "toggleLiveVoice" });
-      if (provider !== "gpt-live" && provider !== "qwen" && provider !== "gemini") return;
+      if (provider !== "gpt-live" && !isVoiceEar(provider)) return;
       emit({
         type: "toggleLiveVoice", provider, screen: taskBox.checked, screenIdle: idleBox.checked,
         ...(provider === "gpt-live" ? { continuous: this.cloudContinuous.checked } : {}),
@@ -1024,23 +1027,23 @@ class Panel {
     if (!shared || (active && provider && provider !== this.cloudProvider.value)) this.resetCloudPermissions();
     if (active && provider) this.cloudProvider.value = provider;
     const gpt = this.cloudProvider.value === "gpt-live";
-    const qwen = this.cloudProvider.value === "qwen";
+    const ear = { qwen: "Qwen", openai: "OpenAI" }[this.cloudProvider.value] ?? "Gemini";
     const fixed = active || !shared || isRunning(state.phase);
     this.cloudProvider.disabled = fixed;
     this.cloudContinuous.disabled = this.cloudScreenTask.disabled = this.cloudScreenIdle.disabled = fixed;
     // The person can always stop a session, even when the permissions have just been cleared.
     this.cloudSwitch.disabled = !active && (fixed || (gpt && !this.cloudContinuous.checked));
     setAttr(this.cloudSwitch, "aria-pressed", String(on));
-    const title = gpt ? "Continuously send microphone audio to OpenAI" : `Use your microphone and send speech to ${qwen ? "Qwen" : "Gemini"}`;
+    const title = gpt ? "Continuously send microphone audio to OpenAI" : `Use your microphone and send speech to ${ear}`;
     setAttr(this.cloudSwitch, "title", opening ? "Cancel cloud voice" : on ? "Turn off cloud voice" : shared ? title : CLOUD_PRIVATE);
     setShown(this.cloudScreen, shared);
     setShown(this.cloudPreview, gpt);
     setText(this.cloudTaskHint, gpt
       ? "While a task runs, send OpenAI up to 1 frame per second of the task’s window."
-      : `With each sentence you say while a task runs, one small picture of the task's window goes to ${qwen ? "Qwen" : "Gemini"}.`);
+      : `With each sentence you say while a task runs, one small picture of the task's window goes to ${ear}.`);
     setText(this.cloudIdleHint, gpt
       ? "While no task runs, send OpenAI up to 1 frame per second of your whole screen."
-      : `With each sentence you say while no task runs, one picture of your whole screen goes to ${qwen ? "Qwen" : "Gemini"}.`);
+      : `With each sentence you say while no task runs, one picture of your whole screen goes to ${ear}.`);
     const cloud = cloudLine(state);
     setText(this.cloudNote, cloud);
     setAttr(this.cloudNote, "data-on", String(on));

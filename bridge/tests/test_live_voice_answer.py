@@ -262,3 +262,13 @@ async def test_a_bare_yes_word_answers_the_card_and_is_never_held(said):
     assert app.session._arbiter.holder != "voice" and not app.session._arbiter.paused
     await until(app, "done")
     await app.session.close()
+
+
+async def test_the_gpt_live_ear_gets_the_switches_as_gemini_does():
+    app = App(FakeAgent([SEND]))
+    app.live.providers = {"openai": app.live._factory}
+    await app.send("set_live_voice", on=True, voice_provider="openai", voice_answers=True, voice_screen=True,
+                   voice_screen_idle=True)
+    assert app.live.on and app.live.provider == "openai" and app.live.answers is True
+    assert app.session._voice_screen and app.session._voice_screen_idle
+    await app.session.close()
