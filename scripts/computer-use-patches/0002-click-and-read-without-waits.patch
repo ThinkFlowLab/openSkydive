@@ -14,6 +14,7 @@ What: two options for a caller that reads the window itself, both off by default
 Default behaviour changed: no. Only explicit foreground preparation in a restricted Windows worker is refused.
 Systems: Python engine (all three) and the Windows C# helper. openSkydive passes both on Windows only
   (watch_click.QUICK_CLICK, watch_area.QUICK_CHECK); the Authorizer refuses them in the model's code.
+Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
 Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (scripts/computer-use.ref).
 Upstream: issue/PR: TODO (to be offered upstream by the maintainer). The upstream version may also document both
   options in interface_adapter/mcp/instructions.py; that hunk is left out here, so that the model is not taught
@@ -27,10 +28,10 @@ Checked on the previous driver (8f79c0b): Windows Server 2025, A100 (12-18): the
   app path, fast model: 151/min, 0 misses (47 before).
 
 diff --git a/computer_use_engine/client/computer.py b/computer_use_engine/client/computer.py
-index c641ac0..6608433 100644
+index c641ac0..630e4f8 100644
 --- a/computer_use_engine/client/computer.py
 +++ b/computer_use_engine/client/computer.py
-@@ -33,11 +33,12 @@ from computer_use.interaction.agent.requests import (
+@@ -33,10 +33,11 @@ from computer_use.interaction.agent.requests import (
      UIPointer,
  )
  from computer_use.interaction.requests import ComputerInput
@@ -43,7 +44,6 @@ index c641ac0..6608433 100644
 +from computer_use.session.capture_options import settle_scope, visual_text_scope
  from computer_use.session.events import drag_result_completed
  from computer_use.session.operations import operation
- from computer_use.session.results import displayed_read
 @@ -242,14 +243,21 @@ class Computer:
          return operation(lambda: self._controller.run(ObserveDesktop(view, full)))
  
@@ -84,16 +84,11 @@ index c641ac0..6608433 100644
  class DragGesture:
      """One bounded global or window-directed left-button pair; observation remains available."""
  
-@@ -685,7 +701,7 @@ class App:
-     @displayed_read
-     @synchronous
+@@ -687,2 +703,3 @@ class App:
      async def read(self, *, view="tree", full=False, menu_path=None, allow_foreground=False, window=None,
--                   visual="never"):
-+                   visual="never", settle="default"):
-         """Display and return the app or window observation, with optional visual references.
- 
-         Foreground preparation is available on Windows.
-@@ -696,12 +712,18 @@ class App:
++                   settle="default",
+                    visual="never"):
+@@ -696,12 +713,18 @@ class App:
          both-capture with or without OCR so MCP publishes a single image.
          Image-only ``auto`` stays off-like (no tree was requested).
          ``visual="always"`` forces OCR.
@@ -115,7 +110,7 @@ index c641ac0..6608433 100644
  
      async def _read(self, *, view="tree", full=False, menu_path=None, allow_foreground=False, window=None,
                      visual="never"):
-@@ -710,6 +732,8 @@ class App:
+@@ -710,6 +733,8 @@ class App:
          parameters.view(view, full, menu_path)
          if allow_foreground is not True and allow_foreground is not False:
              raise local_failure("allow_foreground must be a boolean")
@@ -160,19 +155,16 @@ index 576bb54..c35754a 100644
          related_owner = owner if strict_window else getattr(owner, "_app", owner)
          view = "tree"
 diff --git a/computer_use_engine/native/transport.py b/computer_use_engine/native/transport.py
-index 620aecb..81bc8b7 100644
+index 620aecb..7095f13 100644
 --- a/computer_use_engine/native/transport.py
 +++ b/computer_use_engine/native/transport.py
-@@ -51,7 +51,7 @@ from computer_use.native.queries import NativeNodeQuery, reading_write_result, r
+@@ -51,4 +51,5 @@ from computer_use.native.queries import NativeNodeQuery, reading_write_result, r
  from computer_use.protocol.captures import capture_metadata
  from computer_use.protocol.primitives import utf16_length
  from computer_use.protocol.records import relation_end, relation_slots
--from computer_use.session.capture_options import visual_text_requested
-+from computer_use.session.capture_options import settle_requested, visual_text_requested
- from computer_use.session.operations import application_activity_scope, current_operation_budget
- 
- if TYPE_CHECKING:
-@@ -1231,6 +1231,9 @@ class ConnectionPort:
++from computer_use.session.capture_options import settle_requested
+ from computer_use.session.capture_options import visual_text_requested
+@@ -1231,6 +1232,9 @@ class ConnectionPort:
              # OCR evidence is collected only for a read that asked for it. A
              # driver without this capability keeps its existing capture cost.
              parameters["visualText"] = True
@@ -318,19 +310,15 @@ index 01d59bb..ffe26ff 100644
  
      internal interface INativeReadEventBackend : IDisposable
 diff --git a/os_adapter/windows/Sources/Runtime/NativeRuntime.cs b/os_adapter/windows/Sources/Runtime/NativeRuntime.cs
-index a9a41b9..53a4d79 100644
+index a9a41b9..304867b 100644
 --- a/os_adapter/windows/Sources/Runtime/NativeRuntime.cs
 +++ b/os_adapter/windows/Sources/Runtime/NativeRuntime.cs
-@@ -42,7 +42,8 @@ namespace ComputerUse.Windows
+@@ -42,4 +42,5 @@ namespace ComputerUse.Windows
                  return ReadCapabilities.Concat(writer == null ? new string[0] : writer.Capabilities)
                      .Concat(reader is INativeReadEventBackend ? new[] { "nativeReadEvents" } : new string[0])
                      .Concat(reader is INativeReadPreparation ? new[] { "nativeObservationPreparation" } : new string[0])
--                    .Concat(capture == null ? new string[0] : new[] { "nativeCapture", "nativeCaptureKinds", "nativeVisualText" })
-+                    .Concat(capture == null ? new string[0] : new[] { "nativeCapture", "nativeCaptureKinds", "nativeVisualText",
-+                                                                       "nativeCaptureSettleOptional" })
-                     .Concat(launch == null ? new string[0] : new[] { "nativeLaunch", "nativeWindowsApplicationLookup",
-                                                                       "nativeBackgroundApplicationReopen" })
-                     .ToArray();
++                    .Concat(capture == null ? new string[0] : new[] { "nativeCaptureSettleOptional" })
+                     .Concat(capture == null ? new string[0] : new[] { "nativeCapture", "nativeCaptureKinds", "nativeVisualText" })
 diff --git a/tests/native/windows/HeldDragTests.cs b/tests/native/windows/HeldDragTests.cs
 index c496861..d876b1c 100644
 --- a/tests/native/windows/HeldDragTests.cs

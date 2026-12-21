@@ -1,6 +1,11 @@
 # Patches to the computer-use driver
 
-openSkydive runs the openJiuwen computer-use commit pinned in `scripts/computer-use.ref`. When that commit needs a
+Run `python3 scripts/computer_use_patches.py ref` from the repository root to see the computer-use
+commit for this platform. Windows and macOS use `ref` in `scripts/computer-use.ref`. Linux setup, builds
+and CI use `linux_ref` until the [desktop demos](../../qa/demo/README.md) have been recorded with the new
+prompts and tool descriptions. Keep each patch compatible with both commits and list both in its note.
+
+When a pinned commit needs a
 change that upstream does not have yet, the change lives here as a patch, and is offered upstream too.
 
 Every setup and runtime build applies the `*.patch` files here in name order, with `git apply`, through

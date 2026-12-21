@@ -10,7 +10,7 @@ export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
 # The computer-use commit openSkydive is tested with, and its repository: scripts/computer-use.ref.
 cu_value() { sed -n "s/^$1=//p" "$ROOT/scripts/computer-use.ref"; }
 CU_REPO="$(cu_value repo)"
-CU_REF="$(cu_value ref)"
+CU_REF="$(python3 "$ROOT/scripts/computer_use_patches.py" ref)"
 BUILD="$ROOT/build"
 CU_DIR="$BUILD/computer-use"
 RUNTIME="$BUILD/runtime"

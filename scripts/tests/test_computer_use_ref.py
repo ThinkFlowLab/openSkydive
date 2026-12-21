@@ -4,6 +4,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -30,6 +31,7 @@ class OneDefinition(unittest.TestCase):
         values = ref_values()
         self.assertEqual(values["repo"], "https://github.com/openJiuwen-ai/computer-use")
         self.assertRegex(values["ref"], r"^[0-9a-f]{40}$")
+        self.assertRegex(values["linux_ref"], r"^[0-9a-f]{40}$")
 
     def test_no_script_carries_its_own_commit_or_repository(self):
         for name in USERS:
@@ -96,6 +98,14 @@ class SetupFollowsTheRef(unittest.TestCase):
         r = self.setup()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(git("rev-parse", "HEAD", cwd=self.default_dir), self.v1)
+
+    def test_linux_override_is_only_used_on_linux(self):
+        (self.root / "scripts" / "computer-use.ref").write_text(
+            f"repo={self.upstream}\nref={self.v1}\nlinux_ref={self.v2}\n")
+        r = self.setup()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        expected = self.v2 if sys.platform.startswith("linux") else self.v1
+        self.assertEqual(git("rev-parse", "HEAD", cwd=self.default_dir), expected)
 
     def test_the_default_checkout_at_another_commit_is_moved_to_the_ref(self):
         subprocess.run(["git", "clone", "-q", str(self.upstream), str(self.default_dir)], check=True)

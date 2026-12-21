@@ -25,13 +25,14 @@ Default behaviour changed: where the helper's process comes from: the session's 
   The SDK used without the MCP session, and Windows, start the helper as before.
 Systems: macOS and Linux. Windows keeps starting the helper in the worker (handles, not descriptors; to follow).
 Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0003)
+Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
 Upstream: TODO
 Remove when: the pinned commit starts the helper outside the worker upstream.
 diff --git a/computer_use_engine/native/connection.py b/computer_use_engine/native/connection.py
-index 15ad208..c25b347 100644
+index b8be413..3fa002e 100644
 --- a/computer_use_engine/native/connection.py
 +++ b/computer_use_engine/native/connection.py
-@@ -20,7 +20,7 @@ from pathlib import Path
+@@ -20,6 +20,6 @@ from pathlib import Path
  
  from computer_use.diagnostics import SDK_VERSION, diagnostic, local_failure
  from computer_use.errors import ComputerUseError
@@ -39,7 +40,6 @@ index 15ad208..c25b347 100644
 +from computer_use.native import driver_exec, helper_broker
  from computer_use.interaction.read.accessibility.frame import NativeReadFrame
  from computer_use.native.preview import get_preview_handler, read_previews
- from computer_use.native.windows_process import start_windows_driver
 @@ -240,6 +240,8 @@ class Connection:
              raise local_failure(
                  "Window picker setup requires the macOS app bundle.", "unsupported_operation", "connection"
@@ -49,10 +49,8 @@ index 15ad208..c25b347 100644
          if bundle:
              from computer_use.native.macos_app import start_app
  
-@@ -327,6 +329,45 @@ class Connection:
-             self._input_guard = release_guard
-             watcher.add_done_callback(lambda _: release_guard())
- 
+@@ -340,4 +342,43 @@ class Connection:
+
 +    async def _start_brokered(self, driver, command, bundle, deadline):
 +        """Have the MCP session start the default helper (helper_broker), and use its pipes as the child's.
 +
@@ -92,9 +90,9 @@ index 15ad208..c25b347 100644
 +        self._track_child(child, command, provenance)
 +        return True
 +
-     def _bind_guard(self, method, params):
-         if self._input_guard is None or "nativeDeferredInputGuardV1" not in self.capabilities:
-             return
+     def _track_child(self, child, command, provenance):
+         diagnostic(
+             dict(
 diff --git a/computer_use_engine/native/helper_broker.py b/computer_use_engine/native/helper_broker.py
 new file mode 100644
 index 0000000..a7d6fdc
@@ -707,7 +705,7 @@ index 7010ade..c46c735 100644
 -        return MacAppProcess(launcher, pid, stdin, stdout, stderr)
 +        return launcher, pid, tuple(descriptors)
 diff --git a/interface_adapter/mcp/session.py b/interface_adapter/mcp/session.py
-index c572657..54dbb7d 100644
+index b45ff42..b17f648 100644
 --- a/interface_adapter/mcp/session.py
 +++ b/interface_adapter/mcp/session.py
 @@ -12,6 +12,7 @@ import sys
@@ -718,7 +716,7 @@ index c572657..54dbb7d 100644
  from computer_use.native.preview import is_preview_event
  from computer_use.session.operations import env_milliseconds
  
-@@ -503,7 +504,12 @@ class ExecutionSession:
+@@ -504,7 +505,12 @@ class ExecutionSession:
              await self._wait_ready(worker)
              return
          parent_value, child_socket = socket.socketpair()
@@ -731,7 +729,7 @@ index c572657..54dbb7d 100644
          try:
              child = await asyncio.create_subprocess_exec(
                  sys.executable,
-@@ -517,17 +523,20 @@ class ExecutionSession:
+@@ -518,17 +524,20 @@ class ExecutionSession:
                  stdin=asyncio.subprocess.DEVNULL,
                  stdout=asyncio.subprocess.DEVNULL,
                  stderr=asyncio.subprocess.PIPE,

@@ -374,7 +374,7 @@ jobs:
         shell: bash
         run: |
           repo="$(sed -n 's/^repo=//p' scripts/computer-use.ref)"
-          ref="$(sed -n 's/^ref=//p' scripts/computer-use.ref)"
+          ref="$(python scripts/computer_use_patches.py ref)"
           git init -q "$RUNNER_TEMP/computer-use"
           git -C "$RUNNER_TEMP/computer-use" fetch -q --depth 1 "$repo" "$ref"
           git -C "$RUNNER_TEMP/computer-use" checkout -q FETCH_HEAD
@@ -469,6 +469,7 @@ jobs:
             rustup default 1.85.1
             # A restored Cargo target makes cu nonempty. Check out the pin before setup-agent.
             . ./scripts/computer-use.ref
+            ref="$(python3 scripts/computer_use_patches.py ref)"
             git init -q cu
             git -C cu fetch -q --depth=1 "$repo" "$ref"
             git -C cu checkout -q "$ref"
