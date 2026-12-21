@@ -131,6 +131,7 @@ async def test_a_failed_transcription_ends_the_wait_at_once():
 async def test_a_sentence_spoken_over_keeps_only_a_hold():
     g, sink = backend()
     await say(g)
+    g.pending[0].item = "continuation"  # a question back: the one reply that is played
     await g.receive({"type": "response.output_audio.delta", "response_id": "r1",
                      "delta": base64.b64encode(bytes(4)).decode()})
     g.interrupt_playback()
@@ -323,3 +324,19 @@ async def test_close_bills_a_reply_that_waited_for_words():
     await g.receive(done(usage={"input_tokens": 100, "output_tokens": 0}))
     await g.close()
     assert [round(e.usd, 6) for e in sink.events if e.kind == "usage"] == [0.0004]
+
+
+async def test_only_the_reply_the_user_is_owed_is_played():
+    g, sink = backend()
+    await say(g)
+    audio = {"type": "response.output_audio.delta", "response_id": "r1", "delta": base64.b64encode(bytes(4)).decode()}
+    await g.receive(audio)  # small talk, or speech next to a call: never played
+    await g.receive({"type": "response.output_audio_transcript.delta", "response_id": "r1", "delta": "好的"})
+    await g.receive(words("点那个"))
+    await g.receive(call("start_task", {"text": "点那个"}))
+    await g.respond("c1", "start_task", "ask which one")
+    await g.receive(done())
+    await g.receive({"type": "response.created", "response": {"id": "r2"}})
+    await g.receive({**audio, "response_id": "r2"})  # the question back is played
+    await g.receive(done("r2"))
+    assert [e.kind for e in sink.events if e.kind in ("audio", "said")] == ["said", "audio"]
