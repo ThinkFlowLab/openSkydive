@@ -1145,3 +1145,34 @@ def test_two_clicks_at_one_point_or_one_key_twice_go_in_calls_of_their_own():
     assert not any(clicks_repeatedly(c) for c in codes)
     assert live_brain._target('app.press_key("space")') == 'app.press_key("space")'
     assert live_brain._target('app.press_key("Down")') is None  # code_loop lets other keys repeat in one call
+
+
+@pytest.mark.parametrize("twice", [{"do": "click", "title": "Tap", "at": [500, 500]},
+                                   {"do": "key", "title": "Space", "key": "space"},
+                                   {"do": "key", "title": "Space", "key": "Space"}])
+def test_a_repeat_as_the_groups_last_action_is_cut_too(twice):
+    # The last action carries the group's read after it: the repeat was missed and the fused call refused.
+    pic = png(1000, 1000)
+    b = brain([[act(1, "look", app=1)], [steps(2, 1, twice, dict(twice))], [act(3, "finish", answer="ok")]])
+    history = [SYSTEM, {"role": "user", "content": "Twice"}]
+    ask(b, history)
+    history += result("c1", "w", pic)
+    codes = []
+    for _ in range(2):
+        call = ask(b, history).calls[0]
+        codes.append(call["args"]["code"])
+        history += result(call["id"], DONE, pic)
+    assert not any(clicks_repeatedly(c) for c in codes)
+    assert all(c.endswith('app.read(view="both", window=0)') for c in codes)
+
+
+def test_typed_text_that_looks_like_a_read_is_not_taken_for_one():
+    pic = png(1000, 1000)
+    b = brain([[act(1, "look", app=1)],
+               [act(2, "type", app=1, title="Type", text="q app.read( z"),
+                act(3, "click", app=1, title="Press 9", element=9), act(4, "look", app=2)]])
+    history = [SYSTEM, {"role": "user", "content": "Type"}]
+    ask(b, history)
+    history += result("c1", "w", pic)
+    call = ask(b, history).calls[0]
+    assert call["args"]["code"].endswith('app.read(view="both", window=0)')

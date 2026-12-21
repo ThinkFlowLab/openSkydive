@@ -519,19 +519,21 @@ _KEY = re.compile(r"^app\.press_key\(\"([^\"]*)\"\)")
 def _target(act: str) -> str | None:
     """What a repeat of this action would hit again, as code_loop counts repeats: an element's number, the whole
     pointer click, or Enter, Return or Space (other keys, such as Down twice, may repeat in one call)."""
+    act = act.split("\n", 1)[0].strip()  # the action's own line: a group's last action carries its read after it
     hit = _ELEMENT_CLICK.match(act)
     if hit is not None:
         return "element " + hit.group(1)
     if act.startswith("app.click("):
-        return act.strip()
+        return act
     key = _KEY.match(act)
+    # code_loop's own set of keys it counts (read only, so the two cannot drift apart)
     if key is not None and key.group(1).strip().lower() in code_loop._TRIGGER_KEYS:
-        return act.strip()
+        return act
     return None
 
 
 _HEAD = re.compile(r"^app = computer\.app\((\d+)\)\n")
-_ENDS_READING = re.compile(r"app\.read\([^\n]*\)\s*$")
+_ENDS_READING = re.compile(r"(?m)^app\.read\([^\n]*\)\s*\Z")  # a read on a line of its own, last (not typed text)
 
 
 def _parts(acts: list[str], calls: list[dict]) -> list[list[dict]]:
