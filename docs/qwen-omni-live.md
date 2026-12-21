@@ -105,7 +105,7 @@ a4f5569 首次连接时一律暴露五个工具，音频 commit 后才更新指�
 | 7ff3b02 Native zh | 99 / 220 ms | 5791 ms 接纳，22.38 s done | **101，25.405 s，失败** | 约 0.0012 |
 | 9bd9353 Native en | 160 / 159 ms | 7614 ms 接纳，31.08 s done | 0，31.469 s | 约 0.0012 |
 
-所有改令均走原 LiveVoice._apply 的 same_words 0.9 判断。中文 Native 在 done 后 2.88 秒才收到关闭事件。脱敏记录没有保留异常堆栈，无法确证原始退出原因。离线让脚本服务端关闭延迟 2.88 秒，复现 Rust 25 帧队列溢出和 ENDED 断言失败（build/delay-test.log）。9bd9353 将关闭等待限制在 250 ms，超时中止连接，同一离线反例通过且观察到 transport aborted（build/delay-confirm.log）。145 项 Python 相关测试通过。9bd9353 只改关闭和测试，复用 7ff3b02 的 Python 任务行为证据，未重验 Python 退出。中文真实 Native 另见下表。a4f5569 的原生双通过仍为独立历史结果。
+所有改令均走原 LiveVoice._apply 的 same_words 0.9 判断（2026-12-21 起已移除：语音路径直接执行用户原话）。中文 Native 在 done 后 2.88 秒才收到关闭事件。脱敏记录没有保留异常堆栈，无法确证原始退出原因。离线让脚本服务端关闭延迟 2.88 秒，复现 Rust 25 帧队列溢出和 ENDED 断言失败（build/delay-test.log）。9bd9353 将关闭等待限制在 250 ms，超时中止连接，同一离线反例通过且观察到 transport aborted（build/delay-confirm.log）。145 项 Python 相关测试通过。9bd9353 只改关闭和测试，复用 7ff3b02 的 Python 任务行为证据，未重验 Python 退出。中文真实 Native 另见下表。a4f5569 的原生双通过仍为独立历史结果。
 
 ### 交付样本与计数
 

@@ -72,11 +72,11 @@ export type AgentEvent =
    * GPT-Live reports a budget reservation in spent_usd. Other providers report usage so far.
    */
   | { type: "live_voice"; voice_provider?: VoiceProvider; on: boolean; connected: boolean; spent_usd: number; reason: string }
-  /** What cloud voice heard and did: the intent, the model's words for it and the transcript of the user. */
+  /** What cloud voice heard and did: the intent, the words it passed on (the user's) and the transcript of the user. */
   | { type: "voice_intent"; intent: string; text: string; heard: string; done: boolean; note: string }
   /**
-   * A task the user asked for aloud, in their words: `submit` runs it exactly as if typed; otherwise it waits in the
-   * input box for the person to press Run.
+   * A task the user asked for aloud, in their words: `submit` runs it exactly as if typed (cloud voice always sets it);
+   * otherwise it waits in the input box for the person to press Run.
    */
   | { type: "voice_request"; text: string; heard: string; submit: boolean }
   /**

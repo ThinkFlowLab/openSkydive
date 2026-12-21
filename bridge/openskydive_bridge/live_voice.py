@@ -1299,11 +1299,11 @@ class LiveVoice:
             vague, self._vague = self._vague, None
             if name in TAKES_TEXT and vague is not None and vague[:2] == (turn.n - 1, turn.task_epoch) and heard:
                 words = joined(vague[2], heard)  # the answer to the question goes on with what it answers
+            said = words  # judged by what the user said, before the line naming the task it follows
             if carried:
                 words = follows(self._hands.last_request(), words)
-            # Started at once, as any spoken task, when the model's words are the user's (no forcing them to the mouse,
-            # user's rule 2026-12-21); otherwise it waits in the box like any other.
-            done, note, submit = await self._apply(name, model_text, heard, words)
+            # Runs at once with the user's words, whatever the model wrote (user's decision, 2026-12-21).
+            done, note, submit = await self._apply(name, model_text, heard, words, said)
         turn.intents.append(name)
         if done:
             turn.done.append(name)
@@ -1319,10 +1319,11 @@ class LiveVoice:
             return
         await self._answer(event, "started" if done and submit else f"not done: {note}" if not done else "shown to the user")
 
-    async def _apply(self, name: str, model_text: str, heard: str, words: str = "") -> tuple[bool, str, bool]:
+    async def _apply(self, name: str, model_text: str, heard: str, words: str = "", said: str = "") -> tuple[bool, str, bool]:
         """(done, note, submit): what voice did. The words of a task or instruction are ``words`` (``heard``, or the
         sentence it answers with it), never ``model_text``, which decides nothing (it is only logged by length)."""
         words = words or heard
+        said = said or words  # too short is judged on the user's words: "好的" + a task's name is still "好的"
         h = self._hands
         if name == STOP:
             if not h.running():
@@ -1335,7 +1336,7 @@ class LiveVoice:
             if not asks_to_go_on(heard):
                 return False, NOT_CAUGHT, False
             return (True, "", True) if h.resume() else (False, "voice can only undo a pause it made", False)
-        if not heard or too_short(words):
+        if not heard or too_short(said):
             return False, NOT_CAUGHT, False
         if name == STEER:
             if not h.running():

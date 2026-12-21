@@ -1408,3 +1408,11 @@ async def test_a_spoken_task_runs_the_users_words_whatever_the_model_wrote():
     request = app.of("voice_request")[-1].fields
     assert request == {"text": "算九加一。", "heard": "算九加一。", "submit": True}
     await app.session.close()
+
+
+async def test_a_short_word_said_as_a_task_ended_starts_nothing():
+    # Review, 2026-12-21: the line naming the last task must not make "好的" long enough to be a task.
+    app = await _ended_while_speaking("好的")
+    await app.backend.says(call("steer", text="好的"), LiveEvent("turn_done"))
+    assert not app.of("voice_request")
+    await app.session.close()

@@ -153,8 +153,11 @@ desktop agent still uses its own model and sharing settings.
   transcript, or one shorter than 4 Chinese characters (kana and hangul too) or 3 English words: nothing starts or
   changes ("Didn't catch that"); the hands stay stopped. In a mixed sentence a Latin word counts as two characters
   ("打开 Chrome"); fillers ("uh", "嗯"), digits and punctuation count for nothing. The model's own text decides
-  nothing: a spoken task or change runs with your words at once and never waits in the input box. Known limit: if
-  the transcript lost the end of a sentence, the part that was heard runs.
+  nothing: a spoken task or change runs with your words at once and never waits in the input box. Known limits:
+  if the transcript lost the end of a sentence, the part that was heard runs (Gemini and GPT-Live send transcripts
+  in pieces, so a call can come before the rest of the sentence; Qwen holds the call until its transcript); and
+  whether a sentence is a task is the model's call alone: text on a shown screen could make it call one for a
+  question, which then runs as a task in your words (clicks still ask first).
 - **A sentence said as a task ends is not lost.** Said while a task ran, and the task ended by itself with its answer
   before the reply, a change or a task starts a new task with the one it followed
   ("接着上一个任务（打开计算器）：算一下三加五"), at once. If you stopped the task, it failed, or
