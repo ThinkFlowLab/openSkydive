@@ -467,7 +467,7 @@ describe("shortcut hints", () => {
   it("shows the mode and microphone keys while the panel takes a request", () => {
     show(state([{ type: "ui/open" }]));
     expect([hint("Act"), hint("Dry run"), hint("Guide")]).toEqual(["⌘1", "⌘2", "⌘3"]);
-    expect(hint("Background")).toBe("");
+    expect(hint("Background")).toBe("⌘4");
     expect(hint("Microphone")).toBe("⌘D");
   });
 

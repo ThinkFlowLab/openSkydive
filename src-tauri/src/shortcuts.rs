@@ -2,13 +2,14 @@
 
 use std::collections::BTreeMap;
 
-pub const ACTIONS: [&str; 11] = [
+pub const ACTIONS: [&str; 12] = [
     "toggle",
     "pause",
     "mic",
     "modeAct",
     "modeDry",
     "modeGuide",
+    "modeBackground",
     "allow",
     "skip",
     "rerun",
@@ -53,13 +54,15 @@ pub struct Clash {
 pub type Bindings = BTreeMap<String, String>;
 
 /// Each action's key after the platform's modifier. `src/core/shortcuts.ts` keeps a copy for the browser preview.
-const PANEL_KEYS: [(&str, &str, &str); 10] = [
+const PANEL_KEYS: [(&str, &str, &str); 11] = [
     // (action, Mac key, Windows and Linux key)
     ("pause", "P", "P"),
     ("mic", "D", "D"),
     ("modeAct", "1", "1"),
     ("modeDry", "2", "2"),
     ("modeGuide", "3", "3"),
+    // Fourth, not second as on the panel: Act, Dry run and Guide keep the keys people already know.
+    ("modeBackground", "4", "4"),
     ("allow", "Enter", "Enter"),
     ("skip", "Backspace", "Backspace"),
     ("rerun", "R", "R"),
@@ -160,6 +163,14 @@ mod tests {
         assert_eq!(defaults(Platform::Windows)["pause"], "Ctrl+P");
         assert_eq!(defaults(Platform::Mac)["history"], "Cmd+Y");
         assert_eq!(defaults(Platform::Windows)["history"], "Ctrl+H");
+    }
+
+    #[test]
+    fn background_mode_takes_the_fourth_mode_key() {
+        assert_eq!(defaults(Platform::Mac)["modeBackground"], "Cmd+4");
+        assert_eq!(defaults(Platform::Windows)["modeBackground"], "Ctrl+4");
+        assert_eq!(defaults(Platform::Linux)["modeBackground"], "Ctrl+4");
+        assert_eq!(defaults(Platform::Mac)["modeGuide"], "Cmd+3", "the other modes keep their keys");
     }
 
     #[test]

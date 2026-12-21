@@ -28,6 +28,8 @@ export function routeShortcut(action: string, state: OverlayState): Intent | nul
       return { type: "setMode", mode: "dry" };
     case "modeGuide":
       return { type: "setMode", mode: "guide" };
+    case "modeBackground":
+      return { type: "setMode", mode: "background" };
     case "allow":
       // A question sent with a picture is allowed only once the picture is on screen.
       return canAllow(state) ? { type: "answer", allow: true } : null;

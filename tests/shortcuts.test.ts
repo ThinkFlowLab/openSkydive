@@ -27,6 +27,12 @@ describe("defaultBindings", () => {
     expect(defaultBindings("windows").pause).toBe("Ctrl+P");
   });
 
+  it("selects Background with the fourth mode key, leaving Act, Dry run and Guide on 1 to 3", () => {
+    expect(defaultBindings("mac")).toMatchObject({ modeAct: "Cmd+1", modeDry: "Cmd+2", modeGuide: "Cmd+3", modeBackground: "Cmd+4" });
+    expect(defaultBindings("windows").modeBackground).toBe("Ctrl+4");
+    expect(defaultBindings("linux").modeBackground).toBe("Ctrl+4");
+  });
+
   it("uses each platform's history key", () => {
     expect(defaultBindings("mac").history).toBe("Cmd+Y");
     expect(defaultBindings("windows").history).toBe("Ctrl+H");

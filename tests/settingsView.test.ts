@@ -178,6 +178,11 @@ describe("navigation", () => {
     expect(root.querySelector("h1")?.textContent).toBe("History");
   });
 
+  it("lists the Background mode shortcut with the other modes", async () => {
+    await open("shortcuts");
+    expect(text()).toContain("Background mode");
+  });
+
   it("can be told to show a pane", async () => {
     await open("models");
     await view.show("shortcuts");
@@ -807,6 +812,7 @@ describe("privacy and safety", () => {
   it("pauses for your own mouse and keyboard unless turned off", async () => {
     await open("privacy");
     const pause = byLabel<HTMLInputElement>("Pause when I use the mouse or keyboard");
+    expect(pause.closest("label")?.textContent).toContain("Act mode only");
     expect(pause.checked).toBe(true);
     change(pause, false);
     await flush();

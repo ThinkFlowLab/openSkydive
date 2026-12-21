@@ -30,6 +30,7 @@ const ACTION_LABELS: Record<Action, string> = {
   modeAct: "Act mode",
   modeDry: "Dry run mode",
   modeGuide: "Guide mode",
+  modeBackground: "Background mode",
   allow: "Allow a confirmation",
   skip: "Skip a confirmation",
   rerun: "Run again",
@@ -453,7 +454,8 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         toggle(
           "Pause when I use the mouse or keyboard",
           "pauseOnInput",
-          "If you touch the mouse or keyboard just before the agent clicks or types, it pauses. Resume carries on.",
+          "Act mode only: if you touch the mouse or keyboard just before the agent clicks or types, it pauses. Resume carries on. " +
+            "In Background mode your mouse and keyboard never pause it.",
           into,
         ),
         toggle(
