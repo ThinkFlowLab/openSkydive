@@ -9,8 +9,9 @@ from .voice_overlap import acknowledgement
 _FINANCIAL = str.maketrans("壹贰叁肆伍陆柒捌玖拾佰仟萬億圆", "一二三四五六七八九十百千万亿元")
 _DIGITS = str.maketrans("零〇一二两三四五六七八九点负−", "001223456789.--")
 _UNITS = {"十": 10, "百": 100, "千": 1000, "万": 10000, "亿": 100000000}
-_NUMBER = re.compile(r"([负−+-]?)([0-9零〇一二两三四五六七八九十百千万亿]+)"
-                     r"([点.][0-9零〇一二两三四五六七八九]+)?(%|元|角|分(?!钟))?")
+_NUMERAL = "0-9零〇一二两三四五六七八九"
+_NUMBER = re.compile(rf"([负−+-]\s*)?(?:([{_NUMERAL}十百千万亿]+)([点.][{_NUMERAL}]+)?|(\.[{_NUMERAL}]+))"
+                     r"(%|元|角|分(?!钟))?")
 
 
 def _integer(text: str) -> str:
@@ -39,8 +40,9 @@ def comparable(text: str) -> tuple[str, list[str]]:
     numbers = []
 
     def number(match: re.Match) -> str:
-        sign, integer, fraction, unit = match.groups("")
-        value = sign.translate(_DIGITS) + _integer(integer.translate(_DIGITS)) + fraction.translate(_DIGITS) + unit
+        sign, integer, fraction, decimal_only, unit = match.groups("")
+        value = (sign.strip().translate(_DIGITS) + _integer((integer or "0").translate(_DIGITS))
+                 + (fraction or decimal_only).translate(_DIGITS) + unit)
         numbers.append(value)
         return value
 

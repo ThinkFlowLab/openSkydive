@@ -95,6 +95,12 @@ class QwenLive:
         self._progress = None
         self._told_progress = ""
 
+    @property
+    def waiting_for_steer(self) -> bool:
+        """The current reply requested a change but its transcript has not arrived."""
+        call = self.pending[0].waiting_call if self.pending else None
+        return call is not None and call.name == STEER
+
     async def _connect(self):
         import websockets
         key = self.env.get("DASHSCOPE_API_KEY", "").strip()

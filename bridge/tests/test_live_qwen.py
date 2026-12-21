@@ -501,14 +501,16 @@ async def test_two_follow_up_changes_reach_the_running_task_once_in_either_order
         await app.session.close()
 
 
-@pytest.mark.parametrize("case", ["missing", "different", "interrupted", "changed_task", "closed"])
+@pytest.mark.parametrize("case", ["missing", "different", "interrupted", "changed_task", "closed", "disconnect", "timeout"])
 async def test_early_change_still_needs_matching_words_and_a_current_task(case):
+    from openskydive_bridge.live_port import LiveEvent
     from .test_live_voice import App, SLOW, Steerable
     from .test_local_words import FakeSpotter
 
     change = "文件在下载目录里"
     agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
-    app = App(agent, spotter=FakeSpotter(change))
+    spotter = FakeSpotter(change)
+    app = App(agent, spotter=spotter, reply_timeout_s=0.1)
     q = Offline({"DASHSCOPE_REGION": "cn-beijing"})
     app.live.providers = {"qwen": lambda: q}
     try:
@@ -525,15 +527,26 @@ async def test_early_change_still_needs_matching_words_and_a_current_task(case):
             await q.receive(done)
             assert not app.of("voice_intent")[-1].fields["done"]
         elif case == "interrupted":
+            spotter.partial = spotter.final = "现在进度怎么样"
             await app.speak()
         elif case == "changed_task":
             app.live.forget()
         elif case == "closed":
             await app.send("set_live_voice", on=False)
+        elif case == "disconnect":
+            await q.emit(LiveEvent("closed", reason="network"))
+        if case in ("timeout", "disconnect"):
+            await app.live._waiting
         await q.receive(dict(type="conversation.item.input_audio_transcription.completed", item_id="a",
                              transcript="换成别的文件" if case == "different" else change))
         await q.receive(done)
+        if case == "interrupted":
+            await q.receive(dict(type="response.created", response=dict(id="next")))
+            await q.receive(dict(type="response.done", response=dict(id="next")))
         assert not agent.steered and not app.of("voice_steer")
+        if case != "changed_task":
+            assert app.session._arbiter.holder == "voice"
+            assert not app.of("resumed")
     finally:
         await app.session.close()
 

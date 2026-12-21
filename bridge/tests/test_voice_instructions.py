@@ -62,6 +62,8 @@ async def test_late_follow_up_is_reviewable_only_after_normal_completion(intent,
     ("将金额列筛选为三万", "将金额列筛选为３００００"),
     ("按顺序输入二点五", "按顺序输入2.5"),
     ("把金额填为壹佰贰拾叁元", "把金额填为123元"),
+    ("金额是.5元", "金额是0.5元"),
+    ("金额是负 100元", "金额是-100元"),
 ])
 def test_equivalent_numbers(heard, proposed):
     assert same_words(proposed, heard)
@@ -73,6 +75,7 @@ def test_equivalent_numbers(heard, proposed):
     ("3、45", "34、5"), ("一千二", "1002"), ("1.2万", "12万"), ("一万元", "一元"),
     ("零零三五", "零零三六"), ("三百五十", "三百五十一"),
     ("人民币壹佰元", "人民币壹仟元"), ("人民币100元", "人民币100分"),
+    (".5元", "5元"), ("- 100元", "100元"), ("负 100元", "100元"), ("-.5", "5"),
 ])
 def test_a_small_change_to_a_number_cannot_pass_on_similarity(heard, proposed):
     prefix = "请按照表格中的记录查找刚才选中的项目，注意核对"
@@ -152,5 +155,26 @@ async def test_the_local_recognizer_can_veto_a_command_addressed_to_someone_else
         await app.backend.says(LiveEvent("heard", text="麻烦你打开报表"),
                                call("start_task", text="麻烦你打开报表"), LiveEvent("turn_done"))
         assert not app.of("voice_request")
+    finally:
+        await app.session.close()
+
+
+@pytest.mark.parametrize("with_call", [True, False])
+async def test_a_vetoed_aside_cannot_supply_the_action_for_the_next_sentence(with_call):
+    aside = "小李，帮我删除那个"
+    spotter = FakeSpotter(aside)
+    app = App(spotter=spotter)
+    try:
+        await app.voice_on()
+        await spoken(app)
+        words = "帮我删除那个" if with_call else aside
+        calls = [call("start_task", text=words)] if with_call else []
+        await app.backend.says(LiveEvent("heard", text=words), *calls, LiveEvent("turn_done"))
+        assert not app.of("voice_request") and not app.live._lines and app.live._vague is None
+        spotter.partial = spotter.final = "红色那个"
+        await spoken(app)
+        await app.backend.says(LiveEvent("heard", text="红色那个"), call("start_task", text="红色那个"),
+                               LiveEvent("turn_done"))
+        assert all("删除" not in event.fields["text"] for event in app.of("voice_request"))
     finally:
         await app.session.close()

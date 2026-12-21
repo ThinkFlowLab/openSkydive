@@ -729,7 +729,16 @@ class LiveVoice:
             if jpeg and permitted():
                 await backend.frame(jpeg, permitted=permitted)
 
+    def _hold_unheard_change(self) -> None:
+        """Do not release the old plan if the reply or its connection ends before a change is transcribed."""
+        turn = self._turn
+        if (turn is not None and turn.held and turn.task_epoch == self._task_epoch
+                and not turn.called and not turn.conversation_only and self._pending and self._pending[0] is turn
+                and getattr(self._backend, "waiting_for_steer", False)):
+            self._hands.pause()
+
     async def turn_off(self, reason: str = "") -> None:
+        self._hold_unheard_change()
         self.on = False
         if self._preview_spotting or (self._turn is not None and self._turn.spotting):
             self._spotter = None  # an unfinished decoder may still be processing the first block
@@ -822,6 +831,7 @@ class LiveVoice:
     async def speech_start(self) -> None:
         if not self.on:
             return
+        self._hold_unheard_change()
         self._last_speech = self._speech_started = self._checked = self._clock()
         self._turns += 1
         self._turn = turn = _Turn(self._turns, task_epoch=self._task_epoch)
@@ -1162,6 +1172,7 @@ class LiveVoice:
             log.info("Cloud voice close failed: %s", type(error).__name__)
 
     async def _close(self) -> None:
+        self._hold_unheard_change()
         self._overlap.reset()
         backend, self._backend = self._backend, None
         if backend is not None:
@@ -1371,14 +1382,18 @@ class LiveVoice:
         self._turn = None
         if self._waiting is not None and self._waiting is not asyncio.current_task():
             self._waiting.cancel()
-        if turn.heard and turn.task_epoch == self._task_epoch:  # an ended task's words are not told again
-            self._lines.append(" ".join(turn.heard))
+        # A rejected aside cannot supply an action for a later answer such as "the red one".
+        heard = " ".join(turn.heard).strip()
+        remember = (heard and turn.task_epoch == self._task_epoch
+                    and not turn.conversation_only and not conversation_only(heard))
+        if remember:
+            self._lines.append(heard)
         if self._vague is not None and turn.n > self._vague[0]:
             self._vague = None  # only the sentence right after the question answers it
-        if not turn.asked and turn.heard and not turn.intents and which_one(" ".join(turn.heard)):
+        if remember and not turn.asked and not turn.intents and which_one(heard):
             # vague, and the model asked on its own or said nothing: held all the same
             turn.asked = turn.keep_hold = True
-            self._vague = (turn.n, turn.task_epoch, " ".join(turn.heard))
+            self._vague = (turn.n, turn.task_epoch, heard)
         if turn.task_epoch != self._task_epoch:  # said during a task that has ended: it holds nothing now
             self._hands.release_soft_hold()
         elif turn.held and not ({PAUSE, STOP} & set(turn.intents)):
