@@ -278,16 +278,18 @@ Window = tuple[int, str, str]  # the window, its title, its program's file name 
 
 
 def pick_window(windows: Iterable[Window], name: str, titles: tuple[str, ...] = ()) -> int | None:
-    """The window of the app named ``name``, front-most first: one with a title computer-use showed for it, else one
-    whose program is named so, else one whose title holds the name. None rather than a guess at any other."""
+    """The window of the app named ``name``, front-most first: of its program, one with a title computer-use showed
+    for it, then any; else one with such a title, else one titled just the name (a Store app's window belongs to
+    ApplicationFrameHost). Never one whose title only holds the name (Notes - Google Docs): None rather than a guess."""
     windows = list(windows)
     wanted = name.strip().casefold()
     if not wanted:
         return None
     shown = {title.casefold() for title in titles}
-    for matches in (lambda title, program: title.casefold() in shown,
+    for matches in (lambda title, program: program.casefold() == wanted and title.casefold() in shown,
                     lambda title, program: program.casefold() == wanted,
-                    lambda title, program: wanted in title.casefold()):
+                    lambda title, program: title.casefold() in shown,
+                    lambda title, program: title.casefold() == wanted):
         for window, title, program in windows:
             if matches(title, program):
                 return window

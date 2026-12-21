@@ -60,8 +60,13 @@ def authorizer_for(show, scope=None, confirm=False, answer=True, front=None, han
                       on_refused=lambda title, code: None, show=show, foreground=front, hands_off=hands_off)
 
 
-def listed(authorize, text=APPS):
-    authorize.step_ended("tool_result", {"result": {"content": [{"type": "text", "text": text}]}})
+def result(text):
+    return {"result": {"content": [{"type": "text", "text": text}]}}
+
+
+async def listed(authorize, text=APPS):
+    assert await authorize("List the running apps", "print(computer.list_apps())") is None
+    authorize.step_ended("tool_result", result(text))
 
 
 async def test_the_first_app_a_task_acts_on_is_brought_forward_before_the_step_runs():
@@ -74,7 +79,7 @@ async def test_the_first_app_a_task_acts_on_is_brought_forward_before_the_step_r
 async def test_an_app_bound_by_number_is_shown_by_the_name_and_windows_the_app_list_gave():
     show = Shown()
     authorize = authorizer_for(show)
-    listed(authorize)
+    await listed(authorize)
     assert await authorize("Read", "app = computer.app(1)\napp.read(window=0)") is None
     assert show.calls == [("TextEdit", ("Untitled", "Bob's letter"))]
 
@@ -82,11 +87,63 @@ async def test_an_app_bound_by_number_is_shown_by_the_name_and_windows_the_app_l
 async def test_it_is_shown_again_only_when_the_task_moves_to_another_app():
     show = Shown()
     authorize = authorizer_for(show)
-    listed(authorize)
+    await listed(authorize)
     for code in ("computer.app(0).read()", 'computer.app(0).element(3).click()', 'computer.app("notes").read()',
                  "computer.app(1).read()", "computer.app(0).read()"):
         assert await authorize("Step", code) is None
     assert [name for name, _ in show.calls] == ["Notes", "TextEdit", "Notes"]
+
+
+async def test_only_a_real_call_counts_never_a_comment_or_a_string():
+    show = Shown()
+    authorize = authorizer_for(show, scope=OneApp("Notes"))
+    for code in ('# computer.app("Terminal")\ncomputer.app("Notes").read()',
+                 'x = \'computer.app("Terminal")\'\ncomputer.app("Notes").read()'):
+        authorize.paused(by_your_input=True)
+        assert await authorize("Read", code) is None
+    assert show.calls == [("Notes", ()), ("Notes", ())]
+
+
+async def test_only_an_app_lists_result_names_numbers_and_its_first_line_for_a_number_counts():
+    show = Shown()
+    authorize = authorizer_for(show)
+    assert await authorize("Read the page", 'computer.app("Notes").read()') is None
+    authorize.step_ended("tool_result", result("page text: app=5 'Terminal' (running)"))
+    assert await authorize("Read", "computer.app(5).read()") is None  # a page's text names no app
+    await listed(authorize, "app=0 'Notes' (running) · 1 window 'app=0 \\'Terminal\\''\napp=0 'Terminal'")
+    authorize.paused(by_your_input=True)
+    assert await authorize("Read", "computer.app(0).read()") is None
+    assert [name for name, _ in show.calls] == ["Notes", "Notes"]
+
+
+async def test_an_app_the_list_shows_with_no_window_is_not_brought_forward():
+    show = Shown()
+    authorize = authorizer_for(show)
+    await listed(authorize, "app=0 'Finder' (running) · 0 windows")
+    assert await authorize("Read", "computer.app(0).read()") is None
+    assert show.calls == []
+
+
+async def test_paused_while_it_is_brought_forward_your_app_comes_back_and_the_step_does_not_run():
+    import asyncio
+    import threading
+
+    front, release, called = Front(front=7), threading.Event(), asyncio.Event()
+    loop = asyncio.get_running_loop()
+
+    def show(name, titles=()):
+        loop.call_soon_threadsafe(called.set)
+        release.wait(2)
+        front.now = 42
+        return True
+
+    authorize = authorizer_for(show, front=front)
+    step = asyncio.create_task(authorize("Read", 'computer.app("Notes").read()'))
+    await called.wait()
+    authorize.user_moved()  # a pause from your hands
+    release.set()
+    assert await step is not None  # never sent
+    assert front.brought == [7] and front.now == 7
 
 
 async def test_after_a_pause_the_agents_app_is_shown_again():
@@ -223,11 +280,14 @@ WINDOWS = [(0x10, "openSkydive", "openSkydive"), (0x20, "Untitled - Notepad", "n
            (0x30, "Calculator", "ApplicationFrameHost"), (0x40, "notes.txt - Notepad", "notepad")]
 
 
-def test_the_window_is_picked_by_a_title_the_app_list_showed_then_its_program_then_its_title():
+def test_the_window_is_picked_by_its_program_and_titles_never_by_a_title_that_only_holds_the_name():
     assert pick_window(WINDOWS, "Notepad", ("notes.txt - Notepad",)) == 0x40
     assert pick_window(WINDOWS, "Notepad") == 0x20  # the front-most of its program's windows
-    assert pick_window(WINDOWS, "Calculator") == 0x30
+    assert pick_window(WINDOWS, "Calculator") == 0x30  # a Store app: titled just its name
     assert pick_window(WINDOWS, "Paint") is None and pick_window(WINDOWS, " ") is None
+    others = [(0x50, "Untitled", "winword"), (0x60, "Notes - Google Docs", "chrome"), (0x70, "Untitled", "notes")]
+    assert pick_window(others, "Notes") == 0x70  # its own program first, though another's window has the title
+    assert pick_window(others[:2], "Notes") is None
 
 
 class User32:

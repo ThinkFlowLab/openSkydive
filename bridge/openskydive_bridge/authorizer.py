@@ -52,14 +52,38 @@ SETTLE = 0.3
 SETTLE_LIMIT = 2.0
 BRING_LIMIT = 1.0
 
-# The app a step binds (``computer.app(3)`` or ``computer.app("Notes")``), and the apps an app list shows
-# (``app=3 'Notes' (running) · 1 window 'Shopping'``): a name, and the titles of its windows.
+# The apps an app list (``computer.list_apps()``) shows: ``app=3 'Notes' (running) · 1 window 'Shopping'``, a name,
+# how many windows, and the titles of some.
 _QUOTED = r"'(?:[^'\\\n]|\\.)*'|\"(?:[^\"\\\n]|\\.)*\""
-_APP_CALL = re.compile(rf"\bcomputer\.app\(\s*(\d+|{_QUOTED})")
 _LISTED = re.compile(
-    rf"\bapp=(\d+) ({_QUOTED})(?: \(running\))?(?: · \d+ windows?((?: (?:{_QUOTED}))(?:, (?:{_QUOTED}))*)?)?"
+    rf"\bapp=(\d+) ({_QUOTED})(?: \(running\))?(?: · (\d+) windows?((?: (?:{_QUOTED}))(?:, (?:{_QUOTED}))*)?)?"
 )
 _TITLE = re.compile(_QUOTED)
+
+
+def _bound_app(code: str) -> int | str | None:
+    """The app the code binds first, read as Python as the scope reads it (never from a comment or a string):
+    ``computer.app(3)`` is 3, ``computer.app("Notes")`` is "Notes"; None if it binds none or cannot be read."""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return None
+    calls = []
+    for node in ast.walk(tree):
+        match node:
+            case ast.Call(func=ast.Attribute(value=ast.Name(id="computer"), attr="app"), args=[ast.Constant(value=v)]) \
+                    if type(v) in (int, str):
+                calls.append((node.lineno, node.col_offset, v))
+    return min(calls)[2] if calls else None
+
+
+def _lists_apps(code: str) -> bool:
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return False
+    return any(isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+               and node.func.attr == "list_apps" for node in ast.walk(tree))
 
 
 def _unquoted(text: str) -> str | None:
@@ -372,7 +396,9 @@ class Authorizer:
         # step's code, and whether it used global input.
         self._noting: tuple[concurrent.futures.Future, str, bool] | None = None
         self._show = show
-        self._listed: dict[int, tuple[str, tuple[str, ...]]] = {}  # the apps an app list showed: name, window titles
+        # The apps the last app list showed, by number: name, window titles, and how many windows (None: not said).
+        self._listed: dict[int, tuple[str, tuple[str, ...], int | None]] = {}
+        self._listing = False  # the step last allowed lists the apps: its result is read for them
         self._shown: str | None = None  # the app last brought forward, its name with case ignored
 
     async def __call__(
@@ -469,12 +495,12 @@ class Authorizer:
             await self._hands_off_first()
         if self._confirmations.withdrawals != withdrawn:
             return STEERED_NOTE  # a new instruction came while it waited (a pause, your hands): it never runs
-        await self._show_app(code)
         if agreed and not (self._agreed(repeat) and repeat.covers(code)):
             return REPEAT_ENDED  # paused, stopped or revoked while it waited: the agreement does not outlast that
         # Handing back focus and Esc can both yield to the microphone. Even a quick
         # pause/resume invalidates the target we just checked.
         self._admission = (self.holds, withdrawn)
+        await self._show_app(code)  # a pause or new instruction while it is brought forward: before_dispatch stops it
         if keys and not aimed_here and not await self._in_front(self._keys_go_to, settle=asked):
             return self._keys_not_run(self._front(), moved=True)
         # A click, scroll or drag at a point lands on whatever is there: after a question, the bar may have
@@ -490,6 +516,7 @@ class Authorizer:
         self._step_repeats = agreed
         self._drags |= drags_held(code) if taking_over else set()
         self._on_allowed(title, code)
+        self._listing = _lists_apps(code)
         if repeat is not None:
             if always_ask:
                 self._repeats[id(repeat)] = (repeat, self.holds)
@@ -514,40 +541,66 @@ class Authorizer:
     def saw(self, result) -> None:
         """A read the bridge made for run_plan, which no tool_result reports: its tree's labels count too."""
         self._labels.saw(result)
-        self._list(result)
 
     def _list(self, result: Any) -> None:
-        """Note the apps an app list in this result shows, by number: the name and window titles to show one by."""
-        for number, name, titles in _LISTED.findall(result_text(result)):
+        """Note the apps the app list in this result shows, by number. The first line for a number counts: text
+        further on (a window title, say) cannot rename it."""
+        listed: dict[int, tuple[str, tuple[str, ...], int | None]] = {}
+        for number, name, count, titles in _LISTED.findall(result_text(result)):
             name = _unquoted(name)
-            if name:
+            if name and int(number) not in listed:
                 shown = tuple(t for t in (_unquoted(q) for q in _TITLE.findall(titles)) if t)
-                self._listed[int(number)] = (name, shown)
+                listed[int(number)] = (name, shown, int(count) if count else None)
+        if listed:
+            self._listed = listed
 
     def _app_of(self, code: str) -> tuple[str, tuple[str, ...]] | None:
-        """The app the code binds first: by number, as the last app list showed it; or by name."""
-        found = _APP_CALL.search(code)
-        if found is None:
+        """The app the code binds first and its window titles: by number, as the last app list showed it; or by name.
+        None for an app with no window to show, or one the gate's scope would not let a look reach (Private mode)."""
+        bound = _bound_app(code)
+        if isinstance(bound, int):
+            listed = self._listed.get(bound)
+            if listed is None or listed[2] == 0:
+                return None
+            name, titles = listed[0], listed[1]
+        elif isinstance(bound, str) and bound.strip():
+            name, titles = bound, ()
+        else:
             return None
-        if found.group(1).isdigit():
-            return self._listed.get(int(found.group(1)))
-        name = _unquoted(found.group(1))
-        return (name, ()) if name and name.strip() else None
+        if self._gate.check("", f"computer.app({name!r}).read()") is not Decision.ALLOW:
+            return None  # in Private mode, by its name only the shared app
+        return name, titles
 
     async def _show_app(self, code: str) -> None:
-        """Bring the app this step binds forward, unless it is the one last brought forward (see the class)."""
+        """Bring the app this step binds forward, unless it is the one last brought forward (see the class).
+
+        Paused or stopped while it is brought forward, your app is brought back at once: the step itself is then
+        stopped by ``before_dispatch``."""
         if self._show is None:
             return
         app = self._app_of(code)
         if app is None or app[0].casefold() == self._shown:
             return
-        if self._user_app is None:
-            self._user_app = self._front()  # your app, before the agent brought any forward
+        held, user_unread = self.holds, self._user_app is None
+
+        def bring() -> tuple[int | None, bool]:
+            user = self._front() if user_unread else None  # your app, before the agent brought any forward
+            return user, self._show(*app)
+
         try:
-            shown = await asyncio.to_thread(self._show, *app)
+            user, shown = await asyncio.to_thread(bring)
         except Exception:  # noqa: BLE001 - showing is a courtesy: a failure never stops the step
             log.warning("Bringing the task's app forward failed", exc_info=True)
-            shown = False
+            user, shown = None, False
+        if user_unread and self._user_app is None:
+            self._user_app = user
+        if self.holds != held or not self._arbiter.free:
+            if shown and self._user_app is not None and self._foreground is not None:
+                try:
+                    self._foreground.bring_back(self._user_app)
+                except (OSError, ValueError):
+                    log.info("Could not bring your app back to the front")
+            return
         if shown:
             self._shown = app[0].casefold()
         else:
@@ -616,7 +669,8 @@ class Authorizer:
         code, self._step = self._step, None
         if kind == "tool_result":
             self._labels.saw(data.get("result"))
-            self._list(data.get("result"))
+            if self._listing:
+                self._list(data.get("result"))
         if kind == "tool_cancelled" and code is not None:
             self._may_still_send = True
             return
