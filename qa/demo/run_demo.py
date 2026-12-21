@@ -560,8 +560,9 @@ def cut_latency(log: list) -> dict | None:
 
 
 def voice_request(bridge, folder: Path, log: list) -> str:
-    """Cloud voice turned on with Qwen, the request said, and the transcript the app would submit as the task."""
-    switch = {"type": "set_live_voice", "on": True, "voice_provider": "qwen"}
+    """Cloud voice turned on (Qwen, or DEMO_VOICE_PROVIDER=gemini), the request said, and the transcript the app would
+    submit as the task."""
+    switch = {"type": "set_live_voice", "on": True, "voice_provider": os.environ.get("DEMO_VOICE_PROVIDER") or "qwen"}
     if os.environ.get("DEMO_VOICE_SCREEN"):  # the overlay's two picture switches for cloud voice (voice_screen.py)
         switch.update(voice_screen=True, voice_screen_idle=True)
     bridge.send(switch)
