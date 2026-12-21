@@ -542,13 +542,15 @@ describe("cloud voice", () => {
     expect(last().liveVoice.provider).toBe("qwen");
   });
 
-  it("keeps continuous audio out of Qwen and Gemini, and screen sharing out of Gemini", () => {
+  it("keeps continuous audio out of Qwen and Gemini, and gives Gemini the same pictures and answers as Qwen", () => {
     controller.handle({ type: "toggleLiveVoice", provider: "qwen", screen: true, screenIdle: false, continuous: true });
     expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "qwen", voice_screen: true, voice_answers: true });
     controller.handle({ type: "toggleLiveVoice" }); // off again
     transport.deliver({ type: "live_voice", on: false, connected: false, spent_usd: 0, reason: "" });
     controller.handle({ type: "toggleLiveVoice", provider: "gemini", screen: true, screenIdle: true, continuous: true });
-    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "gemini" });
+    expect(transport.sent.at(-1)).toEqual({
+      type: "set_live_voice", on: true, voice_provider: "gemini", voice_screen: true, voice_screen_idle: true, voice_answers: true,
+    });
   });
 
 
@@ -681,7 +683,7 @@ describe("cloud voice", () => {
     const asked = (id = "c1", preview?: string): void =>
       transport.deliver({ type: "confirm", task: "t1", id, question: "Send?", allow: "Send", ...(preview === undefined ? {} : { preview }) });
 
-    it("is on by default, and asks the bridge for them only with the switch on and only for the Qwen voice", () => {
+    it("is on by default, and asks the bridge for them only with the switch on and only for Qwen and Gemini", () => {
       expect(last().voiceApprovals).toBe(true);
       approvals(false);
       controller.handle({ type: "open" });
@@ -693,7 +695,7 @@ describe("cloud voice", () => {
       expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "qwen", voice_answers: true });
       controller.handle({ type: "toggleLiveVoice" });
       controller.handle({ type: "toggleLiveVoice", provider: "gemini" });
-      expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "gemini" });
+      expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "gemini", voice_answers: true });
     });
 
     it.each([true, false])("answers the open question as its button would (allow %s)", (allow) => {

@@ -382,11 +382,11 @@ class Session:
         if refusal:
             self._emit(Event("live_voice", {"on": False, "connected": False, "spent_usd": 0.0, "reason": refusal}))
             return
-        pictures = self.live.provider in ("qwen", "gpt-live")
+        pictures = self.live.provider in ("qwen", "gemini", "gpt-live")
         self._voice_screen = pictures and command.fields.get("voice_screen") is True
         self._voice_screen_idle = pictures and command.fields.get("voice_screen_idle") is True
-        # Only the Qwen voice is told of the question and given the answer tool.
-        self._voice_answers = self.live.provider == "qwen" and command.fields.get("voice_answers") is True
+        # Only the voices under the same rule (Qwen, Gemini) are told of the question and given the answer tool.
+        self._voice_answers = self.live.provider in ("qwen", "gemini") and command.fields.get("voice_answers") is True
         self.live.answers = self._voice_answers
         self.live.turn_on()
 

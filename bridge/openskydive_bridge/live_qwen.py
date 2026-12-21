@@ -87,7 +87,98 @@ class Reply:
     call_ids: set[str] = field(default_factory=set)
 
 
-class QwenLive:
+class TaskRules:
+    """What a voice model is told of the task, the same for every backend: the state the user's words are judged in
+    (idle, running, paused, asked which one, a card or a question on screen) picks its tools and its rules."""
+
+    _running = _paused = _asked = None
+    _progress = _question = _card = None
+    _instructions = ""
+    _tools = ()
+
+    def bind_task_state(self, running, paused=None, asked=None):
+        """``running``: whether a task runs; ``paused``: whether the user holds it (a pause, not the hold while they
+        speak); ``asked``: whether the user was just asked which thing they meant. The model is told, so "继续" after a
+        pause is a resume, not "go on talking", and "红色那个" after the question is the change it answers."""
+        self._running, self._paused, self._asked = running, paused, asked
+
+    def bind_progress(self, progress):
+        """``progress``: one line on the running task's steps (``VoiceHands.progress``), told to the model before a
+        sentence when it changed, so "做到哪了" has an answer. It is a status from this machine, given as data."""
+        self._progress = progress
+
+    def bind_question(self, question):
+        """``question``: the question on screen now, (id, words), or None (``VoiceHands.question``). Bound only with
+        "Approve confirmations by voice" on: while one is open the model gets the answer tool and is told that a yes
+        or no is the answer, not a new task; otherwise it has no answer tool at all."""
+        self._question = question
+
+    def bind_card(self, card):
+        """``card``: whether the running task waits at a question on screen (``VoiceHands.asking``). With approving by
+        voice off the model is told so: a spoken yes there is the user agreeing, to be clicked, never a stop."""
+        self._card = card
+
+    def _asking(self):
+        return self._question() if self._question is not None else None
+
+    def _state(self):
+        if self._running is None:
+            return None
+        state = "idle" if not self._running() else "paused" if self._paused is not None and self._paused() else "running"
+        confirm = state != "idle" and self._asking() is not None
+        card = not confirm and state != "idle" and self._card is not None and self._card()
+        return (state + ("+asked" if self._asked is not None and self._asked() else "")
+                + ("+confirm" if confirm else "") + ("+card" if card else ""))
+
+    def _rules(self, state):
+        """The instructions and tools for this task state: the same rules for every voice model."""
+        confirm = bool(state) and "+confirm" in state
+        card = bool(state) and "+card" in state
+        state, asked = (state.split("+")[0], "+asked" in state) if state else (state, False)
+        running = None if state is None else state != "idle"
+        # Only filter the voice intents. Other callers may supply different tools.
+        tools = self._tools
+        instructions = self._instructions
+        if running is not None:
+            excluded = set() if running else {"steer", "stop", "pause", "resume"}
+            if not confirm:
+                excluded.add(ANSWER)  # only while a question is on screen
+            tools = [t for t in tools if t["name"] not in excluded]
+            rules = (
+                " A task is already active. The user's speech temporarily holds it."
+                " For a status question, answer aloud in one short sentence without calling a tool."
+                " If progress is unknown, say so. For an explicit change to the current task call steer,"
+                " even if phrased as a new command. A clear correction of a name or spelling, or a file location"
+                " supplied for this task, can be a change even as a statement. Use only the user's latest words."
+                " If their intent is unclear, ask instead of calling a tool."
+                " A new, different request that is not about this task (\"然后帮我打开备忘录\", \"after that, open"
+                " Notes\") is start_task: it waits and starts when this task ends. A change to this task is steer."
+                if running else
+                " There is no active task. For an explicit new task call start_task. Asking to do something in an"
+                " app (\"用计算器算一下十二乘以十二\", \"在计算器里输入...\") is one, also right after the last task."
+            )
+            instructions += ACT_FIRST + rules + (
+                " Copy the entire spoken instruction verbatim in text, including corrections and prefixes."
+                " Never infer an action from a question. Current task state: "
+            ) + state + (
+                ". The user paused the task: when they say to go on (\"继续\", \"continue\"), call resume."
+                if state == "paused" else "") + (
+                " You just asked the user which thing they meant. If they now name it, even in a few words (\"红色那个\","
+                " \"the blue one\"), call " + ("steer" if running else "start_task") + " with their words." + (
+                " If they say to go on instead (\"继续\", \"continue\"), call resume; saying you go on does not."
+                if state == "paused" else "") if asked else "") + (
+                " The assistant is asking the user to allow its next step now (a card on the screen). A yes (\"可以\","
+                " \"允许\", \"好\", \"yes\", \"go ahead\") is answer with allow true; a no (\"不要\", \"拒绝\", \"no\") is"
+                " answer with allow false. It is not a new task, a resume or a change. Say nothing more than one short"
+                " word after it." if confirm else "") + (
+                " The assistant is asking the user to allow its next step now (a card on the screen), and the user"
+                " answers it by clicking. A yes (\"可以\", \"允许\", \"好\", \"yes\", \"go ahead\") is the user"
+                " agreeing to that card: it is not a stop, pause, resume or change. Call no tool for it; say in one short"
+                " sentence to click Allow on the screen." if card else "")
+        return instructions, list(tools)
+
+
+class QwenLive(TaskRules):
     name = "qwen"
     model = MODEL
     supports_silent_task = False
@@ -323,31 +414,6 @@ class QwenLive:
         await self._send("input_audio_buffer.commit")
         await self._request_reply()
 
-    def bind_task_state(self, running, paused=None, asked=None):
-        """``running``: whether a task runs; ``paused``: whether the user holds it (a pause, not the hold while they
-        speak); ``asked``: whether the user was just asked which thing they meant. The model is told, so "继续" after a
-        pause is a resume, not "go on talking", and "红色那个" after the question is the change it answers."""
-        self._running, self._paused, self._asked = running, paused, asked
-
-    def bind_progress(self, progress):
-        """``progress``: one line on the running task's steps (``VoiceHands.progress``), told to the model before a
-        sentence when it changed, so "做到哪了" has an answer. It is a status from this machine, given as data."""
-        self._progress = progress
-
-    def bind_question(self, question):
-        """``question``: the question on screen now, (id, words), or None (``VoiceHands.question``). Bound only with
-        "Approve confirmations by voice" on: while one is open the model gets the answer tool and is told that a yes
-        or no is the answer, not a new task; otherwise it has no answer tool at all."""
-        self._question = question
-
-    def bind_card(self, card):
-        """``card``: whether the running task waits at a question on screen (``VoiceHands.asking``). With approving by
-        voice off the model is told so: a spoken yes there is the user agreeing, to be clicked, never a stop."""
-        self._card = card
-
-    def _asking(self):
-        return self._question() if self._question is not None else None
-
     async def _refresh_question(self):
         asked = self._asking()
         words = asked[1] if asked else ""
@@ -365,59 +431,8 @@ class QwenLive:
         await self._send("conversation.item.create", item={"type": "message", "role": "user", "content": [
             {"type": "input_text", "text": PROGRESS_NOTE + line}]})
 
-    def _state(self):
-        if self._running is None:
-            return None
-        state = "idle" if not self._running() else "paused" if self._paused is not None and self._paused() else "running"
-        confirm = state != "idle" and self._asking() is not None
-        card = not confirm and state != "idle" and self._card is not None and self._card()
-        return (state + ("+asked" if self._asked is not None and self._asked() else "")
-                + ("+confirm" if confirm else "") + ("+card" if card else ""))
-
     def _settings(self, state):
-        confirm = bool(state) and "+confirm" in state
-        card = bool(state) and "+card" in state
-        state, asked = (state.split("+")[0], "+asked" in state) if state else (state, False)
-        running = None if state is None else state != "idle"
-        # Only filter the voice intents. Other callers may supply different tools.
-        tools = self._tools
-        instructions = self._instructions
-        if running is not None:
-            excluded = set() if running else {"steer", "stop", "pause", "resume"}
-            if not confirm:
-                excluded.add(ANSWER)  # only while a question is on screen
-            tools = [t for t in tools if t["name"] not in excluded]
-            rules = (
-                " A task is already active. The user's speech temporarily holds it."
-                " For a status question, answer aloud in one short sentence without calling a tool."
-                " If progress is unknown, say so. For an explicit change to the current task call steer,"
-                " even if phrased as a new command. A clear correction of a name or spelling, or a file location"
-                " supplied for this task, can be a change even as a statement. Use only the user's latest words."
-                " If their intent is unclear, ask instead of calling a tool."
-                " A new, different request that is not about this task (\"然后帮我打开备忘录\", \"after that, open"
-                " Notes\") is start_task: it waits and starts when this task ends. A change to this task is steer."
-                if running else
-                " There is no active task. For an explicit new task call start_task. Asking to do something in an"
-                " app (\"用计算器算一下十二乘以十二\", \"在计算器里输入...\") is one, also right after the last task."
-            )
-            instructions += ACT_FIRST + rules + (
-                " Copy the entire spoken instruction verbatim in text, including corrections and prefixes."
-                " Never infer an action from a question. Current task state: "
-            ) + state + (
-                ". The user paused the task: when they say to go on (\"继续\", \"continue\"), call resume."
-                if state == "paused" else "") + (
-                " You just asked the user which thing they meant. If they now name it, even in a few words (\"红色那个\","
-                " \"the blue one\"), call " + ("steer" if running else "start_task") + " with their words." + (
-                " If they say to go on instead (\"继续\", \"continue\"), call resume; saying you go on does not."
-                if state == "paused" else "") if asked else "") + (
-                " The assistant is asking the user to allow its next step now (a card on the screen). A yes (\"可以\","
-                " \"允许\", \"好\", \"yes\", \"go ahead\") is answer with allow true; a no (\"不要\", \"拒绝\", \"no\") is"
-                " answer with allow false. It is not a new task, a resume or a change. Say nothing more than one short"
-                " word after it." if confirm else "") + (
-                " The assistant is asking the user to allow its next step now (a card on the screen), and the user"
-                " answers it by clicking. A yes (\"可以\", \"允许\", \"好\", \"yes\", \"go ahead\") is the user"
-                " agreeing to that card: it is not a stop, pause, resume or change. Call no tool for it; say in one short"
-                " sentence to click Allow on the screen." if card else "")
+        instructions, tools = self._rules(state)
         return {"instructions": instructions, "turn_detection": None,
                 "tools": [{"type": "function", "function": t} for t in tools]}
 
