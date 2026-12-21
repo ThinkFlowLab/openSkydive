@@ -125,6 +125,7 @@ class Reply:
     held: LiveEvent | None = None
     done: dict | None = None  # the reply's ``response.done``, kept while its call waits for the words
     gave_up: bool = False
+    no_speech: bool = False  # its final transcript came, empty: the server found no speech in it
     ending: bool = False  # ``_end`` is under way: it may wait on LiveVoice, and must not run twice
     usd: float = 0.0  # the transcription's cost, billed with the reply
     call_ids: set[str] = field(default_factory=set)
@@ -298,13 +299,19 @@ class OpenAIRealtime(TaskRules):
         target.usd += transcription_usd(event.get("usage"))
         if target.gave_up or target.ending or target.transcript is not None:
             return  # a given-up sentence's late words decide nothing
-        target.transcript = (event.get("transcript") or "") if event["type"].endswith("completed") else ""
+        completed = event["type"].endswith("completed")
+        target.transcript = (event.get("transcript") or "") if completed else ""
+        # An empty final transcript is the positive word that there was no speech in it (measured 2026-12-21: silence,
+        # hiss, noise and a knock, 10 of 10; speech always had words). A failed one is no evidence either way.
+        target.no_speech = completed and not target.transcript.strip()
         if target is self.pending[0]:
             await self._pass_on(target)
 
     async def _pass_on(self, turn):
-        if turn.transcript:
+        if turn.transcript.strip():
             await self._emit(LiveEvent("heard", text=turn.transcript))
+        elif turn.no_speech:  # before its call and its turn_done: LiveVoice lets a task go on only on this word
+            await self._emit(LiveEvent("progress", text="no_speech"))
         await self._release(turn)
         if turn.done is not None:
             await self._end(turn)

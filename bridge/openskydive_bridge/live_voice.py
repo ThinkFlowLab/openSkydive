@@ -1798,7 +1798,7 @@ class LiveVoice:
                         self._mark("live_committed", turn=turn.n, slow=turn.slow)
                 elif event.text == "no_speech":
                     # The ear's positive word that the oldest unanswered sentence had no speech in it (Gemini: no
-                    # ACTIVITY_START; Qwen: its final transcript, empty): with no words it lets a task go on.
+                    # ACTIVITY_START; Qwen and GPT Realtime: the final transcript, empty): with no words it lets a task go on.
                     if self._pending:
                         self._pending[0].no_speech = True
                 elif self._turn is not None:

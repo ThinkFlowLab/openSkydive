@@ -337,3 +337,39 @@ async def test_only_the_reply_the_user_is_owed_is_played():
     await g.receive({**audio, "response_id": "r2"})  # the question back is played
     await g.receive(done("r2"))
     assert [e.kind for e in sink.events if e.kind in ("audio", "said")] == ["said", "audio"]
+
+
+async def test_an_empty_final_transcript_is_the_word_of_no_speech_before_the_turn_ends():
+    # Measured 2026-12-21: silence, hiss, noise and a knock, 10 of 10, each got transcription.completed with "" (and
+    # speech always words): the positive word that there was no speech in the sentence (P0 contract, 298de1be).
+    g, sink = backend()
+    await say(g)
+    await g.receive(words(""))
+    await g.receive(done())
+    kinds = [(e.kind, e.text) for e in sink.events if e.kind != "usage"]
+    assert ("progress", "no_speech") in kinds and ("heard", "") not in kinds
+    assert kinds.index(("progress", "no_speech")) < kinds.index(("turn_done", ""))
+
+
+async def test_a_call_on_an_empty_transcript_goes_after_the_word_of_no_speech():
+    g, sink = backend()
+    await say(g)
+    await g.receive(call("pause"))  # on silence the model once called pause (measured): LiveVoice judges it
+    await g.receive(done())
+    await g.receive(words("  "))
+    kinds = [(e.kind, e.text) for e in sink.events if e.kind != "usage"]
+    assert [k for k, _ in kinds if k != "progress"] == ["call", "turn_done"]
+    assert kinds.index(("progress", "no_speech")) < [k for k, _ in kinds].index("call")
+
+
+async def test_a_failed_transcription_or_none_at_all_is_no_word_of_no_speech(monkeypatch):
+    monkeypatch.setattr(oai, "WORDS_WAIT_S", 0.01)
+    g, sink = backend()
+    await say(g)
+    await g.receive(done())
+    await g.receive({"type": "conversation.item.input_audio_transcription.failed", "item_id": "i1"})
+    await say(g, "i2", "r2")
+    await g.receive(call("steer", {"text": "x"}, response="r2"))
+    await g.receive(done("r2"))
+    await asyncio.sleep(0.05)  # no transcript in time: missing words are no evidence
+    assert ("progress", "no_speech") not in [(e.kind, e.text) for e in sink.events]
