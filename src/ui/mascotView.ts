@@ -15,6 +15,7 @@ const POSES: Record<Phase, Pose> = {
   undone: "hop",
   done: "happy",
   failed: "sleepy",
+  stopped: "sitting",
 };
 
 export const poseFor = (state: OverlayState): Pose => POSES[state.phase];
