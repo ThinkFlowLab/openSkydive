@@ -7,7 +7,7 @@ import sys
 
 from .driver import Desktop, Driving
 from .fake_agent import DEMO_SCRIPT, DemoDesktop, FakeAgent
-from .foreground import desktop_foreground
+from .foreground import app_shower, desktop_foreground
 from .hands_off import HandsOff, desktop_idle
 from .pointer import screen_size
 from .protocol import Event, StepAnswer, encode_event, encode_reply
@@ -18,6 +18,8 @@ from .session import Session
 from .stdio import claim_stdout, stdin_reader
 
 PAUSE_VARIABLE = "OPENSKYDIVE_PAUSE_ON_INPUT"
+# Settings' "Work in the background": "1" leaves the app a task acts on where it is; otherwise it is brought forward.
+BACKGROUND_VARIABLE = "OPENSKYDIVE_WORK_IN_BACKGROUND"
 
 
 def _arguments(argv):
@@ -162,6 +164,13 @@ def _hands_off(args) -> HandsOff | None:
     return HandsOff(desktop_idle())
 
 
+def _show(args):
+    """Bring the app a task acts on forward, so you see the agent work; not when you chose the background, or the demo."""
+    if args.fake or os.environ.get(BACKGROUND_VARIABLE, "0").strip() == "1":
+        return None
+    return app_shower()
+
+
 async def _run(args, redactor: Redactor) -> None:
     events = claim_stdout()
 
@@ -184,6 +193,7 @@ async def _run(args, redactor: Redactor) -> None:
         driving=Driving(desktop, answer),
         scope=_scope(args),
         foreground=None if args.fake else desktop_foreground(),
+        show=_show(args),
         on_app_gone=lambda: end_within(CLOSE_SECONDS),
         live_voice=live_voice,
         task_model=_task_model(args, _agent_env(args)),

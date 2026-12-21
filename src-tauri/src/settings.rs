@@ -52,6 +52,9 @@ pub struct Settings {
     pub confirm_all: bool,
     /// Pause before a click or keystroke when you have just used the mouse or keyboard.
     pub pause_on_input: bool,
+    /// Let the agent work in the background: the app a task acts on is not brought to the front. Off, so you see it
+    /// work: the bridge brings each app forward when the task starts on it.
+    pub work_in_background: bool,
     /// Private mode: the agent sees and uses only `private_app`, and nothing is written to History.
     pub private_mode: bool,
     /// The app Private mode shares, as computer-use names it; none until the person picks one.
@@ -102,6 +105,7 @@ impl Default for Settings {
             confirm_risky: true,
             confirm_all: false,
             pause_on_input: true,
+            work_in_background: false,
             private_mode: false,
             private_app: None,
             keep_history: true,
@@ -132,6 +136,7 @@ impl Settings {
             || self.confirm_risky != after.confirm_risky
             || self.confirm_all != after.confirm_all
             || self.pause_on_input != after.pause_on_input
+            || self.work_in_background != after.work_in_background
             || self.shared_app() != after.shared_app()
     }
 }
@@ -179,6 +184,16 @@ mod tests {
         assert!(!settings.confirm_all);
         assert_eq!(settings.default_view, View::Pill);
         assert!(settings.pause_on_input);
+        assert!(!settings.work_in_background, "the agent's app is brought to the front unless you choose otherwise");
+    }
+
+    #[test]
+    fn an_older_file_keeps_bringing_the_agents_app_to_the_front() {
+        let (_dir, store) = store();
+        store.save(&Settings::default()).unwrap();
+        fs::write(&store.path, r#"{"appearance":"popover"}"#).unwrap();
+        assert!(!store.load().work_in_background);
+        assert_eq!(serde_json::to_value(Settings::default()).unwrap()["workInBackground"], false);
     }
 
     #[test]
@@ -299,6 +314,10 @@ mod tests {
             },
             Settings {
                 pause_on_input: false,
+                ..before.clone()
+            },
+            Settings {
+                work_in_background: true,
                 ..before.clone()
             },
             Settings {

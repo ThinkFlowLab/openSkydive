@@ -15,7 +15,7 @@ from .app_notes import with_app_notes
 from .authorizer import YOU_MOVED, Authorizer
 from .confirmation import Confirmations
 from .driver import NO_TASK, Driver, Driving
-from .foreground import Foreground
+from .foreground import Foreground, Shower
 from .gate import Gate
 from .preamble import with_preamble
 from .hands import READY_TIMEOUT as HANDS_TIMEOUT
@@ -104,6 +104,7 @@ class Session:
         *,
         scope: Scope,
         foreground: Foreground | None = None,
+        show: Shower | None = None,
         hands_timeout: float = HANDS_TIMEOUT,
         on_app_gone: Callable[[], None] = lambda: None,
         live_voice: Callable[[VoiceHands, Callable[[Event], None]], LiveVoice] | None = None,
@@ -125,6 +126,7 @@ class Session:
         self._screen = screen
         self._driving = driving
         self._foreground = foreground
+        self._show = show  # brings the app a task acts on forward; None when the agent works in the background
         self._driver: Driver | None = None
         self._mode = DEFAULT_MODE
         self._conversations: dict[str, str] = {}
@@ -547,6 +549,7 @@ class Session:
             hands_off=self._hands_off,
             foreground=self._foreground,
             pictures=pictures,
+            show=self._show if self._mode == "act" else None,  # guiding or a dry run acts on no app
         )
         if self._hands_off is not None:
             self._hands_off.started()

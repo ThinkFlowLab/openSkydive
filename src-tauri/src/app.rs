@@ -135,6 +135,8 @@ fn invocation_for(settings: &Settings, dir: &std::path::Path, env_fake: bool, wi
     }
     let pause = if settings.pause_on_input { "1" } else { "0" };
     invocation.env.push(("OPENSKYDIVE_PAUSE_ON_INPUT".into(), pause.into()));
+    let background = if settings.work_in_background { "1" } else { "0" };
+    invocation.env.push(("OPENSKYDIVE_WORK_IN_BACKGROUND".into(), background.into()));
     invocation.env.push(crate::brain::choice_env(settings));
     invocation.env.push(("PYTHONUNBUFFERED".into(), "1".into()));
     invocation
@@ -1736,6 +1738,23 @@ mod tests {
             .env
             .contains(&("OPENSKYDIVE_PROVIDER".to_string(), "demo".to_string())));
         assert_eq!(key_variable(&settings.model.provider), None);
+    }
+
+    #[test]
+    fn the_bridge_is_told_whether_the_agent_works_in_the_background() {
+        let told = |settings: &Settings| {
+            invocation_for(settings, std::path::Path::new("/bridge"), false, false)
+                .env
+                .into_iter()
+                .find(|(name, _)| name == "OPENSKYDIVE_WORK_IN_BACKGROUND")
+                .map(|(_, value)| value)
+        };
+        assert_eq!(told(&Settings::default()).as_deref(), Some("0"));
+        let background = Settings {
+            work_in_background: true,
+            ..Settings::default()
+        };
+        assert_eq!(told(&background).as_deref(), Some("1"));
     }
 
     #[test]
