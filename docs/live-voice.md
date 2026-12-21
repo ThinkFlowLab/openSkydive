@@ -245,13 +245,17 @@ answers without a gap can still confuse playback.
    - "停一下" or "wait" pauses at once; "继续" or "go on" resumes.
    - "改成八乘七" or "make it 8 times 7" changes the task before its next step.
    - A new request waits and starts when this task ends.
-   - "取消" or "stop the task" stops it.
-   - With a confirmation card on screen, "确认", "确定" or "yes" allows the step, and "不要" or "no" skips it.
+   - "取消" or "stop the task" pauses it too. To end it, say so again while it is paused ("不做了", "end the
+     task"), or press the panel's stop button.
+   - With a confirmation card on screen, answer it in your own words: "批准粘贴", "可以" or "yes" allows the step,
+     and "跳过" or "no" skips it. The words must be what you said; the card stays open otherwise.
      Turn this off in **Settings → Privacy and safety → Approve confirmations by voice**.
-7. **If a change did not get through**, the task stays paused. Saying "继续" or "continue" alone cannot restart it.
-   - Repeat the change. Once the agent accepts it, say "继续" or "continue".
-   - To go on with the current plan, press **Resume** (⌘P / Ctrl+P).
-   - Say "取消", or press **Esc Esc**, to stop the task.
+7. **If what you said mid-task did not get through**, the task does not go on with the old plan. It stays paused, and
+   the bar says **没听清，任务已暂停，请再说一遍** (in English: *Didn't catch that: paused. Say it again, or say
+   continue*). Then:
+   - say the change again;
+   - say "继续" or "continue", or press **Resume** (⌘P / Ctrl+P), to go on as it was;
+   - say "不做了" (the task is paused, so this ends it), or press **Esc Esc**, to stop the task.
    A short "嗯" or a cough never pauses it.
 8. **Turn it off** with **Turn off** beside the cloud voice line, or close the panel: Cloud voice never listens while the panel is closed.
    Private mode turns it off.
