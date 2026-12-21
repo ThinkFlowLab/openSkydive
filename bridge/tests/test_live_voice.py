@@ -2075,3 +2075,20 @@ async def test_a_request_while_another_is_starting_is_queued():
     assert len(app.of("voice_request")) == 1
     assert app.of("voice_queue")[-1].fields["text"] == "然后打开计算器算一下九加一"
     await app.session.close()
+
+
+async def test_a_stop_before_a_starting_request_begins_drops_what_waits_behind_it():
+    # Review of bc724b2e: A sent to start, B queued behind it, then "停" with no task running yet: B must never start.
+    app = App()
+    await app.voice_on()
+    await app.speak("帮我打开备忘录新建一个笔记")
+    await app.backend.says(call("start_task", text="打开备忘录"), LiveEvent("turn_done"))
+    await app.speak("然后打开计算器算一下九加一")
+    await app.backend.says(call("start_task", text="打开计算器"), LiveEvent("turn_done"))
+    assert app.of("voice_queue")[-1].fields["count"] == 1
+    await app.speak("停")
+    await app.backend.says(call("pause"), LiveEvent("turn_done"))
+    assert app.of("voice_queue")[-1].fields["count"] == 0 and not app.live._queued
+    app.live.task_ended(True)  # A begins and ends by itself after all: nothing starts after it
+    assert len(app.of("voice_request")) == 1
+    await app.session.close()
