@@ -80,12 +80,62 @@ async def test_a_call_planned_before_a_reset_is_refused_and_one_after_it_runs(ca
     assert driver.ran[-1] == code(38, 1)
 
 
-async def test_unstamped_code_runs_as_before():
-    driver = Driver()
+CLICK = "app = computer.app(1)\napp.element(3).click()"
+READ = 'app = computer.app(1)\napp.read(view="tree", full=True)'
+
+
+class ReadingDriver(Driver):
+    """A driver whose reads answer with a whole tree, as the first read of a window in a driver session does."""
+
+    async def call(self, name, inputs):
+        out = await super().call(name, inputs)
+        if "read(" in inputs["code"]:
+            out.data["content"] = "Window 0\nTree: full\n3 button 7"
+        return out
+
+
+async def test_code_with_element_numbers_waits_for_a_whole_tree_of_this_driver_session():
+    # The jiuwen/Haiku path: its code carries no session mark. After a reset the old numbers name other elements
+    # (A4: a pause, then every key two buttons off), so a call that names one runs only after the model saw a whole
+    # tree read in the new session. The driver alone stops only a number used before any read in it.
+    driver = ReadingDriver()
+    agent, toolkit = agent_with(driver)
+    await toolkit.call("computer_use", {"title": "look", "code": READ})
+    await toolkit.call("computer_use", {"title": "1", "code": CLICK})
+    assert driver.ran == [READ, CLICK]
+    await agent._worker.clear()  # a pause between calls resets the worker
+    out = await toolkit.call("computer_use", {"title": "2", "code": CLICK})
+    assert said(out) == RealAgent.STALE_IDS and driver.ran == [READ, CLICK]  # not clicked
+    out = await toolkit.call("computer_use", {"title": "read then click", "code": READ + "\n" + CLICK})
+    assert said(out) == RealAgent.STALE_IDS  # numbers the model has not seen yet, even read in the same call
+    out = await toolkit.call("computer_use", {"title": "look", "code": READ})
+    assert "Tree: full" in said(out)
+    await toolkit.call("computer_use", {"title": "2", "code": CLICK})
+    assert driver.ran == [READ, CLICK, READ, CLICK]
+
+
+async def test_code_without_element_numbers_runs_after_a_reset():
+    driver = ReadingDriver()
     agent, toolkit = agent_with(driver)
     await agent._worker.reset()
-    await toolkit.call("computer_use", {"title": "1", "code": "app = computer.app(1)\napp.element(3).click()"})
-    assert driver.ran == ["app = computer.app(1)\napp.element(3).click()"]
+    keys = 'app = computer.app(1)\napp.press_key("7")'
+    await toolkit.call("computer_use", {"title": "7", "code": keys})
+    assert driver.ran == [keys]
+
+
+@pytest.mark.parametrize("cause", ["pause", "cut"])
+async def test_the_reset_notice_says_the_old_element_numbers_name_other_elements(cause, monkeypatch):
+    driver = ReadingDriver()
+    agent, toolkit = agent_with(driver)
+    await toolkit.call("computer_use", {"title": "look", "code": READ})
+    if cause == "pause":
+        await agent._worker.clear()
+        out = await toolkit.call("computer_use", {"title": "look", "code": READ})
+    else:
+        monkeypatch.setattr(code_loop, "INPUT_CALL_LIMIT", 0.05)
+        monkeypatch.setattr(code_loop, "READ_CALL_LIMIT", 0.05)
+        out = await toolkit.call("computer_use", {"title": "wait", "code": "slow()"})
+    assert RealAgent.RENUMBERED_SAID in said(out)
 
 
 async def test_the_jiuwen_agent_gives_the_brain_its_driver_session(monkeypatch):
@@ -109,6 +159,7 @@ async def test_the_jiuwen_agent_gives_the_brain_its_driver_session(monkeypatch):
         agent._run_log = type("Log", (), {"mark": lambda self, event, **f: marks.append((event, f))})()
         brain.mark("brain_point", point="click")  # the run's log, the one running when it marks
         assert marks == [("brain_point", {"point": "click"})]
+        assert not agent.ids_current()  # no whole tree seen yet: a plan's element numbers are not trusted
     finally:
         await agent.close()
 
