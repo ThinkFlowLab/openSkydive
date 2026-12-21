@@ -284,3 +284,42 @@ def test_upsampling_is_seamless_across_blocks():
     two = split(whole[:300]) + split(whole[300:])
     assert one == two
     assert abs(len(one) // 2 - len(whole) // 2 * 3 // 2) <= 2
+
+
+async def test_late_words_while_a_given_up_call_is_passed_on_end_the_sentence_once(monkeypatch):
+    monkeypatch.setattr(oai, "WORDS_WAIT_S", 0.01)
+    g, sink = backend()
+    slow = asyncio.Event()
+
+    async def emit(event):
+        sink.events.append(event)
+        if event.kind == "call":
+            await slow.wait()  # LiveVoice yields while it acts on the call
+    g.emit = emit
+    await say(g, "i1", "r1")
+    await g.receive(call("steer", {"text": "x"}))
+    await g.receive(done())
+    await asyncio.sleep(0.05)  # given up: the call is being passed on
+    await g.receive(words("late", item="i1"))
+    slow.set()
+    await asyncio.sleep(0.01)
+    assert sink.kinds() == ["call", "turn_done"] and not g.pending
+
+
+async def test_speaking_after_a_reply_that_waits_for_words_ends_it_at_once():
+    g, sink = backend()
+    await say(g)
+    await g.receive(call("start_task", {"text": "x"}))
+    await g.receive(done())
+    await g.speech_start()
+    assert sink.kinds() == ["turn_done"]  # the start was spoken over: nothing goes, the next reply is not held up
+    assert sink.sent[-1]["item"]["output"] == "ignored: the user spoke over it"
+
+
+async def test_close_bills_a_reply_that_waited_for_words():
+    g, sink = backend()
+    await say(g)
+    await g.receive(call("pause"))
+    await g.receive(done(usage={"input_tokens": 100, "output_tokens": 0}))
+    await g.close()
+    assert [round(e.usd, 6) for e in sink.events if e.kind == "usage"] == [0.0004]
