@@ -40,6 +40,13 @@ short “嗯嗯” or “mm-hmm”. The app lowers the volume of incoming speech
 A correction, a pause request or an uncertain result cuts the reply. Speech still holds desktop
 actions immediately. Acknowledgements never resume them. The filter cannot identify who is speaking.
 
+The voice bridge checks the local and cloud transcripts for a few explicit cues, such as “小王，帮我打开报表”
+and “做到哪了”. These turns cannot start, change or resume desktop work. The check cannot distinguish every
+nearby conversation. For a new task or correction the numbers in the proposed command must match the
+transcript, including leading zeroes, decimal points and signs. Common Chinese numerals such as “三加五”
+can match “3加5”. The agent still receives the original transcript. Check critical details on screen,
+since agreement between the model and its transcript cannot rule out a recognition error.
+
 When speech pauses a desktop task, the app requests a driver reset for a running tool call
 without waiting for a transcript. It skips pending clicks and keystrokes that an external agent
 queued before the interruption. Input already delivered to the operating system cannot be undone.
@@ -148,7 +155,10 @@ desktop agent still uses its own model and sharing settings.
   If the local recognizer fails on a sentence, none of it is sent and the task stays paused.
 - **A missed stop keeps the hands stopped.** A sentence that was no command but was short, or had a holding word in
   it, keeps the task paused (as a spoken pause, "Didn't catch that") when its turn ends with nothing done, whatever
-  the model answered. Only in tests, without the local model, this guard is off and such a turn lets go as before.
+  the model answered. A short question with no holding sound in it is not held: "做到哪了？", "好了吗"
+  get their answer and the task goes on. Only Chinese questions of three characters or more, with no character that
+  sounds like a holding word, count; "等吗？", "什么", "东东吗", and every short English sentence ("what" may be
+  "wait") still hold. Only in tests, without the local model, this guard is off and such a turn lets go as before.
 - **Words come from you.** A task or an instruction is the transcript of what you said, never the model's text. No
   transcript, or one shorter than 4 Chinese characters (kana and hangul too) or 3 English words: nothing starts or
   changes ("Didn't catch that"); the hands stay stopped. In a mixed sentence a Latin word counts as two characters

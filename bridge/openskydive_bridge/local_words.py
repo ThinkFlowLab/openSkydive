@@ -16,7 +16,8 @@ is not a command. It errs one way only:
   and goes to the model; the hands stay held meanwhile.
 
 ``sounds_like_a_hold`` says whether a sentence that was no command was still short or had a holding word in it:
-then a turn that ends with nothing done keeps the task paused (``LiveVoice``) instead of letting it go on.
+then a turn that ends with nothing done keeps the task paused (``LiveVoice``) instead of letting it go on. A short
+Chinese question of three characters or more, with no holding sound in it ("做到哪了？", "好了吗"), is not held.
 
 The model is not downloaded by the bridge. It is looked for in ``OPENSKYDIVE_VOICE_MODEL`` or
 ``~/.cache/openskydive/voice/``; without it, or without sherpa-onnx, there is no spotter and every sentence goes
@@ -57,6 +58,10 @@ EN_AROUND = frozenset({"ok", "okay", "please", "now", "uh", "um", "hey", "so", "
 # A sentence this short (Chinese characters, English words two each) may be a holding word misheard: "评了一下",
 # "DON DON" for "停一下", "等等" on 2026-12-18.
 SHORT_UNITS = 4
+# A short sentence that asks is no misheard holding word ("做到哪了？" held a task until "continue", 2026-12-21):
+# Chinese only, three characters or more, with a question word and a word beside it, and none of SOUNDS in it.
+ZH_ASKING = ("哪", "什么", "怎么", "怎样", "多少", "几", "谁", "为什么", "吗", "呢", "嘛", "么")
+EN_HOLDING = ("stop", "wait", "hold on", "hang on", "pause", "cancel")
 EN_HOLD_RATIO = 0.8  # a holding word may be heard a little wrong
 EN_EXACT_RATIO = 0.92  # going on and cancelling: only the last letter or so ("stop the tas")
 
@@ -130,13 +135,32 @@ def sounds_like_a_hold(text: str) -> bool:
     """Whether a sentence that is no command may still have been one, misheard: nothing heard, a few sounds only,
     or a holding word anywhere in it ("等一下换成第二个", "stop, I mean the other one")."""
     han, words = _strip_zh(_han(text)), _en_words(_HAN.sub(" ", text))
-    if len(han) + 2 * len(words) <= SHORT_UNITS:
-        return True
     sound = "|".join(_sound(han))
+    said = " ".join(words)
     if any("|".join(_sound(word)) in sound for word in ZH[PAUSE] if len(word) > 1) or "ting" in sound.split("|"):
         return True
-    said = " ".join(words)
-    return any(re.search(rf"\b{re.escape(w)}\b", said) for w in ("stop", "wait", "hold on", "hang on", "pause", "cancel"))
+    if any(re.search(rf"\b{re.escape(w)}\b", said) for w in EN_HOLDING):
+        return True
+    if len(han) + 2 * len(words) <= SHORT_UNITS:
+        # Short: a holding word may have been misheard, unless it is plainly a Chinese question with no holding sound
+        # in it ("做到哪了？", "好了吗"). "等吗", "嗯？", "什么", "东东吗", "what", "done done" still hold.
+        return not _asks(text, words)
+    return False
+
+
+def _asks(text: str, words: list[str]) -> bool:
+    """A short Chinese question, plainly: three characters or more, a question word, a word beside it, and no
+    character that a holding word sounds like ("东东吗" may be "别动"). English is never taken for one: the local
+    recognizer writes no "?", and "what" is a near miss of "wait"."""
+    han = _han(text)  # as heard: "好了吗" is three characters, though "好" and "了" are words said around a command
+    if words or len(han) < 3 or set(_sound(han)) & set(SOUNDS):
+        return False
+    if not any(word in han for word in ZH_ASKING):
+        return False
+    rest = han
+    for word in sorted(ZH_ASKING, key=len, reverse=True):
+        rest = rest.replace(word, "")
+    return bool(rest.strip("了啊呀吧的嗯哦呃"))
 
 
 class Spotter(Protocol):

@@ -69,6 +69,7 @@ from .live_port import INSTRUCTIONS, INTENTS, PAUSE, RESUME, START_TASK, STEER, 
 from .local_words import Spotter, command_of, sounds_like_a_hold
 from .protocol import Event
 from .speech_detect import BLOCK_MS, FloorDetector
+from .voice_instructions import comparable, conversation_only
 from .voice_overlap import CONTINUATION_MS, Overlap, acknowledgement, faint_audio, possible_ack, unfinished
 
 log = logging.getLogger(__name__)
@@ -178,14 +179,13 @@ def joined(first: str, then: str) -> str:
     return f"{first}{'，' if cjk else ', '}{then.strip()}"
 
 
-def _plain(text: str) -> str:
-    return "".join(ch for ch in _normal(text) if ch.isalnum())
-
-
 def same_words(model_text: str, heard: str) -> bool:
     """Whether the model's text says what the user said, punctuation, case and width aside: nearly the same, not a
     part of it ("a" or "删" is in most sentences)."""
-    said, wrote = _plain(heard), _plain(model_text)
+    said, spoken_numbers = comparable(heard)
+    wrote, proposed_numbers = comparable(model_text)
+    if spoken_numbers != proposed_numbers:
+        return False
     return bool(said) and bool(wrote) and difflib.SequenceMatcher(None, said, wrote).ratio() >= SAME_WORDS_RATIO
 
 
@@ -243,6 +243,7 @@ class _Turn:
     keep_hold: bool = False  # it may have been a holding word, misheard: nothing done keeps the task paused
     called: bool = False  # the model made its one call for this sentence: any later call came after a tool result
     playback_only: bool = False  # a reply kept audible through an acknowledgement has no more authority
+    conversation_only: bool = False  # the local recognizer heard speech addressed elsewhere or a status question
     overlapped: bool = False  # still check the final words if playback had to stop before recognition
     withheld: bool = False  # the local command model was loading or failed: nothing of this sentence leaves the computer
     audio_s: float = 0.0  # audio heard on this machine so far: a short command is judged by it, not by the clock
@@ -989,6 +990,7 @@ class LiveVoice:
                 if self._overlap.checking:
                     self._cut_reply()
                 turn.keep_hold = sounds_like_a_hold(said)
+                turn.conversation_only = conversation_only(said)
                 command = command_of(said) if turn.local else None
                 if command is not None:
                     self._mark("live_local_heard", turn=turn.n, intent=command, acted=command in LOCAL_ACTS)
@@ -1266,6 +1268,10 @@ class LiveVoice:
             await self._answer(event, f"ignored: {why}")
             return
         heard = " ".join(turn.heard).strip()
+        if name in (*TAKES_TEXT, RESUME) and (turn.conversation_only or conversation_only(heard)):
+            self._mark("live_intent_dropped", intent=name, why="conversation only")
+            await self._answer(event, "ignored: no desktop instruction")
+            return
         model_text = str(event.args.get("text") or "").strip() if name in TAKES_TEXT else ""
         question = which_one(heard) if name in TAKES_TEXT else None
         words = heard
