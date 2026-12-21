@@ -2583,3 +2583,22 @@ async def test_a_knock_taken_back_before_an_owed_sentence_ended_keeps_the_task_p
     assert agent.steered == [] and app.session._arbiter.holder == "voice"
     assert app.of("voice_alert") and "改成发给李四" in app.of("voice_alert")[-1].fields["text"]
     await app.session.close()
+
+
+async def test_speaking_with_no_task_running_lets_the_agent_warm_the_prompt_cache():
+    class Warming(FakeAgent):
+        primed = 0
+
+        def prime(self):
+            self.primed += 1
+
+    agent = Warming([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = App(agent)
+    await app.voice_on()
+    await app.live.speech_start()  # no task: the sentence may start one
+    await app.live.speech_end()
+    assert agent.primed == 1
+    await app.start()
+    await app.live.speech_start()  # a task runs: its own calls keep the cache warm
+    assert agent.primed == 1
+    await app.session.close()

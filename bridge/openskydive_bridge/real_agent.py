@@ -25,6 +25,7 @@ from .model_config import (
 )
 from . import driver_patches
 from .openjiuwen_shapes import AgentFailed, Call, answer_text, as_sent, read_call
+from .prompt_cache import CacheKeeper
 from .first_look import choose_app, exchange, look_code, request_of, running_apps
 from .restart import Refresher, with_apps
 from .screenshot_budget import ScreenshotBudget
@@ -79,8 +80,15 @@ class RealAgent:
         # (``_driver_renewed``).
         self.ledger = IdLedger()  # which element numbers the model may use, per driver session (id_ledger.py)
         self._toolkit = None
+        self._cache = CacheKeeper()  # warms the provider's prompt cache before a likely task (prompt_cache.py)
         self._driver: int | None = None  # the identity of the driver connection's session, as last seen
         self._self_reset = False  # whether the connection was last seen about to reset its worker by itself
+
+    def prime(self) -> None:
+        """The user started speaking and may start a task: warm the prompt cache if it may have expired
+        (prompt_cache.py). Not during a task, whose own calls keep it warm."""
+        if self._runs == 0:
+            self._cache.prime()
 
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
         self._runs += 1
@@ -363,6 +371,7 @@ class RealAgent:
         )
         install_stream_retry(model)
         self._screenshots.install(model)
+        self._cache.install(model)
         return model
 
 

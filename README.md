@@ -657,6 +657,9 @@ in Settings → Updates → *Check for updates*.
   agent works in. In [Private mode](#private-mode), only steps that pass the check run. Those steps read
   screenshots and accessibility text from the one app you share. Code written to get past the check is not covered; see
   [what Private mode does not guarantee](docs/private-mode.md#what-private-mode-does-not-guarantee). With Ollama or LM Studio, model calls stay on your computer.
+  With Cloud voice on, when you start speaking and no task runs, the agent may send its instructions and tool list
+  once more (with "." and no task, screen or earlier request) to the same provider, so the next task starts sooner.
+  It does so only after an earlier task, and at most once in four minutes.
 - **Your keys** stay in the system keychain (or your environment) and go only to the provider they belong to.
 - **Notes for one app** stay on your computer and go to the model provider only with a request for that app.
   In Private mode only the shared app's notes are sent.

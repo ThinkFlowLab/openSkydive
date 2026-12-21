@@ -443,6 +443,8 @@ class VoiceHands:
     asking: Callable[[], bool] = lambda: False
     # Whether only the hold kept while the user speaks holds the running task (no pause of any kind).
     soft_held: Callable[[], bool] = lambda: False
+    # The user started speaking: what a task would send first may be readied now (the model's prompt cache).
+    prepare: Callable[[], None] = lambda: None
 
 
 REPLY_BYTES_PER_S = 48000  # the reply's audio: 16-bit PCM at 24 kHz (Qwen, Gemini, OpenAI)
@@ -1210,6 +1212,7 @@ class LiveVoice:
         self._before = self._turn  # a sentence still waiting for its reply: it decides again if this one is taken back
         self._turn = turn = _Turn(self._turns, task_epoch=self._task_epoch, began=self._clock())
         turn.held = self._hands.soft_hold()  # first, before anything is connected or sent
+        self._hands.prepare()
         asked = self._hands.question() if self.answers else None
         turn.question = asked[0] if asked else ""
         spotter = self._ready_spotter()

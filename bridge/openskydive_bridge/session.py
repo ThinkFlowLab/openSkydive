@@ -518,7 +518,15 @@ class Session:
             answer=answer,
             asking=lambda: self._running() and self._confirmations.waiting,
             soft_held=lambda: self._running() and self._arbiter.holder == VOICE_SOFT,
+            prepare=self._prepare_for_task,
         )
+
+    def _prepare_for_task(self) -> None:
+        """The user started speaking with voice on: with no task running, the agent may warm its prompt cache for the
+        task the sentence may start (prompt_cache.py)."""
+        prime = getattr(self._agent, "prime", None)
+        if not self._running() and callable(prime):
+            prime()
 
     def _open_question(self) -> tuple[str, str] | None:
         """The question on screen now, as (id, words), for voice to answer: only with the user's switch for it, for the
