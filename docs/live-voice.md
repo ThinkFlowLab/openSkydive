@@ -17,7 +17,8 @@ Every change to cloud voice is checked against this rule.
   never the model's text.
 - **An answer to a question on screen is decided by your words too** (`answer_of`, with Approve confirmations by
   voice on): a whole yes or no answers it; anything else answers nothing and the question stays open for your next
-  sentence. The model's `answer` call goes through the same function.
+  sentence. The model's `answer` call goes through the same function. While a card is open, a whole yes or no is
+  taken as the answer to that card, also when the model has just asked something aloud.
 - **The guards sit in those two places.** No words, nothing. Too short or a backchannel ("嗯嗯"), nothing. A
   sentence that might have been a hold keeps the task held. A vague one is asked about. A pause your hands, the
   pause button or a question on screen made is never let go by voice. Clicks still ask first.

@@ -171,7 +171,7 @@ NO_ZH = ("不可以", "不允许", "不同意", "不要", "不行", "拒绝", "�
 YES_EN = ("go ahead", "do it", "yes", "yeah", "yep", "ok", "okay", "sure", "allow", "allow it", "approve", "fine",
           "alright", "all right")
 NO_EN = ("don't", "do not", "no", "nope", "deny", "not", "don't do it", "do not do it")
-_FILLER_ZH = "吧啊呀的了哦噢嘛啦呗"
+_FILLER_ZH = "啊呀的哦噢"  # not 了 ("好了", "行了": enough; "对了": by the way) nor 吧 ("对吧": a question)
 _FILLER_EN = {"please", "it", "that", "just", "then"}
 PRIVATE_REFUSAL = "Cloud voice is off in Private mode"
 NO_VAD_MODEL = "Cloud voice needs the Silero speech model on this computer (docs/live-voice.md)"
@@ -241,7 +241,7 @@ def answer_of(words: str) -> bool | None:
     decides control intents): True for a whole yes ("可以", "好的", "yes, go ahead"), False for a whole no ("不要",
     "no"), None for anything else: a question ("可以吗"), a yes and a no, or more words than an answer."""
     text = _normal(words).replace("’", "'").strip()
-    if _asks_something(text):
+    if _asks_something(text) or any(ch.isdigit() for ch in text):
         return None
     han = "".join(_SYLLABLE.findall(text))
     if han:
@@ -1484,7 +1484,9 @@ class LiveVoice:
                                else f"not done: {turn.answer_note}")
             return
         heard = " ".join(turn.heard).strip()
-        note = ANSWER_AGAIN if turn.question and self._hands.question() is not None else "no question is open"
+        did = next((c for c in CONTROL if c in turn.done), None)  # the words were a pause, say: that was done instead
+        note = (f"not answered: the user's words were a {did}" if did
+                else ANSWER_AGAIN if turn.question and self._hands.question() is not None else "no question is open")
         self._mark("live_intent", intent=ANSWER, turn=turn.n, done=False, text_len=0, heard_len=len(heard))
         self._emit(Event("voice_intent", {"intent": ANSWER, "text": "", "heard": heard, "done": False, "note": note}))
         await self._answer(event, f"not done: {note}")

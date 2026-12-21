@@ -231,7 +231,9 @@ async def test_the_words_answer_even_when_the_model_says_the_opposite_or_nothing
 
 @pytest.mark.parametrize("words,allow", [("可以", True), ("好的，可以", True), ("Yes, go ahead.", True), ("不要", False),
                                          ("no", False), ("嗯", None), ("可以吗？", None), ("可以，不要", None),
-                                         ("让我想想", None), ("不要，别发", None), ("no, go ahead", None)])
+                                         ("让我想想", None), ("不要，别发", None), ("no, go ahead", None),
+                                         ("好了", None), ("行了", None), ("对了", None), ("对吧", None), ("可以吧", None),
+                                         ("yes 3", None)])
 def test_answer_of_is_the_one_decision(words, allow):
     from openskydive_bridge.live_voice import answer_of
     assert answer_of(words) is allow
