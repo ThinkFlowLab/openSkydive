@@ -323,3 +323,30 @@ async def test_hands_while_speaking_cut_the_call_at_once(monkeypatch):
         await driven.until(lambda: driven.desk.resets)
     finally:
         await driven.session.close()
+
+
+async def test_a_holding_word_the_spotter_hears_cuts_the_call_before_the_sentence_ends(monkeypatch):
+    # 2026-12-21: the soft hold must not cost the 100-250 ms cut: "停" as the spotter hears it is a full pause at once.
+    driven = await begin(monkeypatch, "qwen", _Resets(slow=20))
+    driven.session.live._spotter = FakeSpotter("停", partial="停")
+    try:
+        await driven.step(CLICK)
+        await driven.until(lambda: driven.desk.calls)
+        await microphone(driven, LOUD, LOUD)  # still speaking: no quiet came, so no sentence end
+        await driven.until(lambda: driven.desk.resets)
+        assert driven.session.live._turn is not None and not driven.session.live._turn.spoken
+        assert (await driven.answered(1)).is_error
+        assert driven.session._arbiter.holder == "voice"
+    finally:
+        await driven.session.close()
+
+
+async def test_a_soft_hold_says_holding_not_paused_listening(monkeypatch):
+    driven = await begin(monkeypatch, "qwen", _Resets(slow=0.2))
+    try:
+        await driven.step(CLICK)
+        await driven.until(lambda: driven.desk.calls)
+        assert driven.session._voice_hands().soft_hold()
+        assert driven.of("paused")[-1].fields["reason"] == "Holding…"
+    finally:
+        await driven.session.close()

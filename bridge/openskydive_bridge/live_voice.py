@@ -389,6 +389,7 @@ class _Turn:
     started: float = 0.0
     keep_hold: bool = False  # it may have been a holding word, misheard: nothing done keeps the task paused
     answer_note: str = ""  # what came of the spoken answer to the question on screen (``_decide``)
+    cut: bool = False  # a holding word was heard while it was said: the run was paused there and then
     called: bool = False  # the model made its one call for this sentence: any later call came after a tool result
     playback_only: bool = False  # a reply kept audible through an acknowledgement has no more authority
     overlapped: bool = False  # still check the final words if playback had to stop before recognition
@@ -1109,6 +1110,13 @@ class LiveVoice:
                     self._say_state()
                 return
             self._endpoint(text)
+            # A holding or stop word heard here makes the soft hold a full pause at once, as the spotter hears it, not
+            # when the sentence is decided: the call under way is cut within 100-250 ms (2026-12-21). Only a hold: the
+            # sentence's end, and the cloud transcript, decide what more it was (a stop is confirmed there).
+            if (not turn.cut and turn.task_epoch == self._task_epoch and command_of(text) in (PAUSE, STOP)
+                    and self._hands.pause()):
+                turn.cut = True
+                self._mark("live_cut_at_once", turn=turn.n)
         if turn.local:
             turn.buffer.append(pcm16_16k)
             # Keep all samples for recognition, but padding cannot turn a local pause into a long sentence.
@@ -1276,8 +1284,8 @@ class LiveVoice:
                 return False, "no task is running"
             await h.stop()
             return True, ""
-        if command == PAUSE:
-            return (True, "") if h.pause() else (False, "nothing to pause")
+        if command == PAUSE:  # already done if the word was heard as it was said (``cut``)
+            return (True, "") if h.pause() or h.paused() else (False, "nothing to pause")
         return (True, "") if h.resume() else (False, VOICE_CANNOT_RESUME)
 
     async def _let_go_without_reply(self, turn: _Turn) -> None:

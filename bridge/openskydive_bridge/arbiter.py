@@ -76,7 +76,7 @@ VOICE_HOLDS = (VOICE_SOFT, VOICE)  # the only holds voice may clear
 
 
 def voice_soft_hold() -> Signal:
-    return Signal(VOICE_SOFT, Action.PAUSE, BUTTON_PRIORITY, "Listening")
+    return Signal(VOICE_SOFT, Action.PAUSE, BUTTON_PRIORITY, "Holding…")  # no next step; the one under way finishes
 
 
 def voice_pause() -> Signal:
