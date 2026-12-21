@@ -6,6 +6,7 @@ wiring: every decision lives in a module that is tested without it.
 
 import asyncio
 import logging
+import re
 from typing import Any, Callable, Mapping
 
 from .agent_port import Authorize, OnEvent
@@ -46,8 +47,22 @@ async def _refuse(title: str, code: str, **options: Any) -> str | None:
     return NO_RUN
 
 
+# A literal element number in computer_use code: app.element(44), app.element(44, window=0).
+_ELEMENT_NUMBER = re.compile(r"\.element\(\s*\d+\s*[,)]")
+# A read's whole tree, which the first read of a window in a driver session always is: where numbers are learned.
+_TREE_WHOLE = re.compile(r"^Tree: full\b", re.M)
+
+
 class RealAgent:
     """Builds the agent on first use and keeps it for the life of the bridge."""
+
+    # A4 on the jiuwen path: a reset of the driver's worker numbers the elements anew, and the model's code carries
+    # no session mark (live_brain stamps its own), so a call that names an element number waits for a whole tree.
+    STALE_IDS = ("Not run: the driver's worker was reset (a pause, a stop or a call cut at its limit) since you last "
+                 "saw a whole tree, and it numbers the elements anew: the element numbers you have now name other "
+                 "elements. Read the window with app.read(full=True) and use only the numbers of that read.")
+    RENUMBERED_SAID = ("Element numbers from before the reset now name other elements: read the window with "
+                       "app.read(full=True) and use only its numbers.")
 
     def __init__(self, env: Mapping[str, str]):
         self._env = env
@@ -68,6 +83,7 @@ class RealAgent:
         self._toolkit = None
         self._driver: int | None = None  # the identity of the driver connection's session, as last seen
         self._self_reset = False  # whether the connection was last seen about to reset its worker by itself
+        self._seen: int | None = None  # the driver session of the latest whole tree the model was given
 
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
         self._runs += 1
@@ -232,15 +248,36 @@ class RealAgent:
             from openjiuwen.core.foundation.tool.schema import ToolOutput
 
             return ToolOutput(success=False, data={"content": live_brain.OLD_SESSION}, error=live_brain.OLD_SESSION)
+        if (planned is None and not plan_step and isinstance(code, str) and _ELEMENT_NUMBER.search(code)
+                and self._seen != self.session):
+            # The numbers are from a tree of an earlier session, or one the model has not seen (read in this code).
+            from openjiuwen.core.foundation.tool.schema import ToolOutput
+
+            return ToolOutput(success=False, data={"content": self.STALE_IDS}, error=self.STALE_IDS)
+        session = self.session
         outcome = await limited(lambda: self._worker.running(lambda: call(name, inputs)),
                                 code if isinstance(code, str) else "", getattr(self._authorize, "held", None),
                                 offers_watch=self._offers_watch, reset=self._worker.resets,
                                 plan_step=plan_step)
         if not isinstance(outcome, Cut):
-            return _with_note(outcome, self._worker.cleared_note())
+            note = self._worker.cleared_note()
+            if not plan_step and session == self.session:
+                self.saw(_content(outcome))
+            return _with_note(outcome, None if note is None else f"{note} {self.RENUMBERED_SAID}")
         from openjiuwen.core.foundation.tool.schema import ToolOutput
 
-        return ToolOutput(success=False, data={"content": outcome.note}, error=outcome.note)
+        note = f"{outcome.note} {self.RENUMBERED_SAID}"
+        return ToolOutput(success=False, data={"content": note}, error=note)
+
+    def saw(self, text: str) -> None:
+        """What the model was given: a whole tree in it makes this driver session's element numbers its own."""
+        if _TREE_WHOLE.search(text or ""):
+            self._seen = self.session
+
+    def ids_current(self) -> bool:
+        """Whether the model's element numbers are of the driver session now (run_plan's ``Watch``)."""
+        self._driver_renewed()
+        return self._seen == self.session
 
     def _model(self, settings: ModelSettings):
         from computer_use_agent.resilience import install_stream_retry
@@ -276,6 +313,12 @@ def send_openjiuwen_logs_to_root() -> None:
     from openjiuwen.core.common.logging.log_config import configure_log_config
 
     configure_log_config(OPENJIUWEN_LOGS)
+
+
+def _content(output: Any) -> str:
+    data = getattr(output, "data", None)
+    content = data.get("content") if isinstance(data, dict) else None
+    return content if isinstance(content, str) else ""
 
 
 def _with_note(output: Any, note: str | None) -> Any:

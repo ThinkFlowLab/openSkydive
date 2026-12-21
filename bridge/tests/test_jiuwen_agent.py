@@ -99,6 +99,8 @@ def _agent(model: ScriptedModel, connection: Connection) -> JiuwenAgent:
     agent = JiuwenAgent(model.env)
     agent._agent = agent._build()
     agent._agent.toolkit.connection = connection
+    # The scripted model's element numbers stand for a tree it read in this driver session (real_agent.STALE_IDS).
+    agent.saw("Tree: full")
     return agent
 
 

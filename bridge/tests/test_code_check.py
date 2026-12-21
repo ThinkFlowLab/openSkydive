@@ -241,6 +241,7 @@ class ThinkingAgent(RealAgent):
         self.driver, self.code, self.go_on = driver, code, asyncio.Event()
         toolkit = SimpleNamespace(call=driver.call, connection=SimpleNamespace(call=driver.connection_call))
         self._refresh_apps(toolkit)
+        self.saw("Tree: full")  # its element number stands for a tree it read in this driver session (STALE_IDS)
         self._agent = SimpleNamespace(invoke=lambda inputs: self._invoke(toolkit))
 
     async def _invoke(self, toolkit):

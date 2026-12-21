@@ -482,7 +482,7 @@ async def test_repro_pause_stops_the_clicking_in_the_driver(looping, monkeypatch
     await started(driver)
     await overlay.send("pause", task="t1")
     await overlay.until("done")
-    assert agent.told == PAUSED_NOTE and driver.resets == 1 and await driver.settled() == 0
+    assert agent.told == f"{PAUSED_NOTE} {RealAgent.RENUMBERED_SAID}" and driver.resets == 1 and await driver.settled() == 0
 
 
 async def test_repro_a_click_loop_is_stopped_in_the_driver_at_the_limit(looping, monkeypatch):
