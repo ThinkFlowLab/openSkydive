@@ -50,6 +50,9 @@ _SEGMENT = re.compile(r"^(\d+) (\S.*)$")
 _HOSTED_MENU = re.compile(r"^(?:Menu|Popup) for window=\d+:")
 _PART = re.compile(r"^(?:Window \d+[:,; ]|(?:Menu|Popup|Content) (?:for window=\d+|source \d+):|Application content source "
                    r"|Interface source |App: )")
+# A member the header only lists (headers.interface_header: not in scope or not expanded): no body follows it, and
+# with one window in scope the window's body comes after such lines, under no heading of its own (Opus, a12cf31b).
+_LISTED_ONLY = re.compile(r"\((?:[^()\n]*, )?(?:outside read scope|not expanded|App-level supplement)[,)]")
 
 
 class _Labels:
@@ -191,7 +194,7 @@ def _menu_items(tree: str) -> dict[int, bool]:
             found[number] = hosted
 
     for line in tree.splitlines():
-        if _PART.match(line):
+        if _PART.match(line) and not _LISTED_ONLY.search(line):
             close()
             part, hosted = [], bool(_HOSTED_MENU.match(line))
         else:

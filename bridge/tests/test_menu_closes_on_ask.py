@@ -41,3 +41,13 @@ async def test_a_menu_item_nobody_asks_about_runs_and_a_window_button_is_asked_a
     authorizer, _, questions = authorizer_for(confirm=True)
     authorizer.saw(TREE)
     assert await authorizer("Delete the note", press(3)) is None and len(questions) == 1
+
+
+def test_a_menu_listed_in_a_one_window_reads_header_does_not_take_the_windows_body():
+    # Opus review of a12cf31b: with one window in scope the body has no heading of its own; the header lists the
+    # other members, a menu "outside read scope" among them, and the body came after that line.
+    labels = ElementLabels()
+    labels.saw('Window 1: "Notes", App: "Notes"; computer.app("Notes").read(window=1).\n'
+               'Menu for window=1: "" (outside read scope)\nPopup for window=1: "" (main, not expanded)\n'
+               'Tree: full\n\n12 button 删除笔记\n')
+    assert not labels.in_menu(press(12))
