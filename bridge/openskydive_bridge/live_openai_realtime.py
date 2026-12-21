@@ -277,8 +277,11 @@ class OpenAIRealtime(TaskRules):
                     await self._call(target, event)  # a pause or stop still holds (``_call``)
                 return
             if kind == "response.output_audio.delta":
-                target.audio_started = True
-                await self._emit(LiveEvent("audio", data=base64.b64decode(event["delta"], validate=True)))
+                # Only a reply the user is owed (``respond``: a question back, in a reply of its own) is played, as
+                # Gemini's: speech to small talk and next to calls never is (the user's decision, 2026-12-21).
+                if target.continuation:
+                    target.audio_started = True
+                    await self._emit(LiveEvent("audio", data=base64.b64decode(event["delta"], validate=True)))
             elif kind in ("response.output_audio_transcript.delta", "response.output_text.delta"):
                 await self._emit(LiveEvent("said", text=event.get("delta") or ""))
             elif kind == "response.function_call_arguments.done":
