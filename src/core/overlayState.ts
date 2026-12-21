@@ -11,7 +11,9 @@ export type Phase =
   | "confirm"
   | "undone"
   | "done"
-  | "failed";
+  | "failed"
+  /** Stopped by the person or the core: says so for a few seconds, then the bar goes away. */
+  | "stopped";
 
 export interface StepRecord {
   n: number;
@@ -150,8 +152,10 @@ export interface OverlayState {
   guides: GuideMark[];
   guideIndex: number;
   confirm: ConfirmRequest | null;
-  /** The one line the pill shows for paused, undone, done and failed. */
+  /** The one line the pill shows for paused, undone, done, failed and stopped. */
   message: string;
+  /** True for the first seconds after a task ends: the bar shows how it ended more strongly, then settles. */
+  fresh: boolean;
   detail: string;
   startedAt: number | null;
   elapsedMs: number;
@@ -226,7 +230,9 @@ export type UiAction =
   | { type: "ui/partSeen"; id: string; part: AskPart }
   | { type: "ui/guideNext" }
   | { type: "ui/setPreferences"; chosen: Chosen }
-  | { type: "ui/tick"; at: number };
+  | { type: "ui/tick"; at: number }
+  /** The seconds after a task ended are over: the bar settles, and a stopped task's notice goes away. */
+  | { type: "ui/settle" };
 
 export type OverlayInput = AgentEvent | UiAction;
 
@@ -255,6 +261,7 @@ export function initialState(preferences: Preferences = {}): OverlayState {
     guideIndex: 0,
     confirm: null,
     message: "",
+    fresh: false,
     detail: "",
     startedAt: null,
     elapsedMs: 0,
@@ -279,6 +286,13 @@ const toIdle = (state: OverlayState): OverlayState => ({
   ...initialState({ mode: state.mode, micOn: state.micOn, defaultView: state.defaultView, sharing: state.sharing }),
   liveVoice: { ...state.liveVoice, listening: false },
 });
+
+/** What the bar says when a task was stopped. */
+export const STOPPED = "Stopped";
+
+/** A running task that was stopped says so; anything else just closes. */
+const stopped = (state: OverlayState): OverlayState =>
+  isRunning(state.phase) ? { ...toIdle(state), phase: "stopped", message: STOPPED, view: "pill", fresh: true } : toIdle(state);
 
 /** Where a request can be typed: the prompt, or under the answer of a finished task. */
 const TAKES_REQUEST: readonly Phase[] = ["prompt", "done", "failed"];
@@ -388,7 +402,7 @@ function nextGuide(state: OverlayState): OverlayState {
   const guide = state.guides[guideIndex];
   if (guide !== undefined) return { ...state, guideIndex, guide };
   if (!guideComplete(state)) return state;
-  return { ...state, phase: "done", guide: null, guides: [], guideIndex: 0, message: state.message || "Guide finished" };
+  return { ...state, phase: "done", fresh: true, guide: null, guides: [], guideIndex: 0, message: state.message || "Guide finished" };
 }
 
 function addGuide(state: OverlayState, mark: GuideMark): OverlayState {
@@ -398,7 +412,7 @@ function addGuide(state: OverlayState, mark: GuideMark): OverlayState {
 
 function finish(state: OverlayState, summary: string): OverlayState {
   if (state.phase === "guiding") return { ...state, message: summary };
-  return { ...state, phase: "done", message: summary, detail: "", guide: null, confirm: null };
+  return { ...state, phase: "done", fresh: true, message: summary, detail: "", guide: null, confirm: null };
 }
 
 function reduceUi(state: OverlayState, action: UiAction): OverlayState {
@@ -407,6 +421,8 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
       // While the bar lets clicks through, nothing the person could not click may open over the area.
       if (state.hands !== null) return state;
       if (state.phase === "idle") return { ...state, phase: "prompt", draft: "", view: "panel", focused: true };
+      // The notice of a stopped task is not a task to follow up: opening starts afresh.
+      if (state.phase === "stopped") return { ...toIdle(state), phase: "prompt", view: "panel", focused: true };
       return { ...state, view: "panel", focused: true };
     case "ui/close":
       if (state.phase === "prompt") return toIdle(state);
@@ -425,8 +441,12 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
     case "ui/steer":
       return steer(state, action.text);
     case "ui/stop":
+      return stopped(state);
     case "ui/dismiss":
       return toIdle(state);
+    case "ui/settle":
+      if (state.phase === "stopped") return toIdle(state);
+      return state.fresh ? { ...state, fresh: false } : state;
     case "ui/toggleMic":
       return { ...state, micOn: !state.micOn };
     case "ui/openingVoice":
@@ -555,9 +575,9 @@ function reduceTaskEvent(
     case "done":
       return unsent(finish(state, event.summary));
     case "failed":
-      return unsent({ ...state, phase: "failed", message: event.reason, detail: event.detail, guide: null, confirm: null });
+      return unsent({ ...state, phase: "failed", fresh: true, message: event.reason, detail: event.detail, guide: null, confirm: null });
     case "stopped":
-      return toIdle(state);
+      return stopped(state);
   }
 }
 

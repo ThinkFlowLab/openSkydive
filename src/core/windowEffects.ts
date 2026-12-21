@@ -23,7 +23,7 @@ export type WindowEffect =
 function outcomeOf(prev: OverlayState, next: OverlayState): HistoryRecord["outcome"] | null {
   if (!isRunning(prev.phase)) return null;
   if (next.phase === "done" || next.phase === "failed") return next.phase;
-  if (next.phase === "idle") return "stopped";
+  if (next.phase === "stopped" || next.phase === "idle") return "stopped";
   return null;
 }
 
@@ -70,7 +70,9 @@ export function windowEffects(prev: OverlayState, next: OverlayState, options: E
   if (holdsKeyboard(next) && !holdsKeyboard(prev)) effects.push({ type: "takeFocus" });
   const handedBack = YOUR_MOVE.includes(prev.phase) && running && !YOUR_MOVE.includes(next.phase);
   const letGo = holdsKeyboard(prev) && !holdsKeyboard(next) && next.phase !== "idle";
-  if (handedBack || letGo) effects.push({ type: "returnFocus" });
+  // A stopped task's notice stays on screen a few seconds, but the keyboard goes back at once, as when the bar hid.
+  const stoppedNow = next.phase === "stopped" && prev.phase !== "stopped";
+  if (handedBack || letGo || stoppedNow) effects.push({ type: "returnFocus" });
   if (running !== wasRunning) effects.push({ type: "escape", on: running });
   effects.push(...record(prev, next));
   if (options.quiet === true) effects.push(...quietEffects(prev, next));

@@ -104,7 +104,7 @@ export const SEEN_AFTER_MS = 500;
 /** How long the panel waits for a frame before looking again without one. */
 export const LOOK_AGAIN_MS = 100;
 
-type Tone = "blue" | "amber" | "green" | "red";
+type Tone = "blue" | "amber" | "green" | "red" | "grey";
 
 interface ButtonSpec {
   label: string;
@@ -141,6 +141,7 @@ const TONES: Record<Phase, Tone> = {
   undone: "amber",
   done: "green",
   failed: "red",
+  stopped: "grey",
 };
 
 const STATUS: Record<Phase, string> = {
@@ -153,7 +154,8 @@ const STATUS: Record<Phase, string> = {
   confirm: "Waiting for you",
   undone: "Undone",
   done: "Done",
-  failed: "Stopped",
+  failed: "Failed",
+  stopped: "Stopped",
 };
 
 // ---- small helpers that touch the page only when something really changed ----------------
@@ -645,7 +647,18 @@ function phaseLine(state: OverlayState): PillLine {
       return { title: firstLine(state.message), meta: "", tag: "", buttons: [FOLLOW_UP, DISMISS] };
     case "failed":
       return { title: firstLine(state.message), meta: state.detail, tag: "", buttons: [RETRY, EXPAND, DISMISS] };
+    case "stopped":
+      return { title: state.message, meta: "", tag: "", buttons: [DISMISS] };
   }
+}
+
+const ENDED: readonly Phase[] = ["done", "failed", "stopped"];
+
+/** How the task ended, on the node that shows it, and whether it just did: the stylesheet colours it from these. */
+function markOutcome(node: Element, state: OverlayState): void {
+  const ended = ENDED.includes(state.phase);
+  setAttr(node, "data-outcome", ended ? state.phase : null);
+  setAttr(node, "data-fresh", ended && state.fresh ? "true" : null);
 }
 
 /** One steady line at a fixed width: it is built once and only its words change. */
@@ -678,6 +691,7 @@ class Pill {
     setText(this.cloud, state.liveVoice.listening ? badge : "Starting voice…");
     setShown(this.cloud, state.liveVoice.on || state.liveVoice.opening === "gpt-live");
     setAttr(this.dot, "data-tone", TONES[state.phase]);
+    markOutcome(this.node, state);
     setText(this.title, line.title);
     setAttr(this.title, "title", line.title);
     this.tag.update(line.tag);
@@ -1335,12 +1349,13 @@ class Panel {
   }
 
   private updateResult(state: OverlayState, labels: KeyLabels): void {
-    const finished = state.phase === "done" || state.phase === "failed" || state.phase === "undone";
+    const finished = ENDED.includes(state.phase) || state.phase === "undone";
     setShown(this.result, finished);
+    markOutcome(this.result, state);
     setText(this.answer, finished ? state.message : "");
     setText(this.detail, state.phase === "failed" ? state.detail : "");
     setShown(this.detail, state.phase === "failed" && state.detail !== "");
-    this.resultButtons.update(state.phase === "failed" ? [RETRY, DISMISS] : state.phase === "done" ? [DISMISS] : [], labels);
+    this.resultButtons.update(state.phase === "failed" ? [RETRY, DISMISS] : state.phase === "done" || state.phase === "stopped" ? [DISMISS] : [], labels);
   }
 }
 
