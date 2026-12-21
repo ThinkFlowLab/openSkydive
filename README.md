@@ -246,7 +246,7 @@ much the agent may do.
 | What the model gets | Your task, and the accessibility text and screenshots of the apps the agent works in, or of one app in [Private mode](#private-mode) | Live video of your screen and audio from your microphone in voice mode |
 | Before risky steps | Tries to ask before sending, deleting or paying. Dry run, Guide and *Ask before every click or keystroke* limit it further. | Asks before it sends a message or shares sensitive information |
 
-On macOS, the opt-in [Cloud voice](docs/live-voice.md) switch lets you interrupt a spoken reply and
+On macOS and Windows, the opt-in [Cloud voice](docs/live-voice.md) switch lets you interrupt a spoken reply and
 change a running task. Choose Gemini or Qwen before turning it on. Both require the matching provider credentials and two local speech models.
 The [GPT-Live-1.2 preview](docs/live-voice.md#gpt-live-12-preview) lets you speak over replies and ask about
 your screen in a one-minute conversation. Desktop commands still go through the task bar.
@@ -612,8 +612,10 @@ in Settings → Updates → *Check for updates*.
   told by loudness alone, and a short holding word (停, 等一下, wait, pause…) is acted on here and never sent, also on a
   slow connection or when the local recognizer fails. Other short commands (继续, 取消, continue, cancel) go to the
   model like any sentence, with the hands held. While it is on, the panel and the pill say so in orange with what it
-  has cost. Closing the overlay turns it off. On macOS this uses microphone permission. Local dictation stops
-  during Cloud voice. An AVAudioEngine with voice processing enabled records and plays replies together.
+  has cost. Closing the overlay turns it off. On macOS this uses microphone permission; on Windows it
+  needs "Let desktop apps access your microphone" on in Settings → Privacy & security → Microphone. Local dictation
+  stops during Cloud voice. On macOS an AVAudioEngine with voice processing enabled records and plays replies
+  together; on Windows the system's Voice Capture DSP records with echo cancellation while WASAPI plays replies.
   Speech detected locally cuts off playback and holds the task. By default this voice stream sends no desktop
   pictures; the two picture switches below are off unless you tick them before turning voice on.
   A desktop task still uses its own configured model and sharing rules.
