@@ -51,3 +51,16 @@ def test_a_menu_listed_in_a_one_window_reads_header_does_not_take_the_windows_bo
                'Menu for window=1: "" (outside read scope)\nPopup for window=1: "" (main, not expanded)\n'
                'Tree: full\n\n12 button 删除笔记\n')
     assert not labels.in_menu(press(12))
+
+
+def test_an_app_level_supplement_is_a_part_of_its_own_after_the_header():
+    # Opus re-check of 3edd8b0d: a member out of scope but expanded ("App-level supplement") is listed in the header
+    # and also heads its own body; that body is not the menu's before it.
+    labels = ElementLabels()
+    labels.saw('Menu for window=1: ""\nTree: full\n\t40 menu item 删除\n'
+               'Window 2: "Other" (App-level supplement); window=2\nTree: full\n\t55 button 删除\n')
+    assert labels.in_menu(press(40)) and not labels.in_menu(press(55))
+    labels = ElementLabels()
+    labels.saw('Window 1: "Notes", App: "Notes"; computer.app("Notes").read(window=1).\n'
+               'Menu for window=1: "" (App-level supplement)\nTree: full\n\n12 button 删除笔记\n')
+    assert not labels.in_menu(press(12))  # listed in the header: the one window's body follows it

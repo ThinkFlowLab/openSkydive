@@ -52,7 +52,11 @@ _PART = re.compile(r"^(?:Window \d+[:,; ]|(?:Menu|Popup|Content) (?:for window=\
                    r"|Interface source |App: )")
 # A member the header only lists (headers.interface_header: not in scope or not expanded): no body follows it, and
 # with one window in scope the window's body comes after such lines, under no heading of its own (Opus, a12cf31b).
-_LISTED_ONLY = re.compile(r"\((?:[^()\n]*, )?(?:outside read scope|not expanded|App-level supplement)[,)]")
+# A member out of scope but expanded ("App-level supplement") is listed in the header too, and heads its own body
+# after it: only in the header, before the read's first tree, is its line a listing.
+_LISTED_ONLY = re.compile(r"\((?:[^()\n]*, )?(?:outside read scope|not expanded)[,)]")
+_SUPPLEMENT = re.compile(r"\((?:[^()\n]*, )?App-level supplement[,)]")
+_TREE_LINE = re.compile(r"^Tree: ")
 
 
 class _Labels:
@@ -187,14 +191,17 @@ def _menu_items(tree: str) -> dict[int, bool]:
     """Each element number of a tree, and whether it is under a menu or popup heading that belongs to a window."""
     found: dict[int, bool] = {}
     part: list[str] = []
-    hosted = False
+    hosted, in_header = False, True
 
     def close():
         for number in _tree_labels("\n".join(part)):
             found[number] = hosted
 
     for line in tree.splitlines():
-        if _PART.match(line) and not _LISTED_ONLY.search(line):
+        if _TREE_LINE.match(line):
+            in_header = False
+        listed = _LISTED_ONLY.search(line) or (in_header and _SUPPLEMENT.search(line))
+        if _PART.match(line) and not listed:
             close()
             part, hosted = [], bool(_HOSTED_MENU.match(line))
         else:
