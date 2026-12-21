@@ -476,21 +476,43 @@ pub(super) fn duplex(
     stopped: &AtomicBool,
     overflow: &AtomicBool,
 ) -> Result<(), String> {
-    use objc2_avf_audio::AVAudioPlayerNode;
     if stopped.load(Ordering::Acquire) {
         return Ok(());
     }
-    ask_mic()?;
+    // Development only: recordings (one file, or a folder they are dropped into) replace the microphone.
+    let recording = wav_file();
+    let fed = Arc::new(AtomicBool::new(false));
+    match &recording {
+        Some(path) => frames::feed_recordings(path, sink.clone(), fed.clone())?,
+        None => ask_mic()?,
+    }
+    let result = duplex_engine(recording.is_none().then_some(sink), output, generation, stopped, overflow);
+    fed.store(true, Ordering::SeqCst);
+    result
+}
+
+#[cfg(not(test))]
+fn duplex_engine(
+    sink: Option<FrameSink>,
+    output: super::duplex::Output,
+    generation: &AtomicU64,
+    stopped: &AtomicBool,
+    overflow: &AtomicBool,
+) -> Result<(), String> {
+    use objc2_avf_audio::AVAudioPlayerNode;
     if stopped.load(Ordering::Acquire) {
         return Ok(());
     }
     // SAFETY: all engine and player operations stay on this worker. Only the installed tap uses its buffers.
     unsafe {
         let engine = AVAudioEngine::new();
-        let input = engine.inputNode();
-        input
-            .setVoiceProcessingEnabled_error(true)
-            .map_err(|_| "Echo cancellation unavailable")?;
+        // With recordings in place of the microphone the input node is never touched: no microphone, no prompt.
+        let input = sink.is_some().then(|| engine.inputNode());
+        if let Some(input) = &input {
+            input
+                .setVoiceProcessingEnabled_error(true)
+                .map_err(|_| "Echo cancellation unavailable")?;
+        }
         let player = AVAudioPlayerNode::new();
         let format = AVAudioFormat::initWithCommonFormat_sampleRate_channels_interleaved(
             AVAudioFormat::alloc(),
@@ -504,13 +526,23 @@ pub(super) fn duplex(
         // VoiceProcessingIO requires matching client formats. Let the mixer convert the
         // 24 kHz reply instead of letting the player set the device's output rate.
         let mixer = engine.mainMixerNode();
-        let io_format = input.outputFormatForBus(0);
-        engine.connect_to_format(&mixer, &engine.outputNode(), Some(&io_format));
+        if let Some(input) = &input {
+            let io_format = input.outputFormatForBus(0);
+            engine.connect_to_format(&mixer, &engine.outputNode(), Some(&io_format));
+        }
         engine.connect_to_format(&player, &mixer, Some(&format));
         if stopped.load(Ordering::Acquire) {
             return Ok(());
         }
-        install_input(&engine, sink).map_err(|error| format!("Echo cancellation could not start. {error}"))?;
+        match sink {
+            Some(sink) => {
+                install_input(&engine, sink).map_err(|error| format!("Echo cancellation could not start. {error}"))?
+            }
+            None => {
+                engine.prepare();
+                engine.startAndReturnError().map_err(|_| "The speaker could not start")?
+            }
+        }
         let scheduled = Arc::new(AtomicU32::new(0));
         let mut current = 0;
         while !stopped.load(Ordering::Acquire) && !overflow.load(Ordering::Acquire) && engine.isRunning() {
@@ -560,7 +592,9 @@ pub(super) fn duplex(
             }
         }
         player.stop();
-        input.removeTapOnBus(0);
+        if let Some(input) = &input {
+            input.removeTapOnBus(0);
+        }
         engine.stop();
     }
     if stopped.load(Ordering::Acquire) {

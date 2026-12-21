@@ -173,6 +173,74 @@ pub fn play_file(path: &Path, sink: FrameSink, stop: Arc<AtomicBool>) -> Result<
     Ok(())
 }
 
+/// Speaks recordings in place of a microphone, as a microphone does: one 20 ms frame every 20 ms, silence between
+/// recordings, until `stop` is set. For development only (`OPENSKYDIVE_VOICE_WAV` on macOS's Cloud voice).
+///
+/// `path` is one recording, spoken once, or a folder: each `*.wav` that appears in it (name order; a name that starts
+/// with `.` is not taken, so a script writes there first and then moves the file in) is spoken in turn, then taken
+/// out of the folder, and `<name>.played` is written beside it: `{"start_ms": .., "end_ms": ..}`, epoch milliseconds
+/// of its first and last frame, so a test knows exactly when it "spoke".
+pub fn feed_recordings(path: &Path, sink: FrameSink, stop: Arc<AtomicBool>) -> Result<(), String> {
+    let folder = path.is_dir().then(|| path.to_path_buf());
+    let mut queued: std::collections::VecDeque<Frame> = std::collections::VecDeque::new();
+    if folder.is_none() {
+        let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        let recording = read_wav(&bytes)?;
+        queued.extend(Framer::new(recording.rate as f64).push(&recording.samples, 0));
+    }
+    std::thread::spawn(move || {
+        let begun = Instant::now();
+        let mut speaking: Option<(std::path::PathBuf, u64)> = None;
+        let mut looked = Instant::now() - Duration::from_secs(1);
+        for i in 0u64.. {
+            let due = begun + Duration::from_millis(20 * i);
+            std::thread::sleep(due.saturating_duration_since(Instant::now()));
+            if stop.load(Ordering::SeqCst) {
+                return;
+            }
+            if queued.is_empty() {
+                if let Some((done, start_ms)) = speaking.take() {
+                    let marks = format!("{{\"start_ms\": {start_ms}, \"end_ms\": {}}}", epoch_ms());
+                    let _ = std::fs::remove_file(&done);
+                    let _ = std::fs::write(done.with_extension("wav.played"), marks);
+                }
+                if let Some(dir) = folder.as_deref().filter(|_| looked.elapsed() >= Duration::from_millis(100)) {
+                    looked = Instant::now();
+                    if let Some(next) = next_recording(dir) {
+                        if let Ok(recording) = std::fs::read(&next).map_err(|e| e.to_string()).and_then(|b| read_wav(&b)) {
+                            queued.extend(Framer::new(recording.rate as f64).push(&recording.samples, 0));
+                            speaking = Some((next, epoch_ms()));
+                        } else {
+                            let _ = std::fs::rename(&next, next.with_extension("wav.unreadable"));
+                        }
+                    }
+                }
+            }
+            let mut frame = queued.pop_front().unwrap_or_else(|| Frame { samples: vec![0.0; FRAME], t_ns: 0 });
+            frame.t_ns = due.duration_since(begun).as_nanos() as u64;
+            sink(&frame);
+        }
+    });
+    Ok(())
+}
+
+fn next_recording(dir: &Path) -> Option<std::path::PathBuf> {
+    let mut names: Vec<std::path::PathBuf> = std::fs::read_dir(dir)
+        .ok()?
+        .filter_map(|entry| entry.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.extension().is_some_and(|e| e == "wav")
+                && !p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with('.'))
+        })
+        .collect();
+    names.sort();
+    names.into_iter().next()
+}
+
+fn epoch_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -264,5 +332,56 @@ mod tests {
         let stamps: Vec<u64> = rx.iter().collect();
         assert_eq!(stamps.len(), 55);
         assert_eq!(stamps[1] - stamps[0], 20_000_000);
+    }
+
+    #[test]
+    fn a_folder_of_recordings_is_spoken_as_files_come_and_silence_fills_the_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let sink: FrameSink = Arc::new(move |f: &Frame| {
+            let _ = tx.send(f.samples.iter().any(|s| *s != 0.0));
+        });
+        let stop = Arc::new(AtomicBool::new(false));
+        feed_recordings(dir.path(), sink, stop.clone()).unwrap();
+        std::thread::sleep(Duration::from_millis(150));
+        // A tenth of a second of loud audio, written as a hidden file and then moved in, as a test script would.
+        let data: Vec<u8> = (0..1_600).flat_map(|_| 16_384i16.to_le_bytes()).collect();
+        std::fs::write(dir.path().join(".a.tmp"), wav(1, 1, 16_000, 16, &data)).unwrap();
+        std::fs::rename(dir.path().join(".a.tmp"), dir.path().join("a.wav")).unwrap();
+        let played = dir.path().join("a.wav.played");
+        let begun = Instant::now();
+        while !played.exists() && begun.elapsed() < Duration::from_secs(3) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        stop.store(true, Ordering::SeqCst);
+        let heard: Vec<bool> = rx.try_iter().collect();
+        let loud = heard.iter().filter(|l| **l).count();
+        assert!(heard.len() >= 10 && !heard[0], "silence first, then the recording: {heard:?}");
+        assert_eq!(loud, 5, "the recording's five frames, once");
+        assert!(!dir.path().join("a.wav").exists(), "a played recording is taken out of the folder");
+        let marks: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&played).unwrap()).unwrap();
+        let (start, end) = (marks["start_ms"].as_u64().unwrap(), marks["end_ms"].as_u64().unwrap());
+        assert!(end >= start + 90 && end <= start + 400, "{start} {end}");
+    }
+
+    #[test]
+    fn one_recording_file_is_spoken_once_then_silence() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.wav");
+        let data: Vec<u8> = (0..1_600).flat_map(|_| 16_384i16.to_le_bytes()).collect();
+        std::fs::write(&path, wav(1, 1, 16_000, 16, &data)).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let sink: FrameSink = Arc::new(move |f: &Frame| {
+            let _ = tx.send(f.samples.iter().any(|s| *s != 0.0));
+        });
+        let stop = Arc::new(AtomicBool::new(false));
+        feed_recordings(&path, sink, stop.clone()).unwrap();
+        std::thread::sleep(Duration::from_millis(400));
+        stop.store(true, Ordering::SeqCst);
+        let heard: Vec<bool> = rx.try_iter().collect();
+        assert_eq!(heard.iter().take(5).filter(|l| **l).count(), 5);
+        assert!(heard.len() > 10 && heard[5..].iter().all(|l| !l), "silence after it: {heard:?}");
+        assert!(path.exists(), "a single file named by the variable is left in place");
     }
 }
