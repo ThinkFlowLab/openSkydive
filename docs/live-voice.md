@@ -102,6 +102,55 @@ answers without a gap can still confuse playback.
 
 ## Gemini, Qwen and GPT Realtime
 
+### From nothing to talking over a task
+
+1. **Get the two local speech models.** Follow [Cloud voice: the two local speech models](../README.md#cloud-voice-the-two-local-speech-models).
+   Without them, Cloud voice does not turn on.
+2. **Give the app the key of the ear you will use.** Cloud voice reads its key from the environment the app starts
+   in. Keys you save in **Settings → Models** are for the desktop task model: the voice ear gets one from there only
+   when it is the same provider (Gemini or OpenAI).
+
+   | Ear (the panel's list) | What it needs |
+   |---|---|
+   | **Gemini** (the default) | `GEMINI_API_KEY` ([Google AI Studio](https://aistudio.google.com/apikey)) |
+   | **GPT Realtime** | `OPENAI_API_KEY` |
+   | **Qwen · voice** | `DASHSCOPE_API_KEY`, `DASHSCOPE_REGION` and `DASHSCOPE_WORKSPACE_ID` (Alibaba Cloud Model Studio) |
+
+   On macOS, an app opened from the Dock or Finder does not see variables you set in a terminal. Start it with them,
+   for example `open -n /Applications/openSkydive.app --env GEMINI_API_KEY="$GEMINI_API_KEY"`. From source,
+   export the variable before `scripts/start.sh`. On Windows, set it as a user environment variable and start the
+   app again.
+3. **Choose the desktop task model** in **Settings → Models**, as in the [quick start](../README.md#run-your-first-desktop-task).
+   It is separate from the ear: the ear hears you, and the desktop task model does the work. Under
+   **Desktop task model**, **Your model** (the default) uses the model you entered; **Qwen Omni (realtime)** is an
+   opt-in alternative that needs the DashScope variables above.
+4. **Choose the mode** in the panel: **Act** (⌘1 / Ctrl+1) or **Background** (⌘2 / Ctrl+2). In Act, the app a task
+   works in comes to the front, and touching the mouse or keyboard pauses the task. In Background, the app stays
+   where it is and your mouse and keyboard don't pause it. See [Modes](../README.md#modes) and
+   [Shortcuts](../README.md#shortcuts).
+5. **Turn Cloud voice on.** Open the panel (⌥Space on macOS, Ctrl+Shift+Space elsewhere) before you start a task.
+   Pick the ear in the list next to **Cloud voice**, click **Cloud voice**, allow microphone access the first time,
+   and wait about a second while the local models load. If something is missing (a model or the key), the switch
+   says what and stays off.
+6. **Talk.** Say a task: "打开计算器，算十二乘七". While it runs, talk over it:
+   - "停一下" or "wait" pauses at once; "继续" or "go on" resumes.
+   - "改成八乘七" or "make it 8 times 7" changes the task before its next step.
+   - A new request waits and starts when this task ends.
+   - "取消" or "stop the task" stops it.
+   - With a confirmation card on screen, "好", "确定" or "yes" allows the step, and "不要" or "no" skips it.
+     Turn this off in **Settings → Privacy and safety → Approve confirmations by voice**.
+7. **If what you said mid-task did not get through**, the task does not go on with the old plan. It stays paused, and
+   the bar says **没听清，任务已暂停，请再说一遍** (in English: *Didn't catch that: paused. Say it again, or say
+   continue*). Then:
+   - say the change again;
+   - say "继续" or "continue", or press **Resume** (⌘P / Ctrl+P), to go on as it was;
+   - say "取消", or press **Esc Esc**, to stop the task.
+   A short "嗯" or a cough never pauses it.
+8. **Turn it off** with the same switch, or close the panel: Cloud voice never listens while the panel is closed.
+   Private mode turns it off.
+
+### How it works
+
 Open the panel before starting a task, click **Cloud voice**, allow microphone access and wait for the local
 models to load. Speak a task, then speak over a reply to change it. For example, say “Read the first row of
 the spreadsheet” and then “Change it to the second row.” Check the panel for whether the change was taken.
@@ -114,7 +163,7 @@ webviews, MCP and history. The live voice stream has no capture of its own and n
 switches on `set_live_voice`, both off unless the overlay sends them, let one small picture (JPEG, fit to 640x360 for the
 task's, 960x540 for the whole screen) go with a sentence the model hears: `voice_screen` while a task runs (the newest screenshot of the task's window
 its own model was given; no new capture) and `voice_screen_idle` while none runs (one driver read of the screen at
-speech onset). Why one picture a sentence and not a stream: package C's measurements, `qa/screen_probe/`. The
+speech onset). Why one picture a sentence and not a stream: the measurements in `qa/screen_probe/`. The
 desktop agent still uses its own model and sharing settings.
 
 ### Setup
@@ -122,7 +171,7 @@ desktop agent still uses its own model and sharing settings.
 - Both local models below (Silero VAD and the command model, with the `local-words` extra). Without either, the
   switch says which is missing and stays off, so speech onset is never loudness alone and a short command is never
   sent to the cloud. (The test harness may run without them; the app's bridge may not.)
-- `GEMINI_API_KEY` in the bridge's environment. Without it the switch says cloud voice is not set up.
+- The ear's key in the bridge's environment (see the table above): `GEMINI_API_KEY` for Gemini. Without it the switch says cloud voice is not set up.
   The key is read only when a connection opens, goes only into the request header, and is scrubbed from
   everything the bridge sends or logs.
 - The `live` extra: `pip install -e "bridge[live]"` (`websockets`).
@@ -137,7 +186,8 @@ desktop agent still uses its own model and sharing settings.
 - Required in the app, for short commands on this machine: the `local-words` extra (`sherpa-onnx`, `numpy`) and the X-ASR
   160 ms Chinese and English streaming model (open weights, Apache-2.0) in
   `~/.cache/openskydive/voice/sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-int8-2026-06-05/`, or a
-  folder named by `OPENSKYDIVE_VOICE_MODEL`. The bridge does not fetch it. Without it the app does not turn cloud voice
+  folder named by `OPENSKYDIVE_VOICE_MODEL`. The bridge does not fetch it: the download commands for it and for
+  Silero VAD are in [Cloud voice: the two local speech models](../README.md#cloud-voice-the-two-local-speech-models). Without it the app does not turn cloud voice
   on; until it has loaded (about a second after the switch), a sentence stays on this machine and keeps the task
   paused.
 
@@ -180,7 +230,7 @@ desktop agent still uses its own model and sharing settings.
   under way at once, when what you said is a pause or a stop ("停", "等一下": the moment this machine's recognizer
   hears it, before the sentence ends), or when you touch the mouse or keyboard. The panel says "Holding…" meanwhile.
   A change goes to the next step; a new request waits; anything else lets go.
-- **A request is never dropped silently** (v8.1 test, 2026-12-21). Said as the task changed: the rest of a sentence
+- **A request is never dropped silently.** Said as the task changed: the rest of a sentence
   begun within 1.5 s of the one whose request just started a task goes to that task as the whole sentence; with
   another task running a request is queued; with none it starts. A late transcript belongs to the sentence the model
   heard, never to one still held on this machine. What cannot be passed on is shown on the bar for a few seconds
