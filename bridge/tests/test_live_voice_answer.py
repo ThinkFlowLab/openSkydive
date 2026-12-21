@@ -247,3 +247,18 @@ async def test_a_no_at_an_open_card_answers_it_and_never_drops_a_queued_request(
     assert [e.fields["allow"] for e in app.of("voice_answer")] == [False]
     assert "cancel_next" not in [e.fields["intent"] for e in app.of("voice_intent")]
     await app.session.close()
+
+
+# 2026-12-21: "行" rhymes with "停"; with a card open a bare yes word answers it, heard on this machine too, and is
+# never held as a near miss of a holding word. The model does nothing here: the words alone answer.
+@pytest.mark.parametrize("said", ["行", "好", "可以", "是"])
+async def test_a_bare_yes_word_answers_the_card_and_is_never_held(said):
+    from .test_local_words import FakeSpotter
+    app = await asking()
+    app.live._spotter = FakeSpotter(said)
+    await app.speak(said)
+    await app.backend.says(LiveEvent("turn_done"))
+    assert [e.fields["allow"] for e in app.of("voice_answer")] == [True]
+    assert app.session._arbiter.holder != "voice" and not app.session._arbiter.paused
+    await until(app, "done")
+    await app.session.close()
