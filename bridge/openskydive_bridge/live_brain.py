@@ -470,6 +470,10 @@ AFTER = _after()
 # one ("Tree: unchanged" with no element numbers at all), and a look is where the model takes its numbers from (after a
 # reset, which numbers the elements anew; after open, where an unchanged look left the v6 test aiming at points).
 LOOK = "app.read(view=\"both\", full=True)"
+# A read's tree as the driver gives it: whole, or only what changed since the window's last read in this session.
+_TREE_WHOLE = re.compile(r"^Tree: full\b", re.M)
+STORED_TREE = ("The record's last read shows no whole tree. The whole tree of app {app}, from its latest whole read "
+               "in this driver session (labels and values may have changed since; the element numbers still hold):")
 
 
 # The brain's own step titles (the model writes its own in the request's language): in Chinese for a Chinese request,
@@ -911,6 +915,9 @@ class LiveBrain:
         self._session: int | None = None  # the session the model's latest input came from: its numbers are of it
         self._app_now: int | None = None  # the app of the latest call made that names one
         self._renumbered: set[str] = set()  # the whole looks made after a reset
+        # (driver session, app) -> the app's latest whole tree as the model read it: a new connection starts from a
+        # record and the last picture, with no numbered tree unless the record's last read had one.
+        self._trees: dict[tuple, str] = {}
         self._sequence: dict[int, tuple] = {}  # app -> its latest group's actions (as written), not pictured yet
         self._outcomes: dict[tuple, set[str]] = {}  # a group's actions -> hashes of the pictures they gave
         self._banned: set[tuple] = set()  # groups that gave the same picture twice, until the next look
@@ -1089,6 +1096,7 @@ class LiveBrain:
             for member in self._members.get(call["id"], [call["id"]]):
                 self._unrun[member] = OLD_SESSION
         self._queue, self._handed, self._relook = [], None, None
+        self._trees.clear()
         if self._app_now is None:
             return None
         own = [self._own_call("apps", {}), self._own_call("look", {"app": self._app_now})]
@@ -1451,6 +1459,11 @@ class LiveBrain:
                 await self._wire.text(record)
                 last_app = next((self._acting.get(m.get("tool_call_id")) for m in reversed(history)
                                  if m.get("role") == "tool"), None)
+                last = next((text_of(parts_of(m.get("content"))) for m in reversed(history) if m.get("role") == "tool"),
+                            "")
+                stored = self._stored_tree(last_app, last)  # the record's last result in full, but no whole tree
+                if stored is not None:
+                    await self._wire.text(stored)
                 for b64 in picture:
                     await self._picture(b64, last_app, whole=True)
             for m in users:
@@ -1558,10 +1571,25 @@ class LiveBrain:
             await self._wire.output(call_id, GROUP_DONE)
         else:
             await self._wire.output(call_id, slim(text) or "(no output)")
+        self._keep_tree(app, text)
         if not quiet:  # a quiet one's pictures (the driver's, after the action) are older than the group's last
             for b64 in pictures:
                 await self._picture(b64, app, whole=not _CROP.search(text))
         return app
+
+    def _keep_tree(self, app: int | None, text: str) -> None:
+        """Keep a whole tree the model read, for a new connection (``_stored_tree``)."""
+        if app is not None and _TREE_WHOLE.search(text):
+            self._trees[(self._session, app)] = slim(text)
+
+    def _stored_tree(self, app: int | None, last: str) -> str | None:
+        """For a new connection whose record ends on a result without a whole tree: the app's kept one (the model takes
+        its element numbers from it; they hold for the whole driver session)."""
+        key = (self._session, app)
+        if app is None or _TREE_WHOLE.search(last) or key not in self._trees:
+            self._keep_tree(app, last)
+            return None
+        return STORED_TREE.format(app=app) + "\n" + self._trees[key]
 
     def _quiet_last(self, new: list[dict], picture: dict) -> bool:
         """Whether the result just before this picture message is a group's earlier action (its picture is not sent)."""

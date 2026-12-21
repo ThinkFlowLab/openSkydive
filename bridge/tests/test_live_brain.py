@@ -410,6 +410,32 @@ def test_before_reopening_the_model_writes_a_note_that_the_new_connection_gets()
     assert live_brain.YOUR_NOTE in record and "Ticked rows 1-6" in record and "Give each computer_use" not in record
 
 
+def test_a_reopened_connection_gets_the_stored_numbered_tree():
+    # The driver gives later reads of a window in its session as what changed ("Tree: unchanged": no element numbers).
+    # A new connection starts from a record whose last read is such a one: it gets the app's stored whole tree, once.
+    pic, other = png(10, 10), png(10, 11)
+    whole = 'Window 0: "Calculator"\nTree: full\n38 button 2\n44 button 3'
+    unchanged = 'Action [dispatched]: #1 Window 0 / Element 38 / click.\nWindow 0: "Calculator"\nTree: unchanged'
+    b = brain([[act(1, "look", app=1)],
+               live_brain.Reply(calls=[act(2, "click", app=1, title="2", element=38)],
+                                input_tokens=live_brain.REOPEN_AT + 1),
+               live_brain.Reply(text="Pressed 2."), [act(3, "click", app=1, title="3", element=44)],
+               [act(4, "click", app=1, title="2", element=38)]])
+    b.session = lambda: 0
+    history = [SYSTEM, {"role": "user", "content": "23"}]
+    ask(b, history)
+    history += result("c1", whole, pic)
+    ask(b, history)
+    history += result("c2", unchanged, other)
+    assert ask(b, history).calls[0]["id"] == "c3"  # on a new connection, from a record
+    stored = [s[1] for s in sent(1) if s[0] == "text" and s[1].startswith(live_brain.STORED_TREE.format(app=1))]
+    assert len(stored) == 1 and "38 button 2" in stored[0] and "44 button 3" in stored[0]
+    assert not any(s[0] == "text" and s[1].startswith(live_brain.STORED_TREE[:30]) for s in sent(0))  # read it itself
+    history += result("c3", unchanged, pic)
+    ask(b, history)
+    assert sum(1 for s in sent(1) if s[0] == "text" and s[1].startswith(live_brain.STORED_TREE.format(app=1))) == 1
+
+
 def preamble_act():
     from openskydive_bridge import preamble
     return preamble.mode_preamble("act") + "\n\n"
