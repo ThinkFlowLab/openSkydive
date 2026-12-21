@@ -79,6 +79,12 @@ CAP_USD_PER_HOUR = 5.0
 UNREPORTED_REPLY_USD = 0.05
 IDLE_CLOSE_S = 60.0
 REPLY_TIMEOUT_S = 8.0  # a held turn with no reply by then lets the hands go, and takes no more calls
+# The wait counts from the model's word that it has the whole sentence (``progress`` "committed"), not from its end
+# here: on a slow line a 15 s sentence reached DashScope 2-8 s late (2026-12-21), and every reply then came within 1 s.
+# Until that word, the turn waits while the sentence is still on its way, but never longer than this in all.
+REPLY_CAP_S = 30.0
+SLOW_SEND_S = 2.0  # speech this far behind on its way to the model: the line is slow, and the bar says so
+SLOW_NETWORK = "Slow network: your words are still on their way."
 SUMMARY_LINES = 8
 # The shortest transcript taken as a task or an instruction. An instruction names an action and what it acts
 # on: in Chinese that is at least four characters ("打开设置", "换成第二个"); in English three words ("open the
@@ -243,6 +249,9 @@ class _Turn:
     keep_hold: bool = False  # it may have been a holding word, misheard: nothing done keeps the task paused
     called: bool = False  # the model made its one call for this sentence: any later call came after a tool result
     playback_only: bool = False  # a reply kept audible through an acknowledgement has no more authority
+    progress: float = 0.0  # event-loop time the model last heard more of this sentence
+    committed: float = 0.0  # event-loop time the model said it has all of it
+    slow: bool = False  # the bar was told the line is slow
     overlapped: bool = False  # still check the final words if playback had to stop before recognition
     withheld: bool = False  # the local command model was loading or failed: nothing of this sentence leaves the computer
     audio_s: float = 0.0  # audio heard on this machine so far: a short command is judged by it, not by the clock
@@ -952,6 +961,7 @@ class LiveVoice:
                 return
         if await self._send(self._backend.audio, pcm16_16k):
             await self._offer_picture(turn)
+            self._watch_send(turn, self._send_backlog_s())
 
     async def _would_pass_cap(self) -> bool:
         """Turns voice off when the next reply, judged by the last (twice it, to be safe), would pass the cap."""
@@ -1039,8 +1049,27 @@ class LiveVoice:
         await self._turn_done()  # its words stay here: not in the summary a later connection gets
 
     async def _let_go_without_reply(self, turn: _Turn) -> None:
-        """No reply (no connection, or the model is silent): the turn ends, and its hold with it, after a while."""
-        await asyncio.sleep(0 if self._backend is None else self._reply_timeout_s)
+        """No reply (no connection, or the model is silent): the turn ends, and its hold with it, after a while. The
+        while counts from the model's word that it has the sentence; until then the turn waits as long as the sentence
+        is still on its way (the model hears more of it, or some is still to be sent from here), up to ``REPLY_CAP_S``."""
+        if self._backend is None:
+            await asyncio.sleep(0)
+        else:
+            loop = asyncio.get_running_loop()
+            start = loop.time()
+            cap = start + max(REPLY_CAP_S, self._reply_timeout_s)
+            while True:
+                now = loop.time()
+                if not turn.committed:
+                    backlog = self._send_backlog_s()
+                    if backlog > 0:
+                        turn.progress = now
+                    if getattr(self._backend, "reports_committed", False):
+                        self._watch_send(turn, max(backlog, now - start))
+                until = min(max(start, turn.committed or turn.progress) + self._reply_timeout_s, cap)
+                if now >= until:
+                    break
+                await asyncio.sleep(min(until - now, 0.5))
         if self._turn is turn:
             self._mark("live_no_reply", turn=turn.n)
             if turn in self._pending:
@@ -1049,6 +1078,19 @@ class LiveVoice:
                 await self._close()
                 self._say_state()
             await self._turn_done()
+
+    def _send_backlog_s(self) -> float:
+        """Seconds of speech written to the connection here and not yet sent on: 0 when the backend cannot tell."""
+        backlog = getattr(self._backend, "send_backlog_s", None)
+        return backlog() if backlog is not None else 0.0
+
+    def _watch_send(self, turn: _Turn, behind_s: float) -> None:
+        """Speech ``SLOW_SEND_S`` behind on its way to the model: logged, and the bar says the line is slow (once)."""
+        if turn.slow or behind_s <= SLOW_SEND_S or not self.on:
+            return
+        turn.slow = True
+        self._mark("live_slow_send", turn=turn.n, behind_s=round(behind_s, 1))
+        self._say_state(SLOW_NETWORK)
 
     def _take_picture(self, turn: _Turn) -> None:
         """At speech onset: the picture this sentence may carry, taken on this machine (nothing is sent here). Only
@@ -1219,6 +1261,17 @@ class LiveVoice:
                 turn = speaking or (self._pending[0] if self._pending else self._turn)
                 if turn is not None and event.text.strip():
                     turn.heard.append(event.text.strip())
+            case "progress":
+                # The model heard more of a sentence ("hearing"), or has all of the oldest one sent ("committed"): the
+                # wait for its reply counts from there (``_let_go_without_reply``).
+                now = asyncio.get_running_loop().time()
+                if event.text == "committed":
+                    turn = next((t for t in self._pending if not t.committed), None)
+                    if turn is not None:
+                        turn.committed = now
+                        self._mark("live_committed", turn=turn.n, slow=turn.slow)
+                elif self._turn is not None:
+                    self._turn.progress = now
             case "call":
                 await self._call(event)
             case "turn_done":

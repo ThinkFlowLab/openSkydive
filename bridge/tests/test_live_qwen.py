@@ -4,6 +4,7 @@ import base64
 import json
 import pytest
 
+from openskydive_bridge import live_qwen
 from openskydive_bridge.live_qwen import QwenLive, endpoint, price
 from openskydive_bridge.realtime_backend import create_backend
 
@@ -88,7 +89,7 @@ async def test_spoken_over_reply_cannot_control_next_turn():
     await q.receive(dict(type="conversation.item.input_audio_transcription.completed", item_id="old", transcript="resume"))
     await q.receive(dict(type="response.created", response=dict(id="current")))
     await q.receive(dict(type="response.audio.delta", response_id="previous", delta="AAAA"))
-    assert [e.kind for e in sink.events] == ["usage", "turn_done"]
+    assert [e.kind for e in sink.events if e.kind != "progress"] == ["usage", "turn_done"]
 
 
 async def test_done_before_transcript_does_not_attach_old_speech_to_new_turn():
@@ -630,3 +631,26 @@ def test_after_the_question_the_model_is_told_an_answer_is_the_change():
     assert "which thing they meant" not in q._settings(q._state())["instructions"]
     q.bind_task_state(lambda: False, None, lambda: True)
     assert "call start_task with their words" in q._settings(q._state())["instructions"]
+
+
+async def test_the_model_taking_in_speech_and_having_all_of_it_is_reported_as_progress():
+    q, sink = backend()
+    await q.speech_start()
+    await q.audio(bytes(640))
+    # Heard while the sentence is still being said: nothing is owed a reply yet.
+    await q.receive(dict(type="conversation.item.input_audio_transcription.delta", item_id="a", delta="打开"))
+    await q.speech_end()
+    await q.receive(dict(type="input_audio_buffer.committed", item_id="a"))
+    assert [(e.kind, e.text) for e in sink.events] == [("progress", "hearing"), ("progress", "committed")]
+    assert q.reports_committed
+
+
+def test_speech_waiting_in_this_process_is_measured_in_seconds():
+    class Transport:
+        def get_write_buffer_size(self):
+            return int(2.5 * live_qwen.AUDIO_SENT_BYTES_PER_S)
+
+    q, sink = backend()
+    assert q.send_backlog_s() == 0.0  # no transport: nothing can be told
+    sink.transport = Transport()
+    assert q.send_backlog_s() == pytest.approx(2.5, abs=0.01)

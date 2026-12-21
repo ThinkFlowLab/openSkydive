@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from openskydive_bridge import live_gemini
+from openskydive_bridge import live_gemini, live_voice
 from openskydive_bridge.arbiter import user_input
 from openskydive_bridge.fake_agent import FakeAgent
 from openskydive_bridge.live_port import INTENTS, TOOLS, LiveEvent
@@ -655,6 +655,95 @@ async def test_a_reply_that_never_ends_closes_the_turn_and_lets_the_connection_g
             await asyncio.sleep(0.01)
     await app.backend.on_event(call("start_task", text="open the calculator"))
     assert not app.of("voice_request")
+
+
+class SlowLine(FakeBackend):
+    """A model on a slow line: it says when it has all of a sentence, and some speech may wait here to be sent."""
+
+    reports_committed = True
+    backlog_s = 0.0
+
+    def send_backlog_s(self):
+        return self.backlog_s
+
+
+async def wait_until(condition, limit=2.0):
+    async with asyncio.timeout(limit):
+        while not condition():
+            await asyncio.sleep(0.01)
+
+
+async def test_a_sentence_that_reaches_the_model_late_still_gets_its_reply():
+    app = App(backend=SlowLine)
+    app.live._reply_timeout_s = 0.1
+    await app.voice_on()
+    await app.speak()
+    for _ in range(4):  # 0.2 s past the reply timeout, the model is still taking the sentence in
+        await asyncio.sleep(0.05)
+        await app.backend.says(LiveEvent("progress", text="hearing"))
+    await app.backend.says(LiveEvent("progress", text="committed"), LiveEvent("heard", text="open the calculator"),
+                           call("start_task", text="open the calculator"))
+    assert not app.backend.closed and app.of("voice_request")
+    assert any(event == "live_committed" for event, _ in app.marks)
+
+
+async def test_once_the_model_has_the_sentence_the_reply_timeout_counts_from_there():
+    app = App(backend=SlowLine)
+    app.live._reply_timeout_s = 0.1
+    await app.voice_on()
+    await app.speak()
+    await asyncio.sleep(0.06)
+    await app.backend.says(LiveEvent("progress", text="committed"))
+    await asyncio.sleep(0.07)  # past the timeout from speech end, not from the commit
+    assert not app.backend.closed
+    await wait_until(lambda: app.backend.closed)
+    assert any(event == "live_no_reply" for event, _ in app.marks)
+
+
+async def test_a_sentence_that_never_arrives_lets_go_at_the_cap(monkeypatch):
+    monkeypatch.setattr(live_voice, "REPLY_CAP_S", 0.3)
+    app = App(backend=SlowLine)
+    app.live._reply_timeout_s = 0.1
+    await app.voice_on()
+    await app.speak()
+    app.backend.backlog_s = 0.5  # never sent on: the wait goes on, up to the cap
+    await wait_until(lambda: app.backend.closed, limit=1.0)
+    await app.backend.on_event(call("start_task", text="open the calculator"))
+    assert not app.of("voice_request")
+
+
+async def test_speech_backed_up_on_a_slow_line_is_logged_and_shown_once():
+    app = App(backend=SlowLine)
+    await app.voice_on()
+    await app.live.speech_start()
+    await app.live.audio(b"\0" * 3200)
+    app.backend.backlog_s = live_voice.SLOW_SEND_S + 0.5
+    await app.live.audio(b"\0" * 3200)
+    await app.live.audio(b"\0" * 3200)
+    notes = [e for e in app.of("live_voice") if e.fields["reason"] == live_voice.SLOW_NETWORK]
+    assert len(notes) == 1 and notes[0].fields["on"]
+    assert [f for event, f in app.marks if event == "live_slow_send"] == [{"turn": 1, "behind_s": 2.5}]
+    await app.session.close()
+
+
+async def test_a_commit_that_is_slow_to_come_back_shows_the_line_is_slow(monkeypatch):
+    monkeypatch.setattr(live_voice, "SLOW_SEND_S", 0.05)
+    app = App(backend=SlowLine)
+    app.live._reply_timeout_s = 0.3
+    await app.voice_on()
+    await app.speak()
+    await wait_until(lambda: any(event == "live_slow_send" for event, _ in app.marks))
+    assert any(e.fields["reason"] == live_voice.SLOW_NETWORK for e in app.of("live_voice"))
+    await app.session.close()
+
+
+async def test_a_model_that_does_not_report_commits_keeps_the_plain_reply_timeout():
+    app = App()  # FakeBackend: no progress, no backlog
+    app.live._reply_timeout_s = 0.05
+    await app.voice_on()
+    await app.speak()
+    await wait_until(lambda: app.backend.closed, limit=0.5)
+    assert not any(event == "live_slow_send" for event, _ in app.marks)
 
 
 async def test_a_turn_that_would_pass_the_cap_is_not_started(tmp_path):

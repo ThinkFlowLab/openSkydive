@@ -120,8 +120,11 @@ desktop agent still uses its own model and sharing settings.
   results are dropped and logged (`live_intent_dropped`). A sentence gets one call: a call after the first one's
   tool result is the model answering itself, and is dropped. Replies are matched to sentences in order: a reply to a
   sentence you have since spoken over may still stop or pause, never steer, resume or start, and its late end or
-  transcript never closes or joins the next sentence. A reply that has not come 8 s after a sentence ends closes the
-  connection, so the order cannot slip; the next sentence opens a new one. A connection that fails while a sentence
+  transcript never closes or joins the next sentence. A reply that has not come 8 s after the model has the whole sentence
+  closes the connection, so the order cannot slip; the next sentence opens a new one. On a slow line a long sentence
+  can reach the model seconds after you stop: until the model says it has all of it, the wait goes on while more of
+  it arrives or is still being sent from here, 30 s at most, and the bar says "Slow network" once speech is 2 s
+  behind (`live_slow_send`). A connection that fails while a sentence
   is sent (its start, its audio or its end) is closed; the sentence goes on here, unsent, and ends when you stop,
   as one with no reply, so a holding word in it still keeps the task paused. A reply to anything said before a task began never acts on it.
 - **"Go on" means go on.** A spoken resume needs a word for it (继续, continue, go on…), English ones as whole words

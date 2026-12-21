@@ -52,7 +52,9 @@ class LiveEvent:
     kind: ``heard`` (text: a transcript of the user's speech), ``said`` (text: what the model said),
     ``audio`` (data: PCM it spoke), ``call`` (call_id, name, args), ``turn_done`` (the model finished
     a reply), ``usage`` (usd: the cost of the reply just billed, tokens: its token counts),
-    ``going_away`` (the server will close soon), ``closed`` (reason).
+    ``going_away`` (the server will close soon), ``closed`` (reason), ``progress`` (text: ``hearing`` while the
+    model takes in the user's speech, ``committed`` once it has all of a sentence: the wait for a reply counts from
+    there).
     """
 
     kind: str
