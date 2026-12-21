@@ -339,12 +339,10 @@ async def test_progress_goes_only_with_the_task_picture_switch():
     await app.session.close()
 
 
-async def test_the_switches_count_only_for_the_qwen_voice_session():
+async def test_the_switches_count_for_the_gemini_voice_session_too():
     app = app_with()
     await app.send("set_live_voice", on=True, voice_screen=True, voice_screen_idle=True)  # Gemini, the default
-    await app.start()
-    await say(app)
-    assert frames(app) == [] and not app.session._voice_screen and not app.session._voice_screen_idle
+    assert app.live.provider == "gemini" and app.session._voice_screen and app.session._voice_screen_idle
     await app.session.close()
 
 

@@ -1,0 +1,230 @@
+"""Offline checks for Gemini Live under the voice rules: calls wait for the user's words, the task state picks the
+tools, tool results are silent. No test here reaches the network."""
+import asyncio
+import base64
+import json
+
+import pytest
+
+from openskydive_bridge import live_gemini
+from openskydive_bridge.live_gemini import GeminiLive
+from openskydive_bridge.live_port import ANSWER_TOOL, INSTRUCTIONS, TOOLS, LiveEvent
+
+
+class Sink:
+    def __init__(self):
+        self.sent = []
+        self.events = []
+
+    async def send(self, raw):
+        self.sent.append(json.loads(raw))
+
+    async def close(self):
+        pass
+
+    async def emit(self, event):
+        self.events.append(event)
+
+    def kinds(self):
+        return [e.kind for e in self.events if e.kind not in ("progress", "usage")]
+
+
+def backend(running=None, paused=None):
+    g = GeminiLive({"GEMINI_API_KEY": "k"})
+    g._instructions, g._tools = INSTRUCTIONS, TOOLS
+    g._ws = sink = Sink()
+    g._on_event = sink.emit
+    if running is not None:
+        g.bind_task_state(running, paused or (lambda: False))
+    return g, sink
+
+
+def call(name, args=None, call_id="c1"):
+    return {"toolCall": {"functionCalls": [{"id": call_id, "name": name, "args": args or {}}]}}
+
+
+WORDS = lambda text: {"serverContent": {"inputTranscription": {"text": text}}}  # noqa: E731
+DONE = {"serverContent": {"turnComplete": True}}
+
+
+async def say(g):
+    await g.speech_start()
+    await g.audio(bytes(640))
+    await g.speech_end()
+
+
+async def test_tool_results_are_silent_and_scheduling_sits_beside_the_response():
+    g, sink = backend()
+    await g.tool_result("c1", "pause", "paused")
+    response = sink.sent[-1]["toolResponse"]["functionResponses"][0]
+    assert response == {"id": "c1", "name": "pause", "response": {"result": "paused"}, "scheduling": "SILENT"}
+
+
+async def test_a_call_that_beats_the_transcript_waits_for_the_words():
+    g, sink = backend()
+    await say(g)
+    await g.receive(call("start_task", {"text": "model words"}))
+    assert sink.kinds() == []  # held
+    await g.receive(WORDS("打开计算器"))
+    await g.receive(DONE)
+    assert sink.kinds() == ["heard", "call", "turn_done"]
+    assert sink.events[[e.kind for e in sink.events].index("heard")].text == "打开计算器"
+
+
+async def test_words_first_then_the_call_goes_at_once():
+    g, sink = backend()
+    await say(g)
+    await g.receive(WORDS("wait"))
+    await g.receive(call("pause"))
+    assert sink.kinds() == ["heard", "call"]
+
+
+async def test_a_call_with_no_words_goes_after_a_short_wait_and_is_judged_unheard(monkeypatch):
+    monkeypatch.setattr(live_gemini, "WORDS_WAIT_S", 0.01)
+    g, sink = backend()
+    await say(g)
+    await g.receive(call("steer", {"text": "blue"}))
+    await g.receive(DONE)
+    assert sink.kinds() == []
+    await asyncio.sleep(0.05)
+    assert sink.kinds() == ["call", "turn_done"]  # no heard: LiveVoice refuses it ("Didn't catch that")
+
+
+async def test_words_after_the_reply_ended_still_decide_the_waiting_call(monkeypatch):
+    monkeypatch.setattr(live_gemini, "WORDS_WAIT_S", 5)
+    g, sink = backend()
+    await say(g)
+    await g.receive(call("stop"))
+    await g.receive(DONE)
+    await g.receive(WORDS("cancel the task"))
+    assert sink.kinds() == ["heard", "call", "turn_done"]
+    await g.close()
+
+
+async def test_a_sentence_spoken_over_keeps_only_a_hold():
+    g, sink = backend()
+    await say(g)
+    await g.speech_start()  # the user speaks again before the reply
+    await g.receive(call("start_task", {"text": "x"}))
+    assert sink.kinds() == []
+    assert sink.sent[-1]["toolResponse"]["functionResponses"][0]["response"]["result"].startswith("ignored")
+    g2, sink2 = backend()
+    await say(g2)
+    await g2.speech_start()
+    await g2.receive(call("pause"))
+    await g2.receive(DONE)
+    assert sink2.kinds() == ["call", "turn_done"]
+
+
+async def test_the_next_sentence_s_words_wait_until_the_one_before_is_answered():
+    g, sink = backend()
+    await say(g)
+    await g.receive(WORDS("first"))
+    await say(g)  # spoken over: the first reply is cut
+    await g.receive(WORDS("second"))
+    assert [e.text for e in sink.events if e.kind == "heard"] == ["first"]
+    await g.receive(DONE)
+    assert [e.text for e in sink.events if e.kind == "heard"] == ["first", "second"]
+
+
+async def test_a_piece_heard_while_speaking_belongs_to_that_sentence():
+    g, sink = backend()
+    await g.speech_start()
+    await g.audio(bytes(640))
+    await g.receive(WORDS("early"))
+    assert sink.kinds() == []
+    await g.speech_end()
+    assert [e.text for e in sink.events if e.kind == "heard"] == ["early"]
+
+
+async def test_the_task_state_picks_tools_and_rules_before_a_sentence():
+    running = [False]
+    g, sink = backend(running=lambda: running[0])
+    g._configured = g._state()
+    running[0] = True
+    progress = "2 of 5 steps"
+    g.bind_progress(lambda: progress)
+    await g.speech_start()
+    update = next(m["contextUpdate"] for m in sink.sent if "contextUpdate" in m)
+    names = [f["name"] for f in update["tools"]["tools"][0]["functionDeclarations"]]
+    assert {"steer", "pause", "stop"} <= set(names) and "answer" not in names
+    assert "Current task state: running" in update["systemInstruction"]["parts"][0]["text"]
+    notes = [m["clientContent"]["turns"][0]["parts"][0]["text"] for m in sink.sent if "clientContent" in m]
+    assert notes == [live_gemini.PROGRESS_NOTE + progress]
+    await g.audio(bytes(640))
+    await g.speech_end()
+    sink.sent.clear()
+    await g.speech_start()  # nothing changed: nothing told again
+    assert [list(m) for m in sink.sent] == [["realtimeInput"]]
+
+
+async def test_idle_has_no_control_tools_and_a_question_on_screen_gives_answer():
+    g, sink = backend(running=lambda: False)
+    told, tools = g._rules(g._state())
+    assert [t["name"] for t in tools] == ["start_task"]
+    g2, _ = backend(running=lambda: True)
+    g2._tools = (*TOOLS, ANSWER_TOOL)
+    g2.bind_question(lambda: ("q1", "Allow deleting the file?"))
+    told, tools = g2._rules(g2._state())
+    assert "answer" in [t["name"] for t in tools] and "allow true" in told
+
+
+async def test_respond_lets_the_model_speak_once_more_for_the_same_sentence():
+    g, sink = backend()
+    await say(g)
+    await g.receive(WORDS("点那个按钮"))
+    await g.receive(call("steer", {"text": "x"}))
+    await g.respond("c1", "steer", "ask which one")
+    assert sink.sent[-1]["toolResponse"]["functionResponses"][0]["scheduling"] == "WHEN_IDLE"
+    await g.receive(DONE)
+    assert len(g.pending) == 1 and g.pending[0].continuation
+    await g.receive(call("steer", {"text": "y"}, call_id="c2"))  # a continuation's call is not held
+    await g.receive(DONE)
+    assert sink.kinds() == ["heard", "call", "turn_done", "call", "turn_done"]
+
+
+async def test_playback_cut_here_drops_the_rest_of_the_reply():
+    g, sink = backend()
+    await say(g)
+    audio = {"serverContent": {"modelTurn": {"parts": [{"inlineData": {"data": base64.b64encode(b"ab").decode()}}]},
+                               "outputTranscription": {"text": "hi"}}}
+    await g.receive(audio)
+    g.interrupt_playback()
+    await g.receive(audio)
+    assert sink.kinds() == ["said", "audio"]
+
+
+async def test_the_server_cut_ends_the_reply_and_its_usage_is_counted():
+    g, sink = backend()
+    await say(g)
+    await g.receive({"serverContent": {"interrupted": True}})
+    await g.receive({"serverContent": {"turnComplete": True}, "usageMetadata": {"promptTokenCount": 10}})
+    assert [e.kind for e in sink.events if e.kind != "progress"] == ["usage", "turn_done"]
+    assert not g.pending
+
+
+async def test_activity_end_is_the_commit_and_go_away_is_said():
+    g, sink = backend()
+    await g.receive({"voiceActivity": {"type": "ACTIVITY_END"}})
+    await g.receive({"goAway": {"timeLeft": "50s"}})
+    assert sink.events == [LiveEvent("progress", text="committed"), LiveEvent("going_away", reason="50s")]
+
+
+async def test_keep_alive_sends_the_current_rules_and_no_turn():
+    g, sink = backend(running=lambda: False)
+    await g.keep_alive()
+    assert list(sink.sent[-1]) == ["contextUpdate"]
+
+
+async def test_a_sentence_needs_speech_and_pictures_go_once_while_speaking():
+    g, sink = backend()
+    await g.speech_start()
+    with pytest.raises(ValueError):
+        await g.speech_end()
+    await g.speech_start()
+    await g.frame(b"before audio")
+    await g.audio(bytes(640))
+    await g.frame(b"one")
+    await g.frame(b"two")
+    frames = [m for m in sink.sent if "video" in m.get("realtimeInput", {})]
+    assert len(frames) == 1

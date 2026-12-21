@@ -393,16 +393,6 @@ async def test_the_backend_reads_the_key_only_when_it_connects():
         await backend.open("x", TOOLS, None)
 
 
-# --- Gemini's messages as port events -------------------------------------------------------------------
-def test_server_messages_become_port_events():
-    message = {"toolCall": {"functionCalls": [{"id": "f1", "name": "pause", "args": {"why": "asked"}}]}}
-    assert live_gemini.events_of(message) == [LiveEvent("call", call_id="f1", name="pause", args={"why": "asked"})]
-    content = {"serverContent": {"inputTranscription": {"text": "wait"}, "outputTranscription": {"text": "OK"},
-                                 "turnComplete": True}}
-    assert [e.kind for e in live_gemini.events_of(content)] == ["heard", "said", "turn_done"]
-    assert live_gemini.events_of({"goAway": {"timeLeft": "50s"}})[0] == LiveEvent("going_away", reason="50s")
-
-
 def test_cost_prices_each_modality_and_the_undetailed_rest_as_text():
     usage = {"promptTokenCount": 1100, "promptTokensDetails": [{"modality": "AUDIO", "tokenCount": 100},
                                                                {"modality": "IMAGE", "tokenCount": 500}],
