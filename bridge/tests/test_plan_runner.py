@@ -6,7 +6,7 @@ import pytest
 import re
 import time
 
-from openskydive_bridge.plan_runner import HELD, Outcome, PlanRun, PlanState, Reply
+from openskydive_bridge.plan_runner import HELD, RENUMBERED, Outcome, PlanRun, PlanState, Reply
 
 from .driver_delivery import Delivery
 from .driver_fixtures import CALC_KEYS, CALCULATOR_TYPING, CHROME_FORM, LRM, calculator, shown, split
@@ -440,6 +440,10 @@ class Watch:
     def __init__(self):
         self.instruction = False
         self.pauses = 0
+        self.current = True  # whether the plan's element numbers are of the driver session now
+
+    def ids_current(self):
+        return self.current
 
     def steered(self):
         return self.instruction
@@ -509,6 +513,39 @@ async def test_after_a_pause_with_nothing_changed_the_plan_goes_on():
     outcome = await runner(desktop, watch=watch)(plan(press(9, "7", "7"), press(10, "8", "78")))
     assert outcome.complete and desktop.display == "78"
     assert outcome.records[1].get("held") and not outcome.records[0].get("held")
+
+
+async def test_after_a_pause_that_reset_the_driver_no_step_with_an_element_number_runs():
+    # A4 on the jiuwen path: a pause resets the driver's worker and the next read numbers the elements anew; the
+    # window looks the same, so a plan went on and pressed element 10 of the new numbering, another key.
+    desktop, watch = Calculator(), Watch()
+
+    def paused_and_reset():
+        watch.pauses += 1
+        watch.current = False
+
+    after_act(desktop, 1, paused_and_reset)  # step 1 has no check: the tree is not read again after it
+    outcome = await runner(desktop, watch=watch)(plan(press(9, "7"), press(10, "8", "78")))
+    assert [kind for kind, _ in desktop.log].count("act") == 1 and desktop.display == "7"
+    assert f"2. Press 8 -> {RENUMBERED}" in outcome.text and "Steps after 2 were not run." not in outcome.text
+    assert outcome.records[-1]["result"] == "renumbered"
+    assert "The app now:" in outcome.text and "Tree: full" in outcome.text  # the new numbers, to plan again from
+
+
+async def test_a_plan_written_on_numbers_of_an_earlier_driver_session_runs_nothing():
+    desktop, watch = Calculator(), Watch()
+    watch.current = False  # a pause between the model's read and its run_plan call
+    outcome = await runner(desktop, watch=watch)(plan(press(9, "7"), press(10, "8")))
+    assert [kind for kind, _ in desktop.log].count("act") == 0
+    assert f"1. Press 7 -> {RENUMBERED}" in outcome.text
+
+
+async def test_after_a_reset_steps_without_element_numbers_still_run():
+    desktop, watch = Calculator(), Watch()
+    watch.current = False
+    key = {"kind": "key", "title": "Press Escape", "text": "Escape", "expect": {"kind": "none"}}
+    outcome = await runner(desktop, watch=watch)(plan(key))
+    assert [kind for kind, _ in desktop.log].count("act") == 1 and RENUMBERED not in outcome.text
 
 
 async def test_after_a_pause_a_dialog_hands_the_plan_back():

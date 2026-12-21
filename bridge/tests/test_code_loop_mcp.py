@@ -122,7 +122,7 @@ async def test_a_pause_stops_clicking_in_the_server(connection, monkeypatch):
         await until_clicking(connection)
         arbiter.signal(pause_button("Paused"))
         out = await asyncio.wait_for(running, 5)
-    assert out.error == code_loop.PAUSED_NOTE and await clicking_after(connection) == 0
+    assert out.error == f"{code_loop.PAUSED_NOTE} {RealAgent.RENUMBERED_SAID}" and await clicking_after(connection) == 0
 
 
 async def test_a_stop_stops_clicking_in_the_server(connection):
