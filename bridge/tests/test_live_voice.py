@@ -2045,3 +2045,33 @@ async def test_a_local_cancel_with_no_transcript_keeps_a_spoken_over_request_fro
     await asyncio.sleep(0.1)
     assert not app.of("voice_request") and not app.session._running()
     await app.session.close()
+
+
+# v8.1: a request that fires while another is on its way to start (sent, its task not begun yet) waits behind it,
+# in the order the sentences were said; never two tasks started at once.
+async def test_two_requests_said_one_after_the_other_start_in_order_never_both():
+    app = App()
+    await app.voice_on()
+    await app.speak("帮我打开备忘录新建一个笔记")  # turn 1: its reply has not come
+    await app.live.speech_start()  # turn 2, still being said when turn 1's call comes
+    await app.live.audio(b"\0" * 3200)
+    await app.backend.says(call("start_task", text="打开备忘录"), LiveEvent("turn_done"))
+    await app.backend.says(LiveEvent("heard", text="然后打开计算器算一下九加一"))
+    await app.live.speech_end()
+    await app.backend.says(call("start_task", text="打开计算器"), LiveEvent("turn_done"))
+    assert [e.fields["text"] for e in app.of("voice_request")] == ["帮我打开备忘录新建一个笔记"]
+    assert app.of("voice_queue")[-1].fields["text"] == "然后打开计算器算一下九加一"
+    await app.session.close()
+
+
+async def test_a_request_while_another_is_starting_is_queued():
+    app = App()
+    await app.voice_on()
+    await app.speak("帮我打开备忘录新建一个笔记")
+    await app.backend.says(call("start_task", text="打开备忘录"), LiveEvent("turn_done"))
+    assert len(app.of("voice_request")) == 1  # sent; the app has not begun it yet
+    await app.speak("然后打开计算器算一下九加一")
+    await app.backend.says(call("start_task", text="打开计算器"), LiveEvent("turn_done"))
+    assert len(app.of("voice_request")) == 1
+    assert app.of("voice_queue")[-1].fields["text"] == "然后打开计算器算一下九加一"
+    await app.session.close()
