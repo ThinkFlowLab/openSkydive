@@ -467,6 +467,32 @@ def test_pictures_can_be_sent_smaller_as_jpeg_while_points_use_the_drivers_size(
     assert live_brain.picture_size([x for x in sent() if x[0] == "picture"][0][1]) == (1000, 500)
 
 
+def test_a_picture_too_big_for_the_realtime_server_is_sent_smaller():
+    # The server closes the connection (1000) on a picture of about 256 KB base64 or more (Windows server,
+    # 2026-12-21: 240 KB answered, 318 KB closed); a 1920x1080 window as PNG is often 1 MB.
+    pil = pytest.importorskip("PIL.Image")
+    import io
+    import random
+    rnd = random.Random(7)
+    buf = io.BytesIO()
+    pil.frombytes("RGB", (900, 700), bytes(rnd.getrandbits(8) for _ in range(900 * 700 * 3))).save(buf, "PNG")
+    big = base64.b64encode(buf.getvalue()).decode()
+    assert len(big) > live_brain.PICTURE_B64_MAX
+    fitted = live_brain.within_limit(big)
+    assert len(fitted) <= live_brain.PICTURE_B64_MAX and base64.b64decode(fitted)[:2] == b"\xff\xd8"
+    w, h = live_brain.picture_size(fitted)
+    assert abs(w / h - 900 / 700) < 0.02
+    small = io.BytesIO()
+    pil.new("RGB", (300, 200), "white").save(small, "PNG")
+    tiny = base64.b64encode(small.getvalue()).decode()
+    assert live_brain.within_limit(tiny) == tiny and live_brain.within_limit("not a picture") == "not a picture"
+    b = brain([[act(1, "look", app=1)], [act(2, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Go"}]
+    ask(b, history)
+    ask(b, history + result("c1", "w", big))
+    assert all(len(x[1]) <= live_brain.PICTURE_B64_MAX for x in sent() if x[0] == "picture")
+
+
 def steps(i, app, *actions):
     return {"id": f"c{i}", "name": "steps", "args": {"app": app, "actions": list(actions)}}
 

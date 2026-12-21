@@ -502,6 +502,39 @@ def cheaper(b64: str, longest: int) -> str:
         return b64
 
 
+# The realtime server closes the connection (code 1000, no error event) on a picture of about 256 KB base64 or more
+# (measured 2026-12-21: 240 KB answered, 318 KB closed). A 1920x1080 window as PNG is often 1 MB.
+PICTURE_B64_MAX = 200_000
+
+
+def within_limit(b64: str) -> str:
+    """The picture as given when it is small enough, else as JPEG: lower quality first, then smaller, until it fits.
+    Points need no change: the model's points are on a 0-1000 grid of whatever picture it was given."""
+    if len(b64) <= PICTURE_B64_MAX:
+        return b64
+    try:
+        import io
+
+        from PIL import Image
+
+        img = Image.open(io.BytesIO(base64.b64decode(b64)))
+        img.load()
+        img = img.convert("RGB")
+        out = b64
+        for _ in range(8):
+            for quality in (80, 65, 50):
+                buf = io.BytesIO()
+                img.save(buf, "JPEG", quality=quality)
+                out = base64.b64encode(buf.getvalue()).decode()
+                if len(out) <= PICTURE_B64_MAX:
+                    return out
+            w, h = img.size
+            img = img.resize((max(1, round(w * 0.75)), max(1, round(h * 0.75))), Image.LANCZOS)
+        return out
+    except Exception:  # noqa: BLE001 - the picture as given; the server may refuse it
+        return b64
+
+
 # ---- the wire ----------------------------------------------------------------------------------------------------
 
 @dataclass
@@ -761,7 +794,7 @@ class LiveBrain:
                 pass
 
     async def _picture(self, b64: str, app: int | None, whole: bool) -> None:
-        await self._wire.picture(cheaper(b64, self._picture_max))
+        await self._wire.picture(within_limit(cheaper(b64, self._picture_max)))
         self._pictures += 1
         self._shown += 1
         if self._trace_path:  # QA on a test machine only: the pictures the model was given, numbered
