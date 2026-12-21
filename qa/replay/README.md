@@ -1,6 +1,48 @@
 # Replay bench and clock rows
 
-Two tools that need no desktop, no driver, no cloud model and no key.
+## Voice checks
+
+[中文验收步骤](voice-checks.zh-CN.md)
+
+Run these from the repository root. The commands below use scripted replies and simulated input.
+They never open the microphone, send real desktop input or call a paid model.
+
+```sh
+bridge/.venv/bin/python qa/replay/duplex_stream.py --fake --language zh
+bridge/.venv/bin/python qa/replay/duplex_stream.py --fake --language en
+```
+
+Both runs must report `interrupted`, `held`, `taken` and `changed` as true. For the macOS audio path,
+install the Tingting system voice, the bridge's `local-words` extra and the [local speech models](../../docs/live-voice.md#setup).
+
+```sh
+bridge/.venv/bin/python qa/replay/check_spoken_commands.py --timing
+```
+
+The command synthesizes 12 Mandarin phrases in a temporary folder, checks Silero and X-ASR output, then
+measures 20 stops with a simulated click driver. It fails on a missed stop, a stop over 500 ms, a stuck
+driver or an unexpected click after the hold. Omit `--timing` for the speech checks alone.
+
+### Device acceptance
+
+Use a disposable two-row table with invented values. Enable Qwen Cloud voice on an idle panel with the
+[required configuration](../../docs/qwen-omni-live.md). A live test sends speech to the provider and can
+incur charges. Test speakers and headphones separately. Record the build, device, language, counts and
+timings. Keep credentials, transcripts, screen images and recordings out of the report.
+
+| While the app is reading row one | Expected result |
+| --- | --- |
+| Say “停一下” over the reply | The reply and input stop. The next operation waits for an explicit resume. |
+| Ask “做到哪了” | The task continues after the answer unless another pause is in effect. |
+| Say “改成读第二行” | Read row two. If the change fails, keep the old task paused. |
+| Say “嗯嗯” or address another person | No new task or authorization. Count unwanted interruptions separately. |
+| Speak as the task finishes | A late change can be reviewed in the input box. A stopped task stays stopped. |
+
+Proposed targets per setup, with at least 20 trials per case, are p95 of at most 300 ms from speech onset to
+silence and 500 ms to the last desktop input, at least 95% successful changes and at most 5% unintended
+interruptions. Report misses as failures. Check numeric mismatches with controlled transcripts in
+`bridge/tests/test_voice_instructions.py`. None may run automatically. Simulated timings, audio remaining
+in a queue and physical loudspeaker latency are separate measurements.
 
 ## Replay bench: `bench.py`
 

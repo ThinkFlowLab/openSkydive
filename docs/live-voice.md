@@ -1,5 +1,7 @@
 # Cloud voice on macOS
 
+[Offline checks and device acceptance](../qa/replay/README.md#voice-checks) · [中文验收步骤](../qa/replay/voice-checks.zh-CN.md)
+
 ## GPT-Live-1.2 preview
 
 This optional mode is for conversation and questions about your screen. The desktop agent keeps its own
