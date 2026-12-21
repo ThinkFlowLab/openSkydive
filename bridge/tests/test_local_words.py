@@ -85,28 +85,35 @@ async def test_a_short_stop_is_done_here_and_no_model_hears_it():
     await app.session.close()
 
 
-async def test_a_short_go_on_is_not_done_here_but_goes_to_the_model():
+async def test_a_short_go_on_after_a_voice_pause_is_done_here():
+    # B1 on Linux, 2026-12-21: left to the model, "好了，继续吧" got a spoken answer and no resume (300 s held).
     app = App(spotter=FakeSpotter("停一下"))
     await app.voice_on()
     await app.start()
     await spoken(app)
     app.live._spotter.final = app.live._spotter.partial = "好的继续吧"
     await spoken(app)
-    assert app.session._arbiter.holder == "voice"  # still paused: the model has not answered
-    assert to_model(app) == [("speech_start",), ("audio", 640), ("audio", 640), ("speech_end",)]
-    await app.backend.says(LiveEvent("heard", text="好的继续吧"), call("resume"), LiveEvent("turn_done"))
-    assert not app.session._arbiter.paused
+    assert not app.session._arbiter.paused  # the user's exact words decided it, no model asked
+    assert to_model(app) == []
     await app.session.close()
 
 
-async def test_a_short_cancel_is_not_done_here_and_a_silent_model_leaves_the_task_paused():
+async def test_a_short_go_on_with_no_voice_pause_still_goes_to_the_model():
+    app = App(spotter=FakeSpotter("继续"))
+    await app.voice_on()
+    await app.start()
+    await spoken(app)
+    assert ("speech_end",) in to_model(app)  # nothing for voice to undo here: the model hears it
+    await app.session.close()
+
+
+async def test_a_short_cancel_while_a_task_runs_is_done_here():
     app = App(spotter=FakeSpotter("取消"))
     await app.voice_on()
     await app.start()
     await spoken(app)
-    await app.backend.says(LiveEvent("turn_done"))
-    assert app.session._running() and app.session._arbiter.holder == "voice"
-    assert ("speech_end",) in to_model(app)
+    assert not app.session._running()  # an exact stop sentence: stopped by the user's words, no model asked
+    assert to_model(app) == []
     await app.session.close()
 
 

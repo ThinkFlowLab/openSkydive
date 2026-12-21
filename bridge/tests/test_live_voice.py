@@ -1416,3 +1416,87 @@ async def test_a_short_word_said_as_a_task_ended_starts_nothing():
     await app.backend.says(call("steer", text="好的"), LiveEvent("turn_done"))
     assert not app.of("voice_request")
     await app.session.close()
+
+
+# --- a go-on or a stop is decided by the user's words, not by the model calling it ----------------------------------
+async def _paused_by_voice(heard, agent=None):
+    agent = agent or Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = App(agent)
+    await app.voice_on()
+    await app.start()
+    await app.speak("暂停一下")
+    await app.backend.says(call("pause"), LiveEvent("turn_done"))
+    assert app.session._arbiter.paused
+    await app.speak(heard)
+    return app
+
+
+async def test_a_spoken_go_on_resumes_a_voice_pause_though_the_model_only_talks():
+    # Linux pre-run, 2026-12-21: "好了，继续吧" got "好嘞，我这就继续…" and no resume call; the task waited 300 s.
+    app = await _paused_by_voice("好了，继续吧")
+    await app.backend.says(LiveEvent("said", text="好嘞，我这就继续"), LiveEvent("turn_done"))
+    assert not app.session._arbiter.paused
+    assert app.of("voice_intent")[-1].fields["intent"] == "resume" and app.of("voice_intent")[-1].fields["done"]
+    await app.session.close()
+
+
+@pytest.mark.parametrize("heard", ["不要继续", "别继续了", "继续了吗？", "要继续吗"])
+async def test_a_no_or_a_question_about_going_on_does_not_resume(heard):
+    app = await _paused_by_voice(heard)
+    await app.backend.says(LiveEvent("said", text="好的"), LiveEvent("turn_done"))
+    assert app.session._arbiter.paused
+    await app.session.close()
+
+
+async def test_a_spoken_go_on_never_lets_go_of_a_pause_your_hands_made():
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = App(agent)
+    await app.voice_on()
+    await app.start()
+    await app.send("pause", task="t1")  # the pause button: not voice's to undo
+    await app.speak("继续")
+    await app.backend.says(LiveEvent("turn_done"))
+    assert app.session._arbiter.paused
+    await app.session.close()
+
+
+async def test_an_exact_stop_sentence_stops_the_task_though_the_model_only_talks():
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = App(agent)
+    await app.voice_on()
+    await app.start()
+    await app.speak("取消任务")
+    await app.backend.says(LiveEvent("said", text="好的"), LiveEvent("turn_done"))
+    assert not app.session._running()
+    assert app.of("voice_intent")[-1].fields["intent"] == "stop"
+    await app.session.close()
+
+
+async def test_a_models_stop_the_words_do_not_say_only_holds_the_task():
+    # One decider (control_of): the model can hold, only the user's words stop. "算了不要了" is no exact stop sentence.
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = App(agent)
+    await app.voice_on()
+    await app.start()
+    await app.speak("算了不要了")
+    await app.backend.says(call("stop"), LiveEvent("turn_done"))
+    assert app.session._running() and app.session._arbiter.holder == "voice"  # held, not stopped, not left running
+    assert ("tool_result", "stop", "held, not stopped: the user's words were no stop") in app.backend.sent
+    await app.session.close()
+
+
+async def test_a_models_resume_the_words_do_not_say_resumes_nothing():
+    app = await _paused_by_voice("好的")
+    await app.backend.says(call("resume"), LiveEvent("turn_done"))
+    assert app.session._arbiter.paused
+    assert app.of("voice_intent")[-1].fields["done"] is False
+    await app.session.close()
+
+
+@pytest.mark.parametrize("words,paused,intent", [
+    ("取消", False, "stop"), ("cancel the task", True, "stop"), ("停一下", False, "pause"), ("stop", False, "pause"),
+    ("好了，继续吧", True, "resume"), ("好了，继续吧", False, None), ("不要继续", True, None), ("继续了吗？", True, None),
+    ("打开计算器", False, None)])
+def test_control_of_is_the_one_decision(words, paused, intent):
+    from openskydive_bridge.live_voice import control_of
+    assert control_of(words, paused) == intent

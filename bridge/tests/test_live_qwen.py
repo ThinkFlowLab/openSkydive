@@ -659,7 +659,8 @@ async def test_a_start_or_resume_that_beats_the_transcript_waits_for_the_words(n
     from .test_live_voice import App, SLOW, Steerable
     from .test_local_words import FakeSpotter
 
-    words = "打开计算器算一下三加五" if name == "start_task" else "好了，继续吧"
+    # The resume is longer than a short command, so this machine does not decide it before the model hears it.
+    words = "打开计算器算一下三加五" if name == "start_task" else "好了，继续吧，接着把表格填完"
     agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
     app = App(agent, spotter=FakeSpotter(words))
     q = Offline({"DASHSCOPE_REGION": "cn-beijing"})
@@ -679,8 +680,39 @@ async def test_a_start_or_resume_that_beats_the_transcript_waits_for_the_words(n
         await q.receive(dict(type="conversation.item.input_audio_transcription.completed", item_id="a", transcript=words))
         await q.receive(dict(type="response.done", response=dict(id="r")))
         intent = app.of("voice_intent")[-1].fields
-        assert intent["intent"] == name and intent["heard"] == words
+        assert intent["intent"] == name and intent["heard"] == words  # resume: decided by the words, once they came
         if name == "start_task":
             assert intent["done"] and app.of("voice_request")[-1].fields["submit"]
+    finally:
+        await app.session.close()
+
+
+async def test_the_models_resume_after_the_transcript_resumed_is_told_already_done():
+    # The transcript decides the go-on when it comes (B1, 2026-12-21); the model's call that follows does nothing more.
+    from .test_live_voice import App, SLOW, Steerable
+    from .test_local_words import FakeSpotter
+    from openskydive_bridge.arbiter import voice_pause
+
+    words = "好了，继续吧，接着把表格填完"  # longer than a command: it goes to the model, not decided on this machine
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = App(agent, spotter=FakeSpotter(words))
+    q = Offline({"DASHSCOPE_REGION": "cn-beijing"})
+    app.live.providers = {"qwen": lambda: q}
+    try:
+        await app.voice_on(voice_provider="qwen")
+        await app.start()
+        app.session._arbiter.signal(voice_pause(), running=True)
+        await app.speak()
+        await q.receive(dict(type="input_audio_buffer.committed", item_id="a"))
+        await q.receive(dict(type="response.created", response=dict(id="r")))
+        await q.receive(dict(type="conversation.item.input_audio_transcription.completed", item_id="a", transcript=words))
+        assert not app.session._arbiter.paused  # resumed by the words, before any call
+        await q.receive(dict(type="response.function_call_arguments.done", response_id="r", name="resume", call_id="c",
+                             arguments="{}"))
+        await q.receive(dict(type="response.done", response=dict(id="r")))
+        outputs = [m["item"]["output"] for m in q.ws.sent if m["type"] == "conversation.item.create"
+                   and m["item"]["type"] == "function_call_output"]
+        assert outputs == ["already done"]
+        assert [e.fields["intent"] for e in app.of("voice_intent")] == ["resume"]
     finally:
         await app.session.close()

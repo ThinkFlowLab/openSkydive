@@ -6,7 +6,7 @@ import re
 from collections import deque
 from dataclasses import dataclass, field
 
-from .live_port import RESUME, START_TASK, STEER, LiveEvent
+from .live_port import PAUSE, RESUME, START_TASK, STEER, STOP, LiveEvent
 
 MODEL = "qwen3.8-omni-flash-realtime"
 # Before a sentence, when the running task moved on: what this computer knows of its progress. The step titles are the
@@ -35,8 +35,8 @@ ACT_FIRST = (
     " user asked, or to say a task's result in one line."
 )
 
-# Calls judged by the user's words (``live_voice._apply``): held until the transcript of the sentence has come.
-WAITS_FOR_WORDS = (STEER, START_TASK, RESUME)
+# Calls judged by the user's words (``live_voice._apply``, ``live_voice.control_of``): held until the transcript of the sentence has come.
+WAITS_FOR_WORDS = (STEER, START_TASK, PAUSE, RESUME, STOP)
 
 RELAY_VARIABLE = "OPENSKYDIVE_QWEN_URL"  # QA: a loopback relay (ws://127.0.0.1:PORT/api-ws/...), nothing else
 

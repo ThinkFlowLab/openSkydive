@@ -1,5 +1,24 @@
 # Cloud voice on macOS
 
+## The rule voice follows
+
+Every change to cloud voice is checked against this rule.
+
+- **Pause, resume and stop are decided only from your words.** One function (`control_of` in
+  `bridge/openskydive_bridge/live_voice.py`) decides them, from whichever words come first: this machine's
+  recognizer when a short sentence ends, or the cloud transcript. A whole stop sentence ("取消", "cancel the task")
+  stops. A go-on ("继续", "go on") resumes, but only a pause voice made, and never a question or a sentence with a no in
+  it. A holding sentence ("停一下", "wait", a bare "stop") pauses.
+- **The model's own pause, resume and stop calls go through the same function.** If your words agree, that is the
+  decision ("already done" when the words made it first). If they do not, a resume does nothing, and a pause or a
+  stop only holds the task, never stops it and never leaves it running. The model can hold; only your words let go
+  or stop.
+- **A task or a change (start_task, steer) is the model's call, in your words.** What runs is always what you said,
+  never the model's text.
+- **The guards sit in those two places.** No words, nothing. Too short or a backchannel ("嗯嗯"), nothing. A
+  sentence that might have been a hold keeps the task held. A vague one is asked about. A pause your hands, the
+  pause button or a question on screen made is never let go by voice. Clicks still ask first.
+
 ## GPT-Live-1.2 preview
 
 This optional mode is for conversation and questions about your screen. The desktop agent keeps its own
@@ -108,7 +127,7 @@ desktop agent still uses its own model and sharing settings.
 
 | | |
 |---|---|
-| Stop | ends the running task |
+| Stop | ends the running task, only on a whole stop sentence in your words; a model's stop otherwise holds it |
 | Pause | holds the hands, as the pause button does |
 | Resume | lets go of a pause made by voice, and only when what you said has a word for "go on" (继续, 接着, continue, go on…); never of the pause button, a pause your hands made, a stop or an open question; no grace for input around it |
 | Steer | a follow-up to the running task, in your words (the transcript), whatever words the model put in its call; the bridge hands it to the overlay (`voice_steer`), which sends it exactly as words typed while the task runs (`follow_up` with `"steer": true`): one at a time, a question held back meanwhile and withdrawn (answered no) once it is taken, kept with the task's changes for history and Retry. The hands stay held until the overlay has sent it and the agent took it; if the overlay does not send it within 3 s (another change is on its way, your hands have the desk), it was not taken, and the panel and the model are told so |
@@ -136,9 +155,11 @@ desktop agent still uses its own model and sharing settings.
   turns the hold into your hands' pause, which only Resume ends.
 - **Short commands are told on this machine** (`local_words.py`). When the sentence ends, a local recognizer's
   transcript is matched as a whole against short lists: 停, 停一下, 等等, 暂停, stop, wait, hold on… (pause);
-  继续, 接着, continue, go on… (resume); 取消, 不做了, cancel, stop the task… (stop). Only a holding word is done here,
-  and the model hears nothing of it; going on and cancelling go to the model like any sentence (with the hands still
-  held), until the local recognizer is surer of them (it got "Resume" 2 times in 20); audio waits on this machine until the sentence is longer than a command (2 s, 6 Chinese
+  继续, 接着, continue, go on… (resume); 取消, 不做了, cancel, stop the task… (stop). A holding word is done here, and
+  the model hears nothing of it; so is a go-on word while voice paused the task, and a stop sentence (see the rule
+  at the top). Otherwise they go to the model like any sentence (with the hands still held), and the transcript
+  decides them when it comes (Linux, 2026-12-21: "好了，继续吧" got "好嘞，我这就继续…" and no call; the task waited
+  300 s). Audio waits on this machine until the sentence is longer than a command (2 s, 6 Chinese
   characters or 4 English words), then goes from its first syllable. Holding words are matched by sound, tones
   aside ("听一下" is "停一下"); resume and stop only by their exact words, so a mishearing can hold but never act.
   The two seconds run from the first to the latest voiced block. A pause between words counts once speech resumes.
