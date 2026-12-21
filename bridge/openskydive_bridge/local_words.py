@@ -136,7 +136,7 @@ RHYMES = {  # -ing and -eng heard for each other ("赞成" for "暂停")
     "ing": "停听厅亭庭挺艇婷廷汀轻清青请情晴评平瓶凭定顶丁订钉明名命灵零领令另星醒性兴京经精静净景井影应英硬"
            "等登灯邓瞪蹬凳能风封朋碰疼腾藤冷更耕成城程承诚称",
     "ia": "下吓夏虾瞎侠峡家价假架加夹佳嫁恰掐压呀牙",
-    "i": "一以已依衣医亿意义易议你里理李力立比必笔地底低提题西洗喜系戏七起气期几记机鸡及即",
+    "yi": "一以已依衣医亿意义易议伊移疑",  # the 一 of 一下 sounds yi: "机", "期", "理" are other syllables
     "ie": "别憋瘪鳖贝杯被北",
     "ong": "动东冬懂洞冻痛弄通同统冲重龙笼",
     "ao": "稍少烧勺绍招找照朝潮刚",
@@ -156,16 +156,21 @@ def _rhymes(a: str, b: str) -> bool:
     return a == b or (a in _RHYME_OF and _RHYME_OF.get(a) == _RHYME_OF.get(b))
 
 
+# The one extra syllable a near miss may have: a filler said inside it ("评了一下"), never a word ("登录一下").
+NEAR_FILLER = "了啊呀的吧嗯呃"
+
+
 def _near(said: str, word: str) -> bool:
-    """A near miss of a holding word: its syllables in order, its first (the one that holds: 停, 等, 别, 稍, 慢, 暂)
-    rhyming, and all the others rhyming but one (two-syllable words: all), with at most one syllable more said
-    ("评了一下") for words of two syllables or more. Characters, compared by rhyme (``RHYMES``). "点一下", "保存一下",
-    "确定" are none: a shared "一下" or one rhyming character is not enough (review, 2026-12-21)."""
+    """A near miss of a holding word: the whole utterance sounds like it. Its syllables in order, each rhyming
+    (``RHYMES``), but the last of three ("轻一点", "等一些"); one syllable more only when it is a filler ("评了一下").
+    "登录一下", "订机票", "点一下", "星期一" are none: one rhyming syllable and a shared "一下" are not enough (2026-12-21)."""
     if not said or len(said) != len(word) and not (len(word) >= 2 and len(said) == len(word) + 1):
         return False
-    need = len(word) if len(word) <= 2 else len(word) - 1
-    tries = [said] if len(said) == len(word) else [said[:i] + said[i + 1:] for i in range(1, len(said))]
-    return any(_rhymes(t[0], word[0]) and sum(_rhymes(a, b) for a, b in zip(t, word)) >= need for t in tries)
+    tries = [said] if len(said) == len(word) else [
+        said[:i] + said[i + 1:] for i in range(1, len(said)) if said[i] in NEAR_FILLER]
+    # Every syllable rhymes, but the last of three ("轻一点", "等一些"): the whole utterance sounds like the hold.
+    keep = len(word) if len(word) <= 2 else len(word) - 1
+    return any(all(_rhymes(a, b) for a, b in zip(t[:keep], word[:keep])) for t in tries)
 
 
 def near_a_hold(text: str) -> bool:

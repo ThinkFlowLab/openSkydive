@@ -306,3 +306,20 @@ def test_a_real_short_command_is_no_near_miss_of_a_hold(said):
                                   "少能", "招等", "慢走", "忙着", "赞成", "weight", "paws", "ting ting"])
 def test_a_near_miss_of_a_hold_is_one(said):
     assert near_a_hold(said)
+
+
+# Real commands of two to four characters run: a near miss needs the whole utterance to sound like a hold phrase, not
+# one rhyming syllable and a shared "一下" ("登录一下", "订机票" were refused, 2026-12-21). (A sentence with "听" or "停"
+# in it may still keep a turn that did nothing held, ``sounds_like_a_hold``; it is not refused as a command.)
+@pytest.mark.parametrize("said", "登录一下 评论一下 登记一下 订机票 点一下 看一下 保存一下 刷新一下 确认一下 截图一下 确定 清空 静音 "
+                                 "定位 明天 设定 星期一 清理 打开 关闭 登录 评论 搜索 复制 粘贴 下载 上传 发送 退出 重启 截图 播放 "
+                                 "订票 听歌 开灯 关灯 刷新 返回 放大 缩小 运行 提交 新建文件 打开微信 登录邮箱 订个机票 评论一条 "
+                                 "听一首歌 请打开 定闹钟 听音乐 打印 静音一下 清空一下 登记 评分 订餐 停车场 平铺 应用 精简".split())
+def test_a_real_command_is_no_near_miss(said):
+    assert not near_a_hold(said)
+
+
+@pytest.mark.parametrize("said", "轻一点 评了一下 挺一点 听一下 等一些 顶一下 定一下 别弄 贝动 少能 招等 慢走 忙着 赞成 停 等吗 停吗 等等 "
+                                 "命令".split() + ["DON DON", "ting ting", "weight", "paws", "what", "done"])
+def test_a_near_miss_holds(said):
+    assert near_a_hold(said)

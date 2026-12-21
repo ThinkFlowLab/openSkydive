@@ -343,9 +343,8 @@ def asks_to_go_on(heard: str) -> bool:
     matched whole, so "go online" and "discontinue" are not "go on" and "continue"."""
     text = _normal(heard).replace("’", "'")
     words = _WORD.findall(_SYLLABLE.sub(" ", text))
-    plain = text
-    for agree in AGREEING_CJK:
-        plain = plain.replace(agree, " ")
+    # Only where the phrase ends a clause: "没事情要继续", "不错过继续" keep their no (review, 2026-12-21).
+    plain = re.sub(rf"({'|'.join(AGREEING_CJK)})(?=[了吧啊呀，,。！!？?\s]|$)", " ", text)
     if any(word in NO_WORDS for word in words) or any(no in plain for no in NO_WORDS_CJK):
         return False
     spaced = " " + " ".join(words) + " "

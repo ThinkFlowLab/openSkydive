@@ -1942,7 +1942,10 @@ async def test_a_send_stuck_on_a_slow_line_never_turns_voice_off():
 @pytest.mark.parametrize("words, paused, intent", [
     ("取消这个任务。", True, "stop"), ("取消这个任务", False, "stop"), ("Cancel the task.", True, "stop"),
     ("好了，没问题了，你继续做吧。", True, "resume"), ("Okay, go on.", True, "resume"),
-    ("没问题，不要继续", True, None), ("没事", True, None)])
+    ("没问题，不要继续", True, None), ("没事", True, None),
+    # the agreeing phrase counts only where it ends a clause (review, 2026-12-21)
+    ("没事情要继续", True, None), ("没事做就继续", True, None), ("不错过继续", True, None),
+    ("没问题了，你继续做吧", True, "resume"), ("没事，继续", True, "resume")])
 def test_common_controls_are_caught(words, paused, intent):
     from openskydive_bridge.live_voice import control_of
     assert control_of(words, paused) == intent
