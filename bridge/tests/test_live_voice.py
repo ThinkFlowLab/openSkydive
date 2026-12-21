@@ -226,8 +226,10 @@ async def test_a_spoken_steer_carries_what_the_user_said_to_the_running_task():
 
 # --- 2. the model can say no yes -----------------------------------------------------------------------
 def test_the_model_gets_no_tool_that_answers_allows_or_chooses():
-    assert tuple(t["name"] for t in TOOLS) == INTENTS
-    assert not {"answer", "allow", "confirm", "choose", "yes"} & set(INTENTS)
+    # By default. Only the user's own Settings switch adds "answer" (test_live_voice_answer.py).
+    assert tuple(t["name"] for t in TOOLS) == tuple(i for i in INTENTS if i != "answer")
+    assert not {"answer", "allow", "confirm", "choose", "yes"} & {t["name"] for t in TOOLS}
+    assert not {"allow", "confirm", "choose", "yes"} & set(INTENTS)
 
 
 async def test_an_answer_call_is_dropped_even_in_reply_to_speech():
@@ -236,7 +238,8 @@ async def test_an_answer_call_is_dropped_even_in_reply_to_speech():
     await app.speak("yes, send it")
     await app.backend.says(call("answer", allow=True), call("choose", target="Send"), LiveEvent("turn_done"))
     assert not app.of("voice_intent")
-    assert [s[2] for s in app.backend.sent if s[0] == "tool_result"] == ["ignored: unknown call"] * 2
+    assert [s[2] for s in app.backend.sent if s[0] == "tool_result"] == [
+        "ignored: approving by voice is off", "ignored: unknown call"]
 
 
 # --- 3. voice resumes only what voice or the pause button held ------------------------------------------
@@ -377,7 +380,7 @@ def test_the_setup_is_the_cheap_way_and_its_system_instruction_is_the_apps_own_t
     assert setup["realtimeInputConfig"] == {"automaticActivityDetection": {"disabled": True}}
     assert setup["generationConfig"]["mediaResolution"] == "MEDIA_RESOLUTION_LOW"
     assert setup["contextWindowCompression"]["triggerTokens"] == 8000
-    assert [f["name"] for f in setup["tools"][0]["functionDeclarations"]] == list(INTENTS)
+    assert [f["name"] for f in setup["tools"][0]["functionDeclarations"]] == [t["name"] for t in TOOLS]
     assert setup["systemInstruction"] == {"parts": [{"text": "be brief"}]}
     context = live_gemini.context_message("Task: none")["clientContent"]
     assert context["turnComplete"] is False and context["turns"][0]["parts"][0]["text"].startswith(live_gemini.CONTEXT_HEAD)

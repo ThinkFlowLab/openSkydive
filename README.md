@@ -626,6 +626,11 @@ in Settings → Updates → *Check for updates*.
     Qwen receives the task state (idle or running) with each reply request. With `voice_screen` on (below), while a
     task runs, it also gets before a sentence a status line with the task's step count and the title of its last
     step (written by the task's model from what is on your screen, so it can name what is there). Prior session summaries stay local for Qwen. [Limits and pricing](docs/qwen-omni-live.md).
+    With **Settings → Privacy → Approve confirmations by voice** on (on by default; turn it off to answer only by clicking), while a question is on screen
+    Qwen is also told that one is open and gets one more tool, `answer`; with `voice_screen` on it also gets the
+    question's words (written from what is on your screen) as a status line before a sentence. Your spoken yes or
+    no then answers that question through the overlay, as its buttons do. Nothing is stored. Mishearing is not
+    guarded against yet: a misheard "可以" allows the step.
   - *Where:* By default, Google's Gemini Live API, over one WebSocket to `generativelanguage.googleapis.com`, with your
     `GEMINI_API_KEY` in the request header only. It is billed to that key. Only `gemini-4-live`, whose prices the
     bridge knows, is used.

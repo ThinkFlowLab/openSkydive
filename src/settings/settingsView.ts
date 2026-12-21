@@ -192,7 +192,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     }
   };
 
-  type Switch = "confirmRisky" | "confirmAll" | "pauseOnInput" | "keepHistory" | "mcpEnabled" | "micOn" | "showShortcutHints" | "checkUpdates";
+  type Switch = "confirmRisky" | "confirmAll" | "pauseOnInput" | "voiceApprovals" | "keepHistory" | "mcpEnabled" | "micOn" | "showShortcutHints" | "checkUpdates";
   const toggle = (label: string, key: Switch, hint: string, where: HTMLElement) => {
     const input = el("input", { type: "checkbox" });
     input.checked = settings[key];
@@ -420,6 +420,13 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           "Pause when I use the mouse or keyboard",
           "pauseOnInput",
           "If you touch the mouse or keyboard just before the agent clicks or types, it pauses. Resume carries on.",
+          into,
+        ),
+        toggle(
+          "Approve confirmations by voice",
+          "voiceApprovals",
+          "With Qwen cloud voice on, saying yes (“可以”, “go ahead”) or no (“不要”) answers the question on screen, " +
+            "like its buttons. Mishearing is not guarded against yet. Turn off to answer only by clicking. Applies the next time you turn cloud voice on.",
           into,
         ),
         ...privateModeRows({

@@ -55,17 +55,24 @@ export interface Turn {
 export type Sharing = { kind: "all" } | { kind: "app"; app: string } | { kind: "unpicked" };
 
 /** What the overlay starts with: the stored settings, or its own defaults in the browser preview, which has none. */
-export function preferencesIn(settings: Pick<Settings, "micOn" | "defaultView" | "privateMode" | "privateApp"> | null): Preferences {
+export function preferencesIn(
+  settings: (Pick<Settings, "micOn" | "defaultView" | "privateMode" | "privateApp"> & Partial<Pick<Settings, "voiceApprovals">>) | null,
+): Preferences {
   return settings === null ? {} : { micOn: settings.micOn, ...chosenIn(settings) };
 }
 
 /** The overlay's part of the settings, which can change while it is open. */
-export type Chosen = Pick<OverlayState, "defaultView" | "sharing">;
+export type Chosen = Pick<OverlayState, "defaultView" | "sharing"> & Partial<Pick<OverlayState, "voiceApprovals">>;
 
-export function chosenIn(settings: Pick<Settings, "defaultView" | "privateMode" | "privateApp">): Chosen {
+export function chosenIn(settings: Pick<Settings, "defaultView" | "privateMode" | "privateApp"> & Partial<Pick<Settings, "voiceApprovals">>): Chosen {
   const { defaultView, privateMode, privateApp } = settings;
-  if (!privateMode) return { defaultView, sharing: { kind: "all" } };
-  return { defaultView, sharing: privateApp === null || privateApp === "" ? { kind: "unpicked" } : { kind: "app", app: privateApp } };
+  const voiceApprovals = settings.voiceApprovals !== false; // on unless turned off (settings from before it: on)
+  if (!privateMode) return { defaultView, sharing: { kind: "all" }, voiceApprovals };
+  return {
+    defaultView,
+    sharing: privateApp === null || privateApp === "" ? { kind: "unpicked" } : { kind: "app", app: privateApp },
+    voiceApprovals,
+  };
 }
 
 export const PICK_APP = "Pick the app to share";
@@ -132,6 +139,11 @@ export interface OverlayState {
   phase: Phase;
   mode: Mode;
   micOn: boolean;
+  /**
+   * The Settings switch "Approve confirmations by voice": a spoken yes or no through Qwen cloud voice may answer the
+   * open question, as its buttons do (`Controller`). On unless the person turned it off.
+   */
+  voiceApprovals: boolean;
   /** The task whose events are accepted. `null` means none is live. */
   task: string | null;
   /** What the person asked for. */
@@ -234,7 +246,7 @@ const RUNNING: readonly Phase[] = ["thinking", "working", "guiding", "paused", "
 
 export const isRunning = (phase: Phase): boolean => RUNNING.includes(phase);
 
-export type Preferences = Partial<Pick<OverlayState, "micOn" | "mode" | "defaultView" | "sharing">>;
+export type Preferences = Partial<Pick<OverlayState, "micOn" | "mode" | "defaultView" | "sharing" | "voiceApprovals">>;
 
 export function initialState(preferences: Preferences = {}): OverlayState {
   const defaultView = preferences.defaultView ?? "pill";
@@ -242,6 +254,7 @@ export function initialState(preferences: Preferences = {}): OverlayState {
     phase: "idle",
     mode: "act",
     micOn: true,
+    voiceApprovals: true,
     task: null,
     request: "",
     followUp: false,
@@ -276,7 +289,13 @@ export function initialState(preferences: Preferences = {}): OverlayState {
 
 /** Keeps the settings a person chose; forgets everything about the task. */
 const toIdle = (state: OverlayState): OverlayState => ({
-  ...initialState({ mode: state.mode, micOn: state.micOn, defaultView: state.defaultView, sharing: state.sharing }),
+  ...initialState({
+    mode: state.mode,
+    micOn: state.micOn,
+    defaultView: state.defaultView,
+    sharing: state.sharing,
+    voiceApprovals: state.voiceApprovals,
+  }),
   liveVoice: { ...state.liveVoice, listening: false },
 });
 
@@ -510,7 +529,7 @@ function reduceHeard(state: OverlayState, event: Extract<AgentEvent, { type: "he
 
 function reduceTaskEvent(
   state: OverlayState,
-  event: Exclude<AgentEvent, { type: "heard" | "live_voice" | "voice_intent" | "voice_request" | "voice_steer" | "voice_cut" | "voice_ready" | "voice_listening" | "voice_audio" }>,
+  event: Exclude<AgentEvent, { type: "heard" | "live_voice" | "voice_intent" | "voice_request" | "voice_steer" | "voice_answer" | "voice_cut" | "voice_ready" | "voice_listening" | "voice_audio" }>,
 ): OverlayState {
   if (event.task !== state.task || !isRunning(state.phase)) return state;
   switch (event.type) {
@@ -591,7 +610,8 @@ export function reduce(state: OverlayState, input: OverlayInput): OverlayState {
     return { ...state, liveVoice: { ...state.liveVoice, listening: true, note: "" } };
   }
   if (input.type === "voice_ready" || input.type === "voice_audio" || input.type === "voice_cut") return state; // consumed by native audio
-  if (input.type === "voice_request" || input.type === "voice_steer") return state; // the controller sends them, as typed text
+  // The controller sends them, as typed text or as the question's buttons would.
+  if (input.type === "voice_request" || input.type === "voice_steer" || input.type === "voice_answer") return state;
   if (input.type === "heard") return reduceHeard(state, input);
   if (input.type === "hands") return letGoOfPicture(reduceHands(state, input));
   // The bar takes clicks again before a question or an ending is shown.
@@ -628,6 +648,7 @@ function reduceLiveVoice(state: OverlayState, event: Extract<AgentEvent, { type:
 /** What was heard and done, as the bar shows it: the user's words, then what voice did with them. */
 function intentNote(event: Extract<AgentEvent, { type: "voice_intent" }>): string {
   const heard = event.heard === "" ? "" : `Heard "${event.heard}": `;
-  const what = event.text === "" ? event.intent : `${event.intent} "${event.text}"`;
+  const what =
+    event.intent === "answer" && event.done ? event.note || event.intent : event.text === "" ? event.intent : `${event.intent} "${event.text}"`;
   return `${heard}${what}${event.done ? "" : ` (not done: ${event.note})`}`;
 }

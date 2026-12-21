@@ -47,6 +47,11 @@ Rules for the turn-based providers:
   tells one thing from another ("那个红色的按钮", "click the blue one") goes on as before.
 * **The model can say no yes.** Its tools are stop, pause, resume, steer and start_task (``live_port``).
   It cannot answer a question, allow a step or pick a choice; the checks before each step are untouched.
+  The one exception is the user's own: with "Approve confirmations by voice" on in Settings (``answers``, Qwen only),
+  a spoken yes or no to the question on screen is an ``answer``. Only for the question that was on screen when the
+  sentence began and is still open, in reply to that sentence; voice only hands it to the overlay
+  (``VoiceHands.answer``), which answers it exactly as its button would, with the button's checks (its picture on
+  screen, no new instruction on its way). The gate asks as before; only who answers changes.
 * **A spoken task is a typed task.** It goes to the app as a ``voice_request`` and the app submits it
   exactly as if the user had typed it: same mode, same scope, same questions.
 * **Voice resumes only what voice held.** Not the pause button, your hands, a stop or a question.
@@ -79,7 +84,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Awaitable, Callable
 
-from .live_port import INSTRUCTIONS, INTENTS, PAUSE, RESUME, START_TASK, STEER, STOP, TAKES_TEXT, TOOLS, LiveBackend, LiveEvent
+from .live_port import (ANSWER, ANSWER_TOOL, INSTRUCTIONS, INSTRUCTIONS_WITH_ANSWERS, INTENTS, PAUSE, RESUME, START_TASK, STEER,
+                        STOP, TAKES_TEXT, TOOLS, LiveBackend, LiveEvent)
 from .local_words import Spotter, command_of, has_a_holding_sound, sounds_like_a_hold
 from .protocol import Event
 from .speech_detect import BLOCK_MS, FloorDetector
@@ -152,6 +158,7 @@ LOST_EN = "not passed on: the task ended while you spoke. Say it again"
 STEER_NOT_TAKEN = "not taken: the task goes on as it was"
 SPOKEN_OVER = "the user spoke again"
 NOT_CAUGHT = "Didn't catch that"
+ANSWERS_OFF = "approving by voice is off"
 PRIVATE_REFUSAL = "Cloud voice is off in Private mode"
 NO_VAD_MODEL = "Cloud voice needs the Silero speech model on this computer (docs/live-voice.md)"
 NO_COMMAND_MODEL = "Cloud voice needs the local command model on this computer (docs/live-voice.md)"
@@ -267,6 +274,15 @@ class VoiceHands:
     # The words of the task that ran last, as the user typed or said them, once it ended by itself with its answer; ""
     # otherwise: a sentence said while it ran that comes after it ended starts a new task with them (``follows``).
     last_request: Callable[[], str] = lambda: ""
+    # The question on screen now, for the running task, as (its id, its words; "" when they may not go to the model), or
+    # None: none open, or the user did not turn on approving by voice, or not every app is shared.
+    question: Callable[[], tuple[str, str] | None] = lambda: None
+    # Hands the user's spoken answer to that question to the overlay, which answers it as its button would: whether it
+    # was answered so (the overlay may refuse, as it refuses the button: its picture not on screen, say).
+    answer: Callable[[str, bool], Awaitable[bool]] | None = None
+    # Whether the running task waits at a question on screen now, whatever the switch: with approving by voice off the
+    # model is told so, so that a spoken yes there is no stop or change (the user answers it by clicking).
+    asking: Callable[[], bool] = lambda: False
 
 
 @dataclass
@@ -293,6 +309,7 @@ class _Turn:
     picture: asyncio.Task | None = None  # the picture taken at speech onset (``VoiceHands.picture``)
     picture_of_task: bool = False  # it was taken under the task's switch (else the no-task one): sent only under it
     framed: bool = False  # its picture went to the model (at most one a sentence)
+    question: str = ""  # the id of the question on screen when it began (``VoiceHands.question``): the only one it answers
 
 
 class Ledger:
@@ -484,6 +501,9 @@ class LiveVoice:
         self._loading: asyncio.Task | None = None
         # All providers require a local VAD in the app. Turn-based providers also check commands locally.
         self._require_local = require_local
+        # The user's Settings switch "Approve confirmations by voice", given with the overlay's voice switch:
+        # with it the model gets the answer tool. Off here until the overlay says so (the Settings switch is on by default).
+        self.answers = False
 
     # --- on / off: only the session calls these, for the overlay's switch ------------------------------
     def select_provider(self, name: str) -> str:
@@ -863,6 +883,8 @@ class LiveVoice:
         self._turns += 1
         self._turn = turn = _Turn(self._turns, task_epoch=self._task_epoch)
         turn.held = self._hands.soft_hold()  # first, before anything is connected or sent
+        asked = self._hands.question() if self.answers else None
+        turn.question = asked[0] if asked else ""
         spotter = self._ready_spotter()
         if spotter is not None:
             self._overlap.start(self._clock(), self._pending[0].n if self._pending else None)
@@ -1182,7 +1204,16 @@ class LiveVoice:
                 bind_progress = getattr(backend, "bind_progress", None)
                 if bind_progress is not None:
                     bind_progress(self._hands.progress)
-                await backend.open(INSTRUCTIONS, TOOLS, lambda event, source=backend: self._on_event(source, event))
+                bind_card = getattr(backend, "bind_card", None)
+                if bind_card is not None:
+                    bind_card(self._hands.asking)
+                bind_question = getattr(backend, "bind_question", None)
+                answers = self.answers and bind_question is not None  # only a backend that is told of the question
+                if answers:
+                    bind_question(self._hands.question)
+                await backend.open(INSTRUCTIONS_WITH_ANSWERS if answers else INSTRUCTIONS,
+                                   (*TOOLS, ANSWER_TOOL) if answers else TOOLS,
+                                   lambda event, source=backend: self._on_event(source, event))
                 if self._on_epoch != epoch:  # turned off while it connected: it goes, told nothing
                     await self._quietly_close(backend)
                     return
@@ -1323,7 +1354,8 @@ class LiveVoice:
                else OTHER_TASK if turn.task_epoch != self._task_epoch
                else SPOKEN_OVER if turn.playback_only
                else ONE_CALL if turn.called
-               else SPOKEN_OVER if turn is not self._turn and name not in (STOP, PAUSE) else "")
+               else SPOKEN_OVER if turn is not self._turn and name not in (STOP, PAUSE)
+               else ANSWERS_OFF if name == ANSWER and not self.answers else "")
         carried = (why == OTHER_TASK and name in TAKES_TEXT and turn is self._turn and not turn.playback_only
                    and not turn.called and self._task_epoch == turn.task_epoch + 1 and not self._hands.running()
                    and bool(self._hands.last_request()))  # "" after a stop: what was said then starts nothing
@@ -1348,7 +1380,10 @@ class LiveVoice:
         model_text = str(event.args.get("text") or "").strip() if name in TAKES_TEXT else ""
         question = which_one(heard) if name in TAKES_TEXT else None
         words = heard
-        if question is not None:  # nothing is passed on: the user is asked which one, and a running task stays held
+        if name == ANSWER:
+            done, note = await self._answer_question(turn, event.args.get("allow"))
+            submit = False
+        elif question is not None:  # nothing is passed on: the user is asked which one, and a running task stays held
             done, note, submit = False, question, False
             turn.asking = turn.asked = turn.keep_hold = True
             self._vague = (turn.n, turn.task_epoch, heard)
@@ -1374,7 +1409,25 @@ class LiveVoice:
         if question is not None:
             await self._answer(event, CLARIFY.format(question=question), speak=True)
             return
+        if name == ANSWER:
+            await self._answer(event, note if done else f"not done: {note}")
+            return
         await self._answer(event, "started" if done and submit else f"not done: {note}" if not done else "shown to the user")
+
+    async def _answer_question(self, turn: _Turn, allow: object) -> tuple[bool, str]:
+        """(done, note): the user's spoken yes or no, handed to the overlay for the question that was on screen when
+        the sentence began, if it still is. Nothing else is answered: not a question asked since, nor one in reply to
+        nothing on screen."""
+        if not isinstance(allow, bool):
+            return False, "say yes or no, or click on the screen"
+        asked = self._hands.question()
+        if asked is None or not turn.question:
+            return False, "no question is open"
+        if asked[0] != turn.question:
+            return False, "the question changed: answer the one on the screen"
+        if self._hands.answer is None or not await self._hands.answer(asked[0], allow):
+            return False, "answer it on the screen"
+        return True, "allowed" if allow else "denied"
 
     async def _model_control(self, turn: _Turn, event: LiveEvent) -> None:
         """A model's pause, resume or stop: decided by the same words as any (``_decide``), never by the call alone.

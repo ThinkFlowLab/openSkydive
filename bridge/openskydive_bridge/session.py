@@ -40,6 +40,7 @@ DRIVING_OFF = "This bridge cannot be driven by another agent"
 NO_LIVE_VOICE = "Cloud voice needs a configured provider outside Demo mode."
 RUNNING_REFUSAL = "Cloud voice is turned on before a task, not while one runs"
 VOICE_STEER_WAIT_S = 3.0  # how long a spoken change waits for the app to send it on
+VOICE_ANSWER_WAIT_S = 2.0  # how long a spoken answer waits for the overlay to answer the question with it
 
 
 def _with_recap(command: Command, text: str) -> str:
@@ -115,6 +116,7 @@ class Session:
         self._scope = scope
         self._app_is_gone = False
         self._on_app_gone = on_app_gone
+        self._asked: tuple[str, str, str] | None = None  # the last question asked: (task, id, words)
         self._emit = self._to_the_app(emit)
         self._confirm = confirm
         self._confirm_all = confirm_all
@@ -153,6 +155,8 @@ class Session:
         }
         # The overlay's switches for pictures to cloud voice (set_live_voice), off until it turns voice on with them.
         self._voice_screen = self._voice_screen_idle = False
+        # The Settings switch "Approve confirmations by voice", given with the overlay's switch (on by default in Settings): off here until the overlay says it is on.
+        self._voice_answers = False
         self._private = False  # Private mode chosen since this bridge started (its scope is still the one it started with)
         # The words of the last task, typed or said, once it ended by itself with its answer: a sentence said while it
         # ran may follow it (live_voice). "" after a stop, a failure, a driven task or a task that never began.
@@ -175,6 +179,8 @@ class Session:
         def send(event: Event) -> None:
             if self._app_is_gone:
                 return
+            if event.type == "confirm":  # the question on screen now, which voice may be told of (``_open_question``)
+                self._asked = (event.fields.get("task", ""), event.fields.get("id", ""), event.fields.get("question", ""))
             try:
                 emit(event)
             except OSError as error:
@@ -356,8 +362,9 @@ class Session:
         """Cloud voice on or off. Only the overlay's own switch sends this: no remote action, MCP tool or
         voice intent can make the line, and Private mode refuses it."""
         if not command.on:
-            self._voice_screen = self._voice_screen_idle = False
+            self._voice_screen = self._voice_screen_idle = self._voice_answers = False
             if self.live is not None:
+                self.live.answers = False
                 await self.live.turn_off()
             else:
                 self._emit(Event("live_voice", {"on": False, "connected": False, "spent_usd": 0.0, "reason": ""}))
@@ -371,6 +378,9 @@ class Session:
         pictures = self.live.provider in ("qwen", "gpt-live")
         self._voice_screen = pictures and command.fields.get("voice_screen") is True
         self._voice_screen_idle = pictures and command.fields.get("voice_screen_idle") is True
+        # Only the Qwen voice is told of the question and given the answer tool.
+        self._voice_answers = self.live.provider == "qwen" and command.fields.get("voice_answers") is True
+        self.live.answers = self._voice_answers
         self.live.turn_on()
 
     def _voice_hands(self) -> VoiceHands:
@@ -419,6 +429,11 @@ class Session:
             return self._arbiter.let_go_of_speaking()
 
         def soft_hold() -> bool:
+            # While voice may answer the question on screen, the run already waits at it and does nothing. Speaking then
+            # takes no hold: a hold while a question is open voids its answer (Authorizer), so a spoken yes would never
+            # run. A spoken pause, stop or change still does what it does; with the switch off, nothing changes.
+            if self._open_question() is not None:
+                return False
             # A sentence that starts while the last one still holds keeps that hold: it is this sentence's to let go.
             return self._arbiter.signal(voice_soft_hold(), running=self._running()) or self._arbiter.holder == VOICE_SOFT
 
@@ -426,6 +441,21 @@ class Session:
             if not self._running():
                 return "no task is running"
             return "a task is paused" if self._arbiter.paused else "a task is running"
+
+        async def answer(request_id: str, allow: bool) -> bool:
+            # The same path as the card's buttons: the overlay gets the answer and sends it as its button would, with
+            # the button's checks (the question's picture on screen, no new instruction on its way), or not at all.
+            # Answered so only once that answer came for this question; after VOICE_ANSWER_WAIT_S it was not.
+            if self._open_question() is None or self._asked is None or self._asked[1] != request_id:
+                return False
+            waiting = self._confirmations.pending(request_id)
+            if waiting is None:
+                return False
+            self._emit(Event("voice_answer", {"task": self._run.task, "id": request_id, "allow": allow}))
+            try:
+                return await asyncio.wait_for(asyncio.shield(waiting), VOICE_ANSWER_WAIT_S) is allow
+            except TimeoutError:
+                return False
 
         def progress() -> str:
             # Step titles are written from the screen: they go only with the task's picture switch (voice_screen).
@@ -452,7 +482,20 @@ class Session:
             screen_enabled=self._screen_enabled,
             picture=self._voice_picture,
             progress=progress,
+            question=self._open_question,
+            answer=answer,
+            asking=lambda: self._running() and self._confirmations.waiting,
         )
+
+    def _open_question(self) -> tuple[str, str] | None:
+        """The question on screen now, as (id, words), for voice to answer: only with the user's switch for it, for the
+        running task, while it is open, and never while one app is shared (Private mode). Its words are written from
+        the screen, so they go to the model only with the task's picture switch (as its progress does)."""
+        asked = self._asked
+        if (not self._voice_answers or asked is None or not self._running() or self._run.task != asked[0]
+                or self._confirmations.pending(asked[1]) is None or not self._every_app_shown()):
+            return None
+        return asked[1], asked[2] if self._voice_screen else ""
 
     def _every_app_shown(self) -> bool:
         return not self._private and not isinstance(self._scope, OneApp)
