@@ -61,8 +61,9 @@ class RenumberingDriver:
             elif ".press_key(" in line:
                 out.append("Action [dispatched]: #1 Window 0 / key.")
             elif ".read(" in line:
+                whole = not self.read or "full=True" in line  # a later read gives what changed, unless asked whole
                 self.read = True
-                out.append(self.tree())
+                out.append(self.tree() if whole else 'Window 0, App: "Calculator"\nTree: unchanged')
         return SimpleNamespace(data={"content": "\n".join(out)}, error=None, success=True)
 
     async def connection_call(self, name, inputs):
@@ -267,3 +268,38 @@ def test_a_read_counts_only_for_the_app_it_read_and_only_with_its_tree_given():
     ledger.given('app = computer.app("Calculator")\napp.read(full=True)', 'App: "计算器".\nWindow 0 (not expanded)\nTree: full\n5 x')
     ledger.plan()
     assert not ledger.stale("computer.app(2).element(5).click()")
+
+
+async def test_a4_on_the_brain_path_a_whole_tree_the_brain_kept_from_the_model_is_not_planned_on():
+    # Fable's re-check of 44de83ef: after a reset, the first group's read was the session's first, so the driver
+    # gave the whole tree; the brain answered that quiet call "done" to the model, but the ledger counted the tree as
+    # given, so the model's next click by an old number ran.
+    driver = RenumberingDriver()
+    agent, toolkit = agent_with(driver)
+    old = {label: 10 + LABELS.index(label) for label in LABELS}
+    keys = [{"id": f"c{i}", "name": "key", "args": {"app": 1, "title": f"Key {k}", "key": k}}
+            for i, k in enumerate("34568", 1)]
+    replies = [[{"id": "a0", "name": "look", "args": {"app": 1}}],
+               [{"id": "a1", "name": "click", "args": {"app": 1, "title": "Press 1", "element": old["1"]}}],
+               [{"id": "b1", "name": "click", "args": {"app": 1, "title": "Press 2", "element": old["2"]}}], keys,
+               [{"id": "d1", "name": "click", "args": {"app": 1, "title": "Press 7", "element": old["7"]}}],
+               [{"id": "f", "name": "finish", "args": {"answer": "x"}}]]
+    wire = FakeWire(replies)
+    brain = live_brain.LiveBrain(ENV, wire=lambda: wire)
+    plan = planning(agent.ledger, brain)
+    history = [SYSTEM, {"role": "user", "content": "sum"}]
+    for _ in range(30):
+        plan()
+        answer = await brain.ask(history, TOOLS)
+        if not answer.calls:
+            break
+        call = answer.calls[0]
+        history += result(call["id"], said(await toolkit.call("computer_use", call["args"])))
+        if call["id"] == "a1":
+            await agent._worker.clear()  # a pause between calls
+        if "list_apps" in call["args"]["code"] and driver.session == 1:
+            history.append({"role": "user", "content": "go on"})  # the person speaks while the brain relooks
+    given = " ".join(str(s[-1]) for s in wire.sent if s[0] in ("output", "text"))
+    # A number ran in the new session only if the model was given that session's whole tree before (this fake model
+    # does not use it; a model does).
+    assert driver.pressed == ["1"] or "\t12 button 7" in given

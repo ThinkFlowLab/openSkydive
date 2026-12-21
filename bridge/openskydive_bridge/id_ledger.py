@@ -34,6 +34,7 @@ _ELEMENT_NUMBER = re.compile(r"\.element\(\s*\d+\s*[,)]")
 _APP = re.compile(r"computer\.app\(\s*(?:(\d+)|\"([^\"\n]*)\"|'([^'\n]*)')")
 _READ = re.compile(r"\.read\(")
 _TREE_WHOLE = re.compile(r"^Tree: full\b", re.M)
+_ERROR_LINE = re.compile(r"^ComputerUseError", re.M)  # the driver's error, not a window's text in the tree
 _FAILED = ("ComputerUseError", "Not run", "Stopped", "Error")
 _LISTED = re.compile(r"app=(\d+) '([^'\n]*)'")  # an apps list's line: the session's number of an app, and its name
 
@@ -121,7 +122,7 @@ class IdLedger:
         if "list_apps" in code:
             for number, name in _LISTED.findall(text):
                 self._names[("n", int(number))] = ("s", name.strip().lower())
-        if not _READ.search(code) or not _TREE_WHOLE.search(text) or "ComputerUseError" in text:
+        if not _READ.search(code) or not _TREE_WHOLE.search(text) or _ERROR_LINE.search(text):
             return  # only a whole tree the model was given makes the numbers it shows the model's
         apps = apps_of(code)
         header = app_of(text)

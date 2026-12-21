@@ -1548,7 +1548,7 @@ class LiveBrain:
         parent = self._parent.get(call_id)
         if parent is not None:  # one action of a steps call: the call is answered once, at its last action
             if quiet:  # a later action of the group answers the call
-                said = "done." if went_through(text) else (slim(text) or "(no output)")
+                said = "done." if went_through(text) and not _TREE_WHOLE.search(text) else (slim(text) or "(no output)")
                 self._lines.setdefault(parent, []).append(self._line(call_id, said))
                 return app
             lines = self._lines.pop(parent, []) + [self._line(call_id, slim(text) or "(no output)")]
@@ -1557,7 +1557,9 @@ class LiveBrain:
         elif call_id in self._own:  # no call of the model's to answer: said as the start's reads
             await self._wire.text((RENUMBERED + "\n" if call_id in self._renumbered else "")
                                   + GIVEN[name].format(app=app) + "\n" + (slim(text) or "(no output)"))
-        elif quiet and went_through(text):
+        elif quiet and went_through(text) and not _TREE_WHOLE.search(text):
+            # A whole tree (a driver session's first read) is given to the model, not kept from it: the agent's id
+            # ledger counts it as given, and its numbers are the session's.
             await self._wire.output(call_id, GROUP_DONE)
         else:
             await self._wire.output(call_id, slim(text) or "(no output)")
