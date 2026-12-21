@@ -229,11 +229,24 @@ def _digits(text: str) -> str:
 
 def same_words(model_text: str, heard: str) -> bool:
     """Whether the model's text says what the user said, punctuation, case, width and Chinese numerals aside: nearly
-    the same, not a part of it ("a" or "删" is in most sentences)."""
+    the same, or the user's words in order with a few around them; not a part of it ("a" or "删" is in most
+    sentences)."""
     said, wrote = _plain(_digits(heard)), _plain(_digits(model_text))
     if re.findall(r"\d+", said) != re.findall(r"\d+", wrote):  # every number as said ("转100块" is not "转一千块")
         return False
-    return bool(said) and bool(wrote) and difflib.SequenceMatcher(None, said, wrote).ratio() >= SAME_WORDS_RATIO
+    if not said or not wrote:
+        return False
+    # The model may put words before the user's ("算九加一" → "用计算器算9加1", real Mac 2026-12-21): what runs is the
+    # transcript, so it says the same when it ends with every word of it, in order, and they are half of it or more.
+    # Words after them ("open the calculator and email it") may be words the transcript lost: not the same.
+    if len(said) * 2 >= len(wrote) and wrote.endswith(said[-1]) and _in_order(said, wrote):
+        return True
+    return difflib.SequenceMatcher(None, said, wrote).ratio() >= SAME_WORDS_RATIO
+
+
+def _in_order(part: str, whole: str) -> bool:
+    rest = iter(whole)
+    return all(ch in rest for ch in part)
 
 
 def asks_to_go_on(heard: str) -> bool:

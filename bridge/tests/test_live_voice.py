@@ -1410,3 +1410,23 @@ def test_a_followed_task_names_only_the_last_one_and_numbers_with_units_read_rig
     assert follows(first, "再加一") == "接着上一个任务（算一下三加五）：再加一"
     assert follows('After the last task ("open it"): add 3', "then 4") == 'After the last task ("add 3"): then 4'
     assert not same_words("转30块", "转3万块") and same_words("转30000块", "转3万块")
+
+
+def test_the_models_words_around_the_users_are_still_the_users_words():
+    # Real Mac, 2026-12-21: heard "算九加一。", the model wrote 8 characters around it; the task waited for Run.
+    assert same_words("用计算器算9加1", "算九加一。")
+    assert same_words("用计算器算九加一。", "算九加一")
+    assert not same_words("open the calculator and email it", "open the calculator")  # may be words not heard
+    assert not same_words("用计算器算9加2", "算九加一。")  # another number
+    assert not same_words("打开计算器然后删除桌面上的所有文件", "打开计算器")  # far more than was said
+    assert not same_words("算一加九", "算九加一")  # not in order
+
+
+async def test_a_spoken_task_the_model_put_in_more_words_runs_at_once():
+    app = App()
+    await app.voice_on()
+    await app.speak("算九加一。")
+    await app.backend.says(call("start_task", text="用计算器算9加1"), LiveEvent("turn_done"))
+    request = app.of("voice_request")[-1].fields
+    assert request == {"text": "算九加一。", "heard": "算九加一。", "submit": True}
+    await app.session.close()
