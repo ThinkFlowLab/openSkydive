@@ -125,6 +125,7 @@ class Reply:
     held: LiveEvent | None = None
     done: dict | None = None  # the reply's ``response.done``, kept while its call waits for the words
     gave_up: bool = False
+    ending: bool = False  # ``_end`` is under way: it may wait on LiveVoice, and must not run twice
     usd: float = 0.0  # the transcription's cost, billed with the reply
     call_ids: set[str] = field(default_factory=set)
 
@@ -292,8 +293,8 @@ class OpenAIRealtime(TaskRules):
                 await self._emit(LiveEvent("usage", usd=usd, tokens={"transcription": True}))
             return
         target.usd += transcription_usd(event.get("usage"))
-        if target.interrupted or target.transcript is not None:
-            return
+        if target.interrupted or target.gave_up or target.ending or target.transcript is not None:
+            return  # a given-up sentence's late words decide nothing
         target.transcript = (event.get("transcript") or "") if event["type"].endswith("completed") else ""
         if target is self.pending[0]:
             await self._pass_on(target)
@@ -348,8 +349,9 @@ class OpenAIRealtime(TaskRules):
             await self._end(turn)  # with no words LiveVoice refuses the call as unheard
 
     async def _end(self, turn):
-        if not self.pending or self.pending[0] is not turn:
+        if not self.pending or self.pending[0] is not turn or turn.ending:
             return
+        turn.ending = True
         waiting = self._waiting.pop(id(turn), None)
         if waiting is not None and waiting is not asyncio.current_task():
             waiting.cancel()
@@ -400,6 +402,8 @@ class OpenAIRealtime(TaskRules):
             last.interrupted = True
             if last.done is None:
                 await self._send("response.cancel")
+            elif last is self.pending[0]:
+                await self._end(last)  # its reply is over and it waited only for words that now decide nothing
         await self._refresh_state()
         await self._refresh_notes()
         self._up.reset()
@@ -493,6 +497,14 @@ class OpenAIRealtime(TaskRules):
         raise NotImplementedError("No silent text-and-frame turn")
 
     async def close(self):
+        if self.emit is not None:  # replies that ended while their call waited for words are billed all the same
+            for turn in self.pending:
+                usage = (turn.done or {}).get("usage")
+                if usage or turn.usd:
+                    try:
+                        await self.emit(LiveEvent("usage", usd=(cost_usd(usage) if usage else 0.0) + turn.usd))
+                    except Exception:  # noqa: BLE001 - closing goes on
+                        break
         self.emit = None
         self.speaking = self.has_audio = False
         self.pending.clear()

@@ -247,7 +247,7 @@ much the agent may do.
 | Before risky steps | Tries to ask before sending, deleting or paying. Dry run, Guide and *Ask before every click or keystroke* limit it further. | Asks before it sends a message or shares sensitive information |
 
 On macOS, the opt-in [Cloud voice](docs/live-voice.md) switch lets you interrupt a spoken reply and
-change a running task. Choose Gemini or Qwen before turning it on. Both require the matching provider credentials and two local speech models.
+change a running task. Choose Gemini, Qwen or GPT-Live before turning it on. Each requires the matching provider credentials and two local speech models.
 The [GPT-Live-1.2 preview](docs/live-voice.md#gpt-live-12-preview) lets you speak over replies and ask about
 your screen in a one-minute conversation. Desktop commands still go through the task bar.
 
@@ -608,7 +608,7 @@ in Settings → Updates → *Check for updates*.
   The model has no desktop tools. The bridge reserves $0.05 for audio or $0.07 with video in the same hourly
   ledger described below, even if you stop early. The preview ends after 60 seconds including connection time.
   See [setup and the optional synthetic test](docs/live-voice.md#gpt-live-12-preview).
-- **Gemini and Qwen** require both local models described below, so when you start speaking is never
+- **Gemini, Qwen and GPT-Live** (the ear, not the preview above) require both local models described below, so when you start speaking is never
   told by loudness alone, and a short holding word (停, 等一下, wait, pause…) is acted on here and never sent, also on a
   slow connection or when the local recognizer fails. Other short commands (继续, 取消, continue, cancel) go to the
   model like any sentence, with the hands held. While it is on, the panel and the pill say so in orange with what it
@@ -639,6 +639,17 @@ in Settings → Updates → *Check for updates*.
     `answer` tool, and the pictures below. The connection stays open while Cloud voice is on: with nothing said, the
     bridge tells it every 60 s that it is still wanted (the rules again; no audio, nothing the model answers), since
     Google closes one idle for 120 s, and replaces it after 50 minutes.
+  - *Where:* GPT-Live (`voice_provider` `openai`), OpenAI's Realtime API, over one WebSocket to `api.openai.com`
+    (`/v1/realtime`), with your `OPENAI_API_KEY` in the Authorization header only, billed to that key. The model is
+    `gpt-realtime-2.1` (GPT-Live-1.2 itself is offered only on the preview's WebRTC session API); OpenAI transcribes
+    each sentence with `gpt-4o-mini-transcribe` and receives the answers to the model's own calls. Your voice goes as
+    24 kHz audio (the 16 kHz sentence, upsampled on your Mac). GPT-Live gets what Gemini gets: the task state with the
+    rules and tools for it (`session.update`, before a sentence when it changed), with `voice_screen` on the progress
+    line, with Approve confirmations by voice on the question's words and the `answer` tool, the pictures below, and
+    when a connection opens again the text of what you said earlier (the same as Gemini's). If you speak over a
+    reply, the bridge asks OpenAI to cancel it. The connection stays open while Cloud voice is on: with nothing said,
+    the bridge sends the current rules again every 120 s (no audio, nothing the model answers) and replaces the
+    connection after 50 minutes (OpenAI ends one at 60).
   - *What:* your voice as 16 kHz mono audio for each sentence that is not a holding word: from 300 ms before your
     Mac hears you start (so the first syllable is whole) to about 500 ms after you stop (the quiet that ends the
     sentence), and nothing between sentences. Short status lines (a task is running, paused) and the answers to the model's own calls.
@@ -648,26 +659,26 @@ in Settings → Updates → *Check for updates*.
     speaking is told on your Mac by the Silero VAD model (`silero_vad.onnx`), and short commands by a local speech
     model, both read from `~/.cache/openskydive/voice/` (or `OPENSKYDIVE_VAD_MODEL`, `OPENSKYDIVE_VOICE_MODEL`); the
     bridge does not download them.
-  - *Pictures with a sentence while a task runs* (`voice_screen` on `set_live_voice`, Qwen and Gemini, off unless the
+  - *Pictures with a sentence while a task runs* (`voice_screen` on `set_live_voice`, Qwen, Gemini and GPT-Live, off unless the
     overlay sends it): with each sentence that goes to the model, at most one picture: the newest picture the task's
     own model was given (a window the task may see, or a part of one), scaled down to fit 640x360 and sent as a JPEG
     (about 8-40 KB). No new capture is made; with a local task model, this is the first time that picture leaves
     your computer. Not while the task is paused, never in Private mode or while one app is shared, never for a
     holding word kept on your computer, and nothing between sentences.
-  - *Pictures with a sentence while no task runs* (`voice_screen_idle`, a switch of its own, Qwen and Gemini, off unless
+  - *Pictures with a sentence while no task runs* (`voice_screen_idle`, a switch of its own, Qwen, Gemini and GPT-Live, off unless
     the overlay sends it): when you speak with no task running, one read of the whole screen through the computer-use driver,
     made when your Mac hears you start, scaled down to fit 960x540 and sent as a JPEG (about 15-40 KB) with that
     sentence only. It
     shows whatever is on your screen, other apps included. Never in Private mode or while one app is shared (Cloud
     voice cannot be on then), never for a holding word, nothing between sentences, nothing while the microphone is
     off. Only the overlay's own switch line carries either switch; no remote action, MCP tool or voice intent can
-    turn them on, and turning Cloud voice off forgets both. With GPT-Live they work as its preview describes. In the panel they are two
+    turn them on, and turning Cloud voice off forgets both. With the GPT-Live-1.2 preview they work as its preview describes. In the panel they are two
     boxes under the Cloud voice switch, shown when every app is shared (cleared in Private mode),
     unticked each time, each with a line saying what goes; they are read when you click Cloud voice on and cannot be
     changed while it is on.
   - *When:* the microphone stays on while Cloud voice is enabled, including during replies. Audio leaves
     the computer only for detected speech after local command checks. The
-    connection stays open while Cloud voice is on (Gemini and Qwen, above) and carries nothing between sentences.
+    connection stays open while Cloud voice is on (Gemini, Qwen and GPT-Live, above) and carries nothing between sentences.
   - *Cost cap:* $5.00 in any rolling hour. The bridge checks before sending more and turns off at the limit.
     Billing arrives after each reply, so the final reply can exceed the remaining budget. A reply whose
     cost the server does not report is counted as $0.05, several times what one costs. What it spent is kept on
