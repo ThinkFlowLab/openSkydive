@@ -492,6 +492,7 @@ class Session:
             question=self._open_question,
             answer=answer,
             asking=lambda: self._running() and self._confirmations.waiting,
+            soft_held=lambda: self._running() and self._arbiter.holder == VOICE_SOFT,
         )
 
     def _open_question(self) -> tuple[str, str] | None:

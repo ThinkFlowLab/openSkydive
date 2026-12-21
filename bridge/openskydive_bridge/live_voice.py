@@ -389,6 +389,8 @@ class VoiceHands:
     # Whether the running task waits at a question on screen now, whatever the switch: with approving by voice off the
     # model is told so, so that a spoken yes there is no stop or change (the user answers it by clicking).
     asking: Callable[[], bool] = lambda: False
+    # Whether only the hold kept while the user speaks holds the running task (no pause of any kind).
+    soft_held: Callable[[], bool] = lambda: False
 
 
 @dataclass
@@ -1214,7 +1216,12 @@ class LiveVoice:
             turn.spotting = False
             said = await self._spot(turn, None)
             if said is not None:
-                if turn.overlapped and turn.local and acknowledgement(said):
+                # While a task runs and only the speaking hold holds it (no card open): "嗯" or a plain "继续" is over
+                # here, and lets go of it, as before the user spoke: the model never gets it (v7 Gemini run,
+                # 2026-12-21: a "嗯" handed over held the task until its reply; "继续" was no resume of a soft hold).
+                soft = (turn.local and not turn.question and not self._hands.asking() and self._hands.soft_held()
+                        and (acknowledgement(said) or command_of(said) == RESUME))
+                if soft or turn.overlapped and turn.local and acknowledgement(said):
                     # Never submit the audio or picture, grant a tool call or resume a task.
                     self._overlap.checking = False
                     if turn.picture is not None:

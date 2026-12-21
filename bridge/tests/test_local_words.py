@@ -124,12 +124,37 @@ async def test_a_short_go_on_after_a_voice_pause_is_done_here():
     await app.session.close()
 
 
-async def test_a_short_go_on_with_no_voice_pause_still_goes_to_the_model():
+async def test_a_go_on_while_only_speaking_holds_lets_go_here_and_never_reaches_the_model():
+    # v7 Gemini run (2026-12-21): "继续" under the speaking hold was no resume, went to the model, got no reply and
+    # left the task fully paused. It is over here: the soft hold lets go, nothing is sent.
     app = App(spotter=FakeSpotter("继续"))
     await app.voice_on()
     await app.start()
     await spoken(app)
-    assert ("speech_end",) in to_model(app)  # nothing for voice to undo here: the model hears it
+    assert ("speech_end",) not in to_model(app)
+    assert app.session._running() and not app.session._arbiter.paused
+    await app.session.close()
+
+
+@pytest.mark.parametrize("said", ["嗯", "嗯嗯"])  # kept here as possibly short; "好", "ok" go to the model as they come
+async def test_a_backchannel_while_only_speaking_holds_lets_go_here(said):
+    # v7 Gemini run: "嗯" handed over held the task until the model's reply, which another sentence then spoke over.
+    app = App(spotter=FakeSpotter(said))
+    await app.voice_on()
+    await app.start()
+    await spoken(app)
+    assert ("speech_end",) not in to_model(app)
+    assert app.session._running() and not app.session._arbiter.paused
+    await app.session.close()
+
+
+async def test_a_backchannel_with_a_holding_sound_still_holds():
+    app = App(spotter=FakeSpotter("好的停"))
+    await app.voice_on()
+    await app.start()
+    await spoken(app)
+    await asyncio.sleep(0.01)
+    assert app.session._arbiter.paused
     await app.session.close()
 
 
@@ -233,7 +258,7 @@ async def test_a_short_holding_question_still_keeps_the_task_paused():
 
 
 async def test_a_missed_stop_keeps_the_task_paused_when_no_reply_comes():
-    app = App(spotter=FakeSpotter("嗯"))
+    app = App(spotter=FakeSpotter("嗯哼"))  # no backchannel: "嗯" alone lets go here
     app.session.live._reply_timeout_s = 0.01
     await app.voice_on()
     await app.start()

@@ -267,12 +267,13 @@ async def _no_listening_hold(app):
 # --- MUST 1: no send to a dead socket raises or leaves the speaking hold on -----------------------------------------
 
 async def test_a_dead_socket_while_a_short_phrase_is_handed_over_raises_nothing_and_ends_the_sentence():
-    app = App(spotter=FakeSpotter("继续"), backend=Dies)  # no holding word: handed over at its end
+    # "继续" itself now lets go of the speaking hold here and is never handed over (v7 Gemini run, 2026-12-21).
+    app = App(spotter=FakeSpotter("打开"), backend=Dies)  # no holding word: handed over at its end
     await app.voice_on()
     await app.start()
     await spoken(app)
     assert app.backend.closed and app.live._backend is None
-    # It ends as one that got no reply. "继续" may have been "停一下" misheard as well: a sentence nothing came of keeps
+    # It ends as one that got no reply. "打开" may have been "停一下" misheard as well: a sentence nothing came of keeps
     # the task paused, never goes on.
     await asyncio.sleep(0.02)
     assert app.live._turn is None
