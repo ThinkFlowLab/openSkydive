@@ -49,7 +49,10 @@ _SEGMENT = re.compile(r"^(\d+) (\S.*)$")
 # or popup that belongs to a window ("Menu for window=0: ..."), and the other parts that end one.
 _HOSTED_MENU = re.compile(r"^(?:Menu|Popup) for window=\d+:")
 _PART = re.compile(r"^(?:Window \d+[:,; ]|(?:Menu|Popup|Content) (?:for window=\d+|source \d+):|Application content source "
-                   r"|Interface source |App: )")
+                   r"|Interface source |Application content$|App: )")
+# A read's header starts it (headers.interface_header): one result may hold several reads.
+_HEADER_START = re.compile(r"^(?:App: |Window \d+[^\n]*, App: )")
+_MENU_ITEM = re.compile(r"(?:^|\s)menu item\b")  # the role the driver gives an item of a menu (semantics.py)
 # A member the header only lists (headers.interface_header: not in scope or not expanded): no body follows it, and
 # with one window in scope the window's body comes after such lines, under no heading of its own (Opus, a12cf31b).
 # A member out of scope but expanded ("App-level supplement") is listed in the header too, and heads its own body
@@ -194,12 +197,14 @@ def _menu_items(tree: str) -> dict[int, bool]:
     hosted, in_header = False, True
 
     def close():
-        for number in _tree_labels("\n".join(part)):
-            found[number] = hosted
+        for number, labels in _tree_labels("\n".join(part)).items():
+            found[number] = hosted and any(_MENU_ITEM.search(words) for words in labels.all())
 
     for line in tree.splitlines():
         if _TREE_LINE.match(line):
             in_header = False
+        elif _HEADER_START.match(line):
+            in_header = True
         listed = _LISTED_ONLY.search(line) or (in_header and _SUPPLEMENT.search(line))
         if _PART.match(line) and not listed:
             close()
