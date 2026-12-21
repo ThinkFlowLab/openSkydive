@@ -282,7 +282,7 @@ at `silero_vad.onnx`. Cloud voice also needs the key of the voice provider you c
 
 With Cloud voice on, you talk to the agent while it works. You can change the task, queue the next one, pause
 it, or answer its questions, without the mouse. This section repeats the test we ran on macOS. It works the same
-on Windows.
+on Windows and Linux; on Linux it is newer and less tested (see [Cloud voice on Linux](docs/linux.md#cloud-voice)).
 
 **You need**
 
@@ -293,7 +293,9 @@ on Windows.
 - **A key for the desktop task model**, the model that does the work: `OPENROUTER_API_KEY`.
 - **The two local speech models**: see [Cloud voice: the two local speech models](#cloud-voice-the-two-local-speech-models).
 - **Microphone access.** macOS asks the first time you turn Cloud voice on. On Windows, turn on *Let desktop apps
-  access your microphone* in Settings → Privacy & security → Microphone.
+  access your microphone* in Settings → Privacy & security → Microphone. On Linux there is no prompt: the app uses
+  the default microphone and speaker of PipeWire or PulseAudio, and needs `libpulse0` and `libspeexdsp1` (the `.deb`
+  installs them).
 
 **Start**
 
@@ -306,12 +308,13 @@ on Windows.
    - For another ear, pass its variables the same way (`--env` once per variable).
    - From source, export the key before `scripts/start.sh`.
    - On Windows, set `GEMINI_API_KEY` as a user environment variable, then start openSkydive.
+   - On Linux, start it from a terminal with the key exported: `GEMINI_API_KEY=... openskydive`.
 3. Set the desktop task model in **Settings → Models**:
    - enter `openrouter/qwen/qwen4-35b-a3b` (Qwen qwen4-35b-a3b, what we tested) or `openrouter/anthropic/claude-haiku-5.5`;
    - paste the OpenRouter key in **API key**, choose **Save key**, then **Save**;
    - leave **Desktop task model** on **Your model**.
 4. Check that **Settings → Privacy and safety → Approve confirmations by voice** is on (the default).
-5. Open the panel (⌥Space, or Ctrl+Shift+Space on Windows) and choose **Act** (⌘1 / Ctrl+1).
+5. Open the panel (⌥Space, or Ctrl+Shift+Space on Windows and Linux) and choose **Act** (⌘1 / Ctrl+1).
 6. Choose the ear in the list next to **Cloud voice** (**Gemini**, **GPT Realtime** or **Qwen · voice**). Below it
    are two optional boxes, both off by default:
    - **Show the task's window**: while a task runs, each sentence you say goes to the ear with one small picture of
@@ -338,8 +341,9 @@ on Windows.
 **If something fails**
 
 - The switch says what is missing.
-- Run logs are in `~/Library/Application Support/dev.thinkflowlab.openskydive/runs` on macOS, or
-  `%APPDATA%\dev.thinkflowlab.openskydive\runs` on Windows: one file per task, never your words.
+- Run logs are in `~/Library/Application Support/dev.thinkflowlab.openskydive/runs` on macOS,
+  `%APPDATA%\dev.thinkflowlab.openskydive\runs` on Windows, or `~/.local/share/dev.thinkflowlab.openskydive/runs` on
+  Linux: one file per task, never your words.
 - The driver's log is in `~/.computer-use/logs` (`%USERPROFILE%\.computer-use\logs` on Windows).
 - See also [Check your setup](#check-your-setup).
 
@@ -357,7 +361,7 @@ much the agent may do.
 | What the model gets | Your task, and the accessibility text and screenshots of the apps the agent works in, or of one app in [Private mode](#private-mode) | Live video of your screen and audio from your microphone in voice mode |
 | Before risky steps | Tries to ask before sending, deleting or paying. Dry run, Guide and *Ask before every click or keystroke* limit it further. | Asks before it sends a message or shares sensitive information |
 
-On macOS and Windows, the opt-in [Cloud voice](docs/live-voice.md) switch lets you interrupt a spoken reply and
+On macOS, Windows and Linux, the opt-in [Cloud voice](docs/live-voice.md) switch lets you interrupt a spoken reply and
 change a running task. Choose Gemini, Qwen or GPT Realtime before turning it on. Each requires the matching provider credentials and [two local speech models](#cloud-voice-the-two-local-speech-models).
 The [GPT-Live-1.2 preview](docs/live-voice.md#gpt-live-12-preview) lets you speak over replies and ask about
 your screen in a one-minute conversation. Desktop commands still go through the task bar.
@@ -752,9 +756,12 @@ in Settings → Updates → *Check for updates*.
   slow connection or when the local recognizer fails. Other short commands (继续, 取消, continue, cancel) go to the
   model like any sentence, with the hands held. While it is on, the panel and the pill say so in orange with what it
   has cost. Closing the overlay turns it off. On macOS this uses microphone permission; on Windows it
-  needs "Let desktop apps access your microphone" on in Settings → Privacy & security → Microphone. Local dictation
+  needs "Let desktop apps access your microphone" on in Settings → Privacy & security → Microphone; on Linux it uses
+  the default microphone and speaker of the sound server (PipeWire or PulseAudio), with no prompt. Local dictation
   stops during Cloud voice. On macOS an AVAudioEngine with voice processing enabled records and plays replies
-  together; on Windows the system's Voice Capture DSP records with echo cancellation while WASAPI plays replies.
+  together; on Windows the system's Voice Capture DSP records with echo cancellation while WASAPI plays replies; on
+  Linux libpulse-simple records and plays through the sound server, and Speex's echo canceller (libspeexdsp) removes
+  the replies from the microphone inside the app. Both Linux libraries are loaded only while Cloud voice is on.
   Speech detected locally cuts off playback and holds the task. By default this voice stream sends no desktop
   pictures; the two picture switches below are off unless you tick them before turning voice on.
   A desktop task still uses its own configured model and sharing rules.

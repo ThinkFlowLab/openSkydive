@@ -89,7 +89,8 @@ openSkydive 基于 openJiuwen 的 DeepAgent 和 [computer-use](https://github.co
 > 详细说明见 [Cloud voice](docs/live-voice.md)（英文）。
 
 打开云端语音后，可以在智能体工作时直接跟它说话：改任务、排下一个任务、暂停，或回答它的确认，不用碰鼠标。下面是我们在
-macOS 上做过的测试，Windows 上步骤相同。
+macOS 上做过的测试，Windows 和 Linux 上步骤相同；Linux 支持较新，测试较少（见
+[Cloud voice on Linux](docs/linux.md#cloud-voice)，英文）。
 
 **需要准备**
 
@@ -101,7 +102,8 @@ macOS 上做过的测试，Windows 上步骤相同。
 - **两个本地语音模型**：下载命令见英文 README 的
   [Cloud voice: the two local speech models](README.md#cloud-voice-the-two-local-speech-models)。
 - **麦克风权限**：macOS 第一次打开云端语音时会询问。Windows 要在 设置 → 隐私和安全性 → 麦克风 里打开
-  “允许桌面应用访问麦克风”。
+  “允许桌面应用访问麦克风”。Linux 不弹窗询问：App 使用 PipeWire 或 PulseAudio 的默认麦克风和扬声器，需要
+  `libpulse0` 和 `libspeexdsp1`（装 `.deb` 时会一起装上）。
 
 **启动**
 
@@ -114,12 +116,13 @@ macOS 上做过的测试，Windows 上步骤相同。
    - 用别的耳朵时，用同样的方式传它的变量（每个变量一个 `--env`）。
    - 从源码运行时，在 `scripts/start.sh` 之前 export。
    - Windows 把 `GEMINI_API_KEY` 设成用户环境变量后，再打开 openSkydive。
+   - Linux 在终端里带着 key 启动：`GEMINI_API_KEY=... openskydive`。
 3. 在 **Settings → Models** 里设置执行任务的模型：
    - 填 `openrouter/qwen/qwen4-35b-a3b`（Qwen qwen4-35b-a3b，我们测试用的）或 `openrouter/anthropic/claude-haiku-5.5`；
    - 在 **API key** 里粘贴 OpenRouter 的 key，点 **Save key**，再点 **Save**；
    - **Desktop task model** 保持 **Your model**。
 4. 确认 **Settings → Privacy and safety → Approve confirmations by voice** 是打开的（默认打开）。
-5. 打开面板（⌥Space，Windows 上是 Ctrl+Shift+Space），选 **Act**（⌘1 / Ctrl+1）。
+5. 打开面板（⌥Space，Windows 和 Linux 上是 Ctrl+Shift+Space），选 **Act**（⌘1 / Ctrl+1）。
 6. 在 **Cloud voice** 旁边的列表里选耳朵（**Gemini**、**GPT Realtime** 或 **Qwen · voice**）。下面有两个可选的勾选框，默认都不勾：
    - **Show the task's window**（显示任务窗口）：任务进行时，你说的每句话都会附带一张任务窗口的小截图发给耳朵，
      这样你可以问它正在做什么。
@@ -144,7 +147,8 @@ macOS 上做过的测试，Windows 上步骤相同。
 
 - 开关会说明缺什么。
 - 运行日志在 macOS 的 `~/Library/Application Support/dev.thinkflowlab.openskydive/runs`，Windows 的
-  `%APPDATA%\dev.thinkflowlab.openskydive\runs`：每个任务一个文件，不记录你说的话。
+  `%APPDATA%\dev.thinkflowlab.openskydive\runs`，Linux 的 `~/.local/share/dev.thinkflowlab.openskydive/runs`：
+  每个任务一个文件，不记录你说的话。
 - 驱动日志在 `~/.computer-use/logs`（Windows 上是 `%USERPROFILE%\.computer-use\logs`）。
 
 ## 数据与操作权限

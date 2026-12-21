@@ -1502,6 +1502,20 @@ async def test_a_denied_microphone_on_windows_points_to_windows_settings(monkeyp
     await app.session.close()
 
 
+async def test_a_device_failure_on_linux_names_the_sound_server_not_system_settings(monkeypatch):
+    monkeypatch.setattr("openskydive_bridge.session.PLATFORM", "linux")
+    app = App()
+    await app.voice_on()
+    await app.send("voice_device_failed", reason="The sound server refused openSkydive the microphone.", denied=True)
+    said = app.of("live_voice")[-1].fields["reason"]
+    assert "sound server refused the microphone" in said and "System Settings" not in said
+    await app.voice_on()
+    await app.send("voice_device_failed",
+                   reason="Cloud voice on Linux needs libspeexdsp.so.1 (the libspeexdsp1 package on Debian and Ubuntu), which was not found.")
+    assert "libspeexdsp1" in app.of("live_voice")[-1].fields["reason"]
+    await app.session.close()
+
+
 async def test_native_queue_overflow_holds_the_task_and_drops_buffered_audio_but_keeps_voice_on():
     # Was: voice turned off. A slow uplink fills the queue (2026-12-21), so that took voice away mid-sentence; now the
     # same audio goes and the task is held, but the next sentence is still heard.
