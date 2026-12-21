@@ -325,6 +325,15 @@ def open_chrome(url: str, scratch: str, tag: str):
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL), profile
 
 
+def control_skip(spec: dict, bt) -> str | None:
+    """Why a control cannot run on this platform, or None. The edit control needs the platform's text editor
+    (bridge_task.EDITOR, set by demo_platform.py on Linux and Windows); macOS has none set, so the item is skipped
+    there rather than stopping the worker mid-run."""
+    if spec.get("control") == "edit" and not getattr(bt, "EDITOR", None):
+        return f"the edit control has no text editor set on this platform ({sys.platform})"
+    return None
+
+
 def run_real_worker(a) -> None:
     """Runs inside the bridge venv: one bridge process for all items and runs of one configuration."""
     import bridge_task as bt  # qa/live: Bridge, answer_for, belongs, run_once (controls), ENDINGS
@@ -344,7 +353,10 @@ def run_real_worker(a) -> None:
                 t_run = time.time()
                 base = {"item": item, "agent": a.agent, "label": f"{a.agent}-{item}", "run": n, "cold": n == 0,
                         "seed": seed, "role": spec["role"], "model": os.environ.get("OPENSKYDIVE_MODEL")}
-                if "control" in spec:
+                skip = control_skip(spec, bt)
+                if skip:
+                    rec = {**base, "skipped": skip, "ok": None, "valid": False}
+                elif "control" in spec:
                     rec = bt.run_once(bridge, spec["control"], n, out, f"{label}-{item}", scratch, spec["timeout"], a.confirm)
                     rec.update(base)
                 else:

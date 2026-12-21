@@ -80,6 +80,21 @@ def unit():
                                                           "end_event": {"summary": words} if words else {}})
         check((got["false_claim"], got["asked_back"]) == want, f"claim_check: {ending} {oracle} {words!r} -> {want}",
               str(got))
+    from types import SimpleNamespace
+    skip = run_demo.control_skip(run_demo.ITEMS["edit"], SimpleNamespace(EDITOR=None))
+    check(bool(skip), "control_skip: edit without an editor is skipped, not run", str(skip))
+    check(run_demo.control_skip(run_demo.ITEMS["edit"], SimpleNamespace(EDITOR=["gedit"])) is None,
+          "control_skip: edit with an editor runs")
+    check(run_demo.control_skip(run_demo.ITEMS["calc-long"], SimpleNamespace(EDITOR=None)) is None,
+          "control_skip: calculator controls never need the editor")
+    sys.path.insert(0, str(Path(run_demo.__file__).resolve().parents[1] / "live"))
+    import bridge_task
+    if sys.platform == "darwin":
+        check(bool(run_demo.control_skip(run_demo.ITEMS["edit"], bridge_task)),
+              "control_skip: on macOS (no editor set) the default and full presets skip edit")
+    import inspect
+    src = inspect.getsource(run_demo.run_real_worker)
+    check(src.index("control_skip(") < src.index("bt.run_once("), "run_real_worker asks control_skip before run_once")
     import brain_table
     with tempfile.TemporaryDirectory() as d:
         for i, s in enumerate([dict(item="grid", ok=True, wall_s=60.0, brain_usd=0.1, false_claim=False, asked=0),
