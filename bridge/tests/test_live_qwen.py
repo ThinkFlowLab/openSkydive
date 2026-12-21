@@ -433,6 +433,8 @@ async def test_spoken_correction_reaches_the_task_once_even_if_cancel_finishes_l
         await app.start()
         await app.speak()
         await q.receive(dict(type="input_audio_buffer.committed", item_id="a"))
+        await q.receive(dict(type="conversation.item.input_audio_transcription.completed", item_id="a",
+                             transcript="嗯"))  # words: a sentence with none would keep the task paused (P0)
         await q.receive(dict(type="response.created", response=dict(id="old")))
         await app.speak()
         done = dict(type="response.done", response=dict(id="old", usage=dict(input_tokens=2, output_tokens=1)))

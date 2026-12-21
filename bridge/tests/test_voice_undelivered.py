@@ -117,23 +117,6 @@ async def test_a_long_sentence_with_no_words_heard_leaves_the_task_paused():
     await app.session.close()
 
 
-async def test_a_short_noise_with_no_words_lets_the_task_go_on():
-    # Turns 22-30 of the v8.1 test: 0.6-0.8 s, no words: a cough or a click.
-    from .test_live_voice import _Clock
-    app = running()
-    clock = app.live._clock = _Clock()
-    await app.voice_on()
-    await app.start()
-    await app.live.speech_start()
-    await app.live.audio(b"\0" * 3200)
-    clock.now += 0.7
-    await app.live.speech_end()
-    await app.backend.says(LiveEvent("turn_done"))
-    await asyncio.sleep(0.02)
-    assert holder(app) is None and not app.of("voice_alert")
-    await app.session.close()
-
-
 # --- review of the P0 fix ---------------------------------------------------------------------------------------
 async def test_an_undelivered_change_spoken_over_by_a_backchannel_still_leaves_the_task_paused():
     app = running(Refusing([("Reading", "app.read()")] * 30, step_delay=SLOW))
@@ -168,4 +151,46 @@ async def test_an_undelivered_change_said_with_a_card_open_keeps_the_task_paused
     await app.backend.says(call("steer", text="改成存草稿"), LiveEvent("turn_done"))
     await asyncio.sleep(0.02)
     assert app.session._arbiter.holder == "voice"  # outlasts the card: the old plan does not go on after Allow
+    await app.session.close()
+
+
+# --- should-fixes taken after the P0 review ---------------------------------------------------------------------
+@pytest.mark.parametrize("said", ["no", "nope", "No!"])
+async def test_a_no_said_during_a_task_is_an_objection_and_keeps_it_paused(said):
+    app = running()
+    await said_while_running(app, said)
+    assert holder(app) == "voice"
+    await app.session.close()
+
+
+async def test_a_short_sentence_the_model_heard_with_no_transcript_keeps_the_task_paused():
+    # Handed over (the model has its audio) and no words came back: a 0.8 s "换成百度" may be in it.
+    from .test_live_voice import _Clock
+    app = running()
+    clock = app.live._clock = _Clock()
+    await app.voice_on()
+    await app.start()
+    await app.live.speech_start()
+    await app.live.audio(b"\0" * 3200)
+    clock.now += 0.7
+    await app.live.speech_end()
+    assert not app.live._pending[-1].local
+    await app.backend.says(LiveEvent("turn_done"))
+    await asyncio.sleep(0.02)
+    paused_and_told(app)
+    await app.session.close()
+
+
+async def test_only_a_short_noise_that_never_left_this_machine_lets_the_task_go_on():
+    # The rule, on the sentence itself: no words, under NOISE_UNDER_S, and its audio never sent. Today a sentence stays
+    # here only when it could not be handed over (no connection), so in practice a sentence with no words holds.
+    from openskydive_bridge.live_voice import _Turn
+    app = running()
+    turn = _Turn(1, task_epoch=0, began=10.0)
+    turn.ended, turn.local = 10.7, True
+    assert app.live._handled(turn)  # kept here (``local``): a cough or a click
+    turn.local = False
+    assert not app.live._handled(turn)  # sent: its words may be what did not come back
+    turn.local, turn.ended = True, 11.5
+    assert not app.live._handled(turn)  # long: a lost command, not a cough
     await app.session.close()

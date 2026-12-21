@@ -175,7 +175,10 @@ desktop agent still uses its own model and sharing settings.
   begun within 1.5 s of the one whose request just started a task goes to that task as the whole sentence; with
   another task running a request is queued; with none it starts. A late transcript belongs to the sentence the model
   heard, never to one still held on this machine. What cannot be passed on is shown on the bar for a few seconds
-  ("say it again"). "确定", "删除吧", "删吧" answer a question yes. A plain "嗯" or "继续" said while only
+  ("say it again"). "确定", "删除吧", "删吧" answer a question yes.
+- **The run log says why an intent was not done** (`live_intent` field `why`: not_caught as no_words / too_short /
+  backchannel / near_hold, not_taken, no_task, no_question, question_changed, not_yes_or_no, stopped_after, ...)
+  and, for an answer, its shape without its words (`has_yes`, `has_no`, `extra`). Never the words. A plain "嗯" or "继续" said while only
   this hold holds the task (no card open, no other pause) lets go here and never reaches the model. The Silero VAD model (`~/.cache/openskydive/voice/silero_vad.onnx` or `OPENSKYDIVE_VAD_MODEL`, read
   only) starts it, some 100-250 ms after you start (about 70 ms slower than loudness), so a click, a key, a knock or a
   fan never holds the hands: a hold stops the next click (a full pause cuts the one under way), and noise would do

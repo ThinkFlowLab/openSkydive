@@ -293,6 +293,36 @@ def _asks_something(text: str) -> bool:
     return text.endswith(("?", "？")) or bool(re.search(r"[吗呢么嘛][\W_]*$", text))
 
 
+# Why a voice intent was not done, for the run log: a fixed code, never the words (v8.2 test, 2026-12-21).
+_WHY = ((NOT_CAUGHT, "not_caught"), (STEER_NOT_TAKEN, "not_taken"), (QUEUED, "queued"), (WAITS_FOR_NEXT, "waits"),
+        (STOPPED_AFTER, "stopped_after"), (ANSWER_AGAIN, "not_yes_or_no"), ("no question is open", "no_question"),
+        ("the question changed", "question_changed"), ("say yes or no, or click", "not_bool"),
+        ("answer it on the screen", "app_refused"), ("no task is running", "no_task"),
+        (VOICE_CANNOT_RESUME, "not_voice_paused"), ("not answered: the user's words were", "was_control"),
+        (LOST_ZH, "other_task"), (LOST_EN, "other_task"))
+
+
+def why_not(note: str, said: str = "") -> str:
+    """The reason code of a note; a word not caught says which check it failed."""
+    if note == NOT_CAUGHT:
+        return ("no_words" if not said.strip() else "too_short" if too_short(said) else
+                "backchannel" if _backchannel(said) else "near_hold" if near_a_hold(said) else "not_caught")
+    return next((code for start, code in _WHY if note.startswith(start)), "which_one" if note else "other")
+
+
+def answer_shape(words: str) -> dict[str, bool]:
+    """What an answer had in it, without its words: a yes word, a no word, and words beyond a yes or a no (v8.2
+    test: "批准粘贴" has a yes word and the card's own verb)."""
+    text = _normal(words).replace("’", "'").strip()
+    english = set(re.findall(r"[a-z']+", text))
+    has_no = any(w in text for w in NO_ZH) or bool(english & set(NO_EN))
+    rest = text
+    for w in NO_ZH:
+        rest = rest.replace(w, " ")
+    has_yes = any(w in rest for w in YES_ZH) or bool(english & set(YES_EN))
+    return {"has_yes": has_yes, "has_no": has_no, "extra": answer_of(words) is None}
+
+
 def answer_of(words: str) -> bool | None:
     """The one decision of a spoken answer to the question on screen, from the user's words alone (as ``control_of``
     decides control intents): True for a whole yes ("可以", "好的", "yes, go ahead"), False for a whole no ("不要",
@@ -339,7 +369,7 @@ def cancels_next(words: str) -> bool:
 
 
 _BACKCHANNEL_EN = frozenset({"ok", "okay", "yes", "yeah", "yep", "sure", "alright", "all right", "got it",
-                             "thanks", "thank you", "cool", "nice", "great", "no", "nope"})
+                             "thanks", "thank you", "cool", "nice", "great"})  # "no" during a task is an objection
 
 
 def _backchannel(said: str) -> bool:
@@ -1400,7 +1430,7 @@ class LiveVoice:
                 if done:
                     turn.done.append(ANSWER)
                 self._mark("live_intent", intent=ANSWER, turn=turn.n, done=done, text_len=0, heard_len=len(words),
-                           words=source)
+                           words=source, **({} if done else {"why": why_not(note), **answer_shape(words)}))
                 self._emit(Event("voice_intent", {"intent": ANSWER, "text": "", "heard": words, "done": done,
                                                   "note": note}))
                 return ANSWER
@@ -1436,7 +1466,7 @@ class LiveVoice:
         if done:
             turn.done.append(command)
         self._mark("live_intent", intent=command, turn=turn.n, done=done, text_len=0, heard_len=len(words),
-                   words=source)
+                   words=source, **({} if done else {"why": why_not(note)}))
         self._emit(Event("voice_intent", {"intent": command, "text": "", "heard": words, "done": done, "note": note}))
         return command
 
@@ -1873,6 +1903,7 @@ class LiveVoice:
         if done:
             turn.done.append(name)
         self._mark("live_intent", intent=name, turn=turn.n, done=done, text_len=len(model_text), heard_len=len(heard),
+                   **({} if done and note in ("", QUEUED, WAITS_FOR_NEXT) else {"why": why_not(note, said if question is None else heard)}),
                    **({"clarify": True} if question is not None else {}), **({"joined": True} if words != heard else {}),
                    **({"carried": event.name} if carried else {}))
         self._emit(Event("voice_intent", {"intent": name, "text": words if name in TAKES_TEXT else "", "heard": heard,
@@ -1910,7 +1941,8 @@ class LiveVoice:
         did = next((c for c in CONTROL if c in turn.done), None)  # the words were a pause, say: that was done instead
         note = (f"not answered: the user's words were a {did}" if did
                 else ANSWER_AGAIN if turn.question and self._hands.question() is not None else "no question is open")
-        self._mark("live_intent", intent=ANSWER, turn=turn.n, done=False, text_len=0, heard_len=len(heard))
+        self._mark("live_intent", intent=ANSWER, turn=turn.n, done=False, text_len=0, heard_len=len(heard),
+                   why=why_not(note), **answer_shape(heard))
         self._emit(Event("voice_intent", {"intent": ANSWER, "text": "", "heard": heard, "done": False, "note": note}))
         await self._answer(event, f"not done: {note}")
 
@@ -1947,7 +1979,8 @@ class LiveVoice:
             note = (NOT_CAUGHT if not asks_to_go_on(heard) or _asks_something(heard)
                     else VOICE_CANNOT_RESUME)
             turn.intents.append(RESUME)
-            self._mark("live_intent", intent=RESUME, turn=turn.n, done=False, text_len=0, heard_len=len(heard))
+            self._mark("live_intent", intent=RESUME, turn=turn.n, done=False, text_len=0, heard_len=len(heard),
+                       why=why_not(note, heard))
             self._emit(Event("voice_intent", {"intent": RESUME, "text": "", "heard": heard, "done": False, "note": note}))
             await self._answer(event, f"not done: {note}")
             return
@@ -2061,7 +2094,9 @@ class LiveVoice:
         if turn.intents:  # every one of them done: one done does not deliver another (review of the P0 fix)
             return all(i in turn.done for i in turn.intents)
         heard = " ".join(turn.heard).strip()
-        return _backchannel(heard) if heard else turn.ended - turn.began < NOISE_UNDER_S
+        # No words: a short noise lets go only if its audio never left this machine; the model heard a sentence
+        # sent on, and its words may be what did not come back (review of the P0 fix).
+        return _backchannel(heard) if heard else turn.local and turn.ended - turn.began < NOISE_UNDER_S
 
     def _stop_after(self, turn: "_Turn") -> bool:
         """Whether a later sentence said, or may have said, pause or stop: one that ended, or one heard but not yet

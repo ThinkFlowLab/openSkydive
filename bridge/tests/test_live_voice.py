@@ -276,8 +276,20 @@ async def test_speaking_holds_the_hands_until_the_reply_and_lets_go_without_a_pa
     await app.live.speech_start()
     assert app.session._arbiter.paused
     await app.live.speech_end()
-    await app.backend.says(LiveEvent("said", text="Sure."), LiveEvent("turn_done"))
+    await app.backend.says(LiveEvent("heard", text="ok"), LiveEvent("said", text="Sure."), LiveEvent("turn_done"))
     assert not app.session._arbiter.paused
+    await app.session.close()
+
+
+async def test_a_sentence_the_model_heard_with_no_words_back_keeps_the_task_paused():
+    # P0 review (2026-12-21): handed over and no transcript: its words may be what did not come back.
+    app = App()
+    await app.voice_on()
+    await app.start()
+    await app.live.speech_start()
+    await app.live.speech_end()
+    await app.backend.says(LiveEvent("said", text="Sure."), LiveEvent("turn_done"))
+    assert app.session._arbiter.holder == "voice"
     await app.session.close()
 
 
@@ -987,6 +999,7 @@ async def test_a_sentence_over_the_last_one_keeps_the_hold_and_lets_it_go_at_its
     await app.voice_on()
     await app.start()
     await app.live.speech_start()
+    await app.backend.says(LiveEvent("heard", text="ok"))
     await app.live.speech_end()  # the first sentence waits for its reply
     await app.speak("hmm")  # a second one starts before it
     assert app.live._turn.held
