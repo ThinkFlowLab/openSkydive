@@ -1580,15 +1580,66 @@ async def test_a_stop_drops_the_queued_request_and_says_so():
 
 
 @pytest.mark.parametrize("said", ["那个不要了", "算了", "never mind"])
-async def test_the_users_words_or_the_button_drop_the_queued_request(said):
+async def test_the_users_words_drop_the_queued_request(said):
     agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
     app = await _queued(agent)
-    await app.speak(said)
-    await app.backend.says(LiveEvent("turn_done"))
-    assert app.of("voice_queue")[-1].fields["count"] == 0 and app.session._running()  # the task goes on
-    assert app.of("voice_intent")[-1].fields["intent"] == "cancel_next"
-    app2 = await _queued(Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW))
-    await app2.send("voice_queue_cancel")
-    assert app2.of("voice_queue")[-1].fields["count"] == 0
-    await app.session.close()
-    await app2.session.close()
+    try:
+        await app.speak(said)
+        await app.backend.says(LiveEvent("turn_done"))
+        assert app.of("voice_queue")[-1].fields["count"] == 0 and app.session._running()  # the task goes on
+        assert app.of("voice_intent")[-1].fields["intent"] == "cancel_next"
+    finally:
+        await app.session.close()
+
+
+async def test_the_cancel_button_drops_the_queued_request():
+    app = await _queued(Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW))
+    try:
+        await app.send("voice_queue_cancel")
+        assert app.of("voice_queue")[-1].fields["count"] == 0
+    finally:
+        await app.session.close()
+
+
+@pytest.mark.parametrize("said", ["这个不做了", "这个别做了"])
+async def test_words_for_this_task_stop_it_and_never_only_drop_the_queue(said):
+    app = await _queued(Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW))
+    try:
+        await app.speak(said)
+        await app.backend.says(LiveEvent("turn_done"))
+        assert "cancel_next" not in [e.fields["intent"] for e in app.of("voice_intent")]
+    finally:
+        await app.session.close()
+
+
+class _Fails:
+    def __init__(self):
+        self.finish = asyncio.Event()
+
+    async def run(self, query, conversation_id, heard, authorize):
+        await self.finish.wait()
+        raise RuntimeError("the model failed")
+
+
+async def test_a_failed_task_drops_the_queued_request_and_says_so():
+    agent = _Fails()
+    app = await _queued(agent)
+    try:
+        agent.finish.set()
+        for _ in range(50):
+            if app.of("voice_queue")[-1].fields["count"] == 0:
+                break
+            await asyncio.sleep(0.01)
+        assert not app.of("voice_request") and app.of("voice_queue")[-1].fields["count"] == 0
+        assert app.of("voice_intent")[-1].fields["note"] == "not started: the task before it did not finish"
+    finally:
+        await app.session.close()
+
+
+async def test_typing_a_new_task_drops_the_queued_request():
+    app = await _queued(Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW))
+    try:
+        await app.send("start", task="t2", text="打开设置", mode="act")
+        assert app.of("voice_queue")[-1].fields["count"] == 0 and not app.of("voice_request")
+    finally:
+        await app.session.close()

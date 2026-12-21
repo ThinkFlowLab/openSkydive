@@ -663,8 +663,9 @@ class Session:
             log.error("Agent failed: %s", type(error).__name__)
             run.failed(error)
         else:
+            ended_before = run.ended  # a failure the mapper already reported (a tool error): no answer, not finished
             run.done(summary)
-            if not stopped and run.ended and self._run is run:
+            if not stopped and not ended_before and run.ended and self._run is run:
                 self._last_request = asked_for  # ended by itself, with its answer
                 finished = True
         finally:

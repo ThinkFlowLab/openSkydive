@@ -237,3 +237,13 @@ async def test_the_words_answer_even_when_the_model_says_the_opposite_or_nothing
 def test_answer_of_is_the_one_decision(words, allow):
     from openskydive_bridge.live_voice import answer_of
     assert answer_of(words) is allow
+
+
+async def test_a_no_at_an_open_card_answers_it_and_never_drops_a_queued_request():
+    app = await asking()
+    app.live._queued.append("打开备忘录")
+    await app.speak("不要")
+    await app.backend.says(call(ANSWER, allow=False), LiveEvent("turn_done"))
+    assert [e.fields["allow"] for e in app.of("voice_answer")] == [False]
+    assert "cancel_next" not in [e.fields["intent"] for e in app.of("voice_intent")]
+    await app.session.close()

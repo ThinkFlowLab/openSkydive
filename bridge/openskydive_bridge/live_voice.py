@@ -136,8 +136,9 @@ STOP_CONFIRMING = "Paused: checking that you said stop"
 QUEUED = "queued: it starts when this task ends"
 NOT_STARTED = "not started: the task before it did not finish"
 CANCEL_NEXT = "cancel_next"  # an intent shown in the panel, decided from the words like the control intents
-_NEXT_ZH = ("刚才说的那个", "刚才那个", "下一个", "后面那个", "那个任务", "那个", "这个", "刚才的")
-_DROP_ZH = ("不要做了", "不要了", "不用了", "不做了", "算了", "不要", "不用", "别做了", "不做")
+# Never "这个" (this one: the running task) nor "不做了"/"别做了" (a stop: ``control_of``).
+_NEXT_ZH = ("刚才说的那个", "刚才那个", "下一个", "后面那个", "那个任务", "那个", "刚才的")
+_DROP_ZH = ("不要了", "不用了", "算了", "不要", "不用")
 _DROP_EN = ("never mind", "forget it", "forget that", "not that one", "cancel that", "cancel the next one",
             "drop that", "don't do that one", "skip that", "skip it")
 COMMAND_MAX_S = 2.0  # a sentence still going after this is no short command: its audio goes to the model from then
@@ -1217,7 +1218,8 @@ class LiveVoice:
                 self._emit(Event("voice_intent", {"intent": ANSWER, "text": "", "heard": words, "done": done,
                                                   "note": note}))
                 return ANSWER
-        if self._queued and CANCEL_NEXT not in turn.intents and may_resume and cancels_next(words):
+        if (self._queued and source != "local" and CANCEL_NEXT not in turn.intents and may_resume
+                and cancels_next(words)):
             self._queued.clear()
             self._say_queue()
             turn.intents.append(CANCEL_NEXT)
