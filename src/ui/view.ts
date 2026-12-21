@@ -891,8 +891,8 @@ class Panel {
     });
     this.cloudSwitch.addEventListener("click", () => {
       const provider = this.cloudProvider.value;
-      if (this.last?.liveVoice.on || this.last?.liveVoice.opening || provider === "gemini") return emit({ type: "toggleLiveVoice" });
-      if (provider !== "gpt-live" && provider !== "qwen") return;
+      if (this.last?.liveVoice.on || this.last?.liveVoice.opening) return emit({ type: "toggleLiveVoice" });
+      if (provider !== "gpt-live" && provider !== "qwen" && provider !== "gemini") return;
       emit({
         type: "toggleLiveVoice", provider, screen: taskBox.checked, screenIdle: idleBox.checked,
         ...(provider === "gpt-live" ? { continuous: this.cloudContinuous.checked } : {}),
@@ -1037,14 +1037,14 @@ class Panel {
     setAttr(this.cloudSwitch, "aria-pressed", String(on));
     const title = gpt ? "Continuously send microphone audio to OpenAI" : `Use your microphone and send speech to ${qwen ? "Qwen" : "Gemini"}`;
     setAttr(this.cloudSwitch, "title", opening ? "Cancel cloud voice" : on ? "Turn off cloud voice" : shared ? title : CLOUD_PRIVATE);
-    setShown(this.cloudScreen, shared && (gpt || qwen));
+    setShown(this.cloudScreen, shared);
     setShown(this.cloudPreview, gpt);
     setText(this.cloudTaskHint, gpt
       ? "While a task runs, send OpenAI up to 1 frame per second of the task’s window."
-      : "With each sentence you say while a task runs, one small picture of the task's window goes to Qwen.");
+      : `With each sentence you say while a task runs, one small picture of the task's window goes to ${qwen ? "Qwen" : "Gemini"}.`);
     setText(this.cloudIdleHint, gpt
       ? "While no task runs, send OpenAI up to 1 frame per second of your whole screen."
-      : "With each sentence you say while no task runs, one picture of your whole screen goes to Qwen.");
+      : `With each sentence you say while no task runs, one picture of your whole screen goes to ${qwen ? "Qwen" : "Gemini"}.`);
     const cloud = cloudLine(state);
     setText(this.cloudNote, cloud);
     setAttr(this.cloudNote, "data-on", String(on));

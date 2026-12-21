@@ -195,10 +195,10 @@ async def test_turning_voice_off_turns_the_switch_off_with_it():
     await app.session.close()
 
 
-async def test_only_the_qwen_voice_gets_the_switch():
+async def test_the_gemini_voice_gets_the_switch_as_qwen_does():
     app = App(FakeAgent([SEND]))
-    await app.send("set_live_voice", on=True, voice_answers=True)  # the default provider
-    assert app.live.on and app.live.answers is False
+    await app.send("set_live_voice", on=True, voice_answers=True)  # the default provider, Gemini
+    assert app.live.on and app.live.provider == "gemini" and app.live.answers is True
     await app.session.close()
 
 

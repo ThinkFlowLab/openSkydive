@@ -211,14 +211,14 @@ export class Controller {
     if (provider === "gpt-live" && (continuous !== true || this.state.phase === "idle")) return;
     this.closingVoice = false;
     this.apply({ type: "ui/openingVoice", provider: provider ?? "gemini" });
-    const pictures = provider === "qwen" || provider === "gpt-live";
+    const pictures = provider === "qwen" || provider === "gemini" || provider === "gpt-live";
     this.deps.transport.send({
       type: "set_live_voice",
       on: true,
       ...(provider === "gpt-live" ? { voice_provider: provider, voice_continuous: true } : provider ? { voice_provider: provider } : {}),
       ...(pictures && screen === true ? { voice_screen: true } : {}),
       ...(pictures && screenIdle === true ? { voice_screen_idle: true } : {}),
-      ...(provider === "qwen" && this.state.voiceApprovals ? { voice_answers: true } : {}),
+      ...((provider === "qwen" || provider === "gemini") && this.state.voiceApprovals ? { voice_answers: true } : {}),
     });
   }
 
@@ -242,7 +242,8 @@ export class Controller {
    * buttons, so the same checks (its picture on screen, no new instruction on its way), and only for that question.
    */
   private spokenAnswer(task: string, id: string, allow: boolean): void {
-    if (this.closingVoice || !this.state.liveVoice.on || this.state.liveVoice.provider !== "qwen") return;
+    const { provider } = this.state.liveVoice;
+    if (this.closingVoice || !this.state.liveVoice.on || (provider !== "qwen" && provider !== "gemini")) return;
     if (!this.state.voiceApprovals || this.state.sharing.kind !== "all") return;
     if (this.state.task !== task || this.state.confirm?.id !== id) return;
     this.answer(allow);

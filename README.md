@@ -633,7 +633,11 @@ in Settings → Updates → *Check for updates*.
     guarded against yet: a misheard "可以" allows the step.
   - *Where:* By default, Google's Gemini Live API, over one WebSocket to `generativelanguage.googleapis.com`, with your
     `GEMINI_API_KEY` in the request header only. It is billed to that key. Only `gemini-4-live`, whose prices the
-    bridge knows, is used.
+    bridge knows, is used. Gemini gets what Qwen gets: the task state (idle, running, paused, a question on screen)
+    with the rules and tools for it (`contextUpdate`, sent again before a sentence when it changed), with
+    `voice_screen` on the same progress line, with Approve confirmations by voice on the question's words and the
+    `answer` tool, and the pictures below. While Cloud voice stays on with nothing said, the bridge may tell an
+    open connection every 60 s that it is still wanted (the rules again; no audio, nothing the model answers).
   - *What:* your voice as 16 kHz mono audio for each sentence that is not a holding word: from 300 ms before your
     Mac hears you start (so the first syllable is whole) to about 500 ms after you stop (the quiet that ends the
     sentence), and nothing between sentences. Short status lines (a task is running, paused) and the answers to the model's own calls.
@@ -643,21 +647,21 @@ in Settings → Updates → *Check for updates*.
     speaking is told on your Mac by the Silero VAD model (`silero_vad.onnx`), and short commands by a local speech
     model, both read from `~/.cache/openskydive/voice/` (or `OPENSKYDIVE_VAD_MODEL`, `OPENSKYDIVE_VOICE_MODEL`); the
     bridge does not download them.
-  - *Pictures with a sentence while a task runs* (`voice_screen` on `set_live_voice`, Qwen only, off unless the
+  - *Pictures with a sentence while a task runs* (`voice_screen` on `set_live_voice`, Qwen and Gemini, off unless the
     overlay sends it): with each sentence that goes to the model, at most one picture: the newest picture the task's
     own model was given (a window the task may see, or a part of one), scaled down to fit 640x360 and sent as a JPEG
     (about 8-40 KB). No new capture is made; with a local task model, this is the first time that picture leaves
     your computer. Not while the task is paused, never in Private mode or while one app is shared, never for a
     holding word kept on your computer, and nothing between sentences.
-  - *Pictures with a sentence while no task runs* (`voice_screen_idle`, a switch of its own, Qwen only, off unless
+  - *Pictures with a sentence while no task runs* (`voice_screen_idle`, a switch of its own, Qwen and Gemini, off unless
     the overlay sends it): when you speak with no task running, one read of the whole screen through the computer-use driver,
     made when your Mac hears you start, scaled down to fit 960x540 and sent as a JPEG (about 15-40 KB) with that
     sentence only. It
     shows whatever is on your screen, other apps included. Never in Private mode or while one app is shared (Cloud
     voice cannot be on then), never for a holding word, nothing between sentences, nothing while the microphone is
     off. Only the overlay's own switch line carries either switch; no remote action, MCP tool or voice intent can
-    turn them on, and turning Cloud voice off forgets both. With Gemini both are ignored. In the panel they are two
-    boxes under the Cloud voice switch, shown when Qwen is chosen and every app is shared (cleared in Private mode),
+    turn them on, and turning Cloud voice off forgets both. With GPT-Live they work as its preview describes. In the panel they are two
+    boxes under the Cloud voice switch, shown when every app is shared (cleared in Private mode),
     unticked each time, each with a line saying what goes; they are read when you click Cloud voice on and cannot be
     changed while it is on.
   - *When:* the microphone stays on while Cloud voice is enabled, including during replies. Audio leaves

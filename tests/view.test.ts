@@ -1961,9 +1961,10 @@ describe("cloud voice picture switches", () => {
     select.dispatchEvent(new Event("change"));
   };
 
-  it("explains Qwen's per-sentence pictures and leaves them off by default", () => {
+  it("explains the per-sentence pictures, names who gets them and leaves them off by default", () => {
     show(state([{ type: "ui/open" }]));
-    expect(panel().hidden).toBe(true); // Gemini, the first choice
+    expect(panel().hidden).toBe(false); // Gemini, the first choice
+    expect(panel().textContent).toContain("one small picture of the task's window goes to Gemini");
     provider("qwen");
     expect(panel().hidden).toBe(false);
     expect(box("cloud-screen-task").checked).toBe(false);
@@ -1971,7 +1972,7 @@ describe("cloud voice picture switches", () => {
     expect(panel().textContent).toContain("one small picture of the task's window goes to Qwen");
     expect(panel().textContent).toContain("one picture of your whole screen goes to Qwen");
     provider("gemini");
-    expect(panel().hidden).toBe(true);
+    expect(panel().textContent).toContain("one picture of your whole screen goes to Gemini");
   });
 
   it("keeps GPT-Live off without explicit consent and describes what OpenAI receives and bills", () => {
@@ -2104,10 +2105,10 @@ describe("cloud voice picture switches", () => {
     expect(button("Cloud voice").disabled).toBe(true);
   });
 
-  it("go with the switch's click as ticked, and nothing for Gemini", () => {
+  it("go with the switch's click as ticked, for Gemini as for Qwen", () => {
     show(state([{ type: "ui/open" }]));
     button("Cloud voice").click();
-    expect(intents.at(-1)).toEqual({ type: "toggleLiveVoice" });
+    expect(intents.at(-1)).toEqual({ type: "toggleLiveVoice", provider: "gemini", screen: false, screenIdle: false });
     provider("qwen");
     button("Cloud voice").click();
     expect(intents.at(-1)).toEqual({ type: "toggleLiveVoice", provider: "qwen", screen: false, screenIdle: false });

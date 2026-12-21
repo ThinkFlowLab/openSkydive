@@ -140,7 +140,7 @@ export type AgentCommand =
       voice_screen?: boolean;
       /** Share the entire screen while no task runs. */
       voice_screen_idle?: boolean;
-      /** "Approve confirmations by voice" is on in Settings (Qwen only). */
+      /** "Approve confirmations by voice" is on in Settings (Qwen and Gemini). */
       voice_answers?: boolean;
     } & (
       | { voice_provider?: "qwen" | "gemini"; voice_continuous?: never }
