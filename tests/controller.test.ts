@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseEvent, type AgentCommand, type AgentEvent } from "../src/core/protocol";
 import type { OverlayState, Sharing } from "../src/core/overlayState";
 import type { AgentTransport, EventListener } from "../src/transport/transport";
-import { Controller } from "../src/ui/controller";
+import { Controller, NOTICE_MS } from "../src/ui/controller";
 
 class RecordingTransport implements AgentTransport {
   sent: AgentCommand[] = [];
@@ -283,11 +283,26 @@ describe("Controller", () => {
     expect(transport.sent.map((c) => c.type)).toEqual(["start", "follow_up"]);
   });
 
-  it("stops the task and goes idle", () => {
+  it("stops the task, says so for a few seconds, then goes idle", () => {
     start();
     controller.handle({ type: "stop" });
     expect(transport.sent.at(-1)).toEqual({ type: "stop", task: "t1" });
+    expect(last().phase).toBe("stopped");
+    now += NOTICE_MS - 1_000;
+    vi.advanceTimersByTime(1_000);
+    expect(last().phase).toBe("stopped");
+    now += 1_000;
+    vi.advanceTimersByTime(1_000);
     expect(last().phase).toBe("idle");
+  });
+
+  it("shows a finished task fresh for a few seconds, then keeps its result", () => {
+    start();
+    transport.deliver({ type: "done", task: "t1", summary: "Sent the report", steps: 1 });
+    expect(last()).toMatchObject({ phase: "done", fresh: true });
+    now += NOTICE_MS;
+    vi.advanceTimersByTime(1_000);
+    expect(last()).toMatchObject({ phase: "done", fresh: false, message: "Sent the report" });
   });
 
   it("sends no stop when nothing is running", () => {
@@ -619,7 +634,7 @@ describe("cloud voice", () => {
     on();
     start();
     controller.handle({ type: "stop" });
-    expect(last().phase).toBe("idle");
+    expect(last().phase).toBe("stopped");
     expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false });
   });
 

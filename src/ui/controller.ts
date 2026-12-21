@@ -15,6 +15,8 @@ import type { Intent, Pane } from "../core/intent";
 import { routeShortcut } from "../core/shortcutRouter";
 
 const TICK_MS = 1000;
+/** How long the bar shows how a task ended before it settles; a stopped task's notice then goes away. */
+export const NOTICE_MS = 4000;
 
 export interface ControllerDeps {
   transport: AgentTransport;
@@ -34,6 +36,8 @@ export class Controller {
   /** The mode the agent was last given; a follow-up in another mode must say so first. */
   private agentMode: Mode | null = null;
   private closingVoice = false;
+  /** When the task shown last ended, while the bar still shows it fresh. */
+  private endedAt: number | null = null;
   private readonly unsubscribe: () => void;
   private readonly ticker: ReturnType<typeof setInterval>;
 
@@ -126,7 +130,10 @@ export class Controller {
   private apply(input: OverlayInput): void {
     const next = reduce(this.state, input);
     if (next === this.state) return;
-    const closed = this.state.phase !== "idle" && next.phase === "idle";
+    // A stopped task's notice closes the overlay for voice as going idle does: it shows no listening.
+    const closing = next.phase === "idle" || next.phase === "stopped";
+    const closed = this.state.phase !== "idle" && this.state.phase !== "stopped" && closing;
+    if (next.fresh && !this.state.fresh) this.endedAt = this.deps.clock();
     this.state = next;
     this.deps.render(next);
     // A closed overlay shows nothing: cloud voice does not listen unseen. The bridge says when it is off.
@@ -244,7 +251,9 @@ export class Controller {
   }
 
   private tick(): void {
-    if (isRunning(this.state.phase)) this.apply({ type: "ui/tick", at: this.deps.clock() });
+    const now = this.deps.clock();
+    if (isRunning(this.state.phase)) this.apply({ type: "ui/tick", at: now });
+    else if (this.state.fresh && this.endedAt !== null && now - this.endedAt >= NOTICE_MS) this.apply({ type: "ui/settle" });
   }
 
   private sendForTask(command: (task: string) => AgentCommand): void {

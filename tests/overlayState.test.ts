@@ -451,14 +451,27 @@ describe("guide mode", () => {
 });
 
 describe("stopping", () => {
-  it("returns to idle and forgets the task", () => {
-    expect(reduce(submitted(), { type: "ui/stop" })).toMatchObject({ phase: "idle", task: null });
+  it("says it stopped, forgets the task, and goes idle once it settles", () => {
+    const stopped = reduce(submitted(), { type: "ui/stop" });
+    expect(stopped).toMatchObject({ phase: "stopped", message: "Stopped", fresh: true, task: null, view: "pill", focused: false });
+    expect(reduce(stopped, { type: "ui/settle" })).toMatchObject({ phase: "idle", task: null });
+    expect(reduce(stopped, { type: "ui/dismiss" }).phase).toBe("idle");
+  });
+
+  it("closes at once when there is nothing running to stop", () => {
+    const done = reduce(submitted(), { type: "done", task: "t1", summary: "ok", steps: 1 });
+    expect(reduce(done, { type: "ui/stop" }).phase).toBe("idle");
+  });
+
+  it("starts afresh when opened from a stopped task's notice", () => {
+    const opened = reduce(reduce(submitted(), { type: "ui/stop" }), { type: "ui/open" });
+    expect(opened).toMatchObject({ phase: "prompt", view: "panel", focused: true, task: null, request: "" });
   });
 
   it("ignores late events from a stopped task", () => {
     const stopped = reduce(submitted(), { type: "ui/stop" });
     const state = reduce(stopped, { type: "step", task: "t1", n: 3, title: "Saving", dry: false });
-    expect(state.phase).toBe("idle");
+    expect(state.phase).toBe("stopped");
   });
 
   it("ignores events from a different task", () => {
@@ -466,8 +479,17 @@ describe("stopping", () => {
     expect(state.phase).toBe("thinking");
   });
 
-  it("treats a stopped event from the agent as idle", () => {
-    expect(reduce(submitted(), { type: "stopped", task: "t1" }).phase).toBe("idle");
+  it("says so when the agent reports the task stopped", () => {
+    expect(reduce(submitted(), { type: "stopped", task: "t1" })).toMatchObject({ phase: "stopped", fresh: true });
+  });
+
+  it("shows a finished or failed task fresh until it settles, then keeps it", () => {
+    const done = reduce(submitted(), { type: "done", task: "t1", summary: "Sent the report", steps: 1 });
+    expect(done).toMatchObject({ phase: "done", fresh: true });
+    expect(reduce(done, { type: "ui/settle" })).toMatchObject({ phase: "done", fresh: false, message: "Sent the report" });
+    const failed = reduce(submitted(), { type: "failed", task: "t1", reason: "No network", detail: "" });
+    expect(reduce(failed, { type: "ui/settle" })).toMatchObject({ phase: "failed", fresh: false, message: "No network" });
+    expect(reduce(submitted(), { type: "ui/settle" }).phase).toBe("thinking");
   });
 
   it("dismisses a finished task back to idle", () => {
