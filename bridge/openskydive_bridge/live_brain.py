@@ -480,6 +480,29 @@ def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = 
     return {"title": title, "code": head + act + ("\n" + _after(window) if read else "")}
 
 
+# The driver refuses a call that clicks the same element twice ("9", "9" on a calculator): a second click on an element
+# starts the next call.
+_ELEMENT_CLICK = re.compile(r"^app\.element\((\d+)\)\.click\(")
+
+
+def _parts(acts: list[str], calls: list[dict]) -> list[list[dict]]:
+    """Calls in order as runs of up to FUSE_MOST, a run ending before an element it clicked already is clicked again."""
+    parts: list[list[dict]] = []
+    part: list[dict] = []
+    clicked: set[str] = set()
+    for act, call in zip(acts, calls):
+        hit = _ELEMENT_CLICK.match(act)
+        if part and (len(part) >= FUSE_MOST or (hit is not None and hit.group(1) in clicked)):
+            parts.append(part)
+            part, clicked = [], set()
+        part.append(call)
+        if hit is not None:
+            clicked.add(hit.group(1))
+    if part:
+        parts.append(part)
+    return parts
+
+
 POINTER_GAP = 0.25  # seconds between pointer actions run as one call
 _POINTER = re.compile(r"^app\.(?:click\((?:ClickOption\(count=2\), )?at=|drag\(|scroll\()")
 _PLAIN_KEY = re.compile(r"^(?:[A-Za-z0-9]|[-+*/=.,%()]|BackSpace|Backspace|Delete|space|Space)$")
@@ -572,6 +595,13 @@ class Reply:
     usd: float = 0.0
     ms: int = 0
     input_tokens: int = 0
+
+
+class GaveUp(RuntimeError):
+    """The model's actions were refused again and again: the task ends as failed."""
+
+
+GAVE_UP = "Stopped: the model's actions could not be carried out."
 
 
 class SpendCapped(RuntimeError):
@@ -1156,7 +1186,8 @@ class LiveBrain:
                            "Not run: another action of this reply was refused.")
                 await self._wire.output(c["id"], why)
             reply = await self._reply()
-        return Reply(text="Stopped: the model's actions could not be carried out.", usd=reply.usd)
+        # A failure, not an answer: as an answer the task ended as done, with no Retry (seen on a Mac).
+        raise GaveUp(GAVE_UP)
 
     def _asks(self, call: dict) -> bool:
         """Whether the gate may ask the user about this action on its own (its title, its code, or the label of the
@@ -1184,8 +1215,7 @@ class LiveBrain:
         if not all(c["args"]["code"].startswith(head) for c in body):
             return calls
         out: list[dict] = []
-        for k in range(0, len(body), FUSE_MOST):
-            part = body[k:k + FUSE_MOST]
+        for part in _parts([c["args"]["code"][len(head):] for c in body], body):
             if len(part) == 1:
                 out.append(part[0])
                 continue

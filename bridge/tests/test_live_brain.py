@@ -1023,3 +1023,31 @@ def test_a_second_timeout_in_a_row_is_not_tried_a_third_time():
     finally:
         FakeWire.reply = real
     assert len(FakeWire.opened) == 2
+
+
+def test_the_same_element_clicked_again_starts_the_next_call():
+    # The driver refuses a call that clicks one element twice: "9", "9" on a calculator.
+    pic = png(1000, 1000)
+    keys = [{"do": "click", "title": t, "element": e} for t, e in (("9", 9), ("9", 9), ("+", 3), ("9", 9))]
+    b = brain([[act(1, "look", app=1)], [steps(2, 1, *keys)], [act(3, "finish", answer="ok")]])
+    history = [SYSTEM, {"role": "user", "content": "Type 99+9"}]
+    ask(b, history)
+    history += result("c1", "w", pic)
+    codes = []
+    for _ in range(3):
+        call = ask(b, history).calls[0]
+        codes.append(call["args"]["code"])
+        history += result(call["id"], DONE, pic)
+    assert [c.count("app.element(9).click()") for c in codes] == [1, 1, 1]
+    assert "app.element(3).click()" in codes[1] and b.calls == 2
+    assert ask(b, history).text == "ok"
+
+
+def test_a_model_whose_actions_are_refused_again_and_again_ends_the_task_as_failed():
+    pic = png(100, 100)
+    no_target = [act(i, "click", app=1, title="Click it") for i in range(2, 7)]
+    b = brain([[act(1, "look", app=1)]] + [[c] for c in no_target])
+    history = [SYSTEM, {"role": "user", "content": "Click it"}]
+    ask(b, history)
+    with pytest.raises(live_brain.GaveUp, match="could not be carried out"):
+        ask(b, history + result("c1", "w", pic))
