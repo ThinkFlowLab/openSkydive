@@ -127,14 +127,45 @@ async def test_the_next_sentence_s_words_wait_until_the_one_before_is_answered()
     assert [e.text for e in sink.events if e.kind == "heard"] == ["first", "second"]
 
 
-async def test_a_piece_heard_while_speaking_belongs_to_that_sentence():
+async def test_words_that_belong_to_no_ended_sentence_never_join_the_next(monkeypatch):
+    # Gemini transcribes only after a sentence's end: a piece heard while one is said is an older sentence's late word
+    monkeypatch.setattr(live_gemini, "WORDS_WAIT_S", 0.01)
     g, sink = backend()
+    await say(g)
+    await g.receive(call("start_task", {"text": "x"}))
+    await g.receive(DONE)
+    await asyncio.sleep(0.05)  # given up: no words came
     await g.speech_start()
     await g.audio(bytes(640))
-    await g.receive(WORDS("early"))
-    assert sink.kinds() == []
+    await g.receive(WORDS("可以"))  # its late word, while the next sentence is said
     await g.speech_end()
-    assert [e.text for e in sink.events if e.kind == "heard"] == ["early"]
+    await g.receive(WORDS("打开备忘录"))
+    assert [e.text for e in sink.events if e.kind == "heard"] == ["打开备忘录"]
+
+
+async def test_a_reply_owed_after_respond_that_never_comes_does_not_take_the_next_sentence_s():
+    g, sink = backend()
+    await say(g)
+    await g.receive(WORDS("点那个"))
+    await g.receive(call("steer", {"text": "x"}))
+    await g.respond("c1", "steer", "ask which one")
+    await g.receive(DONE)
+    assert g.pending[0].continuation
+    await say(g)  # the question never came; the user speaks again
+    assert sink.kinds() == ["heard", "call", "turn_done", "turn_done"]  # the owed reply ended unanswered
+    await g.receive(WORDS("红色那个"))
+    await g.receive(call("steer", {"text": "red"}, call_id="c2"))
+    assert sink.kinds()[-2:] == ["heard", "call"]
+    await g.close()
+
+
+async def test_calls_with_no_id_are_not_taken_for_one_sent_twice():
+    g, sink = backend()
+    await say(g)
+    await g.receive(WORDS("wait"))
+    await g.receive(call("pause", call_id=""))
+    await g.receive(call("stop", call_id=""))
+    assert sink.kinds() == ["heard", "call", "call"]  # both reach LiveVoice, which answers the second (ONE_CALL)
 
 
 async def test_the_task_state_picks_tools_and_rules_before_a_sentence():
@@ -178,7 +209,7 @@ async def test_respond_lets_the_model_speak_once_more_for_the_same_sentence():
     assert sink.sent[-1]["toolResponse"]["functionResponses"][0]["scheduling"] == "WHEN_IDLE"
     await g.receive(DONE)
     assert len(g.pending) == 1 and g.pending[0].continuation
-    await g.receive(call("steer", {"text": "y"}, call_id="c2"))  # a continuation's call is not held
+    await g.receive(call("steer", {"text": "y"}, call_id="c2"))  # held? no: the owed reply's call goes on  # a continuation's call is not held
     await g.receive(DONE)
     assert sink.kinds() == ["heard", "call", "turn_done", "call", "turn_done"]
 

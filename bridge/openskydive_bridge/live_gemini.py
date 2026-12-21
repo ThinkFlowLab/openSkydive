@@ -48,6 +48,7 @@ COMPRESS_AT, COMPRESS_TO = 8000, 5000
 # A call that came before its sentence's transcript waits this long after the reply ended for it (it came 30-250 ms
 # after the sentence's end in 30 of 30 measured sentences, always before the call).
 WORDS_WAIT_S = 1.5
+CONTINUATION_WAIT_S = 4.0  # the question after ``respond`` came about 0.7 s after the tool result (measured)
 KEEP_ALIVE_S = 60.0  # the server closes a connection idle for 120 s
 RENEW_AFTER_S = 50 * 60.0  # a connection gets goAway at about 57 minutes
 MAX_FRAME_BYTES = 192 * 1024
@@ -112,8 +113,10 @@ class Sentence:
     audio_started: bool = False
     held: LiveEvent | None = None  # its one call, waiting for the transcript
     ended: bool = False  # the reply ended while the call waited for the transcript
+    gave_up: bool = False  # its words did not come in time: late ones are dropped
     continue_after: bool = False  # the model is to say something after the tool result (``respond``)
     continuation: bool = False  # that reply: it has no words of its own
+    started: bool = False  # something of its reply came (audio, words, a call)
     call_ids: set[str] = field(default_factory=set)
 
 
@@ -141,8 +144,8 @@ class GeminiLive(TaskRules):
         self._reader: asyncio.Task | None = None
         self._on_event: OnEvent | None = None
         self.pending: deque[Sentence] = deque()
-        self._early: list[str] = []  # transcript pieces that came while the sentence was still being said
         self._waiting: asyncio.Task | None = None
+        self._continuing: asyncio.Task | None = None
         self._configured = None
         self.speaking = self.has_audio = self.sent_frame = False
         self._told_progress = self._told_question = ""
@@ -197,6 +200,9 @@ class GeminiLive(TaskRules):
         """One server message. Every reply ends with ``turnComplete``, a cut one too (``interrupted`` comes first)."""
         content = message.get("serverContent") or {}
         turn = self.pending[0] if self.pending else None
+        if turn is not None and (message.get("toolCall") or content.get("modelTurn") or content.get("outputTranscription")
+                                 or content.get("turnComplete") or content.get("interrupted")):
+            turn.started = True
         if (message.get("voiceActivity") or {}).get("type") == "ACTIVITY_END":
             await self._emit(LiveEvent("progress", text="committed"))
         if (content.get("inputTranscription") or {}).get("text"):
@@ -233,12 +239,10 @@ class GeminiLive(TaskRules):
         is being said, it waits for the sentence's end. Passed on only for the oldest unanswered sentence (``heard``
         is always that one's in LiveVoice), the rest once the sentences before them are answered."""
         await self._emit(LiveEvent("progress", text="hearing"))
-        if self.speaking:  # a late piece of an ended sentence still without words, or the one being said
-            target = next((t for t in reversed(self.pending) if not t.continuation and not t.heard), None)
-        else:
-            target = next((t for t in reversed(self.pending) if not t.continuation), None)
-        if target is None:
-            self._early.append(text)
+        # Gemini transcribes a sentence only once its end is sent (measured): words that belong to no sentence that
+        # ended and is still owed its reply are a given-up sentence's late words, and never join the next one.
+        target = next((t for t in reversed(self.pending) if not t.continuation and not t.gave_up), None)
+        if target is None or (self.speaking and target.heard):
             return
         target.words.append(text)
         target.heard = True
@@ -259,7 +263,7 @@ class GeminiLive(TaskRules):
         if turn is None:  # no sentence is owed a reply: LiveVoice drops it and answers it
             await self._emit(call)
             return
-        if call.call_id in turn.call_ids:
+        if call.call_id and call.call_id in turn.call_ids:
             return  # a call sent twice gets one result
         turn.call_ids.add(call.call_id)
         if turn.held is not None:
@@ -284,6 +288,7 @@ class GeminiLive(TaskRules):
     async def _give_up_on_words(self, turn: Sentence) -> None:
         await asyncio.sleep(WORDS_WAIT_S)
         if turn.ended and turn in self.pending:
+            turn.gave_up = True
             await self._end(turn)  # with no words LiveVoice refuses the call as unheard
 
     async def _end(self, turn: Sentence) -> None:
@@ -297,19 +302,40 @@ class GeminiLive(TaskRules):
             if not following.interrupted:
                 await self._pass_on(following)
         if turn.continue_after and not turn.interrupted and not self.speaking and self._on_event is not None:
-            self.pending.append(Sentence(heard=True, continuation=True))
+            self._expect_continuation()
+
+    def _expect_continuation(self) -> None:
+        """The reply the model owes after ``respond``. It is not sure to come: if nothing of it has come when the user
+        speaks again, or within CONTINUATION_WAIT_S, it ends unanswered, so the next sentence's reply is not taken
+        for it."""
+        turn = Sentence(heard=True, continuation=True)
+        self.pending.append(turn)
+        if self._continuing is not None:
+            self._continuing.cancel()
+        self._continuing = asyncio.create_task(self._end_unanswered(turn, CONTINUATION_WAIT_S))
+
+    async def _end_unanswered(self, turn: Sentence, after: float) -> None:
+        await asyncio.sleep(after)
+        if turn in self.pending and not turn.started:
+            await self._end(turn)
 
     async def _send(self, message: dict) -> None:
         if self._ws is not None:
             await self._ws.send(json.dumps(message))
 
     async def speech_start(self) -> None:
+        # A reply owed after ``respond`` that has not begun ends unanswered: the new activity's reply is not it.
+        while self.pending and self.pending[-1].continuation and not self.pending[-1].started:
+            stale = self.pending[-1]
+            if stale is self.pending[0]:
+                await self._end(stale)
+            else:
+                self.pending.pop()
         # The new activity cuts the reply in progress on the server; here its late audio and calls are dropped.
         if self.pending and not self.pending[-1].interrupted:
             self.pending[-1].interrupted = True
         await self._refresh_state()
         await self._refresh_notes()
-        self._early = []
         self.sent_frame = self.has_audio = False
         self.speaking = True
         await self._send({"realtimeInput": {"activityStart": {}}})
@@ -335,12 +361,8 @@ class GeminiLive(TaskRules):
         if not self.has_audio:
             raise ValueError("Gemini requires speech")
         self.has_audio = False
-        sentence = Sentence(words=self._early, heard=bool(self._early))
-        self._early = []
-        self.pending.append(sentence)
+        self.pending.append(Sentence())
         await self._send({"realtimeInput": {"activityEnd": {}}})
-        if sentence is self.pending[0] and sentence.words:
-            await self._pass_on(sentence)
 
     async def note(self, text: str) -> None:
         await self._send({"clientContent": {"turns": [{"role": "user", "parts": [{"text": text}]}], "turnComplete": False}})
@@ -395,7 +417,7 @@ class GeminiLive(TaskRules):
         if turn is not None:
             turn.continue_after = True
         elif not self.speaking:
-            self.pending.append(Sentence(heard=True, continuation=True))
+            self._expect_continuation()
 
     def interrupt_playback(self) -> None:
         """Stop an audible reply at local speech onset, even if the new words stay on this machine: its late audio
@@ -409,10 +431,10 @@ class GeminiLive(TaskRules):
         self._on_event = None
         self.pending.clear()
         self.speaking = self.has_audio = False
-        for task in (self._reader, self._waiting):
+        for task in (self._reader, self._waiting, self._continuing):
             if task is not None and task is not asyncio.current_task():
                 task.cancel()
-        self._reader = self._waiting = None
+        self._reader = self._waiting = self._continuing = None
         if ws is not None:
             try:
                 await asyncio.wait_for(ws.close(), 5)
