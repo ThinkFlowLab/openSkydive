@@ -612,6 +612,9 @@ class Session:
             self._hands_off.started()
         self._run = run
         self._authorize = authorize
+        if self.live is not None and self.live.held_at_start(asked_for):  # as typed or said, before any preamble
+            # The user said pause or stop to this voice request before it began: it begins held (2026-12-21).
+            self._voice_hands().pause()
         run.say("thinking")
         if self._task_model is not None and self._driver is None:
             model, brain = self._task_model

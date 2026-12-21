@@ -597,6 +597,10 @@ class LiveVoice:
         # The queue waits behind a request that has not begun (not behind a running task): only then may
         # ``_start_queue_head`` start it; once a task begins (``forget``) the queue is that task's, for ``task_ended``.
         self._behind_start = False
+        self._started_words = ""
+        # A request on its way to start when the user said pause or stop: its task is held the moment it begins
+        # (``held_at_start``), as (its words, when).
+        self._hold_start: tuple[str, float] | None = None
         self._stop_said = 0  # the last ended sentence that said, or may have said, pause or stop (``_stopped``)
         self._last_ended_n = 0
         self._on_epoch = 0  # counts the times voice was turned on or off: a connection begun before is not kept
@@ -945,6 +949,7 @@ class LiveVoice:
 
     async def turn_off(self, reason: str = "") -> None:
         self.on = False
+        self._deferred.clear()  # a request waiting for the next sentence: nobody will say it now
         if self._preview_spotting or (self._turn is not None and self._turn.spotting):
             self._spotter = None  # an unfinished decoder may still be processing the first block
         self._preview_words = ""
@@ -991,7 +996,7 @@ class LiveVoice:
         """A new task in the user's words goes to the app; one sent to start counts as starting until it begins."""
         self._emit(Event("voice_request", {"text": words, "heard": heard, "submit": submit}))
         if submit:
-            self._started_at = self._clock()
+            self._started_at, self._started_words = self._clock(), words
 
     def _starting(self) -> bool:
         """Whether a request was sent to start and its task has not begun yet (the app starts it on its own time);
@@ -1003,6 +1008,7 @@ class LiveVoice:
         """Nothing runs or starts, yet a request is queued (the one before it never began: the app refused it, the
         user edited it): the head starts now, so a newer request waits behind it, in the order said (review of
         bc724b2e). Whether one was started."""
+        # (the hold for a request already on its way is kept by ``_drop_waiting``)
         if (not self._queued or not self._behind_start or self._deferred or not self.on or self._hands.running()
                 or self._starting()):
             return False  # a waiting request (``_deferred``) was said before what is queued: it goes first
@@ -1015,6 +1021,8 @@ class LiveVoice:
     def _drop_waiting(self) -> None:
         """A pause or stop said while no task runs: queued requests go, with the user told (review of bc724b2e: one
         queued behind a request still starting started after the "停")."""
+        if self._starting():  # already sent to the app: it may still begin, and is held when it does
+            self._hold_start = (self._started_words, self._clock())
         self._started_at = None
         if self._queued:
             for text in self._queued:
@@ -1022,6 +1030,14 @@ class LiveVoice:
                                                   "note": STOPPED_AFTER}))
             self._queued.clear()
             self._say_queue()
+
+    def held_at_start(self, request: str) -> bool:
+        """A task begins (Session): whether it is the voice request the user said pause or stop to before it began,
+        so it starts held. Only that request, and only within ``START_WAIT_S`` of the words: a task the user starts
+        themselves is theirs."""
+        hold, self._hold_start = self._hold_start, None
+        return (hold is not None and request.strip() == hold[0].strip()
+                and self._clock() - hold[1] < START_WAIT_S)
 
     def cancel_queue(self) -> None:
         """The cancel button by the queued request (``voice_queue_cancel``): nothing waits any more."""

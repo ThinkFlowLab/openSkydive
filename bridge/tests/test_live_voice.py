@@ -2169,3 +2169,50 @@ async def test_a_queue_behind_a_running_task_is_not_started_by_a_sentence_end():
     assert not app.of("voice_request")
     app.session._run.ended = False
     await app.session.close()
+
+
+# A stop or pause said while a voice request is on its way to start (sent to the app, not begun) is honoured: the task
+# is held the moment it begins (2026-12-21). A different task the user starts themselves is not held.
+@pytest.mark.parametrize("said, model_call", [("停", "pause"), ("取消", "stop")])
+async def test_a_stop_said_while_a_request_is_starting_holds_its_task_when_it_begins(said, model_call):
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = App(agent)
+    await app.voice_on()
+    await app.speak("帮我导出这份报告")
+    await app.backend.says(call("start_task", text="导出报告"), LiveEvent("turn_done"))
+    assert app.of("voice_request")[-1].fields["text"] == "帮我导出这份报告"
+    await app.speak(said)
+    await app.backend.says(call(model_call), LiveEvent("turn_done"))
+    await app.send("start", task="t1", text="帮我导出这份报告", mode="act")  # the app begins it now
+    assert app.session._arbiter.paused and app.session._arbiter.holder == "voice"
+    await app.session.close()
+
+
+async def test_a_task_the_user_starts_themselves_after_the_stop_is_not_held():
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = App(agent)
+    await app.voice_on()
+    await app.speak("帮我导出这份报告")
+    await app.backend.says(call("start_task", text="导出报告"), LiveEvent("turn_done"))
+    await app.speak("停")
+    await app.backend.says(call("pause"), LiveEvent("turn_done"))
+    await app.start()  # typed: "Export this report"
+    assert not app.session._arbiter.paused
+    await app.session.close()
+
+
+async def test_turning_voice_off_drops_a_request_waiting_for_the_next_sentence():
+    app = App()
+    await app.voice_on()
+    await app.speak("帮我打开备忘录新建一个笔记")
+    await app.live.speech_start()
+    await app.live.audio(b"\0" * 3200)
+    await app.backend.says(call("start_task", text="打开备忘录"), LiveEvent("turn_done"))
+    assert app.live._deferred
+    await app.live.turn_off()
+    assert not app.live._deferred
+    await app.voice_on()
+    await app.speak("写上明天开会")
+    await app.backend.says(LiveEvent("turn_done"))
+    assert not app.of("voice_request")
+    await app.session.close()
