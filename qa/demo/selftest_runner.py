@@ -249,7 +249,7 @@ def proxy():
             chunks = [{**answer, "choices": [{"delta": {"content": "hi", "tool_calls": [
                           {"index": 0, "function": {"name": "run_plan", "arguments": ""}}]}}]},
                       {**answer, "choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": "{}"}}]}}]},
-                      {**answer, "choices": [{"delta": {}}], "usage": {"prompt_tokens": 1000, "completion_tokens": 5,
+                      {**answer, "id": "gen-1", "choices": [{"delta": {}}], "usage": {"prompt_tokens": 1000, "completion_tokens": 5,
                                                                       "prompt_tokens_details": {"cached_tokens": 800,
                                                                                                 "cache_write_tokens": 150}}}]
             data = b"".join(b"data: " + json.dumps(c).encode() + b"\n\n" for c in chunks) + b"data: [DONE]\n\n"
@@ -275,8 +275,11 @@ def proxy():
             def call(model):
                 req = urllib.request.Request(f"http://127.0.0.1:{port}/api/v1/chat/completions", method="POST",
                                              data=json.dumps({"model": model, "stream": True, "messages": [
+                                                 {"role": "system", "content": "be brief"},
                                                  {"role": "user", "content": [{"type": "text", "text": "hi",
-                                                  "cache_control": {"type": "ephemeral"}}]}]}).encode(),
+                                                  "cache_control": {"type": "ephemeral"}},
+                                                  {"type": "image_url", "image_url": {"url": "data:image/png;base64,QUJD"}}]}],
+                                                 "tools": [{"type": "function", "function": {"name": "run_plan"}}]}).encode(),
                                              headers={"Content-Type": "application/json", "Authorization": "Bearer x"})
                 try:
                     with urllib.request.urlopen(req, timeout=10) as r:
@@ -297,7 +300,13 @@ def proxy():
                   and rec.get("cache_write") == 150 and rec.get("marks") == 1,
                   "proxy: logs the answering model, the upstream, the cache marks sent and the cache read and written",
                   str(rec))
-            check("Bearer" not in log.read_text(), "proxy: the key is not logged")
+            check(rec.get("gen_id") == "gen-1", "proxy: logs the generation id, for OpenRouter's generation stats",
+                  str(rec.get("gen_id")))
+            check(rec.get("shape") == {"messages": 2, "images": 1, "image_chars": 4, "text_chars": 10, "longest_text": 8,
+                                       "tools": 1, "tool_chars": 54, "reasoning": None},
+                  "proxy: logs the request's make-up (sizes only, no text)", str(rec.get("shape")))
+            check("Bearer" not in log.read_text() and "be brief" not in log.read_text(),
+                  "proxy: neither the key nor the request's words are logged")
 
             t1 = time.time(); answer["model"] = "anthropic/claude-sonnet-5.5"
             call(want); time.sleep(0.3)

@@ -20,6 +20,8 @@ stream, req_bytes, status, usage, chars) plus:
   cache_write  usage.prompt_tokens_details.cache_write_tokens (None when the response does not say)
   marks        how many cache_control marks the request carried (the body itself is not stored)
   tools        the names of the tools the model called in this response (computer_use, run_plan, locate, ...)
+  gen_id       OpenRouter's generation id: GET /api/v1/generation?id=... gives the upstream and its own timings
+  shape        the request's make-up in sizes only (messages, pictures, text and tool characters, reasoning setting)
 Headers (the key included) pass through and are never logged; request bodies are not stored.
 """
 from __future__ import annotations
@@ -44,8 +46,40 @@ def cache_marks(value) -> int:
     return 0
 
 
+def shape(req) -> dict:
+    """The request's make-up in sizes only (no words): messages, pictures and their base64 characters, text characters
+    and the longest single text (usually the app's element tree), tools and their schema's characters, and the
+    reasoning setting sent, if any."""
+    out = dict(messages=0, images=0, image_chars=0, text_chars=0, longest_text=0, tools=0, tool_chars=0, reasoning=None)
+    if not isinstance(req, dict):
+        return out
+
+    def text(s: str) -> None:
+        out["text_chars"] += len(s); out["longest_text"] = max(out["longest_text"], len(s))
+
+    for m in req.get("messages") or []:
+        out["messages"] += 1
+        content = m.get("content") if isinstance(m, dict) else None
+        if isinstance(content, str):
+            text(content)
+        for part in content if isinstance(content, list) else []:
+            if not isinstance(part, dict):
+                continue
+            if part.get("type") == "text" and isinstance(part.get("text"), str):
+                text(part["text"])
+            url = (part.get("image_url") or {}).get("url") if part.get("type") == "image_url" else None
+            if isinstance(url, str):
+                out["images"] += 1; out["image_chars"] += len(url.partition("base64,")[2] or url)
+        for tc in (m.get("tool_calls") or []) if isinstance(m, dict) else []:
+            text(json.dumps(tc))
+    tools = req.get("tools") or []
+    out.update(tools=len(tools), tool_chars=sum(len(json.dumps(t)) for t in tools),
+               reasoning=req.get("reasoning") or req.get("reasoning_effort"))
+    return out
+
+
 def summarize(body: bytes, ctype: str) -> dict:
-    out, kinds, usage, model, served, tools = {}, {}, None, None, None, []
+    out, kinds, usage, model, served, tools, gen = {}, {}, None, None, None, [], None
     try:
         if "event-stream" in ctype:
             events = []
@@ -57,6 +91,7 @@ def summarize(body: bytes, ctype: str) -> dict:
             events = [json.loads(body)]
         for e in events:
             model = e.get("model") or model
+            gen = e.get("id") or gen
             served = e.get("provider") or served
             usage = e.get("usage") or usage
             for ch in e.get("choices") or []:
@@ -72,7 +107,7 @@ def summarize(body: bytes, ctype: str) -> dict:
         out["parse_error"] = repr(ex)[:200]
     details = (usage or {}).get("prompt_tokens_details") or {}
     out.update(chars=kinds, usage=usage, resp_model=model, served_by=served, cached=details.get("cached_tokens"),
-               cache_write=details.get("cache_write_tokens"), tools=tools)
+               cache_write=details.get("cache_write_tokens"), tools=tools, gen_id=gen)
     return out
 
 
@@ -91,7 +126,7 @@ def handler(want: str, pin: str | None, log: str, *, tape=None):
             try: req = json.loads(body)
             except ValueError: req = {}
             rec = dict(start=t0, path=self.path, model=req.get("model"), stream=bool(req.get("stream")),
-                       tag=self.headers.get("x-bench-tag"), marks=cache_marks(req))
+                       tag=self.headers.get("x-bench-tag"), marks=cache_marks(req), shape=shape(req))
             if isinstance(req, dict) and req.get("model") != want:
                 msg = json.dumps({"error": {"message": f"demo proxy: model {req.get('model')!r} is not {want!r}"}}).encode()
                 self.send_response(400); self.send_header("Content-Type", "application/json")
