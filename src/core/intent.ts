@@ -1,5 +1,5 @@
 import type { AskPart, Chosen } from "./overlayState";
-import type { Mode, VoiceProvider } from "./protocol";
+import type { OverlayMode, VoiceProvider } from "./protocol";
 
 /** The Settings panes the overlay opens. */
 export type Pane = "history" | "models" | "privacy";
@@ -24,7 +24,7 @@ export type Intent =
   | { type: "toggleLiveVoice"; provider?: VoiceProvider; continuous?: boolean; screen?: boolean; screenIdle?: boolean }
   /** Drops the request cloud voice has queued to start when the task ends. */
   | { type: "cancelVoiceQueue" }
-  | { type: "setMode"; mode: Mode }
+  | { type: "setMode"; mode: OverlayMode }
   | { type: "answer"; allow: boolean }
   /** The panel drew the open question's picture (`shown`), or could not. */
   | { type: "picture"; id: string; shown: boolean }

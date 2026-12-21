@@ -1,4 +1,4 @@
-import { isPreviewDataUrl, isScreenText, isTarget, type AgentEvent, type Mode, type SteerState, type VoiceProvider } from "./protocol";
+import { isPreviewDataUrl, isScreenText, isTarget, type AgentEvent, type OverlayMode, type SteerState, type VoiceProvider } from "./protocol";
 import type { Settings } from "../settings/api";
 
 export type Phase =
@@ -59,8 +59,11 @@ export type Sharing = { kind: "all" } | { kind: "app"; app: string } | { kind: "
 /** What the overlay starts with: the stored settings, or its own defaults in the browser preview, which has none. */
 export function preferencesIn(
   settings: (Pick<Settings, "micOn" | "defaultView" | "privateMode" | "privateApp"> & Partial<Pick<Settings, "voiceApprovals">>) | null,
+  /** Settings had the old "Work in the background" switch on: the overlay starts in Background mode, this once. */
+  startInBackground = false,
 ): Preferences {
-  return settings === null ? {} : { micOn: settings.micOn, ...chosenIn(settings) };
+  const mode: Preferences = startInBackground ? { mode: "background" } : {};
+  return settings === null ? mode : { micOn: settings.micOn, ...chosenIn(settings), ...mode };
 }
 
 /** The overlay's part of the settings, which can change while it is open. */
@@ -139,7 +142,7 @@ export const asksWithPicture = (state: OverlayState): boolean =>
 
 export interface OverlayState {
   phase: Phase;
-  mode: Mode;
+  mode: OverlayMode;
   micOn: boolean;
   /**
    * The Settings switch "Approve confirmations by voice": a spoken yes or no through Qwen cloud voice may answer the
@@ -237,7 +240,7 @@ export type UiAction =
   | { type: "ui/openingVoice"; provider: VoiceProvider | null }
   /** Text put in the input box for the person to run: a spoken task that cloud voice did not run by itself. */
   | { type: "ui/draft"; text: string }
-  | { type: "ui/setMode"; mode: Mode }
+  | { type: "ui/setMode"; mode: OverlayMode }
   | { type: "ui/answer"; allow: boolean }
   /** The panel drew the question's picture, or could not. */
   | { type: "ui/pictureShown"; id: string }

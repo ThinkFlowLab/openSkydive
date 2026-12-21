@@ -346,7 +346,7 @@ class Authorizer:
     - Global input the gate did not see, found afterwards in a step's receipt, makes every later
       input step count as taking over.
 
-    Showing the app the task acts on (``show``; off when the person chose to let the agent work in the background):
+    Showing the app the task acts on (``show``; off in the overlay's Background mode, where the agent works without it):
 
     - Just before a step that binds an app runs (``computer.app(...)``, after the gate, any question and your hands),
       that app is brought forward, so you can see the agent work: on the task's first app, and again each time

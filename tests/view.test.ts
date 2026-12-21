@@ -85,11 +85,18 @@ describe("prompt", () => {
   it("marks the current mode and offers the others", () => {
     expect(button("Act").getAttribute("aria-pressed")).toBe("true");
     button("Guide").click();
-    expect(intents).toEqual([{ type: "setMode", mode: "guide" }]);
+    button("Background").click();
+    expect(intents).toEqual([{ type: "setMode", mode: "guide" }, { type: "setMode", mode: "background" }]);
+  });
+
+  it("offers the modes in order: Act, Background, Dry run, Guide", () => {
+    const modes = root.querySelectorAll("[aria-label=Mode] button");
+    expect([...modes].map((b) => b.firstChild?.textContent?.trim())).toEqual(["Act", "Background", "Dry run", "Guide"]);
   });
 
   it.each([
-    ["act", "It clicks and types for you."],
+    ["act", "It clicks and types for you, with the app in front."],
+    ["background", "It clicks and types for you, without bringing the app to the front."],
     ["dry", "It plans every step and shows them, but touches nothing."],
     ["guide", "It points at where to click, and you do the clicking."],
   ] as const)("explains %s mode under the mode buttons", (mode, hint) => {
@@ -460,6 +467,7 @@ describe("shortcut hints", () => {
   it("shows the mode and microphone keys while the panel takes a request", () => {
     show(state([{ type: "ui/open" }]));
     expect([hint("Act"), hint("Dry run"), hint("Guide")]).toEqual(["⌘1", "⌘2", "⌘3"]);
+    expect(hint("Background")).toBe("");
     expect(hint("Microphone")).toBe("⌘D");
   });
 

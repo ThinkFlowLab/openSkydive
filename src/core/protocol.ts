@@ -7,7 +7,17 @@
 /** What the overlay turned cloud voice off for: its switch, the overlay closing, Private mode, or going away. */
 export type VoiceOffWhy = "switch" | "overlay_closed" | "private" | "closing";
 
+/** The agent's mode, as the bridge takes it. */
 export type Mode = "act" | "dry" | "guide";
+/**
+ * The overlay's mode picker. Background is Act in every way (the same gate, questions and pause on your input), except
+ * that the app a task acts on is not brought to the front: on the wire it is `mode: "act"` with `background: true`.
+ */
+export type OverlayMode = "act" | "background" | "dry" | "guide";
+
+/** The mode fields a start, drive or set_mode carries for the overlay's mode. */
+export const agentMode = (mode: OverlayMode): { mode: Mode; background?: true } =>
+  mode === "background" ? { mode: "act", background: true } : { mode };
 const VOICE_PROVIDERS = ["gemini", "qwen", "openai", "gpt-live"] as const;
 export type VoiceProvider = (typeof VOICE_PROVIDERS)[number];
 /** The full voice ears: start, steer, pause and stop by voice, voice approvals and pictures. Not the GPT-Live preview. */
@@ -115,8 +125,8 @@ export const OVERLAY_UI: UiFeature[] = ["confirm_picture"];
 
 /** `remote` on a start or drive: the id of the other agent's request it takes up. The core takes it off. */
 export type AgentCommand =
-  | { type: "start"; task: string; text: string; mode: Mode; ui: UiFeature[]; remote?: string }
-  | { type: "drive"; task: string; text: string; mode: Mode; remote?: string }
+  | { type: "start"; task: string; text: string; mode: Mode; background?: boolean; ui: UiFeature[]; remote?: string }
+  | { type: "drive"; task: string; text: string; mode: Mode; background?: boolean; remote?: string }
   | {
       type: "follow_up";
       task: string;
@@ -132,7 +142,7 @@ export type AgentCommand =
   | { type: "pause"; task: string }
   | { type: "resume"; task: string }
   | { type: "answer"; task: string; id: string; allow: boolean }
-  | { type: "set_mode"; mode: Mode }
+  | { type: "set_mode"; mode: Mode; background?: boolean }
   | { type: "keys_ready"; task: string }
   /** The core's answer to a `hands` busy: ok once the bar lets clicks through and Esc stops the task. */
   | { type: "hands_ready"; task: string; agreement: string; ok: boolean }

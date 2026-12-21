@@ -60,8 +60,8 @@ class Overlay:
     async def send(self, kind, **fields):
         await self.session.handle(command(kind, **fields))
 
-    async def start(self, mode="act", task="t1"):
-        await self.send("start", task=task, text="Export this report", mode=mode)
+    async def start(self, mode="act", task="t1", **fields):
+        await self.send("start", task=task, text="Export this report", mode=mode, **fields)
 
     def of(self, kind):
         return [e for e in self.events if e.type == kind]

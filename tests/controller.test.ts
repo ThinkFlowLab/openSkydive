@@ -72,6 +72,15 @@ describe("Controller", () => {
     expect(last().phase).toBe("thinking");
   });
 
+  it("starts a task in Background mode as Act that leaves the app where it is", () => {
+    controller.handle({ type: "open" });
+    controller.handle({ type: "setMode", mode: "background" });
+    controller.handle({ type: "submit", text: "Export this report" });
+    expect(transport.sent).toEqual([
+      { type: "start", task: "t1", text: "Export this report", mode: "act", background: true, ui: ["confirm_picture"] },
+    ]);
+  });
+
   it("starts a task another agent drives, in the chosen mode, as a drive command", () => {
     controller.handle({ type: "open" });
     controller.handle({ type: "setMode", mode: "guide" });
@@ -273,6 +282,20 @@ describe("Controller", () => {
       { type: "set_mode", mode: "guide" },
       { type: "follow_up", task: "t1", text: "How do I export?", previous_request: "Export this report", previous_summary: "ok", ui: ["confirm_picture"] },
     ]);
+  });
+
+  it("tells the agent Background before a follow-up, and Act again after it", () => {
+    start();
+    transport.deliver({ type: "done", task: "t1", summary: "ok", steps: 1 });
+    controller.handle({ type: "open" });
+    controller.handle({ type: "setMode", mode: "background" });
+    controller.handle({ type: "submit", text: "Now email it" });
+    expect(transport.sent.at(-2)).toEqual({ type: "set_mode", mode: "act", background: true });
+    transport.deliver({ type: "done", task: "t1", summary: "ok", steps: 1 });
+    controller.handle({ type: "open" });
+    controller.handle({ type: "setMode", mode: "act" });
+    controller.handle({ type: "submit", text: "And print it" });
+    expect(transport.sent.at(-2)).toEqual({ type: "set_mode", mode: "act" });
   });
 
   it("sends no mode for a follow-up in the same mode", () => {
@@ -620,6 +643,15 @@ describe("cloud voice", () => {
     on();
     transport.deliver({ type: "voice_request", text: "Open the calculator", heard: "open the calculator", submit: true });
     expect(transport.sent.at(-1)).toEqual({ type: "start", task: "t1", text: "Open the calculator", mode: "act", ui: ["confirm_picture"] });
+  });
+
+  it("starts a spoken task in the mode the overlay has chosen, Background included", () => {
+    controller.handle({ type: "setMode", mode: "background" });
+    on();
+    transport.deliver({ type: "voice_request", text: "Open the calculator", heard: "open the calculator", submit: true });
+    expect(transport.sent.at(-1)).toEqual({
+      type: "start", task: "t1", text: "Open the calculator", mode: "act", background: true, ui: ["confirm_picture"],
+    });
   });
 
   it("starts no spoken task while one runs", () => {

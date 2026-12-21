@@ -138,9 +138,12 @@ class Session:
         self._screen = screen
         self._driving = driving
         self._foreground = foreground
-        self._show = show  # brings the app a task acts on forward; None when the agent works in the background
+        self._show = show  # brings the app a task acts on forward in Act mode; None in the demo
         self._driver: Driver | None = None
         self._mode = DEFAULT_MODE
+        # The overlay's Background mode: Act in every way (gate, questions, pause on your input), except that the app a
+        # task acts on is not brought forward. Sent with start, drive and set_mode; absent means Act shows the app.
+        self._background = False
         self._conversations: dict[str, str] = {}
         self._confirmations = Confirmations()
         self._arbiter = Arbiter(confirming=lambda: self._confirmations.waiting)
@@ -224,8 +227,12 @@ class Session:
         if self._driver is not None:
             await self._driver.close()
 
-    async def _start(self, command: Command) -> None:
+    def _take_mode(self, command: Command) -> None:
         self._mode = command.mode
+        self._background = command.fields.get("background") is True
+
+    async def _start(self, command: Command) -> None:
+        self._take_mode(command)
         self._conversations[command.task] = uuid4().hex
         self._asked_for = command.text  # as typed or said: once done, a sentence said while it ran may follow it
         await self._begin(command.task, self._scope.instructions(with_preamble(self._mode, _with_notes(command, command.text, self._scope))), self._agent, pictures=_shows_pictures(command))
@@ -278,7 +285,7 @@ class Session:
         if self._driving is None:
             self._emit(Event("failed", {"task": command.task, "reason": DRIVING_OFF, "detail": "nothing changed"}))
             return
-        self._mode = command.mode
+        self._take_mode(command)
         self._conversations[command.task] = uuid4().hex
         await self._begin(command.task, command.text, Driver(self._driving))
 
@@ -558,7 +565,7 @@ class Session:
         return voice_screen.picture_of_result(result) if self._may_show_idle() else None
 
     async def _set_mode(self, command: Command) -> None:
-        self._mode = command.mode
+        self._take_mode(command)
 
     async def _keys_ready(self, command: Command) -> None:
         if self._running() and self._run.task == command.task:
@@ -617,7 +624,8 @@ class Session:
             hands_off=self._hands_off,
             foreground=self._foreground,
             pictures=pictures,
-            show=self._show if self._mode == "act" else None,  # guiding or a dry run acts on no app
+            # Guiding or a dry run acts on no app; Background mode acts on it where it is.
+            show=self._show if self._mode == "act" and not self._background else None,
         )
         if self._hands_off is not None:
             self._hands_off.started()

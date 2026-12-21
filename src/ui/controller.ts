@@ -9,7 +9,7 @@ import {
   type OverlayState,
   type Preferences,
 } from "../core/overlayState";
-import { OVERLAY_UI, isVoiceEar, type AgentCommand, type Mode, type VoiceOffWhy } from "../core/protocol";
+import { OVERLAY_UI, agentMode, isVoiceEar, type AgentCommand, type OverlayMode, type VoiceOffWhy } from "../core/protocol";
 import type { AgentTransport } from "../transport/transport";
 import type { Intent, Pane } from "../core/intent";
 import { routeShortcut } from "../core/shortcutRouter";
@@ -36,7 +36,7 @@ export interface ControllerDeps {
 export class Controller {
   private state: OverlayState;
   /** The mode the agent was last given; a follow-up in another mode must say so first. */
-  private agentMode: Mode | null = null;
+  private agentMode: OverlayMode | null = null;
   private closingVoice = false;
   /** When the task shown last ended, while the bar still shows it fresh. */
   private endedAt: number | null = null;
@@ -180,11 +180,12 @@ export class Controller {
     if (this.state === before) return;
     // A request taken without a task is one Private mode held back until an app is picked.
     if (task === null) return this.deps.openPane("privacy");
-    if (followUp && mode !== this.agentMode) this.deps.transport.send({ type: "set_mode", mode });
+    // Background goes as Act that leaves the app where it is (`agentMode`): the bridge's gate and pauses are Act's.
+    if (followUp && mode !== this.agentMode) this.deps.transport.send({ type: "set_mode", ...agentMode(mode) });
     const asked = taken ? { remote } : {};
     this.deps.transport.send(
       driven
-        ? { type: "drive", task, text: request, mode, ...asked }
+        ? { type: "drive", task, text: request, ...agentMode(mode), ...asked }
         : followUp
           ? {
               type: "follow_up",
@@ -194,7 +195,7 @@ export class Controller {
               previous_summary: before.message,
               ui: [...OVERLAY_UI],
             }
-          : { type: "start", task, text: request, mode, ui: [...OVERLAY_UI], ...asked },
+          : { type: "start", task, text: request, ...agentMode(mode), ui: [...OVERLAY_UI], ...asked },
     );
     this.agentMode = mode;
   }
