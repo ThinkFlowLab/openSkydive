@@ -611,6 +611,7 @@ async def test_a_run_writes_its_timings_and_no_content(needs_computer_use, tmp_p
         "model_call_started", "model_call_ended", "run_ended",
     ]
     assert log[0]["query_len"] == len(task) and log[-1]["result"] == "answered"
+    assert log[0]["model"] == "m"  # the configured model, so a run says which brain it was
     assert [line["n"] for line in log if line["event"] == "model_call_ended"] == [1, 2]
     (plan,) = [line for line in log if line["event"] == "plan"]
     assert plan["steps"][0]["text_len"] == len(typed) and "execute_ms" in plan["steps"][0]

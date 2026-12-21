@@ -139,8 +139,8 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   setting off deletes the file. Quitting leaves it, with a token that no longer works.
   `OPENSKYDIVE_MCP_FILE` names another place for it. `live-voice-spend.jsonl` and, unless `OPENSKYDIVE_RUN_LOGS` names a
   folder, `runs` then go to the same folder as that file.
-- **Run logs** of the agent stay on your computer: one JSONL file per task, the latest 20, in the `runs` folder of
-  openSkydive's application data (`~/Library/Application Support/dev.thinkflowlab.openskydive/runs` on macOS). They hold timings and step kinds, not your task, window titles, trees or code; typed
+- **Run logs** of the agent stay on your computer: one JSONL file per task, kept 7 days (at most 2000), in the `runs` folder of
+  openSkydive's application data (`~/Library/Application Support/dev.thinkflowlab.openskydive/runs` on macOS). They hold timings, step kinds, the model's id, token counts and generation ids, not your task, window titles, trees or code; typed
   text only by its length. `OPENSKYDIVE_RUN_LOGS=off` turns them off, and a folder name there moves them.
 - **The driver's own log** is a second log, kept apart from the run logs, and it also stays on your computer. The
   computer-use driver writes one JSONL file per session to `.computer-use/logs` in your user folder

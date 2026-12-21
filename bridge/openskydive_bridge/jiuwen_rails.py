@@ -148,7 +148,8 @@ class TimingRail(AgentRail):
 
     async def after_model_call(self, ctx):
         log = self._log()
-        log.mark("model_call_ended", n=self._model_calls, ms=log.ms_since(self._model_started))
+        log.mark("model_call_ended", n=self._model_calls, ms=log.ms_since(self._model_started),
+                 **_usage(getattr(getattr(ctx, "inputs", None), "response", None)))
 
     async def before_tool_call(self, ctx):
         self._tool_started = self._log().now()
@@ -158,6 +159,27 @@ class TimingRail(AgentRail):
         name = getattr(ctx.inputs, "tool_name", "") or ""
         log.mark("tool_call", name=name, ms=log.ms_since(self._tool_started),
                  skipped=bool(ctx.extra.get("_skip_tool")))
+
+
+def _usage(reply) -> dict:
+    """What a model call's reply says about the call, no words: the model that answered, its provider when the
+    client keeps it, the generation id (OpenRouter's gen-..., to look the call up there) and the tokens."""
+    if reply is None:
+        return {}
+    fields = {}
+    for key, value in (("model", getattr(reply, "response_model", None)),
+                       ("provider", (getattr(reply, "provider_metadata", None) or {}).get("provider")),
+                       ("generation", getattr(reply, "response_id", None))):
+        if isinstance(value, str) and value:
+            fields[key] = value
+    usage = getattr(reply, "usage_metadata", None)
+    if usage is not None:
+        for key, name in (("prompt_tokens", "input_tokens"), ("completion_tokens", "output_tokens"),
+                          ("reasoning_tokens", "reasoning_tokens"), ("cached_tokens", "cache_tokens")):
+            value = getattr(usage, name, None)
+            if isinstance(value, int):
+                fields[key] = value
+    return fields
 
 
 class PictureRail(AgentRail):

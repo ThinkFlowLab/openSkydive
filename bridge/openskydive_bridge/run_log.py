@@ -1,4 +1,4 @@
-"""A local record of one run's timings: one JSONL file per run, only the latest few kept.
+"""A local record of one run's timings: one JSONL file per run, kept for seven days.
 
 Each line is one moment of the run: ``{"event": ..., "t_ms": <since the task came in>, ...}``.
 It is written for finding where a run's time went (preparing, the model, the driver, each step's
@@ -22,7 +22,8 @@ from typing import Callable, Mapping
 from .app_link import mcp_file
 
 VARIABLE = "OPENSKYDIVE_RUN_LOGS"
-KEEP = 20  # runs kept; the oldest go when a new one starts
+MAX_AGE = 7 * 24 * 3600  # seconds a run is kept; older ones go when a new one starts
+KEEP = 2000  # and at most this many runs, the oldest going first: a bound on the folder, not the usual limit
 SUFFIX = ".jsonl"
 # The name RunLog.start gives a run's file; only such files are ever removed from the folder.
 _RUN_NAME = re.compile(r"\d{8}-\d{6}-\d+-\d{6}" + re.escape(SUFFIX))
@@ -61,12 +62,13 @@ class RunLog:
         clock: Callable[[], float] = time.monotonic,
         now: Callable[[], float] = time.time,
     ) -> "RunLog":
-        """A new run's file in ``directory``, after removing the oldest so that ``keep`` remain with it."""
+        """A new run's file in ``directory``, after removing the runs older than ``MAX_AGE``, and the oldest
+        beyond ``keep`` with it."""
         if directory is None:
             return cls.off()
         try:
             directory.mkdir(parents=True, exist_ok=True)
-            _prune(directory, keep - 1)
+            _prune(directory, keep - 1, now() - MAX_AGE)
             stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(now()))
             path = directory / f"{stamp}-{os.getpid()}-{time.monotonic_ns() % 1_000_000:06d}{SUFFIX}"
             path.touch()
@@ -93,8 +95,9 @@ class RunLog:
             self.path = None
 
 
-def _prune(directory: Path, keep: int) -> None:
+def _prune(directory: Path, keep: int, oldest: float) -> None:
     runs = sorted((path for path in directory.glob("*" + SUFFIX) if _RUN_NAME.fullmatch(path.name)),
                   key=lambda path: (path.stat().st_mtime, path.name))
-    for path in runs[: max(0, len(runs) - keep)]:
-        path.unlink(missing_ok=True)
+    for n, path in enumerate(runs):
+        if n < len(runs) - keep or path.stat().st_mtime < oldest:
+            path.unlink(missing_ok=True)
