@@ -47,9 +47,14 @@ WORDS = lambda text: {"serverContent": {"inputTranscription": {"text": text}}}  
 DONE = {"serverContent": {"turnComplete": True}}
 
 
-async def say(g):
+SPEECH = {"voiceActivity": {"type": "ACTIVITY_START"}}  # the server found speech in the activity
+
+
+async def say(g, voiced=True):
     await g.speech_start()
     await g.audio(bytes(640))
+    if voiced:
+        await g.receive(SPEECH)
     await g.speech_end()
 
 
@@ -277,3 +282,38 @@ async def test_a_sentence_needs_speech_and_pictures_go_once_while_speaking():
     await g.frame(b"two")
     frames = [m for m in sink.sent if "video" in m.get("realtimeInput", {})]
     assert len(frames) == 1
+
+
+async def test_a_sentence_the_server_found_no_speech_in_ends_with_no_reply(monkeypatch):
+    # v8.1, 2026-12-21: such a sentence got nothing back; the ear waited 8 s, then closed, and the next one was lost.
+    monkeypatch.setattr(live_gemini, "UNHEARD_WAIT_S", 0.01)
+    g, sink = backend()
+    await say(g, voiced=False)
+    await asyncio.sleep(0.05)
+    assert sink.kinds() == ["turn_done"] and not g.pending
+
+
+async def test_a_sentence_with_speech_found_after_its_end_is_not_given_up(monkeypatch):
+    monkeypatch.setattr(live_gemini, "UNHEARD_WAIT_S", 0.05)
+    g, sink = backend()
+    await say(g, voiced=False)
+    await g.receive(SPEECH)  # late: all of it had not reached the server yet
+    await asyncio.sleep(0.1)
+    assert sink.kinds() == [] and len(g.pending) == 1
+    await g.receive(WORDS("继续"))
+    await g.receive(call("resume"))
+    await g.receive(DONE)
+    assert sink.kinds() == ["heard", "call", "turn_done"]
+
+
+async def test_an_unheard_sentence_behind_one_still_answered_ends_in_its_place(monkeypatch):
+    monkeypatch.setattr(live_gemini, "UNHEARD_WAIT_S", 0.01)
+    g, sink = backend()
+    await say(g)
+    await say(g, voiced=False)  # a noise, said before the first one's reply
+    await asyncio.sleep(0.05)
+    assert sink.kinds() == [] and len(g.pending) == 2
+    await g.receive(WORDS("打开计算器"))
+    await g.receive(call("start_task", {"text": "打开计算器"}))
+    await g.receive(DONE)  # the first one's reply: the unheard one ends right after it
+    assert sink.kinds() == ["heard", "call", "turn_done", "turn_done"] and not g.pending
