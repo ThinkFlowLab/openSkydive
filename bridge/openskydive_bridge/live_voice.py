@@ -518,6 +518,8 @@ class _Turn:
     answer_note: str = ""  # what came of the spoken answer to the question on screen (``_decide``)
     cut: bool = False  # a holding word was heard while it was said: the run was paused there and then
     intent: dict | None = None  # the ear's ``intent`` call for it: kind, evidence, ...
+    after: tuple[int, float] | None = None  # the sentence it began within ``JOIN_GAP_S`` of: (its n, its end)
+    joined: bool = False  # it was the rest of that sentence's request, and went with it (``_join``)
     no_speech: bool = False  # the ear said it found no speech in it (``progress`` "no_speech"): a noise
     handled: bool = False  # decided here (a control, or a backchannel / "继续" letting a soft hold go)
     began: float = 0.0  # this machine's clock at its speech start and end
@@ -715,6 +717,9 @@ class LiveVoice:
         self._began_words = ""  # the words of the task that began last (``held_at_start``)
         self._owed_pause: _Turn | None = None  # a sentence spoken over that delivered nothing (``_handled``)
         self._started_by: tuple[int, float, str, int] | None = None  # (turn, its end, the user's words, task epoch)
+        self._last_end: tuple[int, float] | None = None  # the last sentence's (n, end), for the next one to join
+        self._incomplete: set[int] = set()  # sentences the ear said were cut off mid-request (``complete`` false)
+        self._rest_on_start: tuple[str, str] | None = None  # (a request on its way, its whole words once it begins)
         # A request on its way to start when the user said pause or stop: its task is held the moment it begins
         # (``held_at_start``), or ends as stopped (a stop said), as (its words, when, PAUSE or STOP).
         self._hold_start: tuple[str, float, str] | None = None
@@ -1201,6 +1206,9 @@ class LiveVoice:
         begins held), STOP when they cancelled it (it ends as it begins), else None. Only that request, and only
         within ``START_WAIT_S`` of the words: a task the user starts themselves is theirs."""
         self._began_words = request.strip()  # which task runs: the rest of a sentence goes only to the one it began
+        rest, self._rest_on_start = self._rest_on_start, None
+        if rest is not None and rest[0].strip() == request.strip():
+            asyncio.get_running_loop().create_task(self._steer_rest(rest[1]))
         hold, self._hold_start = self._hold_start, None
         if hold is None or request.strip() != hold[0].strip() or self._clock() - hold[1] >= START_WAIT_S:
             return None
@@ -1295,16 +1303,9 @@ class LiveVoice:
         self._turns += 1
         self._before = self._turn  # a sentence still waiting for its reply: it decides again if this one is taken back
         self._turn = turn = _Turn(self._turns, task_epoch=self._task_epoch, began=self._clock())
-        if not (self._hands.paused() or self._hands.soft_held()):
-            self._retry_after = 0
-        else:
-            # A correction may still be under a soft hold when "禁止继续" arrives. "不要 ... 继续"
-            # can also be split in two. Remember what was pending at onset, even if its
-            # reply arrives before the second half ends. A disconnected turn may not be queued yet.
-            turn.unfinished_before = any(
-                prev is not None and prev.task_epoch == turn.task_epoch and not self._handled(prev)
-                for prev in (*self._pending, self._before)
-            )
+        last = self._last_end
+        if last is not None and last[0] == turn.n - 1 and turn.began - last[1] <= JOIN_GAP_S:
+            turn.after = last
         turn.held = self._hands.soft_hold()  # first, before anything is connected or sent
         asked = self._hands.question() if self.answers else None
         turn.question = asked[0] if asked else ""
@@ -1472,6 +1473,7 @@ class LiveVoice:
         self._last_speech = self._clock()
         turn = self._turn
         turn.ended = self._clock()
+        self._last_end = (turn.n, turn.ended)
         self._mark("live_speech_end", turn=turn.n)
         if turn.withheld:
             turn.spoken = True
@@ -1975,6 +1977,8 @@ class LiveVoice:
             turn = self._pending[0] if self.on and self._pending else None
             if turn is not None and turn.intent is None:
                 turn.intent = dict(event.args)
+                if event.args.get("complete") is False:
+                    self._incomplete = {n for n in self._incomplete if n >= turn.n - 2} | {turn.n}
             legacy = as_legacy(event.args)
             event = replace(event, name=legacy[0] if legacy else INTENT, args=legacy[1] if legacy else dict(event.args),
                             tool=INTENT)
@@ -2040,6 +2044,13 @@ class LiveVoice:
             self._emit(Event("voice_intent", {"intent": name, "text": heard, "heard": heard, "done": False,
                                               "note": NOT_CAUGHT}))
             await self._answer(event, f"not done: {NOT_CAUGHT}")
+            return
+        # The rest of a request the ear heard cut off: one request (``_join``). What the ear could not place (unclear,
+        # chat, no call) joins it at the end of the sentence (``_turn_done``).
+        if name in TAKES_TEXT and not rest and not carried and await self._join(turn, heard):
+            turn.intents.append(name)
+            turn.done.append(name)
+            await self._answer(event, "joined to the request said just before")
             return
         if ear is not None and name == STEER and not self._hands.running() and not carried:
             name = START_TASK  # a change with no task running is a new request (the table)
@@ -2271,6 +2282,11 @@ class LiveVoice:
             self._waiting.cancel()
         # Transcripts that come in pieces (Gemini, GPT-Live): the words decide once the reply is over.
         await self._decide(turn, " ".join(turn.heard), source="transcript")
+        heard = " ".join(turn.heard).strip()
+        kind = None if turn.intent is None else turn.intent.get("kind")
+        if (not turn.done and heard and (kind in ("unclear", "chat") if turn.intent is not None
+                                         else not turn.intents and not _backchannel(heard))):
+            await self._join(turn, heard)  # the rest of a request still in flight, whatever the ear made of it alone
         if turn.heard and turn.task_epoch == self._task_epoch:  # an ended task's words are not told again
             self._lines.append(" ".join(turn.heard))
         if self._vague is not None and turn.n > self._vague[0]:
@@ -2327,6 +2343,53 @@ class LiveVoice:
         self._mark("live_kept_held", turn=ended.n, undelivered=True)
         self._emit(Event("voice_intent", {"intent": PAUSE, "text": "", "heard": heard, "done": True, "note": note}))
         self._alert(f"{note}: \u201c{heard}\u201d" if heard else note)
+
+    def _join_target(self, turn: "_Turn") -> str | None:
+        """What the sentence is the rest of (RFC v2 step 5): begun within ``JOIN_GAP_S`` of the end of the one before,
+        whose request the ear heard cut off (``complete`` false) and is still in flight: "deferred" (it waits for this
+        sentence), "starting" (sent to the app, not begun) or "running" (it began, and is the task now). None
+        otherwise: a whole request said right after another is a request of its own."""
+        if (turn.after is None or turn.after[0] not in self._incomplete or turn.joined
+                or turn.task_epoch != self._task_epoch and not self._hands.running()):
+            return None
+        n = turn.after[0]
+        if any(d[0] == n and d[1] == self._task_epoch for d in self._deferred):
+            return "deferred"
+        by = self._started_by
+        if by is None or by[0] != n:
+            return None
+        if self._starting():
+            return "starting"
+        if (self._hands.running() and self._task_epoch == by[3] + 1
+                and self._began_words == self._started_words.strip()):
+            return "running"
+        return None
+
+    async def _join(self, turn: "_Turn", heard: str) -> bool:
+        """The sentence goes with the request it is the rest of, as one, in the user's words. Whether it did."""
+        target = self._join_target(turn)
+        if target is None or not heard:
+            return False
+        n = turn.after[0]
+        if target == "deferred":
+            i = next(i for i, d in enumerate(self._deferred) if d[0] == n and d[1] == self._task_epoch)
+            first_n, epoch, words, said = self._deferred[i]
+            words = whole(words, heard)
+            self._deferred[i] = (first_n, epoch, words, whole(said, heard))  # decided as this sentence ends
+        elif target == "starting":
+            words = whole(self._started_by[2], heard)
+            self._rest_on_start = (self._started_words, words)
+        else:
+            words = whole(self._started_by[2], heard)
+            await self._steer_rest(words)
+        turn.joined = turn.handled = True
+        self._mark("live_joined", turn=turn.n, to=n, target=target, gap_ms=round((turn.began - turn.after[1]) * 1000))
+        return True
+
+    async def _steer_rest(self, words: str) -> None:
+        """The whole of a request a breath split, to the task its first half began."""
+        done, note, _ = await self._apply(STEER, "", words, words, words)
+        self._emit(Event("voice_intent", {"intent": STEER, "text": words, "heard": words, "done": done, "note": note}))
 
     def _handled(self, turn: "_Turn") -> bool:
         """The one release rule (a customer's requirement, 2026-12-21): a sentence said while a task ran lets it go on
