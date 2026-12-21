@@ -127,9 +127,11 @@ type RecognitionClass = new () => Recognition;
 export class WebSpeechSource implements SpeechSource {
   private recognition: Recognition | null = null;
   private readonly Recognition: RecognitionClass | undefined;
+  private readonly language: string;
 
-  constructor(scope: Record<string, unknown> = window as unknown as Record<string, unknown>) {
+  constructor(scope: Record<string, unknown> = window as unknown as Record<string, unknown>, language = "") {
     this.Recognition = (scope["SpeechRecognition"] ?? scope["webkitSpeechRecognition"]) as RecognitionClass | undefined;
+    this.language = language;
   }
 
   get available(): boolean {
@@ -141,7 +143,7 @@ export class WebSpeechSource implements SpeechSource {
     const recognition = new this.Recognition();
     recognition.continuous = false;
     recognition.interimResults = true;
-    recognition.lang = navigator.language;
+    recognition.lang = this.language !== "" ? this.language : navigator.language;
     recognition.onresult = (event) => {
       let text = "";
       let final = false;
@@ -242,7 +244,7 @@ export class NativeSpeechSource implements SpeechSource, VoiceInfo {
 
 /** The listener for this platform: the app's own on macOS, the webview's elsewhere. */
 export async function speechSourceFor(platform: string, shell: VoiceShell | null, locale: string): Promise<SpeechSource & VoiceInfo> {
-  if (platform !== "mac" || shell === null) return new WebSpeechSource();
+  if (platform !== "mac" || shell === null) return new WebSpeechSource(undefined, locale);
   try {
     const status = (await shell.invoke("voice_status", { locale })) as VoiceStatus;
     return new NativeSpeechSource(shell, status, locale);

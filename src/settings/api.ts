@@ -16,6 +16,8 @@ export interface Settings {
   /** Where a task goes once it is sent: the steady pill, or the full panel. */
   defaultView: View;
   micOn: boolean;
+  /** The language speech recognition listens for, like de-DE; empty uses the system's language. */
+  speechLanguage: string;
   confirmRisky: boolean;
   confirmAll: boolean;
   /** Pause before a click or keystroke when you have just used the mouse or keyboard. */

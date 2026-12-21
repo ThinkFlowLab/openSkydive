@@ -171,6 +171,30 @@ describe("WebSpeechSource", () => {
     expect(new WebSpeechSource({}).available).toBe(false);
   });
 
+  it("listens in the language set in Settings, and in the system's language when none is set", async () => {
+    const { WebSpeechSource } = await import("../src/ui/voice");
+    let made: { lang: string } | null = null;
+    class Recognition {
+      continuous = true;
+      interimResults = false;
+      lang = "";
+      onresult: ((e: unknown) => void) | null = null;
+      onend = null;
+      constructor() {
+        made = this as never;
+      }
+      start() {}
+      stop() {}
+    }
+    const chosen = new WebSpeechSource({ webkitSpeechRecognition: Recognition }, "de-DE");
+    chosen.start(() => {});
+    expect(made!.lang).toBe("de-DE");
+    made = null;
+    const system = new WebSpeechSource({ webkitSpeechRecognition: Recognition });
+    system.start(() => {});
+    expect(made!.lang).toBe(navigator.language);
+  });
+
   it("joins the results into one line and reports when it is final", async () => {
     const { WebSpeechSource } = await import("../src/ui/voice");
     let instance: { onresult: (e: unknown) => void } | null = null;

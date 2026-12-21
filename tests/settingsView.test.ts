@@ -9,6 +9,7 @@ const DEFAULTS: Settings = {
   appearance: "pill",
   defaultView: "pill",
   micOn: true,
+  speechLanguage: "",
   confirmRisky: true,
   confirmAll: false,
   pauseOnInput: true,
@@ -523,6 +524,26 @@ describe("appearance", () => {
     change(box, false);
     await flush();
     expect(api.saved.at(-1)?.micOn).toBe(false);
+  });
+
+  it("saves the speech language as typed, trimmed", async () => {
+    await open("appearance");
+    const input = byLabel<HTMLInputElement>("Speech language");
+    expect(input.value).toBe("");
+    expect(text()).toContain("Empty: the system's language.");
+    change(input, " de-DE ");
+    await flush();
+    expect(api.saved.at(-1)?.speechLanguage).toBe("de-DE");
+  });
+
+  it("shows the saved speech language and saves empty back for the system's language", async () => {
+    api.settings = { ...structuredClone(DEFAULTS), speechLanguage: "de-DE" };
+    await open("appearance");
+    const input = byLabel<HTMLInputElement>("Speech language");
+    expect(input.value).toBe("de-DE");
+    change(input, "");
+    await flush();
+    expect(api.saved.at(-1)?.speechLanguage).toBe("");
   });
 
   it("greys out the mic switch, shown off, and says why when voice is not available", async () => {

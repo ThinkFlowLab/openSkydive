@@ -408,6 +408,10 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       }
       const micLabel = "Microphone on when the bar opens";
       into.append(voice ? toggle(micLabel, "micOn", "You can always type instead.", into) : unavailableToggle(micLabel, voiceUnavailable));
+      const speechLanguage = el("input", { type: "text", spellcheck: "false" });
+      speechLanguage.value = settings.speechLanguage;
+      speechLanguage.addEventListener("change", () => void save({ ...settings, speechLanguage: speechLanguage.value.trim() }, into));
+      into.append(field("Speech language", speechLanguage, "What speech recognition listens for, like de-DE. Empty: the system's language."));
       into.append(await startAtLoginRow(into));
     },
     async shortcuts(into) {
