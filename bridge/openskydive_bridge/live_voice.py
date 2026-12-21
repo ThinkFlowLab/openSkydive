@@ -759,6 +759,10 @@ class LiveVoice:
         # The user's Settings switch "Approve confirmations by voice", given with the overlay's voice switch:
         # with it the model gets the answer tool. Off here until the overlay says so (the Settings switch is on by default).
         self.answers = False
+        # A further check of a spoken answer before it goes to the card, or None (the default): risky cards will need
+        # the card's tail number said too (the number-check RFC, behind its own switch, off). Given the question's id
+        # and the user's quoted words; False keeps the card open.
+        self.answer_check: Callable[[str, str], bool] | None = None
 
     # --- on / off: only the session calls these, for the overlay's switch ------------------------------
     def select_provider(self, name: str) -> str:
@@ -1552,25 +1556,7 @@ class LiveVoice:
         # (``may_resume``) may still hold, never let go.
         if not words or turn.task_epoch != self._task_epoch or turn.withheld:
             return None
-        # An answer to the question on screen: from the cloud transcript, never this machine's recognizer alone (a
-        # yes allows a step); only with the user's switch on, for the question that was open when the sentence began.
-        quiet = turn.clear_frames is not None and turn.clear_frames < 2
-        if may_resume and source != "local" and self.answers and turn.question and ANSWER not in turn.intents:
-            allow = answer_of(words)
-            # A local transcript may veto a cloud approval, never grant permission by itself.
-            if allow and (quiet or (turn.local_words.strip() and answer_of(turn.local_words) is not True)):
-                allow = None
-            if allow is not None:
-                done, note = await self._answer_question(turn, allow)
-                turn.intents.append(ANSWER)
-                turn.answer_note = note
-                if done:
-                    turn.done.append(ANSWER)
-                self._mark("live_intent", intent=ANSWER, turn=turn.n, done=done, text_len=0, heard_len=len(words),
-                           words=source, **({} if done else {"why": why_not(note), **answer_shape(words)}))
-                self._emit(Event("voice_intent", {"intent": ANSWER, "text": "", "heard": words, "done": done,
-                                                  "note": note}))
-                return ANSWER
+        # An answer to the card on screen is the ear's (``_model_answer``), never the words alone (RFC v2).
         if (self._queued and source != "local" and CANCEL_NEXT not in turn.intents and may_resume
                 and cancels_next(words)):
             self._queued.clear()
@@ -2135,24 +2121,35 @@ class LiveVoice:
         await self._answer(event, "started" if done and submit else f"not done: {note}" if not done else "shown to the user")
 
     async def _model_answer(self, turn: _Turn, event: LiveEvent) -> None:
-        """A model's answer call: decided by the user's words (``answer_of``, through ``_decide``), never by its
-        ``allow``. No clear yes or no in them: nothing is answered and the question stays open, listening, for the next
-        sentence (or its buttons): voice never sends the user to the mouse."""
-        before = ANSWER in turn.intents
-        await self._decide(turn, " ".join(turn.heard), source="model")
-        if ANSWER in turn.intents:
-            done = ANSWER in turn.done
-            await self._answer(event, ("already done" if before else turn.answer_note) if done
-                               else f"not done: {turn.answer_note}")
-            return
+        """The ear's answer to the card on screen (RFC v2, the user's decision): decided by the one table, with the
+        user's words it rests on (``evidence``) in the transcript, for the card open when the sentence began. A call of
+        the tool before ``intent`` quotes no words and answers nothing. Not answered: the card stays open, listening for
+        the next sentence (or its buttons), and a running task stays paused."""
         heard = " ".join(turn.heard).strip()
-        did = next((c for c in CONTROL if c in turn.done), None)  # the words were a pause, say: that was done instead
-        note = (f"not answered: the user's words were a {did}" if did
-                else ANSWER_AGAIN if turn.question and self._hands.question() is not None else "no question is open")
-        self._mark("live_intent", intent=ANSWER, turn=turn.n, done=False, text_len=0, heard_len=len(heard),
-                   why=why_not(note), **answer_shape(heard))
-        self._emit(Event("voice_intent", {"intent": ANSWER, "text": "", "heard": heard, "done": False, "note": note}))
-        await self._answer(event, f"not done: {note}")
+        ear = turn.intent if event.tool == INTENT else None
+        if ANSWER in turn.intents:
+            await self._answer(event, "already done" if ANSWER in turn.done else f"not done: {turn.answer_note}")
+            return
+        evidence = str(ear.get("evidence") or "") if ear is not None else ""
+        kind = str(ear.get("answer") or "") if ear is not None else ""
+        action, reason = vd.decide(vd.Heard(kind=ANSWER, evidence=evidence, transcript=heard, answer=kind or None),
+                                   self._state(turn))
+        done, note = False, ANSWER_AGAIN if turn.question and self._hands.question() is not None else "no question is open"
+        if action == vd.ANSWER:
+            check = self.answer_check
+            if check is not None and not check(turn.question, evidence):
+                reason = "check_refused"
+            else:
+                done, note = await self._answer_question(turn, kind == "allow")
+                reason = "" if done else why_not(note)
+        turn.intents.append(ANSWER)
+        turn.answer_note = note
+        if done:
+            turn.done.append(ANSWER)
+        self._mark("live_intent", intent=ANSWER, turn=turn.n, done=done, text_len=0, heard_len=len(heard),
+                   **({} if done else {"why": reason or why_not(note), **answer_shape(heard)}))
+        self._emit(Event("voice_intent", {"intent": ANSWER, "text": "", "heard": heard, "done": done, "note": note}))
+        await self._answer(event, note if done else f"not done: {note}")
 
     async def _answer_question(self, turn: _Turn, allow: object) -> tuple[bool, str]:
         """(done, note): the user's spoken yes or no, handed to the overlay for the question that was on screen when
