@@ -6,10 +6,24 @@ import unicodedata
 from array import array
 
 # Only complete, unambiguous acknowledgements. In particular keep questions, numbers and negations.
-_ACK = frozenset({"嗯", "嗯嗯", "嗯嗯嗯", "哦好的", "嗯好的", "嗯好", "哦哦", "我听着呢",
+_ACK = frozenset({"嗯", "嗯嗯", "嗯嗯嗯", "好的", "哦好的", "嗯好的", "嗯好", "哦哦", "我听着呢", "我知道了",
                   "mhm", "mmhmm", "uhhuh", "mmhm", "hmm"})
-MAX_ACK_S = 1.0
-MAX_BLANK_S = 0.48  # bound the wait for the first partial transcript
+MAX_ACK_S = 1.2
+# X-ASR can take 800 ms to return the first character of "哦，好的". Duck from onset throughout.
+MAX_BLANK_S = 0.84
+CONTINUATION_MS = 800
+
+# Give explicit corrections and incomplete phrases a little more time. A complete question,
+# a bare "stop" or a missing transcript must not add latency to every turn.
+_OPEN_END = re.compile(
+    r"(?:^不|不对|不是这个|我是说|我的意思是|换成|改成|改为|我要查|我想|我想查|帮我查|查一下|"
+    r"\b(?:i mean|actually|change (?:it|that) to|switch to|i (?:want|need) to|i'd like to))$"
+)
+
+
+def unfinished(text: str) -> bool:
+    tail = unicodedata.normalize("NFKC", text[-96:]).casefold().rstrip(" ,、…")
+    return bool(_OPEN_END.search(tail))
 
 
 def _words(text: str) -> str:
@@ -45,8 +59,9 @@ class Overlap:
     def playback(self, data: bytes, now: float) -> bytes:
         samples = memoryview(data).cast("h")
         if any(abs(s) > 128 for s in samples):
-            # Leave a short margin between chunks. Silent WebRTC packets alone never start a reply.
-            self.until = now + len(data) / 48000 + 0.16
+            # Providers may send several chunks in a burst. Count queued speech with one jitter
+            # margin, bounded by the native player's 32 packets of at most 200 ms each.
+            self.until = min(now + 6.4, max(now + 0.16, self.until) + len(data) / 48000)
         if self.checking:
-            return array("h", (s // 4 for s in samples)).tobytes()
+            return array("h", (s // 8 for s in samples)).tobytes()
         return data

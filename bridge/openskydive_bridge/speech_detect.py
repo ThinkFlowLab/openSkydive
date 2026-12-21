@@ -49,6 +49,7 @@ class _Blocks:
     def __init__(self, onset_blocks: int = 2, end_ms: float = 500.0, preroll_ms: float = 300.0):
         self.onset_blocks = onset_blocks
         self.end_blocks = max(1, round(end_ms / BLOCK_MS))
+        self.continuation_blocks = 0  # optional longer deadline for an unfinished phrase
         self._buffer = b""
         self._blocks = 0
         self._start_block = 0
@@ -97,7 +98,8 @@ class _Blocks:
                 return Edge("start", float(at), preroll)
             return None
         self._quiet_run = 0 if loud else self._quiet_run + 1
-        if self._quiet_run >= self.end_blocks:
+        if self._quiet_run >= max(self.end_blocks, self.continuation_blocks):
+            self.continuation_blocks = 0
             self.speaking, self._loud_run = False, 0
             return Edge("end", float((self._blocks - self._quiet_run) * BLOCK_MS))
         return None

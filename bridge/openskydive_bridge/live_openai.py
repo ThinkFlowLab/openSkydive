@@ -5,6 +5,7 @@ from time import monotonic
 from uuid import uuid4
 
 from .live_port import LiveEvent
+from .voice_overlap import CONTINUATION_MS
 
 MODEL = "gpt-live-1.2"
 ENDPOINT = "https://api.openai.com/v1/live/sessions"
@@ -46,6 +47,7 @@ class ReplyAudio:
     LEAD = RATE * (RELEASE_MS + 40) // 1000  # cover the entire local release plus two frames of jitter
 
     def __init__(self):
+        self.limit = self.LEAD
         self.muted = self.draining = False
         self.quiet = self.GAP
         self.previous_end = None
@@ -60,7 +62,7 @@ class ReplyAudio:
     def resume(self):
         self.muted = False
         # A stalled track must not turn a short fragment from the middle of the user's speech into a reply.
-        if self.lead and monotonic() - self.started > self.LEAD / self.RATE:
+        if self.lead and monotonic() - self.started > self.limit / self.RATE:
             self.draining = self.quiet < self.GAP
             self.lead.clear()
         first = bytes(self.lead)
@@ -86,7 +88,7 @@ class ReplyAudio:
             if quiet:
                 return b""
             self.started = monotonic()
-        if len(self.lead) + len(pcm) <= self.LEAD * 2:
+        if len(self.lead) + len(pcm) <= self.limit * 2:
             self.lead.extend(pcm)
         else:
             # Speech that overlapped the caller is stale. Never play just its tail.
@@ -215,6 +217,11 @@ class GPTLive:
 
     def interrupt_playback(self):
         self._playback.cut()
+
+    def expect_continuation(self, longer):
+        # Preserve a fast answer for the entire local wait. Another word discards it via cut().
+        wait_ms = CONTINUATION_MS if longer else RELEASE_MS
+        self._playback.limit = ReplyAudio.RATE * (wait_ms + 40) // 1000
 
     def resume_playback(self):
         return self._playback.resume()

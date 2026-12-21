@@ -40,14 +40,24 @@ short “嗯嗯” or “mm-hmm”. The app lowers the volume of incoming speech
 A correction, a pause request or an uncertain result cuts the reply. Speech still holds desktop
 actions immediately. Acknowledgements never resume them. The filter cannot identify who is speaking.
 
-Gemini and Qwen keep recognized acknowledgements local. In the GPT-Live preview, the microphone
-continues streaming and the provider may still interrupt its answer. Without X-ASR the preview
+Gemini and Qwen keep short acknowledgements local when recognized before audio handoff.
+In the GPT-Live preview the microphone continues streaming and the provider may still
+interrupt its answer. Without X-ASR the preview
 cuts playback immediately on speech detection.
 
-When interrupted, the app stops playback and clears queued audio. GPT-Live keeps receiving microphone
-audio and waits for 300 ms of local quiet before playing a reply. The preview asks GPT-Live to wait through
-hesitations using [low speech eagerness](https://developers.openai.com/api/docs/guides/live-conversations).
-This can add a short pause. Continuing a sentence discards any answer that started during the hesitation.
+The app only adjusts incoming audio. Already scheduled speech may still be audible. Slow or
+incorrect recognition can cut a reply by mistake. To enable the local check for GPT-Live, set
+`OPENSKYDIVE_VOICE_MODEL` to the extracted X-ASR directory before running `scripts/start.sh --gpt-live`.
+
+When interrupted, the app clears queued audio. It normally waits for 300 ms of silence before
+playing GPT-Live audio again. Gemini and Qwen normally wait for 500 ms before ending a turn.
+If the partial transcript ends in an unfinished phrase such as “我想查” or “change it to”, the app
+waits for up to 800 ms of silence. This uses a small set of Chinese and English phrases. Without
+X-ASR, GPT-Live can still use incoming transcript fragments to extend the wait.
+
+Try saying “我想查”, pausing briefly, then adding “上个月的明细”. The GPT-Live microphone stays
+live throughout the pause. The app drops any buffered reply if you keep speaking. The preview also
+requests [low speech eagerness](https://developers.openai.com/api/docs/guides/live-conversations).
 
 WebRTC gives the app a single audio track. If the interrupted voice continues, the app discards it until
 it detects a 120 ms quiet interval or a gap in media timestamps. It can hold the beginning of a new reply
