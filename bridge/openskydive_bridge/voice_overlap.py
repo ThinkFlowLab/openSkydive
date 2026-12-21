@@ -8,10 +8,10 @@ from array import array
 # Only complete, unambiguous acknowledgements. In particular keep questions, numbers and negations.
 _ACK = frozenset({"嗯", "嗯嗯", "嗯嗯嗯", "好的", "哦好的", "嗯好的", "嗯好", "哦哦", "我听着呢", "我知道了",
                   "mhm", "mmhmm", "uhhuh", "mmhm", "hmm"})
-MAX_ACK_S = 1.2
-# Background speech can stretch the VAD tail beyond a second. Only a complete match gets
-# extra time, still shorter than the two-second local command window.
-MAX_COMPLETE_ACK_S = 1.9
+# The local decoder updates every 160 ms. Allow one more update for a prefix such
+# as “哦好” and keep completed matches below the two-second command handoff.
+MAX_ACK_S = 1.36
+MAX_COMPLETE_ACK_S = 1.98
 # X-ASR can take 800 ms to return the first character of "哦，好的". Duck from onset throughout.
 MAX_BLANK_S = 0.84
 CONTINUATION_MS = 800

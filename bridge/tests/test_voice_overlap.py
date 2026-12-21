@@ -90,23 +90,23 @@ async def test_preview_listens_through_a_backchannel_but_still_holds_the_desktop
 @pytest.mark.parametrize("tail,cut", [("哦好的", False), ("哦好的，先别提交", True)])
 async def test_background_speech_can_stretch_an_ack_but_not_hide_a_correction(tail, cut):
     voice, peer, events, pauses = setup()
-    voice._spotter = FakeSpotter(tail, partial="哦好的")
+    voice._spotter = FakeSpotter(tail, partial="哦好")
     try:
         voice.feed(QUIET)
         await until(lambda: voice._backend is not None)
         await peer.emit(LiveEvent("audio", data=OLD))
-        for n in (35, 70):
-            for _ in range(35):
-                voice.feed(LOUD if n == 35 else b"\x08\x02" * 320)
+        for n in (33, 66):
+            for _ in range(33):
+                voice.feed(LOUD if n == 33 else b"\x08\x02" * 320)
             await until(lambda: len(peer.uplink) == n)
         assert not peer.muted
         voice._spotter.partial = tail
         voice.feed(LOUD)
-        await until(lambda: len(peer.uplink) == 71)
+        await until(lambda: len(peer.uplink) == 67)
         assert peer.muted is cut
-        for block in [LOUD] * 20 + [QUIET] * 15:
+        for block in [b"\x08\x02" * 320] * 31 + [QUIET] * 15:
             voice.feed(block)
-        await until(lambda: len(peer.uplink) == 106)
+        await until(lambda: len(peer.uplink) == 113)
         assert pauses == [1] and [e.type for e in events].count("voice_cut") == int(cut)
     finally:
         await voice.turn_off()
@@ -434,7 +434,8 @@ async def test_reply_arriving_before_local_vad_release_keeps_its_beginning_only_
         await voice.turn_off()
 
 
-@pytest.mark.parametrize("level,final,keep", [(520, "", True), (520, "停一下", False), (16384, "", False)])
+@pytest.mark.parametrize("level,final,keep", [(520, "", True), (520, "旁边的人在说话", True),
+                                              (520, "停一下", False), (16384, "", False)])
 async def test_faint_second_onset_while_waiting_for_a_reply(level, final, keep):
     from openskydive_bridge.live_openai import GPTLive
     from .test_gpt_live_preview import NEW
@@ -456,11 +457,19 @@ async def test_faint_second_onset_while_waiting_for_a_reply(level, final, keep):
         for _ in range(24):
             voice.feed(noise)
         await until(lambda: len(peer.uplink) == 72)
-        for n, frame in enumerate([noise] * 12 + [QUIET] * 15, 73):
-            assert gpt._playback.feed(NEW, None) == b""
+        for n, frame in enumerate([noise] * 34 + [QUIET] * 15, 73):
+            if n == 80 or final == "停一下":
+                voice._spotter.partial = final
             voice.feed(frame)
             await until(lambda: len(peer.uplink) == n)
+            if n > 99:
+                continue
+            audio = gpt._playback.feed(NEW, None)
+            if audio:
+                await peer.emit(LiveEvent("audio", data=audio))
         assert b"".join(played(events)) == (NEW * 27 if keep else b"")
+        if keep:
+            assert [e.type for e in events].count("voice_cut") == 1
     finally:
         await voice.turn_off()
 

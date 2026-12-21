@@ -583,10 +583,9 @@ class LiveVoice:
                         self._preview_spotting = self._ready_spotter() is not None
                         if self._preview_spotting:
                             self._overlap.start(self._clock())
-                        if not self._overlap.checking:
-                            waiting = self._preview_spotting and self._clock() < self._overlap.awaiting_until
+                            self._overlap.protecting = self._clock() < self._overlap.awaiting_until
+                        if not self._overlap.checking and not self._overlap.protecting:
                             self._cut_reply()
-                            self._overlap.protecting = waiting
                     previous = self._preview_words
                     if self._preview_spotting:
                         self._preview_speech(pcm, edge)
@@ -604,7 +603,7 @@ class LiveVoice:
                             stopped = False
                         elif self._preview_words:
                             stopped = command_of(self._preview_words) in (PAUSE, STOP)
-                            if not stopped and not acknowledgement(self._preview_words):
+                            if not stopped and not self._overlap.protecting and not acknowledgement(self._preview_words):
                                 self._overlap.awaiting_until = self._clock() + REPLY_TIMEOUT_S
                         self._overlap.protecting = False
                         self._preview_words = ""
@@ -627,7 +626,7 @@ class LiveVoice:
             if set_wait:
                 # With local words, retain an early answer across a noisy tail without
                 # extending the actual listening deadline for a complete sentence.
-                set_wait(longer or self._overlap.protecting or (self._preview_spotting and bool(text.strip())))
+                set_wait(longer or (self._preview_spotting and bool(text.strip())))
 
     def _preview_speech(self, pcm, edge):
         # This decision affects playback only. The consented WebRTC microphone keeps streaming.
@@ -638,14 +637,12 @@ class LiveVoice:
             partial = self._spotter.accept(pcm)
             text = (partial if self._detector.speaking else self._spotter.finish()).strip()
             self._preview_words = text
-            # A second faint onset before the first answer arrives must not erase its
-            # opening. Use the existing bounded lead only while no new words are heard.
-            if self._overlap.protecting and (text or not faint_audio(pcm)):
-                self._overlap.protecting = False
-                if self._backend:
-                    self._backend.interrupt_playback()
+            # A faint second onset before an answer arrives can itself produce words.
+            # Leave playback running only until a louder block or a stop command.
+            if self._overlap.protecting and (not faint_audio(pcm) or command_of(text) in (PAUSE, STOP)):
+                self._cut_reply()
             if self._detector.speaking:
-                self._endpoint(text)
+                self._endpoint("" if self._overlap.protecting else text)
                 if not self._overlap.checking:
                     return
                 self._overlap.observe(pcm, text, self._detector.speech_s)
@@ -657,8 +654,7 @@ class LiveVoice:
         except Exception as error:
             self._mark("live_spotter_failed", error=type(error).__name__)
             self._preview_spotting = False
-            self._overlap.protecting = False
-            if not self._overlap.checking:
+            if not self._overlap.checking and not self._overlap.protecting:
                 return
         self._cut_reply()
 
