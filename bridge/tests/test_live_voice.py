@@ -2092,3 +2092,44 @@ async def test_a_stop_before_a_starting_request_begins_drops_what_waits_behind_i
     app.live.task_ended(True)  # A begins and ends by itself after all: nothing starts after it
     assert len(app.of("voice_request")) == 1
     await app.session.close()
+
+
+class _Clock:
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+
+async def test_a_queued_request_whose_predecessor_never_began_goes_before_a_newer_one():
+    # Review of bc724b2e: A sent, never begun (the app refused it); B queued; 10 s later C: B starts, C waits.
+    app = App()
+    clock = app.live._clock = _Clock()
+    await app.voice_on()
+    await app.speak("帮我打开备忘录新建一个笔记")
+    await app.backend.says(call("start_task", text="打开备忘录"), LiveEvent("turn_done"))
+    await app.speak("然后打开计算器算一下九加一")
+    await app.backend.says(call("start_task", text="打开计算器"), LiveEvent("turn_done"))
+    clock.now += live_voice.START_WAIT_S + 1
+    await app.speak("再帮我查一下明天的天气")
+    await app.backend.says(call("start_task", text="查天气"), LiveEvent("turn_done"))
+    assert [e.fields["text"] for e in app.of("voice_request")] == ["帮我打开备忘录新建一个笔记", "然后打开计算器算一下九加一"]
+    assert app.live._queued == ["再帮我查一下明天的天气"]
+    await app.session.close()
+
+
+async def test_a_stuck_queue_head_starts_at_the_next_sentence_end_once_its_predecessor_is_given_up():
+    app = App()
+    clock = app.live._clock = _Clock()
+    await app.voice_on()
+    await app.speak("帮我打开备忘录新建一个笔记")
+    await app.backend.says(call("start_task", text="打开备忘录"), LiveEvent("turn_done"))
+    await app.speak("然后打开计算器算一下九加一")
+    await app.backend.says(call("start_task", text="打开计算器"), LiveEvent("turn_done"))
+    clock.now += live_voice.START_WAIT_S + 1
+    await app.speak("嗯嗯好的")
+    await app.backend.says(LiveEvent("turn_done"))
+    assert [e.fields["text"] for e in app.of("voice_request")][-1] == "然后打开计算器算一下九加一"
+    assert not app.live._queued
+    await app.session.close()

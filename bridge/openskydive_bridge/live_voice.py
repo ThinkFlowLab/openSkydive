@@ -996,6 +996,18 @@ class LiveVoice:
         return (self._started_at is not None and not self._hands.running()
                 and self._clock() - self._started_at < START_WAIT_S)
 
+    def _start_queue_head(self) -> bool:
+        """Nothing runs or starts, yet a request is queued (the one before it never began: the app refused it, the
+        user edited it): the head starts now, so a newer request waits behind it, in the order said (review of
+        bc724b2e). Whether one was started."""
+        if not self._queued or self._deferred or not self.on or self._hands.running() or self._starting():
+            return False  # a waiting request (``_deferred``) was said before what is queued: it goes first
+        text = self._queued.pop(0)
+        self._mark("live_queue_started", left=len(self._queued))
+        self._request(text, text, True)
+        self._say_queue()
+        return True
+
     def _drop_waiting(self) -> None:
         """A pause or stop said while no task runs: queued requests go, with the user told (review of bc724b2e: one
         queued behind a request still starting started after the "停")."""
@@ -1864,6 +1876,7 @@ class LiveVoice:
                 return False, "no task is running: say it as a new task", False
             return (True, "", True) if await h.steer(words) else (False, STEER_NOT_TAKEN, False)
         if name == START_TASK:
+            self._start_queue_head()  # one queued before it goes first, if nothing runs or starts now
             if h.running() or self._starting():  # a new request while a task runs (or one is starting): it waits
                 return True, QUEUED, False
             return True, "", True  # the transcript runs as typed, whatever words the model put in its call
@@ -1912,15 +1925,18 @@ class LiveVoice:
         # Waiting requests: decided once a later sentence ended (any: one spoken over again never ends by itself).
         ready = [d for d in self._deferred if d[0] < turn.n]
         self._deferred = [d for d in self._deferred if d[0] >= turn.n]
+        ahead = 0  # a waiting request was said before anything queued behind it: it goes ahead of those
         for n, epoch, words, heard in ready:
             if self._stop_said > n or epoch != self._task_epoch:
                 self._emit(Event("voice_intent", {"intent": START_TASK, "text": words, "heard": heard, "done": False,
                                                   "note": STOPPED_AFTER if self._stop_said > n else LOST_EN}))
             elif self._hands.running() or self._starting():  # a task began meanwhile: it waits, as any new request
-                self._queued.append(words)
+                self._queued.insert(ahead, words)
+                ahead += 1
                 self._say_queue()
             else:
                 self._request(words, heard, True)
+        self._start_queue_head()  # one stuck behind a request that never began goes once that one is given up
         self._mark("live_turn_done", turn=turn.n, intents=turn.intents)
 
     @staticmethod
