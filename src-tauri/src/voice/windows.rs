@@ -5,7 +5,7 @@
 //! effects for echo cancellation, which many drivers, Windows 10 and virtual machines do not have, and nothing
 //! says whether it ran. The DSP is part of Windows (Vista through 11), runs in software on any driver, and takes
 //! what the speaker plays as its reference, so the agent's speech does not count as the person talking.
-#![cfg_attr(not(windows), allow(dead_code))]
+#![cfg_attr(any(not(windows), test), allow(dead_code))]
 
 /// Qwen's replies: 24 kHz mono 16-bit PCM.
 const PLAY_RATE: u32 = 24_000;
@@ -65,6 +65,7 @@ fn describe(what: &str, code: i32, message: &str) -> String {
 }
 
 #[cfg(windows)]
+#[cfg_attr(test, allow(unused_imports))]
 pub(super) use device::duplex;
 
 #[cfg(windows)]
