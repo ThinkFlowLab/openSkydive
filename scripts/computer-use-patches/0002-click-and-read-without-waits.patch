@@ -331,6 +331,20 @@ index a9a41b9..53a4d79 100644
                      .Concat(launch == null ? new string[0] : new[] { "nativeLaunch", "nativeWindowsApplicationLookup",
                                                                        "nativeBackgroundApplicationReopen" })
                      .ToArray();
+diff --git a/tests/native/windows/HeldDragTests.cs b/tests/native/windows/HeldDragTests.cs
+index c496861..d876b1c 100644
+--- a/tests/native/windows/HeldDragTests.cs
++++ b/tests/native/windows/HeldDragTests.cs
+@@ -445,7 +445,8 @@ namespace ComputerUse.Windows
+             public object Inspect(Dictionary<string, object> target, Dictionary<string, object> query, Request request)
+             { return Wire.Obj(); }
+             public void Release() { }
+-            public object Capture(Dictionary<string, object> target, string kind, int maxDimension, bool visualText, Request request)
++            public object Capture(Dictionary<string, object> target, string kind, int maxDimension, bool visualText, Request request,
++                                  bool settle = true)
+             { return Wire.Obj("image", "fixture"); }
+         }
+         static void RuntimeAndBridge()
 diff --git a/tests/unit_tests/test_capture_settle_scope.py b/tests/unit_tests/test_capture_settle_scope.py
 new file mode 100644
 index 0000000..4aef4a9

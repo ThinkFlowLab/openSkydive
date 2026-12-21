@@ -411,24 +411,59 @@ fn desktop(bridge_dir: &Path) -> Desktop {
     }
 }
 
-pub fn probe(bridge_dir: &Path, model: &ModelRef, key: Option<(&str, String)>, ping: bool) -> Result<Probe, String> {
-    let mut invocation = Invocation::doctor(bridge_dir, ping, cfg!(windows));
+fn probe_invocation(bridge_dir: &Path, model: &ModelRef, ping: bool, windows: bool, background: bool) -> Invocation {
+    let mut invocation = Invocation::doctor(bridge_dir, ping, windows);
     invocation.env.extend(model.env());
+    invocation
+        .env
+        .extend(crate::app::background_input_env(windows, background));
+    invocation
+}
+
+pub fn probe(
+    bridge_dir: &Path,
+    model: &ModelRef,
+    key: Option<(&str, String)>,
+    ping: bool,
+    background: bool,
+) -> Result<Probe, String> {
+    let mut invocation = probe_invocation(bridge_dir, model, ping, cfg!(windows), background);
     invocation.env.extend(key.map(|(variable, value)| (variable.to_string(), value)));
     let missing = || format!("not found or not working at {}", invocation.program.display());
     let output = login_env::output_within(invocation.command(), PROBE_TIMEOUT).ok_or_else(missing)?;
     parse_probe(&output).ok_or_else(missing)
 }
 
+#[test]
+fn background_input_reaches_the_windows_tool_probe() {
+    let model = crate::settings::Settings::default().model;
+    let option = |windows, enabled| {
+        probe_invocation(Path::new("/bridge"), &model, false, windows, enabled)
+            .env
+            .into_iter()
+            .find(|(name, _)| name == "OPENSKYDIVE_BACKGROUND_INPUT")
+            .map(|(_, value)| value)
+    };
+    assert_eq!(option(true, true).as_deref(), Some("1"));
+    assert_eq!(option(true, false).as_deref(), Some("0"));
+    assert_eq!(option(false, true), None);
+}
+
 /// Checks the setup for `model`, prints the report and returns the exit code this process should end with.
-pub fn check(bridge_dir: &Path, model: &ModelRef, asked: Options) -> i32 {
+pub fn check(bridge_dir: &Path, model: &ModelRef, asked: Options, background: bool) -> i32 {
     let variable = key_variable(&model.provider);
     let found = variable.and_then(|name| keys::locate_key(name, &login_env::lookup, &SystemVault));
     let facts = Facts {
         desktop: desktop(bridge_dir),
         model: model.clone(),
         key: variable.map(|name| (name, found.as_ref().map(|(_, source)| *source))),
-        probe: probe(bridge_dir, model, variable.zip(found.map(|(value, _)| value)), asked.ping),
+        probe: probe(
+            bridge_dir,
+            model,
+            variable.zip(found.map(|(value, _)| value)),
+            asked.ping,
+            background,
+        ),
         ping_asked: asked.ping,
         checkout: bridge_dir.join(".venv").is_dir(),
     };
