@@ -122,6 +122,11 @@ class Watch(Protocol):
         """How many times the run has been paused so far."""
         ...
 
+    def ids_current(self, app: Selector) -> bool:
+        """Whether the model wrote this plan on a read of its app made in the driver session now: a reset of the
+        driver's worker (a pause, a stop, a call cut at its limit) numbers the elements anew at the next read."""
+        ...
+
 
 class Unwatched:
     def steered(self) -> bool:
@@ -130,8 +135,15 @@ class Unwatched:
     def holds(self) -> int:
         return 0
 
+    def ids_current(self, app: Selector) -> bool:
+        return True
+
 
 STEERED = "not run: the user gave a new instruction, which this plan was not written for"
+# A4 on this path: after a pause the window looked the same, and a plan went on pressing element numbers that the
+# driver had given to other elements since its worker was reset.
+RENUMBERED = ("not run: the driver's worker was reset (a pause or a stop), and it numbers the elements anew, so this "
+              "plan's element numbers now name other elements. Plan again from the app's tree below and its numbers")
 
 # Why a plan or a step of it was refused, as a kind with none of the message's words (element labels,
 # app names): for the run log. The first pattern that matches gives the kind.
@@ -173,6 +185,7 @@ class Outcome:
     before: dict = field(default_factory=dict)  # the checks before the first step: what they found, how long
     refused: str = ""  # why the plan was not run at all, as a kind (refusal_kind), for the run log
     cut: str = ""  # why a later step was invalid, its steps from there not run, as a kind
+    app: object = None  # the plan's app, as it named it: its report's tree is a read of it (id_ledger)
 
 
 class _Stop(Exception):
@@ -211,6 +224,7 @@ class PlanRun:
         self._since: list[Step] = []  # the steps run since the tree in self._tree was read
         self._screen_changed = False  # a screen_change check held in this plan
         self._ran: list[Step] = []  # the steps of this plan run so far
+        self._rest: tuple[Step, ...] = ()  # the step about to run and the ones after it
         self._named = ""  # an app id's app, as its tree's header names it: said in questions and the report
         self._shown = ""  # dry run or guide: the steps are shown to the user, one by one, and none runs
         self._gone = False  # the app quit or restarted: it is not read again (a read by name would open it)
@@ -228,6 +242,7 @@ class PlanRun:
         lines: list[str] = []
         end, stopped = "", False
         for number, step in enumerate(plan.steps, 1):
+            self._rest = plan.steps[number - 1:]
             try:
                 lines.append(f"{number}. {step.title} -> " + await self._step(plan.app, step, records))
             except _Stop as stop:
@@ -247,6 +262,7 @@ class PlanRun:
             outcome = await self._ran_all(plan, lines, records)
         outcome.before = self._before
         outcome.cut = refusal_kind(plan.cut) if plan.cut else ""
+        outcome.app = plan.app
         return outcome
 
     async def _plan(self, arguments: object) -> Plan:
@@ -467,8 +483,18 @@ class PlanRun:
             record["result"] = "steered"
             raise _Stop(STEERED)
         holds = self._watch.holds()
-        if holds == self._holds:
-            return
+        paused = holds != self._holds
+        if paused:
+            await self._after_pause(app, holds, record)
+        ids_current = getattr(self._watch, "ids_current", None)
+        if ids_current is not None and not ids_current(app) and any(s.element is not None for s in self._rest):
+            if not paused:  # read just now after a pause; otherwise the tree may be from before the reset
+                self._tree, self._fresh = await self._read(app), True  # the new numbers, for the report
+            record["result"] = "renumbered"
+            raise _Stop(RENUMBERED)
+
+    async def _after_pause(self, app: Selector, holds: int, record: dict) -> None:
+        """A fresh look after a pause: a window that became unusable, or a tree not the one last read, stops the plan."""
         record["held"] = True
         before, fresh = self._tree, self._fresh
         while True:

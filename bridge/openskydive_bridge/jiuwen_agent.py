@@ -198,6 +198,7 @@ class JiuwenAgent(RealAgent):
         return with_driver_env(super()._config(), driver_env(self._env, area_possible(self._env)))
 
     def _record_plan(self, outcome) -> None:
+        self.ledger.given_plan(outcome.app, outcome.text)  # its report ends with the app's tree, read after its last step
         self._run_log.mark("plan", before=outcome.before, steps=outcome.records, complete=outcome.complete,
                            finished=outcome.finished, refused=outcome.refused, cut=outcome.cut)
 
@@ -218,6 +219,10 @@ class JiuwenAgent(RealAgent):
             raise AgentFailed(NOT_INSTALLED) from error
         driver_patches.require()
         model = live_brain.model(self._env) if settings is None else self._model(settings)
+        brain = getattr(getattr(model, "_client", None), "brain", None)
+        self._brain = brain if isinstance(brain, live_brain.LiveBrain) else None
+        if isinstance(brain, live_brain.LiveBrain):
+            brain.mark = lambda event, **fields: self._run_log.mark(event, **fields)  # this run's log, when it runs
         config = self._config()
         toolkit = ComputerUseToolkit(config, on_event=lambda kind, data: self._on_event(kind, data))
         plain_call = toolkit.call  # run_plan's steps: its own reads already handle an app that restarted
@@ -271,11 +276,11 @@ class JiuwenAgent(RealAgent):
         return Assembled(deep, toolkit, lambda: self._run_log)
 
     def _rails(self, toolkit) -> list:
-        from .jiuwen_rails import HintRail, PictureRail, SteeringRail, TimingRail
+        from .jiuwen_rails import HintRail, PictureRail, PlanningRail, SteeringRail, TimingRail
         from .jiuwen_tools import PlanRail
         from .real_agent import _list_apps_rail
 
-        return [SteeringRail(self._steering), PlanRail(self._plans), _list_apps_rail(lambda: self._refresher),
+        return [PlanningRail(self.ledger, getattr(self, "_brain", None)), SteeringRail(self._steering), PlanRail(self._plans), _list_apps_rail(lambda: self._refresher),
                 _authorize_rail(self._gated, lambda: self._offers_watch, offers_plan=True), HintRail(toolkit),
                 PictureRail(self.pictures), TimingRail(lambda: self._run_log)]
 

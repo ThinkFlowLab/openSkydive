@@ -2186,3 +2186,54 @@ async def test_a_follow_up_after_the_task_ended_still_starts_a_run():
     await overlay.send("follow_up", task="t1", text="Now email it", steer=False)
     await overlay.until("done", 2)
     assert agent.runs == 2 and not overlay.of("steer")
+
+
+async def test_a_brain_that_gave_up_ends_the_task_as_failed_not_done(monkeypatch):
+    """Through the real jiuwen agent: the brain giving up (its actions refused again and again) is a failure the
+    overlay shows with Retry, not an answer that ends the task as done."""
+    pytest.importorskip("computer_use_agent", reason="the jiuwen agent needs computer-use; CI installs only .[dev,mcp]")
+    pytest.importorskip("openjiuwen", reason="the jiuwen agent needs openJiuwen; CI installs only .[dev,mcp]")
+    from openjiuwen.core.foundation.llm import Model, ModelClientConfig, ModelRequestConfig
+
+    from openskydive_bridge import live_brain
+    from openskydive_bridge.jiuwen_agent import JiuwenAgent
+
+    class GivesUp(live_brain.BrainClient):
+        async def _answer(self, messages, tools, chunk):
+            raise live_brain.GaveUp(live_brain.GAVE_UP)
+
+    def model(env):
+        shell = Model(model_client_config=ModelClientConfig(client_provider="OpenAI", api_base="http://127.0.0.1:9/v1",
+                                                            api_key="not-needed"),
+                      model_config=ModelRequestConfig(model="qwen"))
+        shell._client = GivesUp(None)
+        return shell
+
+    monkeypatch.setattr(live_brain, "model", model)
+    agent = JiuwenAgent({live_brain.BRAIN_VARIABLE: live_brain.QWEN_OMNI, "OPENSKYDIVE_RUN_LOGS": "off",
+                         "OPENSKYDIVE_LOCATE": "off"})
+    overlay = Overlay(agent)
+    try:
+        await overlay.start()
+        async with asyncio.timeout(30):  # building the real agent takes a few seconds
+            while not overlay.of("failed") and not overlay.of("done"):
+                await asyncio.sleep(0.01)
+    finally:
+        await agent.close()
+    assert not overlay.of("done")
+    assert "could not be carried out" in overlay.events[-1].fields["reason"]
+
+
+async def test_the_brains_give_up_reaches_the_overlay_as_a_failure_with_retry():
+    """Runs where openJiuwen is not installed (CI): the error the brain raises when it gives up, as the agent passes it
+    on, ends the task as failed with its sentence, not as done. The test above covers the real agent passing it on."""
+    from openskydive_bridge import live_brain
+
+    async def run(on_event, authorize):
+        raise live_brain.GaveUp(live_brain.GAVE_UP)
+
+    overlay = Overlay(Scripted(run))
+    await overlay.start()
+    await overlay.until("failed")
+    assert not overlay.of("done")
+    assert overlay.events[-1] == event("failed", reason=live_brain.GAVE_UP, detail="nothing changed")

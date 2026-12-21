@@ -101,6 +101,10 @@ NOT_RUN = {
 }
 
 
+# The person answers the ask-first card with a click on it, which closes any context menu open in the app: the item
+# would then be pressed on a menu gone (v8.1 test 12-21: Notes' "删除", asked about twice, the note left).
+MENU_CLOSES = ("Not run: this is an item of a context menu, and a context menu closes when the user answers the "
+               "ask-first card. Use the menu bar or a keyboard shortcut for this step.")
 REPEAT_ENDED = ("Not run: the repeated clicking the user agreed to has ended (a pause, a stop, a new "
                 "instruction, its limits, or a click it does not cover); it is not asked about again here.")
 INTERRUPTED = "Not run: the task was interrupted before this step started. Check the screen again before acting."
@@ -483,6 +487,8 @@ class Authorizer:
         if keys and not aimed_here and not self._aimed:
             return self._keys_not_run(self._front())
         asked = decision is Decision.CONFIRM
+        if asked and self._labels.in_menu(code):
+            return MENU_CLOSES  # answering the card closes the menu: the item would be pressed on a menu gone
         # A pause while the question is open invalidates the action, even if a
         # yes and a quick resume both arrive before the waiting task wakes.
         asked_at = self.holds
