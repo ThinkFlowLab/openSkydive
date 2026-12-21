@@ -252,6 +252,7 @@ async def test_voice_does_not_resume_a_pause_your_hands_made():
     await app.backend.says(call("resume"), LiveEvent("turn_done"))
     assert app.session._arbiter.paused
     assert app.of("voice_intent")[0].fields["done"] is False
+    assert app.of("voice_intent")[0].fields["note"] == "paused by your mouse, keyboard or the pause button: press Resume"
     await app.session.close()
 
 
@@ -611,7 +612,9 @@ async def test_a_steer_unlike_the_transcript_gives_the_task_the_users_words_only
     await app.session.close()
 
 
-@pytest.mark.parametrize("heard,short", [("轻一点", True), ("停一下", True), ("ok", True), ("go on", True),
+# A real short command is long enough (audit V7, 2026-12-21): "保存", "save". "轻一点" (a near miss of "停一下") and "ok"
+# (a backchannel) are refused by their own checks in ``_apply`` (near_a_hold, _backchannel).
+@pytest.mark.parametrize("heard,short", [("保存", False), ("撤销", False), ("save", False), ("停", True), ("嗯", True),
                                          ("打开设置", False), ("open the settings", False), ("换成第二个", False)])
 def test_too_short_to_be_an_instruction(heard, short):
     assert too_short(heard) is short
@@ -928,7 +931,7 @@ async def test_a_one_letter_model_text_still_runs_the_users_words():
 
 @pytest.mark.parametrize("heard,short", [("打开 Chrome", False), ("uh uh uh", True), ("嗯嗯嗯嗯", True),
                                          ("“” 1 2 3", True), ("설정 열어", False), ("設定を開いて", False),
-                                         ("ｏｐｅｎ ｔｈｅ ｓｅｔｔｉｎｇｓ", False), ("Chrome", True)])
+                                         ("ｏｐｅｎ ｔｈｅ ｓｅｔｔｉｎｇｓ", False), ("Chrome", False)])
 def test_too_short_counts_what_carries_meaning(heard, short):
     assert too_short(heard) is short
 
@@ -1643,3 +1646,58 @@ async def test_typing_a_new_task_drops_the_queued_request():
         assert app.of("voice_queue")[-1].fields["count"] == 0 and not app.of("voice_request")
     finally:
         await app.session.close()
+
+
+@pytest.mark.parametrize("said", ["保存", "撤销", "save"])
+async def test_a_real_short_change_runs(said):
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = App(agent)
+    await app.voice_on()
+    await app.start()
+    await app.speak(said)
+    await app.backend.says(call("steer", text=said), LiveEvent("turn_done"))
+    for task in app.overlay_tasks:
+        await task
+    assert [e.fields["text"] for e in app.of("voice_steer")] == [said]
+    await app.session.close()
+
+
+@pytest.mark.parametrize("said", ["打开设置", "算九加一"])
+async def test_a_short_sentence_that_is_no_hold_leaves_the_task_going(said):
+    # audit V6: being short used to keep the task paused when nothing came of the sentence
+    app = App()
+    await app.voice_on()
+    await app.start()
+    await app.speak(said)
+    await app.backend.says(LiveEvent("said", text="好的"), LiveEvent("turn_done"))
+    assert not app.session._arbiter.paused
+    await app.session.close()
+
+
+@pytest.mark.parametrize("said", ["ok", "好的", "thanks"])
+async def test_a_backchannel_is_no_instruction(said):
+    app = App()
+    await app.voice_on()
+    await app.speak(said)
+    await app.backend.says(call("start_task", text="Email the file"), LiveEvent("turn_done"))
+    assert not app.of("voice_request")
+
+
+async def test_hands_on_the_desk_during_a_voice_hold_say_which_pause_it_is_and_continue_tells_how_to_go_on():
+    # audit H/S5, 2026-12-21: the voice hold became your hands' pause and "继续" did nothing, unexplained.
+    app, desk = with_desk()
+    await app.voice_on()
+    await app.start()
+    await app.speak("hmm")
+    desk.active = True
+    async with asyncio.timeout(2):
+        while app.session._arbiter.holder != "user_input":
+            await asyncio.sleep(0.005)
+    desk.active = False
+    await app.backend.says(LiveEvent("turn_done"))
+    paused = [e.fields["reason"] for e in app.of("paused")]
+    assert paused[-1] == "Paused: you used the mouse or keyboard while voice held the task. Press Resume"
+    await app.speak("继续")
+    await app.backend.says(LiveEvent("turn_done"))
+    assert app.session._arbiter.holder == "user_input"  # still yours: only Resume
+    await app.session.close()

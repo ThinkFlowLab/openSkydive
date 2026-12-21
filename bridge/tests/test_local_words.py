@@ -32,8 +32,10 @@ def test_command_of(heard, command):
 
 
 @pytest.mark.parametrize("heard, maybe", [
-    ("", True), ("嗯", True), ("轻一点", True), ("听一下", True), ("等一下换成第二个", True), ("停车场在哪里", True),
-    ("stop, I mean the other one", True), ("OK", True), ("评了一下", True), ("DON DON", True),
+    ("", True), ("轻一点", True), ("听一下", True), ("等一下换成第二个", True), ("停车场在哪里", True),
+    ("stop, I mean the other one", True), ("OK", True), ("评了一下", True), ("顶一下", True),
+    # Being short is no hold (audit V6, 2026-12-21): only a holding word's sound or a near miss of one.
+    ("嗯", False), ("DON DON", False), ("打开设置", False), ("算九加一", False), ("保存", False), ("谢谢你", False),
     ("打开设置把亮度调低一点", False), ("Open the calculator and work out twelve times seven", False),
     ("Actually use my work email address instead", False),
 ])

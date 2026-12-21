@@ -92,7 +92,7 @@ from typing import Awaitable, Callable
 
 from .live_port import (ANSWER, ANSWER_TOOL, INSTRUCTIONS, INSTRUCTIONS_WITH_ANSWERS, INTENTS, PAUSE, RESUME, START_TASK, STEER,
                         STOP, TAKES_TEXT, TOOLS, LiveBackend, LiveEvent)
-from .local_words import Spotter, command_of, has_a_holding_sound, sounds_like_a_hold
+from .local_words import Spotter, command_of, has_a_holding_sound, near_a_hold, sounds_like_a_hold
 from .protocol import Event
 from .speech_detect import BLOCK_MS, FloorDetector
 from .voice_overlap import CONTINUATION_MS, Overlap, acknowledgement, faint_audio, possible_ack, unfinished
@@ -110,8 +110,10 @@ SUMMARY_LINES = 8
 # on: in Chinese that is at least four characters ("打开设置", "换成第二个"); in English three words ("open the
 # settings"). On 2026-12-18 a synthetic "停一下" was heard as "轻一点" 3 times in 4 and became a steer or a task:
 # short sayings are where mishearing turns into a wrong instruction. Stop, pause and resume need no text.
-MIN_HAN_CHARS = 4  # also kana and hangul, one each; a Latin word among them counts as two
-MIN_WORDS = 3
+# A real short command runs ("保存", "撤销", "save"; audit V7, 2026-12-21): one character or a filler alone is too short,
+# and a backchannel ("好的", "嗯嗯", "okay") is no instruction (``_apply``).
+MIN_HAN_CHARS = 2  # also kana and hangul, one each; a Latin word among them counts as two
+MIN_WORDS = 1
 # Sounds and fillers are not words of an instruction, however many: "uh uh uh", "嗯嗯嗯嗯".
 FILLERS = frozenset({"uh", "um", "umm", "er", "erm", "ah", "eh", "oh", "hm", "hmm", "mm", "mhm", "huh"})
 FILLER_CHARS = frozenset("嗯啊呃哦唔嘛呀哈噢欸诶")
@@ -129,6 +131,9 @@ NO_WORDS = frozenset({"no", "not", "don't", "dont", "never", "stop", "wait", "ho
 # gets some words right 18 to 20 times in 20 but others 2 in 20 ("Resume", 2026-12-19), so a missed go-on or stop goes
 # on to the cloud transcript; one misheard exactly as a stop sentence stops (accepted with the contract, 2026-12-21).
 CONTROL = (PAUSE, RESUME, STOP)
+# Your hands or the pause button paused the task (also while voice held it): only Resume, the user's own release,
+# lets it go (hands_off; the panel says which pause it is).
+VOICE_CANNOT_RESUME = "paused by your mouse, keyboard or the pause button: press Resume"
 STOP_HELD = "stop_held"  # what ``_decide`` says of a stop heard only on this machine: held until the cloud confirms it
 STOP_CONFIRMING = "Paused: checking that you said stop"
 # A new request said while a task runs waits (``_queued``) and starts when that task ends by itself (user's decision,
@@ -294,6 +299,16 @@ def cancels_next(words: str) -> bool:
         return rest in _DROP_ZH
     said = " ".join(re.findall(r"[a-z']+", text))
     return said in _DROP_EN
+
+
+_BACKCHANNEL_EN = frozenset({"ok", "okay", "yes", "yeah", "yep", "sure", "right", "alright", "all right", "got it",
+                             "thanks", "thank you", "cool", "nice", "great", "fine", "good"})
+
+
+def _backchannel(said: str) -> bool:
+    """A backchannel ("好的", "嗯嗯", "okay", "thanks"): no instruction, however short a real one may be."""
+    words = " ".join(re.findall(r"[a-z']+", _normal(said)))
+    return acknowledgement(said) or (bool(words) and not _SYLLABLE.search(said) and words in _BACKCHANNEL_EN)
 
 
 def control_of(words: str, voice_paused: bool) -> str | None:
@@ -1262,13 +1277,14 @@ class LiveVoice:
             return True, ""
         if command == PAUSE:
             return (True, "") if h.pause() else (False, "nothing to pause")
-        return (True, "") if h.resume() else (False, "voice can only undo a pause it made")
+        return (True, "") if h.resume() else (False, VOICE_CANNOT_RESUME)
 
     async def _let_go_without_reply(self, turn: _Turn) -> None:
         """No reply (no connection, or the model is silent): the turn ends, and its hold with it, after a while."""
         await asyncio.sleep(0 if self._backend is None else self._reply_timeout_s)
         if self._turn is turn:
             self._mark("live_no_reply", turn=turn.n)
+            turn.keep_hold = True  # no reply is a failure, not a decision: it never sets the hands going again
             if turn in self._pending:
                 # A reply that never came would leave the queue one off for good: every later reply taken as the
                 # one before it. The connection goes, and with it the queue; the next sentence opens a new one.
@@ -1609,7 +1625,7 @@ class LiveVoice:
         if name == RESUME:
             heard = " ".join(turn.heard).strip()
             note = (NOT_CAUGHT if not asks_to_go_on(heard) or _asks_something(heard)
-                    else "voice can only undo a pause it made")
+                    else VOICE_CANNOT_RESUME)
             turn.intents.append(RESUME)
             self._mark("live_intent", intent=RESUME, turn=turn.n, done=False, text_len=0, heard_len=len(heard))
             self._emit(Event("voice_intent", {"intent": RESUME, "text": "", "heard": heard, "done": False, "note": note}))
@@ -1632,7 +1648,7 @@ class LiveVoice:
         words = words or heard
         said = said or words  # too short is judged on the user's words: "好的" + a task's name is still "好的"
         h = self._hands
-        if not heard or too_short(said):
+        if not heard or too_short(said) or _backchannel(said) or near_a_hold(said):
             return False, NOT_CAUGHT, False
         if name == STEER:
             if not h.running():

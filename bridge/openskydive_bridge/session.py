@@ -39,6 +39,8 @@ PAUSED_BY_USER = "Paused"
 DRIVING_OFF = "This bridge cannot be driven by another agent"
 NO_LIVE_VOICE = "Cloud voice needs a configured provider outside Demo mode."
 RUNNING_REFUSAL = "Cloud voice is turned on before a task, not while one runs"
+# The pause your hands made while voice held the task (you spoke, or said 停): yours, so voice cannot let it go.
+YOU_MOVED_WHILE_VOICE = "Paused: you used the mouse or keyboard while voice held the task. Press Resume"
 VOICE_STEER_WAIT_S = 3.0  # how long a spoken change waits for the app to send it on
 VOICE_ANSWER_WAIT_S = 2.0  # how long a spoken answer waits for the overlay to answer the question with it
 
@@ -427,7 +429,7 @@ class Session:
             # Hands on the desk in Act mode: they hold it now. Not while a question is open (your hands answer it), and
             # not in Guide or Dry run, where your hands do the work.
             hands_on = self._mode == "act" and self._hands_off is not None and self._hands_off.user_active()
-            if hands_on and self._arbiter.signal(user_input(YOU_MOVED)):
+            if hands_on and self._arbiter.signal(user_input(YOU_MOVED_WHILE_VOICE)):
                 if self._authorize is not None:
                     self._authorize.paused(by_your_input=True)
                 return False
@@ -573,7 +575,8 @@ class Session:
             # pause, so nothing voice does can let the task go on under them.
             free = (self._arbiter.free or self._arbiter.holder in VOICE_HOLDS) and not self._confirmations.waiting and not run.ended
             if free and self._hands_off.user_active():
-                if self._arbiter.signal(user_input(YOU_MOVED)) and self._authorize is not None:
+                why = YOU_MOVED_WHILE_VOICE if self._arbiter.holder in VOICE_HOLDS else YOU_MOVED
+                if self._arbiter.signal(user_input(why)) and self._authorize is not None:
                     self._authorize.paused(by_your_input=True)
 
     def _running(self) -> bool:
