@@ -5,6 +5,7 @@ import json
 import struct
 
 import pytest
+from openskydive_bridge.code_loop import clicks_repeatedly
 
 from openskydive_bridge import live_brain, live_qwen
 
@@ -57,9 +58,9 @@ class FakeWire:
         pass
 
 
-def brain(replies, **env):
+def brain(replies, start=False, **env):
     FakeWire.opened = []
-    return live_brain.LiveBrain({**ENV, **env}, wire=lambda: FakeWire(replies))
+    return live_brain.LiveBrain({**ENV, **env}, wire=lambda: FakeWire(replies), start=start)
 
 
 def ask(b, history):
@@ -86,7 +87,8 @@ def test_the_model_gets_the_brains_own_prompt_and_actions_not_the_agents():
     reply = ask(b, [SYSTEM, {"role": "user", "content": "Add 2 and 3"}])
     wire = FakeWire.opened[0]
     assert wire.instructions == live_brain.BRAIN_PROMPT and "jiuwen" not in wire.instructions
-    assert [t["name"] for t in wire.tools] == ["apps", "look", "click", "type", "key", "drag", "scroll", "wait", "finish"]
+    assert [t["name"] for t in wire.tools] == ["apps", "look", "open", "click", "type", "key", "drag", "scroll", "wait",
+                                                "steps", "finish"]
     assert sent() == [("text", "Add 2 and 3"), ("reply",)]
     assert reply.calls == [{"id": "c1", "name": "computer_use",
                             "args": {"title": "List the running apps", "code": "print(computer.list_apps())"}}]
@@ -101,7 +103,7 @@ def test_actions_become_computer_use_code_on_one_app_ending_with_a_read():
                [act(6, "key", app=2, title="Press Enter", key="Return")]])
     history = [SYSTEM, {"role": "user", "content": "Do it"}]
     look = ask(b, history).calls[0]["args"]
-    assert look == {"title": "Look at the window", "code": "app = computer.app(2)\napp.read(view=\"both\")"}
+    assert look == {"title": "Look at the window", "code": "app = computer.app(2)\napp.read(view=\"both\", full=True)"}
     history += result("c1", "Window 0 ... Tree: full", pic)
     click = ask(b, history).calls[0]["args"]
     assert click["title"] == "Tick the first row"
@@ -117,6 +119,57 @@ def test_actions_become_computer_use_code_on_one_app_ending_with_a_read():
     assert 'app.scroll("down", at=app.point((500, 250), window=0), pages=0.6)' in ask(b, history).calls[0]["args"]["code"]
     history += result("c5", "ok", pic)
     assert 'app.press_key("Return")' in ask(b, history).calls[0]["args"]["code"]
+
+
+def test_points_and_reads_name_the_window_the_apps_look_showed():
+    # On Windows the driver numbers windows across the session: with three apps open, the calculator's one window
+    # was "Window 1", and window=0 was refused ("window does not belong to this App's confirmed application").
+    pic = png(1001, 501)
+    b = brain([[act(1, "look", app=2)], [act(2, "click", app=2, title="Press 9", at=[100, 500])],
+               [act(3, "look", app=3)], [act(4, "click", app=3, title="t", at=[0, 0])],
+               [act(5, "click", app=2, title="Press 1", at=[0, 0])]])
+    history = [SYSTEM, {"role": "user", "content": "Do it"}]
+    ask(b, history)
+    history += result("c1", 'Window 1: "Calculator", App: "win32calc"; computer.app(\'application:x\').read(window=1).', pic)
+    click = ask(b, history).calls[0]["args"]["code"]
+    assert click == ("app = computer.app(2)\napp.click(at=app.point((100, 250), window=1))\n"
+                     "import time\ntime.sleep(0.5)\napp.read(view=\"both\", window=1)")
+    history += result("c2", "ok", pic)
+    ask(b, history)
+    history += result("c3", 'Window 0, App: "notepad"; computer.app(\'application:y\').read(window=0).', pic)
+    assert "window=0)" in ask(b, history).calls[0]["args"]["code"]
+    history += result("c4", "ok", pic)
+    assert "app.point((0, 0), window=1)" in ask(b, history).calls[0]["args"]["code"]
+
+
+def test_an_app_that_is_not_running_is_started_by_its_name():
+    # On Windows the driver's apps list has running apps only: with Calculator closed there was no number to name it
+    # by, and "打开计算器" ended with nothing done. The driver starts an app it is given by name, as the agent's own
+    # code does (computer.app("Notepad")): the brain can now ask for that.
+    b = brain([[act(1, "open", app_name='Note"pad', title="打开记事本")], [act(2, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "打开记事本"}]
+    opened = ask(b, history).calls[0]["args"]
+    assert opened == {"title": "打开记事本", "code": 'app = computer.app("Note\\"pad")\napp.read(view="both")'}
+    assert live_brain.ends_group("open", {"app_name": "Notepad"})
+    assert any(t["name"] == "open" for t in live_brain.BRAIN_TOOLS)
+    with pytest.raises(live_brain.Refused):
+        live_brain.translate("open", {"app_name": "  "}, None)
+    assert "open" in live_brain.NOT_RUNNING
+
+
+def test_open_is_refused_for_an_app_already_running_with_a_window():
+    # A second copy is what NOT_RUNNING guards against: naming a running app can start one (gnome-calculator).
+    listing = ("[app=0 'portal' (running) · 0 windows,\n app=1 'gnome-calculator' (running) · 1 window 'Calculator',\n"
+               " app=2 'win32calc' (running) · 1 window 'Untitled - Notepad']")
+    b = brain([[act(1, "apps")], [act(2, "open", app_name="calculator", title="Open")],
+               [act(3, "open", app_name="Notepad", title="Open")], [act(4, "open", app_name="Paint", title="Open")]])
+    history = [SYSTEM, {"role": "user", "content": "Open the calculator"}]
+    ask(b, history)
+    history += result("c1", listing)
+    reply = ask(b, history)  # each refusal goes back to the model in the same turn
+    assert ("output", "c2", live_brain.ALREADY_RUNNING.format(name="calculator", app=1)) in sent()
+    assert ("output", "c3", live_brain.ALREADY_RUNNING.format(name="Notepad", app=2)) in sent()
+    assert reply.calls[0]["args"]["code"] == 'app = computer.app("Paint")\napp.read(view="both")'
 
 
 def test_results_go_back_as_outputs_with_the_picture_and_the_drivers_coding_advice_left_out():
@@ -170,13 +223,12 @@ def test_finish_alongside_an_action_waits_for_the_result(after_look):
     assert not reply.text
     assert [(c["id"], c["name"]) for c in reply.calls] == [("c1", "computer_use")]
     assert ".click(" in reply.calls[0]["args"]["code"]
-    assert sent()[-1][:2] == ("output", "c2")
+    assert ("output", "c2", live_brain.FINISH_LATER) not in sent()  # answered once the action's result is in
     pic = png(60, 40)
     reply = ask(b, history + result("c1", "Saved to disk", pic))
-    assert sent()[-5:] == [("output", "c1", "Saved to disk"), ("picture", pic), ("reply",),
-                           ("output", "c3", live_brain.ENDS), ("reply",)]
-    assert [e[1] for e in sent() if e[0] == "output" and e[1] in ("c1", "c2")] == ["c2", "c1"]
-    assert reply.text == "Saved"
+    assert sent()[-4:] == [("output", "c1", "Saved to disk"), ("output", "c2", live_brain.FINISH_LATER),
+                           ("picture", pic), ("reply",)]
+    assert reply.text == "Check"  # no list was scrolled: no question about its end
 
 
 def test_finish_cannot_hide_a_refused_action():
@@ -358,17 +410,62 @@ def test_before_reopening_the_model_writes_a_note_that_the_new_connection_gets()
     assert live_brain.YOUR_NOTE in record and "Ticked rows 1-6" in record and "Give each computer_use" not in record
 
 
+def test_a_reopened_connection_gets_the_stored_numbered_tree():
+    # The driver gives later reads of a window in its session as what changed ("Tree: unchanged": no element numbers).
+    # A new connection starts from a record whose last read is such a one: it gets the app's stored whole tree, once.
+    pic, other = png(10, 10), png(10, 11)
+    whole = 'Window 0: "Calculator"\nTree: full\n38 button 2\n44 button 3'
+    unchanged = 'Action [dispatched]: #1 Window 0 / Element 38 / click.\nWindow 0: "Calculator"\nTree: unchanged'
+    b = brain([[act(1, "look", app=1)],
+               live_brain.Reply(calls=[act(2, "click", app=1, title="2", element=38)],
+                                input_tokens=live_brain.REOPEN_AT + 1),
+               live_brain.Reply(text="Pressed 2."), [act(3, "click", app=1, title="3", element=44)],
+               [act(4, "click", app=1, title="2", element=38)]])
+    b.session = lambda: 0
+    history = [SYSTEM, {"role": "user", "content": "23"}]
+    ask(b, history)
+    history += result("c1", whole, pic)
+    ask(b, history)
+    history += result("c2", unchanged, other)
+    assert ask(b, history).calls[0]["id"] == "c3"  # on a new connection, from a record
+    stored = [s[1] for s in sent(1) if s[0] == "text" and s[1].startswith(live_brain.STORED_TREE.format(app=1))]
+    assert len(stored) == 1 and "38 button 2" in stored[0] and "44 button 3" in stored[0]
+    assert not any(s[0] == "text" and s[1].startswith(live_brain.STORED_TREE[:30]) for s in sent(0))  # read it itself
+    history += result("c3", unchanged, pic)
+    ask(b, history)
+    assert sum(1 for s in sent(1) if s[0] == "text" and s[1].startswith(live_brain.STORED_TREE.format(app=1))) == 1
+
+
 def preamble_act():
     from openskydive_bridge import preamble
     return preamble.mode_preamble("act") + "\n\n"
 
 
-def test_the_first_finish_after_acting_is_asked_once_whether_the_list_ended():
-    b = brain([[act(1, "apps")], [act(2, "finish", answer="early")], [act(3, "finish", answer="Done")]])
+def test_a_finish_after_a_scroll_is_asked_once_whether_the_list_ended():
+    pic = png(10, 10)
+    b = brain([[act(1, "look", app=1)], [act(2, "scroll", app=1, title="Down", direction="down")],
+               [act(3, "finish", answer="early")], [act(4, "finish", answer="Done")]])
     history = [SYSTEM, {"role": "user", "content": "Task"}]
     ask(b, history)
-    reply = ask(b, history + result("c1", "apps"))
-    assert ("output", "c2", live_brain.ENDS) in sent() and reply.text == "Done"
+    history += result("c1", "w", pic)
+    ask(b, history)
+    reply = ask(b, history + result("c2", "w", png(10, 11)))
+    assert ("output", "c3", live_brain.ENDS) in sent() and reply.text == "Done"
+
+
+def test_a_finish_without_a_scroll_or_after_the_lists_end_is_not_asked():
+    b = brain([[act(1, "apps")], [act(2, "finish", answer="Done")]])
+    history = [SYSTEM, {"role": "user", "content": "Task"}]
+    ask(b, history)
+    assert ask(b, history + result("c1", "apps")).text == "Done"
+    assert not any(s[0] == "output" and s[2] == live_brain.ENDS for s in sent())
+    pic = png(10, 10)
+    b = brain([[act(1, "look", app=1)], [act(2, "scroll", app=1, title="Down", direction="down")],
+               [act(3, "finish", answer="Done")]])
+    ask(b, history)
+    history2 = history + result("c1", "w", pic)
+    ask(b, history2)
+    assert ask(b, history2 + result("c2", "w", pic)).text == "Done"  # the unmoved picture showed the end
 
 
 def test_a_scroll_that_moves_nothing_is_said_to_be_the_end():
@@ -380,3 +477,995 @@ def test_a_scroll_that_moves_nothing_is_said_to_be_the_end():
     ask(b, history)
     ask(b, history + result("c2", "w", pic))
     assert sent()[-2:] == [("text", live_brain.UNMOVED), ("reply",)]
+
+
+DONE = "OUTCOME: unconfirmed - may have been delivered.\n\nAction [dispatched]: #1 Window 0 / Element 3 / click."
+
+
+def test_the_start_lists_the_apps_and_looks_at_the_one_window_without_a_model_call():
+    listing = "[app=0 'portal' (running) · 0 windows,\n app=1 'gnome-calculator' (running) · 1 window 'Calculator']"
+    pic = png(100, 50)
+    b = brain([[act(1, "click", app=1, title="Press 1", element=3)]], start=True)
+    history = [SYSTEM, {"role": "user", "content": "Add 2 and 3"}]
+    first = ask(b, history).calls[0]
+    assert first["args"]["code"] == "print(computer.list_apps())"
+    history += result(first["id"], listing)
+    second = ask(b, history).calls[0]
+    assert second["args"]["code"] == "app = computer.app(1)\napp.read(view=\"both\", full=True)"
+    history += result(second["id"], "Window 0\n3 button 1", pic)
+    reply = ask(b, history)
+    assert b.calls == 1 and b.handed == 2 and "computer.app(1)" in reply.calls[0]["args"]["code"]
+    s = sent()
+    assert s[0] == ("text", "Add 2 and 3")
+    assert s[1][0] == "text" and s[1][1].startswith(live_brain.GIVEN["apps"]) and "gnome-calculator" in s[1][1]
+    assert s[2] == ("text", live_brain.GIVEN["look"].format(app=1) + "\nWindow 0\n3 button 1")
+    assert s[3] == ("picture", pic) and s[4] == ("reply",)
+    assert not any(x[0] == "output" for x in s)
+
+
+def test_the_start_leaves_the_choice_to_the_model_when_two_apps_have_windows():
+    listing = "[app=1 'a' (running) · 1 window 'A',\n app=2 'b' (running) · 1 window 'B']"
+    b = brain([[act(1, "look", app=2)]], start=True)
+    history = [SYSTEM, {"role": "user", "content": "Use B"}]
+    first = ask(b, history).calls[0]
+    reply = ask(b, history + result(first["id"], listing))
+    assert b.calls == 1 and reply.calls[0]["id"] == "c1"
+
+
+def test_a_title_that_sends_ends_a_group():
+    assert live_brain.ends_group("click", {"title": "Submit the form"})
+    assert live_brain.ends_group("click", {"title": "Delete 旧草稿"})
+    assert not live_brain.ends_group("click", {"title": "Press 7"})
+    assert not live_brain.ends_group("key", {"key": "7"}) and live_brain.ends_group("key", {"key": "ctrl+a"})
+    assert live_brain.ends_group("type", {"text": "x", "enter": True}) and live_brain.ends_group("scroll", {})
+
+
+def test_went_through_needs_the_drivers_word():
+    assert live_brain.went_through(DONE)
+    assert not live_brain.went_through("ComputerUseError: window reference is unknown")
+    assert not live_brain.went_through("Not run: the user chose Skip.")
+    assert not live_brain.went_through("Stopped: the user paused the task. Action [dispatched]")
+
+
+def test_pictures_can_be_sent_smaller_as_jpeg_while_points_use_the_drivers_size():
+    pil = pytest.importorskip("PIL.Image")
+    import io
+    buf = io.BytesIO()
+    pil.new("RGB", (2000, 1000), "white").save(buf, "PNG")
+    big = base64.b64encode(buf.getvalue()).decode()
+    small = live_brain.cheaper(big, 1000)
+    assert live_brain.picture_size(small) == (1000, 500) and base64.b64decode(small)[:2] == b"\xff\xd8"
+    assert live_brain.cheaper(big, 0) == big and live_brain.cheaper("not a picture", 1000) == "not a picture"
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="t", at=[500, 500])]],
+              OPENSKYDIVE_BRAIN_PICTURE_MAX="1000")
+    history = [SYSTEM, {"role": "user", "content": "Go"}]
+    ask(b, history)
+    code = ask(b, history + result("c1", "w", big)).calls[0]["args"]["code"]
+    assert "(1000, 500)" in code  # 0-1000 grid on the driver's 2000x1000 picture
+    assert live_brain.picture_size([x for x in sent() if x[0] == "picture"][0][1]) == (1000, 500)
+
+
+def test_a_picture_too_big_for_the_realtime_server_is_sent_smaller():
+    # The server closes the connection (1000) on a picture of about 256 KB base64 or more (Windows server,
+    # 2026-12-21: 240 KB answered, 318 KB closed); a 1920x1080 window as PNG is often 1 MB.
+    pil = pytest.importorskip("PIL.Image")
+    import io
+    import random
+    rnd = random.Random(7)
+    buf = io.BytesIO()
+    pil.frombytes("RGB", (900, 700), bytes(rnd.getrandbits(8) for _ in range(900 * 700 * 3))).save(buf, "PNG")
+    big = base64.b64encode(buf.getvalue()).decode()
+    assert len(big) > live_brain.PICTURE_B64_MAX
+    fitted = live_brain.within_limit(big)
+    assert len(fitted) <= live_brain.PICTURE_B64_MAX and base64.b64decode(fitted)[:2] == b"\xff\xd8"
+    w, h = live_brain.picture_size(fitted)
+    assert abs(w / h - 900 / 700) < 0.02
+    small = io.BytesIO()
+    pil.new("RGB", (300, 200), "white").save(small, "PNG")
+    tiny = base64.b64encode(small.getvalue()).decode()
+    assert live_brain.within_limit(tiny) == tiny and live_brain.within_limit("not a picture") == "not a picture"
+    b = brain([[act(1, "look", app=1)], [act(2, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Go"}]
+    ask(b, history)
+    ask(b, history + result("c1", "w", big))
+    assert all(len(x[1]) <= live_brain.PICTURE_B64_MAX for x in sent() if x[0] == "picture")
+
+
+def steps(i, app, *actions):
+    return {"id": f"c{i}", "name": "steps", "args": {"app": app, "actions": list(actions)}}
+
+
+def test_a_steps_call_takes_only_actions_on_its_app():
+    b = brain([[act(1, "look", app=1)], [steps(2, 1, {"do": "look", "title": "x"})], [act(3, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Go"}]
+    ask(b, history)
+    assert ask(b, history + result("c1", "w", png(10, 10))).calls[0]["id"] == "c3"
+    assert any(x[0] == "output" and x[1] == "c2" and x[2].startswith("Not run: steps takes") for x in sent())
+
+
+def test_several_actions_in_one_reply_run_as_one_call_with_their_titles_and_one_picture():
+    pic, older = png(1001, 501), png(1001, 502)
+    b = brain([[act(1, "look", app=1)],
+               [act(2, "click", app=1, title="Press 1", element=36), act(3, "click", app=1, title="Press 2", element=38),
+                act(4, "click", app=1, title="Press =", at=[500, 500])],
+               [act(5, "finish", answer="12")]])
+    history = [SYSTEM, {"role": "user", "content": "Type 12"}]
+    ask(b, history)
+    history += result("c1", "w", pic)
+    calls = ask(b, history).calls
+    assert calls == [{"id": "c2~g", "name": "computer_use", "args": {
+        "title": "Press 1; Press 2; Press =",
+        "code": "app = computer.app(1)\nimport time\napp.element(36).click()\napp.element(38).click()\n"
+                "time.sleep(0.25)\napp.click(at=app.point((500, 250), window=0))\n" + live_brain.AFTER}}]
+    history += result("c2~g", DONE) + [{"role": "user", "content": [
+        {"type": "text", "text": "Image loaded from mcp: Image 1.1"},
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64," + older}},
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64," + pic}}]}]
+    assert ask(b, history).text == "12" and b.calls == 3
+    s = sent()
+    tail = s[s.index(("reply",), 3) + 1:]
+    assert tail[:4] == [("output", "c2", live_brain.GROUP_DONE), ("output", "c3", live_brain.GROUP_DONE),
+                        ("output", "c4", live_brain.slim(DONE)), ("picture", pic)]
+    assert ("picture", older) not in s
+
+
+def test_a_group_ends_at_an_action_that_changes_the_picture_and_finish_waits():
+    pic = png(100, 100)
+    b = brain([[act(1, "look", app=1)],
+               [act(2, "type", app=1, title="Type the name", element=5, text="Ada"),
+                act(3, "key", app=1, title="Press Enter", key="Return"),
+                act(4, "click", app=1, title="Tick", at=[10, 10]), act(5, "finish", answer="done")],
+               [act(6, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Fill"}]
+    ask(b, history)
+    history += result("c1", "w", pic)
+    call = ask(b, history).calls[0]
+    assert call["id"] == "c2~g" and call["args"]["code"].count("app = computer.app(1)") == 1
+    assert 'type_text("Ada")\napp.press_key("Return")' in call["args"]["code"]
+    history += result("c2~g", DONE, pic)
+    ask(b, history)
+    s = sent()
+    assert ("output", "c4", live_brain.AFTER_CHANGE.format(title="Press Enter")) in s
+    assert ("output", "c5", live_brain.FINISH_LATER) in s
+
+
+def test_a_step_that_submits_is_held_for_a_call_of_its_own_aimed_at_the_new_picture():
+    pic = png(100, 100)
+    b = brain([[act(1, "look", app=1)],
+               [act(2, "click", app=1, title="Tick A", element=1), act(3, "click", app=1, title="Tick B", element=2),
+                act(4, "click", app=1, title="Submit the form", element=3)],
+               [act(5, "click", app=1, title="Submit the form", element=3)],
+               [act(6, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Go"}]
+    ask(b, history)
+    history += result("c1", "w", pic)
+    first = ask(b, history).calls
+    assert [c["id"] for c in first] == ["c2~g"] and first[0]["args"]["title"] == "Tick A; Tick B"
+    assert "Submit" not in first[0]["args"]["code"] and "app.read(" in first[0]["args"]["code"]
+    history += result("c2~g", DONE, png(100, 101))
+    second = ask(b, history).calls
+    assert second[0]["id"] == "c5" and second[0]["args"]["title"] == "Submit the form" and b.calls == 3
+    history += result("c5", "Not run: the user chose Skip. Do something else, or finish.")
+    assert ask(b, history).calls[0]["id"] == "c6"
+    s = sent()
+    assert ("output", "c3", live_brain.slim(DONE)) in s and ("output", "c4", live_brain.ASK_LATER) in s
+    assert ("picture", png(100, 101)) in s
+    assert ("output", "c5", "Not run: the user chose Skip. Do something else, or finish.") in s
+
+
+def test_a_step_the_gate_asks_about_is_never_batched_whatever_its_first_word_or_the_titles_length():
+    pic = png(1000, 1000)
+    long = "x" * 119
+    b = brain([[act(1, "look", app=1)],
+               [act(2, "click", app=1, title=long, at=[10, 10]), act(3, "click", app=1, title=long, at=[20, 10]),
+                act(4, "click", app=1, title=long, at=[30, 10]), act(5, "click", app=1, title=long, at=[40, 10]),
+                act(6, "click", app=1, title="Click the Send button", at=[50, 10])],
+               [act(7, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Go"}]
+    ask(b, history)
+    history += result("c1", "w", pic)
+    call = ask(b, history).calls[0]
+    assert "Send" not in call["args"]["title"] and call["args"]["title"].count(long) == 4
+    assert "(50, 10)" not in call["args"]["code"]
+    history += result(call["id"], DONE, pic)
+    ask(b, history)
+    assert ("output", "c6", live_brain.ASK_LATER) in sent()
+
+
+def test_a_long_group_is_cut_into_calls_of_a_few_actions():
+    pic = png(1000, 1000)
+    keys = [{"do": "click", "title": f"Press {i}", "element": i} for i in range(1, 11)]
+    b = brain([[act(1, "look", app=1)], [steps(2, 1, *keys)], [act(3, "finish", answer="ok")]])
+    history = [SYSTEM, {"role": "user", "content": "Type"}]
+    ask(b, history)
+    history += result("c1", "w", pic)
+    ids = []
+    for _ in range(3):
+        call = ask(b, history).calls[0]
+        ids.append(call["id"])
+        assert call["args"]["code"].count(".click()") <= live_brain.FUSE_MOST
+        history += result(call["id"], DONE, pic)
+    assert ids == ["c2~1~g", "c2~5~g", "c2~9~g"] and b.calls == 2
+    assert ask(b, history).text == "ok"
+    assert sent().count(("picture", pic)) == 2
+
+
+def test_a_refused_group_call_says_so_and_what_comes_after_it_does_not_run():
+    pic = png(100, 100)
+    b = brain([[act(1, "look", app=1)],
+               [act(2, "click", app=1, title="Tick A", element=1), act(3, "click", app=1, title="Tick B", element=2),
+                act(4, "click", app=1, title="Delete them", element=3)],
+               [act(5, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Go"}]
+    ask(b, history)
+    history += result("c1", "w", pic)
+    ask(b, history)
+    history += result("c2~g", "Not run: the user chose Skip. Do something else, or finish.")
+    assert ask(b, history).calls[0]["id"] == "c5"
+    s = sent()
+    assert ("output", "c2", live_brain.FUSED_FAILED) in s
+    assert ("output", "c3", "Not run: the user chose Skip. Do something else, or finish.") in s
+    assert ("output", "c4", live_brain.ASK_LATER) in s
+
+
+def test_a_new_instruction_stops_a_group():
+    pic = png(100, 100)
+    b = brain([[act(1, "look", app=1)],
+               [act(2, "click", app=1, title="A", element=1), act(3, "click", app=1, title="Send it", element=2)],
+               [act(4, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Go"}]
+    ask(b, history)
+    history += result("c1", "w", pic)
+    assert ask(b, history).calls[0]["id"] == "c2"
+    history += result("c2", DONE) + [{"role": "user", "content": "Stop that, do X"}]
+    assert ask(b, history).calls[0]["id"] == "c4"
+    assert ("output", "c3", live_brain.ASK_LATER) in sent() and ("text", "Stop that, do X") in sent()
+
+
+def test_a_steps_call_is_one_call_answered_once_with_a_line_per_action():
+    pic = png(1001, 501)
+    b = brain([[act(1, "look", app=1)],
+               [steps(2, 1, {"do": "click", "title": "Press 1", "element": 36},
+                      {"do": "click", "title": "Press 2", "element": 38},
+                      {"do": "click", "title": "Press =", "at": [500, 500]})],
+               [act(3, "finish", answer="12")]])
+    history = [SYSTEM, {"role": "user", "content": "Type 12"}]
+    ask(b, history)
+    history += result("c1", "w", pic)
+    call = ask(b, history).calls[0]
+    assert call["id"] == "c2~1~g" and call["args"]["title"] == "Press 1; Press 2; Press ="
+    history += result(call["id"], DONE, pic)
+    assert ask(b, history).text == "12"
+    outs = [x for x in sent() if x[0] == "output"]
+    assert outs == [("output", "c1", "w"), ("output", "c2", "1. Press 1: done.\n2. Press 2: done.\n3. Press =: "
+                                            + live_brain.slim(DONE))]
+    assert sent().count(("picture", pic)) == 2
+
+
+def test_a_steps_call_stops_at_enter_and_at_a_failure_and_says_which_did_not_run():
+    pic = png(100, 100)
+    b = brain([[act(1, "look", app=1)],
+               [steps(2, 1, {"do": "type", "title": "Type Ada", "element": 5, "text": "Ada"},
+                      {"do": "key", "title": "Press Enter", "key": "Return"},
+                      {"do": "click", "title": "Tick", "at": [10, 10]})],
+               [steps(3, 1, {"do": "click", "title": "A", "element": 1}, {"do": "click", "title": "B", "element": 2},
+                      {"do": "click", "title": "Submit", "element": 3})],
+               [act(4, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Fill"}]
+    ask(b, history)
+    history += result("c1", "w", pic)
+    assert ask(b, history).calls[0]["id"] == "c2~1~g"
+    history += result("c2~1~g", DONE, pic)
+    assert ask(b, history).calls[0]["id"] == "c3~1~g"
+    history += result("c3~1~g", "ComputerUseError: element 2 is gone")
+    assert ask(b, history).calls[0]["id"] == "c4"
+    outs = {x[1]: x[2] for x in sent() if x[0] == "output"}
+    assert outs["c2"].splitlines()[0] == "1. Type Ada: done."
+    assert outs["c2"].splitlines()[-1] == "3. Tick: " + live_brain.AFTER_CHANGE.format(title="Press Enter")
+    assert outs["c3"].splitlines() == ["1. A: " + live_brain.FUSED_FAILED, "2. B: ComputerUseError: element 2 is gone",
+                                       "3. Submit: " + live_brain.ASK_LATER]
+
+
+def test_an_archive_after_picking_rows_before_any_scroll_is_sent_back_once():
+    pic = png(100, 100)
+    b = brain([[act(1, "look", app=1)],
+               [steps(2, 1, {"do": "click", "title": "Tick row 1", "at": [10, 10]},
+                      {"do": "click", "title": "Tick row 2", "at": [10, 20]})],
+               [act(3, "click", app=1, title="归档所选", at=[50, 5])],
+               [act(4, "scroll", app=1, title="Scroll down", direction="down")]])
+    history = [SYSTEM, {"role": "user", "content": "Archive the unread"}]
+    ask(b, history)
+    history += result("c1", "w", pic)
+    ask(b, history)
+    history += result("c2~1~g", DONE, pic)
+    assert ask(b, history).calls[0]["id"] == "c4"
+    assert ("output", "c3", live_brain.NOT_SCROLLED) in sent()
+
+
+def test_a_save_after_picking_is_not_sent_back():
+    pic = png(100, 100)
+    b = brain([[act(1, "look", app=1)],
+               [steps(2, 1, {"do": "click", "title": "Pick red", "at": [10, 10]},
+                      {"do": "click", "title": "Pick the tool", "at": [10, 20]})],
+               [act(3, "click", app=1, title="Save the board", at=[50, 5])]])
+    history = [SYSTEM, {"role": "user", "content": "Draw"}]
+    ask(b, history)
+    history += result("c1", "w", pic)
+    ask(b, history)
+    history += result("c2~1~g", DONE, pic)
+    assert ask(b, history).calls[0]["id"] == "c3"
+
+
+def test_a_final_answer_that_says_the_result_is_off_is_sent_back_once():
+    b = brain([[act(1, "apps")], [act(2, "finish", answer="12 times 7 is 84, but the display reads 91")],
+               [act(3, "finish", answer="Still 91: the key does not work")]])
+    history = [SYSTEM, {"role": "user", "content": "12*7"}]
+    ask(b, history)
+    reply = ask(b, history + result("c1", "apps"))
+    assert ("output", "c2", live_brain.OFF) in sent() and reply.text == "Still 91: the key does not work"
+    b = brain([[act(1, "apps")], [act(2, "finish", answer="已归档 14 项，已读工单未被勾选")]])
+    ask(b, history)
+    assert ask(b, history + result("c1", "apps")).text.startswith("已归档")
+
+
+class ConnectionClosedOK(Exception):
+    pass
+
+
+@pytest.mark.parametrize("failure", [ConnectionClosedOK("received 1000 (OK)"), TimeoutError()])
+def test_a_connection_the_server_closes_or_a_reply_that_never_came_is_opened_again_from_a_record_once(failure):
+    pic = png(10, 10)
+    b = brain([[act(1, "look", app=1)], failure, [act(2, "apps")]])
+    real = FakeWire.reply
+
+    async def reply(self, region, timeout):
+        if self.replies and isinstance(self.replies[0], Exception):
+            self.sent.append(("reply",))
+            raise self.replies.pop(0)
+        return await real(self, region, timeout)
+
+    FakeWire.reply = reply
+    try:
+        history = [SYSTEM, {"role": "user", "content": "Task"}]
+        ask(b, history)
+        assert ask(b, history + result("c1", "w", pic)).calls[0]["id"] == "c2"
+    finally:
+        FakeWire.reply = real
+    assert len(FakeWire.opened) == 2
+    assert sent(1)[0][1].startswith(live_brain.EARLIER) and ("picture", pic) in sent(1)
+
+
+def test_an_action_that_just_failed_is_not_run_again_unchanged():
+    pic = png(100, 100)
+    drag = {"from": [370, 998], "to": [780, 999]}
+    b = brain([[act(1, "look", app=1)], [act(2, "drag", app=1, title="Draw", **drag)],
+               [act(3, "drag", app=1, title="Draw it", **drag)], [act(4, "drag", app=1, title="Draw", **{
+                   "from": [370, 600], "to": [780, 800]})]])
+    history = [SYSTEM, {"role": "user", "content": "Draw"}]
+    ask(b, history)
+    history += result("c1", "w", pic)
+    ask(b, history)
+    history += result("c2", "ComputerUseError: coordinates are in the screenshot ruler margin\nEffect: none")
+    assert ask(b, history).calls[0]["id"] == "c4"
+    assert ("output", "c3", live_brain.REPEATED.format(
+        error="ComputerUseError: coordinates are in the screenshot ruler margin")) in sent()
+
+
+def test_a_click_at_a_point_that_changes_nothing_is_said_so():
+    pic = png(10, 10)
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Tick", at=[300, 500])],
+               [act(3, "click", app=1, title="Tick", element=4)], [act(4, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Task"}]
+    ask(b, history)
+    history += result("c1", "w", pic)
+    ask(b, history)
+    history += result("c2", DONE, pic)
+    ask(b, history)
+    assert sent()[-2:] == [("text", live_brain.NO_EFFECT), ("reply",)]
+    history += result("c3", DONE, pic)
+    ask(b, history)
+    assert sent().count(("text", live_brain.NO_EFFECT)) == 1  # an element click is not judged by pixels
+
+
+def test_a_click_that_changes_nothing_is_told_where_earlier_clicks_worked():
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Tick row 1", at=[140, 300])],
+               [act(3, "click", app=1, title="Tick row 2", at=[190, 340])], [act(4, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Task"}]
+    ask(b, history)
+    history += result("c1", "w", png(10, 10))
+    ask(b, history)
+    history += result("c2", DONE, png(10, 11))
+    ask(b, history)
+    history += result("c3", DONE, png(10, 11))
+    ask(b, history)
+    assert ("text", live_brain.NO_EFFECT + live_brain.WORKED.format(points="[140, 300]")) in sent()
+
+
+def test_after_a_driver_reset_the_apps_are_listed_and_looked_at_before_anything_else():
+    pic = png(100, 100)
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Press 1", element=1)],
+               [act(3, "click", app=1, title="Click the window", at=[50, 50])], [act(4, "click", app=1, title="Press C",
+                                                                                     element=9)]])
+    history = [SYSTEM, {"role": "user", "content": "Go"}]
+    ask(b, history)
+    history += result("c1", "w", pic)
+    ask(b, history)
+    history += result("c2", "Stopped after 15 s: a computer_use call may not run longer. The code's worker was reset.")
+    first = ask(b, history).calls[0]
+    assert first["args"]["code"] == "print(computer.list_apps())"
+    history += result(first["id"], "[app=1 'gnome-calculator' (running) · 1 windows]")
+    look = ask(b, history).calls[0]
+    assert look["args"]["code"] == "app = computer.app(1)\napp.read(view=\"both\", full=True)" and b.calls == 3
+    history += result(look["id"], "Window 0", pic)
+    assert ask(b, history).calls[0]["id"] == "c4"
+    assert ("output", "c3", live_brain.RELOOKED) in sent()
+
+
+def test_after_a_reset_the_models_own_apps_list_does_not_end_the_look_it_still_needs():
+    # Package H, 2026-12-21: a voice hold reset the worker; the model listed the apps itself, which cleared the
+    # pending look, then waited on window 0 (expired again), listed again... 37 apps calls in one inbox run.
+    pic = png(100, 100)
+    expired = ("Note: the computer_use worker was reset before this call (after a pause, a "
+               "stop or the end of a task).\n\nComputerUseError: window reference is unknown or belongs to an expired "
+               "session | Effect: none")
+    b = brain([[act(1, "look", app=1)], [act(2, "wait", app=1, seconds=2)], [act(3, "apps")],
+               [act(4, "wait", app=1, seconds=2)], [act(5, "click", app=1, title="Press C", element=9)]])
+    history = [SYSTEM, {"role": "user", "content": "Go"}]
+    ask(b, history)
+    history += result("c1", "w", pic)
+    ask(b, history)
+    history += result("c2", expired)
+    listed = ask(b, history).calls[0]
+    assert listed["id"] == "c3"  # the model's own apps list runs
+    history += result("c3", "[app=1 'gnome-calculator' (running) · 1 windows]")
+    nxt = ask(b, history).calls[0]
+    assert nxt["id"] != "c4" and ("output", "c4", live_brain.RELOOKED) in sent()  # not another blind wait
+    for _ in range(2):  # the brain's own apps list, then its look
+        if nxt["args"]["code"] != "print(computer.list_apps())":
+            break
+        history += result(nxt["id"], "[app=1 'gnome-calculator' (running) · 1 windows]")
+        nxt = ask(b, history).calls[0]
+    assert nxt["args"]["code"] == "app = computer.app(1)\napp.read(view=\"both\", full=True)"
+    history += result(nxt["id"], "Window 0", pic)
+    assert ask(b, history).calls[0]["id"] == "c5"
+
+
+def test_after_a_reset_a_look_at_another_app_does_not_end_the_relook():
+    pic = png(100, 100)
+    expired = "ComputerUseError: application reference is unknown or belongs to an expired session | Effect: none"
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Press 1", element=1)], [act(3, "look", app=2)],
+               [act(4, "click", app=1, title="Press C", element=9)]])
+    history = [SYSTEM, {"role": "user", "content": "Go"}]
+    ask(b, history)
+    history += result("c1", "w", pic)
+    ask(b, history)
+    history += result("c2", expired)
+    assert ask(b, history).calls[0]["id"] == "c3"
+    history += result("c3", "Window 0", pic)
+    nxt = ask(b, history).calls[0]
+    assert nxt["id"] != "c4" and ("output", "c4", live_brain.RELOOKED) in sent()
+
+
+def test_after_a_pause_mid_sum_the_rest_of_the_keys_wait_and_the_new_look_is_a_whole_tree():
+    # Real Mac, v5 voice test 2026-12-21: 1234 typed, then "等一下" / "继续". The pause reset the driver's worker, which
+    # numbers elements anew; its later reads deliver only what changed. The keys queued from the old look ran anyway,
+    # and the brain's look after the reset came back as a diff, so the model kept clicking by the old numbers: each
+    # key two buttons off ("12345-19÷3+65-…", 21 steps).
+    pic, other = png(100, 100), png(100, 101)
+    reset = ("Note: the computer_use worker was reset before this call (after a pause, a stop or the end of a task): "
+             "Python variables, functions and imports from earlier calls are gone; define again what the code uses."
+             "\n\n" + DONE)
+    keys = [{"do": "click", "title": k, "element": e} for k, e in (("×", 19), ("5", 9), ("6", 10), ("7", 4), ("8", 5))]
+    b = brain([[act(1, "look", app=1)], [steps(2, 1, *keys)], [act(3, "click", app=1, title="8", element=5)],
+               [act(4, "click", app=1, title="8", element=3)]])
+    history = [SYSTEM, {"role": "user", "content": "1234 × 5678"}]
+    ask(b, history)
+    history += result("c1", "Window 0", pic)
+    first = ask(b, history).calls[0]
+    assert first["id"] == "c2~1~g"  # ×, 5, 6, 7 in one call; 8 queued
+    history += result(first["id"], reset, other)
+    listed = ask(b, history).calls[0]
+    assert listed["id"] != "c2~5", "a key aimed by the old numbers ran after the reset"
+    assert listed["args"]["code"] == "print(computer.list_apps())"
+    assert ("output", "c3", live_brain.RELOOKED) in sent()  # the model's next key, aimed by the old look
+    history += result(listed["id"], "[app=1 'Calculator' (running) · 1 window 'Calculator']")
+    look = ask(b, history).calls[0]
+    assert look["args"]["code"] == "app = computer.app(1)\napp.read(view=\"both\", full=True)"
+    history += result(look["id"], "Window 0", other)
+    assert ask(b, history).calls[0]["id"] == "c4"
+
+
+def test_a_look_after_open_reads_the_whole_tree_not_what_changed():
+    # v6 voice test 2026-12-21: open read Calculator in full; the model's own look ten seconds later, in the same
+    # driver session, came back "Tree: unchanged" with no element numbers, and the model clicked at points instead.
+    pic = png(100, 100)
+    b = brain([[act(1, "open", app_name="Calculator", title="Open Calculator")], [act(2, "apps")],
+               [act(3, "look", app=1)]])
+    history = [SYSTEM, {"role": "user", "content": "12 × 34"}]
+    ask(b, history)
+    history += result("c1", "Window 0: 7 button 1 ... Tree: full", pic)
+    ask(b, history)
+    history += result("c2", "[app=1 'Calculator' (running) · 1 window 'Calculator']")
+    look = ask(b, history).calls[0]
+    assert look["args"]["code"] == "app = computer.app(1)\napp.read(view=\"both\", full=True)"
+
+
+def every_sent():
+    return [s for wire in FakeWire.opened for s in wire.sent]
+
+
+@pytest.mark.parametrize("when", ["at_the_gate", "during_the_model_call"])
+def test_after_a_driver_reset_no_call_planned_before_it_runs_and_the_next_input_is_a_whole_look(when):
+    # v5 voice test 2026-12-21: a pause reset the driver's worker, which numbers elements anew; calls planned before
+    # it (one held at the gate, the rest of its group, one the model was writing) clicked by the old numbers.
+    pic, other = png(100, 100), png(100, 101)
+    session = [0]
+    keys = [{"do": "click", "title": k, "element": e} for k, e in (("×", 19), ("5", 9), ("6", 10), ("7", 4), ("8", 5))]
+    replies = [[act(1, "look", app=1)], [steps(2, 1, *keys)], [act(3, "click", app=1, title="×", element=7)]]
+    if when == "during_the_model_call":
+        writing = replies[1]
+        replies[1] = live_brain.Reply(calls=[dict(c, args=dict(c["args"])) for c in writing], usd=0.001)
+        session_bump = replies[1]
+
+        class Bump(list):
+            def pop(self, i=-1):
+                item = super().pop(i)
+                if item is session_bump:
+                    session[0] = 1  # the pause came while the model was writing these keys
+                return item
+        replies = Bump(replies)
+    b = brain(replies)
+    b.session = lambda: session[0]
+    history = [SYSTEM, {"role": "user", "content": "1234 × 5678"}]
+    look = ask(b, history).calls[0]
+    assert live_brain.session_of(look["args"]["code"]) == 0
+    history += result("c1", "Tree: full\nWindow 0", pic)  # every look reads the whole tree
+    first = ask(b, history).calls[0]
+    assert first["id"] == "c2~1~g" and live_brain.session_of(first["args"]["code"]) == 0  # planned in session 0
+    session[0] = 1  # the worker reset (at a pause) while it waited at the gate: the agent refuses it
+    history += result(first["id"], live_brain.OLD_SESSION)
+    calls = b.calls
+    listed = ask(b, history).calls[0]
+    assert listed["id"] != "c2~5", "a key planned with the old numbers ran after the reset"
+    assert listed["args"]["code"].startswith("print(computer.list_apps())")
+    assert live_brain.session_of(listed["args"]["code"]) == 1 and b.calls == calls  # no model call in between
+    history += result(listed["id"], "[app=1 'Calculator' (running) · 1 window 'Calculator']")
+    look = ask(b, history).calls[0]
+    assert look["args"]["code"].startswith("app = computer.app(1)\napp.read(view=\"both\", full=True)")
+    assert live_brain.session_of(look["args"]["code"]) == 1
+    history += result(look["id"], "Tree: full\nWindow 0: 7 button 3", other)
+    nxt = ask(b, history).calls[0]
+    assert nxt["id"] == "c3" and live_brain.session_of(nxt["args"]["code"]) == 1
+    texts = [s[1] for s in every_sent() if s[0] == "text"]
+    assert any(t.startswith(live_brain.RENUMBERED) and "Window 0: 7 button 3" in t for t in texts)
+    steps_answer = next(s[2] for s in every_sent() if s[0] == "output" and s[1] == "c2")
+    assert live_brain.OLD_SESSION in steps_answer  # the model is told its planned keys did not run
+    assert not any(s[0] == "output" and s[2] == live_brain.RELOOKED for s in every_sent())  # one look, not two
+
+
+def test_the_same_actions_giving_the_same_picture_twice_are_said_and_not_run_a_third_time_before_a_look():
+    pic, other = png(100, 100), png(100, 101)
+    press = lambda i: steps(i, 1, {"do": "click", "title": "1", "element": 1}, {"do": "click", "title": "+", "element": 2})
+    b = brain([[act(1, "look", app=1)], [press(2)], [act(3, "click", app=1, title="C", element=9)], [press(4)],
+               [press(5)], [act(6, "look", app=1)], [press(7)]])
+    history = [SYSTEM, {"role": "user", "content": "Sum"}]
+    ask(b, history)
+    history += result("c1", "w", pic)
+    for call_id, after in (("c2~1~g", other), ("c3", pic), ("c4~1~g", other)):
+        assert ask(b, history).calls[0]["id"] == call_id
+        history += result(call_id, DONE, after)
+    assert ask(b, history).calls[0]["id"] == "c6"  # c5 refused: the same actions, the same picture, twice
+    assert ("text", live_brain.SAME_AGAIN) in sent()
+    assert ("output", "c5", live_brain.BANNED) in sent()
+    history += result("c6", "w", pic)
+    assert ask(b, history).calls[0]["id"] == "c7~1~g"
+
+
+def test_with_the_check_set_a_first_finish_is_sent_back_once_to_compare_with_the_request():
+    pic = png(100, 100)
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="A", element=1)],
+               [act(3, "finish", answer="done")], [act(4, "finish", answer="done, A shown")]],
+              OPENSKYDIVE_BRAIN_CHECK="1")
+    history = [SYSTEM, {"role": "user", "content": "Go"}]
+    ask(b, history)
+    history += result("c1", "w", pic)
+    ask(b, history)
+    history += result("c2", DONE, pic)
+    assert ask(b, history).text == "done, A shown"
+    assert ("output", "c3", live_brain.CHECK) in sent()
+
+
+def test_a_click_on_an_element_labelled_to_send_is_not_batched_whatever_its_title():
+    pic = png(100, 100)
+    tree = "Window 0\nTree: full\n0 window Mail\n\t7 button Enviar\n\t8 button Bold"
+    b = brain([[act(1, "look", app=1)],
+               [act(2, "click", app=1, title="Click 8", element=8), act(3, "click", app=1, title="Click 7", element=7)],
+               [act(4, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Go"}]
+    ask(b, history)
+    history += result("c1", tree, pic)
+    call = ask(b, history).calls[0]
+    assert call["id"] == "c2" and "element(7)" not in call["args"]["code"]
+    history += result("c2", DONE, pic)
+    ask(b, history)
+    assert ("output", "c3", live_brain.ASK_LATER) in sent()
+
+
+def test_the_same_actions_asked_for_again_without_a_look_get_a_look_made_for_the_model_not_a_stop():
+    pic, other = png(100, 100), png(100, 101)
+    press = lambda i: act(i, "click", app=1, title="Tick", at=[50, 50])
+    b = brain([[act(1, "look", app=1)], [press(2)], [act(3, "look", app=1)], [press(4)], [press(5)], [press(6)],
+               [press(7)]])
+    history = [SYSTEM, {"role": "user", "content": "Tick"}]
+    ask(b, history)
+    history += result("c1", "w", pic)
+    for call_id in ("c2", "c3", "c4"):
+        assert ask(b, history).calls[0]["id"] == call_id
+        history += result(call_id, DONE if call_id != "c3" else "w", pic)
+    look = ask(b, history).calls[0]  # c5 refused (told), c6 the same again: a look instead of a stop
+    assert look["args"]["code"] == "app = computer.app(1)\napp.read(view=\"both\", full=True)"
+    assert ("output", "c5", live_brain.BANNED) in sent() and ("output", "c6", live_brain.LOOKED_FOR_YOU) in sent()
+    history += result(look["id"], "w", pic)
+    assert ask(b, history).calls[0]["id"] == "c7"
+
+
+def test_a_double_click_is_one_double_click_by_element_or_at_a_point_and_in_steps():
+    size = (1000, 1000)
+    by_element = live_brain.translate("click", {"app": 1, "title": "Open", "element": 4, "double": True}, size)
+    assert "app.element(4).click(ClickOption(count=2))" in by_element["code"]
+    at = live_brain.translate("click", {"app": 1, "title": "Select word", "at": [500, 500], "double": True}, size)
+    assert "app.click(ClickOption(count=2), at=app.point((500, 500), window=0))" in at["code"]
+    single = live_brain.translate("click", {"app": 1, "title": "Tick", "element": 4}, size)
+    assert "app.element(4).click()\n" in single["code"]
+    assert live_brain._POINTER.match("app.click(ClickOption(count=2), at=app.point((1, 1), window=0))")
+    pic = png(1000, 1000)
+    b = brain([[act(1, "look", app=1)],
+               [steps(2, 1, {"do": "click", "title": "Select 12", "at": [10, 10], "double": True},
+                      {"do": "type", "title": "Type 6", "text": "6"})]])
+    history = [SYSTEM, {"role": "user", "content": "Edit"}]
+    ask(b, history)
+    history += result("c1", "w", pic)
+    assert "click(ClickOption(count=2), at=" in ask(b, history).calls[0]["args"]["code"]
+
+
+def test_a_second_timeout_in_a_row_is_not_tried_a_third_time():
+    pic = png(10, 10)
+    b = brain([[act(1, "look", app=1)], TimeoutError(), TimeoutError(), [act(2, "apps")]])
+    real = FakeWire.reply
+
+    async def reply(self, region, timeout):
+        if self.replies and isinstance(self.replies[0], Exception):
+            raise self.replies.pop(0)
+        return await real(self, region, timeout)
+
+    FakeWire.reply = reply
+    try:
+        history = [SYSTEM, {"role": "user", "content": "Task"}]
+        ask(b, history)
+        with pytest.raises(TimeoutError):
+            ask(b, history + result("c1", "w", pic))
+    finally:
+        FakeWire.reply = real
+    assert len(FakeWire.opened) == 2
+
+
+def test_the_same_element_clicked_again_starts_the_next_call():
+    # The driver refuses a call that clicks one element twice: "9", "9" on a calculator.
+    pic = png(1000, 1000)
+    keys = [{"do": "click", "title": t, "element": e} for t, e in (("9", 9), ("9", 9), ("+", 3), ("9", 9))]
+    b = brain([[act(1, "look", app=1)], [steps(2, 1, *keys)], [act(3, "finish", answer="ok")]])
+    history = [SYSTEM, {"role": "user", "content": "Type 99+9"}]
+    ask(b, history)
+    history += result("c1", "w", pic)
+    codes = []
+    for _ in range(3):
+        call = ask(b, history).calls[0]
+        codes.append(call["args"]["code"])
+        history += result(call["id"], DONE, pic)
+    assert [c.count("app.element(9).click()") for c in codes] == [1, 1, 1]
+    # Each call before the next click on that element reads the window, so its label is checked fresh.
+    assert all(c.endswith('app.read(view="both", window=0)') for c in codes)
+    assert all(not clicks_repeatedly(c) for c in codes)
+    assert "app.element(3).click()" in codes[1] and b.calls == 2
+    assert ask(b, history).text == "ok"
+
+
+def test_a_model_whose_actions_are_refused_again_and_again_ends_the_task_as_failed():
+    pic = png(100, 100)
+    no_target = [act(i, "click", app=1, title="Click it") for i in range(2, 7)]
+    b = brain([[act(1, "look", app=1)]] + [[c] for c in no_target])
+    history = [SYSTEM, {"role": "user", "content": "Click it"}]
+    ask(b, history)
+    with pytest.raises(live_brain.GaveUp, match="could not be carried out"):
+        ask(b, history + result("c1", "w", pic))
+
+
+def test_open_matches_the_app_name_not_any_text_in_a_window_title():
+    listing = ("[app=0 'portal' (running) · 0 windows,\n app=1 'chrome' (running) · 1 window 'Release notes - Google "
+               "Chrome',\n app=2 'win32calc' (running) · 1 window 'Untitled - Notepad']")
+    b = brain([[act(1, "apps")], [act(2, "open", app_name="Notes", title="Open Notes")]])
+    history = [SYSTEM, {"role": "user", "content": "Open Notes"}]
+    ask(b, history)
+    reply = ask(b, history + result("c1", listing))
+    assert reply.calls[0]["args"]["code"] == 'app = computer.app("Notes")\napp.read(view="both")'
+    assert live_brain._names_app("notepad", "win32calc", ["Untitled - Notepad"])
+    assert live_brain._names_app("Calculator", "gnome-calculator", ["Calculator"])
+    assert not live_brain._names_app("Notes", "chrome", ["Release notes - Google Chrome"])
+
+
+def test_different_refusals_one_after_another_do_not_end_the_task():
+    # Four different single refusals used to end a valid run as failed: only the same refusal three times does.
+    pic = png(100, 100)
+    b = brain([[act(1, "look", app=1)],
+               [act(2, "click", app=1, title="Click it")],  # no target
+               [act(3, "zoom", app=1, title="Zoom")],  # no such tool
+               [act(4, "click", app=1, title="Click it")],
+               [act(5, "zoom", app=1, title="Zoom")],
+               [act(6, "click", app=1, title="Click it", element=2)]])
+    history = [SYSTEM, {"role": "user", "content": "Click it"}]
+    ask(b, history)
+    assert ask(b, history + result("c1", "w", pic)).calls[0]["id"] == "c6"
+
+
+def test_a_hint_about_another_window_does_not_change_the_window_points_name():
+    pic = png(1000, 1000)
+    b = brain([[act(1, "look", app=2)], [act(2, "click", app=2, title="Press 9", at=[100, 100])]])
+    history = [SYSTEM, {"role": "user", "content": "Do it"}]
+    ask(b, history)
+    history += result("c1", "Window 2 was observed earlier and is absent now.\nWindow 1: \"Calculator\", App: \"x\"",
+                      pic)
+    assert "window=1)" in ask(b, history).calls[0]["args"]["code"]
+
+
+def test_the_brains_own_titles_follow_a_chinese_request():
+    pic = png(100, 100)
+    b = brain([[act(1, "look", app=1)], [act(2, "wait", app=1, seconds=1)]])
+    history = [SYSTEM, {"role": "user", "content": "打开计算器算一二三四乘五六七八"}]
+    assert ask(b, history).calls[0]["args"]["title"] == "查看窗口"
+    assert ask(b, history + result("c1", "w", pic)).calls[0]["args"]["title"] == "等待应用"
+    english = brain([[act(1, "apps")]])
+    assert ask(english, [SYSTEM, {"role": "user", "content": "Open the calculator"}]).calls[0]["args"]["title"] \
+        == "List the running apps"
+
+
+@pytest.mark.parametrize("tail", [act(4, "apps"), act(4, "look", app=2)])
+def test_a_second_click_on_one_element_reads_first_in_a_group_that_is_not_fused(tail):
+    # A group with apps or another app's look in it is not fused into one call: its calls still read between them,
+    # so the gate checks the second click on element 9 against a fresh label (Fable's re-check of 836f4de).
+    pic = png(1000, 1000)
+    b = brain([[act(1, "look", app=1)],
+               [act(2, "click", app=1, title="Press 9", element=9), act(3, "click", app=1, title="Press 9", element=9),
+                tail]])
+    history = [SYSTEM, {"role": "user", "content": "Type 99"}]
+    ask(b, history)
+    history += result("c1", "w", pic)
+    codes = []
+    for call_id in ("c2", "c3"):
+        call = ask(b, history).calls[0]
+        assert call["id"] == call_id
+        codes.append(call["args"]["code"])
+        history += result(call_id, DONE, pic)
+    assert all(c.count("app.element(9).click()") == 1 for c in codes)
+    assert codes[0].endswith('app.read(view="both", window=0)')
+    assert not clicks_repeatedly(codes[0] + "\n" + codes[1].split("\n", 1)[1])
+
+
+def test_two_clicks_at_one_point_or_one_key_twice_go_in_calls_of_their_own():
+    pic = png(1000, 1000)
+    b = brain([[act(1, "look", app=1)],
+               [steps(2, 1, {"do": "click", "title": "Tap", "at": [500, 500]}, {"do": "click", "title": "Tap", "at": [500, 500]},
+                      {"do": "type", "title": "Type a", "text": "a"})],
+               [act(3, "finish", answer="ok")]])
+    history = [SYSTEM, {"role": "user", "content": "Tap twice"}]
+    ask(b, history)
+    history += result("c1", "w", pic)
+    codes = []
+    for _ in range(2):
+        call = ask(b, history).calls[0]
+        codes.append(call["args"]["code"])
+        history += result(call["id"], DONE, pic)
+    assert [c.count("app.click(at=") for c in codes] == [1, 1]
+    assert not any(clicks_repeatedly(c) for c in codes)
+    assert live_brain._target('app.press_key("space")') == 'app.press_key("space")'
+    assert live_brain._target('app.press_key("Down")') is None  # code_loop lets other keys repeat in one call
+
+
+@pytest.mark.parametrize("twice", [{"do": "click", "title": "Tap", "at": [500, 500]},
+                                   {"do": "key", "title": "Space", "key": "space"},
+                                   {"do": "key", "title": "Space", "key": "Space"}])
+def test_a_repeat_as_the_groups_last_action_is_cut_too(twice):
+    # The last action carries the group's read after it: the repeat was missed and the fused call refused.
+    pic = png(1000, 1000)
+    b = brain([[act(1, "look", app=1)], [steps(2, 1, twice, dict(twice))], [act(3, "finish", answer="ok")]])
+    history = [SYSTEM, {"role": "user", "content": "Twice"}]
+    ask(b, history)
+    history += result("c1", "w", pic)
+    codes = []
+    for _ in range(2):
+        call = ask(b, history).calls[0]
+        codes.append(call["args"]["code"])
+        history += result(call["id"], DONE, pic)
+    assert not any(clicks_repeatedly(c) for c in codes)
+    assert all(c.endswith('app.read(view="both", window=0)') for c in codes)
+
+
+def test_typed_text_that_looks_like_a_read_is_not_taken_for_one():
+    pic = png(1000, 1000)
+    b = brain([[act(1, "look", app=1)],
+               [act(2, "type", app=1, title="Type", text="q app.read( z"),
+                act(3, "click", app=1, title="Press 9", element=9), act(4, "look", app=2)]])
+    history = [SYSTEM, {"role": "user", "content": "Type"}]
+    ask(b, history)
+    history += result("c1", "w", pic)
+    call = ask(b, history).calls[0]
+    assert call["args"]["code"].endswith('app.read(view="both", window=0)')
+
+
+# ---- point clicks: on the grid, and in the run's log --------------------------------------------------------------
+
+@pytest.mark.parametrize("at", [[1200, 500], [500, -1], [1000.5, 0], [500, 1001]])
+def test_a_point_off_the_grid_is_not_run_rather_than_moved_to_its_edge(at):
+    # The v6 calculator test: points in another convention (raw pixels for y), clamped to the edge, pressed keys.
+    with pytest.raises(live_brain.Refused) as why:
+        live_brain.translate("click", {"app": 1, "at": at}, (294, 446))
+    assert str(why.value) == live_brain.OFF_GRID.format(at=json.dumps(at))
+    with pytest.raises(live_brain.Refused):
+        live_brain.translate("drag", {"app": 1, "from": [10, 10], "to": at}, (294, 446))
+    with pytest.raises(live_brain.Refused):
+        live_brain.translate("scroll", {"app": 1, "at": at}, (294, 446))
+
+
+def test_the_grids_edges_are_on_it():
+    code = live_brain.translate("click", {"app": 1, "at": [0, 1000]}, (294, 446))["code"]
+    assert "app.point((0, 445), window=0)" in code
+    code = live_brain.translate("click", {"app": 1, "at": [1000, 0]}, (294, 446))["code"]
+    assert "app.point((293, 0), window=0)" in code
+
+
+def test_an_off_grid_point_goes_back_to_the_model_unrun():
+    pic = png(294, 446)
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Press 8", at=[300, 2000])],
+               [act(3, "click", app=1, title="Press 8", element=12)]])
+    history = [SYSTEM, {"role": "user", "content": "8"}]
+    ask(b, history)
+    history += result("c1", "Window 0", pic)
+    assert ask(b, history).calls[0]["id"] == "c3"
+    assert ("output", "c2", live_brain.OFF_GRID.format(at="[300, 2000]")) in sent()
+
+
+def test_a_point_actions_numbers_go_to_the_run_log():
+    pic = png(294, 446)
+    marks = []
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Press 7", at=[500, 500])],
+               [act(3, "drag", app=1, title="Draw", **{"from": [0, 0], "to": [1200, 10]})],
+               [act(4, "finish", answer="no")]])
+    b.mark = lambda event, **fields: marks.append((event, fields))
+    history = [SYSTEM, {"role": "user", "content": "7"}]
+    ask(b, history)
+    history += result("c1", "Window 0", pic)
+    ask(b, history)
+    history += result("c2", DONE, pic)
+    assert ask(b, history).text == "no"
+    assert marks == [
+        ("brain_point", {"point": "click", "app": 1, "size": [294, 446], "at": [500, 500], "px": [[146, 222]]}),
+        ("brain_point", {"point": "drag", "app": 1, "size": [294, 446], "from": [0, 0], "to": [1200, 10],
+                         "not_run": True})]
+
+
+PAUSED = ("Stopped: the user paused the task while this call ran. The code's worker was reset: its Python variables "
+          "are gone, and some of its input may have been sent; read the window before acting again.")
+
+
+@pytest.mark.parametrize("case", ["go_on", "apps_fails"])
+def test_after_a_reset_the_models_old_numbers_wait_for_a_look_even_when_the_brains_look_is_dropped(case):
+    # Fable's re-check of c56156d: a new instruction after the reset ("go on"), or an apps list that failed, dropped
+    # the brain's own look; the model's next click by the old numbers then ran stamped with the new session.
+    pic, session = png(100, 100), [0]
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="5", element=9)],
+               [act(3, "click", app=1, title="6", element=10)], [act(4, "finish", answer="ok")]])
+    b.session = lambda: session[0]
+    history = [SYSTEM, {"role": "user", "content": "1234 x 5678"}]
+    ask(b, history)
+    history += result("c1", "Tree: full\nWindow 0: 9 button 5", pic)
+    ask(b, history)
+    history += result("c2", PAUSED)
+    session[0] = 1
+    if case == "go_on":
+        history.append({"role": "user", "content": "go on"})
+    listed = ask(b, history).calls[0]
+    assert listed["args"]["code"].startswith("print(computer.list_apps())")
+    history += result(listed["id"], "[app=1 'Calculator' (running) · 1 window 'Calculator']" if case == "go_on"
+                      else "ComputerUseError: driver busy | Effect: none")
+    nxt = ask(b, history).calls[0]
+    assert nxt["id"] != "c3" and ("output", "c3", live_brain.RELOOKED) in sent()
+    assert nxt["id"].startswith("osk_")
+
+
+def test_after_a_reset_another_apps_old_numbers_wait_for_a_look_at_it_too():
+    # Only the app last acted on is looked at after a reset; a click on another app by its old numbers waits too.
+    pic, session = png(100, 100), [0]
+    b = brain([[act(1, "look", app=1)], [act(2, "look", app=2)], [act(3, "click", app=1, title="5", element=9)],
+               [act(4, "click", app=2, title="Save", element=4)], [act(5, "finish", answer="ok")]])
+    b.session = lambda: session[0]
+    history = [SYSTEM, {"role": "user", "content": "Do it"}]
+    ask(b, history)
+    history += result("c1", "Tree: full\nWindow 0: 9 button 5", pic)
+    ask(b, history)
+    history += result("c2", "Tree: full\nWindow 0: 4 button Save", pic)
+    ask(b, history)
+    session[0] = 1
+    history += result("c3", live_brain.OLD_SESSION)
+    for _ in range(2):  # the brain's own apps list and look at app 1
+        call = ask(b, history).calls[0]
+        assert call["id"].startswith("osk_")
+        listing = "[app=1 'Calculator' (running) · 1 window 'C',\n app=2 'Notes' (running) · 1 window 'N']"
+        history += result(call["id"], listing if "list_apps" in call["args"]["code"] else "Tree: full\nWindow 0: 9 button 5",
+                          pic)
+    nxt = ask(b, history).calls[0]
+    assert nxt["id"] != "c4" and ("output", "c4", live_brain.UNREAD.format(app=2)) in sent()
+    assert "computer.app(2)" in nxt["args"]["code"] or "list_apps" in nxt["args"]["code"]
+
+
+def test_an_open_reads_the_app_it_starts_so_its_first_click_needs_no_other_look():
+    # Fable's re-check of 923503b: the open's whole tree did not count as a look, so every open cost a refusal, a
+    # false "driver was reset" note, the apps and a look.
+    pic, session = png(100, 100), [0]
+    b = brain([[act(1, "open", app_name="Notes")], [act(2, "click", app=2, title="New", element=3)],
+               [act(3, "finish", answer="ok")]])
+    b.session = lambda: session[0]
+    history = [SYSTEM, {"role": "user", "content": "Open Notes"}]
+    ask(b, history)
+    history += result("c1", 'Window 0: "Notes", App: "Notes"\nTree: full\nWindow 0: 3 button New', pic)
+    assert ask(b, history).calls[0]["id"] == "c2"
+    assert not any(s[0] == "output" and s[2].startswith("Not run") for s in sent())
+
+
+def test_an_open_before_a_reset_does_not_count_after_it():
+    pic, session = png(100, 100), [0]
+    b = brain([[act(1, "open", app_name="Notes")], [act(2, "click", app=2, title="New", element=3)],
+               [act(3, "click", app=2, title="New", element=3)], [act(4, "finish", answer="no")],
+               [act(5, "finish", answer="no")]])
+    b.session = lambda: session[0]
+    history = [SYSTEM, {"role": "user", "content": "Open Notes"}]
+    ask(b, history)
+    history += result("c1", 'App: "Notes"\nTree: full\nWindow 0: 3 button New', pic)
+    ask(b, history)
+    session[0] = 1
+    history += result("c2", live_brain.OLD_SESSION)
+    for _ in range(6):
+        reply = ask(b, history)
+        if not reply.calls:
+            break
+        call = reply.calls[0]
+        assert call["id"] != "c3", "a number from before the reset ran with no look since"
+        history += result(call["id"], "ComputerUseError: no window | Effect: none")
+    assert any(s[0] == "output" and s[1] == "c3" and s[2].startswith("Not run") for s in every_sent())
+
+
+def test_when_looks_keep_failing_the_brain_stops_relooking_and_refuses_only_element_numbers():
+    # Fable: with no cap, every input got RELOOKED, the apps and a look, forever. After RELOOK_MOST failed looks,
+    # an element number is refused with a clear message; a key goes through (no element number is used).
+    pic, session = png(100, 100), [0]
+    b = brain([[act(i, "key", app=2, title="New window", key="cmd+n")] for i in (1, 2, 3)]
+              + [[act(4, "click", app=2, title="New", element=3)], [act(5, "key", app=2, title="New", key="cmd+n")]])
+    b.session = lambda: session[0]
+    history = [SYSTEM, {"role": "user", "content": "New note"}]
+    ran, looks = [], 0
+    for _ in range(12):
+        reply = ask(b, history)
+        if not reply.calls:
+            break
+        call = reply.calls[0]
+        if call["id"].startswith("osk_look"):
+            looks += 1
+        ran.append(call["id"])
+        history += result(call["id"], "ComputerUseError: app has no window | Effect: none"
+                          if "read(view=\"both\", full=True)" in call["args"]["code"]
+                          else "[app=2 'Notes' (running) · 1 window 'Notes']" if "list_apps" in call["args"]["code"]
+                          else DONE, pic)
+        if call["id"] == "c5":
+            break
+    assert looks == live_brain.RELOOK_MOST
+    assert "c4" not in ran and ("output", "c4", live_brain.UNREADABLE.format(app=2, n=live_brain.RELOOK_MOST)) in \
+        every_sent()
+    assert "c5" in ran

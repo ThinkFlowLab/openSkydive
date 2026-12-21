@@ -10,6 +10,7 @@ from typing import Any, Callable, Mapping
 
 from .agent_port import Authorize, OnEvent
 from .code_check import KNOWN, check
+from . import live_brain
 from .code_loop import Cut, Worker, limited, reset_when_held
 from .model_config import (
     ANTHROPIC_CLIENT,
@@ -61,6 +62,14 @@ class RealAgent:
         self._offers_watch = False  # whether the model has watch_and_click (code_loop's notes point to it)
         self._worker = Worker()  # the driver's worker: reset on a pause or a stop between calls (code_loop.py)
         self._task_going = False  # a task of several runs (JiuwenAgent's follow-ups) clears the worker at its end
+        # The driver session: counted up at each reset of the worker (a pause, a stop and a call cut at its limit all
+        # reset it through ``Worker.reset``), after which the driver numbers the elements anew
+        # (live_brain.SESSION_LINE). A driver connection replaced or restarted, or one that resets by itself after a
+        # cancelled call, counts too (``_driver_renewed``).
+        self.session = 0
+        self._toolkit = None
+        self._driver: int | None = None  # the identity of the driver connection's session, as last seen
+        self._self_reset = False  # whether the connection was last seen about to reset its worker by itself
 
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
         self._runs += 1
@@ -184,8 +193,33 @@ class RealAgent:
                                     authorize, mark)
         refreshed = self._refresher.call
         # The driver kills the worker running a call that was cut or stopped (code_loop.py): read at each reset.
-        self._worker.set_reset(lambda: toolkit.connection.call(RESET_TOOL, {}))
+        self._toolkit = toolkit
+        self._worker.set_reset(self._new_session(lambda: toolkit.connection.call(RESET_TOOL, {})))
         toolkit.call = lambda name, inputs: self._limited_call(refreshed, name, inputs)
+
+    def _new_session(self, reset: Callable[[], Any]) -> Callable[[], Any]:
+        """``reset``, counting a new driver session first: once asked for, the old numbers are not trusted, even if
+        the driver does not confirm the reset."""
+        def renew() -> Any:
+            self.session += 1
+            return reset()
+        return renew
+
+    def _driver_renewed(self) -> None:
+        """Count a new driver session for what does not go through ``Worker.reset``: the toolkit's connection replaced,
+        or its MCP session restarted, or the connection about to reset the worker by itself before this call (it does
+        after a cancelled call: computer_use_agent/connection.py ``_needs_reset``). Each counted once."""
+        connection = getattr(self._toolkit, "connection", None)
+        session = getattr(connection, "session", None)
+        if session is not None:
+            driver = hash((id(connection), id(session)))
+            if self._driver is not None and driver != self._driver:
+                self.session += 1
+            self._driver = driver
+        self_reset = getattr(connection, "_needs_reset", False) is True
+        if self_reset and not self._self_reset:
+            self.session += 1
+        self._self_reset = self_reset
 
     async def _limited_call(self, call, name: str, inputs: Any, plan_step: bool = False) -> Any:
         """The model's computer_use call, through ``call``: cancelled at code_loop's limit or when the run is paused
@@ -194,6 +228,13 @@ class RealAgent:
         if name != GATED_TOOL:
             return await call(name, inputs)
         code = inputs.get("code") if isinstance(inputs, dict) else None
+        self._driver_renewed()
+        planned = live_brain.session_of(code) if isinstance(code, str) else None
+        if planned is not None and planned != self.session:
+            # Planned in an earlier driver session (held at a pause, say): its element numbers name other elements now.
+            from openjiuwen.core.foundation.tool.schema import ToolOutput
+
+            return ToolOutput(success=False, data={"content": live_brain.OLD_SESSION}, error=live_brain.OLD_SESSION)
         check_step = getattr(self._authorize, "before_dispatch", None)
         outcome = await limited(lambda: call(name, inputs),
                                 code if isinstance(code, str) else "", getattr(self._authorize, "held", None),
