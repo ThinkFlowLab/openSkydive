@@ -6,7 +6,7 @@ import io
 
 from .failure import is_payload_too_large
 
-# Start compressing older captures here. Only a real 413 justifies omitting them.
+# Compress captures from this point on. Only a real 413 justifies omitting them.
 IMAGE_BUDGET = 768 * 1024
 COMPACT_BUDGET = 192 * 1024
 _JPEG = "data:image/jpeg;base64,"
@@ -57,7 +57,7 @@ def _jpeg(url: str, target: int | None, compact: bool) -> str:
                 rgb.paste(rgba, mask=rgba.getchannel("A"))
             else:
                 rgb = image.convert("RGB")
-            # Give older frames one encoding pass. Spend more effort on the current window.
+            # One pass for ordinary frames, more if a single capture needs to fit a target.
             qualities = (65, 45, 30) if compact else (85, 65, 45, 30)
             for quality in ((65,) if target is None else qualities):
                 out = io.BytesIO()
@@ -75,16 +75,20 @@ async def _fit(messages, *, compact=False):
     if not isinstance(messages, list):
         return messages
     result = messages
-    remaining = COMPACT_BUDGET if compact else IMAGE_BUDGET
-    for batch, (i, content, urls) in enumerate(_captures(messages)):
+    # Decide in send order. Adding a new screen must not change the bytes of an earlier
+    # one or move the provider's prompt-cache marker back to the first changed picture.
+    captures = list(_captures(messages))
+    total = 0
+    for batch, (i, content, urls) in enumerate(reversed(captures)):
         cost = sum(map(len, urls.values()))
-        if not compact and cost <= remaining:
-            remaining -= cost
+        total += cost
+        if not compact and total <= IMAGE_BUDGET:
             continue
         blocks = content.copy()
-        if batch == 0 or not compact:
+        if not compact or batch == len(captures) - 1:
+            target = COMPACT_BUDGET if compact else IMAGE_BUDGET
             for j, url in urls.items():
-                share = remaining * len(url) // cost if batch == 0 else None
+                share = target * len(url) // cost if compact or cost > target else None
                 smaller = await asyncio.to_thread(_jpeg, url, share, compact)
                 if smaller != url:
                     image = blocks[j]["image_url"]
@@ -95,7 +99,6 @@ async def _fit(messages, *, compact=False):
             for j, url in urls.items():
                 if len(url) > len(_OMITTED):
                     blocks[j] = {"type": "text", "text": _OMITTED}
-        remaining = 0
         if blocks == content:
             continue
         if result is messages:

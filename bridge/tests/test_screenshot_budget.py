@@ -34,7 +34,9 @@ async def test_normal_requests_keep_each_screen_even_when_history_exceeds_the_bu
     sent = await budget._fit(messages)
     assert len(sent) == len(messages)
     assert budget._image_bytes(sent) < budget._image_bytes(messages)
-    assert sent[-1] == messages[-1]
+    # Appending a screen must leave the already cached prefix byte-for-byte unchanged.
+    for end in range(1, len(messages)):
+        assert sent[:end] == await budget._fit(messages[:end])
     for message in sent:
         part, = message["content"]
         assert part["type"] == "image_url"
