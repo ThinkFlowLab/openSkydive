@@ -1,10 +1,10 @@
 import type { OverlayState, Phase } from "./overlayState";
 import { adoptedRequest, isRunning } from "./overlayState";
-import type { Mode } from "./protocol";
+import type { OverlayMode } from "./protocol";
 
 export interface HistoryRecord {
   request: string;
-  mode: Mode;
+  mode: OverlayMode;
   outcome: "done" | "failed" | "stopped";
   summary: string;
   steps: number;

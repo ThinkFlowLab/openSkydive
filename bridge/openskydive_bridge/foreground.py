@@ -6,10 +6,10 @@ go, brings that app forward before keys or a click at a point when another came 
 brings your app back at the edges of the task (see its docstring). Only macOS can read and bring
 apps forward here; elsewhere nothing is read or brought back.
 
-A task's app is brought forward, so you can see the agent work, by the name computer-use gives it
-(``app_shower``): macOS opens the running app's bundle as the Dock does (``MacShow``), Windows restores and
-raises its window (``WindowsShow``). Neither sends a key or a click, so it is no input of anyone's for
-hands_off to count. Elsewhere nothing is brought forward.
+In Act mode a task's app is brought forward, so you can see the agent work (in Background mode it is not), by
+the name computer-use gives it (``app_shower``): macOS opens the running app's bundle as the Dock does
+(``MacShow``), Windows restores and raises its window (``WindowsShow``). Neither sends a key or a click, so it
+is no input of anyone's for hands_off to count. Elsewhere nothing is brought forward.
 
 watch_and_click needs only to read which app is in front, to stop when another comes there
 (``front_reader``): macOS reads it as above, Windows from the foreground window's process

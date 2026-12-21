@@ -57,6 +57,13 @@ def test_start_carries_its_fields():
     assert (command.task, command.text, command.mode) == ("t1", "Export", "dry")
 
 
+@pytest.mark.parametrize("kind", ["start", "drive", "set_mode"])
+def test_background_is_a_boolean_on_the_commands_that_carry_a_mode(kind):
+    command = dict(dir="command", type=kind, task="t1", text="x", mode="act")
+    assert protocol.parse_command(json.dumps({**command, "background": True})).fields["background"] is True
+    assert protocol.parse_command(json.dumps({**command, "background": "yes"})) is None
+
+
 @pytest.mark.parametrize("consent", [1, "true", None, []])
 def test_continuous_voice_consent_must_be_boolean(consent):
     command = dict(dir="command", type="set_live_voice", on=True, voice_provider="gpt-live", voice_continuous=consent)

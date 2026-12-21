@@ -18,8 +18,6 @@ from .session import Session
 from .stdio import claim_stdout, stdin_reader
 
 PAUSE_VARIABLE = "OPENSKYDIVE_PAUSE_ON_INPUT"
-# Settings' "Work in the background": "1" leaves the app a task acts on where it is; otherwise it is brought forward.
-BACKGROUND_VARIABLE = "OPENSKYDIVE_WORK_IN_BACKGROUND"
 
 
 def _arguments(argv):
@@ -168,8 +166,9 @@ def _hands_off(args) -> HandsOff | None:
 
 
 def _show(args):
-    """Bring the app a task acts on forward, so you see the agent work; not when you chose the background, or the demo."""
-    if args.fake or os.environ.get(BACKGROUND_VARIABLE, "0").strip() == "1":
+    """Bring the app a task acts on forward, so you see the agent work; never in the demo. Each task's mode decides
+    whether it is used: Act shows the app, the overlay's Background mode leaves it where it is (``Session``)."""
+    if args.fake:
         return None
     return app_shower()
 

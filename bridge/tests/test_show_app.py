@@ -1,4 +1,5 @@
-"""The app a task acts on is brought forward, so the person sees the agent work (Settings: "Work in the background")."""
+"""The app a task acts on is brought forward, so the person sees the agent work (the overlay's Act mode); its Background
+mode leaves it where it is."""
 
 import pytest
 
@@ -377,24 +378,109 @@ def test_on_windows_an_app_with_no_window_or_one_windows_keeps_back_is_not_shown
     assert not WindowsShow(User32(refuses=2), Kernel32(), windows=lambda: WINDOWS)("Notepad")
 
 
-# --- the setting, as the app hands it to the bridge, and the modes that act on no app ------------------------------
+# --- the overlay's mode, sent with each task, and the modes that act on no app -----------------------------------
 
 
-@pytest.mark.parametrize(("background", "fake", "shown"), [(None, False, True), ("0", False, True), ("1", False, False),
-                                                           (None, True, False)],
-                         ids=["default", "off", "background", "demo"])
-def test_the_app_is_shown_unless_the_person_chose_the_background_or_it_is_the_demo(monkeypatch, background, fake,
-                                                                                   shown):
+@pytest.mark.parametrize(("fake", "shown"), [(False, True), (True, False)], ids=["agent", "demo"])
+def test_the_bridge_can_show_apps_unless_it_is_the_demo(monkeypatch, fake, shown):
     from types import SimpleNamespace
 
     from openskydive_bridge import __main__ as main
 
     monkeypatch.setattr(main, "app_shower", lambda: "shower")
-    if background is None:
-        monkeypatch.delenv(main.BACKGROUND_VARIABLE, raising=False)
-    else:
-        monkeypatch.setenv(main.BACKGROUND_VARIABLE, background)
+    # The old launch-time variable no longer decides anything: the overlay's mode does, per task.
+    monkeypatch.setenv("OPENSKYDIVE_WORK_IN_BACKGROUND", "1")
     assert (main._show(SimpleNamespace(fake=fake)) == "shower") is shown
+
+
+def reads_notes():
+    async def run(on_event, authorize):
+        assert await authorize("Read", 'computer.app("Notes").read()') is None
+        return "done"
+
+    return run
+
+
+async def test_a_task_started_in_background_mode_leaves_its_app_where_it_is():
+    from .test_session import Overlay, Scripted
+
+    overlay = Overlay(Scripted(reads_notes(), reads_notes()), show=(show := Shown()))
+    await overlay.start(background=True)
+    await overlay.until("done")
+    assert show.calls == []
+    await overlay.start(task="t2")  # the next task in Act mode is shown again: nothing carries over
+    await overlay.until("done", count=2)
+    assert show.calls == [("Notes", ())]
+
+
+async def test_set_mode_carries_background_to_a_follow_up_and_back():
+    from .test_session import Overlay, Scripted
+
+    overlay = Overlay(Scripted(reads_notes(), reads_notes(), reads_notes()), show=(show := Shown()))
+    await overlay.start()
+    await overlay.until("done")
+    assert show.calls == [("Notes", ())]
+    await overlay.send("set_mode", mode="act", background=True)
+    await overlay.send("follow_up", task="t1", text="Again")
+    await overlay.until("done", count=2)
+    assert show.calls == [("Notes", ())]
+    await overlay.send("set_mode", mode="act")  # no background: Act again
+    await overlay.send("follow_up", task="t1", text="Once more")
+    await overlay.until("done", count=3)
+    assert show.calls == [("Notes", ()), ("Notes", ())]
+
+
+async def test_background_mode_asks_first_as_act_does():
+    from .test_session import SEND, Overlay
+
+    from openskydive_bridge.fake_agent import FakeAgent
+
+    overlay = Overlay(FakeAgent([SEND]), show=Shown())
+    await overlay.start(background=True)
+    await overlay.until("confirm")
+    await overlay.session.close()
+
+
+async def test_background_mode_never_pauses_for_your_mouse_or_keyboard():
+    """In Background you go on using the computer: your hands do not pause the task, before a step or while it thinks."""
+    from .test_session import CLICK, READ, Hands, Overlay
+
+    from openskydive_bridge.fake_agent import FakeAgent
+
+    hands = Hands(active=True)
+    overlay = Overlay(FakeAgent([READ, CLICK], step_delay=0.02), confirm=False, hands_off=hands, show=Shown())
+    await overlay.start(background=True)
+    await overlay.until("done")
+    assert overlay.of("paused") == [] and len(overlay.of("step")) == 2
+
+
+async def test_act_mode_still_pauses_for_your_mouse_or_keyboard_after_a_background_task():
+    from .test_session import CLICK, Hands, Overlay
+
+    from openskydive_bridge.fake_agent import FakeAgent
+
+    hands = Hands(active=True)
+    overlay = Overlay(FakeAgent([CLICK]), confirm=False, hands_off=hands, show=Shown())
+    await overlay.start(background=True)
+    await overlay.until("done")
+    overlay.session._agent = FakeAgent([CLICK])
+    await overlay.start(task="t2")
+    await overlay.until("paused")
+    assert len(overlay.of("step")) == 1  # the Background task's click only
+    await overlay.session.close()
+
+
+async def test_a_step_that_takes_over_your_mouse_and_keyboard_still_asks_in_background_mode():
+    from .test_session import TAKE_OVER, Hands, Overlay
+
+    from openskydive_bridge.fake_agent import FakeAgent
+
+    overlay = Overlay(FakeAgent([TAKE_OVER]), hands_off=Hands(active=True), show=Shown())
+    await overlay.start(background=True)
+    await overlay.until("confirm")
+    assert overlay.of("confirm")[0].fields["allow"] == "Take over"
+    assert overlay.of("paused") == []
+    await overlay.session.close()
 
 
 async def test_guiding_shows_no_app():

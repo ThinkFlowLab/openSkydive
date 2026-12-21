@@ -36,6 +36,8 @@ const shortcutSource = (): Promise<ShortcutSource> =>
 async function startBar(): Promise<void> {
   const tauri = inTauri();
   const settings = tauri ? await tauriShell.invoke("get_settings") as Settings : null;
+  // True once, for a person who had Settings' old "Work in the background" switch on (src-tauri/src/settings.rs).
+  const startInBackground = tauri ? (await tauriShell.invoke("take_start_in_background")) === true : false;
   const transport = tauri && params.get("fake") !== "1" ? new TauriTransport(tauriShell) : new FakeTransport();
   let appearance = settings?.appearance ?? "pill";
   // The popover hangs from the tray icon; the other styles can be dragged.
@@ -87,7 +89,7 @@ async function startBar(): Promise<void> {
     newTaskId,
     openPane: (pane) => void tauriShell.invoke("open_settings", { pane }),
     declineRemote: (request) => void tauriShell.invoke("remote_declined", { request }),
-    preferences: preferencesIn(settings),
+    preferences: preferencesIn(settings, startInBackground),
   });
   const active = controller;
   if (tauri) {
