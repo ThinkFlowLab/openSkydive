@@ -21,6 +21,32 @@ from dataclasses import dataclass
 PAUSE, EXIT, RESUME, STEER, REQUEST, QUEUE, ANSWER = "pause", "exit", "resume", "steer", "request", "queue", "answer"
 CANCEL_QUEUED, RELEASE, ASK_WHICH, DEFAULT, NOTHING = "cancel_queued", "release", "ask_which", "default", "nothing"
 
+# The one word table (RFC v2 section 3, the user's decision, 2026-12-21): a hard pause at once, as the recognizer on this
+# machine hears it, before the ear's answer (0.5-1.5 s later) or with no connection. It never ends a task and never goes
+# on. Closed: a word missed is fixed by the length rule or the recognizer, never by adding words.
+HOLD = ("停", "等一下", "暂停", "stop", "wait", "hold on", "pause")
+HOLD_MAX_SYLLABLES = 4  # "停一下", "请暂停": a hold; "停车场在哪里": a sentence
+_CJK = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")  # kana, Han, hangul: a syllable each
+_EN = re.compile(r"[^\W\d_]+(?:'[^\W\d_]+)?")
+
+
+def syllables(text: str) -> int:
+    """Syllables, roughly: one per CJK character, one per other word."""
+    text = unicodedata.normalize("NFKC", text).casefold()
+    return len(_CJK.findall(text)) + len(_EN.findall(_CJK.sub(" ", text)))
+
+
+def hold(text: str) -> bool:
+    """Whether a short sentence (at most ``HOLD_MAX_SYLLABLES``) has a ``HOLD`` word in it: Chinese anywhere in it,
+    English as whole words."""
+    text = unicodedata.normalize("NFKC", text).casefold().replace("’", "'")
+    if not text.strip() or syllables(text) > HOLD_MAX_SYLLABLES:
+        return False
+    cjk = "".join(_CJK.findall(text))
+    en = " " + " ".join(_EN.findall(_CJK.sub(" ", text))) + " "
+    return any((word in cjk) if _CJK.search(word) else (f" {word} " in en) for word in HOLD)
+
+
 # Why, for the run log: fixed codes, never words.
 NO_CALL, NOT_GROUNDED, NO_CARD, CANNOT_RESUME, NOT_PAUSED, NO_TASK = (
     "no_call", "not_grounded", "no_card", "not_voice_paused", "not_paused", "no_task")

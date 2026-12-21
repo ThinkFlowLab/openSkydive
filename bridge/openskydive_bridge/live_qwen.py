@@ -45,7 +45,7 @@ ACT_FIRST = (
     " user asked, or to say a task's result in one line."
 )
 
-# Calls judged by the user's words (``live_voice.control_of``; a task's text is the transcript): held until the transcript of the sentence has come.
+# Calls judged with the user's words (``voice_decide``: the evidence must be in the transcript): held until the transcript of the sentence has come.
 WAITS_FOR_WORDS = (STEER, START_TASK, PAUSE, RESUME, STOP, ANSWER)
 
 RELAY_VARIABLE = "OPENSKYDIVE_QWEN_URL"  # QA: a loopback relay (ws://127.0.0.1:PORT/api-ws/...), nothing else

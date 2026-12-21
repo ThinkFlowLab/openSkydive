@@ -258,7 +258,7 @@ class Offline(QwenLive):
         self.ws = Sink()
 
 
-@pytest.mark.parametrize("words", ["停一下", "好的请先停一下", "okay please stop for a moment"])
+@pytest.mark.parametrize("words", ["停一下", "请停一下", "stop for a moment"])  # HOLD: at most four syllables
 async def test_padding_does_not_send_a_local_pause_to_qwen(words):
     from .test_live_voice import App
     from .test_local_words import FakeSpotter
@@ -286,7 +286,7 @@ async def test_a_polite_pause_followed_by_a_correction_is_one_utterance():
     from .test_local_words import FakeSpotter
     from openskydive_bridge.speech_detect import SpeechDetector
 
-    spotter = FakeSpotter("好的请先停一下改成第二行", partial="好的请先停一下")
+    spotter = FakeSpotter("请停一下改成第二行", partial="请停一下")
     app = App(detector=SpeechDetector(), spotter=spotter)
     q = Offline({"DASHSCOPE_REGION": "cn-beijing"})
     app.live.providers = {"qwen": lambda: q}
@@ -436,6 +436,8 @@ async def test_spoken_correction_reaches_the_task_once_even_if_cancel_finishes_l
         await q.receive(dict(type="conversation.item.input_audio_transcription.completed", item_id="a",
                              transcript="嗯"))  # words: a sentence with none would keep the task paused (P0)
         await q.receive(dict(type="response.created", response=dict(id="old")))
+        await q.receive(dict(type="response.function_call_arguments.done", response_id="old", name="intent",
+                             call_id="ack", arguments=json.dumps({"kind": "ack", "evidence": "嗯"})))
         await app.speak()
         done = dict(type="response.done", response=dict(id="old", usage=dict(input_tokens=2, output_tokens=1)))
         transcript = dict(type="conversation.item.input_audio_transcription.completed", item_id="b", transcript=change)

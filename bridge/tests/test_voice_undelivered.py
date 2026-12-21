@@ -7,7 +7,7 @@ import pytest
 
 
 
-from .test_live_voice import SLOW, App, FakeAgent, LiveEvent, Steerable, call
+from .test_live_voice import SLOW, App, FakeAgent, LiveEvent, Steerable, call, ear
 
 UNDELIVERED = "没听清，任务已暂停，请再说一遍"
 
@@ -50,22 +50,20 @@ async def test_a_change_the_task_did_not_take_leaves_it_paused():
 
 
 # --- (b) a change or request whose words were not caught -------------------------------------------------------
-@pytest.mark.parametrize("heard", ["", "发", "听一下"])  # nothing heard; too short; sounds like a hold
-@pytest.mark.parametrize("intent", ["steer", "start_task"])
-async def test_a_change_with_no_words_caught_leaves_the_task_paused(heard, intent):
+# RFC v2: the ear's words for it were not said (nothing heard, or only part of them): nothing runs.
+@pytest.mark.parametrize("heard", ["", "发", "听一下"])
+@pytest.mark.parametrize("kind", ["change", "request"])
+async def test_a_change_with_no_words_caught_leaves_the_task_paused(heard, kind):
     app = running()
-    await said_while_running(app, heard, call(intent, text="改成发给李四"))
-    if heard == "听一下":  # taken for "停一下": paused as asked, which the panel shows
-        assert holder(app) == "voice"
-    else:
-        paused_and_told(app)
+    await said_while_running(app, heard, ear(kind, "改成发给李四"))
+    paused_and_told(app)
     await app.session.close()
 
 
 # --- what lets go -----------------------------------------------------------------------------------------------
 async def test_a_backchannel_lets_the_task_go_on():
     app = running()
-    await said_while_running(app, "嗯")
+    await said_while_running(app, "嗯", ear("ack", "嗯"))
     assert holder(app) is None
     await app.session.close()
 

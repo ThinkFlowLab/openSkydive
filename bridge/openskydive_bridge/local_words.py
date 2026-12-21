@@ -1,23 +1,10 @@
-"""Short spoken commands told on this machine: stop, wait, go on, cancel, in Chinese and English.
+"""The recognizer on this machine: it writes down a sentence as it is spoken, for the one word table (RFC v2,
+``voice_decide.HOLD``): a short sentence with a holding word pauses the task at once, before any model hears it. On
+2026-12-18 a synthetic "停一下" was heard as "轻一点" by the cloud model 3 times in 4: a hard pause cannot depend on a
+model far away hearing two syllables right. Everything else is the ear's to decide.
 
-The hands already stop when the user starts speaking (``speech_detect``). This decides, when the sentence ends,
-whether it was only one of these commands; if so ``LiveVoice`` acts on it here and no model hears it. On
-2026-12-18 a synthetic "停一下" was heard as "轻一点" by the cloud model 3 times in 4: stopping cannot depend on
-a model far away hearing two syllables right.
-
-How: a small streaming recognizer (``Spotter``, by default sherpa-onnx with the X-ASR 160 ms Chinese and English
-model, open weights, Apache-2.0, run on this machine, nothing sent) writes down the sentence as it is spoken,
-and ``command_of`` matches the *whole* sentence against the lists below, so "停车场在哪里" or "pause the video"
-is not a command. It errs one way only:
-
-* **Toward holding.** A word that holds (停, 等等, wait) is matched by its sound, tones aside: the recognizer
-  hears "停一下" as "听一下", and holding by mistake costs a word ("继续") to undo.
-* **Never toward acting.** Going on and cancelling are matched by their exact words: a misheard one is no command
-  and goes to the model; the hands stay held meanwhile.
-
-``sounds_like_a_hold`` says whether a sentence that was no command had a holding word's sound in it or was a near
-miss of one (``near_a_hold``):
-then a turn that ends with nothing done keeps the task paused (``LiveVoice``) instead of letting it go on.
+A small streaming recognizer (``Spotter``, by default sherpa-onnx with the X-ASR 160 ms Chinese and English model,
+open weights, Apache-2.0, run on this machine, nothing sent).
 
 The model is fetched only when the person asks (voice_models.py). It is looked for in ``OPENSKYDIVE_VOICE_MODEL`` or
 ``~/.cache/openskydive/voice/``; without it, or without sherpa-onnx, there is no spotter and every sentence goes
@@ -26,178 +13,16 @@ to the cloud model as before.
 
 from __future__ import annotations
 
-import difflib
 import logging
 import os
-import re
-import unicodedata
 from pathlib import Path
 from typing import Protocol
 
-from .live_port import PAUSE, RESUME, STOP
 
 log = logging.getLogger(__name__)
 
 RATE = 16000
 MODEL_DIR = "sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-int8-2026-06-05"
-
-ZH = {
-    PAUSE: ("停", "停下", "停一下", "停停", "停止", "暂停", "等等", "等一下", "等下", "别动", "稍等", "慢着"),
-    RESUME: ("继续", "接着", "接着做", "继续做", "恢复"),
-    STOP: ("取消", "取消任务", "取消这个任务", "取消这个", "取消掉", "停止任务", "停止这个任务", "不做", "别做"),  # "不做了": the 了 goes with the words around
-}
-EN = {
-    PAUSE: ("stop", "stop it", "stop now", "wait", "wait a moment", "wait a second", "hold on", "hold it", "hang on",
-            "pause", "stop for a moment", "one moment", "just a moment", "freeze"),
-    RESUME: ("continue", "go on", "resume", "keep going", "carry on", "go ahead", "unpause"),
-    STOP: ("cancel", "cancel it", "cancel the task", "stop the task", "abort", "end the task"),
-}
-# Said around a command without changing it: "好的，继续吧", "请停一下", "okay, stop".
-ZH_AROUND = ("好的", "好吧", "好", "请", "那", "先", "吧", "啊", "呀", "了", "哦", "嗯", "呃", "就", "快")
-EN_AROUND = frozenset({"ok", "okay", "please", "now", "uh", "um", "hey", "so", "just", "right", "and", "oh"})
-EN_HOLD_RATIO = 0.8  # a holding word may be heard a little wrong
-EN_EXACT_RATIO = 0.92  # going on and cancelling: only the last letter or so ("stop the tas")
-
-# The sounds of the holding words, tones aside, and characters a recognizer writes for them. Only these are
-# compared by sound; every other character is compared as written.
-SOUNDS = {
-    "ting": "停听厅亭庭挺艇婷廷汀",
-    "xia": "下吓夏虾瞎侠峡",
-    "yi": "一以已依衣医亿意义易议",
-    "zhi": "止只指直值至知之织治制纸志",
-    "zan": "暂赞咱攒",
-    "deng": "等登灯邓瞪蹬凳",
-    "bie": "别憋瘪",
-    "dong": "动东冬懂洞冻",
-    "shao": "稍少烧勺绍",
-    "man": "慢满曼漫蛮",
-    "zhe": "着这者折哲",
-}
-_SOUND_OF = {ch: sound for sound, chars in SOUNDS.items() for ch in chars}
-_HAN = re.compile(r"[㐀-鿿]")
-_WORD = re.compile(r"[a-z]+(?:'[a-z]+)?")
-
-
-def _han(text: str) -> str:
-    return "".join(_HAN.findall(unicodedata.normalize("NFKC", text)))
-
-
-def _strip_zh(chars: str) -> str:
-    changed = True
-    while changed and chars:
-        changed = False
-        for word in ZH_AROUND:
-            if chars.startswith(word) and len(chars) > len(word):
-                chars, changed = chars[len(word):], True
-            if chars.endswith(word) and len(chars) > len(word):
-                chars, changed = chars[:-len(word)], True
-    return chars
-
-
-def _sound(chars: str) -> tuple[str, ...]:
-    return tuple(_SOUND_OF.get(ch, ch) for ch in chars)
-
-
-def _en_words(text: str) -> list[str]:
-    return [w for w in _WORD.findall(unicodedata.normalize("NFKC", text).lower()) if w not in EN_AROUND]
-
-
-def command_of(text: str) -> str | None:
-    """PAUSE, RESUME or STOP when the whole sentence is one of the commands, else None."""
-    han = _strip_zh(_han(text))
-    if han:
-        if _en_words(_HAN.sub(" ", text)):
-            return None  # Chinese with English words in it: no command here
-        for intent in (STOP, RESUME):
-            if han in ZH[intent]:
-                return intent
-        if any(_sound(han) == _sound(word) for word in ZH[PAUSE]):
-            return PAUSE
-        return None
-    said = " ".join(_en_words(text))
-    if not said:
-        return None
-    best = {intent: max(difflib.SequenceMatcher(None, said, w).ratio() for w in words) for intent, words in EN.items()}
-    for intent in (STOP, RESUME):
-        if best[intent] >= EN_EXACT_RATIO and best[intent] >= best[PAUSE]:
-            return intent
-    return PAUSE if best[PAUSE] >= EN_HOLD_RATIO else None
-
-
-def has_a_holding_sound(text: str) -> bool:
-    """Whether any character in it sounds like part of a holding word ("知" in "我知道了" is "止"): a backchannel that
-    has one may be a misheard "停" and keeps the task held."""
-    return bool(set(_sound(_han(text))) & set(SOUNDS))
-
-
-# Characters a recognizer may write for the syllables of a holding word, grouped by rhyme ("轻一点" for "停一下",
-# "评了一下", "顶一下"): what a near miss is made of. Only the rhymes of the holding words' main syllables.
-RHYMES = {  # -ing and -eng heard for each other ("赞成" for "暂停")
-    "ing": "停听厅亭庭挺艇婷廷汀轻清青请情晴评平瓶凭定顶丁订钉明名命灵零领令另星醒性兴京经精静净景井影应英硬"
-           "等登灯邓瞪蹬凳能风封朋碰疼腾藤冷更耕成城程承诚称",
-    "ia": "下吓夏虾瞎侠峡家价假架加夹佳嫁恰掐压呀牙",
-    "yi": "一以已依衣医亿意义易议伊移疑",  # the 一 of 一下 sounds yi: "机", "期", "理" are other syllables
-    "ie": "别憋瘪鳖贝杯被北",
-    "ong": "动东冬懂洞冻痛弄通同统冲重龙笼",
-    "ao": "稍少烧勺绍招找照朝潮刚",
-    "an": "暂赞咱攒慢满曼漫蛮忙茫盲",
-    "e": "着这者折哲则责泽走",
-}
-# English a recognizer writes for a holding word, or for a Chinese one heard as English ("DON DON" for "等等",
-# 2026-12-18): a sentence of only these is a near miss, never an instruction.
-EN_NEAR = frozenset({"hold", "old", "hole", "whole", "holed", "wait", "weight", "wade", "weigh", "wake", "way",
-                     "stop", "stuff", "top", "shop", "stopped", "pause", "paws", "pose", "pours", "paul",
-                     "ting", "teen", "tin", "deng", "dung", "don", "done", "dong", "dang", "ding",
-                     "what", "when", "whats"})  # "what" for "wait", "done done" for "停停" (#266 review)
-_RHYME_OF = {ch: rhyme for rhyme, chars in RHYMES.items() for ch in chars}
-
-
-def _rhymes(a: str, b: str) -> bool:
-    return a == b or (a in _RHYME_OF and _RHYME_OF.get(a) == _RHYME_OF.get(b))
-
-
-# The one extra syllable a near miss may have: a filler said inside it ("评了一下"), never a word ("登录一下").
-NEAR_FILLER = "了啊呀的吧嗯呃"
-
-
-def _near(said: str, word: str) -> bool:
-    """A near miss of a holding word: the whole utterance sounds like it. Its syllables in order, each rhyming
-    (``RHYMES``), but the last of three ("轻一点", "等一些"); one syllable more only when it is a filler ("评了一下").
-    "登录一下", "订机票", "点一下", "星期一" are none: one rhyming syllable and a shared "一下" are not enough (2026-12-21)."""
-    if not said or len(said) != len(word) and not (len(word) >= 2 and len(said) == len(word) + 1):
-        return False
-    tries = [said] if len(said) == len(word) else [
-        said[:i] + said[i + 1:] for i in range(1, len(said)) if said[i] in NEAR_FILLER]
-    # Every syllable rhymes, but the last of three ("轻一点", "等一些"): the whole utterance sounds like the hold.
-    keep = len(word) if len(word) <= 2 else len(word) - 1
-    return any(all(_rhymes(a, b) for a, b in zip(t[:keep], word[:keep])) for t in tries)
-
-
-def near_a_hold(text: str) -> bool:
-    """Whether the whole sentence is a near miss of a holding word ("轻一点" for "停一下"): no instruction, however
-    short a real one may be (12-18: "停一下" was heard as "轻一点")."""
-    han, words = _strip_zh(_han(text)).rstrip("吗呢嘛么"), _en_words(_HAN.sub(" ", text))  # "等吗？" for "等等"
-    words = [word for word in words if word not in EN_AROUND]  # "hey what"
-    if words:
-        return not han and all(word in EN_NEAR for word in words)
-    return bool(han) and any(_near(han, word) for word in ZH[PAUSE])
-
-
-def sounds_like_a_hold(text: str) -> bool:
-    """Whether a sentence that is no command may still have been one, misheard: nothing heard, or a holding word's
-    sound anywhere in it ("等一下换成第二个", "听一下", "stop, I mean the other one"). Being short is not enough: "打开设置"
-    and "算九加一" are no holds (audit V6, 2026-12-21)."""
-    han, words = _strip_zh(_han(text)), _en_words(_HAN.sub(" ", text))
-    if not han and not words:
-        return True
-    if near_a_hold(text):
-        return True
-    sound = "|".join(_sound(han))
-    if any("|".join(_sound(word)) in sound for word in ZH[PAUSE] if len(word) > 1) or "ting" in sound.split("|"):
-        return True
-    said = " ".join(words)
-    return any(re.search(rf"\b{re.escape(w)}\b", said) for w in ("stop", "wait", "hold on", "hang on", "pause", "cancel"))
-
 
 class Spotter(Protocol):
     """Writes down one sentence at a time, as it is spoken. 16 kHz 16-bit mono PCM."""

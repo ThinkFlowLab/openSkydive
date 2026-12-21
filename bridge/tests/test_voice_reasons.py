@@ -5,7 +5,7 @@ import re
 
 import pytest
 
-from .test_live_voice import SLOW, App, LiveEvent, Steerable, call
+from .test_live_voice import SLOW, App, LiveEvent, Steerable, call, ear
 from .test_live_voice_answer import ANSWER, asking
 from .test_voice_undelivered import Refusing, running, said_while_running
 
@@ -21,10 +21,10 @@ def no_words_logged(app):
         assert not any(isinstance(v, str) and _HAN.search(v) for v in f.values()), (m, f)
 
 
-@pytest.mark.parametrize("heard, why", [("", "no_words"), ("发", "too_short"), ("好的", "backchannel")])
+@pytest.mark.parametrize("heard, why", [("", "not_grounded"), ("发", "not_grounded"), ("好的", "not_grounded")])
 async def test_a_change_not_caught_says_why(heard, why):
     app = running()
-    await said_while_running(app, heard, call("steer", text="改成发给李四"))
+    await said_while_running(app, heard, ear("change", "改成发给李四"))
     assert intents(app)[0]["why"] == why
     no_words_logged(app)
     await app.session.close()

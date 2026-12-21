@@ -110,43 +110,32 @@ choose, for example `GEMINI_API_KEY` for Gemini; see [Setup](#setup).
 
 Every change to cloud voice is checked against this rule.
 
-- **Pause, resume and stop are decided only from your words.** One function (`control_of` in
-  `bridge/openskydive_bridge/live_voice.py`) decides them, from whichever words come first: this machine's
-  recognizer when a short sentence ends, or the cloud transcript. A whole stop sentence ("取消", "cancel the task")
-  stops. A holding sentence ("停一下", "wait", a bare "stop") pauses.
-- **To resume a task paused by voice, ask directly.** Say "继续" or "go on". The whole sentence must ask to
-  continue now. "禁止继续", "核对账号再继续" and "Can we continue?" leave the task paused. If a previous
-  phrase is still unresolved when you start speaking, the second phrase alone cannot resume the task.
-  This protects against a pause between "不要" and "继续". A cloud transcript that drops a local "不要"
-  cannot resume the task either. If you meant to continue, wait for the reply and ask again. If a change
-  was lost, repeat the change or press **Resume** to keep the current plan.
-- **The model's own pause, resume and stop calls go through the same function.** If your words agree, that is the
-  decision ("already done" when the words made it first). If they do not, a resume does nothing, and a pause or a
-  stop only holds the task, never stops it and never leaves it running. The model can hold; only your words let go
-  or stop. A stop heard only by this machine's recognizer holds the task at once and goes on to the cloud: its
-  transcript of the same sentence stops the task if it says stop too; otherwise, or with no transcript, the task
-  stays held and "继续" lets it go.
-- **A task or a change (start_task, steer) is the model's call, in your words.** What runs is always what you said,
-  never the model's text.
-- **An answer to a question on screen is decided by your words too** (`answer_of`, with Approve confirmations by
-  voice on): a whole yes or no answers it; anything else answers nothing and the question stays open for your next
-  sentence. The model's `answer` call goes through the same function. While a card is open, a whole yes or no is
-  taken as the answer to that card, also when the model has just asked something aloud.
-  Say "确认", "可以" or "yes" to allow a step. "好的", "行" and "okay" leave the card open.
-  If a local transcript is available, it must also indicate clear consent. A late reply to an interrupted
-  sentence or an incomplete transcript after a timeout cannot approve a step. If the entire microphone
-  utterance is very faint, it cannot approve, resume, start or redirect a task. Pause, stop and refusal
-  remain available. A louder bystander can still be heard as a command. Voice does not identify speakers.
-  Turn off voice approvals in shared spaces to require a click.
-- **What you say while a task runs:** a holding or stop sentence is a control intent (above); a change to the task
-  ("改成…", "不对…") is a steer; a new, different request is queued: the panel shows it ("Next: …"), and it starts
-  by itself, as a typed task in your words, when the current task ends with its answer. The model tells a change
-  from a new request; the text is always what you said. A stop or a failure drops what waits (the panel says it was
-  not started); so do "那个不要了", "算了", "never mind" (`cancels_next`) and the cancel button beside it. A pause
-  keeps it.
-- **The guards sit in those two places.** No words, nothing. Too short or a backchannel ("嗯嗯"), nothing. A
-  sentence that might have been a hold keeps the task held. A vague one is asked about. A pause your hands, the
-  pause button or a question on screen made is never let go by voice. Clicks still ask first.
+- **One table decides what a sentence does** (`voice_decide.decide` in `bridge/openskydive_bridge/voice_decide.py`,
+  RFC v2, the user's decision of 2026-12-21). The ear (the cloud voice model) has one tool, `intent`: what kind of
+  thing you said (request, change, answer, stop, pause, resume, cancel_queued, question, chat, ack, unclear) and
+  your own words it rests on (`evidence`), which must be found in the transcript. The kind routes; what runs is
+  always your words, never the model's text. Schema and examples: `protocol/voice_intent_tool.json`.
+- **One word table, for a hard pause only.** 停, 等一下, 暂停, stop, wait, hold on, pause, in a sentence of at most four
+  syllables ("停一下", "请暂停"), pause the task the moment this machine's recognizer hears them, before any model does.
+  They never end a task and never go on. No other word list reads what you mean.
+- **A stop is a pause.** "取消", "不做了", "stop the task": the ear's stop pauses the task, as the hard pause does. The
+  task ends only on an exit said while it is paused (the ear's stop, your words quoted), or the overlay's button.
+- **Going on and answering a card are the ear's.** "继续" (or "好了，没问题了，你继续做吧") goes on only by the ear's resume
+  with your words quoted, and only from a pause voice made. With Approve confirmations by voice on, "批准粘贴", "同意粘贴",
+  "嗯，可以" answer the card yes and "跳过" no: the ear's answer, with your words quoted, for the card that was open
+  when you began. This machine's words alone do neither.
+- **What you say while a task runs:** a change goes to the task; a new request is queued: the panel shows it
+  ("Next: …"), and it starts by itself, as a typed task in your words, when the current task ends with its answer.
+  The ear's cancel_queued ("那个不要了", "算了", "never mind") and the cancel button beside it drop it; a failure drops it
+  too. A pause or a stop keeps it.
+- **Anything else unclear takes one default.** A sentence the ear made no call for, one whose quoted words you did not
+  say, a question, chat: a running task stays paused and the bar says so ("没听清，任务已暂停，请再说一遍"). Only the ear's
+  ack ("嗯", "好的") or the ear's word of no speech lets it go on. A vague change ("点它", the ear's `needs_which`) is
+  asked about. A pause your hands, the pause button or a question on screen made is never let go by voice. Clicks
+  still ask first.
+- **The rest of a request joins it.** A sentence begun within 1.5 s of the end of a request the ear heard cut off
+  (`complete: false`), while that request waits, is starting or has just begun, goes with it as one request in your
+  words.
 
 ## GPT-Live-1.2 preview
 
@@ -330,7 +319,7 @@ desktop agent still uses its own model and sharing settings.
 | Resume | lets go of a pause made by voice (if your mouse or keyboard was used while voice held the task, the pause is yours: the panel says so, and only Resume ends it), and only when what you said has a word for "go on" (继续, 接着, continue, go on…); never of the pause button, a pause your hands made, a stop or an open question; no grace for input around it |
 | Steer | a follow-up to the running task using the transcript after checking for conflicting numbers; the bridge hands it to the overlay (`voice_steer`), which sends it exactly as words typed while the task runs (`follow_up` with `"steer": true`): one at a time, a question held back meanwhile and withdrawn (answered no) once it is taken, kept with the task's changes for history and Retry. The hands stay held until the overlay has sent it and the agent took it; if the overlay does not send it within 3 s (another change is on its way, your hands have the desk), it was not taken, and the panel and the model are told so |
 | Start a task | your words (the transcript, never the model's text) go to the overlay, which submits them at once exactly as typed text; said while a task runs, they wait and start when it ends by itself (`voice_queue`) |
-| Answer a question, allow a step | **only with Settings → Privacy → Approve confirmations by voice on** (on by default, can be turned off; Qwen, Gemini, GPT Realtime and OpenRouter; read when you turn Cloud voice on). While a question is on screen the model gets an `answer` tool and is told a yes ("可以", "允许", "确认", "yes", "go ahead") or no ("不要", "拒绝", "no") is the answer. It answers only the question that was on screen when you began speaking and is still open; the bridge hands it to the overlay (`voice_answer`), which answers it exactly as its buttons would, with their checks (the question's picture shown and seen, no new instruction on its way), or not at all; if the overlay does not answer within 2 s it was not done. Speaking while that question is open takes no "listening" hold (the run already waits at the question, and a hold would void the answer). The answer is decided by your words, not by the model's `answer` call (`answer_of`, as `control_of` decides pause, resume and stop): an explicit yes (可以, 确认, yes, go ahead) or a whole no (不要, 不行, no); "嗯", a question (可以吗？) or a sentence with more in it answers nothing, and the question stays open, listening, for your next sentence (or its buttons). Otherwise **no**: click on the screen |
+| Answer a question, allow a step | **only with Settings → Privacy → Approve confirmations by voice on** (on by default, can be turned off; Qwen, Gemini and GPT Realtime; read when you turn Cloud voice on). While a question is on screen the ear's `intent` may say kind answer (allow or deny), with your words quoted. It answers only the question that was on screen when you began speaking and is still open; the bridge hands it to the overlay (`voice_answer`), which answers it exactly as its buttons would, with their checks (the question's picture shown and seen, no new instruction on its way), or not at all; if the overlay does not answer within 2 s it was not done. Speaking while that question is open takes no "listening" hold (the run already waits at the question, and a hold would void the answer). The answer is the ear's, checked here: the words it quotes must be in the transcript ("批准粘贴", "嗯，可以" allow; "跳过" denies); otherwise nothing is answered, and the question stays open, listening, for your next sentence (or its buttons). Risky cards will also need the card's tail number (a later RFC, behind its own switch). Otherwise **no**: click on the screen |
 | Pick a choice | **no**: there is no tool for it. Click on the screen |
 
 - **Only your voice asks.** The screen is untrusted. A tool call is taken only in the model's reply to a
@@ -365,53 +354,32 @@ desktop agent still uses its own model and sharing settings.
   another task running a request is queued; with none it starts. A late transcript belongs to the sentence the model
   heard, never to one still held on this machine. What cannot be passed on is shown on the bar for a few seconds
   ("say it again"). "确定", "删除吧", "删吧" answer a question yes.
-- **The run log says why an intent was not done** (`live_intent` field `why`: not_caught as no_words / too_short /
-  backchannel / near_hold, not_taken, no_task, no_question, question_changed, not_yes_or_no, stopped_after, ...)
-  and, for an answer, its shape without its words (`has_yes`, `has_no`, `extra`). Never the words. A plain "嗯" or "继续" said while only
-  this hold holds the task (no card open, no other pause) lets go here and never reaches the model. The Silero VAD model (`~/.cache/openskydive/voice/silero_vad.onnx` or `OPENSKYDIVE_VAD_MODEL`, read
+- **The run log says why an intent was not done** (`live_intent` field `why`: no_words, not_grounded, not_taken,
+  no_task, no_question, question_changed, stopped_after, ...). Never the words. The Silero VAD model (`~/.cache/openskydive/voice/silero_vad.onnx` or `OPENSKYDIVE_VAD_MODEL`, read
   only) starts it, some 100-250 ms after you start (about 70 ms slower than loudness), so a click, a key, a knock or a
   fan never holds the hands: a hold stops the next click (a full pause cuts the one under way), and noise would do
   that dozens of times a minute. Very loud steady noise (0-5 dB) can make it miss a short sentence. Only in tests,
   without the model, loudness against the quietest tenth of the last 3 s (the app refuses cloud voice then); other people talking nearby hold the hands like you do; they go on after the reply unless it paused or stopped them. Mouse or keyboard input while you speak
   turns the hold into your hands' pause, which only Resume ends.
-- **Short commands are told on this machine** (`local_words.py`). When the sentence ends, a local recognizer's
-  transcript is matched as a whole against short lists: 停, 停一下, 等等, 暂停, stop, wait, hold on… (pause);
-  继续, 接着, continue, go on… (resume); 取消, 不做了, cancel, stop the task… (stop). A holding word is done here, and
-  the model hears nothing of it; so is a go-on word while voice paused the task, and a stop sentence (see the rule
-  at the top). Otherwise they go to the model like any sentence (with the hands still held), and the transcript
-  decides them when it comes (Linux, 2026-12-21: "好了，继续吧" got "好嘞，我这就继续…" and no call; the task waited
-  300 s). Audio waits on this machine until the sentence is longer than a command (2 s, 6 Chinese
-  characters or 4 English words), then goes from its first syllable. Holding words are matched by sound, tones
-  aside ("听一下" is "停一下"); resume and stop only by their exact words. A mishearing that lands exactly on a go-on or a stop sentence acts:
-  a wrong go-on is undone by a holding word, a wrong stop is not (the task must be started again).
-  The two seconds run from the first to the latest voiced block. A pause between words counts once speech resumes.
-  Leading and trailing silence do not push a short pause command over the limit. Within those two seconds a
-  recognized pause with extra polite words stays local unless the speaker adds more. Qwen gets buffered audio in
-  chunks of up to 200 ms. New audio keeps streaming every 20 ms without waiting for a full chunk.
-  If the local recognizer fails on a sentence, none of it is sent and the task stays paused.
-- **A missed stop keeps the hands stopped.** A sentence that was no command but had a holding word's sound in it, or
-  was a near miss of one ("轻一点" for "停一下", "评了一下": same syllables in order, all rhyming but one), or got no
-  reply at all, keeps the task paused (as a spoken pause, "Didn't catch that") when its turn ends with nothing done,
-  whatever the model answered. Being short is not enough: "打开设置" or "算九加一" leave the task going. Only in tests, without the local model, this guard is off and such a turn lets go as before.
+- **A hard pause is told on this machine** (`local_words.py` writes the sentence down; `voice_decide.hold` reads it).
+  A short sentence with one of the seven holding words pauses at once, and the model hears nothing of it. Everything
+  else goes to the model like any sentence, with the hands still held. Audio waits on this machine until the sentence
+  is longer than a command (2 s, 6 Chinese characters or 4 English words), then goes from its first syllable. Qwen
+  gets buffered audio in chunks of up to 200 ms. New audio keeps streaming every 20 ms without waiting for a full
+  chunk. If the local recognizer fails on a sentence, none of it is sent and the task stays paused.
 - **Words come from you.** A task or an instruction is the transcript of what you said, never the model's text. No
-  transcript, one shorter than 2 Chinese characters (kana and hangul too) or 1 English word, a backchannel ("好的",
-  "okay", "thanks") or a near miss of a holding word: nothing starts or changes ("Didn't catch that"). A real short
-  command runs ("保存", "撤销", "save"). In a mixed sentence a Latin word counts as two characters
-  ("打开 Chrome"). Fillers ("uh", "嗯"), digits and punctuation do not count toward that length.
-  The bridge checks for conflicting numbers such as amounts and account numbers in the available local recognition,
-  cloud transcript and tool arguments. A conflict blocks the request and asks you to repeat it. Matching readings
-  can still be wrong. Check the values on screen before confirming. Known limits:
-  if the transcript lost the end of a sentence, the part that was heard runs (GPT-Live sends transcripts
-  in pieces, so a call can come before the rest of the sentence; Qwen, Gemini, GPT Realtime and OpenRouter hold the
-  call until its transcript, Gemini and GPT Realtime at most 1.5 s after the reply ended, OpenRouter 3 s); and
-  whether a sentence is a task is the model's call alone: text on a shown screen could make it call one for a
-  question, which then runs as a task in your words (clicks still ask first).
+  transcript, or quoted words that are not in it: nothing starts or changes ("Didn't catch that"). A spoken task or
+  change runs with your words at once and never waits in the input box. Known limit: if the transcript lost the end
+  of a sentence, the part that was heard runs (GPT-Live sends transcripts in pieces, so a call can come
+  before the rest of the sentence; Qwen, Gemini and GPT Realtime hold the call until its transcript, Gemini and GPT
+  Realtime at most 1.5 s after the reply ended).
 - **A sentence said as a task ends is not lost.** Said while a task ran, and the task ended by itself with its answer
   before the reply, a change or a task starts a new task with the one it followed
   ("接着上一个任务（打开计算器）：算一下三加五"), at once. If you stopped the task, it failed, or
   another one began meanwhile, nothing starts and the panel says your words were not passed on.
-- **A backchannel leaves the task as it was.** "嗯嗯", "好的" or "Mm-hmm" over an answer neither cuts it nor keeps
-  the task held; one with a sound of a holding word in it ("我知道了": "知" is like "止") still keeps it held.
+- **Short speech over an answer does not cut it.** Under 0.6 s, and no holding word ("嗯嗯", "好的", "Mm-hmm"), by its
+  length alone: the answer goes on and the task is left as it was. Longer speech cuts it, and the ear decides what it
+  was.
 - **Qwen acts first and says no confirmation.** For anything that operates the computer it calls start_task, steer,
   pause, stop or resume at once, with nothing said before or after. It speaks only to ask which one you mean, to
   answer your question, or to give a result. It does not work out what you asked an app for ("用计算器算一下…").

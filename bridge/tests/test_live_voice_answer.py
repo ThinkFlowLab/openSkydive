@@ -239,16 +239,6 @@ async def test_the_model_only_talking_answers_nothing():
     await app.session.close()
 
 
-@pytest.mark.parametrize("words,allow", [("可以", True), ("行", None), ("好", None), ("是", None), ("不行", False), ("好的，可以", True), ("Yes, go ahead.", True), ("不要", False),
-                                         ("no", False), ("嗯", None), ("可以吗？", None), ("可以，不要", None),
-                                         ("让我想想", None), ("不要，别发", None), ("no, go ahead", None),
-                                         ("好了", None), ("行了", None), ("删除吧", True), ("确定", True), ("确定删除", True), ("删吧", True), ("删掉吧", True), ("不删", False), ("对了", None), ("对吧", None), ("可以吧", None),
-                                         ("yes 3", None)])
-def test_answer_of_is_the_one_decision(words, allow):
-    from openskydive_bridge.live_voice import answer_of
-    assert answer_of(words) is allow
-
-
 async def test_a_no_at_an_open_card_answers_it_and_never_drops_a_queued_request():
     app = await asking()
     app.live._queued.append("打开备忘录")
