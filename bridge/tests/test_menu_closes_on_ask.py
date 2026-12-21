@@ -1,0 +1,43 @@
+"""A context menu closes when the person answers the ask-first card (a click on the card is a click outside the
+menu): v8.1 test 12-21, "删除" in Notes' context menu was asked about twice, the card clicked, the menu gone, the
+note left. An item of a menu or popup that belongs to a window, which the gate would ask about, is not asked
+about and not run; the model is told to use the menu bar or a keyboard shortcut."""
+
+from openskydive_bridge.authorizer import MENU_CLOSES
+from openskydive_bridge.element_labels import ElementLabels
+
+from .test_always_ask import authorizer_for
+
+TREE = ('Window 0: "Notes"; window=0\nTree: full\n\t3 button New Note\n\t4 row Paris\n'
+        'Menu for window=0: ""\n\t31 menu item Open in New Window\n\t32 menu item 删除\n\t33 menu item Pin Note\n')
+
+
+def press(n):
+    return f'app = computer.app("Notes")\napp.element({n}).click()'
+
+
+def test_the_items_of_a_menu_that_belongs_to_a_window_are_known():
+    labels = ElementLabels()
+    labels.saw(TREE)
+    assert labels.in_menu(press(32)) and labels.in_menu(press(31))
+    assert not labels.in_menu(press(3)) and not labels.in_menu(press(4))
+    assert not labels.in_menu('app = computer.app("Notes")\napp.press_key("cmd+backspace")')
+    labels.saw('Window 0: "Notes"; window=0\nTree: full\n\t32 button Share\n')  # 32 seen in the window since
+    assert not labels.in_menu(press(32))
+
+
+async def test_a_menu_item_the_gate_asks_about_is_not_asked_about_and_not_run():
+    authorizer, _, questions = authorizer_for(confirm=True)
+    authorizer.saw(TREE)
+    note = await authorizer("Delete the note", press(32))
+    assert note == MENU_CLOSES and questions == []
+    assert "menu bar" in note and "keyboard shortcut" in note
+
+
+async def test_a_menu_item_nobody_asks_about_runs_and_a_window_button_is_asked_about():
+    authorizer, _, questions = authorizer_for(confirm=False)
+    authorizer.saw(TREE)
+    assert await authorizer("Pin the note", press(33)) is None and questions == []
+    authorizer, _, questions = authorizer_for(confirm=True)
+    authorizer.saw(TREE)
+    assert await authorizer("Delete the note", press(3)) is None and len(questions) == 1
