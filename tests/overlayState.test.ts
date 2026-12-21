@@ -138,6 +138,21 @@ describe("pause, confirm and undo", () => {
     expect(agents.resumable).toBe(false);
   });
 
+  it("keeps the hold on screen while the call under way finishes, then resumes to where the agent got", () => {
+    const held = run(
+      [
+        { type: "paused", task: "t1", reason: "Holding…", resumable: true },
+        { type: "thinking", task: "t1" },
+        { type: "step", task: "t1", n: 2, title: "Typing 56", dry: false },
+      ],
+      working(),
+    );
+    expect(held).toMatchObject({ phase: "paused", message: "Holding…", resumeTo: "working", step: { n: 2 } });
+    expect(reduce(held, { type: "resumed", task: "t1" }).phase).toBe("working");
+    const thinking = run([{ type: "paused", task: "t1", reason: "Holding…", resumable: true }, { type: "thinking", task: "t1" }], working());
+    expect(thinking).toMatchObject({ phase: "paused", resumeTo: "thinking" });
+  });
+
   it("resumes to the phase it was in", () => {
     const state = run(
       [

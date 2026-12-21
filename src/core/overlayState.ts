@@ -546,10 +546,17 @@ function reduceTaskEvent(
   if (event.task !== state.task || !isRunning(state.phase)) return state;
   switch (event.type) {
     // Once a guide is on screen it stays there while the agent goes on looking and thinking.
+    // A hold ("Holding…" while the user speaks, or a pause) stays on screen until "resumed": the model call or step
+    // under way when it began may still finish, and comes back after it (v7, 2026-12-21: the text was gone at once).
     case "thinking":
+      if (state.phase === "paused") return state.resumeTo === "guiding" ? state : { ...state, resumeTo: "thinking" };
       return state.phase === "guiding" ? state : { ...state, phase: "thinking" };
     case "step": {
       const step = { n: event.n, title: event.title, dry: event.dry };
+      if (state.phase === "paused") {
+        const resumeTo = state.resumeTo === "guiding" ? "guiding" : "working";
+        return { ...state, resumeTo, step, steps: [...state.steps, step] };
+      }
       const phase = state.phase === "guiding" ? "guiding" : "working";
       return { ...state, phase, step, steps: [...state.steps, step] };
     }
