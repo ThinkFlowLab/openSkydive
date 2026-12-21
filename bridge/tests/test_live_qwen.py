@@ -648,3 +648,36 @@ def test_every_task_state_tells_the_model_to_act_first_and_say_no_confirmation()
             assert "call resume" in rules
         if asked:
             assert "call steer with their words" in rules
+
+
+@pytest.mark.parametrize("name", ["start_task", "resume"])
+async def test_a_start_or_resume_that_beats_the_transcript_waits_for_the_words(name):
+    # GPU box, 2026-12-21: a start_task 1 s before its transcript was dropped as "didn't catch" (1 of 8 starts).
+    from .test_live_voice import App, SLOW, Steerable
+    from .test_local_words import FakeSpotter
+
+    words = "打开计算器算一下三加五" if name == "start_task" else "好了，继续吧"
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = App(agent, spotter=FakeSpotter(words))
+    q = Offline({"DASHSCOPE_REGION": "cn-beijing"})
+    app.live.providers = {"qwen": lambda: q}
+    try:
+        await app.voice_on(voice_provider="qwen")
+        if name == "resume":
+            await app.start()
+            from openskydive_bridge.arbiter import voice_pause
+            app.session._arbiter.signal(voice_pause(), running=True)  # paused by voice: a spoken resume may undo it
+        await app.speak()
+        await q.receive(dict(type="input_audio_buffer.committed", item_id="a"))
+        await q.receive(dict(type="response.created", response=dict(id="r")))
+        await q.receive(dict(type="response.function_call_arguments.done", response_id="r", name=name, call_id="c",
+                             arguments=json.dumps({"text": words} if name == "start_task" else {})))
+        assert not app.of("voice_intent")  # held for the words, not judged without them
+        await q.receive(dict(type="conversation.item.input_audio_transcription.completed", item_id="a", transcript=words))
+        await q.receive(dict(type="response.done", response=dict(id="r")))
+        intent = app.of("voice_intent")[-1].fields
+        assert intent["intent"] == name and intent["heard"] == words
+        if name == "start_task":
+            assert intent["done"] and app.of("voice_request")[-1].fields["submit"]
+    finally:
+        await app.session.close()

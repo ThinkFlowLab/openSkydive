@@ -6,7 +6,7 @@ import re
 from collections import deque
 from dataclasses import dataclass, field
 
-from .live_port import STEER, LiveEvent
+from .live_port import RESUME, START_TASK, STEER, LiveEvent
 
 MODEL = "qwen3.8-omni-flash-realtime"
 # Before a sentence, when the running task moved on: what this computer knows of its progress. The step titles are the
@@ -34,6 +34,9 @@ ACT_FIRST = (
     " work out. Speak only to ask one short question when the command is genuinely unclear, to answer a question the"
     " user asked, or to say a task's result in one line."
 )
+
+# Calls judged by the user's words (``live_voice._apply``): held until the transcript of the sentence has come.
+WAITS_FOR_WORDS = (STEER, START_TASK, RESUME)
 
 RELAY_VARIABLE = "OPENSKYDIVE_QWEN_URL"  # QA: a loopback relay (ws://127.0.0.1:PORT/api-ws/...), nothing else
 
@@ -204,8 +207,8 @@ class QwenLive:
                     turn.call_ids.add(call.call_id)
                     if turn.waiting_steer is not None:
                         await self.tool_result(call.call_id, call.name, "ignored: one call per sentence")
-                    elif call.name == STEER and turn.transcript is None and turn.item != "continuation":
-                        # The tool can beat the transcript. Reserve just this turn's one call.
+                    elif call.name in WAITS_FOR_WORDS and turn.transcript is None and turn.item != "continuation":
+                        # The tool can beat the transcript (#257; a start, 2026-12-21). Reserve just this turn's one call.
                         turn.waiting_steer = call
                     else:
                         await self.emit(call)

@@ -172,7 +172,8 @@ async def test_old_speech_cannot_cancel_a_task_during_or_after_an_ack(ended):
         for block in [LOUD] * 4 + [QUIET] * (25 if ended else 0):
             await app.live.listen(block)
         await app.backend.says(call("stop"))
-        assert app.session._arbiter.paused
+        # Held while the backchannel is said; once it ended the task goes on as before it (2026-12-21). Never stopped.
+        assert app.session._arbiter.paused is not ended and app.session._running()
         assert not any(e.fields["intent"] == "stop" for e in app.of("voice_intent"))
     finally:
         await app.session.close()
@@ -490,5 +491,23 @@ async def test_long_streamed_request_updates_the_endpoint_after_handoff():
         for block in [LOUD] * 5 + [QUIET] * 25:
             await app.live.listen(block)
         assert to_model(app).count(("speech_end",)) == 1
+    finally:
+        await app.session.close()
+
+
+@pytest.mark.parametrize("reply,held", [("嗯嗯", False), ("好的", False), ("Mm-hmm.", False), ("我知道了", True)])
+async def test_a_backchannel_over_an_answer_leaves_a_running_task_running(reply, held):
+    # GPU box, 2026-12-21: "嗯嗯" over an answer kept the answer playing but left the task paused.
+    spotter = FakeSpotter("做到哪了")
+    app = App(spotter=spotter, detector=SpeechDetector())
+    try:
+        await app.voice_on()
+        await app.start()
+        await app.speak()
+        await app.backend.says(LiveEvent("audio", data=OLD))
+        spotter.final, spotter.partial = reply, ""
+        for block in [LOUD] * 4 + [QUIET] * 25:
+            await app.live.listen(block)
+        assert app.session._arbiter.paused is held  # "知" sounds like "止": it may be a misheard stop
     finally:
         await app.session.close()

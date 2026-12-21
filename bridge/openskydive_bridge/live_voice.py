@@ -66,7 +66,7 @@ from pathlib import Path
 from typing import Awaitable, Callable
 
 from .live_port import INSTRUCTIONS, INTENTS, PAUSE, RESUME, START_TASK, STEER, STOP, TAKES_TEXT, TOOLS, LiveBackend, LiveEvent
-from .local_words import Spotter, command_of, sounds_like_a_hold
+from .local_words import Spotter, command_of, has_a_holding_sound, sounds_like_a_hold
 from .protocol import Event
 from .speech_detect import BLOCK_MS, FloorDetector
 from .voice_overlap import CONTINUATION_MS, Overlap, acknowledgement, faint_audio, possible_ack, unfinished
@@ -1033,7 +1033,10 @@ class LiveVoice:
                     if turn.picture is not None:
                         turn.picture.cancel()
                     turn.buffer.clear()
-                    turn.spoken = turn.keep_hold = True
+                    turn.spoken = True
+                    # A backchannel ("嗯嗯") leaves the task as it was before the user spoke (GPU box, 2026-12-21: it
+                    # was left paused); one with a holding sound in it may be a misheard "停" and keeps it held.
+                    turn.keep_hold = has_a_holding_sound(said)
                     await self._turn_done(hold_note="Task paused. Say continue or press Resume.")
                     return
                 if self._overlap.checking:

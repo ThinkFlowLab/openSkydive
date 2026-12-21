@@ -126,6 +126,12 @@ def command_of(text: str) -> str | None:
     return PAUSE if best[PAUSE] >= EN_HOLD_RATIO else None
 
 
+def has_a_holding_sound(text: str) -> bool:
+    """Whether any character in it sounds like part of a holding word ("知" in "我知道了" is "止"): a backchannel that
+    has one may be a misheard "停" and keeps the task held."""
+    return bool(set(_sound(_han(text))) & set(SOUNDS))
+
+
 def sounds_like_a_hold(text: str) -> bool:
     """Whether a sentence that is no command may still have been one, misheard: nothing heard, a few sounds only,
     or a holding word anywhere in it ("等一下换成第二个", "stop, I mean the other one")."""
