@@ -186,6 +186,9 @@ def joined(first: str, then: str) -> str:
 
 def follows(before: str, now: str) -> str:
     """A sentence said while a task ran, once it has ended, as a new task: the ended task's words go with it."""
+    for prefix in (FOLLOWS_ZH.split("{")[0], FOLLOWS_EN.split("{")[0]):  # only the last task, never a chain of them
+        if before.startswith(prefix):
+            before = before.split("）：" if prefix == FOLLOWS_ZH.split("{")[0] else '"): ', 1)[-1]
     before = before.strip().rstrip("。.!！?？，,;；")
     if not before:
         return now
@@ -220,6 +223,7 @@ def _zh_number(word: str) -> str:
 
 def _digits(text: str) -> str:
     # Numbers said in words and written in digits are the same words ("算一下三加五", "算一下3加5", 2026-12-21).
+    text = re.sub(r"(\d+)([万千百])", lambda m: str(int(m.group(1)) * _ZH_UNITS[m.group(2)]), text)  # "3万" is 30000
     return _ZH_NUMBER.sub(lambda m: _zh_number(m.group()), text)
 
 
@@ -269,8 +273,8 @@ class VoiceHands:
     progress: Callable[[], str] = lambda: ""
     # Explicit, per-session consent to negotiate a video track. Each frame also needs its own permission.
     screen_enabled: Callable[[], bool] = lambda: False
-    # The words of the task that ran last, as the user typed or said them; "" if none, or if it was stopped: a sentence
-    # said while it ran that comes after it ended by itself starts a new task with them (``follows``).
+    # The words of the task that ran last, as the user typed or said them, once it ended by itself with its answer; ""
+    # otherwise: a sentence said while it ran that comes after it ended is put in the box as a new task with them.
     last_request: Callable[[], str] = lambda: ""
 
 
@@ -1336,6 +1340,8 @@ class LiveVoice:
             if carried:
                 words = follows(self._hands.last_request(), words)
             done, note, submit = await self._apply(name, model_text, heard, words)
+            if carried and done:  # meant for the task that ended: the user runs it, never voice alone
+                note, submit = "in the box: press Run if it is right", False
         turn.intents.append(name)
         if done:
             turn.done.append(name)

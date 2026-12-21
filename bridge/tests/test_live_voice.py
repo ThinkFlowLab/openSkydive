@@ -1310,8 +1310,10 @@ async def test_a_change_said_while_a_task_ended_starts_a_new_task_with_the_one_i
     app = await _ended_while_speaking("算一下三加五")
     await app.backend.says(call("steer", text="算一下三加五"), LiveEvent("turn_done"))
     assert [e.fields for e in app.of("voice_request")] == [
-        {"text": "接着上一个任务（打开计算器）：算一下三加五", "heard": "算一下三加五", "submit": True}]
-    assert ("tool_result", "steer", "started") in app.backend.sent
+        {"text": "接着上一个任务（打开计算器）：算一下三加五", "heard": "算一下三加五", "submit": False}]
+    # Meant for the task that ended: it waits in the box for Run, never runs on voice alone.
+    assert ("tool_result", "steer", "not done: in the box: press Run if it is right") not in app.backend.sent
+    assert app.of("voice_intent")[-1].fields["note"] == "in the box: press Run if it is right"
     assert any(m == "live_intent" and f.get("carried") == "steer" and f["intent"] == "start_task" for m, f in app.marks)
     await app.session.close()
 
@@ -1363,3 +1365,43 @@ def test_numbers_said_in_words_and_written_in_digits_are_the_same_words():
     assert same_words("转10000块", "转一万块")
     assert not same_words("删除第2封邮件", "删除第三封邮件")  # another number is not the user's words
     assert not same_words("转100块", "转一千块")
+
+
+async def test_nothing_said_during_a_driven_task_follows_the_typed_task_before_it():
+    # Review, 2026-12-21: a driven task has no words of its own; the typed task before it must not be carried.
+    from openskydive_bridge.driver import Driver
+    app = await _ended_while_speaking("先不说")
+    assert app.session._last_request == "打开计算器。"
+    app.session._conversations["t2"] = "c2"
+    await app.session._begin("t2", "drive", Driver(None))
+    assert app.session._last_request == "" and app.session._asked_for == ""
+    await app.session.close()
+
+
+async def test_a_task_that_failed_is_not_followed():
+    class Fails(_Answers):
+        async def run(self, query, conversation_id, heard, authorize):
+            await self.finish.wait()
+            raise RuntimeError("model down")
+
+    agent = Fails()
+    app = App(agent)
+    await app.voice_on()
+    await app.send("start", task="t1", text="打开计算器。", mode="act")
+    await app.speak("算一下三加五")
+    agent.finish.set()
+    for _ in range(100):
+        if not app.session._running():
+            break
+        await asyncio.sleep(0.02)
+    await app.backend.says(call("steer", text="算一下三加五"), LiveEvent("turn_done"))
+    assert not app.of("voice_request") and app.of("voice_intent")[-1].fields["done"] is False
+    await app.session.close()
+
+
+def test_a_followed_task_names_only_the_last_one_and_numbers_with_units_read_right():
+    from openskydive_bridge.live_voice import follows
+    first = follows("打开计算器。", "算一下三加五")
+    assert follows(first, "再加一") == "接着上一个任务（算一下三加五）：再加一"
+    assert follows('After the last task ("open it"): add 3', "then 4") == 'After the last task ("add 3"): then 4'
+    assert not same_words("转30块", "转3万块") and same_words("转30000块", "转3万块")

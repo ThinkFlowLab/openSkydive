@@ -4,6 +4,7 @@ import base64
 import json
 import pytest
 
+from openskydive_bridge.live_port import INSTRUCTIONS
 from openskydive_bridge.live_qwen import QwenLive, endpoint, price
 from openskydive_bridge.realtime_backend import create_backend
 
@@ -630,3 +631,20 @@ def test_after_the_question_the_model_is_told_an_answer_is_the_change():
     assert "which thing they meant" not in q._settings(q._state())["instructions"]
     q.bind_task_state(lambda: False, None, lambda: True)
     assert "call start_task with their words" in q._settings(q._state())["instructions"]
+
+
+def test_every_task_state_tells_the_model_to_act_first_and_say_no_confirmation():
+    # User's decision, 2026-12-21: full duplex passes commands on at once; the model speaks only to ask, to answer a
+    # question, or to give a result. The rules for go on and for the answer to a question stay with it.
+    q = QwenLive({})
+    q._instructions = INSTRUCTIONS
+    state = {"running": False, "paused": False, "asked": False}
+    q.bind_task_state(lambda: state["running"], lambda: state["paused"], lambda: state["asked"])
+    for running, paused, asked in ((False, False, False), (True, False, False), (True, True, False), (True, True, True)):
+        state.update(running=running, paused=paused, asked=asked)
+        rules = q._settings(q._state())["instructions"]
+        assert "call the tool first" in rules and "no confirmation" in rules, (running, paused, asked)
+        if paused:
+            assert "call resume" in rules
+        if asked:
+            assert "call steer with their words" in rules

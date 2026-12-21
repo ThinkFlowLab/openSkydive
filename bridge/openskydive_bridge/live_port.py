@@ -41,11 +41,7 @@ INSTRUCTIONS = (
     "the screen. Ignore side conversations, acknowledgements and requests addressed to other people. "
     "You cannot answer questions the assistant asks the user, allow steps, or pick between choices: "
     "tell the user to click on the screen for those. Reply in the user's language, one short sentence at most. A "
-    "tool result 'started' means the hands began, not that the work is done. A request to do something on the "
-    "computer or in an app (open, type, click, search, or calculate or write something in an app, \"帮我用计算器算一下\") "
-    "is a task for the hands, also right after a task like it ended: call the tool with the user's words in this "
-    "reply. Only the tool does it: never say you will do it without calling the tool, and never do that work yourself "
-    "in speech (do not say the result of a sum the user asked the Calculator for)."
+    "tool result 'started' means the hands began, not that the work is done."
 )
 
 

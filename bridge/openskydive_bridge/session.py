@@ -154,7 +154,10 @@ class Session:
         # The overlay's switches for pictures to cloud voice (set_live_voice), off until it turns voice on with them.
         self._voice_screen = self._voice_screen_idle = False
         self._private = False  # Private mode chosen since this bridge started (its scope is still the one it started with)
-        self._last_request = ""  # the words of the last task typed or said (not a driven one)
+        # The words of the last task, typed or said, once it ended by itself with its answer: a sentence said while it
+        # ran may follow it (live_voice). "" after a stop, a failure, a driven task or a task that never began.
+        self._last_request = ""
+        self._asked_for = ""  # the words of the task being begun
         self._voice_steers: list[tuple[str, str, asyncio.Future]] = []  # spoken changes handed to the app, not yet sent
         self.live: LiveVoice | None = live_voice(self._voice_hands(), emit) if live_voice is not None else None
 
@@ -205,7 +208,7 @@ class Session:
     async def _start(self, command: Command) -> None:
         self._mode = command.mode
         self._conversations[command.task] = uuid4().hex
-        self._last_request = command.text  # as typed or said: a sentence said while it ran may follow it (live_voice)
+        self._asked_for = command.text  # as typed or said: once done, a sentence said while it ran may follow it
         await self._begin(command.task, self._scope.instructions(with_preamble(self._mode, _with_notes(command, command.text, self._scope))), self._agent, pictures=_shows_pictures(command))
 
     def _steer(self, command: Command) -> bool:
@@ -239,7 +242,7 @@ class Session:
             # has no memory of it, so the app says what came before.
             self._conversations[command.task] = uuid4().hex
             text = _with_recap(command, text)
-        self._last_request = command.text
+        self._asked_for = command.text
         await self._begin(command.task, self._scope.instructions(with_preamble(self._mode, _with_notes(command, text, self._scope))), self._agent, pictures=_shows_pictures(command))
 
     def _voice_steer_sent(self, command: Command, taken: bool) -> None:
@@ -531,6 +534,7 @@ class Session:
     async def _begin(self, task: str, request: str, agent: AgentPort, *, pictures: bool = False) -> None:
         """``pictures``: the overlay that sent the task shows a question's picture (it said so in ``ui``)."""
         await self._halt()
+        asked_for, self._asked_for, self._last_request = ("" if isinstance(agent, Driver) else self._asked_for), "", ""
         if self.live is not None:
             self.live.forget()  # a reply to words said before this task never acts on it, also if the last one never ran
         if self._app_is_gone:
@@ -562,7 +566,8 @@ class Session:
             run.say("task_model", model=model, brain=brain)  # the panel's label: which model this run asks
         if self._app_is_gone:
             return  # saying so found the app gone: no worker, no model call
-        self._worker = asyncio.create_task(self._drive(agent, run, request, self._conversations[task], authorize))
+        self._worker = asyncio.create_task(self._drive(agent, run, request, self._conversations[task], authorize,
+                                                        asked_for))
 
     def _resumed(self) -> None:
         if self._hands_off is not None:
@@ -584,7 +589,7 @@ class Session:
                 await asyncio.gather(worker, return_exceptions=True)
 
     async def _drive(
-        self, agent: AgentPort, run: Run, query: str, conversation_id: str, authorize: Authorizer
+        self, agent: AgentPort, run: Run, query: str, conversation_id: str, authorize: Authorizer, asked_for: str = ""
     ) -> None:
         worker = asyncio.current_task()
 
@@ -609,11 +614,11 @@ class Session:
             run.failed(error)
         else:
             run.done(summary)
+            if not stopped and run.ended and self._run is run:
+                self._last_request = asked_for  # ended by itself, with its answer
         finally:
             authorize.ended(stopped)
             if watcher is not None:
                 watcher.cancel()
-            if stopped:
-                self._last_request = ""  # stopped: nothing said meanwhile starts a task after it (live_voice)
             if self.live is not None:
                 self.live.forget()  # what was said about this task is not told to a connection for the next

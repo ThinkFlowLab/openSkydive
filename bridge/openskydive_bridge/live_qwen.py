@@ -23,6 +23,18 @@ def endpoint(env):
     return f"wss://{workspace}.{region}.maas.aliyuncs.com/api-ws/v1/realtime?model={MODEL}"
 
 
+# This voice is there to get the user's commands to the hands at once, not to chat (user's decision, 2026-12-21). No
+# confirmation is spoken; nothing the model says is relied on as one. On the real Mac "帮我用计算器算一下三加五" was
+# answered "三加五等于八" and nothing ran.
+ACT_FIRST = (
+    " You are here to pass the user's commands to the hands at once, not to chat. When their last turn asks for"
+    " something on the computer (a new task, a change to the task, pause, stop, go on, or work in an app such as"
+    " \"帮我用计算器算一下三加五\"), call the tool first and right away: say nothing before the call and nothing after it,"
+    " no confirmation. Never do that work yourself in speech: never say the result of a sum the user asked an app to"
+    " work out. Speak only to ask one short question when the command is genuinely unclear, to answer a question the"
+    " user asked, or to say a task's result in one line."
+)
+
 RELAY_VARIABLE = "OPENSKYDIVE_QWEN_URL"  # QA: a loopback relay (ws://127.0.0.1:PORT/api-ws/...), nothing else
 
 
@@ -304,17 +316,18 @@ class QwenLive:
                 " If their intent is unclear, ask instead of calling a tool."
                 if running else
                 " There is no active task. For an explicit new task call start_task. Asking to do something in an"
-                " app (\"用计算器算一下十二乘以十二\", \"在计算器里输入...\") is one, also right after the last task: call"
-                " start_task; do not work it out or answer it yourself."
+                " app (\"用计算器算一下十二乘以十二\", \"在计算器里输入...\") is one, also right after the last task."
             )
-            instructions += rules + (
+            instructions += ACT_FIRST + rules + (
                 " Copy the entire spoken instruction verbatim in text, including corrections and prefixes."
                 " Never infer an action from a question. Current task state: "
             ) + state + (
                 ". The user paused the task: when they say to go on (\"继续\", \"continue\"), call resume."
                 if state == "paused" else "") + (
                 " You just asked the user which thing they meant. If they now name it, even in a few words (\"红色那个\","
-                " \"the blue one\"), call " + ("steer" if running else "start_task") + " with their words." if asked else "")
+                " \"the blue one\"), call " + ("steer" if running else "start_task") + " with their words." + (
+                " If they say to go on instead (\"继续\", \"continue\"), call resume; saying you go on does not."
+                if state == "paused" else "") if asked else "")
         return {"instructions": instructions, "turn_detection": None,
                 "tools": [{"type": "function", "function": t} for t in tools]}
 
