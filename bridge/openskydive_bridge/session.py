@@ -466,7 +466,7 @@ class Session:
 
         def progress() -> str:
             # Step titles are written from the screen: they go only with the task's picture switch (voice_screen).
-            if not self._voice_screen or self.live.provider != "qwen":
+            if not self._voice_screen or self.live.provider not in ("qwen", "gemini"):
                 return ""
             step = self._run.last_step if self._running() else None
             if step is None:
