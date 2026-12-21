@@ -537,14 +537,14 @@ describe("cloud voice", () => {
 
   it("requests Qwen explicitly and reports the active provider", () => {
     controller.handle({ type: "toggleLiveVoice", provider: "qwen" });
-    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "qwen" });
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "qwen", voice_answers: true });
     transport.deliver({ type: "live_voice", voice_provider: "qwen", on: true, connected: true, spent_usd: 0, reason: "" });
     expect(last().liveVoice.provider).toBe("qwen");
   });
 
   it("keeps continuous audio out of Qwen and Gemini, and screen sharing out of Gemini", () => {
     controller.handle({ type: "toggleLiveVoice", provider: "qwen", screen: true, screenIdle: false, continuous: true });
-    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "qwen", voice_screen: true });
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "qwen", voice_screen: true, voice_answers: true });
     controller.handle({ type: "toggleLiveVoice" }); // off again
     transport.deliver({ type: "live_voice", on: false, connected: false, spent_usd: 0, reason: "" });
     controller.handle({ type: "toggleLiveVoice", provider: "gemini", screen: true, screenIdle: true, continuous: true });
@@ -681,7 +681,9 @@ describe("cloud voice", () => {
     const asked = (id = "c1", preview?: string): void =>
       transport.deliver({ type: "confirm", task: "t1", id, question: "Send?", allow: "Send", ...(preview === undefined ? {} : { preview }) });
 
-    it("asks the bridge for them only with the Settings switch on, and only for the Qwen voice", () => {
+    it("is on by default, and asks the bridge for them only with the switch on and only for the Qwen voice", () => {
+      expect(last().voiceApprovals).toBe(true);
+      approvals(false);
       controller.handle({ type: "open" });
       controller.handle({ type: "toggleLiveVoice", provider: "qwen" });
       expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "qwen" });
@@ -705,6 +707,7 @@ describe("cloud voice", () => {
     });
 
     it("answers nothing with the switch off, for another question or task, or with no question open", () => {
+      approvals(false);
       start();
       qwenOn();
       asked();

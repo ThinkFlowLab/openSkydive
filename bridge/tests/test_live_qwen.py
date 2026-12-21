@@ -660,3 +660,20 @@ async def test_the_question_words_are_told_once_as_status_before_a_sentence():
         q.speaking = False
     notes = [m for m in sink.sent if m["type"] == "conversation.item.create"]
     assert [n["item"]["content"][0]["text"] for n in notes] == [QUESTION_NOTE + "Send the reply?"]
+
+
+def test_with_approving_by_voice_off_a_card_on_screen_is_told_so_a_yes_is_no_stop():
+    # 2026-12-21, real Qwen: with the switch off, "可以" at an open card made the model call stop, and the task ended.
+    from openskydive_bridge.live_port import TOOLS
+    q, _ = backend()
+    q._instructions, q._tools = "Original rules.", TOOLS
+    q.bind_task_state(lambda: True, lambda: False)
+    card = False
+    q.bind_card(lambda: card)
+    assert "click Allow" not in q._settings(q._state())["instructions"]
+    card = True
+    rules = q._settings(q._state())["instructions"]
+    assert "it is not a stop" in rules and "click Allow on the screen" in rules
+    assert "answer" not in {t["function"]["name"] for t in q._settings(q._state())["tools"]}
+    q.bind_question(lambda: ("c1", ""))  # with the switch on, the answer rule takes its place
+    assert "+card" not in q._state() and "it is not a stop" not in q._settings(q._state())["instructions"]

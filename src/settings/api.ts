@@ -20,7 +20,7 @@ export interface Settings {
   confirmAll: boolean;
   /** Pause before a click or keystroke when you have just used the mouse or keyboard. */
   pauseOnInput: boolean;
-  /** A spoken yes or no through Qwen cloud voice may answer the question on screen. Off until turned on here. */
+  /** A spoken yes or no through Qwen cloud voice may answer the question on screen. On by default; can be turned off here. */
   voiceApprovals: boolean;
   /** The agent sees and acts only in `privateApp`, and nothing is written to History. */
   privateMode: boolean;

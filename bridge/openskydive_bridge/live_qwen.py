@@ -88,6 +88,7 @@ class QwenLive:
         self._told_progress = ""
         self._question = None
         self._told_question = ""
+        self._card = None
 
     async def _connect(self):
         import websockets
@@ -284,6 +285,11 @@ class QwenLive:
         or no is the answer, not a new task; otherwise it has no answer tool at all."""
         self._question = question
 
+    def bind_card(self, card):
+        """``card``: whether the running task waits at a question on screen (``VoiceHands.asking``). With approving by
+        voice off the model is told so: a spoken yes there is the user agreeing, to be clicked, never a stop."""
+        self._card = card
+
     def _asking(self):
         return self._question() if self._question is not None else None
 
@@ -308,11 +314,14 @@ class QwenLive:
         if self._running is None:
             return None
         state = "idle" if not self._running() else "paused" if self._paused is not None and self._paused() else "running"
+        confirm = state != "idle" and self._asking() is not None
+        card = not confirm and state != "idle" and self._card is not None and self._card()
         return (state + ("+asked" if self._asked is not None and self._asked() else "")
-                + ("+confirm" if state != "idle" and self._asking() is not None else ""))
+                + ("+confirm" if confirm else "") + ("+card" if card else ""))
 
     def _settings(self, state):
         confirm = bool(state) and "+confirm" in state
+        card = bool(state) and "+card" in state
         state, asked = (state.split("+")[0], "+asked" in state) if state else (state, False)
         running = None if state is None else state != "idle"
         # Only filter the voice intents. Other callers may supply different tools.
@@ -344,7 +353,11 @@ class QwenLive:
                 " The assistant is asking the user to allow its next step now (a card on the screen). A yes (\"可以\","
                 " \"允许\", \"好\", \"yes\", \"go ahead\") is answer with allow true; a no (\"不要\", \"拒绝\", \"no\") is"
                 " answer with allow false. It is not a new task, a resume or a change. Say nothing more than one short"
-                " word after it." if confirm else "")
+                " word after it." if confirm else "") + (
+                " The assistant is asking the user to allow its next step now (a card on the screen), and the user"
+                " answers it by clicking. A yes (\"可以\", \"允许\", \"好\", \"yes\", \"go ahead\") is the user"
+                " agreeing to that card: it is not a stop, pause, resume or change. Call no tool for it; say in one short"
+                " sentence to click Allow on the screen." if card else "")
         return {"instructions": instructions, "turn_detection": None,
                 "tools": [{"type": "function", "function": t} for t in tools]}
 

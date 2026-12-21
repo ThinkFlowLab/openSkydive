@@ -239,6 +239,9 @@ class VoiceHands:
     # Hands the user's spoken answer to that question to the overlay, which answers it as its button would: whether it
     # was answered so (the overlay may refuse, as it refuses the button: its picture not on screen, say).
     answer: Callable[[str, bool], Awaitable[bool]] | None = None
+    # Whether the running task waits at a question on screen now, whatever the switch: with approving by voice off the
+    # model is told so, so that a spoken yes there is no stop or change (the user answers it by clicking).
+    asking: Callable[[], bool] = lambda: False
 
 
 @dataclass
@@ -458,7 +461,7 @@ class LiveVoice:
         # All providers require a local VAD in the app. Turn-based providers also check commands locally.
         self._require_local = require_local
         # The user's Settings switch "Approve confirmations by voice", given with the overlay's voice switch:
-        # with it the model gets the answer tool. Off by default.
+        # with it the model gets the answer tool. Off here until the overlay says so (the Settings switch is on by default).
         self.answers = False
 
     # --- on / off: only the session calls these, for the overlay's switch ------------------------------
@@ -1139,6 +1142,9 @@ class LiveVoice:
                 bind_progress = getattr(backend, "bind_progress", None)
                 if bind_progress is not None:
                     bind_progress(self._hands.progress)
+                bind_card = getattr(backend, "bind_card", None)
+                if bind_card is not None:
+                    bind_card(self._hands.asking)
                 bind_question = getattr(backend, "bind_question", None)
                 answers = self.answers and bind_question is not None  # only a backend that is told of the question
                 if answers:

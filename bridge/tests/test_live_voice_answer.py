@@ -29,6 +29,9 @@ class FakeQwen(FakeBackend):
     def bind_question(self, question):
         self.question = question
 
+    def bind_card(self, card):
+        self.card = card
+
     async def open(self, instructions, tools, on_event):
         self.opened_with = (instructions, tuple(t["name"] for t in tools))
         await super().open(instructions, tools, on_event)
@@ -191,4 +194,11 @@ async def test_only_the_qwen_voice_gets_the_switch():
     app = App(FakeAgent([SEND]))
     await app.send("set_live_voice", on=True, voice_answers=True)  # the default provider
     assert app.live.on and app.live.answers is False
+    await app.session.close()
+
+
+async def test_with_the_switch_off_the_backend_still_learns_a_card_is_open():
+    app = await asking(answers=False)
+    await app.speak("可以")
+    assert app.backend.card() is True
     await app.session.close()

@@ -155,7 +155,7 @@ class Session:
         }
         # The overlay's switches for pictures to cloud voice (set_live_voice), off until it turns voice on with them.
         self._voice_screen = self._voice_screen_idle = False
-        # The Settings switch "Approve confirmations by voice", given with the overlay's switch: off until it says so.
+        # The Settings switch "Approve confirmations by voice", given with the overlay's switch (on by default in Settings): off here until the overlay says it is on.
         self._voice_answers = False
         self._private = False  # Private mode chosen since this bridge started (its scope is still the one it started with)
         self._voice_steers: list[tuple[str, str, asyncio.Future]] = []  # spoken changes handed to the app, not yet sent
@@ -477,6 +477,7 @@ class Session:
             progress=progress,
             question=self._open_question,
             answer=answer,
+            asking=lambda: self._running() and self._confirmations.waiting,
         )
 
     def _open_question(self) -> tuple[str, str] | None:

@@ -12,7 +12,7 @@ const DEFAULTS: Settings = {
   confirmRisky: true,
   confirmAll: false,
   pauseOnInput: true,
-  voiceApprovals: false,
+  voiceApprovals: true,
   privateMode: false,
   privateApp: null,
   keepHistory: true,
@@ -725,14 +725,14 @@ describe("privacy and safety", () => {
     expect(api.saved.at(-1)).toMatchObject({ pauseOnInput: false });
   });
 
-  it("approves confirmations by voice only when turned on, and says mishearing is not guarded against", async () => {
+  it("approves confirmations by voice unless turned off, and says mishearing is not guarded against", async () => {
     await open("privacy");
     const voice = byLabel<HTMLInputElement>("Approve confirmations by voice");
-    expect(voice.checked).toBe(false);
+    expect(voice.checked).toBe(true);
     expect(root.textContent).toContain("Mishearing is not guarded against yet");
-    change(voice, true);
+    change(voice, false);
     await flush();
-    expect(api.saved.at(-1)).toMatchObject({ voiceApprovals: true });
+    expect(api.saved.at(-1)).toMatchObject({ voiceApprovals: false });
   });
 
   it("says that spotting risky steps is best effort", async () => {

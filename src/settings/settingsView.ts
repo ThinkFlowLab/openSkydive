@@ -426,7 +426,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           "Approve confirmations by voice",
           "voiceApprovals",
           "With Qwen cloud voice on, saying yes (“可以”, “go ahead”) or no (“不要”) answers the question on screen, " +
-            "like its buttons. Mishearing is not guarded against yet. Applies the next time you turn cloud voice on.",
+            "like its buttons. Mishearing is not guarded against yet. Turn off to answer only by clicking. Applies the next time you turn cloud voice on.",
           into,
         ),
         ...privateModeRows({

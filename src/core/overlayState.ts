@@ -66,7 +66,7 @@ export type Chosen = Pick<OverlayState, "defaultView" | "sharing"> & Partial<Pic
 
 export function chosenIn(settings: Pick<Settings, "defaultView" | "privateMode" | "privateApp"> & Partial<Pick<Settings, "voiceApprovals">>): Chosen {
   const { defaultView, privateMode, privateApp } = settings;
-  const voiceApprovals = settings.voiceApprovals === true;
+  const voiceApprovals = settings.voiceApprovals !== false; // on unless turned off (settings from before it: on)
   if (!privateMode) return { defaultView, sharing: { kind: "all" }, voiceApprovals };
   return {
     defaultView,
@@ -141,7 +141,7 @@ export interface OverlayState {
   micOn: boolean;
   /**
    * The Settings switch "Approve confirmations by voice": a spoken yes or no through Qwen cloud voice may answer the
-   * open question, as its buttons do (`Controller`). Off unless the person turned it on.
+   * open question, as its buttons do (`Controller`). On unless the person turned it off.
    */
   voiceApprovals: boolean;
   /** The task whose events are accepted. `null` means none is live. */
@@ -254,7 +254,7 @@ export function initialState(preferences: Preferences = {}): OverlayState {
     phase: "idle",
     mode: "act",
     micOn: true,
-    voiceApprovals: false,
+    voiceApprovals: true,
     task: null,
     request: "",
     followUp: false,
