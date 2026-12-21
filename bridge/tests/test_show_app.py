@@ -1,6 +1,8 @@
 """The app a task acts on is brought forward, so the person sees the agent work (the overlay's Act mode); its Background
 mode leaves it where it is."""
 
+import asyncio
+
 import pytest
 
 from openskydive_bridge import foreground
@@ -480,6 +482,73 @@ async def test_a_step_that_takes_over_your_mouse_and_keyboard_still_asks_in_back
     await overlay.until("confirm")
     assert overlay.of("confirm")[0].fields["allow"] == "Take over"
     assert overlay.of("paused") == []
+    await overlay.session.close()
+
+
+async def test_in_background_mode_your_hands_pause_a_step_that_takes_over_your_mouse_and_keyboard_before_it():
+    """Background leaves your hands free only for steps that don't take the real mouse and keyboard (user's decision,
+    2026-12-21): a step that does is asked first, and if you are using them, it waits for Resume, as in Act."""
+    from .test_session import TAKE_OVER, Hands, Overlay
+
+    from openskydive_bridge.fake_agent import FakeAgent
+
+    hands = Hands(active=True)
+    overlay = Overlay(FakeAgent([TAKE_OVER]), hands_off=hands, show=Shown())
+    await overlay.start(background=True)
+    await overlay.until("confirm")
+    await overlay.send("answer", task="t1", id="c1", allow=True)
+    await overlay.until("paused")
+    assert overlay.of("paused")[0].fields["reason"] == "Paused: you used the mouse or keyboard"
+    assert overlay.of("step") == []
+    hands.active = False
+    await overlay.send("resume", task="t1")
+    await overlay.until("done")
+    await overlay.session.close()
+
+
+async def test_in_background_mode_your_hands_pause_a_step_that_takes_over_while_it_runs():
+    from .test_session import TAKE_OVER, Hands, Overlay, Scripted
+
+    hands = Hands(active=False)
+
+    async def run(on_event, authorize):
+        assert await authorize(*TAKE_OVER) is None
+        on_event("tool_call", {"name": "computer_use", "arguments": {"code": TAKE_OVER[1], "title": TAKE_OVER[0]}})
+        hands.active = True  # you grab the mouse while the agent's step holds it
+        await asyncio.sleep(0.1)  # the session's watcher looks every 5 ms
+        on_event("tool_result", {"name": "computer_use", "result": {}})
+        return "done"
+
+    overlay = Overlay(Scripted(run), hands_off=hands, show=Shown())
+    await overlay.start(background=True)
+    await overlay.until("confirm")
+    await overlay.send("answer", task="t1", id="c1", allow=True)
+    await overlay.until("paused")
+    assert overlay.of("paused")[0].fields["reason"] == "Paused: you used the mouse or keyboard"
+    await overlay.session.close()
+
+
+async def test_in_background_mode_your_hands_do_not_pause_the_steps_after_a_takeover():
+    from .test_session import CLICK, TAKE_OVER, Hands, Overlay, Scripted
+
+    hands = Hands(active=False)
+    answers: list = []
+
+    async def run(on_event, authorize):
+        answers.append(await authorize(*TAKE_OVER))
+        on_event("tool_call", {"name": "computer_use", "arguments": {"code": TAKE_OVER[1], "title": TAKE_OVER[0]}})
+        on_event("tool_result", {"name": "computer_use", "result": {}})
+        hands.active = True  # the takeover is over: from here your hands are yours again
+        await asyncio.sleep(0.05)
+        answers.append(await authorize(*CLICK))
+        return "done"
+
+    overlay = Overlay(Scripted(run), hands_off=hands, show=Shown())
+    await overlay.start(background=True)
+    await overlay.until("confirm")
+    await overlay.send("answer", task="t1", id="c1", allow=True)
+    await overlay.until("done")
+    assert answers == [None, None] and overlay.of("paused") == []
     await overlay.session.close()
 
 

@@ -96,7 +96,7 @@ describe("prompt", () => {
 
   it.each([
     ["act", "It clicks and types for you, with the app in front."],
-    ["background", "It clicks and types for you, without bringing the app to the front. Your mouse and keyboard don't pause it."],
+    ["background", "It clicks and types for you, without bringing the app to the front. Your mouse and keyboard pause it only during a step that takes them over."],
     ["dry", "It plans every step and shows them, but touches nothing."],
     ["guide", "It points at where to click, and you do the clicking."],
   ] as const)("explains %s mode under the mode buttons", (mode, hint) => {

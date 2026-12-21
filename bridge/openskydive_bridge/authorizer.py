@@ -365,13 +365,15 @@ class Authorizer:
         on_refused: Callable[[str, str], None],
         on_allowed: Callable[[str, str], None] = lambda title, code: None,
         hands_off: HandsOff | None = None,
+        hands_only_taking_over: bool = False,
         foreground: Foreground | None = None,
         pictures: bool = False,
         scrub: Callable[[str], str] | None = None,
         show: Shower | None = None,
     ):
         """``pictures``: the overlay that asks shows a question's picture, and allows nothing without it.
-        ``scrub``: what every line sent goes through (by default the bridge's own, ``sent_scrub``)."""
+        ``scrub``: what every line sent goes through (by default the bridge's own, ``sent_scrub``).
+        ``hands_only_taking_over``: your mouse and keyboard pause only a step that takes them over (Background mode)."""
         self.pictures = pictures
         self.scrub = scrub if scrub is not None else sent_scrub()
         self._run = run
@@ -382,6 +384,7 @@ class Authorizer:
         self._on_refused = on_refused
         self._on_allowed = on_allowed
         self._hands_off = hands_off
+        self._hands_only_taking_over = hands_only_taking_over
         self._foreground = foreground
         self._user_app: int | None = None  # in front before the first step that took over
         self._agent_app: int | None = None  # in front when the last step that took over ended
@@ -497,7 +500,7 @@ class Authorizer:
         await self._arbiter.admit()
         if asked and asked_at != self.holds:
             return STEERED_NOTE if self._confirmations.withdrawals != withdrawn else INTERRUPTED
-        if is_input(code):
+        if is_input(code) and (taking_over or continuing or not self._hands_only_taking_over):
             await self._hands_off_first()
         if self._confirmations.withdrawals != withdrawn:
             return STEERED_NOTE  # a new instruction came while it waited (a pause, your hands): it never runs
@@ -529,6 +532,11 @@ class Authorizer:
             else:
                 repeat.used += 1
         return None
+
+    @property
+    def taking_over_now(self) -> bool:
+        """Whether a step that took over the mouse and keyboard was let go and has not ended."""
+        return self._step is not None
 
     def before_dispatch(self, *, cancelled: bool = False) -> str | None:
         """Check the current step again after the last wait, immediately before sending it."""

@@ -146,7 +146,7 @@ class Session:
         # that take over the real mouse and keyboard still ask first (the gate). Sent with start, drive and set_mode;
         # absent means Act.
         self._background = False
-        # The current task's pause on your input: ``hands_off`` in Act, None in Background (decided when it begins).
+        # The current task's pause on your input (``hands_off``); in Background it counts only during a takeover step.
         self._task_hands_off: HandsOff | None = None
         self._conversations: dict[str, str] = {}
         self._confirmations = Confirmations()
@@ -449,8 +449,7 @@ class Session:
                 return False
             # Hands on the desk in Act mode: they hold it now. Not while a question is open (your hands answer it), and
             # not in Guide or Dry run, where your hands do the work.
-            hands = self._task_hands_off  # none in Background mode: your hands never pause it
-            hands_on = self._mode == "act" and hands is not None and hands.user_active()
+            hands_on = self._hands_pause() and self._task_hands_off.user_active()
             if hands_on and self._arbiter.signal(user_input(YOU_MOVED_WHILE_VOICE)):
                 if self._authorize is not None:
                     self._authorize.paused(by_your_input=True)
@@ -597,10 +596,17 @@ class Session:
             # Input while voice holds the task (the user speaking, or a spoken pause) turns that hold into your hands'
             # pause, so nothing voice does can let the task go on under them.
             free = (self._arbiter.free or self._arbiter.holder in VOICE_HOLDS) and not self._confirmations.waiting and not run.ended
-            if free and self._hands_off.user_active():
+            if free and self._hands_pause() and self._hands_off.user_active():
                 why = YOU_MOVED_WHILE_VOICE if self._arbiter.holder in VOICE_HOLDS else YOU_MOVED
                 if self._arbiter.signal(user_input(why)) and self._authorize is not None:
                     self._authorize.paused(by_your_input=True)
+
+    def _hands_pause(self) -> bool:
+        """Whether your mouse and keyboard pause the task now: always in Act; in Background only while a step that
+        took them over runs (your decision, 2026-12-21); never in Guide or Dry run, where your hands do the work."""
+        if self._mode != "act" or self._task_hands_off is None:
+            return False
+        return not self._background or (self._authorize is not None and self._authorize.taking_over_now)
 
     def _running(self) -> bool:
         return self._run is not None and not self._run.ended
@@ -618,7 +624,7 @@ class Session:
             return
         self._driver = agent if isinstance(agent, Driver) else None
         run = Run(task, self._emit, self._keys_timeout, screen=self._screen, hands_timeout=self._hands_timeout)
-        self._task_hands_off = None if self._background else self._hands_off
+        self._task_hands_off = self._hands_off
         self._arbiter.begin(run.say, on_resume=self._resumed, steer=getattr(agent, "steer", None))
         authorize = Authorizer(
             run,
@@ -628,6 +634,8 @@ class Session:
             on_refused=_shown_when_refused(self._mode, run),
             on_allowed=run.pointed if self._mode == "guide" else lambda title, code: None,
             hands_off=self._task_hands_off,
+            # Background mode: your mouse and keyboard pause only a step that takes them over (asked first).
+            hands_only_taking_over=self._background,
             foreground=self._foreground,
             pictures=pictures,
             # Guiding or a dry run acts on no app; Background mode acts on it where it is.
