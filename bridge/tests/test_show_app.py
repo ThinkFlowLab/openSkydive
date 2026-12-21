@@ -140,10 +140,39 @@ async def test_paused_while_it_is_brought_forward_your_app_comes_back_and_the_st
     authorize = authorizer_for(show, front=front)
     step = asyncio.create_task(authorize("Read", 'computer.app("Notes").read()'))
     await called.wait()
-    authorize.user_moved()  # a pause from your hands
+    authorize.paused(by_your_input=False)  # Pause
+    authorize._arbiter.signal(pause_signal())
     release.set()
     assert await step is not None  # never sent
     assert front.brought == [7] and front.now == 7
+
+
+async def test_paused_by_your_hands_your_focus_is_left_alone():
+    import asyncio
+    import threading
+
+    front, release, called = Front(front=7), threading.Event(), asyncio.Event()
+    loop = asyncio.get_running_loop()
+
+    def show(name, titles=()):
+        loop.call_soon_threadsafe(called.set)
+        front.now = 42
+        release.wait(2)
+        return True
+
+    authorize = authorizer_for(show, front=front)
+    step = asyncio.create_task(authorize("Read", 'computer.app("Notes").read()'))
+    await called.wait()
+    authorize.user_moved()
+    release.set()
+    assert await step is not None
+    assert front.brought == []
+
+
+def pause_signal():
+    from openskydive_bridge.arbiter import Action, Signal
+
+    return Signal("button", Action.PAUSE, 1, "Paused")
 
 
 async def test_after_a_pause_the_agents_app_is_shown_again():
@@ -386,3 +415,32 @@ async def test_guiding_shows_no_app():
     await overlay.start(mode="guide")
     await overlay.until("done")
     assert guided.calls == []
+
+
+async def test_paused_after_you_moved_to_a_third_app_your_focus_is_left_alone():
+    import asyncio
+    import threading
+
+    class Moving(Front):
+        def __init__(self):
+            super().__init__(front=7)
+            self.reads = iter([7, 42, 55])  # yours, the agent's just brought forward, then the one you went to
+
+        def front(self):
+            return next(self.reads, 55)
+
+    front, release, called = Moving(), threading.Event(), asyncio.Event()
+    loop = asyncio.get_running_loop()
+
+    def show(name, titles=()):
+        loop.call_soon_threadsafe(called.set)
+        release.wait(2)
+        return True
+
+    authorize = authorizer_for(show, front=front)
+    step = asyncio.create_task(authorize("Read", 'computer.app("Notes").read()'))
+    await called.wait()
+    authorize._arbiter.signal(pause_signal())
+    release.set()
+    assert await step is not None
+    assert front.brought == []

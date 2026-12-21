@@ -583,28 +583,38 @@ class Authorizer:
             return
         held, user_unread = self.holds, self._user_app is None
 
-        def bring() -> tuple[int | None, bool]:
+        def bring() -> tuple[int | None, bool, int | None]:
             user = self._front() if user_unread else None  # your app, before the agent brought any forward
-            return user, self._show(*app)
+            shown = self._show(*app)
+            return user, shown, self._front() if shown else None
 
         try:
-            user, shown = await asyncio.to_thread(bring)
+            user, shown, left = await asyncio.to_thread(bring)
         except Exception:  # noqa: BLE001 - showing is a courtesy: a failure never stops the step
             log.warning("Bringing the task's app forward failed", exc_info=True)
-            user, shown = None, False
+            user, shown, left = None, False, None
         if user_unread and self._user_app is None:
             self._user_app = user
-        if self.holds != held or not self._arbiter.free:
-            if shown and self._user_app is not None and self._foreground is not None:
-                try:
-                    self._foreground.bring_back(self._user_app)
-                except (OSError, ValueError):
-                    log.info("Could not bring your app back to the front")
+        steered = self._confirmations.withdrawals != self._admission[1]
+        if self.holds != held or not self._arbiter.free or steered:
+            # The step will not run. Your app comes back as at a Pause: not when your hands paused it (you are at
+            # the desk, in the app you chose), and only if the app in front is still the one just brought there.
+            if shown and self._arbiter.holder != "user_input":
+                await asyncio.to_thread(self._take_back, left)
             return
         if shown:
             self._shown = app[0].casefold()
         else:
             log.info("Could not bring the task's app forward (it may not be running yet)")
+
+    def _take_back(self, left: int | None) -> None:
+        app = self._user_app
+        if app is None or left is None or self._foreground is None or app == left or self._front() != left:
+            return
+        try:
+            self._foreground.bring_back(app)
+        except (OSError, ValueError):
+            log.info("Could not bring your app back to the front")
 
     async def may_look(self, code: str) -> str | None:
         """Whether a look the bridge makes on its own, not the model's call, may run; None once it may.
