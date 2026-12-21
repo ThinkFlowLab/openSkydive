@@ -225,7 +225,10 @@ class GeminiLive(TaskRules):
         if turn is not None and not turn.interrupted:
             if (content.get("outputTranscription") or {}).get("text"):
                 await self._emit(LiveEvent("said", text=content["outputTranscription"]["text"]))
-            for part in (content.get("modelTurn") or {}).get("parts") or []:
+            # Only a reply the user is owed (``respond``: a question back, said in a reply of its own) is played. The
+            # model speaks with every reply, to small talk and next to its calls too: that is never played (the user's
+            # decision after the v7 test, 2026-12-21). Its transcript still counts in the log, as a length.
+            for part in (content.get("modelTurn") or {}).get("parts") or [] if turn.continuation else []:
                 data = (part.get("inlineData") or {}).get("data")
                 if data:
                     turn.audio_started = True
