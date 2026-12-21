@@ -19,6 +19,7 @@ from .model_config import (
     THINKING_BINDING_BETA,
     ModelSettings,
     checks_thinking_history,
+    reasoning_request,
     from_env,
 )
 from . import driver_patches
@@ -319,7 +320,8 @@ class RealAgent:
                 client_provider=settings.client_provider, api_base=settings.api_base, api_key=key,
                 custom_headers=headers, **profile,
             ),
-            model_config=ModelRequestConfig(model=settings.model, max_tokens=settings.max_tokens, **thinking),
+            model_config=ModelRequestConfig(model=settings.model, max_tokens=settings.max_tokens, **thinking,
+                                            **reasoning_request(settings, self._env)),
         )
         install_stream_retry(model)
         self._screenshots.install(model)

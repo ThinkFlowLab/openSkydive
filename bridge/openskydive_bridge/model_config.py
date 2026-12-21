@@ -5,7 +5,7 @@ Keys are never read here: settings name the variable that holds the key.
 
 import json
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Mapping, TypedDict
 
@@ -95,6 +95,9 @@ class ModelSettings:
     client_provider: str = CLIENT_PROVIDER
     max_tokens: int = MAX_OUTPUT_TOKENS
     endpoint_profile: str | None = None
+    # The provider chosen (a key of _PROVIDERS, or CUSTOM), for what only it understands (reasoning_request); not
+    # read from the address, which a relay may change. Not part of what two settings are compared by.
+    provider: str = field(default="", compare=False)
 
 
 def checks_thinking_history(model: str) -> bool:
@@ -122,6 +125,10 @@ def _custom(model: str, env: Mapping[str, str]) -> ModelSettings:
 
 
 def resolve(provider: str, model: str, env: Mapping[str, str]) -> ModelSettings:
+    return replace(_resolve(provider, model, env), provider=provider.strip().lower())
+
+
+def _resolve(provider: str, model: str, env: Mapping[str, str]) -> ModelSettings:
     name = provider.strip().lower()
     if name == CUSTOM:
         return _custom(model, env)
@@ -144,6 +151,22 @@ def from_env(env: Mapping[str, str]) -> ModelSettings:
     provider = (env.get(PROVIDER_VARIABLE) or "").strip() or DEFAULT_PROVIDER
     model = (env.get(MODEL_VARIABLE) or "").strip() or DEFAULT_MODEL
     return replace(resolve(provider, model, env), max_tokens=_max_tokens(env))
+
+
+REASONING_VARIABLE = "OPENSKYDIVE_REASONING"
+# OpenRouter's one reasoning setting for every model it serves (its "reasoning" request field).
+REASONING_EFFORTS = frozenset({"none", "minimal", "low", "medium", "high", "xhigh"})
+REASONING_DEFAULT = ""  # nothing asked: each model's own default
+
+
+def reasoning_request(settings: ModelSettings, env: Mapping[str, str]) -> dict[str, dict[str, str]]:
+    """The reasoning effort to ask of the model, from OPENSKYDIVE_REASONING: through OpenRouter's own field, the same
+    for every model it serves. Unset, "default" or an unknown value asks nothing (the model's own default); other
+    providers are asked nothing (direct Anthropic keeps its thinking settings)."""
+    if settings.provider != "openrouter":
+        return {}
+    effort = (env.get(REASONING_VARIABLE) or REASONING_DEFAULT).strip().lower()
+    return {"reasoning": {"effort": effort}} if effort in REASONING_EFFORTS else {}
 
 
 def _max_tokens(env: Mapping[str, str]) -> int:
