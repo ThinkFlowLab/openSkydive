@@ -399,7 +399,7 @@ async def test_repro_a_stop_with_no_task_going_resets_the_worker(leftover, monke
     failing = [True]
 
     async def reset_once_failing(name, inputs):
-        if failing:
+        if failing and name == "computer_use_reset":  # the task's first reset; its start lists the apps first
             failing.clear()
             driver.resets += 1
             return SimpleNamespace(isError=True)

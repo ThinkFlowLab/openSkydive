@@ -23,7 +23,7 @@ from .model_config import (
 )
 from . import driver_patches
 from .openjiuwen_shapes import AgentFailed, Call, answer_text, as_sent, read_call
-from .restart import Refresher
+from .restart import Refresher, with_apps
 from .screenshot_budget import ScreenshotBudget
 
 GATED_TOOL = "computer_use"
@@ -87,6 +87,9 @@ class RealAgent:
             # Code a call left running (a thread, another program) ends at a pause or a stop between calls too.
             watching = asyncio.ensure_future(reset_when_held(authorize, self._worker))
             try:
+                if self._refresher is not None and self._gives_apps():
+                    # Under the watch above: the listing waits in may_look while the run is paused.
+                    query = with_apps(query, await self._refresher.opening())
                 result = await agent.invoke({"query": query, "conversation_id": conversation_id})
             except asyncio.CancelledError:  # a stop, which may have come before the watch above saw it
                 self._worker.clear_soon()
@@ -101,6 +104,10 @@ class RealAgent:
         finally:
             self._runs -= 1
         return answer_text(result) if self._task_going else self._worker.told(answer_text(result))
+
+    def _gives_apps(self) -> bool:
+        """Whether this run's request is given the apps listed at its start (restart.py): every run of this agent."""
+        return True
 
     async def _task_ended(self) -> None:
         """A task ended (answered or failed): what its code left running in the worker ends with it."""

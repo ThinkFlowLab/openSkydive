@@ -8,6 +8,7 @@ import pytest
 from openskydive_bridge import __main__ as bridge_main
 from openskydive_bridge.jiuwen_agent import STEERED_NOTE, JiuwenAgent, area_possible, chosen, driver_env, with_driver_env
 from openskydive_bridge.real_agent import RealAgent, screen
+from openskydive_bridge.restart import OPENING_LIST
 
 from .jiuwen_stand_ins import Connection, ScriptedModel, text_reply, tool_reply
 from .driver_delivery import Delivery
@@ -137,7 +138,7 @@ async def test_each_model_call_only_adds_to_the_one_before(needs_computer_use):
         model.close()
     assert answer == "It shows 7."
     # The model's three reads, after the apps listed once before the task's first computer_use call.
-    assert [inputs["code"] for _, inputs in connection.calls][0] == "print(computer.list_apps())"
+    assert [inputs["code"] for _, inputs in connection.calls][0] == OPENING_LIST  # listed at the task's start
     assert len(connection.calls) == 4
     assert len(model.requests) == 4
     for before, after in zip(model.requests, model.requests[1:]):
@@ -426,7 +427,8 @@ def _press(number: int, label: str, shows: str | None = None, **extra) -> dict:
 
 def _acts(connection: Connection) -> list[str]:
     return [inputs["code"] for name, inputs in connection.calls if name == "computer_use"
-            and ".read(" not in inputs["code"] and "computer.list_windows(" not in inputs["code"]]
+            and ".read(" not in inputs["code"] and "computer.list_windows(" not in inputs["code"]
+            and "computer.list_apps(" not in inputs["code"]]
 
 
 async def test_a_plan_that_proves_the_task_done_ends_it_without_another_model_call(needs_computer_use):
@@ -606,7 +608,7 @@ async def test_a_run_writes_its_timings_and_no_content(needs_computer_use, tmp_p
         model.close()
     log = _run_lines(tmp_path)
     assert [line["event"] for line in log] == [
-        "task_received", "agent_built", "driver_connected",
+        "task_received", "agent_built", "apps_listed", "driver_connected",
         "model_call_started", "model_call_ended", "plan", "tool_call",
         "model_call_started", "model_call_ended", "run_ended",
     ]
@@ -1123,3 +1125,16 @@ async def test_once_the_run_has_read_its_last_instruction_it_takes_no_more(monke
     await agent.run("make it 30", "c1", lambda kind, data: None, None)
     assert turns == ["make it 30", change]
     assert late == [False]
+
+
+def test_the_apps_listed_at_a_task_s_start_go_with_its_request_only(monkeypatch):
+    """restart.py: the first run of a task is given the listing; a follow-up instruction (whose words start with
+    the steering marker for the brain) and the Qwen brain, which makes its own first look, are not."""
+    from openskydive_bridge import live_brain
+
+    agent = JiuwenAgent({})
+    assert agent._gives_apps()
+    agent._following = True
+    assert not agent._gives_apps()
+    brain = JiuwenAgent({live_brain.BRAIN_VARIABLE: live_brain.QWEN_OMNI})
+    assert not brain._gives_apps()
