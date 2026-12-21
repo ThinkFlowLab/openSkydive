@@ -8,7 +8,7 @@ import pytest
 
 from openskydive_bridge import session as session_module
 from openskydive_bridge.fake_agent import FakeAgent
-from openskydive_bridge.live_port import ANSWER, INSTRUCTIONS, INSTRUCTIONS_WITH_ANSWERS, TOOLS, LiveEvent
+from openskydive_bridge.live_port import ANSWER, INSTRUCTIONS, INSTRUCTIONS_WITH_ANSWERS, INTENT, LiveEvent
 from openskydive_bridge.live_voice import ANSWERS_OFF
 
 from .test_live_voice import App, FakeBackend, call, silence, tone
@@ -94,8 +94,8 @@ async def test_a_spoken_yes_or_no_answers_the_question_on_screen_as_its_button_w
 async def test_with_the_switch_off_the_model_gets_no_answer_tool_and_an_answer_call_is_dropped():
     app = await asking(answers=False)
     await app.speak("可以")
-    assert app.backend.opened_with == (INSTRUCTIONS, tuple(t["name"] for t in TOOLS))
-    assert ANSWER not in app.backend.opened_with[1] and app.backend.question is None
+    # One tool, intent (RFC v2): with the switch off its answer kind is refused, and the model is not told of answers.
+    assert app.backend.opened_with == (INSTRUCTIONS, (INTENT,)) and app.backend.question is None
     await app.backend.says(call(ANSWER, allow=True), LiveEvent("turn_done"))
     assert not app.of("voice_answer")
     # Not delivered: the task stays paused past the card (P0, 2026-12-21), with the note why.
@@ -108,7 +108,7 @@ async def test_with_the_switch_off_the_model_gets_no_answer_tool_and_an_answer_c
 async def test_with_the_switch_on_the_model_is_told_and_gets_the_answer_tool():
     app = await asking()
     await app.speak("可以")
-    assert app.backend.opened_with == (INSTRUCTIONS_WITH_ANSWERS, (*(t["name"] for t in TOOLS), ANSWER))
+    assert app.backend.opened_with == (INSTRUCTIONS_WITH_ANSWERS, (INTENT,))
     assert app.backend.question() == ("c1", "")  # the question's words go only with the task's picture switch
     await app.session.close()
 

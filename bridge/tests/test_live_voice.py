@@ -37,6 +37,7 @@ class FakeBackend:
 
     async def open(self, instructions, tools, on_event):
         self.on_event = on_event
+        self.opened_tools = tools
         self.sent.append(("open",))
 
     async def context(self, summary):

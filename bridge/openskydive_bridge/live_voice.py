@@ -88,12 +88,12 @@ import re
 import time
 import unicodedata
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Awaitable, Callable
 
-from .live_port import (ANSWER, ANSWER_TOOL, INSTRUCTIONS, INSTRUCTIONS_WITH_ANSWERS, INTENTS, PAUSE, RESUME, START_TASK, STEER,
-                        STOP, TAKES_TEXT, TOOLS, LiveBackend, LiveEvent)
+from .live_port import (ANSWER, INSTRUCTIONS, INSTRUCTIONS_WITH_ANSWERS, INTENT, INTENT_TOOL, INTENTS, PAUSE, RESUME,
+                        START_TASK, STEER, STOP, TAKES_TEXT, LiveBackend, LiveEvent, as_legacy)
 from .local_words import Spotter, command_of, has_a_holding_sound, near_a_hold, sounds_like_a_hold
 from .protocol import Event
 from .redact import Redactor
@@ -511,6 +511,7 @@ class _Turn:
     keep_hold: bool = False  # it may have been a holding word, misheard: nothing done keeps the task paused
     answer_note: str = ""  # what came of the spoken answer to the question on screen (``_decide``)
     cut: bool = False  # a holding word was heard while it was said: the run was paused there and then
+    intent: dict | None = None  # the ear's ``intent`` call for it: kind, evidence, ...
     no_speech: bool = False  # the ear said it found no speech in it (``progress`` "no_speech"): a noise
     handled: bool = False  # decided here (a control, or a backchannel / "继续" letting a soft hold go)
     began: float = 0.0  # this machine's clock at its speech start and end
@@ -1757,7 +1758,7 @@ class LiveVoice:
                 if answers:
                     bind_question(self._hands.question)
                 await backend.open(INSTRUCTIONS_WITH_ANSWERS if answers else INSTRUCTIONS,
-                                   (*TOOLS, ANSWER_TOOL) if answers else TOOLS,
+                                   (INTENT_TOOL,),
                                    lambda event, source=backend: self._on_event(source, event))
                 if self._on_epoch != epoch:  # turned off while it connected: it goes, told nothing
                     await self._quietly_close(backend)
@@ -1973,6 +1974,18 @@ class LiveVoice:
                 self._say_state()
 
     async def _call(self, event: LiveEvent) -> None:
+        if event.name == INTENT:
+            # The ear's one tool (RFC v2): its kind, and the user's words it rests on, kept on the sentence; handled as
+            # the tool before it for now (step 2). A kind that asks for nothing is noted, and the sentence ends by rule.
+            turn = self._pending[0] if self.on and self._pending else None
+            if turn is not None and turn.intent is None:
+                turn.intent = dict(event.args)
+            legacy = as_legacy(event.args)
+            if legacy is None:
+                self._mark("live_intent_kind", kind=str(event.args.get("kind"))[:20], turn=turn.n if turn else 0)
+                await self._answer(event, "noted")
+                return
+            event = replace(event, name=legacy[0], args=legacy[1], tool=INTENT)
         # The reply in progress is the oldest unanswered sentence's. It may make one call: anything after that call's
         # tool result is the model answering itself, not the user. A reply to a sentence the user has since spoken over
         # may still hold the hands (stop, pause), never steer, resume or start.
@@ -2198,9 +2211,9 @@ class LiveVoice:
             return
         respond = getattr(self._backend, "respond", None) if speak else None
         if respond is None:
-            await self._backend.tool_result(event.call_id, event.name, result)
+            await self._backend.tool_result(event.call_id, event.tool or event.name, result)
             return
-        await respond(event.call_id, event.name, result)
+        await respond(event.call_id, event.tool or event.name, result)
 
     async def _turn_done(self, hold_note: str = HELD_NOT_CAUGHT) -> None:
         turn = self._turn
