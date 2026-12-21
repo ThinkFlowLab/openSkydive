@@ -8,6 +8,7 @@ import threading
 import pytest
 
 from openskydive_bridge.arbiter import VOICE_SOFT
+from openskydive_bridge.fake_agent import FakeAgent
 from openskydive_bridge.live_port import LiveEvent
 from openskydive_bridge.live_voice import Ledger
 
@@ -380,14 +381,100 @@ async def test_a_spoken_change_the_app_does_not_send_is_told_not_taken(monkeypat
     assert agent.steered == []
     (intent,) = app.of("voice_intent")
     assert intent.fields["done"] is False and "not taken" in intent.fields["note"]
+    assert "goes on" not in intent.fields["note"]
+    assert app.session._arbiter.holder == "voice"
+    assert not app.of("resumed")
     assert any(s[0] == "tool_result" and s[2].startswith("not done") for s in app.backend.sent)
     await app.session.close()
 
 
+@pytest.mark.parametrize("reason", ["mismatch", "refused", "timeout"])
+async def test_a_failed_spoken_change_blocks_the_next_old_step_until_resume(monkeypatch, reason):
+    from openskydive_bridge import session as session_module
+
+    monkeypatch.setattr(session_module, "VOICE_STEER_WAIT_S", 0.02)
+    # FakeAgent cannot accept a change. No real desktop input occurs.
+    app = App(FakeAgent([("Reading", "app.read()"), ("Scrolling", "app.scroll('down')")], step_delay=0.06),
+              overlay=reason != "timeout")
+    try:
+        await app.voice_on()
+        await app.start()
+        await asyncio.sleep(0)
+        assert len(app.of("step")) == 1
+        await app.speak("改成读取最后两行")
+        words = "改成打开另一个文件" if reason == "mismatch" else "改成读取最后两行"
+        await app.backend.says(call("steer", text=words), LiveEvent("turn_done"))
+        await asyncio.sleep(0.1)
+        assert len(app.of("step")) == 1
+        assert not app.of("resumed") and not app.of("done")
+        assert app.session._arbiter.holder == "voice"
+        await app.speak("继续")
+        await app.backend.says(call("resume"), LiveEvent("turn_done"))
+        assert not app.session._arbiter.paused
+    finally:
+        await app.session.close()
+
+
+async def test_losing_voice_during_a_change_does_not_release_the_old_plan(monkeypatch):
+    from openskydive_bridge import session as session_module
+
+    monkeypatch.setattr(session_module, "VOICE_STEER_WAIT_S", 0.1)
+    app = App(overlay=False)
+    await app.voice_on()
+    await app.start()
+    await app.speak("改成读取最后两行")
+    sending = asyncio.create_task(app.backend.says(call("steer", text="改成读取最后两行")))
+    try:
+        await asyncio.sleep(0)
+        assert app.of("voice_steer")
+        await app.send("set_live_voice", on=False)
+        assert app.session._arbiter.holder == "voice"
+        assert not app.of("resumed")
+        await app.send("stop", task="t1")
+        await app.voice_on()
+        await app.start()  # same task id, different run
+        await app.speak("第一步做完了吗")
+        await app.backend.says(LiveEvent("turn_done"))
+        assert not app.session._arbiter.paused
+        await app.speak("现在进度怎么样")
+        await sending
+        assert app.session._arbiter.holder == VOICE_SOFT
+        assert not any(s[0] == "tool_result" for s in app.backend.sent)
+        await app.backend.says(LiveEvent("turn_done"))
+        assert not app.session._arbiter.paused
+    finally:
+        await sending
+        await app.session.close()
+
+
+@pytest.mark.parametrize("cancel", [True, False])
+async def test_an_unacknowledged_change_survives_a_second_sentence(monkeypatch, cancel):
+    from openskydive_bridge import session as session_module
+
+    monkeypatch.setattr(session_module, "VOICE_STEER_WAIT_S", 0.05)
+    app = App(overlay=False)
+    await app.voice_on()
+    await app.start()
+    await app.speak("改成读取最后两行")
+    sending = asyncio.create_task(app.backend.says(call("steer", text="改成读取最后两行")))
+    try:
+        await asyncio.sleep(0)
+        assert app.of("voice_steer")
+        await app.speak("现在进度怎么样")
+        if cancel:
+            sending.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await sending
+        else:
+            await sending
+        await app.backend.says(LiveEvent("turn_done"), LiveEvent("turn_done"))
+        assert not app.of("resumed")
+        assert app.session._arbiter.holder == "voice"
+    finally:
+        await app.session.close()
+
+
 # The inbox demo, voice off: the agent must see and do exactly what it does on a bridge without cloud voice.
-
-
-from openskydive_bridge.fake_agent import FakeAgent  # noqa: E402
 
 
 class Recording(FakeAgent):

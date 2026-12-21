@@ -130,7 +130,7 @@ CLARIFY_HELD = "Asked which one you mean: paused. Say which, then say continue"
 DROPPED_NOT_SPOKEN = "not in reply to the user speaking"
 ONE_CALL = "one call per sentence"
 OTHER_TASK = "said while another task ran"
-STEER_NOT_TAKEN = "not taken: the task goes on as it was"
+STEER_NOT_TAKEN = "Change not taken. Repeat the change or type it before resuming."
 SPOKEN_OVER = "the user spoke again"
 NOT_CAUGHT = "Didn't catch that"
 PRIVATE_REFUSAL = "Cloud voice is off in Private mode"
@@ -1278,6 +1278,9 @@ class LiveVoice:
             if name in TAKES_TEXT and vague is not None and vague[:2] == (turn.n - 1, turn.task_epoch) and heard:
                 words = joined(vague[2], heard)  # the answer to the question goes on with what it answers
             done, note, submit = await self._apply(name, model_text, heard, words)
+            # The overlay may take seconds to reply. Never send a late result into another conversation.
+            if name == STEER and (turn is not self._turn or turn.task_epoch != self._task_epoch):
+                return
         turn.intents.append(name)
         if done:
             turn.done.append(name)
@@ -1290,6 +1293,10 @@ class LiveVoice:
         if question is not None:
             await self._answer(event, CLARIFY.format(question=question), speak=True)
             return
+        if name == STEER and not done and turn.held and note != STEER_NOT_TAKEN:
+            # No change was dispatched (missing or mismatched words). Hold before awaiting the model.
+            if self._hands.pause() and turn.keep_hold:
+                self._say_held(turn, HELD_NOT_CAUGHT)
         await self._answer(event, "started" if done and submit else f"not done: {note}" if not done else "shown to the user")
 
     async def _apply(self, name: str, model_text: str, heard: str, words: str = "") -> tuple[bool, str, bool]:
@@ -1354,12 +1361,15 @@ class LiveVoice:
             self._hands.release_soft_hold()
         elif turn.held and not ({PAUSE, STOP} & set(turn.intents)):
             if turn.keep_hold and not turn.done and self._hands.pause():  # it may have been "停", misheard; or vague
-                self._mark("live_kept_held", turn=turn.n)
-                self._emit(Event("voice_intent", {"intent": PAUSE, "text": "", "heard": " ".join(turn.heard), "done": True,
-                                                  "note": CLARIFY_HELD if turn.asked else hold_note}))
+                self._say_held(turn, CLARIFY_HELD if turn.asked else hold_note)
             else:
                 self._hands.release_soft_hold()
         self._mark("live_turn_done", turn=turn.n, intents=turn.intents)
+
+    def _say_held(self, turn: _Turn, note: str) -> None:
+        self._mark("live_kept_held", turn=turn.n)
+        self._emit(Event("voice_intent", {"intent": PAUSE, "text": "", "heard": " ".join(turn.heard),
+                                          "done": True, "note": note}))
 
     async def _billed(self, usd: float) -> None:
         self._reported = True

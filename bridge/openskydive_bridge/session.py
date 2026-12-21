@@ -154,7 +154,7 @@ class Session:
         # The overlay's switches for pictures to cloud voice (set_live_voice), off until it turns voice on with them.
         self._voice_screen = self._voice_screen_idle = False
         self._private = False  # Private mode chosen since this bridge started (its scope is still the one it started with)
-        self._voice_steers: list[tuple[str, str, asyncio.Future]] = []  # spoken changes handed to the app, not yet sent
+        self._voice_steers: list[tuple[Run, str, int, asyncio.Future]] = []  # run, text, hold epoch, acceptance
         self.live: LiveVoice | None = live_voice(self._voice_hands(), emit) if live_voice is not None else None
 
     async def handle(self, command: Command) -> None:
@@ -243,8 +243,8 @@ class Session:
         """The app sent a change on: if it is the one voice handed it, voice hears whether the agent took it."""
         if command.fields.get("steer") is not True:
             return
-        for task, text, answer in self._voice_steers:
-            if task == command.task and text == command.text.strip() and not answer.done():
+        for run, text, _, answer in self._voice_steers:
+            if run is self._run and run.task == command.task and text == command.text.strip() and not answer.done():
                 answer.set_result(taken)
                 return
 
@@ -390,15 +390,23 @@ class Session:
             # hands have the desk): after VOICE_STEER_WAIT_S it was not taken, and voice says so.
             if not self._running():
                 return False
-            waiting = (self._run.task, text.strip(), asyncio.get_running_loop().create_future())
+            run, epoch = self._run, self._arbiter.epoch
+            answer = asyncio.get_running_loop().create_future()
+            waiting = (run, text.strip(), epoch, answer)
             self._voice_steers.append(waiting)
-            self._emit(Event("voice_steer", {"task": waiting[0], "text": text}))
+            taken = False
             try:
-                return await asyncio.wait_for(asyncio.shield(waiting[2]), VOICE_STEER_WAIT_S)
+                self._emit(Event("voice_steer", {"task": run.task, "text": text}))
+                taken = await asyncio.wait_for(asyncio.shield(answer), VOICE_STEER_WAIT_S)
+                return taken
             except TimeoutError:
                 return False
             finally:
                 self._voice_steers.remove(waiting)
+                # A cancelled reader or a second sentence can outlive the original voice turn.
+                if (not taken and self._run is run and self._arbiter.epoch == epoch
+                        and self._arbiter.holder == VOICE_SOFT):
+                    pause()
 
         def release_soft_hold() -> bool:
             if self._arbiter.holder != VOICE_SOFT:
@@ -409,6 +417,10 @@ class Session:
             if hands_on and self._arbiter.signal(user_input(YOU_MOVED)):
                 if self._authorize is not None:
                     self._authorize.paused(by_your_input=True)
+                return False
+            # Voice can close or time out before the overlay acknowledges a spoken change.
+            if any(run is self._run and epoch == self._arbiter.epoch for run, _, epoch, _ in self._voice_steers):
+                pause()
                 return False
             return self._arbiter.let_go_of_speaking()
 
