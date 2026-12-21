@@ -41,6 +41,20 @@ def test_sounds_like_a_hold(heard, maybe):
     assert sounds_like_a_hold(heard) is maybe
 
 
+# A short question is no misheard holding word: "做到哪了？" (4 characters) kept a task paused until "continue"
+# (package H, 2026-12-21). A short sentence with a holding sound in it still holds, question or not.
+@pytest.mark.parametrize("heard", ["做到哪了？", "做到哪了", "好了吗", "在干嘛呢", "几点了", "什么情况", "怎么样了",
+                                   "Done yet?", "What's happening?", "how far along"])
+def test_a_short_question_is_no_hold(heard):
+    assert sounds_like_a_hold(heard) is False
+
+
+@pytest.mark.parametrize("heard", ["停", "等等", "等一下", "停一下", "暂停", "wait", "stop", "hold on", "停吗？", "等？",
+                                   "等多少", "wait?", "stop now?", "嗯", "嗯？", "OK", "OK?", "评了一下", "停车场在哪里"])
+def test_a_short_hold_still_holds(heard):
+    assert sounds_like_a_hold(heard) is True
+
+
 class FakeSpotter:
     """Says what a test wants heard: ``text`` grows as audio comes, ``final`` at the end."""
 
@@ -147,6 +161,32 @@ async def test_a_missed_stop_keeps_the_task_paused_when_the_model_does_nothing()
     assert app.session._arbiter.holder == "voice"
     await asyncio.sleep(0.01)
     assert app.session._arbiter.paused
+    await app.session.close()
+
+
+async def test_a_short_status_question_answered_aloud_lets_the_task_go_on():
+    # "做到哪了？" is four characters: it kept the task "Paused by voice" until "continue" (package H, 2026-12-21).
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = App(agent, spotter=FakeSpotter("做到哪了"))
+    await app.voice_on()
+    await app.start()
+    await spoken(app)
+    assert ("speech_end",) in to_model(app)
+    await app.backend.says(LiveEvent("heard", text="做到哪了？"), LiveEvent("said", text="正在画矩形。"),
+                           LiveEvent("turn_done"))
+    assert not app.session._arbiter.paused
+    assert not any(e.fields.get("note") == HELD_NOT_CAUGHT for e in app.of("voice_intent"))
+    await app.session.close()
+
+
+async def test_a_short_holding_question_still_keeps_the_task_paused():
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = App(agent, spotter=FakeSpotter("等吗"))
+    await app.voice_on()
+    await app.start()
+    await spoken(app)
+    await app.backend.says(LiveEvent("heard", text="等吗？"), LiveEvent("said", text="好的。"), LiveEvent("turn_done"))
+    assert app.session._arbiter.holder == "voice"
     await app.session.close()
 
 
