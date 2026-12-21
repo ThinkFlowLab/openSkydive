@@ -221,7 +221,8 @@ FUSE_MOST = 4
 # A driver whose worker was reset forgets its app and window references: the brain lists the apps and looks again.
 _EXPIRED = re.compile(r"expired session|worker was reset", re.I)
 RELOOKED = ("Not run: the driver was reset (a pause, or a call that ran too long) and its app and window references "
-            "expired. The apps and a new look follow; decide from that picture what is done and what remains.")
+            "expired. The apps and a new look follow; decide from that picture what is done and what remains. The "
+            "look numbers the elements anew: use only its numbers, none from before.")
 SAME_AGAIN = ("This picture is the same as the one these same actions gave before: repeating them does the same "
               "again. Do it another way (another target, an element number, fewer actions at a time). They are not "
               "run a third time before a look.")
@@ -440,10 +441,12 @@ READ = _read()
 AFTER = _after()
 
 
-def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = True, window: int = 0) -> dict:
+def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = True, window: int = 0,
+              whole: bool = False) -> dict:
     """An action as the agent's ``computer_use`` arguments: one app by reference, the model's title, aimed at an
     element or at pixels of ``size`` (that app's latest picture), and a read of the window to end with (not for an
-    action of a group that another follows: the group's last one reads)."""
+    action of a group that another follows: the group's last one reads). ``whole``: a look that delivers the whole
+    tree, not only what changed since the driver's last read (after a reset, which numbers the elements anew)."""
     if name == "apps":
         return {"title": "List the running apps", "code": "print(computer.list_apps())"}
     if name == "open":  # the driver starts an app it is given by name, as the agent's own code names one
@@ -456,7 +459,8 @@ def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = 
     head = f"app = computer.app({app})\n"
     title = str(args.get("title") or name).strip()[:120]
     if name == "look":
-        return {"title": "Look at the window", "code": head + "app.read(view=\"both\")"}
+        return {"title": "Look at the window",
+                "code": head + ("app.read(view=\"both\", full=True)" if whole else "app.read(view=\"both\")")}
     if name == "wait":
         seconds = min(max(float(args.get("seconds") or 1), 0.5), 15.0)
         return {"title": "Wait for the app", "code": head + f"import time\ntime.sleep({seconds:g})\n" + _read(window)}
@@ -1004,7 +1008,10 @@ class LiveBrain:
         steered = any(m.get("role") == "user" and not _picture_message(m) for m in new)
         if self._queue:
             said = text_of(parts_of(last.get("content"))) if last is not None else ""
-            if (last is not None and last.get("tool_call_id") == self._handed and not steered
+            # A reset worker numbers the elements anew: the rest of the group, aimed by the old numbers, waits for the
+            # relook (v5 voice test: a pause mid-sum, then every key two buttons off).
+            reset = self._handed not in self._own and _EXPIRED.search(said[:400]) is not None
+            if (last is not None and last.get("tool_call_id") == self._handed and not steered and not reset
                     and (went_through(said) or (self._handed in self._own and not said.lstrip()[:200].startswith(
                         ("ComputerUseError", "Not run", "Stopped", "Error"))))):
                 call = self._queue.pop(0)
@@ -1028,14 +1035,14 @@ class LiveBrain:
                 return self._own_call("look", {"app": windowed[0]})
         return None
 
-    def _own_call(self, name: str, args: dict) -> dict:
+    def _own_call(self, name: str, args: dict, whole: bool = False) -> dict:
         call_id = f"osk_{name}_{len(self._own)}"
         self._own.add(call_id)
         self._pending[call_id] = self._names[call_id] = name
         self._args[call_id] = args
         if "app" in args:
             self._acting[call_id] = args["app"]
-        return {"id": call_id, "name": COMPUTER_USE, "args": translate(name, args, None)}
+        return {"id": call_id, "name": COMPUTER_USE, "args": translate(name, args, None, whole=whole)}
 
     async def _open_with(self, signature: tuple, users: list[dict], prints: list[str]) -> None:
         self._clean = False
@@ -1090,7 +1097,7 @@ class LiveBrain:
                 app, self._relook = self._relook, None
                 for c in reply.calls:
                     await self._wire.output(c["id"], RELOOKED)
-                own = [self._own_call("apps", {}), self._own_call("look", {"app": app})]
+                own = [self._own_call("apps", {}), self._own_call("look", {"app": app}, whole=True)]
                 self._banned.clear()
                 self._queue, self._handed = own[1:], own[0]["id"]
                 self._note({"relook": app})
@@ -1156,7 +1163,8 @@ class LiveBrain:
                 try:
                     calls.append({"id": c["id"], "name": COMPUTER_USE,
                                   "args": translate(c["name"], c["args"], self._sizes.get(app),
-                                                    read=i == len(group) - 1, window=self._windows.get(app, 0))})
+                                                    read=i == len(group) - 1, window=self._windows.get(app, 0),
+                                                    whole=c["name"] == "look" and app == self._relook)})
                 except Refused as why:
                     refusals.append((c, str(why)))
             if not refusals and calls:

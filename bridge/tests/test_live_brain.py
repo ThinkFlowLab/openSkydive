@@ -869,7 +869,7 @@ def test_after_a_driver_reset_the_apps_are_listed_and_looked_at_before_anything_
     assert first["args"]["code"] == "print(computer.list_apps())"
     history += result(first["id"], "[app=1 'gnome-calculator' (running) · 1 windows]")
     look = ask(b, history).calls[0]
-    assert look["args"]["code"] == "app = computer.app(1)\napp.read(view=\"both\")" and b.calls == 3
+    assert look["args"]["code"] == "app = computer.app(1)\napp.read(view=\"both\", full=True)" and b.calls == 3
     history += result(look["id"], "Window 0", pic)
     assert ask(b, history).calls[0]["id"] == "c4"
     assert ("output", "c3", live_brain.RELOOKED) in sent()
@@ -899,7 +899,7 @@ def test_after_a_reset_the_models_own_apps_list_does_not_end_the_look_it_still_n
             break
         history += result(nxt["id"], "[app=1 'gnome-calculator' (running) · 1 windows]")
         nxt = ask(b, history).calls[0]
-    assert nxt["args"]["code"] == "app = computer.app(1)\napp.read(view=\"both\")"
+    assert nxt["args"]["code"] == "app = computer.app(1)\napp.read(view=\"both\", full=True)"
     history += result(nxt["id"], "Window 0", pic)
     assert ask(b, history).calls[0]["id"] == "c5"
 
@@ -918,6 +918,35 @@ def test_after_a_reset_a_look_at_another_app_does_not_end_the_relook():
     history += result("c3", "Window 0", pic)
     nxt = ask(b, history).calls[0]
     assert nxt["id"] != "c4" and ("output", "c4", live_brain.RELOOKED) in sent()
+
+
+def test_after_a_pause_mid_sum_the_rest_of_the_keys_wait_and_the_new_look_is_a_whole_tree():
+    # Real Mac, v5 voice test 2026-12-21: 1234 typed, then "等一下" / "继续". The pause reset the driver's worker, which
+    # numbers elements anew; its later reads deliver only what changed. The keys queued from the old look ran anyway,
+    # and the brain's look after the reset came back as a diff, so the model kept clicking by the old numbers: each
+    # key two buttons off ("12345-19÷3+65-…", 21 steps).
+    pic, other = png(100, 100), png(100, 101)
+    reset = ("Note: the computer_use worker was reset before this call (after a pause, a stop or the end of a task): "
+             "Python variables, functions and imports from earlier calls are gone; define again what the code uses."
+             "\n\n" + DONE)
+    keys = [{"do": "click", "title": k, "element": e} for k, e in (("×", 19), ("5", 9), ("6", 10), ("7", 4), ("8", 5))]
+    b = brain([[act(1, "look", app=1)], [steps(2, 1, *keys)], [act(3, "click", app=1, title="8", element=5)],
+               [act(4, "click", app=1, title="8", element=3)]])
+    history = [SYSTEM, {"role": "user", "content": "1234 × 5678"}]
+    ask(b, history)
+    history += result("c1", "Window 0", pic)
+    first = ask(b, history).calls[0]
+    assert first["id"] == "c2~1~g"  # ×, 5, 6, 7 in one call; 8 queued
+    history += result(first["id"], reset, other)
+    listed = ask(b, history).calls[0]
+    assert listed["id"] != "c2~5", "a key aimed by the old numbers ran after the reset"
+    assert listed["args"]["code"] == "print(computer.list_apps())"
+    assert ("output", "c3", live_brain.RELOOKED) in sent()  # the model's next key, aimed by the old look
+    history += result(listed["id"], "[app=1 'Calculator' (running) · 1 window 'Calculator']")
+    look = ask(b, history).calls[0]
+    assert look["args"]["code"] == "app = computer.app(1)\napp.read(view=\"both\", full=True)"
+    history += result(look["id"], "Window 0", other)
+    assert ask(b, history).calls[0]["id"] == "c4"
 
 
 def test_the_same_actions_giving_the_same_picture_twice_are_said_and_not_run_a_third_time_before_a_look():
