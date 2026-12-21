@@ -247,6 +247,19 @@ CHECK = ("Before the task ends, check once: go through each part of the request 
 PICTURE_VARIABLE = "OPENSKYDIVE_BRAIN_PICTURE_MAX"  # longest side of the pictures sent, as JPEG; unset or 0: as given
 _APP_LINE = re.compile(r"app=(\d+) [^\n]*?\((running)\)[^\n]*?· (\d+) windows?")
 # A running app's line with its name and window titles: what open is checked against.
+def _names_app(wanted: str, name: str, titles: list[str]) -> bool:
+    """Whether the name the model gave is this running app's: its process name, or that name's last word
+    (gnome-calculator), or a window title that is the name or ends with " - name" (Untitled - Notepad). Not any text
+    in a title: a browser tab "Release notes" is not the app Notes."""
+    w = wanted.strip().lower()
+    if not w:
+        return False
+    process = name.strip().lower().removesuffix(".exe")
+    if w in (process, re.split(r"[-_. ]", process)[-1]):
+        return True
+    return any(t.strip().lower() == w or t.strip().lower().endswith((" - " + w, " \u2014 " + w)) for t in titles)
+
+
 _RUNNING_LINE = re.compile(r"app=(\d+) '([^'\n]*)' \(running\)[^\n]*?· [1-9]\d* windows?([^\n]*)")
 _DATA_URL = re.compile(r"^data:(image/[a-z0-9.+-]+);base64,(.*)$", re.S | re.I)
 _BOILER = re.compile(r",? ?Secondary Actions: (?:doDefault, )?showContextMenu|Value: ￼+,? ?|￼")
@@ -410,7 +423,9 @@ SCROLL_MOST = 0.6  # more skips rows no picture showed (a 1-page scroll did, in 
 SETTLE = 0.5  # seconds an action is given to show on screen before the window is read again
 # The window a read names: the driver numbers windows across its session (on Windows the one window of the third app
 # can be Window 1), so points and reads name the number the app's latest look showed, 0 before any look.
-_WINDOW = re.compile(r"^Window (\d+)\b", re.M)
+# Only the read's header line ("Window 1: "Calculator", App: ...", "Window 0, App: ..."), not a hint such as "Window 2
+# was observed earlier and is absent".
+_WINDOW = re.compile(r"^Window (\d+)(?=[:,]|$)", re.M)
 
 
 def _read(window: int = 0) -> str:
@@ -595,6 +610,13 @@ class Reply:
     usd: float = 0.0
     ms: int = 0
     input_tokens: int = 0
+
+
+# A reply wholly refused goes back to the model in the same turn. The model gives up after the same refusal
+# REFUSED_MOST times in a row, or after ROUNDS_MOST replies in one turn of any kind (each finish question is
+# asked once, so different refusals one after another are a model finding its way, not stuck).
+REFUSED_MOST = 3
+ROUNDS_MOST = 10
 
 
 class GaveUp(RuntimeError):
@@ -789,7 +811,7 @@ class LiveBrain:
         self._worked: dict[int, list] = {}  # app -> the latest such points after which the picture changed  # apps whose latest group clicked at a point, not answered with a picture yet
         self._scrolled: set[int] = set()  # apps whose latest action was a scroll, not answered with a picture yet
         self._windowed: set[int] | None = None  # apps the last apps list showed running with a window
-        self._running: dict[int, str] = {}  # those apps: their names and window titles, lowercase
+        self._running: dict[int, tuple[str, list[str]]] = {}  # running apps with a window: name, window titles
         self._warned: set[int] = set()  # apps without a window the model was told about once
         self._asked_end = False  # whether the model was asked once, at its first finish, if it saw the list's end
         self._memo = ""  # the model's own progress note, written before a grown connection is closed
@@ -1032,7 +1054,8 @@ class LiveBrain:
                 break
             await self._wire.text(NUDGE)
             reply = await self._reply()
-        for _ in range(4):
+        last_kind, same = None, 0
+        for _ in range(ROUNDS_MOST):
             finish = [c for c in reply.calls if c["name"] == FINISH]
             acting = self._expand([c for c in reply.calls if c["name"] != FINISH])
             if finish and not acting and not self._asked_end and self.calls > 0 and self._scrolled_any:
@@ -1120,7 +1143,8 @@ class LiveBrain:
                     continue
                 if c["name"] == "open":
                     wanted = str(c["args"].get("app_name") or "").strip()
-                    running = next((n for n, names in self._running.items() if wanted and wanted.lower() in names), None)
+                    running = next((n for n, (name, titles) in self._running.items()
+                                    if _names_app(wanted, name, titles)), None)
                     if running is not None:
                         refusals.append((c, ALREADY_RUNNING.format(name=wanted, app=running)))
                         continue
@@ -1180,7 +1204,12 @@ class LiveBrain:
                     self._note({"group": len(calls), "dropped": len(acting) + len(finish) - len(group)})
                 return Reply(calls=calls[:1], usd=reply.usd)
             self.refused += 1
-            self._note({"refused": [str(w)[:40] for _, w in refusals]})
+            kind = tuple(sorted({str(w)[:40] for _, w in refusals}))
+            same = same + 1 if kind == last_kind else 1
+            last_kind = kind
+            self._note({"refused": list(kind)})
+            if same >= REFUSED_MOST:  # the same refusal again and again: the model is not getting out of it
+                break
             for c in reply.calls:
                 why = next((w for r, w in refusals if r is c or self._parent.get(r["id"]) == c["id"]),
                            "Not run: another action of this reply was refused.")
@@ -1211,13 +1240,22 @@ class LiveBrain:
         body = calls
         if len(apps) != 1 or None in apps or len(body) < 2:
             return calls
-        head = f"app = computer.app({apps.pop()})\n"
+        app = apps.pop()
+        head = f"app = computer.app({app})\n"
         if not all(c["args"]["code"].startswith(head) for c in body):
             return calls
         out: list[dict] = []
-        for part in _parts([c["args"]["code"][len(head):] for c in body], body):
+        parts = _parts([c["args"]["code"][len(head):] for c in body], body)
+        # Each call but the last ends with a read: the labels the gate checks the next call against are fresh (a button
+        # clicked once may have become a paid one before it is clicked again: code_loop.clicks_repeatedly's reason).
+        read = "\n" + _after(self._windows.get(app, 0))
+        for n, part in enumerate(parts):
+            more = n < len(parts) - 1
             if len(part) == 1:
-                out.append(part[0])
+                one = part[0]
+                if more and not one["args"]["code"].endswith(read):
+                    one = {**one, "args": {**one["args"], "code": one["args"]["code"] + read}}
+                out.append(one)
                 continue
             acts = [c["args"]["code"][len(head):] for c in part]
             # Pointer input in quick succession is lost or merged by some apps (GTK keys pressed 50 ms apart);
@@ -1225,6 +1263,8 @@ class LiveBrain:
             code = head + "import time\n" + acts[0]
             for act in acts[1:]:
                 code += ("\ntime.sleep(%g)\n" % POINTER_GAP if _POINTER.match(act) else "\n") + act
+            if more and not code.endswith(read):
+                code += read
             fused = {"id": part[0]["id"] + "~g", "name": COMPUTER_USE,
                      "args": {"title": "; ".join(c["args"]["title"] for c in part), "code": code}}
             self._members[fused["id"]] = [c["id"] for c in part]
@@ -1367,7 +1407,8 @@ class LiveBrain:
             self._relook = app
         if name == "apps":
             self._windowed = {int(n) for n, _, w in _APP_LINE.findall(text) if int(w) > 0}
-            self._running = {int(n): f"{name}\n{titles}".lower() for n, name, titles in _RUNNING_LINE.findall(text)}
+            self._running = {int(n): (name, re.findall(r"'([^'\n]*)'", titles))
+                             for n, name, titles in _RUNNING_LINE.findall(text)}
         window = _WINDOW.search(text[:400])
         if app is not None and window and not text.lstrip().startswith("ComputerUseError"):
             self._windows[app] = int(window.group(1))

@@ -5,6 +5,7 @@ import json
 import struct
 
 import pytest
+from openskydive_bridge.code_loop import clicks_repeatedly
 
 from openskydive_bridge import live_brain, live_qwen
 
@@ -1039,6 +1040,9 @@ def test_the_same_element_clicked_again_starts_the_next_call():
         codes.append(call["args"]["code"])
         history += result(call["id"], DONE, pic)
     assert [c.count("app.element(9).click()") for c in codes] == [1, 1, 1]
+    # Each call before the next click on that element reads the window, so its label is checked fresh.
+    assert all(c.endswith('app.read(view="both", window=0)') for c in codes)
+    assert all(not clicks_repeatedly(c) for c in codes)
     assert "app.element(3).click()" in codes[1] and b.calls == 2
     assert ask(b, history).text == "ok"
 
@@ -1051,3 +1055,40 @@ def test_a_model_whose_actions_are_refused_again_and_again_ends_the_task_as_fail
     ask(b, history)
     with pytest.raises(live_brain.GaveUp, match="could not be carried out"):
         ask(b, history + result("c1", "w", pic))
+
+
+def test_open_matches_the_app_name_not_any_text_in_a_window_title():
+    listing = ("[app=0 'portal' (running) · 0 windows,\n app=1 'chrome' (running) · 1 window 'Release notes - Google "
+               "Chrome',\n app=2 'win32calc' (running) · 1 window 'Untitled - Notepad']")
+    b = brain([[act(1, "apps")], [act(2, "open", app_name="Notes", title="Open Notes")]])
+    history = [SYSTEM, {"role": "user", "content": "Open Notes"}]
+    ask(b, history)
+    reply = ask(b, history + result("c1", listing))
+    assert reply.calls[0]["args"]["code"] == 'app = computer.app("Notes")\napp.read(view="both")'
+    assert live_brain._names_app("notepad", "win32calc", ["Untitled - Notepad"])
+    assert live_brain._names_app("Calculator", "gnome-calculator", ["Calculator"])
+    assert not live_brain._names_app("Notes", "chrome", ["Release notes - Google Chrome"])
+
+
+def test_different_refusals_one_after_another_do_not_end_the_task():
+    # Four different single refusals used to end a valid run as failed: only the same refusal three times does.
+    pic = png(100, 100)
+    b = brain([[act(1, "look", app=1)],
+               [act(2, "click", app=1, title="Click it")],  # no target
+               [act(3, "zoom", app=1, title="Zoom")],  # no such tool
+               [act(4, "click", app=1, title="Click it")],
+               [act(5, "zoom", app=1, title="Zoom")],
+               [act(6, "click", app=1, title="Click it", element=2)]])
+    history = [SYSTEM, {"role": "user", "content": "Click it"}]
+    ask(b, history)
+    assert ask(b, history + result("c1", "w", pic)).calls[0]["id"] == "c6"
+
+
+def test_a_hint_about_another_window_does_not_change_the_window_points_name():
+    pic = png(1000, 1000)
+    b = brain([[act(1, "look", app=2)], [act(2, "click", app=2, title="Press 9", at=[100, 100])]])
+    history = [SYSTEM, {"role": "user", "content": "Do it"}]
+    ask(b, history)
+    history += result("c1", "Window 2 was observed earlier and is absent now.\nWindow 1: \"Calculator\", App: \"x\"",
+                      pic)
+    assert "window=1)" in ask(b, history).calls[0]["args"]["code"]
