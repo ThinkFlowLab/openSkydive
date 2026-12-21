@@ -83,6 +83,74 @@ openSkydive 基于 openJiuwen 的 DeepAgent 和 [computer-use](https://github.co
 
 唤出面板和停止任务是全局快捷键，其余快捷键在面板获得焦点时生效。麦克风可用性取决于系统。需要查看屏幕并实时语音问答时，macOS 源码版提供 [GPT-Live 预览](docs/live-voice.md#gpt-live-12-preview)，桌面操作仍由单独配置的任务模型负责。
 
+## 试用全双工语音（实验）
+
+> **实验功能（预览）。** 全双工云端语音（Cloud voice）默认关闭，行为和设置可能会变，以后的版本会把它设为默认。
+> 详细说明见 [Cloud voice](docs/live-voice.md)（英文）。
+
+打开云端语音后，可以在智能体工作时直接跟它说话：改任务、排下一个任务、暂停，或回答它的确认，不用碰鼠标。下面是我们在
+macOS 上做过的测试，Windows 上步骤相同。
+
+**需要准备**
+
+- **“耳朵”的 key**，也就是听你说话的云端模型：Gemini Live 用 `GEMINI_API_KEY`，我们测试用的就是它。也可以改用
+  GPT Realtime，用 `OPENAI_API_KEY`。
+- **执行任务的模型的 key**：`OPENROUTER_API_KEY`。
+- **两个本地语音模型**：下载命令见英文 README 的
+  [Cloud voice: the two local speech models](README.md#cloud-voice-the-two-local-speech-models)。
+- **麦克风权限**：macOS 第一次打开云端语音时会询问。Windows 要在 设置 → 隐私和安全性 → 麦克风 里打开
+  “允许桌面应用访问麦克风”。
+
+**启动**
+
+1. 安装 App，或者从源码运行（见 [运行最新源码](#运行最新源码)）。
+   - 从源码运行时，先装一次语音依赖：
+     `uv pip install --python bridge/.venv/bin/python -e "bridge[live,local-words]"`。
+2. 启动 App 时把耳朵的 key 放进环境变量。
+   - macOS 从 Dock 打开的 App 读不到终端里的变量，请这样启动：
+     `open -n /Applications/openSkydive.app --env GEMINI_API_KEY="$GEMINI_API_KEY"`。
+   - 从源码运行时，在 `scripts/start.sh` 之前 export。
+   - Windows 把 `GEMINI_API_KEY` 设成用户环境变量后，再打开 openSkydive。
+3. 在 **Settings → Models** 里设置执行任务的模型：
+   - 填 `openrouter/qwen/qwen4-35b-a3b:nitro`（我们测试用的）或 `openrouter/anthropic/claude-haiku-5.5`；
+   - 在 **API key** 里粘贴 OpenRouter 的 key，点 **Save key**，再点 **Save**；
+   - **Desktop task model** 保持 **Your model**。
+4. 确认 **Settings → Privacy and safety → Approve confirmations by voice** 是打开的（默认打开）。
+5. 打开面板（⌥Space，Windows 上是 Ctrl+Shift+Space），选 **Act**（⌘1 / Ctrl+1）。
+6. 在 **Cloud voice** 旁边的列表里选 **Gemini**，再点 **Cloud voice**。按提示允许麦克风，等一秒钟让本地模型加载。
+   缺模型或缺 key 时，开关会说明缺什么，并保持关闭。
+
+**两分钟测试**（macOS 用备忘录，Windows 用记事本）。每句话等上一步做完再说。
+
+| 你说 / 你做 | 应该看到 |
+|---|---|
+| “打开备忘录，新建一条笔记，写上：明天十点开会” | 任务按你的原话开始，面板显示每一步，备忘录被拉到前台。 |
+| 它打字时说：“改成十一点” | 你说话时条上显示 **Holding…**；正在做的那一步做完，修改在下一步之前交给智能体。笔记最后写的是十一点。 |
+| 任务还在进行时说：“然后把这条笔记的标题改成会议” | 面板显示为 **Next: …**，当前任务结束后自动开始。 |
+| “停” | 任务立刻暂停。 |
+| “继续” | 从停下的地方接着做。 |
+| 在 **Act** 下，任务执行某一步时动一下鼠标 | 任务暂停，条上有提示。按 **Resume**（⌘P / Ctrl+P）继续。 |
+| 切到 **Background**（⌘2 / Ctrl+2），开始一个任务，然后动鼠标 | 不会暂停，应用也不会被拉到前台。测完切回 **Act**（⌘1）。 |
+| 给一个会先问的任务，比如“删除这条笔记”；出现确认卡片时说“确定”或“可以” | 卡片被回答“是”，和点按钮一样。必须是完整的“是”或“不”：“可以吗？”或“嗯”不算回答，卡片继续等。 |
+| 任务进行中含糊地说一句听不清的话 | 任务保持暂停，条上显示 **没听清，任务已暂停，请再说一遍**。再说一遍；说“继续”接着做；说“取消”（或按两次 **Esc**）停止。 |
+| 再点一次 **Cloud voice**，或关掉面板 | 停止收听。关掉面板一定会关闭云端语音。 |
+
+**这个预览版已知的限制**
+
+- 一句话要在说完、安静约半秒后才判断。
+- 云端模型偶尔漏掉调用，这时任务保持暂停，再说一遍即可。
+- 单独一个很短的字（比如只说“停”）有时识别不出来，任务会保持暂停。
+- 旁边有人说话，也会像你说话一样让任务暂停。
+- 每滚动一小时最多花费 5 美元。
+- 更多见 [Known limits](docs/live-voice.md#known-limits)。
+
+**出问题时**
+
+- 开关会说明缺什么。
+- 运行日志在 macOS 的 `~/Library/Application Support/dev.thinkflowlab.openskydive/runs`，Windows 的
+  `%APPDATA%\dev.thinkflowlab.openskydive\runs`：每个任务一个文件，不记录你说的话。
+- 驱动日志在 `~/.computer-use/logs`（Windows 上是 `%USERPROFILE%\.computer-use\logs`）。
+
 ## 数据与操作权限
 
 - **哪些内容会发出去？** 使用云端模型时，任务描述、相关窗口的截图和界面文字可能发送给所选服务商。第一次试用建议打开不含敏感信息的应用。[数据说明](README.md#what-leaves-your-computer)

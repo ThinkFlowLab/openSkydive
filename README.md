@@ -275,6 +275,76 @@ To keep them elsewhere, point `OPENSKYDIVE_VOICE_MODEL` at the extracted X-ASR f
 at `silero_vad.onnx`. Cloud voice also needs the key of the voice provider you choose, for example
 `GEMINI_API_KEY` for Gemini; see [Cloud voice](docs/live-voice.md#setup).
 
+## Try full-duplex voice (experimental)
+
+> **Experimental (preview).** Full-duplex Cloud voice is off by default, and its behaviour and settings may
+> change. It will become the default in a later release. Details: [Cloud voice](docs/live-voice.md).
+
+With Cloud voice on, you talk to the agent while it works. You can change the task, queue the next one, pause
+it, or answer its questions, without the mouse. This section repeats the test we ran on macOS. It works the same
+on Windows.
+
+**You need**
+
+- **A key for the ear**, the cloud model that hears you: `GEMINI_API_KEY` for Gemini Live, which is what we
+  tested. As an alternative, `OPENAI_API_KEY` for GPT Realtime.
+- **A key for the desktop task model**, the model that does the work: `OPENROUTER_API_KEY`.
+- **The two local speech models**: see [Cloud voice: the two local speech models](#cloud-voice-the-two-local-speech-models).
+- **Microphone access.** macOS asks the first time you turn Cloud voice on. On Windows, turn on *Let desktop apps
+  access your microphone* in Settings → Privacy & security → Microphone.
+
+**Start**
+
+1. Install the app ([Download](#download)), or run from source ([Run from source](#run-from-source)).
+   - From source, add the voice packages once:
+     `uv pip install --python bridge/.venv/bin/python -e "bridge[live,local-words]"`.
+2. Start the app with the ear's key in its environment.
+   - On macOS, an app opened from the Dock doesn't see your shell variables, so start it with
+     `open -n /Applications/openSkydive.app --env GEMINI_API_KEY="$GEMINI_API_KEY"`.
+   - From source, export the key before `scripts/start.sh`.
+   - On Windows, set `GEMINI_API_KEY` as a user environment variable, then start openSkydive.
+3. Set the desktop task model in **Settings → Models**:
+   - enter `openrouter/qwen/qwen4-35b-a3b:nitro` (what we tested) or `openrouter/anthropic/claude-haiku-5.5`;
+   - paste the OpenRouter key in **API key**, choose **Save key**, then **Save**;
+   - leave **Desktop task model** on **Your model**.
+4. Check that **Settings → Privacy and safety → Approve confirmations by voice** is on (the default).
+5. Open the panel (⌥Space, or Ctrl+Shift+Space on Windows) and choose **Act** (⌘1 / Ctrl+1).
+6. Choose **Gemini** in the list next to **Cloud voice**, then click **Cloud voice**. Allow the microphone if asked,
+   and wait a second while the local models load. If a model or the key is missing, the switch says which and
+   stays off.
+
+**A two-minute test** (Notes on macOS, Notepad on Windows). Say each line after the previous step is done.
+
+| You | What should happen |
+|---|---|
+| "打开备忘录，新建一条笔记，写上：明天十点开会" (*Open Notes, make a new note: meeting at ten tomorrow*) | The task starts in your words; the panel shows each step and the note app comes to the front. |
+| While it types: "改成十一点" (*make it eleven*) | The bar says **Holding…** while you speak; the step under way finishes, and the change goes to the agent before its next step. The note ends up with 十一点. |
+| While it still runs: "然后把这条笔记的标题改成会议" (*then rename the note to Meeting*) | The panel shows it as **Next: …**. It starts by itself when the current task ends. |
+| "停" | The task pauses at once. |
+| "继续" | It goes on from where it stopped. |
+| In **Act**, move the mouse during a step | The task pauses; the bar says so. Press **Resume** (⌘P / Ctrl+P). |
+| Switch to **Background** (⌘2 / Ctrl+2), start a task, and move the mouse | It doesn't pause, and the app stays where it is. Switch back to **Act** (⌘1) afterwards. |
+| Give a task that asks first, such as "删除这条笔记" (*delete this note*); when the card appears, say "确定" or "可以" | The card is answered yes, as its button would. Say a whole yes or no: "可以吗？" or "嗯" answers nothing, and the card stays open. |
+| Mid-task, mumble something unclear | The task stays paused, and the bar says **没听清，任务已暂停，请再说一遍** (*Didn't catch that: paused*). Say it again, say "继续" to go on, or "取消" (or **Esc Esc**) to stop. |
+| Click **Cloud voice** again, or close the panel | Voice stops listening. Closing the panel always turns it off. |
+
+**Known limits of this preview**
+
+- A sentence is decided when it ends, after about half a second of quiet.
+- The cloud model sometimes misses a call. The task then stays paused; say it again.
+- Single short words like a lone "停" are sometimes not recognized; the task then stays held.
+- Other people talking nearby hold the task like you do.
+- Spending is capped at $5 in any rolling hour.
+- More in [Known limits](docs/live-voice.md#known-limits).
+
+**If something fails**
+
+- The switch says what is missing.
+- Run logs are in `~/Library/Application Support/dev.thinkflowlab.openskydive/runs` on macOS, or
+  `%APPDATA%\dev.thinkflowlab.openskydive\runs` on Windows: one file per task, never your words.
+- The driver's log is in `~/.computer-use/logs` (`%USERPROFILE%\.computer-use\logs` on Windows).
+- See also [Check your setup](#check-your-setup).
+
 ## openSkydive vs. OpenAI Skydive
 
 Both let you control your desktop by voice or text. With openSkydive you choose the system, the model and how
