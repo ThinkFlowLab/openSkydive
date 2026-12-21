@@ -147,7 +147,8 @@ RHYMES = {  # -ing and -eng heard for each other ("赞成" for "暂停")
 # 2026-12-18): a sentence of only these is a near miss, never an instruction.
 EN_NEAR = frozenset({"hold", "old", "hole", "whole", "holed", "wait", "weight", "wade", "weigh", "wake", "way",
                      "stop", "stuff", "top", "shop", "stopped", "pause", "paws", "pose", "pours", "paul",
-                     "ting", "teen", "tin", "deng", "dung", "don", "done", "dong", "dang", "ding"})
+                     "ting", "teen", "tin", "deng", "dung", "don", "done", "dong", "dang", "ding",
+                     "what", "when", "whats"})  # "what" for "wait", "done done" for "停停" (#266 review)
 _RHYME_OF = {ch: rhyme for rhyme, chars in RHYMES.items() for ch in chars}
 
 
@@ -170,7 +171,8 @@ def _near(said: str, word: str) -> bool:
 def near_a_hold(text: str) -> bool:
     """Whether the whole sentence is a near miss of a holding word ("轻一点" for "停一下"): no instruction, however
     short a real one may be (12-18: "停一下" was heard as "轻一点")."""
-    han, words = _strip_zh(_han(text)), _en_words(_HAN.sub(" ", text))
+    han, words = _strip_zh(_han(text)).rstrip("吗呢嘛么"), _en_words(_HAN.sub(" ", text))  # "等吗？" for "等等"
+    words = [word for word in words if word not in EN_AROUND]  # "hey what"
     if words:
         return not han and all(word in EN_NEAR for word in words)
     return bool(han) and any(_near(han, word) for word in ZH[PAUSE])
