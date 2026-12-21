@@ -1458,3 +1458,26 @@ def test_a_group_stops_at_a_point_click_on_a_named_button():
     assert ask(b, history).text == "no"  # the group's next click did not run
     out = next(s[2] for s in sent() if s[0] == "output" and s[1] == "c2")
     assert live_brain.ON_BUTTON in out
+
+
+def test_a_point_actions_numbers_go_to_the_run_log_without_screen_text():
+    pic = png(294, 446)
+    marks = []
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Press 7", at=[500, 500])],
+               [act(3, "drag", app=1, title="Draw", **{"from": [0, 0], "to": [1200, 10]})],
+               [act(4, "finish", answer="no")]])
+    b.mark = lambda event, **fields: marks.append((event, fields))
+    history = [SYSTEM, {"role": "user", "content": "7"}]
+    ask(b, history)
+    history += result("c1", CALCULATOR, pic)
+    ask(b, history)
+    history += result("c2", live_brain.ON_BUTTON + " '7', element 11 - nothing was clicked. Click it by its number: "
+                      "element 11", pic)
+    assert ask(b, history).text == "no"
+    assert marks == [
+        ("brain_point", {"point": "click", "app": 1, "size": [294, 446], "at": [500, 500], "px": [[146, 222]],
+                         "checked": True}),
+        ("brain_point_on_button", {"point_on_button": 1, "element": 11}),
+        ("brain_point", {"point": "drag", "app": 1, "size": [294, 446], "from": [0, 0], "to": [1200, 10],
+                         "not_run": True})]
+    assert "'7'" not in json.dumps(marks)

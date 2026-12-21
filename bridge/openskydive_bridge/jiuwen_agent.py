@@ -220,6 +220,7 @@ class JiuwenAgent(RealAgent):
         brain = getattr(getattr(model, "_client", None), "brain", None)
         if isinstance(brain, live_brain.LiveBrain):
             brain.session = lambda: self.session  # the driver session its calls' element numbers belong to
+            brain.mark = lambda event, **fields: self._run_log.mark(event, **fields)  # this run's log, when it runs
         config = self._config()
         toolkit = ComputerUseToolkit(config, on_event=lambda kind, data: self._on_event(kind, data))
         plain_call = toolkit.call  # run_plan's steps: its own reads already handle an app that restarted

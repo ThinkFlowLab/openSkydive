@@ -208,6 +208,7 @@ OFF_GRID = ("Not run: {at} is not a point of the picture: at takes [x, y], each 
 # Printed by a point click's own code in place of the click (see ``_guarded_click``); ``went_through`` stops a group
 # on it.
 ON_BUTTON = "Not run: the point is on the button"
+_ON_ELEMENT = re.compile(re.escape(ON_BUTTON) + r" .*?, element (\d+)")
 NOT_AN_APP = "Not run: app must be a number from apps."
 ALREADY_RUNNING = ("Not run: {name} is running already as app {app}; opening it again could start a second copy. "
                    "Use app {app}.")
@@ -680,6 +681,7 @@ def _parts(acts: list[str], calls: list[dict]) -> list[list[dict]]:
 
 
 POINTER_GAP = 0.25  # seconds between pointer actions run as one call
+_POINT_PX = re.compile(r"app\.point\(\((-?\d+), (-?\d+)\)")
 _GUARDED = "osd_names = "  # how a point click that checks the text under it starts (``_guarded_click``)
 _POINTER = re.compile(r"^(?:app\.(?:click\((?:ClickOption\(count=2\), )?at=|drag\(|scroll\()|osd_names = )")
 _PLAIN_KEY = re.compile(r"^(?:[A-Za-z0-9]|[-+*/=.,%()]|BackSpace|Backspace|Delete|space|Space)$")
@@ -1004,6 +1006,9 @@ class LiveBrain:
         self._relook: int | None = None  # an app whose references a driver reset made stale: listed and looked at
         # The driver session (counted up at each reset of its worker), as the agent gives it; None: not known.
         self.session: Callable[[], int] | None = None
+        # The run's log (run_log.RunLog.mark), as the agent gives it: where a point action's numbers are kept on every
+        # run, not only with the QA log variable set. None: not given.
+        self.mark: Callable[..., None] | None = None
         self._session: int | None = None  # the session the model's latest input came from: its numbers are of it
         self._app_now: int | None = None  # the app of the latest call made that names one
         self._renumbered: set[str] = set()  # the whole looks made after a reset
@@ -1370,6 +1375,7 @@ class LiveBrain:
                                                                 buttons=self._buttons.get(app)), self._chinese)})
                 except Refused as why:
                     refusals.append((c, str(why)))
+                self._note_point(c, app, calls[-1]["args"]["code"] if calls and calls[-1]["id"] == c["id"] else None)
             if not refusals and calls:
                 if any(c["name"] == "look" and self._app_of(c) == self._relook for c in group):
                     # Only a look at that app, run, ends it: the model's own apps list alone left the next action
@@ -1642,6 +1648,11 @@ class LiveBrain:
         if app is not None and call_id not in self._own and self.session is None and _EXPIRED.search(text[:400]):
             self._relook = app  # without the agent's session count, the driver's words are what tell of a reset
             self._buttons.pop(app, None)
+        if ON_BUTTON in text:
+            hit = _ON_ELEMENT.search(text)
+            record = {"point_on_button": app, "element": int(hit.group(1)) if hit else None}
+            self._note(record)
+            self._mark("brain_point_on_button", record)
         if app is not None and "Tree:" in text and len(text) <= BUTTONS_TEXT_MOST:
             self._buttons[app] = {**self._buttons.get(app, {}), **pressed_names(text)}
         if name == "apps":
@@ -1706,6 +1717,33 @@ class LiveBrain:
                     f.write(json.dumps({"t": time.time(), **record}, ensure_ascii=False) + "\n")
             except OSError:
                 pass
+
+    def _note_point(self, call: dict, app: int | None, code: str | None) -> None:
+        """For the run log, an action aimed at points: the model's own numbers, the picture's size, the pixels they
+        became (or that it was not run), and whether the click checked the text under it. The v6 calculator test
+        had only the driver's code to infer the model's points from. Numbers only: no screen text."""
+        args = call.get("args") or {}
+        points = {k: args[k] for k in ("at", "from", "to") if k in args and call.get("name") in ("click", "drag",
+                                                                                                  "scroll")}
+        if not points:
+            return
+        size = self._sizes.get(app)
+        record: dict = {"point": call["name"], "app": app, "size": list(size) if size else None,
+                        **{k: v if isinstance(v, (list, int, float)) else str(v)[:40] for k, v in points.items()}}
+        if code is None:
+            record["not_run"] = True
+        else:
+            record["px"] = [[int(v) for v in m] for m in _POINT_PX.findall(code)]
+            record["checked"] = _GUARDED in code
+        self._note(record)
+        self._mark("brain_point", record)
+
+    def _mark(self, event: str, record: dict) -> None:
+        if self.mark is not None:
+            try:
+                self.mark(event, **record)
+            except Exception:  # noqa: BLE001 - a record never fails a run
+                _LOG.debug("brain: run log mark failed")
 
     def _note(self, record: dict) -> None:
         if not self._log_path:

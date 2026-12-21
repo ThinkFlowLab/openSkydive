@@ -105,6 +105,10 @@ async def test_the_jiuwen_agent_gives_the_brain_its_driver_session(monkeypatch):
         assert brain.session() == 0
         agent.session += 1  # as a reset of the worker counts it
         assert brain.session() == 1
+        marks = []
+        agent._run_log = type("Log", (), {"mark": lambda self, event, **f: marks.append((event, f))})()
+        brain.mark("brain_point", point="click")  # the run's log, the one running when it marks
+        assert marks == [("brain_point", {"point": "click"})]
     finally:
         await agent.close()
 
