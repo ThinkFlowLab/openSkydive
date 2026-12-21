@@ -9,7 +9,7 @@ import {
   type OverlayState,
   type Preferences,
 } from "../core/overlayState";
-import { OVERLAY_UI, type AgentCommand, type Mode } from "../core/protocol";
+import { OVERLAY_UI, type AgentCommand, type Mode, type VoiceOffWhy } from "../core/protocol";
 import type { AgentTransport } from "../transport/transport";
 import type { Intent, Pane } from "../core/intent";
 import { routeShortcut } from "../core/shortcutRouter";
@@ -49,7 +49,7 @@ export class Controller {
       if (event.type === "voice_answer") this.spokenAnswer(event.task, event.id, event.allow);
       // Turned on just before the overlay closed: it does not listen unseen either.
       if (event.type === "live_voice" && event.on && (this.state.phase === "idle" || this.closingVoice)) {
-        this.deps.transport.send({ type: "set_live_voice", on: false });
+        this.deps.transport.send({ type: "set_live_voice", on: false, why: "overlay_closed" });
       }
     });
     this.ticker = setInterval(() => this.tick(), TICK_MS);
@@ -104,7 +104,7 @@ export class Controller {
         this.apply({ type: "ui/setPreferences", chosen: intent.chosen });
         // Private mode: the core tells the bridge that runs now itself (`private_mode`); this asks too, when voice shows
         // on. Not always: a line to no bridge would start one.
-        if (intent.chosen.sharing.kind !== "all") this.closeVoice();
+        if (intent.chosen.sharing.kind !== "all") this.closeVoice("private");
         return;
       case "dismiss":
         return this.apply({ type: "ui/dismiss" });
@@ -121,7 +121,7 @@ export class Controller {
   }
 
   dispose(): void {
-    this.closeVoice();
+    this.closeVoice("closing");
     this.unsubscribe();
     clearInterval(this.ticker);
   }
@@ -133,15 +133,15 @@ export class Controller {
     this.state = next;
     this.deps.render(next);
     // A closed overlay shows nothing: cloud voice does not listen unseen. The bridge says when it is off.
-    if (closed) this.closeVoice();
+    if (closed) this.closeVoice("overlay_closed");
   }
 
-  private closeVoice(): void {
+  private closeVoice(why: VoiceOffWhy): void {
     if (!this.state.liveVoice.opening && !this.state.liveVoice.on) return;
     if (this.state.liveVoice.opening) this.apply({ type: "ui/openingVoice", provider: null });
     // Keep rejecting delayed actions until the person explicitly switches on again.
     this.closingVoice = true;
-    this.deps.transport.send({ type: "set_live_voice", on: false });
+    this.deps.transport.send({ type: "set_live_voice", on: false, why });
   }
 
   /**
@@ -192,7 +192,7 @@ export class Controller {
    * agent's own clicks could reach the switch. Turning it off works at any time.
    */
   private toggleLiveVoice({ provider, continuous, screen, screenIdle }: Extract<Intent, { type: "toggleLiveVoice" }>): void {
-    if (this.state.liveVoice.opening || this.state.liveVoice.on) return this.closeVoice();
+    if (this.state.liveVoice.opening || this.state.liveVoice.on) return this.closeVoice("switch");
     if (this.state.sharing.kind !== "all" || isRunning(this.state.phase)) return;
     if (provider === "gpt-live" && (continuous !== true || this.state.phase === "idle")) return;
     this.closingVoice = false;

@@ -822,7 +822,7 @@ async def test_turning_voice_off_closes_a_kept_open_connection_for_good(monkeypa
     await app.send("set_live_voice", on=False)
     await asyncio.sleep(0.1)
     assert app.backend.closed and app.live._backend is None and len(app.backends) == 1
-    assert ("live_turned_off", {"reason": ""}) in app.marks
+    assert ("live_turned_off", {"reason": "", "why": "overlay"}) in app.marks
 
 
 async def test_a_provider_not_kept_open_still_connects_only_when_spoken_to(monkeypatch):
@@ -2268,3 +2268,16 @@ async def test_no_reply_logs_how_much_was_heard():
     await wait_until(lambda: app.backend.closed)
     assert [f for event, f in app.marks if event == "live_no_reply"] == [
         {"turn": 1, "heard_len": 0, "said_len": 0, "reply_s": 0.0}]
+
+
+async def test_turning_off_always_logs_what_did_it():
+    # v7, 2026-12-21: live_turned_off with an empty reason could not say whether the user, the overlay or the bridge.
+    app = App()
+    await app.voice_on()
+    await app.live.turn_off(why="overlay_closed")
+    await app.voice_on()
+    await app.live.turn_off("Voice input stopped. Try again.")
+    await app.voice_on()
+    await app.live.turn_off()
+    whys = [f["why"] for event, f in app.marks if event == "live_turned_off"]
+    assert whys[-3:] == ["overlay_closed", "bridge", "unspecified"]

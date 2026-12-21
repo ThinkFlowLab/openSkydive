@@ -959,7 +959,9 @@ class LiveVoice:
             if jpeg and permitted():
                 await backend.frame(jpeg, permitted=permitted)
 
-    async def turn_off(self, reason: str = "") -> None:
+    async def turn_off(self, reason: str = "", why: str = "") -> None:
+        """Voice off. ``reason`` is shown to the user (empty when they chose it); ``why`` only goes to the run log,
+        which always says what turned voice off: the bridge itself, when it gives the user a reason."""
         self.on = False
         self._deferred.clear()  # a request waiting for the next sentence: nobody will say it now
         self._hold_start = None
@@ -972,7 +974,7 @@ class LiveVoice:
             if task is not None and task is not asyncio.current_task():
                 task.cancel()
         self._input = self._connecting = self._waiting = self._keeper = None
-        self._mark("live_turned_off", reason=reason[:120])
+        self._mark("live_turned_off", reason=reason[:120], why=why or ("bridge" if reason else "unspecified"))
         self._frames = asyncio.Queue(maxsize=50)
         if self._new_detector is not None:
             self._detector = FloorDetector()  # discard prior PCM and VAD state across privacy boundaries

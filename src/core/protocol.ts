@@ -4,6 +4,9 @@
  * example of every message; each language has a contract test against it.
  */
 
+/** What the overlay turned cloud voice off for: its switch, the overlay closing, Private mode, or going away. */
+export type VoiceOffWhy = "switch" | "overlay_closed" | "private" | "closing";
+
 export type Mode = "act" | "dry" | "guide";
 const VOICE_PROVIDERS = ["gemini", "qwen", "gpt-live"] as const;
 export type VoiceProvider = (typeof VOICE_PROVIDERS)[number];
@@ -127,8 +130,8 @@ export type AgentCommand =
   | { type: "keys_ready"; task: string }
   /** The core's answer to a `hands` busy: ok once the bar lets clicks through and Esc stops the task. */
   | { type: "hands_ready"; task: string; agreement: string; ok: boolean }
-  /** Cloud voice on or off: only the panel's switch sends it. */
-  | { type: "set_live_voice"; on: false }
+  /** Cloud voice on or off: only the panel's switch sends it. Off says why, for the bridge's run log. */
+  | { type: "set_live_voice"; on: false; why: VoiceOffWhy }
   /** Drops the request cloud voice queued to start when the task ends. */
   | { type: "voice_queue_cancel" }
   | ({
