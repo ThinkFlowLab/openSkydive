@@ -86,8 +86,8 @@ def test_the_model_gets_the_brains_own_prompt_and_actions_not_the_agents():
     reply = ask(b, [SYSTEM, {"role": "user", "content": "Add 2 and 3"}])
     wire = FakeWire.opened[0]
     assert wire.instructions == live_brain.BRAIN_PROMPT and "jiuwen" not in wire.instructions
-    assert [t["name"] for t in wire.tools] == ["apps", "look", "click", "type", "key", "drag", "scroll", "wait", "steps",
-                                                "finish"]
+    assert [t["name"] for t in wire.tools] == ["apps", "look", "open", "click", "type", "key", "drag", "scroll", "wait",
+                                                "steps", "finish"]
     assert sent() == [("text", "Add 2 and 3"), ("reply",)]
     assert reply.calls == [{"id": "c1", "name": "computer_use",
                             "args": {"title": "List the running apps", "code": "print(computer.list_apps())"}}]
@@ -139,6 +139,21 @@ def test_points_and_reads_name_the_window_the_apps_look_showed():
     assert "window=0)" in ask(b, history).calls[0]["args"]["code"]
     history += result("c4", "ok", pic)
     assert "app.point((0, 0), window=1)" in ask(b, history).calls[0]["args"]["code"]
+
+
+def test_an_app_that_is_not_running_is_started_by_its_name():
+    # On Windows the driver's apps list has running apps only: with Calculator closed there was no number to name it
+    # by, and "打开计算器" ended with nothing done. The driver starts an app it is given by name, as the agent's own
+    # code does (computer.app("Notepad")): the brain can now ask for that.
+    b = brain([[act(1, "open", app_name='Note"pad', title="打开记事本")], [act(2, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "打开记事本"}]
+    opened = ask(b, history).calls[0]["args"]
+    assert opened == {"title": "打开记事本", "code": 'app = computer.app("Note\\"pad")\napp.read(view="both")'}
+    assert live_brain.ends_group("open", {"app_name": "Notepad"})
+    assert any(t["name"] == "open" for t in live_brain.BRAIN_TOOLS)
+    with pytest.raises(live_brain.Refused):
+        live_brain.translate("open", {"app_name": "  "}, None)
+    assert "open" in live_brain.NOT_RUNNING
 
 
 def test_results_go_back_as_outputs_with_the_picture_and_the_drivers_coding_advice_left_out():

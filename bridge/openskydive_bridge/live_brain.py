@@ -84,6 +84,10 @@ def _tool(name: str, description: str, properties: dict, required: list[str]) ->
 BRAIN_TOOLS: tuple[dict, ...] = (
     _tool("apps", "List the running apps and their windows, with the number to name each by.", {}, []),
     _tool("look", "Read one app's window: its numbered elements and a picture.", {"app": _APP}, ["app"]),
+    _tool("open", "Start an app that apps does not list because it is not running, by the name the system knows it "
+          "by (Notepad, Calculator, File Explorer). Then call apps: the started app gets its number there.",
+          {"app_name": {"type": "string", "description": "The app's name, such as Notepad."}, "title": _TITLE},
+          ["app_name", "title"]),
     _tool("click", "Click a numbered element, or a spot of the latest picture. Then the window is read again."
           " One action: when the picture already shows the next targets too, use steps instead.",
           {"app": _APP, "title": _TITLE, "element": _ELEMENT, "at": _AT, "double": _DOUBLE}, ["app", "title"]),
@@ -132,7 +136,8 @@ BRAIN_PROMPT = (
     "yours is a tool call; do not talk instead of acting.\n"
     "How to work:\n"
     "1. You are given the running apps and, when one app has a window, a look at it. Use the app that is already "
-    "open; call look to read another app, apps to list them again.\n"
+    "open; call look to read another app, apps to list them again. When the task needs an app that apps does not "
+    "list, start it with open, then call apps for its number.\n"
     "2. Plan from the picture. When it already shows the targets of the next several steps and none of them opens, "
     "moves or reloads anything, do them all in one steps call, in order: every key of a number or a sum on a "
     "keypad, every field of a form, every matching checkbox in view, a tool and then a colour. You get one picture "
@@ -196,7 +201,7 @@ NO_PICTURE = "Not run: there is no picture of this app to point in yet. Call loo
 NO_TARGET = "Not run: give element (a number from the latest look) or at ([x, y], 0-1000)."
 NOT_AN_APP = "Not run: app must be a number from apps."
 NOT_RUNNING = ("Not run: app {app} is not running (no window), so this would start a second copy. Use the running "
-               "app with a window from apps; name it again only if the task is to open a new app.")
+               "app with a window from apps; use open only if the task is to start an app that is not running.")
 # A reply's actions run in order as one group (``LiveBrain._queue``), one model call for all of them.
 DROPPED = "Not run: an earlier action of this reply did not go through (see its result)."
 ASK_LATER = ("Not run: a step the user may be asked to confirm runs on its own, aimed at the picture the actions "
@@ -422,6 +427,12 @@ def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = 
     action of a group that another follows: the group's last one reads)."""
     if name == "apps":
         return {"title": "List the running apps", "code": "print(computer.list_apps())"}
+    if name == "open":  # the driver starts an app it is given by name, as the agent's own code names one
+        app_name = str(args.get("app_name") or "").strip()
+        if not app_name:
+            raise Refused("Not run: give app_name, the name of the app to start.")
+        title = str(args.get("title") or f"Open {app_name}").strip()[:120]
+        return {"title": title, "code": f"app = computer.app({_quote(app_name[:80])})\napp.read(view=\"both\")"}
     app = _app(args)
     head = f"app = computer.app({app})\n"
     title = str(args.get("title") or name).strip()[:120]
@@ -474,7 +485,7 @@ def ends_group(name: str, args: dict) -> bool:
     """Whether an action may change what the picture shows beyond its own target (a scroll, a drag, a wait, Enter,
     Escape, a shortcut, a read) or sends something: the actions after it in a reply were aimed at a picture that may
     no longer hold, so they are not run."""
-    if name in ("apps", "look", "scroll", "drag", "wait"):
+    if name in ("apps", "look", "open", "scroll", "drag", "wait"):
         return True
     if name == "key":
         return not _PLAIN_KEY.match(str(args.get("key") or "").strip())
