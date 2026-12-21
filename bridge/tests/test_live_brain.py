@@ -1402,5 +1402,70 @@ def test_after_a_reset_another_apps_old_numbers_wait_for_a_look_at_it_too():
         history += result(call["id"], listing if "list_apps" in call["args"]["code"] else "Tree: full\nWindow 0: 9 button 5",
                           pic)
     nxt = ask(b, history).calls[0]
-    assert nxt["id"] != "c4" and ("output", "c4", live_brain.RELOOKED) in sent()
+    assert nxt["id"] != "c4" and ("output", "c4", live_brain.UNREAD.format(app=2)) in sent()
     assert "computer.app(2)" in nxt["args"]["code"] or "list_apps" in nxt["args"]["code"]
+
+
+def test_an_open_reads_the_app_it_starts_so_its_first_click_needs_no_other_look():
+    # Fable's re-check of 923503b: the open's whole tree did not count as a look, so every open cost a refusal, a
+    # false "driver was reset" note, the apps and a look.
+    pic, session = png(100, 100), [0]
+    b = brain([[act(1, "open", app_name="Notes")], [act(2, "click", app=2, title="New", element=3)],
+               [act(3, "finish", answer="ok")]])
+    b.session = lambda: session[0]
+    history = [SYSTEM, {"role": "user", "content": "Open Notes"}]
+    ask(b, history)
+    history += result("c1", 'Window 0: "Notes", App: "Notes"\nTree: full\nWindow 0: 3 button New', pic)
+    assert ask(b, history).calls[0]["id"] == "c2"
+    assert not any(s[0] == "output" and s[2].startswith("Not run") for s in sent())
+
+
+def test_an_open_before_a_reset_does_not_count_after_it():
+    pic, session = png(100, 100), [0]
+    b = brain([[act(1, "open", app_name="Notes")], [act(2, "click", app=2, title="New", element=3)],
+               [act(3, "click", app=2, title="New", element=3)], [act(4, "finish", answer="no")],
+               [act(5, "finish", answer="no")]])
+    b.session = lambda: session[0]
+    history = [SYSTEM, {"role": "user", "content": "Open Notes"}]
+    ask(b, history)
+    history += result("c1", 'App: "Notes"\nTree: full\nWindow 0: 3 button New', pic)
+    ask(b, history)
+    session[0] = 1
+    history += result("c2", live_brain.OLD_SESSION)
+    for _ in range(6):
+        reply = ask(b, history)
+        if not reply.calls:
+            break
+        call = reply.calls[0]
+        assert call["id"] != "c3", "a number from before the reset ran with no look since"
+        history += result(call["id"], "ComputerUseError: no window | Effect: none")
+    assert any(s[0] == "output" and s[1] == "c3" and s[2].startswith("Not run") for s in every_sent())
+
+
+def test_when_looks_keep_failing_the_brain_stops_relooking_and_refuses_only_element_numbers():
+    # Fable: with no cap, every input got RELOOKED, the apps and a look, forever. After RELOOK_MOST failed looks,
+    # an element number is refused with a clear message; a key goes through (no element number is used).
+    pic, session = png(100, 100), [0]
+    b = brain([[act(i, "key", app=2, title="New window", key="cmd+n")] for i in (1, 2, 3)]
+              + [[act(4, "click", app=2, title="New", element=3)], [act(5, "key", app=2, title="New", key="cmd+n")]])
+    b.session = lambda: session[0]
+    history = [SYSTEM, {"role": "user", "content": "New note"}]
+    ran, looks = [], 0
+    for _ in range(12):
+        reply = ask(b, history)
+        if not reply.calls:
+            break
+        call = reply.calls[0]
+        if call["id"].startswith("osk_look"):
+            looks += 1
+        ran.append(call["id"])
+        history += result(call["id"], "ComputerUseError: app has no window | Effect: none"
+                          if "read(view=\"both\", full=True)" in call["args"]["code"]
+                          else "[app=2 'Notes' (running) · 1 window 'Notes']" if "list_apps" in call["args"]["code"]
+                          else DONE, pic)
+        if call["id"] == "c5":
+            break
+    assert looks == live_brain.RELOOK_MOST
+    assert "c4" not in ran and ("output", "c4", live_brain.UNREADABLE.format(app=2, n=live_brain.RELOOK_MOST)) in \
+        every_sent()
+    assert "c5" in ran
