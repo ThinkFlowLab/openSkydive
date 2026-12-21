@@ -445,6 +445,16 @@ class VoiceHands:
     soft_held: Callable[[], bool] = lambda: False
 
 
+REPLY_BYTES_PER_S = 48000  # the reply's audio: 16-bit PCM at 24 kHz (Qwen, Gemini, OpenAI)
+
+
+def _lengths(turn: "_Turn") -> dict[str, float]:
+    """What a turn's log line says of what was heard and said: lengths only, never the words (a later case like a
+    reply spoken with no call, or a sentence never transcribed, can be read from the log)."""
+    return {"heard_len": len(" ".join(turn.heard)), "said_len": turn.said_chars,
+            "reply_s": round(turn.reply_bytes / REPLY_BYTES_PER_S, 2)}
+
+
 @dataclass
 class _Turn:
     n: int
@@ -476,6 +486,8 @@ class _Turn:
     asking: bool = False  # it was too vague: the model was asked to say a question, in a reply of its own (``which_one``)
     asked: bool = False  # it was too vague (``which_one``): a running task stays held
     picture: asyncio.Task | None = None  # the picture taken at speech onset (``VoiceHands.picture``)
+    said_chars: int = 0  # the length of the reply's own transcript: logged, never its words
+    reply_bytes: int = 0  # the reply's audio, played or not: logged as seconds
     picture_of_task: bool = False  # it was taken under the task's switch (else the no-task one): sent only under it
     framed: bool = False  # its picture went to the model (at most one a sentence)
     question: str = ""  # the id of the question on screen when it began (``VoiceHands.question``): the only one it answers
@@ -1508,7 +1520,7 @@ class LiveVoice:
                     break
                 await asyncio.sleep(min(until - now, 0.5))
         if self._turn is turn:
-            self._mark("live_no_reply", turn=turn.n)
+            self._mark("live_no_reply", turn=turn.n, **_lengths(turn))
             turn.keep_hold = True  # no reply is a failure, not a decision: it never sets the hands going again
             if turn in self._pending:
                 # A reply that never came would leave the queue one off for good: every later reply taken as the
@@ -1741,9 +1753,14 @@ class LiveVoice:
         match event.kind:
             case "audio":
                 turn = self._pending[0] if self._pending else None
+                if turn is not None:
+                    turn.reply_bytes += len(event.data)
                 if (self.on and turn is not None and turn.task_epoch == self._task_epoch
                         and (turn is self._turn or turn.n == self._overlap.reply)):
                     self._play_audio(event.data)
+            case "said":
+                if self._pending:
+                    self._pending[0].said_chars += len(event.text)
             case "heard":
                 # A committed transcript cannot belong to speech still being checked locally.
                 # Such a backend (Qwen, Gemini's ear) transcribes the oldest unanswered sentence: it is that one's even
@@ -1804,7 +1821,7 @@ class LiveVoice:
                 elif answered is self._turn:
                     await self._turn_done()
                 else:
-                    self._mark("live_reply_spoken_over", turn=answered.n)
+                    self._mark("live_reply_spoken_over", turn=answered.n, **_lengths(answered))
                     if answered.held and answered.task_epoch == self._task_epoch and not self._handled(answered):
                         # Its end is never reached (``_turn_done``): what it did not deliver keeps the task paused at
                         # the end of the sentence said over it, whatever that one says (review of the P0 fix).
@@ -2087,7 +2104,7 @@ class LiveVoice:
             else:
                 self._request(words, heard, True)
         self._start_queue_head()  # one stuck behind a request that never began goes once that one is given up
-        self._mark("live_turn_done", turn=turn.n, intents=turn.intents)
+        self._mark("live_turn_done", turn=turn.n, intents=turn.intents, **_lengths(turn))
 
     def _handled(self, turn: "_Turn") -> bool:
         """The one release rule (a customer's requirement, 2026-12-21): a sentence said while a task ran lets it go on
