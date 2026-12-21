@@ -75,6 +75,18 @@ class QwenLive:
     supports_silent_task = False
     transcribes_committed_audio_only = True
     reports_committed = True  # ``progress`` "committed" says the model has all of a sentence
+    # DashScope ends a realtime session after 120 minutes (Qwen-Omni-Realtime WebSocket docs): one kept open is
+    # renewed, between sentences, before that.
+    renew_after_s = 110 * 60
+    # It also ends one after 300 s with no reply ("response_idle_timeout"); a ping does not count, a session.update
+    # does (an idle session lived 11 min with one every 120 s, 2026-12-21). Sent only between sentences.
+    keep_alive_s = 120.0
+
+    async def keep_alive(self):
+        """Tell an idle session it is still wanted: the current settings again, nothing the model answers."""
+        state = self._state()
+        await self._send("session.update", session=self._settings(state))
+        self._configured = state
     buffered_audio_bytes = 6400  # up to 200 ms of 16 kHz PCM16 already waiting on the local command check
 
     def __init__(self, env):

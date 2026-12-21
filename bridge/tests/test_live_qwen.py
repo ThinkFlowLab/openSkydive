@@ -654,3 +654,28 @@ def test_speech_waiting_in_this_process_is_measured_in_seconds():
     assert q.send_backlog_s() == 0.0  # no transport: nothing can be told
     sink.transport = Transport()
     assert q.send_backlog_s() == pytest.approx(2.5, abs=0.01)
+
+
+async def test_a_burst_of_speech_and_a_picture_never_waits_on_the_network(monkeypatch):
+    # A send that waits on a slow line stalls the mic pump: 1 s of it turned voice off on 2026-12-21 ("Voice input
+    # fell behind"). The hand-over burst (about 2 s of audio and a 50 KB picture, ~150 KB) must fit the write limit.
+    import websockets
+
+    seen = {}
+
+    class Transport:
+        def get_extra_info(self, name):
+            return None
+
+    class Ws:
+        transport = Transport()
+
+    async def connect(url, **kwargs):
+        seen.update(kwargs)
+        return Ws()
+
+    monkeypatch.setattr(websockets, "connect", connect)
+    q = QwenLive({"DASHSCOPE_API_KEY": "test", "DASHSCOPE_REGION": "cn-beijing",
+                  "OPENSKYDIVE_QWEN_URL": "ws://127.0.0.1:18611/api-ws/v1/realtime?model=m"})
+    await q._connect()
+    assert seen["write_limit"] >= 5 * 150_000

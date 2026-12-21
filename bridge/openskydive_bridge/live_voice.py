@@ -43,7 +43,9 @@ Rules for the turn-based providers:
   every bridge, so a restart, a second bridge or a changed clock does not reset it; an unreadable ledger counts
   as the cap reached.
 * **Silence is free.** Audio goes only while the user speaks; the connection opens when they start and
-  closes after ``idle_close_s`` without speech. A new connection gets the user's earlier words and the
+  closes after ``idle_close_s`` without speech. A provider in ``keep_open`` instead stays connected all the while
+  voice is on (an open, silent connection costs nothing), so a sentence never waits for one to open; a drop is
+  reconnected between sentences, and a connection near the server's session limit is renewed between them. A new connection gets the user's earlier words and the
   task state from this machine, as context marked untrusted (never in the system instruction, never
   the model's own words).
 """
@@ -85,6 +87,9 @@ REPLY_TIMEOUT_S = 8.0  # a held turn with no reply by then lets the hands go, an
 REPLY_CAP_S = 30.0
 SLOW_SEND_S = 2.0  # speech this far behind on its way to the model: the line is slow, and the bar says so
 SLOW_NETWORK = "Slow network: your words are still on their way."
+RECONNECT_MAX_S = 30.0  # a connection that keeps failing or dropping is retried at most this far apart
+STEADY_S = 10.0  # a connection that lived this long dropped by chance: it is reopened at once
+KEEP_TICK_S = 0.5
 SUMMARY_LINES = 8
 # The shortest transcript taken as a task or an instruction. An instruction names an action and what it acts
 # on: in Chinese that is at least four characters ("打开设置", "换成第二个"); in English three words ("open the
@@ -440,6 +445,11 @@ class LiveVoice:
         self._last_frame = b""
         self._last_speech = clock()
         self._idle: asyncio.Task | None = None
+        # Providers whose connection stays open while voice is on (``_keep_connected``), not closed when idle.
+        self.keep_open: frozenset[str] = frozenset()
+        self._keeper: asyncio.Task | None = None
+        self._behind = False  # the input queue overflowed since the pump last took a frame (``_fell_behind``)
+        self._dropping: asyncio.Task | None = None
         self._lock = asyncio.Lock()
         self._detector = detector or FloorDetector()
         # Built when voice is first wanted (the switch, or audio), not with the bridge: voice off loads no model.
@@ -513,6 +523,10 @@ class LiveVoice:
         else:
             self._say_state()
             self._emit(Event("voice_ready"))
+        if self.provider in self.keep_open:
+            if self._keeper is not None:
+                self._keeper.cancel()
+            self._keeper = asyncio.get_running_loop().create_task(self._keep_connected(self._on_epoch))
 
     def _loaded(self, epoch: int) -> None:
         if not self.on or epoch != self._on_epoch:
@@ -542,12 +556,28 @@ class LiveVoice:
             self._input = asyncio.create_task(self._pump())
             self._emit(Event("voice_listening"))
         if self._frames.full():
-            # Never splice a delayed fragment into a later instruction.
-            self._hands.pause()
-            self._input.cancel()
-            self._input = asyncio.create_task(self.turn_off("Voice input fell behind. Try again."))
+            self._fell_behind()
             return
         self._frames.put_nowait(pcm)
+
+    def _fell_behind(self) -> None:
+        """The input queue is full: the pump is stuck, in practice on a send to a slow line. Voice stays on. Never
+        splice a delayed fragment into a later instruction: the queued audio goes, the sentence being said is withheld
+        (none of it reaches the model now), and its connection goes too, which frees the pump; a kept-open one is
+        reopened between sentences. The task is held, as a missed "stop" may be in what went."""
+        while not self._frames.empty():
+            self._frames.get_nowait()
+        turn = self._turn
+        if turn is not None and not turn.spoken:
+            turn.withheld = True
+        self._hands.pause()
+        if self._behind:
+            return
+        self._behind = True
+        self._mark("live_input_behind", turn=turn.n if turn is not None else 0, connected=self._backend is not None)
+        self._say_state(SLOW_NETWORK)
+        if self._backend is not None:
+            self._dropping = asyncio.create_task(self._close())
 
     async def _pump(self) -> None:
         try:
@@ -555,7 +585,9 @@ class LiveVoice:
                 await self._preview()
                 return
             while self.on:
-                await self.listen(await self._frames.get())
+                pcm = await self._frames.get()
+                self._behind = False
+                await self.listen(pcm)
         except Exception as error:
             log.warning("Voice input stopped: %s", type(error).__name__)
             self._hands.pause()
@@ -743,10 +775,11 @@ class LiveVoice:
         self._preview_words = ""
         self._preview_spotting = False
         connection = self._connecting if self.provider == "gpt-live" else None
-        for task in (self._input, self._connecting, self._waiting):
+        for task in (self._input, self._connecting, self._waiting, self._keeper):
             if task is not None and task is not asyncio.current_task():
                 task.cancel()
-        self._input = self._connecting = self._waiting = None
+        self._input = self._connecting = self._waiting = self._keeper = None
+        self._mark("live_turned_off", reason=reason[:120])
         self._frames = asyncio.Queue(maxsize=50)
         if self._new_detector is not None:
             self._detector = FloorDetector()  # discard prior PCM and VAD state across privacy boundaries
@@ -1211,7 +1244,54 @@ class LiveVoice:
             self._idle.cancel()
         self._idle = None
 
+    async def _keep_connected(self, epoch: int) -> None:
+        """Voice on with a ``keep_open`` provider: its connection stays open, idle or not. One that drops after
+        ``STEADY_S`` is reopened at once, one that fails or drops sooner after a growing wait (up to
+        ``RECONNECT_MAX_S``); both only between sentences: a sentence being said opens its own. A connection near the
+        server's session limit (the backend's ``renew_after_s``) is replaced while no sentence is open or owed."""
+        loop = asyncio.get_running_loop()
+        watched, opened, pinged, delay = None, 0.0, 0.0, 0.0
+        while self.on and epoch == self._on_epoch:
+            backend = self._backend
+            if backend is not None:
+                if backend is not watched:
+                    watched, opened, pinged = backend, loop.time(), loop.time()
+                idle = self._turn is None and not self._pending
+                renew = getattr(backend, "renew_after_s", None)
+                if renew is not None and loop.time() - opened >= renew and idle:
+                    self._mark("live_renew", after_s=round(loop.time() - opened))
+                    await self._close()
+                    delay = 0.0
+                    continue
+                every = getattr(backend, "keep_alive_s", None)
+                if every is not None and not idle:
+                    pinged = loop.time()  # a sentence and its reply keep the session alive themselves
+                elif every is not None and loop.time() - pinged >= every:
+                    pinged = loop.time()
+                    await self._send(backend.keep_alive)  # a failure closes it: reopened on the next tick
+            else:
+                if watched is not None:
+                    steady = loop.time() - opened >= STEADY_S
+                    delay = 0.0 if steady else min(max(1.0, 2 * delay), RECONNECT_MAX_S)
+                    watched = None
+                busy = self._turn is not None or (self._connecting is not None and not self._connecting.done())
+                if not busy:
+                    if delay:
+                        await asyncio.sleep(delay)
+                        if not (self.on and epoch == self._on_epoch) or self._backend is not None or self._turn is not None:
+                            continue
+                    self._mark("live_reconnect", after_s=delay)
+                    await self._connect()
+                    if self._backend is None:
+                        delay = min(max(1.0, 2 * delay), RECONNECT_MAX_S)
+                    continue
+            await asyncio.sleep(KEEP_TICK_S)
+        if not self.on and epoch == self._on_epoch and self._backend is not None:
+            await self._close()  # voice went off without turn_off (the local recognizer failed to load)
+
     async def _close_when_idle(self) -> None:
+        if self.provider in self.keep_open:
+            return  # kept open while voice is on (``_keep_connected``)
         while self._backend is not None:
             left = self._idle_close_s - (self._clock() - self._last_speech)
             if left <= 0 and self._turn is None:  # no turn open: a reply that never came timed out already
