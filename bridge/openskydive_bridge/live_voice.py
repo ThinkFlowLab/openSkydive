@@ -336,6 +336,7 @@ class _Turn:
     picture_of_task: bool = False  # it was taken under the task's switch (else the no-task one): sent only under it
     framed: bool = False  # its picture went to the model (at most one a sentence)
     question: str = ""  # the id of the question on screen when it began (``VoiceHands.question``): the only one it answers
+    paused_at_start: bool = False  # the task was paused when it began: only then can a stop in it end the task
 
 
 class Ledger:
@@ -514,7 +515,8 @@ class LiveVoice:
         self._started_by: tuple[int, float, str, int] | None = None  # (turn, its end, the user's words, task epoch)
         self._last_end: tuple[int, float] | None = None  # the last sentence's (n, end), for the next one to join
         self._incomplete: set[int] = set()  # sentences the ear said were cut off mid-request (``complete`` false)
-        self._rest_on_start: tuple[str, str] | None = None  # (a request on its way, its whole words once it begins)
+        self._rest_on_start: tuple[str, str, float] | None = None  # (a request on its way, its whole words, when)
+        self._rest_task: asyncio.Task | None = None  # that steer, once the task began
         # A request on its way to start when the user said pause or stop: its task is held the moment it begins
         # (``held_at_start``), or ends as stopped (a stop said), as (its words, when, PAUSE or STOP).
         self._hold_start: tuple[str, float, str] | None = None
@@ -989,6 +991,7 @@ class LiveVoice:
         elif kind == STOP and self._hold_start is not None:  # the transcript confirms the stop held here
             self._hold_start = (*self._hold_start[:2], STOP)
         self._started_at = None
+        self._rest_on_start = None
         if self._queued:
             for text in self._queued:
                 self._emit(Event("voice_intent", {"intent": START_TASK, "text": text, "heard": text, "done": False,
@@ -1002,8 +1005,8 @@ class LiveVoice:
         within ``START_WAIT_S`` of the words: a task the user starts themselves is theirs."""
         self._began_words = request.strip()  # which task runs: the rest of a sentence goes only to the one it began
         rest, self._rest_on_start = self._rest_on_start, None
-        if rest is not None and rest[0].strip() == request.strip():
-            asyncio.get_running_loop().create_task(self._steer_rest(rest[1]))
+        if rest is not None and rest[0].strip() == request.strip() and self._clock() - rest[2] < START_WAIT_S:
+            self._rest_task = asyncio.get_running_loop().create_task(self._rest_at_start(rest[1]))
         hold, self._hold_start = self._hold_start, None
         if hold is None or request.strip() != hold[0].strip() or self._clock() - hold[1] >= START_WAIT_S:
             return None
@@ -1101,7 +1104,9 @@ class LiveVoice:
         last = self._last_end
         if last is not None and last[0] == turn.n - 1 and turn.began - last[1] <= JOIN_GAP_S:
             turn.after = last
-        turn.held = self._hands.soft_hold()  # first, before anything is connected or sent
+        h = self._hands
+        turn.paused_at_start = h.running() and (h.paused() or h.paused_by_other())  # before its own hold
+        turn.held = h.soft_hold()  # first, before anything is connected or sent
         asked = self._hands.question() if self.answers else None
         turn.question = asked[0] if asked else ""
         spotter = self._ready_spotter()
@@ -1922,7 +1927,7 @@ class LiveVoice:
         asked = h.question()
         return vd.State(running=h.running(), voice_paused=h.paused(), other_paused=h.paused_by_other(),
                         card=bool(turn.question) and asked is not None and asked[0] == turn.question,
-                        queued=bool(self._queued))
+                        queued=bool(self._queued), paused_at_start=turn.paused_at_start)
 
     async def _ear_decides(self, turn: _Turn, event: LiveEvent) -> None:
         """A call with no words to run (stop, pause, resume, cancel_queued, ack, question, chat, unclear), decided by
@@ -2024,8 +2029,8 @@ class LiveVoice:
         await self._decide(turn, " ".join(turn.heard), source="transcript")
         heard = " ".join(turn.heard).strip()
         kind = None if turn.intent is None else turn.intent.get("kind")
-        if (not turn.done and heard and (kind in ("unclear", "chat") if turn.intent is not None
-                                         else not turn.intents)):
+        if (not turn.done and heard and PAUSE not in turn.intents and not vd.hold(heard)
+                and (kind in ("unclear", "chat") if turn.intent is not None else not turn.intents)):
             await self._join(turn, heard)  # the rest of a request still in flight, whatever the ear made of it alone
         if turn.heard and turn.task_epoch == self._task_epoch:  # an ended task's words are not told again
             self._lines.append(" ".join(turn.heard))
@@ -2114,18 +2119,34 @@ class LiveVoice:
             self._deferred[i] = (first_n, epoch, words, whole(said, heard))  # decided as this sentence ends
         elif target == "starting":
             words = whole(self._started_by[2], heard)
-            self._rest_on_start = (self._started_words, words)
+            self._rest_on_start = (self._started_words, words, self._clock())
         else:
             words = whole(self._started_by[2], heard)
-            await self._steer_rest(words)
+            if not await self._steer_rest(words):  # not taken: the task must not go on with half of it (P0)
+                turn.joined = True
+                self._mark("live_joined", turn=turn.n, to=n, target=target, taken=False)
+                return True
         turn.joined = turn.handled = True
         self._mark("live_joined", turn=turn.n, to=n, target=target, gap_ms=round((turn.began - turn.after[1]) * 1000))
         return True
 
-    async def _steer_rest(self, words: str) -> None:
-        """The whole of a request a breath split, to the task its first half began."""
+    async def _steer_rest(self, words: str) -> bool:
+        """The whole of a request a breath split, to the task its first half began. Whether it took it; if not, the
+        task is paused (P0: never on with half the request)."""
         done, note, _ = await self._apply(STEER, "", words, words, words)
         self._emit(Event("voice_intent", {"intent": STEER, "text": words, "heard": words, "done": done, "note": note}))
+        if not done and self._hands.running() and not self._hands.paused():
+            self._hands.pause()
+            self._say_state("paused")
+        return done
+
+    async def _rest_at_start(self, words: str) -> None:
+        try:
+            await self._steer_rest(words)
+        except Exception as error:  # never unseen: the task is paused instead
+            self._mark("live_join_failed", error=type(error).__name__)
+            if self._hands.running():
+                self._hands.pause()
 
     def _handled(self, turn: "_Turn") -> bool:
         """The one release rule (a customer's requirement, 2026-12-21): a sentence said while a task ran lets it go on

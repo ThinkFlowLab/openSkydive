@@ -6,8 +6,8 @@ from openskydive_bridge.voice_decide import (ANSWER, ASK_WHICH, CANCEL_QUEUED, D
 
 IDLE = State()
 RUNNING = State(running=True)
-VOICE_PAUSED = State(running=True, voice_paused=True)
-HANDS_PAUSED = State(running=True, other_paused=True)
+VOICE_PAUSED = State(running=True, voice_paused=True, paused_at_start=True)
+HANDS_PAUSED = State(running=True, other_paused=True, paused_at_start=True)
 CARD = State(running=True, card=True)
 
 
@@ -69,3 +69,13 @@ def test_grounded_is_whether_the_quoted_words_were_said(evidence, transcript, ok
 ])
 def test_the_table(heard, state, action):
     assert decide(heard, state)[0] == action
+
+
+# Review of steps 2-6: an exit needs the task paused when the sentence began; an ack needs its words said.
+def test_a_stop_said_while_the_task_ran_is_a_pause_though_it_paused_meanwhile():
+    paused_since = State(running=True, voice_paused=True, paused_at_start=False)
+    assert decide(said("stop", "不做了"), paused_since)[0] == PAUSE
+
+
+def test_an_ack_the_user_did_not_say_is_the_default():
+    assert decide(said("ack", "改成发给李四", evidence="嗯"), RUNNING)[0] == DEFAULT

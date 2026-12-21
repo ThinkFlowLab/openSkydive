@@ -3,6 +3,8 @@
 user's words, whatever the ear made of the second half alone. Repro of the v8.2 run (runs/20261221-171423-...): turn 4
 (66.99-69.89 s) was spoken over by turn 5 (70.58-73.41 s, a digit sum), which was judged alone and lost; turn 4 then
 started alone."""
+import asyncio
+
 import pytest
 
 from openskydive_bridge import live_voice
@@ -34,12 +36,12 @@ async def end(app, clock, at, heard):
     await app.live.speech_end()
 
 
-async def v82(app, clock, second_reply, gap_to=70.58, first=None):
+async def v82(app, clock, second_reply, gap_to=70.58, first=None, rest=REST):
     await start(app, clock, 66.99)
     await end(app, clock, 69.89, FIRST)
     await start(app, clock, gap_to)  # turn 5 begins before turn 4's reply
     await app.backend.says(first or cut(), LiveEvent("turn_done"))  # turn 4's reply: it waits for turn 5
-    await end(app, clock, gap_to + 2.83, REST)
+    await end(app, clock, gap_to + 2.83, rest)
     await app.backend.says(*second_reply, LiveEvent("turn_done"))
 
 
@@ -120,4 +122,52 @@ async def test_the_rest_said_while_a_request_is_on_its_way_goes_to_it_when_it_be
             break
         await __import__("asyncio").sleep(0.01)
     assert [e.fields["text"] for e in app.of("voice_steer")] == [FIRST + REST]
+    await app.session.close()
+
+
+# --- review of steps 2-6 -----------------------------------------------------------------------------------------
+class Refuses(Steerable):
+    def steer(self, text):
+        return False  # the task did not take it
+
+
+async def test_a_rest_the_running_task_did_not_take_leaves_it_paused():
+    app = App(Refuses([("Reading", "app.read()")] * 30, step_delay=SLOW))
+    clock = app.live._clock = _Clock()
+    await app.voice_on()
+    await start(app, clock, 10.0)
+    await end(app, clock, 12.0, FIRST)
+    await app.backend.says(cut(), LiveEvent("turn_done"))
+    await app.send("start", task="t1", text=FIRST, mode="act")
+    await start(app, clock, 12.7)
+    await end(app, clock, 14.0, REST)
+    await app.backend.says(ear("change", REST), LiveEvent("turn_done"))
+    assert app.session._arbiter.holder == "voice"  # never on with half the request (P0)
+    await app.session.close()
+
+
+async def test_a_rest_waiting_for_a_start_that_never_comes_is_forgotten():
+    app = App()
+    clock = app.live._clock = _Clock()
+    await app.voice_on()
+    await start(app, clock, 10.0)
+    await end(app, clock, 12.0, FIRST)
+    await app.backend.says(cut(), LiveEvent("turn_done"))
+    await start(app, clock, 12.7)
+    await end(app, clock, 14.0, REST)
+    await app.backend.says(ear("request", REST), LiveEvent("turn_done"))
+    assert app.live._rest_on_start is not None
+    clock.now += 60  # it never began; much later the user starts the same words themselves
+    await app.send("start", task="t1", text=FIRST, mode="act")
+    await asyncio.sleep(0.05)
+    assert not [e for e in app.of("voice_intent") if e.fields["intent"] == "steer"]
+    await app.session.close()
+
+
+async def test_a_hold_word_after_a_cut_off_request_is_not_joined_to_it():
+    app = App()
+    clock = app.live._clock = _Clock()
+    await app.voice_on()
+    await v82(app, clock, [ear("unclear", "等一下")], rest="等一下")
+    assert not any("等一下" in e.fields["text"] for e in app.of("voice_request"))
     await app.session.close()

@@ -61,6 +61,8 @@ class State:
     other_paused: bool = False  # paused by the user's hands or the pause button
     card: bool = False  # the question that was on screen when the sentence began is still open
     queued: bool = False  # a request waits to start
+    paused_at_start: bool | None = None  # it was paused when the sentence began (None: as now). An exit needs it:
+    # a stop said while the task ran is a pause, though a hold word paused it before the ear's call came (review)
 
 
 @dataclass(frozen=True)
@@ -103,7 +105,8 @@ def decide(heard: Heard, state: State) -> tuple[str, str]:
     if kind == "stop":  # a pause; the task ends only on an exit said while it is paused
         if not state.running:
             return NOTHING, NO_TASK
-        return (EXIT, "") if paused and proven else (PAUSE, "")
+        was_paused = paused if state.paused_at_start is None else state.paused_at_start
+        return (EXIT, "") if paused and was_paused and proven else (PAUSE, "")
     if kind in ("request", "change"):
         if not proven:
             return (DEFAULT, NOT_GROUNDED) if state.running else (NOTHING, NOT_GROUNDED)
@@ -128,7 +131,9 @@ def decide(heard: Heard, state: State) -> tuple[str, str]:
         return NOTHING, NOT_PAUSED
     if kind == "cancel_queued":
         return (CANCEL_QUEUED, "") if state.queued and proven else (NOTHING, "nothing_queued")
-    if kind == "ack":
-        return RELEASE, ""
+    if kind == "ack":  # the user's words, as for anything that lets a task go on (review: a change taken for an ack)
+        if proven:
+            return RELEASE, ""
+        return (DEFAULT, NOT_GROUNDED) if state.running else (NOTHING, NOT_GROUNDED)
     # question, chat, unclear: the ear answers aloud; a running task stays paused (P0) until the user goes on
     return (DEFAULT, kind) if state.running else (NOTHING, kind)
