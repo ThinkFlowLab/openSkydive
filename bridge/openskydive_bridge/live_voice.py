@@ -117,7 +117,7 @@ SUMMARY_LINES = 8
 CONTROL = (PAUSE, RESUME, STOP)
 # Your hands or the pause button paused the task (also while voice held it): only Resume, the user's own release,
 # lets it go (hands_off; the panel says which pause it is).
-VOICE_CANNOT_RESUME = "paused by your mouse, keyboard or the pause button: press Resume"
+VOICE_CANNOT_RESUME = "paused by the pause button: press Resume"
 # A new request said while a task runs waits (``_queued``) and starts when that task ends by itself (user's decision,
 # 2026-12-21); a failure or the cancel button drops it, and so does the ear's ``cancel_queued``.
 QUEUED = "queued: it starts when this task ends"
@@ -251,6 +251,7 @@ class VoiceHands:
     paused: Callable[[], bool] = lambda: False
     # Whether the user's hands or the pause button paused the task: voice never undoes that pause.
     paused_by_other: Callable[[], bool] = lambda: False
+    paused_by_hands: Callable[[], bool] = lambda: False
     # Whether the screen may go to the model with a sentence spoken while no task runs: the user's own switch for it,
     # every app shared, not Private mode (``voice_screen``).
     may_show_idle: Callable[[], bool] = lambda: False
@@ -1109,7 +1110,7 @@ class LiveVoice:
         if last is not None and last[0] == turn.n - 1 and turn.began - last[1] <= JOIN_GAP_S:
             turn.after = last
         h = self._hands
-        turn.paused_at_start = h.running() and (h.paused() or h.paused_by_other())  # before its own hold
+        turn.paused_at_start = h.running() and (h.paused() or h.paused_by_hands() or h.paused_by_other())  # before its hold
         turn.held = h.soft_hold()  # first, before anything is connected or sent
         asked = self._hands.question() if self.answers else None
         turn.question = asked[0] if asked else ""
@@ -1930,6 +1931,7 @@ class LiveVoice:
         h = self._hands
         asked = h.question()
         return vd.State(running=h.running(), voice_paused=h.paused(), other_paused=h.paused_by_other(),
+                        hands_paused=h.paused_by_hands(),
                         card=bool(turn.question) and asked is not None and asked[0] == turn.question,
                         queued=bool(self._queued), paused_at_start=turn.paused_at_start)
 

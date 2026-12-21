@@ -131,7 +131,9 @@ Every change to cloud voice is checked against this rule.
 - **Anything else unclear takes one default.** A sentence the ear made no call for, one whose quoted words you did not
   say, a question, chat: a running task stays paused and the bar says so ("没听清，任务已暂停，请再说一遍"). Only the ear's
   ack ("嗯", "好的") or the ear's word of no speech lets it go on. A vague change ("点它", the ear's `needs_which`) is
-  asked about. A pause your hands, the pause button or a question on screen made is never let go by voice. Clicks
+  asked about. A pause your mouse or keyboard made goes on by the ear's resume with your words, as a spoken pause does
+  (the user's decision, 2026-12-21: no wait after the touch; touch again to pause again). The pause button or a
+  question on screen is never let go by voice. Clicks
   still ask first.
 - **The rest of a request joins it.** A sentence begun within 1.5 s of the end of a request the ear heard cut off
   (`complete: false`), while that request waits, is starting or has just begun, goes with it as one request in your
@@ -233,7 +235,7 @@ answers without a gap can still confuse playback.
    **Desktop task model**, **Your model** (the default) uses the model you entered; **Qwen Omni (realtime)** is an
    opt-in alternative that needs the DashScope variables above.
 4. **Choose the mode** in the panel: **Act** (⌘1 / Ctrl+1) or **Background** (⌘2 / Ctrl+2). In Act, the app a task
-   works in comes to the front, and touching the mouse or keyboard pauses the task. In Background, the app stays
+   works in comes to the front, and touching the mouse or keyboard pauses the task: say "继续" or press ⌘P. In Background, the app stays
    where it is and your mouse and keyboard don't pause it, except during a step that takes them over (asked
    first). See [Modes](using.md#modes) and
    [Shortcuts](using.md#shortcuts).
@@ -320,8 +322,8 @@ desktop agent still uses its own model and sharing settings.
 |---|---|
 | Stop | ends the running task, only on a whole stop sentence in your words; a model's stop otherwise holds it |
 | Pause | holds the hands, as the pause button does |
-| Resume | lets go of a pause made by voice (if your mouse or keyboard was used while voice held the task, the pause is yours: the panel says so, and only Resume ends it), and only when what you said has a word for "go on" (继续, 接着, continue, go on…); never of the pause button, a pause your hands made, a stop or an open question; no grace for input around it |
-| Steer | a follow-up to the running task using the transcript after checking for conflicting numbers; the bridge hands it to the overlay (`voice_steer`), which sends it exactly as words typed while the task runs (`follow_up` with `"steer": true`): one at a time, a question held back meanwhile and withdrawn (answered no) once it is taken, kept with the task's changes for history and Retry. The hands stay held until the overlay has sent it and the agent took it; if the overlay does not send it within 3 s (another change is on its way, your hands have the desk), it was not taken, and the panel and the model are told so |
+| Resume | lets go of a pause made by voice or by your mouse or keyboard, when the ear's resume quotes words you said ("继续", "continue", "好了，你继续做吧"); never of the pause button, a stop or an open question. No grace after it: the touch that paused the task is forgiven, and any later one pauses again at once |
+| Steer | a follow-up to the running task, in your words (the transcript), whatever words the model put in its call; the bridge hands it to the overlay (`voice_steer`), which sends it exactly as words typed while the task runs (`follow_up` with `"steer": true`): one at a time, a question held back meanwhile and withdrawn (answered no) once it is taken, kept with the task's changes for history and Retry. The hands stay held until the overlay has sent it and the agent took it; if the overlay does not send it within 3 s (another change is on its way, your hands have the desk), it was not taken, and the panel and the model are told so |
 | Start a task | your words (the transcript, never the model's text) go to the overlay, which submits them at once exactly as typed text; said while a task runs, they wait and start when it ends by itself (`voice_queue`) |
 | Answer a question, allow a step | **only with Settings → Privacy → Approve confirmations by voice on** (on by default, can be turned off; Qwen, Gemini and GPT Realtime; read when you turn Cloud voice on). While a question is on screen the ear's `intent` may say kind answer (allow or deny), with your words quoted. It answers only the question that was on screen when you began speaking and is still open; the bridge hands it to the overlay (`voice_answer`), which answers it exactly as its buttons would, with their checks (the question's picture shown and seen, no new instruction on its way), or not at all; if the overlay does not answer within 2 s it was not done. Speaking while that question is open takes no "listening" hold (the run already waits at the question, and a hold would void the answer). The answer is the ear's, checked here: the words it quotes must be in the transcript ("批准粘贴", "嗯，可以" allow; "跳过" denies); otherwise nothing is answered, and the question stays open, listening, for your next sentence (or its buttons). Risky cards will also need the card's tail number (a later RFC, behind its own switch). Otherwise **no**: click on the screen |
 | Pick a choice | **no**: there is no tool for it. Click on the screen |
@@ -364,7 +366,7 @@ desktop agent still uses its own model and sharing settings.
   fan never holds the hands: a hold stops the next click (a full pause cuts the one under way), and noise would do
   that dozens of times a minute. Very loud steady noise (0-5 dB) can make it miss a short sentence. Only in tests,
   without the model, loudness against the quietest tenth of the last 3 s (the app refuses cloud voice then); other people talking nearby hold the hands like you do; they go on after the reply unless it paused or stopped them. Mouse or keyboard input while you speak
-  turns the hold into your hands' pause, which only Resume ends.
+  turns the hold into your hands' pause: say "继续" or press Resume.
 - **A hard pause is told on this machine** (`local_words.py` writes the sentence down; `voice_decide.hold` reads it).
   A short sentence with one of the seven holding words pauses at once, and the model hears nothing of it. Everything
   else goes to the model like any sentence, with the hands still held. Audio waits on this machine until the sentence
@@ -387,7 +389,8 @@ desktop agent still uses its own model and sharing settings.
 - **Qwen acts first and says no confirmation.** For anything that operates the computer it calls start_task, steer,
   pause, stop or resume at once, with nothing said before or after. It speaks only to ask which one you mean, to
   answer your question, or to give a result. It does not work out what you asked an app for ("用计算器算一下…").
-- **Hands and voice.** Mouse or keyboard input during a spoken pause turns it into your hands' pause. In Guide and Dry
+- **Hands and voice.** Mouse or keyboard input during a spoken pause turns it into your hands' pause, which "继续"
+  or Resume ends. In Guide and Dry
   run, where your hands do the work, and while a question is open, the end of a sentence just lets go.
 - **On only by your click, before a task.** The switch cannot be turned on while a task runs or in Private mode;
   choosing Private mode turns it off: the app's core tells a bridge that runs a task (`private_mode`), which turns

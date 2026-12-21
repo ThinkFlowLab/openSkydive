@@ -248,17 +248,34 @@ async def test_an_answer_call_is_dropped_even_in_reply_to_speech():
         "ignored: approving by voice is off", "ignored: unknown call"]
 
 
-# --- 3. voice resumes only what voice or the pause button held ------------------------------------------
-async def test_voice_does_not_resume_a_pause_your_hands_made():
+# --- 3. voice resumes what voice or your hands paused; never the pause button ------------------------------
+async def test_voice_resumes_a_pause_your_hands_made_with_your_words():
+    # The user's decision (2026-12-21): a pause your mouse or keyboard made goes on with a spoken "继续", as a "停"
+    # pause does: the ear's resume, its words in the transcript. No wait after the touch: touch again to pause again.
     app = App()
     await app.voice_on()
     await app.start()
     assert app.session._arbiter.signal(user_input("Paused: you used the mouse or keyboard"))
     await app.speak("go on")
     await app.backend.says(call("resume"), LiveEvent("turn_done"))
-    assert app.session._arbiter.paused
-    assert app.of("voice_intent")[0].fields["done"] is False
-    assert app.of("voice_intent")[0].fields["note"] == "paused by your mouse, keyboard or the pause button: press Resume"
+    assert app.session._arbiter.holder == "user_input"  # a call quoting no words goes on from nothing
+    await app.speak("go on")
+    await app.backend.says(LiveEvent("call", call_id="c2", name="intent", args={"kind": "resume", "evidence": "go on"}),
+                           LiveEvent("turn_done"))
+    assert not app.session._arbiter.paused
+    await app.session.close()
+
+
+async def test_voice_never_resumes_the_pause_button():
+    app = App()
+    await app.voice_on()
+    await app.start()
+    await app.send("pause", task="t1")
+    await app.speak("继续")
+    await app.backend.says(LiveEvent("call", call_id="c1", name="intent", args={"kind": "resume", "evidence": "继续"}),
+                           LiveEvent("turn_done"))
+    assert app.session._arbiter.holder == "pause_button"
+    assert app.of("voice_intent")[-1].fields["done"] is False
     await app.session.close()
 
 
@@ -493,9 +510,13 @@ class Desk:
     def __init__(self):
         self.active = False
         self.started_calls = 0
+        self.voice_resumes = 0
 
     def started(self, grace=None):
         self.started_calls += 1
+
+    def resumed_by_voice(self):
+        self.voice_resumes += 1
 
     def observe(self):
         pass
@@ -1073,7 +1094,8 @@ async def test_a_spoken_resume_gives_no_grace_and_hands_take_over_a_spoken_pause
     desk.active = False
     await app.speak("continue please")
     await app.backend.says(LiveEvent("call", call_id="c1", name="intent", args={"kind": "resume", "evidence": "continue please"}), LiveEvent("turn_done"))
-    assert app.session._arbiter.holder == "user_input"
+    assert not app.session._arbiter.paused  # your hands' pause goes on by your words too (the user's decision, 12-21)
+    assert desk.voice_resumes == 1  # the touch that paused it is forgiven; a later one pauses again at once
     await app.session.close()
 
 
@@ -1947,10 +1969,14 @@ async def test_hands_on_the_desk_during_a_voice_hold_say_which_pause_it_is_and_c
     desk.active = False
     await app.backend.says(LiveEvent("turn_done"))
     paused = [e.fields["reason"] for e in app.of("paused")]
-    assert paused[-1] == "Paused: you used the mouse or keyboard while voice held the task. Press Resume"
+    assert paused[-1] == "Paused: you used the mouse or keyboard while voice held the task. Say 继续 or press Resume"
     await app.speak("继续")
     await app.backend.says(LiveEvent("turn_done"))
-    assert app.session._arbiter.holder == "user_input"  # still yours: only Resume
+    assert app.session._arbiter.holder == "user_input"  # no call: the transcript alone never goes on
+    await app.speak("继续")
+    await app.backend.says(LiveEvent("call", call_id="c1", name="intent", args={"kind": "resume", "evidence": "继续"}),
+                           LiveEvent("turn_done"))
+    assert not app.session._arbiter.paused  # the ear's resume with the user's words: on, at once
 
 
 async def test_an_idle_kept_open_connection_is_told_it_is_still_wanted(monkeypatch):

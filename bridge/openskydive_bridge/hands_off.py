@@ -51,6 +51,12 @@ class HandsOff:
         now = self._clock()
         self._grace_until, self._chain_end = now + GRACE, now
 
+    def resumed_by_voice(self) -> None:
+        """A spoken resume (the user's decision, 2026-12-21): the input before it, which paused the task, no longer
+        counts; input after it does, at once. No grace after it: touch the desk again to pause again."""
+        now = self._clock()
+        self._grace_until, self._chain_end = now, now
+
     def observe(self) -> None:
         """Follow the input that goes on from a start; the session calls this on every look, busy or not."""
         idle = self._read()

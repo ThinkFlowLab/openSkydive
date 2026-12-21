@@ -79,3 +79,12 @@ def test_a_stop_said_while_the_task_ran_is_a_pause_though_it_paused_meanwhile():
 
 def test_an_ack_the_user_did_not_say_is_the_default():
     assert decide(said("ack", "改成发给李四", evidence="嗯"), RUNNING)[0] == DEFAULT
+
+
+
+# The user's decision (2026-12-21): a pause your hands made goes on by the ear's resume with your words.
+def test_a_hands_pause_goes_on_by_the_ears_resume_with_the_users_words():
+    hands = State(running=True, hands_paused=True, paused_at_start=True)
+    assert decide(said("resume", "继续"), hands)[0] == RESUME
+    assert decide(said("resume", "继续", evidence="go on"), hands)[0] == DEFAULT
+    assert decide(said("stop", "不做了"), hands)[0] == EXIT

@@ -58,7 +58,8 @@ class State:
 
     running: bool = False  # a task runs (paused or not)
     voice_paused: bool = False  # paused by voice: the one pause voice may undo
-    other_paused: bool = False  # paused by the user's hands or the pause button
+    other_paused: bool = False  # paused by the pause button (or anything else voice never undoes)
+    hands_paused: bool = False  # paused by the user's mouse or keyboard: voice may undo it (user's decision, 12-21)
     card: bool = False  # the question that was on screen when the sentence began is still open
     queued: bool = False  # a request waits to start
     paused_at_start: bool | None = None  # it was paused when the sentence began (None: as now). An exit needs it:
@@ -94,7 +95,7 @@ def decide(heard: Heard, state: State) -> tuple[str, str]:
     """(action, reason): the one table. The reason is a fixed code, "" when it does what was asked."""
     kind = heard.kind
     said = bool(heard.transcript.strip())
-    paused = state.voice_paused or state.other_paused
+    paused = state.voice_paused or state.hands_paused or state.other_paused
     if kind is None:  # the ear made no call
         if not said and (heard.no_speech or heard.unsent_noise):
             return RELEASE, ""
@@ -124,7 +125,7 @@ def decide(heard: Heard, state: State) -> tuple[str, str]:
     if kind == "resume":
         if state.other_paused:
             return DEFAULT, CANNOT_RESUME
-        if state.voice_paused:
+        if state.voice_paused or state.hands_paused:
             return (RESUME, "") if proven else (DEFAULT, NOT_GROUNDED)
         if state.running:
             return (RELEASE, "") if proven else (DEFAULT, NOT_GROUNDED)
