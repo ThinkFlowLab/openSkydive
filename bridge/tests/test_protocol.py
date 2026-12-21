@@ -8,7 +8,7 @@ from openskydive_bridge.redact import Redactor
 
 FIXTURES = [
     json.loads(line)
-    for line in (Path(__file__).parents[2] / "protocol" / "fixtures.jsonl").read_text().splitlines()
+    for line in (Path(__file__).parents[2] / "protocol" / "fixtures.jsonl").read_text(encoding="utf-8").splitlines()
     if line.strip()
 ]
 COMMANDS = [f for f in FIXTURES if f["dir"] == "command"]

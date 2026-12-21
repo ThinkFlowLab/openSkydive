@@ -822,7 +822,7 @@ def test_speech_waiting_in_this_process_is_measured_in_seconds():
 async def test_a_burst_of_speech_and_a_picture_never_waits_on_the_network(monkeypatch):
     # A send that waits on a slow line stalls the mic pump: 1 s of it turned voice off on 2026-12-21 ("Voice input
     # fell behind"). The hand-over burst (about 2 s of audio and a 50 KB picture, ~150 KB) must fit the write limit.
-    import websockets
+    websockets = pytest.importorskip("websockets")
 
     seen = {}
 
