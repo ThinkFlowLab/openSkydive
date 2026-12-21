@@ -29,14 +29,17 @@ def main() -> int:
     ap.add_argument("--item", choices=tuple(run_demo.ITEMS), required=True)
     ap.add_argument("--seed", default="12")
     ap.add_argument("--out", required=True)
+    ap.add_argument("--model", default=MODEL, help="another OpenRouter model through the same path")
+    ap.add_argument("--pin", default=None, help="the upstream to pin (default: anthropic for Haiku, none otherwise)")
     a = ap.parse_args()
+    pin = a.pin if a.pin is not None else ("anthropic" if a.model == MODEL else None)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=False)
     if not os.environ.get(run_demo.KEY_VARIABLE) or not (model_proxy.TEST_UPSTREAM or "").startswith("127.0.0.1:"):
         raise SystemExit("needs the relay token and DEMO_PROXY_TEST_UPSTREAM=127.0.0.1:PORT")
-    with model_proxy.S(("127.0.0.1", 0), model_proxy.handler(MODEL, "anthropic", str(out / "proxy.jsonl"))) as proxy:
+    with model_proxy.S(("127.0.0.1", 0), model_proxy.handler(a.model, pin or None, str(out / "proxy.jsonl"))) as proxy:
         threading.Thread(target=proxy.serve_forever, daemon=True).start()
-        env = run_demo.agent_env("jiuwen", MODEL, proxy.server_port, run_demo.REPO)
+        env = run_demo.agent_env("jiuwen", a.model, proxy.server_port, run_demo.REPO)
         data = out / "share"
         data.mkdir()
         for entry in Path("/usr/share").iterdir():
