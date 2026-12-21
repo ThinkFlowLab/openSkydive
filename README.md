@@ -4,6 +4,8 @@
 
 # openSkydive: the open-source alternative to OpenAI Skydive
 
+**English** · [简体中文](README.zh-CN.md)
+
 **openSkydive is a free desktop agent for macOS, Windows and Linux.** Say or type a task, and an agent clicks
 and types through your apps to do it. Use any model, including one that runs on your own computer with Ollama
 or LM Studio. Claude Code, Codex, Cursor and other MCP clients can drive it too.
@@ -34,6 +36,9 @@ https://github.com/user-attachments/assets/86c48cc8-d33d-4a9b-8b21-6c6cd51c13e8
 </p>
 
 ## Download
+
+Choose an installer below, then [try the demo or run your first task](#quick-start). Installers contain
+the latest release. For changes still on `main`, [run from source](#run-from-source).
 
 <p align="center">
   <a href="https://github.com/ThinkFlowLab/openSkydive/releases/latest/download/openSkydive-macOS.dmg"><img src="brand/download-macos.svg" width="260" alt="Download openSkydive for macOS 14 or later on Apple silicon (DMG)"></a>
@@ -160,20 +165,35 @@ To record the clips again, run `uv run scripts/demo-grid/record.py` (it needs Ch
 
 ## Quick start
 
-1. **Install** openSkydive from the [downloads](#download) and open it.
-2. **Give it what it needs.** A window asks for two things, and skips any you already have:
-   - **Permissions** (macOS only): Accessibility and Screen Recording. The window opens System Settings at the
-     right place; turn on **Jiuwen CUA**, the helper openSkydive sees and clicks through.
-   - **A model key.** The default model, `openrouter/anthropic/claude-haiku-5.5`, needs an OpenRouter key. Paste
-     it there and it goes to the system keychain. Ollama and LM Studio need no key: pick one in Settings →
-     [Models](#models).
-3. **Ask.** Press **⌥Space** (Windows and Linux: **Ctrl+Shift+Space**), then say or type a task. **Esc Esc**
-   stops it at any time.
+### Try the panel without a key
 
-Open that window again any time from the menu bar: **Permissions and key…** If something does not work,
-[check your setup](#check-your-setup).
+1. [Install openSkydive](#download) and open it. Skip permissions with **Not now**. On the key screen,
+   choose **Use Demo instead → Start**. If setup is complete, choose **Settings → Models → Use Demo**.
+   This replaces the selected model, so note its name if you want to switch back later.
+2. Press **⌥Space** on macOS or **Ctrl+Shift+Space** on Windows and Linux. You can also choose
+   **Open openSkydive** from the menu bar or system tray.
+3. Type anything and press **Run**. Demo plays four scripted export steps without calling a model or
+   clicking in your apps. Run it again and press **Esc twice** to stop it.
+
+### Run your first desktop task
+
+1. **Choose a [model](#models) first.** If setup asks for an OpenRouter key and you use another provider,
+   choose **Not now → Start**. In **Settings → Models**, replace `demo/scripted` or the default with
+   your provider and model ID. Choose **Save**. Leave **Desktop task model** on **Your model** if shown.
+2. **Check the provider name.** For example, `openai/YOUR_MODEL_ID` uses `OPENAI_API_KEY`.
+   Replace `YOUR_MODEL_ID` with a model you can access. If the key is set, skip this step. Otherwise,
+   paste the matching key in **API key** and choose **Save key**. Ollama and LM Studio need no key.
+3. **On macOS**, open **Permissions and key…** from the menu bar after leaving Demo. Enable **Accessibility**
+   and **Screen Recording** for **Jiuwen CUA**, the helper that reads and controls apps.
+4. **Open Calculator.** Bring up the panel, choose **Act**, type *Clear Calculator, multiply 12 by 7 and
+   leave the result on screen* and press **Run**. Check that Calculator shows **84**.
+
+**Dry run** previews the steps without clicking or typing. Cloud models can still receive
+[screen content](#what-leaves-your-computer) and charge for requests. [Check your setup](#check-your-setup).
 
 ### Run from source
+
+For all platforms, use a recent Node.js 22 release (22.12 or later in the 22.x line) to match CI.
 
 #### macOS
 
@@ -389,8 +409,14 @@ Shortcuts → *Show shortcuts on buttons* hides the key caps.
 
 ## Models
 
-Pick a provider and a model in Settings → Models, or set `OPENSKYDIVE_PROVIDER` and `OPENSKYDIVE_MODEL`. openSkydive reaches every
-provider through its OpenAI-compatible endpoint.
+Enter `provider/model` in **Settings → Models** and choose **Save**. Choose a model that supports tool
+calls and, for screenshots, vision. The prefix selects the service. The default
+`openrouter/anthropic/claude-haiku-5.5` uses an OpenRouter key. To use an OpenAI key directly,
+enter `openai/` followed by your model ID. For a local server, try `ollama/qwen3-vl` or
+`lmstudio/YOUR_MODEL_ID` with a model you have loaded.
+
+**Save key** stores the key in the system keychain. A matching environment variable takes priority.
+For a standalone Python bridge, set `OPENSKYDIVE_PROVIDER` and `OPENSKYDIVE_MODEL`.
 
 | Provider | Key |
 | --- | --- |
@@ -666,6 +692,26 @@ in Settings → Updates → *Check for updates*.
   - Run logs record that a sentence was heard and what was done, with text lengths, never your words.
 
 ## Check your setup
+
+| Symptom | What to try |
+| --- | --- |
+| Every task plays the same export | Replace `demo/scripted` in **Settings → Models**, save, then check permissions. For a checkout started with `--demo`, restart without that flag. |
+| The wrong provider appears after saving | On older releases, reopen **Models** and check the key name before pasting anything. OpenRouter and OpenAI use separate keys. |
+| A local model won't connect | Check the server and exact model ID. Ollama uses port `11434` by default and LM Studio uses `1234`. |
+| A task returns HTTP 413 | The request exceeded a server limit. Start a fresh task with the remaining steps or check the gateway limit. See [screenshot handling on main](docs/jiuwen-agent.md#desktop-screenshots-and-http-413). |
+
+<details>
+<summary>Which provider’s key will Save key update?</summary>
+
+Check the name under **API key** before choosing **Save key**. These examples use simulated key status.
+The model ID is a placeholder.
+
+| Reopen Models first | Matching key found |
+| --- | --- |
+| ![The model starts with openai/ but the key field still names OpenRouter](assets/appearance/models-stale-key.png) | ![Both the model and key field name OpenAI and the key is set](assets/appearance/models-openai.png) |
+| The model starts with `openai/` but the field still says `OPENROUTER_API_KEY`. Leave the field blank. | The field says `OPENAI_API_KEY`. **is set** means the app found a key. You can leave the field blank. |
+
+</details>
 
 `--doctor` prints one line per thing the agent needs, marked `ok`, `missing` or `warn`, then a numbered list
 of fixes. It prints the names of keys and where it found them, never the keys. Add `--ping` to send the chosen

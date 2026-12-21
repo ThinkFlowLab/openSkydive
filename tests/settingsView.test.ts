@@ -54,6 +54,8 @@ class FakeApi implements SettingsApi {
   }
   async keyStatus() {
     if (this.settings.model.provider === "demo") return { variable: null, found: true, demo: true };
+    if (this.settings.model.provider === "ollama") return { variable: null, found: true };
+    if (this.settings.model.provider === "openai") return { variable: "OPENAI_API_KEY", found: this.keyFound };
     return { variable: "OPENROUTER_API_KEY", found: this.keyFound };
   }
   brain: BrainStatus | Error = { available: true, missing: [], capUsd: 0.5 };
@@ -357,6 +359,92 @@ describe("desktop task model", () => {
 });
 
 describe("api key", () => {
+  it("hides the previous provider's key form during a switch and drops any unsaved key", async () => {
+    await open("models");
+    change(byLabel("API key"), "unsaved");
+    const input = byLabel<HTMLInputElement>("Model");
+    input.value = "openai/test-model";
+    input.dispatchEvent(new Event("input"));
+    expect(button("Save key").closest("[hidden]")).not.toBeNull();
+    button("Save").click();
+    expect(input.disabled).toBe(true);
+    expect(button("Save key").closest("[hidden]")).not.toBeNull();
+    await flush();
+    expect(byLabel<HTMLInputElement>("API key").value).toBe("");
+    expect(button("Save key").closest("[hidden]")).toBeNull();
+    expect(api.storedKeys).toEqual([]);
+  });
+
+  it("offers a retry without displaying the rejected key", async () => {
+    api.storeKey = async (_, value) => { throw new Error(value); };
+    await open("models");
+    change(byLabel("API key"), "do-not-echo");
+    button("Save key").click();
+    await flush();
+    expect(root.querySelector("[role=alert]")?.textContent).toContain("OPENROUTER_API_KEY");
+    expect(text()).not.toContain("do-not-echo");
+    expect(button("Save key").disabled).toBe(false);
+  });
+
+  it("never restores the old key form when the new provider lookup fails", async () => {
+    await open("models");
+    api.keyStatus = async () => { throw new Error("unavailable"); };
+    change(byLabel("Model"), "openai/test-model");
+    button("Save").click();
+    await flush();
+    expect(text()).toContain("Could not check the API key");
+    expect(text()).not.toContain("OPENROUTER_API_KEY");
+    expect(root.querySelector('input[type="password"]')).toBeNull();
+    expect(byLabel<HTMLInputElement>("Model").disabled).toBe(false);
+  });
+
+  it("saves a new key only under the newly selected provider", async () => {
+    api.keyFound = false;
+    await open("models");
+    change(byLabel("Model"), "openai/test-model");
+    button("Save").click();
+    await flush();
+    change(byLabel("API key"), "test-key");
+    button("Save key").click();
+    await flush();
+    expect(api.storedKeys).toEqual([["OPENAI_API_KEY", "test-key"]]);
+    expect(text()).not.toContain("OPENROUTER_API_KEY");
+    expect(text()).toContain("OPENAI_API_KEY is set");
+  });
+
+  it("finds an existing key when leaving Demo without asking for it again", async () => {
+    api.settings.model = { provider: "demo", model: "scripted" };
+    await open("models");
+    change(byLabel("Model"), "openai/test-model");
+    button("Save").click();
+    await flush();
+    expect(text()).toContain("OPENAI_API_KEY is set");
+    expect(text()).not.toContain("Demo is on");
+    expect(button("Use Demo").disabled).toBe(false);
+    expect(api.storedKeys).toEqual([]);
+  });
+
+  it("removes the previous provider's key field for a local model", async () => {
+    await open("models");
+    change(byLabel("Model"), "ollama/qwen3-vl");
+    button("Save").click();
+    await flush();
+    expect(text()).toContain("needs no key");
+    expect(root.querySelector('input[type="password"]')).toBeNull();
+  });
+
+  it("keeps the saved provider and its key field together if the model save fails", async () => {
+    await open("models");
+    api.rejectWith = "Could not save model";
+    change(byLabel("Model"), "openai/test-model");
+    button("Save").click();
+    await flush();
+    expect(text()).toContain("Could not save model");
+    expect(byLabel<HTMLInputElement>("Model").value).toBe("openrouter/anthropic/claude-haiku-5.5");
+    expect(text()).toContain("OPENROUTER_API_KEY is set");
+    expect(api.storedKeys).toEqual([]);
+  });
+
   it("stores a pasted key in the keychain under the provider's variable", async () => {
     api.keyFound = false;
     await open("models");
