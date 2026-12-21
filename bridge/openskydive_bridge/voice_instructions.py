@@ -49,7 +49,7 @@ def comparable(text: str) -> tuple[str, list[str]]:
 
 
 _ADDRESSED = re.compile(r"^(?:[小老][一-龥]|[一-龥]{1,3}(?:经理|老师|同事|主管|主任))"
-                        r"(?=[,、: ]|请你|麻烦你|你?帮我|你?继续|你来)")
+                        r"(?=[,、: ]|请|麻烦你|你?帮我|你?继续|你来)")
 _PROGRESS = re.compile(r"(?:现在)?(?:做到哪(?:里|一步)?了|进度怎么样了?|完成了吗|好了吗|how far along are you|what['’]s the status)")
 
 

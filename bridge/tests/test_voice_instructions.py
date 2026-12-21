@@ -131,7 +131,7 @@ async def test_a_side_conversation_cannot_resume_a_paused_task(words):
         await app.session.close()
 
 
-@pytest.mark.parametrize("words", ["小王，帮我打开计算器", "张经理，请打开报表", "这句话不是对你说的",
+@pytest.mark.parametrize("words", ["小王，帮我打开计算器", "张经理，请打开报表", "李经理请打开报表", "这句话不是对你说的",
                                   "做到哪了？", "现在进度怎么样", "我知道了", "How far along are you?"])
 async def test_side_speech_and_progress_questions_cannot_start_tasks(words):
     app = App()
