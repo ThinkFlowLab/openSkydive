@@ -100,7 +100,7 @@ def _agent(model: ScriptedModel, connection: Connection) -> JiuwenAgent:
     agent._agent = agent._build()
     agent._agent.toolkit.connection = connection
     # The scripted model's element numbers stand for a tree it read in this driver session (real_agent.STALE_IDS).
-    agent.saw("Tree: full")
+    agent.ledger.given('computer.app("Calculator").read(full=True)', "Tree: full")
     return agent
 
 
@@ -324,6 +324,7 @@ async def test_a_plan_that_proves_the_task_done_ends_it_without_another_model_ca
         model.close()
     assert answer == "Calculator shows 78."
     assert len(model.requests) == 1
+    assert agent.ledger._planned is not None  # the PlanningRail took what the reply was planned on (id_ledger)
     assert _acts(connection) == ['computer.app("Calculator").element(9).click()',
                                  'computer.app("Calculator").element(10).click()']
     # Every step and every read was put to the bridge first; the steps reached it as computer_use calls.

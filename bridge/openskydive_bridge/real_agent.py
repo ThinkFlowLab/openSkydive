@@ -6,13 +6,13 @@ wiring: every decision lives in a module that is tested without it.
 
 import asyncio
 import logging
-import re
 from typing import Any, Callable, Mapping
 
 from .agent_port import Authorize, OnEvent
 from .code_check import KNOWN, check
 from . import live_brain
 from .code_loop import Cut, Worker, limited, reset_when_held
+from .id_ledger import RENUMBERED_SAID, STALE_IDS, IdLedger, plan_app
 from .model_config import (
     ANTHROPIC_CLIENT,
     DROP_OUTDATED_THINKING,
@@ -47,22 +47,12 @@ async def _refuse(title: str, code: str, **options: Any) -> str | None:
     return NO_RUN
 
 
-# A literal element number in computer_use code: app.element(44), app.element(44, window=0).
-_ELEMENT_NUMBER = re.compile(r"\.element\(\s*\d+\s*[,)]")
-# A read's whole tree, which the first read of a window in a driver session always is: where numbers are learned.
-_TREE_WHOLE = re.compile(r"^Tree: full\b", re.M)
-
-
 class RealAgent:
     """Builds the agent on first use and keeps it for the life of the bridge."""
 
-    # A4 on the jiuwen path: a reset of the driver's worker numbers the elements anew, and the model's code carries
-    # no session mark (live_brain stamps its own), so a call that names an element number waits for a whole tree.
-    STALE_IDS = ("Not run: the driver's worker was reset (a pause, a stop or a call cut at its limit) since you last "
-                 "saw a whole tree, and it numbers the elements anew: the element numbers you have now name other "
-                 "elements. Read the window with app.read(full=True) and use only the numbers of that read.")
-    RENUMBERED_SAID = ("Element numbers from before the reset now name other elements: read the window with "
-                       "app.read(full=True) and use only its numbers.")
+    # The texts of the id ledger (id_ledger.py), which every brain's calls go through here.
+    STALE_IDS = STALE_IDS
+    RENUMBERED_SAID = RENUMBERED_SAID
 
     def __init__(self, env: Mapping[str, str]):
         self._env = env
@@ -79,11 +69,10 @@ class RealAgent:
         # reset it through ``Worker.reset``), after which the driver numbers the elements anew
         # (live_brain.SESSION_LINE). A driver connection replaced or restarted, or one that resets by itself after a
         # cancelled call, counts too (``_driver_renewed``).
-        self.session = 0
+        self.ledger = IdLedger()  # which element numbers the model may use, per driver session (id_ledger.py)
         self._toolkit = None
         self._driver: int | None = None  # the identity of the driver connection's session, as last seen
         self._self_reset = False  # whether the connection was last seen about to reset its worker by itself
-        self._seen: int | None = None  # the driver session of the latest whole tree the model was given
 
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
         self._runs += 1
@@ -248,36 +237,47 @@ class RealAgent:
             from openjiuwen.core.foundation.tool.schema import ToolOutput
 
             return ToolOutput(success=False, data={"content": live_brain.OLD_SESSION}, error=live_brain.OLD_SESSION)
-        if (planned is None and not plan_step and isinstance(code, str) and _ELEMENT_NUMBER.search(code)
-                and self._seen != self.session):
-            # The numbers are from a tree of an earlier session, or one the model has not seen (read in this code).
+        if not plan_step and isinstance(code, str) and self.ledger.stale(code):
+            # Numbers of an earlier session, or of an app the model had no read of in this one when it planned the
+            # call (a read in this same code included): run_plan's steps are checked by the plan (plan_runner).
             from openjiuwen.core.foundation.tool.schema import ToolOutput
 
-            return ToolOutput(success=False, data={"content": self.STALE_IDS}, error=self.STALE_IDS)
+            return ToolOutput(success=False, data={"content": STALE_IDS}, error=STALE_IDS)
         session = self.session
         outcome = await limited(lambda: self._worker.running(lambda: call(name, inputs)),
                                 code if isinstance(code, str) else "", getattr(self._authorize, "held", None),
                                 offers_watch=self._offers_watch, reset=self._worker.resets,
                                 plan_step=plan_step)
+        # The first result the model gets after a new driver session says so, whatever made it (a reset of the worker,
+        # a connection replaced): a brain that hands out a reply's actions one by one stops its queue there.
+        told = not plan_step and self.ledger.notice()
         if not isinstance(outcome, Cut):
             note = self._worker.cleared_note()
-            if not plan_step and session == self.session:
-                self.saw(_content(outcome))
-            return _with_note(outcome, None if note is None else f"{note} {self.RENUMBERED_SAID}")
+            if not plan_step and session == self.session and isinstance(code, str):
+                self.ledger.given(code, _content(outcome))
+            if told:
+                note = RENUMBERED_SAID if note is None else f"{note} {RENUMBERED_SAID}"
+            return _with_note(outcome, note)
         from openjiuwen.core.foundation.tool.schema import ToolOutput
 
-        note = f"{outcome.note} {self.RENUMBERED_SAID}"
+        note = f"{outcome.note} {RENUMBERED_SAID}" if told else outcome.note
         return ToolOutput(success=False, data={"content": note}, error=note)
 
-    def saw(self, text: str) -> None:
-        """What the model was given: a whole tree in it makes this driver session's element numbers its own."""
-        if _TREE_WHOLE.search(text or ""):
-            self._seen = self.session
+    @property
+    def session(self) -> int:
+        """The driver session: counted up at each reset of the worker, and when the connection is replaced."""
+        return self.ledger.session
 
-    def ids_current(self) -> bool:
-        """Whether the model's element numbers are of the driver session now (run_plan's ``Watch``)."""
+    @session.setter
+    def session(self, value: int) -> None:
+        while self.ledger.session < value:
+            self.ledger.renew()
+
+    def ids_current(self, app: object = None) -> bool:
+        """Whether the model planned on a read of this app (or of any, when None) in the driver session now
+        (run_plan's ``Watch``)."""
         self._driver_renewed()
-        return self._seen == self.session
+        return self.ledger.current(plan_app(app))
 
     def _model(self, settings: ModelSettings):
         from computer_use_agent.resilience import install_stream_retry

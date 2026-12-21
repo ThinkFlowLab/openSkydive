@@ -442,7 +442,7 @@ class Watch:
         self.pauses = 0
         self.current = True  # whether the plan's element numbers are of the driver session now
 
-    def ids_current(self):
+    def ids_current(self, app):
         return self.current
 
     def steered(self):

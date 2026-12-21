@@ -197,7 +197,7 @@ class JiuwenAgent(RealAgent):
         return with_driver_env(super()._config(), driver_env(self._env, area_possible(self._env)))
 
     def _record_plan(self, outcome) -> None:
-        self.saw(outcome.text)  # a plan's report ends with the app's tree, read after its last step
+        self.ledger.given_plan(outcome.app, outcome.text)  # its report ends with the app's tree, read after its last step
         self._run_log.mark("plan", before=outcome.before, steps=outcome.records, complete=outcome.complete,
                            finished=outcome.finished, refused=outcome.refused, cut=outcome.cut)
 
@@ -275,11 +275,11 @@ class JiuwenAgent(RealAgent):
         return Assembled(deep, toolkit, lambda: self._run_log)
 
     def _rails(self, toolkit) -> list:
-        from .jiuwen_rails import HintRail, PictureRail, SteeringRail, TimingRail
+        from .jiuwen_rails import HintRail, PictureRail, PlanningRail, SteeringRail, TimingRail
         from .jiuwen_tools import PlanRail
         from .real_agent import _list_apps_rail
 
-        return [SteeringRail(self._steering), PlanRail(self._plans), _list_apps_rail(lambda: self._refresher),
+        return [PlanningRail(self.ledger), SteeringRail(self._steering), PlanRail(self._plans), _list_apps_rail(lambda: self._refresher),
                 _authorize_rail(self._gated, lambda: self._offers_watch, offers_plan=True), HintRail(toolkit),
                 PictureRail(self.pictures), TimingRail(lambda: self._run_log)]
 

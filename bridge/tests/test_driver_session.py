@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from openskydive_bridge import code_loop, live_brain
+from openskydive_bridge.id_ledger import RENUMBERED_SAID, STALE_IDS
 from openskydive_bridge.real_agent import RESET_TOOL, RealAgent
 
 
@@ -56,10 +57,17 @@ def said(out):
     return out.error or out.data["content"]
 
 
+def read_given(agent):
+    """A whole read of app 1 given to the model in the driver session now, before its next reply (id_ledger)."""
+    agent.ledger.given('app = computer.app(1)\napp.read(view="both", full=True)', "Window 0\nTree: full\n36 button 5")
+    agent.ledger.plan()
+
+
 @pytest.mark.parametrize("cause", ["pause", "stop", "cut"])
 async def test_a_call_planned_before_a_reset_is_refused_and_one_after_it_runs(cause, monkeypatch):
     driver = Driver()
     agent, toolkit = agent_with(driver)
+    read_given(agent)
     await toolkit.call("computer_use", {"title": "1", "code": code(36, 0)})
     assert driver.ran == [code(36, 0)] and agent.session == 0
     if cause == "pause":  # what reset_when_held does at a pause between calls
@@ -76,6 +84,7 @@ async def test_a_call_planned_before_a_reset_is_refused_and_one_after_it_runs(ca
     assert driver.resets == 1 and agent.session == 1
     out = await toolkit.call("computer_use", {"title": "2", "code": code(44, 0)})
     assert said(out) == live_brain.OLD_SESSION and driver.ran == [code(36, 0)]  # not clicked
+    read_given(agent)
     await toolkit.call("computer_use", {"title": "2", "code": code(38, 1)})
     assert driver.ran[-1] == code(38, 1)
 
@@ -168,24 +177,29 @@ async def test_a_replaced_driver_connection_is_a_new_session():
     driver = Driver()
     agent, toolkit = agent_with(driver)
     toolkit.connection.session = object()
-    await toolkit.call("computer_use", {"title": "1", "code": code(36, 0)})
+    read_given(agent)
+    await toolkit.call("computer_use", {"title": "1", "code": CLICK})
     toolkit.connection = SimpleNamespace(call=driver.connection_call, session=object())  # a new driver
-    out = await toolkit.call("computer_use", {"title": "2", "code": code(44, 0)})
-    assert said(out) == live_brain.OLD_SESSION and agent.session == 1 and driver.ran == [code(36, 0)]
-    await toolkit.call("computer_use", {"title": "2", "code": code(38, 1)})
+    out = await toolkit.call("computer_use", {"title": "2", "code": CLICK})
+    assert said(out) == STALE_IDS and agent.session == 1 and driver.ran == [CLICK]
+    read_given(agent)
+    await toolkit.call("computer_use", {"title": "2", "code": CLICK})
     toolkit.connection.session = object()  # the same connection, its MCP session restarted
-    out = await toolkit.call("computer_use", {"title": "×", "code": code(46, 1)})
-    assert said(out) == live_brain.OLD_SESSION and agent.session == 2
+    out = await toolkit.call("computer_use", {"title": "×", "code": CLICK})
+    assert said(out) == STALE_IDS and agent.session == 2 and driver.ran == [CLICK, CLICK]
 
 
 async def test_a_connection_that_resets_by_itself_is_counted_once():
     # After a cancelled call jiuwen's connection resets the worker itself before the next call (_needs_reset).
     driver = Driver()
     agent, toolkit = agent_with(driver)
+    read_given(agent)
     toolkit.connection._needs_reset = True
-    out = await toolkit.call("computer_use", {"title": "2", "code": code(44, 0)})
-    assert said(out) == live_brain.OLD_SESSION and agent.session == 1
-    await toolkit.call("computer_use", {"title": "2", "code": code(38, 1)})  # still pending: not counted again
+    out = await toolkit.call("computer_use", {"title": "2", "code": CLICK})
+    assert said(out) == STALE_IDS and agent.session == 1
+    read_given(agent)
+    out = await toolkit.call("computer_use", {"title": "2", "code": CLICK})  # still pending: not counted again
+    assert said(out).startswith(RENUMBERED_SAID)  # the first result after the new session says so, once
     toolkit.connection._needs_reset = False
-    await toolkit.call("computer_use", {"title": "×", "code": code(46, 1)})
-    assert agent.session == 1 and driver.ran == [code(38, 1), code(46, 1)]
+    out = await toolkit.call("computer_use", {"title": "×", "code": CLICK})
+    assert agent.session == 1 and driver.ran == [CLICK, CLICK] and RENUMBERED_SAID not in said(out)

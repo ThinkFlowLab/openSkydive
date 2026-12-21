@@ -122,9 +122,9 @@ class Watch(Protocol):
         """How many times the run has been paused so far."""
         ...
 
-    def ids_current(self) -> bool:
-        """Whether the element numbers the model has are of the driver session now: a reset of the driver's worker
-        (a pause, a stop, a call cut at its limit) numbers the elements anew at the next read."""
+    def ids_current(self, app: Selector) -> bool:
+        """Whether the model wrote this plan on a read of its app made in the driver session now: a reset of the
+        driver's worker (a pause, a stop, a call cut at its limit) numbers the elements anew at the next read."""
         ...
 
 
@@ -135,7 +135,7 @@ class Unwatched:
     def holds(self) -> int:
         return 0
 
-    def ids_current(self) -> bool:
+    def ids_current(self, app: Selector) -> bool:
         return True
 
 
@@ -185,6 +185,7 @@ class Outcome:
     before: dict = field(default_factory=dict)  # the checks before the first step: what they found, how long
     refused: str = ""  # why the plan was not run at all, as a kind (refusal_kind), for the run log
     cut: str = ""  # why a later step was invalid, its steps from there not run, as a kind
+    app: object = None  # the plan's app, as it named it: its report's tree is a read of it (id_ledger)
 
 
 class _Stop(Exception):
@@ -261,6 +262,7 @@ class PlanRun:
             outcome = await self._ran_all(plan, lines, records)
         outcome.before = self._before
         outcome.cut = refusal_kind(plan.cut) if plan.cut else ""
+        outcome.app = plan.app
         return outcome
 
     async def _plan(self, arguments: object) -> Plan:
@@ -485,7 +487,7 @@ class PlanRun:
         if paused:
             await self._after_pause(app, holds, record)
         ids_current = getattr(self._watch, "ids_current", None)
-        if ids_current is not None and not ids_current() and any(s.element is not None for s in self._rest):
+        if ids_current is not None and not ids_current(app) and any(s.element is not None for s in self._rest):
             if not paused:  # read just now after a pause; otherwise the tree may be from before the reset
                 self._tree, self._fresh = await self._read(app), True  # the new numbers, for the report
             record["result"] = "renumbered"

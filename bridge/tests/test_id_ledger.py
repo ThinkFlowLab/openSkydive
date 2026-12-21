@@ -1,0 +1,198 @@
+"""One id ledger for every brain (id_ledger.py, kept by RealAgent): A4, a pause mid-sum after which every key was two
+buttons off, replayed on the jiuwen path and on the realtime brain's path against a driver that numbers anew."""
+import re
+import sys
+import types
+from types import SimpleNamespace
+
+import pytest
+
+from openskydive_bridge import live_brain
+from openskydive_bridge.id_ledger import RENUMBERED_SAID, STALE_IDS, IdLedger, apps_of
+from openskydive_bridge.real_agent import RealAgent
+
+from .test_live_brain import ENV, SYSTEM, TOOLS, FakeWire, result
+
+TARGET = ["1", "2", "3", "4", "×", "5", "6", "7", "8", "="]  # 1234 × 5678 =
+LABELS = ["7", "8", "9", "×", "4", "5", "6", "−", "1", "2", "3", "+", "0", ".", "="]
+READ = 'app = computer.app(1)\napp.read(view="tree", full=True)'
+APPS = "[app=1 'Calculator' (running) · 1 window 'Calculator']"
+
+
+@pytest.fixture(autouse=True)
+def tool_output(monkeypatch):
+    try:
+        import openjiuwen.core.foundation.tool.schema  # noqa: F401
+    except ModuleNotFoundError:
+        names = ["openjiuwen", "openjiuwen.core", "openjiuwen.core.foundation", "openjiuwen.core.foundation.tool",
+                 "openjiuwen.core.foundation.tool.schema"]
+        for name in names:
+            monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
+        sys.modules[names[-1]].ToolOutput = lambda **fields: SimpleNamespace(**fields)
+
+
+class RenumberingDriver:
+    """Calculator as the driver numbers it: from a session's first read, each new session two numbers further on (the
+    v5 test's shift), and a number used before any read in a session refused, as the driver does."""
+
+    def __init__(self):
+        self.session, self.read, self.pressed, self.resets = 0, False, [], 0
+
+    def number(self, label):
+        return 10 + LABELS.index(label) + 2 * self.session
+
+    def tree(self):
+        return 'Window 0, App: "Calculator"\nTree: full\n' + "\n".join(
+            f"\t{self.number(label)} button {label}" for label in LABELS)
+
+    async def call(self, name, inputs):
+        code, out = inputs["code"], []
+        if "list_apps" in code:
+            return SimpleNamespace(data={"content": APPS}, error=None, success=True)
+        for line in code.splitlines():
+            clicked = re.search(r"\.element\((\d+)\)\.click\(\)", line)
+            if clicked:
+                if not self.read:
+                    error = "ComputerUseError: element reference was not observed in this application"
+                    return SimpleNamespace(data={"content": error}, error=error, success=False)
+                i = int(clicked.group(1)) - 10 - 2 * self.session
+                self.pressed.append(LABELS[i] if 0 <= i < len(LABELS) else "?")
+                out.append(f"Action [dispatched]: #1 Window 0 / Element {clicked.group(1)} / click.")
+            elif ".read(" in line:
+                self.read = True
+                out.append(self.tree())
+        return SimpleNamespace(data={"content": "\n".join(out)}, error=None, success=True)
+
+    async def connection_call(self, name, inputs):
+        self.session, self.read, self.resets = self.session + 1, False, self.resets + 1
+        return SimpleNamespace(isError=False)
+
+
+def agent_with(driver):
+    agent = RealAgent({})
+    toolkit = SimpleNamespace(call=driver.call, connection=SimpleNamespace(call=driver.connection_call))
+    agent._refresh_apps(toolkit)
+    return agent, toolkit
+
+
+def said(out):
+    return out.error or out.data["content"]
+
+
+def numbers(text):
+    return {label: int(n) for n, label in re.findall(r"(\d+) button (\S+)", text)}
+
+
+def click(n):
+    return f"app = computer.app(1)\napp.element({n}).click()"
+
+
+# ---- the ledger ------------------------------------------------------------------------------------------------------
+
+def test_a_read_by_number_and_a_click_by_name_are_the_same_app_until_the_session_ends():
+    ledger = IdLedger()
+    assert apps_of('a = computer.app(1)\nb = computer.app("Notes")') == {("n", 1), ("s", "notes")}
+    ledger.given(READ, 'Window 0, App: "Calculator"\nTree: full\n10 button 7')
+    ledger.plan()
+    assert not ledger.stale('computer.app("calculator").element(10).click()')
+    assert ledger.stale('computer.app("Notes").element(10).click()')  # another app: none of its reads was given
+    ledger.renew()
+    ledger.plan()
+    assert ledger.stale(click(10)) and ledger.notice() and not ledger.notice()
+
+
+def test_a_read_given_after_the_model_call_does_not_count_for_that_reply():
+    ledger = IdLedger()
+    ledger.plan()  # the reply [read, click] is planned on no read of the app
+    ledger.given(READ, "Window 0\nTree: full\n10 button 7")
+    assert ledger.stale(click(10))
+    ledger.plan()  # the next reply is written on it
+    assert not ledger.stale(click(10))
+
+
+def test_a_failed_or_partial_read_does_not_count():
+    ledger = IdLedger()
+    ledger.given(READ.replace(", full=True", ""), "Window 0\nTree: diff\n~10 button 7")
+    ledger.given(READ, "ComputerUseError: no window")
+    ledger.plan()
+    assert ledger.stale(click(10))
+    assert not ledger.stale("app = computer.app(1)\napp.press_key(\"7\")")  # no element number: nothing to check
+
+
+# ---- A4 on the jiuwen path (the model writes code; openJiuwen runs a reply's calls in order) --------------------------
+
+async def reply(agent, toolkit, *codes, pause_after=None):
+    """One model reply: planned at its model call (the PlanningRail), its calls run in order."""
+    agent.ledger.plan()
+    outs = []
+    for i, code in enumerate(codes):
+        outs.append(said(await toolkit.call("computer_use", {"title": "t", "code": code})))
+        if pause_after == i:
+            await agent._worker.clear()  # what reset_when_held does at a pause between calls
+    return outs
+
+
+async def test_a4_on_the_jiuwen_path_no_key_is_pressed_by_a_number_of_the_session_before_a_pause():
+    driver = RenumberingDriver()
+    agent, toolkit = agent_with(driver)
+    tree = numbers((await reply(agent, toolkit, READ))[0])
+    outs = await reply(agent, toolkit, *[click(tree[k]) for k in TARGET], pause_after=1)
+    assert driver.pressed == ["1", "2"] and all(out == STALE_IDS for out in outs[2:])
+    # A read and the clicks in one reply: the numbers were written before that read, on the old tree.
+    outs = await reply(agent, toolkit, READ, *[click(tree[k]) for k in TARGET[2:]])
+    assert RENUMBERED_SAID in outs[0] and all(out == STALE_IDS for out in outs[1:])
+    assert driver.pressed == ["1", "2"]
+    tree = numbers(outs[0])
+    await reply(agent, toolkit, *[click(tree[k]) for k in TARGET[2:]])
+    assert driver.pressed == TARGET and driver.resets == 1
+
+
+# ---- A4 on the realtime brain's path (the brain hands out a reply's actions one per ask) ------------------------------
+
+class CalculatorModel(FakeWire):
+    """The model behind the brain: it presses the remaining keys by the numbers of the latest tree it was given, as a
+    model does (stale ones too), and looks first when it has no tree or was told its numbers did not hold."""
+
+    def __init__(self, driver):
+        super().__init__([])
+        self.driver, self.n = driver, 0
+
+    async def reply(self, region, timeout):
+        self.sent.append(("reply",))
+        self.n += 1
+        given = [s[-1] for s in self.sent if s[0] in ("text", "output")]
+        trees = [numbers(t) for t in given if "Tree: full" in t]
+        last = next((i for i in range(len(self.sent) - 2, -1, -1) if self.sent[i] == ("reply",)), -1)
+        since = " ".join(str(s[-1]) for s in self.sent[last + 1:] if s[0] in ("text", "output"))
+        left = TARGET[len(self.driver.pressed):]
+        if not left:
+            calls = [{"id": f"m{self.n}", "name": "finish", "args": {"answer": "7006652"}}]
+        elif not trees or "Not run" in since or RENUMBERED_SAID in since:
+            calls = [{"id": f"m{self.n}", "name": "look", "args": {"app": 1}}]
+        else:
+            calls = [{"id": f"m{self.n}_{i}", "name": "click", "args": {"app": 1, "title": f"Press {k}",
+                                                                       "element": trees[-1][k]}}
+                     for i, k in enumerate(left)]
+        return live_brain.Reply(calls=calls, usd=0.001, input_tokens=1000)
+
+
+async def test_a4_on_the_brain_path_no_key_is_pressed_by_a_number_of_the_session_before_a_pause():
+    driver = RenumberingDriver()
+    agent, toolkit = agent_with(driver)
+    model = CalculatorModel(driver)
+    brain = live_brain.LiveBrain(ENV, wire=lambda: model)
+    brain.session = lambda: agent.session  # as jiuwen_agent wires it
+    history = [SYSTEM, {"role": "user", "content": "1234 × 5678"}]
+    paused = False
+    for _ in range(40):
+        agent.ledger.plan()  # each ask is a model call of the agent: the PlanningRail's part
+        answer = await brain.ask(history, TOOLS)
+        if not answer.calls:
+            break
+        call = answer.calls[0]
+        history += result(call["id"], said(await toolkit.call("computer_use", call["args"])))
+        if not paused and len(driver.pressed) >= 2:
+            paused = True
+            await agent._worker.clear()  # a pause mid-sum, between two of the brain's calls
+    assert answer.text == "7006652"
+    assert driver.pressed == TARGET and driver.resets == 1  # no key was pressed by a number of session 0 in session 1

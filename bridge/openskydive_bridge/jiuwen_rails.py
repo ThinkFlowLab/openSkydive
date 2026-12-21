@@ -47,6 +47,18 @@ class HintRail(AgentRail):
             self.compacted_turns += 1
 
 
+class PlanningRail(AgentRail):
+    """Each model call starts what its reply's calls are planned on (id_ledger.IdLedger.plan): the reads given to the
+    model so far, in the driver session then. openJiuwen runs a reply's calls after it, in order."""
+
+    def __init__(self, ledger):
+        super().__init__()
+        self._ledger = ledger
+
+    async def before_model_call(self, ctx):
+        self._ledger.plan()
+
+
 class TimingRail(AgentRail):
     """Each model call and tool call of a run, timed into the run log; names and times only, no content.
 
