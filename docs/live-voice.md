@@ -297,3 +297,27 @@ say -v Tingting -o build/first.wav --data-format=LEI16@16000 '请用一句话告
 say -v Tingting -o build/change.wav --data-format=LEI16@16000 '请改成读取第二行。'
 (cd src-tauri && cargo test --lib duplex_native_replay -- --ignored --nocapture)
 ```
+
+## Windows device replay
+
+Two ignored tests run the real Windows device (`src-tauri/src/voice/windows.rs`) against the real bridge
+process, on Windows only. The first needs Qwen settings in the environment and spends a little credit; the
+second opens the real default audio endpoints; it needs the same settings to turn Cloud voice on but
+makes no model call.
+
+- `windows_device_with_a_recording_reaches_qwen_and_cuts`: `OPENSKYDIVE_VOICE_WAV` is a 16 kHz mono recording
+  that asks for a task, waits, then asks a question. When the spoken answer arrives, the device's next frames
+  carry `OPENSKYDIVE_QA_BARGE_WAV` (for example "等一下"). It checks the request, the reply audio taken by the
+  device, and the cut.
+- `windows_device_failure_reaches_the_bridge_with_its_reason`: no recording. On a machine without a speaker
+  or microphone, the device's reason (for example "No speaker: no device was found.") reaches the panel.
+
+```powershell
+$env:OPENSKYDIVE_VOICE_WAV = "C:\path\to\request-then-question.wav"
+$env:OPENSKYDIVE_QA_BARGE_WAV = "C:\path\to\wait.wav"
+cd src-tauri; cargo test --release --lib windows_device_with_a_recording -- --ignored --nocapture
+Remove-Item Env:OPENSKYDIVE_VOICE_WAV
+cargo test --release --lib windows_device_failure -- --ignored --nocapture
+```
+
+A recording replaces only the microphone, so these runs do not show echo cancellation.
