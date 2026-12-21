@@ -477,6 +477,7 @@ AFTER = _after()
 # reset, which numbers the elements anew; after open, where an unchanged look left the v6 test aiming at points).
 LOOK = "app.read(view=\"both\", full=True)"
 # A read's tree as the driver gives it: whole, or only what changed since the window's last read in this session.
+_INPUTS = frozenset({"click", "type", "key", "scroll", "drag"})  # the actions that send input to an app
 _TREE_WHOLE = re.compile(r"^Tree: full\b", re.M)
 STORED_TREE = ("The record's last read shows no whole tree. The whole tree of app {app}, from its latest whole read "
                "in this driver session (labels and values may have changed since; the element numbers still hold):")
@@ -916,6 +917,7 @@ class LiveBrain:
         self._failed: dict[str, str] = {}  # an action that failed (as the model wrote it) -> its error, until a picture
         self._offed = False  # whether a final answer that says the result is off was sent back once
         self._labels = ElementLabels()  # what the elements showed in the trees read, as the Authorizer keeps it
+        self._planned_in: dict[str, int | None] = {}  # a model's call id -> the driver session it was planned in
         self._relook: int | None = None  # an app whose references a driver reset made stale: listed and looked at
         # The driver session (counted up at each reset of its worker), as the agent gives it; None: not known.
         self.session: Callable[[], int] | None = None
@@ -1105,7 +1107,10 @@ class LiveBrain:
         for call in self._queue:
             for member in self._members.get(call["id"], [call["id"]]):
                 self._unrun[member] = OLD_SESSION
-        self._queue, self._handed, self._relook = [], None, None
+        # Until a whole look at that app has run in this session, the model's actions wait for one: the queued look
+        # below can be dropped (a new instruction, an apps list that failed), and the model's old numbers would then
+        # run stamped with the new session (Fable's re-check of c56156d).
+        self._queue, self._handed, self._relook = [], None, self._app_now
         self._trees.clear()
         if self._app_now is None:
             return None
@@ -1157,6 +1162,7 @@ class LiveBrain:
         self._own.add(call_id)
         self._pending[call_id] = self._names[call_id] = name
         self._args[call_id] = args
+        self._planned_in[call_id] = self._session
         if "app" in args:
             self._acting[call_id] = args["app"]
             self._app_now = args["app"]
@@ -1211,9 +1217,11 @@ class LiveBrain:
                     await self._wire.output(c["id"], "Not run.")
                 self._pending[finish[0]["id"]] = FINISH
                 return Reply(text=str(finish[0]["args"].get("answer") or reply.text).strip(), usd=reply.usd)
-            if self._relook is not None and acting and not any(c["name"] in ("apps", "look") for c in acting):
-                # The driver forgot its references: its apps and a look first, whatever the model aimed at.
-                app, self._relook = self._relook, None
+            stale = self._unlooked(acting)
+            if stale is not None:
+                # The driver forgot its references, or the model aims by numbers of an app not read whole in this
+                # driver session: its apps and a look first, whatever the model aimed at. Only that look, run, ends it.
+                app = stale
                 for c in reply.calls:
                     await self._wire.output(c["id"], RELOOKED)
                 own = [self._own_call("apps", {}), self._own_call("look", {"app": app})]
@@ -1288,11 +1296,6 @@ class LiveBrain:
                     refusals.append((c, str(why)))
                 self._note_point(c, app, calls[-1]["args"]["code"] if calls and calls[-1]["id"] == c["id"] else None)
             if not refusals and calls:
-                if any(c["name"] == "look" and self._app_of(c) == self._relook for c in group):
-                    # Only a look at that app, run, ends it: the model's own apps list alone left the next action
-                    # aiming at window references the reset made stale (a voice hold's reset, then apps, wait,
-                    # apps, wait... 37 times in one inbox run).
-                    self._relook = None
                 cut = group[-1]
                 for c in acting + finish:
                     if c in group:
@@ -1327,6 +1330,7 @@ class LiveBrain:
                     self._sequence[last_app] = sequence
                 self._quiet.update(c["id"] for c in calls[:-1])
                 calls = [stamped(c, self._session) for c in self._fuse(group, calls)]
+                self._planned_in.update({c["id"]: self._session for c in group})
                 if last_app is not None:
                     self._app_now = last_app
                 self._queue, self._handed = calls[1:], calls[0]["id"]
@@ -1558,6 +1562,12 @@ class LiveBrain:
         name = self._names.get(call_id)
         if app is not None and call_id not in self._own and self.session is None and _EXPIRED.search(text[:400]):
             self._relook = app  # without the agent's session count, the driver's words are what tell of a reset
+        if name == "look" and app is not None and app == self._relook \
+                and self._planned_in.get(call_id, self._session) == self._session \
+                and not text.lstrip().startswith(("ComputerUseError", "Not run", "Stopped", "Error")):
+            # Only a look at that app (every look reads the whole tree), run, ends the relook: not the model's apps list (a voice hold's reset,
+            # then apps, wait, apps, wait... 37 times in one inbox run), and not a look that was planned but dropped.
+            self._relook = None
         if name == "apps":
             self._windowed = {int(n) for n, _, w in _APP_LINE.findall(text) if int(w) > 0}
             self._running = {int(n): (name, re.findall(r"'([^'\n]*)'", titles))
@@ -1582,16 +1592,36 @@ class LiveBrain:
             await self._wire.output(call_id, GROUP_DONE)
         else:
             await self._wire.output(call_id, slim(text) or "(no output)")
-        self._keep_tree(app, text)
+        self._keep_tree(app, text, self._planned_in.get(call_id, self._session))
         if not quiet:  # a quiet one's pictures (the driver's, after the action) are older than the group's last
             for b64 in pictures:
                 await self._picture(b64, app, whole=not _CROP.search(text))
         return app
 
-    def _keep_tree(self, app: int | None, text: str) -> None:
-        """Keep a whole tree the model read, for a new connection (``_stored_tree``)."""
-        if app is not None and _TREE_WHOLE.search(text):
-            self._trees[(self._session, app)] = slim(text)
+    def _unlooked(self, acting: list[dict]) -> int | None:
+        """The first app an input action of the reply is aimed at, in order, that needs a look first and has none
+        before it in the reply: the app a driver reset left stale (until a look at it has run), or, with the agent's
+        session count, an app with no whole tree read in this driver session (its element numbers and window
+        references may be of the session before a reset)."""
+        looked: set[int] = set()
+        for c in acting:
+            app = self._app_of(c)
+            if app is None:
+                continue
+            if c["name"] == "look":
+                looked.add(app)
+            elif app not in looked and (
+                    (app == self._relook and c["name"] not in ("apps", "open"))  # a wait on its window expires too
+                    or (c["name"] in _INPUTS and self.session is not None and (self._session, app) not in self._trees)):
+                return app
+        return None
+
+    def _keep_tree(self, app: int | None, text: str, session: Any = "now") -> None:
+        """Keep a whole tree the model read, for a new connection (``_stored_tree``), under the driver session its look
+        was planned in: a look from before a reset whose result comes after it is not a tree of the new session."""
+        session = self._session if session == "now" else session
+        if app is not None and _TREE_WHOLE.search(text) and session == self._session:
+            self._trees[(session, app)] = slim(text)
 
     def _stored_tree(self, app: int | None, last: str) -> str | None:
         """For a new connection whose record ends on a result without a whole tree: the app's kept one (the model takes
