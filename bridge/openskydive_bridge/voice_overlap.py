@@ -46,6 +46,10 @@ def acknowledgement(text: str) -> bool:
     return _words(text) in _ACK
 
 
+def faint_audio(pcm: bytes) -> bool:
+    return all(abs(s) < 1024 for s in memoryview(pcm).cast("h"))
+
+
 class Overlap:
     """Only duck a recent, audible reply. A final word decides whether to cut it."""
 
@@ -56,6 +60,9 @@ class Overlap:
         self.until = 0.0
         self.checking = False
         self.faint = False
+        self.pending_words = False
+        self.awaiting_until = 0.0
+        self.protecting = False
         self.reply = None  # only this turn may continue sending audio, never tools
 
     def start(self, now: float, reply: int | None = None):
@@ -64,18 +71,22 @@ class Overlap:
         self.reply = reply if self.checking else None
 
     def observe(self, pcm: bytes, text: str, speech_s: float):
+        self.pending_words = not text.strip()
         # A click can trip the detector. Exempt only a blank burst <=100 ms with every
         # sample below -30 dBFS. Never use this to release a task or to discard input.
-        if self.faint and (text.strip() or speech_s > 0.1
-                           or any(abs(s) >= 1024 for s in memoryview(pcm).cast("h"))):
+        if self.faint and (text.strip() or speech_s > 0.1 or not faint_audio(pcm)):
             self.faint = False
 
     def playback(self, data: bytes, now: float) -> bytes:
         samples = memoryview(data).cast("h")
         if any(abs(s) > 128 for s in samples):
+            self.awaiting_until = 0.0
             # Providers may send several chunks in a burst. Count queued speech with one jitter
             # margin, bounded by the native player's 32 packets of at most 200 ms each.
             self.until = min(now + 6.4, max(now + 0.16, self.until) + len(data) / 48000)
         if self.checking:
-            return array("h", (s // 8 for s in samples)).tobytes()
+            # Keep the live playout clock running instead of queueing a burst for an ack.
+            # Duck 36 dB on onset, then 18 dB once a possible acknowledgement is heard.
+            divisor = 64 if self.pending_words else 8
+            return array("h", (s // divisor for s in samples)).tobytes()
         return data

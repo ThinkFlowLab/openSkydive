@@ -341,6 +341,130 @@ def test_preview_preserves_a_quick_reply_for_a_longer_pause_unless_the_speaker_c
     assert gpt.resume_playback() == b""
 
 
+@pytest.mark.parametrize("final", ["嗯嗯", "停一下"])
+async def test_preview_ducks_at_onset_without_queueing_a_second_copy(final):
+    voice, peer, events, pauses = setup()
+    voice._spotter = FakeSpotter(final, partial="")
+    try:
+        voice.feed(QUIET)
+        await until(lambda: voice._backend is not None)
+        await peer.emit(LiveEvent("audio", data=OLD))
+        for _ in range(3):
+            voice.feed(LOUD)
+        await until(lambda: len(peer.uplink) == 3)
+        for _ in range(24):
+            await peer.emit(LiveEvent("audio", data=OLD))
+        assert len(played(events)) == 25 and pauses == [1]
+        assert all(0 < int.from_bytes(b[:2], "little") <= 256 for b in played(events)[1:])
+        for _ in range(15):
+            voice.feed(QUIET)
+        await until(lambda: len(peer.uplink) == 18)
+        assert len(played(events)) == 25
+        assert [e.type for e in events].count("voice_cut") == int(final == "停一下")
+        if final == "嗯嗯":
+            await peer.emit(LiveEvent("audio", data=OLD))
+            assert played(events)[-1] == OLD
+    finally:
+        await voice.turn_off()
+
+
+@pytest.mark.parametrize("stop", ["停一下", "听一下", "stop"])
+async def test_standalone_stop_keeps_late_audio_silent_until_a_new_request(stop):
+    from openskydive_bridge.live_openai import ReplyAudio
+    from .test_gpt_live_preview import NEW, SILENT
+
+    voice, peer, events, pauses = setup()
+    gate = ReplyAudio()
+    peer.interrupt_playback = gate.cut
+    peer.resume_playback = gate.resume
+
+    async def speak(words):
+        voice._spotter = FakeSpotter(words)
+        total = len(peer.uplink) + 18
+        for frame in [LOUD] * 3 + [QUIET] * 15:
+            voice.feed(frame)
+        await until(lambda: len(peer.uplink) == total)
+
+    try:
+        voice.feed(QUIET)
+        await until(lambda: voice._backend is not None)
+        await peer.emit(LiveEvent("audio", data=gate.feed(OLD, None)))
+        await speak(stop)
+        for _ in range(6):
+            gate.feed(SILENT, None)
+        assert gate.feed(OLD, None) == b""
+        await speak("")
+        assert gate.feed(OLD, None) == b""
+        for _ in range(6):
+            gate.feed(SILENT, None)
+        await speak("停一下，改说苹果")
+        assert gate.feed(NEW, None) == NEW
+        assert played(events) == [OLD] and pauses == [1, 1, 1]
+    finally:
+        await voice.turn_off()
+
+
+@pytest.mark.parametrize("words,tail", [("只说城市名", 9), ("", 1), ("", 9), ("改成", 1)])
+async def test_reply_arriving_before_local_vad_release_keeps_its_beginning_only_with_stable_words(words, tail):
+    from openskydive_bridge.live_openai import GPTLive
+    from .test_gpt_live_preview import NEW
+
+    voice, peer, events, _ = setup()
+    gpt = GPTLive({})
+    peer.interrupt_playback = gpt.interrupt_playback
+    peer.expect_continuation = gpt.expect_continuation
+    peer.resume_playback = gpt.resume_playback
+    voice._spotter = FakeSpotter(words)
+    try:
+        voice.feed(QUIET)
+        await until(lambda: voice._backend is not None)
+        for _ in range(5):
+            voice.feed(LOUD)
+        await until(lambda: len(peer.uplink) == 5)
+        # A fresh answer overlaps 180 ms of a noisy VAD tail and the normal 300 ms release.
+        if words == "改成":
+            voice._spotter.partial = "改成上海市"
+        for n, frame in enumerate([LOUD] * tail + [QUIET] * 15, 6):
+            assert gpt._playback.feed(NEW, None) == b""
+            voice.feed(frame)
+            await until(lambda: len(peer.uplink) == n)
+        assert b"".join(played(events)) == (NEW * 24 if words == "只说城市名" else b"")
+        assert gpt.resume_playback() == b""
+    finally:
+        await voice.turn_off()
+
+
+@pytest.mark.parametrize("level,final,keep", [(520, "", True), (520, "停一下", False), (16384, "", False)])
+async def test_faint_second_onset_while_waiting_for_a_reply(level, final, keep):
+    from openskydive_bridge.live_openai import GPTLive
+    from .test_gpt_live_preview import NEW
+
+    voice, peer, events, _ = setup()
+    gpt = GPTLive({})
+    peer.interrupt_playback = gpt.interrupt_playback
+    peer.resume_playback = gpt.resume_playback
+    peer.expect_continuation = gpt.expect_continuation
+    voice._spotter = FakeSpotter("法国的首都叫什么")
+    try:
+        voice.feed(QUIET)
+        await until(lambda: voice._backend is not None)
+        for frame in [LOUD] * 3 + [QUIET] * 45:
+            voice.feed(frame)
+        await until(lambda: len(peer.uplink) == 48)
+        voice._spotter = FakeSpotter(final, partial="")
+        noise = level.to_bytes(2, "little") * 320
+        for _ in range(24):
+            voice.feed(noise)
+        await until(lambda: len(peer.uplink) == 72)
+        for n, frame in enumerate([noise] * 12 + [QUIET] * 15, 73):
+            assert gpt._playback.feed(NEW, None) == b""
+            voice.feed(frame)
+            await until(lambda: len(peer.uplink) == n)
+        assert b"".join(played(events)) == (NEW * 27 if keep else b"")
+    finally:
+        await voice.turn_off()
+
+
 async def test_long_streamed_request_updates_the_endpoint_after_handoff():
     spotter = FakeSpotter("把当前账单类别改成餐饮", partial="把当前账单类别")
     app = App(spotter=spotter, detector=SpeechDetector())

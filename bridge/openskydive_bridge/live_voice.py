@@ -69,7 +69,7 @@ from .live_port import INSTRUCTIONS, INTENTS, PAUSE, RESUME, START_TASK, STEER, 
 from .local_words import Spotter, command_of, sounds_like_a_hold
 from .protocol import Event
 from .speech_detect import BLOCK_MS, FloorDetector
-from .voice_overlap import CONTINUATION_MS, Overlap, acknowledgement, possible_ack, unfinished
+from .voice_overlap import CONTINUATION_MS, Overlap, acknowledgement, faint_audio, possible_ack, unfinished
 
 log = logging.getLogger(__name__)
 
@@ -566,11 +566,13 @@ class LiveVoice:
         self._mark("live_preview_reserved", usd=round(reserve, 4))
         self._say_state("Connecting to GPT-Live…")
         self._connecting = asyncio.create_task(self._open_preview(self._on_epoch))
+        stopped = False
         try:
             async with asyncio.timeout(PREVIEW_SECONDS):
                 while self.on:
                     pcm = await self._frames.get()
                     backend = self._backend
+                    was_voiced = self._detector.voiced_now
                     edges = self._detector.feed(pcm)
                     # Session accepts exactly one 20 ms microphone block per frame.
                     edge = edges[0] if edges else None
@@ -582,16 +584,32 @@ class LiveVoice:
                         if self._preview_spotting:
                             self._overlap.start(self._clock())
                         if not self._overlap.checking:
+                            waiting = self._preview_spotting and self._clock() < self._overlap.awaiting_until
                             self._cut_reply()
+                            self._overlap.protecting = waiting
+                    previous = self._preview_words
                     if self._preview_spotting:
                         self._preview_speech(pcm, edge)
-                    if backend and self._detector.voiced_now and not edge and not self._overlap.checking:
-                        # The user continued after a short hesitation. Drop any speculative reply prefix.
+                    stable = self._preview_spotting and bool(previous) and previous == self._preview_words
+                    if (backend and self._detector.voiced_now and not edge
+                            and not self._overlap.checking and not self._overlap.protecting
+                            and (not was_voiced or not stable)):
+                        # A new word or renewed speech invalidates a speculative reply. Repeated
+                        # cuts on a noisy tail with unchanged words would discard its first syllable.
                         backend.interrupt_playback()
                     if edge and edge.kind != "start":
+                        # The continuous track may carry another word even after a quiet gap.
+                        # A standalone stop keeps it muted through noise, but not a new request.
+                        if not self._preview_spotting:
+                            stopped = False
+                        elif self._preview_words:
+                            stopped = command_of(self._preview_words) in (PAUSE, STOP)
+                            if not stopped and not acknowledgement(self._preview_words):
+                                self._overlap.awaiting_until = self._clock() + REPLY_TIMEOUT_S
+                        self._overlap.protecting = False
                         self._preview_words = ""
                         self._preview_spotting = False
-                        first = backend.resume_playback() if backend else None
+                        first = backend.resume_playback() if backend and not stopped else None
                         self._endpoint("")
                         if first:
                             self._play_audio(first)
@@ -607,7 +625,9 @@ class LiveVoice:
         if self.provider == "gpt-live":
             set_wait = getattr(self._backend, "expect_continuation", None)
             if set_wait:
-                set_wait(longer)
+                # With local words, retain an early answer across a noisy tail without
+                # extending the actual listening deadline for a complete sentence.
+                set_wait(longer or self._overlap.protecting or (self._preview_spotting and bool(text.strip())))
 
     def _preview_speech(self, pcm, edge):
         # This decision affects playback only. The consented WebRTC microphone keeps streaming.
@@ -615,7 +635,15 @@ class LiveVoice:
             if edge and edge.kind == "start":
                 self._spotter.begin()
                 pcm = edge.preroll
-            text = self._spotter.accept(pcm)
+            partial = self._spotter.accept(pcm)
+            text = (partial if self._detector.speaking else self._spotter.finish()).strip()
+            self._preview_words = text
+            # A second faint onset before the first answer arrives must not erase its
+            # opening. Use the existing bounded lead only while no new words are heard.
+            if self._overlap.protecting and (text or not faint_audio(pcm)):
+                self._overlap.protecting = False
+                if self._backend:
+                    self._backend.interrupt_playback()
             if self._detector.speaking:
                 self._endpoint(text)
                 if not self._overlap.checking:
@@ -623,14 +651,13 @@ class LiveVoice:
                 self._overlap.observe(pcm, text, self._detector.speech_s)
                 if possible_ack(text, self._detector.speech_s):
                     return
-            else:
-                said = self._spotter.finish()
-                if not self._overlap.checking or acknowledgement(said) or (self._overlap.faint and not said.strip()):
-                    self._overlap.checking = False
-                    return
+            elif not self._overlap.checking or acknowledgement(text) or (self._overlap.faint and not text):
+                self._overlap.checking = False
+                return
         except Exception as error:
             self._mark("live_spotter_failed", error=type(error).__name__)
             self._preview_spotting = False
+            self._overlap.protecting = False
             if not self._overlap.checking:
                 return
         self._cut_reply()
