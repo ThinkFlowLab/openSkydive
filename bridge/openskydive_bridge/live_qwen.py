@@ -303,7 +303,9 @@ class QwenLive:
                 " supplied for this task, can be a change even as a statement. Use only the user's latest words."
                 " If their intent is unclear, ask instead of calling a tool."
                 if running else
-                " There is no active task. For an explicit new task call start_task."
+                " There is no active task. For an explicit new task call start_task. Asking to do something in an"
+                " app (\"用计算器算一下十二乘以十二\", \"在计算器里输入...\") is one, also right after the last task: call"
+                " start_task; do not work it out or answer it yourself."
             )
             instructions += rules + (
                 " Copy the entire spoken instruction verbatim in text, including corrections and prefixes."

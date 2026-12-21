@@ -152,7 +152,13 @@ desktop agent still uses its own model and sharing settings.
 - **Words come from you.** A task or an instruction is the transcript of what you said, never the model's text. No
   transcript, or one shorter than 4 Chinese characters (kana and hangul too) or 3 English words: nothing starts or
   changes ("Didn't catch that"); the hands stay stopped. In a mixed sentence a Latin word counts as two characters
-  ("打开 Chrome"); fillers ("uh", "嗯"), digits and punctuation count for nothing.
+  ("打开 Chrome"); fillers ("uh", "嗯"), digits and punctuation count for nothing. A task runs by itself only when the
+  model's text says the same; numbers said in words and written in digits are the same ("三加五", "3加5"), but
+  every number must match.
+- **A sentence said as a task ends is not lost.** Said while a task ran, and the task ended by itself before the
+  reply, a change or a task becomes a new task with the one it followed ("接着上一个任务（打开计算器）：算一下三加五").
+  If you stopped the task, or another one began meanwhile, nothing starts and the panel says your words were not
+  passed on.
 - **Hands and voice.** Mouse or keyboard input during a spoken pause turns it into your hands' pause. In Guide and Dry
   run, where your hands do the work, and while a question is open, the end of a sentence just lets go.
 - **On only by your click, before a task.** The switch cannot be turned on while a task runs or in Private mode;

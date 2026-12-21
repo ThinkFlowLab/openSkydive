@@ -1276,3 +1276,90 @@ async def test_device_waits_for_local_models_and_close_cancels_the_permission_re
     await asyncio.sleep(0)
     assert len(app.of("voice_ready")) == 1
     await app.session.close()
+
+
+# --- a sentence said while a task ran, answered after it ended ------------------------------------------
+class _Answers:
+    """An agent whose last model call was already under way when the user spoke: it ends when told, held or not."""
+
+    def __init__(self):
+        self.finish = asyncio.Event()
+
+    async def run(self, query, conversation_id, heard, authorize):
+        await self.finish.wait()
+        return "计算器已打开。"
+
+
+async def _ended_while_speaking(heard):
+    """A task that ends while the user says ``heard`` (real Mac, 2026-12-21: "打开计算器" was done before the reply)."""
+    agent = _Answers()
+    app = App(agent)
+    await app.voice_on()
+    await app.send("start", task="t1", text="打开计算器。", mode="act")
+    await app.speak(heard)
+    agent.finish.set()
+    for _ in range(100):
+        if not app.session._running():
+            break
+        await asyncio.sleep(0.02)
+    assert not app.session._running()
+    return app
+
+
+async def test_a_change_said_while_a_task_ended_starts_a_new_task_with_the_one_it_followed():
+    app = await _ended_while_speaking("算一下三加五")
+    await app.backend.says(call("steer", text="算一下三加五"), LiveEvent("turn_done"))
+    assert [e.fields for e in app.of("voice_request")] == [
+        {"text": "接着上一个任务（打开计算器）：算一下三加五", "heard": "算一下三加五", "submit": True}]
+    assert ("tool_result", "steer", "started") in app.backend.sent
+    assert any(m == "live_intent" and f.get("carried") == "steer" and f["intent"] == "start_task" for m, f in app.marks)
+    await app.session.close()
+
+
+async def test_a_task_asked_for_while_the_last_one_ended_starts_too():
+    app = await _ended_while_speaking("add three and five")
+    await app.backend.says(call("start_task", text="add three and five"), LiveEvent("turn_done"))
+    assert app.of("voice_request")[-1].fields["text"] == 'After the last task ("打开计算器"): add three and five'
+    await app.session.close()
+
+
+async def test_a_change_is_never_carried_into_a_task_that_began_since_and_the_user_is_told():
+    app = await _ended_while_speaking("算一下三加五")
+    await app.send("start", task="t2", text="Export this report", mode="act")  # typed meanwhile
+    await app.backend.says(call("steer", text="算一下三加五"), LiveEvent("turn_done"))
+    assert not app.of("voice_request")
+    lost = app.of("voice_intent")[-1].fields
+    assert lost["done"] is False and lost["heard"] == "算一下三加五" and "再说一遍" in lost["note"]
+    assert ("tool_result", "steer", "ignored: said while another task ran") in app.backend.sent
+    await app.session.close()
+
+
+async def test_a_stop_said_as_the_task_ended_is_not_turned_into_anything():
+    app = await _ended_while_speaking("停")
+    await app.backend.says(call("stop"), LiveEvent("turn_done"))
+    assert not app.of("voice_request") and not app.of("voice_intent")
+    await app.session.close()
+
+
+async def test_a_change_said_before_the_user_stopped_the_task_starts_nothing():
+    agent = _Answers()
+    app = App(agent)
+    await app.voice_on()
+    await app.send("start", task="t1", text="打开计算器。", mode="act")
+    await app.speak("算一下三加五")
+    await app.send("stop", task="t1")
+    await asyncio.sleep(0.01)
+    assert not app.session._running()
+    await app.backend.says(call("steer", text="算一下三加五"), LiveEvent("turn_done"))
+    assert not app.of("voice_request") and app.of("voice_intent")[-1].fields["done"] is False
+    await app.session.close()
+
+
+def test_numbers_said_in_words_and_written_in_digits_are_the_same_words():
+    # Real Qwen, 2026-12-21: heard "帮我用计算器算一下三加五", the model wrote "帮我用计算器算一下3加5": the task waited for Run.
+    assert same_words("帮我用计算器算一下3加5", "帮我用计算器算一下三加五。")
+    assert same_words("在计算器里输入123乘以4", "在计算器里输入一百二十三乘以四。")
+    assert same_words("用计算器算一下12乘以12", "用计算器算一下，十二乘以十二。")
+    assert same_words("转10000块", "转一万块")
+    assert not same_words("删除第2封邮件", "删除第三封邮件")  # another number is not the user's words
+    assert not same_words("转100块", "转一千块")

@@ -130,6 +130,12 @@ CLARIFY_HELD = "Asked which one you mean: paused. Say which, then say continue"
 DROPPED_NOT_SPOKEN = "not in reply to the user speaking"
 ONE_CALL = "one call per sentence"
 OTHER_TASK = "said while another task ran"
+# Said while a task ran, and it ended before the reply: a change to it or a task becomes a new task, with the one it
+# followed ("打开计算器" ended while "算一下三加五" was said: the sum was lost, real Mac 2026-12-21).
+FOLLOWS_ZH = "接着上一个任务（{before}）：{now}"
+FOLLOWS_EN = 'After the last task ("{before}"): {now}'
+LOST_ZH = "没有转交：你说话时任务结束了。请再说一遍"
+LOST_EN = "not passed on: the task ended while you spoke. Say it again"
 STEER_NOT_TAKEN = "not taken: the task goes on as it was"
 SPOKEN_OVER = "the user spoke again"
 NOT_CAUGHT = "Didn't catch that"
@@ -178,14 +184,51 @@ def joined(first: str, then: str) -> str:
     return f"{first}{'，' if cjk else ', '}{then.strip()}"
 
 
+def follows(before: str, now: str) -> str:
+    """A sentence said while a task ran, once it has ended, as a new task: the ended task's words go with it."""
+    before = before.strip().rstrip("。.!！?？，,;；")
+    if not before:
+        return now
+    zh = bool(_SYLLABLE.search(now))  # in the language of what the user says now
+    return (FOLLOWS_ZH if zh else FOLLOWS_EN).format(before=before[:200], now=now.strip())
+
+
 def _plain(text: str) -> str:
     return "".join(ch for ch in _normal(text) if ch.isalnum())
 
 
+_ZH_DIGITS = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+_ZH_UNITS = {"十": 10, "百": 100, "千": 1000, "万": 10000}
+_ZH_NUMBER = re.compile("[零〇一二两三四五六七八九十百千万]+")
+
+
+def _zh_number(word: str) -> str:
+    """"一百二十三" → "123", "十二" → "12", "三" → "3"; a run it cannot read stays as it is."""
+    total = section = digit = 0
+    for ch in word:
+        if ch in _ZH_DIGITS:
+            digit = _ZH_DIGITS[ch]
+        elif ch == "万":
+            total, section, digit = (total + section + digit) * 10000, 0, 0
+        else:
+            section += (digit or 1) * _ZH_UNITS[ch]
+            digit = 0
+    if len(word) > 1 and all(ch in _ZH_DIGITS for ch in word):  # read digit by digit: "一二三" → "123"
+        return "".join(str(_ZH_DIGITS[ch]) for ch in word)
+    return str(total + section + digit)
+
+
+def _digits(text: str) -> str:
+    # Numbers said in words and written in digits are the same words ("算一下三加五", "算一下3加5", 2026-12-21).
+    return _ZH_NUMBER.sub(lambda m: _zh_number(m.group()), text)
+
+
 def same_words(model_text: str, heard: str) -> bool:
-    """Whether the model's text says what the user said, punctuation, case and width aside: nearly the same, not a
-    part of it ("a" or "删" is in most sentences)."""
-    said, wrote = _plain(heard), _plain(model_text)
+    """Whether the model's text says what the user said, punctuation, case, width and Chinese numerals aside: nearly
+    the same, not a part of it ("a" or "删" is in most sentences)."""
+    said, wrote = _plain(_digits(heard)), _plain(_digits(model_text))
+    if re.findall(r"\d+", said) != re.findall(r"\d+", wrote):  # every number as said ("转100块" is not "转一千块")
+        return False
     return bool(said) and bool(wrote) and difflib.SequenceMatcher(None, said, wrote).ratio() >= SAME_WORDS_RATIO
 
 
@@ -226,6 +269,9 @@ class VoiceHands:
     progress: Callable[[], str] = lambda: ""
     # Explicit, per-session consent to negotiate a video track. Each frame also needs its own permission.
     screen_enabled: Callable[[], bool] = lambda: False
+    # The words of the task that ran last, as the user typed or said them; "" if none, or if it was stopped: a sentence
+    # said while it ran that comes after it ended by itself starts a new task with them (``follows``).
+    last_request: Callable[[], str] = lambda: ""
 
 
 @dataclass
@@ -1258,11 +1304,21 @@ class LiveVoice:
                else SPOKEN_OVER if turn.playback_only
                else ONE_CALL if turn.called
                else SPOKEN_OVER if turn is not self._turn and name not in (STOP, PAUSE) else "")
+        carried = (why == OTHER_TASK and name in TAKES_TEXT and turn is self._turn and not turn.playback_only
+                   and not turn.called and self._task_epoch == turn.task_epoch + 1 and not self._hands.running()
+                   and bool(self._hands.last_request()))  # "" after a stop: what was said then starts nothing
+        if carried:  # the task it was said in ended, and none has begun since: it is a new task now
+            why, name = "", START_TASK
         if turn is not None:
             turn.called = True
         if why:
             log.warning("Cloud voice dropped a %s call: %s", name if name in INTENTS else "tool", why)
             self._mark("live_intent_dropped", intent=name if name in INTENTS else "other", why=why)
+            if why == OTHER_TASK and name in TAKES_TEXT and turn.heard:  # the user's words were lost: they are told
+                heard = " ".join(turn.heard).strip()
+                lost = LOST_ZH if _SYLLABLE.search(heard) else LOST_EN
+                self._emit(Event("voice_intent", {"intent": name, "text": heard, "heard": heard, "done": False,
+                                                  "note": lost}))
             await self._answer(event, f"ignored: {why}")
             return
         heard = " ".join(turn.heard).strip()
@@ -1277,12 +1333,15 @@ class LiveVoice:
             vague, self._vague = self._vague, None
             if name in TAKES_TEXT and vague is not None and vague[:2] == (turn.n - 1, turn.task_epoch) and heard:
                 words = joined(vague[2], heard)  # the answer to the question goes on with what it answers
+            if carried:
+                words = follows(self._hands.last_request(), words)
             done, note, submit = await self._apply(name, model_text, heard, words)
         turn.intents.append(name)
         if done:
             turn.done.append(name)
         self._mark("live_intent", intent=name, turn=turn.n, done=done, text_len=len(model_text), heard_len=len(heard),
-                   **({"clarify": True} if question is not None else {}), **({"joined": True} if words != heard else {}))
+                   **({"clarify": True} if question is not None else {}), **({"joined": True} if words != heard else {}),
+                   **({"carried": event.name} if carried else {}))
         self._emit(Event("voice_intent", {"intent": name, "text": words if name in TAKES_TEXT else "", "heard": heard,
                                           "done": done, "note": note}))
         if name == START_TASK and done:

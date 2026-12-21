@@ -69,8 +69,9 @@ async def test_a_late_reply_from_the_last_task_does_not_steer_the_next_one():
     await app.send("start", task="t2", text="Write the summary", mode="act")
     await asyncio.sleep(0.01)
     await app.backend.says(call("steer", text="use my work email please"), LiveEvent("turn_done"))
-    assert agent.steered == []
-    assert [e.fields["intent"] for e in app.of("voice_intent")] == []
+    assert agent.steered == [] and not app.of("voice_request")
+    # Nothing is passed on; the panel says the words were lost (2026-12-21), never that anything was done.
+    assert [(e.fields["intent"], e.fields["done"]) for e in app.of("voice_intent")] == [("steer", False)]
     await app.session.close()
 
 
