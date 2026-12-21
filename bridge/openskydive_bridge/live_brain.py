@@ -906,10 +906,12 @@ class LiveBrain:
             await self._send_new(new, opening=fresh)
             self._sent = prints
             reply = await self._actions()
-        except Exception as error:  # noqa: BLE001 - only a connection the server closed is tried again, once
-            if not _closed(error):
+        except Exception as error:  # noqa: BLE001 - a closed connection or a reply that never came: tried again, once
+            if not (_closed(error) or isinstance(error, TimeoutError)):
                 raise
-            # The server ended the connection (seen once, 38 s into a reply): a new one, from a record of the task.
+            # The server ended the connection (seen once, 38 s into a reply), or no whole reply came in time (seen
+            # once, a long-expression run that then stopped): a new one, from a record of the task. Nothing of the
+            # unfinished reply was run: its calls are handed out only once it is whole.
             self._note({"retry": type(error).__name__})
             await self._open(signature)
             await self._send_new(rest, opening=True)

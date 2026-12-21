@@ -755,9 +755,10 @@ class ConnectionClosedOK(Exception):
     pass
 
 
-def test_a_connection_the_server_closes_is_opened_again_from_a_record_once():
+@pytest.mark.parametrize("failure", [ConnectionClosedOK("received 1000 (OK)"), TimeoutError()])
+def test_a_connection_the_server_closes_or_a_reply_that_never_came_is_opened_again_from_a_record_once(failure):
     pic = png(10, 10)
-    b = brain([[act(1, "look", app=1)], ConnectionClosedOK("received 1000 (OK)"), [act(2, "apps")]])
+    b = brain([[act(1, "look", app=1)], failure, [act(2, "apps")]])
     real = FakeWire.reply
 
     async def reply(self, region, timeout):
@@ -971,3 +972,24 @@ def test_a_double_click_is_one_double_click_by_element_or_at_a_point_and_in_step
     ask(b, history)
     history += result("c1", "w", pic)
     assert "click(ClickOption(count=2), at=" in ask(b, history).calls[0]["args"]["code"]
+
+
+def test_a_second_timeout_in_a_row_is_not_tried_a_third_time():
+    pic = png(10, 10)
+    b = brain([[act(1, "look", app=1)], TimeoutError(), TimeoutError(), [act(2, "apps")]])
+    real = FakeWire.reply
+
+    async def reply(self, region, timeout):
+        if self.replies and isinstance(self.replies[0], Exception):
+            raise self.replies.pop(0)
+        return await real(self, region, timeout)
+
+    FakeWire.reply = reply
+    try:
+        history = [SYSTEM, {"role": "user", "content": "Task"}]
+        ask(b, history)
+        with pytest.raises(TimeoutError):
+            ask(b, history + result("c1", "w", pic))
+    finally:
+        FakeWire.reply = real
+    assert len(FakeWire.opened) == 2
