@@ -161,6 +161,11 @@ class ElementLabels:
         return "\n".join(lines)
 
 
+def result_text(result: Any) -> str:
+    """The text of a call's or a read's result, as ``saw`` reads it (an image block's data is not text)."""
+    return _text(result)
+
+
 def _text(result: Any) -> str:
     if isinstance(result, str):
         return result

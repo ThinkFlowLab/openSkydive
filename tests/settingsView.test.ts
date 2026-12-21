@@ -12,6 +12,7 @@ const DEFAULTS: Settings = {
   confirmRisky: true,
   confirmAll: false,
   pauseOnInput: true,
+  workInBackground: false,
   privateMode: false,
   privateApp: null,
   keepHistory: true,
@@ -722,6 +723,15 @@ describe("privacy and safety", () => {
     change(pause, false);
     await flush();
     expect(api.saved.at(-1)).toMatchObject({ pauseOnInput: false });
+  });
+
+  it("brings the agent's app to the front unless you let it work in the background", async () => {
+    await open("privacy");
+    const background = byLabel<HTMLInputElement>("Work in the background (don't bring windows to the front)");
+    expect(background.checked).toBe(false);
+    change(background, true);
+    await flush();
+    expect(api.saved.at(-1)).toMatchObject({ workInBackground: true });
   });
 
   it("says that spotting risky steps is best effort", async () => {

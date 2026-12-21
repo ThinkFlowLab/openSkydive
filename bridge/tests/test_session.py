@@ -41,7 +41,7 @@ class Overlay:
 
     def __init__(
         self, agent, confirm=True, confirm_all=False, keys_timeout=1.0, hands_off=None, watch_every=0.005, scope=EveryApp(),
-        foreground=None,
+        foreground=None, show=None,
     ):
         self.events = []
         self.session = Session(
@@ -54,6 +54,7 @@ class Overlay:
             hands_off=hands_off,
             watch_every=watch_every,
             foreground=foreground,
+            show=show,
         )
 
     async def send(self, kind, **fields):
