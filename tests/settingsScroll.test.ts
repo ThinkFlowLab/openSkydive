@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 // jsdom has no layout, so this reads the stylesheet: the settings window scrolls only if its root element does.
 // `html, body { overflow: hidden }` keeps the overlay still; the body has no fixed height, so a scrolling body alone
 // grows with a long pane and nothing scrolls (Settings → Models cut off below the window, seen on a Mac).
-const css = readFileSync(resolve(__dirname, "../src/styles/glass.css"), "utf8");
+const css = readFileSync(resolve(__dirname, "../src/styles/glass.css"), "utf8").replace(/\r\n/g, "\n"); // a Windows checkout has CRLF
 
 function rule(selector: string): string {
   const escaped = selector.replace(/[[\]"]/g, "\\$&");
