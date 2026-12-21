@@ -254,6 +254,27 @@ scripts/start.sh
 The window that opens asks only for a model key. The overlay, voice and Guide mode differ a little on Linux:
 see [openSkydive on Linux](docs/linux.md).
 
+### Cloud voice: the two local speech models
+
+[Cloud voice](docs/live-voice.md) needs two small speech models on your computer. The app does not download them,
+and without them it does not turn Cloud voice on. Both are open weights:
+
+| Model | What it does | Size | Licence |
+|---|---|---|---|
+| X-ASR 160 ms streaming recognizer, Chinese and English (sherpa-onnx) | Hears short commands such as "stop" or "停" on your computer, so they act at once | about 160 MB | Apache-2.0 |
+| Silero VAD | Detects when you start and stop speaking | under 1 MB | MIT |
+
+```bash
+mkdir -p ~/.cache/openskydive/voice && cd ~/.cache/openskydive/voice
+curl -LO https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-int8-2026-06-05.tar.bz2
+tar xjf sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-int8-2026-06-05.tar.bz2 && rm sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-int8-2026-06-05.tar.bz2
+curl -L -o silero_vad.onnx https://github.com/snakers4/silero-vad/raw/master/src/silero_vad/data/silero_vad.onnx
+```
+
+To keep them elsewhere, point `OPENSKYDIVE_VOICE_MODEL` at the extracted X-ASR folder and `OPENSKYDIVE_VAD_MODEL`
+at `silero_vad.onnx`. Cloud voice also needs the key of the voice provider you choose, for example
+`GEMINI_API_KEY` for Gemini; see [Cloud voice](docs/live-voice.md#setup).
+
 ## openSkydive vs. OpenAI Skydive
 
 Both let you control your desktop by voice or text. With openSkydive you choose the system, the model and how
@@ -269,7 +290,7 @@ much the agent may do.
 | Before risky steps | Tries to ask before sending, deleting or paying. Dry run, Guide and *Ask before every click or keystroke* limit it further. | Asks before it sends a message or shares sensitive information |
 
 On macOS and Windows, the opt-in [Cloud voice](docs/live-voice.md) switch lets you interrupt a spoken reply and
-change a running task. Choose Gemini, Qwen or GPT Realtime before turning it on. Each requires the matching provider credentials and two local speech models.
+change a running task. Choose Gemini, Qwen or GPT Realtime before turning it on. Each requires the matching provider credentials and [two local speech models](#cloud-voice-the-two-local-speech-models).
 The [GPT-Live-1.2 preview](docs/live-voice.md#gpt-live-12-preview) lets you speak over replies and ask about
 your screen in a one-minute conversation. Desktop commands still go through the task bar.
 
