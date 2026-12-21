@@ -213,8 +213,8 @@ GIVEN = {"apps": "The running apps (listed for you):",
 FUSE_MOST = 4
 # A driver whose worker was reset forgets its app and window references: the brain lists the apps and looks again.
 _EXPIRED = re.compile(r"expired session|worker was reset", re.I)
-RELOOKED = ("Not run: the driver was reset (a pause, or a call that ran too long) and its app and window references expired. The apps "
-            "and a new look follow; decide from that picture what is done and what remains.")
+RELOOKED = ("Not run: the driver was reset (a pause, or a call that ran too long) and its app and window references "
+            "expired. The apps and a new look follow; decide from that picture what is done and what remains.")
 SAME_AGAIN = ("This picture is the same as the one these same actions gave before: repeating them does the same "
               "again. Do it another way (another target, an element number, fewer actions at a time). They are not "
               "run a third time before a look.")
