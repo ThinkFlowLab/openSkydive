@@ -15,6 +15,8 @@ import type { Intent, Pane } from "../core/intent";
 import { routeShortcut } from "../core/shortcutRouter";
 
 const TICK_MS = 1000;
+/** How long the pill shows what voice could not pass on. */
+export const VOICE_ALERT_MS = 4000;
 
 export interface ControllerDeps {
   transport: AgentTransport;
@@ -36,6 +38,7 @@ export class Controller {
   private closingVoice = false;
   private readonly unsubscribe: () => void;
   private readonly ticker: ReturnType<typeof setInterval>;
+  private voiceAlertTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly deps: ControllerDeps) {
     this.state = initialState(deps.preferences ?? {});
@@ -44,6 +47,7 @@ export class Controller {
       // The GPT-Live preview is for conversation only, including when a typed task is running.
       if (this.state.liveVoice.provider === "gpt-live" && (event.type === "voice_request" || event.type === "voice_steer")) return;
       this.apply(event);
+      if (event.type === "voice_alert" && this.state.voiceAlert === event.text) this.expireVoiceAlert(event.text);
       if (event.type === "voice_request") this.spoken(event.text, event.submit);
       if (event.type === "voice_steer") this.spokenSteer(event.task, event.text);
       if (event.type === "voice_answer") this.spokenAnswer(event.task, event.id, event.allow);
@@ -124,6 +128,16 @@ export class Controller {
     this.closeVoice();
     this.unsubscribe();
     clearInterval(this.ticker);
+    if (this.voiceAlertTimer !== null) clearTimeout(this.voiceAlertTimer);
+  }
+
+  /** The newest alert gets its own full time; an older timer would clear the same words early. */
+  private expireVoiceAlert(text: string): void {
+    if (this.voiceAlertTimer !== null) clearTimeout(this.voiceAlertTimer);
+    this.voiceAlertTimer = setTimeout(() => {
+      this.voiceAlertTimer = null;
+      this.apply({ type: "ui/voiceAlertExpired", text });
+    }, VOICE_ALERT_MS);
   }
 
   private apply(input: OverlayInput): void {

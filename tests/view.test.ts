@@ -2144,3 +2144,43 @@ describe("the request cloud voice queued", () => {
     expect(intents.at(-1)).toEqual({ type: "cancelVoiceQueue" });
   });
 });
+
+describe("the voice alert on the pill", () => {
+  const voiceOn: OverlayInput = { type: "live_voice", voice_provider: "qwen", on: true, connected: true, spent_usd: 0, reason: "" };
+  const words = "Didn't get that request: say it again";
+  const alert: OverlayInput = { type: "voice_alert", text: words };
+  const working: OverlayInput[] = [...started, { type: "step", task: "t1", n: 1, title: "Typing the reply", dry: false }, { type: "ui/close" }];
+
+  it("shows over the step, and still after voice_listening and live_voice, until it expires", () => {
+    const alerted = state([...working, voiceOn, alert, { type: "voice_listening" }, voiceOn]);
+    show(alerted);
+    expect(text("[data-part=pill] [data-part=title]")).toBe(words);
+    show(reduce(alerted, { type: "ui/voiceAlertExpired", text: words }));
+    expect(text("[data-part=pill] [data-part=title]")).toBe("Typing the reply");
+  });
+
+  it("keeps Resume when paused", () => {
+    show(state([...working, voiceOn, { type: "paused", task: "t1", reason: "Paused", resumable: true }, alert]));
+    expect(text("[data-part=pill] [data-part=title]")).toBe(words);
+    expect(button("Resume")).toBeDefined();
+  });
+
+  it("goes under a question's title", () => {
+    show(state([...working, voiceOn, { type: "confirm", task: "t1", id: "c1", question: "Send this reply?", allow: "Send" },
+      { type: "ui/close" }, alert]));
+    expect(text("[data-part=pill] [data-part=title]")).toBe("Send this reply?");
+    expect(text("[data-part=pill] [data-part=meta]")).toBe(words);
+    expect(button("Send")).toBeDefined();
+  });
+
+  it("gives way to a failed restore notice", () => {
+    const notice = "openSkydive could not be made clickable again: the bar may not take clicks. Restart it if it stays so.";
+    show(state([...working, voiceOn, alert, { type: "hands", task: "t1", state: "free", agreement: "a1", notice }]));
+    expect(text("[data-part=pill] [data-part=title]")).toBe(notice);
+  });
+
+  it("is not shown while cloud voice is off", () => {
+    show(state([...working, alert]));
+    expect(text("[data-part=pill] [data-part=title]")).toBe("Typing the reply");
+  });
+});

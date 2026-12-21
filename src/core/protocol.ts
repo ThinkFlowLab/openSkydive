@@ -94,7 +94,9 @@ export type AgentEvent =
    */
   | { type: "voice_answer"; task: string; id: string; allow: boolean }
   /** A request said while a task ran, waiting to start when it ends by itself: the next one, and how many wait ("" and 0: none). */
-  | { type: "voice_queue"; text: string; count: number };
+  | { type: "voice_queue"; text: string; count: number }
+  /** Voice could not pass on something the person said; the bar shows it for a few seconds. */
+  | { type: "voice_alert"; text: string };
 
 export type HandsState = "busy" | "free";
 export type SteerState = "taken" | "read" | "not_taken";
@@ -185,6 +187,7 @@ const EVENT_FIELDS: Record<EventType, Record<string, FieldKind>> = {
   voice_steer: { task: "string", text: "string" },
   voice_answer: { task: "string", id: "string", allow: "boolean" },
   voice_queue: { text: "string", count: "number" },
+  voice_alert: { text: "string" },
 };
 
 export const EVENT_TYPES = Object.keys(EVENT_FIELDS) as EventType[];

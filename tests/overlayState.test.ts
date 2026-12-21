@@ -920,3 +920,27 @@ describe("the request cloud voice queued", () => {
     expect(next.liveVoice.note).toBe('Heard "never mind that": next request cancelled');
   });
 });
+
+describe("the voice alert", () => {
+  const voiceOn: OverlayInput = { type: "live_voice", voice_provider: "qwen", on: true, connected: true, spent_usd: 0, reason: "" };
+  const alert: OverlayInput = { type: "voice_alert", text: "Didn't get that request: say it again" };
+  const started: OverlayInput[] = [{ type: "ui/open" }, { type: "ui/submit", task: "t1", text: "Export this report", at: 0 }];
+
+  it("is kept through later voice events until its own expiry clears it", () => {
+    const shown = run([...started, voiceOn, alert]);
+    expect(shown.voiceAlert).toBe("Didn't get that request: say it again");
+    const later = run([{ type: "voice_listening" }, voiceOn, { type: "step", task: "t1", n: 1, title: "Typing", dry: false }], shown);
+    expect(later.voiceAlert).toBe("Didn't get that request: say it again");
+    expect(reduce(later, { type: "ui/voiceAlertExpired", text: "Didn't get that request: say it again" }).voiceAlert).toBe("");
+  });
+
+  it("is not cleared by an older alert's expiry", () => {
+    const newer = run([...started, voiceOn, alert, { type: "voice_alert", text: "Didn't get that change: say it again" }]);
+    expect(reduce(newer, { type: "ui/voiceAlertExpired", text: "Didn't get that request: say it again" }).voiceAlert)
+      .toBe("Didn't get that change: say it again");
+  });
+
+  it("is ignored while cloud voice is off", () => {
+    expect(run([...started, alert]).voiceAlert).toBe("");
+  });
+});

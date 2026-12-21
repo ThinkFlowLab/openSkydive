@@ -62,3 +62,4 @@
 {"dir":"event","type":"voice_intent","intent":"cancel_next","text":"","heard":"那个不要了","done":true,"note":""}
 {"dir":"event","type":"voice_intent","intent":"start_task","text":"打开备忘录写下明天开会","heard":"打开备忘录写下明天开会","done":false,"note":"not started: the task before it did not finish"}
 {"dir":"command","type":"voice_queue_cancel"}
+{"dir":"event","type":"voice_alert","text":"Didn't get that request: say it again"}

@@ -192,6 +192,8 @@ export interface OverlayState {
   handsNotice: string;
   /** Cloud voice as the bridge last said it is; off until the bridge says on. */
   liveVoice: LiveVoice;
+  /** What voice could not pass on, shown on the pill for a few seconds over other voice and task lines; "" when none. */
+  voiceAlert: string;
   /** The request said while a task ran, which starts when the task ends by itself; `null` when none waits. */
   voiceNext: { text: string; count: number } | null;
   /** The model this task's run asks, as the bridge said when the run began; `null` until it says. */
@@ -240,7 +242,9 @@ export type UiAction =
   | { type: "ui/partSeen"; id: string; part: AskPart }
   | { type: "ui/guideNext" }
   | { type: "ui/setPreferences"; chosen: Chosen }
-  | { type: "ui/tick"; at: number };
+  | { type: "ui/tick"; at: number }
+  /** The voice alert `text` has been shown long enough; a newer one stays. */
+  | { type: "ui/voiceAlertExpired"; text: string };
 
 export type OverlayInput = AgentEvent | UiAction;
 
@@ -280,6 +284,7 @@ export function initialState(preferences: Preferences = {}): OverlayState {
     hands: null,
     handsNotice: "",
     liveVoice: LIVE_VOICE_OFF,
+    voiceAlert: "",
     voiceNext: null,
     taskModel: null,
     ...preferences,
@@ -300,6 +305,7 @@ const toIdle = (state: OverlayState): OverlayState => ({
     voiceApprovals: state.voiceApprovals,
   }),
   liveVoice: { ...state.liveVoice, listening: false },
+  voiceAlert: state.voiceAlert,
   voiceNext: state.voiceNext,
 });
 
@@ -466,6 +472,8 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
       return partSeen(state, action.id, action.part);
     case "ui/guideNext":
       return nextGuide(state);
+    case "ui/voiceAlertExpired":
+      return state.voiceAlert === action.text && action.text !== "" ? { ...state, voiceAlert: "" } : state;
     case "ui/tick":
       return isRunning(state.phase) && state.startedAt !== null
         ? { ...state, elapsedMs: Math.max(0, action.at - state.startedAt) }
@@ -533,7 +541,7 @@ function reduceHeard(state: OverlayState, event: Extract<AgentEvent, { type: "he
 
 function reduceTaskEvent(
   state: OverlayState,
-  event: Exclude<AgentEvent, { type: "heard" | "live_voice" | "voice_intent" | "voice_request" | "voice_steer" | "voice_answer" | "voice_cut" | "voice_ready" | "voice_listening" | "voice_audio" | "voice_queue" }>,
+  event: Exclude<AgentEvent, { type: "heard" | "live_voice" | "voice_intent" | "voice_request" | "voice_steer" | "voice_answer" | "voice_cut" | "voice_ready" | "voice_listening" | "voice_audio" | "voice_queue" | "voice_alert" }>,
 ): OverlayState {
   if (event.task !== state.task || !isRunning(state.phase)) return state;
   switch (event.type) {
@@ -612,6 +620,7 @@ export function reduce(state: OverlayState, input: OverlayInput): OverlayState {
     const voiceNext = input.count > 0 && input.text !== "" ? { text: input.text, count: input.count } : null;
     return state.liveVoice.on ? { ...state, voiceNext } : state;
   }
+  if (input.type === "voice_alert") return state.liveVoice.on && input.text !== "" ? { ...state, voiceAlert: input.text } : state;
   if (input.type === "voice_intent") return { ...state, liveVoice: { ...state.liveVoice, note: intentNote(input) } };
   if (input.type === "voice_listening") {
     if (!state.liveVoice.on || state.sharing.kind !== "all" || state.phase === "idle") return state;

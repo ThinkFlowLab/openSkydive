@@ -2255,3 +2255,111 @@ async def test_the_same_request_said_again_after_the_stop_is_not_held():
     await app.send("start", task="t1", text="帮我导出这份报告", mode="act")
     assert app.session._running() and not app.session._arbiter.paused
     await app.session.close()
+
+
+# --- v8.1 test, 2026-12-21 (runs/20261221-162905-52101-399333.jsonl): a request is never dropped silently ---------
+class _AnswersSteerable(_Answers):
+    def __init__(self):
+        super().__init__()
+        self.steered = []
+
+    def steer(self, text):
+        self.steered.append(text)
+        return True
+
+
+async def test_v81_turns_2_and_3_the_rest_of_a_split_request_goes_to_the_task_its_first_half_started():
+    # Turn 2 (37.68-39.18 s) said as T1 ended: its half sentence became T2 at 40.375 s; turn 3 began 5 ms later
+    # (a breath), and its call (44.21 s) came after T2 began: it was dropped. Now T2 gets the whole sentence.
+    agent = _AnswersSteerable()
+    app = App(agent)
+    clock = app.live._clock = _Clock()
+    await app.voice_on()
+    await app.send("start", task="t1", text="打开计算器。", mode="act")
+    await app.speak("帮我把备忘录")  # turn 2, held; T1 ends as it is said
+    agent.finish.set()
+    for _ in range(100):
+        if not app.session._running():
+            break
+        await asyncio.sleep(0.02)
+    await app.backend.says(call("start_task", text="打开备忘录"), LiveEvent("turn_done"))
+    first = app.of("voice_request")[-1].fields["text"]
+    assert first.endswith("帮我把备忘录")
+    clock.now += 1.2  # turn 3 begins 1.2 s after turn 2 ended
+    await app.live.speech_start()
+    await app.live.audio(b"\0" * 3200)
+    await app.backend.says(LiveEvent("heard", text="里的会议记录发给张三"))
+    agent.finish.clear()
+    await app.send("start", task="t2", text=first, mode="act")  # T2 begins
+    clock.now += 3
+    await app.live.speech_end()
+    await app.backend.says(call("start_task", text="发会议记录"), LiveEvent("turn_done"))
+    for _ in range(100):
+        if agent.steered:
+            break
+        await asyncio.sleep(0.01)
+    assert agent.steered and agent.steered[-1].endswith("帮我把备忘录里的会议记录发给张三")
+    assert len(app.of("voice_request")) == 1
+    await app.session.close()
+
+
+async def test_v81_turn_16_a_request_said_as_the_task_ended_and_spoken_over_still_starts():
+    # Turn 16 (326.39-331.70 s): the task ended while it was said; turn 17 began at 332.08 s, before its call
+    # (332.59 s): "carried" needed it to be the sentence being spoken, so it was dropped.
+    app = await _ended_while_speaking("然后打开备忘录新建一个笔记")
+    await app.live.speech_start()  # turn 17
+    await app.live.audio(b"\0" * 3200)
+    await app.backend.says(call("start_task", text="新建笔记"), LiveEvent("turn_done"))
+    await app.live.speech_end()
+    await app.backend.says(LiveEvent("heard", text="写上明天开会"), LiveEvent("turn_done"))
+    assert [e.fields["heard"] for e in app.of("voice_request")][:1] == ["然后打开备忘录新建一个笔记"]
+    await app.session.close()
+
+
+async def test_v81_turn_18_a_late_transcript_belongs_to_the_sentence_it_was_said_in():
+    # Turn 18 ended at 357.10 s; turn 19 began at 357.18 s, its audio still held here; turn 18's transcript came then
+    # and went to turn 19, so turn 18's request had no words (NOT_CAUGHT).
+    from .test_local_words import FakeSpotter
+    app = App(spotter=FakeSpotter("这是一个很长的请求需要发给模型的句子"))
+    await app.voice_on()
+    await app.live.speech_start()  # turn 18: long, handed over as it is said
+    for _ in range(6):
+        await app.live.audio(b"\1" * 3200)
+    await app.live.speech_end()
+    app.live._spotter = FakeSpotter("等")  # turn 19: short so far, kept here
+    await app.live.speech_start()
+    await app.live.audio(b"\0" * 3200)
+    await app.backend.says(LiveEvent("heard", text="帮我打开浏览器查一下明天的天气"),
+                           call("start_task", text="查天气"), LiveEvent("turn_done"))
+    app.live._spotter = FakeSpotter("等一会儿再说吧好吗")  # turn 19 goes on: no request of its own
+    await app.live.speech_end()
+    await app.backend.says(LiveEvent("heard", text="等一会儿再说吧好吗"), LiveEvent("turn_done"))
+    assert [e.fields["heard"] for e in app.of("voice_request")] == ["帮我打开浏览器查一下明天的天气"]
+    await app.session.close()
+
+
+async def test_a_request_said_while_another_task_ran_is_queued_not_lost():
+    app = await _ended_while_speaking("然后打开备忘录新建一个笔记")
+    await app.send("start", task="t2", text="Export this report", mode="act")  # another task began meanwhile
+    await app.backend.says(call("start_task", text="新建笔记"), LiveEvent("turn_done"))
+    assert app.of("voice_queue")[-1].fields["text"] == "然后打开备忘录新建一个笔记"
+    await app.session.close()
+
+
+async def test_a_lost_change_is_shown_on_the_bar_as_an_alert():
+    app = await _ended_while_speaking("算一下三加五")
+    await app.send("start", task="t2", text="Export this report", mode="act")
+    await app.backend.says(call("steer", text="算一下三加五"), LiveEvent("turn_done"))
+    assert app.of("voice_alert") and "算一下三加五" in app.of("voice_alert")[-1].fields["text"]
+    await app.session.close()
+
+
+async def test_a_request_with_no_words_heard_is_shown_on_the_bar_as_an_alert():
+    app = App()
+    await app.voice_on()
+    await app.live.speech_start()
+    await app.live.audio(b"\0" * 3200)
+    await app.live.speech_end()
+    await app.backend.says(call("start_task", text="打开备忘录"), LiveEvent("turn_done"))  # no transcript came
+    assert not app.of("voice_request") and app.of("voice_alert")
+    await app.session.close()
