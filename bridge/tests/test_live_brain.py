@@ -156,6 +156,21 @@ def test_an_app_that_is_not_running_is_started_by_its_name():
     assert "open" in live_brain.NOT_RUNNING
 
 
+def test_open_is_refused_for_an_app_already_running_with_a_window():
+    # A second copy is what NOT_RUNNING guards against: naming a running app can start one (gnome-calculator).
+    listing = ("[app=0 'portal' (running) · 0 windows,\n app=1 'gnome-calculator' (running) · 1 window 'Calculator',\n"
+               " app=2 'win32calc' (running) · 1 window 'Untitled - Notepad']")
+    b = brain([[act(1, "apps")], [act(2, "open", app_name="calculator", title="Open")],
+               [act(3, "open", app_name="Notepad", title="Open")], [act(4, "open", app_name="Paint", title="Open")]])
+    history = [SYSTEM, {"role": "user", "content": "Open the calculator"}]
+    ask(b, history)
+    history += result("c1", listing)
+    reply = ask(b, history)  # each refusal goes back to the model in the same turn
+    assert ("output", "c2", live_brain.ALREADY_RUNNING.format(name="calculator", app=1)) in sent()
+    assert ("output", "c3", live_brain.ALREADY_RUNNING.format(name="Notepad", app=2)) in sent()
+    assert reply.calls[0]["args"]["code"] == 'app = computer.app("Paint")\napp.read(view="both")'
+
+
 def test_results_go_back_as_outputs_with_the_picture_and_the_drivers_coding_advice_left_out():
     pic = png(10, 10)
     b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="t", element=3)]])

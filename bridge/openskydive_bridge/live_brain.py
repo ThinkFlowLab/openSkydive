@@ -200,6 +200,8 @@ CAPPED = "The realtime brain reached its spending limit (${cap:.2f}); the task s
 NO_PICTURE = "Not run: there is no picture of this app to point in yet. Call look first."
 NO_TARGET = "Not run: give element (a number from the latest look) or at ([x, y], 0-1000)."
 NOT_AN_APP = "Not run: app must be a number from apps."
+ALREADY_RUNNING = ("Not run: {name} is running already as app {app}; opening it again could start a second copy. "
+                   "Use app {app}.")
 NOT_RUNNING = ("Not run: app {app} is not running (no window), so this would start a second copy. Use the running "
                "app with a window from apps; use open only if the task is to start an app that is not running.")
 # A reply's actions run in order as one group (``LiveBrain._queue``), one model call for all of them.
@@ -244,6 +246,8 @@ CHECK = ("Before the task ends, check once: go through each part of the request 
          "first.")
 PICTURE_VARIABLE = "OPENSKYDIVE_BRAIN_PICTURE_MAX"  # longest side of the pictures sent, as JPEG; unset or 0: as given
 _APP_LINE = re.compile(r"app=(\d+) [^\n]*?\((running)\)[^\n]*?· (\d+) windows?")
+# A running app's line with its name and window titles: what open is checked against.
+_RUNNING_LINE = re.compile(r"app=(\d+) '([^'\n]*)' \(running\)[^\n]*?· [1-9]\d* windows?([^\n]*)")
 _DATA_URL = re.compile(r"^data:(image/[a-z0-9.+-]+);base64,(.*)$", re.S | re.I)
 _BOILER = re.compile(r",? ?Secondary Actions: (?:doDefault, )?showContextMenu|Value: ￼+,? ?|￼")
 _CROP = re.compile(r"magnified crop|Point preview", re.I)
@@ -755,6 +759,7 @@ class LiveBrain:
         self._worked: dict[int, list] = {}  # app -> the latest such points after which the picture changed  # apps whose latest group clicked at a point, not answered with a picture yet
         self._scrolled: set[int] = set()  # apps whose latest action was a scroll, not answered with a picture yet
         self._windowed: set[int] | None = None  # apps the last apps list showed running with a window
+        self._running: dict[int, str] = {}  # those apps: their names and window titles, lowercase
         self._warned: set[int] = set()  # apps without a window the model was told about once
         self._asked_end = False  # whether the model was asked once, at its first finish, if it saw the list's end
         self._memo = ""  # the model's own progress note, written before a grown connection is closed
@@ -1083,6 +1088,12 @@ class LiveBrain:
                     refusals.append((c, f"Not run: steps takes {', '.join(STEP_ACTIONS)}, "
                                         f"not {c['name'] or 'nothing'}."))
                     continue
+                if c["name"] == "open":
+                    wanted = str(c["args"].get("app_name") or "").strip()
+                    running = next((n for n, names in self._running.items() if wanted and wanted.lower() in names), None)
+                    if running is not None:
+                        refusals.append((c, ALREADY_RUNNING.format(name=wanted, app=running)))
+                        continue
                 if (c["name"] != "apps" and app is not None and self._windowed is not None
                         and app not in self._windowed and app not in self._warned):
                     self._warned.add(app)
@@ -1326,6 +1337,7 @@ class LiveBrain:
             self._relook = app
         if name == "apps":
             self._windowed = {int(n) for n, _, w in _APP_LINE.findall(text) if int(w) > 0}
+            self._running = {int(n): f"{name}\n{titles}".lower() for n, name, titles in _RUNNING_LINE.findall(text)}
         window = _WINDOW.search(text[:400])
         if app is not None and window and not text.lstrip().startswith("ComputerUseError"):
             self._windows[app] = int(window.group(1))
