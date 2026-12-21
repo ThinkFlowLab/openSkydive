@@ -276,3 +276,33 @@ class EarlyRail(AgentRail):
         speech = self._speech()
         if speech is not None and speech.listened:
             skip(ctx, PLANNED_BEFORE)
+
+
+class FirstLookRail(AgentRail):
+    """Gives the model the bridge's first look (first_look.py) as its own computer_use call and that call's reply,
+    after the request, before the turn's first model call: window text stays a tool observation, as any read's is.
+
+    Runs after the other rails' first-call work (lower priority), so the look is the newest call, as a read the model
+    had just made would be, and is compacted with the rest only at a later turn.
+    """
+
+    priority = 10
+
+    def __init__(self, took):
+        super().__init__()
+        self._took = took
+
+    async def before_model_call(self, ctx):
+        if ctx.context is None:  # no request to give it with: it waits for the call that has one
+            return
+        look = self._took()
+        if look is None:
+            return
+        from openjiuwen.core.foundation.llm.schema.message import AssistantMessage, ToolMessage
+        from openjiuwen.core.foundation.llm.schema.tool_call import ToolCall
+
+        call, reply = look
+        messages = list(ctx.context.get_messages())
+        messages.append(AssistantMessage(content="", tool_calls=[ToolCall(type="function", **call)]))
+        messages.append(ToolMessage(**reply))
+        ctx.context.set_messages(messages)

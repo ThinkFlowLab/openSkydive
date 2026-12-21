@@ -6,6 +6,7 @@ wiring: every decision lives in a module that is tested without it.
 
 import asyncio
 import logging
+import time
 from typing import Any, Callable, Mapping
 
 from .agent_port import Authorize, OnEvent
@@ -25,6 +26,7 @@ from .model_config import (
 )
 from . import driver_patches
 from .openjiuwen_shapes import AgentFailed, Call, answer_text, as_sent, read_call
+from .first_look import choose_app, exchange, look_code, request_of, running_apps
 from .restart import Refresher, with_apps
 from .screenshot_budget import ScreenshotBudget
 
@@ -67,6 +69,9 @@ class RealAgent:
         self._refresher: Refresher | None = None
         self._runs = 0  # runs going on, waiting for the build included: a close put off to the build's end skips
         self._offers_watch = False  # whether the model has watch_and_click (code_loop's notes point to it)
+        self._offers_plan = False  # whether the model has run_plan (the default agent's rail says so)
+        self._offers_look = False  # whether a run starts with the bridge's first look (an agent with a rail to give it)
+        self._look: tuple[dict, dict] | None = None
         self._worker = Worker()  # the driver's worker: reset on a pause or a stop between calls (code_loop.py)
         self._task_going = False  # a task of several runs (JiuwenAgent's follow-ups) clears the worker at its end
         # The driver session is the ledger's: counted up at each reset of the worker (a pause, a stop and a call cut at
@@ -88,10 +93,14 @@ class RealAgent:
                 self._refresher.started()
             # Code a call left running (a thread, another program) ends at a pause or a stop between calls too.
             watching = asyncio.ensure_future(reset_when_held(authorize, self._worker))
+            self._look = None
             try:
                 if self._refresher is not None and self._gives_apps():
                     # Under the watch above: the listing waits in may_look while the run is paused.
-                    query = with_apps(query, await self._refresher.opening())
+                    listing = await self._refresher.opening()
+                    if self._offers_look:
+                        self._look = await self._take_first_look(query, listing)
+                    query = with_apps(query, listing)
                 result = await agent.invoke({"query": query, "conversation_id": conversation_id})
                 await self._verify_outcome()
             except asyncio.CancelledError:  # a stop, which may have come before the watch above saw it
@@ -125,6 +134,45 @@ class RealAgent:
         result = await self._toolkit.call(GATED_TOOL, {"title": "Verify final state", "code": code})
         if self._authorize.outcome is outcome:
             outcome.saw(_content(result), final=True)
+
+    async def _take_first_look(self, query: str, listing: str | None) -> tuple[dict, dict] | None:
+        """The bridge's read of the one running app the request names (first_look.py), as the model's own call and
+        that call's reply, or None. Checked and run as the model's own computer_use call would be, so the overlay shows
+        it, the run's limits, pause and stop apply, and its element numbers count as the model's."""
+        request = request_of(query)
+        apps = running_apps(listing) if listing else []
+        app = choose_app(apps, request) if request else None
+        if app is None or self._toolkit is None:
+            # Why there was none, in counts only: the apps with a window, and whether the request could be read.
+            self._mark("first_look", ok=None, windowed=sum(1 for _, windows, _ in apps if windows > 0),
+                       request=request is not None)
+            return None
+        code, title = look_code(app), f"Read {app}"
+        started = time.monotonic()
+        call = await screen({"title": title, "code": code}, self._look_authorize(), self._offers_watch,
+                            self._offers_plan)
+        if not isinstance(call, Call):
+            self._mark("first_look", ok=False, refused=True)
+            return None
+        output = await self._toolkit.call(GATED_TOOL, dict(call.arguments))
+        self._mark("first_look", ok=bool(getattr(output, "success", False)),
+                   ms=round((time.monotonic() - started) * 1000, 1), chars=len(_content(output)))
+        content = _content(output)
+        # Given even when the read failed: the model sees the failure and the toolkit's notes, as for its own read.
+        # A reply with nothing in it is not given: some providers refuse an empty tool result.
+        return exchange(call.code, call.title, content) if content.strip() else None
+
+    def took_first_look(self) -> tuple[dict, dict] | None:
+        """The first look not yet given to the model, once (the agent's first-look rail gives it)."""
+        look, self._look = self._look, None
+        return look
+
+    def _look_authorize(self) -> Authorize:
+        """What asks about the first look: the run's authorize, as the model's computer_use calls are asked here."""
+        return lambda title, code: self._authorize(title, code)
+
+    def _mark(self, event: str, **fields) -> None:
+        """A line in the run log, where the agent keeps one (JiuwenAgent)."""
 
     def _gives_apps(self) -> bool:
         """Whether this run's request is given the apps listed at its start (restart.py): every run of this agent."""

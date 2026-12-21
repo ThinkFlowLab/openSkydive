@@ -209,6 +209,9 @@ class JiuwenAgent(RealAgent):
                 await self._built()  # off the event loop: a pause or a stop during it is heard (RealAgent._built)
                 log.mark("agent_built", ms=log.ms_since(started))
             self._following = False
+            # A plan that ended the last task is not this one's: its state is reset before the first look is asked
+            # about, as it is again when the turn starts (jiuwen_tools.PlanRail.before_invoke).
+            self._plans.halted = self._plans.finished = None
             answer = await super().run(query, conversation_id, on_event, authorize)
             # Instructions that came after the last model call: the next turn of the same run.
             self._following = True
@@ -242,6 +245,13 @@ class JiuwenAgent(RealAgent):
                 await self._worker.clear()
             log.mark("run_ended", result=result)
             self._run_log = RunLog.off()
+
+    def _look_authorize(self):
+        """The first look is asked about as this agent's computer_use calls are (its authorize rail): ``_gated``."""
+        return self._gated
+
+    def _mark(self, event: str, **fields) -> None:
+        self._run_log.mark(event, **fields)
 
     def _gives_apps(self) -> bool:
         """The task's first run is given the apps listed at its start (restart.py); a follow-up instruction is not
@@ -336,6 +346,8 @@ class JiuwenAgent(RealAgent):
             look=self._looked, **self._agreement_hooks())
         self._offers_watch = any(getattr(getattr(tool, "card", None), "name", None) == "watch_and_click"
                                  for tool in local)
+        self._offers_plan = True  # run_plan is among its tools (_rails: the authorize rail says so too)
+        self._offers_look = True  # FirstLookRail gives the model the bridge's first look as its own call
         options = {
             "card": card,
             "tools": [*toolkit.tools,
@@ -360,14 +372,15 @@ class JiuwenAgent(RealAgent):
         return Assembled(deep, toolkit, lambda: self._run_log)
 
     def _rails(self, toolkit) -> list:
-        from .jiuwen_rails import EarlyRail, HintRail, HoldRail, PictureRail, PlanningRail, SteeringRail, TimingRail
+        from .jiuwen_rails import (EarlyRail, FirstLookRail, HintRail, HoldRail, PictureRail, PlanningRail, SteeringRail,
+                                   TimingRail)
         from .jiuwen_tools import PlanRail
         from .real_agent import _list_apps_rail
 
         return [HoldRail(lambda: self._part("admitted", None)), PlanningRail(self.ledger, getattr(self, "_brain", None)), SteeringRail(self._steering), PlanRail(self._plans),
                 *([EarlyRail(lambda: self._speech)] if self._early_start else []), _list_apps_rail(lambda: self._refresher),
                 _authorize_rail(self._gated, lambda: self._offers_watch, offers_plan=True), HintRail(toolkit),
-                PictureRail(self.pictures), TimingRail(lambda: self._run_log)]
+                PictureRail(self.pictures), TimingRail(lambda: self._run_log), FirstLookRail(self.took_first_look)]
 
     def _saw(self, text: str) -> None:
         """run_plan's own read: the Authorizer keeps its tree's labels, as it does a call's (gate.risky_element)."""

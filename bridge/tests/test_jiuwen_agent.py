@@ -146,6 +146,45 @@ async def test_each_model_call_only_adds_to_the_one_before(needs_computer_use):
         assert len(_messages(after)) > len(_messages(before))
 
 
+async def test_the_app_the_request_names_is_read_first_and_given_as_the_model_s_own_call(needs_computer_use):
+    """The first look (first_look.py): the read is made before the first model call and is in that call's request as
+    an assistant computer_use call and its tool reply, after the request; the request itself carries no window text."""
+    import json
+
+    from openskydive_bridge.first_look import look_code
+    from openskydive_bridge.preamble import with_preamble
+
+    tree = "Window 0: \"Calculator\".\nTree: full\n\t9 button 7"
+
+    def answer(name, inputs):
+        return "'Calculator' 1 window(s)\n'Finder' 0 window(s)" if "list_apps" in inputs["code"] else tree
+
+    model = ScriptedModel([tool_reply(("computer_use", {"title": "Press 7", "code": 'computer.app("Calculator").element(9).click()'})),
+                           text_reply("Pressed 7."), text_reply("Pressed 8.")])
+    connection = Connection(answer)
+    agent = _agent(model, connection)
+    try:
+        assert await agent.run(with_preamble("act", "In Calculator, press 7"), "f1", lambda kind, data: None, _allow) == "Pressed 7."
+        # A next task in the same conversation keeps the first's history and takes its own look, under its own id.
+        assert await agent.run(with_preamble("act", "In Calculator, press 8"), "f1", lambda kind, data: None, _allow) == "Pressed 8."
+    finally:
+        await agent.close()
+        model.close()
+    codes = [inputs["code"] for _, inputs in connection.calls]
+    assert codes[:3] == [OPENING_LIST, look_code("Calculator"), 'computer.app("Calculator").element(9).click()']
+    first = _messages(model.requests[0])
+    user, call, reply = first[-3:]
+    assert user["role"] == "user" and "Tree: full" not in json.dumps(user)
+    (tool_call,) = call["tool_calls"]
+    assert call["role"] == "assistant" and tool_call["function"]["name"] == "computer_use"
+    assert json.loads(tool_call["function"]["arguments"])["code"] == look_code("Calculator")
+    assert reply["role"] == "tool" and reply["tool_call_id"] == tool_call["id"] and "9 button 7" in reply["content"]
+    second = _messages(model.requests[1])
+    assert second[: len(first)] == first  # the look stays where it was given: later calls only add
+    ids = [call["id"] for message in _messages(model.requests[2]) for call in message.get("tool_calls") or []]
+    assert len(ids) == 3 and len(set(ids)) == 3  # two looks and the click: no id given twice
+
+
 async def test_the_system_prompt_and_tools_are_computer_uses(needs_computer_use):
     from computer_use_agent.prompt import system_prompt
 
@@ -608,7 +647,7 @@ async def test_a_run_writes_its_timings_and_no_content(needs_computer_use, tmp_p
         model.close()
     log = _run_lines(tmp_path)
     assert [line["event"] for line in log] == [
-        "task_received", "agent_built", "apps_listed", "driver_connected",
+        "task_received", "agent_built", "apps_listed", "first_look", "driver_connected",
         "model_call_started", "model_call_ended", "plan", "tool_call",
         "model_call_started", "model_call_ended", "run_ended",
     ]
