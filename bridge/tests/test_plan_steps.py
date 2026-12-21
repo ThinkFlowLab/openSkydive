@@ -516,3 +516,20 @@ def test_a_type_step_with_a_lone_surrogate_is_refused_as_invalid_not_a_codec_err
     with pytest.raises(InvalidStep, match="lone UTF-16 surrogate"):
         read_step(bad, None)
     assert _plan_of({**bad, "text": json.loads('"\\ud83d\\ude00"')}).steps[0].text == "😀"  # a whole pair is fine
+
+
+def test_the_prompt_says_before_any_call_that_code_clicking_one_target_twice_is_not_run():
+    """Mac 12-22: 17 of 125 computer_use calls typed a number with a repeated digit (11) as clicks in one code block,
+    were refused by the repeat rule, and cost a model call each. The rule stays; the model hears it beforehand."""
+    import re
+
+    from openskydive_bridge.code_check import check
+    from openskydive_bridge.plan_steps import PROMPT_SECTION, REPEAT_EXAMPLE
+
+    assert REPEAT_EXAMPLE in PROMPT_SECTION
+    assert check(REPEAT_EXAMPLE) is not None  # the example is what the rule refuses
+    assert re.search(r"not run", PROMPT_SECTION[PROMPT_SECTION.index(REPEAT_EXAMPLE) - 400:])
+    # What the prompt sends there instead runs: run_plan takes the same key twice.
+    from openskydive_bridge.plan_steps import read_plan
+    twice = read_plan(plan(step(element=93, label="7"), step(element=93, label="7")), CALC)
+    assert [s.element for s in twice.steps] == [93, 93] and not twice.cut
