@@ -2191,6 +2191,9 @@ async def test_a_stop_said_while_a_request_is_starting_holds_or_ends_its_task_wh
         assert not agent.steered and app.session._worker is None
     else:
         assert app.session._running() and app.session._arbiter.holder == "voice"
+        # the panel shows it paused, not "thinking" (review: "thinking" came after "paused" and hid the pause)
+        phases = [e.type for e in app.events if e.type in ("thinking", "paused")]
+        assert phases[-1] == "paused"
     await app.session.close()
 
 
@@ -2221,4 +2224,34 @@ async def test_turning_voice_off_drops_a_request_waiting_for_the_next_sentence()
     await app.speak("写上明天开会")
     await app.backend.says(LiveEvent("turn_done"))
     assert not app.of("voice_request")
+    await app.session.close()
+
+
+async def test_a_new_request_after_the_stop_does_not_free_the_stopped_one_when_it_begins():
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = App(agent)
+    await app.voice_on()
+    await app.speak("帮我导出这份报告")
+    await app.backend.says(call("start_task", text="导出报告"), LiveEvent("turn_done"))
+    await app.speak("停")
+    await app.backend.says(call("pause"), LiveEvent("turn_done"))
+    await app.speak("然后打开计算器算一下九加一")  # another request: sent at once, nothing runs or starts now
+    await app.backend.says(call("start_task", text="打开计算器"), LiveEvent("turn_done"))
+    await app.send("start", task="t1", text="帮我导出这份报告", mode="act")  # the stopped one begins after all
+    assert app.session._arbiter.holder == "voice"
+    await app.session.close()
+
+
+async def test_the_same_request_said_again_after_the_stop_is_not_held():
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = App(agent)
+    await app.voice_on()
+    await app.speak("帮我导出这份报告")
+    await app.backend.says(call("start_task", text="导出报告"), LiveEvent("turn_done"))
+    await app.speak("取消")
+    await app.backend.says(call("stop"), LiveEvent("turn_done"))
+    await app.speak("帮我导出这份报告")  # said again: the user wants it now
+    await app.backend.says(call("start_task", text="导出报告"), LiveEvent("turn_done"))
+    await app.send("start", task="t1", text="帮我导出这份报告", mode="act")
+    assert app.session._running() and not app.session._arbiter.paused
     await app.session.close()

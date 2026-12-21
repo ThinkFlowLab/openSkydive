@@ -617,14 +617,14 @@ class Session:
             await self._halt()
             self.live.forget()
             return
-        if said_before == "pause":  # the user said 停 to it before it began: it begins held ("继续" lets it go)
-            self._voice_hands().pause()
         run.say("thinking")
         if self._task_model is not None and self._driver is None:
             model, brain = self._task_model
             run.say("task_model", model=model, brain=brain)  # the panel's label: which model this run asks
         if self._app_is_gone:
             return  # saying so found the app gone: no worker, no model call
+        if said_before == "pause":  # the user said 停 to it before it began: it begins held ("继续" lets it go); after
+            self._voice_hands().pause()  # "thinking", so the panel shows the pause (review), before the first step
         self._worker = asyncio.create_task(self._drive(agent, run, request, self._conversations[task], authorize,
                                                         asked_for))
 

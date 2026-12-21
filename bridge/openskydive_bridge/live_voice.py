@@ -950,6 +950,7 @@ class LiveVoice:
     async def turn_off(self, reason: str = "") -> None:
         self.on = False
         self._deferred.clear()  # a request waiting for the next sentence: nobody will say it now
+        self._hold_start = None
         if self._preview_spotting or (self._turn is not None and self._turn.spotting):
             self._spotter = None  # an unfinished decoder may still be processing the first block
         self._preview_words = ""
@@ -997,6 +998,8 @@ class LiveVoice:
         self._emit(Event("voice_request", {"text": words, "heard": heard, "submit": submit}))
         if submit:
             self._started_at, self._started_words = self._clock(), words
+            if self._hold_start is not None and self._hold_start[0].strip() == words.strip():
+                self._hold_start = None  # asked for again after the stop: the user wants it now (review)
 
     def _starting(self) -> bool:
         """Whether a request was sent to start and its task has not begun yet (the app starts it on its own time);
