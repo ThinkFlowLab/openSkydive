@@ -594,6 +594,9 @@ class LiveVoice:
         self._deferred: list[tuple[int, int, str, str]] = []
         # When a request was last sent to start, until that task begins (``forget``): another one waits behind it.
         self._started_at: float | None = None
+        # The queue waits behind a request that has not begun (not behind a running task): only then may
+        # ``_start_queue_head`` start it; once a task begins (``forget``) the queue is that task's, for ``task_ended``.
+        self._behind_start = False
         self._stop_said = 0  # the last ended sentence that said, or may have said, pause or stop (``_stopped``)
         self._last_ended_n = 0
         self._on_epoch = 0  # counts the times voice was turned on or off: a connection begun before is not kept
@@ -1000,7 +1003,8 @@ class LiveVoice:
         """Nothing runs or starts, yet a request is queued (the one before it never began: the app refused it, the
         user edited it): the head starts now, so a newer request waits behind it, in the order said (review of
         bc724b2e). Whether one was started."""
-        if not self._queued or self._deferred or not self.on or self._hands.running() or self._starting():
+        if (not self._queued or not self._behind_start or self._deferred or not self.on or self._hands.running()
+                or self._starting()):
             return False  # a waiting request (``_deferred``) was said before what is queued: it goes first
         text = self._queued.pop(0)
         self._mark("live_queue_started", left=len(self._queued))
@@ -1038,6 +1042,7 @@ class LiveVoice:
         self._lines.clear()
         self._task_epoch += 1
         self._started_at = None  # a task began (or ended): no request is on its way any more
+        self._behind_start = False
 
     def _say_state(self, reason: str = "") -> None:
         amount = self._preview_reserve if self.provider == "gpt-live" else self.spent_usd
@@ -1783,6 +1788,7 @@ class LiveVoice:
                                           "done": done, "note": note}))
         if name == START_TASK and done and note == QUEUED:
             self._queued.append(words)
+            self._behind_start = self._behind_start or not self._hands.running()
             self._say_queue()
         elif name == START_TASK and done and note == WAITS_FOR_NEXT:
             pass  # ``_turn_done`` of the newer sentence starts it, or not
@@ -1922,6 +1928,8 @@ class LiveVoice:
         if self._stopped(turn):
             self._stop_said = max(self._stop_said, turn.n)
         self._last_ended_n = max(self._last_ended_n, turn.n)
+        if self._stopped(turn) and not self._hands.running():
+            self._drop_waiting()  # it may have been "停" (held, failed): nothing queued starts after it (review)
         # Waiting requests: decided once a later sentence ended (any: one spoken over again never ends by itself).
         ready = [d for d in self._deferred if d[0] < turn.n]
         self._deferred = [d for d in self._deferred if d[0] >= turn.n]
@@ -1932,6 +1940,7 @@ class LiveVoice:
                                                   "note": STOPPED_AFTER if self._stop_said > n else LOST_EN}))
             elif self._hands.running() or self._starting():  # a task began meanwhile: it waits, as any new request
                 self._queued.insert(ahead, words)
+                self._behind_start = True
                 ahead += 1
                 self._say_queue()
             else:

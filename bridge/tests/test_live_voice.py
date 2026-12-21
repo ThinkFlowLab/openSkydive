@@ -2133,3 +2133,39 @@ async def test_a_stuck_queue_head_starts_at_the_next_sentence_end_once_its_prede
     assert [e.fields["text"] for e in app.of("voice_request")][-1] == "然后打开计算器算一下九加一"
     assert not app.live._queued
     await app.session.close()
+
+
+# Review of e9a4563a: a sentence that may have been "停" drops what is queued behind a request that never began, and
+# a queue behind a running task is never started early (only task_ended decides it: a stop drops it).
+async def test_a_maybe_stop_drops_a_queue_behind_a_request_that_never_began():
+    from .test_local_words import FakeSpotter
+    app = App()
+    app.live._reply_timeout_s = 0.01
+    clock = app.live._clock = _Clock()
+    await app.voice_on()
+    await app.speak("帮我打开备忘录新建一个笔记")
+    await app.backend.says(call("start_task", text="打开备忘录"), LiveEvent("turn_done"))
+    await app.speak("然后打开计算器算一下九加一")
+    await app.backend.says(call("start_task", text="打开计算器"), LiveEvent("turn_done"))
+    clock.now += live_voice.START_WAIT_S + 1
+    app.live._spotter = FakeSpotter("挺一点")  # a misheard "停一下": decides nothing, holds
+    await app.speak()
+    await asyncio.sleep(0.1)
+    assert len(app.of("voice_request")) == 1 and not app.live._queued
+    await app.session.close()
+
+
+async def test_a_queue_behind_a_running_task_is_not_started_by_a_sentence_end():
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = App(agent)
+    await app.voice_on()
+    await app.start()
+    await app.speak("然后帮我打开计算器算一下九加一")
+    await app.backend.says(call("start_task", text="打开计算器"), LiveEvent("turn_done"))
+    assert app.live._queued
+    app.session._run.ended = True  # stopping: the task is over, task_ended has not come yet
+    await app.speak("嗯嗯好的")
+    await app.backend.says(LiveEvent("turn_done"))
+    assert not app.of("voice_request")
+    app.session._run.ended = False
+    await app.session.close()
