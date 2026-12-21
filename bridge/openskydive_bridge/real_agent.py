@@ -10,6 +10,7 @@ from typing import Any, Callable, Mapping
 
 from .agent_port import Authorize, OnEvent
 from .code_check import KNOWN, check
+from . import live_brain
 from .code_loop import Cut, Worker, limited, reset_when_held
 from .model_config import (
     ANTHROPIC_CLIENT,
@@ -59,6 +60,10 @@ class RealAgent:
         self._offers_watch = False  # whether the model has watch_and_click (code_loop's notes point to it)
         self._worker = Worker()  # the driver's worker: reset on a pause or a stop between calls (code_loop.py)
         self._task_going = False  # a task of several runs (JiuwenAgent's follow-ups) clears the worker at its end
+        # The driver session: counted up at each reset of the worker (a pause, a stop and a call cut at its limit all
+        # reset it through ``Worker.reset``), after which the driver numbers the elements anew
+        # (live_brain.SESSION_LINE).
+        self.session = 0
 
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
         self._runs += 1
@@ -181,8 +186,16 @@ class RealAgent:
                                     authorize, mark)
         refreshed = self._refresher.call
         # The driver kills the worker running a call that was cut or stopped (code_loop.py): read at each reset.
-        self._worker.set_reset(lambda: toolkit.connection.call(RESET_TOOL, {}))
+        self._worker.set_reset(self._new_session(lambda: toolkit.connection.call(RESET_TOOL, {})))
         toolkit.call = lambda name, inputs: self._limited_call(refreshed, name, inputs)
+
+    def _new_session(self, reset: Callable[[], Any]) -> Callable[[], Any]:
+        """``reset``, counting a new driver session first: once asked for, the old numbers are not trusted, even if
+        the driver does not confirm the reset."""
+        def renew() -> Any:
+            self.session += 1
+            return reset()
+        return renew
 
     async def _limited_call(self, call, name: str, inputs: Any, plan_step: bool = False) -> Any:
         """The model's computer_use call, through ``call``: cancelled at code_loop's limit or when the run is paused
@@ -191,6 +204,12 @@ class RealAgent:
         if name != GATED_TOOL:
             return await call(name, inputs)
         code = inputs.get("code") if isinstance(inputs, dict) else None
+        planned = live_brain.session_of(code) if isinstance(code, str) else None
+        if planned is not None and planned != self.session:
+            # Planned in an earlier driver session (held at a pause, say): its element numbers name other elements now.
+            from openjiuwen.core.foundation.tool.schema import ToolOutput
+
+            return ToolOutput(success=False, data={"content": live_brain.OLD_SESSION}, error=live_brain.OLD_SESSION)
         outcome = await limited(lambda: self._worker.running(lambda: call(name, inputs)),
                                 code if isinstance(code, str) else "", getattr(self._authorize, "held", None),
                                 offers_watch=self._offers_watch, reset=self._worker.resets,

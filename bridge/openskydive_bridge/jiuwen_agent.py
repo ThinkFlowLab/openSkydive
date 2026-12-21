@@ -217,6 +217,9 @@ class JiuwenAgent(RealAgent):
             raise AgentFailed(NOT_INSTALLED) from error
         driver_patches.require()
         model = live_brain.model(self._env) if settings is None else self._model(settings)
+        brain = getattr(getattr(model, "_client", None), "brain", None)
+        if isinstance(brain, live_brain.LiveBrain):
+            brain.session = lambda: self.session  # the driver session its calls' element numbers belong to
         config = self._config()
         toolkit = ComputerUseToolkit(config, on_event=lambda kind, data: self._on_event(kind, data))
         plain_call = toolkit.call  # run_plan's steps: its own reads already handle an app that restarted

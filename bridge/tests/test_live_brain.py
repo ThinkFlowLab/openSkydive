@@ -949,6 +949,59 @@ def test_after_a_pause_mid_sum_the_rest_of_the_keys_wait_and_the_new_look_is_a_w
     assert ask(b, history).calls[0]["id"] == "c4"
 
 
+def every_sent():
+    return [s for wire in FakeWire.opened for s in wire.sent]
+
+
+@pytest.mark.parametrize("when", ["at_the_gate", "during_the_model_call"])
+def test_after_a_driver_reset_no_call_planned_before_it_runs_and_the_next_input_is_a_whole_look(when):
+    # v5 voice test 2026-12-21: a pause reset the driver's worker, which numbers elements anew; calls planned before
+    # it (one held at the gate, the rest of its group, one the model was writing) clicked by the old numbers.
+    pic, other = png(100, 100), png(100, 101)
+    session = [0]
+    keys = [{"do": "click", "title": k, "element": e} for k, e in (("×", 19), ("5", 9), ("6", 10), ("7", 4), ("8", 5))]
+    replies = [[act(1, "look", app=1)], [steps(2, 1, *keys)], [act(3, "click", app=1, title="×", element=7)]]
+    if when == "during_the_model_call":
+        writing = replies[1]
+        replies[1] = live_brain.Reply(calls=[dict(c, args=dict(c["args"])) for c in writing], usd=0.001)
+        session_bump = replies[1]
+
+        class Bump(list):
+            def pop(self, i=-1):
+                item = super().pop(i)
+                if item is session_bump:
+                    session[0] = 1  # the pause came while the model was writing these keys
+                return item
+        replies = Bump(replies)
+    b = brain(replies)
+    b.session = lambda: session[0]
+    history = [SYSTEM, {"role": "user", "content": "1234 × 5678"}]
+    look = ask(b, history).calls[0]
+    assert live_brain.session_of(look["args"]["code"]) == 0
+    history += result("c1", "Window 0", pic)
+    first = ask(b, history).calls[0]
+    assert first["id"] == "c2~1~g" and live_brain.session_of(first["args"]["code"]) == 0  # planned in session 0
+    session[0] = 1  # the worker reset (at a pause) while it waited at the gate: the agent refuses it
+    history += result(first["id"], live_brain.OLD_SESSION)
+    calls = b.calls
+    listed = ask(b, history).calls[0]
+    assert listed["id"] != "c2~5", "a key planned with the old numbers ran after the reset"
+    assert listed["args"]["code"].startswith("print(computer.list_apps())")
+    assert live_brain.session_of(listed["args"]["code"]) == 1 and b.calls == calls  # no model call in between
+    history += result(listed["id"], "[app=1 'Calculator' (running) · 1 window 'Calculator']")
+    look = ask(b, history).calls[0]
+    assert look["args"]["code"].startswith("app = computer.app(1)\napp.read(view=\"both\", full=True)")
+    assert live_brain.session_of(look["args"]["code"]) == 1
+    history += result(look["id"], "Window 0: 7 button 3", other)
+    nxt = ask(b, history).calls[0]
+    assert nxt["id"] == "c3" and live_brain.session_of(nxt["args"]["code"]) == 1
+    texts = [s[1] for s in every_sent() if s[0] == "text"]
+    assert any(t.startswith(live_brain.RENUMBERED) and "Window 0: 7 button 3" in t for t in texts)
+    steps_answer = next(s[2] for s in every_sent() if s[0] == "output" and s[1] == "c2")
+    assert live_brain.OLD_SESSION in steps_answer  # the model is told its planned keys did not run
+    assert not any(s[0] == "output" and s[2] == live_brain.RELOOKED for s in every_sent())  # one look, not two
+
+
 def test_the_same_actions_giving_the_same_picture_twice_are_said_and_not_run_a_third_time_before_a_look():
     pic, other = png(100, 100), png(100, 101)
     press = lambda i: steps(i, 1, {"do": "click", "title": "1", "element": 1}, {"do": "click", "title": "+", "element": 2})

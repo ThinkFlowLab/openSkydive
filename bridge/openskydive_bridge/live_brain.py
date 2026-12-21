@@ -223,6 +223,33 @@ _EXPIRED = re.compile(r"expired session|worker was reset", re.I)
 RELOOKED = ("Not run: the driver was reset (a pause, or a call that ran too long) and its app and window references "
             "expired. The apps and a new look follow; decide from that picture what is done and what remains. The "
             "look numbers the elements anew: use only its numbers, none from before.")
+# Element numbers belong to one driver session: a reset of its worker (a pause, a stop, a call cut at its limit)
+# starts a new one, which numbers the elements anew, so an old number names another element and a click on it lands
+# there with no error (v5 voice test: 1234, "wait", "go on", then every key two buttons off). Each call the brain makes
+# carries the session its numbers came from (``stamped``); the agent refuses one of an older session (``real_agent``),
+# and the brain's next step after a reset is a whole new look (``LiveBrain.ask``).
+SESSION_LINE = "\n# openSkydive driver session {session}"
+_SESSION_MARK = re.compile(r"\n# openSkydive driver session (\d+)\s*$")
+OLD_SESSION = ("Not run: the driver was reset after this action was planned (a pause, a stop or a call that ran too "
+               "long), and it numbers the elements anew: a number from before now names another element. A new "
+               "whole look follows; decide from it.")
+RENUMBERED = ("The driver was reset (a pause, a stop or a call that ran too long) and numbers every element anew. "
+              "This look is whole and new: use only its numbers, none from before.")
+
+
+def session_of(code: str) -> int | None:
+    """The driver session a call's element numbers came from, as the brain stamped it; None if not stamped."""
+    match = _SESSION_MARK.search(code)
+    return int(match.group(1)) if match else None
+
+
+def stamped(call: dict, session: int | None) -> dict:
+    """A computer_use call with the driver session its numbers came from (nothing when no session is known)."""
+    if session is None:
+        return call
+    return {**call, "args": {**call["args"], "code": call["args"]["code"] + SESSION_LINE.format(session=session)}}
+
+
 SAME_AGAIN = ("This picture is the same as the one these same actions gave before: repeating them does the same "
               "again. Do it another way (another target, an element number, fewer actions at a time). They are not "
               "run a third time before a look.")
@@ -877,6 +904,11 @@ class LiveBrain:
         self._offed = False  # whether a final answer that says the result is off was sent back once
         self._labels = ElementLabels()  # what the elements showed in the trees read, as the Authorizer keeps it
         self._relook: int | None = None  # an app whose references a driver reset made stale: listed and looked at
+        # The driver session (counted up at each reset of its worker), as the agent gives it; None: not known.
+        self.session: Callable[[], int] | None = None
+        self._session: int | None = None  # the session the model's latest input came from: its numbers are of it
+        self._app_now: int | None = None  # the app of the latest call made that names one
+        self._renumbered: set[str] = set()  # the whole looks made after a reset
         self._sequence: dict[int, tuple] = {}  # app -> its latest group's actions (as written), not pictured yet
         self._outcomes: dict[tuple, set[str]] = {}  # a group's actions -> hashes of the pictures they gave
         self._banned: set[tuple] = set()  # groups that gave the same picture twice, until the next look
@@ -995,6 +1027,15 @@ class LiveBrain:
             self._chinese = bool(_CJK.search(text_of(parts_of(request.get("content")))))
         prints = [fingerprint(m) for m in rest]
         signature = tool_names(tools)
+        session = self.session() if self.session is not None else None
+        if self._session is not None and session != self._session:
+            self._session = session
+            renewed = self._after_reset()
+            if renewed is not None:
+                self.handed += 1
+                self._note({"new_session": session, "handed": self.handed})
+                return Reply(calls=[renewed])
+        self._session = session
         handed = self._hand_out(rest, prints, signature)
         if handed is not None:
             self.handed += 1
@@ -1039,6 +1080,21 @@ class LiveBrain:
                     "said_chars": len(reply.text), "spent": round(self.spent, 6), "context": self._context})
         return reply
 
+    def _after_reset(self) -> dict | None:
+        """The driver session changed: no call planned before it runs (their numbers name other elements now), and
+        the next ones are the apps and a whole look at the app last acted on, made without a model call."""
+        for call in self._queue:
+            for member in self._members.get(call["id"], [call["id"]]):
+                self._unrun[member] = OLD_SESSION
+        self._queue, self._handed, self._relook = [], None, None
+        if self._app_now is None:
+            return None
+        own = [self._own_call("apps", {}), self._own_call("look", {"app": self._app_now}, whole=True)]
+        self._renumbered.add(own[1]["id"])
+        self._banned.clear()
+        self._queue, self._handed = own[1:], own[0]["id"]
+        return own[0]
+
     def _hand_out(self, rest: list[dict], prints: list[str], signature: tuple) -> dict | None:
         """A call that needs no model call: the start's reads (the apps, then a look at the one app with a window),
         or the next action of a group while the one before it went through. The connection opens meanwhile."""
@@ -1050,7 +1106,8 @@ class LiveBrain:
             said = text_of(parts_of(last.get("content"))) if last is not None else ""
             # A reset worker numbers the elements anew: the rest of the group, aimed by the old numbers, waits for the
             # relook (v5 voice test: a pause mid-sum, then every key two buttons off).
-            reset = self._handed not in self._own and _EXPIRED.search(said[:400]) is not None
+            reset = (self.session is None and self._handed not in self._own
+                     and _EXPIRED.search(said[:400]) is not None)
             if (last is not None and last.get("tool_call_id") == self._handed and not steered and not reset
                     and (went_through(said) or (self._handed in self._own and not said.lstrip()[:200].startswith(
                         ("ComputerUseError", "Not run", "Stopped", "Error"))))):
@@ -1082,8 +1139,9 @@ class LiveBrain:
         self._args[call_id] = args
         if "app" in args:
             self._acting[call_id] = args["app"]
-        return {"id": call_id, "name": COMPUTER_USE,
-                "args": in_language(translate(name, args, None, whole=whole), self._chinese)}
+            self._app_now = args["app"]
+        return stamped({"id": call_id, "name": COMPUTER_USE,
+                        "args": in_language(translate(name, args, None, whole=whole), self._chinese)}, self._session)
 
     async def _open_with(self, signature: tuple, users: list[dict], prints: list[str]) -> None:
         self._clean = False
@@ -1249,7 +1307,9 @@ class LiveBrain:
                 if last_app is not None and group[-1]["name"] not in ("look", "apps", "wait"):
                     self._sequence[last_app] = sequence
                 self._quiet.update(c["id"] for c in calls[:-1])
-                calls = self._fuse(group, calls)
+                calls = [stamped(c, self._session) for c in self._fuse(group, calls)]
+                if last_app is not None:
+                    self._app_now = last_app
                 self._queue, self._handed = calls[1:], calls[0]["id"]
                 if len(calls) > 1:
                     self._note({"group": len(calls), "dropped": len(acting) + len(finish) - len(group)})
@@ -1472,8 +1532,8 @@ class LiveBrain:
                 text.strip().splitlines()[0][:160]
         app = self._acting.get(call_id)
         name = self._names.get(call_id)
-        if app is not None and call_id not in self._own and _EXPIRED.search(text[:400]):
-            self._relook = app
+        if app is not None and call_id not in self._own and self.session is None and _EXPIRED.search(text[:400]):
+            self._relook = app  # without the agent's session count, the driver's words are what tell of a reset
         if name == "apps":
             self._windowed = {int(n) for n, _, w in _APP_LINE.findall(text) if int(w) > 0}
             self._running = {int(n): (name, re.findall(r"'([^'\n]*)'", titles))
@@ -1492,7 +1552,8 @@ class LiveBrain:
             await self._wire.output(parent, "\n".join(lines + self._unrun_lines(parent)))
             self._answered.add(parent)
         elif call_id in self._own:  # no call of the model's to answer: said as the start's reads
-            await self._wire.text(GIVEN[name].format(app=app) + "\n" + (slim(text) or "(no output)"))
+            await self._wire.text((RENUMBERED + "\n" if call_id in self._renumbered else "")
+                                  + GIVEN[name].format(app=app) + "\n" + (slim(text) or "(no output)"))
         elif quiet and went_through(text):
             await self._wire.output(call_id, GROUP_DONE)
         else:
