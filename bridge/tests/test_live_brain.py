@@ -103,7 +103,7 @@ def test_actions_become_computer_use_code_on_one_app_ending_with_a_read():
                [act(6, "key", app=2, title="Press Enter", key="Return")]])
     history = [SYSTEM, {"role": "user", "content": "Do it"}]
     look = ask(b, history).calls[0]["args"]
-    assert look == {"title": "Look at the window", "code": "app = computer.app(2)\napp.read(view=\"both\")"}
+    assert look == {"title": "Look at the window", "code": "app = computer.app(2)\napp.read(view=\"both\", full=True)"}
     history += result("c1", "Window 0 ... Tree: full", pic)
     click = ask(b, history).calls[0]["args"]
     assert click["title"] == "Tick the first row"
@@ -465,7 +465,7 @@ def test_the_start_lists_the_apps_and_looks_at_the_one_window_without_a_model_ca
     assert first["args"]["code"] == "print(computer.list_apps())"
     history += result(first["id"], listing)
     second = ask(b, history).calls[0]
-    assert second["args"]["code"] == "app = computer.app(1)\napp.read(view=\"both\")"
+    assert second["args"]["code"] == "app = computer.app(1)\napp.read(view=\"both\", full=True)"
     history += result(second["id"], "Window 0\n3 button 1", pic)
     reply = ask(b, history)
     assert b.calls == 1 and b.handed == 2 and "computer.app(1)" in reply.calls[0]["args"]["code"]
@@ -949,6 +949,21 @@ def test_after_a_pause_mid_sum_the_rest_of_the_keys_wait_and_the_new_look_is_a_w
     assert ask(b, history).calls[0]["id"] == "c4"
 
 
+def test_a_look_after_open_reads_the_whole_tree_not_what_changed():
+    # v6 voice test 2026-12-21: open read Calculator in full; the model's own look ten seconds later, in the same
+    # driver session, came back "Tree: unchanged" with no element numbers, and the model clicked at points instead.
+    pic = png(100, 100)
+    b = brain([[act(1, "open", app_name="Calculator", title="Open Calculator")], [act(2, "apps")],
+               [act(3, "look", app=1)]])
+    history = [SYSTEM, {"role": "user", "content": "12 × 34"}]
+    ask(b, history)
+    history += result("c1", "Window 0: 7 button 1 ... Tree: full", pic)
+    ask(b, history)
+    history += result("c2", "[app=1 'Calculator' (running) · 1 window 'Calculator']")
+    look = ask(b, history).calls[0]
+    assert look["args"]["code"] == "app = computer.app(1)\napp.read(view=\"both\", full=True)"
+
+
 def every_sent():
     return [s for wire in FakeWire.opened for s in wire.sent]
 
@@ -1062,7 +1077,7 @@ def test_the_same_actions_asked_for_again_without_a_look_get_a_look_made_for_the
         assert ask(b, history).calls[0]["id"] == call_id
         history += result(call_id, DONE if call_id != "c3" else "w", pic)
     look = ask(b, history).calls[0]  # c5 refused (told), c6 the same again: a look instead of a stop
-    assert look["args"]["code"] == "app = computer.app(1)\napp.read(view=\"both\")"
+    assert look["args"]["code"] == "app = computer.app(1)\napp.read(view=\"both\", full=True)"
     assert ("output", "c5", live_brain.BANNED) in sent() and ("output", "c6", live_brain.LOOKED_FOR_YOU) in sent()
     history += result(look["id"], "w", pic)
     assert ask(b, history).calls[0]["id"] == "c7"

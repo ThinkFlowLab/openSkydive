@@ -107,3 +107,30 @@ async def test_the_jiuwen_agent_gives_the_brain_its_driver_session(monkeypatch):
         assert brain.session() == 1
     finally:
         await agent.close()
+
+
+async def test_a_replaced_driver_connection_is_a_new_session():
+    driver = Driver()
+    agent, toolkit = agent_with(driver)
+    toolkit.connection.session = object()
+    await toolkit.call("computer_use", {"title": "1", "code": code(36, 0)})
+    toolkit.connection = SimpleNamespace(call=driver.connection_call, session=object())  # a new driver
+    out = await toolkit.call("computer_use", {"title": "2", "code": code(44, 0)})
+    assert said(out) == live_brain.OLD_SESSION and agent.session == 1 and driver.ran == [code(36, 0)]
+    await toolkit.call("computer_use", {"title": "2", "code": code(38, 1)})
+    toolkit.connection.session = object()  # the same connection, its MCP session restarted
+    out = await toolkit.call("computer_use", {"title": "×", "code": code(46, 1)})
+    assert said(out) == live_brain.OLD_SESSION and agent.session == 2
+
+
+async def test_a_connection_that_resets_by_itself_is_counted_once():
+    # After a cancelled call jiuwen's connection resets the worker itself before the next call (_needs_reset).
+    driver = Driver()
+    agent, toolkit = agent_with(driver)
+    toolkit.connection._needs_reset = True
+    out = await toolkit.call("computer_use", {"title": "2", "code": code(44, 0)})
+    assert said(out) == live_brain.OLD_SESSION and agent.session == 1
+    await toolkit.call("computer_use", {"title": "2", "code": code(38, 1)})  # still pending: not counted again
+    toolkit.connection._needs_reset = False
+    await toolkit.call("computer_use", {"title": "×", "code": code(46, 1)})
+    assert agent.session == 1 and driver.ran == [code(38, 1), code(46, 1)]

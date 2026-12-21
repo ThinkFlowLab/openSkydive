@@ -466,6 +466,10 @@ def _after(window: int = 0) -> str:
 
 READ = _read()
 AFTER = _after()
+# A look reads the whole tree: the driver gives a window's later reads in its session as what changed since the last
+# one ("Tree: unchanged" with no element numbers at all), and a look is where the model takes its numbers from (after a
+# reset, which numbers the elements anew; after open, where an unchanged look left the v6 test aiming at points).
+LOOK = "app.read(view=\"both\", full=True)"
 
 
 # The brain's own step titles (the model writes its own in the request's language): in Chinese for a Chinese request,
@@ -482,12 +486,10 @@ def in_language(args: dict, chinese: bool) -> dict:
     return args
 
 
-def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = True, window: int = 0,
-              whole: bool = False) -> dict:
+def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = True, window: int = 0) -> dict:
     """An action as the agent's ``computer_use`` arguments: one app by reference, the model's title, aimed at an
     element or at pixels of ``size`` (that app's latest picture), and a read of the window to end with (not for an
-    action of a group that another follows: the group's last one reads). ``whole``: a look that delivers the whole
-    tree, not only what changed since the driver's last read (after a reset, which numbers the elements anew)."""
+    action of a group that another follows: the group's last one reads)."""
     if name == "apps":
         return {"title": "List the running apps", "code": "print(computer.list_apps())"}
     if name == "open":  # the driver starts an app it is given by name, as the agent's own code names one
@@ -501,7 +503,7 @@ def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = 
     title = str(args.get("title") or name).strip()[:120]
     if name == "look":
         return {"title": "Look at the window",
-                "code": head + ("app.read(view=\"both\", full=True)" if whole else "app.read(view=\"both\")")}
+                "code": head + LOOK}
     if name == "wait":
         seconds = min(max(float(args.get("seconds") or 1), 0.5), 15.0)
         return {"title": "Wait for the app", "code": head + f"import time\ntime.sleep({seconds:g})\n" + _read(window)}
@@ -1089,7 +1091,7 @@ class LiveBrain:
         self._queue, self._handed, self._relook = [], None, None
         if self._app_now is None:
             return None
-        own = [self._own_call("apps", {}), self._own_call("look", {"app": self._app_now}, whole=True)]
+        own = [self._own_call("apps", {}), self._own_call("look", {"app": self._app_now})]
         self._renumbered.add(own[1]["id"])
         self._banned.clear()
         self._queue, self._handed = own[1:], own[0]["id"]
@@ -1132,7 +1134,7 @@ class LiveBrain:
                 return self._own_call("look", {"app": windowed[0]})
         return None
 
-    def _own_call(self, name: str, args: dict, whole: bool = False) -> dict:
+    def _own_call(self, name: str, args: dict) -> dict:
         call_id = f"osk_{name}_{len(self._own)}"
         self._own.add(call_id)
         self._pending[call_id] = self._names[call_id] = name
@@ -1141,7 +1143,7 @@ class LiveBrain:
             self._acting[call_id] = args["app"]
             self._app_now = args["app"]
         return stamped({"id": call_id, "name": COMPUTER_USE,
-                        "args": in_language(translate(name, args, None, whole=whole), self._chinese)}, self._session)
+                        "args": in_language(translate(name, args, None), self._chinese)}, self._session)
 
     async def _open_with(self, signature: tuple, users: list[dict], prints: list[str]) -> None:
         self._clean = False
@@ -1196,7 +1198,7 @@ class LiveBrain:
                 app, self._relook = self._relook, None
                 for c in reply.calls:
                     await self._wire.output(c["id"], RELOOKED)
-                own = [self._own_call("apps", {}), self._own_call("look", {"app": app}, whole=True)]
+                own = [self._own_call("apps", {}), self._own_call("look", {"app": app})]
                 self._banned.clear()
                 self._queue, self._handed = own[1:], own[0]["id"]
                 self._note({"relook": app})
@@ -1263,9 +1265,7 @@ class LiveBrain:
                     calls.append({"id": c["id"], "name": COMPUTER_USE,
                                   "args": in_language(translate(c["name"], c["args"], self._sizes.get(app),
                                                                 read=i == len(group) - 1,
-                                                                window=self._windows.get(app, 0),
-                                                                whole=c["name"] == "look" and app == self._relook),
-                                                      self._chinese)})
+                                                                window=self._windows.get(app, 0)), self._chinese)})
                 except Refused as why:
                     refusals.append((c, str(why)))
             if not refusals and calls:
