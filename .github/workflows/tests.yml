@@ -133,9 +133,10 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - run: python -m pip install --quiet -e ".[dev,mcp]"
-      # Live tests skip themselves unless OPENSKYDIVE_LIVE=1. Xvfb gives the X11 tests a display.
-      - run: xvfb-run -a python -m pytest -q
+      # live: websockets, which Cloud voice's connections (Qwen, Gemini, GPT Realtime) and their tests use.
+      - run: python -m pip install --quiet -e ".[dev,mcp,live]"
+      # Live tests skip themselves unless OPENSKYDIVE_LIVE=1. Xvfb gives the X11 tests a display. -rs lists each skip.
+      - run: xvfb-run -a python -m pytest -q -rs
 
   # The jiuwen agent's own build against the newest openjiuwen release: bridge-jiuwen.yml, which also runs daily.
   bridge-jiuwen:
