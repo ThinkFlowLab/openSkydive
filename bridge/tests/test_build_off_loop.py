@@ -266,3 +266,30 @@ async def test_pause_and_stop_during_the_build_take_effect_at_once():
     await overlay.send("stop", task="t1")
     assert time.monotonic() - pressed < BUILD / 4
     assert overlay.of("stopped") and not overlay.of("done")
+
+
+@pytest.mark.parametrize("cls", AGENTS)
+async def test_warm_starts_the_one_build_that_the_first_run_then_uses(cls):
+    """Cloud voice turned on: the build starts then, so the first spoken task waits only for what is left of it."""
+    agent = cls()
+    agent.warm()
+    agent.warm()  # a second warm during the build starts no second build
+    assert agent._building is not None and agent.builds <= 1
+    await asyncio.sleep(BUILD * 1.5)
+    assert agent._agent is not None and agent._building is None
+    agent.warm()  # built already: nothing to do
+    started = time.monotonic()
+    assert await _run(agent) == "Done."
+    assert time.monotonic() - started < BUILD / 2
+    assert agent.builds == 1 and agent._agent.invoked == 1
+
+
+@pytest.mark.parametrize("cls", AGENTS)
+async def test_a_warm_build_that_fails_is_tried_again_by_the_next_run(cls):
+    agent = cls()
+    agent.fail_next = True
+    agent.warm()
+    await asyncio.sleep(BUILD * 1.5)
+    assert agent._agent is None and agent._building is None
+    assert await _run(agent) == "Done."
+    assert agent.builds == 2

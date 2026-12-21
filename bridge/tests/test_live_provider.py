@@ -125,3 +125,24 @@ async def test_preview_cannot_start_during_a_task_or_take_step_text(configured):
     await session.handle(Command("private_mode", {"on": False}))
     assert not session.live.on and not hands.may_show() and not hands.screen_enabled()
     await session.close()
+
+
+class WarmAgent(FakeAgent):
+    def __init__(self):
+        super().__init__([])
+        self.warmed = 0
+
+    def warm(self):
+        self.warmed += 1
+
+
+async def test_voice_turned_on_warms_the_agent_and_a_refused_one_does_not(configured):
+    events = []
+    agent = WarmAgent()
+    session = Session(agent, events.append, scope=OneApp("Mail"), live_voice=bridge_main._live_voice(SimpleNamespace(fake=False)))
+    await enable(session, voice_provider="gpt-live", voice_continuous=True)
+    assert not session.live.on and agent.warmed == 0  # Private mode refused voice
+    session = Session(agent, events.append, scope=EveryApp(), live_voice=bridge_main._live_voice(SimpleNamespace(fake=False)))
+    await enable(session, voice_provider="gpt-live", voice_continuous=True)
+    assert session.live.on and agent.warmed == 1
+    await session.close()

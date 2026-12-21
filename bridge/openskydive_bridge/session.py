@@ -410,6 +410,10 @@ class Session:
         self._voice_answers = self.live.provider in EARS and command.fields.get("voice_answers") is True
         self.live.answers = self._voice_answers
         self.live.turn_on()
+        # The first spoken task should not wait for the agent's build: start it now (RealAgent.warm).
+        warm = getattr(self._agent, "warm", None)
+        if callable(warm):
+            warm()
 
     def _voice_hands(self) -> VoiceHands:
         """What cloud voice may do: the pause button's pause and resume, a stop, a follow-up to the running task."""
