@@ -1190,7 +1190,9 @@ async def test_a_late_reply_to_the_last_sentence_does_not_end_the_next_one():
     await app.session.close()
 
 
-async def test_a_late_reply_to_the_last_sentence_may_hold_but_not_steer_or_resume():
+async def test_a_late_reply_to_the_last_sentence_still_steers_but_never_resumes():
+    # v8.1 (2026-12-21): a change said before the next sentence is still the user's words: it is applied. A resume
+    # spoken over is not (the newer sentence may say otherwise).
     agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
     app = App(agent)
     await app.voice_on()
@@ -1198,9 +1200,67 @@ async def test_a_late_reply_to_the_last_sentence_may_hold_but_not_steer_or_resum
     await app.speak("use my work email please")
     await app.speak("what does that button say")
     await app.backend.says(call("steer", text="use my work email please"), LiveEvent("turn_done"))
-    assert agent.steered == []
-    assert ("tool_result", "steer", "ignored: the user spoke again") in app.backend.sent
+    for _ in range(200):
+        if agent.steered:
+            break
+        await asyncio.sleep(0.005)
+    assert agent.steered == ["use my work email please"]
     await app.backend.says(LiveEvent("turn_done"))
+    await app.session.close()
+
+
+async def test_a_resume_spoken_over_is_still_dropped():
+    app = App(Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW))
+    await app.voice_on()
+    await app.start()
+    assert app.session._voice_hands().pause()
+    await app.speak("继续")
+    await app.speak("what does that button say")
+    await app.backend.says(call("resume"), LiveEvent("turn_done"))
+    assert ("tool_result", "resume", "ignored: the user spoke again") in app.backend.sent
+    await app.session.close()
+
+
+async def test_a_request_split_by_a_breath_while_a_task_runs_is_queued():
+    # eu-ear run 154638, turn 5: a long request, the next sentence 0.2 s after it, its call after that: it was lost.
+    app = App(Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW))
+    await app.voice_on()
+    await app.start()
+    await app.speak("然后帮我打开备忘录新建一个笔记")
+    await app.live.speech_start()  # the user goes on talking
+    await app.backend.says(call("start_task", text="打开备忘录新建笔记"), LiveEvent("turn_done"))
+    assert app.of("voice_queue")[-1].fields["text"] == "然后帮我打开备忘录新建一个笔记"
+    await app.session.close()
+
+
+async def test_a_request_spoken_over_with_no_task_running_waits_and_a_stop_after_it_keeps_it_from_starting():
+    from .test_local_words import FakeSpotter
+    app = App()
+    await app.voice_on()
+    await app.speak("帮我打开备忘录新建一个笔记")
+    app.live._spotter = FakeSpotter("停")  # the next sentence is heard here as "停"
+    await app.live.speech_start()  # "停", still being said when the request's call comes
+    await app.live.audio(b"\0" * 3200)
+    await app.backend.says(call("start_task", text="打开备忘录"), LiveEvent("turn_done"))
+    assert not app.of("voice_request")  # not started while the user still speaks
+    await app.live.speech_end()
+    await asyncio.sleep(0.01)
+    assert not app.of("voice_request") and not app.session._running()
+    assert app.of("voice_intent")[-1].fields["note"] == "not started: you said stop after it"
+    await app.session.close()
+
+
+async def test_a_request_spoken_over_with_no_task_running_starts_when_the_next_sentence_ends():
+    app = App()
+    await app.voice_on()
+    await app.speak("帮我打开备忘录新建一个笔记")
+    await app.live.speech_start()
+    await app.live.audio(b"\0" * 3200)
+    await app.backend.says(call("start_task", text="打开备忘录"), LiveEvent("turn_done"))
+    assert not app.of("voice_request")
+    await app.live.speech_end()
+    await app.backend.says(LiveEvent("heard", text="写上明天开会"), LiveEvent("turn_done"))
+    assert [e.fields["text"] for e in app.of("voice_request")] == ["帮我打开备忘录新建一个笔记"]
     await app.session.close()
 
 
