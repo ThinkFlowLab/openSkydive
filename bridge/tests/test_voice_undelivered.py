@@ -132,3 +132,40 @@ async def test_a_short_noise_with_no_words_lets_the_task_go_on():
     await asyncio.sleep(0.02)
     assert holder(app) is None and not app.of("voice_alert")
     await app.session.close()
+
+
+# --- review of the P0 fix ---------------------------------------------------------------------------------------
+async def test_an_undelivered_change_spoken_over_by_a_backchannel_still_leaves_the_task_paused():
+    app = running(Refusing([("Reading", "app.read()")] * 30, step_delay=SLOW))
+    await app.voice_on()
+    await app.start()
+    await app.speak("改成搜百度")
+    await app.backend.says(call("steer", text="改成搜百度"))  # not taken
+    await app.speak("嗯")  # said before the first reply ended
+    await app.backend.says(LiveEvent("turn_done"))  # the first sentence's end, spoken over
+    await app.backend.says(LiveEvent("turn_done"))  # the backchannel's
+    await asyncio.sleep(0.02)
+    paused_and_told(app)
+    await app.session.close()
+
+
+async def test_one_thing_done_does_not_deliver_another():
+    # Review: "下一个不要了，改成搜百度": the cancel was done, the change was not taken; the task must not go on.
+    from openskydive_bridge.live_voice import _Turn
+    app = running()
+    turn = _Turn(1, task_epoch=0)
+    turn.intents, turn.done = ["cancel_next", "steer"], ["cancel_next"]
+    assert not app.live._handled(turn)
+    turn.done.append("steer")
+    assert app.live._handled(turn)
+    await app.session.close()
+
+
+async def test_an_undelivered_change_said_with_a_card_open_keeps_the_task_paused_after_the_card():
+    from .test_live_voice_answer import asking
+    app = await asking(answers=False)
+    await app.speak("别发，改成存草稿")
+    await app.backend.says(call("steer", text="改成存草稿"), LiveEvent("turn_done"))
+    await asyncio.sleep(0.02)
+    assert app.session._arbiter.holder == "voice"  # outlasts the card: the old plan does not go on after Allow
+    await app.session.close()

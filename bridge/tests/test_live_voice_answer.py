@@ -97,7 +97,9 @@ async def test_with_the_switch_off_the_model_gets_no_answer_tool_and_an_answer_c
     assert app.backend.opened_with == (INSTRUCTIONS, tuple(t["name"] for t in TOOLS))
     assert ANSWER not in app.backend.opened_with[1] and app.backend.question is None
     await app.backend.says(call(ANSWER, allow=True), LiveEvent("turn_done"))
-    assert not app.of("voice_answer") and not app.of("voice_intent")
+    assert not app.of("voice_answer")
+    # Not delivered: the task stays paused past the card (P0, 2026-12-21), with the note why.
+    assert [e.fields["intent"] for e in app.of("voice_intent")] == ["pause"]
     assert results(app) == [f"ignored: {ANSWERS_OFF}"]
     assert app.session._open_question() is None
     await app.session.close()

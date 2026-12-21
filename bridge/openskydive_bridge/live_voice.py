@@ -619,6 +619,7 @@ class LiveVoice:
         self._behind_start = False
         self._started_words = ""
         self._began_words = ""  # the words of the task that began last (``held_at_start``)
+        self._owed_pause: _Turn | None = None  # a sentence spoken over that delivered nothing (``_handled``)
         self._started_by: tuple[int, float, str, int] | None = None  # (turn, its end, the user's words, task epoch)
         # A request on its way to start when the user said pause or stop: its task is held the moment it begins
         # (``held_at_start``), or ends as stopped (a stop said), as (its words, when, PAUSE or STOP).
@@ -1092,6 +1093,7 @@ class LiveVoice:
             self._emit(Event("voice_cut"))
         self._lines.clear()
         self._task_epoch += 1
+        self._owed_pause = None
         self._started_at = None  # a task began (or ended): no request is on its way any more
         self._behind_start = False
 
@@ -1767,6 +1769,10 @@ class LiveVoice:
                     await self._turn_done()
                 else:
                     self._mark("live_reply_spoken_over", turn=answered.n)
+                    if answered.held and answered.task_epoch == self._task_epoch and not self._handled(answered):
+                        # Its end is never reached (``_turn_done``): what it did not deliver keeps the task paused at
+                        # the end of the sentence said over it, whatever that one says (review of the P0 fix).
+                        self._owed_pause = answered
             case "usage":
                 await self._billed(event.usd)
             case "going_away" | "closed":
@@ -2010,8 +2016,9 @@ class LiveVoice:
                 self._mark("live_kept_held", turn=turn.n)
                 self._emit(Event("voice_intent", {"intent": PAUSE, "text": "", "heard": " ".join(turn.heard), "done": True,
                                                   "note": CLARIFY_HELD if turn.asked else hold_note}))
-            elif not self._handled(turn) and self._hands.pause():
-                heard = " ".join(turn.heard).strip()
+            elif (not self._handled(turn) or self._owed_pause is not None) and self._hands.pause():
+                owed = self._owed_pause if self._handled(turn) else None
+                heard = " ".join((owed or turn).heard).strip()
                 note = UNDELIVERED_ZH if _SYLLABLE.search(heard) or not heard else UNDELIVERED_EN
                 self._mark("live_kept_held", turn=turn.n, undelivered=True)
                 self._emit(Event("voice_intent", {"intent": PAUSE, "text": "", "heard": heard, "done": True,
@@ -2019,6 +2026,7 @@ class LiveVoice:
                 self._alert(f"{note}: \u201c{heard}\u201d" if heard else note)
             else:
                 self._hands.release_soft_hold()
+        self._owed_pause = None  # paid above, or another pause or the task's end took its place
         if self._stopped(turn):
             self._stop_said = max(self._stop_said, turn.n)
         self._last_ended_n = max(self._last_ended_n, turn.n)
@@ -2048,10 +2056,10 @@ class LiveVoice:
         when it was a backchannel, or when it was a short noise with no words. Anything else (a change not taken or
         not caught, a sentence the ear made no call for, a question) leaves the task paused: it never goes on with
         the old plan. The user says continue."""
-        if turn.handled or turn.done or turn.question or self._hands.asking():
-            return True  # with a card open the task waits for its answer anyway: a voice pause would outlast it
-        if turn.intents:
-            return False
+        if turn.handled:
+            return True
+        if turn.intents:  # every one of them done: one done does not deliver another (review of the P0 fix)
+            return all(i in turn.done for i in turn.intents)
         heard = " ".join(turn.heard).strip()
         return _backchannel(heard) if heard else turn.ended - turn.began < NOISE_UNDER_S
 
