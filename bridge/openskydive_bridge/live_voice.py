@@ -137,6 +137,9 @@ GO_ON_WORDS = ("继续", "接着", "恢复", "开始吧", "往下", "続け", "�
 # A sentence with any of these is no go-on, whatever else it says ("不要继续", "don't go on", "stop, don't resume"). Some
 # sentences that mean go on are refused too ("不错，继续"): the task stays paused, and Resume or "继续" lets it go.
 NO_WORDS_CJK = ("不", "别", "没", "勿", "莫", "停", "等", "ない", "말", "안 ", "마")
+# Said to agree, though a no word is in them: taken out before NO_WORDS_CJK is looked for ("好了，没问题了，你继续做吧",
+# a Gemini replay, 2026-12-21). "没事" alone answers nothing; with a go-on word it is one.
+AGREEING_CJK = ("没问题", "没关系", "没事", "不错", "不客气")
 NO_WORDS = frozenset({"no", "not", "don't", "dont", "never", "stop", "wait", "hold", "pause", "cancel", "without",
                       "can't", "cannot", "won't", "shouldn't", "didn't", "doesn't", "isn't", "aren't", "nor"})
 # The control intents, all decided from the user's words (``control_of``), on this machine too: the local recognizer
@@ -340,7 +343,10 @@ def asks_to_go_on(heard: str) -> bool:
     matched whole, so "go online" and "discontinue" are not "go on" and "continue"."""
     text = _normal(heard).replace("’", "'")
     words = _WORD.findall(_SYLLABLE.sub(" ", text))
-    if any(word in NO_WORDS for word in words) or any(no in text for no in NO_WORDS_CJK):
+    plain = text
+    for agree in AGREEING_CJK:
+        plain = plain.replace(agree, " ")
+    if any(word in NO_WORDS for word in words) or any(no in plain for no in NO_WORDS_CJK):
         return False
     spaced = " " + " ".join(words) + " "
     return any((f" {go} " in spaced) if go.isascii() else (go in text) for go in GO_ON_WORDS)

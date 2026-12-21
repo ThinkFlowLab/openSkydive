@@ -44,7 +44,7 @@ MODEL_DIR = "sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-int8-2
 ZH = {
     PAUSE: ("停", "停下", "停一下", "停停", "停止", "暂停", "等等", "等一下", "等下", "别动", "稍等", "慢着"),
     RESUME: ("继续", "接着", "接着做", "继续做", "恢复"),
-    STOP: ("取消", "取消任务", "停止任务", "不做", "别做"),  # "不做了": the 了 goes with the words around
+    STOP: ("取消", "取消任务", "取消这个任务", "取消这个", "取消掉", "停止任务", "停止这个任务", "不做", "别做"),  # "不做了": the 了 goes with the words around
 }
 EN = {
     PAUSE: ("stop", "stop it", "stop now", "wait", "wait a moment", "wait a second", "hold on", "hold it", "hang on",
