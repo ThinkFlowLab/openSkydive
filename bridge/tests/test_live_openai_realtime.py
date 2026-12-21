@@ -128,7 +128,7 @@ async def test_a_failed_transcription_ends_the_wait_at_once():
     assert sink.kinds() == ["call", "turn_done"]
 
 
-async def test_a_sentence_spoken_over_keeps_only_a_hold():
+async def test_a_sentence_spoken_over_drops_its_audio_and_lets_live_voice_judge_its_call():
     g, sink = backend()
     await say(g)
     g.pending[0].item = "continuation"  # a question back: the one reply that is played
@@ -140,13 +140,20 @@ async def test_a_sentence_spoken_over_keeps_only_a_hold():
     await g.receive({"type": "response.output_audio.delta", "response_id": "r1",
                      "delta": base64.b64encode(bytes(4)).decode()})
     await g.receive(call("steer", {"text": "x"}, call_id="c1"))
-    await g.receive(call("pause", call_id="c2"))
     assert [e.kind for e in sink.events if e.kind == "audio"] == ["audio"]  # the late audio is dropped
-    assert sink.sent[-1]["item"]["output"] == "ignored: the user spoke over it"
-    await g.receive(words("等一下"))  # a spoken-over sentence's words decide nothing: LiveVoice takes the pause as a hold
     await g.receive(done())
-    assert sink.kinds() == ["audio", "call", "turn_done"]
-    assert [e.name for e in sink.events if e.kind == "call"] == ["pause"]
+    assert sink.kinds() == ["audio", "call", "turn_done"]  # a continuation's call does not wait for words
+
+
+async def test_a_request_spoken_over_waits_for_its_words_and_goes_on():
+    g, sink = backend()
+    await say(g)
+    await g.receive(call("start_task", {"text": "x"}))
+    await g.receive(done())
+    await g.speech_start()  # the next sentence begins 0.2 s later (a long request split by a breath)
+    assert sink.kinds() == []
+    await g.receive(words("打开备忘录"))
+    assert sink.kinds() == ["heard", "call", "turn_done"]  # LiveVoice decides what of it still counts
 
 
 async def test_the_next_sentence_s_words_and_call_wait_until_the_one_before_is_answered():
@@ -305,16 +312,6 @@ async def test_late_words_while_a_given_up_call_is_passed_on_end_the_sentence_on
     slow.set()
     await asyncio.sleep(0.01)
     assert sink.kinds() == ["call", "turn_done"] and not g.pending
-
-
-async def test_speaking_after_a_reply_that_waits_for_words_ends_it_at_once():
-    g, sink = backend()
-    await say(g)
-    await g.receive(call("start_task", {"text": "x"}))
-    await g.receive(done())
-    await g.speech_start()
-    assert sink.kinds() == ["turn_done"]  # the start was spoken over: nothing goes, the next reply is not held up
-    assert sink.sent[-1]["item"]["output"] == "ignored: the user spoke over it"
 
 
 async def test_close_bills_a_reply_that_waited_for_words():
