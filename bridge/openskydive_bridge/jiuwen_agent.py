@@ -153,7 +153,7 @@ class JiuwenAgent(RealAgent):
     async def run(self, query: str, conversation_id: str, on_event, authorize) -> str:
         """As the default agent's run, with the run's timings written to the run log."""
         log = self._run_log = RunLog.start(self._log_folder)
-        log.mark("task_received", query_len=len(query))
+        log.mark("task_received", query_len=len(query), model=self._model_id())
         result = "failed"
         self._runs += 1  # from the start, waiting for the build included (RealAgent._close_when_built)
         self._task_going = True  # the worker is cleared at the end of the task, not between its follow-ups
@@ -194,6 +194,15 @@ class JiuwenAgent(RealAgent):
                 await self._worker.clear()
             log.mark("run_ended", result=result)
             self._run_log = RunLog.off()
+
+    def _model_id(self) -> str:
+        """The configured model's id, for the run log: the Qwen brain's name, or the provider's model."""
+        if live_brain.chosen(self._env):
+            return "live_brain"
+        try:
+            return from_env(self._env).model
+        except Exception:  # noqa: BLE001 - a setting the build reports itself; the log only says it is unknown
+            return "unknown"
 
     def _config(self):
         return with_driver_env(super()._config(), driver_env(self._env, area_possible(self._env)))
