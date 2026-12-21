@@ -542,6 +542,19 @@ describe("cloud voice", () => {
     expect(last().liveVoice.provider).toBe("qwen");
   });
 
+  it("treats GPT-Live (openai) as a full ear: pictures, answers, and spoken tasks and changes are taken", () => {
+    controller.handle({ type: "toggleLiveVoice", provider: "openai", screen: true, screenIdle: true, continuous: true });
+    expect(transport.sent.at(-1)).toEqual({
+      type: "set_live_voice", on: true, voice_provider: "openai", voice_screen: true, voice_screen_idle: true, voice_answers: true,
+    });
+    transport.deliver({ type: "live_voice", voice_provider: "openai", on: true, connected: true, spent_usd: 0, reason: "" });
+    expect(last().liveVoice.provider).toBe("openai");
+    transport.deliver({ type: "voice_request", text: "Open Calculator", heard: "Open Calculator", submit: true });
+    expect(transport.sent.at(-1)).toMatchObject({ type: "start", text: "Open Calculator" });
+    transport.deliver({ type: "voice_steer", task: "t1", text: "use the scientific view" });
+    expect(transport.sent.at(-1)).toMatchObject({ type: "follow_up", task: "t1", text: "use the scientific view", steer: true });
+  });
+
   it("keeps continuous audio out of Qwen and Gemini, and gives Gemini the same pictures and answers as Qwen", () => {
     controller.handle({ type: "toggleLiveVoice", provider: "qwen", screen: true, screenIdle: false, continuous: true });
     expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "qwen", voice_screen: true, voice_answers: true });
@@ -696,6 +709,28 @@ describe("cloud voice", () => {
       controller.handle({ type: "toggleLiveVoice" });
       controller.handle({ type: "toggleLiveVoice", provider: "gemini" });
       expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "gemini", voice_answers: true });
+      controller.handle({ type: "toggleLiveVoice" });
+      controller.handle({ type: "toggleLiveVoice", provider: "openai" });
+      expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "openai", voice_answers: true });
+    });
+
+    it("answers the open question through GPT-Live (openai) as through Qwen", () => {
+      approvals(true);
+      start();
+      transport.deliver({ type: "live_voice", voice_provider: "openai", on: true, connected: true, spent_usd: 0, reason: "" });
+      asked();
+      transport.deliver({ type: "voice_answer", task: "t1", id: "c1", allow: true });
+      expect(transport.sent.at(-1)).toEqual({ type: "answer", task: "t1", id: "c1", allow: true });
+      expect(last().confirm).toBeNull();
+    });
+
+    it("takes no spoken answer through the GPT-Live-1.2 preview", () => {
+      approvals(true);
+      start();
+      transport.deliver({ type: "live_voice", voice_provider: "gpt-live", on: true, connected: true, spent_usd: 0, reason: "" });
+      asked();
+      transport.deliver({ type: "voice_answer", task: "t1", id: "c1", allow: true });
+      expect(transport.sent.map((c) => c.type)).toEqual(["start"]);
     });
 
     it.each([true, false])("answers the open question as its button would (allow %s)", (allow) => {

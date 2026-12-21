@@ -275,4 +275,13 @@ async def test_v81_turn_10_a_plain_yes_to_the_delete_card_answers_it(said):
     await app.speak(said)
     await app.backend.says(LiveEvent("turn_done"))
     assert [e.fields["allow"] for e in app.of("voice_answer")] == [True]
+
+
+async def test_the_gpt_live_ear_gets_the_switches_as_gemini_does():
+    app = App(FakeAgent([SEND]))
+    app.live.providers = {"openai": app.live._factory}
+    await app.send("set_live_voice", on=True, voice_provider="openai", voice_answers=True, voice_screen=True,
+                   voice_screen_idle=True)
+    assert app.live.on and app.live.provider == "openai" and app.live.answers is True
+    assert app.session._voice_screen and app.session._voice_screen_idle
     await app.session.close()

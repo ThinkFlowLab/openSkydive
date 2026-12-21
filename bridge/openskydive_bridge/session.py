@@ -39,6 +39,9 @@ PAUSED_BY_USER = "Paused"
 DRIVING_OFF = "This bridge cannot be driven by another agent"
 NO_LIVE_VOICE = "Cloud voice needs a configured provider outside Demo mode."
 RUNNING_REFUSAL = "Cloud voice is turned on before a task, not while one runs"
+# The voices under the one voice rule (``live_voice``): they start, steer, hold and answer. GPT-Live-1.2 ("gpt-live")
+# is the conversation preview and is none of them.
+EARS = ("qwen", "gemini", "openai")
 # The pause your hands made while voice held the task (you spoke, or said 停): yours, so voice cannot let it go.
 YOU_MOVED_WHILE_VOICE = "Paused: you used the mouse or keyboard while voice held the task. Press Resume"
 VOICE_STEER_WAIT_S = 3.0  # how long a spoken change waits for the app to send it on
@@ -382,11 +385,11 @@ class Session:
         if refusal:
             self._emit(Event("live_voice", {"on": False, "connected": False, "spent_usd": 0.0, "reason": refusal}))
             return
-        pictures = self.live.provider in ("qwen", "gemini", "gpt-live")
+        pictures = self.live.provider in (*EARS, "gpt-live")
         self._voice_screen = pictures and command.fields.get("voice_screen") is True
         self._voice_screen_idle = pictures and command.fields.get("voice_screen_idle") is True
-        # Only the voices under the same rule (Qwen, Gemini) are told of the question and given the answer tool.
-        self._voice_answers = self.live.provider in ("qwen", "gemini") and command.fields.get("voice_answers") is True
+        # Only the voices under the same rule (EARS) are told of the question and given the answer tool.
+        self._voice_answers = self.live.provider in EARS and command.fields.get("voice_answers") is True
         self.live.answers = self._voice_answers
         self.live.turn_on()
 
@@ -466,7 +469,7 @@ class Session:
 
         def progress() -> str:
             # Step titles are written from the screen: they go only with the task's picture switch (voice_screen).
-            if not self._voice_screen or self.live.provider not in ("qwen", "gemini"):
+            if not self._voice_screen or self.live.provider not in EARS:
                 return ""
             step = self._run.last_step if self._running() else None
             if step is None:
