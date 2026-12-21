@@ -52,11 +52,20 @@ uv python install -q 3.12; Run "Installing Python 3.12"
 $python = uv python find --managed-python 3.12; Run "Finding Python 3.12"
 if (Test-Path $Runtime) { Remove-Item -Recurse -Force $Runtime }
 Copy-Item -Recurse (Split-Path -Parent $python) $Runtime
+# Cloud voice (live: websockets) and its local speech models (local-words: sherpa-onnx, numpy) come too, as on Apple
+# silicon: the Qwen brain and every Cloud voice provider connect with websockets.
 uv pip install -q --python "$Runtime\python.exe" --break-system-packages `
-  -r "$Root\bridge\pyproject.toml" --extra mcp "$wheel[agent]" opentelemetry-exporter-otlp-proto-common
+  -r "$Root\bridge\pyproject.toml" --extra mcp --extra live --extra local-words "$wheel[agent]" `
+  opentelemetry-exporter-otlp-proto-common
 Run "Installing computer-use into the runtime"
-# Windows never bundles the local model's MLX backend, so the packages only it needs go too.
-$leftOut = "$PSScriptRoot\left-out-packages.txt", "$PSScriptRoot\left-out-unless-mlx.txt"
+# Windows never bundles the local model's MLX backend, so the packages only it needs go too, except those the extras
+# above bundle (left-out-unless-mlx.txt also serves the Linux and Intel Mac runtimes, which have no Cloud voice).
+$Bundled = @("websockets")
+$unlessMlx = Join-Path $Build "left-out-unless-mlx.txt"
+Get-Content "$PSScriptRoot\left-out-unless-mlx.txt" |
+  Where-Object { $Bundled -notcontains ($_ -replace "#.*", "").Trim().ToLower() } |
+  Set-Content -Encoding ascii $unlessMlx
+$leftOut = "$PSScriptRoot\left-out-packages.txt", $unlessMlx
 uv pip uninstall --python "$Runtime\python.exe" --break-system-packages -r $leftOut[0] -r $leftOut[1]
 Run "Leaving out the packages the app never imports"
 # Deletes what nothing the app runs reads: test suites, pip, headers, Tcl/Tk and more (see the script).

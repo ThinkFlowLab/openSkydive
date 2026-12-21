@@ -16,6 +16,15 @@ problem = runtime_problem(importlib.import_module)
 if problem:
     sys.exit(problem)
 print(f"The agent runtime is ready: {sys.prefix}")
+# Cloud voice and the Qwen brain (the bridge's live and local-words extras), bundled on Windows and Apple silicon.
+VOICE_MODULES = ("websockets", "sherpa_onnx", "numpy")
+if sys.platform == "win32" or (sys.platform == "darwin" and platform.machine() == "arm64"):
+    for name in VOICE_MODULES:
+        try:
+            importlib.import_module(name)
+        except ImportError as error:
+            sys.exit(f"Cloud voice and the Qwen brain need {name}, which does not load: {error}")
+    print("Cloud voice and the Qwen brain's packages load (the speech models are downloaded by the user).")
 
 if sys.platform == "darwin" and platform.machine() == "arm64":
     # The local model's MLX backend is in the runtime on Apple silicon (bundle-runtime.sh); the weights are not.
