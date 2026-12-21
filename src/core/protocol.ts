@@ -8,8 +8,12 @@
 export type VoiceOffWhy = "switch" | "overlay_closed" | "private" | "closing";
 
 export type Mode = "act" | "dry" | "guide";
-const VOICE_PROVIDERS = ["gemini", "qwen", "gpt-live"] as const;
+const VOICE_PROVIDERS = ["gemini", "qwen", "openai", "gpt-live"] as const;
 export type VoiceProvider = (typeof VOICE_PROVIDERS)[number];
+/** The full voice ears: start, steer, pause and stop by voice, voice approvals and pictures. Not the GPT-Live preview. */
+export const VOICE_EARS = ["gemini", "qwen", "openai"] as const;
+export type VoiceEar = (typeof VOICE_EARS)[number];
+export const isVoiceEar = (provider: unknown): provider is VoiceEar => VOICE_EARS.includes(provider as VoiceEar);
 
 export type AgentEvent =
   | { type: "heard"; task: string; text: string; final: boolean }
@@ -141,10 +145,10 @@ export type AgentCommand =
       voice_screen?: boolean;
       /** Share the entire screen while no task runs. */
       voice_screen_idle?: boolean;
-      /** "Approve confirmations by voice" is on in Settings (Qwen and Gemini). */
+      /** "Approve confirmations by voice" is on in Settings (Qwen, Gemini and GPT-Live). */
       voice_answers?: boolean;
     } & (
-      | { voice_provider?: "qwen" | "gemini"; voice_continuous?: never }
+      | { voice_provider?: VoiceEar; voice_continuous?: never }
       | { voice_provider: "gpt-live"; voice_continuous: true }
     ));
 

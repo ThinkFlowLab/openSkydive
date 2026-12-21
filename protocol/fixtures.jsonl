@@ -64,3 +64,5 @@
 {"dir":"event","type":"voice_intent","intent":"cancel_next","text":"","heard":"那个不要了","done":true,"note":""}
 {"dir":"event","type":"voice_intent","intent":"start_task","text":"打开备忘录写下明天开会","heard":"打开备忘录写下明天开会","done":false,"note":"not started: the task before it did not finish"}
 {"dir":"command","type":"voice_queue_cancel"}
+{"dir":"command","type":"set_live_voice","on":true,"voice_provider":"openai","voice_screen":true,"voice_screen_idle":true,"voice_answers":true}
+{"dir":"event","type":"live_voice","on":true,"connected":true,"spent_usd":0.0031,"reason":"","voice_provider":"openai"}
