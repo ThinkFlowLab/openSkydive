@@ -479,10 +479,11 @@ STOPPED_NOTE = "Stopped: the user stopped the task while this call ran."
 
 
 class Cut:
-    """A call ``limited`` cancelled, and what the model is told about it."""
+    """A call interrupted before or during dispatch, and what the model is told about it."""
 
-    def __init__(self, note: str):
+    def __init__(self, note: str, *, started: bool = True):
         self.note = note
+        self.started = started
 
 
 async def _reset(reset: Callable[[], Awaitable[Any]] | None) -> bool:
@@ -503,43 +504,69 @@ async def _reset(reset: Callable[[], Awaitable[Any]] | None) -> bool:
     return getattr(result, "isError", None) is not True
 
 
-async def _cancel_and_reset(call: asyncio.Future, reset: Callable[[], Awaitable[Any]] | None) -> bool:
-    """Cancel the call, let it end, and reset the driver if it was cancelled: one task, so that a stop arriving
-    meanwhile cannot skip the reset. Whether the driver said it reset."""
-    call.cancel()
-    await asyncio.gather(call, return_exceptions=True)
-    return await _reset(reset) if call.cancelled() else False
+async def _reset_and_drain(call: asyncio.Future, reset: Callable[[], Awaitable[Any]] | None) -> bool:
+    """Request a driver reset immediately. Cancelling the RPC alone does not stop desktop input."""
+    try:
+        return await _reset(reset)
+    finally:
+        # Drain the RPC before the next step, even if it suppressed cancellation and
+        # returned a late result. The enclosing shield keeps a second stop from skipping this.
+        await asyncio.gather(call, return_exceptions=True)
 
 
 async def limited(start: Callable[[], Awaitable[Any]], code: str, held: Callable[[], Awaitable[Any]] | None,
                   *, offers_watch: bool = False, reset: Callable[[], Awaitable[Any]] | None = None,
-                  plan_step: bool = False) -> Any:
+                  plan_step: bool = False, worker: "Worker | None" = None,
+                  before_dispatch: Callable[..., str | None] | None = None) -> Any:
     """The call's own result, or a ``Cut`` when it ran past its limit or ``held()`` came first.
 
     ``held`` waits for the run's next pause or stop (``Authorizer.held``, which says which: "pause" or "stop");
     None where nothing can pause the run. ``reset`` makes the driver kill the worker running the call; it is asked
-    for whenever the call is cancelled here, a cancellation of this call (a stop) included, also one that comes
-    while a cut is being wound up. ``plan_step``: the call is a run_plan step, and its notes say so.
+    for when a dispatched call is cancelled here, including on stop. With a worker, check the authorization
+    after it is ready, and use its reset. ``plan_step``: the call is a run_plan step, and its notes say so.
     """
     limit = INPUT_CALL_LIMIT if may_send_input(code) else READ_CALL_LIMIT
-    call = asyncio.ensure_future(start())
+    started = False
+
+    async def dispatch():
+        nonlocal started
+        # Check after the worker finishes a previous reset. A competing held()
+        # task may not have woken up yet, even if the user already resumed.
+        if before_dispatch is not None and (note := before_dispatch()):
+            return Cut(note, started=False)
+        started = True
+        return await start()
+
+    if worker is not None:
+        reset = worker.resets
+    call = asyncio.ensure_future(worker.running(dispatch) if worker is not None else dispatch())
     hold = asyncio.ensure_future(held()) if held is not None else None
     stopping: asyncio.Future | None = None
+
+    def cancel():
+        # A call waiting for the previous reset hasn't touched the desktop.
+        # Leave that reset running, without launching a second one.
+        call.cancel()
+        return asyncio.ensure_future(_reset_and_drain(call, reset if started else None))
+
     try:
         done, _ = await asyncio.wait({call} if hold is None else {call, hold}, timeout=limit,
                                      return_when=asyncio.FIRST_COMPLETED)
-        if call not in done:
-            stopping = asyncio.ensure_future(_cancel_and_reset(call, reset))
+        if not call.done():
+            stopping = cancel()
             await asyncio.shield(stopping)
     finally:
         if hold is not None:
             hold.cancel()
         if stopping is None and not call.done():  # this call was cancelled (a stop): so is the driver's
-            stopping = asyncio.ensure_future(_cancel_and_reset(call, reset))
+            stopping = cancel()
         if stopping is not None and not stopping.done():
             await asyncio.shield(stopping)
-    if not call.cancelled():
-        return call.result()  # it ended on its own meanwhile, or failed: as it was
+    if stopping is None:
+        return call.result()
+    if not started:
+        note = before_dispatch(cancelled=True) if before_dispatch else None
+        return Cut(note or "Not run: interrupted before the desktop was ready.", started=False)
     was_reset = stopping.result()
     if hold is not None and hold in done:
         if hold.result() == "stop":

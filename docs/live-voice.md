@@ -40,6 +40,11 @@ short “嗯嗯” or “mm-hmm”. The app lowers the volume of incoming speech
 A correction, a pause request or an uncertain result cuts the reply. Speech still holds desktop
 actions immediately. Acknowledgements never resume them. The filter cannot identify who is speaking.
 
+When speech pauses a desktop task, the app requests a driver reset for a running tool call
+without waiting for a transcript. It skips pending clicks and keystrokes that an external agent
+queued before the interruption. Input already delivered to the operating system cannot be undone.
+Check the screen before resuming the task.
+
 Gemini and Qwen keep short acknowledgements local when recognized before audio handoff.
 In the GPT-Live preview the microphone continues streaming and the provider may still
 interrupt its answer. Without X-ASR the preview

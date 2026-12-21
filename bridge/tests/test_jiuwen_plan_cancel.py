@@ -93,6 +93,42 @@ async def test_a_pause_during_a_plan_step_cuts_it_and_resets_the_driver(needs_co
         model.close()
 
 
+@pytest.mark.parametrize("tool", ["computer_use", "run_plan"])
+async def test_local_speech_interrupts_a_desktop_call_without_a_model_reply(needs_computer_use, tool, monkeypatch):
+    from openskydive_bridge import live_openai
+    from openskydive_bridge.speech_detect import SpeechDetector
+    from .test_gpt_live_preview import LOUD, Peer, until
+    from .test_live_voice import App
+
+    reply = _plan_reply() if tool == "run_plan" else tool_reply(
+        ("computer_use", {"title": "Press 7", "code": 'computer.app("Calculator").element(9).click()'}))
+    model = ScriptedModel([reply, text_reply("Paused.")])
+    connection = SlowClicks(30)
+    agent = _agent(model, connection)
+    app = App(agent=agent, detector_factory=SpeechDetector)
+    peer = Peer()
+    peer.ready.clear()  # even a stalled voice handshake must not delay the local interruption
+    app.live.providers = {"gpt-live": lambda: peer}
+    monkeypatch.setattr(live_openai, "installed", lambda: True)
+    try:
+        await app.voice_on(voice_provider="gpt-live", voice_continuous=True)
+        await app.start()
+        await asyncio.wait_for(connection.clicking.wait(), 5)
+        app.live.feed(LOUD)
+        app.live.feed(LOUD)
+        await until(lambda: connection.resets == 1)
+        assert app.of("paused") and not app.of("resumed")
+        assert not peer.uplink
+        await app.send("resume", task="t1")
+        await until(lambda: app.of("done"))
+        clicks = [i["code"] for n, i in connection.calls if n != RESET and ".click()" in i["code"]]
+        assert clicks == ['computer.app("Calculator").element(9).click()']
+    finally:
+        await app.session.close()
+        await agent.close()
+        model.close()
+
+
 async def test_a_pause_between_plan_steps_through_the_real_session_holds_the_plan_and_resume_goes_on(needs_computer_use):
     """The bridge's own Session, Arbiter and Authorizer (not stand-ins): a pause that lands between two steps holds
     the plan before its next step; after the resume the plan reads the app again, finds it as it was, and goes on.

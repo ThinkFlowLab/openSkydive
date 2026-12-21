@@ -588,7 +588,7 @@ class LiveVoice:
                             self._cut_reply()
                     previous = self._preview_words
                     if self._preview_spotting:
-                        self._preview_speech(pcm, edge)
+                        await self._preview_speech(pcm, edge)
                     stable = self._preview_spotting and bool(previous) and previous == self._preview_words
                     if (backend and self._detector.voiced_now and not edge
                             and not self._overlap.checking and not self._overlap.protecting
@@ -628,13 +628,29 @@ class LiveVoice:
                 # extending the actual listening deadline for a complete sentence.
                 set_wait(longer or (self._preview_spotting and bool(text.strip())))
 
-    def _preview_speech(self, pcm, edge):
+    async def _accept_audio(self, pcm: bytes, *, onset: bool) -> str:
+        # Decoding the initial block (including preroll) can occupy the event loop
+        # for tens of milliseconds. Let the desktop cancellation and reset run now.
+        spotter = self._spotter
+        if not onset or not self._hands.running():
+            return spotter.accept(pcm)
+        try:
+            return await asyncio.to_thread(spotter.accept, pcm)
+        except asyncio.CancelledError:
+            # The decoder can finish after the microphone is switched off. Never
+            # reuse that stream in a new session or deliver its late transcript.
+            if self._spotter is spotter:
+                self._spotter = None
+            raise
+
+    async def _preview_speech(self, pcm, edge):
         # This decision affects playback only. The consented WebRTC microphone keeps streaming.
         try:
             if edge and edge.kind == "start":
                 self._spotter.begin()
                 pcm = edge.preroll
-            partial = self._spotter.accept(pcm)
+                self._overlap.pending_words = self._overlap.checking
+            partial = await self._accept_audio(pcm, onset=edge is not None and edge.kind == "start")
             text = (partial if self._detector.speaking else self._spotter.finish()).strip()
             self._preview_words = text
             # A faint second onset before an answer arrives can itself produce words.
@@ -713,8 +729,8 @@ class LiveVoice:
 
     async def turn_off(self, reason: str = "") -> None:
         self.on = False
-        if self._preview_spotting:
-            self._spotter = None  # drop any unfinished preview audio with the session
+        if self._preview_spotting or (self._turn is not None and self._turn.spotting):
+            self._spotter = None  # an unfinished decoder may still be processing the first block
         self._preview_words = ""
         self._preview_spotting = False
         connection = self._connecting if self.provider == "gpt-live" else None
@@ -785,7 +801,7 @@ class LiveVoice:
             return
         if turn.spotting:
             turn.spotting = False
-            self._spot(turn, None)
+            await self._spot(turn, None)
         self._turn = None
         self._overlap.checking = False
         self._mark("live_speech_cancel", turn=turn.n)
@@ -844,10 +860,12 @@ class LiveVoice:
         if self._backend is not None and not turn.local:
             await self._send(self._backend.speech_start)
 
-    def _spot(self, turn: _Turn, pcm: bytes | None) -> str | None:
+    async def _spot(self, turn: _Turn, pcm: bytes | None) -> str | None:
         """Feeds the spotter (``None``: finish the sentence); its text, or None when it failed (then no spotting)."""
         try:
-            return self._spotter.accept(pcm) if pcm is not None else self._spotter.finish()
+            if pcm is None:
+                return self._spotter.finish()
+            return await self._accept_audio(pcm, onset=turn.local and not turn.buffer)
         except Exception as error:  # noqa: BLE001
             self._spot_failed(turn, error)
             return None
@@ -903,7 +921,7 @@ class LiveVoice:
         was_local = turn.local
         text = ""
         if turn.spotting:
-            text = self._spot(turn, pcm16_16k)
+            text = await self._spot(turn, pcm16_16k)
             if text is None:  # the recognizer failed: withheld
                 if self._backend is not None and not was_local:
                     await self._close()
@@ -957,7 +975,7 @@ class LiveVoice:
         handed = not turn.local  # the model has this sentence's audio already
         if turn.spotting:
             turn.spotting = False
-            said = self._spot(turn, None)
+            said = await self._spot(turn, None)
             if said is not None:
                 if turn.overlapped and turn.local and acknowledgement(said):
                     # Never submit the audio or picture, grant a tool call or resume a task.

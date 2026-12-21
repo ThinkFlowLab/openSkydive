@@ -7,7 +7,7 @@ from typing import Any, Callable, Mapping, Protocol
 
 from .agent_port import Authorize, OnEvent
 from .code_check import KNOWN, check
-from .code_loop import Cut, Worker, limited, reset_when_held
+from .code_loop import Cut, Worker, limited, may_send_input, reset_when_held
 from .protocol import Outcome, StepAnswer
 
 TOOL = "computer_use"
@@ -43,6 +43,7 @@ class _Step:
     id: str
     title: str
     code: str
+    holds: int
 
 
 @dataclass(frozen=True)
@@ -65,8 +66,8 @@ class Driver:
     _current: _Step | None = None
     _worker: Worker = field(default_factory=Worker)  # the desktop's worker: reset on a pause or a stop between steps
 
-    def step(self, step_id: str, title: str, code: str) -> None:
-        self._queue.put_nowait(_Step(step_id, title, code))
+    def step(self, step_id: str, title: str, code: str, *, holds: int = 0) -> None:
+        self._queue.put_nowait(_Step(step_id, title, code, holds))
 
     def finish(self, summary: str) -> None:
         self._queue.put_nowait(_Finish(summary))
@@ -93,7 +94,8 @@ class Driver:
         return self._worker.told(summary)
 
     async def close(self) -> None:
-        """The desktop belongs to the session, which closes it."""
+        """Join the stop's pending reset before the bridge closes the driver connection."""
+        await self._worker.clear()
 
     async def _follow(self, on_event: OnEvent, authorize: Authorize) -> str:
         while True:
@@ -107,16 +109,25 @@ class Driver:
                     self.driving.answer(answer)
 
     async def _carry_out(self, step: _Step, on_event: OnEvent, authorize: Authorize) -> StepAnswer:
+        # A queued click may target the old screen. Only a fresh step can send input
+        # after an interruption. Observations still wait for the usual admission.
+        if step.holds != getattr(authorize, "holds", 0) and may_send_input(step.code):
+            return StepAnswer(step.id, "not_run", note="Not run: interrupted while queued. Observe again before acting.")
         note = check(step.code, known=KNOWN)
         if note is None:
             note = await authorize(step.title, step.code)
         if note is not None:
             return StepAnswer(step.id, "not_run", note=note)
-        on_event("tool_call", {"name": TOOL, "arguments": {"code": step.code, "title": step.title}})
+
+        async def send():
+            on_event("tool_call", {"name": TOOL, "arguments": {"code": step.code, "title": step.title}})
+            return await self.driving.desktop.call(step.title, step.code)
+
         try:
             # Cut at code_loop's limit, or when the run is paused or stopped; the desktop's worker is then reset.
-            result = await limited(lambda: self._worker.running(lambda: self.driving.desktop.call(step.title, step.code)),
-                                   step.code, getattr(authorize, "held", None), reset=self._worker.resets)
+            check_step = getattr(authorize, "before_dispatch", None)
+            result = await limited(send, step.code, getattr(authorize, "held", None),
+                                   worker=self._worker, before_dispatch=check_step)
         except asyncio.CancelledError:
             on_event("tool_cancelled", {"name": TOOL, "effect": "possible"})
             raise
@@ -127,6 +138,8 @@ class Driver:
             on_event("tool_error", {"name": TOOL, "error": str(error) or type(error).__name__})
             raise
         if isinstance(result, Cut):
+            if not result.started:
+                return StepAnswer(step.id, "not_run", note=result.note)
             on_event("tool_cancelled", {"name": TOOL, "effect": "possible"})
             return StepAnswer(step.id, "ran", ({"type": "text", "text": result.note},), is_error=True)
         on_event("tool_result", {"name": TOOL, "result": dict(result)})

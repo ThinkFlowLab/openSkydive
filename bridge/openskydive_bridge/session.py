@@ -179,6 +179,8 @@ class Session:
             log.info("Stopped the task; the app could not be told (%s)", type(error).__name__)
         if self.live is not None:
             await self.live.turn_off()
+        if self._driver is not None:
+            await self._driver.close()
 
     async def _start(self, command: Command) -> None:
         self._mode = command.mode
@@ -242,7 +244,7 @@ class Session:
             if self._driving is not None:
                 self._driving.answer(StepAnswer(command.id, "no_task", note=NO_TASK))
             return
-        driver.step(command.id, command.title, command.code)
+        driver.step(command.id, command.title, command.code, holds=self._arbiter.epoch)
 
     async def _finish(self, command: Command) -> None:
         driver = self._driver_of(command.task)

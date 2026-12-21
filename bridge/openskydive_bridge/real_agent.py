@@ -191,10 +191,11 @@ class RealAgent:
         if name != GATED_TOOL:
             return await call(name, inputs)
         code = inputs.get("code") if isinstance(inputs, dict) else None
-        outcome = await limited(lambda: self._worker.running(lambda: call(name, inputs)),
+        check_step = getattr(self._authorize, "before_dispatch", None)
+        outcome = await limited(lambda: call(name, inputs),
                                 code if isinstance(code, str) else "", getattr(self._authorize, "held", None),
-                                offers_watch=self._offers_watch, reset=self._worker.resets,
-                                plan_step=plan_step)
+                                offers_watch=self._offers_watch, plan_step=plan_step,
+                                worker=self._worker, before_dispatch=check_step)
         if not isinstance(outcome, Cut):
             return _with_note(outcome, self._worker.cleared_note())
         from openjiuwen.core.foundation.tool.schema import ToolOutput

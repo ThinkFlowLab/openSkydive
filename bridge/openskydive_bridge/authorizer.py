@@ -61,6 +61,7 @@ NOT_RUN = {
 
 REPEAT_ENDED = ("Not run: the repeated clicking the user agreed to has ended (a pause, a stop, a new "
                 "instruction, its limits, or a click it does not cover); it is not asked about again here.")
+INTERRUPTED = "Not run: the task was interrupted before this step started. Check the screen again before acting."
 
 # Driver options openSkydive's own loops pass, through the driver patches (scripts/computer-use-patches): a click
 # with no read after it (observe="none"), a read that does not wait for the last input to paint (settle="none").
@@ -322,6 +323,7 @@ class Authorizer:
         self._gate = gate
         self._confirmations = confirmations
         self._arbiter = arbiter
+        self._admission = (arbiter.epoch, confirmations.withdrawals)
         self._on_refused = on_refused
         self._on_allowed = on_allowed
         self._hands_off = hands_off
@@ -425,15 +427,23 @@ class Authorizer:
         if keys and not aimed_here and not self._aimed:
             return self._keys_not_run(self._front())
         asked = decision is Decision.CONFIRM
+        # A pause while the question is open invalidates the action, even if a
+        # yes and a quick resume both arrive before the waiting task wakes.
+        asked_at = self.holds
         if asked and not await self._ask(title, taking_over, keys and not aimed_here, shown):
             return NOT_RUN[self._gate.mode]
         await self._arbiter.admit()
+        if asked and asked_at != self.holds:
+            return STEERED_NOTE if self._confirmations.withdrawals != withdrawn else INTERRUPTED
         if is_input(code):
             await self._hands_off_first()
         if self._confirmations.withdrawals != withdrawn:
             return STEERED_NOTE  # a new instruction came while it waited (a pause, your hands): it never runs
         if agreed and not (self._agreed(repeat) and repeat.covers(code)):
             return REPEAT_ENDED  # paused, stopped or revoked while it waited: the agreement does not outlast that
+        # Handing back focus and Esc can both yield to the microphone. Even a quick
+        # pause/resume invalidates the target we just checked.
+        self._admission = (self.holds, withdrawn)
         if keys and not aimed_here and not await self._in_front(self._keys_go_to, settle=asked):
             return self._keys_not_run(self._front(), moved=True)
         # A click, scroll or drag at a point lands on whatever is there: after a question, the bar may have
@@ -443,6 +453,8 @@ class Authorizer:
                 return self._pointer_not_run(self._front())
         if presses_keys(code):
             await self._run.keys.hold()
+        if note := self.before_dispatch():
+            return note
         self._step = code if taking_over or continuing else None
         self._step_repeats = agreed
         self._drags |= drags_held(code) if taking_over else set()
@@ -453,6 +465,20 @@ class Authorizer:
             else:
                 repeat.used += 1
         return None
+
+    def before_dispatch(self, *, cancelled: bool = False) -> str | None:
+        """Check the current step again after the last wait, immediately before sending it."""
+        epoch, withdrawn = self._admission
+        steered = withdrawn != self._confirmations.withdrawals
+        if not cancelled and not steered and self._arbiter.free and self.holds == epoch:
+            return None
+        # No tool result will arrive to return Esc for a step we never dispatched.
+        self._run.keys.release()
+        self._step = None
+        self._drags.clear()
+        if self._give_back_after_step:
+            self.give_back()
+        return STEERED_NOTE if steered else INTERRUPTED
 
     def saw(self, result) -> None:
         """A read the bridge made for run_plan, which no tool_result reports: its tree's labels count too."""
@@ -625,6 +651,8 @@ class Authorizer:
             return False
         if settle:
             await self._settled()
+            if self.before_dispatch():
+                return False
         if self._front() == app:
             return True
         try:
