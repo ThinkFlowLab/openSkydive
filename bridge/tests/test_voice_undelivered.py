@@ -38,7 +38,7 @@ async def said_while_running(app, heard, *calls):
 def paused_and_told(app):
     assert holder(app) == "voice", holder(app)
     alerts = [e.fields["text"] for e in app.of("voice_alert")]
-    assert alerts and UNDELIVERED in alerts[-1]
+    assert alerts and (UNDELIVERED in alerts[-1] or alerts[-1].startswith("Didn't catch that: paused"))
 
 
 # --- (a) a change the task did not take -----------------------------------------------------------------------
@@ -82,5 +82,53 @@ async def test_a_queued_request_lets_the_task_go_on():
     app = running()
     await said_while_running(app, "然后打开备忘录新建一个笔记", call("start_task", text="新建笔记"))
     assert app.of("voice_queue")[-1].fields["count"] == 1
+    assert holder(app) is None and not app.of("voice_alert")
+    await app.session.close()
+
+
+# --- (c) the ear made no call (it took the sentence for chat): only a backchannel or a short noise lets go ----------
+@pytest.mark.parametrize("heard", ["改成发给李四", "能帮我打开微信吗？", "把它删掉吧", "那个红色的", "send it to Bob instead",
+                                   "现在做到哪了？", "how far along are you?"])
+async def test_a_sentence_the_ear_made_no_call_for_leaves_the_task_paused(heard):
+    # A question still gets the ear's answer; the user says 继续 (the user's rule: no keyword lists, 2026-12-21).
+    app = running()
+    await said_while_running(app, heard)
+    if heard == "把它删掉吧":  # vague: held already, the ear asked which one
+        assert holder(app) == "voice"
+    else:
+        paused_and_told(app)
+    await app.session.close()
+
+
+async def test_a_long_sentence_with_no_words_heard_leaves_the_task_paused():
+    # Like turn 18 of the v8.1 test: 1.5 s of speech and no transcript is a lost command, not a cough.
+    from .test_live_voice import _Clock
+    app = running()
+    clock = app.live._clock = _Clock()
+    await app.voice_on()
+    await app.start()
+    await app.live.speech_start()
+    await app.live.audio(b"\0" * 3200)
+    clock.now += 1.5
+    await app.live.speech_end()
+    await app.backend.says(LiveEvent("turn_done"))
+    await asyncio.sleep(0.02)
+    paused_and_told(app)
+    await app.session.close()
+
+
+async def test_a_short_noise_with_no_words_lets_the_task_go_on():
+    # Turns 22-30 of the v8.1 test: 0.6-0.8 s, no words: a cough or a click.
+    from .test_live_voice import _Clock
+    app = running()
+    clock = app.live._clock = _Clock()
+    await app.voice_on()
+    await app.start()
+    await app.live.speech_start()
+    await app.live.audio(b"\0" * 3200)
+    clock.now += 0.7
+    await app.live.speech_end()
+    await app.backend.says(LiveEvent("turn_done"))
+    await asyncio.sleep(0.02)
     assert holder(app) is None and not app.of("voice_alert")
     await app.session.close()

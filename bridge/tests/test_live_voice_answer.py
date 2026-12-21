@@ -135,8 +135,10 @@ async def test_no_question_open_answers_nothing():
     await app.speak("可以")
     await app.backend.says(call(ANSWER, allow=True), LiveEvent("turn_done"))
     assert not app.of("voice_answer")
-    assert app.of("voice_intent")[-1].fields["done"] is False
+    answer = [e for e in app.of("voice_intent") if e.fields["intent"] == ANSWER]
+    assert answer[-1].fields["done"] is False
     assert results(app) == ["not done: no question is open"]
+    assert app.session._arbiter.holder == "voice"  # not delivered: the task stays paused (P0, 2026-12-21)
     await app.session.close()
 
 

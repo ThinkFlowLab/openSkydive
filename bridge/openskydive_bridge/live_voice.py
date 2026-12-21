@@ -207,6 +207,9 @@ STEER_NOT_TAKEN = "not taken: the task goes on as it was"
 # (a customer's requirement, 2026-12-21). On the bar (``voice_alert``) and in the panel.
 UNDELIVERED_ZH = "没听清，任务已暂停，请再说一遍"
 UNDELIVERED_EN = "Didn't catch that: paused. Say it again, or say continue"
+# Speech shorter than this with no words heard is a cough or a click (v8.1 test, turns 22-30: 0.6-0.8 s): it lets
+# a task go on. A longer one is a command that was lost (turn 18), and the task stays paused.
+NOISE_UNDER_S = 1.0
 SPOKEN_OVER = "the user spoke again"
 NOT_CAUGHT = "Didn't catch that"
 ANSWERS_OFF = "approving by voice is off"
@@ -427,6 +430,7 @@ class _Turn:
     keep_hold: bool = False  # it may have been a holding word, misheard: nothing done keeps the task paused
     answer_note: str = ""  # what came of the spoken answer to the question on screen (``_decide``)
     cut: bool = False  # a holding word was heard while it was said: the run was paused there and then
+    handled: bool = False  # decided here (a control, or a backchannel / "继续" letting a soft hold go)
     began: float = 0.0  # this machine's clock at its speech start and end
     ended: float = 0.0
     called: bool = False  # the model made its one call for this sentence: any later call came after a tool result
@@ -1331,6 +1335,7 @@ class LiveVoice:
                     # A backchannel ("嗯嗯") leaves the task as it was before the user spoke (GPU box, 2026-12-21: it
                     # was left paused); one with a holding sound in it may be a misheard "停" and keeps it held.
                     turn.keep_hold = has_a_holding_sound(said)
+                    turn.handled = True
                     await self._turn_done(hold_note="Task paused. Say continue or press Resume.")
                     return
                 if self._overlap.checking:
@@ -1338,7 +1343,7 @@ class LiveVoice:
                 turn.keep_hold = sounds_like_a_hold(said)
                 decided = await self._decide(turn, said, source="local") if turn.local else None
                 if decided is not None and decided != STOP_HELD:  # a local stop holds, and goes on to be confirmed
-                    turn.spoken = True
+                    turn.spoken = turn.handled = True
                     await self._turn_done()  # its words stay here: not in the summary a later connection gets
                     return
         if turn.withheld:  # the recognizer failed as the sentence ended
@@ -2005,7 +2010,7 @@ class LiveVoice:
                 self._mark("live_kept_held", turn=turn.n)
                 self._emit(Event("voice_intent", {"intent": PAUSE, "text": "", "heard": " ".join(turn.heard), "done": True,
                                                   "note": CLARIFY_HELD if turn.asked else hold_note}))
-            elif self._undelivered(turn) and self._hands.pause():
+            elif not self._handled(turn) and self._hands.pause():
                 heard = " ".join(turn.heard).strip()
                 note = UNDELIVERED_ZH if _SYLLABLE.search(heard) or not heard else UNDELIVERED_EN
                 self._mark("live_kept_held", turn=turn.n, undelivered=True)
@@ -2037,11 +2042,18 @@ class LiveVoice:
         self._start_queue_head()  # one stuck behind a request that never began goes once that one is given up
         self._mark("live_turn_done", turn=turn.n, intents=turn.intents)
 
-    @staticmethod
-    def _undelivered(turn: "_Turn") -> bool:
-        """Whether a sentence said while a task ran asked for a change or a request that was not delivered: the task
-        stays paused rather than go on with the old plan. Delivered: a change taken, a request queued."""
-        return any(i in TAKES_TEXT and i not in turn.done for i in turn.intents)
+    def _handled(self, turn: "_Turn") -> bool:
+        """The one release rule (a customer's requirement, 2026-12-21): a sentence said while a task ran lets it go on
+        only when what it said was handled (a change taken, a request queued, a control applied, a card answered),
+        when it was a backchannel, or when it was a short noise with no words. Anything else (a change not taken or
+        not caught, a sentence the ear made no call for, a question) leaves the task paused: it never goes on with
+        the old plan. The user says continue."""
+        if turn.handled or turn.done or turn.question or self._hands.asking():
+            return True  # with a card open the task waits for its answer anyway: a voice pause would outlast it
+        if turn.intents:
+            return False
+        heard = " ".join(turn.heard).strip()
+        return _backchannel(heard) if heard else turn.ended - turn.began < NOISE_UNDER_S
 
     def _stop_after(self, turn: "_Turn") -> bool:
         """Whether a later sentence said, or may have said, pause or stop: one that ended, or one heard but not yet

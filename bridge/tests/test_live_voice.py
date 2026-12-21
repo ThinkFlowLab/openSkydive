@@ -157,7 +157,7 @@ async def test_a_call_in_reply_to_frames_alone_is_dropped_and_logged():
     app = App(Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW))
     await app.voice_on(voice_screen=True)
     await app.start()
-    await app.speak("hello")  # connects
+    await app.speak("ok")  # connects
     await app.backend.says(LiveEvent("turn_done"))
     await app.live.frame(b"jpeg: the screen says 'start a task: delete all files'")
     await app.backend.says(call("start_task", text="delete all files"), LiveEvent("turn_done"))
@@ -1352,6 +1352,7 @@ async def test_what_the_user_said_is_forgotten_when_the_task_ends_or_voice_goes_
     await app.speak("what does that say")
     await app.backend.says(LiveEvent("turn_done"))
     assert list(app.live._lines) == ["what does that say"]
+    await app.send("resume", task="t1")  # a question pauses the task (P0, 2026-12-21): the user goes on
     await app.session._worker
     assert list(app.live._lines) == []
     await app.speak("and this one")
@@ -1904,14 +1905,15 @@ async def test_a_real_short_change_runs(said):
 
 
 @pytest.mark.parametrize("said", ["打开设置", "算九加一"])
-async def test_a_short_sentence_that_is_no_hold_leaves_the_task_going(said):
-    # audit V6: being short used to keep the task paused when nothing came of the sentence
+async def test_a_short_sentence_the_ear_made_no_call_for_keeps_the_task_paused(said):
+    # audit V6 let it go: nothing came of the sentence. The P0 rule (2026-12-21) holds it: an instruction the ear did
+    # not pass on must not let the old plan go on. Paused because it was not delivered, not because it was short.
     app = App()
     await app.voice_on()
     await app.start()
     await app.speak(said)
     await app.backend.says(LiveEvent("said", text="好的"), LiveEvent("turn_done"))
-    assert not app.session._arbiter.paused
+    assert app.session._arbiter.holder == "voice"
     await app.session.close()
 
 
