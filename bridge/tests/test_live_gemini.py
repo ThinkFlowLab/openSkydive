@@ -214,15 +214,32 @@ async def test_respond_lets_the_model_speak_once_more_for_the_same_sentence():
     assert sink.kinds() == ["heard", "call", "turn_done", "call", "turn_done"]
 
 
-async def test_playback_cut_here_drops_the_rest_of_the_reply():
+AUDIO = {"serverContent": {"modelTurn": {"parts": [{"inlineData": {"data": base64.b64encode(b"ab").decode()}}]},
+                           "outputTranscription": {"text": "hi"}}}
+
+
+async def test_small_talk_and_speech_next_to_a_call_are_never_played():
+    # v7, 2026-12-21: Gemini spoke to "嗯" and next to its calls. Its words still count, as a length in the log.
     g, sink = backend()
     await say(g)
-    audio = {"serverContent": {"modelTurn": {"parts": [{"inlineData": {"data": base64.b64encode(b"ab").decode()}}]},
-                               "outputTranscription": {"text": "hi"}}}
-    await g.receive(audio)
+    await g.receive(WORDS("打开计算器"))
+    await g.receive(call("start_task", {"text": "打开计算器"}))
+    await g.receive(AUDIO)
+    await g.receive(DONE)
+    assert "audio" not in sink.kinds() and "said" in sink.kinds()
+
+
+async def test_playback_cut_here_drops_the_rest_of_the_owed_reply():
+    g, sink = backend()
+    await say(g)
+    await g.receive(WORDS("点那个按钮"))
+    await g.receive(call("steer", {"text": "x"}))
+    await g.respond("c1", "steer", "ask which one")
+    await g.receive(DONE)
+    await g.receive(AUDIO)  # the question back: played
     g.interrupt_playback()
-    await g.receive(audio)
-    assert sink.kinds() == ["said", "audio"]
+    await g.receive(AUDIO)
+    assert sink.kinds()[-3:] == ["turn_done", "said", "audio"]
 
 
 async def test_the_server_cut_ends_the_reply_and_its_usage_is_counted():
