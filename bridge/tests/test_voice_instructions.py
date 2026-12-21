@@ -1,5 +1,7 @@
 """Offline checks at the boundary between a conversation and desktop commands."""
 
+import asyncio
+
 import pytest
 
 from openskydive_bridge.live_port import LiveEvent
@@ -7,6 +9,49 @@ from openskydive_bridge.live_voice import same_words
 
 from .test_live_voice import App, call
 from .test_local_words import FakeSpotter, spoken
+
+
+class FinishingTask:
+    """The last step can complete while its follow-up is still being transcribed."""
+
+    def __init__(self, fail):
+        self.finish = asyncio.Event()
+        self.fail = fail
+
+    async def run(self, query, conversation_id, heard, authorize):
+        await self.finish.wait()
+        if self.fail:
+            raise RuntimeError("Task failed")
+        return "计算器已打开"
+
+
+@pytest.mark.parametrize("intent", ["steer", "start_task"])
+@pytest.mark.parametrize("outcome", ["done", "failed", "stop", "replacement", "side"])
+async def test_late_follow_up_is_reviewable_only_after_normal_completion(intent, outcome):
+    agent = FinishingTask(outcome == "failed")
+    app = App(agent)
+    try:
+        await app.voice_on()
+        await app.send("start", task="t1", text="打开计算器", mode="act")
+        words = "小王你帮我算一下三加五" if outcome == "side" else "算一下三加五"
+        await app.speak()
+        if outcome == "stop":
+            await app.send("stop", task="t1")
+        else:
+            worker = app.session._worker
+            agent.finish.set()
+            await asyncio.wait_for(worker, 1)
+        if outcome == "replacement":
+            agent.finish.clear()
+            await app.send("start", task="t2", text="打开记事本", mode="act")
+        await app.backend.says(LiveEvent("heard", text=words), call(intent, text="算一下3加5"),
+                               call(intent, text="重复"), LiveEvent("turn_done"))
+        drafts = [event.fields for event in app.of("voice_request")]
+        assert drafts == ([{"text": words, "heard": words, "submit": False}] if outcome == "done" else [])
+        assert not app.of("voice_steer")
+        assert not app.live._lines
+    finally:
+        await app.session.close()
 
 
 @pytest.mark.parametrize("heard, proposed", [

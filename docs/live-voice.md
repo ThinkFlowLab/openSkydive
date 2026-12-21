@@ -122,6 +122,11 @@ desktop agent still uses its own model and sharing settings.
 | Start a task | your words go to the overlay, which submits them exactly as typed text when the model's text is nearly the same as them (90% alike, after width, case and punctuation); otherwise they wait in the input box for Run |
 | Answer a question, allow a step, pick a choice | **no**: there is no tool for it. Click on the screen |
 
+Qwen can send a request to start, change or resume a task before the transcript arrives. The bridge waits
+for the words from that same turn. If the request arrives after the task finishes successfully, a pending
+spoken instruction can appear in the input box for review. Press **Run** to submit it. Stopping a task,
+a failure or a new task discards that pending instruction.
+
 - **Only your voice asks.** The screen is untrusted. A tool call is taken only in the model's reply to a
   turn the local activity detector marked as you speaking; calls in replies to frames, notes or tool
   results are dropped and logged (`live_intent_dropped`). A sentence gets one call: a call after the first one's

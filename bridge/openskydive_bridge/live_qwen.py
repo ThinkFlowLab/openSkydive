@@ -6,7 +6,7 @@ import re
 from collections import deque
 from dataclasses import dataclass, field
 
-from .live_port import STEER, LiveEvent
+from .live_port import RESUME, START_TASK, STEER, LiveEvent
 
 MODEL = "qwen3.8-omni-flash-realtime"
 # Before a sentence, when the running task moved on: what this computer knows of its progress. The step titles are the
@@ -22,6 +22,17 @@ def endpoint(env):
         raise ValueError("Set the DashScope workspace ID and region")
     return f"wss://{workspace}.{region}.maas.aliyuncs.com/api-ws/v1/realtime?model={MODEL}"
 
+
+# A request to use Calculator must reach the app even if the voice model knows the answer.
+ACT_FIRST = (
+    " For an explicit desktop command, call the tool first. Give no confirmation aloud."
+    " For example, when asked 帮我用计算器算一下三加五, pass the request to Calculator instead of answering eight."
+    " Leave all approval prompts to the user on screen. Ask a short question if the request is unclear."
+    " Answer ordinary questions briefly without calling a desktop tool."
+)
+
+# Calls judged by the user's words (``live_voice._apply``): held until the transcript of the sentence has come.
+WAITS_FOR_WORDS = (STEER, START_TASK, RESUME)
 
 RELAY_VARIABLE = "OPENSKYDIVE_QWEN_URL"  # QA: a loopback relay (ws://127.0.0.1:PORT/api-ws/...), nothing else
 
@@ -58,7 +69,7 @@ class Reply:
     continue_after: bool = False
     transcript: str | None = None
     audio_started: bool = False
-    waiting_steer: LiveEvent | None = None
+    waiting_call: LiveEvent | None = None
     call_ids: set[str] = field(default_factory=set)
 
 
@@ -151,7 +162,7 @@ class QwenLive:
                 target.transcript = event["transcript"]
                 if target is turn:
                     await self.emit(LiveEvent("heard", text=target.transcript))
-                    await self._finish_steer(turn)
+                    await self._finish_call(turn)
         elif kind == "response.created":
             if turn.response:
                 raise RuntimeError("overlapping replies")
@@ -160,8 +171,8 @@ class QwenLive:
             response = event["response"]
             if not turn.response or response["id"] != turn.response:
                 return
-            # With no transcript LiveVoice rejects the change as unheard before ending the turn.
-            await self._finish_steer(turn)
+            # With no transcript LiveVoice rejects the pending call before ending the turn.
+            await self._finish_call(turn)
             if not self.emit:
                 return
             self.pending.popleft()
@@ -190,16 +201,16 @@ class QwenLive:
                 if isinstance(args, dict):
                     call = LiveEvent("call", name=event["name"], call_id=event["call_id"], args=args)
                     turn.call_ids.add(call.call_id)
-                    if turn.waiting_steer is not None:
+                    if turn.waiting_call is not None:
                         await self.tool_result(call.call_id, call.name, "ignored: one call per sentence")
-                    elif call.name == STEER and turn.transcript is None and turn.item != "continuation":
-                        # The tool can beat the transcript. Reserve just this turn's one call.
-                        turn.waiting_steer = call
+                    elif call.name in WAITS_FOR_WORDS and turn.transcript is None and turn.item != "continuation":
+                        # Reserve only this turn's call until its own transcript arrives.
+                        turn.waiting_call = call
                     else:
                         await self.emit(call)
 
-    async def _finish_steer(self, turn):
-        call, turn.waiting_steer = turn.waiting_steer, None
+    async def _finish_call(self, turn):
+        call, turn.waiting_call = turn.waiting_call, None
         if call is not None and not turn.interrupted and self.emit:
             await self.emit(call)
 
@@ -303,16 +314,19 @@ class QwenLive:
                 " supplied for this task, can be a change even as a statement. Use only the user's latest words."
                 " If their intent is unclear, ask instead of calling a tool."
                 if running else
-                " There is no active task. For an explicit new task call start_task."
+                " There is no active task. For an explicit new task call start_task. Asking to do something in an"
+                " app (\"用计算器算一下十二乘以十二\", \"在计算器里输入...\") is one, also right after the last task."
             )
-            instructions += rules + (
+            instructions += ACT_FIRST + rules + (
                 " Copy the entire spoken instruction verbatim in text, including corrections and prefixes."
                 " Never infer an action from a question. Current task state: "
             ) + state + (
                 ". The user paused the task: when they say to go on (\"继续\", \"continue\"), call resume."
                 if state == "paused" else "") + (
                 " You just asked the user which thing they meant. If they now name it, even in a few words (\"红色那个\","
-                " \"the blue one\"), call " + ("steer" if running else "start_task") + " with their words." if asked else "")
+                " \"the blue one\"), call " + ("steer" if running else "start_task") + " with their words." + (
+                " If they say to go on instead (\"继续\", \"continue\"), call resume; saying you go on does not."
+                if state == "paused" else "") if asked else "")
         return {"instructions": instructions, "turn_detection": None,
                 "tools": [{"type": "function", "function": t} for t in tools]}
 

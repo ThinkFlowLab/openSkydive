@@ -585,6 +585,9 @@ class Session:
         try:
             if self._run is not None:
                 self._arbiter.signal(stop())
+                # A worker cancelled before its first scheduled step never enters _drive's finally.
+                if self.live is not None and self._running():
+                    self.live.forget()
                 self._run.stopped()
         finally:
             if worker is not None:
@@ -607,6 +610,7 @@ class Session:
 
         watcher = asyncio.create_task(self._watch(run)) if self._hands_off and self._mode == "act" else None
         stopped = False
+        completed = False
         try:
             summary = await agent.run(query, conversation_id, heard, authorize)
         except asyncio.CancelledError:
@@ -616,10 +620,11 @@ class Session:
             log.error("Agent failed: %s", type(error).__name__)
             run.failed(error)
         else:
+            completed = not run.ended and not isinstance(agent, Driver)
             run.done(summary)
         finally:
             authorize.ended(stopped)
             if watcher is not None:
                 watcher.cancel()
-            if self.live is not None:
-                self.live.forget()  # what was said about this task is not told to a connection for the next
+            if self.live is not None and self._worker is worker:
+                self.live.forget(completed=completed)

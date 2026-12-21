@@ -244,6 +244,7 @@ class _Turn:
     called: bool = False  # the model made its one call for this sentence: any later call came after a tool result
     playback_only: bool = False  # a reply kept audible through an acknowledgement has no more authority
     conversation_only: bool = False  # the local recognizer heard speech addressed elsewhere or a status question
+    finished_during_turn: bool = False  # a late instruction may be offered for review, never executed
     overlapped: bool = False  # still check the final words if playback had to stop before recognition
     withheld: bool = False  # the local command model was loading or failed: nothing of this sentence leaves the computer
     audio_s: float = 0.0  # audio heard on this machine so far: a short command is judged by it, not by the clock
@@ -754,7 +755,7 @@ class LiveVoice:
         if epoch == self._on_epoch:
             self._say_state(reason)
 
-    def forget(self) -> None:
+    def forget(self, *, completed: bool = False) -> None:
         """A task ended: the user's earlier words go, so a later connection is not told them, and a reply to anything
         said until now acts on no later task."""
         self._overlap.reset()
@@ -762,6 +763,8 @@ class LiveVoice:
         if self.on:
             self._emit(Event("voice_cut"))
         self._lines.clear()
+        if self._turn is not None:
+            self._turn.finished_during_turn = completed and self._turn.task_epoch == self._task_epoch
         self._task_epoch += 1
 
     def _say_state(self, reason: str = "") -> None:
@@ -1260,6 +1263,8 @@ class LiveVoice:
                else SPOKEN_OVER if turn.playback_only
                else ONE_CALL if turn.called
                else SPOKEN_OVER if turn is not self._turn and name not in (STOP, PAUSE) else "")
+        if why == OTHER_TASK and turn is self._turn and not turn.called and name in TAKES_TEXT:
+            self._offer_late_words(turn)
         if turn is not None:
             turn.called = True
         if why:
@@ -1286,6 +1291,8 @@ class LiveVoice:
             done, note, submit = await self._apply(name, model_text, heard, words)
             # The overlay may take seconds to reply. Never send a late result into another conversation.
             if name == STEER and (turn is not self._turn or turn.task_epoch != self._task_epoch):
+                if not done and turn is self._turn:
+                    self._offer_late_words(turn)
                 return
         turn.intents.append(name)
         if done:
@@ -1304,6 +1311,15 @@ class LiveVoice:
             if self._hands.pause() and turn.keep_hold:
                 self._say_held(turn, HELD_NOT_CAUGHT)
         await self._answer(event, "started" if done and submit else f"not done: {note}" if not done else "shown to the user")
+
+    def _offer_late_words(self, turn: _Turn) -> None:
+        """Keep a follow-up that crossed a normal finish in the box. No previous task text is reused."""
+        if not turn.finished_during_turn or turn.playback_only or turn.conversation_only or self._hands.running():
+            return
+        heard = " ".join(turn.heard).strip()
+        if too_short(heard) or conversation_only(heard) or command_of(heard) is not None:
+            return
+        self._emit(Event("voice_request", {"text": heard, "heard": heard, "submit": False}))
 
     async def _apply(self, name: str, model_text: str, heard: str, words: str = "") -> tuple[bool, str, bool]:
         """(done, note, submit): what voice did. The words of a task or instruction are ``words`` (``heard``, or the

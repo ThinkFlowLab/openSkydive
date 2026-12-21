@@ -4,6 +4,7 @@ import base64
 import json
 import pytest
 
+from openskydive_bridge.live_port import INSTRUCTIONS
 from openskydive_bridge.live_qwen import QwenLive, endpoint, price
 from openskydive_bridge.realtime_backend import create_backend
 
@@ -630,3 +631,52 @@ def test_after_the_question_the_model_is_told_an_answer_is_the_change():
     assert "which thing they meant" not in q._settings(q._state())["instructions"]
     q.bind_task_state(lambda: False, None, lambda: True)
     assert "call start_task with their words" in q._settings(q._state())["instructions"]
+
+
+def test_every_task_state_tells_the_model_to_act_first_and_say_no_confirmation():
+    q = QwenLive({})
+    q._instructions = INSTRUCTIONS
+    state = {"running": False, "paused": False, "asked": False}
+    q.bind_task_state(lambda: state["running"], lambda: state["paused"], lambda: state["asked"])
+    for running, paused, asked in ((False, False, False), (True, False, False), (True, True, False), (True, True, True)):
+        state.update(running=running, paused=paused, asked=asked)
+        rules = q._settings(q._state())["instructions"]
+        assert "call the tool first" in rules and "no confirmation" in rules, (running, paused, asked)
+        if paused:
+            assert "call resume" in rules
+        if asked:
+            assert "call steer with their words" in rules
+
+
+@pytest.mark.parametrize("name", ["start_task", "resume"])
+async def test_a_start_or_resume_that_beats_the_transcript_waits_for_the_words(name):
+    from .test_live_voice import App, SLOW, Steerable
+    from .test_local_words import FakeSpotter
+
+    words = "打开计算器算一下三加五" if name == "start_task" else "好了，继续吧"
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = App(agent, spotter=FakeSpotter(words))
+    q = Offline({"DASHSCOPE_REGION": "cn-beijing"})
+    app.live.providers = {"qwen": lambda: q}
+    try:
+        await app.voice_on(voice_provider="qwen")
+        if name == "resume":
+            await app.start()
+            from openskydive_bridge.arbiter import voice_pause
+            app.session._arbiter.signal(voice_pause(), running=True)  # paused by voice: a spoken resume may undo it
+        await app.speak()
+        await q.receive(dict(type="input_audio_buffer.committed", item_id="a"))
+        await q.receive(dict(type="response.created", response=dict(id="r")))
+        await q.receive(dict(type="response.function_call_arguments.done", response_id="r", name=name, call_id="c",
+                             arguments=json.dumps({"text": words} if name == "start_task" else {})))
+        assert not app.of("voice_intent")  # held for the words, not judged without them
+        await q.receive(dict(type="conversation.item.input_audio_transcription.completed", item_id="a", transcript=words))
+        await q.receive(dict(type="response.done", response=dict(id="r")))
+        intent = app.of("voice_intent")[-1].fields
+        assert intent["intent"] == name and intent["heard"] == words
+        if name == "start_task":
+            assert intent["done"] and app.of("voice_request")[-1].fields["submit"]
+        else:
+            assert intent["done"] and not app.session._arbiter.paused
+    finally:
+        await app.session.close()
