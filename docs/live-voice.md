@@ -165,7 +165,7 @@ desktop agent still uses its own model and sharing settings.
   under way at once, when what you said is a pause or a stop ("停", "等一下"), or when you touch the mouse or keyboard.
   A change goes to the next step; a new request waits; anything else lets go. The Silero VAD model (`~/.cache/openskydive/voice/silero_vad.onnx` or `OPENSKYDIVE_VAD_MODEL`, read
   only) starts it, some 100-250 ms after you start (about 70 ms slower than loudness), so a click, a key, a knock or a
-  fan never holds the hands: a hold cuts the click under way and ends a watch_and_click loop, and noise would do
+  fan never holds the hands: a hold stops the next click (a full pause cuts the one under way), and noise would do
   that dozens of times a minute. Very loud steady noise (0-5 dB) can make it miss a short sentence. Only in tests,
   without the model, loudness against the quietest tenth of the last 3 s (the app refuses cloud voice then); other people talking nearby hold the hands like you do; they go on after the reply unless it paused or stopped them. Mouse or keyboard input while you speak
   turns the hold into your hands' pause, which only Resume ends.

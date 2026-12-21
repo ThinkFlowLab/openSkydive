@@ -143,3 +143,28 @@ async def test_a_waiter_is_not_let_through_by_a_resume_undone_in_the_same_tick()
     assert not waiter.done()
     arbiter.signal(resume_button())
     await asyncio.wait_for(waiter, 1)
+
+
+# --- the hold kept while the user speaks is soft (user's decision, 2026-12-21) --------------------------------------
+async def test_a_soft_hold_admits_nothing_but_wakes_no_held_and_counts_no_epoch():
+    from openskydive_bridge.arbiter import Arbiter, voice_pause, voice_soft_hold
+    arbiter = Arbiter()
+    arbiter.begin(lambda *a, **k: None)
+    held = asyncio.ensure_future(arbiter.held())
+    assert arbiter.signal(voice_soft_hold()) and not arbiter.free and arbiter.epoch == 0
+    await asyncio.sleep(0)
+    assert not held.done()  # the call under way is not cut
+    assert arbiter.let_go_of_speaking() and arbiter.free
+    await asyncio.sleep(0)
+    assert not held.done() and arbiter.epoch == 0
+    assert arbiter.signal(voice_soft_hold()) and arbiter.signal(voice_pause())  # decided: a full pause
+    await asyncio.sleep(0)
+    assert held.done() and arbiter.epoch == 1 and not arbiter.let_go_of_speaking()
+
+
+async def test_resume_from_a_soft_hold_lets_the_run_go_and_leaves_held_clear():
+    from openskydive_bridge.arbiter import Arbiter, resume_button, voice_soft_hold
+    arbiter = Arbiter()
+    arbiter.begin(lambda *a, **k: None)
+    assert arbiter.signal(voice_soft_hold()) and arbiter.signal(resume_button())
+    assert arbiter.free and not arbiter._held.is_set()

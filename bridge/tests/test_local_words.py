@@ -7,7 +7,7 @@ import pytest
 
 from openskydive_bridge.live_port import PAUSE, RESUME, STOP, LiveEvent
 from openskydive_bridge.live_voice import HELD_NOT_CAUGHT, NOT_CAUGHT
-from openskydive_bridge.local_words import command_of, sounds_like_a_hold
+from openskydive_bridge.local_words import near_a_hold, command_of, sounds_like_a_hold
 
 from .test_live_voice import App, Steerable, call, SLOW
 
@@ -35,7 +35,7 @@ def test_command_of(heard, command):
     ("", True), ("轻一点", True), ("听一下", True), ("等一下换成第二个", True), ("停车场在哪里", True),
     ("stop, I mean the other one", True), ("OK", True), ("评了一下", True), ("顶一下", True),
     # Being short is no hold (audit V6, 2026-12-21): only a holding word's sound or a near miss of one.
-    ("嗯", False), ("DON DON", False), ("打开设置", False), ("算九加一", False), ("保存", False), ("谢谢你", False),
+    ("DON DON", True), ("嗯", False), ("打开设置", False), ("算九加一", False), ("保存", False), ("谢谢你", False),
     ("打开设置把亮度调低一点", False), ("Open the calculator and work out twelve times seven", False),
     ("Actually use my work email address instead", False),
 ])
@@ -244,3 +244,15 @@ async def test_a_command_told_here_is_not_in_what_a_later_connection_is_told():
     await spoken(app)
     assert "停一下" not in app.live._summary()
     await app.session.close()
+
+
+@pytest.mark.parametrize("said", ["点一下", "看一下", "保存一下", "刷新一下", "确认一下", "截图一下", "确定", "清空", "静音",
+                                  "定位", "明天", "设定", "保存", "撤销", "save it", "下一步"])
+def test_a_real_short_command_is_no_near_miss_of_a_hold(said):
+    assert not near_a_hold(said) and not sounds_like_a_hold(said)
+
+
+@pytest.mark.parametrize("said", ["轻一点", "评了一下", "挺一点", "听一下", "等一些", "顶一下", "DON DON", "别弄", "贝动",
+                                  "少能", "招等", "慢走", "忙着", "赞成", "weight", "paws", "ting ting"])
+def test_a_near_miss_of_a_hold_is_one(said):
+    assert near_a_hold(said)

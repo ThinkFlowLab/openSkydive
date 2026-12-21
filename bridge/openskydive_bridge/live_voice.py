@@ -302,8 +302,8 @@ def cancels_next(words: str) -> bool:
     return said in _DROP_EN
 
 
-_BACKCHANNEL_EN = frozenset({"ok", "okay", "yes", "yeah", "yep", "sure", "right", "alright", "all right", "got it",
-                             "thanks", "thank you", "cool", "nice", "great", "fine", "good"})
+_BACKCHANNEL_EN = frozenset({"ok", "okay", "yes", "yeah", "yep", "sure", "alright", "all right", "got it",
+                             "thanks", "thank you", "cool", "nice", "great", "no", "nope"})
 
 
 def _backchannel(said: str) -> bool:

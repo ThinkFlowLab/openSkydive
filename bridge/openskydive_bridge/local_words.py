@@ -15,7 +15,8 @@ is not a command. It errs one way only:
 * **Never toward acting.** Going on and cancelling are matched by their exact words: a misheard one is no command
   and goes to the model; the hands stay held meanwhile.
 
-``sounds_like_a_hold`` says whether a sentence that was no command was still short or had a holding word in it:
+``sounds_like_a_hold`` says whether a sentence that was no command had a holding word's sound in it or was a near
+miss of one (``near_a_hold``):
 then a turn that ends with nothing done keeps the task paused (``LiveVoice``) instead of letting it go on.
 
 The model is not downloaded by the bridge. It is looked for in ``OPENSKYDIVE_VOICE_MODEL`` or
@@ -54,8 +55,6 @@ EN = {
 # Said around a command without changing it: "好的，继续吧", "请停一下", "okay, stop".
 ZH_AROUND = ("好的", "好吧", "好", "请", "那", "先", "吧", "啊", "呀", "了", "哦", "嗯", "呃", "就", "快")
 EN_AROUND = frozenset({"ok", "okay", "please", "now", "uh", "um", "hey", "so", "just", "right", "and", "oh"})
-# A sentence this short (Chinese characters, English words two each) may be a holding word misheard: "评了一下",
-# "DON DON" for "停一下", "等等" on 2026-12-18.
 EN_HOLD_RATIO = 0.8  # a holding word may be heard a little wrong
 EN_EXACT_RATIO = 0.92  # going on and cancelling: only the last letter or so ("stop the tas")
 
@@ -133,12 +132,22 @@ def has_a_holding_sound(text: str) -> bool:
 
 # Characters a recognizer may write for the syllables of a holding word, grouped by rhyme ("轻一点" for "停一下",
 # "评了一下", "顶一下"): what a near miss is made of. Only the rhymes of the holding words' main syllables.
-RHYMES = {
-    "ing": "停听厅亭庭挺艇婷廷汀轻清青请情晴评平瓶凭定顶丁订钉明名命灵零领令另星醒性兴京经精静净景井影应英硬",
+RHYMES = {  # -ing and -eng heard for each other ("赞成" for "暂停")
+    "ing": "停听厅亭庭挺艇婷廷汀轻清青请情晴评平瓶凭定顶丁订钉明名命灵零领令另星醒性兴京经精静净景井影应英硬"
+           "等登灯邓瞪蹬凳能风封朋碰疼腾藤冷更耕成城程承诚称",
     "ia": "下吓夏虾瞎侠峡家价假架加夹佳嫁恰掐压呀牙",
-    "eng": "等登灯邓瞪蹬凳能风封朋碰疼腾藤冷更耕",
     "i": "一以已依衣医亿意义易议你里理李力立比必笔地底低提题西洗喜系戏七起气期几记机鸡及即",
+    "ie": "别憋瘪鳖贝杯被北",
+    "ong": "动东冬懂洞冻痛弄通同统冲重龙笼",
+    "ao": "稍少烧勺绍招找照朝潮刚",
+    "an": "暂赞咱攒慢满曼漫蛮忙茫盲",
+    "e": "着这者折哲则责泽走",
 }
+# English a recognizer writes for a holding word, or for a Chinese one heard as English ("DON DON" for "等等",
+# 2026-12-18): a sentence of only these is a near miss, never an instruction.
+EN_NEAR = frozenset({"hold", "old", "hole", "whole", "holed", "wait", "weight", "wade", "weigh", "wake", "way",
+                     "stop", "stuff", "top", "shop", "stopped", "pause", "paws", "pose", "pours", "paul",
+                     "ting", "teen", "tin", "deng", "dung", "don", "done", "dong", "dang", "ding"})
 _RHYME_OF = {ch: rhyme for rhyme, chars in RHYMES.items() for ch in chars}
 
 
@@ -147,20 +156,24 @@ def _rhymes(a: str, b: str) -> bool:
 
 
 def _near(said: str, word: str) -> bool:
-    """A near miss of a holding word: its syllables in order, all rhyming but one (two-syllable words: all), with at
-    most one syllable more said ("评了一下"). Characters, compared by rhyme (``RHYMES``)."""
-    if not said or len(said) not in (len(word), len(word) + 1):
+    """A near miss of a holding word: its syllables in order, its first (the one that holds: 停, 等, 别, 稍, 慢, 暂)
+    rhyming, and all the others rhyming but one (two-syllable words: all), with at most one syllable more said
+    ("评了一下") for words of two syllables or more. Characters, compared by rhyme (``RHYMES``). "点一下", "保存一下",
+    "确定" are none: a shared "一下" or one rhyming character is not enough (review, 2026-12-21)."""
+    if not said or len(said) != len(word) and not (len(word) >= 2 and len(said) == len(word) + 1):
         return False
     need = len(word) if len(word) <= 2 else len(word) - 1
-    tries = [said] if len(said) == len(word) else [said[:i] + said[i + 1:] for i in range(len(said))]
-    return any(sum(_rhymes(a, b) for a, b in zip(t, word)) >= need for t in tries)
+    tries = [said] if len(said) == len(word) else [said[:i] + said[i + 1:] for i in range(1, len(said))]
+    return any(_rhymes(t[0], word[0]) and sum(_rhymes(a, b) for a, b in zip(t, word)) >= need for t in tries)
 
 
 def near_a_hold(text: str) -> bool:
     """Whether the whole sentence is a near miss of a holding word ("轻一点" for "停一下"): no instruction, however
     short a real one may be (12-18: "停一下" was heard as "轻一点")."""
-    han = _strip_zh(_han(text))
-    return bool(han) and not _en_words(_HAN.sub(" ", text)) and any(_near(han, word) for word in ZH[PAUSE])
+    han, words = _strip_zh(_han(text)), _en_words(_HAN.sub(" ", text))
+    if words:
+        return not han and all(word in EN_NEAR for word in words)
+    return bool(han) and any(_near(han, word) for word in ZH[PAUSE])
 
 
 def sounds_like_a_hold(text: str) -> bool:
@@ -170,7 +183,7 @@ def sounds_like_a_hold(text: str) -> bool:
     han, words = _strip_zh(_han(text)), _en_words(_HAN.sub(" ", text))
     if not han and not words:
         return True
-    if han and any(_near(han, word) for word in ZH[PAUSE]):
+    if near_a_hold(text):
         return True
     sound = "|".join(_sound(han))
     if any("|".join(_sound(word)) in sound for word in ZH[PAUSE] if len(word) > 1) or "ting" in sound.split("|"):

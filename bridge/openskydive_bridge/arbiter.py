@@ -101,7 +101,7 @@ class Arbiter:
         self._confirming = confirming  # whether a question to you is open now
         self._free = asyncio.Event()
         self._free.set()
-        self._held = asyncio.Event()  # set while something holds the run: the opposite of _free
+        self._held = asyncio.Event()  # set while something fully holds the run (not the soft hold of speaking)
         self._hold: Signal | None = None
         self._stopped = False
         self._say: Callable[..., None] = lambda kind, **fields: None
