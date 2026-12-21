@@ -143,8 +143,10 @@ desktop agent still uses its own model and sharing settings.
   If the local recognizer fails on a sentence, none of it is sent and the task stays paused.
 - **A missed stop keeps the hands stopped.** A sentence that was no command but was short, or had a holding word in
   it, keeps the task paused (as a spoken pause, "Didn't catch that") when its turn ends with nothing done, whatever
-  the model answered. A short question with no holding sound in it is not held: "做到哪了？", "好了吗", "done yet?"
-  get their answer and the task goes on; "等吗？", "停吗", "嗯？" still hold. Only in tests, without the local model, this guard is off and such a turn lets go as before.
+  the model answered. A short question with no holding sound in it is not held: "做到哪了？", "好了吗"
+  get their answer and the task goes on. Only Chinese questions of three characters or more, with no character that
+  sounds like a holding word, count; "等吗？", "什么", "东东吗", and every short English sentence ("what" may be
+  "wait") still hold. Only in tests, without the local model, this guard is off and such a turn lets go as before.
 - **Words come from you.** A task or an instruction is the transcript of what you said, never the model's text. No
   transcript, or one shorter than 4 Chinese characters (kana and hangul too) or 3 English words: nothing starts or
   changes ("Didn't catch that"); the hands stay stopped. In a mixed sentence a Latin word counts as two characters

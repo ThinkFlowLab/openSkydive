@@ -44,13 +44,18 @@ def test_sounds_like_a_hold(heard, maybe):
 # A short question is no misheard holding word: "做到哪了？" (4 characters) kept a task paused until "continue"
 # (package H, 2026-12-21). A short sentence with a holding sound in it still holds, question or not.
 @pytest.mark.parametrize("heard", ["做到哪了？", "做到哪了", "好了吗", "在干嘛呢", "几点了", "什么情况", "怎么样了",
-                                   "Done yet?", "What's happening?", "how far along"])
+                                   "how far along"])
 def test_a_short_question_is_no_hold(heard):
     assert sounds_like_a_hold(heard) is False
 
 
 @pytest.mark.parametrize("heard", ["停", "等等", "等一下", "停一下", "暂停", "wait", "stop", "hold on", "停吗？", "等？",
-                                   "等多少", "wait?", "stop now?", "嗯", "嗯？", "OK", "OK?", "评了一下", "停车场在哪里"])
+                                   "等多少", "wait?", "stop now?", "嗯", "嗯？", "OK", "OK?", "评了一下", "停车场在哪里",
+                                   # near misses of holding words (review): "wait" as "what", "停停" as "done done",
+                                   # a lone particle for "停", "慢着" as "么着", "别动" as "东东吗"
+                                   "what", "when", "what now", "hey what", "done done", "DONE DONE", "done", "is it",
+                                   "did it", "have a", "Done yet?", "What's happening?", "么", "呢", "吗", "嘛", "嗯么",
+                                   "那么", "什么", "你呢", "是吗", "对吗", "么着", "嘛着", "东东吗", "懂了吗", "动了吗"])
 def test_a_short_hold_still_holds(heard):
     assert sounds_like_a_hold(heard) is True
 
