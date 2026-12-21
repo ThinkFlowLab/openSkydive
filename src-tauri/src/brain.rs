@@ -26,15 +26,26 @@ pub fn choice_env(settings: &Settings) -> (String, String) {
     (BRAIN_VARIABLE.into(), value.into())
 }
 
-/// The DashScope variables to hand the bridge while the brain is in effect; none otherwise.
+/// The DashScope variables to hand the bridge while the brain is in effect, with the spending cap the Settings window
+/// shows (so a cap set only in the login shell holds for the bridge too); none otherwise.
 pub fn credentials(settings: &Settings, lookup: &dyn Fn(&str) -> Option<String>) -> Vec<(String, String)> {
     if !settings.brain() {
         return vec![];
     }
-    NEEDS
+    let mut env: Vec<(String, String)> = NEEDS
         .iter()
         .filter_map(|name| lookup(name).filter(|value| !value.is_empty()).map(|value| ((*name).into(), value)))
-        .collect()
+        .collect();
+    env.push((CAP_VARIABLE.into(), cap(lookup).to_string()));
+    env
+}
+
+/// The spending cap: `OPENSKYDIVE_BRAIN_CAP_USD` when it is a number of dollars, zero or more; the default otherwise.
+pub fn cap(lookup: &dyn Fn(&str) -> Option<String>) -> f64 {
+    lookup(CAP_VARIABLE)
+        .and_then(|value| value.trim().parse::<f64>().ok())
+        .filter(|cap| cap.is_finite() && *cap >= 0.0)
+        .unwrap_or(DEFAULT_CAP_USD)
 }
 
 /// The variables the brain needs that are not set.
@@ -73,11 +84,7 @@ pub struct Status {
 /// What the Settings window shows next to the choice. Only names, never a value.
 pub fn status(lookup: &dyn Fn(&str) -> Option<String>) -> Status {
     let missing = missing(lookup);
-    let cap_usd = lookup(CAP_VARIABLE)
-        .and_then(|value| value.trim().parse::<f64>().ok())
-        .filter(|cap| cap.is_finite() && *cap >= 0.0)
-        .unwrap_or(DEFAULT_CAP_USD);
-    Status { available: missing.is_empty(), missing, cap_usd }
+    Status { available: missing.is_empty(), missing, cap_usd: cap(lookup) }
 }
 
 #[cfg(test)]
@@ -109,8 +116,27 @@ mod tests {
         assert!(credentials(&Settings::default(), &all).is_empty());
         assert!(credentials(&Settings { private_mode: true, ..brain() }, &all).is_empty());
         let given = credentials(&brain(), &all);
-        assert_eq!(given.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), NEEDS);
-        assert!(credentials(&brain(), &none).is_empty());
+        let names: Vec<&str> = given.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, [&NEEDS[..], &[CAP_VARIABLE]].concat());
+        // Nothing found: only the default cap, so the bridge enforces what Settings shows.
+        assert_eq!(credentials(&brain(), &none), [(CAP_VARIABLE.to_string(), "0.5".to_string())]);
+    }
+
+    #[test]
+    fn the_bridge_gets_the_cap_settings_shows_even_when_only_the_login_shell_sets_it() {
+        let cap_of = |value: &'static str| {
+            let lookup = move |name: &str| if name == CAP_VARIABLE { Some(value.to_string()) } else { all(name) };
+            let given = credentials(&brain(), &lookup);
+            let sent = given.iter().find(|(name, _)| name == CAP_VARIABLE).map(|(_, value)| value.clone());
+            (sent, status(&lookup).cap_usd)
+        };
+        assert_eq!(cap_of("2"), (Some("2".into()), 2.0));
+        assert_eq!(cap_of(" 0.25 "), (Some("0.25".into()), 0.25));
+        assert_eq!(cap_of("0"), (Some("0".into()), 0.0));
+        for bad in ["-1", "NaN", "inf", "lots"] {
+            assert_eq!(cap_of(bad), (Some("0.5".into()), DEFAULT_CAP_USD), "{bad}");
+        }
+        assert!(credentials(&Settings::default(), &|name: &str| (name == CAP_VARIABLE).then(|| "2".into())).is_empty());
     }
 
     #[test]

@@ -114,3 +114,17 @@ async def test_private_mode_leaves_a_task_of_the_configured_model_running():
         assert "failed" not in [e.type for e in events]
     finally:
         await session.close()
+
+
+def test_the_brain_ignores_a_cap_that_is_not_a_finite_amount_zero_or_more():
+    from openskydive_bridge import live_brain
+
+    def cap(value):
+        return live_brain.spend_cap({live_brain.CAP_VARIABLE: value})
+
+    assert cap("2") == 2.0
+    assert cap(" 0.25 ") == 0.25
+    assert cap("0") == 0.0
+    for bad in ["-1", "nan", "NaN", "inf", "-inf", "lots", ""]:
+        assert cap(bad) == live_brain.DEFAULT_CAP_USD, bad
+    assert live_brain.spend_cap({}) == live_brain.DEFAULT_CAP_USD

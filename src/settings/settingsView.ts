@@ -302,7 +302,13 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       const input = el("input", { type: "radio", name: "taskModel", value });
       input.checked = (settings.privateMode ? "configured" : settings.taskModel) === value;
       input.disabled = !enabled;
-      input.addEventListener("change", () => input.checked && void save({ ...settings, taskModel: value }, into));
+      input.addEventListener("change", async () => {
+        if (!input.checked || (await save({ ...settings, taskModel: value }, into))) return;
+        // Refused by the core: show the model that is still in effect, not an unsaved pick.
+        for (const other of into.querySelectorAll<HTMLInputElement>("input[name=taskModel]")) {
+          other.checked = other.value === (settings.privateMode ? "configured" : settings.taskModel);
+        }
+      });
       const row = field(label, input, hint);
       row.setAttribute("data-part", `task-model-${value}`);
       return row;

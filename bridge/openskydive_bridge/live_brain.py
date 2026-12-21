@@ -34,6 +34,7 @@ import base64
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import struct
@@ -164,6 +165,16 @@ _DRIVER_ADVICE = re.compile(r"(?m)^(?:Image point for window|Preview this point|
                             r"Coordinate target|Displayed pixels|Window reference|\d+ image\(s\) attached|"
                             r"Window \d+ tree partial|Reported input window).*$")
 _UNCONFIRMED = re.compile(r"(?m)^OUTCOME: unconfirmed\b.*$")
+
+
+def spend_cap(env: Mapping[str, str]) -> float:
+    """The brain's spending cap in dollars: ``OPENSKYDIVE_BRAIN_CAP_USD`` when it is a finite number, zero or more, and
+    the default otherwise. The core reads it the same way (``brain::cap``), so Settings shows what is enforced."""
+    try:
+        cap = float((env.get(CAP_VARIABLE) or "").strip() or DEFAULT_CAP_USD)
+    except ValueError:
+        return DEFAULT_CAP_USD
+    return cap if math.isfinite(cap) and cap >= 0 else DEFAULT_CAP_USD
 
 
 def chosen(env: Mapping[str, str]) -> bool:
@@ -550,10 +561,7 @@ class LiveBrain:
         self._asked_end = False  # whether the model was asked once, at its first finish, if it saw the list's end
         self._memo = ""  # the model's own progress note, written before a grown connection is closed
         self._clean = True
-        try:
-            self.cap = float(env.get(CAP_VARIABLE) or DEFAULT_CAP_USD)
-        except ValueError:
-            self.cap = DEFAULT_CAP_USD
+        self.cap = spend_cap(env)
         self.spent = 0.0
         self._context = 0
         self.calls = 0

@@ -343,6 +343,9 @@ describe("desktop task model", () => {
     change(radio("qwen-omni"), true);
     await flush();
     expect(root.querySelector("[role=alert]")?.textContent).toBe("Qwen Omni is off in Private mode.");
+    // Nothing was saved, so the radio goes back to the model still in effect.
+    expect(radio("qwen-omni").checked).toBe(false);
+    expect(radio("configured").checked).toBe(true);
   });
 
   it("is greyed out when the check fails, and says so", async () => {
