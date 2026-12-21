@@ -502,7 +502,12 @@ pub(super) fn duplex(
         )
         .ok_or("No voice playback format")?;
         engine.attachNode(&player);
-        engine.connect_to_format(&player, &engine.mainMixerNode(), Some(&format));
+        // VoiceProcessingIO requires matching client formats. Let the mixer convert the
+        // 24 kHz reply instead of letting the player set the device's output rate.
+        let mixer = engine.mainMixerNode();
+        let io_format = input.outputFormatForBus(0);
+        engine.connect_to_format(&mixer, &engine.outputNode(), Some(&io_format));
+        engine.connect_to_format(&player, &mixer, Some(&format));
         if stopped.load(Ordering::Acquire) {
             return Ok(());
         }
