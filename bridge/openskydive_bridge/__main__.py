@@ -146,6 +146,7 @@ def _live_voice(args):
                          spotter=default_spotter, detector_factory=lambda: speech_detect.default_detector(),
                          require_local=True)
         live.providers = providers.copy()
+        live.keep_open = frozenset({"qwen"})  # while voice is on, Qwen's connection stays open, idle or not
         if openai:
             # Negotiate a video track only if at least one picture permission was granted for this session.
             live.providers["gpt-live"] = lambda: realtime_backend.create_backend(

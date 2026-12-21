@@ -5,6 +5,7 @@ import json
 import pytest
 
 from openskydive_bridge.live_port import INSTRUCTIONS
+from openskydive_bridge import live_qwen
 from openskydive_bridge.live_qwen import QwenLive, endpoint, price
 from openskydive_bridge.realtime_backend import create_backend
 
@@ -89,7 +90,7 @@ async def test_spoken_over_reply_cannot_control_next_turn():
     await q.receive(dict(type="conversation.item.input_audio_transcription.completed", item_id="old", transcript="resume"))
     await q.receive(dict(type="response.created", response=dict(id="current")))
     await q.receive(dict(type="response.audio.delta", response_id="previous", delta="AAAA"))
-    assert [e.kind for e in sink.events] == ["usage", "turn_done"]
+    assert [e.kind for e in sink.events if e.kind != "progress"] == ["usage", "turn_done"]
 
 
 async def test_done_before_transcript_does_not_attach_old_speech_to_new_turn():
@@ -790,3 +791,51 @@ async def test_a_held_stop_from_a_reply_cut_by_new_speech_still_holds_the_task()
         assert any(e.fields["intent"] == "pause" and e.fields["done"] for e in app.of("voice_intent"))
     finally:
         await app.session.close()
+
+
+async def test_the_model_taking_in_speech_and_having_all_of_it_is_reported_as_progress():
+    q, sink = backend()
+    await q.speech_start()
+    await q.audio(bytes(640))
+    # Heard while the sentence is still being said: nothing is owed a reply yet.
+    await q.receive(dict(type="conversation.item.input_audio_transcription.delta", item_id="a", delta="打开"))
+    await q.speech_end()
+    await q.receive(dict(type="input_audio_buffer.committed", item_id="a"))
+    assert [(e.kind, e.text) for e in sink.events] == [("progress", "hearing"), ("progress", "committed")]
+    assert q.reports_committed
+
+
+def test_speech_waiting_in_this_process_is_measured_in_seconds():
+    class Transport:
+        def get_write_buffer_size(self):
+            return int(2.5 * live_qwen.AUDIO_SENT_BYTES_PER_S)
+
+    q, sink = backend()
+    assert q.send_backlog_s() == 0.0  # no transport: nothing can be told
+    sink.transport = Transport()
+    assert q.send_backlog_s() == pytest.approx(2.5, abs=0.01)
+
+
+async def test_a_burst_of_speech_and_a_picture_never_waits_on_the_network(monkeypatch):
+    # A send that waits on a slow line stalls the mic pump: 1 s of it turned voice off on 2026-12-21 ("Voice input
+    # fell behind"). The hand-over burst (about 2 s of audio and a 50 KB picture, ~150 KB) must fit the write limit.
+    import websockets
+
+    seen = {}
+
+    class Transport:
+        def get_extra_info(self, name):
+            return None
+
+    class Ws:
+        transport = Transport()
+
+    async def connect(url, **kwargs):
+        seen.update(kwargs)
+        return Ws()
+
+    monkeypatch.setattr(websockets, "connect", connect)
+    q = QwenLive({"DASHSCOPE_API_KEY": "test", "DASHSCOPE_REGION": "cn-beijing",
+                  "OPENSKYDIVE_QWEN_URL": "ws://127.0.0.1:18611/api-ws/v1/realtime?model=m"})
+    await q._connect()
+    assert seen["write_limit"] >= 5 * 150_000

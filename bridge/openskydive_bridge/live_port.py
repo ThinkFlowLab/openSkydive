@@ -70,7 +70,9 @@ class LiveEvent:
     kind: ``heard`` (text: a transcript of the user's speech), ``said`` (text: what the model said),
     ``audio`` (data: PCM it spoke), ``call`` (call_id, name, args), ``turn_done`` (the model finished
     a reply), ``usage`` (usd: the cost of the reply just billed, tokens: its token counts),
-    ``going_away`` (the server will close soon), ``closed`` (reason).
+    ``going_away`` (the server will close soon), ``closed`` (reason), ``progress`` (text: ``hearing`` while the
+    model takes in the user's speech, ``committed`` once it has all of a sentence: the wait for a reply counts from
+    there).
     """
 
     kind: str
@@ -89,7 +91,19 @@ OnEvent = Callable[[LiveEvent], Awaitable[None]]
 
 class LiveBackend(Protocol):
     """One connection to a live model. ``open`` starts it; ``context`` then gives it what came before, said by this
-    machine, as untrusted context. Every other call is valid only between ``open`` and ``close``."""
+    machine, as untrusted context. Every other call is valid only between ``open`` and ``close``.
+
+    Optional, for any provider (LiveVoice looks them up with ``getattr``; QwenLive has them all):
+
+    * ``reports_committed = True`` and ``progress`` events (``hearing``, ``committed``): the reply wait counts from
+      the model's word that it has the sentence, not from its end here, and a slow commit says "Slow network".
+    * ``send_backlog_s() -> float``: seconds of speech written and not yet sent on. Over ``SLOW_SEND_S`` the bar
+      says "Slow network", and the reply wait goes on while any is left.
+    * ``keep_alive_s`` and ``async keep_alive()``: called that often between sentences on a connection kept open
+      (the provider's name in ``LiveVoice.keep_open``), with something the model does not answer.
+    * ``renew_after_s``: a kept-open connection is replaced, between sentences, after this long.
+
+    Whatever the provider, a full input queue never turns voice off (``LiveVoice._fell_behind``)."""
 
     name: str
 

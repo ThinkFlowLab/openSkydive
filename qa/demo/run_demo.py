@@ -613,7 +613,13 @@ def run_real_once(bt, bridge, server, item, n, seed, out, scratch, confirm) -> d
     voice_stage = "off"
     plan = os.environ.get("DEMO_VOICE_PLAN") or "hold"
     if voice_dir:  # Cloud voice: the task is what the user said, then "wait" and "go on" while it runs
-        start["text"] = voice_request(bridge, voice_dir, voice_log)
+        try:
+            start["text"] = voice_request(bridge, voice_dir, voice_log)
+        except RuntimeError as error:  # the run ends here: what voice did until now is kept, to see why
+            with (out / "voice-failed.jsonl").open("a", encoding="utf-8") as f:
+                f.write(json.dumps({"item": item, "run": n, "seed": seed, "task": tag, "error": str(error),
+                                    "log": voice_log}, ensure_ascii=False) + "\n")
+            raise
         voice_stage = "requested"
     bridge.send(start)
     deadline = t0 + spec["timeout"]

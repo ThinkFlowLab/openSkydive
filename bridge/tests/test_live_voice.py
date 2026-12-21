@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from openskydive_bridge import live_gemini
+from openskydive_bridge import live_gemini, live_voice
 from openskydive_bridge.arbiter import user_input
 from openskydive_bridge.fake_agent import FakeAgent
 from openskydive_bridge.live_port import INTENTS, TOOLS, LiveEvent
@@ -667,6 +667,182 @@ async def test_a_reply_that_never_ends_closes_the_turn_and_lets_the_connection_g
     assert not app.of("voice_request")
 
 
+class SlowLine(FakeBackend):
+    """A model on a slow line: it says when it has all of a sentence, and some speech may wait here to be sent."""
+
+    reports_committed = True
+    backlog_s = 0.0
+
+    def send_backlog_s(self):
+        return self.backlog_s
+
+
+async def wait_until(condition, limit=2.0):
+    async with asyncio.timeout(limit):
+        while not condition():
+            await asyncio.sleep(0.01)
+
+
+async def test_a_sentence_that_reaches_the_model_late_still_gets_its_reply():
+    app = App(backend=SlowLine)
+    app.live._reply_timeout_s = 0.1
+    await app.voice_on()
+    await app.speak()
+    for _ in range(4):  # 0.2 s past the reply timeout, the model is still taking the sentence in
+        await asyncio.sleep(0.05)
+        await app.backend.says(LiveEvent("progress", text="hearing"))
+    await app.backend.says(LiveEvent("progress", text="committed"), LiveEvent("heard", text="open the calculator"),
+                           call("start_task", text="open the calculator"))
+    assert not app.backend.closed and app.of("voice_request")
+    assert any(event == "live_committed" for event, _ in app.marks)
+
+
+async def test_once_the_model_has_the_sentence_the_reply_timeout_counts_from_there():
+    app = App(backend=SlowLine)
+    app.live._reply_timeout_s = 0.1
+    await app.voice_on()
+    await app.speak()
+    await asyncio.sleep(0.06)
+    await app.backend.says(LiveEvent("progress", text="committed"))
+    await asyncio.sleep(0.07)  # past the timeout from speech end, not from the commit
+    assert not app.backend.closed
+    await wait_until(lambda: app.backend.closed)
+    assert any(event == "live_no_reply" for event, _ in app.marks)
+
+
+async def test_a_sentence_that_never_arrives_lets_go_at_the_cap(monkeypatch):
+    monkeypatch.setattr(live_voice, "REPLY_CAP_S", 0.3)
+    app = App(backend=SlowLine)
+    app.live._reply_timeout_s = 0.1
+    await app.voice_on()
+    await app.speak()
+    app.backend.backlog_s = 0.5  # never sent on: the wait goes on, up to the cap
+    await wait_until(lambda: app.backend.closed, limit=1.0)
+    await app.backend.on_event(call("start_task", text="open the calculator"))
+    assert not app.of("voice_request")
+
+
+async def test_speech_backed_up_on_a_slow_line_is_logged_and_shown_once():
+    app = App(backend=SlowLine)
+    await app.voice_on()
+    await app.live.speech_start()
+    await app.live.audio(b"\0" * 3200)
+    app.backend.backlog_s = live_voice.SLOW_SEND_S + 0.5
+    await app.live.audio(b"\0" * 3200)
+    await app.live.audio(b"\0" * 3200)
+    notes = [e for e in app.of("live_voice") if e.fields["reason"] == live_voice.SLOW_NETWORK]
+    assert len(notes) == 1 and notes[0].fields["on"]
+    assert [f for event, f in app.marks if event == "live_slow_send"] == [{"turn": 1, "behind_s": 2.5}]
+    await app.session.close()
+
+
+async def test_a_commit_that_is_slow_to_come_back_shows_the_line_is_slow(monkeypatch):
+    monkeypatch.setattr(live_voice, "SLOW_SEND_S", 0.05)
+    app = App(backend=SlowLine)
+    app.live._reply_timeout_s = 0.3
+    await app.voice_on()
+    await app.speak()
+    await wait_until(lambda: any(event == "live_slow_send" for event, _ in app.marks))
+    assert any(e.fields["reason"] == live_voice.SLOW_NETWORK for e in app.of("live_voice"))
+    await app.session.close()
+
+
+async def test_a_model_that_does_not_report_commits_keeps_the_plain_reply_timeout():
+    app = App()  # FakeBackend: no progress, no backlog
+    app.live._reply_timeout_s = 0.05
+    await app.voice_on()
+    await app.speak()
+    await wait_until(lambda: app.backend.closed, limit=0.5)
+    assert not any(event == "live_slow_send" for event, _ in app.marks)
+
+
+async def kept_open(monkeypatch, backend=FakeBackend, idle=0.05):
+    monkeypatch.setattr(live_voice, "KEEP_TICK_S", 0.01)
+    app = App(backend=backend, idle=idle)
+    app.live.providers = {"qwen": app.live._factory}
+    app.live.keep_open = frozenset({"qwen"})
+    await app.voice_on(voice_provider="qwen")
+    await wait_until(lambda: app.live._backend is not None)
+    return app
+
+
+async def test_a_kept_open_connection_opens_with_voice_and_outlives_the_idle_close(monkeypatch):
+    app = await kept_open(monkeypatch)
+    first = app.backend
+    await asyncio.sleep(0.2)  # four idle closes' worth, and no sentence
+    assert app.live._backend is first and not first.closed and len(app.backends) == 1
+    assert not any(event == "live_idle_close" for event, _ in app.marks)
+    await app.session.close()
+
+
+async def test_a_dropped_kept_open_connection_is_reopened(monkeypatch):
+    app = await kept_open(monkeypatch)
+    monkeypatch.setattr(live_voice, "STEADY_S", 0.0)  # it lived long enough: reopened at once
+    first = app.backend
+    await first.says(LiveEvent("closed", reason="ConnectionClosedError"))
+    await wait_until(lambda: app.live._backend is not None and app.live._backend is not first)
+    assert len(app.backends) == 2
+    await app.session.close()
+
+
+async def test_a_connection_that_keeps_failing_is_retried_further_apart(monkeypatch):
+    class Unreachable(FakeBackend):
+        async def open(self, instructions, tools, on_event):
+            raise ConnectionError("TimeoutError")
+
+    monkeypatch.setattr(live_voice, "KEEP_TICK_S", 0.01)
+    waits = []
+    real_sleep = asyncio.sleep
+
+    async def sleep(seconds, *a):
+        if seconds >= 1.0:
+            waits.append(seconds)
+            seconds = 0
+        await real_sleep(seconds, *a)
+
+    monkeypatch.setattr(live_voice.asyncio, "sleep", sleep)
+    app = App(backend=Unreachable)
+    app.live.providers = {"qwen": app.live._factory}
+    app.live.keep_open = frozenset({"qwen"})
+    await app.voice_on(voice_provider="qwen")
+    await wait_until(lambda: len(waits) >= 6)
+    assert waits[:6] == [1.0, 2.0, 4.0, 8.0, 16.0, 30.0]
+    await app.send("set_live_voice", on=False)
+
+
+async def test_a_kept_open_connection_is_renewed_between_sentences_not_during_one(monkeypatch):
+    class Limited(FakeBackend):
+        renew_after_s = 0.1
+
+    app = await kept_open(monkeypatch, backend=Limited, idle=60)
+    first = app.backend
+    await app.live.speech_start()
+    await app.live.audio(b"\0" * 3200)
+    await asyncio.sleep(0.2)  # past the limit, mid-sentence: kept
+    assert app.live._backend is first and not first.closed
+    await app.live.speech_end()
+    await first.says(LiveEvent("turn_done"))
+    await wait_until(lambda: app.live._backend is not None and app.live._backend is not first)
+    assert first.closed and any(event == "live_renew" for event, _ in app.marks)
+    await app.session.close()
+
+
+async def test_turning_voice_off_closes_a_kept_open_connection_for_good(monkeypatch):
+    app = await kept_open(monkeypatch)
+    await app.send("set_live_voice", on=False)
+    await asyncio.sleep(0.1)
+    assert app.backend.closed and app.live._backend is None and len(app.backends) == 1
+    assert ("live_turned_off", {"reason": ""}) in app.marks
+
+
+async def test_a_provider_not_kept_open_still_connects_only_when_spoken_to(monkeypatch):
+    monkeypatch.setattr(live_voice, "KEEP_TICK_S", 0.01)
+    app = App()
+    await app.voice_on()
+    await asyncio.sleep(0.05)
+    assert not app.backends
+
+
 async def test_a_turn_that_would_pass_the_cap_is_not_started(tmp_path):
     app = App(cap=0.01)
     app.live._ledger = Ledger(tmp_path / "spend.jsonl")
@@ -1246,15 +1422,18 @@ async def test_a_device_failure_says_the_cores_reason_and_blames_permission_only
     await app.session.close()
 
 
-async def test_native_queue_overflow_fails_closed_and_drops_buffered_audio():
+async def test_native_queue_overflow_holds_the_task_and_drops_buffered_audio_but_keeps_voice_on():
+    # Was: voice turned off. A slow uplink fills the queue (2026-12-21), so that took voice away mid-sentence; now the
+    # same audio goes and the task is held, but the next sentence is still heard.
     app = App()
     await app.voice_on()
     await app.start()
     for _ in range(52):
         app.live.feed(tone(20))
     await asyncio.sleep(.01)
-    assert not app.live.on and app.live._frames.empty()
+    assert app.live.on and app.live._frames.empty()
     assert app.session._arbiter.paused and not app.backends
+    assert any(event == "live_input_behind" for event, _ in app.marks)
     await app.session.close()
 
 
@@ -1700,4 +1879,60 @@ async def test_hands_on_the_desk_during_a_voice_hold_say_which_pause_it_is_and_c
     await app.speak("继续")
     await app.backend.says(LiveEvent("turn_done"))
     assert app.session._arbiter.holder == "user_input"  # still yours: only Resume
+
+
+async def test_an_idle_kept_open_connection_is_told_it_is_still_wanted(monkeypatch):
+    class Pinged(FakeBackend):
+        keep_alive_s = 0.05
+
+        async def keep_alive(self):
+            self.sent.append(("keep_alive",))
+
+    app = await kept_open(monkeypatch, backend=Pinged, idle=60)
+    await wait_until(lambda: app.backend.sent.count(("keep_alive",)) >= 2)
+    await app.live.speech_start()
+    await app.live.audio(b"\0" * 3200)
+    before = app.backend.sent.count(("keep_alive",))
+    await asyncio.sleep(0.15)  # a sentence is open: nothing is sent into it
+    assert app.backend.sent.count(("keep_alive",)) == before
+    await app.session.close()
+
+
+async def test_a_send_stuck_on_a_slow_line_never_turns_voice_off():
+    # 2026-12-21 (v6, pid 76211): a send waited on a slow uplink, the 1 s input queue filled, and voice turned off
+    # mid-sentence. Now that sentence's cloud audio is dropped, the bar says the line is slow, and voice stays on.
+    import base64
+
+    stuck = asyncio.Event()
+
+    class Stalled(FakeBackend):
+        async def audio(self, pcm):
+            stuck.set()
+            await asyncio.Future()  # the uplink never drains
+
+        async def close(self):
+            self.closed = True
+
+    app = App(detector=SpeechDetector(end_ms=100), backend=Stalled)
+    await app.voice_on()
+    await app.start()
+    frames = [tone(20)] * 120 + [silence(20)] * 20  # 2.4 s of speech, then its end
+    for chunk in frames:
+        await app.send("voice_pcm", pcm=base64.b64encode(chunk).decode())
+        await asyncio.sleep(0)
+    assert stuck.is_set()
+    assert app.live.on and not [e for e in app.of("live_voice") if not e.fields["on"]]
+    assert any(e.fields["reason"] == live_voice.SLOW_NETWORK for e in app.of("live_voice"))
+    behind = [f for event, f in app.marks if event == "live_input_behind"]
+    assert behind and behind[0]["connected"]
+    assert not any(event == "live_turned_off" for event, _ in app.marks)
+    async with asyncio.timeout(1):  # the stuck connection went, freeing the pump; nothing of that sentence acts
+        while not app.backends[0].closed:
+            await asyncio.sleep(0.01)
+    assert not app.of("voice_request") and app.session._arbiter.paused
+    # The next sentence is heard again, on a new connection.
+    for chunk in [tone(20)] * 10:
+        await app.send("voice_pcm", pcm=base64.b64encode(chunk).decode())
+        await asyncio.sleep(0)
+    assert app.live.on
     await app.session.close()
