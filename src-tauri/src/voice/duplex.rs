@@ -317,4 +317,9 @@ mod tests {
     mod replay {
         include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../qa/replay/duplex_native.rs"));
     }
+
+    #[cfg(windows)]
+    mod replay_windows {
+        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../qa/replay/duplex_windows.rs"));
+    }
 }
