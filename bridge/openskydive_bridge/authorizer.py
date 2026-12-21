@@ -32,9 +32,14 @@ from .gate import (
     used_global_input,
 )
 from .element_labels import ElementLabels, result_text
-from .hands_off import HandsOff
+from .hands_off import OWN_SLACK, HandsOff
 from .redact import Redactor
 from .run import Run
+
+# Background mode: how long after a takeover step your mouse and keyboard still pause the task. While the step runs,
+# HandsOff counts all input as the agent's own (up to OWN_SLACK past its end), so input of yours during the step is
+# seen only as it goes on after it: this second past the slack is when (review, 2026-12-21).
+TAKEOVER_TAIL_S = OWN_SLACK + 1.0
 
 # One thread for the reads of the front app a step left (``Authorizer.step_ended``): they stay in order.
 _READS = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="front-app")
@@ -391,6 +396,7 @@ class Authorizer:
         self._aimed = False  # a global click or drag of the agent's has said where keys go
         self._keys_go_to: int | None = None  # in front when that click or drag ended (macOS)
         self._step: str | None = None  # the code of the step that took over and is running
+        self._takeover_until = float("-inf")  # the end of the tail after the last takeover step (TAKEOVER_TAIL_S)
         self._step_repeats = False  # that step is a click of repeated clicking the user agreed to
         self._missed = False  # a step used global input that the gate did not see
         self._labels = ElementLabels()  # what the trees this run read show on each element
@@ -535,8 +541,8 @@ class Authorizer:
 
     @property
     def taking_over_now(self) -> bool:
-        """Whether a step that took over the mouse and keyboard was let go and has not ended."""
-        return self._step is not None
+        """Whether a step that took over the mouse and keyboard runs, or ended within TAKEOVER_TAIL_S."""
+        return self._step is not None or time.monotonic() < self._takeover_until
 
     def before_dispatch(self, *, cancelled: bool = False) -> str | None:
         """Check the current step again after the last wait, immediately before sending it."""
@@ -691,6 +697,8 @@ class Authorizer:
     def step_ended(self, kind: str, data: Mapping[str, Any]) -> None:
         """A step is over: read where it left the front app, and note global input nobody asked about."""
         code, self._step = self._step, None
+        if code is not None:
+            self._takeover_until = time.monotonic() + TAKEOVER_TAIL_S
         if kind == "tool_result":
             self._labels.saw(data.get("result"))
             if self._listing:

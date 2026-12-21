@@ -2548,3 +2548,38 @@ async def test_turning_off_always_logs_what_did_it():
     await app.live.turn_off()
     whys = [f["why"] for event, f in app.marks if event == "live_turned_off"]
     assert whys[-3:] == ["overlay_closed", "bridge", "unspecified"]
+
+
+# Review of the stay-paused rule (2026-12-21): a sentence the ear never acted on is owed a pause. A knock that starts
+# a second sentence and is then taken back by the detector must not let the task go on with the old plan, whichever
+# comes first, the first sentence's end or the knock's retraction.
+async def _owed_then_a_knock():
+    from .test_local_words import FakeSpotter
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = App(agent)
+    await app.voice_on()
+    await app.start()
+    await app.speak("改成发给李四")  # the ear makes no call for it
+    app.live._spotter = FakeSpotter("")
+    await app.live.speech_start()  # a knock: a local onset
+    assert app.live._turn.local
+    return app, agent
+
+
+async def test_a_knock_taken_back_after_an_owed_sentence_ended_keeps_the_task_paused():
+    app, agent = await _owed_then_a_knock()
+    await app.backend.says(LiveEvent("turn_done"))  # the first sentence's reply ends with nothing done
+    await app.live.speech_cancel()
+    assert agent.steered == [] and app.session._arbiter.holder == "voice"
+    assert app.of("voice_alert") and "改成发给李四" in app.of("voice_alert")[-1].fields["text"]
+    await app.session.close()
+
+
+async def test_a_knock_taken_back_before_an_owed_sentence_ended_keeps_the_task_paused():
+    app, agent = await _owed_then_a_knock()
+    await app.live.speech_cancel()
+    assert app.session._arbiter.holder is not None  # the first sentence still decides
+    await app.backend.says(LiveEvent("turn_done"))
+    assert agent.steered == [] and app.session._arbiter.holder == "voice"
+    assert app.of("voice_alert") and "改成发给李四" in app.of("voice_alert")[-1].fields["text"]
+    await app.session.close()

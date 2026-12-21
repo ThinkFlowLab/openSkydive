@@ -80,6 +80,9 @@ function updateLine(status: UpdateStatus, download: () => Promise<void>): HTMLEl
   return line;
 }
 
+/** An action whose default keys you gave to another action: it has none until you set some. */
+const NOT_SET = "Not set (its key is taken)";
+
 /** Why these keys cannot be bound to the action, or `null` when they can. */
 function refusal(action: Action, keys: string, bindings: Bindings, platform: Platform): string | null {
   if (isGlobal(action) && !keys.includes("+")) return `The open shortcut needs Ctrl, ⌥, ⇧ or ⌘ with the key.`;
@@ -426,7 +429,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       const row = (action: Action): HTMLElement =>
         shortcutRow(
           action,
-          keysLabel(bindings[action], platform),
+          bindings[action] === "" ? NOT_SET : keysLabel(bindings[action], platform),
           action in settings.shortcuts,
           action === "mic" && !voice ? voiceUnavailable : null,
           record,
@@ -455,7 +458,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           "Pause when I use the mouse or keyboard",
           "pauseOnInput",
           "Act mode only: if you touch the mouse or keyboard just before the agent clicks or types, it pauses. Resume carries on. " +
-            "In Background mode your mouse and keyboard never pause it.",
+            "In Background mode they pause it only during a step that takes over the mouse and keyboard.",
           into,
         ),
         toggle(

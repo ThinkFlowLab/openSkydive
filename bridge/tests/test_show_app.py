@@ -528,9 +528,12 @@ async def test_in_background_mode_your_hands_pause_a_step_that_takes_over_while_
     await overlay.session.close()
 
 
-async def test_in_background_mode_your_hands_do_not_pause_the_steps_after_a_takeover():
+async def test_in_background_mode_your_hands_do_not_pause_the_steps_after_a_takeover(monkeypatch):
+    from openskydive_bridge import authorizer
+
     from .test_session import CLICK, TAKE_OVER, Hands, Overlay, Scripted
 
+    monkeypatch.setattr(authorizer, "TAKEOVER_TAIL_S", 0.01)
     hands = Hands(active=False)
     answers: list = []
 
@@ -538,8 +541,80 @@ async def test_in_background_mode_your_hands_do_not_pause_the_steps_after_a_take
         answers.append(await authorize(*TAKE_OVER))
         on_event("tool_call", {"name": "computer_use", "arguments": {"code": TAKE_OVER[1], "title": TAKE_OVER[0]}})
         on_event("tool_result", {"name": "computer_use", "result": {}})
+        await asyncio.sleep(0.05)
         hands.active = True  # the takeover is over: from here your hands are yours again
         await asyncio.sleep(0.05)
+        answers.append(await authorize(*CLICK))
+        return "done"
+
+    overlay = Overlay(Scripted(run), hands_off=hands, show=Shown())
+    await overlay.start(background=True)
+    await overlay.until("confirm")
+    await overlay.send("answer", task="t1", id="c1", allow=True)
+    await overlay.until("done")
+    assert answers == [None, None] and overlay.of("paused") == []
+    await overlay.session.close()
+
+
+def _real_hands():
+    """A real HandsOff over a desktop whose last input the test sets: ``moving`` keeps it current."""
+    import time
+
+    last = [float("-inf")]
+    hands = HandsOff(lambda: time.monotonic() - last[0])
+
+    async def moving(seconds):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            last[0] = time.monotonic()
+            await asyncio.sleep(0.02)
+
+    return hands, moving
+
+
+@pytest.mark.parametrize("background", [False, True])
+async def test_with_a_real_hands_off_your_input_through_a_takeover_step_pauses_the_task(background):
+    """Review, 2026-12-21: input during the agent's own step can't be told from its clicks (``HandsOff.acting``), so a
+    takeover step is paused by input that goes on past it, in Background as in Act."""
+    from .test_session import READ, TAKE_OVER, Overlay, Scripted
+
+    hands, moving = _real_hands()
+    answers: list = []
+
+    async def run(on_event, authorize):
+        answers.append(await authorize(*TAKE_OVER))
+        on_event("tool_call", {"name": "computer_use", "arguments": {"code": TAKE_OVER[1], "title": TAKE_OVER[0]}})
+        await asyncio.sleep(0.6)  # a gap: what follows is not the click that answered the card (HandsOff's chain)
+        await moving(0.5)  # you grab the mouse during the step
+        on_event("tool_result", {"name": "computer_use", "result": {}})
+        await moving(1.5)  # and keep going after it
+        answers.append(await authorize(*READ))
+        return "done"
+
+    overlay = Overlay(Scripted(run), hands_off=hands, show=Shown())
+    await overlay.start(background=background)
+    await overlay.until("confirm")
+    await overlay.send("answer", task="t1", id="c1", allow=True)
+    await overlay.until("paused")
+    assert overlay.of("paused")[0].fields["reason"] == "Paused: you used the mouse or keyboard"
+    await overlay.session.close()
+
+
+async def test_with_a_real_hands_off_background_steps_long_after_a_takeover_do_not_pause(monkeypatch):
+    from openskydive_bridge import authorizer
+
+    from .test_session import CLICK, TAKE_OVER, Overlay, Scripted
+
+    monkeypatch.setattr(authorizer, "TAKEOVER_TAIL_S", 0.2)
+    hands, moving = _real_hands()
+    answers: list = []
+
+    async def run(on_event, authorize):
+        answers.append(await authorize(*TAKE_OVER))
+        on_event("tool_call", {"name": "computer_use", "arguments": {"code": TAKE_OVER[1], "title": TAKE_OVER[0]}})
+        on_event("tool_result", {"name": "computer_use", "result": {}})
+        await asyncio.sleep(0.8)  # past the agent's own slack and the takeover's tail
+        await moving(0.3)  # your own work, in Background, while the agent goes on
         answers.append(await authorize(*CLICK))
         return "done"
 

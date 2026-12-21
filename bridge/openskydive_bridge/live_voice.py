@@ -674,6 +674,7 @@ class LiveVoice:
         # Sentences the model was given, oldest first, each until its reply ends (``turn_done``): the model answers in
         # order on one socket, so a reply belongs to the oldest. One that is not ``_turn`` the user spoke over.
         self._pending: deque[_Turn] = deque()
+        self._before: _Turn | None = None  # the sentence in progress when the latest one began
         self._reported = False  # a usage report came since the last reply ended
         self._ledger = ledger or Ledger(None)
         self._speech_started = clock()
@@ -1181,10 +1182,17 @@ class LiveVoice:
         if turn.spotting:
             turn.spotting = False
             await self._spot(turn, None)
-        self._turn = None
+        before, self._before = self._before, None
+        # The sentence before it, if its reply has not come, is the one in progress again: its end decides the hold.
+        self._turn = before if before is not None and before in self._pending and before.spoken else None
         self._overlap.checking = False
         self._mark("live_speech_cancel", turn=turn.n)
-        if turn.held:
+        owed, self._owed_pause = self._owed_pause, None
+        if owed is not None and owed.task_epoch == self._task_epoch and self._hands.pause():
+            # A sentence spoken over that delivered nothing is owed a pause (review of the stay-paused rule): the knock
+            # taken back is where it ends, so it is paid here, not let go with the old plan.
+            self._undelivered(owed, turn)
+        elif turn.held and not (self._turn is not None and self._turn.held):
             self._hands.release_soft_hold()
 
     def _cut_reply(self) -> None:
@@ -1199,6 +1207,7 @@ class LiveVoice:
             return
         self._last_speech = self._speech_started = self._checked = self._clock()
         self._turns += 1
+        self._before = self._turn  # a sentence still waiting for its reply: it decides again if this one is taken back
         self._turn = turn = _Turn(self._turns, task_epoch=self._task_epoch, began=self._clock())
         turn.held = self._hands.soft_hold()  # first, before anything is connected or sent
         asked = self._hands.question() if self.answers else None
@@ -2076,12 +2085,7 @@ class LiveVoice:
                                                   "note": CLARIFY_HELD if turn.asked else hold_note}))
             elif (not self._handled(turn) or self._owed_pause is not None) and self._hands.pause():
                 owed = self._owed_pause if self._handled(turn) else None
-                heard = " ".join((owed or turn).heard).strip()
-                note = UNDELIVERED_ZH if _SYLLABLE.search(heard) or not heard else UNDELIVERED_EN
-                self._mark("live_kept_held", turn=turn.n, undelivered=True)
-                self._emit(Event("voice_intent", {"intent": PAUSE, "text": "", "heard": heard, "done": True,
-                                                  "note": note}))
-                self._alert(f"{note}: \u201c{heard}\u201d" if heard else note)
+                self._undelivered(owed or turn, turn)
             else:
                 self._hands.release_soft_hold()
         self._owed_pause = None  # paid above, or another pause or the task's end took its place
@@ -2107,6 +2111,14 @@ class LiveVoice:
                 self._request(words, heard, True)
         self._start_queue_head()  # one stuck behind a request that never began goes once that one is given up
         self._mark("live_turn_done", turn=turn.n, intents=turn.intents, **_lengths(turn))
+
+    def _undelivered(self, said: "_Turn", ended: "_Turn") -> None:
+        """The task was paused because ``said`` delivered nothing: the panel and the bar say so, with its words."""
+        heard = " ".join(said.heard).strip()
+        note = UNDELIVERED_ZH if _SYLLABLE.search(heard) or not heard else UNDELIVERED_EN
+        self._mark("live_kept_held", turn=ended.n, undelivered=True)
+        self._emit(Event("voice_intent", {"intent": PAUSE, "text": "", "heard": heard, "done": True, "note": note}))
+        self._alert(f"{note}: \u201c{heard}\u201d" if heard else note)
 
     def _handled(self, turn: "_Turn") -> bool:
         """The one release rule (a customer's requirement, 2026-12-21): a sentence said while a task ran lets it go on
