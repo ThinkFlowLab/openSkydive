@@ -22,6 +22,8 @@ export interface Settings {
   pauseOnInput: boolean;
   /** Leave the app a task acts on where it is; off, the bridge brings it to the front so you see the agent work. */
   workInBackground: boolean;
+  /** A spoken yes or no through Qwen cloud voice may answer the question on screen. On by default; can be turned off here. */
+  voiceApprovals: boolean;
   /** The agent sees and acts only in `privateApp`, and nothing is written to History. */
   privateMode: boolean;
   /** The app Private mode shares, as computer-use names it; `null` until one is picked. */

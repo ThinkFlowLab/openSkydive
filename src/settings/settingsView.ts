@@ -192,7 +192,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     }
   };
 
-  type Switch = "confirmRisky" | "confirmAll" | "pauseOnInput" | "workInBackground" | "keepHistory" | "mcpEnabled" | "micOn" | "showShortcutHints" | "checkUpdates";
+  type Switch = "confirmRisky" | "confirmAll" | "pauseOnInput" | "workInBackground" | "voiceApprovals" | "keepHistory" | "mcpEnabled" | "micOn" | "showShortcutHints" | "checkUpdates";
   const toggle = (label: string, key: Switch, hint: string, where: HTMLElement) => {
     const input = el("input", { type: "checkbox" });
     input.checked = settings[key];
@@ -460,6 +460,13 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           "Work in the background (don't bring windows to the front)",
           "workInBackground",
           "Off: the app the agent works in comes to the front, so you see what it does. On: it is left where it is.",
+          into,
+        ),
+        toggle(
+          "Approve confirmations by voice",
+          "voiceApprovals",
+          "With Qwen cloud voice on, saying yes (“可以”, “go ahead”) or no (“不要”) answers the question on screen, " +
+            "like its buttons. Mishearing is not guarded against yet. Turn off to answer only by clicking. Applies the next time you turn cloud voice on.",
           into,
         ),
         ...privateModeRows({

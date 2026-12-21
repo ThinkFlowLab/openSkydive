@@ -1961,9 +1961,10 @@ describe("cloud voice picture switches", () => {
     select.dispatchEvent(new Event("change"));
   };
 
-  it("explains Qwen's per-sentence pictures and leaves them off by default", () => {
+  it("explains the per-sentence pictures, names who gets them and leaves them off by default", () => {
     show(state([{ type: "ui/open" }]));
-    expect(panel().hidden).toBe(true); // Gemini, the first choice
+    expect(panel().hidden).toBe(false); // Gemini, the first choice
+    expect(panel().textContent).toContain("one small picture of the task's window goes to Gemini");
     provider("qwen");
     expect(panel().hidden).toBe(false);
     expect(box("cloud-screen-task").checked).toBe(false);
@@ -1971,7 +1972,28 @@ describe("cloud voice picture switches", () => {
     expect(panel().textContent).toContain("one small picture of the task's window goes to Qwen");
     expect(panel().textContent).toContain("one picture of your whole screen goes to Qwen");
     provider("gemini");
-    expect(panel().hidden).toBe(true);
+    expect(panel().textContent).toContain("one picture of your whole screen goes to Gemini");
+    provider("openai");
+    expect(panel().textContent).toContain("one small picture of the task's window goes to OpenAI");
+    expect(panel().textContent).toContain("one picture of your whole screen goes to OpenAI");
+    expect((root.querySelector(".cloud-preview") as HTMLElement).hidden).toBe(true); // not the preview's consent
+  });
+
+  it("offers GPT-Live as a full voice ear next to the GPT-Live-1.2 preview, and names OpenAI as the destination", () => {
+    show(state([{ type: "ui/open" }]));
+    const select = root.querySelector("[data-part=cloud-provider]") as HTMLSelectElement;
+    expect([...select.options].map((o) => [o.value, o.textContent])).toEqual([
+      ["gemini", "Gemini"], ["qwen", "Qwen · voice"], ["openai", "GPT Realtime"], ["gpt-live", "GPT-Live-1.2 · Preview"],
+    ]);
+    expect(select.value).toBe("gemini");
+    provider("openai");
+    box("cloud-screen-task").click();
+    expect(button("Cloud voice").disabled).toBe(false); // no continuous-mic consent needed
+    button("Cloud voice").click();
+    expect(intents.at(-1)).toEqual({ type: "toggleLiveVoice", provider: "openai", screen: true, screenIdle: false });
+    show(state([{ type: "ui/open" }, { type: "live_voice", voice_provider: "openai", on: true, connected: true, spent_usd: 0.0031, reason: "" }, { type: "voice_listening" }]));
+    const note = root.querySelector("[data-part=cloud-note]") as HTMLElement;
+    expect(note.textContent).toContain("Speech goes to OpenAI, billed to your OpenAI key");
   });
 
   it("keeps GPT-Live off without explicit consent and describes what OpenAI receives and bills", () => {
@@ -2104,10 +2126,10 @@ describe("cloud voice picture switches", () => {
     expect(button("Cloud voice").disabled).toBe(true);
   });
 
-  it("go with the switch's click as ticked, and nothing for Gemini", () => {
+  it("go with the switch's click as ticked, for Gemini as for Qwen", () => {
     show(state([{ type: "ui/open" }]));
     button("Cloud voice").click();
-    expect(intents.at(-1)).toEqual({ type: "toggleLiveVoice" });
+    expect(intents.at(-1)).toEqual({ type: "toggleLiveVoice", provider: "gemini", screen: false, screenIdle: false });
     provider("qwen");
     button("Cloud voice").click();
     expect(intents.at(-1)).toEqual({ type: "toggleLiveVoice", provider: "qwen", screen: false, screenIdle: false });
@@ -2129,5 +2151,18 @@ describe("cloud voice picture switches", () => {
     expect(panel().hidden).toBe(false);
     expect(box("cloud-screen-task").disabled).toBe(true);
     expect(box("cloud-screen-idle").disabled).toBe(true);
+  });
+});
+
+describe("the request cloud voice queued", () => {
+  it("shows the next request with its count, and its button cancels the queue", () => {
+    const on = state([{ type: "ui/open" }, { type: "live_voice", voice_provider: "qwen", on: true, connected: true, spent_usd: 0, reason: "" }, { type: "voice_listening" }]);
+    show(on);
+    expect(root.querySelector("[data-part=cloud-next]")?.hasAttribute("hidden")).toBe(true);
+    show(reduce(on, { type: "voice_queue", text: "<b>open notes</b>", count: 3 }));
+    expect(text("[data-part=cloud-next]")).toContain("Next: <b>open notes</b> (+2)");
+    expect(root.querySelector("[data-part=cloud-next] b")).toBeNull();
+    (root.querySelector("[aria-label='Cancel next request']") as HTMLElement).click();
+    expect(intents.at(-1)).toEqual({ type: "cancelVoiceQueue" });
   });
 });

@@ -483,7 +483,7 @@ describe("cloud voice", () => {
     ]);
     transport.deliver({ type: "live_voice", voice_provider: "gpt-live", on: true, connected: true, spent_usd: 0.05, reason: "" });
     controller.handle({ type: "toggleLiveVoice", provider: "gpt-live" });
-    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false });
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false, why: "switch" });
   });
 
   it("remembers the GPT-Live request through a cold start and an acknowledgement without a provider", () => {
@@ -532,23 +532,38 @@ describe("cloud voice", () => {
     expect(last().liveVoice.listening).toBe(true);
     expect(transport.sent.map((c) => c.type)).toEqual(["start"]);
     controller.handle({ type: "toggleLiveVoice" });
-    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false });
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false, why: "switch" });
   });
 
   it("requests Qwen explicitly and reports the active provider", () => {
     controller.handle({ type: "toggleLiveVoice", provider: "qwen" });
-    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "qwen" });
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "qwen", voice_answers: true });
     transport.deliver({ type: "live_voice", voice_provider: "qwen", on: true, connected: true, spent_usd: 0, reason: "" });
     expect(last().liveVoice.provider).toBe("qwen");
   });
 
-  it("keeps continuous audio out of Qwen and Gemini, and screen sharing out of Gemini", () => {
+  it("treats GPT Realtime (openai) as a full ear: pictures, answers, and spoken tasks and changes are taken", () => {
+    controller.handle({ type: "toggleLiveVoice", provider: "openai", screen: true, screenIdle: true, continuous: true });
+    expect(transport.sent.at(-1)).toEqual({
+      type: "set_live_voice", on: true, voice_provider: "openai", voice_screen: true, voice_screen_idle: true, voice_answers: true,
+    });
+    transport.deliver({ type: "live_voice", voice_provider: "openai", on: true, connected: true, spent_usd: 0, reason: "" });
+    expect(last().liveVoice.provider).toBe("openai");
+    transport.deliver({ type: "voice_request", text: "Open Calculator", heard: "Open Calculator", submit: true });
+    expect(transport.sent.at(-1)).toMatchObject({ type: "start", text: "Open Calculator" });
+    transport.deliver({ type: "voice_steer", task: "t1", text: "use the scientific view" });
+    expect(transport.sent.at(-1)).toMatchObject({ type: "follow_up", task: "t1", text: "use the scientific view", steer: true });
+  });
+
+  it("keeps continuous audio out of Qwen and Gemini, and gives Gemini the same pictures and answers as Qwen", () => {
     controller.handle({ type: "toggleLiveVoice", provider: "qwen", screen: true, screenIdle: false, continuous: true });
-    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "qwen", voice_screen: true });
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "qwen", voice_screen: true, voice_answers: true });
     controller.handle({ type: "toggleLiveVoice" }); // off again
     transport.deliver({ type: "live_voice", on: false, connected: false, spent_usd: 0, reason: "" });
     controller.handle({ type: "toggleLiveVoice", provider: "gemini", screen: true, screenIdle: true, continuous: true });
-    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "gemini" });
+    expect(transport.sent.at(-1)).toEqual({
+      type: "set_live_voice", on: true, voice_provider: "gemini", voice_screen: true, voice_screen_idle: true, voice_answers: true,
+    });
   });
 
 
@@ -562,7 +577,7 @@ describe("cloud voice", () => {
     expect(last().liveVoice.on).toBe(false);
     on();
     controller.handle({ type: "toggleLiveVoice" });
-    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false });
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false, why: "switch" });
   });
 
   it("waits for the first native frame and forgets readiness on close and Private mode", () => {
@@ -620,7 +635,7 @@ describe("cloud voice", () => {
     start();
     controller.handle({ type: "stop" });
     expect(last().phase).toBe("idle");
-    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false });
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false, why: "overlay_closed" });
   });
 
   it("asks it off again when the bridge says it is on after the overlay closed", () => {
@@ -629,7 +644,7 @@ describe("cloud voice", () => {
     controller.handle({ type: "close" });
     expect(last().phase).toBe("idle");
     on(); // the bridge's answer to the switch, after the overlay closed
-    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false });
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false, why: "overlay_closed" });
   });
 
   it.each(["close", "private"])("revokes a cold microphone request immediately on %s", (where) => {
@@ -639,7 +654,7 @@ describe("cloud voice", () => {
     on({ on: false });
     if (where === "private") toPrivate();
     else controller.handle({ type: "close" });
-    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false });
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false, why: where === "private" ? "private" : "overlay_closed" });
     on({ on: false });
     on();
     transport.deliver({ type: "voice_listening" });
@@ -673,6 +688,106 @@ describe("cloud voice", () => {
     expect(transport.sent.map((c) => c.type)).toEqual(["start"]);
   });
 
+  describe("spoken answers to a question", () => {
+    const approvals = (voiceApprovals: boolean): void =>
+      controller.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "all" }, voiceApprovals } });
+    const qwenOn = (): void =>
+      transport.deliver({ type: "live_voice", voice_provider: "qwen", on: true, connected: true, spent_usd: 0, reason: "" });
+    const asked = (id = "c1", preview?: string): void =>
+      transport.deliver({ type: "confirm", task: "t1", id, question: "Send?", allow: "Send", ...(preview === undefined ? {} : { preview }) });
+
+    it("is on by default, and asks the bridge for them only with the switch on and only for Qwen and Gemini", () => {
+      expect(last().voiceApprovals).toBe(true);
+      approvals(false);
+      controller.handle({ type: "open" });
+      controller.handle({ type: "toggleLiveVoice", provider: "qwen" });
+      expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "qwen" });
+      controller.handle({ type: "toggleLiveVoice" }); // off again
+      approvals(true);
+      controller.handle({ type: "toggleLiveVoice", provider: "qwen" });
+      expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "qwen", voice_answers: true });
+      controller.handle({ type: "toggleLiveVoice" });
+      controller.handle({ type: "toggleLiveVoice", provider: "gemini" });
+      expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "gemini", voice_answers: true });
+      controller.handle({ type: "toggleLiveVoice" });
+      controller.handle({ type: "toggleLiveVoice", provider: "openai" });
+      expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "openai", voice_answers: true });
+    });
+
+    it("answers the open question through GPT Realtime (openai) as through Qwen", () => {
+      approvals(true);
+      start();
+      transport.deliver({ type: "live_voice", voice_provider: "openai", on: true, connected: true, spent_usd: 0, reason: "" });
+      asked();
+      transport.deliver({ type: "voice_answer", task: "t1", id: "c1", allow: true });
+      expect(transport.sent.at(-1)).toEqual({ type: "answer", task: "t1", id: "c1", allow: true });
+      expect(last().confirm).toBeNull();
+    });
+
+    it("takes no spoken answer through the GPT-Live-1.2 preview", () => {
+      approvals(true);
+      start();
+      transport.deliver({ type: "live_voice", voice_provider: "gpt-live", on: true, connected: true, spent_usd: 0, reason: "" });
+      asked();
+      transport.deliver({ type: "voice_answer", task: "t1", id: "c1", allow: true });
+      expect(transport.sent.map((c) => c.type)).toEqual(["start"]);
+    });
+
+    it.each([true, false])("answers the open question as its button would (allow %s)", (allow) => {
+      approvals(true);
+      start();
+      qwenOn();
+      asked();
+      transport.deliver({ type: "voice_answer", task: "t1", id: "c1", allow });
+      expect(transport.sent.at(-1)).toEqual({ type: "answer", task: "t1", id: "c1", allow });
+      expect(last().confirm).toBeNull();
+    });
+
+    it("answers nothing with the switch off, for another question or task, or with no question open", () => {
+      approvals(false);
+      start();
+      qwenOn();
+      asked();
+      transport.deliver({ type: "voice_answer", task: "t1", id: "c1", allow: true }); // the switch is off
+      approvals(true);
+      transport.deliver({ type: "voice_answer", task: "t1", id: "c0", allow: true }); // a question no longer open
+      transport.deliver({ type: "voice_answer", task: "t9", id: "c1", allow: true });
+      expect(transport.sent.map((c) => c.type)).toEqual(["start"]);
+      controller.handle({ type: "answer", allow: false });
+      transport.deliver({ type: "voice_answer", task: "t1", id: "c1", allow: true }); // answered already
+      expect(transport.sent.map((c) => c.type)).toEqual(["start", "answer"]);
+    });
+
+    it("answers nothing once voice is off or in Private mode", () => {
+      approvals(true);
+      start();
+      qwenOn();
+      asked();
+      controller.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "app", app: "Notes" }, voiceApprovals: true } });
+      transport.deliver({ type: "voice_answer", task: "t1", id: "c1", allow: true });
+      transport.deliver({ type: "live_voice", voice_provider: "qwen", on: false, connected: false, spent_usd: 0, reason: "" });
+      transport.deliver({ type: "voice_answer", task: "t1", id: "c1", allow: true });
+      expect(transport.sent.some((c) => c.type === "answer")).toBe(false);
+    });
+
+    it("allows nothing the button could not: not before the picture is seen, nor while new words are sent", () => {
+      approvals(true);
+      start();
+      qwenOn();
+      asked("c2", "data:image/png;base64,iVBORw0KGgo=");
+      transport.deliver({ type: "voice_answer", task: "t1", id: "c2", allow: true });
+      expect(transport.sent.map((c) => c.type)).toEqual(["start"]);
+      controller.handle({ type: "picture", id: "c2", shown: true });
+      controller.handle({ type: "seen", id: "c2", part: "picture" });
+      controller.handle({ type: "seen", id: "c2", part: "question" });
+      transport.deliver({ type: "voice_steer", task: "t1", text: "use my work email" });
+      transport.deliver({ type: "voice_answer", task: "t1", id: "c2", allow: true });
+      expect(transport.sent.map((c) => c.type)).toEqual(["start", "follow_up"]);
+      transport.deliver({ type: "voice_answer", task: "t1", id: "c2", allow: false }); // a no still goes
+      expect(transport.sent.at(-1)).toEqual({ type: "answer", task: "t1", id: "c2", allow: false });
+    });
+  });
+
   it("keeps a spoken task it may not run by itself after a task finished, in the box for Run", () => {
     on();
     start();
@@ -687,7 +802,7 @@ describe("cloud voice", () => {
   it("Private mode asks the bridge to turn it off, and shows it on until the bridge says it is off", () => {
     on();
     toPrivate();
-    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false });
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false, why: "private" });
     expect(last().liveVoice.on).toBe(true);
     transport.deliver({ type: "live_voice", on: false, connected: false, spent_usd: 0, reason: "" });
     expect(last().liveVoice.on).toBe(false);
@@ -703,7 +818,7 @@ describe("cloud voice", () => {
     expect(transport.sent.some((c) => c.type === "set_live_voice")).toBe(false);
     on();
     controller.handle({ type: "toggleLiveVoice" });
-    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false });
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false, why: "switch" });
   });
 
   it("takes no spoken task while it is off or in Private mode", () => {
@@ -722,5 +837,12 @@ describe("cloud voice", () => {
     expect(transport.sent.some((c) => c.type === "start")).toBe(false);
     expect(last().phase).toBe("prompt");
     expect(last().draft).toBe("open the calculator for me");
+  });
+});
+
+describe("cancelling the queued voice request", () => {
+  it("sends voice_queue_cancel", () => {
+    controller.handle({ type: "cancelVoiceQueue" });
+    expect(transport.sent.at(-1)).toEqual({ type: "voice_queue_cancel" });
   });
 });

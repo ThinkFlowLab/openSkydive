@@ -4,6 +4,8 @@ import base64
 import json
 import pytest
 
+from openskydive_bridge.live_port import INSTRUCTIONS
+from openskydive_bridge import live_qwen
 from openskydive_bridge.live_qwen import QwenLive, endpoint, price
 from openskydive_bridge.realtime_backend import create_backend
 
@@ -88,7 +90,7 @@ async def test_spoken_over_reply_cannot_control_next_turn():
     await q.receive(dict(type="conversation.item.input_audio_transcription.completed", item_id="old", transcript="resume"))
     await q.receive(dict(type="response.created", response=dict(id="current")))
     await q.receive(dict(type="response.audio.delta", response_id="previous", delta="AAAA"))
-    assert [e.kind for e in sink.events] == ["usage", "turn_done"]
+    assert [e.kind for e in sink.events if e.kind != "progress"] == ["usage", "turn_done"]
 
 
 async def test_done_before_transcript_does_not_attach_old_speech_to_new_turn():
@@ -222,7 +224,8 @@ async def test_running_at_open_and_tools_before_audio(monkeypatch):
             assert peer.sent[-1]["type"] == "input_audio_buffer.append"
             update = next(m["session"] for m in reversed(peer.sent) if m["type"] == "session.update")
             names = {t["function"]["name"] for t in update["tools"]}
-            assert names == ({"pause", "resume", "stop", "steer"} if running else {"start_task"})
+            # While a task runs, a new request is start_task too: it waits for the task to end (user's decision, 2026-12-21).
+            assert names == ({"pause", "resume", "stop", "steer", "start_task"} if running else {"start_task"})
             assert update["instructions"].endswith("state: running" if running else "state: idle")
             await q.speech_end()
             await q.receive(dict(type="response.created", response=dict(id=str(i))))
@@ -501,7 +504,7 @@ async def test_two_follow_up_changes_reach_the_running_task_once_in_either_order
 
 
 @pytest.mark.parametrize("case", ["missing", "different", "interrupted", "changed_task", "closed"])
-async def test_early_change_still_needs_matching_words_and_a_current_task(case):
+async def test_early_change_still_needs_words_and_a_current_task(case):
     from .test_live_voice import App, SLOW, Steerable
     from .test_local_words import FakeSpotter
 
@@ -532,7 +535,10 @@ async def test_early_change_still_needs_matching_words_and_a_current_task(case):
         await q.receive(dict(type="conversation.item.input_audio_transcription.completed", item_id="a",
                              transcript="换成别的文件" if case == "different" else change))
         await q.receive(done)
-        assert not agent.steered and not app.of("voice_steer")
+        if case == "different":  # the transcript is what goes on, whatever the model wrote (2026-12-21)
+            assert [e.fields["text"] for e in app.of("voice_steer")] == ["换成别的文件"]
+        else:
+            assert not agent.steered and not app.of("voice_steer")
     finally:
         await app.session.close()
 
@@ -609,7 +615,7 @@ async def test_a_task_voice_paused_is_told_so_and_continue_means_resume():
         update = next(m for m in reversed(sink.sent) if m["type"] == "session.update")
         rules = update["session"]["instructions"]
         names = {t["function"]["name"] for t in update["session"]["tools"]}
-        assert "resume" in names and "start_task" not in names
+        assert "resume" in names  # start_task too: a new request waits for the task to end
         assert "file location" in rules and "name or spelling" in rules
         if held:
             assert "state: paused" in rules and "call resume" in rules
@@ -630,3 +636,206 @@ def test_after_the_question_the_model_is_told_an_answer_is_the_change():
     assert "which thing they meant" not in q._settings(q._state())["instructions"]
     q.bind_task_state(lambda: False, None, lambda: True)
     assert "call start_task with their words" in q._settings(q._state())["instructions"]
+
+
+def test_every_task_state_tells_the_model_to_act_first_and_say_no_confirmation():
+    # User's decision, 2026-12-21: full duplex passes commands on at once; the model speaks only to ask, to answer a
+    # question, or to give a result. The rules for go on and for the answer to a question stay with it.
+    q = QwenLive({})
+    q._instructions = INSTRUCTIONS
+    state = {"running": False, "paused": False, "asked": False}
+    q.bind_task_state(lambda: state["running"], lambda: state["paused"], lambda: state["asked"])
+    for running, paused, asked in ((False, False, False), (True, False, False), (True, True, False), (True, True, True)):
+        state.update(running=running, paused=paused, asked=asked)
+        rules = q._settings(q._state())["instructions"]
+        assert "call the tool first" in rules and "no confirmation" in rules, (running, paused, asked)
+        if paused:
+            assert "call resume" in rules
+        if asked:
+            assert "call steer with their words" in rules
+
+
+@pytest.mark.parametrize("name", ["start_task", "resume"])
+async def test_a_start_or_resume_that_beats_the_transcript_waits_for_the_words(name):
+    # GPU box, 2026-12-21: a start_task 1 s before its transcript was dropped as "didn't catch" (1 of 8 starts).
+    from .test_live_voice import App, SLOW, Steerable
+    from .test_local_words import FakeSpotter
+
+    # The resume is longer than a short command, so this machine does not decide it before the model hears it.
+    words = "打开计算器算一下三加五" if name == "start_task" else "好了，继续吧，接着把表格填完"
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = App(agent, spotter=FakeSpotter(words))
+    q = Offline({"DASHSCOPE_REGION": "cn-beijing"})
+    app.live.providers = {"qwen": lambda: q}
+    try:
+        await app.voice_on(voice_provider="qwen")
+        if name == "resume":
+            await app.start()
+            from openskydive_bridge.arbiter import voice_pause
+            app.session._arbiter.signal(voice_pause(), running=True)  # paused by voice: a spoken resume may undo it
+        await app.speak()
+        await q.receive(dict(type="input_audio_buffer.committed", item_id="a"))
+        await q.receive(dict(type="response.created", response=dict(id="r")))
+        await q.receive(dict(type="response.function_call_arguments.done", response_id="r", name=name, call_id="c",
+                             arguments=json.dumps({"text": words} if name == "start_task" else {})))
+        assert not app.of("voice_intent")  # held for the words, not judged without them
+        await q.receive(dict(type="conversation.item.input_audio_transcription.completed", item_id="a", transcript=words))
+        await q.receive(dict(type="response.done", response=dict(id="r")))
+        intent = app.of("voice_intent")[-1].fields
+        assert intent["intent"] == name and intent["heard"] == words  # resume: decided by the words, once they came
+        if name == "start_task":
+            assert intent["done"] and app.of("voice_request")[-1].fields["submit"]
+    finally:
+        await app.session.close()
+
+
+async def test_the_models_resume_after_the_transcript_resumed_is_told_already_done():
+    # The transcript decides the go-on when it comes (B1, 2026-12-21); the model's call that follows does nothing more.
+    from .test_live_voice import App, SLOW, Steerable
+    from .test_local_words import FakeSpotter
+    from openskydive_bridge.arbiter import voice_pause
+
+    words = "好了，继续吧，接着把表格填完"  # longer than a command: it goes to the model, not decided on this machine
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = App(agent, spotter=FakeSpotter(words))
+    q = Offline({"DASHSCOPE_REGION": "cn-beijing"})
+    app.live.providers = {"qwen": lambda: q}
+    try:
+        await app.voice_on(voice_provider="qwen")
+        await app.start()
+        app.session._arbiter.signal(voice_pause(), running=True)
+        await app.speak()
+        await q.receive(dict(type="input_audio_buffer.committed", item_id="a"))
+        await q.receive(dict(type="response.created", response=dict(id="r")))
+        await q.receive(dict(type="conversation.item.input_audio_transcription.completed", item_id="a", transcript=words))
+        assert not app.session._arbiter.paused  # resumed by the words, before any call
+        await q.receive(dict(type="response.function_call_arguments.done", response_id="r", name="resume", call_id="c",
+                             arguments="{}"))
+        await q.receive(dict(type="response.done", response=dict(id="r")))
+        outputs = [m["item"]["output"] for m in q.ws.sent if m["type"] == "conversation.item.create"
+                   and m["item"]["type"] == "function_call_output"]
+        assert outputs == ["already done"]
+        assert [e.fields["intent"] for e in app.of("voice_intent")] == ["resume"]
+    finally:
+        await app.session.close()
+
+
+def test_the_answer_tool_and_its_rule_come_only_while_a_question_is_on_screen():
+    from openskydive_bridge.live_port import ANSWER_TOOL, TOOLS
+    q, _ = backend()
+    q._instructions, q._tools = "Original rules.", (*TOOLS, ANSWER_TOOL)
+    q.bind_task_state(lambda: True, lambda: False)
+    asked = None
+    q.bind_question(lambda: asked)
+    settings = q._settings(q._state())
+    assert "answer" not in {t["function"]["name"] for t in settings["tools"]}
+    assert "allow its next step" not in settings["instructions"]
+    asked = ("c1", "")
+    settings = q._settings(q._state())
+    assert "answer" in {t["function"]["name"] for t in settings["tools"]}
+    assert "allow its next step" in settings["instructions"] and "allow false" in settings["instructions"]
+    q.bind_task_state(lambda: False)  # no task, no question to answer
+    assert "answer" not in {t["function"]["name"] for t in q._settings(q._state())["tools"]}
+
+
+async def test_the_question_words_are_told_once_as_status_before_a_sentence():
+    from openskydive_bridge.live_qwen import QUESTION_NOTE
+    q, sink = backend()
+    q.bind_task_state(lambda: True)
+    q.bind_question(lambda: ("c1", "Send the reply?"))
+    for _ in range(2):
+        await q.speech_start()
+        q.speaking = False
+    notes = [m for m in sink.sent if m["type"] == "conversation.item.create"]
+    assert [n["item"]["content"][0]["text"] for n in notes] == [QUESTION_NOTE + "Send the reply?"]
+
+
+def test_with_approving_by_voice_off_a_card_on_screen_is_told_so_a_yes_is_no_stop():
+    # 2026-12-21, real Qwen: with the switch off, "可以" at an open card made the model call stop, and the task ended.
+    from openskydive_bridge.live_port import TOOLS
+    q, _ = backend()
+    q._instructions, q._tools = "Original rules.", TOOLS
+    q.bind_task_state(lambda: True, lambda: False)
+    card = False
+    q.bind_card(lambda: card)
+    assert "click Allow" not in q._settings(q._state())["instructions"]
+    card = True
+    rules = q._settings(q._state())["instructions"]
+    assert "it is not a stop" in rules and "click Allow on the screen" in rules
+    assert "answer" not in {t["function"]["name"] for t in q._settings(q._state())["tools"]}
+    q.bind_question(lambda: ("c1", ""))  # with the switch on, the answer rule takes its place
+    assert "+card" not in q._state() and "it is not a stop" not in q._settings(q._state())["instructions"]
+
+
+async def test_a_held_stop_from_a_reply_cut_by_new_speech_still_holds_the_task():
+    # Review, 2026-12-21: pause and stop now wait for the transcript; a cut reply must not lose them (it may only hold).
+    from .test_live_voice import App, SLOW, Steerable
+    from .test_local_words import FakeSpotter
+
+    words = "算了这个任务先不要做下去了"  # no exact stop sentence: the model's stop holds
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = App(agent, spotter=FakeSpotter(words))
+    q = Offline({"DASHSCOPE_REGION": "cn-beijing"})
+    app.live.providers = {"qwen": lambda: q}
+    try:
+        await app.voice_on(voice_provider="qwen")
+        await app.start()
+        await app.speak()
+        await q.receive(dict(type="input_audio_buffer.committed", item_id="a"))
+        await q.receive(dict(type="response.created", response=dict(id="r")))
+        await q.receive(dict(type="response.function_call_arguments.done", response_id="r", name="stop", call_id="c",
+                             arguments="{}"))
+        await q.speech_start()  # the user speaks again: the reply is cut before its transcript came
+        await q.receive(dict(type="response.done", response=dict(id="r")))
+        assert app.session._running() and app.session._arbiter.holder == "voice"
+        assert any(e.fields["intent"] == "pause" and e.fields["done"] for e in app.of("voice_intent"))
+    finally:
+        await app.session.close()
+
+
+async def test_the_model_taking_in_speech_and_having_all_of_it_is_reported_as_progress():
+    q, sink = backend()
+    await q.speech_start()
+    await q.audio(bytes(640))
+    # Heard while the sentence is still being said: nothing is owed a reply yet.
+    await q.receive(dict(type="conversation.item.input_audio_transcription.delta", item_id="a", delta="打开"))
+    await q.speech_end()
+    await q.receive(dict(type="input_audio_buffer.committed", item_id="a"))
+    assert [(e.kind, e.text) for e in sink.events] == [("progress", "hearing"), ("progress", "committed")]
+    assert q.reports_committed
+
+
+def test_speech_waiting_in_this_process_is_measured_in_seconds():
+    class Transport:
+        def get_write_buffer_size(self):
+            return int(2.5 * live_qwen.AUDIO_SENT_BYTES_PER_S)
+
+    q, sink = backend()
+    assert q.send_backlog_s() == 0.0  # no transport: nothing can be told
+    sink.transport = Transport()
+    assert q.send_backlog_s() == pytest.approx(2.5, abs=0.01)
+
+
+async def test_a_burst_of_speech_and_a_picture_never_waits_on_the_network(monkeypatch):
+    # A send that waits on a slow line stalls the mic pump: 1 s of it turned voice off on 2026-12-21 ("Voice input
+    # fell behind"). The hand-over burst (about 2 s of audio and a 50 KB picture, ~150 KB) must fit the write limit.
+    import websockets
+
+    seen = {}
+
+    class Transport:
+        def get_extra_info(self, name):
+            return None
+
+    class Ws:
+        transport = Transport()
+
+    async def connect(url, **kwargs):
+        seen.update(kwargs)
+        return Ws()
+
+    monkeypatch.setattr(websockets, "connect", connect)
+    q = QwenLive({"DASHSCOPE_API_KEY": "test", "DASHSCOPE_REGION": "cn-beijing",
+                  "OPENSKYDIVE_QWEN_URL": "ws://127.0.0.1:18611/api-ws/v1/realtime?model=m"})
+    await q._connect()
+    assert seen["write_limit"] >= 5 * 150_000
