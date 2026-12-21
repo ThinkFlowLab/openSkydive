@@ -917,6 +917,7 @@ class LiveBrain:
         self._failed: dict[str, str] = {}  # an action that failed (as the model wrote it) -> its error, until a picture
         self._offed = False  # whether a final answer that says the result is off was sent back once
         self._labels = ElementLabels()  # what the elements showed in the trees read, as the Authorizer keeps it
+        self._looked: set[tuple] = set()  # (driver session, app) pairs a look has run in
         self._planned_in: dict[str, int | None] = {}  # a model's call id -> the driver session it was planned in
         self._relook: int | None = None  # an app whose references a driver reset made stale: listed and looked at
         # The driver session (counted up at each reset of its worker), as the agent gives it; None: not known.
@@ -1562,11 +1563,14 @@ class LiveBrain:
         name = self._names.get(call_id)
         if app is not None and call_id not in self._own and self.session is None and _EXPIRED.search(text[:400]):
             self._relook = app  # without the agent's session count, the driver's words are what tell of a reset
-        if name == "look" and app is not None and app == self._relook \
-                and self._planned_in.get(call_id, self._session) == self._session \
-                and not text.lstrip().startswith(("ComputerUseError", "Not run", "Stopped", "Error")):
-            # Only a look at that app (every look reads the whole tree), run, ends the relook: not the model's apps list (a voice hold's reset,
-            # then apps, wait, apps, wait... 37 times in one inbox run), and not a look that was planned but dropped.
+        looked = (name == "look" and app is not None and self._planned_in.get(call_id, self._session) == self._session
+                  and not text.lstrip().startswith(("ComputerUseError", "Not run", "Stopped", "Error")))
+        if looked:
+            self._looked.add((self._session, app))  # a look at it ran in this driver session (it reads the whole tree)
+        if looked and app == self._relook:
+            # Only a look at that app (every look reads the whole tree), run, ends the relook: not the model's apps
+            # list (a voice hold's reset, then apps, wait, apps, wait... 37 times in one inbox run), and not a look
+            # that was planned but dropped.
             self._relook = None
         if name == "apps":
             self._windowed = {int(n) for n, _, w in _APP_LINE.findall(text) if int(w) > 0}
@@ -1601,8 +1605,8 @@ class LiveBrain:
     def _unlooked(self, acting: list[dict]) -> int | None:
         """The first app an input action of the reply is aimed at, in order, that needs a look first and has none
         before it in the reply: the app a driver reset left stale (until a look at it has run), or, with the agent's
-        session count, an app with no whole tree read in this driver session (its element numbers and window
-        references may be of the session before a reset)."""
+        session count, an app no look has run at in this driver session (its element numbers and window references
+        may be of the session before a reset)."""
         looked: set[int] = set()
         for c in acting:
             app = self._app_of(c)
@@ -1612,7 +1616,7 @@ class LiveBrain:
                 looked.add(app)
             elif app not in looked and (
                     (app == self._relook and c["name"] not in ("apps", "open"))  # a wait on its window expires too
-                    or (c["name"] in _INPUTS and self.session is not None and (self._session, app) not in self._trees)):
+                    or (c["name"] in _INPUTS and self.session is not None and (self._session, app) not in self._looked)):
                 return app
         return None
 
