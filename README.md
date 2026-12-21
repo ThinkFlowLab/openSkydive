@@ -313,14 +313,14 @@ on Windows.
 4. Check that **Settings → Privacy and safety → Approve confirmations by voice** is on (the default).
 5. Open the panel (⌥Space, or Ctrl+Shift+Space on Windows) and choose **Act** (⌘1 / Ctrl+1).
 6. Choose the ear in the list next to **Cloud voice** (**Gemini**, **GPT Realtime** or **Qwen · voice**). Below it
-   are two boxes, both off by default. **Tick both to repeat our test:**
+   are two optional boxes, both off by default:
    - **Show the task's window**: while a task runs, each sentence you say goes to the ear with one small picture of
      the task's window, so you can ask about what it is doing.
    - **Show my screen when no task runs**: while no task runs, each sentence goes with one picture of your whole
      screen, so you can ask about what you see.
 
-   The pictures go to the ear's provider. Cloud voice also turns on with either box, or neither, unticked; the ear
-   then hears you but sees nothing.
+   The pictures go to the ear's provider. With neither box ticked, the ear hears you but sees nothing; Cloud voice
+   works either way.
 7. Click **Cloud voice**. Allow the microphone if asked, and wait a second while the local models load. If a model
    or the key is missing, the switch says which and stays off.
 8. Say a task, then talk while it works: change it, pause it ("停", "wait"), go on ("继续"), or stop it ("取消").

@@ -120,14 +120,13 @@ macOS 上做过的测试，Windows 上步骤相同。
    - **Desktop task model** 保持 **Your model**。
 4. 确认 **Settings → Privacy and safety → Approve confirmations by voice** 是打开的（默认打开）。
 5. 打开面板（⌥Space，Windows 上是 Ctrl+Shift+Space），选 **Act**（⌘1 / Ctrl+1）。
-6. 在 **Cloud voice** 旁边的列表里选耳朵（**Gemini**、**GPT Realtime** 或 **Qwen · voice**）。下面有两个勾选框，默认都不勾。
-   **要重复我们的测试，两个都勾上：**
+6. 在 **Cloud voice** 旁边的列表里选耳朵（**Gemini**、**GPT Realtime** 或 **Qwen · voice**）。下面有两个可选的勾选框，默认都不勾：
    - **Show the task's window**（显示任务窗口）：任务进行时，你说的每句话都会附带一张任务窗口的小截图发给耳朵，
      这样你可以问它正在做什么。
    - **Show my screen when no task runs**（没有任务时显示我的屏幕）：没有任务时，每句话附带一张整个屏幕的截图，
      这样你可以问屏幕上的内容。
 
-   截图会发给耳朵的服务商。不勾也能打开 Cloud voice，只是耳朵只听得到你，看不到屏幕。
+   截图会发给耳朵的服务商。两个都不勾时，耳朵只听得到你，看不到屏幕；勾不勾都能用 Cloud voice。
 7. 点 **Cloud voice**。按提示允许麦克风，等一秒钟让本地模型加载。缺模型或缺 key 时，开关会说明缺什么，并保持关闭。
 8. 说一个任务，然后在它工作时跟它说话：改任务、暂停（“停”）、继续（“继续”）或停止（“取消”）。
    每种说法的详细解释见 [Cloud voice](docs/live-voice.md#from-nothing-to-talking-over-a-task)（英文）。
