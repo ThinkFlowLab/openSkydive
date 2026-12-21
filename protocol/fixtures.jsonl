@@ -33,8 +33,8 @@
 {"dir":"event","type":"live_voice","on":true,"connected":false,"spent_usd":0.0,"reason":""}
 {"dir":"event","type":"voice_intent","intent":"start_task","text":"Open the calculator","heard":"open the calculator","done":true,"note":""}
 {"dir":"event","type":"voice_request","text":"open the calculator","heard":"open the calculator","submit":true}
-{"dir":"event","type":"voice_intent","intent":"start_task","text":"After the last task (\"open the calculator\"): add 3 and 5","heard":"add 3 and 5","done":true,"note":"in the box: press Run if it is right"}
-{"dir":"event","type":"voice_request","text":"After the last task (\"open the calculator\"): add 3 and 5","heard":"add 3 and 5","submit":false}
+{"dir":"event","type":"voice_intent","intent":"start_task","text":"After the last task (\"open the calculator\"): add 3 and 5","heard":"add 3 and 5","done":true,"note":""}
+{"dir":"event","type":"voice_request","text":"After the last task (\"open the calculator\"): add 3 and 5","heard":"add 3 and 5","submit":true}
 {"dir":"event","type":"voice_intent","intent":"steer","text":"add 3 and 5","heard":"add 3 and 5","done":false,"note":"not passed on: the task ended while you spoke. Say it again"}
 {"dir":"event","type":"voice_steer","task":"t1","text":"use my work email"}
 {"dir":"command","type":"voice_pcm","pcm":"AAA="}

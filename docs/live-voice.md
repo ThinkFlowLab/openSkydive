@@ -156,9 +156,9 @@ desktop agent still uses its own model and sharing settings.
   model's text says the same; numbers said in words and written in digits are the same ("三加五", "3加5"), but
   every number must match.
 - **A sentence said as a task ends is not lost.** Said while a task ran, and the task ended by itself with its answer
-  before the reply, a change or a task is put in the box as a new task with the one it followed
-  ("接着上一个任务（打开计算器）：算一下三加五"); press Run to start it. If you stopped the task, it failed, or another
-  one began meanwhile, nothing is put there and the panel says your words were not passed on.
+  before the reply, a change or a task starts a new task with the one it followed
+  ("接着上一个任务（打开计算器）：算一下三加五"), as any spoken task does. If you stopped the task, it failed, or
+  another one began meanwhile, nothing starts and the panel says your words were not passed on.
 - **Qwen acts first and says no confirmation.** For anything that operates the computer it calls start_task, steer,
   pause, stop or resume at once, with nothing said before or after. It speaks only to ask which one you mean, to
   answer your question, or to give a result. It does not work out what you asked an app for ("用计算器算一下…").

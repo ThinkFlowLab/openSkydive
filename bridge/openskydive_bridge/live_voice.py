@@ -274,7 +274,7 @@ class VoiceHands:
     # Explicit, per-session consent to negotiate a video track. Each frame also needs its own permission.
     screen_enabled: Callable[[], bool] = lambda: False
     # The words of the task that ran last, as the user typed or said them, once it ended by itself with its answer; ""
-    # otherwise: a sentence said while it ran that comes after it ended is put in the box as a new task with them.
+    # otherwise: a sentence said while it ran that comes after it ended starts a new task with them (``follows``).
     last_request: Callable[[], str] = lambda: ""
 
 
@@ -1339,9 +1339,9 @@ class LiveVoice:
                 words = joined(vague[2], heard)  # the answer to the question goes on with what it answers
             if carried:
                 words = follows(self._hands.last_request(), words)
+            # Started at once, as any spoken task, when the model's words are the user's (no forcing them to the mouse,
+            # user's rule 2026-12-21); otherwise it waits in the box like any other.
             done, note, submit = await self._apply(name, model_text, heard, words)
-            if carried and done:  # meant for the task that ended: the user runs it, never voice alone
-                note, submit = "in the box: press Run if it is right", False
         turn.intents.append(name)
         if done:
             turn.done.append(name)

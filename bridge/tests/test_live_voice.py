@@ -1310,10 +1310,15 @@ async def test_a_change_said_while_a_task_ended_starts_a_new_task_with_the_one_i
     app = await _ended_while_speaking("算一下三加五")
     await app.backend.says(call("steer", text="算一下三加五"), LiveEvent("turn_done"))
     assert [e.fields for e in app.of("voice_request")] == [
-        {"text": "接着上一个任务（打开计算器）：算一下三加五", "heard": "算一下三加五", "submit": False}]
-    # Meant for the task that ended: it waits in the box for Run, never runs on voice alone.
-    assert ("tool_result", "steer", "not done: in the box: press Run if it is right") not in app.backend.sent
-    assert app.of("voice_intent")[-1].fields["note"] == "in the box: press Run if it is right"
+        {"text": "接着上一个任务（打开计算器）：算一下三加五", "heard": "算一下三加五", "submit": True}]
+    # Started at once: the user is not sent from voice to the mouse (user's rule, 2026-12-21).
+    assert ("tool_result", "steer", "started") in app.backend.sent
+
+
+async def test_a_late_change_whose_words_the_model_changed_waits_in_the_box():
+    app = await _ended_while_speaking("算一下三加五")
+    await app.backend.says(call("steer", text="帮我删掉所有文件"), LiveEvent("turn_done"))
+    assert app.of("voice_request")[-1].fields["submit"] is False
     assert any(m == "live_intent" and f.get("carried") == "steer" and f["intent"] == "start_task" for m, f in app.marks)
     await app.session.close()
 
