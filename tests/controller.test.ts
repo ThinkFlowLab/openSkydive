@@ -483,7 +483,7 @@ describe("cloud voice", () => {
     ]);
     transport.deliver({ type: "live_voice", voice_provider: "gpt-live", on: true, connected: true, spent_usd: 0.05, reason: "" });
     controller.handle({ type: "toggleLiveVoice", provider: "gpt-live" });
-    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false });
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false, why: "switch" });
   });
 
   it("remembers the GPT-Live request through a cold start and an acknowledgement without a provider", () => {
@@ -532,7 +532,7 @@ describe("cloud voice", () => {
     expect(last().liveVoice.listening).toBe(true);
     expect(transport.sent.map((c) => c.type)).toEqual(["start"]);
     controller.handle({ type: "toggleLiveVoice" });
-    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false });
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false, why: "switch" });
   });
 
   it("requests Qwen explicitly and reports the active provider", () => {
@@ -564,7 +564,7 @@ describe("cloud voice", () => {
     expect(last().liveVoice.on).toBe(false);
     on();
     controller.handle({ type: "toggleLiveVoice" });
-    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false });
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false, why: "switch" });
   });
 
   it("waits for the first native frame and forgets readiness on close and Private mode", () => {
@@ -622,7 +622,7 @@ describe("cloud voice", () => {
     start();
     controller.handle({ type: "stop" });
     expect(last().phase).toBe("idle");
-    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false });
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false, why: "overlay_closed" });
   });
 
   it("asks it off again when the bridge says it is on after the overlay closed", () => {
@@ -631,7 +631,7 @@ describe("cloud voice", () => {
     controller.handle({ type: "close" });
     expect(last().phase).toBe("idle");
     on(); // the bridge's answer to the switch, after the overlay closed
-    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false });
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false, why: "overlay_closed" });
   });
 
   it.each(["close", "private"])("revokes a cold microphone request immediately on %s", (where) => {
@@ -641,7 +641,7 @@ describe("cloud voice", () => {
     on({ on: false });
     if (where === "private") toPrivate();
     else controller.handle({ type: "close" });
-    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false });
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false, why: where === "private" ? "private" : "overlay_closed" });
     on({ on: false });
     on();
     transport.deliver({ type: "voice_listening" });
@@ -767,7 +767,7 @@ describe("cloud voice", () => {
   it("Private mode asks the bridge to turn it off, and shows it on until the bridge says it is off", () => {
     on();
     toPrivate();
-    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false });
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false, why: "private" });
     expect(last().liveVoice.on).toBe(true);
     transport.deliver({ type: "live_voice", on: false, connected: false, spent_usd: 0, reason: "" });
     expect(last().liveVoice.on).toBe(false);
@@ -783,7 +783,7 @@ describe("cloud voice", () => {
     expect(transport.sent.some((c) => c.type === "set_live_voice")).toBe(false);
     on();
     controller.handle({ type: "toggleLiveVoice" });
-    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false });
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false, why: "switch" });
   });
 
   it("takes no spoken task while it is off or in Private mode", () => {
