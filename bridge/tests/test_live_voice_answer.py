@@ -171,7 +171,8 @@ async def test_an_answer_with_no_yes_or_no_answers_nothing():
     await app.speak("嗯")
     await app.backend.says(call(ANSWER), LiveEvent("turn_done"))
     assert not app.of("voice_answer")
-    assert results(app) == ["not done: say yes or no, or click on the screen"]
+    assert results(app) == ["not done: say yes or no: the question is still open"]
+    assert app.session._open_question() == ("c1", "")
     await app.session.close()
 
 
@@ -202,3 +203,35 @@ async def test_with_the_switch_off_the_backend_still_learns_a_card_is_open():
     await app.speak("可以")
     assert app.backend.card() is True
     await app.session.close()
+
+
+async def test_a_model_answer_the_words_do_not_say_leaves_the_question_open_and_a_later_yes_answers_it():
+    # One decider (answer_of): the model's allow decides nothing. A paraphrase it took for a yes answers nothing, the
+    # question stays open and listening (voice never sends the user to the mouse), and the next "可以" answers it.
+    app = await asking()
+    await app.speak("让我想想")
+    await app.backend.says(call(ANSWER, allow=True), LiveEvent("turn_done"))
+    assert not app.of("voice_answer") and app.session._open_question() == ("c1", "")
+    assert results(app) == ["not done: say yes or no: the question is still open"]
+    await app.speak("可以")
+    await app.backend.says(call(ANSWER, allow=True), LiveEvent("turn_done"))
+    assert [e.fields for e in app.of("voice_answer")] == [{"task": "t1", "id": "c1", "allow": True}]
+    assert results(app)[-1] == "allowed"
+    await until(app, "done")
+    await app.session.close()
+
+
+async def test_the_words_answer_even_when_the_model_says_the_opposite_or_nothing():
+    app = await asking()
+    await app.speak("不要")
+    await app.backend.says(call(ANSWER, allow=True), LiveEvent("turn_done"))  # the model heard a yes: the words say no
+    assert [e.fields["allow"] for e in app.of("voice_answer")] == [False]
+    await app.session.close()
+
+
+@pytest.mark.parametrize("words,allow", [("可以", True), ("好的，可以", True), ("Yes, go ahead.", True), ("不要", False),
+                                         ("no", False), ("嗯", None), ("可以吗？", None), ("可以，不要", None),
+                                         ("让我想想", None), ("不要，别发", None), ("no, go ahead", None)])
+def test_answer_of_is_the_one_decision(words, allow):
+    from openskydive_bridge.live_voice import answer_of
+    assert answer_of(words) is allow

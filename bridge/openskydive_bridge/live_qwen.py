@@ -39,7 +39,7 @@ ACT_FIRST = (
 )
 
 # Calls judged by the user's words (``live_voice._apply``, ``live_voice.control_of``): held until the transcript of the sentence has come.
-WAITS_FOR_WORDS = (STEER, START_TASK, PAUSE, RESUME, STOP)
+WAITS_FOR_WORDS = (STEER, START_TASK, PAUSE, RESUME, STOP, ANSWER)
 
 RELAY_VARIABLE = "OPENSKYDIVE_QWEN_URL"  # QA: a loopback relay (ws://127.0.0.1:PORT/api-ws/...), nothing else
 

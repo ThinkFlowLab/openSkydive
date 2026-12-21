@@ -14,6 +14,9 @@ but receives no tools or task history and cannot execute commands. Only its play
   if the words agree it is that decision (``already done`` when they made it first); if they do not, a resume does
   nothing, and a pause or a stop only holds the task (a voice pause), never stops it and never leaves it running.
   So the model can hold; only the user's words let go or stop.
+* **An answer to the question on screen is decided from the user's words too** (``answer_of``, from the cloud
+  transcript, with the user's switch on): a whole yes or no answers it, anything else answers nothing and the
+  question stays open, listening, for the next sentence. The model's answer call goes through the same function.
 * **Content intents (start_task, steer) are decided by the model**, and their text is always the heard words, never
   the model's.
 * **The guards sit at those two places**: no words, nothing; too short or a backchannel, nothing; a sentence that
@@ -159,6 +162,17 @@ STEER_NOT_TAKEN = "not taken: the task goes on as it was"
 SPOKEN_OVER = "the user spoke again"
 NOT_CAUGHT = "Didn't catch that"
 ANSWERS_OFF = "approving by voice is off"
+# No clear yes or no in the user's words: nothing is answered, and the question stays open for the next sentence (or
+# its buttons). Voice never sends the user to the mouse (user's rule).
+ANSWER_AGAIN = "say yes or no: the question is still open"
+# Whole-sentence answers, after fillers; a sentence with both, a question or anything else is no answer.
+YES_ZH = ("没问题", "可以", "允许", "同意", "确认", "批准", "好的", "好", "行", "是的", "是", "对")  # never "嗯": a backchannel allows nothing
+NO_ZH = ("不可以", "不允许", "不同意", "不要", "不行", "拒绝", "别", "不", "否")
+YES_EN = ("go ahead", "do it", "yes", "yeah", "yep", "ok", "okay", "sure", "allow", "allow it", "approve", "fine",
+          "alright", "all right")
+NO_EN = ("don't", "do not", "no", "nope", "deny", "not", "don't do it", "do not do it")
+_FILLER_ZH = "吧啊呀的了哦噢嘛啦呗"
+_FILLER_EN = {"please", "it", "that", "just", "then"}
 PRIVATE_REFUSAL = "Cloud voice is off in Private mode"
 NO_VAD_MODEL = "Cloud voice needs the Silero speech model on this computer (docs/live-voice.md)"
 NO_COMMAND_MODEL = "Cloud voice needs the local command model on this computer (docs/live-voice.md)"
@@ -220,6 +234,35 @@ def _asks_something(text: str) -> bool:
     """A question ("继续了吗？", "要继续吗", "should I go on?"): it asks about going on, it does not say to."""
     text = _normal(text).strip()
     return text.endswith(("?", "？")) or bool(re.search(r"[吗呢么嘛][\W_]*$", text))
+
+
+def answer_of(words: str) -> bool | None:
+    """The one decision of a spoken answer to the question on screen, from the user's words alone (as ``control_of``
+    decides control intents): True for a whole yes ("可以", "好的", "yes, go ahead"), False for a whole no ("不要",
+    "no"), None for anything else: a question ("可以吗"), a yes and a no, or more words than an answer."""
+    text = _normal(words).replace("’", "'").strip()
+    if _asks_something(text):
+        return None
+    han = "".join(_SYLLABLE.findall(text))
+    if han:
+        if _WORD.findall(_SYLLABLE.sub(" ", text)):
+            return None  # mixed languages: no answer
+        rest = "".join(ch for ch in han if ch not in _FILLER_ZH)
+        return _whole(rest, YES_ZH, NO_ZH, "")
+    words_ = [w for w in re.findall(r"[a-z']+", text) if w not in _FILLER_EN]
+    return _whole(" ".join(words_), YES_EN, NO_EN, " ")
+
+
+def _whole(text: str, yes: tuple[str, ...], no: tuple[str, ...], sep: str) -> bool | None:
+    """True when ``text`` is made only of yes words, False only of no words (longest first), else None."""
+    def only(of: tuple[str, ...]) -> bool:
+        rest = sep + text + sep if sep else text
+        for word in sorted(of, key=len, reverse=True):
+            rest = rest.replace(sep + word + sep, sep) if sep else rest.replace(word, "")
+        return bool(text) and not rest.strip()
+    if only(no):
+        return False
+    return True if only(yes) else None
 
 
 def control_of(words: str, voice_paused: bool) -> str | None:
@@ -298,6 +341,7 @@ class _Turn:
     buffer: list[bytes] = field(default_factory=list)
     started: float = 0.0
     keep_hold: bool = False  # it may have been a holding word, misheard: nothing done keeps the task paused
+    answer_note: str = ""  # what came of the spoken answer to the question on screen (``_decide``)
     called: bool = False  # the model made its one call for this sentence: any later call came after a tool result
     playback_only: bool = False  # a reply kept audible through an acknowledgement has no more authority
     overlapped: bool = False  # still check the final words if playback had to stop before recognition
@@ -1098,6 +1142,21 @@ class LiveVoice:
         words = words.strip()
         if not words or turn.task_epoch != self._task_epoch:
             return None
+        # An answer to the question on screen: from the cloud transcript, never this machine's recognizer alone (a
+        # yes allows a step); only with the user's switch on, for the question that was open when the sentence began.
+        if source != "local" and self.answers and turn.question and ANSWER not in turn.intents:
+            allow = answer_of(words)
+            if allow is not None:
+                done, note = await self._answer_question(turn, allow)
+                turn.intents.append(ANSWER)
+                turn.answer_note = note
+                if done:
+                    turn.done.append(ANSWER)
+                self._mark("live_intent", intent=ANSWER, turn=turn.n, done=done, text_len=0, heard_len=len(words),
+                           words=source)
+                self._emit(Event("voice_intent", {"intent": ANSWER, "text": "", "heard": words, "done": done,
+                                                  "note": note}))
+                return ANSWER
         command = control_of(words, self._hands.paused())
         if command is None or command in turn.done or command in turn.intents:
             return None
@@ -1376,14 +1435,14 @@ class LiveVoice:
         if name in CONTROL:
             await self._model_control(turn, event)
             return
+        if name == ANSWER:
+            await self._model_answer(turn, event)
+            return
         heard = " ".join(turn.heard).strip()
         model_text = str(event.args.get("text") or "").strip() if name in TAKES_TEXT else ""
         question = which_one(heard) if name in TAKES_TEXT else None
         words = heard
-        if name == ANSWER:
-            done, note = await self._answer_question(turn, event.args.get("allow"))
-            submit = False
-        elif question is not None:  # nothing is passed on: the user is asked which one, and a running task stays held
+        if question is not None:  # nothing is passed on: the user is asked which one, and a running task stays held
             done, note, submit = False, question, False
             turn.asking = turn.asked = turn.keep_hold = True
             self._vague = (turn.n, turn.task_epoch, heard)
@@ -1409,10 +1468,24 @@ class LiveVoice:
         if question is not None:
             await self._answer(event, CLARIFY.format(question=question), speak=True)
             return
-        if name == ANSWER:
-            await self._answer(event, note if done else f"not done: {note}")
-            return
         await self._answer(event, "started" if done and submit else f"not done: {note}" if not done else "shown to the user")
+
+    async def _model_answer(self, turn: _Turn, event: LiveEvent) -> None:
+        """A model's answer call: decided by the user's words (``answer_of``, through ``_decide``), never by its
+        ``allow``. No clear yes or no in them: nothing is answered and the question stays open, listening, for the next
+        sentence (or its buttons): voice never sends the user to the mouse."""
+        before = ANSWER in turn.intents
+        await self._decide(turn, " ".join(turn.heard), source="model")
+        if ANSWER in turn.intents:
+            done = ANSWER in turn.done
+            await self._answer(event, ("already done" if before else turn.answer_note) if done
+                               else f"not done: {turn.answer_note}")
+            return
+        heard = " ".join(turn.heard).strip()
+        note = ANSWER_AGAIN if turn.question and self._hands.question() is not None else "no question is open"
+        self._mark("live_intent", intent=ANSWER, turn=turn.n, done=False, text_len=0, heard_len=len(heard))
+        self._emit(Event("voice_intent", {"intent": ANSWER, "text": "", "heard": heard, "done": False, "note": note}))
+        await self._answer(event, f"not done: {note}")
 
     async def _answer_question(self, turn: _Turn, allow: object) -> tuple[bool, str]:
         """(done, note): the user's spoken yes or no, handed to the overlay for the question that was on screen when
