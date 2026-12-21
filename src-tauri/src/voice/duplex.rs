@@ -7,7 +7,16 @@ use super::frames::{Frame, FrameSink};
 use base64::{engine::general_purpose::STANDARD, Engine};
 
 pub(crate) type SendLine = Arc<dyn Fn(&str) + Send + Sync>;
-const FAILED: &str = r#"{"dir":"command","type":"voice_device_failed"}"#;
+/// The line that tells the bridge the microphone or speaker stopped: the device's own reason, and whether it was
+/// the microphone permission (only then does the panel point to System Settings).
+fn failed(reason: &str) -> String {
+    let reason: String = reason.chars().take(300).collect();
+    let mut line = serde_json::json!({"dir": "command", "type": "voice_device_failed", "reason": reason});
+    if reason == super::DENIED_MIC {
+        line["denied"] = true.into();
+    }
+    line.to_string()
+}
 
 #[derive(Default)]
 pub(crate) struct Duplex {
@@ -197,9 +206,10 @@ impl Stream {
                     writer(&encode(&frame));
                 }
             });
-            let failed = device(sink, rx, &generation, &stopped, &overflow).is_err();
-            if failed && !stopped.swap(true, Ordering::AcqRel) {
-                send(FAILED);
+            if let Err(reason) = device(sink, rx, &generation, &stopped, &overflow) {
+                if !stopped.swap(true, Ordering::AcqRel) {
+                    send(&failed(&reason));
+                }
             }
         });
         stream
@@ -225,11 +235,25 @@ mod tests {
         for _ in 0..2 {
             device.request();
             device.receive(ON, send.clone());
-            assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), FAILED);
+            let line = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+            let value: serde_json::Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(value["type"], "voice_device_failed");
+            assert_eq!(value["reason"], "Audio unavailable");
+            assert!(value.get("denied").is_none());
             device.receive(OFF, send.clone());
             assert!(device.receive(AUDIO, send.clone()));
             assert!(device.active.lock().unwrap().is_none());
         }
+    }
+
+    #[test]
+    fn only_the_microphone_permission_is_reported_as_denied() {
+        let denied: serde_json::Value = serde_json::from_str(&failed(super::super::DENIED_MIC)).unwrap();
+        assert_eq!(denied["denied"], true);
+        let engine: serde_json::Value =
+            serde_json::from_str(&failed("Echo cancellation could not start. error -10875")).unwrap();
+        assert!(engine.get("denied").is_none() && engine["reason"].as_str().unwrap().contains("-10875"));
+        assert_eq!(failed(&"x".repeat(400)).matches('x').count(), 300);
     }
 
     #[test]

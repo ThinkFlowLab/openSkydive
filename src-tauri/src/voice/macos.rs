@@ -46,8 +46,7 @@ const MAX_QUICK_ERRORS: u32 = 3;
 
 const DENIED_SPEECH: &str =
     "Speech Recognition is off for openSkydive. Turn it on in System Settings → Privacy & Security → Speech Recognition, or type instead.";
-const DENIED_MIC: &str =
-    "The microphone is off for openSkydive. Turn it on in System Settings → Privacy & Security → Microphone, or type instead.";
+use super::DENIED_MIC;
 
 pub struct MacVoice {
     active: Arc<Mutex<Option<Active>>>,
@@ -511,7 +510,7 @@ pub(super) fn duplex(
         if stopped.load(Ordering::Acquire) {
             return Ok(());
         }
-        install_input(&engine, sink)?;
+        install_input(&engine, sink).map_err(|error| format!("Echo cancellation could not start. {error}"))?;
         let scheduled = Arc::new(AtomicU32::new(0));
         let mut current = 0;
         while !stopped.load(Ordering::Acquire) && !overflow.load(Ordering::Acquire) && engine.isRunning() {
@@ -566,7 +565,9 @@ pub(super) fn duplex(
     }
     if stopped.load(Ordering::Acquire) {
         Ok(())
+    } else if overflow.load(Ordering::Acquire) {
+        Err("The microphone sent audio faster than it could be passed on.".into())
     } else {
-        Err("Audio stream stopped".into())
+        Err("The audio device stopped (it may have been unplugged or taken by another app).".into())
     }
 }

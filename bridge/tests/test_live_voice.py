@@ -1228,6 +1228,22 @@ async def test_native_bad_input_and_device_failure_never_start_a_task():
     await app.session.close()
 
 
+async def test_a_device_failure_says_the_cores_reason_and_blames_permission_only_for_a_denial():
+    # Real Mac, 2026-12-21: echo cancellation failed to start (-10875) and the panel said to allow the microphone.
+    app = App()
+    await app.voice_on()
+    await app.send("voice_device_failed", reason="Echo cancellation could not start: error -10875.")
+    said = app.of("live_voice")[-1].fields["reason"]
+    assert not app.live.on and "-10875" in said and "System Settings" not in said
+    await app.voice_on()
+    await app.send("voice_device_failed", reason="The microphone is off for openSkydive.", denied=True)
+    assert "Allow Microphone in System Settings" in app.of("live_voice")[-1].fields["reason"]
+    await app.voice_on()
+    await app.send("voice_device_failed")  # a core that does not say why
+    assert "Allow Microphone in System Settings" in app.of("live_voice")[-1].fields["reason"]
+    await app.session.close()
+
+
 async def test_native_queue_overflow_fails_closed_and_drops_buffered_audio():
     app = App()
     await app.voice_on()

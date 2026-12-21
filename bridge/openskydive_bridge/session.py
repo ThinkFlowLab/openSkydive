@@ -73,6 +73,20 @@ def _shown_when_refused(mode: str, run: Run) -> Callable[[str, str], None]:
     return lambda title, code: None
 
 
+
+DEVICE_FAILED = ("Cloud voice stopped. Allow Microphone in System Settings → Privacy & Security, check audio devices, "
+                 "then turn Cloud voice on again.")
+
+
+def device_failure(reason: object, denied: object) -> str:
+    """What the panel says when the core's microphone or speaker stopped: the permission text only for a denial
+    (or a core too old to say why), else the core's reason (echo cancellation that would not start, a device that
+    went away), which the permission text used to hide."""
+    if denied is True or not isinstance(reason, str) or not reason.strip():
+        return DEVICE_FAILED
+    text = " ".join(reason.split())[:240].rstrip(" .")
+    return f"Cloud voice stopped: {text}. Check audio devices, then turn Cloud voice on again."
+
 class Session:
     def __init__(
         self,
@@ -293,7 +307,7 @@ class Session:
 
     async def _device_failed(self, command: Command) -> None:
         if self.live is not None and self.live.on:
-            await self.live.turn_off("Cloud voice stopped. Allow Microphone in System Settings → Privacy & Security, check audio devices, then turn Cloud voice on again.")
+            await self.live.turn_off(device_failure(command.fields.get("reason"), command.fields.get("denied")))
 
     async def _private_mode(self, command: Command) -> None:
         """The app's core says Private mode was chosen or left while this bridge runs: cloud voice goes off at once."""
