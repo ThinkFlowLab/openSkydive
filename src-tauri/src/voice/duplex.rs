@@ -58,7 +58,7 @@ impl Playback {
         }
     }
 
-    #[cfg(any(test, target_os = "macos"))]
+    #[cfg(any(test, target_os = "macos", windows))]
     pub(super) fn recv_timeout(&self, timeout: std::time::Duration) -> Option<Packet> {
         let mut queue = self.queue.lock().unwrap();
         if queue.is_empty() && !timeout.is_zero() {
@@ -141,7 +141,9 @@ impl Duplex {
                     let device = self.test_device.lock().unwrap().unwrap_or(unavailable);
                     #[cfg(all(not(test), target_os = "macos"))]
                     let device = super::macos::duplex;
-                    #[cfg(all(not(test), not(target_os = "macos")))]
+                    #[cfg(all(not(test), windows))]
+                    let device = super::windows::duplex;
+                    #[cfg(all(not(test), not(target_os = "macos"), not(windows)))]
                     let device = unavailable;
                     *active = Some(Stream::start(send, device));
                 }
@@ -175,7 +177,7 @@ impl Duplex {
 
 type Device = fn(FrameSink, Output, &AtomicU64, &AtomicBool, &AtomicBool) -> Result<(), String>;
 
-#[cfg(any(test, not(target_os = "macos")))]
+#[cfg(any(test, not(any(target_os = "macos", windows))))]
 fn unavailable(_: FrameSink, _: Output, _: &AtomicU64, _: &AtomicBool, _: &AtomicBool) -> Result<(), String> {
     Err("Audio unavailable".into())
 }
