@@ -1195,7 +1195,14 @@ async def test_native_frames_detect_local_pause_even_when_open_never_returns():
     for chunk in [tone(20)] * 5 + [silence(20)] * 8:
         await app.send("voice_pcm", pcm=base64.b64encode(chunk).decode())
         await asyncio.sleep(0)
-    await asyncio.wait_for(opening.wait(), .5)
+    # Connecting and local decoding run independently. Speech must hold the
+    # desktop immediately, then the local command must keep it paused.
+    async with asyncio.timeout(.5):
+        await opening.wait()
+        assert app.session._arbiter.paused
+        while not app.of("voice_intent"):
+            await asyncio.sleep(.001)
+    assert app.of("voice_intent")[-1].fields["done"]
     assert app.session._arbiter.holder == "voice"
     assert not app.backend.sent
     await asyncio.wait_for(app.send("stop", task="t1"), .5)
