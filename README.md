@@ -573,6 +573,16 @@ in Settings → Updates → *Check for updates*.
 - **Run logs** of the agent stay on your computer: one JSONL file per task, the latest 20, in the `runs` folder of
   openSkydive's application data (`~/Library/Application Support/dev.thinkflowlab.openskydive/runs` on macOS). They hold timings and step kinds, not your task, window titles, trees or code; typed
   text only by its length. `OPENSKYDIVE_RUN_LOGS=off` turns them off.
+- **The driver's own log** is a second log, kept apart from the run logs, and it also stays on your computer. The
+  computer-use driver writes one JSONL file per session to `.computer-use/logs` in your user folder
+  (`~/.computer-use/logs`; on Windows `%USERPROFILE%\.computer-use\logs`). It holds the code of every step. Text
+  the agent types is part of that code and is kept in plain text, a password or a private message included. It
+  also holds the titles and text the agent read from your windows. It holds no pictures. Private mode does not
+  turn it off, and openSkydive has no setting for it. On macOS and Linux other users of the computer cannot read
+  the files: the driver creates the folder with mode `0700` and each file with mode `0600`. On Windows they have
+  the access rights of your user folder. The driver never deletes these files and sets no limit on their number
+  or size, and uninstalling openSkydive leaves them. To remove them, quit openSkydive and delete the files in
+  that folder.
 - **What uninstalling leaves** on Windows: the run logs in `%APPDATA%\dev.thinkflowlab.openskydive` (ticking
   "Delete the application data" in the uninstaller removes them), any PyTorch you added for the local model in
   `%LOCALAPPDATA%\openSkydive\bridge` ([how to remove it](docs/local-model.md#with-the-installed-app)), and the
