@@ -1085,11 +1085,13 @@ class LiveVoice:
         self._overlap.checking = False
         self._mark("live_speech_cancel", turn=turn.n)
         owed, self._owed_pause = self._owed_pause, None
+        # Any sentence of this task still waiting for its reply, not only the one in progress, keeps the hold.
+        waiting = any(t.task_epoch == self._task_epoch and not self._handled(t) for t in self._pending)
         if owed is not None and owed.task_epoch == self._task_epoch and self._hands.pause():
             # A sentence spoken over that delivered nothing is owed a pause (review of the stay-paused rule): the knock
             # taken back is where it ends, so it is paid here, not let go with the old plan.
             self._undelivered(owed, turn)
-        elif turn.held and not (self._turn is not None and self._turn.held):
+        elif turn.held and not (self._turn is not None and self._turn.held) and not waiting:
             self._hands.release_soft_hold()
 
     def _cut_reply(self) -> None:

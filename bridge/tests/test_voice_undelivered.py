@@ -329,3 +329,39 @@ async def test_a_late_change_never_lands_on_a_new_run_of_the_same_task(monkeypat
     finally:
         await sending
         await app.session.close()
+
+
+async def test_a_noise_taken_back_lets_nothing_go_while_a_sentence_still_waits_for_its_reply():
+    # Coordinator's review of the same code on #282: a retracted onset let the hold go though an earlier sentence
+    # (a change) was still waiting for its reply, so the task went on with the old plan.
+    from .test_local_words import FakeSpotter
+
+    app = App(Steerable([("Reading", "app.read()")] * 30, step_delay=SLOW), spotter=FakeSpotter("改成读取最后两行，然后保存"))
+    try:
+        await app.voice_on()
+        await app.start()
+        await app.speak("改成读取最后两行，然后保存")  # its reply has not come
+        assert app.session._arbiter.paused
+        await app.live.speech_start()  # a click coming on
+        assert app.live._turn.local and app.live._pending  # on this machine only; the change waits for its reply
+        await app.live.speech_cancel()  # taken back: it was no speech
+        assert app.session._arbiter.paused  # the change is still owed its reply: nothing goes on
+    finally:
+        await app.session.close()
+
+
+async def test_a_noise_taken_back_pays_a_pause_owed_by_a_sentence_spoken_over():
+    app = running()
+    try:
+        await app.voice_on()
+        await app.start()
+        await app.speak("改成读取最后两行")
+        await app.live.speech_start()  # the next sentence begins before the change's reply
+        app.live._turn.local = True  # still on this machine
+        await app.backend.says(LiveEvent("turn_done"))  # the change's reply ends with nothing done: owed a pause
+        assert app.live._owed_pause is not None
+        await app.live.speech_cancel()  # the second was no speech after all
+        assert holder(app) == "voice"
+        assert app.of("voice_intent")[-1].fields["note"] == UNDELIVERED
+    finally:
+        await app.session.close()
