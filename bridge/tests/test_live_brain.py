@@ -120,6 +120,27 @@ def test_actions_become_computer_use_code_on_one_app_ending_with_a_read():
     assert 'app.press_key("Return")' in ask(b, history).calls[0]["args"]["code"]
 
 
+def test_points_and_reads_name_the_window_the_apps_look_showed():
+    # On Windows the driver numbers windows across the session: with three apps open, the calculator's one window
+    # was "Window 1", and window=0 was refused ("window does not belong to this App's confirmed application").
+    pic = png(1001, 501)
+    b = brain([[act(1, "look", app=2)], [act(2, "click", app=2, title="Press 9", at=[100, 500])],
+               [act(3, "look", app=3)], [act(4, "click", app=3, title="t", at=[0, 0])],
+               [act(5, "click", app=2, title="Press 1", at=[0, 0])]])
+    history = [SYSTEM, {"role": "user", "content": "Do it"}]
+    ask(b, history)
+    history += result("c1", 'Window 1: "Calculator", App: "win32calc"; computer.app(\'application:x\').read(window=1).', pic)
+    click = ask(b, history).calls[0]["args"]["code"]
+    assert click == ("app = computer.app(2)\napp.click(at=app.point((100, 250), window=1))\n"
+                     "import time\ntime.sleep(0.5)\napp.read(view=\"both\", window=1)")
+    history += result("c2", "ok", pic)
+    ask(b, history)
+    history += result("c3", 'Window 0, App: "notepad"; computer.app(\'application:y\').read(window=0).', pic)
+    assert "window=0)" in ask(b, history).calls[0]["args"]["code"]
+    history += result("c4", "ok", pic)
+    assert "app.point((0, 0), window=1)" in ask(b, history).calls[0]["args"]["code"]
+
+
 def test_results_go_back_as_outputs_with_the_picture_and_the_drivers_coding_advice_left_out():
     pic = png(10, 10)
     b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="t", element=3)]])

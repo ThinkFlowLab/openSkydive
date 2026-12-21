@@ -399,11 +399,24 @@ def _quote(text: Any) -> str:
 SCROLL_PAGES = 0.5  # a driver page is about the whole view: half keeps rows of the last picture in the next
 SCROLL_MOST = 0.6  # more skips rows no picture showed (a 1-page scroll did, in a 40-row list)
 SETTLE = 0.5  # seconds an action is given to show on screen before the window is read again
-READ = "app.read(view=\"both\", window=0)"
-AFTER = f"import time\ntime.sleep({SETTLE})\n" + READ
+# The window a read names: the driver numbers windows across its session (on Windows the one window of the third app
+# can be Window 1), so points and reads name the number the app's latest look showed, 0 before any look.
+_WINDOW = re.compile(r"^Window (\d+)\b", re.M)
 
 
-def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = True) -> dict:
+def _read(window: int = 0) -> str:
+    return f"app.read(view=\"both\", window={window})"
+
+
+def _after(window: int = 0) -> str:
+    return f"import time\ntime.sleep({SETTLE})\n" + _read(window)
+
+
+READ = _read()
+AFTER = _after()
+
+
+def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = True, window: int = 0) -> dict:
     """An action as the agent's ``computer_use`` arguments: one app by reference, the model's title, aimed at an
     element or at pixels of ``size`` (that app's latest picture), and a read of the window to end with (not for an
     action of a group that another follows: the group's last one reads)."""
@@ -416,7 +429,7 @@ def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = 
         return {"title": "Look at the window", "code": head + "app.read(view=\"both\")"}
     if name == "wait":
         seconds = min(max(float(args.get("seconds") or 1), 0.5), 15.0)
-        return {"title": "Wait for the app", "code": head + f"import time\ntime.sleep({seconds:g})\n" + READ}
+        return {"title": "Wait for the app", "code": head + f"import time\ntime.sleep({seconds:g})\n" + _read(window)}
     element = args.get("element")
     has_element = isinstance(element, int) and not isinstance(element, bool)
     if name == "click":
@@ -425,7 +438,7 @@ def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = 
             act = f"app.element({element}).click({option.rstrip(', ')})"
         elif args.get("at") is not None:
             x, y = _pixel(args.get("at"), size)
-            act = f"app.click({option}at=app.point(({x}, {y}), window=0))"
+            act = f"app.click({option}at=app.point(({x}, {y}), window={window}))"
         else:
             raise Refused(NO_TARGET)
     elif name == "type":
@@ -438,18 +451,18 @@ def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = 
         act = f"app.press_key({_quote(args.get('key', ''))})"
     elif name == "drag":
         (x1, y1), (x2, y2) = _pixel(args.get("from"), size), _pixel(args.get("to"), size)
-        act = f"app.drag(app.point(({x1}, {y1}), window=0), app.point(({x2}, {y2}), window=0), window=0)"
+        act = f"app.drag(app.point(({x1}, {y1}), window={window}), app.point(({x2}, {y2}), window={window}), window={window})"
     elif name == "scroll":
         direction = args.get("direction") if args.get("direction") in ("up", "down", "left", "right") else "down"
         pages = min(max(float(args.get("pages") or SCROLL_PAGES), 0.2), SCROLL_MOST)
         where = ""
         if args.get("at") is not None:
             x, y = _pixel(args.get("at"), size)
-            where = f", at=app.point(({x}, {y}), window=0)"
+            where = f", at=app.point(({x}, {y}), window={window})"
         act = f"app.scroll({_quote(direction)}{where}, pages={pages:g})"
     else:
         raise Refused(f"Not run: there is no tool named {name}.")
-    return {"title": title, "code": head + act + ("\n" + AFTER if read else "")}
+    return {"title": title, "code": head + act + ("\n" + _after(window) if read else "")}
 
 
 POINTER_GAP = 0.25  # seconds between pointer actions run as one call
@@ -721,6 +734,7 @@ class LiveBrain:
         self._args: dict[str, dict] = {}  # call id -> the model's action arguments, for the record
         self._said: list[str] = []
         self._sizes: dict[int, tuple[int, int]] = {}  # app number -> its latest whole picture's size
+        self._windows: dict[int, int] = {}  # app number -> the window number its latest read named
         self._acting: dict[str, int] = {}  # call id -> the app it acts on
         self._pictures = 0
         self._shown = 0
@@ -1064,7 +1078,7 @@ class LiveBrain:
                 try:
                     calls.append({"id": c["id"], "name": COMPUTER_USE,
                                   "args": translate(c["name"], c["args"], self._sizes.get(app),
-                                                    read=i == len(group) - 1)})
+                                                    read=i == len(group) - 1, window=self._windows.get(app, 0))})
                 except Refused as why:
                     refusals.append((c, str(why)))
             if not refusals and calls:
@@ -1126,7 +1140,8 @@ class LiveBrain:
         if call["name"] not in ACTIONS:
             return False
         try:
-            args = translate(call["name"], call["args"], self._sizes.get(self._app_of(call)))
+            app = self._app_of(call)
+            args = translate(call["name"], call["args"], self._sizes.get(app), window=self._windows.get(app, 0))
         except Refused:
             return False
         words = args["title"].split()
@@ -1298,6 +1313,9 @@ class LiveBrain:
             self._relook = app
         if name == "apps":
             self._windowed = {int(n) for n, _, w in _APP_LINE.findall(text) if int(w) > 0}
+        window = _WINDOW.search(text[:400])
+        if app is not None and window and not text.lstrip().startswith("ComputerUseError"):
+            self._windows[app] = int(window.group(1))
         quiet = call_id in self._quiet
         parent = self._parent.get(call_id)
         if parent is not None:  # one action of a steps call: the call is answered once, at its last action
