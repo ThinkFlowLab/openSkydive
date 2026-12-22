@@ -117,6 +117,7 @@ class RealAgent:
                     query = with_apps(query, listing)
                 carried, self._carried = self._carried, None
                 if (self._look is None and carried is not None and carried[0] == conversation_id
+                        and not self._started_early()
                         and self._clock() - carried[1] <= open_first.CARRY_S):
                     self._look = carried[2]
                 if self._opened_only is not None:  # opening it was the whole request, and it opened
@@ -215,8 +216,14 @@ class RealAgent:
         """A line in the run log, where the agent keeps one (JiuwenAgent)."""
 
     def _gives_apps(self) -> bool:
-        """Whether this run's request is given the apps listed at its start (restart.py): every run of this agent."""
-        return True
+        """Whether this run's request is given the apps listed at its start (restart.py): every run of this agent but
+        one that started early."""
+        return not self._started_early()
+
+    def _started_early(self) -> bool:
+        """Whether this run started on a sentence's first words, which may be meant for somebody else: until the
+        sentence ends as a request, the model is given nothing the bridge read or did for it (JiuwenAgent)."""
+        return False
 
     async def _task_ended(self) -> None:
         """A task ended (answered or failed): what its code left running in the worker ends with it."""

@@ -336,6 +336,17 @@ async def test_a_follow_up_after_open_only_gives_the_brain_the_open():
     assert agent.given[1]["content"] == CARRIED_NOTE.format(app="计算器")  # what was done, not the old window
 
 
+async def test_a_task_that_started_early_is_not_told_of_the_open_before_its_sentence_is_a_request():
+    """Its words may be meant for somebody else: the open of the task before is not carried into it."""
+    toolkit, sent, hints = Toolkit(), [], Hints()
+    hints.remember("打开计算器", "计算器", True)
+    agent = agent_with(toolkit, sent, hints=hints)
+    await agent.run(act("打开计算器"), "c", lambda kind, data: None, authorizing([], words="打开计算器"))
+    agent._started_early = lambda: True  # as JiuwenAgent says of a run that its sentence's first words started
+    await agent.run(act("再算 3"), "c", lambda kind, data: None, authorizing([], words="再算 3"))
+    assert len(sent) == 1 and agent.given is None
+
+
 # Review of 73797e7a.
 
 

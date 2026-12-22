@@ -261,7 +261,10 @@ class JiuwenAgent(RealAgent):
         the model (the first look, open first) go to the model before it ended as a request (opening.py). The
         model may still read an app itself; the window in front is the opening's."""
         return (not getattr(self, "_following", False) and not live_brain.chosen(self._env)
-                and self._speech is None)
+                and not self._started_early())
+
+    def _started_early(self) -> bool:
+        return self._speech is not None
 
     def _model_id(self) -> str:
         """The configured model's id, for the run log: the Qwen brain's name, or the provider's model."""
