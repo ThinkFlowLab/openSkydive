@@ -16,15 +16,16 @@ from .gate import needs_confirmation
 EARLY_VARIABLE = "OPENSKYDIVE_EARLY_START"
 NEW_WORDS = 5  # this many new words are passed on at once,
 PAUSE_S = 0.6  # and fewer once the person has said nothing more for this long
-SPEAKING = ("The person is still speaking. Their words so far: \"{words}\". If a useful step is clear by now and not done, "
-            "such as opening the app or page the request needs, do it now. Otherwise call listen.")
+SPEAKING = ("The person is still speaking. Their words so far: \"{words}\". If they name a step that you can take now and "
+            "that is not done, such as opening the app, page, label or tab they name, take it now: the last word may be "
+            "cut off. Otherwise call listen.")
 FINISHED = "The person has finished speaking. The whole request: \"{words}\". Do all of it, then answer."
 NOT_YET = ("Not run: the person is still speaking, and a step that sends, submits, deletes, pays or presses Return "
            "waits until they finish. Do another useful step, or call listen.")
 STARTED = ("[STARTED EARLY] The person is still speaking, and you get their words as they come. If they ask you for "
            "something that needs an app or a page, open it now, even though the sentence is cut off: that is all you "
            "need to know for the first step. If their words say not to, tell of the past, or are meant for another "
-           "person, do nothing and call listen. For every later step, call listen until its words have come. Answer "
+           "person, do nothing and call listen. Take each later step as soon as its words have come; until then call listen. Answer "
            "only after listen says that they have finished.\n\n")
 _KEYS = ("press_key", "perform_action")
 _TYPES = (*_KEYS, "type_text")

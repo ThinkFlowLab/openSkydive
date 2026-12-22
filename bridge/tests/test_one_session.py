@@ -1312,3 +1312,58 @@ async def test_a_number_heard_once_and_answered_with_listen_is_told_once_and_ask
         assert server.last.turns[2].text == one_session.ASK_AGAIN.format(words=BIG)
         assert app.of("voice_intent")[-1].fields["heard"] == BIG and app.session._arbiter.paused  # told once, read back
         await app.session.close()
+
+
+# --- the reply to the finished sentence names the task's next step ----------------------------------------------------
+KEYS = {"app": 1, "element": 18, "title": "1"}
+
+
+async def waits_for_words(server, transcribe):
+    """The task is at its listen call when the sentence, with a long number, ends."""
+    session = early_session(server)
+    app = await early_app()
+    app.live._factory = session.voice
+    await app.live._connect()
+    await app.live.speech_start()
+    app.live._spotter.partial = ADD
+    await app.live.audio(speech(ADD))
+    await asyncio.sleep(0.01)
+    brain = await hands_on(session)
+    listen = (await ask(brain)).calls[0]
+    await app.live.audio(speech(BIG.removeprefix(ADD)))
+    server.transcribe = transcribe
+    app.live._spotter.final = BIG
+    await app.live.speech_end()
+    await until(lambda: app.live._turn is None)
+    await brain.output(listen["id"], BIG)
+    return app, brain
+
+
+async def test_the_step_named_in_the_reply_to_the_sentence_is_the_next_one_and_is_asked_for_once():
+    model = Model([Call("listen")], voice=[[Call("click", KEYS)]])
+    async with gemini(model) as server:
+        app, brain = await waits_for_words(server, lambda words: words)
+        turns = len(server.last.turns)
+        reply = await brain.reply(5)
+        assert [(c["name"], c["args"]) for c in reply.calls] == [("click", KEYS)]
+        assert len(server.last.turns) == turns  # no second question
+        assert server.last.answers[reply.calls[0]["id"]]["response"]["result"] == one_session.TAKEN and not server.wrong
+        await app.session.close()
+
+
+async def test_a_step_named_on_a_number_heard_two_ways_is_not_taken():
+    model = Model([Call("listen")], [Call("listen")], voice=[[Call("click", KEYS)]])
+    async with gemini(model) as server:
+        app, brain = await waits_for_words(server, lambda words: words.replace("1231", "1281"))
+        assert "click" not in [c["name"] for c in (await brain.reply(5)).calls]
+        await app.session.close()
+
+
+async def test_a_step_named_ahead_is_dropped_when_the_task_has_news():
+    model = Model([Call("listen")], [Call("listen")], voice=[[Call("click", KEYS)]])
+    async with gemini(model) as server:
+        app, brain = await waits_for_words(server, lambda words: words)
+        await brain.picture("aGk=")
+        assert [c["name"] for c in (await brain.reply(5)).calls] == ["listen"]
+        assert one_session.OVERTAKEN in server.last.turns[-1].text
+        await app.session.close()

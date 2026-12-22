@@ -40,7 +40,7 @@ from typing import TYPE_CHECKING, Any, Callable, Mapping
 from . import live_gemini
 from .brain_port import Reply
 from .early_speech import early_start
-from .live_brain import BRAIN_PROMPT, BRAIN_TOOLS, FINISH, LISTEN, NOTE
+from .live_brain import ACTIONS, BRAIN_PROMPT, BRAIN_TOOLS, FINISH, LISTEN, NOTE, PRESS, STEPS
 from .live_gemini import GeminiLive, Sentence
 from .live_port import INTENTS, ONE_HEARING, START_TASK, STEER, LiveEvent, OnEvent
 from .voice_numbers import needs_checking
@@ -74,6 +74,10 @@ NEW_TASK = "A new record starts here. Nothing said before it about a desktop tas
 GO_ON = "Go on with the task."
 TAKEN = f"Taken. Its result comes as text in the next {MARK} turn. Do not repeat the call."
 CUT = "Not run: the person spoke."
+DECIDE_S = 0.5  # the most a turn waits for the app's word on a sentence just answered
+ACCEPTED = "started"  # live_voice's answer to a request that the task was given
+AHEAD = frozenset({*ACTIONS, STEPS, PRESS})  # what the task may take from the reply to the sentence itself
+OVERTAKEN = "Not run: something else came first. Decide from what this turn says."
 REFUSED = "Refused: this tool is only for what the person says aloud, and they did not ask for it."
 UNASKED = "Not run: no reply was asked for."
 PASSED_ON = f"Not run from here. Passed on as the person's request ({{result}}). The {MARK} turns for it follow."
@@ -339,6 +343,7 @@ class SessionVoice(GeminiLive):
         self._kept_frame = b""
         self._summary = ""
         self._later: deque[dict] = deque(maxlen=NOTES_KEPT)
+        self._ahead: dict[str, dict] = {}  # of those, what a task under way may take as its next step
         self._called: dict[str, str] = {}  # a desktop call passed on as a request: its id -> the tool's name
         self._to_ask = ""
         self._undecided: Sentence | None = None  # the model answered it with listen: to be asked about once more
@@ -545,6 +550,8 @@ class SessionVoice(GeminiLive):
             return
         if call.name in {t["name"] for t in self._session.rules[1]}:
             self._called[call.call_id] = call.name
+            if not self.idle() and turn is not None:
+                self._ahead[call.call_id] = {"id": call.call_id, "name": call.name, "args": dict(call.args)}
             call = replace(call, name=START_TASK if self.idle() else STEER, args={})
         await super()._call(turn, call)
 
@@ -554,9 +561,13 @@ class SessionVoice(GeminiLive):
         await self.tool_result(call.call_id, call.name, NO_MORE_WORDS if again else NO_REQUEST)
 
     async def tool_result(self, call_id: str, name: str, result: str) -> None:
-        called = self._called.pop(call_id, None)
+        called, ahead = self._called.pop(call_id, None), self._ahead.pop(call_id, None)
+        hands = self._session.hands
         if called is not None:
-            name, result = called, PASSED_ON.format(result=result)
+            # Only once the app gave the task the sentence: a number still to be confirmed is not acted on.
+            taken = ahead is not None and result == ACCEPTED and hands is not None and hands.answer_ahead(ahead)
+            name, result = called, TAKEN if taken else PASSED_ON.format(result=result)
+        self._session.moved()
         if self.link is not None:
             await self.link.answer(call_id, name, result)
 
@@ -618,6 +629,7 @@ class SessionBrain:
         self._noting = False  # the next reply is the brain's note: asked for in a call, as words are spoken
         self._pictures: list[str] = []
         self._names: dict[str, str] = {}
+        self._ahead: list[dict] = []  # actions the model named in its reply to the finished sentence itself
 
     async def open(self, instructions: str, tools: tuple[dict, ...]) -> None:
         await self._session.join_brain(self, (instructions, tuple(tools)))
@@ -660,6 +672,9 @@ class SessionBrain:
         async with asyncio.timeout(timeout):
             while owed is None:
                 await self._session.until(lambda: self._gone() or self._session.may_ask())
+                await self._session.wait(self._session.decided, DECIDE_S)
+                if (ahead := self._taken_ahead()) is not None:
+                    return ahead
                 owed = await asyncio.shield(self._turn())  # stopped half-way, it would leave an activity open
         async with asyncio.timeout(timeout):
             await owed.over.wait()
@@ -703,6 +718,26 @@ class SessionBrain:
             return False
         self._names[call["id"]] = call["name"]
         return True
+
+    def answer_ahead(self, call: dict) -> bool:
+        """Takes an action from the model's reply to the finished sentence, when it was only waiting for more words: the
+        model then knows all it will be asked with. What it says is used at the next ``reply``."""
+        waits = bool(self._ahead) or next(reversed(self._names.values()), None) == LISTEN
+        if call["name"] not in AHEAD or not waits or not self.takes(call):
+            return False
+        self._ahead.append(call)
+        return True
+
+    def _taken_ahead(self) -> _Owed | None:
+        ahead, self._ahead = self._ahead, []
+        if not ahead or self._gone():
+            return None
+        if self._pictures or any(not text.startswith(f"Result of {LISTEN} ") for text in self._texts):
+            self._texts += [f"Result of {c['name']} ({c['id']}):\n{OVERTAKEN}" for c in ahead]
+            return None
+        owed = _Owed(brain=self, reply=Reply(calls=ahead))
+        owed.over.set()
+        return owed
 
     def _gone(self) -> bool:
         return self._session.link is not self.link
@@ -760,6 +795,10 @@ class OneSession:
         """Whether the brain may ask now: the person is not speaking, or their sentence is this task's own, and no
         sentence of theirs waits for its reply."""
         return self._voice_quiet() or self.ear.only_says() or self.ear.may_split()
+
+    def decided(self) -> bool:
+        """Whether the app has said of every action in the reply to a sentence if the task may have it."""
+        return self.ear is None or not self.ear._ahead
 
     def _voice_quiet(self) -> bool:
         return self.ear is None or self.ear.quiet()

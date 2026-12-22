@@ -97,7 +97,7 @@ def test_the_model_gets_the_brains_own_prompt_and_actions_not_the_agents():
     wire = FakeWire.opened[0]
     assert wire.instructions == live_brain.BRAIN_PROMPT and "jiuwen" not in wire.instructions
     assert [t["name"] for t in wire.tools] == ["apps", "look", "open", "click", "type", "key", "drag", "scroll", "wait",
-                                                "steps", "finish"]
+                                                "steps", "press", "finish"]
     assert sent() == [("text", "Add 2 and 3"), ("reply",)]
     assert reply.calls == [{"id": "c1", "name": "computer_use",
                             "args": {"title": "List the running apps", "code": "print(computer.list_apps())"}}]
@@ -1107,7 +1107,7 @@ def test_the_same_element_clicked_again_starts_the_next_call():
         history += result(call["id"], DONE, pic)
     assert [c.count("app.element(9).click()") for c in codes] == [1, 1, 1]
     # Each call before the next click on that element reads the window, so its label is checked fresh.
-    assert all(c.endswith('app.read(view="both", window=0)') for c in codes)
+    assert all(c.endswith('app.read(view="tree", window=0)') for c in codes[:-1])
     assert all(not clicks_repeatedly(c) for c in codes)
     assert "app.element(3).click()" in codes[1] and b.calls == 2
     assert ask(b, history).text == "ok"
@@ -1189,7 +1189,7 @@ def test_a_second_click_on_one_element_reads_first_in_a_group_that_is_not_fused(
         codes.append(call["args"]["code"])
         history += result(call_id, DONE, pic)
     assert all(c.count("app.element(9).click()") == 1 for c in codes)
-    assert codes[0].endswith('app.read(view="both", window=0)')
+    assert codes[0].endswith('app.read(view="tree", window=0)')
     assert not clicks_repeatedly(codes[0] + "\n" + codes[1].split("\n", 1)[1])
 
 
@@ -1229,7 +1229,7 @@ def test_a_repeat_as_the_groups_last_action_is_cut_too(twice):
         codes.append(call["args"]["code"])
         history += result(call["id"], DONE, pic)
     assert not any(clicks_repeatedly(c) for c in codes)
-    assert all(c.endswith('app.read(view="both", window=0)') for c in codes)
+    assert all(c.endswith('app.read(view="tree", window=0)') for c in codes[:-1])
 
 
 def test_typed_text_that_looks_like_a_read_is_not_taken_for_one():
@@ -1241,7 +1241,7 @@ def test_typed_text_that_looks_like_a_read_is_not_taken_for_one():
     ask(b, history)
     history += result("c1", "w", pic)
     call = ask(b, history).calls[0]
-    assert call["args"]["code"].endswith('app.read(view="both", window=0)')
+    assert call["args"]["code"].endswith('app.read(view="tree", window=0)')
 
 
 # ---- point clicks: on the grid, and in the run's log --------------------------------------------------------------

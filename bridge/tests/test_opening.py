@@ -1,11 +1,11 @@
 """What the app does before a spoken task's first model call: a look at the window in front, then more of the words."""
 
 import asyncio
+import re
 
 import pytest
 
 from openskydive_bridge.early_speech import SPEAKING, STARTED
-
 from openskydive_bridge.live_brain import REDRAWN, GaveUp
 
 from .jiuwen_stand_ins import Connection, ScriptedModel, text_reply, tool_reply
@@ -316,3 +316,39 @@ def test_a_task_of_usual_length_stays_on_one_connection():
     from openskydive_bridge.one_session import SessionBrain
 
     assert SessionBrain.reopen_at >= 90_000  # a recorded mail task reached 45,000
+
+
+CALCULATOR = 'App: "Calculator".\nTree: full\n0 window Calculator\n\t18 button 1\n\t19 button 2 | 21 button Add\n\t25 button Equals'
+MAILBOX = ('App: "Mail".\nTree: full\n0 window Mail\n\t39 [ ] Tick box Select all, Minimum: 0 | 40 button (disabled) Archive, Value: ""\n'
+           '\t41 button Send\n\t50 button Star\n\t51 button Star\n\t60 text Archive')
+
+
+def pressed(tree, *names):
+    """The code of each call that a press of these names becomes, on an app whose list was read."""
+    b = gemini([[act(1, "press", app=1, names=list(names))], [act(2, "finish", answer="Done")]])
+    b._keep_tree(1, tree)
+    b._labels.saw(tree)
+    history, codes = [SYSTEM, {"role": "user", "content": preamble_act() + "Do it"}], []
+    while (reply := hear(b, history)).calls:
+        codes.append(reply.calls[0]["args"]["code"])
+        history += result(reply.calls[0]["id"], "Action [dispatched]: #1 Window 0 / click.")
+    return codes
+
+
+def test_press_finds_each_name_and_reads_before_a_repeat():
+    codes = pressed(CALCULATOR, "1", "2", "+", "1", "Equals")
+    assert [re.findall(r"element\((\d+)\)", c) for c in codes] == [["18", "19", "21"], ["18", "25"]]
+    assert codes[0].rstrip().endswith('app.read(view="tree", window=0)')
+
+
+def test_press_takes_a_box_and_a_disabled_button_in_one_call():
+    assert [re.findall(r"element\((\d+)\)", c) for c in pressed(MAILBOX, "Select all", "Archive")] == [["39", "40"]]
+
+
+def test_a_press_that_ends_on_a_sending_button_leaves_it_to_a_call_of_its_own():
+    code = pressed(MAILBOX, "Select all", "Send")[0]
+    assert "element(39)" in code and "element(41)" not in code
+
+
+def test_a_name_that_two_controls_have_presses_nothing():
+    assert not any("element(5" in c for c in pressed(MAILBOX, "Star"))

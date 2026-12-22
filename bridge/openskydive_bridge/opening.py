@@ -14,10 +14,14 @@ FEWEST_CALLS = """
 
 ## As few calls as possible
 
-- The result of a click already lists the controls that changed, with their numbers. Use those numbers. Read the window
-  again only when the control you need is not in it.
-- When the controls of your next steps are in view, do these steps in one computer_use call, such as Select all and then
+- A click that opens a page, a label, a tab or a dialog: end the same code with app.read(view="tree", full=True). You then
+  have the numbers of what it opened, and need no call only to read.
+- The result of any other click lists only what changed. A control it does not mention is still there under the number you
+  have: use that number.
+- When you have the numbers for your next steps, do these steps in one computer_use call, such as Select all and then
   Archive. A step that sends, submits, deletes or pays stays in a call of its own.
+- To press a key such as 7, use the number written before it in the tree, not 7. Before you click the same control a
+  second time in one call, put app.read(view="tree") between the two clicks.
 - Do not read a window only to confirm a step whose result already shows it.
 """
 LISTEN = "listen"

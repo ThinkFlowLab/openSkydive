@@ -79,7 +79,8 @@ COMPUTER_USE = "computer_use"
 FINISH = "finish"
 LISTEN = "listen"  # the agent's own tool (jiuwen_tools.ListenTool), offered to the model when the agent has it
 STEERING = "[STEERING] "
-STEPS = "steps"
+STEPS, PRESS = "steps", "press"
+STEPS_MOST = 40
 STEP_ACTIONS = ("click", "type", "key", "drag", "scroll")
 RESULT_KEEP = 12000  # characters of one result's text the model is given; the rest is cut with a note
 
@@ -143,6 +144,12 @@ BRAIN_TOOLS: tuple[dict, ...] = (
                   "from": _AT, "to": _AT,
                   "direction": {"type": "string", "enum": ["up", "down", "left", "right"]}}}}},
           ["app", "actions"]),
+    _tool(PRESS, "Click controls of the list one after another, by their names, with one picture after the last: the keys of "
+          "a sum, or Select all and then Archive. The shortest way to do several clicks: use it instead of steps when each "
+          "name is in the list once.",
+          {"app": _APP, "names": {"type": "array", "minItems": 1, "maxItems": STEPS_MOST, "items": {"type": "string"},
+                                  "description": "The names as the list writes them, in order, such as 1, 2, Add, 3, Equals."}},
+          ["app", "names"]),
     _tool(FINISH, "End the task: the final answer for the user, in one or two short sentences (what was done, as "
           "the last picture shows it, or why it could not be done).",
           {"answer": {"type": "string"}}, ["answer"]),
@@ -164,8 +171,8 @@ BRAIN_PROMPT = (
     "single action only when its result decides what comes next. A scroll, drag, wait, Enter, "
     "Escape or a shortcut ends a steps call: put it last. A step that sends, submits or deletes runs on its own, "
     "after you have seen the picture the steps before it return.\n"
-    "3. Aim at a numbered element when the target has one; otherwise point at the spot in the latest picture with "
-    "at=[x, y] on a 0-1000 grid. Point at the control itself (a checkbox's square, a button, a colour dot), not the "
+    "3. Give the element number of every target that the list has: a point misses small controls. Only for a target that "
+    "is not in the list, point at the spot in the latest picture with at=[x, y] on a 0-1000 grid. Point at the control itself (a checkbox's square, a button, a colour dot), not the "
     "text beside it.\n"
     "4. A list or page may continue below what the picture shows: a scroll bar, a cut-off row or words such as "
     "\"scroll for more\" mean it does. Work through it down to its end. A step that acts on what you selected or "
@@ -175,7 +182,7 @@ BRAIN_PROMPT = (
     "what the picture shows (bold text, a dot, a colour, a number) and act only on those that match. A screen may "
     "have none; then scroll on.\n"
     "6. A toggle (a checkbox, a star) changes on every click: before clicking it again, check the picture. When one "
-    "control picks exactly the items the task needs, such as Select all, use it, not each item.\n"
+    "control picks exactly the items the task needs, such as Select all, use it, not each item, and click what comes after it in the same press call.\n"
     "7. A [STEERING] message updates the task. Apply changes in order, keeping all requirements the user "
     "did not change. If the user changes a colour, for example, still draw and save if requested. "
     "Continue from the latest result and picture without repeating completed steps.\n"
@@ -192,9 +199,10 @@ BRAIN_PROMPT = (
 EARLY_PROMPT = (
     "\nWhile the user still speaks:\n"
     "9. A request marked [STARTED EARLY] is only the first words of a sentence, and it may be meant for somebody else in "
-    "the room (\"Mum, I will call you back\"). Your default is to do nothing and call listen, which returns when more "
-    "words come. Take a step only if the words so far already ask this computer for it; a person's name or a word such "
-    "as call, send or buy is no reason to open anything. In doubt, call listen.\n"
+    "the room (\"Mum, I will call you back\"), tell what the speaker did or will do (\"when I have opened the "
+    "letters\"), or say not to do something: then do nothing and call listen, which returns when more words come. A person's name or a word such as call, send or buy is no reason to open "
+    "anything. Only when the words are a command to this computer (\"open the ...\") and name its target (an app, a page, a "
+    "label, a tab), take that step at once, before the rest of the sentence, also when the last word is cut off.\n"
     "10. After a step, call listen again: it may be in the same reply, last. A step that is refused because the user still "
     "speaks can be done once they have finished: until then, listen on. Never call finish before they have finished. A "
     "[STEERING] message that does not say they are still speaking is their whole request.\n"
@@ -552,6 +560,11 @@ def _read(window: int = 0) -> str:
 
 def _after(window: int = 0) -> str:
     return f"import time\ntime.sleep({SETTLE})\n" + _read(window)
+
+
+def _between(window: int = 0) -> str:
+    """The read between two clicks of a group: the labels are fresh, and no picture is taken that nobody sees."""
+    return f"import time\ntime.sleep({SETTLE})\napp.read(view=\"tree\", window={window})"
 
 
 READ = _read()
@@ -955,6 +968,13 @@ _OPERATORS = {"+": "Add", "plus": "Add", "add": "Add", "-": "Subtract", "−": "
 def _control(tree: str, name: str) -> list[str]:
     """The numbers of the tree's controls with this name."""
     return re.findall(rf"(?:^|[|:]|^[+~\t ]+) ?(\d+) (?:button )?{re.escape(name)}(?= *(?:\||,|\(|$))", tree, re.I | re.M)
+
+
+def _pressable(tree: str, name: str) -> list[str]:
+    """The numbers of the tree's buttons, boxes, links and tabs with this name, whatever state they are in."""
+    kind = r"(?:button|tick box|check ?box|radio button|link|tab|menu item|switch|toggle)"
+    return re.findall(rf"(?:^|\|)[+~\t ]*(\d+) (?:\[[^\]]*\] )?{kind} (?:\([^)\n]*\) )*{re.escape(name)}(?= *(?:\||,|\(|$))",
+                      tree, re.I | re.M)
 
 
 def _operator(title: str, tree: str) -> str | None:
@@ -1728,7 +1748,7 @@ class LiveBrain:
             code = call["args"].get("code", "")
             head = _HEAD.match(code)
             if n < len(calls) - 1 and head is not None and not _ENDS_READING.search(code):
-                read = "\n" + _after(self._windows.get(int(head.group(1)), 0))
+                read = "\n" + _between(self._windows.get(int(head.group(1)), 0))
                 call = {**call, "args": {**call["args"], "code": code + read}}
             out.append(call)
         return out
@@ -1749,7 +1769,7 @@ class LiveBrain:
         parts = _parts([c["args"]["code"][len(head):] for c in body], body)
         # Each call but the last ends with a read: the labels the gate checks the next call against are fresh (a button
         # clicked once may have become a paid one before it is clicked again: code_loop.clicks_repeatedly's reason).
-        read = "\n" + _after(self._windows.get(app, 0))
+        read = "\n" + _between(self._windows.get(app, 0))
         for n, part in enumerate(parts):
             more = n < len(parts) - 1
             if len(part) == 1:
@@ -1779,18 +1799,34 @@ class LiveBrain:
         """A steps call as its actions, in order, each with the call's app; other calls as they are."""
         out: list[dict] = []
         for c in calls:
-            if c["name"] != STEPS:
+            if c["name"] not in (STEPS, PRESS):
                 out.append(c)
                 continue
-            items = c["args"].get("actions")
+            items = c["args"].get("actions") if c["name"] == STEPS else self._presses(c["args"])
             items = items if isinstance(items, list) and items else [{}]
-            for i, item in enumerate(items[:16], 1):
+            for i, item in enumerate(items[:STEPS_MOST], 1):
                 item = item if isinstance(item, dict) else {}
                 sub = {"id": f"{c['id']}~{i}", "name": str(item.get("do") or ""),
                        "args": {**{k: v for k, v in item.items() if k != "do"}, "app": c["args"].get("app")}}
                 self._parent[sub["id"]] = c["id"]
                 out.append(sub)
         return out
+
+    def _presses(self, args: dict) -> list[dict]:
+        """A press call's clicks, each titled with its control's name, which the gate judges as it does any title. A name
+        that is not in the list exactly once gives a click with no target, which is refused with the reason."""
+        try:
+            tree = self._trees.get(_app(args), "")
+        except Refused:
+            return []
+        names = args.get("names")
+        clicks = []
+        for name in names if isinstance(names, list) else []:
+            title = str(name)[:80]
+            number = _operator(title, tree)
+            found = [number] if number is not None else _pressable(tree, title)
+            clicks.append({"do": "click", "title": title, **({"element": int(found[0])} if len(found) == 1 else {})})
+        return clicks
 
     def _line(self, sub: str, said: str) -> str:
         return f"{sub.rsplit('~', 1)[1]}. {str(self._args.get(sub, {}).get('title') or self._names.get(sub))}: {said}"
