@@ -219,6 +219,17 @@ class RealAgent:
         # The error is taken here too: a run stopped during the build no longer waits for it.
         if not building.cancelled() and building.exception() is None:
             self._agent = building.result()
+            self._connect_driver()
+
+    def _connect_driver(self) -> None:
+        """Start the driver connection now that the agent is built (``warm``, when the bridge starts), instead of at the
+        first task's first call: on the Mac that task listed the apps in 0.70 s against 0.46 s for later ones, the
+        difference being the driver's server starting (run logs, 2026-12-22). Starting it reads nothing and acts on
+        nothing: it starts the driver's local server and asks it for its tools. A failure is left to the first call,
+        which meets it again and tells the model as before."""
+        start = getattr(getattr(self._toolkit, "connection", None), "start", None)
+        if callable(start):
+            asyncio.ensure_future(start()).add_done_callback(_connect_failed)
 
     def _config(self):
         from computer_use_agent import AgentConfig, RoutingConfig
@@ -396,6 +407,13 @@ def _close_failed(closing: asyncio.Future) -> None:
     """A close nobody awaits: its error is logged, not left for asyncio to report as never retrieved."""
     if not closing.cancelled() and closing.exception() is not None:
         _LOG.warning("Closing the agent after its build failed: %s", type(closing.exception()).__name__)
+
+
+def _connect_failed(starting: asyncio.Future) -> None:
+    """A connection started early that did not start: the task's first call meets it again. Its type only is logged:
+    an error's words can carry a path."""
+    if not starting.cancelled() and starting.exception() is not None:
+        _LOG.info("Starting the driver connection early failed: %s", type(starting.exception()).__name__)
 
 
 def send_openjiuwen_logs_to_root() -> None:
