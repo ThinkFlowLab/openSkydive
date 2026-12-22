@@ -98,6 +98,7 @@ class RealAgent:
                 if self._refresher is not None and self._gives_apps():
                     # Under the watch above: the listing waits in may_look while the run is paused.
                     listing = await self._refresher.opening()
+                    self.ledger.know_apps(running_apps(listing) if listing else [])
                     if self._offers_look:
                         self._look = await self._take_first_look(listing)
                     query = with_apps(query, listing)
