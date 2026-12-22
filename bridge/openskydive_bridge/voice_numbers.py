@@ -67,6 +67,14 @@ def read_back(text: str) -> str:
     return f"I heard {', '.join(numbers) or f'“{text.strip()}”'}. Is that right?"
 
 
+def heard_once(text: str) -> str:
+    """The numbers heard in ``text``, to show; the whole text when none is in figures."""
+    numbers = [match[0] for match in _numbers(_plain(text))]
+    if re.search(r"[\u3400-\u9fff]", text):
+        return f"听到的是{'、'.join(numbers) or text.strip()}"
+    return f"Heard: {', '.join(numbers) or text.strip()}"
+
+
 def numbers_conflict(*texts: str) -> bool:
     """Compare corresponding values in order. Skip missing sources and generic summaries."""
     readings = []

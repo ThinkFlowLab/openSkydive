@@ -361,6 +361,10 @@ class SessionVoice(GeminiLive):
         """Whether no task runs."""
         return self._running is None or not self._running()
 
+    def only_says(self) -> bool:
+        """Whether all that is under way is a result or a question it reads out: the brain's next turn may cut that."""
+        return not (self.speaking or self.ending) and all(t.aloud for t in self.pending)
+
     async def retell(self, link: _Link) -> None:
         if self._summary:
             await link.send(live_gemini.context_message(self._summary))
@@ -564,6 +568,11 @@ class SessionVoice(GeminiLive):
         elif not self.speaking:
             self._expect_continuation()
 
+    async def say(self, text: str) -> None:
+        self._to_ask = text
+        self._expect_continuation()
+        self.pending[-1].aloud = True
+
     def _expect_continuation(self) -> None:
         super()._expect_continuation()
         asking = asyncio.create_task(self._ask_question(self.pending[0]))
@@ -749,7 +758,7 @@ class OneSession:
     def may_ask(self) -> bool:
         """Whether the brain may ask now: the person is not speaking, or their sentence is this task's own, and no
         sentence of theirs waits for its reply."""
-        return self._voice_quiet() or self.ear.may_split()
+        return self._voice_quiet() or self.ear.only_says() or self.ear.may_split()
 
     def _voice_quiet(self) -> bool:
         return self.ear is None or self.ear.quiet()

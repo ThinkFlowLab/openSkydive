@@ -177,6 +177,7 @@ class Sentence:
     voiced: bool = False  # the server found speech in it (``ACTIVITY_START``)
     words_here: str = ""  # what this computer heard of it, for when no transcript comes (``one_session``)
     unheard: bool = False  # it never did: nothing of it will come, and it ends with no reply
+    aloud: bool = False  # nobody's sentence: the model reads something out (``say``)
     asked_again: bool = False  # the model was asked about it a second time (``one_session``)
 
 
@@ -506,6 +507,13 @@ class GeminiLive(TaskRules):
             turn.continue_after = True
         elif not self.speaking:
             self._expect_continuation()
+
+    async def say(self, text: str) -> None:
+        """A reply the model speaks to this computer's text, not to the user's words: it is played, and can call
+        nothing."""
+        self._expect_continuation()
+        for said in ({"activityStart": {}}, {"text": text}, {"activityEnd": {}}):
+            await self._send({"realtimeInput": said})
 
     def interrupt_playback(self) -> None:
         """Stop an audible reply at local speech onset, even if the new words stay on this machine: its late audio

@@ -1283,3 +1283,23 @@ async def test_a_transcript_that_never_comes_costs_no_wait_after_the_reply(monke
         app = await told_early(server, lambda words: "")
         assert app.session._arbiter.paused
         await app.session.close()
+
+
+async def test_what_the_voice_reads_out_is_played_and_can_call_nothing():
+    async with gemini(Model(voice=[[Say("Done."), Call("start_task", {"text": "x"})]])) as server:
+        ear = await Ear(session_on(server)).open()
+        await ear.side.say("Tell them: done")
+        await until(lambda: ear.of("turn_done"))
+        assert ear.kinds() == ["audio", "turn_done"] and server.last.turns[0].text == one_session.QUESTION + "Tell them: done"
+        assert server.last.answers["c0"]["response"]["result"] == one_session.REFUSED and not server.wrong
+
+
+async def test_the_brain_does_not_wait_for_what_is_read_out():
+    async with gemini(Model([Call("open")], voice=[[Say("A long result"), asyncio.Event()]])) as server:
+        session = session_on(server)
+        ear, brain = await Ear(session, lambda: True).open(), await hands_on(session)
+        await ear.side.say("Tell them")
+        await until(lambda: ear.of("audio"))
+        assert [c["name"] for c in (await ask(brain)).calls] == ["open"]
+        await until(lambda: ear.of("turn_done"))
+        assert server.last.cuts == 1 and not server.wrong

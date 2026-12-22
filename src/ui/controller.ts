@@ -29,6 +29,8 @@ export interface ControllerDeps {
   openPane: (pane: Pane) => void;
   /** Tells the core the overlay did not take up another agent's waiting request, so that agent hears it now. */
   declineRemote?: (request: string) => void;
+  /** Keeps the speaker button's choice for the next start. */
+  saveVoiceSound?: (on: boolean) => void;
   preferences?: Preferences;
 }
 
@@ -94,6 +96,8 @@ export class Controller {
         return this.sendForTask((task) => ({ type: "resume", task }));
       case "toggleMic":
         return this.apply({ type: "ui/toggleMic" });
+      case "toggleVoiceSound":
+        return this.toggleVoiceSound();
       case "toggleLiveVoice":
         return this.toggleLiveVoice(intent);
       case "cancelVoiceQueue":
@@ -227,7 +231,16 @@ export class Controller {
       ...(pictures && screen === true ? { voice_screen: true } : {}),
       ...(pictures && screenIdle === true ? { voice_screen_idle: true } : {}),
       ...(isVoiceEar(provider) && this.state.voiceApprovals ? { voice_answers: true } : {}),
+      ...(this.state.voiceSound ? {} : { voice_sound: false }),
     });
+  }
+
+  /** Works at any time, also while a task runs. A line to no bridge would start one, so it goes only while voice is on. */
+  private toggleVoiceSound(): void {
+    this.apply({ type: "ui/toggleVoiceSound" });
+    const { voiceSound, liveVoice } = this.state;
+    this.deps.saveVoiceSound?.(voiceSound);
+    if (liveVoice.on || liveVoice.opening) this.deps.transport.send({ type: "voice_sound", on: voiceSound });
   }
 
   /** A task asked for aloud: the same path as typed text, so the same mode, sharing and questions. */

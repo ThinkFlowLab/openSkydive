@@ -752,6 +752,9 @@ in Settings → Updates → *Check for updates*.
   still sends what you say to its provider.
 - **Cloud voice** is off by default. Only you can start it from the panel before a task. Closing the overlay or
   choosing Private mode stops it. The microphone and both picture permissions require separate choices.
+  With Gemini and the speaker button on, a task's result and the question before a step that needs your OK, up to 600
+  characters each, also go to Google, which speaks them. They can contain text from your apps. Muted, neither is sent
+  for speech. The button's setting is kept in the overlay window's local storage.
 - **GPT-Live-1.2 preview** (macOS, `scripts/start.sh --gpt-live`). The bridge uses `OPENAI_API_KEY` to open a
   session at `https://api.openai.com/v1/live/sessions`. WebRTC negotiation includes local network candidates.
   Once connected, OpenAI receives continuous microphone audio, including silence, background speech and short

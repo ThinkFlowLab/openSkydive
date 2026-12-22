@@ -504,6 +504,9 @@ body {
 
 /* Cloud voice: loud on purpose while speech and the screen leave the machine. */
 .cloud-switch[aria-pressed="true"] { color: #fff; background: #c2410c; border-color: #fb923c; }
+/* The speaker button by the status: amber while Cloud voice is muted. */
+.sound[data-muted="true"] { color: #1d1f24; background: var(--amber); }
+.sound[data-muted="true"] .glyph:first-child, .sound[data-muted="false"] .glyph:last-child { display: none; }
 .cloud-note { margin: 0; font-size: 13px; color: var(--meta); }
 .cloud-next { display: flex; align-items: center; gap: 6px; }
 .cloud-next[hidden] { display: none; }

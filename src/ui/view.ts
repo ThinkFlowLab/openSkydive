@@ -769,6 +769,7 @@ class Panel {
   private readonly hinted: [HTMLElement, keyof KeyLabels][] = [];
   private readonly input: HTMLInputElement;
   private readonly mic: HTMLButtonElement;
+  private readonly sound: HTMLButtonElement;
   private readonly cloudProvider: HTMLSelectElement;
   private readonly cloudSwitch: HTMLButtonElement;
   private readonly cloudNote: HTMLElement;
@@ -853,9 +854,12 @@ class Panel {
       this.hinted.push([button, spec.key]);
       return button;
     };
+    this.sound = el("button", { type: "button", class: "btn icon sound", "data-part": "voice-sound" }, [icon("sound"), icon("muted")]);
+    this.sound.addEventListener("click", () => emit({ type: "toggleVoiceSound" }));
     const head = el("div", { class: "panel-head" }, [
       this.dot,
       this.status,
+      this.sound,
       headButton({ label: "History", intent: { type: "openPane", pane: "history" }, key: "history" }),
       headButton({ label: "Settings", intent: { type: "openPane", pane: "models" }, key: "settings" }),
       headButton({ label: "Collapse", intent: { type: "close" }, icon: "collapse", key: "toggle" }),
@@ -1064,6 +1068,11 @@ class Panel {
     setText(this.cloudIdleHint, gpt
       ? "While no task runs, send OpenAI up to 1 frame per second of your whole screen."
       : `With each sentence you say while no task runs, one picture of your whole screen goes to ${ear}.`);
+    const voiceSound = state.voiceSound ? "Mute spoken replies" : "Turn spoken replies on";
+    setAttr(this.sound, "aria-label", voiceSound);
+    setAttr(this.sound, "title", voiceSound);
+    setAttr(this.sound, "data-muted", String(!state.voiceSound));
+    setShown(this.sound, on || opening !== undefined);
     const cloud = cloudLine(state);
     setText(this.cloudNote, cloud);
     setAttr(this.cloudNote, "data-on", String(on));
@@ -1081,7 +1090,8 @@ class Panel {
     this.updateSteering(state);
     const cloud = blocksDictation(state.liveVoice);
     const voice = this.voice.available && !cloud;
-    const listening = state.liveVoice.provider !== "gpt-live" ? "Speak or type. Speak over a reply to interrupt."
+    const listening = !state.voiceSound ? "Speak or type. Replies are muted."
+      : state.liveVoice.provider !== "gpt-live" ? "Speak or type. Speak over a reply to interrupt."
       : state.liveVoice.connected ? "Talk to GPT-Live. Type to control the desktop." : "Wait for GPT-Live to connect";
     const waiting = state.liveVoice.opening === "gpt-live" ? "Wait for GPT-Live to connect or type" : "Wait for the microphone or type";
     setAttr(this.input, "placeholder", cloud ? (state.liveVoice.listening ? listening : waiting) : placeholder(state, voice));

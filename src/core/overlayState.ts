@@ -149,6 +149,8 @@ export interface OverlayState {
    * open question, as its buttons do (`Controller`). On unless the person turned it off.
    */
   voiceApprovals: boolean;
+  /** The speaker button: whether Cloud voice may be heard. */
+  voiceSound: boolean;
   /** The task whose events are accepted. `null` means none is live. */
   task: string | null;
   /** What the person asked for. */
@@ -237,6 +239,7 @@ export type UiAction =
   | { type: "ui/stop" }
   | { type: "ui/dismiss" }
   | { type: "ui/toggleMic" }
+  | { type: "ui/toggleVoiceSound" }
   | { type: "ui/openingVoice"; provider: VoiceProvider | null }
   /** Text put in the input box for the person to run: a spoken task that cloud voice did not run by itself. */
   | { type: "ui/draft"; text: string }
@@ -261,7 +264,7 @@ const RUNNING: readonly Phase[] = ["thinking", "working", "guiding", "paused", "
 
 export const isRunning = (phase: Phase): boolean => RUNNING.includes(phase);
 
-export type Preferences = Partial<Pick<OverlayState, "micOn" | "mode" | "defaultView" | "sharing" | "voiceApprovals">>;
+export type Preferences = Partial<Pick<OverlayState, "micOn" | "mode" | "defaultView" | "sharing" | "voiceApprovals" | "voiceSound">>;
 
 export function initialState(preferences: Preferences = {}): OverlayState {
   const defaultView = preferences.defaultView ?? "pill";
@@ -270,6 +273,7 @@ export function initialState(preferences: Preferences = {}): OverlayState {
     mode: "act",
     micOn: true,
     voiceApprovals: true,
+    voiceSound: true,
     task: null,
     request: "",
     followUp: false,
@@ -313,6 +317,7 @@ const toIdle = (state: OverlayState): OverlayState => ({
     defaultView: state.defaultView,
     sharing: state.sharing,
     voiceApprovals: state.voiceApprovals,
+    voiceSound: state.voiceSound,
   }),
   liveVoice: { ...state.liveVoice, listening: false },
   voiceAlert: state.voiceAlert,
@@ -481,6 +486,8 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
       return state.fresh ? { ...state, fresh: false } : state;
     case "ui/toggleMic":
       return { ...state, micOn: !state.micOn };
+    case "ui/toggleVoiceSound":
+      return { ...state, voiceSound: !state.voiceSound };
     case "ui/openingVoice":
       return { ...state, liveVoice: action.provider ? { ...LIVE_VOICE_OFF, opening: action.provider } : LIVE_VOICE_OFF, voiceNext: null };
     case "ui/setMode":
