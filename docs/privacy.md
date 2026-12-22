@@ -11,7 +11,20 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   agent works in. In [Private mode](private-mode.md), only steps that pass the check run. Those steps read
   screenshots and accessibility text from the one app you share. Code written to get past the check is not covered; see
   [what Private mode does not guarantee](private-mode.md#what-private-mode-does-not-guarantee). With Ollama or LM Studio, model calls stay on your computer.
-- **DeepSeek** receives the model requests described above at `https://api.deepseek.com` only when you select the DeepSeek provider.
+  Only the provider you select gets these requests, at the address below, with the key from the variable named beside it:
+
+  | Provider | Address | Key |
+  | --- | --- | --- |
+  | OpenRouter (the default) | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY` |
+  | Anthropic | `https://api.anthropic.com` | `ANTHROPIC_API_KEY` |
+  | OpenAI | `https://api.openai.com/v1` | `OPENAI_API_KEY` |
+  | Google | `https://generativelanguage.googleapis.com/v1beta/openai/` | `GEMINI_API_KEY` |
+  | DeepSeek | `https://api.deepseek.com` | `DEEPSEEK_API_KEY` |
+  | Ollama | `http://localhost:11434/v1` (your computer) | none |
+  | LM Studio | `http://localhost:1234/v1` (your computer) | none |
+  | Custom server | the address you enter | `OPENSKYDIVE_API_KEY`, optional |
+
+  OpenRouter passes a request on to a company that runs the model you chose.
 - **A custom server** receives the same model requests, and `OPENSKYDIVE_API_KEY` if it is set, at the address you enter.
   The address is kept in `settings.json` on your computer.
 - **The Qwen brain** is off by default. Only **Settings → Models → Desktop task model → Qwen Omni (realtime)** turns
@@ -28,16 +41,64 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   pictures only with audio; no microphone audio is sent by the brain. Every action still runs through the jiuwen
   agent's computer-use tool and asks first as any model's would. Spending stops at `OPENSKYDIVE_BRAIN_CAP_USD`
   (0.5 dollar by default) per bridge run.
-- **Your keys** stay in the system keychain (or your environment) and go only to the provider they belong to.
-- **Notes for one app** stay on your computer and go to the model provider only with a request for that app.
-  In Private mode only the shared app's notes are sent.
+- **Your keys** stay in the system keychain (or your environment) and go only to the provider they belong to. The
+  keychain is Keychain on macOS, Credential Manager on Windows and Secret Service on Linux, and the entries are
+  under `dev.thinkflowlab.openskydive`. openSkydive can replace a saved key but never deletes one: remove it in the
+  keychain itself.
+- **The setup check** (`--doctor`) sends nothing to a model unless you add `--ping`. It then sends the selected provider
+  one short fixed request with your key ([setup check](setup-check.md)).
+- **Notes for one app** stay on your computer, in `app-notes.json`. An app's notes go to the model provider with a
+  request that names the app, or that you send while the app is in front. In Private mode the shared app's notes go
+  with every request, and no other notes are sent. **Settings → Notes for one app → Never send notes**
+  stops all of them.
+
+## Permissions
+
+- **Accessibility and Screen Recording on macOS** go to **Jiuwen CUA** (`com.openjiuwen.cua`), the computer-use helper
+  that the agent works through. Accessibility lets it read the text and controls of your apps, and click and type in
+  them. Screen Recording lets it take pictures of windows and of the screen.
+- **Screen Recording for the screen stream on macOS** is a second, separate permission. macOS lists it as
+  `OpenSkydiveScreenStream`. It is asked for only when the area mode of `watch_and_click` first needs it
+  ([the screen stream](local-model.md#the-screen-stream-macos)).
+- **Microphone and Speech Recognition on macOS** go to openSkydive. Dictation needs both, and Cloud voice needs the
+  microphone. macOS asks the first time you use them.
+- **Windows and Linux** have no permission for openSkydive to request for reading the screen, clicking or typing. On
+  Windows, voice depends on the microphone settings of the system.
 
 ## Files openSkydive keeps on your computer
 
-- **History** stays on your computer and keeps no screenshots. Private mode writes nothing to it.
+openSkydive's own files are in its application data, a folder named `dev.thinkflowlab.openskydive`:
+
+| System | Folder |
+| --- | --- |
+| macOS | `~/Library/Application Support/dev.thinkflowlab.openskydive` |
+| Windows | `%APPDATA%\dev.thinkflowlab.openskydive` |
+| Linux | `~/.config/dev.thinkflowlab.openskydive` for `settings.json` and `bar-spot.json`, `~/.local/share/dev.thinkflowlab.openskydive` for the rest |
+
+| File | What it has |
+| --- | --- |
+| `settings.json` | Your choices in Settings, the custom server's address and the name of the app Private mode shares. No keys. |
+| `bar-spot.json` | Where you dragged the bar to. |
+| `app-notes.json` | The notes you wrote for each app. |
+| `history.jsonl` | Your history, described below. |
+| `mcp.json` | The port and token for other agents, described below. |
+| `live-voice-spend.jsonl` | What Cloud voice cost and when ([Cloud voice](#cloud-voice)). |
+| `runs` | The run logs, described below. |
+
+- **History** stays on your computer and keeps no screenshots. It is on by default. For each finished task it keeps your
+  request in full, the mode, how the task ended, the agent's summary, the number of steps, the time and the duration.
+  The summary can name what was on your screen. The file is plain text and has no size limit; Settings shows
+  the latest 200 tasks. Private mode writes nothing to it. Turning off **Settings → Privacy and safety → Keep history**
+  stops new entries and keeps the old ones. **Settings → History → Clear history** deletes the file.
+- **The connection file for other agents**, `mcp.json`, exists only after you turn on *Let other agents use openSkydive
+  (MCP)*. It has the port of the local socket and a token. A program that can read the file can start tasks and drive
+  apps through openSkydive. On macOS and Linux only your user account can read it (mode `0600`); on Windows it has the
+  access rights of your user folder. The token is new each time the app starts or you turn the setting on. Turning the
+  setting off deletes the file. Quitting leaves it, with a token that no longer works.
+  `OPENSKYDIVE_MCP_FILE` names another place for it.
 - **Run logs** of the agent stay on your computer: one JSONL file per task, the latest 20, in the `runs` folder of
   openSkydive's application data (`~/Library/Application Support/dev.thinkflowlab.openskydive/runs` on macOS). They hold timings and step kinds, not your task, window titles, trees or code; typed
-  text only by its length. `OPENSKYDIVE_RUN_LOGS=off` turns them off.
+  text only by its length. `OPENSKYDIVE_RUN_LOGS=off` turns them off, and a folder name there moves them.
 - **The driver's own log** is a second log, kept apart from the run logs, and it also stays on your computer. The
   computer-use driver writes one JSONL file per session to `.computer-use/logs` in your user folder
   (`~/.computer-use/logs`; on Windows `%USERPROFILE%\.computer-use\logs`). It holds the code of every step. Text
@@ -48,8 +109,26 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   the access rights of your user folder. The driver never deletes these files and sets no limit on their number
   or size, and uninstalling openSkydive leaves them. To remove them, quit openSkydive and delete the files in
   that folder.
-- **What uninstalling leaves** on Windows: the run logs in `%APPDATA%\dev.thinkflowlab.openskydive` (ticking
-  "Delete the application data" in the uninstaller removes them), any PyTorch you added for the local model in
+- **The driver's temporary files:** when the window text it has read outgrows its memory limit, the driver writes the
+  older part, compressed, to a folder named `computer-use-delivered-…` in the system's temporary folder. It removes
+  the folder when its worker exits normally; a worker that is killed can leave it. On macOS it also keeps a
+  lock file there, `computer-use-desktop-v3.lock`.
+- **The screen stream's helper** on macOS is copied from the app to `~/Library/Application Support/openSkydive/` the first
+  time it is needed. It is a program and has none of your data.
+- **The local models** are files you download yourself. `~/.cache/openskydive/locate` has links to the files of the
+  [local model](local-model.md) and the result of checking them, and `~/.cache/openskydive/voice` has the speech models
+  for Cloud voice. Neither has any of your data.
+- **The webview** that draws the windows keeps its own cache. On macOS it is in a folder named after the app in
+  `~/Library/WebKit` and in `~/Library/Caches`. openSkydive stores nothing of yours in it.
+- **Test logs of the Qwen brain** are written only if you set a variable that names a file. `OPENSKYDIVE_BRAIN_LOG`
+  gets counts, timings and errors. `OPENSKYDIVE_BRAIN_TRACE` gets your request, the model's actions, the text they
+  returned and, in a folder beside the file, every picture the model was given. Do not set it on a computer with private content.
+- **Running from source** puts the computer-use driver in `~/.openskydive/computer-use`. The setup fetches it from GitHub and
+  the packages from PyPI, npm and crates.io.
+- **What uninstalling leaves** on Windows: openSkydive's own files, listed above, in
+  `%APPDATA%\dev.thinkflowlab.openskydive` (ticking "Delete the application data" in the uninstaller removes them),
+  the driver's log, your keys in Credential Manager,
+  the files in `%USERPROFILE%\.cache\openskydive`, any PyTorch you added for the local model in
   `%LOCALAPPDATA%\openSkydive\bridge` ([how to remove it](local-model.md#with-the-installed-app)), and the
   local model's files in the Hugging Face cache, which other programs share. The webview's own data
   (`EBWebView`, about 30 MB in `%LOCALAPPDATA%\dev.thinkflowlab.openskydive`) goes with the app.
@@ -65,7 +144,8 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   driver's own recognition is on macOS and Windows: in the answers the agent's model gets.
 - **The screen stream** (the area mode of `watch_and_click`, where its helper is built: macOS, Linux under
   X11, and Windows) keeps the pixels of the one window it clicks in shared memory on your computer while it
-  runs. The memory is removed when the stream stops. Nothing of it is sent anywhere. On Linux it asks the X
+  runs. The memory is removed when the stream stops. Nothing of it is sent anywhere. On macOS it needs its own Screen
+  Recording [permission](#permissions). On Linux it asks the X
   server for that window's pixels and the app in front, and needs no permission; the .deb installs it beside the
   bridge, in `/usr/lib/openSkydive/bridge/screen-stream-linux`. On Windows it captures the
   screen at that window's place with Windows.Graphics.Capture, into a named mapping of your login session that
@@ -87,8 +167,10 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   started yourself, an agent learns only that the task is working, waiting for you, paused or over. No agent gets
   the picture or window text shown with a question, where a guide mark sits on your screen, what voice heard, or
   the keys you use.
-- **The update check** is one GET request to `api.github.com` for the latest release, at launch and once a
-  day, with a generic user agent and nothing else about you. Turn it off in Settings → Updates.
+- **The update check** is one GET request to `api.github.com` for the latest release, at launch, once a day and when you
+  turn the check on. It has the user agent `openSkydive-update-check` and nothing else about you. GitHub sees your IP
+  address, as any server you connect to does. Turn it off in Settings → Updates. openSkydive installs nothing itself:
+  choosing the update opens its `github.com` address in your browser.
 - **Start at login** is in Settings → Appearance and is off by default. Turning it on adds a login item for your
   account only, and turning it off removes it. On Windows the item is the value `openSkydive` under
   `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run`. Where Windows already has the key
@@ -139,7 +221,7 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
     Qwen receives the task state (idle or running) with each reply request. With `voice_screen` on (below), while a
     task runs, it also gets before a sentence a status line with the task's step count and the title of its last
     step (written by the task's model from what is on your screen, so it can name what is there). Prior session summaries stay local for Qwen. [Limits and pricing](qwen-omni-live.md).
-    With **Settings → Privacy → Approve confirmations by voice** on (on by default; turn it off to answer only by clicking), while a question is on screen
+    With **Settings → Privacy and safety → Approve confirmations by voice** on (on by default; turn it off to answer only by clicking), while a question is on screen
     Qwen is also told that one is open and gets one more tool, `answer`; with `voice_screen` on it also gets the
     question's words (written from what is on your screen) as a status line before a sentence. Your spoken yes or
     no then answers that question through the overlay, as its buttons do. Nothing is stored. A conflicting local
