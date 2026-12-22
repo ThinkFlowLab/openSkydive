@@ -745,6 +745,9 @@ def test_the_answer_kind_and_its_rule_come_only_while_a_question_is_on_screen():
     assert "request, change, answer, stop" in settings["instructions"].split("Kinds that apply now: ")[1]
     assert "allow its next step" in settings["instructions"] and "kind answer with answer deny" in settings["instructions"]
     assert "evidence is the user's whole answer" in settings["instructions"]
+    # Live, 2026-12-22: with this line GPT Realtime and Gemini called "好的" on a card ack 6 of 6 (allow 6 of 6
+    # without it), and "可以" and "确认" still allow 12 of 12.
+    assert 'A backchannel alone ("好", "好的", "行", "嗯", "ok") is kind ack, not an answer' in settings["instructions"]
     q.bind_task_state(lambda: False)  # no task, no question to answer
     assert "answer," not in q._settings(q._state())["instructions"].split("Kinds that apply now: ")[1]
 
