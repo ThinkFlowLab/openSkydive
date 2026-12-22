@@ -962,6 +962,12 @@ describe("the request cloud voice queued", () => {
     expect(reduce(noted, { ...off, reason: "" }).liveVoice.note).toBe("");
     expect(reduce(noted, { ...off, connected: true, reason: "" }).liveVoice.connected).toBe(false);
   });
+  it.each(["GPT-Live needs OPENAI_API_KEY.", "GPT-Live connection ended."])("drops \"%s\" when the next bridge says that voice is off", (reason) => {
+    const off = { type: "live_voice", on: false, connected: false, spent_usd: 0 } as const;
+    for (const before of [[], [voiceOn]]) {
+      expect(reduce(run([...before, { ...off, reason }]), { ...off, reason: "" }).liveVoice.note).toBe("");
+    }
+  });
   it("is kept from voice_queue, dropped at count 0, and cleared when cloud voice turns off", () => {
     const on = run([voiceOn]);
     expect(on.voiceNext).toBeNull();

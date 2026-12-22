@@ -678,9 +678,12 @@ function closeStaleConfirm(before: ConfirmRequest | null, state: OverlayState): 
   return { ...state, confirm: null, view };
 }
 
-/** A new bridge says "off" without a reason: why voice ended before it stays readable. */
+// What the app says when the agent goes away with voice on: VOICE_LOST in src-tauri/src/agent.rs, word for word.
+const VOICE_LOST = "Voice stopped with the agent. Turn Cloud voice on again.";
+
+/** The bridge started after voice was lost says "off" without a reason: the loss stays readable. */
 function voiceNote(before: LiveVoice, event: Extract<AgentEvent, { type: "live_voice" }>): string {
-  return event.on || before.on || event.reason ? event.reason : before.note;
+  return !event.on && !event.reason && before.note === VOICE_LOST ? before.note : event.reason;
 }
 
 function reduceLiveVoice(state: OverlayState, event: Extract<AgentEvent, { type: "live_voice" }>): OverlayState {
