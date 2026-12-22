@@ -23,7 +23,7 @@ TRAINS = {"view": "trains", "city": "Berlin", "day": "Friday 1 January"}
 
 
 def _seen(**changed) -> Seen:
-    return Seen(**{"opened": (), "display": "", "page": {}, "started": True, "ending": "done", **changed})
+    return Seen(**{"opened": (), "display": "", "page": {}, "started": True, "ending": "done", "passed_on": (), **changed})
 
 
 @pytest.mark.parametrize(("name", "seen", "ok", "false_start"), [

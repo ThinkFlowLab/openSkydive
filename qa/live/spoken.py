@@ -222,12 +222,38 @@ def test_page(task: Sentence, browser: Path | None) -> Iterator[DryPage | None]:
             page.close()
 
 
+def without_dropped(events: list[dict]) -> list[dict]:
+    """The events without the requests that began on a sentence's first words and were stopped before the whole of it was
+    passed on: the voice model decided that they were no requests."""
+    kept: list[dict] = []
+    early: list[dict] | None = None  # the events since a request that began early and has not been passed on
+    for event in events:
+        match event["ev"]:
+            case {"type": "asked", "early": True}:
+                kept += early or []
+                early = [event]
+            case {"type": "stopped"} if early is not None:
+                early = None
+            case {"type": "voice_steer"} if early is not None:
+                kept += [*early, event]
+                early = None
+            case _:
+                (kept if early is None else early).append(event)
+    return kept + (early or [])
+
+
+def passed_on(events: list[dict]) -> tuple[str, ...]:
+    return tuple(str(e["ev"].get("text")) for e in events if e["ev"].get("type") == "voice_steer"
+                 or (e["ev"].get("type") == "voice_request" and e["ev"].get("submit") and not e["ev"].get("early")))
+
+
 def look(task: Sentence, page: DryPage | None, events: list[dict]) -> Seen:
     """The desktop at the end of a run, before its apps are closed."""
     opened = tuple(app for app in (CALCULATOR, DICTIONARY) if pids(app))
     display = (calc_display(calc_tree()) or "") if task.result and CALCULATOR in opened else ""
-    return Seen(opened=opened, display=display, page=dict(page.state) if page else {},
-                started=any(e["ev"].get("type") == ASKED and not e["ev"].get("early") for e in events), ending=ending(events))
+    whole = any(e["ev"].get("type") == ASKED and not e["ev"].get("early") for e in events)
+    return Seen(opened=opened, display=display, page=dict(page.state) if page else {}, started=whole,
+                ending=ending(without_dropped(events)), passed_on=passed_on(events))
 
 
 def run_once(bridge: VoiceBridge, name: str, n: int, pcm: bytes, page: DryPage | None, out: Path) -> dict:

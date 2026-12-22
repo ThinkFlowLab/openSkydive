@@ -714,3 +714,12 @@ def test_a_second_tick_beside_watch_and_click_is_answered():
     asked = b.ask([SYSTEM, {"role": "user", "content": preamble_act() + "Play"}], tools)
     assert [call["name"] for call in asyncio.run(asked).calls] == ["watch_and_click"]
     assert {"c2", "c3"} <= set(b._unrun)
+
+
+def test_a_right_answer_read_from_the_window_in_front_is_taken_at_once():
+    b, history, _ = opened([act(1, "listen")], [act(2, "finish", answer="The balance is 987654.")])
+    hear(b, history)
+    call_id, app, _, pictures = b._kept
+    b._kept = call_id, app, TREE + "\n\t35 text Balance 987654", pictures
+    history += listened("c1", FINISHED.format(words="WHAT IS THE BALANCE IN THE MAIL"))
+    assert hear(b, history).text == "The balance is 987654." and b.calls == 2

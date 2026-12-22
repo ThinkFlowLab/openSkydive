@@ -2173,7 +2173,7 @@ class LiveBrain:
         """One action's result for the model: its call's output (or a line of its steps call's, or the start's words),
         then its pictures unless a later action of its group reads. Returns the app its pictures belong to."""
         self._pending.pop(call_id)
-        if not self._is_kept(call_id):  # what a final answer is held against is quoted to the model
+        if self._names.get(call_id) != LISTEN and not self._is_kept(call_id):  # an answer is held against what the app showed
             self._last_result = text
         self._labels.saw(text)
         if text.lstrip().startswith("ComputerUseError") and call_id in self._args:
@@ -2265,6 +2265,7 @@ class LiveBrain:
         self._kept_ids.discard(call_id)
         if app is not None:
             self._kept_trees.discard(app)
+        self._last_result = text
         await self._wire.text(GIVEN["look"].format(app=app) + "\n" + (slim(text) or "(no output)") + _other_windows(text))
         for b64 in pictures:
             await self._picture(b64, app, whole=not _CROP.search(text))
