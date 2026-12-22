@@ -31,9 +31,11 @@ LOG_CONFIG = "openjiuwen.core.common.logging.log_config"
 WALKED = (
     "openskydive_bridge", "computer_use_agent", "computer_use_mcp", "computer_use", "computer_use_native_tools.native",
 )
-# Packages inside the walked ones that the app never loads, left out of the walk with everything below them:
-# computer_use.devices holds optional phone adapters, each needing a package installed on its own (harmony_phone
-# needs openjiuwen-computeruse-harmonyos), which the installers do not carry.
+# Packages inside the walked ones that openSkydive's own code does not import, left out of the walk with everything
+# below them. computer_use.devices holds optional phone adapters, each needing a package installed on its own
+# (harmony_phone needs openjiuwen-computeruse-harmonyos), which the installers do not carry. The driver's tool
+# description tells the model how to import harmony_phone; without that package it gets the adapter's own error.
+# Re-check this folder when the driver ref (scripts/computer-use.ref) changes.
 NOT_WALKED = ("computer_use.devices",)
 # A package's __main__ is its program: importing computer_use_mcp.__main__ starts the MCP server on stdin.
 ENTRY_POINT = "__main__"

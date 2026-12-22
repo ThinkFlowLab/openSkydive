@@ -34,11 +34,13 @@ scripts/start.sh --demo
 ```
 
 The first run takes a few minutes, once. It installs the agent and the bridge into `bridge/.venv` and the
-overlay's packages into `node_modules`, then opens the overlay with a scripted agent. The bridge comes with the
-extras its tests need, as continuous integration installs it: `uv pip install --python bridge/.venv -e
-"bridge[dev,mcp,live]"`. A `bridge/.venv` set up without `live` fails the tests that use `websockets`. `--demo` needs no model
+overlay's packages into `node_modules`, then opens the overlay with a scripted agent. `--demo` needs no model
 key and clicks nothing. To run the real agent, start without `--demo` and add a key:
 [Quick start](README.md#quick-start).
+
+The bridge is installed with the extras `dev`, `mcp` and `live`, as continuous integration installs it; the tests
+that use `websockets` need `live`. Existing setups made before `live` was added: run
+`uv pip install --python bridge/.venv -e "bridge[live]"`.
 
 Setup runs again at the next `scripts/start.sh` after a change raises `SETUP_VERSION` in it, such as a new driver
 patch: it applies the patches again and rebuilds the driver's native helper. On macOS you may then have to grant the

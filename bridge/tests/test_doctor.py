@@ -107,8 +107,8 @@ def test_the_module_that_builds_the_agent_is_named_when_only_its_package_imports
 
 def test_an_optional_device_adapter_without_its_package_is_not_a_runtime_problem(tmp_path: Path) -> None:
     """The driver's computer_use.devices holds adapters for phones, each needing a package installed on its own
-    (harmony_phone needs openjiuwen-computeruse-harmonyos). The app never loads them and the installers do not carry
-    those packages, so the check leaves them out and still walks the rest of computer_use."""
+    (harmony_phone needs openjiuwen-computeruse-harmonyos). openSkydive's own code does not import them and the
+    installers do not carry those packages, so the check leaves them out and still walks the rest of computer_use."""
     for module in ("devices/__init__.py", "devices/harmony_phone.py", "mobile/__init__.py", "mobile/session.py"):
         (tmp_path / module).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / module).write_text("", encoding="utf-8")
@@ -125,6 +125,23 @@ def test_an_optional_device_adapter_without_its_package_is_not_a_runtime_problem
     assert doctor.runtime_problem(load) is None
     assert "computer_use.mobile.session" in loaded
     assert not [name for name in loaded if name.startswith("computer_use.devices")]
+
+
+def test_a_broken_module_beside_the_device_adapters_is_still_named(tmp_path: Path) -> None:
+    for module in ("devices/__init__.py", "devices/harmony_phone.py", "mobile/__init__.py", "mobile/session.py"):
+        (tmp_path / module).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / module).write_text("", encoding="utf-8")
+    folders = {"computer_use": tmp_path, "computer_use.devices": tmp_path / "devices",
+               "computer_use.mobile": tmp_path / "mobile"}
+
+    def load(name: str) -> ModuleType:
+        if name in ("computer_use.devices.harmony_phone", "computer_use.mobile.session"):
+            raise ModuleNotFoundError(f"No module named 'missing_for_{name.rpartition('.')[2]}'")
+        return package(name, folders[name]) if name in folders else READY(name)
+
+    assert doctor.runtime_problem(load) == (
+        "ModuleNotFoundError: No module named 'missing_for_session' (in computer_use.mobile.session)"
+    )
 
 
 def test_modules_that_fail_alike_share_one_error_and_each_error_is_named_once(tmp_path: Path) -> None:
