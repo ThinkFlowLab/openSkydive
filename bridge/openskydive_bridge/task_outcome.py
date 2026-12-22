@@ -20,7 +20,8 @@ _OP = {"加": "+", "减": "-", "乘以": "×", "*": "×"}
 
 
 class TaskOutcome:
-    def __init__(self, request: str):
+    def __init__(self, request: str, shared_app: str | None = None):
+        self.shared_app = shared_app
         self.request = request
         self.edit_only = bool(_EDIT.search(request) and (
             not re.search(r'保存|存储|\bsave\b', request, re.I)
@@ -33,8 +34,10 @@ class TaskOutcome:
         self.require_box = bool(re.search(r'^(?:请)?(?:取消)?勾选|否则选中它', request))
         self.saw_box = False
         self.saw_field = False
-        self.quoted = re.search(r'(?:替换为|改为|填写为)[“"]([^”"\n]{1,400})[”"]', request)
-        self.active = (self.edit_only or self.wants_check or self.quoted is not None
+        self.literal = re.search(r'(?:替换为|改为|填写为)[“"]([^”"\n]{1,400})[”"]', request)
+        if not self.literal:
+            self.literal = re.search(r'(?:改为|替换为)(?:纯)?英文\s+([A-Za-z]+(?: [A-Za-z]+)*)(?=[（，。]|$)', request)
+        self.active = (self.edit_only or self.wants_check or self.literal is not None
                        or bool(re.search("计算器|切换到|改成|改为|设为", request)))
         calculations = _CALC.findall(request) if "计算器" in request else []
         self.calc = calculations[0] if len(calculations) == 1 else None
@@ -55,11 +58,11 @@ class TaskOutcome:
                 self.save_ids.clear()
             if self.edit_only:
                 self.save_ids.update(_SAVE_BUTTON.findall(part))
-            if self.quoted:
+            if self.literal:
                 for name, value in _FIELD.findall(part):
-                    if name.strip() and name.strip() in self.request[:self.quoted.start()]:
+                    if name.strip() and name.strip() in self.request[:self.literal.start()]:
                         self.saw_field = True
-                        self.targets[name] = self.quoted[1] == value
+                        self.targets[name] = self.literal[1] == value
             if self.calc and re.search(r'App: "(?:计算器|Calculator)"', part):
                 self._calculator(part)
             for number, mark, name in _BOX.findall(part):
@@ -143,7 +146,7 @@ class TaskOutcome:
             return "未能核实计算器中的算式和结果。"
         if self.require_box and not self.saw_box:
             return "未能核实复选框状态。"
-        if self.quoted and not self.saw_field and "替换为" in self.request and "栏" in self.request:
+        if self.literal and not self.saw_field and "替换为" in self.request and "栏" in self.request:
             return "未能核实编辑后的字段值。"
         if not all(self.targets.values()):
             return "未能核实所有字段和选项都已按要求设置。"

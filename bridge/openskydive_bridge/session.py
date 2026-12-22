@@ -233,6 +233,10 @@ class Session:
         if self._driver is not None:
             await self._driver.close()
 
+    def _outcome(self, text: str) -> TaskOutcome | None:
+        app = self._scope.name if isinstance(self._scope, OneApp) else None
+        return TaskOutcome(text, app) if self._mode == "act" else None
+
     def _take_mode(self, command: Command) -> None:
         self._mode = command.mode
         self._background = command.fields.get("background") is True
@@ -251,7 +255,7 @@ class Session:
         instruction = self._scope.instructions(_with_notes(command, command.text, self._scope))
         if self._arbiter.signal(new_instruction(instruction)):
             self._confirmations.withdraw()
-            self._authorize.outcome = TaskOutcome(command.text) if self._mode == "act" else None
+            self._authorize.outcome = self._outcome(command.text)
             self._authorize.save = TextEditSave.requested(self._mode, command.text)
             self._run.say("steer", state="taken")
             return True
@@ -660,7 +664,7 @@ class Session:
             self.live.forget()
             return
         if self._mode == "act" and asked_for:
-            authorize.outcome = TaskOutcome(asked_for)
+            authorize.outcome = self._outcome(asked_for)
         authorize.save = save
         if save is not None:
             request = save.guidance + "\n\n" + request

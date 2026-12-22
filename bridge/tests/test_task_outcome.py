@@ -75,3 +75,42 @@ async def test_mac_checkbox_recovery_goes_through_authorization(monkeypatch):
     monkeypatch.setattr(sys, "platform", "darwin")
     _, blocked = await replay(CHECK, FORM + ROW, code="app.element(9).click()")
     assert "AXPress" in blocked[0]
+
+
+async def test_settled_read_checks_the_shared_app_only():
+    from types import SimpleNamespace
+    from openskydive_bridge.real_agent import RealAgent
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    task = TaskOutcome("勾选加急，并将配送方式改成快递。", "Form")
+    task.saw(FORM + ROW.replace("[ ]", "[x]").replace("快递", "自提"))
+    assert task.failure()
+    calls = []
+
+    async def look(code):
+        assert code == "computer.app('Form').read(view='tree', full=True)"
+        return None
+
+    async def call(name, inputs):
+        calls.append(inputs["code"])
+        return SimpleNamespace(data={"content": FORM + ROW.replace("[ ]", "[x]")})
+
+    agent = RealAgent({})
+    agent._toolkit = SimpleNamespace(call=call)
+    agent._authorize = SimpleNamespace(outcome=task, may_look=look)
+    await agent._verify_outcome()
+    assert len(calls) == 1 and not task.failure()
+
+    async def deny(code):
+        return "Not shared"
+
+    agent._authorize.may_look = deny
+    await agent._verify_outcome()
+    assert len(calls) == 1
+
+
+async def test_literal_field_before_save():
+    form = FORM + "8 text field (text-input) 说明, Value: 旧值, Actions: AXConfirm"
+    command = "将说明改为纯英文 Night Train（保留空格），点击保存"
+    assert (await replay(command, form))[0] == "failed"
+    assert (await replay(command, form.replace("旧值", "Night Train")))[0] == "done"
