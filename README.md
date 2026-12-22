@@ -238,7 +238,8 @@ Details for OpenAI Skydive are from OpenAI's [access guide](https://learn.chatgp
   some. For a hard guarantee, turn on *Ask before every click or keystroke*.
   [How sure is "asks first"?](docs/using.md#how-sure-is-asks-first)
 - **Stop and pause.** Esc Esc stops the task. In Act mode, touching the mouse or keyboard pauses it, unless you turn
-  that off. During one of the agent's own steps, the pause can wait until the step ends.
+  that off. While the agent is clicking or typing, a brief touch may not count. If you keep going, it pauses when that
+  step ends.
 - **[Change course mid-task](docs/using.md#change-course-mid-task).** Type "not 30, make it 20" while it works.
 - **[Private mode](docs/private-mode.md).** The agent works in one app you pick. openSkydive checks each step's
   code before it runs. Code written to get past the check could still reach another app.
