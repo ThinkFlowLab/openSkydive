@@ -233,8 +233,9 @@ class RealAgent:
         # which makes it the only tool the authorize rail has to guard.
         # The agent's own wait for an idle desktop stays off: typing the task counts as input
         # to it, and nothing outside can end that wait. openSkydive pauses instead (hands_off.py).
-        return AgentConfig(pause_on_user_input=False, routing=RoutingConfig(enabled=False),
-                           allow_global_input=not background_input(self._env))
+        config = AgentConfig(pause_on_user_input=False, routing=RoutingConfig(enabled=False),
+                             allow_global_input=not background_input(self._env))
+        return with_prestart(config, self._env)
 
     async def close(self) -> None:
         building = self._building
@@ -399,6 +400,23 @@ def _close_failed(closing: asyncio.Future) -> None:
     """A close nobody awaits: its error is logged, not left for asyncio to report as never retrieved."""
     if not closing.cancelled() and closing.exception() is not None:
         _LOG.warning("Closing the agent after its build failed: %s", type(closing.exception()).__name__)
+
+
+PRESTART = "COMPUTER_USE_PRESTART_WORKER"  # the driver's switch (patch 0007): a clean worker after each reset
+
+
+def with_prestart(config, env):
+    """``config`` (computer-use's ``AgentConfig``) with the driver told to start the next clean worker, and its native
+    connection, right after each reset (scripts/computer-use-patches/0007). Every task ends with a reset, so the next
+    task's first call no longer waits for a worker to start: on the Mac the first step after a reset took about 235 ms
+    instead of 515 ms (2026-12-22, 4 alternating sets of 4). The prestarted worker runs no code until a call comes.
+    A value set where the bridge starts wins, as the driver's other COMPUTER_USE_ settings do."""
+    if PRESTART in env:
+        return config
+    import dataclasses
+
+    mcp = config.mcp_config()
+    return dataclasses.replace(config, mcp=dataclasses.replace(mcp, env={**mcp.env, PRESTART: "1"}))
 
 
 def _connect_failed(starting: asyncio.Future) -> None:
