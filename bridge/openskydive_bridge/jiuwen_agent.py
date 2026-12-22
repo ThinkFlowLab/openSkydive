@@ -157,7 +157,6 @@ class JiuwenAgent(RealAgent):
         result = "failed"
         self._runs += 1  # from the start, waiting for the build included (RealAgent._close_when_built)
         self._task_going = True  # the worker is cleared at the end of the task, not between its follow-ups
-        self.ledger.forget()  # a reset in this task reads again only what this task read (RealAgent.look_again)
         try:
             # Taken from the start: a follow-up during the build is this run's next instruction, not a new task.
             self._steering.started()
@@ -207,11 +206,6 @@ class JiuwenAgent(RealAgent):
 
     def _mark(self, event: str, **fields) -> None:
         self._run_log.mark(event, **fields)
-
-    async def look_again(self) -> None:
-        """As the default agent's, but not for the Qwen brain, which makes its own looks (live_brain.py)."""
-        if not live_brain.chosen(self._env):
-            await super().look_again()
 
     def _gives_apps(self) -> bool:
         """The task's first run is given the apps listed at its start (restart.py); a follow-up instruction is not
@@ -312,15 +306,13 @@ class JiuwenAgent(RealAgent):
         return Assembled(deep, toolkit, lambda: self._run_log)
 
     def _rails(self, toolkit) -> list:
-        from .jiuwen_rails import (FirstLookRail, HintRail, HoldRail, LookAgainRail, PictureRail, PlanningRail,
-                                  SteeringRail, TimingRail)
+        from .jiuwen_rails import FirstLookRail, HintRail, HoldRail, PictureRail, PlanningRail, SteeringRail, TimingRail
         from .jiuwen_tools import PlanRail
         from .real_agent import _list_apps_rail
 
         return [HoldRail(lambda: self._part("admitted", None)), PlanningRail(self.ledger, getattr(self, "_brain", None)), SteeringRail(self._steering), PlanRail(self._plans), _list_apps_rail(lambda: self._refresher),
                 _authorize_rail(self._gated, lambda: self._offers_watch, offers_plan=True), HintRail(toolkit),
-                PictureRail(self.pictures), TimingRail(lambda: self._run_log), LookAgainRail(self.look_again, lambda: self._part("admitted", None)),
-                FirstLookRail(self.took_first_look)]
+                PictureRail(self.pictures), TimingRail(lambda: self._run_log), FirstLookRail(self.took_first_look)]
 
     def _saw(self, text: str) -> None:
         """run_plan's own read: the Authorizer keeps its tree's labels, as it does a call's (gate.risky_element)."""

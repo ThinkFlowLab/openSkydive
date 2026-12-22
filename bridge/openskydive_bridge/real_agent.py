@@ -27,7 +27,7 @@ from .model_config import (
 from . import driver_patches
 from .openjiuwen_shapes import AgentFailed, Call, answer_text, as_sent, read_call
 from .prompt_cache import CacheKeeper
-from .first_look import choose_app, exchange, look_again_code, look_code, request_of, running_apps
+from .first_look import choose_app, exchange, look_code, request_of, running_apps
 from .restart import Refresher, with_apps
 from .screenshot_budget import ScreenshotBudget
 
@@ -48,11 +48,6 @@ def warms_cache(settings: ModelSettings) -> bool:
     """Whether this model's requests carry prompt-cache marks (OpenRouter's cached makers, Anthropic's own API), so
     that warming the cache (prompt_cache.py) has something to warm; elsewhere it would only cost a whole prompt."""
     return settings.endpoint_profile == OPENROUTER_PROFILE or settings.client_provider == ANTHROPIC_CLIENT
-
-
-# Said with the read the bridge makes after a reset (``look_again``).
-RENUMBERED_READ = ("The driver's worker was reset (a pause or a stopped call): element numbers and variables from before "
-                   "are gone. This is the window read again now; use only its numbers.\n")
 
 
 def _ignore(kind: str, data: dict[str, Any]) -> None:
@@ -148,45 +143,20 @@ class RealAgent:
             self._mark("first_look", ok=None, windowed=sum(1 for _, windows, _ in apps if windows > 0),
                        request=request is not None)
             return None
-        return await self._read_for_model(app, f"Read {app}", "first_look")
-
-    async def _read_for_model(self, app: str, title: str, mark: str, note: str = "",
-                              code: str | None = None) -> tuple[dict, dict] | None:
-        """A whole read of ``app``, as the model's own call and that call's reply, or None when refused or empty.
-        Checked and run as the model's own computer_use call would be (``_limited_call``): its numbers count as the
-        model's, the overlay shows it, and the run's limits, pause and stop apply."""
-        code = code or look_code(app)
+        code, title = look_code(app), f"Read {app}"
         started = time.monotonic()
         call = await screen({"title": title, "code": code}, self._look_authorize(), self._offers_watch,
                             self._offers_plan)
         if not isinstance(call, Call):
-            self._mark(mark, ok=False, refused=True)
+            self._mark("first_look", ok=False, refused=True)
             return None
         output = await self._toolkit.call(GATED_TOOL, dict(call.arguments))
-        self._mark(mark, ok=bool(getattr(output, "success", False)),
+        self._mark("first_look", ok=bool(getattr(output, "success", False)),
                    ms=round((time.monotonic() - started) * 1000, 1), chars=len(_content(output)))
         content = _content(output)
         # Given even when the read failed: the model sees the failure and the toolkit's notes, as for its own read.
         # A reply with nothing in it is not given: some providers refuse an empty tool result.
-        return exchange(call.code, call.title, f"{note}{content}") if content.strip() else None
-
-    async def look_again(self) -> None:
-        """Before a model call in a run: when the driver's worker was reset since the last one (a pause, a stopped or
-        cut call), every element number and variable the model had is gone; read again the app it last read, and give
-        that read as its own call (the agent's first-look rail gives it), so its next call need not be that read."""
-        if not self._offers_look or self._toolkit is None or self._look is not None:
-            return
-        self._driver_renewed()
-        app = self.ledger.read_again()
-        if app is None:
-            return
-        self.ledger.notice()  # said here, with the read, rather than in the read's own result
-        look = await self._read_for_model(app, f"Read {app} again", "look_again", RENUMBERED_READ,
-                                          look_again_code(app))
-        if look is None or "Tree: full" not in look[1]["content"]:
-            self.ledger.say_renumbered()  # nothing read: the model's next result says so instead
-            return
-        self._look = look
+        return exchange(call.code, call.title, content) if content.strip() else None
 
     def took_first_look(self) -> tuple[dict, dict] | None:
         """The first look not yet given to the model, once (the agent's first-look rail gives it)."""

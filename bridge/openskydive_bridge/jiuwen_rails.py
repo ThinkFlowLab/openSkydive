@@ -195,29 +195,6 @@ class SteeringRail(AgentRail):
         self._steering.unbind()
 
 
-class LookAgainRail(AgentRail):
-    """Before a model call, after the hold lets go: when the driver's worker was reset since the last model call (a
-    pause, a stopped or cut call), the agent reads again the app the model last read (``RealAgent.look_again``).
-    Before ``PlanningRail``, so the call is planned on that read; ``FirstLookRail`` gives it to the model."""
-
-    priority = 500
-
-    def __init__(self, look_again, admitted=lambda: None):
-        super().__init__()
-        self._look_again = look_again
-        self._admitted = admitted  # () -> the run's wait until nothing holds it, or None (HoldRail's)
-
-    async def before_model_call(self, ctx):
-        if ctx.context is None:
-            return
-        await self._look_again()
-        # The read takes time: a pause in it holds the model call as HoldRail does, or the model would be asked
-        # while the task is paused and could end it there.
-        admitted = self._admitted()
-        if admitted is not None:
-            await admitted()
-
-
 class FirstLookRail(AgentRail):
     """Gives the model the bridge's first look (first_look.py) as its own computer_use call and that call's reply,
     after the request, before the turn's first model call: window text stays a tool observation, as any read's is.

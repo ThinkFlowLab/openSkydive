@@ -84,19 +84,6 @@ def look_code(app: str) -> str:
     return f"app = computer.app({json.dumps(app)})\napp.read(view=\"tree\", full=True)"
 
 
-def look_again_code(app: str) -> str:
-    """``look_code`` only if ``app`` is still running: a read by name opens an app that is not (restart.py), and the
-    task may have quit it. Otherwise it says so and reads nothing. Plain attribute reads only: code_loop takes
-    ``getattr`` for a way to reach input, and the read would then be checked as a step that may click."""
-    name = json.dumps(app, ensure_ascii=False)
-    return (f"if any(a.is_running and {name} in (a.display_name, *(a.aliases or ())) "
-            f"for a in computer.list_apps()):\n"
-            f"    app = computer.app({name})\n"
-            f"    app.read(view=\"tree\", full=True)\n"
-            f"else:\n"
-            f"    print({name} + ' is not running')")
-
-
 def request_of(query: str) -> str | None:
     """The user's own words in the request the session sent (preamble.with_preamble around app_notes.with_app_notes),
     or None when they cannot be told apart from what the session put around them."""
