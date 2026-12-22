@@ -268,7 +268,9 @@ func isSystemPointer(layer: Int?, ownerIsWindowServer: Bool) -> Bool {
 /// is the system's Dock, the layer was read and is the Dock's, and the bounds are one display's. Mission Control and
 /// Launchpad show at other levels and count, as does any window of another process.
 let kDockLevel = Int(CGWindowLevelForKey(.dockWindow))
-let kDockEdge: CGFloat = 8  // pt from a side or the bottom of the display: there the pointer brings a hidden Dock out
+let kDockEdge: CGFloat = 8  // pt from a side or the bottom of the display
+let kHiddenDockEdge: CGFloat = 200  // the same where the Dock hides: it comes out over the windows, and the visible frame
+// leaves no room for it. Its largest icons, 128 pt also when magnified, and the bar around them fit in.
 func isDockBackdrop(layer: Int?, bounds: CGRect?, ownerIsDock: Bool, area: CGRect, displays: [CGRect],
                     dockRoom: [CGRect]) -> Bool {
     guard let layer = layer, let bounds = bounds, ownerIsDock, layer == kDockLevel, displays.contains(bounds) else {
@@ -278,14 +280,16 @@ func isDockBackdrop(layer: Int?, bounds: CGRect?, ownerIsDock: Bool, area: CGRec
 }
 
 /// The part of each display that no Dock is or comes over, in global points: the visible frame, and at least kDockEdge
-/// from the sides and the bottom.
+/// from the sides and the bottom (kHiddenDockEdge with a Dock that hides).
 func dockRooms() -> [CGRect] {
+    let hides = UserDefaults(suiteName: "com.apple.dock")?.bool(forKey: "autohide") ?? true
+    let edge = hides ? kHiddenDockEdge : kDockEdge
     let top = NSScreen.screens.first?.frame.maxY ?? 0  // AppKit counts from the bottom of the first screen
     return NSScreen.screens.map { s in
         let v = s.visibleFrame
         let free = CGRect(x: v.minX, y: top - v.maxY, width: v.width, height: v.height)
         let f = CGRect(x: s.frame.minX, y: top - s.frame.maxY, width: s.frame.width, height: s.frame.height)
-        let clear = CGRect(x: f.minX + kDockEdge, y: f.minY, width: f.width - 2 * kDockEdge, height: f.height - kDockEdge)
+        let clear = CGRect(x: f.minX + edge, y: f.minY, width: f.width - 2 * edge, height: f.height - edge)
         return free.intersection(clear)
     }
 }

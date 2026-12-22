@@ -156,16 +156,19 @@ def from_env(env: Mapping[str, str]) -> ModelSettings:
 REASONING_VARIABLE = "OPENSKYDIVE_REASONING"
 # OpenRouter's one reasoning setting for every model it serves (its "reasoning" request field).
 REASONING_EFFORTS = frozenset({"none", "minimal", "low", "medium", "high", "xhigh"})
-REASONING_DEFAULT = ""  # nothing asked: each model's own default
+# What an OpenRouter model is asked with nothing set, where that was measured to be faster and as good: the effort, and the
+# hosts to try first. Every other model has its own defaults.
+FAST: Mapping[str, tuple[str, str]] = {"qwen/qwen4-35b-a3b": ("minimal", "PrimeIntellect,Inworld,DeepInfra")}
+NOTHING_ASKED = ("", "")
 
 
 def reasoning_request(settings: ModelSettings, env: Mapping[str, str]) -> dict[str, dict[str, str]]:
     """The reasoning effort to ask of the model, from OPENSKYDIVE_REASONING: through OpenRouter's own field, the same
-    for every model it serves. Unset, "default" or an unknown value asks nothing (the model's own default); other
+    for every model it serves. Unset asks what ``FAST`` has for the model; "default" or an unknown value asks nothing; other
     providers are asked nothing (direct Anthropic keeps its thinking settings)."""
     if settings.provider != "openrouter":
         return {}
-    effort = (env.get(REASONING_VARIABLE) or REASONING_DEFAULT).strip().lower()
+    effort = ((env.get(REASONING_VARIABLE) or "").strip() or FAST.get(settings.model, NOTHING_ASKED)[0]).lower()
     return {"reasoning": {"effort": effort}} if effort in REASONING_EFFORTS else {}
 
 
@@ -173,9 +176,11 @@ HOSTS_VARIABLE = "OPENSKYDIVE_HOSTS"
 
 
 def routing_request(settings: ModelSettings, env: Mapping[str, str]) -> dict[str, dict[str, dict[str, list[str]]]]:
-    """Which of OpenRouter's hosts to try first, from OPENSKYDIVE_HOSTS (names with commas between them); it goes on to
-    its others when none of them answers. Hosts differ several times over in how fast they answer."""
-    hosts = [host.strip() for host in (env.get(HOSTS_VARIABLE) or "").split(",") if host.strip()]
+    """Which of OpenRouter's hosts to try first, from OPENSKYDIVE_HOSTS (names with commas between them), else from ``FAST``;
+    it goes on to its others when none of them answers, and "default" names none. Hosts differ several times over in how
+    fast they answer."""
+    named = (env.get(HOSTS_VARIABLE) or "").strip() or FAST.get(settings.model, NOTHING_ASKED)[1]
+    hosts = [host.strip() for host in named.split(",") if host.strip() and host.strip().lower() != "default"]
     return {"extra_body": {"provider": {"order": hosts}}} if hosts and settings.provider == "openrouter" else {}
 
 

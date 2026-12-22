@@ -296,3 +296,31 @@ def test_words_that_end_on_no_number_get_no_note_about_it(words):
     hear(b, history)
     hear(b, history + listened("c1", SPEAKING.format(words=words)))
     assert sent()[-2][-1] == SPEAKING.format(words=words)
+
+
+MAIL_TREE = 'App: "Mail".\nTree: full\n0 window Mail\n\t34 button Newsletters'
+
+
+async def test_the_window_read_for_words_to_somebody_else_never_leaves_with_a_later_request(needs_computer_use):  # noqa: F811
+    connection = Connection(lambda name, inputs: "[app=2 'Mail' (running) · 1 window 'Mock Mail']"
+                            if "list_apps" in inputs["code"] else MAIL_TREE)
+    agent = live_agent([[act(1, "listen")], [act(2, "finish", answer="Four")], [act(3, "finish", answer="Four")]], connection)
+
+    def everything_sent():
+        return str([wire.sent for wire in FakeWire.opened])
+
+    agent.expect_more("Mum I will")
+    agent.look_first("Mail")
+    run = asyncio.create_task(agent.run(STARTED + "Mum I will", "h1", lambda kind, data: None, _allow))
+    try:
+        await _until(lambda: "stays on this computer" in everything_sent())
+        run.cancel()
+        await asyncio.gather(run, return_exceptions=True)
+        agent.expect_more(None)
+        typed = asyncio.create_task(agent.run("What is two plus two?", "h1", lambda kind, data: None, _allow))
+        await _until(lambda: "two plus two" in everything_sent())
+        typed.cancel()
+        await asyncio.gather(typed, return_exceptions=True)
+    finally:
+        await agent.close()
+    assert "Newsletters" not in everything_sent() and "Mock Mail" not in everything_sent()

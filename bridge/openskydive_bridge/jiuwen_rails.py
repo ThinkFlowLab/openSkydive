@@ -47,8 +47,6 @@ class HintRail(AgentRail):
 
     async def after_tool_call(self, ctx):
         await self._hints.after_tool_call(ctx)
-        if ctx.inputs.tool_name == RUN_PLAN:
-            _remember_plan(ctx.inputs.tool_msg)
 
     async def before_model_call(self, ctx):
         if not self._turn_begins or ctx.context is None:

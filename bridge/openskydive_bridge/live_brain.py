@@ -289,7 +289,7 @@ GIVEN = {"click": "That control's number was gone, so nothing was clicked. It wa
 # person has finished and the sentence proved to be a request (as ``opening.HELD`` for the configured model).
 KEPT_BACK = ("App {app}, the one in front, was read. What it shows stays on this computer while the person is still speaking. "
              "If their words so far ask for something in this app, call look. Otherwise call listen.")
-_TITLES = re.compile(r"(· \d+ windows?)[^\n\]]*")
+_TITLES = re.compile(r"^(.*?· \d+ windows?)\b.*$", re.M)  # a title may have any mark in it, brackets too
 # Actions in one computer_use call at most: the driver stops a call after 15 s and resets its worker, and a touch of
 # the mouse or keyboard pauses the task only between calls, so a call stays short (a few seconds).
 FUSE_MOST = 4
@@ -1229,6 +1229,7 @@ class LiveBrain:
         self._kept_ids: set[str] = set()  # looks the model never got: a record leaves them out
         self._kept_trees: set[int | None] = set()  # apps whose stored tree is from such a look
         self._untitled: set[str] = set()  # lists of apps given without their window titles
+        self._own_given: set[str] = set()  # the brain's own calls whose results the model was told of
         self._started = False
         self._opening: asyncio.Task | None = None  # the connection opening while the first reads run
         self._scrolled_any = False  # a scroll in this task whose end no unmoved picture has shown yet
@@ -2221,17 +2222,31 @@ class LiveBrain:
         if any(self._names.get(c["id"]) != LISTEN for c in reply.calls):
             self._kept = None
 
+    def run_over(self) -> None:
+        """The agent's run ended. What was kept back stays so, and so does what the model was not yet told of: the next
+        run in this conversation is about other words."""
+        self._kept = None
+        for call_id in self._own - self._own_given:
+            (self._untitled if self._names.get(call_id) == "apps" else self._kept_ids).add(call_id)
+
+    def _keeps_back(self, call_id: str) -> bool:
+        """Whether this look of the brain's own shows an app that only it has read, while the person still speaks."""
+        return self._speaking and (call_id == self._first_look or self._acting.get(call_id) in self._kept_trees)
+
     async def _own_result(self, call_id: str, name: str, app: int | None, text: str, pictures: list[str]) -> list[str]:
-        """Says what a call of the brain's own returned, but keeps the start's look and the windows' titles back while the
-        person speaks. Returns the pictures to send with it."""
-        if self._speaking and call_id == self._first_look:
+        """Says what a call of the brain's own returned, but keeps a look at an app that only the brain has read and the
+        windows' titles back while the person speaks. Returns the pictures to send with it."""
+        self._own_given.add(call_id)
+        if name == "look" and self._keeps_back(call_id):
             self._kept = call_id, app, text, list(pictures)
             self._kept_ids.add(call_id)
+        if call_id in self._kept_ids:
             await self._wire.text(KEPT_BACK.format(app=app))
             return []
         listed = name == "apps"
         if listed and self._speaking:
             self._untitled.add(call_id)
+        if call_id in self._untitled:
             text = _TITLES.sub(r"\1", text)
         why = (RENUMBERED + "\n" if call_id in self._renumbered else "") + (REDRAWN + "\n" if call_id in self._redrawn else "")
         await self._wire.text(why + GIVEN[name].format(app=app) + "\n" + (slim(text) or "(no output)") + _other_windows(text)
@@ -2263,7 +2278,7 @@ class LiveBrain:
         return out
 
     def _is_kept(self, call_id: str) -> bool:
-        if self._speaking and call_id == self._first_look:
+        if call_id in self._own and self._keeps_back(call_id):
             self._kept_ids.add(call_id)
             self._kept_trees.add(self._acting[call_id])
         return call_id in self._kept_ids

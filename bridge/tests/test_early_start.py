@@ -166,8 +166,8 @@ class Early(Steerable):
 class EarlyApp(App):
     """The overlay's side too: it submits a voice request as a start, marked early when the request is."""
 
-    def __init__(self, spotter, agent=None):
-        super().__init__(agent or Early(), spotter=spotter, early_start=True)
+    def __init__(self, spotter, agent=None, **options):
+        super().__init__(agent or Early(), spotter=spotter, early_start=True, **options)
         self.tasks = []
         emit = self.session._emit
 

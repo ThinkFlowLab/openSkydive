@@ -86,15 +86,18 @@ class Opening:
 
     def __init__(self, speaking: Callable[[], bool]) -> None:
         self._speaking = speaking
+        self._look: _Look | None = None  # the read of this run
         self._made: dict[str, _Look | None] = {}  # every call an opening made, by id, in this run or an earlier one
         self._again: set[str] = set()  # the reads that ``look_again`` made, by id
         self.over()
 
     def over(self) -> None:
+        if self._look is not None:
+            self._look.closed = True  # what was kept back stays so: the next run is another sentence's
         self.early = False  # this run started on a sentence's first words
         self.app: str | None = None  # in front as the run started, when it may see it
         self._due = False
-        self._look: _Look | None = None  # the read of this run
+        self._look = None
 
     def look_first(self, app: str | None) -> None:
         """The next run starts on a sentence's first words, with this app in front (None: none it may see)."""
@@ -203,11 +206,12 @@ class OpeningClient:
     answer that only listens on is then followed by one that is under way already."""
 
     def __init__(self, client: ModelClient, opening: Opening, speech: Callable[[], SpokenSoFar | None],
-                 answered: Callable[[str], None]) -> None:
+                 answered: Callable[[str], None], twice: bool) -> None:
         self._client = client
         self._opening = opening
         self._speech = speech
         self._answered = answered  # told the provider's id of each answer
+        self._twice = twice  # a late answer is asked for a second time: only where another host may give it sooner
         self._ahead: tuple[str, asyncio.Task] | None = None
         self._app = ""  # the app the agent's code named last, as the code writes it
         self._sent_back = False  # an answer of this task was not taken once
@@ -247,7 +251,7 @@ class OpeningClient:
             return await self._client.invoke(said, **options)
 
         async def ask(what: list) -> object:
-            return await _first_of_two(lambda: self._client.invoke(what, **options))
+            return await self._soonest(lambda: self._client.invoke(what, **options))
 
         reply = await self._ask(ask, messages, said)
         if not getattr(reply, "tool_calls", None) and not self._sent_back and _missed(messages):
@@ -271,7 +275,7 @@ class OpeningClient:
         async def parts(what: list) -> list[object]:
             return [part async for part in self._client.stream(what, **options)]
 
-        for part in await self._ask(lambda what: _first_of_two(lambda: parts(what)), messages, said):
+        for part in await self._ask(lambda what: self._soonest(lambda: parts(what)), messages, said):
             yield part
 
     async def _ask(self, ask: Callable[[list], Awaitable[T]], messages: list, said: list) -> T:
@@ -299,7 +303,11 @@ class OpeningClient:
         finally:
             over.cancel()
 
+    async def _soonest(self, ask: Callable[[], Awaitable[T]]) -> T:
+        return await (_first_of_two(ask) if self._twice else ask())
+
     def drop_ahead(self) -> None:
+        """Ends the request made ahead, if one is: the run it was for is over."""
         ahead, self._ahead = self._ahead, None
         if ahead is not None:
             ahead[1].cancel()

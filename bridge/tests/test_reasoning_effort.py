@@ -62,3 +62,17 @@ def test_hosts_are_named_only_to_openrouter_and_only_when_set():
     assert routing_request(settings, {}) == routing_request(settings, {"OPENSKYDIVE_HOSTS": " , "}) == {}
     direct = from_env({"OPENSKYDIVE_PROVIDER": "anthropic", "ANTHROPIC_API_KEY": "k", "OPENSKYDIVE_MODEL": "claude-haiku-5-5"})
     assert routing_request(direct, {"OPENSKYDIVE_HOSTS": "Morph"}) == {}
+
+
+def test_v2_cloud_s_model_is_asked_for_its_fast_settings_with_nothing_set():
+    settings = from_env({"OPENROUTER_API_KEY": "k", "OPENSKYDIVE_MODEL": "qwen/qwen4-35b-a3b"})
+    assert reasoning_request(settings, {}) == {"reasoning": {"effort": "minimal"}}
+    assert routing_request(settings, {}) == {"extra_body": {"provider": {"order": ["PrimeIntellect", "Inworld", "DeepInfra"]}}}
+    own = {"OPENSKYDIVE_REASONING": "default", "OPENSKYDIVE_HOSTS": "default"}
+    assert reasoning_request(settings, own) == routing_request(settings, own) == {}
+    assert reasoning_request(settings, {"OPENSKYDIVE_REASONING": "high"}) == {"reasoning": {"effort": "high"}}
+
+
+def test_the_same_model_from_another_provider_is_asked_nothing():
+    settings = from_env({"OPENSKYDIVE_PROVIDER": "ollama", "OPENSKYDIVE_MODEL": "qwen/qwen4-35b-a3b"})
+    assert reasoning_request(settings, {}) == routing_request(settings, {}) == {}

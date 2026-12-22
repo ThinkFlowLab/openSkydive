@@ -185,7 +185,6 @@ class Session:
             "voice_sound": self._voice_sound,
             "private_mode": self._private_mode,
         }
-        self._asked_for = ""
         # The overlay's switches for pictures to cloud voice (set_live_voice), off until it turns voice on with them.
         self._voice_screen = self._voice_screen_idle = False
         # The Settings switch "Approve confirmations by voice", given with the overlay's switch (on by default in Settings): off here until the overlay says it is on.

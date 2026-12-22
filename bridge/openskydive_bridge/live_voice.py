@@ -1479,7 +1479,7 @@ class LiveVoice:
         """Only when nothing the user said before is open: an earlier sentence's request goes first."""
         busy = self._hands.running() or self._starting() or self._late_start()
         said_before = [turn for turn in self._pending if turn is not self._turn]
-        waits = self._queued or self._deferred or said_before
+        waits = self._queued or self._deferred or said_before or self._unchecked is not None  # "yes" to a number
         return self._early_start and self._hands.hear is not None and not busy and not waits
 
     def _late_start(self) -> bool:

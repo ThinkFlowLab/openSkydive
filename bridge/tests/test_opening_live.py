@@ -6,6 +6,7 @@ import re
 
 import pytest
 
+from openskydive_bridge.id_ledger import RENUMBERED_SAID
 from openskydive_bridge.early_speech import FINISHED, SPEAKING, STARTED, SpokenSoFar
 from openskydive_bridge.live_brain import KEPT_BACK, REDRAWN, TICKED_ONCE, GaveUp
 from openskydive_bridge.opening import Opening, OpeningClient
@@ -87,7 +88,8 @@ def test_a_new_connection_is_not_told_of_a_window_that_was_kept_back(after):
     b, history, pic = opened([act(1, "listen")], [act(2, "listen")])
     hear(b, history)
     asyncio.run(b.close())
-    b._kept = None  # words for somebody else: their task ended
+    if after != "same words":
+        b.run_over()  # words for somebody else
     if after == "same words":
         history += listened("c1", SPEAKING.format(words="IN THE MAIL WINDOW OPEN THE OTHER"))
     else:
@@ -346,7 +348,7 @@ async def test_the_whole_sentence_is_asked_with_while_an_answer_that_only_listen
                 return heard("x")[0]
             return AssistantMessage(content="ahead")
 
-    client = OpeningClient(Client(), under_way(lambda: speech.open), lambda: speech if speech.open else None, lambda answer: None)
+    client = OpeningClient(Client(), under_way(lambda: speech.open), lambda: speech if speech.open else None, lambda answer: None, twice=True)
     messages = [UserMessage(content="OPEN THE")]
     first = asyncio.create_task(client.invoke(messages))
     await asyncio.sleep(0)
@@ -374,7 +376,7 @@ async def test_an_answer_that_acted_is_not_followed_by_the_one_asked_ahead():
                 return click
             return AssistantMessage(content=f"answer {len(asked)}")
 
-    client = OpeningClient(Client(), under_way(lambda: speech.open), lambda: speech if speech.open else None, lambda answer: None)
+    client = OpeningClient(Client(), under_way(lambda: speech.open), lambda: speech if speech.open else None, lambda answer: None, twice=True)
     first = asyncio.create_task(client.invoke([UserMessage(content="OPEN THE")]))
     await asyncio.sleep(0)
     speech.finish("Open the label.")
@@ -466,7 +468,7 @@ def cloud(*answers):
             asked.append(messages)
             return AssistantMessage(content=answers[len(asked) - 1])
 
-    return OpeningClient(Client(), under_way(lambda: False), lambda: None, lambda answer: None), asked
+    return OpeningClient(Client(), under_way(lambda: False), lambda: None, lambda answer: None, twice=True), asked
 
 
 async def test_v2_cloud_reads_the_window_itself_when_a_control_was_drawn_anew():
@@ -521,7 +523,7 @@ async def test_a_typed_task_is_asked_once_however_late_the_answer_is(monkeypatch
             await asyncio.sleep(0.05)
             return AssistantMessage(content="Done")
 
-    client = OpeningClient(Slow(), Opening(lambda: False), lambda: None, lambda answer: None)
+    client = OpeningClient(Slow(), Opening(lambda: False), lambda: None, lambda answer: None, twice=True)
     assert (await client.invoke([UserMessage(content="Open it")])).content == "Done" and len(asked) == 1
 
 
@@ -566,3 +568,116 @@ def test_a_key_that_one_reply_presses_twice_is_pressed_twice():
 def test_two_boxes_are_both_ticked():
     _, code = ticks(act(1, "click", app=1, title="Select all", element=39), act(2, "click", app=1, title="Select Garden Notes", element=45))
     assert re.findall(r"element\((\d+)\)", code) == ["39", "45"]
+
+
+# ---- what was kept back, once its sentence is over ------------------------------------------------------------------
+@pytest.mark.parametrize("asked_before", [True, False])
+def test_the_window_of_words_for_somebody_else_is_not_sent_with_the_next_request(asked_before):
+    b, history, pic = opened([act(1, "listen")], [act(2, "finish", answer="Four")])
+    if asked_before:
+        hear(b, history)
+    b.run_over()
+    history.append({"role": "user", "content": preamble_act() + "What is two plus two?"})
+    hear(b, history)
+    assert "Newsletters" not in told() and pic not in told() and MAIL not in told()
+
+
+def test_a_title_with_a_bracket_in_it_stays_here_too():
+    b = gemini([[act(1, "listen")]], start=True)
+    b.front = lambda: "Mail"
+    history = started("IN THE MAIL")
+    history += result(hear(b, history).calls[0]["id"], "[app=2 'Mail' (running) · 1 window '[EXTERNAL] Salary of Bob']")
+    history += result(hear(b, history).calls[0]["id"], TREE)
+    history += listened(hear(b, history).calls[0]["id"], SPEAKING.format(words="IN THE MAIL WINDOW"))
+    hear(b, history)
+    assert "'Mail' (running) · 1 window" in told() and "Salary" not in told()
+
+
+def test_a_look_made_after_a_driver_reset_stays_here_while_the_person_speaks():
+    b, history, _ = opened([act(1, "open", app_name="Calc", title="Open Calc")], [act(2, "listen")],
+                           [act(3, "finish", answer="Done")])
+    history += result(hear(b, history).calls[0]["id"], RENUMBERED_SAID + "\nWindow 0\nTree: full\n1 button x")
+    while (call := hear(b, history).calls[0])["name"] != "listen":
+        history += result(call["id"], LISTED if "list_apps" in call["args"]["code"] else TREE)
+    assert "Newsletters" not in told()
+    history += listened(call["id"], FINISHED.format(words="IN THE MAIL WINDOW OPEN THE FIRST LABEL"))
+    hear(b, history)
+    assert "34 button Newsletters" in told()
+
+
+def asked_about_mail(opening, speaking_words):
+    """The conversation of a run whose opening read Mail while the person spoke."""
+    from openjiuwen.core.foundation.llm.schema.message import AssistantMessage, ToolMessage, UserMessage
+
+    from openskydive_bridge.opening import _reply
+
+    opening.look_first("Mail")
+    calls = opening.take()
+    assert opening.keeps(calls[0][2]["code"], TREE, lambda: None)
+    return [UserMessage(content=speaking_words), _reply(AssistantMessage, calls),
+            ToolMessage(content=TREE, tool_call_id=calls[0][0]), ToolMessage(content="more", tool_call_id=calls[1][0])]
+
+
+def test_v2_cloud_does_not_send_that_window_with_the_question_asked_ahead_in_the_next_run():
+    from openjiuwen.core.foundation.llm.schema.message import UserMessage
+
+    opening = Opening(lambda: True)
+    messages = asked_about_mail(opening, "MUM I WILL")
+    assert "34 button" not in str(opening.told(messages)) and "34 button" in str(opening.told_ahead(messages, "MUM"))
+    opening.over()
+    opening.look_first(None)
+    opening.take()
+    messages.append(UserMessage(content="OPEN NOTES AND"))
+    assert "34 button" not in str(opening.told_ahead(messages, "OPEN NOTES AND WRITE"))
+
+
+async def test_the_question_asked_ahead_ends_with_the_run():
+    from openjiuwen.core.foundation.llm.schema.message import UserMessage
+
+    speech, slow, ended = SpokenSoFar("OPEN"), asyncio.Event(), []
+
+    class Client:
+        asked = 0
+
+        async def invoke(self, messages, **kwargs):
+            self.asked += 1
+            if self.asked == 1:
+                await slow.wait()
+                return heard("x")[0]
+            try:
+                await asyncio.sleep(30)
+            except asyncio.CancelledError:
+                ended.append(True)
+                raise
+
+    client = OpeningClient(Client(), under_way(lambda: speech.open), lambda: speech if speech.open else None,
+                           lambda answer: None, twice=False)
+    first = asyncio.create_task(client.invoke([UserMessage(content="OPEN")]))
+    await asyncio.sleep(0)
+    speech.finish("OPEN IT")
+    await asyncio.sleep(0.02)
+    slow.set()
+    await first
+    client.drop_ahead()
+    await asyncio.sleep(0.02)
+    assert ended == [True]
+
+
+@pytest.mark.parametrize(("twice", "requests"), [(True, 2), (False, 1)])
+async def test_a_late_answer_is_asked_for_again_only_where_another_host_may_be_sooner(monkeypatch, twice, requests):
+    from openjiuwen.core.foundation.llm.schema.message import AssistantMessage, UserMessage
+
+    from openskydive_bridge import opening
+
+    monkeypatch.setattr(opening, "LATE_S", 0.01)
+    asked = []
+
+    class Slow:
+        async def invoke(self, messages, **kwargs):
+            asked.append(messages)
+            await asyncio.sleep(0.05)
+            return AssistantMessage(content="Done")
+
+    client = OpeningClient(Slow(), under_way(lambda: False), lambda: None, lambda answer: None, twice=twice)
+    await client.invoke([UserMessage(content="Open it")])
+    assert len(asked) == requests

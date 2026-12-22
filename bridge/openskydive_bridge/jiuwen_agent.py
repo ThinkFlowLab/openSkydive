@@ -25,7 +25,7 @@ are in rails that are tested with stand-ins.
 
 import asyncio
 import logging
-from typing import Any
+from typing import Any, Callable
 
 from .agent_choice import AGENT_VARIABLE, CHOICE, CLASSIC, DEFAULT_CHOICES, chosen  # noqa: F401 - used by __main__ and tests
 from .early_speech import (FINISHED, NOT_YET, NUMBER_NOT_YET, PLANNED_BEFORE, SpokenSoFar, early_start, enters_number,
@@ -120,6 +120,7 @@ class JiuwenAgent(RealAgent):
         self._early_start = early_start(env)
         self._speech: SpokenSoFar | None = None  # the sentence that started this run, until the person has finished
         self._opening = Opening(lambda: self.speech() is not None)
+        self._model_run_over: Callable[[], None] = lambda: None  # the model's side of a run's end
         self.pictures = LatestPicture()  # the newest picture its model was given: what cloud voice may be shown
 
     def expect_more(self, words: str | None) -> None:
@@ -229,6 +230,7 @@ class JiuwenAgent(RealAgent):
             self._runs -= 1
             self._speech = None
             self._opening.over()
+            self._model_run_over()
             self._task_going = False
             self._steering.ended()  # before clearing up: words sent from here on are not taken, and given back
             self._steering.on_read = lambda: None
@@ -280,10 +282,14 @@ class JiuwenAgent(RealAgent):
         self._brain = brain if isinstance(brain, live_brain.LiveBrain) else None
         if isinstance(brain, live_brain.LiveBrain):
             brain.mark = lambda event, **fields: self._run_log.mark(event, **fields)  # this run's log, when it runs
+            self._model_run_over = brain.run_over
             brain.front = lambda: self._opening.app  # it hands its first reads out itself, with its numbers for the apps
         elif self._early_start:
-            model._client = OpeningClient(model._client, self._opening, self.speech,
-                                          lambda answer: self._run_log.mark("model_answered", id=answer))
+            assert settings is not None  # only a live brain has none
+            client = OpeningClient(model._client, self._opening, self.speech,
+                                   lambda answer: self._run_log.mark("model_answered", id=answer),
+                                   twice=settings.provider == "openrouter")
+            model._client, self._model_run_over = client, client.drop_ahead
         config = self._config()
         toolkit = ComputerUseToolkit(config, on_event=lambda kind, data: self._on_event(kind, data))
         plain_call = toolkit.call  # run_plan's steps: its own reads already handle an app that restarted
