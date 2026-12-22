@@ -12,8 +12,10 @@ from openskydive_bridge.request_language import LATIN, language_of
     ("打开记事本，写上明天下午三点开会", "Chinese"),
     ("メモ帳を開いて、明日の会議と書いて", "Japanese"),
     ("메모장을 열고 내일 회의라고 써 줘", "Korean"),
+    ("打开 Chrome", "Chinese"),  # a Chinese request naming an app keeps its language
+    ("在 Google Chrome 里打开 report.docx，然后发给 Mara", "Chinese"),
     ("Open Notepad and write: tomorrow meeting at 3 p.m.", LATIN),
-    ("Notepad", LATIN),
+    ("Open Notepad now", LATIN),
     ("Ouvre le Bloc-notes et écris : réunion demain à 15 h.", LATIN),  # accents are Latin letters too
     ("Abre el Bloc de notas y escribe reunion manana", LATIN),
     ("Öffne den Editor und schreib: Besprechung morgen", LATIN),
@@ -24,6 +26,33 @@ def test_a_request_s_script_is_read_from_its_own_text(text, language):
 
 @pytest.mark.parametrize("text", ["Открой блокнот", "افتح المفكرة", "Open блокнот", "", "12 * 7"])
 def test_a_script_it_does_not_know_says_nothing(text):
+    assert language_of(text) is None
+
+
+@pytest.mark.parametrize("text", [
+    # Review of #292 (12-22): a few CJK characters in a request in another language named that language.
+    "Open the file 报告.docx and email it to Mara",
+    "Type 你好 into Notepad",
+    "Rename the folder to 東京",
+    "Reply to 김민수 in Mail",
+    # Kana beside Han, and not the larger part: Chinese quoting Japanese, or a brand name.
+    "把「こんにちは」翻译成中文",
+    "打开优の良品网站",
+])
+def test_a_mix_of_scripts_names_no_language(text):
+    assert language_of(text) is None
+
+
+def test_the_katakana_middle_dot_and_long_mark_are_not_kana():
+    """・ (U+30FB) and ー (U+30FC) appear in Chinese too, as in a translated name."""
+    assert language_of("打开 乔治・马丁 的邮件") == "Chinese"
+    assert language_of("打开 乔治ー马丁 的邮件") == "Chinese"
+
+
+@pytest.mark.parametrize("text", ["OK", "Chrome", "report.docx", "https://example.com/reports/q3?id=7", "Go on",
+                                  "Notepad"])
+def test_a_word_or_two_a_file_name_or_an_address_names_nothing(text):
+    """A short follow-up such as "OK" in a Chinese task must not tell the model the task is not Chinese."""
     assert language_of(text) is None
 
 

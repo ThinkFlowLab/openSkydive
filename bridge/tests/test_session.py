@@ -592,6 +592,27 @@ async def test_a_follow_up_the_bridge_has_no_memory_of_is_told_what_came_before(
     assert 'It ended with: "Saved Q3-revenue.pdf to Desktop"' in query
 
 
+async def test_a_follow_up_s_script_is_read_from_its_own_words_not_the_earlier_request():
+    agent = Scripted(plays(READ))
+    overlay = Overlay(agent)
+    await overlay.send("follow_up", task="t9", text="Now send it to Mara by email",
+                       previous_request="把这份报告导出成 PDF 并保存到桌面", previous_summary="已保存")
+    await overlay.until("done")
+    (query, _), = agent.conversations
+    assert "not written in Chinese, Japanese or Korean" in query and "written in Chinese:" not in query
+
+
+async def test_a_request_s_script_is_read_from_its_own_words_not_its_app_notes():
+    agent = Scripted(plays(READ))
+    overlay = Overlay(agent)
+    await overlay.send("start", task="t1", text="Reply to Mara in Mail now", mode="act",
+                       notes={"Mail": ["邮件末尾署名：张三敬上，谢谢您的耐心等待"]})
+    await overlay.until("done")
+    (query, _), = agent.conversations
+    assert "张三敬上" in query
+    assert "not written in Chinese, Japanese or Korean" in query and "written in Chinese:" not in query
+
+
 async def test_a_follow_up_in_a_known_conversation_is_not_told_again():
     agent = Scripted(plays(READ), plays(READ))
     overlay = Overlay(agent)
