@@ -656,3 +656,4 @@ body {
 /* The always-on notice is information, not an error: the orange badge already says cloud voice is on. */
 .cloud-note[data-on="true"] { color: var(--meta); font-size: 12px; }
 .cloud-badge { flex: none; font-size: 12px; font-weight: 700; color: #fff; background: #c2410c; border-radius: 999px; padding: 2px 8px; }
+.cloud-badge[data-voice="hearing"] { background: #15803d; }

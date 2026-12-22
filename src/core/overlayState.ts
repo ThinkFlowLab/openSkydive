@@ -1,4 +1,4 @@
-import { isPreviewDataUrl, isScreenText, isTarget, type AgentEvent, type OverlayMode, type SteerState, type VoiceProvider } from "./protocol";
+import { isPreviewDataUrl, isScreenText, isTarget, type AgentEvent, type OverlayMode, type SteerState, type VoiceProvider, type VoiceState } from "./protocol";
 import type { Settings } from "../settings/api";
 
 export type Phase =
@@ -227,6 +227,13 @@ export interface TaskModel {
   brain: boolean;
 }
 
+/** The words so far while the person speaks, and whether a spoken "continue" would end the pause. */
+export interface VoiceActivity {
+  state: VoiceState;
+  text: string;
+  resumes: boolean;
+}
+
 export interface LiveVoice {
   provider?: VoiceProvider;
   /** The switch was clicked. The bridge has yet to confirm or refuse the request. */
@@ -234,6 +241,8 @@ export interface LiveVoice {
   listening: boolean;
   on: boolean;
   connected: boolean;
+  /** What it does now; absent until the bridge says. */
+  activity?: VoiceActivity;
   spentUsd: number;
   /** Why it is off when it was not turned off, or the last thing it heard and did. */
   note: string;
@@ -347,10 +356,14 @@ const toIdle = (state: OverlayState): OverlayState => ({
 
 /** What the bar says when a task was stopped. */
 export const STOPPED = "Stopped";
+/** Cloud voice never listens behind a closed bar, so it goes off with the task (`Controller.closeVoice`). */
+export const STOPPED_WITH_VOICE = "Stopped. Cloud voice is off";
 
 /** A running task that was stopped says so; anything else just closes. */
 const stopped = (state: OverlayState): OverlayState =>
-  isRunning(state.phase) ? { ...toIdle(state), phase: "stopped", message: STOPPED, view: "pill", fresh: true } : toIdle(state);
+  isRunning(state.phase)
+    ? { ...toIdle(state), phase: "stopped", message: state.liveVoice.on ? STOPPED_WITH_VOICE : STOPPED, view: "pill", fresh: true }
+    : toIdle(state);
 
 /** Where a request can be typed: the prompt, or under the answer of a finished task. */
 const TAKES_REQUEST: readonly Phase[] = ["prompt", "done", "failed"];
@@ -649,7 +662,7 @@ function reduceHeard(state: OverlayState, event: Extract<AgentEvent, { type: "he
 
 function reduceTaskEvent(
   state: OverlayState,
-  event: Exclude<AgentEvent, { type: "heard" | "hands" | "live_voice" | "voice_intent" | "voice_request" | "voice_steer" | "voice_answer" | "voice_cut" | "voice_ready" | "voice_listening" | "voice_audio" | "voice_queue" | "voice_alert" }>,
+  event: Exclude<AgentEvent, { type: "heard" | "hands" | "live_voice" | "voice_intent" | "voice_request" | "voice_steer" | "voice_answer" | "voice_cut" | "voice_ready" | "voice_listening" | "voice_activity" | "voice_audio" | "voice_queue" | "voice_alert" }>,
 ): OverlayState {
   if (event.task !== state.task || !isRunning(state.phase)) return state;
   switch (event.type) {
@@ -736,6 +749,15 @@ function closeDrawer(state: OverlayState): OverlayState {
 /** What must hold after every change of phase or view. */
 const settle = (state: OverlayState): OverlayState => closeDrawer(letGoOfPicture(state));
 
+function reduceListening(state: OverlayState): OverlayState {
+  if (!state.liveVoice.on || state.sharing.kind !== "all" || state.phase === "idle") return state;
+  return { ...state, liveVoice: { ...state.liveVoice, listening: true, note: "" } };
+}
+
+function reduceActivity(state: OverlayState, { state: now, text, resumes }: Extract<AgentEvent, { type: "voice_activity" }>): OverlayState {
+  return state.liveVoice.on ? { ...state, liveVoice: { ...state.liveVoice, activity: { state: now, text, resumes } } } : state;
+}
+
 /** The whole behaviour of the overlay: what it shows after each thing that happens. */
 export function reduce(state: OverlayState, input: OverlayInput): OverlayState {
   if (isUiAction(input)) return settle(reduceUi(state, input));
@@ -746,10 +768,8 @@ export function reduce(state: OverlayState, input: OverlayInput): OverlayState {
   }
   if (input.type === "voice_alert") return state.liveVoice.on && input.text !== "" ? { ...state, voiceAlert: input.text } : state;
   if (input.type === "voice_intent") return { ...state, liveVoice: { ...state.liveVoice, note: intentNote(input) } };
-  if (input.type === "voice_listening") {
-    if (!state.liveVoice.on || state.sharing.kind !== "all" || state.phase === "idle") return state;
-    return { ...state, liveVoice: { ...state.liveVoice, listening: true, note: "" } };
-  }
+  if (input.type === "voice_listening") return reduceListening(state);
+  if (input.type === "voice_activity") return reduceActivity(state, input);
   if (input.type === "voice_ready" || input.type === "voice_audio" || input.type === "voice_cut") return state; // consumed by native audio
   // The controller sends them, as typed text or as the question's buttons would.
   if (input.type === "voice_request" || input.type === "voice_steer" || input.type === "voice_answer") return state;
@@ -780,6 +800,9 @@ function voiceNote(before: LiveVoice, event: Extract<AgentEvent, { type: "live_v
   return !event.on && !event.reason && before.note === VOICE_LOST ? before.note : event.reason;
 }
 
+/** What voice was doing stays while it is on; the next session starts without it. */
+const keptActivity = (on: boolean, { activity }: LiveVoice): Pick<LiveVoice, "activity"> => (on && activity ? { activity } : {});
+
 function reduceLiveVoice(state: OverlayState, event: Extract<AgentEvent, { type: "live_voice" }>): OverlayState {
   // What the bridge says, even in Private mode: a line that says on while Private is chosen must show it is on.
   const { on } = event;
@@ -788,7 +811,7 @@ function reduceLiveVoice(state: OverlayState, event: Extract<AgentEvent, { type:
   if (opening && !on && !event.reason) return state;
   const provider = event.voice_provider ?? opening ?? (on && state.liveVoice.on ? state.liveVoice.provider : undefined);
   const liveVoice = {
-    ...(provider ? { provider } : {}), on, listening: on && state.liveVoice.listening,
+    ...(provider ? { provider } : {}), ...keptActivity(on, state.liveVoice), on, listening: on && state.liveVoice.listening,
     connected: on && event.connected, spentUsd: event.spent_usd, note: voiceNote(state.liveVoice, event),
   };
   return { ...state, micOn: on ? false : state.micOn, liveVoice, voiceNext: on ? state.voiceNext : null };

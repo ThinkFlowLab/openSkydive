@@ -983,6 +983,19 @@ describe("the request cloud voice queued", () => {
   });
 });
 
+describe("the first microphone frame", () => {
+  const on: OverlayInput = { type: "live_voice", voice_provider: "qwen", on: true, connected: true, spent_usd: 0, reason: "" };
+  const first: OverlayInput = { type: "voice_listening" };
+
+  it("counts only while voice is on, the bar is open and every app is shared", () => {
+    expect(run([{ type: "ui/open" }, on, first]).liveVoice.listening).toBe(true);
+    expect(run([{ type: "ui/open" }, first]).liveVoice.listening).toBe(false);
+    expect(run([on, first]).liveVoice.listening).toBe(false);
+    const shared = run([{ type: "ui/open" }, on]);
+    expect(reduce({ ...shared, sharing: { kind: "unpicked" } }, first).liveVoice.listening).toBe(false);
+  });
+});
+
 describe("the voice alert", () => {
   const voiceOn: OverlayInput = { type: "live_voice", voice_provider: "qwen", on: true, connected: true, spent_usd: 0, reason: "" };
   const alert: OverlayInput = { type: "voice_alert", text: "Didn't get that request: say it again" };
