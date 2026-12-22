@@ -261,6 +261,16 @@ async def test_mac_calculator_groups_of_three(separator):
     assert (await replay(req, result.replace("131", "132")))[0] == "failed"
 
 
+async def test_mac_calculator_window_under_app_header():
+    request = "请用计算器计算 12 × 8。"
+    tree = 'App: "计算器".\nTree: full\nWindow 1: "计算器" (main, current); window=1\n'
+    display = "4 text \u200e12\u200e×\u200e8\n6 text \u200e96"
+    assert (await replay(request, tree + display))[0] == "done"
+    assert (await replay(request, tree + display.replace("96", "97")))[0] == "failed"
+    split = display.replace("\n", '\nWindow 2: "Tape"; window=2\n')
+    assert (await replay(request, tree + split))[0] == "failed"
+
+
 async def test_mac_calculator_does_not_remove_decimal_commas():
     assert (await replay(ADD, CALC + "4 text 37+48\n6 text 8,5"))[0] == "failed"
 

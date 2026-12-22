@@ -106,6 +106,11 @@ class TaskOutcome:
             self.saw_field = self.saw_box = self.saw_choice = False
         if len(text) > MAX_TEXT:
             return
+        if self.calc:
+            # An app read can put the first window heading right after Tree. Keep its body with
+            # the calculator header, but never combine display values from separate windows.
+            text = re.sub(r'(?m)^(App: "(?:计算器|Calculator)"\.\nTree: (?:full|diff)\n)Window \d+:.*; window=\d+\n',
+                          r'\1', text)
         refreshed = set()
         for part in re.split(r'(?m)(?=^(?:Window \d+[:,]|App: ))', text):
             if "Tree:" not in part:
