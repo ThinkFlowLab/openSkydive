@@ -20,6 +20,8 @@ import json
 import uuid
 import re
 
+from .request_language import LANGUAGES
+
 OWN_APP = "openskydive"
 _QUOTED = r"'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\""
 _LINE = re.compile(rf"^({_QUOTED}) (\d+) window\(s\)((?:, also (?:{_QUOTED})(?:, (?:{_QUOTED}))*)?)$")
@@ -91,7 +93,7 @@ def request_of(query: str) -> str | None:
     from .preamble import mode_preamble
     from .protocol import MODES
 
-    heads = [mode_preamble(mode) + "\n\n" for mode in MODES]
+    heads = [mode_preamble(mode, language) + "\n\n" for mode in MODES for language in (None, *LANGUAGES)]
     head = next((head for head in heads if query.startswith(head)), None)
     if head is None:  # not a request as the session sends one (Private mode's rule comes first): no look
         return None
