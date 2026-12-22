@@ -301,6 +301,10 @@ desktop agent still uses its own model and sharing settings.
   It uses `gpt-realtime-2.1` on OpenAI's Realtime WebSocket with `gpt-4o-mini-transcribe` (GPT-Live-1.2 itself is
   only on the WebRTC session API, refused on the WebSocket: the preview below). Speech goes up at 24 kHz, upsampled
   here from the 16 kHz sentence.
+- `OPENSKYDIVE_EARLY_START=1` starts a task on the first three words of a sentence, while you still speak (off by default,
+  v2 only, not with the Qwen brain). The agent gets your words as this computer's recognizer hears them. It takes steps
+  that can be corrected. A step that sends, submits, deletes, pays, presses Return or enters digits waits until you have
+  finished. If the ear decides that the sentence was no request, the task ends.
 - `OPENSKYDIVE_LIVE_MODEL` picks the model; the default is `gemini-4-live`, and the only one with known prices: another
   model is refused, since its spend could not be held to the cap.
 - Required in the app, for short commands on this machine: the `local-words` extra (`sherpa-onnx`, `numpy`) and the X-ASR

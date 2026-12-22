@@ -58,7 +58,7 @@ export class Controller {
       if (this.state.liveVoice.provider === "gpt-live" && (event.type === "voice_request" || event.type === "voice_steer")) return;
       this.apply(event);
       if (event.type === "voice_alert" && this.state.voiceAlert === event.text) this.expireVoiceAlert(event.text);
-      if (event.type === "voice_request") this.spoken(event.text, event.submit);
+      if (event.type === "voice_request") this.spoken(event.text, event.submit, event.early);
       if (event.type === "voice_steer") this.spokenSteer(event.task, event.text);
       if (event.type === "voice_answer") this.spokenAnswer(event.task, event.id, event.allow);
       // Turned on just before the overlay closed: it does not listen unseen either.
@@ -189,7 +189,7 @@ export class Controller {
    * the waiting request of another agent this starts; the start names it, or the core hears it was not taken up.
    * Only the person's own words change a running task's course; another agent's request never does.
    */
-  private submit(text: string, driven: boolean, remote?: string): void {
+  private submit(text: string, driven: boolean, remote?: string, early?: true): void {
     if (!driven && remote === undefined && takesSteering(this.state)) return this.steer(text);
     const before = this.state;
     this.apply({ type: "ui/submit", task: this.deps.newTaskId(), text, at: this.deps.clock() });
@@ -202,6 +202,7 @@ export class Controller {
     // Background goes as Act that leaves the app where it is (`agentMode`): the bridge's gate and pauses are Act's.
     if (followUp && mode !== this.agentMode) this.deps.transport.send({ type: "set_mode", ...agentMode(mode) });
     const asked = taken ? { remote } : {};
+    const more = early ? { early } : {};
     this.deps.transport.send(
       driven
         ? { type: "drive", task, text: request, ...agentMode(mode), ...asked }
@@ -213,8 +214,9 @@ export class Controller {
               previous_request: adoptedRequest(before),
               previous_summary: before.message,
               ui: [...OVERLAY_UI],
+              ...more,
             }
-          : { type: "start", task, text: request, ...agentMode(mode), ui: [...OVERLAY_UI], ...asked },
+          : { type: "start", task, text: request, ...agentMode(mode), ui: [...OVERLAY_UI], ...asked, ...more },
     );
     this.agentMode = mode;
   }
@@ -259,11 +261,11 @@ export class Controller {
   }
 
   /** A task asked for aloud: the same path as typed text, so the same mode, sharing and questions. */
-  private spoken(text: string, submit: boolean): void {
+  private spoken(text: string, submit: boolean, early?: true): void {
     if (this.closingVoice || !this.state.liveVoice.on || this.state.sharing.kind !== "all") return;
     if (isRunning(this.state.phase) || text.trim() === "") return;
     this.apply({ type: "ui/open" });
-    if (submit) this.submit(text.trim(), false);
+    if (submit) this.submit(text.trim(), false, undefined, early);
     else this.apply({ type: "ui/draft", text: text.trim() });
   }
 

@@ -229,3 +229,18 @@ class SteeringRail(AgentRail):
 
     async def after_invoke(self, ctx):
         self._steering.unbind()
+
+
+class EarlyRail(AgentRail):
+    """An answer given while the person still speaks does not end the task: the model gets the rest of their words."""
+
+    def __init__(self, speech):
+        super().__init__()
+        self._speech = speech  # () -> the sentence still being said, or None
+
+    async def after_model_call(self, ctx):
+        speech = self._speech()
+        if speech is None or getattr(getattr(ctx.inputs, "response", None), "tool_calls", None):
+            return
+        ctx.push_steering(await speech.more())
+        ctx.request_model_continue()

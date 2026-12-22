@@ -11,6 +11,7 @@ from openjiuwen.core.foundation.tool import Tool, ToolCard
 from openjiuwen.core.foundation.tool.schema import ToolOutput
 from openjiuwen.core.single_agent.rail.base import AgentRail, ToolCallInputs
 
+from .early_speech import SpokenSoFar
 from .plan_runner import Desktop, Outcome, PlanRun, PlanState, Unwatched, Watch
 from .plan_steps import TOOL, TOOL_DESCRIPTION, TOOL_SCHEMA
 from .window_frames import FrameSource
@@ -45,6 +46,30 @@ class RunPlanTool(Tool):
         self._state.ran(outcome)
         return ToolOutput(success=outcome.complete, data={"content": outcome.text},
                           error=None if outcome.complete else outcome.text)
+
+    async def stream(self, inputs, **kwargs):
+        yield await self.invoke(inputs, **kwargs)
+
+    def render_for_llm(self, output):
+        return output.data["content"]
+
+
+class ListenTool(Tool):
+    """Returns once the person who is still speaking has said more, or has finished."""
+
+    def __init__(self, speech: Callable[[], SpokenSoFar | None]):
+        super().__init__(ToolCard(
+            id="openskydive.listen", name="listen", idempotent=False,
+            description="While the person is still speaking: wait for more of their words. Returns their words so far, "
+                        "or the whole request once they have finished.",
+            input_params={"type": "object", "properties": {}, "required": []},
+            properties={"resilience": {"timeout_s": None}}))  # as long as the person speaks
+        self._speech = speech
+
+    async def invoke(self, inputs, **kwargs):
+        speech = self._speech()
+        said = "The person is not speaking. Go on with the request." if speech is None else await speech.more()
+        return ToolOutput(success=True, data={"content": said})
 
     async def stream(self, inputs, **kwargs):
         yield await self.invoke(inputs, **kwargs)
