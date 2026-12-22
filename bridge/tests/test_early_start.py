@@ -62,22 +62,26 @@ async def test_the_app_opens_while_the_person_speaks_and_the_rest_runs_after(nee
     assert "STEERING" not in str(model.requests[2]["messages"])  # told once, by the listener
 
 
-async def test_typing_waits_until_the_person_has_finished(needs_computer_use):
+SUBMIT = ("computer_use", {"title": "Submit the form", "code": 'computer.app("Calculator").click(3)'})
+
+
+async def test_typing_runs_while_the_person_speaks_and_submitting_waits(needs_computer_use):
     connection = Connection(lambda name, inputs: "Tree: full")
-    agent, model = agent_with([tool_reply(TYPE), tool_reply(LISTEN), tool_reply(TYPE), text_reply("Done.")], connection)
+    agent, model = agent_with([tool_reply(TYPE), tool_reply(SUBMIT), tool_reply(LISTEN), tool_reply(SUBMIT),
+                               text_reply("Done.")], connection)
     agent.expect_more("Add five and")
     run = asyncio.create_task(agent.run("Add five and", "e2", lambda kind, data: None, _allow))
     try:
-        await _until(lambda: len(model.requests) == 2)
-        assert ran(connection) == []
-        assert NOT_YET in str(_messages(model.requests[1]))
-        agent.steer("Add five and six.")
+        await _until(lambda: len(model.requests) == 3)
+        assert [i["title"] for _, i in connection.calls if i["title"] in ("Type the sum", "Submit the form")] == ["Type the sum"]
+        assert NOT_YET in str(_messages(model.requests[2]))
+        agent.steer("Add five and six, then submit.")
         await asyncio.wait_for(run, 5)
     finally:
         run.cancel()
         await agent.close()
         model.close()
-    assert ran(connection) == ["Type the sum"]
+    assert [i["title"] for _, i in connection.calls if i["title"] == "Submit the form"] == ["Submit the form"]
 
 
 async def test_an_answer_before_the_person_has_finished_does_not_end_the_task(needs_computer_use):

@@ -27,7 +27,7 @@ import logging
 from typing import Any
 
 from .agent_choice import AGENT_VARIABLE, CHOICE, CLASSIC, DEFAULT_CHOICES, chosen  # noqa: F401 - used by __main__ and tests
-from .early_speech import NOT_YET, SpokenSoFar, early_start, runs_early
+from .early_speech import NOT_YET, SpokenSoFar, early_start, is_final
 from .model_config import from_env
 from .voice_screen import LatestPicture
 from . import driver_patches, live_brain
@@ -328,7 +328,7 @@ class JiuwenAgent(RealAgent):
             return blocked
         if self.steered():
             return STEERED_NOTE
-        if self.speech() is not None and (risky or runs_early(title, code) is not None):
+        if self.speech() is not None and (risky or always_ask or is_final(title, code)):
             return NOT_YET
         options: dict = {name: True for name, value in
                          (("risky", risky), ("always_ask", always_ask), ("probe", probe)) if value}

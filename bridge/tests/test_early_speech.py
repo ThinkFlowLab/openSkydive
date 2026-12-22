@@ -4,7 +4,7 @@ import asyncio
 
 import pytest
 
-from openskydive_bridge.early_speech import FINISHED, SPEAKING, NOT_YET, SpokenSoFar, runs_early
+from openskydive_bridge.early_speech import FINISHED, PAUSE_S, SPEAKING, SpokenSoFar, is_final
 from openskydive_bridge.live_voice import enough_to_start
 
 
@@ -13,35 +13,30 @@ def run(coro):
 
 
 @pytest.mark.parametrize(("title", "code"), [
-    ("Open Calculator", 'app = computer.app("Calculator")\napp.read(view="both")'),
+    ("Open Calculator", 'app = computer.app("Calculator")\nobs = app.read(view="tree", full=True)\nprint(obs.text[:2000])'),
     ("List the apps", "print(computer.list_apps())"),
-    ("Read the window", "app = computer.app(3)\napp.read()"),
-    ("Scroll down", "app = computer.app(3)\napp.scroll(direction='down', pages=1)"),
-    ("Open train times", "app = computer.app(3)\napp.click(12)\napp.read()"),
-    ("Go to the inbox", "computer.app(3).click(4)"),
+    ("Scroll down", "computer.app(3).scroll('down')"),
+    ("Select Berlin", "computer.app(3).element(9).click()"),
+    ("Type the sum", 'computer.app("Calculator").type_text("129312+1231")'),
+    ("Press equals", 'computer.app("Calculator").press_key("=")'),
     ("打开火车时刻", "computer.app(3).click(4)"),
 ])
-def test_opening_reading_and_scrolling_run_while_the_person_speaks(title, code):
-    assert runs_early(title, code) is None
+def test_any_step_that_can_be_corrected_runs_while_the_person_speaks(title, code):
+    assert not is_final(title, code)
 
 
 @pytest.mark.parametrize(("title", "code"), [
-    ("Type the sum", 'computer.app("Calculator").type_text("129312")'),
-    ("Press Return", 'computer.app("Calculator").press_key("Return")'),
-    ("Select Berlin", "computer.app(3).click(9)"),
     ("Submit the form", "computer.app(3).click(9)"),
+    ("Send the mail", "computer.app(3).click(9)"),
     ("Delete the draft", "computer.app(3).click(9)"),
-    ("Open and send the mail", "computer.app(3).click(9)"),
-    ("Open two things", "app = computer.app(3)\napp.click(4)\napp.click(5)"),
-    ("Open it", "computer.click(4, 5)"),
-    ("Open it", "computer.app(3).drag((1, 2), (3, 4))"),
-    ("Open it", "f = computer.app(3).click\nf(4)"),
-    ("Open it", "for n in range(9):\n    computer.app(3).click(n)"),
-    ("Open it", "import os\nos.system('x')"),
-    ("Open it", "not python ("),
+    ("Pay now", "computer.app(3).click(9)"),
+    ("删除草稿", "computer.app(3).click(9)"),
+    ("Write the message", 'computer.app(3).press_key("Return")'),
+    ("Write the message", "computer.app(3).press_key('cmd+Enter')"),
+    ("Write the message", 'computer.app(3).type_text("hello\\n")'),
 ])
-def test_anything_else_waits_until_the_person_has_finished(title, code):
-    assert runs_early(title, code) == NOT_YET
+def test_a_final_step_waits_until_the_person_has_finished(title, code):
+    assert is_final(title, code)
 
 
 @pytest.mark.parametrize(("text", "is_enough"), [
@@ -53,32 +48,59 @@ def test_a_task_starts_early_only_on_words_that_are_no_command_and_no_filler(tex
     assert enough_to_start(text) is is_enough
 
 
-def test_the_listener_gets_new_words_and_then_the_whole_sentence():
+def test_the_listener_gets_three_new_words_at_once_and_then_the_whole_sentence():
     async def go():
         speech = SpokenSoFar("Open Calculator and")
         waiting = asyncio.create_task(speech.more())
-        await asyncio.sleep(0)
-        assert not waiting.done()
-        speech.hear("Open Calculator and calculate 5")
-        first = await waiting
+        for words in ("Open Calculator and calculate", "Open Calculator and calculate one"):
+            speech.hear(words)
+            await asyncio.sleep(0.02)
+        early = waiting.done()
+        speech.hear("Open Calculator and calculate one hundred")
+        first = await asyncio.wait_for(waiting, 0.1)
         last = asyncio.create_task(speech.more())
         await asyncio.sleep(0)
-        taken = speech.finish("Open Calculator, and calculate 5 plus 6.")
-        return first, await last, taken, speech.open
+        taken = speech.finish("Open Calculator, and calculate 100.")
+        return early, first, await last, taken, speech.open
 
-    first, last, taken, still_open = run(go())
-    assert first == SPEAKING.format(words="Open Calculator and calculate 5")
-    assert last == FINISHED.format(words="Open Calculator, and calculate 5 plus 6.")
+    early, first, last, taken, still_open = run(go())
+    assert not early
+    assert first == SPEAKING.format(words="Open Calculator and calculate one hundred")
+    assert last == FINISHED.format(words="Open Calculator, and calculate 100.")
     assert taken and not still_open
 
 
-def test_words_that_came_while_the_model_was_thinking_are_given_at_once():
+def test_one_new_word_is_given_once_the_person_pauses():
+    async def go():
+        speech = SpokenSoFar("Open Calculator and")
+        waiting = asyncio.create_task(speech.more())
+        speech.hear("Open Calculator and add")
+        await asyncio.sleep(PAUSE_S / 2)
+        early = waiting.done()
+        return early, await asyncio.wait_for(waiting, PAUSE_S)
+
+    early, said = run(go())
+    assert not early and "and add" in said
+
+
+def test_a_word_from_before_the_pause_is_given_at_once():
     async def go():
         speech = SpokenSoFar("Open Calculator and")
         speech.hear("Open Calculator and add")
-        return await speech.more()
+        await asyncio.sleep(PAUSE_S + 0.05)
+        return await asyncio.wait_for(speech.more(), 0.1)
 
     assert "and add" in run(go())
+
+
+def test_chinese_is_counted_in_characters():
+    async def go():
+        speech = SpokenSoFar("打开计算器")
+        waiting = asyncio.create_task(speech.more())
+        speech.hear("打开计算器然后计算")
+        return await asyncio.wait_for(waiting, 0.1)
+
+    assert "然后计算" in run(go())
 
 
 def test_the_same_words_again_do_not_wake_the_listener():
@@ -87,7 +109,7 @@ def test_the_same_words_again_do_not_wake_the_listener():
         waiting = asyncio.create_task(speech.more())
         speech.hear("Open Calculator and")
         speech.hear("  open calculator AND ")
-        await asyncio.sleep(0.01)
+        await asyncio.sleep(PAUSE_S + 0.05)
         done = waiting.done()
         waiting.cancel()
         return done

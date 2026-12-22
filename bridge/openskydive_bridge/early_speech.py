@@ -1,40 +1,50 @@
-"""Acting while the person still speaks: their words so far, and what may run before they have finished.
+"""Acting while the person still speaks: their words so far, and which steps wait until they have finished.
 
-A task can start on the first words of a sentence. Until the sentence ends, the agent may open and switch apps, open a
-page, read and scroll, and nothing else. This rule only refuses: every call it lets through is still asked about by the
-bridge's Authorizer like any other.
+A task can start on the first words of a sentence. Until the sentence ends the agent may do anything it can correct
+later. A final step (one the gate would ask about, or a press of Return) waits. This rule only refuses: every call it
+lets through is still asked about by the bridge's Authorizer like any other.
 """
 
-import ast
 import asyncio
 import re
+import time
 from typing import Mapping
 
-from .gate import risky_words
+from .gate import needs_confirmation
 
 EARLY_VARIABLE = "OPENSKYDIVE_EARLY_START"
-SPEAKING = ("The person is still speaking. Their words so far: \"{words}\". Do a first step now only if these words "
-            "already make it certain; otherwise call listen again.")
+NEW_WORDS = 3  # this many new words are passed on at once,
+PAUSE_S = 0.6  # and fewer once the person has said nothing more for this long
+_HOW = ("Do the next useful step as soon as you can tell what it is; you can correct it when more words come. If "
+        "nothing useful can be done yet, call listen.")
+SPEAKING = "The person is still speaking. Their words so far: \"{words}\". " + _HOW
 FINISHED = "The person has finished speaking. The whole request: \"{words}\". Do all of it, then answer."
-NOT_YET = ("Not run: the person is still speaking. Until they finish you may only open or switch apps, open a page "
-           "(one click, titled \"Open ...\"), read and scroll. Call listen for the rest of the request.")
-STARTED = ("[STARTED EARLY] The person is still speaking, and these are only their first words. If they already make a "
-           "first step certain, such as opening an app or a page, do that step now. Otherwise call listen, which "
-           "returns when more words come. Do nothing if they are not asking for something on this computer, or if "
-           "they ask you not to do it. Never finish before listen says that the person has finished.\n\n")
-_OPENS = re.compile(r"^\s*(?:(?:open|show|go to|switch to|view|browse|visit|bring up)\b|打开|显示|进入|切换到|查看|浏览)", re.I)
-_LOOKS = frozenset({"read", "scroll"})
-_PLAIN = (ast.Module, ast.Expr, ast.Assign, ast.Call, ast.Attribute, ast.Name, ast.Constant, ast.keyword, ast.UnaryOp,
-          ast.USub, ast.List, ast.Tuple, ast.Load, ast.Store)
+NOT_YET = ("Not run: the person is still speaking, and a step that sends, submits, deletes, pays or presses Return "
+           "waits until they finish. Do another useful step, or call listen.")
+STARTED = ("[STARTED EARLY] The person is still speaking, and these are only their first words. " + _HOW + " Do nothing "
+           "if they are not asking for something on this computer, or if they ask you not to do it. Never finish "
+           "before listen says that the person has finished.\n\n")
+_CJK = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
+_RETURN = re.compile(r"press_key\([^)]*\b(?:return|enter)\b|type_text\([^)]*\\n", re.I)
+
+
+def early_start(env: Mapping[str, str]) -> bool:
+    """Whether a spoken task starts on its first words; off unless the variable says 1."""
+    return (env.get(EARLY_VARIABLE) or "").strip() == "1"
+
+
+def is_final(title: str, code: str) -> bool:
+    """Whether this step waits for the end of the sentence. Return counts: in many apps it sends what was typed."""
+    return needs_confirmation(title, code) or bool(_RETURN.search(code))
 
 
 def _plain(text: str) -> str:
     return " ".join(text.casefold().split())
 
 
-def early_start(env: Mapping[str, str]) -> bool:
-    """Whether a spoken task starts on its first words; off unless the variable says 1."""
-    return (env.get(EARLY_VARIABLE) or "").strip() == "1"
+def _length(text: str) -> int:
+    """Words, with each Chinese, Japanese or Korean character counted as one."""
+    return len(_CJK.findall(text)) + len(_CJK.sub(" ", text).split())
 
 
 class SpokenSoFar:
@@ -44,12 +54,13 @@ class SpokenSoFar:
         self.words = words
         self.open = True
         self._told = _plain(words)
+        self._heard_at = time.monotonic()
         self._changed = asyncio.Event()
         self._listeners = 0
 
     def hear(self, words: str) -> None:
         if self.open and _plain(words) != _plain(self.words):
-            self.words = words
+            self.words, self._heard_at = words, time.monotonic()
             self._changed.set()
 
     def finish(self, words: str) -> bool:
@@ -58,56 +69,26 @@ class SpokenSoFar:
         self._changed.set()
         return self._listeners > 0
 
+    def _wait_s(self) -> float | None:
+        """How much longer the listener waits for more words; None: until some come."""
+        words = _plain(self.words)
+        if words == self._told:
+            return None
+        if _length(words) - _length(self._told) >= NEW_WORDS:
+            return 0.0
+        return max(0.0, self._heard_at + PAUSE_S - time.monotonic())
+
     async def more(self) -> str:
-        """Waits for words the agent has not been told, or for the end of the sentence."""
+        """Waits for a few words the agent has not been told, a pause after fewer, or the end of the sentence."""
         self._listeners += 1
         try:
-            while self.open and _plain(self.words) == self._told:
+            while self.open and (wait := self._wait_s()) != 0.0:
                 self._changed.clear()
-                await self._changed.wait()
+                try:
+                    await asyncio.wait_for(self._changed.wait(), wait)
+                except TimeoutError:
+                    break
         finally:
             self._listeners -= 1
         self._told = _plain(self.words)
         return (SPEAKING if self.open else FINISHED).format(words=self.words)
-
-
-def _is_app(node: ast.AST, apps: set[str]) -> bool:
-    match node:
-        case ast.Name(id=name):
-            return name in apps
-        case ast.Call(func=ast.Attribute(value=ast.Name(id="computer"), attr="app"), args=[ast.Constant()], keywords=[]):
-            return True
-    return False
-
-
-def _clicks(call: ast.Call, apps: set[str]) -> int | None:
-    """How many clicks this call makes, or None when it is not one of the calls allowed early."""
-    match call.func:
-        case ast.Name(id="print"):
-            return 0
-        case ast.Attribute(value=ast.Name(id="computer"), attr="list_apps"):
-            return 0
-        case ast.Attribute(attr=method, value=target) if _is_app(target, apps):
-            return 0 if method in _LOOKS else 1 if method == "click" else None
-    return 0 if _is_app(call, apps) else None
-
-
-def runs_early(title: str, code: str) -> str | None:
-    """Why this call has to wait until the person has finished, or None when it may run now."""
-    try:
-        nodes = list(ast.walk(ast.parse(code)))
-    except SyntaxError:
-        return NOT_YET
-    if not all(isinstance(node, _PLAIN) for node in nodes):
-        return NOT_YET
-    apps = {target.id for node in nodes if isinstance(node, ast.Assign) and _is_app(node.value, set())
-            for target in node.targets if isinstance(target, ast.Name)}
-    calls = [node for node in nodes if isinstance(node, ast.Call)]
-    called = {id(call.func) for call in calls}
-    clicks = [_clicks(call, apps) for call in calls]
-    if None in clicks or any(isinstance(node, ast.Attribute) and id(node) not in called for node in nodes):
-        return NOT_YET
-    clicked = sum(n for n in clicks if n is not None)
-    if clicked and (clicked > 1 or not _OPENS.match(title) or risky_words(title)):
-        return NOT_YET
-    return None
