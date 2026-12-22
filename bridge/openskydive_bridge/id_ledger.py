@@ -77,6 +77,17 @@ class IdLedger:
     _planned: Planned | None = None
     _notice_due: bool = False
     _last_app: str | None = None  # the app of the last whole read given to the model, as its header names it
+    _alias: dict = field(default_factory=dict)  # ("s", a name of an app) -> ("s", the name it is listed under)
+
+    def know_apps(self, apps) -> None:
+        """The apps running at a task's start, as (name, windows, other names) (first_look.running_apps): any of an
+        app's names then keys the same app, so a read through one name and a click through another agree. A name
+        two apps share joins neither."""
+        owners: dict = {}
+        for name, _windows, *others in apps:
+            for alias in {name, *(others[0] if others else ())}:
+                owners.setdefault(("s", alias.strip().lower()), set()).add(("s", name.strip().lower()))
+        self._alias = {alias: next(iter(apps_)) for alias, apps_ in owners.items() if len(apps_) == 1}
 
     def read_again(self) -> str | None:
         """The app to read again before the next model call: the one the model last had a whole read of, when the
@@ -101,6 +112,7 @@ class IdLedger:
 
     def _same(self, keys: set) -> set:
         """The keys and the other keys of the same app: its number and its name, where the name is of one app."""
+        keys = set(keys) | {self._alias.get(key, key) for key in keys}  # any name of a listed app: the listed one
         out = set(keys)
         for key in keys:
             name = self._names.get(key, key)
