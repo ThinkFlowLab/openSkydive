@@ -132,3 +132,23 @@ def test_a_resume_or_an_exit_begun_over_the_apps_own_audio_decides_nothing():
     assert decide(said("resume", "继续"), over)[0] == DEFAULT
     assert decide(said("stop", "退出"), over)[0] == PAUSE
     assert decide(said("pause", "停"), State(running=True, over_playback=True))[0] == PAUSE
+
+
+# Re-review S-2 (2026-12-22): what this computer heard must agree for an answer and an exit too, as for a resume (#289).
+@pytest.mark.parametrize("local, cloud", [("不可以", "可以"), ("可以吗", "可以"), ("先别允许", "允许")])
+def test_an_answer_this_computer_heard_otherwise_answers_nothing(local, cloud):
+    assert decide(said("answer", cloud, answer="allow", local=local), CARD)[0] == DEFAULT
+
+
+def test_an_answer_this_computer_heard_less_of_still_answers():
+    assert decide(said("answer", "可以", answer="allow", local="可"), CARD)[0] == ANSWER
+
+
+def test_an_exit_this_computer_heard_otherwise_only_holds():
+    assert decide(said("stop", "退出", local="先别退出"), VOICE_PAUSED)[0] == PAUSE
+    assert decide(said("stop", "退出", local="退出"), VOICE_PAUSED)[0] == EXIT
+
+
+@pytest.mark.parametrize("words", ["¿Puedo?", "موافق؟", "可以吗？", "ok﹖"])
+def test_a_question_in_any_script_answers_no_card(words):
+    assert decide(said("answer", words, answer="allow"), CARD)[0] == DEFAULT

@@ -51,6 +51,7 @@ def hold(text: str) -> bool:
 NO_CALL, NOT_GROUNDED, NO_CARD, CANNOT_RESUME, NOT_PAUSED, NO_TASK = (
     "no_call", "not_grounded", "no_card", "not_voice_paused", "not_paused", "no_task")
 OVER_PLAYBACK = "over_playback"  # begun while the app played audio: no answer, no approval
+LOCAL_DIFFERS = "local_differs"  # this computer heard more, or a question: the cloud transcript does not cover it
 
 
 @dataclass(frozen=True)
@@ -81,6 +82,7 @@ class Heard:
     needs_which: bool = False
     no_speech: bool = False  # the ear's positive word of no speech (``progress`` "no_speech")
     unsent_noise: bool = False  # short, and its audio never left this machine
+    local: str = ""  # what this computer's spotter heard of it, if anything
 
 
 def _plain(text: str) -> str:
@@ -99,7 +101,12 @@ def whole(evidence: str, transcript: str) -> bool:
     what an answer to a card, a resume and an exit rest on (the user's decision, 2026-12-22, "改成整句检查"). Part of
     a sentence is no answer: "不可以" quoted as "可以", "先不要继续" as "继续"."""
     quoted = _plain(evidence)
-    return bool(quoted) and quoted == _plain(transcript) and not any(q in transcript for q in "?？")
+    return bool(quoted) and quoted == _plain(transcript) and not _asks(transcript)
+
+
+def _asks(text: str) -> bool:
+    """A question mark, in any script (NFKC folds the full-width one)."""
+    return any(q in unicodedata.normalize("NFKC", text) for q in "?؟¿")
 
 
 def decide(heard: Heard, state: State) -> tuple[str, str]:
@@ -112,7 +119,11 @@ def decide(heard: Heard, state: State) -> tuple[str, str]:
             return RELEASE, ""
         return (DEFAULT, NO_CALL) if state.running else (NOTHING, NO_CALL)
     proven = said and grounded(heard.evidence, heard.transcript)
-    meant = said and whole(heard.evidence, heard.transcript)  # an answer, a resume, an exit
+    # An answer, a resume, an exit: the whole sentence, no question, and what this computer heard (if anything)
+    # within it: "不可以" heard here, "可以" in the cloud, is no answer (#289, re-review S-2). Less ("CONTINU") is fine.
+    agrees = not heard.local.strip() or (grounded(heard.local, heard.transcript) and not _asks(heard.local))
+    meant = said and whole(heard.evidence, heard.transcript) and agrees
+    unmeant = NOT_GROUNDED if agrees else LOCAL_DIFFERS
     if kind == "pause":
         return (PAUSE, "") if state.running else (NOTHING, NO_TASK)
     if kind == "stop":  # a pause; the task ends only on an exit said while it is paused
@@ -139,7 +150,7 @@ def decide(heard: Heard, state: State) -> tuple[str, str]:
         if not state.card:
             return (DEFAULT, NO_CARD) if state.running else (NOTHING, NO_CARD)
         if not meant or heard.answer not in ("allow", "deny"):
-            return DEFAULT, NOT_GROUNDED
+            return DEFAULT, unmeant
         return ANSWER, ""
     if kind == "resume":
         if state.over_playback:  # no decision over the app's own audio: say it after it ends
@@ -147,9 +158,9 @@ def decide(heard: Heard, state: State) -> tuple[str, str]:
         if state.other_paused:
             return DEFAULT, CANNOT_RESUME
         if state.voice_paused or state.hands_paused:
-            return (RESUME, "") if meant else (DEFAULT, NOT_GROUNDED)
+            return (RESUME, "") if meant else (DEFAULT, unmeant)
         if state.running:
-            return (RELEASE, "") if meant else (DEFAULT, NOT_GROUNDED)
+            return (RELEASE, "") if meant else (DEFAULT, unmeant)
         return NOTHING, NOT_PAUSED
     if kind == "cancel_queued":
         return (CANCEL_QUEUED, "") if state.queued and proven else (NOTHING, "nothing_queued")

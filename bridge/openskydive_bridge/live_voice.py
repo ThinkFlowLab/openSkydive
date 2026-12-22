@@ -1937,7 +1937,8 @@ class LiveVoice:
             return
         evidence = str(ear.get("evidence") or "") if ear is not None else ""
         kind = str(ear.get("answer") or "") if ear is not None else ""
-        action, reason = vd.decide(vd.Heard(kind=ANSWER, evidence=evidence, transcript=heard, answer=kind or None),
+        action, reason = vd.decide(vd.Heard(kind=ANSWER, evidence=evidence, transcript=heard, answer=kind or None,
+                                            local=turn.local_words),
                                    self._state(turn))
         done, note = False, ANSWER_AGAIN if turn.question and self._hands.question() is not None else "no question is open"
         if action == vd.ANSWER:
@@ -1991,7 +1992,8 @@ class LiveVoice:
         kind = str((ear or {}).get("kind") or event.name)
         # A call of the tools before ``intent`` quotes no words: it may hold, never go on or end the task.
         evidence = str(ear.get("evidence") or "") if ear is not None else ""
-        action, reason = vd.decide(vd.Heard(kind=kind, evidence=evidence, transcript=heard), self._state(turn))
+        action, reason = vd.decide(vd.Heard(kind=kind, evidence=evidence, transcript=heard, local=turn.local_words),
+                                   self._state(turn))
         h = self._hands
         if action == vd.NOTHING and kind in (PAUSE, STOP) and not h.running():
             self._drop_waiting()  # said before a request's task began: it begins held, and what waits behind it goes
@@ -2011,8 +2013,7 @@ class LiveVoice:
             self._alert(note)
             await self._did(turn, RESUME, False, heard, note, kind=kind)
             await self._answer(event, f"not done: {note}")
-        elif action == vd.RESUME and turn.local_words.strip() and (
-                not vd.grounded(turn.local_words, heard) or any(q in turn.local_words for q in "?？")):
+        elif kind == RESUME and reason == vd.LOCAL_DIFFERS:
             # This machine heard more, or a question ("不要继续", "可以继续吗" where the cloud heard "继续"): the cloud
             # transcript does not cover it, so it is not settled and stays paused (#289). Less ("CONTINU") is fine.
             self._alert(HELD_NOT_CAUGHT)

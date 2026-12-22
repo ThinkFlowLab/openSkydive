@@ -62,3 +62,18 @@ async def test_a_card_check_hook_is_off_by_default_and_can_refuse():
     await app.backend.says(answer(True, "可以"), LiveEvent("turn_done"))
     assert not app.of("voice_answer") and app.session._open_question() is not None
     await app.session.close()
+
+
+@pytest.mark.parametrize("local", ["不可以", "可以吗", "先别允许"])
+async def test_an_answer_this_computer_heard_otherwise_answers_nothing(local):
+    # Re-review S-2 (2026-12-22): this computer heard more, or a question, than the cloud transcript "可以".
+    from .test_local_words import FakeSpotter
+    app = await asking()
+    try:
+        app.live._spotter = FakeSpotter(local)
+        await app.speak("可以")
+        await app.backend.says(answer(True, "可以"), LiveEvent("turn_done"))
+        assert not app.of("voice_answer")
+        assert app.session._open_question() is not None
+    finally:
+        await app.session.close()
