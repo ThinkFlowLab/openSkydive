@@ -57,6 +57,7 @@ async function startBar(): Promise<void> {
   const sync = tauri ? createShellSync(tauriShell) : () => {};
   let controller: Controller | null = null;
   const platform = tauri ? ((await tauriShell.invoke("platform")) as string) : "";
+  document.documentElement.dataset["platform"] = platform;
   // "My language" in Settings, read again when Settings change: listening starts in the language picked then.
   let language = settings?.language;
   const locale = (): string => speechLocale(language, navigator.language);

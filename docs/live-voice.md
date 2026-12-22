@@ -45,7 +45,7 @@ on Windows.
 4. Check that **Settings → Privacy and safety → Approve confirmations by voice** is on (the default).
    Say “confirm”, “yes” or “确认” to approve a step, or “no” or “不要” to decline. “Okay” and “好的” leave
    the card open. In a shared space, turn voice approvals off to require a click. Voice cannot identify speakers.
-5. Open the panel (⌥Space, or Ctrl+Shift+Space on Windows) and choose **Act** (⌘1 / Ctrl+1).
+5. Open the panel (⌥Space, or Alt+Space on Windows) and choose **Act** (⌘1 / Ctrl+1).
 6. Click **Voice** and choose the ear in the list (**Gemini**, **GPT Realtime**, **OpenRouter** or **Qwen**). Beside it are two
    optional boxes, both off by default:
    - **Show the task's window**: while a task runs, each sentence you say goes to the ear with one small picture of
@@ -242,7 +242,7 @@ answers without a gap can still confuse playback.
    where it is and your mouse and keyboard don't pause it, except during a step that takes them over (asked
    first). See [Modes](using.md#modes) and
    [Shortcuts](using.md#shortcuts).
-5. **Turn Cloud voice on.** Open the panel (⌥Space on macOS, Ctrl+Shift+Space elsewhere) before you start a task.
+5. **Turn Cloud voice on.** Open the panel (⌥Space on macOS, Alt+Space on Windows, Ctrl+Shift+Space on Linux) before you start a task.
    Click **Voice**, pick the ear in the list, click **Turn on cloud voice**, allow microphone access the first time,
    and wait about a second while the local models load. If something is missing (a model or the key), the panel
    says what and cloud voice stays off.

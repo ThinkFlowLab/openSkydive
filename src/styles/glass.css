@@ -21,7 +21,7 @@ body {
   -webkit-user-select: none;
 }
 
-/* The material. In the app the window behind it is native vibrancy; the tint keeps text legible on white. */
+/* The material. In the app the window behind it is native: vibrancy on macOS, src-tauri/src/glass.rs on Windows; the tint keeps text legible on white. */
 .glass {
   background:
     linear-gradient(180deg, rgba(255, 255, 255, 0.2), rgba(255, 255, 255, 0.04) 46%, rgba(255, 255, 255, 0.09)),
@@ -340,9 +340,10 @@ body {
 /* The question needs the room more than words typed meanwhile. */
 [data-phase="confirm"] .field { max-height: 64px; }
 
-/* Long key names, as "Ctrl+Shift+1", put the buttons on a second line inside the panel. */
-.tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
-.tools-end { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+/* Always one line: "Ctrl+1" is wider than "⌘1", so off a Mac the mode buttons sit closer (below), and a longer key of
+   the person's own is cut short in its cap. No button moves to a second line. */
+.tools { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.tools-end { display: flex; align-items: center; gap: 8px; margin-left: auto; flex: none; }
 /* Wide enough for each of its words, so no button beside it moves when the mode changes. */
 .run { width: 78px; padding: 0; }
 
@@ -354,12 +355,15 @@ body {
 .voice-note { margin: 0; padding: 0 10px; font-size: 13px; color: var(--meta); }
 .modes {
   display: flex;
+  min-width: 0;
   background: rgba(0, 0, 0, 0.16);
   border-radius: 14px;
   padding: 3px;
-  width: max-content;
 }
 .segment {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
   font: inherit;
   font-size: 12px;
   font-weight: 500;
@@ -371,6 +375,9 @@ body {
   border-radius: 11px;
   white-space: nowrap;
 }
+.segment .key-hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+[data-platform="windows"] .segment, [data-platform="linux"] .segment { padding: 0 6px; }
+[data-platform="windows"] .segment .key-hint, [data-platform="linux"] .segment .key-hint { margin-left: 4px; padding: 0 4px; }
 .segment:disabled:not([aria-pressed="true"]) { opacity: 0.45; }
 .segment[aria-pressed="true"] { background: rgba(255, 255, 255, 0.2); color: var(--text); }
 

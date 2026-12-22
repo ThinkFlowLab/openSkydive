@@ -1121,16 +1121,12 @@ fn show_settings(app: &AppHandle, pane: &str) {
         .map(|w| w.set_focus());
 }
 
-/// Native glass behind the bar: vibrancy on macOS. Windows draws the CSS tint alone for now.
-/// The glass is square here; `round_corners` clips the whole window, anti-aliased.
+/// Native glass behind the bar: vibrancy on macOS. It is square here; `round_corners` clips the whole window,
+/// anti-aliased. On Windows `round_corners` draws the glass itself (glass.rs).
+#[cfg(target_os = "macos")]
 fn glass_effect() -> tauri::utils::config::WindowEffectsConfig {
     use tauri::window::{Effect, EffectState, EffectsBuilder};
-    let effect = if cfg!(target_os = "macos") {
-        Effect::HudWindow
-    } else {
-        Effect::Acrylic
-    };
-    EffectsBuilder::new().effect(effect).state(EffectState::Active).build()
+    EffectsBuilder::new().effect(Effect::HudWindow).state(EffectState::Active).build()
 }
 
 /// Built once and kept: on Linux the menu must outlive the call that opens it.
@@ -1168,8 +1164,9 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
         // Kept out of screen captures, so the agent never sees the overlay in its screenshots.
         .content_protected(hidden_from_capture())
         .accept_first_mouse(true)
-        .inner_size(600.0, 92.0)
-        .effects(glass_effect());
+        .inner_size(600.0, 92.0);
+    #[cfg(target_os = "macos")]
+    let bar = bar.effects(glass_effect());
     // On Linux a window that is not resizable stays at least 200 pixels tall (GTK), as the edge ring's strips did:
     // the bar's pill (48 px while a task acts) kept a 200 px window, and its clear lower part lay over the window
     // being worked on, so the screen stream counted that window as covered. The bar has no frame to drag it larger.
@@ -1403,8 +1400,8 @@ fn above_the_dock(window: &Window) {
 fn above_the_dock(_window: &Window) {}
 
 /// Matches `--radius` in glass.css, so the window's edge and the CSS border share one curve.
-#[cfg(target_os = "macos")]
-const BAR_RADIUS: f64 = 24.0;
+#[cfg(any(windows, target_os = "macos"))]
+pub(crate) const BAR_RADIUS: f64 = 24.0;
 
 /// Rounds the bar by clipping its content view's layer, which Core Animation anti-aliases at any scale.
 #[cfg(target_os = "macos")]
@@ -1437,7 +1434,10 @@ unsafe fn clip_view(view: *mut objc2::runtime::AnyObject) {
     let _: () = objc2::msg_send![layer, setMasksToBounds: true];
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+use crate::glass::round_corners;
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn round_corners(_window: &WebviewWindow) {}
 
 /// As `.mascot` in glass.css: the picture and its shadow, no larger, since the window takes clicks everywhere it covers.
@@ -1706,7 +1706,9 @@ fn bind_shortcuts(app: &AppHandle, settings: &Settings) {
     let mut bound = core.bound.lock().unwrap();
     bound.clear();
     let resolved = shortcuts::resolve(Platform::current(), &settings.shortcuts);
-    for (action, keys) in shortcuts::global_bindings(&resolved) {
+    let second = shortcuts::second_open_key(Platform::current(), &resolved);
+    let second = second.map(|keys| ("toggle".to_string(), keys.to_string()));
+    for (action, keys) in shortcuts::global_bindings(&resolved).into_iter().chain(second) {
         match keys.parse::<Shortcut>() {
             Ok(shortcut) if registry.register(shortcut).is_ok() => {
                 bound.insert(shortcut.id(), action);

@@ -63,7 +63,7 @@ with the `openSkydive-Windows-setup.exe` line in `SHA256SUMS`. The comparison ig
 
 [Update](docs/install.md#updates) · [All releases](https://github.com/ThinkFlowLab/openSkydive/releases) · [Build the installers yourself](docs/building.md)
 
-openSkydive is a small glass overlay at the top of your screen. Press **⌥Space** (Windows and Linux: **Ctrl+Shift+Space**),
+openSkydive is a small glass overlay at the top of your screen. Press **⌥Space** (Windows: **Alt+Space**, Linux: **Ctrl+Shift+Space**),
 say or type a task, and an agent clicks and types through your apps to do it. The pill shows each step as it
 happens. **Esc Esc** stops it at any time.
 
@@ -190,7 +190,7 @@ larger than in the app so it stays readable.
 1. [Install openSkydive](#download) and open it. Skip permissions with **Not now**. On the model screen,
    choose **Use Demo → Start**. If setup is complete, choose **Settings → Models → Use Demo**.
    This replaces the selected model, so note its name if you want to switch back later.
-2. Press **⌥Space** on macOS or **Ctrl+Shift+Space** on Windows and Linux. You can also choose
+2. Press **⌥Space** on macOS, **Alt+Space** on Windows or **Ctrl+Shift+Space** on Linux. You can also choose
    **Open openSkydive** from the menu bar or system tray.
 3. Type anything and press **Run**. Demo plays four scripted export steps without calling a model or
    clicking in your apps. Run it again and press **Esc twice** to stop it.
