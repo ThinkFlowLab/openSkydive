@@ -45,7 +45,7 @@ on Windows.
 4. Check that **Settings → Privacy and safety → Approve confirmations by voice** is on (the default).
    Say “confirm”, “yes” or “确认” to approve a step, or “no” or “不要” to decline. “Okay” and “好的” leave
    the card open. In a shared space, turn voice approvals off to require a click. Voice cannot identify speakers.
-5. Open the panel (⌥Space, or Ctrl+Shift+Space on Windows) and choose **Act** (⌘1 / Ctrl+1).
+5. Open the panel (⌥Space, or Alt+Space on Windows) and choose **Act** (⌘1 / Ctrl+1).
 6. Click **Voice** and choose the ear in the list (**Gemini**, **GPT Realtime**, **OpenRouter** or **Qwen**). Beside it are two
    optional boxes, both off by default:
    - **Show the task's window**: while a task runs, each sentence you say goes to the ear with one small picture of
@@ -234,7 +234,7 @@ answers without a gap can still confuse playback.
    It is separate from the ear: the ear hears you, and the desktop task model does the work. Under
    **How tasks run**, **Cloud model** (the default; **Your model** for a local or custom server) uses the model you
    entered. **Streaming** (experimental) uses one Gemini Live session to hear you and to act: it is faster, but it may
-   get steps wrong, or say that a step is done when it is not. It is not available on Linux yet. It needs a Gemini API key, and shares one session with your voice only when the ear is **Gemini**.
+   get steps wrong, or say that a step is done when it is not. On Windows, setup offers it too. It is not available on Linux yet. It needs a Gemini API key, and shares one session with your voice only when the ear is **Gemini**.
    **Qwen Omni (realtime)**, under **Another realtime model**, needs the DashScope variables above. A change applies
    from the next task, and turns Cloud voice off: turn it on again in the panel.
 4. **Choose the mode** in the panel: **Act** (⌘1 / Ctrl+1) or **Background** (⌘2 / Ctrl+2). In Act, the app a task
@@ -242,7 +242,7 @@ answers without a gap can still confuse playback.
    where it is and your mouse and keyboard don't pause it, except during a step that takes them over (asked
    first). See [Modes](using.md#modes) and
    [Shortcuts](using.md#shortcuts).
-5. **Turn Cloud voice on.** Open the panel (⌥Space on macOS, Ctrl+Shift+Space elsewhere) before you start a task.
+5. **Turn Cloud voice on.** Open the panel (⌥Space on macOS, Alt+Space on Windows, Ctrl+Shift+Space on Linux) before you start a task.
    Click **Voice**, pick the ear in the list, click **Turn on cloud voice**, allow microphone access the first time,
    and wait about a second while the local models load. If something is missing (a model or the key), the panel
    says what and cloud voice stays off.

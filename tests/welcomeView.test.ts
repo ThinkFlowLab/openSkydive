@@ -13,6 +13,11 @@ const ALL: Permissions = { accessibility: true, screen: true };
 class FakeApi implements WelcomeApi {
   voice: FakeVoiceSetup | null = null;
   dictation = true;
+  streaming: WelcomeApi["streaming"] = null;
+  /** The variables set in the environment, as the app knows them, and as they are set now. */
+  inEnvironment = new Set<string>();
+  setNow: string[] = [];
+  recheckKeys = async (): Promise<void> => void (this.inEnvironment = new Set(this.setNow));
   granted: Permissions = { ...NONE };
   inUse: ModelRef = { provider: "openrouter", model: "anthropic/claude-haiku-5.5" };
   keyFound = false;
@@ -36,7 +41,8 @@ class FakeApi implements WelcomeApi {
   choice = async (): Promise<ModelChoice> => ({ model: this.inUse, customAddress: this.customAddress });
   keyStatus = async (provider: string): Promise<KeyStatus> => {
     const variable = PROVIDER_LIST.find((listed) => listed.id === provider)?.keyVariable ?? null;
-    return { variable, found: variable === null || this.keyFound, addressFound: false };
+    const source = variable === null ? null : this.inEnvironment.has(variable) ? "environment" : this.keyFound ? "keychain" : null;
+    return { variable, found: variable === null || source !== null, source, addressFound: false };
   };
   storeKey = async (variable: string, key: string): Promise<void> => {
     this.stored.push([variable, key]);
@@ -357,6 +363,160 @@ describe("welcome", () => {
   });
 });
 
+describe.each(["windows", "linux"] as const)("setup on %s", (platform) => {
+  const state = (provider: string): string =>
+    root.querySelector(`input[name=provider][value=${provider}]`)?.closest("label")?.querySelector(".hint")?.textContent ?? "";
+  const pick = async (provider: string): Promise<void> => {
+    root.querySelector<HTMLInputElement>(`input[name=provider][value=${provider}]`)!.click();
+    await flush();
+  };
+  const key = (): HTMLInputElement => root.querySelector("input[type=password]") as HTMLInputElement;
+  beforeEach(() => (api.platform = () => platform as "windows"));
+
+  it("shows the model page and the instructions even when the key is found", async () => {
+    api.keyFound = true;
+    await start();
+    expect(title()).toBe("Choose your model");
+    await click("Save and continue");
+    expect(title()).toBe("How it works");
+    expect(api.stored).toEqual([]);
+    expect(root.textContent).toContain("twice to stop it");
+  });
+
+  it("says where each key was found, and never asks for permissions", async () => {
+    api.permissions = async () => Promise.reject(new Error("asked"));
+    api.inEnvironment.add("OPENAI_API_KEY");
+    await start();
+    expect([state("openai"), state("anthropic"), state("ollama"), state("custom")]).toEqual([
+      "From OPENAI_API_KEY", "No key", "No key needed", "Your own server",
+    ]);
+    api.keyFound = true;
+    await start();
+    expect([state("openai"), state("anthropic")]).toEqual(["From OPENAI_API_KEY", "Saved key"]);
+  });
+
+  it("replaces a saved key, and takes none where a variable would win over it", async () => {
+    api.keyFound = true;
+    api.inEnvironment.add("OPENAI_API_KEY");
+    await start();
+    await pick("openai");
+    expect([key().disabled, key().placeholder]).toEqual([true, "Using OPENAI_API_KEY"]);
+    await pick("openrouter");
+    expect(key().disabled).toBe(false);
+    key().value = "sk-new";
+    await click("Save and continue");
+    expect(api.stored).toEqual([["OPENROUTER_API_KEY", "sk-new"]]);
+  });
+
+  it("unfolds the other providers when one of them has its key", async () => {
+    await start();
+    const others = (): boolean => (root.querySelector("details") as HTMLDetailsElement).open;
+    expect(others()).toBe(false);
+    api.inEnvironment.add("GEMINI_API_KEY");
+    await start();
+    expect(others()).toBe(true);
+  });
+
+  it("finds a variable that was set while the app runs, and keeps the typed model", async () => {
+    await start();
+    const model = root.querySelector<HTMLInputElement>("input[type=text]:not([hidden])")!;
+    expect(state("openrouter")).toBe("No key");
+    const typed = [...root.querySelectorAll("label")].find((label) => label.textContent === "Model")!.querySelector("input")!;
+    typed.value = "typed/model";
+    api.setNow = ["OPENROUTER_API_KEY"];
+    await click("Check again");
+    await flush();
+    expect(model.isConnected).toBe(true);
+    expect([state("openrouter"), key().disabled, typed.value]).toEqual(["From OPENROUTER_API_KEY", true, "typed/model"]);
+    await click("Not now");
+    expect(title()).toBe("How it works");
+  });
+
+  it("keeps the list when the variables cannot be read again", async () => {
+    api.recheckKeys = async () => Promise.reject(new Error("no answer"));
+    await start();
+    await click("Check again");
+    await flush();
+    expect([state("openrouter"), button("Check again").disabled]).toEqual(["No key", false]);
+  });
+
+  it("names a missing model, and goes back to it", async () => {
+    await start();
+    await click("Not now");
+    expect(title()).toBe("Almost set");
+    expect(root.textContent).toContain("Setup and keys");
+    expect(root.textContent).toContain("until it has a model");
+    await click("Back");
+    expect(title()).toBe("Choose your model");
+  });
+
+  it("offers a real model again after Demo", async () => {
+    api.inUse = DEMO_MODEL;
+    await start();
+    expect(title()).toBe("Choose your model");
+    await click("Not now");
+    expect(root.textContent).toContain("Demo is on");
+  });
+
+  it("says that Linux has no Cloud voice, and only there", async () => {
+    api.keyFound = true;
+    api.voice = platform === "linux" ? null : new FakeVoiceSetup();
+    await start();
+    await click("Not now");
+    if (platform === "windows") await click("Not now");
+    expect(root.textContent?.includes("not available on Linux")).toBe(platform === "linux");
+  });
+});
+
+describe("Streaming on the voice step", () => {
+  let voice: FakeVoiceSetup;
+  let kept: [string, boolean][];
+  const pick = async (value: string): Promise<void> => {
+    (root.querySelector(`input[value=${value}]`) as HTMLInputElement).click();
+    await flush();
+  };
+  const open = async (on = false): Promise<void> => {
+    api.streaming = { chosen: async () => on, choose: async (source, now) => void kept.push([source, now]) };
+    await start();
+    await click("Not now");
+  };
+  beforeEach(() => {
+    kept = [];
+    api.platform = () => "windows";
+    api.keyFound = true;
+    voice = api.voice = new FakeVoiceSetup();
+    voice.missing = { missingBytes: 0, problem: null };
+  });
+
+  it("needs the Gemini key, says what Google gets, and keeps voice and tasks together", async () => {
+    await open();
+    await pick("streaming");
+    expect(voice.asked).toEqual(["gemini"]);
+    expect(root.textContent).toContain("window text and screenshots");
+    expect(root.querySelector<HTMLElement>("select")?.hidden).toBe(true);
+    expect(button("Save and continue").disabled).toBe(true);
+    await click("Use this key");
+    await click("Save and continue");
+    expect(kept).toEqual([["gemini", true]]);
+    expect(title()).toBe("How it works");
+  });
+
+  it("starts on Streaming when it is in use, and turns it off with another choice", async () => {
+    await open(true);
+    expect(root.querySelector<HTMLInputElement>("input[name=voice]:checked")?.value).toBe("streaming");
+    await pick("dictation");
+    await click("Save and continue");
+    expect(kept).toEqual([["dictation", false]]);
+  });
+
+  it("is not offered where setup leaves it to Settings", async () => {
+    api.streaming = null;
+    await start();
+    await click("Not now");
+    expect(root.textContent).not.toContain("Streaming (experimental)");
+  });
+});
+
 describe("the voice step", () => {
   const pick = async (value: string): Promise<void> => {
     (root.querySelector(`input[value=${value}]`) as HTMLInputElement).click();
@@ -433,6 +593,7 @@ describe("the voice step", () => {
     expect(root.textContent).toContain("on this Mac");
     api.platform = () => "windows";
     await start();
+    await click("Not now");
     expect(root.textContent).toContain("may send your audio");
   });
 

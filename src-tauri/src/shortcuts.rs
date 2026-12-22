@@ -55,7 +55,7 @@ pub type Bindings = BTreeMap<String, String>;
 
 /// Each action's key after the platform's modifier. `src/core/shortcuts.ts` keeps a copy for the browser preview.
 const PANEL_KEYS: [(&str, &str, &str); 11] = [
-    // (action, Mac key, Windows and Linux key)
+    // (action, Mac and Windows key, Linux key)
     ("pause", "P", "P"),
     ("mic", "D", "D"),
     // In the order of the panel's mode buttons.
@@ -70,18 +70,30 @@ const PANEL_KEYS: [(&str, &str, &str); 11] = [
     ("settings", ",", ","),
 ];
 
+/// Opened the panel on Windows before Alt+Space did, and still does on Linux.
+const OLDER_OPEN_KEY: &str = "Ctrl+Shift+Space";
+
 pub fn defaults(platform: Platform) -> Bindings {
-    // Alt+Space opens the window menu on Windows and in GNOME and KDE; ⌘ on a Mac is Ctrl elsewhere.
+    // The Mac's keys on Windows too, with Ctrl for ⌘. In GNOME and KDE Alt+Space opens the window menu.
     let (toggle, modifier) = match platform {
         Platform::Mac => ("Alt+Space", "Cmd"),
-        Platform::Windows | Platform::Linux => ("Ctrl+Shift+Space", "Ctrl"),
+        Platform::Windows => ("Alt+Space", "Ctrl"),
+        Platform::Linux => (OLDER_OPEN_KEY, "Ctrl"),
     };
     let mut bindings = Bindings::from([("toggle".to_string(), toggle.to_string())]);
-    for (action, mac, pc) in PANEL_KEYS {
-        let key = if platform == Platform::Mac { mac } else { pc };
+    for (action, shared, linux) in PANEL_KEYS {
+        let key = if platform == Platform::Linux { linux } else { shared };
         bindings.insert(action.to_string(), format!("{modifier}+{key}"));
     }
     bindings
+}
+
+/// A second key that opens the panel on Windows: other launchers take Alt+Space there, and a person may be used to
+/// the older key. None once the person picked their own open key or gave the older one to another action.
+pub fn second_open_key(platform: Platform, bindings: &Bindings) -> Option<&'static str> {
+    let is_default = bindings.get("toggle") == defaults(platform).get("toggle");
+    let taken = bindings.values().any(|keys| normalize(keys) == normalize(OLDER_OPEN_KEY));
+    (platform == Platform::Windows && is_default && !taken).then_some(OLDER_OPEN_KEY)
 }
 
 /// The bindings registered with the system; the rest work only while the panel has the keyboard.
@@ -94,8 +106,8 @@ pub fn global_bindings(bindings: &Bindings) -> Bindings {
 }
 
 /// Defaults added or moved after people could set their own keys (Background took ⌘/Ctrl+2; Dry run and Guide moved
-/// to 3 and 4). One of them whose keys a person already gave to another action gives way.
-const NEWER_DEFAULTS: [&str; 3] = ["modeBackground", "modeDry", "modeGuide"];
+/// to 3 and 4; History on Windows moved to Ctrl+Y). One of them whose keys a person already gave to another action gives way.
+const NEWER_DEFAULTS: [&str; 4] = ["modeBackground", "modeDry", "modeGuide", "history"];
 
 /// The defaults with a person's changes on top. Changes for unknown actions are dropped. A newer default whose keys
 /// the person gave to another action is left unset (""), so it never blocks saving their settings; Settings shows
@@ -162,13 +174,39 @@ mod tests {
     }
 
     #[test]
-    fn opens_with_ctrl_shift_space_on_windows() {
-        assert_eq!(defaults(Platform::Windows)["toggle"], "Ctrl+Shift+Space");
+    fn windows_uses_the_mac_keys_with_ctrl_for_cmd() {
+        let as_on_mac: Bindings =
+            defaults(Platform::Mac).into_iter().map(|(action, keys)| (action, keys.replace("Cmd", "Ctrl"))).collect();
+        assert_eq!(defaults(Platform::Windows), as_on_mac);
     }
 
     #[test]
-    fn linux_uses_the_windows_keys_because_alt_space_opens_the_window_menu() {
-        assert_eq!(defaults(Platform::Linux), defaults(Platform::Windows));
+    fn linux_keeps_its_own_open_key_because_alt_space_opens_the_window_menu() {
+        assert_eq!(defaults(Platform::Linux)["toggle"], "Ctrl+Shift+Space");
+        assert_eq!(defaults(Platform::Linux)["history"], "Ctrl+H");
+    }
+
+    #[test]
+    fn the_older_open_key_still_opens_the_panel_on_windows_only() {
+        let second = |platform| second_open_key(platform, &defaults(platform));
+        assert_eq!(second(Platform::Windows), Some("Ctrl+Shift+Space"));
+        assert_eq!(second(Platform::Mac), None);
+        assert_eq!(second(Platform::Linux), None);
+    }
+
+    #[test]
+    fn the_older_open_key_is_let_go_once_the_person_picks_a_key_or_uses_it_elsewhere() {
+        for (action, keys) in [("toggle", "Ctrl+Alt+O"), ("mic", "shift+ctrl+space")] {
+            let changed = BTreeMap::from([(action.to_string(), keys.to_string())]);
+            assert_eq!(second_open_key(Platform::Windows, &resolve(Platform::Windows, &changed)), None, "{action}");
+        }
+    }
+
+    #[test]
+    fn a_person_who_gave_ctrl_y_to_another_action_keeps_it() {
+        let changed = BTreeMap::from([("rerun".to_string(), "Ctrl+Y".to_string())]);
+        let bindings = resolve(Platform::Windows, &changed);
+        assert_eq!((bindings["rerun"].as_str(), bindings["history"].as_str()), ("Ctrl+Y", ""));
     }
 
     #[test]
@@ -189,7 +227,7 @@ mod tests {
         assert_eq!(defaults(Platform::Mac)["pause"], "Cmd+P");
         assert_eq!(defaults(Platform::Windows)["pause"], "Ctrl+P");
         assert_eq!(defaults(Platform::Mac)["history"], "Cmd+Y");
-        assert_eq!(defaults(Platform::Windows)["history"], "Ctrl+H");
+        assert_eq!(defaults(Platform::Windows)["history"], "Ctrl+Y");
     }
 
     #[test]

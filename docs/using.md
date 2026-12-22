@@ -64,16 +64,18 @@ off by default and leaves your confirmation settings unchanged.
 
 | Action | macOS | Windows and Linux | Works |
 | --- | --- | --- | --- |
-| Open the panel / back to the pill | ⌥Space | Ctrl+Shift+Space | anywhere |
+| Open the panel / back to the pill | ⌥Space | Alt+Space (Linux: Ctrl+Shift+Space) | anywhere |
 | Stop | Esc Esc | Esc Esc | anywhere, while a task runs |
 | Pause / resume | ⌘P | Ctrl+P | in the panel |
 | Microphone | ⌘D | Ctrl+D | in the panel |
 | Act / Background / Dry run / Guide | ⌘1 / ⌘2 / ⌘3 / ⌘4 | Ctrl+1 / 2 / 3 / 4 | in the panel |
 | Allow / skip a confirmation | ⌘↩ / ⌘⌫ | Ctrl+Enter / Ctrl+Backspace | in the panel |
 | Run again | ⌘R | Ctrl+R | in the panel |
-| History / Settings | ⌘Y / ⌘, | Ctrl+H / Ctrl+, | in the panel |
+| History / Settings | ⌘Y / ⌘, | Ctrl+Y (Linux: Ctrl+H) / Ctrl+, | in the panel |
 
-Each button in the overlay shows its shortcut. The pill shows only ⌥Space and Esc Esc, because the other keys
+On Windows, Ctrl+Shift+Space opens the panel too, until you set your own key. Use it if another app has taken Alt+Space.
+
+Each button in the overlay shows its shortcut. The pill shows only the open key and Esc Esc, because the other keys
 work only while the panel has the keyboard.
 
 Change any of them in Settings → Shortcuts: click a shortcut and press the new keys. Esc Esc is fixed. Settings →

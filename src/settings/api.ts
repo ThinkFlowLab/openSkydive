@@ -50,6 +50,8 @@ export interface Settings {
   showShortcutHints: boolean;
   /** Ask GitHub once a day whether a newer release exists. */
   checkUpdates: boolean;
+  /** Whether the setup window was shown. The core never lets a save take it back. */
+  setupSeen: boolean;
 }
 
 export interface HistoryItem {
@@ -67,6 +69,8 @@ export interface HistoryItem {
 export interface KeyStatus {
   variable: string | null;
   found: boolean;
+  /** Where the key is; an environment variable wins over a saved key. Null without a key. */
+  source: "environment" | "keychain" | null;
   /** Whether OPENSKYDIVE_API_BASE gives an address for a provider without one of its own. */
   addressFound: boolean;
 }

@@ -53,7 +53,7 @@ https://github.com/user-attachments/assets/86c48cc8-d33d-4a9b-8b21-6c6cd51c13e8
 
 [更新](docs/install.md#updates) · [所有发布版](https://github.com/ThinkFlowLab/openSkydive/releases) · [自己构建安装包](docs/building.md)
 
-openSkydive 是屏幕顶部的一个小玻璃浮层。按 **⌥Space**（Windows 和 Linux：**Ctrl+Shift+Space**），说出或输入一个任务，智能体就会在你的应用里点击和打字，把它完成。胶囊条会实时显示每一步。随时按 **Esc Esc** 都能停止。
+openSkydive 是屏幕顶部的一个小玻璃浮层。按 **⌥Space**（Windows：**Alt+Space**，Linux：**Ctrl+Shift+Space**），说出或输入一个任务，智能体就会在你的应用里点击和打字，把它完成。胶囊条会实时显示每一步。随时按 **Esc Esc** 都能停止。
 
 ### 在 macOS 上首次启动
 
@@ -163,7 +163,7 @@ macOS 拦截应用后，设置里的**仍要打开**按钮会显示大约一小�
 ### 不用密钥，先试试面板
 
 1. [安装 openSkydive](#下载)并打开。在权限页点 **Not now** 跳过。在模型页选择 **Use Demo → Start**。如果已经完成设置，选择 **Settings → Models → Use Demo**。这会替换当前选择的模型，如果以后想换回来，请先记下它的名称。
-2. 在 macOS 上按 **⌥Space**，在 Windows 和 Linux 上按 **Ctrl+Shift+Space**。也可以从菜单栏或系统托盘选择 **Open openSkydive**。
+2. 在 macOS 上按 **⌥Space**，在 Windows 上按 **Alt+Space**，在 Linux 上按 **Ctrl+Shift+Space**。也可以从菜单栏或系统托盘选择 **Open openSkydive**。
 3. 输入任意内容，点 **Run**。Demo 会播放四个写好的导出步骤，不调用模型，也不在你的应用里点击。再运行一次，**连按两次 Esc** 停止它。
 
 ### 运行第一个桌面任务

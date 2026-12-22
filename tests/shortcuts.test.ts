@@ -14,12 +14,13 @@ describe("defaultBindings", () => {
     expect(defaultBindings("mac").toggle).toBe("Alt+Space");
   });
 
-  it("opens with Ctrl+Shift+Space on Windows, where Alt+Space belongs to the system", () => {
-    expect(defaultBindings("windows").toggle).toBe("Ctrl+Shift+Space");
+  it("uses the Mac's keys on Windows, with Ctrl for Cmd", () => {
+    const asOnMac = Object.entries(defaultBindings("mac")).map(([action, keys]) => [action, keys.replace("Cmd", "Ctrl")]);
+    expect(defaultBindings("windows")).toEqual(Object.fromEntries(asOnMac));
   });
 
-  it("uses the Windows keys on Linux, where Alt+Space opens the window menu", () => {
-    expect(defaultBindings("linux")).toEqual(defaultBindings("windows"));
+  it("differs from Windows on Linux only in the open key, as Alt+Space opens the window menu, and history", () => {
+    expect(defaultBindings("linux")).toEqual({ ...defaultBindings("windows"), toggle: "Ctrl+Shift+Space", history: "Ctrl+H" });
   });
 
   it("uses Cmd for panel keys on Mac and Ctrl elsewhere", () => {
@@ -36,7 +37,8 @@ describe("defaultBindings", () => {
 
   it("uses each platform's history key", () => {
     expect(defaultBindings("mac").history).toBe("Cmd+Y");
-    expect(defaultBindings("windows").history).toBe("Ctrl+H");
+    expect(defaultBindings("windows").history).toBe("Ctrl+Y");
+    expect(defaultBindings("linux").history).toBe("Ctrl+H");
   });
 
   it("needs a modifier to allow a confirmation", () => {

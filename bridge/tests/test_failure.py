@@ -1,3 +1,4 @@
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -41,7 +42,7 @@ def test_out_of_credits_without_an_address_still_says_so():
 def test_a_refused_key_says_where_to_paste_a_new_one(message):
     reason = reason_for(wrapped(message))
     assert "key was refused" in reason
-    assert "Permissions and key" in reason
+    assert ("Permissions and key" if sys.platform == "darwin" else "Setup and keys") in reason
 
 
 def test_rate_limits_ask_to_try_again():
