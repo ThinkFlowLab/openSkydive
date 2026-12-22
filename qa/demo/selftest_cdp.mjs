@@ -1,4 +1,5 @@
-// Offline self-test of how cdp.mjs starts Chrome: a slow start is waited for, a Chrome that ends is reported at once.
+// Offline self-test of how cdp.mjs starts Chrome (a slow start is waited for, a Chrome that ends is reported at once)
+// and of how selftest.mjs waits for the server's copy of a result.
 //
 //   node --test qa/demo/selftest_cdp.mjs
 import assert from "node:assert/strict";
@@ -7,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { chromePath } from "./cdp.mjs";
+import { postedResult } from "./selftest.mjs";
 
 const REAL = chromePath();
 
@@ -33,4 +35,20 @@ test("a Chrome that ends while starting is reported with its exit code, without 
   const began = Date.now();
   await assert.rejects(openPage("about:blank"), /Chrome ended before it answered \(exit code 7\)/);
   assert.ok(Date.now() - began < 5000, "it waited for a Chrome that had ended");
+});
+
+// What a server would answer, one copy a read.
+const reads = (...copies) => Object.assign(async () => copies.shift(), { left: () => copies.length });
+const PAGE = { started_at: 2, ok: true };
+
+test("the server's copy is taken once it is the page's own", async () => {
+  const read = reads({}, { started_at: 1, ok: true }, { started_at: 2, ok: false }, PAGE);
+  assert.equal(await postedResult(read, PAGE, 5000), PAGE);
+  assert.equal(read.left(), 0);
+});
+
+test("a copy that never becomes the page's own is returned as it is", async () => {
+  const read = reads({ started_at: 1, ok: true }, PAGE);
+  assert.deepEqual(await postedResult(read, PAGE, 0), { started_at: 1, ok: true });
+  assert.equal(read.left(), 1);
 });
