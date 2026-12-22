@@ -45,6 +45,30 @@ def test_other_words_are_the_users(heard, app_said):
     assert not echoes(heard, "", [app_said])
 
 
+# Live, 2026-12-22: the ear's own reply fed back to it at -10 dB (GPT Realtime, Gemini Live; synthesized speech). The
+# echo often comes back with a character or two misheard; the user's words over it keep three or more in a row.
+@pytest.mark.parametrize("heard, app_said", [
+    ("请告诉我要点哪个按钮,比如它的名字和位置。", "请告诉我要点哪个按钮，比如它的名字或位置。"),
+    ("请你在屏幕上点选具体的那个按钮,告诉我它的名字和位置。", "请你在屏幕上点选具体的那个按钮，告诉我它的名字或位置。"),
+    ("目上點選它", "请告诉我要点哪个按钮，或者在屏幕上点选它。"),
+    ("在題目上點選", "你想点的是哪个按钮？请在屏幕上点选。"),
+    ("你要点哪一个按钮？", "请问您要点哪一个按钮？"),
+    ("您 想 点 哪 个 按 钮 ?", "请问您想点哪个按钮?"),
+])
+def test_the_app_s_words_misheard_by_a_character_or_two_are_its_echo(heard, app_said):
+    assert echoes(heard, "", [app_said])
+
+
+@pytest.mark.parametrize("heard, app_said", [
+    ("紅色那個,請直接說出名字或位置。", "你要点的是哪个按钮？请直接说出名字或位置。"),
+    ("红色那个,请直接按选或者说出它的名字。", "你要点的是哪个按钮？请直接点选或者说出它的名字。"),
+    ("紅色那個", "你想点的是哪个按钮？请在屏幕上点一下你要的那个。"),
+    ("那一个", "你要点哪一个？"),
+])
+def test_the_user_s_words_over_the_app_s_voice_are_theirs(heard, app_said):
+    assert not echoes(heard, "", [app_said])
+
+
 def test_what_this_computer_heard_tells_echo_the_cloud_transcript_garbled():
     # Windows test, 2026-12-22: the echo of "…位置" came back from the ear as "体を".
     assert echoes("体を", "位置", [CLARIFY_ZH])

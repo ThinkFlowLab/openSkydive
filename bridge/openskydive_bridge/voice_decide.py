@@ -125,14 +125,46 @@ def whole(evidence: str, transcript: str) -> bool:
     return bool(quoted) and quoted == _same_script(transcript) and not _asks(transcript)
 
 
+def _near_part(heard: str, said: str) -> tuple[int, int]:
+    """``heard`` against the stretch of ``said`` it matches best: the edits (a character changed, added or left out)
+    and the most of them in a row on that match."""
+    if not said:
+        return len(heard), len(heard)
+    # Each cell: (edits, most in a row so far, in a row now) for heard[:i] ending at said[:j]; any start in said.
+    row = [(0, 0, 0)] * (len(said) + 1)
+    for i, h in enumerate(heard, 1):
+        new = [(i, i, i)]
+        for j, s in enumerate(said, 1):
+            diag, up, left = row[j - 1], row[j], new[j - 1]
+            same = h == s
+            options = [(diag[0] + (not same), diag[1] if same else max(diag[1], diag[2] + 1), 0 if same else diag[2] + 1),
+                       (up[0] + 1, max(up[1], up[2] + 1), up[2] + 1),
+                       (left[0] + 1, max(left[1], left[2] + 1), left[2] + 1)]
+            new.append(min(options))
+        row = new
+    return min((cell[0], cell[1]) for cell in row)
+
+
 def echoes(heard: str, local: str, app_said: Iterable[str]) -> bool:
     """Whether a sentence is the app's own voice coming back through the microphone: what the ear transcribed of it,
-    or what this computer's spotter heard of it, is one unbroken part of what the app itself just said (its reply's
-    own transcript), ignoring case, spaces, punctuation and traditional or simplified characters. No word list and
-    no model: the user's decision (2026-12-22), echo is told by its content, not by when it is said. A part of the
-    app's words is echo; anything more ("位置在左边" after "…或位置") is the user's."""
+    or what this computer's spotter heard of it, is a stretch of what the app itself just said (its replies' own
+    transcript), ignoring case, spaces, punctuation and traditional or simplified characters. No word list and no
+    model: the user's decision (2026-12-22), echo is told by its content, not by when it is said.
+
+    An echo comes back misheard by a character or two ("名字和位置" for "名字或位置", "題目上點選" for "屏幕上点选";
+    GPT Realtime, live, 2026-12-22): from 4 characters on, up to a third may differ, never 3 in a row. The user's own
+    words over the app's voice differ in 3 or more in a row ("红色那个，请直接说出名字或位置" is the user's), and a
+    shorter sentence must be the app's words exactly ("那一个" after "哪一个？" is the user's)."""
     said = [s for s in (_same_script(t) for t in app_said) if s]
-    return any(h and any(h in s for s in said) for h in (_same_script(heard), _same_script(local)))
+    for words in {_same_script(heard), _same_script(local)} - {""}:
+        for s in said:
+            if words in s:
+                return True
+            if len(words) >= 4:
+                edits, in_a_row = _near_part(words, s)
+                if edits <= len(words) // 3 and in_a_row <= 2:
+                    return True
+    return False
 
 
 def _asks(text: str) -> bool:

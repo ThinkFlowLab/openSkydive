@@ -391,9 +391,10 @@ desktop agent still uses its own model and sharing settings.
 - **The app's own voice coming back is not you.** With laptop speakers the app can hear itself (a Windows test,
   2026-12-22: echo heard as "好。" joined a vague request and started it). Speech that begins while the app plays the
   voice model's audio, or within 0.5 s after it seems to end (speakers and Bluetooth play a little later than the app
-  sends), is its echo when what was heard of it, by the ear or by this computer's spotter, is one unbroken part of
-  what the app just said (its last two replies' own transcript, ignoring case, spaces, punctuation and traditional or
-  simplified characters). Echo may cut the audio, but it answers no question and no card, starts or changes no task,
+  sends), is its echo when what was heard of it, by the ear or by this computer's spotter, is a stretch of what
+  the app just said (its last two replies' own transcript, ignoring case, spaces, punctuation and traditional or
+  simplified characters). From 4 characters on, up to a third of them may be misheard, never 3 in a row; shorter
+  speech must be the app's words exactly. Echo may cut the audio, but it answers no question and no card, starts or changes no task,
   joins no request, drops no queued one, does not go on or exit; the task stays paused and the bar asks you to say it
   again. Anything else is your own speech, said over the app's voice or not: a quick "红色那个" to "哪一个？", or a
   new request while it talks, is handled at once (the user's decision, 2026-12-22). A pause ("停") always pauses. If
