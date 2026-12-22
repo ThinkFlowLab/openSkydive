@@ -169,7 +169,7 @@ def local_floor_checks():
             {"event": "watch_and_click", "t_ms": 3000, "clicks": 2},
             {"event": "watch_and_click", "t_ms": 4000, "ended": "too_slow"})) + "\nnot json\n")
         earlier = Path(d) / "20261219-110000-1-000001.jsonl"
-        earlier.write_text(json.dumps({"event": "watch_and_click", "t_ms": 1, "ended": "covered", "clicks": 1}))
+        earlier.write_text(log.read_text())
         got = run_demo.watch_endings(Path(d), {earlier})
         none_new = run_demo.watch_endings(Path(d), {earlier, log})
     check(got == [{"ended": "limit_seconds", "clicks": 40}, {"ended": "?", "clicks": 2},
