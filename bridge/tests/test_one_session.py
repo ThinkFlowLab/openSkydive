@@ -43,6 +43,11 @@ class Model:
         return steps.pop(0) if steps else []
 
 
+@pytest.fixture(autouse=True)
+def the_stand_in_answers_at_once(monkeypatch):
+    monkeypatch.setattr(one_session, "IN_FLIGHT_S", 0.0)
+
+
 class Ear:
     """LiveVoice's place: opens a voice side and keeps what it is told."""
 
@@ -379,6 +384,7 @@ async def test_calls_that_come_after_the_cut_are_answered_as_not_run_and_a_cance
         await until(lambda: server.last.turns)
         server.last.reading.clear()  # they speak, and the server does not know yet
         await ear.say("wait", end=False)
+        server.last._begun = True
         for name in ("open", "click", "start_task"):
             server.last._calls[name] = Call(name)
             await server.last.send({"toolCall": {"functionCalls": [{"id": name, "name": name, "args": {}}]}})
@@ -551,6 +557,20 @@ async def test_the_whole_sentence_waits_for_the_brain_s_reply_under_way():
         await ending
         await until(lambda: ear.of("turn_done"))
         assert ear.heard == [WHOLE] and server.last.cuts == 0 and not any(server.last.open_calls_at_start)
+
+
+async def test_a_turn_replaced_before_its_reply_began_gets_none_and_the_next_reply_is_the_next_turn_s():
+    """Live, 2026-12-22: the person's sentence replaced the brain's first turn, and every later reply went to the wrong side."""
+    async with gemini(Model([asyncio.Event()], [Call("open", {"app_name": "Calculator"})])) as server:
+        session = early_session(server)
+        ear, brain = await Ear(session).open(), await hands_on(session)
+        asking = asyncio.create_task(ask(brain))
+        await until(lambda: server.last.turns)
+        await ear.say(WHOLE)
+        await until(lambda: ear.of("turn_done"))
+        assert ear.kinds() == ["heard", "turn_done"] and ear.heard == [WHOLE]
+        assert [c["name"] for c in (await asking).calls] == ["open"]
+        assert not server.wrong
 
 
 async def test_a_brain_s_reply_that_takes_too_long_is_cut_for_the_whole_sentence(monkeypatch):

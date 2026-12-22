@@ -9,7 +9,9 @@ Each reply the server owes belongs to the side that asked for it, kept in order 
   of the model's, and the words heard decide;
 * the brain's calls are acknowledged at once, silently, and their results go in as text with its next turn, so one
   ``reply`` is one generation and the server never has an open call while a task runs;
-* speech cuts the brain's reply. Nothing of it runs, and it is asked for again after the voice reply.
+* speech cuts the brain's reply. Nothing of it runs, and it is asked for again after the voice reply;
+* a turn that a newer one replaced before its reply began gets no reply and no end (live, 2026-12-22). It leaves the
+  line as the newer one's reply comes (``_Link._skip_replaced``).
 
 With ``OPENSKYDIVE_EARLY_START`` the brain may ask during a sentence that began its task: the activity ends there as the
 brain's, and the voice is told the whole sentence at its end (``SessionVoice._replay``).
@@ -49,6 +51,7 @@ KEPT_BYTES = 35 * 32000  # LiveVoice ends a sentence at 30 s; 5 s more for what 
 PIECE_BYTES = 32000
 REPLAY_WAIT_S = 1.5  # the most a finished sentence waits for the brain's reply under way
 NOTES_KEPT = 8
+IN_FLIGHT_S = 0.25  # what comes this soon after a new turn began may still be the reply to the last one
 
 MARK = "[DESKTOP TASK]"
 SPLIT = ("The person is still speaking, and this turn has only their first words. If those may be meant for somebody "
@@ -98,6 +101,7 @@ class _Owed:
     reply: Reply = field(default_factory=Reply)
     started: bool = False
     cut: bool = False
+    replaced_at: float | None = None  # when a newer turn began before anything of this reply came
     late: list[tuple[str, str]] = field(default_factory=list)  # calls that came after the cut: (id, name)
     over: asyncio.Event = field(default_factory=asyncio.Event)
 
@@ -147,6 +151,22 @@ class _Link:
 
     def brain_asked(self) -> bool:
         return any(o.brain is not None and not o.cut for o in self.owed)
+
+    def begins(self) -> None:
+        """A new turn is about to begin on the socket."""
+        for owed in self.owed:
+            if not owed.started and owed.replaced_at is None:
+                owed.replaced_at = time.monotonic()
+
+    async def _skip_replaced(self, content: dict) -> None:
+        while len(self.owed) > 1 and not content.get("interrupted"):
+            head = self.owed[0]
+            if head.started or head.replaced_at is None or time.monotonic() - head.replaced_at < IN_FLIGHT_S:
+                return
+            self.owed.popleft()
+            head.end_early()
+            if head.sentence is not None and self.session.ear is not None:
+                await self.session.ear.unanswered(head.sentence)
 
     def cut_brain(self) -> None:
         for owed in self.owed:
@@ -211,6 +231,8 @@ class _Link:
         return owed
 
     async def _reply(self, reply: dict, content: dict) -> None:
+        if list(reply) != ["usageMetadata"]:
+            await self._skip_replaced(content)
         owed = self._owner(reply, bool(content.get("turnComplete")))
         if owed is not None and owed.brain is not None:
             await self._to_brain(owed, owed.brain, reply, content)
@@ -346,6 +368,7 @@ class SessionVoice(GeminiLive):
             link.cut_brain()
             while self._later:
                 await self._send(self._later.popleft())
+            link.begins()
             await super().speech_start()
 
     async def audio(self, pcm16_16k: bytes) -> None:
@@ -401,6 +424,7 @@ class SessionVoice(GeminiLive):
         audio again when it heard none."""
         link.cut_brain()
         self.split = self.sent_frame = False
+        link.begins()
         await self._send(_realtime(activityStart={}))
         if self._words_here:
             self.has_audio = self._voiced = True
@@ -417,6 +441,12 @@ class SessionVoice(GeminiLive):
         super()._owe(sentence)
         if not sentence.continuation and self.link is not None:
             self.link.owed.append(_Owed(sentence=sentence))
+
+    async def unanswered(self, turn: Sentence) -> None:
+        """The person's next words replaced this sentence before its reply began: it ends with none."""
+        turn.gave_up = True
+        if self.pending and self.pending[0] is turn:
+            await self._end(turn)
 
     async def _end(self, turn: Sentence) -> None:
         if turn.unheard and self.link is not None:
@@ -461,6 +491,7 @@ class SessionVoice(GeminiLive):
         link = self._linked()
         async with link.writing:
             if any(s is turn for s in self.pending):
+                link.begins()
                 link.owed.append(_Owed(sentence=turn))
                 for said in (_realtime(activityStart={}), _realtime(text=QUESTION + self._to_ask),
                              _realtime(activityEnd={})):
@@ -544,6 +575,7 @@ class SessionBrain:
             if split:
                 ear.split = True
             else:
+                link.begins()
                 await link.send(_realtime(activityStart={}))
             await link.send(_realtime(text=self._words(link, split)))
             for b64 in self._pictures:

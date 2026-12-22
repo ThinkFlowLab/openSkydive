@@ -114,6 +114,7 @@ class Session:
         self._split = False  # the last speech ended with a text turn's words in it
         self._hearing: set[asyncio.Task[None]] = set()
         self._reply: asyncio.Task[None] | None = None
+        self._begun = False  # something of the reply under way was sent
         self._waiting: list[Turn] = []
         self._answered = asyncio.Event()
 
@@ -195,6 +196,7 @@ class Session:
             hearing = asyncio.create_task(self._hear(turn))
             self._hearing.add(hearing)
             await asyncio.shield(hearing)
+        self._begun = False
         mine: set[str] = set()
         for step in self._steps(turn):
             match step:
@@ -202,9 +204,11 @@ class Session:
                     call_id = step.id or f"c{len(self._calls)}"
                     self._calls[call_id] = step
                     mine.add(call_id)
+                    self._begun = True
                     await self.send({"toolCall": {"functionCalls": [
                         {"id": call_id, "name": step.name, "args": step.args}]}})
                 case Say():
+                    self._begun = True
                     await self.send({"serverContent": {
                         "modelTurn": {"parts": [{"inlineData": {"data": base64.b64encode(b"ab").decode()}}]},
                         "outputTranscription": {"text": step.text}}})
@@ -231,12 +235,16 @@ class Session:
         return repeated + ([] if lost else self.fake.script(turn))
 
     async def _cut(self) -> None:
-        """New speech ends the reply under way, and with blocking tools the calls it still waits for."""
+        """New speech ends the reply under way, and with blocking tools the calls it still waits for. Of a reply not yet
+        begun nothing comes, no end either (live, 2026-12-22, 3 of 3)."""
         reply, self._reply = self._reply, None
         if reply is None or reply.done():
             return
         reply.cancel()
         self.cuts += 1
+        begun, self._begun = self._begun, False
+        if not begun:
+            return
         if self.fake.blocking and (stopped := self.open_calls()):
             self.cancelled |= stopped
             self._repeat = [Call(self._calls[i].name, self._calls[i].args) for i in sorted(stopped)]
