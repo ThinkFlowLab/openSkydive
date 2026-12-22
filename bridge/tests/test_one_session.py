@@ -297,18 +297,121 @@ async def test_a_desktop_tool_called_in_the_person_s_reply_is_their_request_with
         assert not server.wrong
 
 
-@pytest.mark.parametrize("tool", ["listen", "finish"])
-async def test_a_desktop_tool_that_does_nothing_is_no_request_of_the_person_s(tool):
-    """Live, 2026-12-22: listen, called on a whole "Don't open Calculator", became a request, and Dictionary opened."""
-    tools = (*HANDS[1], *({"name": n, "description": n, "parameters": {"type": "object"}} for n in ("listen", "finish")))
-    async with gemini(Model(voice=[[Call(tool)]])) as server:
+WAITING = (*HANDS[1], *({"name": n, "description": n, "parameters": {"type": "object"}} for n in ("listen", "finish")))
+
+
+async def said_with_listen(server, words, running=True):
+    """The person's sentence on a session whose brain has listen: the voice side, once its reply is over."""
+    session = session_on(server)
+    ear = await Ear(session, lambda: running).open()
+    await session.brain().open(HANDS[0], WAITING)
+    await ear.say(words)
+    await until(lambda: ear.of("turn_done"))
+    return ear
+
+
+async def test_finish_called_on_the_person_s_words_is_no_request():
+    async with gemini(Model(voice=[[Call("finish")], [Call("steer")]])) as server:
+        ear = await said_with_listen(server, "Don't open Calculator")
+        await settle()
+        assert not ear.of("call") and len(server.last.turns) == 1
+        assert server.last.answers["c0"]["response"]["result"] == one_session.NO_REQUEST and not server.wrong
+
+
+@pytest.mark.parametrize("running, tool", [(True, "steer"), (False, "start_task")])
+async def test_listen_called_on_a_whole_sentence_is_asked_about_once_more(running, tool):
+    """Live, 2026-12-22: "Browse the train times" was answered with listen, and the task was dropped."""
+    async with gemini(Model(voice=[[Call("listen")], [Call(tool, {"text": "x"})]])) as server:
+        ear = await said_with_listen(server, WHOLE, running)
+        assert ear.kinds() == ["heard", "call", "turn_done"] and ear.of("call")[0].name == tool and ear.heard == [WHOLE]
+        assert [t.text for t in server.last.turns] == ["", one_session.ASK_AGAIN.format(words=WHOLE)]
+        assert server.last.answers["c0"]["response"]["result"] == one_session.NO_MORE_WORDS and not server.wrong
+
+
+@pytest.mark.parametrize("second", [[Call("listen")], [Say("Okay, I won't.")], []])
+async def test_a_second_answer_that_passes_nothing_on_ends_the_sentence_as_no_request(second):
+    async with gemini(Model(voice=[[Call("listen")], second, [Call("steer")]])) as server:
+        ear = await said_with_listen(server, "Don't open Calculator")
+        await settle()
+        assert ear.kinds() == ["heard", "turn_done"] and len(server.last.turns) == 2 and not server.wrong
+
+
+async def test_no_reply_at_all_to_the_second_question_is_no_request_and_costs_nobody_their_reply(monkeypatch):
+    """Live, 2026-12-22: in 11 of 52 the server sent nothing back, no end either."""
+    monkeypatch.setattr(one_session, "ASK_WAIT_S", 0.05)
+    async with gemini(Model([Call("open")], voice=[[Call("listen")], [asyncio.Event()]])) as server:
         session = session_on(server)
         ear, brain = await Ear(session, lambda: True).open(), session.brain()
-        await brain.open(HANDS[0], tools)
+        await brain.open(HANDS[0], WAITING)
         await ear.say("Don't open Calculator")
         await until(lambda: ear.of("turn_done"))
-        assert not ear.of("call") and server.last.answers["c0"]["response"]["result"] == one_session.NO_REQUEST
-        assert not server.wrong
+        assert ear.kinds() == ["heard", "turn_done"]
+        assert [c["name"] for c in (await ask(brain)).calls] == ["open"] and not ear.of("call") and not server.wrong
+
+
+async def test_a_second_answer_under_way_is_waited_for(monkeypatch):
+    monkeypatch.setattr(one_session, "ASK_WAIT_S", 0.05)
+    slow = asyncio.Event()
+    async with gemini(Model(voice=[[Call("listen")], [Say("Yes"), slow, Call("steer")]])) as server:
+        session = session_on(server)
+        ear = await Ear(session, lambda: True).open()
+        await session.brain().open(HANDS[0], WAITING)
+        await ear.say(WHOLE)
+        await until(lambda: len(server.last.turns) == 2)
+        await asyncio.sleep(0.15)
+        slow.set()
+        await until(lambda: ear.of("turn_done"))
+        assert ear.kinds() == ["heard", "call", "turn_done"]
+
+
+async def test_a_request_passed_on_beside_listen_is_not_asked_about():
+    async with gemini(Model(voice=[[Call("steer", {"text": "x"}), Call("listen")]])) as server:
+        ear = await said_with_listen(server, WHOLE)
+        await settle()
+        assert ear.kinds() == ["heard", "call", "turn_done"] and len(server.last.turns) == 1
+
+
+async def test_the_brain_waits_while_the_person_s_sentence_is_asked_about_again():
+    thinking = asyncio.Event()
+    async with gemini(Model([Call("open")], voice=[[Call("listen")], [thinking, Call("steer")]])) as server:
+        session = session_on(server)
+        ear, brain = await Ear(session, lambda: True).open(), session.brain()
+        await brain.open(HANDS[0], WAITING)
+        await ear.say(WHOLE)
+        await until(lambda: len(server.last.turns) == 2)
+        asking = asyncio.create_task(ask(brain))
+        await settle()
+        assert not asking.done() and not ear.of("turn_done")  # nothing is clicked meanwhile
+        thinking.set()
+        assert [c["name"] for c in (await asking).calls] == ["open"] and ear.of("call")[0].name == "steer"
+
+
+async def test_a_sentence_spoken_over_after_listen_is_not_asked_about():
+    rest = asyncio.Event()
+    async with gemini(Model(voice=[[Call("listen"), rest], [Call("steer", {"text": "y"})]])) as server:
+        session = session_on(server)
+        ear = await Ear(session, lambda: True).open()
+        await session.brain().open(HANDS[0], WAITING)
+        await ear.say("Browse the trains")
+        await until(lambda: server.last.answers)
+        await ear.say("to Berlin")
+        await until(lambda: len(ear.of("turn_done")) == 2)
+        await settle()
+        assert ear.heard == ["Browse the trains", "to Berlin"] and len(ear.of("call")) == 1
+        assert len(server.last.turns) == 2 and not server.wrong
+
+
+async def test_the_person_s_next_words_take_the_place_of_the_second_question():
+    async with gemini(Model(voice=[[Call("listen")], [asyncio.Event()], [Call("steer", {"text": "y"})]])) as server:
+        session = session_on(server)
+        ear = await Ear(session, lambda: True).open()
+        await session.brain().open(HANDS[0], WAITING)
+        await ear.say("Browse the trains")
+        await until(lambda: len(server.last.turns) == 2)
+        await ear.say("to Berlin")
+        await until(lambda: len(ear.of("turn_done")) == 2)
+        assert ear.heard == ["Browse the trains", "to Berlin"] and len(ear.of("call")) == 1
+        assert len(server.last.turns) == 3 and not server.wrong
 
 
 async def test_a_call_no_one_asked_for_is_answered_as_not_run():
@@ -1075,4 +1178,28 @@ async def test_a_task_begun_on_the_first_words_gets_the_whole_sentence_from_live
         assert app.session._agent.steered[-1].endswith(WHOLE) and app.session._running()
         assert [t.heard for t in server.last.turns] == [FIRST + " add 5 and", ""] and not server.wrong
         assert server.last.turns[1].texts == [REPLAY_WORDS.format(words=WHOLE)]
+        await app.session.close()
+
+
+@pytest.mark.parametrize("second, goes_on", [([Call("steer", {"text": "x"})], True), ([Call("listen")], False)])
+async def test_a_task_begun_early_goes_on_only_if_the_second_answer_passes_the_sentence_on(second, goes_on):
+    model = Model([Call("open", {"app_name": "Calculator"})], voice=[[Call("listen")], second])
+    async with gemini(model) as server:
+        session = early_session(server)
+        app = await early_app()
+        app.live._factory = session.voice
+        await app.live._connect()
+        await app.live.speech_start()
+        app.live._spotter.partial = "Open Calculator and"
+        await app.live.audio(speech(FIRST))
+        await asyncio.sleep(0.01)
+        brain = session.brain()
+        await brain.open(HANDS[0], WAITING)
+        await ask(brain)
+        await app.live.audio(speech(REST))
+        app.live._spotter.final = WHOLE
+        await app.live.speech_end()
+        await until(lambda: app.session._agent.steered or not app.session._running())
+        assert app.session._running() == goes_on and bool(app.session._agent.steered) == goes_on
+        assert server.last.turns[-1].text == one_session.ASK_AGAIN.format(words=WHOLE) and not server.wrong
         await app.session.close()

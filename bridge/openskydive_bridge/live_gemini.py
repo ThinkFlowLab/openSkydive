@@ -176,6 +176,7 @@ class Sentence:
     call_ids: set[str] = field(default_factory=set)
     voiced: bool = False  # the server found speech in it (``ACTIVITY_START``)
     unheard: bool = False  # it never did: nothing of it will come, and it ends with no reply
+    asked_again: bool = False  # the model was asked about it a second time (``one_session``)
 
 
 class GeminiLive(TaskRules):
