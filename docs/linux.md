@@ -44,7 +44,7 @@ What differs on Linux:
 - `libpulse0` and `libspeexdsp1`. The `.deb` depends on both; from source, they are in `scripts/linux-packages.txt`.
   The app loads them only while Cloud voice is on, so it builds and starts without them, and the switch names the one
   that is missing.
-- The two local speech models: [download them](../README.md#cloud-voice-the-two-local-speech-models). The `.deb`
+- The two local speech models: [download them](live-voice.md#cloud-voice-the-two-local-speech-models). The `.deb`
   bundles their runtime (`sherpa-onnx`); from source, run
   `uv pip install --python bridge/.venv/bin/python -e "bridge[live,local-words]"` once.
 - The ear's key in the app's environment. The app reads it from the environment it starts in, so start it from a

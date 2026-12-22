@@ -520,7 +520,7 @@ experimental; note what you see at each step, and the `RESULT` lines.
    `uv pip install --python bridge/.venv/bin/python -e "bridge[live,local-words]"`. Check:
    `ldconfig -p | grep -E 'libpulse-simple.so.0|libspeexdsp.so.1'` lists both.
 2. **Models.** Download the two local speech models
-   ([commands](../README.md#cloud-voice-the-two-local-speech-models)).
+   ([commands](#cloud-voice-the-two-local-speech-models)).
 3. **Echo check, no key.** In a checkout, with speakers on at a normal level and the room quiet, run the two tests in
    [Linux echo check](#linux-echo-check). Expected: both pass. Then with headphones: the first must fail with "the
    microphone does not hear the speaker", which shows the test measures the room.
