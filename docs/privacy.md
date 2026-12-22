@@ -45,9 +45,13 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   keychain is Keychain on macOS, Credential Manager on Windows and Secret Service on Linux, and the entries are
   under `dev.thinkflowlab.openskydive`. openSkydive can replace a saved key but never deletes one: remove it in the
   keychain itself.
-- **A Cloud voice key** is used only after you pick that voice: with **Use this key** or **Save key** under **Voice**.
-  The app then hands that provider's variables from your environment, login shell or keychain to the bridge it starts,
-  except in Private mode. The panel looks for them, by name, when you open **Voice** on that provider.
+- **A Cloud voice key** is used only after you pick that voice: with **Use this key** or **Save key** under **Voice**, or
+  **Save and continue** on the setup window's voice page. The app then hands that provider's variables from your
+  environment, login shell or keychain to the bridge it starts, except in Private mode. The panel looks for them, by
+  name, when you open **Voice** on that provider.
+- **The speech models for Cloud voice** are downloaded from `github.com` (which redirects to GitHub's file servers) when
+  you click **Download**, and at no other time. The request has no key and nothing about you or your tasks. The files are
+  kept in `~/.cache/openskydive/voice`.
 - **The setup check** (`--doctor`) sends nothing to a model unless you add `--ping`. It then sends the selected provider
   one short fixed request with your key ([setup check](setup-check.md)).
 - **Notes for one app** stay on your computer, in `app-notes.json`. An app's notes go to the model provider with a
@@ -263,7 +267,7 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
     ("停一下", "暂停", "wait") are recognised on your Mac and are not sent; "继续" and "cancel" are sent. When you start
     speaking is told on your Mac by the Silero VAD model (`silero_vad.onnx`), and short commands by a local speech
     model, both read from `~/.cache/openskydive/voice/` (or `OPENSKYDIVE_VAD_MODEL`, `OPENSKYDIVE_VOICE_MODEL`); the
-    bridge does not download them.
+    app downloads them only when you click **Download** (see [Model providers](#model-providers)).
   - *Pictures with a sentence while a task runs* (`voice_screen` on `set_live_voice`, Qwen, Gemini and GPT Realtime, off unless the
     overlay sends it): with each sentence that goes to the model, at most one picture: the newest picture the task's
     own model was given (a window the task may see, or a part of one), scaled down to fit 640x360 and sent as a JPEG

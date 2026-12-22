@@ -16,7 +16,7 @@ export interface VoiceKey {
 /** Mirrors `Models` in src-tauri/src/voice_setup.rs. */
 export interface VoiceModels {
   missingBytes: number;
-  /** What fetching the models cannot fix. */
+  /** What a download cannot fix. */
   problem: string | null;
 }
 
@@ -29,6 +29,7 @@ export interface VoiceSetupApi {
   /** Keeps the key in the system keychain. It is never written to a file. */
   storeKey(variable: string, key: string): Promise<void>;
   models(): Promise<VoiceModels>;
+  download(progress: (done: number, total: number) => void): Promise<void>;
 }
 
 export interface CloudSource {
@@ -75,6 +76,8 @@ export class VoiceChecklist {
   private source: CloudSource | null = null;
   private key: Checked<VoiceKey> = null;
   private models: Checked<VoiceModels> = null;
+  /** How much of the download is done, from 0 to 100, or null when none goes on. */
+  private percent: number | null = null;
 
   constructor(private readonly api: VoiceSetupApi, private readonly changed: () => void) {}
 
@@ -85,7 +88,7 @@ export class VoiceChecklist {
     this.drawKey("");
     if (this.source === null) return;
     void this.checkKey();
-    void this.checkModels();
+    if (this.percent === null) void this.checkModels("");
   }
 
   /** Whether cloud voice has all it needs; `null` while that is not known. */
@@ -108,9 +111,9 @@ export class VoiceChecklist {
     this.drawKey("");
   }
 
-  private async checkModels(): Promise<void> {
+  private async checkModels(error: string): Promise<void> {
     this.models = await this.api.models().then((is) => ({ is }), (failure: unknown) => ({ failed: reasonOf(failure) }));
-    this.drawModels();
+    this.drawModels(error);
   }
 
   private drawTitle(): void {
@@ -171,19 +174,32 @@ export class VoiceChecklist {
     if (this.source === asked) await this.checkKey();
   }
 
-  private drawModels(): void {
-    this.modelsItem.replaceChildren(...this.modelsParts());
+  private drawModels(error: string): void {
+    this.modelsItem.replaceChildren(...this.modelsParts(), ...alert(error));
     this.drawTitle();
   }
 
-  private modelsParts(): string[] {
+  private modelsParts(): (HTMLElement | string)[] {
+    if (this.percent !== null) return [`Downloading the speech models: ${this.percent}%`];
     if (this.models === null) return [];
     if ("failed" in this.models) return [this.models.failed];
     const { missingBytes, problem } = this.models.is;
     if (problem !== null) return [problem];
     if (missingBytes === 0) return ["Speech models are on this computer"];
     const size = Math.round(missingBytes / 1e6);
-    return [`Needs local speech models (${size} MB), which hear “stop” without the cloud. See docs/live-voice.md.`];
+    return [`Needs local speech models, ${size} MB from GitHub. They hear “stop” without the cloud.`,
+      action("Download", () => void this.download())];
+  }
+
+  private async download(): Promise<void> {
+    const at = (percent: number): void => {
+      this.percent = percent;
+      this.drawModels("");
+    };
+    at(0);
+    const error = await this.api.download((done, total) => at(Math.floor((done * 100) / total))).then(() => "", reasonOf);
+    this.percent = null;
+    await this.checkModels(error);
   }
 }
 

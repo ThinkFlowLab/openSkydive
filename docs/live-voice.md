@@ -54,7 +54,7 @@ on Windows.
    The pictures go to the ear's provider. With neither box ticked, the ear hears you but sees nothing; Cloud voice
    works either way.
 7. Click **Turn on cloud voice**. Allow the microphone if asked, and wait a second while the local models load. While a
-   model or the key is missing, the panel says which, and this button stays off.
+   model or the key is missing, the panel lists it with a button that gets it, and this button stays off.
 8. Say a task, then talk while it works: change it, pause it ("停", "wait"), go on ("继续"), or stop it ("取消").
    [From nothing to talking over a task](#from-nothing-to-talking-over-a-task) explains each.
 
@@ -77,13 +77,17 @@ on Windows.
 
 ## Cloud voice: the two local speech models
 
-Cloud voice needs two small speech models on your computer. The app does not download them,
-and without them it does not turn Cloud voice on: the **Voice** list says they are missing. Both are open weights:
+Cloud voice needs two small speech models on your computer, and without them it does not turn on. Click
+**Download** under **Voice** in the panel, or on the voice page of the setup window: the app fetches what is missing
+(about 135 MB) from the sherpa-onnx releases on GitHub, checks each file's SHA-256 and keeps it in
+`~/.cache/openskydive/voice`. Nothing is downloaded before you click. Both are open weights:
 
 | Model | What it does | Size | Licence |
 |---|---|---|---|
 | X-ASR 160 ms streaming recognizer, Chinese and English (sherpa-onnx) | Hears short commands such as "stop" or "停" on your computer, so they act at once | 134 MB | Apache-2.0 |
 | Silero VAD | Detects when you start and stop speaking | under 1 MB | MIT |
+
+To fetch them by hand:
 
 ```bash
 mkdir -p ~/.cache/openskydive/voice && cd ~/.cache/openskydive/voice
@@ -93,8 +97,8 @@ curl -L -o silero_vad.onnx https://github.com/k2-fsa/sherpa-onnx/releases/downlo
 ```
 
 To keep them elsewhere, point `OPENSKYDIVE_VOICE_MODEL` at the extracted X-ASR folder and `OPENSKYDIVE_VAD_MODEL`
-at `silero_vad.onnx`. Cloud voice also needs the key of the voice provider you choose, for example
-`GEMINI_API_KEY` for Gemini; see [Setup](#setup).
+at `silero_vad.onnx`; the app then downloads nothing there. Cloud voice also needs the key of the voice provider you
+choose, for example `GEMINI_API_KEY` for Gemini; see [Setup](#setup).
 
 ## The rule voice follows
 

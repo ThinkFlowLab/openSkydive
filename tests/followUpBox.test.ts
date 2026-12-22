@@ -158,6 +158,18 @@ it("drops words heard so far when the panel closes under an answer, and keeps ty
   expect(box().value).toBe("delete the");
 });
 
+it("drops words heard so far also when the mic was turned off before the panel closed", () => {
+  const { agent, box, click, controller, say, toggle } = running();
+  agent(done("t1"));
+  toggle();
+  say("delete the");
+  click("Microphone");
+  toggle();
+  expect(controller.current).toMatchObject({ view: "pill", focused: false, invited: false });
+  toggle();
+  expect(box().value).toBe("");
+});
+
 it("keeps a task Cloud voice left in the box when the panel closes under an answer", () => {
   const { agent, box, toggle } = running();
   agent(done("t1"));
