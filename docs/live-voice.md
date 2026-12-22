@@ -252,14 +252,15 @@ answers without a gap can still confuse playback.
    - With a confirmation card on screen, answer it in your own words: "批准粘贴", "可以" or "yes" allows the step,
      and "跳过" or "no" skips it. The words must be what you said; the card stays open otherwise.
      Turn this off in **Settings → Privacy and safety → Approve confirmations by voice**.
-7. **If what you said mid-task did not get through**, the task does not go on with the old plan. It stays paused, and
-   the bar says **没听清，任务已暂停，请再说一遍** (in English: *Didn't catch that: paused. Say it again, or say
-   continue*). Then:
-   - say the change again;
-   - say "继续" or "continue", or press **Resume** (⌘P / Ctrl+P), to go on as it was;
-   - say "不做了" (the task is paused, so this ends it), or press **Esc Esc**, to stop the task.
-   A short "嗯" or a cough never pauses it.
-8. **Turn it off** with **Turn off** beside the cloud voice line, or close the panel: Cloud voice never listens while the panel is closed.
+7. **If a change did not get through**, the task stays paused, and the bar says **没听清，任务已暂停，请再说一遍**
+   (in English: *Didn't catch that: paused. Repeat the instruction or press Resume.*). Saying "继续" or "continue"
+   alone cannot restart it, and neither can a sentence begun while an earlier one was still undecided.
+   - Repeat the change. Once the agent accepts it, say "继续" or "continue".
+   - To go on with the current plan, press **Resume** (⌘P / Ctrl+P).
+   - Say "不做了" (the task is paused, so this ends it), or press **Esc Esc**, to stop the task.
+   A short "嗯" or a cough never pauses it. If this computer heard more than the cloud transcript has ("不要继续"
+   heard as "继续"), the task stays paused too.
+8. **Turn it off** with the same switch, or close the panel: Cloud voice never listens while the panel is closed.
    Private mode turns it off.
 
 ### How it works

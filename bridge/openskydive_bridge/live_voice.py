@@ -91,6 +91,7 @@ from .request_language import LATIN, language_of
 from .speech_detect import BLOCK_BYTES, BLOCK_MS, FloorDetector, _rms
 from .voice_numbers import numbers_conflict
 from . import voice_decide as vd
+from .voice_numbers import numbers_conflict
 from .voice_overlap import Overlap, faint_audio, possible_ack
 
 log = logging.getLogger(__name__)
@@ -1113,6 +1114,14 @@ class LiveVoice:
             turn.after = last
         h = self._hands
         turn.paused_at_start = h.running() and (h.paused() or h.paused_by_hands() or h.paused_by_other())  # before its hold
+        if not (h.paused() or h.soft_held()):
+            self._retry_after = 0
+        else:
+            # Begun over an earlier sentence of this task still undecided ("不要" … "继续" split in two, or a change
+            # still waiting): this one alone cannot resume the task (#289).
+            turn.unfinished_before = any(
+                prev is not None and prev.task_epoch == turn.task_epoch and not self._handled(prev)
+                for prev in (*self._pending, self._before))
         turn.held = h.soft_hold()  # first, before anything is connected or sent
         asked = self._hands.question() if self.answers else None
         turn.question = asked[0] if asked else ""
@@ -1291,6 +1300,7 @@ class LiveVoice:
             turn.spotting = False
             said = await self._spot(turn, None)
             if said is not None:
+                turn.local_words = said
                 if turn.overlapped and turn.local and possible_ack(said, turn.audio_s, final=True):
                     # Short speech over a reply ("嗯", by its length: RFC v2) never cuts it, nor submits the audio or
                     # picture, grants a tool call or resumes a task; the task is left as it was before the user spoke.
@@ -1298,6 +1308,10 @@ class LiveVoice:
                     if turn.picture is not None:
                         turn.picture.cancel()
                     turn.buffer.clear()
+                    previous = self._before  # an earlier sentence still undecided keeps the task held (#287)
+                    if (previous is not None and previous.held and previous.task_epoch == self._task_epoch
+                            and previous in self._pending and not self._handled(previous) and not previous.reply_bytes):
+                        self._owed_pause = previous
                     turn.spoken = turn.handled = True
                     await self._turn_done(hold_note="Task paused. Say continue or press Resume.")
                     return
@@ -1959,6 +1973,20 @@ class LiveVoice:
             await h.stop()
             await self._did(turn, STOP, True, heard, "", kind=kind)
             await self._answer(event, "done")
+        elif action == vd.RESUME and (self._retry_after or turn.unfinished_before):
+            # A change that did not get through, or an earlier sentence still undecided: "继续" alone does not go on
+            # with the old plan (#287, #289). Say the change again, or press Resume.
+            note = UNDELIVERED_ZH if _SYLLABLE.search(heard) else UNDELIVERED_EN
+            self._alert(note)
+            await self._did(turn, RESUME, False, heard, note, kind=kind)
+            await self._answer(event, f"not done: {note}")
+        elif action == vd.RESUME and turn.local_words.strip() and (
+                not vd.grounded(turn.local_words, heard) or any(q in turn.local_words for q in "?？")):
+            # This machine heard more, or a question ("不要继续", "可以继续吗" where the cloud heard "继续"): the cloud
+            # transcript does not cover it, so it is not settled and stays paused (#289). Less ("CONTINU") is fine.
+            self._alert(HELD_NOT_CAUGHT)
+            await self._did(turn, RESUME, False, heard, HELD_NOT_CAUGHT, kind=kind)
+            await self._answer(event, f"not done: {HELD_NOT_CAUGHT}")
         elif action == vd.RESUME:
             done = h.resume()
             await self._did(turn, RESUME, done, heard, "" if done else VOICE_CANNOT_RESUME, kind=kind)
@@ -2045,6 +2073,11 @@ class LiveVoice:
         if (not turn.done and heard and PAUSE not in turn.intents and not vd.hold(heard)
                 and (kind in ("unclear", "chat") if turn.intent is not None else not turn.intents)):
             await self._join(turn, heard)  # the rest of a request still in flight, whatever the ear made of it alone
+        if (turn.local_words and heard and turn.task_epoch == self._task_epoch and self._hands.running()
+                and vd.syllables(turn.local_words) >= vd.syllables(heard) + 2):
+            # The cloud transcript lost words this machine heard ("禁止继续，改成500" as "禁止继续"): what was lost may
+            # be a change, so "继续" alone does not go on until it is said again or Resume is pressed (#289).
+            self._retry_after = max(self._retry_after, turn.n)
         if turn.heard and turn.task_epoch == self._task_epoch:  # an ended task's words are not told again
             self._lines.append(" ".join(turn.heard))
         if self._vague is not None and turn.n > self._vague[0]:
@@ -2091,7 +2124,7 @@ class LiveVoice:
     def _undelivered(self, said: "_Turn", ended: "_Turn") -> None:
         """The task was paused because ``said`` delivered nothing: the panel and the bar say so, with its words."""
         heard = " ".join(said.heard).strip()
-        if STEER in said.intents or not _asks_something(heard):
+        if STEER in said.intents or (said.intent or {}).get("kind") != "question":
             self._retry_after = max(self._retry_after, said.n)
         note = UNDELIVERED_ZH if _SYLLABLE.search(heard) or not heard else UNDELIVERED_EN
         self._mark("live_kept_held", turn=ended.n, undelivered=True)

@@ -253,6 +253,8 @@ async def test_a_failed_spoken_change_blocks_the_next_old_step_until_resume(monk
         assert app.session._arbiter.holder == "voice"
         await app.speak("继续")
         await app.backend.says(ear("resume", "继续"), LiveEvent("turn_done"))
+        assert app.session._arbiter.paused  # #287: after a lost change "继续" alone is not enough
+        await app.send("resume", task="t1")  # Resume keeps the old plan, by the user's hand
         assert not app.session._arbiter.paused
     finally:
         await app.session.close()

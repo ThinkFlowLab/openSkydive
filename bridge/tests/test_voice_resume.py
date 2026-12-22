@@ -4,32 +4,17 @@ import asyncio
 
 import pytest
 
-from openskydive_bridge.live_voice import RESUME, control_of
+
+
+from openskydive_bridge.live_voice import RESUME
 
 from .test_live_voice import App, FakeBackend, LiveEvent, call
 from .test_local_words import FakeSpotter, spoken
 from .test_voice_undelivered import holder
 
 
-@pytest.mark.parametrize("words", [
-    "禁止继续", "暂缓继续", "取消继续操作", "继续，算了", "继续，先核对", "如何继续", "继续会怎样",
-    "他说继续", "“继续”", "等我说继续", "核对账号再继续", "把金额改成两千再继续", "往下滚动", "恢复默认设置",
-    "继续执行其他任务", "继续完成转账", "继续0001", "接着把金额改成500", "Continue 5", "Continue, then stop",
-    "You mustn't continue.", "Why would you resume", "The button says resume.", "Open my resume.",
-    "Continue only after approval.", "Go ahead after I confirm.", "Resume tomorrow.", "Continue?",
-])
-def test_mentioning_resume_does_not_authorize_it(words):
-    assert control_of(words, voice_paused=True) != RESUME
-
-
-@pytest.mark.parametrize("words", [
-    "请继续", "继续执行", "可以继续了", "没问题继续", "确认好了，继续", "恢复执行", "接着做",
-    "先继续", "快继续", "请继续往下做", "继续执行当前任务", "继续刚才的任务", "继续下去",
-    "Alright, go ahead.", "Continue the current task.", "Please proceed.", "Go ahead.", "Keep going.", "続けてください", "계속해 주세요",
-])
-def test_clear_requests_to_resume_still_work(words):
-    assert control_of(words, voice_paused=True) == RESUME
-    assert control_of(words, voice_paused=False) != RESUME
+def ear(kind, evidence, **more):
+    return LiveEvent("call", call_id="c1", name="intent", args={"kind": kind, "evidence": evidence, **more})
 
 
 class CommittedBackend(FakeBackend):
@@ -59,10 +44,12 @@ async def test_prohibition_holds_until_a_fresh_resume_without_clearing_a_missed_
         app.live._spotter = FakeSpotter(local)
         await spoken(app, pieces=pieces)
         if app.live._pending:
-            await app.backend.says(LiveEvent("heard", text="禁止繼續。"), LiveEvent("turn_done"))
+            # RFC v2: the ear tells a prohibition from a go-on; it holds the task (no word rule here).
+            await app.backend.says(LiveEvent("heard", text="禁止繼續。"), ear("pause", "禁止繼續"), LiveEvent("turn_done"))
         assert holder(app) == "voice" and not app.of("resumed")
         app.live._spotter = FakeSpotter("继续")
         await spoken(app)
+        await app.backend.says(LiveEvent("heard", text="继续"), ear("resume", "继续"), LiveEvent("turn_done"))
         assert holder(app) == ("voice" if change else None)
         assert len(app.of("resumed")) == (0 if change else 1)
     finally:
@@ -95,11 +82,6 @@ async def test_prohibition_does_not_hide_a_pending_correction(already_paused, cl
         await app.session.close()
 
 
-@pytest.mark.parametrize("words", ["禁止继续？", "禁止继续500", "禁止继续，先改账号"])
-def test_only_a_standalone_prohibition_is_a_pause(words):
-    assert control_of(words, voice_paused=True) is None
-
-
 @pytest.mark.parametrize("local,cloud", [
     ("不要继续", "继续"), ("可以继续吗", "继续"), ("先改金额再继续", "继续"),
     ("Never resume", "Resume"), ("RESUM?", "Resume"), ("NEVER RESUM", "Resume"),
@@ -109,12 +91,12 @@ async def test_a_shortened_transcript_cannot_overrule_local_words(local, cloud):
     try:
         app.live._spotter = FakeSpotter(local)
         await spoken(app)
-        await app.backend.says(LiveEvent("heard", text=cloud), call("resume"), LiveEvent("turn_done"))
+        await app.backend.says(LiveEvent("heard", text=cloud), ear("resume", cloud), LiveEvent("turn_done"))
         assert holder(app) == "voice" and not app.of("resumed")
         # A late tool call must not replace the conflict with an unrelated mouse or keyboard warning.
         notices = [e for e in app.of("voice_intent") if e.fields["intent"] == RESUME]
         assert len(notices) == 1 and not notices[0].fields["done"]
-        assert ("tool_result", "resume", "not done") in app.backend.sent
+        assert any(s[0] == "tool_result" and s[2].startswith("not done") for s in app.backend.sent)
     finally:
         await app.session.close()
 
@@ -146,7 +128,7 @@ async def test_an_english_command_missing_the_last_letter_needs_confirmation(loc
         app.live._spotter = FakeSpotter(local)
         await spoken(app)
         assert holder(app) == "voice"
-        await app.backend.says(LiveEvent("heard", text=cloud), call("resume"), LiveEvent("turn_done"))
+        await app.backend.says(LiveEvent("heard", text=cloud), ear("resume", cloud), LiveEvent("turn_done"))
         assert holder(app) is None and len(app.of("resumed")) == 1
     finally:
         await app.session.close()
@@ -180,8 +162,11 @@ async def test_after_a_delayed_acknowledgement_a_new_resume_works():
         app.live._spotter = FakeSpotter("继续")
         await spoken(app)
         assert holder(app) == "voice"
-        await app.backend.says(LiveEvent("heard", text="嗯嗯"), LiveEvent("turn_done"))
+        await app.backend.says(LiveEvent("heard", text="嗯嗯"), ear("ack", "嗯嗯"), LiveEvent("turn_done"))
+        await app.backend.says(LiveEvent("heard", text="继续"), ear("resume", "继续"), LiveEvent("turn_done"))
+        assert holder(app) == "voice"  # begun over the undecided "嗯嗯": not on its own (#289)
         await spoken(app)
+        await app.backend.says(LiveEvent("heard", text="继续"), ear("resume", "继续"), LiveEvent("turn_done"))
         assert holder(app) is None and len(app.of("resumed")) == 1
     finally:
         await app.session.close()
