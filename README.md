@@ -520,6 +520,9 @@ enter `openai/` followed by your model ID. For a local server, try `ollama/qwen3
 
 **Save key** stores the key in the system keychain. A matching environment variable takes priority.
 For a standalone Python bridge, set `OPENSKYDIVE_PROVIDER` and `OPENSKYDIVE_MODEL`.
+`OPENSKYDIVE_REASONING` (`none`, `minimal`, `low`, `medium`, `high` or `xhigh`) sets how much an OpenRouter
+model reasons before each step. Unset, each model keeps its own default. Less reasoning answers sooner
+and may make more mistakes.
 
 | Provider | Key |
 | --- | --- |
