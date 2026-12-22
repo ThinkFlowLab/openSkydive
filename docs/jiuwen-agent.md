@@ -1,4 +1,4 @@
-[← openSkydive](../README.md)
+[← openSkydive](../README.md) · [All guides](README.md)
 
 # The agent (v2, the jiuwen agent)
 

@@ -66,9 +66,9 @@ openSkydive 基于 openJiuwen 的 DeepAgent 和 [computer-use](https://github.co
 
 看到对应密钥 **is set** 即可直接保存。否则请先在 **API key** 输入框粘贴该服务商的密钥，点 **Save** 时会一并存入系统钥匙串。同名环境变量优先。云端服务可能按用量收费。
 
-桌面任务也可以用本地模型完成。我们在 Mac Studio（M5 Max，36 GB）上用 Ollama 测试了 Qwen3.5 9B：计算器任务 4 次全部完成，网页表单任务 4 次中有 2 次在 130 秒内完成。表单任务的请求最长约 5 万 token，请把 Ollama 的上下文设为 64k（该设置我们尚未测试），并尽量给它简短的任务。LM Studio、Windows、Linux 和 NVIDIA 显卡尚未测试。设置步骤和限制见[在本地模型上运行](README.md#run-the-agent-on-a-local-model)。
+桌面任务也可以用本地模型完成。我们在 Mac Studio（M5 Max，36 GB）上用 Ollama 测试了 Qwen3.5 9B：计算器任务 4 次全部完成，网页表单任务 4 次中有 2 次在 130 秒内完成。表单任务的请求最长约 5 万 token，请把 Ollama 的上下文设为 64k（该设置我们尚未测试），并尽量给它简短的任务。LM Studio、Windows、Linux 和 NVIDIA 显卡尚未测试。设置步骤和限制见[在本地模型上运行](docs/models.md#run-the-agent-on-a-local-model)。
 
-桌面任务需要模型能调用工具，理解截图还需要视觉能力。其他选项包括 Anthropic 和 Google，详见[模型配置](README.md#models)。
+桌面任务需要模型能调用工具，理解截图还需要视觉能力。其他选项包括 Anthropic 和 Google，详见[模型配置](docs/models.md)。
 
 ### 2. 在 Mac 上授予必要权限
 
@@ -109,8 +109,8 @@ macOS 上做过的测试，Windows 上步骤相同。
   - **GPT Realtime**：`OPENAI_API_KEY`。
   - **Qwen**：`DASHSCOPE_API_KEY`、`DASHSCOPE_REGION` 和 `DASHSCOPE_WORKSPACE_ID`。
 - **执行任务的模型的 key**：`OPENROUTER_API_KEY`。
-- **两个本地语音模型**：下载命令见英文 README 的
-  [Cloud voice: the two local speech models](README.md#cloud-voice-the-two-local-speech-models)。
+- **两个本地语音模型**：下载命令见英文指南的
+  [Cloud voice: the two local speech models](docs/live-voice.md#cloud-voice-the-two-local-speech-models)。
 - **麦克风权限**：macOS 第一次打开云端语音时会询问。Windows 要在 设置 → 隐私和安全性 → 麦克风 里打开
   “允许桌面应用访问麦克风”。
 
@@ -162,7 +162,7 @@ macOS 上做过的测试，Windows 上步骤相同。
 
 ## 数据与操作权限
 
-- **哪些内容会发出去？** 使用云端模型时，任务描述、相关窗口的截图和界面文字可能发送给所选服务商。第一次试用建议打开不含敏感信息的应用。[数据说明](README.md#what-leaves-your-computer)
+- **哪些内容会发出去？** 使用云端模型时，任务描述、相关窗口的截图和界面文字可能发送给所选服务商。第一次试用建议打开不含敏感信息的应用。[数据说明](docs/privacy.md)
 - **能否只操作一个应用？** 在 **Settings → Privacy and safety → Private mode** 选择已运行的应用。该模式限制操作范围，也不会把任务写入历史记录。共享应用内的信息仍可能发给模型，隔离能力有[明确边界](docs/private-mode.md)。
 - **Windows 能否在后台操作？** 在 **Settings → Privacy and safety → Send input directly to controls (Windows)** 开启直接输入预览，默认关闭。目标窗口可以被遮挡，请勿最小化。支持的控件可以接收点击和文字输入，无法定向操作时需要人工接手。开启后禁用全局键鼠和连续点击工具。应用仍可能自行切到前台。确认设置保持不变，若开启 **Pause when I use the mouse or keyboard**，在 Act 模式下操作键鼠时任务仍会暂停。已有 Windows 源码环境需重新运行 `scripts\setup-agent.ps1` 更新驱动。
 - **能否先征得同意？** 默认的风险识别可能漏掉敏感操作。希望逐步确认时，打开 **Ask before every click or keystroke**。涉及发送、付款或删除时，请核对目标和内容。
@@ -201,6 +201,6 @@ cd openSkydive
 scripts/start.sh --demo
 ```
 
-退出演示后，在同一目录运行 `scripts/start.sh`，再按上面的说明设置权限和模型。需要构建独立安装包，或想在其他系统上开发，可查看[打包说明](docs/building.md)和[各平台源码启动步骤](README.md#run-from-source)。
+退出演示后，在同一目录运行 `scripts/start.sh`，再按上面的说明设置权限和模型。需要构建独立安装包，或想在其他系统上开发，可查看[打包说明](docs/building.md)和[各平台源码启动步骤](docs/install.md#run-from-source)。
 
 [功能演示](README.md#what-it-can-do) · [MCP 接入](docs/mcp.md) · [贡献指南](CONTRIBUTING.md) · [Apache 2.0 许可证](LICENSE)

@@ -1,4 +1,97 @@
+[← openSkydive](../README.md) · [All guides](README.md)
+
 # Cloud voice on macOS and Windows
+
+## Try full-duplex voice (experimental)
+
+> **Experimental (preview).** Full-duplex Cloud voice is off by default, and its behaviour and settings may
+> change. It will become the default in a later release.
+
+With Cloud voice on, you talk to the agent while it works. You can change the task, queue the next one, pause
+it, or answer its questions, without the mouse. This section repeats the test we ran on macOS. It works the same
+on Windows.
+
+**You need**
+
+- **A key for the ear**, the cloud model that hears you. Choose one:
+  - **Gemini** (what we tested): `GEMINI_API_KEY`.
+  - **GPT Realtime**: `OPENAI_API_KEY`.
+  - **Qwen**: `DASHSCOPE_API_KEY`, `DASHSCOPE_REGION` and `DASHSCOPE_WORKSPACE_ID`.
+- **A key for the desktop task model**, the model that does the work: `OPENROUTER_API_KEY`.
+- **The two local speech models**: see [Cloud voice: the two local speech models](#cloud-voice-the-two-local-speech-models).
+- **Microphone access.** macOS asks the first time you turn Cloud voice on. On Windows, turn on *Let desktop apps
+  access your microphone* in Settings → Privacy & security → Microphone.
+
+**Start**
+
+1. Install the app ([Download](../README.md#download)), or run from source ([Run from source](install.md#run-from-source)).
+   - From source, add the voice packages once:
+     `uv pip install --python bridge/.venv/bin/python -e "bridge[live,local-words]"`.
+2. Start the app with the ear's key in its environment.
+   - On macOS, an app opened from the Dock doesn't see your shell variables, so start it with
+     `open -n /Applications/openSkydive.app --env GEMINI_API_KEY="$GEMINI_API_KEY"`.
+   - For another ear, pass its variables the same way (`--env` once per variable).
+   - From source, export the key before `scripts/start.sh`.
+   - On Windows, set `GEMINI_API_KEY` as a user environment variable, then start openSkydive.
+3. Set the desktop task model in **Settings → Models**:
+   - pick **OpenRouter** and enter `qwen/qwen4-35b-a3b` (Qwen qwen4-35b-a3b, what we tested) or `anthropic/claude-haiku-5.5`;
+   - paste the OpenRouter key in **API key** and choose **Save**;
+   - leave **Desktop task model** on **Your model**.
+4. Check that **Settings → Privacy and safety → Approve confirmations by voice** is on (the default).
+   Say “confirm”, “yes” or “确认” to approve a step, or “no” or “不要” to decline. “Okay” and “好的” leave
+   the card open. In a shared space, turn voice approvals off to require a click. Voice cannot identify speakers.
+5. Open the panel (⌥Space, or Ctrl+Shift+Space on Windows) and choose **Act** (⌘1 / Ctrl+1).
+6. Choose the ear in the list next to **Cloud voice** (**Gemini**, **GPT Realtime** or **Qwen · voice**). Below it
+   are two optional boxes, both off by default:
+   - **Show the task's window**: while a task runs, each sentence you say goes to the ear with one small picture of
+     the task's window, so you can ask about what it is doing.
+   - **Show my screen when no task runs**: while no task runs, each sentence goes with one picture of your whole
+     screen, so you can ask about what you see.
+
+   The pictures go to the ear's provider. With neither box ticked, the ear hears you but sees nothing; Cloud voice
+   works either way.
+7. Click **Cloud voice**. Allow the microphone if asked, and wait a second while the local models load. If a model
+   or the key is missing, the switch says which and stays off.
+8. Say a task, then talk while it works: change it, pause it ("停", "wait"), go on ("继续"), or stop it ("取消").
+   [From nothing to talking over a task](#from-nothing-to-talking-over-a-task) explains each.
+
+**Known limits of this preview**
+
+- A sentence is decided when it ends, after about half a second of quiet.
+- The cloud model sometimes misses a call. The task then stays paused; say it again.
+- Single short words like a lone "停" are sometimes not recognized; the task then stays held.
+- Other people talking nearby hold the task like you do.
+- Spending is capped at $5 in any rolling hour.
+- More in [Known limits](#known-limits).
+
+**If something fails**
+
+- The switch says what is missing.
+- Run logs are in `~/Library/Application Support/dev.thinkflowlab.openskydive/runs` on macOS, or
+  `%APPDATA%\dev.thinkflowlab.openskydive\runs` on Windows: one file per task, never your words.
+- The driver's log is in `~/.computer-use/logs` (`%USERPROFILE%\.computer-use\logs` on Windows).
+- See also [Check your setup](setup-check.md).
+
+## Cloud voice: the two local speech models
+
+Cloud voice needs two small speech models on your computer. The app does not download them,
+and without them it does not turn Cloud voice on. Both are open weights:
+
+| Model | What it does | Size | Licence |
+|---|---|---|---|
+| X-ASR 160 ms streaming recognizer, Chinese and English (sherpa-onnx) | Hears short commands such as "stop" or "停" on your computer, so they act at once | about 160 MB | Apache-2.0 |
+| Silero VAD | Detects when you start and stop speaking | under 1 MB | MIT |
+
+```bash
+mkdir -p ~/.cache/openskydive/voice && cd ~/.cache/openskydive/voice
+curl -LO https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-int8-2026-06-05.tar.bz2
+tar xjf sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-int8-2026-06-05.tar.bz2 && rm sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-int8-2026-06-05.tar.bz2
+curl -L -o silero_vad.onnx https://github.com/snakers4/silero-vad/raw/master/src/silero_vad/data/silero_vad.onnx
+```
+
+To keep them elsewhere, point `OPENSKYDIVE_VOICE_MODEL` at the extracted X-ASR folder and `OPENSKYDIVE_VAD_MODEL`
+at `silero_vad.onnx`. Cloud voice also needs the key of the voice provider you choose, for example
+`GEMINI_API_KEY` for Gemini; see [Setup](#setup).
 
 ## The rule voice follows
 
@@ -115,7 +208,7 @@ answers without a gap can still confuse playback.
 
 ### From nothing to talking over a task
 
-1. **Get the two local speech models.** Follow [Cloud voice: the two local speech models](../README.md#cloud-voice-the-two-local-speech-models).
+1. **Get the two local speech models.** Follow [Cloud voice: the two local speech models](#cloud-voice-the-two-local-speech-models).
    Without them, Cloud voice does not turn on.
 2. **Give the app the key of the ear you will use.** Cloud voice reads its key from the environment the app starts
    in. Keys you save in **Settings → Models** are for the desktop task model: the voice ear gets one from there only
@@ -138,8 +231,8 @@ answers without a gap can still confuse playback.
 4. **Choose the mode** in the panel: **Act** (⌘1 / Ctrl+1) or **Background** (⌘2 / Ctrl+2). In Act, the app a task
    works in comes to the front, and touching the mouse or keyboard pauses the task. In Background, the app stays
    where it is and your mouse and keyboard don't pause it, except during a step that takes them over (asked
-   first). See [Modes](../README.md#modes) and
-   [Shortcuts](../README.md#shortcuts).
+   first). See [Modes](using.md#modes) and
+   [Shortcuts](using.md#shortcuts).
 5. **Turn Cloud voice on.** Open the panel (⌥Space on macOS, Ctrl+Shift+Space elsewhere) before you start a task.
    Pick the ear in the list next to **Cloud voice**, click **Cloud voice**, allow microphone access the first time,
    and wait about a second while the local models load. If something is missing (a model or the key), the switch
@@ -197,7 +290,7 @@ desktop agent still uses its own model and sharing settings.
   160 ms Chinese and English streaming model (open weights, Apache-2.0) in
   `~/.cache/openskydive/voice/sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-int8-2026-06-05/`, or a
   folder named by `OPENSKYDIVE_VOICE_MODEL`. The bridge does not fetch it: the download commands for it and for
-  Silero VAD are in [Cloud voice: the two local speech models](../README.md#cloud-voice-the-two-local-speech-models). Without it the app does not turn cloud voice
+  Silero VAD are in [Cloud voice: the two local speech models](#cloud-voice-the-two-local-speech-models). Without it the app does not turn cloud voice
   on; until it has loaded (about a second after the switch), a sentence stays on this machine and keeps the task
   paused.
 
