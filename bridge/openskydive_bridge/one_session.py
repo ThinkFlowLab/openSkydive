@@ -43,7 +43,8 @@ from .brain_port import Reply
 from .early_speech import early_start
 from .live_brain import BRAIN_PROMPT, BRAIN_TOOLS, FINISH, LISTEN, NOTE
 from .live_gemini import GeminiLive, Sentence
-from .live_port import INTENTS, START_TASK, STEER, LiveEvent, OnEvent
+from .live_port import INTENTS, ONE_HEARING, START_TASK, STEER, LiveEvent, OnEvent
+from .voice_numbers import needs_checking
 
 if TYPE_CHECKING:
     from websockets.asyncio.client import ClientConnection
@@ -342,6 +343,7 @@ class SessionVoice(GeminiLive):
         self._to_ask = ""
         self._undecided: Sentence | None = None  # the model answered it with listen: to be asked about once more
         self._words_here = ""  # the sentence being said, as this computer's recognizer heard it
+        self._unchecked = ""  # the same words, when a long number in them needs a second hearing
 
     # --- the connection ---
     async def open(self, instructions: str, tools: tuple[dict, ...], on_event: OnEvent) -> None:
@@ -449,34 +451,35 @@ class SessionVoice(GeminiLive):
                 await self._session.wait(lambda: not link.brain_asked(), REPLAY_WAIT_S)
             async with link.writing:
                 words = self._words_here if self.split else ""
+                self._unchecked = words if needs_checking(words) else ""
                 if self.split:
                     await self._replay(link)
                 await super().speech_end()
-            if words:
+            if words and not needs_checking(words):
                 await self._words(words)  # the server gives no transcript of a sentence that went as text
         finally:
             self.ending = False
             self._session.moved()
 
     async def _replay(self, link: _Link) -> None:
-        """The whole sentence as the person's own turn, up to its end: as the words this computer heard, or as its
-        audio again when it heard none."""
+        """The whole sentence as the person's own turn, up to its end, as the words this computer heard. Its audio goes
+        too when it heard none, or a long number: the server's transcript is then the second hearing of it."""
         link.cut_brain()
         self.split = self.sent_frame = False
         link.begins()
         await self._send(_realtime(activityStart={}))
+        if not self._words_here or self._unchecked:
+            kept = bytes(self._kept or b"")
+            for start in range(0, len(kept), PIECE_BYTES):
+                await super().audio(kept[start:start + PIECE_BYTES])
         if self._words_here:
             self.has_audio = self._voiced = True
-            await super().frame(self._kept_frame)
-            await self._send(_realtime(text=REPLAY_WORDS.format(words=self._words_here)))
-            return
-        kept = bytes(self._kept or b"")
-        for start in range(0, len(kept), PIECE_BYTES):
-            await super().audio(kept[start:start + PIECE_BYTES])
         await super().frame(self._kept_frame)
-        await self._send(_realtime(text=REPLAY_NOTE))
+        await self._send(_realtime(text=REPLAY_WORDS.format(words=self._words_here) if self._words_here else REPLAY_NOTE))
 
     def _owe(self, sentence: Sentence) -> None:
+        if not sentence.continuation:
+            sentence.words_here, self._unchecked = self._unchecked, ""
         super()._owe(sentence)
         if not sentence.continuation and self.link is not None:
             self.link.owed.append(_Owed(sentence=sentence))
@@ -487,7 +490,17 @@ class SessionVoice(GeminiLive):
         if self.pending and self.pending[0] is turn:
             await self._end(turn)
 
+    async def _give_up_on_words(self, turn: Sentence) -> None:
+        if turn.words_here:  # a transcript comes before the reply: after it, none will
+            await self._end(turn)
+        else:
+            await super()._give_up_on_words(turn)
+
     async def _end(self, turn: Sentence) -> None:
+        if turn.words_here and not turn.heard and turn is self.pending[0]:
+            turn.heard = True
+            turn.words, turn.told = [turn.words_here], 1
+            await self._emit(LiveEvent("heard", text=turn.words_here, reason=ONE_HEARING))
         if await self._ask_again(turn):
             return
         if turn.unheard and self.link is not None:

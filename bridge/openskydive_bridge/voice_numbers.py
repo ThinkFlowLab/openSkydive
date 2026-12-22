@@ -7,6 +7,7 @@ _FIELD = re.compile(r"(?P<account>账号|帐号|账户|帐户|卡号|account|car
                     r"(?P<amount>金额|转账|付款|支付|amount|transfer|pay|[$¥€£])")
 _NUMBER = re.compile(r"[负-]?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9零〇一幺二两三四五六七八九十百千万]+)"
                      r"(?:[.点][0-9零〇一幺二两三四五六七八九]+)?")
+_LARGE_EN = re.compile(r"\b(?:hundred|thousand|million|billion)\b")  # a recognizer may write a number out
 _DIGITS = str.maketrans("零〇一幺二两三四五六七八九点负", "0011223456789.-")
 
 
@@ -18,12 +19,19 @@ def _whole(text: str) -> int:
     return int(text or "0")
 
 
+def _numbers(text: str) -> list[re.Match[str]]:
+    return [match for match in _NUMBER.finditer(text)
+            if not (match[0] == "一" and text.startswith(("下", "个", "笔", "次"), match.end()))]
+
+
+def _plain(text: str) -> str:
+    return unicodedata.normalize("NFKC", text).casefold()
+
+
 def _values(text: str) -> list[tuple[str, str]]:
     values = []
     start = 0
-    for match in _NUMBER.finditer(text):
-        if match[0] == "一" and text.startswith(("下", "个", "笔", "次"), match.end()):
-            continue
+    for match in _numbers(text):
         labels = list(_FIELD.finditer(text, start, match.start()))
         kind = labels[-1].lastgroup if labels else ""
         start = match.end()
@@ -41,16 +49,34 @@ def _values(text: str) -> list[tuple[str, str]]:
     return values
 
 
+def _matters(values: list[tuple[str, str]]) -> bool:
+    return any(kind or len(value) >= 3 for kind, value in values)
+
+
+def needs_checking(text: str) -> bool:
+    """Whether it has an amount, an account or a long number, which one hearing alone may get wrong."""
+    text = _plain(text)
+    return _matters(_values(text)) or _LARGE_EN.search(text) is not None
+
+
+def read_back(text: str) -> str:
+    """The question that says the numbers heard in ``text``, in its language; the whole text when none is in figures."""
+    numbers = [match[0] for match in _numbers(_plain(text))]
+    if re.search(r"[\u3400-\u9fff]", text):
+        return f"我听到的是{'、'.join(numbers)}，对吗？"
+    return f"I heard {', '.join(numbers) or f'“{text.strip()}”'}. Is that right?"
+
+
 def numbers_conflict(*texts: str) -> bool:
     """Compare corresponding values in order. Skip missing sources and generic summaries."""
     readings = []
     for text in texts:
-        text = unicodedata.normalize("NFKC", text).casefold()
+        text = _plain(text)
         values = _values(text)
         if values or _FIELD.search(text):
             readings.append(values)
     # Also catch an unlabelled correction like "改成2000". Leave short ordinary counts alone.
-    if not any(kind or len(value) >= 3 for values in readings for kind, value in values):
+    if not any(_matters(values) for values in readings):
         return False
     if len({tuple(value for _, value in values) for values in readings}) > 1:
         return True

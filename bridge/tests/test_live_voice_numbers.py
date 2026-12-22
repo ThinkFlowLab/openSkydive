@@ -1,0 +1,144 @@
+"""Cloud voice: a request whose long number was heard only once is read back, and waits for the user's yes."""
+
+import pytest
+
+from openskydive_bridge.live_port import ONE_HEARING, LiveEvent
+from openskydive_bridge.voice_numbers import needs_checking, read_back
+
+from .test_live_voice import SLOW, App, Steerable, call
+from .test_live_voice_clarify import Responds
+from .test_local_words import FakeSpotter
+
+PAY = "transfer 1500 to Anna"
+
+
+@pytest.mark.parametrize("text", [PAY, "pay $25", "Open Calculator and add 129312 and 1231.", "账号00123456", "改成两千",
+                                  "transfer fifteen hundred to Anna"])
+def test_an_amount_an_account_or_a_long_number_needs_checking(text):
+    assert needs_checking(text)
+
+
+@pytest.mark.parametrize("text", ["", "add 5 and 6", "open the settings", "打开第一个文件", "check the account"])
+def test_short_counts_and_sentences_without_numbers_do_not(text):
+    assert not needs_checking(text)
+
+
+def test_the_question_says_the_numbers_in_the_users_language():
+    assert read_back("Add 129312 and 1231.") == "I heard 129312, 1231. Is that right?"
+    assert read_back("把金额改成两千元") == "我听到的是两千，对吗？"
+    assert read_back("transfer fifteen hundred") == "I heard “transfer fifteen hundred”. Is that right?"
+
+
+def once(text):
+    return LiveEvent("heard", text=text, reason=ONE_HEARING)
+
+
+async def asked(words=PAY, spotter=None):
+    """A running task that was told ``words``, heard once, and the question said after it."""
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = App(agent, backend=Responds, spotter=spotter)
+    await app.voice_on()
+    await app.start()
+    await app.speak()
+    await app.backend.says(once(words), call("steer", text=words), LiveEvent("turn_done"), LiveEvent("turn_done"))
+    return app, agent
+
+
+async def test_a_number_heard_once_is_read_back_and_the_task_waits():
+    app, agent = await asked()
+    said = [s for s in app.backend.sent if s[0] == "respond"]
+    assert len(said) == 1 and read_back(PAY) in said[0][2]
+    assert agent.steered == [] and app.session._running() and app.session._arbiter.paused
+    assert app.of("voice_alert")[-1].fields["text"] == read_back(PAY)
+    intent = app.of("voice_intent")[-1].fields
+    assert intent["done"] is False and intent["note"] == read_back(PAY)
+    assert "1500" not in str(app.marks)  # the run log says why, never the words
+    await app.session.close()
+
+
+@pytest.mark.parametrize("reply", [[], [call("steer", text="yes")], [call("resume")]], ids=["no call", "steer", "resume"])
+async def test_a_clear_yes_gives_the_task_the_words_and_it_goes_on(reply):
+    app, agent = await asked()
+    await app.speak("Yes.")
+    await app.backend.says(*reply, LiveEvent("turn_done"))
+    assert len(agent.steered) == 1 and agent.steered[0].endswith(PAY)
+    assert not app.session._arbiter.paused
+    await app.session.close()
+
+
+@pytest.mark.parametrize("answer", ["no", "continue", "is that right?", "what is the weather", "yes but no"])
+async def test_anything_but_a_clear_yes_keeps_it_paused(answer):
+    app, agent = await asked()
+    await app.speak(answer)
+    await app.backend.says(LiveEvent("turn_done"))
+    assert agent.steered == [] and app.session._arbiter.paused
+    await app.speak("yes")  # too late: the yes no longer answers the question
+    await app.backend.says(LiveEvent("turn_done"))
+    assert agent.steered == [] and app.session._arbiter.paused
+    await app.session.close()
+
+
+async def test_no_answer_keeps_it_paused_and_a_noise_does_not_use_the_question_up():
+    app, agent = await asked()
+    await app.speak()
+    await app.backend.says(LiveEvent("progress", text="no_speech"), LiveEvent("turn_done"))
+    assert agent.steered == [] and app.session._arbiter.paused
+    await app.speak("yes")
+    await app.backend.says(LiveEvent("turn_done"))
+    assert len(agent.steered) == 1
+    await app.session.close()
+
+
+async def test_corrected_words_go_with_the_request_and_it_goes_on():
+    app, agent = await asked()
+    await app.speak("no, 1900")
+    await app.backend.says(call("start_task", text="no, 1900"), LiveEvent("turn_done"))
+    assert len(agent.steered) == 1 and agent.steered[0].endswith("transfer 1500 to Anna, no, 1900")
+    assert not app.session._arbiter.paused
+    await app.session.close()
+
+
+async def test_a_correction_heard_once_is_asked_about_too():
+    app, agent = await asked()
+    await app.speak()
+    await app.backend.says(once("no, 1900"), call("steer", text="no, 1900"), LiveEvent("turn_done"), LiveEvent("turn_done"))
+    assert agent.steered == [] and app.session._arbiter.paused
+    await app.speak("yes")
+    await app.backend.says(LiveEvent("turn_done"))
+    assert agent.steered[-1].endswith("transfer 1500 to Anna, no, 1900")
+    await app.session.close()
+
+
+async def test_a_yes_the_recognizer_here_hears_first_waits_for_the_cloud_s_words():
+    spotter = FakeSpotter("yes")
+    app, agent = await asked(spotter=spotter)
+    await app.live.speech_start()
+    await app.live.audio(b"\1" * 3200)
+    await app.live.speech_end()
+    assert agent.steered == []
+    await app.backend.says(LiveEvent("heard", text="Yes."), LiveEvent("turn_done"))
+    assert len(agent.steered) == 1 and not app.session._arbiter.paused
+    await app.session.close()
+
+
+async def test_a_new_task_heard_once_starts_only_after_a_yes():
+    app = App(backend=Responds)
+    await app.voice_on()
+    await app.speak()
+    await app.backend.says(once(PAY), call("start_task", text=PAY), LiveEvent("turn_done"), LiveEvent("turn_done"))
+    assert app.of("voice_request") == []
+    await app.speak("yes, go ahead")
+    await app.backend.says(LiveEvent("turn_done"))
+    assert [e.fields["text"] for e in app.of("voice_request")] == [PAY]
+
+
+async def test_two_hearings_or_no_long_number_ask_nothing():
+    for event in (LiveEvent("heard", text=PAY), once("open the settings page")):
+        agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+        app = App(agent, backend=Responds)
+        await app.voice_on()
+        await app.start()
+        await app.speak()
+        await app.backend.says(event, call("steer", text=event.text), LiveEvent("turn_done"))
+        assert len(agent.steered) == 1 and not any(s[0] == "respond" for s in app.backend.sent)
+        await app.session.close()

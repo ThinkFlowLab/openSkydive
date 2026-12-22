@@ -742,8 +742,10 @@ in Settings → Updates → *Check for updates*.
   picture switches of Cloud voice do not limit these screenshots. A typed task opens the session too, without microphone
   audio. Only your own speech can start, change, stop or approve a task: the bridge refuses these calls when they come
   from a turn about the screen. The actions stop at `OPENSKYDIVE_BRAIN_CAP_USD`, and the voice has the hourly limit
-  described below. With `OPENSKYDIVE_EARLY_START=1`, up to 35 seconds of the sentence you are saying are kept in memory
-  and sent a second time when it ends.
+  described below. With `OPENSKYDIVE_EARLY_START=1`, up to 35 seconds of the sentence you are saying are kept in memory.
+  When it ends, Google gets the text that your computer's recognizer heard. The audio is sent a second time only when
+  that recognizer heard nothing, or when the sentence has an amount, an account or a number of three or more digits. If
+  Google returns no transcript of such a sentence, the task pauses, reads the number back and waits for your yes.
 - **Local Qwen4 with a short prompt** (experimental) is off by default, and there is no switch for it in the app: a
   bridge is started with `OPENSKYDIVE_BRAIN=qwen4-local`. It sends the request, window text and screenshots to the
   model server at `OPENSKYDIVE_API_BASE`, and only an address on this computer is accepted. Cloud voice, when it is on,

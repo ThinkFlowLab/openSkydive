@@ -175,6 +175,7 @@ class Sentence:
     started: bool = False  # something of its reply came (audio, words, a call)
     call_ids: set[str] = field(default_factory=set)
     voiced: bool = False  # the server found speech in it (``ACTIVITY_START``)
+    words_here: str = ""  # what this computer heard of it, for when no transcript comes (``one_session``)
     unheard: bool = False  # it never did: nothing of it will come, and it ends with no reply
     asked_again: bool = False  # the model was asked about it a second time (``one_session``)
 

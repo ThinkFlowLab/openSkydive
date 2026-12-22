@@ -63,6 +63,7 @@ Script = Callable[[Turn], list[Step]]
 class FakeGemini:
     def __init__(self, script: Script, blocking: bool = False, words_delay: float = 0.0) -> None:
         self.script, self.blocking, self.words_delay = script, blocking, words_delay
+        self.transcribe: Callable[[str], str] = lambda words: words  # "": no transcript comes
         self.url = ""
         self.usage: dict = USAGE
         self.sessions: list[Session] = []
@@ -225,7 +226,8 @@ class Session:
     async def _hear(self, turn: Turn) -> None:
         """A sentence's transcript comes whole after its end, also when its reply is cut."""
         await asyncio.sleep(self.fake.words_delay)
-        await self.send({"serverContent": {"inputTranscription": {"text": turn.heard}}})
+        if words := self.fake.transcribe(turn.heard):
+            await self.send({"serverContent": {"inputTranscription": {"text": words}}})
 
     def _steps(self, turn: Turn) -> list[Step]:
         repeated, self._repeat = self._repeat, []

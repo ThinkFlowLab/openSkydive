@@ -1,6 +1,5 @@
 """One Gemini Live session in the whole bridge: who gets it, and a spoken task through cloud voice and DeepAgent."""
 
-import asyncio
 
 from openskydive_bridge import __main__ as bridge_main
 from openskydive_bridge.live_gemini import GeminiLive

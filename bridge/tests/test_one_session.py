@@ -1203,3 +1203,83 @@ async def test_a_task_begun_early_goes_on_only_if_the_second_answer_passes_the_s
         assert app.session._running() == goes_on and bool(app.session._agent.steered) == goes_on
         assert server.last.turns[-1].text == one_session.ASK_AGAIN.format(words=WHOLE) and not server.wrong
         await app.session.close()
+
+
+# --- a long number in a sentence that began its task early ------------------------------------------------------------
+ADD, BIG = "Open Calculator, and", "Open Calculator, and add 129312 and 1231."
+
+
+async def told_early(server, transcribe, whole=BIG):
+    """A task begun on ``ADD``, then the rest of ``whole``: this computer hears it right, the server as ``transcribe``."""
+    session = early_session(server)
+    app = await early_app()
+    app.live._factory = session.voice
+    await app.live._connect()
+    await app.live.speech_start()
+    middle, end = whole.removeprefix(ADD).rsplit(" ", 1)
+    for words, so_far in ((ADD, ADD), (middle, ADD + middle)):
+        app.live._spotter.partial = so_far
+        await app.live.audio(speech(words))
+        await asyncio.sleep(0.01)
+    assert app.session._running()
+    await ask(await hands_on(session))
+    server.transcribe = transcribe
+    await app.live.audio(speech(" " + end))
+    app.live._spotter.final = whole
+    await app.live.speech_end()
+    await until(lambda: app.live._turn is None)
+    return app
+
+
+def adds(question=()):
+    return Model([Call("open", {"app_name": "Calculator"})], voice=[[Call("start_task", {"text": "x"})], list(question)])
+
+
+async def test_a_second_hearing_that_agrees_lets_the_task_go_on():
+    async with gemini(adds()) as server:
+        app = await told_early(server, lambda words: words)
+        assert app.session._agent.steered[-1].endswith(BIG) and not app.session._arbiter.paused
+        assert server.last.turns[1].heard == BIG and server.last.turns[1].texts == [REPLAY_WORDS.format(words=BIG)]
+        assert len(server.last.turns) == 2 and not server.wrong
+        await app.session.close()
+
+
+async def test_a_second_hearing_that_differs_gives_the_task_nothing():
+    async with gemini(adds()) as server:
+        app = await told_early(server, lambda words: words.replace("1231", "1281"))
+        assert not app.session._agent.steered
+        assert app.of("voice_intent")[-1].fields["done"] is False or app.session._arbiter.paused
+        await app.session.close()
+
+
+async def test_with_no_second_hearing_the_number_is_read_back_and_the_early_task_waits_for_a_yes():
+    async with gemini(adds([Say("I heard 129312, 1231. Is that right?")])) as server:
+        app = await told_early(server, lambda words: "")
+        assert app.session._running() and app.session._arbiter.paused and not app.session._agent.steered
+        assert "I heard 129312, 1231. Is that right?" in server.last.turns[2].text
+        server.transcribe = lambda words: words
+        await app.live.speech_start()
+        app.live._spotter.partial = app.live._spotter.final = "Yes."
+        await app.live.audio(speech("Yes."))
+        await app.live.speech_end()
+        await until(lambda: app.session._agent.steered)
+        assert app.session._agent.steered[-1].endswith(BIG)
+        await until(lambda: not app.session._arbiter.paused)
+        assert not server.wrong
+        await app.session.close()
+
+
+async def test_a_sentence_without_a_long_number_goes_as_words_alone_and_asks_nothing():
+    async with gemini(adds()) as server:
+        app = await told_early(server, lambda words: "", WHOLE)
+        assert app.session._agent.steered[-1].endswith(WHOLE) and not app.session._arbiter.paused
+        assert server.last.turns[1].heard == "" and len(server.last.turns) == 2
+        await app.session.close()
+
+
+async def test_a_transcript_that_never_comes_costs_no_wait_after_the_reply(monkeypatch):
+    monkeypatch.setattr(live_gemini, "WORDS_WAIT_S", 60)
+    async with gemini(adds([Say("Is that right?")])) as server:
+        app = await told_early(server, lambda words: "")
+        assert app.session._arbiter.paused
+        await app.session.close()
