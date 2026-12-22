@@ -27,9 +27,8 @@ class KeyHold:
         self.held = False
 
     async def hold(self) -> None:
-        """Ask the app to get out of the way, and wait until it says it has."""
-        if self.held:
-            return
+        """Ask the app to get out of the way, and wait until it says it has. Asked for every step: the app may have
+        taken back what it let go since a step that never ran."""
         self._ready.clear()
         self.held = True
         self._say(self._kind, active=True)

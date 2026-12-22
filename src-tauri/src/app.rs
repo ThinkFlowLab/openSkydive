@@ -592,6 +592,7 @@ impl hands::Host for HandsHost<'_> {
         Ok(())
     }
 
+    // ponytail: on Linux tao makes the change a moment after this returns, and leaves a corner pixel that takes clicks.
     fn step_through(&mut self, on: bool) -> Result<(), String> {
         let bar = window(self.0, BAR).ok_or("the bar window is missing")?;
         bar.set_ignore_cursor_events(on).map_err(|e| e.to_string())

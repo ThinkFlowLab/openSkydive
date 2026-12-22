@@ -83,6 +83,18 @@ async def test_every_step_of_a_drag_passes_the_bar():
     assert [e.fields["active"] for e in overlay.of("pointer")] == [True, False, True, False]
 
 
+async def test_a_click_after_one_that_never_ran_asks_again():
+    async def run(on_event, authorize):
+        assert await authorize(*GLOBAL_CLICK) is None  # its element was gone: no call, so no event ends it
+        assert await authorize(*GLOBAL_CLICK) is None
+        return "Done"
+
+    overlay = overlay_with_bar(Scripted(run), keys_timeout=0.01)
+    await overlay.start()
+    await overlay.until("done")
+    assert [e.fields["active"] for e in overlay.of("pointer")] == [True, True, False]
+
+
 async def test_a_click_of_agreed_repeated_clicking_does_not_ask_for_itself():
     code = 'computer.click(target=computer.app("Wizard").point((195, 214), window=0))'
 

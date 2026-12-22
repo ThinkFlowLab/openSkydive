@@ -190,8 +190,9 @@ impl Hands {
         if kind == "follow_up" && (steers || same_task) {
             // A new instruction for the task that runs: the agreement is over, but it is the same task. One started
             // by another agent stays so, and a question stays on screen until the bridge says it was withdrawn.
-            // Words typed while the task ran start nothing, also when it has ended meanwhile.
-            self.restore(host);
+            // Words typed while the task ran start nothing, also when it has ended meanwhile. A step under way goes
+            // on, so its clicks still pass the bar.
+            self.end_agreement(host);
             return;
         }
         if NEW_WORK.contains(&kind) {
@@ -330,6 +331,8 @@ impl Hands {
                 }
                 Err(error) => host.log(&format!("a step's click may land on the bar: {error}")),
             }
+        } else if self.busy.is_none() {
+            host.log("a step's click may land on the bar: a question is on screen or its task is not the one that runs");
         }
         host.send(&pointer_ready_command(task));
     }
@@ -413,6 +416,10 @@ impl Hands {
     /// of that fails, the overlay's `free` carries a notice to show on the pill.
     fn restore(&mut self, host: &mut dyn Host) {
         self.end_step(host);
+        self.end_agreement(host);
+    }
+
+    fn end_agreement(&mut self, host: &mut dyn Host) {
         let Some(busy) = self.busy.take() else { return };
         let mut failures = Vec::new();
         if let Err(error) = host.click_through(false) {
@@ -1085,12 +1092,22 @@ mod tests {
     }
 
     #[test]
+    fn words_that_go_on_with_the_task_leave_the_bar_to_the_step_under_way() {
+        let (mut hands, mut host) = pointing();
+        let words = r#"{"dir":"command","type":"follow_up","task":"t1","text":"and add 3","steer":true}"#;
+        hands.sent(words, &mut host);
+        assert!(host.through);
+    }
+
+    #[test]
     fn a_long_step_gives_the_bar_back_after_its_limit_and_an_older_timer_does_not() {
         let (mut hands, mut host) = pointing();
-        host.clock = CLOCK + STEP_MS - 1;
+        host.clock = CLOCK + 1_000;
+        hands.received(&pointer("t1", true), NOW, &mut host); // the next step, before the first one's timer
+        host.clock = CLOCK + STEP_MS;
         hands.tick(&mut host);
         assert!(host.through);
-        host.clock = CLOCK + STEP_MS;
+        host.clock = CLOCK + 1_000 + STEP_MS;
         hands.tick(&mut host);
         assert!(!host.through);
     }
@@ -1100,7 +1117,7 @@ mod tests {
         let (mut hands, mut host) = running();
         hands.received(&event("confirm"), NOW, &mut host);
         hands.received(&pointer("t1", true), NOW, &mut host);
-        assert!(!host.through && host.sent.len() == 1);
+        assert!(!host.through && host.sent.len() == 1 && host.logs.len() == 1);
         let (mut hands, mut host) = running();
         hands.received(&pointer("t2", true), NOW, &mut host);
         assert!(!host.through);
