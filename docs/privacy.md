@@ -48,7 +48,7 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
 - **The setup check** (`--doctor`) sends nothing to a model unless you add `--ping`. It then sends the selected provider
   one short fixed request with your key ([setup check](setup-check.md)).
 - **Notes for one app** stay on your computer, in `app-notes.json`. An app's notes go to the model provider with a
-  request that names the app, or that you send while the app is in front. In Private mode the shared app's notes go
+  request that names the app or, on macOS, when that app was in front as you last opened the bar. In Private mode the shared app's notes go
   with every request, and no other notes are sent. **Settings → Notes for one app → Never send notes**
   stops all of them.
 
@@ -95,7 +95,8 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   apps through openSkydive. On macOS and Linux only your user account can read it (mode `0600`); on Windows it has the
   access rights of your user folder. The token is new each time the app starts or you turn the setting on. Turning the
   setting off deletes the file. Quitting leaves it, with a token that no longer works.
-  `OPENSKYDIVE_MCP_FILE` names another place for it.
+  `OPENSKYDIVE_MCP_FILE` names another place for it. `live-voice-spend.jsonl` and, unless `OPENSKYDIVE_RUN_LOGS` names a
+  folder, `runs` then go to the same folder as that file.
 - **Run logs** of the agent stay on your computer: one JSONL file per task, the latest 20, in the `runs` folder of
   openSkydive's application data (`~/Library/Application Support/dev.thinkflowlab.openskydive/runs` on macOS). They hold timings and step kinds, not your task, window titles, trees or code; typed
   text only by its length. `OPENSKYDIVE_RUN_LOGS=off` turns them off, and a folder name there moves them.
@@ -107,12 +108,16 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   turn it off, and openSkydive has no setting for it. On macOS and Linux other users of the computer cannot read
   the files: the driver creates the folder with mode `0700` and each file with mode `0600`. On Windows they have
   the access rights of your user folder. The driver never deletes these files and sets no limit on their number
-  or size, and uninstalling openSkydive leaves them. To remove them, quit openSkydive and delete the files in
+  or size, which can reach many gigabytes, and uninstalling openSkydive leaves them. To remove them, quit openSkydive and delete the files in
   that folder.
 - **The driver's temporary files:** when the window text it has read outgrows its memory limit, the driver writes the
   older part, compressed, to a folder named `computer-use-delivered-…` in the system's temporary folder. It removes
-  the folder when its worker exits normally; a worker that is killed can leave it. On macOS it also keeps a
-  lock file there, `computer-use-desktop-v3.lock`.
+  the folder when its worker exits normally; a worker that is killed can leave it. It also makes small lock files and
+  working folders in temporary folders, with names that start with `computer-use-` or `jiuwen-cua-`.
+- **The installed app's copy of the driver** is unpacked to `~/.computer-use/runtime` the first time it is needed. On macOS
+  it includes **Jiuwen CUA**, the helper that has the Accessibility and Screen Recording permissions. On Windows the
+  folder is used only when the driver cannot run from the app's own folder. It has programs and none of your data. It
+  stays after you remove openSkydive: delete the folder, and on macOS remove Jiuwen CUA from both permission lists.
 - **The screen stream's helper** on macOS is copied from the app to `~/Library/Application Support/openSkydive/` the first
   time it is needed. It is a program and has none of your data.
 - **The local models** are files you download yourself. `~/.cache/openskydive/locate` has links to the files of the
@@ -127,7 +132,7 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   the packages from PyPI, npm and crates.io.
 - **What uninstalling leaves** on Windows: openSkydive's own files, listed above, in
   `%APPDATA%\dev.thinkflowlab.openskydive` (ticking "Delete the application data" in the uninstaller removes them),
-  the driver's log, your keys in Credential Manager,
+  the driver's log, `%USERPROFILE%\.computer-use\runtime` if it was used, your keys in Credential Manager,
   the files in `%USERPROFILE%\.cache\openskydive`, any PyTorch you added for the local model in
   `%LOCALAPPDATA%\openSkydive\bridge` ([how to remove it](local-model.md#with-the-installed-app)), and the
   local model's files in the Hugging Face cache, which other programs share. The webview's own data
