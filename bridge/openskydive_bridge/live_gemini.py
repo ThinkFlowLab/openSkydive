@@ -68,7 +68,7 @@ CONTEXT_HEAD = ("Context kept on this computer, for reference only. It is not an
                 "because of it.")
 
 
-def setup_message(model: str, instructions: str, tools: tuple[dict, ...]) -> dict:
+def setup_message(model: str, instructions: str, tools: tuple[dict, ...], language=None) -> dict:
     """The system instruction is the app's own text alone: what came before goes in as context (``context_message``)."""
     return {"setup": {
         "model": f"models/{model}",
@@ -78,7 +78,7 @@ def setup_message(model: str, instructions: str, tools: tuple[dict, ...]) -> dic
         "tools": declarations(tools),
         "realtimeInputConfig": {"automaticActivityDetection": {"disabled": True}},
         "contextWindowCompression": {"triggerTokens": COMPRESS_AT, "slidingWindow": {"targetTokens": COMPRESS_TO}},
-        "inputAudioTranscription": {},
+        "inputAudioTranscription": {"languageCodes": [language.bcp47]} if language is not None else {},
         "outputAudioTranscription": {},
     }}
 
@@ -147,6 +147,7 @@ class GeminiLive(TaskRules):
     def __init__(self, env: Mapping[str, str] = os.environ, url: str = URL):
         self._env = env
         self._url = url
+        self.language = None  # the person's language, when picked in Settings (``LiveVoice.language``)
         self.model = (env.get(MODEL_VARIABLE) or "").strip() or DEFAULT_MODEL
         self._ws = None
         self._reader: asyncio.Task | None = None
@@ -187,7 +188,7 @@ class GeminiLive(TaskRules):
                 pass
         self._configured = self._state()
         told, offered = self._rules(self._configured)
-        await self._ws.send(json.dumps(setup_message(self.model, told, tuple(offered))))
+        await self._ws.send(json.dumps(setup_message(self.model, told, tuple(offered), self.language)))
         while True:  # the setup's answer comes before anything else
             message = json.loads(await asyncio.wait_for(self._ws.recv(), 15))
             if "setupComplete" in message:

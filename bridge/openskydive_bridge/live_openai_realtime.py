@@ -75,6 +75,15 @@ def cost_usd(usage) -> float:
     return total / 1e6
 
 
+def transcription(language) -> dict:
+    """The transcription settings: the person's language, when picked in Settings, as a prompt that describes the
+    speaker (``languages.py``). No ``language`` code: with it, English said by a person who picked Chinese came back
+    translated into Chinese, and "继续" still came back as "繼續" without the prompt."""
+    if language is None:
+        return {"model": TRANSCRIBE_MODEL}
+    return {"model": TRANSCRIBE_MODEL, "prompt": language.prompt}
+
+
 def transcription_usd(usage) -> float:
     if not isinstance(usage, dict):
         return 0.0
@@ -152,6 +161,7 @@ class OpenAIRealtime(TaskRules):
 
     def __init__(self, env, url=URL):
         self.env = env
+        self.language = None  # the person's language, when picked in Settings (``LiveVoice.language``)
         self._url = url
         self._configured = None
         self.ws = self.reader = self.emit = None
@@ -205,7 +215,7 @@ class OpenAIRealtime(TaskRules):
             await self._send("session.update", session={
                 **self._settings(self._configured), "output_modalities": ["audio"],
                 "audio": {"input": {"format": {"type": "audio/pcm", "rate": RATE}, "turn_detection": None,
-                                    "transcription": self.transcription},
+                                    "transcription": None if self.transcription is None else transcription(self.language)},
                           "output": {"format": {"type": "audio/pcm", "rate": RATE}, "voice": VOICE}},
             })
             async with asyncio.timeout(15):

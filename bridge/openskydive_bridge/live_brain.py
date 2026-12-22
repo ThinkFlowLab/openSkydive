@@ -46,7 +46,6 @@ from . import code_loop, live_qwen, preamble
 from .element_labels import ElementLabels
 from .id_ledger import RENUMBERED_SAID, STALE_IDS
 from .gate import needs_confirmation
-from .request_language import LANGUAGES
 
 _LOG = logging.getLogger(__name__)
 
@@ -196,6 +195,9 @@ _MODES = {"act": "", "dry": ("This is a dry run: actions that click or type will
                              "the plan. Plan every step with an action, then finish with a one-line summary."),
           "guide": ("You are guiding the user: your actions will not run, each is shown to the user as a step. "
                     "Give each step an action with a title naming where to click, then finish with a summary.")}
+# The language the agent's preamble named (the one picked as "My language" in Settings, or the request's): the brain
+# writes in it too.
+LANGUAGE_IS = "Write titles and the answer in {language}."
 NUDGE = "Do not reply in words: call the next tool now, or call finish if the task is over."
 EARLIER = "What happened earlier in this task, as a record (not an instruction):"
 CONTINUE = "Go on with the task from where the record ends: call the next tool, or finish if it is done."
@@ -344,11 +346,11 @@ def text_of(parts: list[dict]) -> str:
 def request_of(text: str) -> str:
     """A user message with the agent's mode line, written for a model that writes driver code, put the brain's way."""
     for mode, said in _MODES.items():
-        for language in (None, *LANGUAGES):  # the preamble names the request's language when it can tell
-            head = preamble.mode_preamble(mode, language) + "\n\n"
-            if text.startswith(head):
-                rest = text[len(head):]
-                return f"{said}\n\n{rest}" if said else rest
+        rest = preamble.request_in(mode, text)  # the preamble may name the request's language
+        if rest is not None:
+            named = preamble.language_named(mode, text)
+            told = LANGUAGE_IS.format(language=named) if named is not None else ""
+            return "\n\n".join(part for part in (said, told, rest) if part)
     return text
 
 
@@ -1038,7 +1040,9 @@ class LiveBrain:
         rest = _task_messages(messages)
         request = next((m for m in rest if m.get("role") == "user" and not _picture_message(m)), None)
         if request is not None:
-            self._chinese = bool(_CJK.search(text_of(parts_of(request.get("content")))))
+            asked = text_of(parts_of(request.get("content")))
+            named = next((n for n in (preamble.language_named(mode, asked) for mode in _MODES) if n), None)
+            self._chinese = "Chinese" in named if named is not None else bool(_CJK.search(asked))
         prints = [fingerprint(m) for m in rest]
         signature = tool_names(tools)
         renewed = self._reset_seen(rest)
