@@ -740,6 +740,7 @@ class Session:
         run.asked_for = asked_for
         self._asked_for = asked_for  # the user's own words: what is said about this task is in their language
         self._authorize = authorize
+        authorize.asked_for = asked_for  # the words alone: the request below may gain a preamble and hints
         said_before = self.live.held_at_start(asked_for) if self.live is not None else None  # as said, no preamble
         if said_before == "stop":  # the user cancelled this voice request before it began: it ends as it begins
             await self._halt()

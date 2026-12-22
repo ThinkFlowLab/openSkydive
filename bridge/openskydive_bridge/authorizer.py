@@ -403,6 +403,9 @@ class Authorizer:
         self._missed = False  # a step used global input that the gate did not see
         self.outcome: TaskOutcome | None = None
         self.save: TextEditSave | None = None
+        # The user's own words for this task, as typed or said, without what the session puts around them: the
+        # agent's first look (first_look.py) names the app from them. Set by the session; "" when there are none.
+        self.asked_for = ""
         self._labels = ElementLabels()  # what the trees this run read show on each element
         self._drags: set[str] = set()  # names of drags begun through computer in a step that took over
         self._may_still_send = False  # a step that took over was cancelled: its input may still be going

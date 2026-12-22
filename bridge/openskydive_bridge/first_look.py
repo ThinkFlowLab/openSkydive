@@ -84,27 +84,6 @@ def look_code(app: str) -> str:
     return f"app = computer.app({json.dumps(app)})\napp.read(view=\"tree\", full=True)"
 
 
-def request_of(query: str) -> str | None:
-    """The user's own words in the request the session sent (preamble.with_preamble around app_notes.with_app_notes),
-    or None when they cannot be told apart from what the session put around them."""
-    from .app_notes import _HEADING
-    from .preamble import mode_preamble
-    from .protocol import MODES
-
-    heads = [mode_preamble(mode) + "\n\n" for mode in MODES]
-    head = next((head for head in heads if query.startswith(head)), None)
-    if head is None:  # not a request as the session sends one (Private mode's rule comes first): no look
-        return None
-    query = query[len(head):]
-    if not query.startswith(_HEADING + "\n\n"):
-        return query
-    blocks = query[len(_HEADING) + 2:].split("\n\n")
-    while blocks and blocks[0].startswith("Notes for "):
-        blocks.pop(0)
-    rest = "\n\n".join(blocks)
-    return None if not rest or "Notes for " in rest else rest
-
-
 def exchange(code: str, title: str, content: str) -> tuple[dict, dict]:
     """The look as the model's own call and its reply: (the tool call, the tool message's content)."""
     # Its own id each time: a follow-up keeps the conversation's history, and providers refuse an id given twice.

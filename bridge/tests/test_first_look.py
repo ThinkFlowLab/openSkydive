@@ -6,14 +6,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from openskydive_bridge.first_look import choose_app, look_code, request_of, running_apps
+from openskydive_bridge.first_look import choose_app, look_code, running_apps
 from openskydive_bridge.preamble import with_preamble
 from openskydive_bridge.restart import with_apps
 
 
 def act(text):
-    """A request as the session sends it in Act mode."""
-    return with_preamble("act", text)
+    """A request as the session sends it in Act mode: the preamble names the request's language (#292)."""
+    return with_preamble("act", text, text)
 
 LISTING = "'Google Chrome for Testing' 1 window(s)\n'xdg-desktop-portal-gtk' 0 window(s)"
 
@@ -80,17 +80,26 @@ def test_the_look_is_a_whole_tree_read_the_driver_shows_itself():
     assert "print" not in look_code("Notes")
 
 
-def test_the_user_s_own_words_are_told_apart_from_the_mode_and_the_notes():
-    from openskydive_bridge.app_notes import with_app_notes
-    from openskydive_bridge.preamble import with_preamble
+@pytest.mark.parametrize("text, app", [("在计算器里算 12 乘 7", "Calculator"), ("计算器：12 乘 7", "Calculator"),
+                                       ("In Notes, add a line", "Notes")])
+async def test_the_look_names_the_app_from_the_user_s_own_words_in_any_language(text, app):
+    """#292's preamble names the request's language and #291 may put a calculation hint first: the look takes the
+    user's words from the authorizer (session.py), never from the request's text."""
+    toolkit = Toolkit(listing="'Calculator' 1 window(s), also '计算器'\n'Notes' 1 window(s)")
+    asked = []
+    agent = agent_with(toolkit, [])
+    hint = "Calculation hint: 12×7.\n\n"  # anything the session may put before the preamble
+    await agent.run(hint + act(text), "c", lambda kind, data: None, authorizing(asked, words=text))
+    assert asked == [(f"Read {app}", look_code(app))]
 
-    noted = with_app_notes({"Notes": ["keep it short"], "Mail": ["sign as H"]}, "add a line")
-    assert request_of(with_preamble("act", noted)) == "add a line"
-    assert request_of(with_preamble("act", "add a line")) == "add a line"
-    assert request_of("add a line") is None  # not as the session sends a request: no look
-    assert request_of(with_preamble("act", with_app_notes({"Notes": ["a\n\nNotes for Mail:\n- b"]}, "x"))) == "x"
-    unclear = with_preamble("act", with_app_notes({"Notes": ["a"]}, "x\n\nNotes for Mail: b"))
-    assert request_of(unclear) is None  # unclear: no look
+
+async def test_no_look_without_the_user_s_own_words():
+    """A run with no words of the user's (a driven task, or an authorizer that carries none) takes no look."""
+    for authorize in (authorizing([]), authorizing([], words="   ")):
+        toolkit = Toolkit()
+        agent = agent_with(toolkit, [])
+        await agent.run(act("In Notes, add a line"), "c", lambda kind, data: None, authorize)
+        assert toolkit.calls == [] and agent.given is None
 
 
 class Toolkit:
@@ -127,7 +136,8 @@ def agent_with(toolkit, sent, looks=True):
     return agent
 
 
-def authorizing(asked, refuse=None):
+def authorizing(asked, refuse=None, words=""):
+    """The run's authorizer: it asks about each call, and carries the user's own words (``asked_for``, session.py)."""
     async def authorize(title, code):
         asked.append((title, code))
         return refuse
@@ -136,13 +146,19 @@ def authorizing(asked, refuse=None):
         return None
 
     authorize.may_look = may_look
+    authorize.asked_for = words
     return authorize
+
+
+async def run_asked(agent, text, asked, refuse=None):
+    """A run of ``text`` as the session starts one: the request with its preamble, the words on the authorizer."""
+    return await agent.run(act(text), "c", lambda kind, data: None, authorizing(asked, refuse, text))
 
 
 async def test_the_app_the_request_names_is_read_first_through_the_model_s_own_checks():
     toolkit, sent, asked = Toolkit(), [], []
     agent = agent_with(toolkit, sent)
-    await agent.run(act("In the Google Chrome window, fill the form"), "c", lambda kind, data: None, authorizing(asked))
+    await run_asked(agent, "In the Google Chrome window, fill the form", asked)
     code = look_code("Google Chrome")
     assert asked == [("Read Google Chrome", code)]  # asked as the model's own call would be
     assert toolkit.calls == [{"title": "Read Google Chrome", "code": code}]
@@ -159,15 +175,14 @@ async def test_no_look_when_the_request_names_no_app_or_the_agent_cannot_give_on
     for request, looks in (("fill the form", True), ("In Google Chrome, fill the form", False)):
         toolkit, sent, asked = Toolkit(), [], []
         agent = agent_with(toolkit, sent, looks)
-        await agent.run(act(request), "c", lambda kind, data: None, authorizing(asked))
+        await run_asked(agent, request, asked)
         assert (asked, toolkit.calls, agent.given) == ([], [], None)
 
 
 async def test_a_refused_look_gives_nothing_and_a_failed_one_is_given_as_the_failure_it_was():
     toolkit, sent, asked = Toolkit(), [], []
     agent = agent_with(toolkit, sent)
-    await agent.run(act("In Notes, add a line"), "c", lambda kind, data: None,
-                    authorizing(asked, "Not run: Private mode shares only Calculator"))
+    await run_asked(agent, "In Notes, add a line", asked, "Not run: Private mode shares only Calculator")
     assert asked and toolkit.calls == [] and agent.given is None
 
     toolkit = Toolkit()
@@ -178,14 +193,14 @@ async def test_a_refused_look_gives_nothing_and_a_failed_one_is_given_as_the_fai
 
     toolkit.call = failing
     agent = agent_with(toolkit, [])
-    await agent.run(act("In Notes, add a line"), "c", lambda kind, data: None, authorizing([]))
+    await run_asked(agent, "In Notes, add a line", [])
     assert agent.given[1]["content"] == "ComputerUseError: no window"  # with the toolkit's notes, as its own read
 
 
 async def test_a_look_that_read_nothing_is_not_given():
     toolkit = Toolkit(read="")
     agent = agent_with(toolkit, [])
-    await agent.run(act("In Notes, add a line"), "c", lambda kind, data: None, authorizing([]))
+    await run_asked(agent, "In Notes, add a line", [])
     assert toolkit.calls and agent.given is None  # an empty tool reply is refused by some providers
 
 

@@ -26,7 +26,7 @@ from .model_config import (
 )
 from . import driver_patches
 from .openjiuwen_shapes import AgentFailed, Call, answer_text, as_sent, read_call
-from .first_look import choose_app, exchange, look_code, request_of, running_apps
+from .first_look import choose_app, exchange, look_code, running_apps
 from .restart import Refresher, with_apps
 from .screenshot_budget import ScreenshotBudget
 
@@ -99,7 +99,7 @@ class RealAgent:
                     # Under the watch above: the listing waits in may_look while the run is paused.
                     listing = await self._refresher.opening()
                     if self._offers_look:
-                        self._look = await self._take_first_look(query, listing)
+                        self._look = await self._take_first_look(listing)
                     query = with_apps(query, listing)
                 result = await agent.invoke({"query": query, "conversation_id": conversation_id})
                 await self._verify_outcome()
@@ -135,11 +135,13 @@ class RealAgent:
         if self._authorize.outcome is outcome:
             outcome.saw(_content(result), final=True)
 
-    async def _take_first_look(self, query: str, listing: str | None) -> tuple[dict, dict] | None:
+    async def _take_first_look(self, listing: str | None) -> tuple[dict, dict] | None:
         """The bridge's read of the one running app the request names (first_look.py), as the model's own call and
         that call's reply, or None. Checked and run as the model's own computer_use call would be, so the overlay shows
         it, the run's limits, pause and stop apply, and its element numbers count as the model's."""
-        request = request_of(query)
+        # The user's own words, which the session gives on the run's authorizer: the request itself starts with a
+        # preamble naming its language (#292) and may start with hints (#291), so the words are not cut out of it.
+        request = (getattr(self._authorize, "asked_for", "") or "").strip() or None
         apps = running_apps(listing) if listing else []
         app = choose_app(apps, request) if request else None
         if app is None or self._toolkit is None:

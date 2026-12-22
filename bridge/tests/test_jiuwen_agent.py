@@ -163,10 +163,17 @@ async def test_the_app_the_request_names_is_read_first_and_given_as_the_model_s_
                            text_reply("Pressed 7."), text_reply("Pressed 8.")])
     connection = Connection(answer)
     agent = _agent(model, connection)
+    events = []
     try:
-        assert await agent.run(with_preamble("act", "In Calculator, press 7"), "f1", lambda kind, data: None, _allow) == "Pressed 7."
-        # A next task in the same conversation keeps the first's history and takes its own look, under its own id.
-        assert await agent.run(with_preamble("act", "In Calculator, press 8"), "f1", lambda kind, data: None, _allow) == "Pressed 8."
+        for text, answer in (("In Calculator, press 7", "Pressed 7."), ("In Calculator, press 8", "Pressed 8.")):
+            # As the session starts a run: the request with its preamble, the user's own words on the authorizer.
+            # A next task in the same conversation keeps the first's history and takes its own look, under its own id.
+            async def allow(title, code):
+                return None
+
+            allow.may_look, allow.asked_for = _may_look, text
+            assert await agent.run(with_preamble("act", text, text), "f1", lambda kind, data: events.append((kind, data)),
+                                   allow) == answer
     finally:
         await agent.close()
         model.close()
@@ -183,6 +190,12 @@ async def test_the_app_the_request_names_is_read_first_and_given_as_the_model_s_
     assert second[: len(first)] == first  # the look stays where it was given: later calls only add
     ids = [call["id"] for message in _messages(model.requests[2]) for call in message.get("tool_calls") or []]
     assert len(ids) == 3 and len(set(ids)) == 3  # two looks and the click: no id given twice
+    # The look is reported as any call is, so the session's checks learn from it (Authorizer.saw: element labels,
+    # the task outcome) before the model's first call, as they would from the model's own read.
+    kinds = [kind for kind, data in events if kind in ("tool_call", "tool_result")]
+    assert kinds[:4] == ["tool_call", "tool_result", "tool_call", "tool_result"]
+    assert events[[kind for kind, _ in events].index("tool_call")][1]["arguments"]["code"] == look_code("Calculator")
+    assert "9 button 7" in str(next(data for kind, data in events if kind == "tool_result"))
 
 
 async def test_the_system_prompt_and_tools_are_computer_uses(needs_computer_use):
