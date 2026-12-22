@@ -22,6 +22,9 @@ FEWEST_CALLS = """
   have the numbers of what it opened, and need no call only to read.
 - The result of any other click lists only what changed. A control it does not mention is still there under the number you
   have: use that number.
+- When one control picks exactly the items the task needs, such as Select all, click it and never the rows one by one: each
+  ticked row draws the list anew, and the numbers of the other rows are gone. Then click the next button in the same call.
+- When there is nothing to do yet, call listen alone. Never make a computer_use call that does nothing.
 - When you have the numbers for your next steps, do these steps in one computer_use call, such as Select all and then
   Archive. A step that sends, submits, deletes or pays stays in a call of its own.
 - To press a key such as 7, use the number written before it in the tree, not 7. Before you click the same control a
