@@ -28,13 +28,20 @@ export function chromePath() {
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function waitJSON(url, ms) {
-  const end = Date.now() + ms;
+// The first start on a CI runner has taken 20 s, while Chrome is read from a cold disk.
+const START_LIMIT_MS = 60_000;
+
+async function waitForChrome(proc, url) {
+  let ended = null;
+  proc.once("error", (e) => { ended = e.message; });
+  proc.once("exit", (code, signal) => { ended = signal ? `signal ${signal}` : `exit code ${code}`; });
+  const end = Date.now() + START_LIMIT_MS;
   for (;;) {
     try {
       const r = await fetch(url);
       if (r.ok) return await r.json();
     } catch {}
+    if (ended) throw new Error(`Chrome ended before it answered (${ended})`);
     if (Date.now() > end) throw new Error("Chrome did not answer at " + url);
     await sleep(100);
   }
@@ -76,7 +83,7 @@ export async function openPage(url, { width = 1280, height = 860 } = {}) {
   ], { stdio: "ignore" });
   let targets;
   try {
-    targets = await waitJSON(`http://127.0.0.1:${port}/json/list`, 15000);
+    targets = await waitForChrome(proc, `http://127.0.0.1:${port}/json/list`);
   } catch (e) {
     proc.kill("SIGKILL");
     rmSync(profile, { recursive: true, force: true });
