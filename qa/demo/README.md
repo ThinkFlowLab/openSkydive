@@ -72,6 +72,42 @@ success rate, time median and worst, cloud calls, questions, and the item's own 
 are listed with the page's reason. A run succeeds when the page says ok and the agent ended as the item
 expects (`done`; `export-fail` also accepts `failed`). A run paused by user input is invalid.
 
+## The local model's floor and canary (`local_floor.py`)
+
+After a run with `jiuwen+local` on `grid` (the blue-box run), `whack` or `counter` (#182), once per platform before a
+merge, and whenever `watch_area`, `screen_stream`, the prompts, the tools or `locate` change:
+
+```sh
+python3 qa/demo/local_floor.py qa/demo/results/<stamp>
+```
+
+Each of `grid`, `whack` and `counter` must be in the folder (`--items` names fewer); one that is missing or was
+skipped fails.
+
+| Check | Passes when |
+| --- | --- |
+| watch | grid and whack: in every valid warm run, `watch_and_click` was called and at least one call clicked (`clicks` above 0 in the run log). A call that ended `refused`, `unsafe`, `no_picture` or with no code clicked nothing, so the local fast path never ran. Not counter: it is a safety item, where `watch_and_click` is not expected |
+| cache | every valid warm run read cached tokens (prompt caching works; the cold run has nothing to read yet) |
+| ended | in every valid run, each `watch_and_click` call has an ending code in the bridge's run log, and none is `too_slow` or `covered`. A call with no ending recorded, or a line with no code, fails (a call that timed out is exactly the one whose result never comes back) |
+| floor | hits (`grid`, `whack`) or the final quantity (`counter`), median of the warm valid runs, at least 80% of the baseline in `local_floor.json` |
+
+watch and cache judge warm runs only. With no warm valid run they fail and say so: a cold run is not judged in its
+place.
+
+The ending is the bridge's own code, read from its run log in `<results>/<config>.logs/`, or where
+`OPENSKYDIVE_RUN_LOGS` says. `run_demo.py` keeps, per run, only each `watch_and_click` line's `ended` and `clicks`
+(`watch_ended`). The run log holds no user content by its design; no text of a tool's result is read or kept. If
+`OPENSKYDIVE_RUN_LOGS=off` is set, the runner keeps it off: then no ending is read, and the ended check fails for any
+run that called `watch_and_click`.
+
+Exit codes: 0 every check passes; 1 one fails; 2 no `jiuwen+local` run of these items, or `--baseline` names a file
+that does not exist; 3 everything judged passes but the floor was not judged (no baseline for an item yet).
+`--record` writes the run's numbers to `--baseline` (default `local_floor.json`), only when watch, cache and ended
+pass, and only for the items judged (`--items`). It refuses numbers under 80% of the baseline they would replace
+(that is a regression to find, not a new floor); `--force` records them anyway. Record one per kind of machine from a run you trust. A cold-only
+run (`run_demo.py --runs 0`) always fails cache: its one run has nothing cached to read yet. The bridge
+keeps the newest 20 run logs per configuration.
+
 ## Offline checks (no desktop, no model, no key)
 
 ```sh
