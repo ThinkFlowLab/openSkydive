@@ -7,8 +7,13 @@ Every change to cloud voice is checked against this rule.
 - **Pause, resume and stop are decided only from your words.** One function (`control_of` in
   `bridge/openskydive_bridge/live_voice.py`) decides them, from whichever words come first: this machine's
   recognizer when a short sentence ends, or the cloud transcript. A whole stop sentence ("取消", "cancel the task")
-  stops. A go-on ("继续", "go on") resumes, but only a pause voice made, and never a question or a sentence with a no in
-  it. A holding sentence ("停一下", "wait", a bare "stop") pauses.
+  stops. A holding sentence ("停一下", "wait", a bare "stop") pauses.
+- **To resume a task paused by voice, ask directly.** Say "继续" or "go on". The whole sentence must ask to
+  continue now. "禁止继续", "核对账号再继续" and "Can we continue?" leave the task paused. If a previous
+  phrase is still unresolved when you start speaking, the second phrase alone cannot resume the task.
+  This protects against a pause between "不要" and "继续". A cloud transcript that drops a local "不要"
+  cannot resume the task either. If you meant to continue, wait for the reply and ask again. If a change
+  was lost, repeat the change or press **Resume** to keep the current plan.
 - **The model's own pause, resume and stop calls go through the same function.** If your words agree, that is the
   decision ("already done" when the words made it first). If they do not, a resume does nothing, and a pause or a
   stop only holds the task, never stops it and never leaves it running. The model can hold; only your words let go
