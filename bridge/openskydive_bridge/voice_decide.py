@@ -103,7 +103,9 @@ def grounded(evidence: str, transcript: str) -> bool:
 @functools.cache
 def _simplified() -> Callable[[str], str]:
     """Traditional Chinese characters as simplified ones (OpenCC, Apache-2.0), for comparing only: one transcriber
-    writes "繼續" where the ear quotes "继续" (GPT Realtime, live, 2026-12-22). Without the package, as written."""
+    writes "繼續" where the ear quotes "继续" (GPT Realtime, live, 2026-12-22). The live and dev extras install it,
+    and a bundled runtime that cannot load it fails its check (scripts/check_runtime.py). Should it still be missing,
+    the words are compared as written: a resume or an answer in mixed characters is then refused, never granted."""
     try:
         import opencc
         return opencc.OpenCC("t2s").convert

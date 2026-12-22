@@ -39,8 +39,8 @@ key and clicks nothing. To run the real agent, start without `--demo` and add a 
 [Quick start](README.md#quick-start).
 
 The bridge is installed with the extras `dev`, `mcp` and `live`, as continuous integration installs it; the tests
-that use `websockets` need `live`. Existing setups made before `live` was added: run
-`uv pip install --python bridge/.venv -e "bridge[live]"`.
+that use `websockets` need `live`, and `dev` brings `opencc` (cloud voice compares traditional and simplified Chinese
+with it). Existing setups made before these were added: run `uv pip install --python bridge/.venv -e "bridge[dev,mcp,live]"`.
 
 Setup runs again at the next `scripts/start.sh` after a change raises `SETUP_VERSION` in it, such as a new driver
 patch: it applies the patches again and rebuilds the driver's native helper. On macOS you may then have to grant the
