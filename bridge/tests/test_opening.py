@@ -481,3 +481,18 @@ async def test_an_answer_that_acted_is_not_followed_by_the_one_asked_ahead():
     acted = await first
     after = [UserMessage(content="OPEN THE"), acted, ToolMessage(content="clicked", tool_call_id="a")]
     assert (await client.invoke(after)).content == "answer 3"
+
+
+def test_press_finds_a_name_that_only_the_latest_change_lists():
+    b = gemini([[act(1, "press", app=1, names=["Select Winter routes", "Archive"])], [act(2, "finish", answer="Done")]])
+    b._keep_tree(1, INBOX)
+    b._keep_tree(1, 'Tree: diff\n~\t177 [ ] Tick box Select Winter routes, Minimum: 0\n~\t186 [ ] Tick box Select City News')
+    code = hear(b, [SYSTEM, {"role": "user", "content": preamble_act() + "Archive it"}]).calls[0]["args"]["code"]
+    assert "element(177)" in code and "element(40)" in code
+
+
+def test_press_says_which_name_it_did_not_find():
+    b = gemini([[act(1, "press", app=1, names=["Star"])], [act(2, "finish", answer="No")]])
+    b._keep_tree(1, INBOX)
+    hear(b, [SYSTEM, {"role": "user", "content": preamble_act() + "Star it"}])
+    assert any('2 controls in the list have exactly the name "Star"' in str(v) for v in sent())

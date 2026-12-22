@@ -61,6 +61,7 @@ NOTES_KEPT = 8
 FORGET_AFTER_S = 0.3  # how often a session that worked on a task looks whether it is over
 IN_FLIGHT_S = 0.25  # what comes this soon after a new turn began may still be the reply to the last one
 ASK_WAIT_S = 3.0  # with nothing to say, the model may send nothing back at all: a second question then ends unanswered
+SILENT_S = 1.5  # a turn of the brain's that the model has sent nothing for by then is asked again: 95 of 100 begin in 0.9 s
 SPEAKS_S = 0.3  # a brain's reply that has spoken this long with no call is a talk: its calls come before any speech
 
 MARK = "[DESKTOP TASK]"
@@ -657,6 +658,7 @@ class SessionBrain:
         self._noting = False  # the next reply is the brain's note: asked for in a call, as words are spoken
         self._pictures: list[str] = []
         self._names: dict[str, str] = {}
+        self._asked_again = False  # this reply was asked for a second time, as nothing came of the first
         self._ahead: list[dict] = []  # actions the model named in its reply to the finished sentence itself
 
     async def open(self, instructions: str, tools: tuple[dict, ...]) -> None:
@@ -686,7 +688,7 @@ class SessionBrain:
         except TimeoutError:
             await self._session.drop(link, "TimeoutError")  # what it still owes is unknown: neither side can go on
             raise
-        self.answered = True
+        self.answered, self._asked_again = True, False
         reply, self.usd = replace(owed.reply, text=owed.reply.text.strip(), usd=self.usd), 0.0
         if self._noting:
             self._noting = False
@@ -705,6 +707,12 @@ class SessionBrain:
                     return ahead
                 owed = await asyncio.shield(self._turn())  # stopped half-way, it would leave an activity open
         async with asyncio.timeout(timeout):
+            if not self._noting and not self._asked_again:
+                await self._session.wait(lambda: owed.started or owed.over.is_set() or self._gone(), SILENT_S)
+                if not owed.started and not owed.over.is_set() and not self._gone():
+                    self._asked_again = True
+                    log.info("The model sent nothing for %.1f s: asked again", SILENT_S)
+                    owed.end_early()
             await owed.over.wait()
         self._linked()
         return owed

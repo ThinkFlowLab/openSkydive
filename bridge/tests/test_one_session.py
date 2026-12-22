@@ -1420,3 +1420,22 @@ async def test_a_stop_at_the_end_of_the_sentence_still_stops_a_task_that_has_act
         app, _, _ = await ends(server, "open", "Stop.")
         await until(lambda: not app.session._running() or app.session._arbiter.paused)
         await app.session.close()
+
+
+async def test_a_turn_the_model_stays_silent_on_is_asked_again_once(monkeypatch):
+    monkeypatch.setattr(one_session, "SILENT_S", 0.05)
+    async with gemini(Model([asyncio.Event()], [Call("click", {"app": 1})])) as server:
+        brain = await hands_on(session_on(server))
+        await brain.text("Open the label")
+        assert [c["name"] for c in (await brain.reply(3)).calls] == ["click"]
+        assert len(server.last.turns) == 2 and one_session.AGAIN in server.last.turns[1].text
+
+
+async def test_a_slow_answer_that_has_begun_is_waited_for(monkeypatch):
+    monkeypatch.setattr(one_session, "SILENT_S", 0.05)
+    later = asyncio.Event()
+    async with gemini(Model([Say("Hm"), later, Call("click", {"app": 1})])) as server:
+        brain = await hands_on(session_on(server))
+        await brain.text("Open the label")
+        asyncio.get_running_loop().call_later(0.2, later.set)
+        assert len([await brain.reply(3)]) == 1 and len(server.last.turns) == 1

@@ -1126,6 +1126,8 @@ def _closed(error: BaseException) -> bool:
     return any(k.__name__.startswith("ConnectionClosed") for k in type(error).__mro__)
 
 
+NO_SUCH = ("Not run: {count} controls in the list have exactly the name \"{name}\". Give the element numbers in one steps call, "
+           "or use the control that picks them all, such as Select all.")
 NO_REGION = "Not run: region takes [x0, y0, x1, y1], each from 0 to 1000, in the latest picture of the app."
 WATCH_FIRST = "Not run: watch_and_click runs on its own. Look at the app once it has ended, then decide."
 
@@ -1153,6 +1155,7 @@ class LiveBrain:
         self.model = model_name(env) or ""  # the wire's own name for it once one is open
         self._clock = clock
         self._wire: BrainWire | None = None
+        self._no_such: dict[str, int] = {}  # a name that press gave and how many controls have it, when not one
         self._listens: tuple[dict, ...] = ()  # the agent's listen tool, when it offers one
         self._watches: tuple[dict, ...] = ()  # its watch_and_click, likewise, with this brain's numbers and grid
         self._acted_on: set[int] = set()  # apps whose latest group clicked, not answered with a picture yet
@@ -1219,6 +1222,7 @@ class LiveBrain:
         # app -> its latest whole tree as the model read it in this driver session: a new connection starts from a
         # record and the last picture, with no numbered tree unless the record's last read had one.
         self._trees: dict[int, str] = {}
+        self._newest: dict[int, str] = {}  # app -> what its latest read listed, whole or only what changed
         self._sequence: dict[int, tuple] = {}  # app -> its latest group's actions (as written), not pictured yet
         self._outcomes: dict[tuple, set[str]] = {}  # a group's actions -> hashes of the pictures they gave
         self._banned: set[tuple] = set()  # groups that gave the same picture twice, until the next look
@@ -1409,6 +1413,7 @@ class LiveBrain:
         texts = {m.get("tool_call_id"): text_of(parts_of(m.get("content"))) for m in results}
         if any(RENUMBERED_SAID in t for t in texts.values()):
             self._trees.clear()
+            self._newest.clear()
         last = results[-1].get("tool_call_id") if results else None
         if last is None or last in self._own or last != self._handed:
             return None
@@ -1811,7 +1816,13 @@ class LiveBrain:
             raise Refused(NO_LIST)
         args = call["args"]
         if call["name"] == "click":
-            args = _as_titled(args, self._trees.get(app, ""))
+            if args.get("element") is None and args.get("at") is None and (missing := str(args.get("title"))) in self._no_such:
+                raise Refused(NO_SUCH.format(name=missing, count=self._no_such[missing] or "no"))
+            for tree in (self._newest.get(app, ""), self._trees.get(app, "")):
+                titled = _as_titled(args, tree)
+                if titled != args:
+                    args = titled
+                    break
         elif call["name"] == "look":
             args = self._look_args(app, args)
         written = translate(call["name"], args, self._sizes.get(app), read=read, window=self._windows.get(app, 0))
@@ -1937,15 +1948,17 @@ class LiveBrain:
         """A press call's clicks, each titled with its control's name, which the gate judges as it does any title. A name
         that is not in the list exactly once gives a click with no target, which is refused with the reason."""
         try:
-            tree = self._trees.get(_app(args), "")
+            app = _app(args)
         except Refused:
             return []
         names = args.get("names")
         clicks = []
         for name in names if isinstance(names, list) else []:
             title = str(name)[:80]
-            number = _operator(title, tree)
-            found = [number] if number is not None else _pressable(tree, title)
+            number = self._found(app, lambda tree: _operator(title, tree))
+            found = [number] if number is not None else self._found(app, lambda tree: _pressable(tree, title))
+            if len(found) != 1:
+                self._no_such[title] = len(found)
             clicks.append({"do": "click", "title": title, **({"element": int(found[0])} if len(found) == 1 else {})})
         return clicks
 
@@ -2131,8 +2144,17 @@ class LiveBrain:
     def _keep_tree(self, app: int | None, text: str) -> None:
         """Keep a whole tree the model read, for a new connection (``_stored_tree``); a reset clears them
         (``_reset_seen``)."""
-        if app is not None and _TREE_WHOLE.search(text):
+        if app is None:
+            return
+        if "Tree:" in text:
+            self._newest[app] = slim(text)
+        if _TREE_WHOLE.search(text):
             self._trees[app] = slim(text)
+
+    def _found(self, app: int | None, find: Callable[[str], Any]) -> Any:
+        """What ``find`` finds in the app's latest read, else in its latest whole one: a read after an action lists only
+        what changed."""
+        return find(self._newest.get(app, "")) or find(self._trees.get(app, ""))
 
     def _stored_tree(self, app: int | None, last: str) -> str | None:
         """For a new connection whose record ends on a result without a whole tree: the app's kept one (the model takes
