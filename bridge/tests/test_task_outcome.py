@@ -12,6 +12,12 @@ CHECK = "如果加急已选中就保持不变，否则选中它。"
 ADD = "用计算器计算 37 加 48，按等号。"
 
 
+@pytest.fixture(autouse=True)
+def mac_tree_format(monkeypatch):
+    import sys
+    monkeypatch.setattr(sys, "platform", "darwin")
+
+
 async def replay(request, *trees, code=None, mode="act"):
     blocked = []
 
@@ -70,9 +76,7 @@ async def test_edit_observed_value_and_save_boundary():
     assert (await replay("修改城市并保存", form, code=code))[1] == [None]
 
 
-async def test_mac_checkbox_recovery_goes_through_authorization(monkeypatch):
-    import sys
-    monkeypatch.setattr(sys, "platform", "darwin")
+async def test_mac_checkbox_recovery_goes_through_authorization():
     _, blocked = await replay(CHECK, FORM + ROW, code="app.element(9).click()")
     assert "AXPress" in blocked[0]
 
@@ -210,3 +214,13 @@ def test_read_only_math_has_no_input_instructions():
     from openskydive_bridge.task_outcome import TaskOutcome
 
     assert not TaskOutcome("只读取计算器上 25 加 18 的结果，不要点击").calculation_hint()
+
+
+@pytest.mark.parametrize("platform", ["linux", "win32"])
+async def test_other_platforms_do_not_use_mac_tree_rules(monkeypatch, platform):
+    import sys
+    from openskydive_bridge.preamble import mode_preamble
+
+    monkeypatch.setattr(sys, "platform", platform)
+    assert "AXPress" not in mode_preamble("act")
+    assert (await replay(ADD, 'App: "Calculator"\nTree: full\n1 entry Value: 85'))[0] == "done"

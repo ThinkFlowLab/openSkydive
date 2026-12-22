@@ -234,8 +234,11 @@ class Session:
             await self._driver.close()
 
     def _outcome(self, text: str) -> TaskOutcome | None:
+        # These checks parse macOS accessibility roles and Calculator's two-line display.
+        if self._mode != "act" or sys.platform != "darwin":
+            return None
         app = self._scope.name if isinstance(self._scope, OneApp) else None
-        return TaskOutcome(text, app) if self._mode == "act" else None
+        return TaskOutcome(text, app)
 
     def _take_mode(self, command: Command) -> None:
         self._mode = command.mode

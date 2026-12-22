@@ -1,5 +1,7 @@
 """What the model is told about a mode in which it must not act."""
 
+import sys
+
 from .driver_options import background_input
 from .protocol import MODES
 from .restart import PROMPT as RESTART_PROMPT
@@ -17,7 +19,9 @@ _DRY = (
     "This is a dry run. Look at the screen first. Calls that click or type will not run; "
     "they are recorded as the plan. Plan the whole task, one computer_use call per step with a short "
     "imperative title, and after each one continue to the next step. "
-    "Explain what you would do, listing every planned action in your final answer. Do not stop after the first step or ask to continue."
+    + ("Explain what you would do, listing every planned action in your final answer. "
+       "Do not stop after the first step or ask to continue." if sys.platform == "darwin" else
+       "Finish with a one-line summary of what you would do.")
 )
 # The gate reads step titles to decide when to ask the user, so ask for titles it can read.
 _TITLES = (
@@ -41,7 +45,7 @@ _VERIFY = (
     "On macOS only when a checkbox needs changing, use app.element(id).perform_action('AXPress') "
     "once, then read again. Do not save or submit merely because you edited text. "
 )
-_ACT = _TITLES + _VERIFY + (
+_INPUT = (
     # The gate asks before any step that takes over the mouse and keyboard (gate.takes_over_input).
     "Use App and Element calls, such as app.element(...).click() or app.type_text(...), wherever they work: "
     "they act on one app in the background. Input through computer itself, such as computer.click or "
@@ -60,7 +64,7 @@ _LANGUAGE = (
 )
 # Both agents keep one driver connection, which loses an app that quit or restarted (restart.py).
 _RESTART = " " + RESTART_PROMPT
-_PREAMBLES = {"act": _ACT + _RESTART + _LANGUAGE, "dry": _DRY + _RESTART + _LANGUAGE,
+_PREAMBLES = {"act": _TITLES + _INPUT + _RESTART + _LANGUAGE, "dry": _DRY + _RESTART + _LANGUAGE,
               "guide": _GUIDE + _RESTART + _LANGUAGE}
 assert set(_PREAMBLES) == set(MODES)
 
@@ -70,7 +74,9 @@ def mode_preamble(mode: str) -> str:
     if mode not in _PREAMBLES:
         raise ValueError(f"Unknown mode: {mode}")
     if mode == "act" and background_input():
-        return _TITLES + _VERIFY + _BACKGROUND + _RESTART + _LANGUAGE
+        return _TITLES + _BACKGROUND + _RESTART + _LANGUAGE
+    if mode == "act" and sys.platform == "darwin":
+        return _TITLES + _VERIFY + _INPUT + _RESTART + _LANGUAGE
     return _PREAMBLES[mode]
 
 
