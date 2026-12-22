@@ -39,18 +39,38 @@ def running_apps(listing: str | None) -> list[tuple[str, int, tuple[str, ...]]]:
     return apps
 
 
+def _within(text: str, name: str) -> bool:
+    """Whether the name is in the text as it is written, with no Latin letter or digit right next to it."""
+    return re.search(rf"(?<![A-Za-z0-9]){re.escape(name)}(?![A-Za-z0-9])", text) is not None
+
+
+_SENTENCE_START = re.compile(r"(?:^|[.!?。！？]\s*)$")
+_GOES_ON = re.compile(r"\s+[a-z]")  # "Signal me when …": a capitalised first word, not an app's name
+
+
 def _names(request: str, name: str) -> bool:
     """Whether the request has the name as it is written (case too: "notes" is a word, "Notes" the app), with no
-    Latin letter or digit right next to it."""
-    return re.search(rf"(?<![A-Za-z0-9]){re.escape(name)}(?![A-Za-z0-9])", request) is not None
+    Latin letter or digit right next to it. A Latin name that starts a sentence counts only when the sentence does not
+    go on with a lower-case word: "Numbers in column B look wrong" is about numbers, "Numbers: add a row" names the
+    app."""
+    for found in re.finditer(rf"(?<![A-Za-z0-9]){re.escape(name)}(?![A-Za-z0-9])", request):
+        latin = name[:1].isascii() and name[:1].isalpha()
+        if latin and _SENTENCE_START.search(request[:found.start()]) and _GOES_ON.match(request, found.end()):
+            continue
+        return True
+    return False
 
 
 def _starts(name: str) -> list[str]:
     """The name's starts that end at a word's end, shortest first: "Safari浏览器" gives "Safari"; "Google Chrome for
-    Testing" gives "Google", "Google Chrome", "Google Chrome for". A run of Latin letters and digits is one word, and so
-    is a run of other letters (Chinese has no spaces)."""
-    ends = [found.end() for found in re.finditer(r"[A-Za-z0-9]+|[^\sA-Za-z0-9]+", name)]
-    return [name[:end].rstrip() for end in ends[:-1]]
+    Testing" gives "Google Chrome", "Google Chrome for". A run of Latin letters and digits is one word, and so is a run
+    of other letters (Chinese has no spaces). One Latin word alone is not a start of a Latin name of several words:
+    "Find" is a word before it is Find My, "Time" before Time Machine."""
+    words = list(re.finditer(r"[A-Za-z0-9]+|[^\sA-Za-z0-9]+", name))
+    starts = [name[:found.end()].rstrip() for found in words[:-1]]
+    if len(words) > 1 and words[1].group().isascii():
+        starts = starts[1:]
+    return starts
 
 
 def choose_app(apps: list[tuple], request: str) -> str | None:
@@ -71,7 +91,7 @@ def choose_app(apps: list[tuple], request: str) -> str | None:
              for name, names in windowed.items() if any(_names(request, each) for each in names)}
     # "Google Chrome for Testing" also names "Google Chrome": the longest name a request names is the one it means.
     whole = [name for name, said in whole.items()
-             if not any(other != name and said != longer and _names(longer, said) for other, longer in whole.items())]
+             if not any(other != name and said != longer and _within(longer, said) for other, longer in whole.items())]
     if whole:
         return whole[0] if len(whole) == 1 else None
     started = [name for name, names in windowed.items()

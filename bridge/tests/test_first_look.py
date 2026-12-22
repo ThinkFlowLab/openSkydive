@@ -231,3 +231,20 @@ async def test_the_first_look_rail_puts_the_look_after_the_request_once():
     user, call, reply = ctx.context.messages
     assert call.role == "assistant" and call.tool_calls[0].name == "computer_use"
     assert reply.role == "tool" and reply.tool_call_id == call.tool_calls[0].id and reply.content.endswith("text area")
+
+
+@pytest.mark.parametrize("request_", ["Find the cheapest flight to Paris", "Signal me when the download finishes",
+                                      "Numbers in column B look wrong", "Time to tidy up the desktop",
+                                      "Done. Signal me later"])
+def test_a_word_that_is_also_an_app_s_name_or_its_first_word_reads_no_app(request_):
+    """A capitalised first word is a word, and one Latin word is not a start of a name of several: no window of an app
+    the request did not mean is read and sent to the model."""
+    apps = [("Find My", 1, ()), ("Signal", 1, ()), ("Numbers", 1, ()), ("Time Machine", 1, ())]
+    assert choose_app(apps, request_) is None
+
+
+@pytest.mark.parametrize("request_, app", [("Numbers: add a row", "Numbers"), ("Open Signal and reply", "Signal"),
+                                           ("Notes, add a line", "Notes"), ("In Find My, where is my phone?", "Find My")])
+def test_an_app_named_at_a_sentence_start_or_inside_it_is_still_read(request_, app):
+    apps = [("Find My", 1, ()), ("Signal", 1, ()), ("Numbers", 1, ()), ("Notes", 1, ())]
+    assert choose_app(apps, request_) == app
