@@ -13,8 +13,10 @@ or the overlay's button.
 
 from __future__ import annotations
 
+import functools
 import re
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass
 
 # What a sentence does: the actions ``LiveVoice`` carries out.
@@ -96,12 +98,27 @@ def grounded(evidence: str, transcript: str) -> bool:
     return bool(quoted) and quoted in _plain(transcript)
 
 
+@functools.cache
+def _simplified() -> Callable[[str], str]:
+    """Traditional Chinese characters as simplified ones (OpenCC, Apache-2.0), for comparing only: one transcriber
+    writes "繼續" where the ear quotes "继续" (GPT Realtime, live, 2026-12-22). Without the package, as written."""
+    try:
+        import opencc
+        return opencc.OpenCC("t2s").convert
+    except Exception:  # noqa: BLE001 - not installed, or its tables missing: compare as written, as before
+        return lambda text: text
+
+
+def _same_script(text: str) -> str:
+    return _simplified()(_plain(text))
+
+
 def whole(evidence: str, transcript: str) -> bool:
     """Whether the quoted words are the whole sentence (ignoring case, spaces and punctuation) and it asks nothing:
     what an answer to a card, a resume and an exit rest on (the user's decision, 2026-12-22, "改成整句检查"). Part of
     a sentence is no answer: "不可以" quoted as "可以", "先不要继续" as "继续"."""
-    quoted = _plain(evidence)
-    return bool(quoted) and quoted == _plain(transcript) and not _asks(transcript)
+    quoted = _same_script(evidence)
+    return bool(quoted) and quoted == _same_script(transcript) and not _asks(transcript)
 
 
 def _asks(text: str) -> bool:
@@ -121,7 +138,8 @@ def decide(heard: Heard, state: State) -> tuple[str, str]:
     proven = said and grounded(heard.evidence, heard.transcript)
     # An answer, a resume, an exit: the whole sentence, no question, and what this computer heard (if anything)
     # within it: "不可以" heard here, "可以" in the cloud, is no answer (#289, re-review S-2). Less ("CONTINU") is fine.
-    agrees = not heard.local.strip() or (grounded(heard.local, heard.transcript) and not _asks(heard.local))
+    agrees = not heard.local.strip() or (_same_script(heard.local) in _same_script(heard.transcript)
+                                         and not _asks(heard.local))
     meant = said and whole(heard.evidence, heard.transcript) and agrees
     unmeant = NOT_GROUNDED if agrees else LOCAL_DIFFERS
     if kind == "pause":

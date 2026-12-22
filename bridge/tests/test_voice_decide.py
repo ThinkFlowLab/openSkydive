@@ -2,7 +2,7 @@
 import pytest
 
 from openskydive_bridge.voice_decide import (ANSWER, ASK_WHICH, CANCEL_QUEUED, DEFAULT, EXIT, NOTHING, PAUSE, QUEUE,
-                                             RELEASE, REQUEST, RESUME, STEER, Heard, State, decide, grounded)
+                                             RELEASE, REQUEST, RESUME, STEER, Heard, State, decide, grounded, whole)
 
 IDLE = State()
 RUNNING = State(running=True)
@@ -152,3 +152,15 @@ def test_an_exit_this_computer_heard_otherwise_only_holds():
 @pytest.mark.parametrize("words", ["¿Puedo?", "موافق؟", "可以吗？", "ok﹖"])
 def test_a_question_in_any_script_answers_no_card(words):
     assert decide(said("answer", words, answer="allow"), CARD)[0] == DEFAULT
+
+
+# The user's decision (2026-12-22): GPT Realtime's transcriber wrote "繼續" while the ear quoted "继续" (3 of 3 live),
+# so a spoken go-on never matched. Traditional and simplified characters are one for the whole-sentence check only.
+@pytest.mark.parametrize("evidence, transcript", [("继续", "繼續"), ("繼續", "继续"), ("先不要继续", "先不要繼續")])
+def test_traditional_and_simplified_characters_are_the_same_words(evidence, transcript):
+    assert whole(evidence, transcript)
+
+
+def test_a_resume_heard_in_traditional_characters_goes_on():
+    assert decide(said("resume", "繼續", evidence="继续"), VOICE_PAUSED)[0] == RESUME
+    assert decide(said("resume", "繼續", evidence="继续", local="继续"), VOICE_PAUSED)[0] == RESUME
