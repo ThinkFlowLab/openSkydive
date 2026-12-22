@@ -843,7 +843,7 @@ def preflight(a, agents) -> list[str]:
 #   a running bridge (python -m openskydive_bridge) and every process under it,
 #   a desk script below run by python, or the openskydive CLI's `run` (qa/live's click benchmark),
 #   the computer-use driver itself (an active driver session).
-DESK_SCRIPTS = ("qa/live/run.py", "qa/live/e2e.py", "qa/live/smoke.py", "qa/live/diag_bridge.py", "qa/live/bridge_task.py",
+DESK_SCRIPTS = ("qa/live/run.py", "qa/live/e2e.py", "qa/live/smoke.py", "qa/live/diag_bridge.py", "qa/live/bridge_task.py", "qa/live/spoken.py",
                 "qa/local-model/locate_bench.py", "qa/local-model/window_read.py", "qa/local-model/click_bench.py",
                 "qa/demo/run_demo.py")
 DRIVER = "/Contents/MacOS/computer-use-driver"

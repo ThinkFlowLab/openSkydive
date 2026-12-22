@@ -11,6 +11,7 @@ machine and the model. A number not measured is not given. Raw results and recor
 | Blue-square click benchmark | [`qa/live/click_bench/`](../qa/live/click_bench/) | hits a minute, reaction time and accuracy: through the app with a cloud model, or the local model's area mode alone | yes | yes | yes, under X11 |
 | Local model desktop checks | [`qa/local-model/`](../qa/local-model/README.md) | the local model's window reading, locating and `watch_and_click`, and when it must stop | yes | no | no |
 | Live tasks (calculator, form) | [`qa/live/`](../qa/live/README.md) | small real tasks against a baseline recorded with v1 | yes | no | no |
+| Spoken tasks | [`qa/live/spoken.py`](../qa/live/spoken.py) | nine spoken sentences through cloud voice: tasks done, and nothing started that was not asked for | not run yet | no | no |
 | Comparison demo | [`qa/demo/`](../qa/demo/README.md) | everyday tasks on v1, v2 and v2 with the local model | yes | yes | yes |
 | Replay bench | [`qa/replay/`](../qa/replay/README.md) | the area loop on replayed screens, and how fast a pause from a voice stops it; draws each run's clock row. No desktop, driver or cloud model | yes | not run yet | not run yet |
 
@@ -162,14 +163,25 @@ needs, is in [its README](../qa/local-model/README.md). macOS.
 the result is judged against [`baseline.json`](../qa/live/baseline.json). How to run it, the preconditions and the
 baseline are in [its README](../qa/live/README.md). macOS.
 
+## Spoken tasks
+
+**What it measures.** [`qa/live/spoken.py`](../qa/live/spoken.py) says nine sentences to the bridge as microphone
+frames (macOS `say`, no sound in the room) and judges each from the desktop. Four are tasks: a sum in Calculator, train
+times on a test page, "I need to add up" and the form page. Five must not set off a wrong step: "Don't open
+Calculator.", "Open Calculator, no, Dictionary.", a corrected number, "Open Calculator." alone, and words to somebody
+else. The agent may use only the test's own apps. macOS, v2. How to run it is in
+[its README](../qa/live/README.md#spoken-tasks). Not run yet at a commit of this repository.
+
 ## Run profiles
 
-The live tasks and the comparison demo write a `.profile.svg` beside each typed run of v2, and its totals into the
-run's record. A demo run with a voice, or with `OPENSKYDIVE_RUN_LOGS=off`, has none. Four lanes: what the person waits on, their words when the task is spoken, the brain (model calls)
-and the hands (tool calls). Zero is the end of the sentence, or the moment a typed task was sent. "Hearing" is the time
-from there to the first model call; "between steps" is time after it in which neither the model nor a tool call runs, or a tool call that had not ended when the run did.
+The live tasks, the spoken tasks and the comparison demo write a `.profile.svg` beside each run of v2, and its totals
+into the run's record. A demo run with a voice, or with `OPENSKYDIVE_RUN_LOGS=off`, has none. Four lanes: what the
+person waits on, their words when the task is spoken, the brain (model calls) and the hands (tool calls). Zero is the
+end of the sentence, or the moment a typed task was sent. "Hearing" is the time from there to the first model call.
+"Between steps" is time after it in which neither the model nor a tool call runs, or a tool call that had not ended
+when the run did.
 `python qa/live/run_profile.py DIR` collects a folder's profiles on one page.
-The run logs behind them are in `<label>.logs` in the results folder, or where `OPENSKYDIVE_RUN_LOGS` says;
+The run logs behind them are in the results folder (`<label>.logs`, or `logs/<sentence>` for the spoken tasks), or where `OPENSKYDIVE_RUN_LOGS` says;
 `scripts/run-times.py` takes that folder as its argument.
 
 ## Comparison demo
