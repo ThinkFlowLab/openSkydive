@@ -50,6 +50,7 @@ def hold(text: str) -> bool:
 # Why, for the run log: fixed codes, never words.
 NO_CALL, NOT_GROUNDED, NO_CARD, CANNOT_RESUME, NOT_PAUSED, NO_TASK = (
     "no_call", "not_grounded", "no_card", "not_voice_paused", "not_paused", "no_task")
+OVER_PLAYBACK = "over_playback"  # begun while the app played audio: no answer, no approval
 
 
 @dataclass(frozen=True)
@@ -62,6 +63,7 @@ class State:
     hands_paused: bool = False  # paused by the user's mouse or keyboard: voice may undo it (user's decision, 12-21)
     card: bool = False  # the question that was on screen when the sentence began is still open
     queued: bool = False  # a request waits to start
+    over_playback: bool = False  # the sentence began while the app played audio: it may be the app's own echo
     paused_at_start: bool | None = None  # it was paused when the sentence began (None: as now). An exit needs it:
     # a stop said while the task ran is a pause, though a hold word paused it before the ear's call came (review)
 
@@ -117,6 +119,8 @@ def decide(heard: Heard, state: State) -> tuple[str, str]:
             return STEER, ""
         return (QUEUE, "") if state.running else (REQUEST, "")
     if kind == "answer":
+        if state.over_playback:  # no answer, no approval (the user's rule, 2026-12-22): say it after it ends
+            return (DEFAULT, OVER_PLAYBACK) if state.running else (NOTHING, OVER_PLAYBACK)
         if not state.card:
             return (DEFAULT, NO_CARD) if state.running else (NOTHING, NO_CARD)
         if not proven or heard.answer not in ("allow", "deny"):

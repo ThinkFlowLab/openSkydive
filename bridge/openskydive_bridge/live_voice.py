@@ -340,6 +340,7 @@ class _Turn:
     framed: bool = False  # its picture went to the model (at most one a sentence)
     question: str = ""  # the id of the question on screen when it began (``VoiceHands.question``): the only one it answers
     paused_at_start: bool = False  # the task was paused when it began: only then can a stop in it end the task
+    over_playback: bool = False  # it began while the app played audio: it may cut it, but it answers nothing
 
 
 class Ledger:
@@ -1110,6 +1111,9 @@ class LiveVoice:
         self._turns += 1
         self._before = self._turn  # a sentence still waiting for its reply: it decides again if this one is taken back
         self._turn = turn = _Turn(self._turns, task_epoch=self._task_epoch, began=self._clock())
+        # The app's own audio may come back through the microphone (laptop speakers, Windows test, 2026-12-22: "好。",
+        # "体を"). Such a sentence may cut the playback, but it is no answer and no approval (the user's rule).
+        turn.over_playback = turn.began < self._overlap.until
         last = self._last_end
         if last is not None and last[0] == turn.n - 1 and turn.began - last[1] <= JOIN_GAP_S:
             turn.after = last
@@ -1832,7 +1836,21 @@ class LiveVoice:
             self._vague = (turn.n, turn.task_epoch, heard)
         else:
             vague, self._vague = self._vague, None
-            if name in TAKES_TEXT and vague is not None and vague[:2] == (turn.n - 1, turn.task_epoch) and heard:
+            answers = name in TAKES_TEXT and vague is not None and vague[:2] == (turn.n - 1, turn.task_epoch) and heard
+            if answers and (turn.over_playback or vd.syllables(heard) < 2):
+                # Said over the question, or too short to name a thing ("好", an echo): no answer. The question still
+                # waits for a whole sentence said after it (Windows test, 2026-12-22, finding 5).
+                self._vague = (turn.n, turn.task_epoch, vague[2])
+                note = SAY_AGAIN_ZH if _SYLLABLE.search(heard) else SAY_AGAIN
+                self._alert(note)
+                turn.intents.append(name)
+                self._mark("live_intent", intent=name, turn=turn.n, done=False, text_len=0, heard_len=len(heard),
+                           why="over_playback" if turn.over_playback else "too_short")
+                self._emit(Event("voice_intent", {"intent": name, "text": "", "heard": heard, "done": False,
+                                                  "note": note}))
+                await self._answer(event, f"not done: {note}")
+                return
+            if answers:
                 words = joined(vague[2], heard)  # the answer to the question goes on with what it answers
             said = words  # judged by what the user said, before the line naming the task it follows
             if carried:
@@ -1951,7 +1969,8 @@ class LiveVoice:
         return vd.State(running=h.running(), voice_paused=h.paused(), other_paused=h.paused_by_other(),
                         hands_paused=h.paused_by_hands(),
                         card=bool(turn.question) and asked is not None and asked[0] == turn.question,
-                        queued=bool(self._queued), paused_at_start=turn.paused_at_start)
+                        queued=bool(self._queued), paused_at_start=turn.paused_at_start,
+                        over_playback=turn.over_playback)
 
     async def _ear_decides(self, turn: _Turn, event: LiveEvent) -> None:
         """A call with no words to run (stop, pause, resume, cancel_queued, ack, question, chat, unclear), decided by

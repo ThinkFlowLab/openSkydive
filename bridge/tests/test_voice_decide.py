@@ -88,3 +88,9 @@ def test_a_hands_pause_goes_on_by_the_ears_resume_with_the_users_words():
     assert decide(said("resume", "继续"), hands)[0] == RESUME
     assert decide(said("resume", "继续", evidence="go on"), hands)[0] == DEFAULT
     assert decide(said("stop", "不做了"), hands)[0] == EXIT
+
+
+# The user's rule (2026-12-22): speech that began while the app played audio is no answer and no approval.
+def test_an_answer_begun_over_the_apps_own_audio_answers_nothing():
+    card = State(running=True, card=True, over_playback=True)
+    assert decide(said("answer", "好", answer="allow"), card) == (DEFAULT, "over_playback")
