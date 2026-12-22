@@ -24,6 +24,7 @@ function outcomeOf(prev: OverlayState, next: OverlayState): HistoryRecord["outco
   if (!isRunning(prev.phase)) return null;
   if (next.phase === "done" || next.phase === "failed") return next.phase;
   if (next.phase === "stopped" || next.phase === "idle") return "stopped";
+  if (next.phase === "prompt" && prev.steps.length > 0) return "stopped"; // withdrawn, after it had done something
   return null;
 }
 

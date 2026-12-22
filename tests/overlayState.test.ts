@@ -861,6 +861,15 @@ describe("changing course while the task works", () => {
     }
   });
 
+  it("gives them back too when voice withdraws the task, in the open prompt", () => {
+    const typed: OverlayInput = { type: "ui/steer", text: "Not 30" };
+    const withdrawn: OverlayInput = { type: "stopped", task: "t1", withdrawn: true };
+    for (const before of [[typed], [typed, { type: "steer", task: "t1", state: "taken" }]] as OverlayInput[][]) {
+      expect(run([...before, withdrawn], working())).toMatchObject({ phase: "prompt", view: "panel", draft: "Not 30", typed: true });
+    }
+    expect(run([withdrawn], working())).toMatchObject({ draft: "", typed: false });
+  });
+
   it("keeps a change it read and gives back only the one it had not", () => {
     const state = run(
       [

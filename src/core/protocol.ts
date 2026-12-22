@@ -75,7 +75,7 @@ export type AgentEvent =
   | { type: "undone"; task: string; summary: string }
   | { type: "done"; task: string; summary: string; steps: number }
   | { type: "failed"; task: string; reason: string; detail: string }
-  /** `withdrawn`: voice ended the task it had begun on a sentence's first words; the person did not stop it. */
+  /** `withdrawn`: voice ended the task it had begun on a sentence's first words, which nobody had asked for in full. */
   | { type: "stopped"; task: string; withdrawn?: true }
   /**
    * What became of a new instruction sent while the task runs (`follow_up`): `taken` by the agent, which reads it

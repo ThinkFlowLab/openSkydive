@@ -367,7 +367,7 @@ const stopped = (state: OverlayState): OverlayState =>
 
 /** Voice took back a task it had begun itself: the panel stays open and the microphone on, the keyboard where it was. */
 const withdrawn = (state: OverlayState): OverlayState =>
-  ({ ...toIdle(state), liveVoice: state.liveVoice, phase: "prompt", view: "panel", focused: state.focused });
+  ({ ...toIdle(unsent({ ...state, phase: "prompt" })), liveVoice: state.liveVoice, phase: "prompt", view: "panel", focused: state.focused });
 
 const endedUnfinished = (state: OverlayState, event: Extract<AgentEvent, { type: "stopped" }>): OverlayState =>
   event.withdrawn ? withdrawn(state) : stopped(state);
