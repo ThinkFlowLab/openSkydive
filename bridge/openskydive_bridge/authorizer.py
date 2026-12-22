@@ -577,7 +577,10 @@ class Authorizer:
 
     def asks(self, title: str, code: str) -> bool:
         """Whether this step would open a question."""
-        return self._gate.check(title, code, label=self._labels.of(code)) is Decision.CONFIRM
+        taking_over = takes_over_input(code) or (self._missed and is_input(code))
+        overwrites = self.outcome is not None and bool(self.outcome.overwrite)
+        return self._gate.check(title, code, taking_over, label=self._labels.of(code),
+                                always_ask=overwrites) is Decision.CONFIRM
 
     def saw(self, result) -> None:
         """Observe both the toolkit's results and run_plan's separate verification reads."""

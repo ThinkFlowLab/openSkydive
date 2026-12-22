@@ -8,6 +8,7 @@ has finished and the sentence proved to be a request. A model that wants it soon
 import json
 import uuid
 from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass
 from typing import Any, Protocol
 
 from .early_speech import LISTEN
@@ -26,8 +27,10 @@ FEWEST_CALLS = """## As few calls as possible
 - Do not read a window only to confirm a step whose result already shows it.
 
 """
-HELD = ("This window was read, and its text stays on this computer while the person is still speaking. If their words so far ask "
-        "for something in this app, read it yourself with the same code. Otherwise call listen.")
+HELD = ("The window in front, {app}, was read. Its text stays on this computer while the person is still speaking. If their words "
+        "so far ask for something in this app, read it yourself. Otherwise call listen.")
+UNREAD = "The window in front, {app}, was not read. Read it yourself if you need it."
+SHOWN = "The window in front, {app}, was read for you with app = computer.app({name}). Its numbers are yours to use:\n{text}"
 TITLE = "Look at the window"
 
 
@@ -42,20 +45,33 @@ def look_code(app: str) -> str:
     return f"app = computer.app({json.dumps(app, ensure_ascii=False)})\napp.read(view=\"tree\", full=True)"
 
 
+@dataclass
+class _Look:
+    """The opening's read of the window in front."""
+    app: str
+    ran: bool = False  # it gave the window, which ``show`` makes the model's
+    shown: bool = False
+    closed: bool = False  # nothing about it changes any more
+    show: Callable[[], None] = lambda: None
+
+    def says(self, text: str) -> str:
+        template = SHOWN if self.shown else HELD if self.ran else UNREAD
+        return template.format(app=self.app, name=json.dumps(self.app, ensure_ascii=False), text=text)
+
+
 class Opening:
     """The opening of the next run. ``look_first`` is said before the run, and it ends with ``over``."""
 
     def __init__(self, speaking: Callable[[], bool]) -> None:
         self._speaking = speaking
-        self._hidden: set[str] = set()  # reads whose text the model never gets, in this run or a later one
+        self._made: dict[str, _Look | None] = {}  # every call an opening made, by id, in this run or an earlier one
         self.over()
 
     def over(self) -> None:
         self.early = False  # this run started on a sentence's first words
         self._app: str | None = None
         self._due = False
-        self._look = ""  # the id of the read whose text may still be shown
-        self._show: Callable[[], None] = lambda: None
+        self._look: _Look | None = None  # the read of this run
 
     def look_first(self, app: str | None) -> None:
         """The next run starts on a sentence's first words, with this app in front (None: none it may see)."""
@@ -69,45 +85,69 @@ class Opening:
         self._due = False
         calls: list[tuple[str, str, dict]] = []
         if self._app is not None:
-            self._look = _call_id()
-            self._hidden.add(self._look)
-            calls.append((self._look, "computer_use", {"title": TITLE, "code": look_code(self._app)}))
+            self._look = _Look(self._app)
+            calls.append((_call_id(), "computer_use", {"title": TITLE, "code": look_code(self._app)}))
+            self._made[calls[-1][0]] = self._look
         if self._speaking():
             calls.append((_call_id(), LISTEN, {}))
+            self._made[calls[-1][0]] = None
         return calls
 
     def keeps(self, code: str, show: Callable[[], None]) -> bool:
-        """Whether this result is the opening's own read, once. ``show`` is called when the model gets its text."""
-        if self._app is None or self._due or code != look_code(self._app):
+        """Whether this result is the opening's own read. ``show`` is called when the model gets its text."""
+        look = self._look
+        if look is None or look.closed or look.ran or code != look_code(look.app):
             return False
-        self._app, self._show = None, show
+        look.ran, look.show = True, show
         return True
 
     def told(self, messages: list) -> list:
-        """The conversation as the model may see it now."""
+        """The conversation as the model may see it now. The opening's calls are the app's, and no provider gets calls
+        that its model never made (Google refuses them unsigned): what they returned goes with the request instead."""
         self._decide(messages)
-        return [m.model_copy(update={"content": HELD}) if getattr(m, "tool_call_id", None) in self._hidden else m
-                for m in messages]
+        out: list = []
+        for message in messages:
+            call_id = getattr(message, "tool_call_id", None)
+            if call_id in self._made:
+                look = self._made[call_id]
+                text = str(message.content)
+                _add(out, text if look is None else look.says(text))
+            elif not any(call.id in self._made for call in getattr(message, "tool_calls", None) or ()):
+                out.append(message)
+        return out
 
     def _decide(self, messages: list) -> None:
         """Shows the text once the person has finished, unless the model went on without: its own reads are newer then."""
-        at = next((i for i, m in enumerate(messages) if self._look and getattr(m, "tool_call_id", None) == self._look), None)
-        if at is None:
+        look = self._look
+        if look is None or look.closed:
             return
-        if _acted(messages[at + 1:]):
-            self._look = ""
-        elif not self._speaking():
-            self._hidden.discard(self._look)
-            self._look = ""
-            self._show()
+        look.closed = not look.ran  # the call has ended: refused, cut or failed
+        if self._acted(messages):
+            look.closed = True
+        elif look.ran and not self._speaking():
+            look.shown = look.closed = True
+            look.show()
+
+    def _acted(self, messages: list) -> bool:
+        """Whether the model has made a call of its own, other than listen, since the opening."""
+        ids = [i for i, m in enumerate(messages) if getattr(m, "tool_call_id", None) in self._made]
+        later = messages[ids[-1] + 1:] if ids else []
+        return any(call.name != LISTEN for m in later for call in getattr(m, "tool_calls", None) or ())
+
+
+def _add(messages: list, text: str) -> None:
+    """Puts the text at the end of the user's message that comes last, or in one of its own."""
+    from openjiuwen.core.foundation.llm.schema.message import UserMessage
+
+    last = messages[-1] if messages else None
+    if getattr(last, "role", "") == "user" and isinstance(last.content, str):
+        messages[-1] = last.model_copy(update={"content": f"{last.content}\n\n{text}"})
+    else:
+        messages.append(UserMessage(content=text))
 
 
 def _call_id() -> str:
-    return uuid.uuid4().hex[:9]  # nine characters: the strictest providers' rule for an id
-
-
-def _acted(messages: list) -> bool:
-    return any(call.name != LISTEN for message in messages for call in getattr(message, "tool_calls", None) or ())
+    return uuid.uuid4().hex[:9]
 
 
 class OpeningClient:

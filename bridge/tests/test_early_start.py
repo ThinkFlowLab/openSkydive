@@ -6,6 +6,7 @@ import pytest
 
 from openskydive_bridge.early_speech import NOT_YET, NUMBER_NOT_YET, PLANNED_BEFORE, STARTED
 from openskydive_bridge.live_port import LiveEvent
+from openskydive_bridge.live_voice import SAY_AGAIN
 
 from .jiuwen_stand_ins import Connection, ScriptedModel, text_reply, tool_reply
 from .test_jiuwen_agent import _allow, _messages, _until
@@ -35,6 +36,12 @@ def agent_with(replies, connection, delay=0.0):
     return agent, model
 
 
+def ends(agent, words):
+    """The person has finished: voice hands the whole sentence over."""
+    agent.speech().ended = words
+    return agent.steer(words)
+
+
 def ran(connection):
     return [inputs["title"] for _, inputs in connection.calls if inputs["title"] in ("Open Calculator", "Type the name")]
 
@@ -50,7 +57,7 @@ async def test_the_app_opens_while_the_person_speaks_and_the_rest_runs_after(nee
         await _until(lambda: len(model.requests) == 2)
         await asyncio.sleep(0.2)
         assert ran(connection) == ["Open Calculator"] and not run.done()
-        assert agent.steer("Open Calculator, and add 5 and 6.")
+        assert ends(agent, "Open Calculator, and add 5 and 6.")
         assert await asyncio.wait_for(run, 5) == "It is 11."
     finally:
         run.cancel()
@@ -75,7 +82,7 @@ async def test_typing_runs_while_the_person_speaks_and_submitting_waits(needs_co
         await _until(lambda: len(model.requests) == 3)
         assert [i["title"] for _, i in connection.calls if i["title"] in ("Type the name", "Submit the form")] == ["Type the name"]
         assert NOT_YET in str(_messages(model.requests[2]))
-        agent.steer("Add five and six, then submit.")
+        ends(agent, "Add five and six, then submit.")
         await asyncio.wait_for(run, 5)
     finally:
         run.cancel()
@@ -94,7 +101,7 @@ async def test_an_answer_before_the_person_has_finished_does_not_end_the_task(ne
         await _until(lambda: len(model.requests) == 2)
         await asyncio.sleep(0.2)
         assert not run.done()
-        agent.steer("Open Calculator and add 5 and 6.")
+        ends(agent, "Open Calculator and add 5 and 6.")
         assert await asyncio.wait_for(run, 5) == "It is 11."
     finally:
         run.cancel()
@@ -110,7 +117,7 @@ async def test_the_whole_sentence_said_while_the_model_thinks_reaches_its_next_c
     run = asyncio.create_task(agent.run("Open Calculator and", "e4", lambda kind, data: None, _allow))
     try:
         await _until(lambda: len(model.requests) == 1)
-        agent.steer("Open Calculator and add 5 and 6.")
+        ends(agent, "Open Calculator and add 5 and 6.")
         await asyncio.wait_for(run, 5)
     finally:
         run.cancel()
@@ -300,7 +307,10 @@ async def test_a_finished_task_is_remembered_by_the_whole_sentence_it_was_asked_
 
     agent.run = run
     await session._start(command("start", "Open Calculator and", mode="act", **({"early": True} if early else {})))
-    assert session._steer(command("follow_up", "Open Calculator and add 5 and 6.", steer=True))
+    said = asyncio.create_task(session._voice_hands().steer("Open Calculator and add 5 and 6."))
+    await asyncio.sleep(0)
+    await session._follow_up(command("follow_up", "Open Calculator and add 5 and 6.", steer=True))
+    assert await said
     assert session._steer(command("follow_up", "Make it 7.", steer=True))  # a change is not the request
     over.set()
     await _until(lambda: not session._running())
@@ -447,7 +457,7 @@ async def test_a_step_planned_after_listen_in_the_same_reply_is_planned_again(ne
     try:
         await _until(lambda: len(model.requests) == 1)
         await asyncio.sleep(0.1)
-        agent.steer("Type Norah Jones")
+        ends(agent, "Type Norah Jones")
         await asyncio.wait_for(run, 5)
     finally:
         run.cancel()
@@ -483,3 +493,205 @@ def authorizer_that_saw(tree, confirm, confirm_all):
                            on_refused=lambda title, code: None, on_allowed=lambda title, code: None, hands_off=None)
     authorize.saw(f'App: "Mail".\nTree: full\n0 window Mail\n\t{tree}')
     return authorize
+
+
+# ---- the rail and its refusals --------------------------------------------------------------------
+class Context:
+    """What a rail is given of a call."""
+
+    def __init__(self, exception=None):
+        from types import SimpleNamespace
+
+        self.exception, self.extra = exception, {}
+        self.inputs = SimpleNamespace(response=None, tool_call=SimpleNamespace(id="c7"), tool_result=None, tool_msg=None)
+        self.steered, self.continued = [], False
+
+    def push_steering(self, text):
+        self.steered.append(text)
+
+    def request_model_continue(self):
+        self.continued = True
+
+
+async def test_the_rail_leaves_a_typed_task_and_a_failed_model_call_alone(needs_computer_use):
+    from openskydive_bridge.early_speech import SpokenSoFar
+    from openskydive_bridge.jiuwen_rails import EarlyRail
+
+    typed = Context()
+    await EarlyRail(lambda: None).after_model_call(typed)
+    failed = Context(exception=RuntimeError("no answer"))
+    await asyncio.wait_for(EarlyRail(lambda: SpokenSoFar("Open the")).after_model_call(failed), 1)
+    assert not typed.continued and not failed.continued and typed.steered == failed.steered == []
+
+
+async def test_a_call_after_listen_is_skipped_with_the_reason_as_its_result(needs_computer_use):
+    from openskydive_bridge.early_speech import SpokenSoFar
+    from openskydive_bridge.jiuwen_rails import EarlyRail
+
+    speech, before, after = SpokenSoFar("Open the"), Context(), Context()
+    rail = EarlyRail(lambda: speech)
+    await rail.before_tool_call(before)
+    speech.listened = True
+    await rail.before_tool_call(after)
+    assert before.extra == {} and after.extra == {"_skip_tool": True}
+    assert after.inputs.tool_msg.content == PLANNED_BEFORE and after.inputs.tool_msg.tool_call_id == "c7"
+
+
+@pytest.mark.parametrize("marked", ["risky", "always_ask"])
+async def test_a_step_that_a_plan_marks_waits_whichever_mark_it_has(marked):
+    from openskydive_bridge.jiuwen_agent import JiuwenAgent
+
+    agent = JiuwenAgent({"OPENSKYDIVE_EARLY_START": "1"})
+    agent.expect_more("Open the mail")
+    assert await agent._gated("Read it", "app.read()", **{marked: True}) == NOT_YET
+
+
+async def test_nothing_starts_early_while_a_request_runs_starts_or_waits():
+    app = await early_app()
+    live = app.live
+    assert live._may_start_early()
+    live._queued.append("open mail")
+    assert not live._may_start_early()
+    live._queued.clear()
+    live._request("open mail", "open mail", False)
+    live._started_at = live._clock()
+    assert live._starting() and not live._hands.running() and not live._may_start_early()
+    await app.session.close()
+
+
+# ---- findings of the second review ----------------------------------------------------------------
+class SlowApp(EarlyApp):
+    """An overlay that takes a moment to start what voice asks for."""
+
+    async def send(self, kind, **fields):
+        if kind == "start":
+            await asyncio.sleep(0.15)
+        await super().send(kind, **fields)
+
+
+async def slow_app():
+    app = SlowApp(FakeSpotter(""))
+    await app.voice_on()
+    return app
+
+
+async def test_a_request_said_right_after_words_for_somebody_else_starts():
+    app = await early_app()
+    await app.say("Mum I will call you back")
+    await app.finish("Mum I will call you back")
+    await app.say("Open Mail")
+    await app.finish("Open Mail")
+    await app.backend.says(LiveEvent("heard", text="Mum, I will call you back."), LiveEvent("turn_done"))
+    await app.backend.says(LiveEvent("heard", text="Open Mail."), call("start_task", text="Open Mail."), LiveEvent("turn_done"))
+    await asyncio.sleep(0.02)
+    assert [e.fields["text"] for e in app.of("voice_request")][-1] == "Open Mail."
+    assert app.session._running()
+    await app.session.close()
+
+
+async def test_the_answer_to_which_one_goes_on_with_the_request_that_was_asked_about():
+    app = await early_app()
+    await app.say("点那个按钮")
+    await app.finish("点那个按钮")
+    await app.backend.says(LiveEvent("heard", text="点那个按钮"), call("start_task", text="点那个按钮"), LiveEvent("turn_done"),
+                           LiveEvent("turn_done"))
+    await asyncio.sleep(0.02)
+    assert not app.session._running()
+    await app.say("红色")
+    await app.finish("红色的保存")
+    await app.backend.says(LiveEvent("heard", text="红色的保存"), call("start_task", text="红色的保存"), LiveEvent("turn_done"))
+    await asyncio.sleep(0.02)
+    assert app.of("voice_request")[-1].fields["text"] == "点那个按钮，红色的保存"
+    await app.session.close()
+
+
+async def test_a_sentence_answered_before_its_task_began_still_reaches_it():
+    app = await slow_app()
+    await app.say("Open Calculator and add")
+    await app.finish("Open Calculator and add 5")
+    await app.backend.says(LiveEvent("heard", text="Open Calculator and add 5."), call("start_task", text="x"),
+                           LiveEvent("turn_done"))
+    await _until(app.session._running)
+    await _until(lambda: app.session._agent.steered)
+    assert app.session._agent.steered[-1].endswith("Open Calculator and add 5.") and not app.live._queued
+    await app.session.close()
+
+
+@pytest.mark.parametrize("end", ["no request", "voice off"])
+async def test_a_task_whose_sentence_is_over_before_it_began_ends_as_it_begins(end):
+    app = await slow_app()
+    await app.say("Mum I will call")
+    if end == "voice off":
+        await app.live.turn_off("The hourly limit is reached.")
+    else:
+        await app.finish("Mum I will call you")
+        await app.backend.says(LiveEvent("heard", text="Mum, I will call you."), LiveEvent("turn_done"))
+    await asyncio.gather(*app.tasks)
+    await asyncio.sleep(0.02)
+    assert app.tasks and not app.session._running()
+    await app.session.close()
+
+
+async def test_a_change_typed_while_the_person_speaks_is_not_the_end_of_their_sentence(needs_computer_use):
+    connection = Connection(lambda name, inputs: "Tree: full")
+    agent, model = agent_with([], connection)
+    try:
+        agent.expect_more("Open Calculator and")
+        agent._steering.started()
+        assert agent.steer("use the dark theme") and agent.speech() is not None and agent.steered()
+        assert ends(agent, "Open Calculator and add 5") and agent.speech() is None
+    finally:
+        await agent.close()
+        model.close()
+
+
+async def test_a_typed_change_leaves_the_request_and_the_sentence_as_they_are():
+    agent = Early()
+    session = App(agent).session
+    await session._start(command("start", "Open Calculator and", mode="act", early=True))
+    agent.ended = None
+    assert session._steer(command("follow_up", "use the dark theme", steer=True))
+    assert session._run.asked_for == "Open Calculator and" and agent.ended is None
+    await session.close()
+
+
+async def test_a_connection_lost_while_a_request_is_handed_over_leaves_its_task_going():
+    app = await early_app()
+    await app.say("Open Calculator and add 5")
+    await app.finish("Open Calculator and add 5")
+    handing, go = asyncio.Event(), asyncio.Event()
+
+    async def slowly(text):
+        handing.set()
+        await go.wait()
+        return True
+
+    app.live._hands.steer = slowly
+    says = asyncio.create_task(app.backend.says(LiveEvent("heard", text="Open Calculator and add 5."), call("start_task", text="x")))
+    await handing.wait()
+    await app.say("and then")
+    await app.live._close()
+    assert app.session._running()
+    go.set()
+    await asyncio.gather(says, return_exceptions=True)
+    await app.session.close()
+
+
+async def test_the_person_is_told_when_the_words_of_an_early_task_were_lost():
+    app = await early_app()
+    await app.say("Open Calculator and add")
+    await app.finish("Open Calculator and add")
+    await app.say("five and six please")
+    await app.live._close()
+    assert SAY_AGAIN in str([e.fields for e in app.of("voice_alert")])
+    await app.session.close()
+
+
+def test_a_step_that_would_ask_for_another_reason_waits_too():
+    authorize = authorizer_that_saw("34 button Next", True, False)
+    step = ("Press it", "app.element(34).click()")
+    assert not authorize.asks(*step)
+    authorize._missed = True  # an earlier step used the mouse in a way the gate did not see
+    assert authorize.asks(*step) and not authorize.asks("Read it", "app.read()")
+    authorize._missed, authorize.outcome = False, type("Overwrites", (), {"overwrite": True})()
+    assert authorize.asks(*step)

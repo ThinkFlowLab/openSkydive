@@ -15,10 +15,11 @@ sudo apt install $(cat scripts/linux-packages.txt)
 scripts/start.sh
 ```
 
-The window that opens asks only for a model key. Linux has no permissions for it to request. The key goes to
-the Secret Service keyring (GNOME Keyring or KWallet). The agent reads apps through AT-SPI, the Linux
-accessibility bus. That part runs on the system Python, `/usr/bin/python3`. Set `COMPUTER_USE_PYTHON` to use
-another one. The agent's authors test on Debian 13 and report that listing apps can time out on Debian 12.
+The window that opens asks for a model key and how you want to talk. [Cloud voice](#cloud-voice) is one choice and
+needs its own key and speech models. Linux has no permissions for the window to request. Keys go to the Secret
+Service keyring (GNOME Keyring or KWallet). The agent reads apps through AT-SPI, the Linux accessibility bus.
+That part runs on the system Python, `/usr/bin/python3`. Set `COMPUTER_USE_PYTHON` to use another one. The agent's
+authors test on Debian 13 and report that listing apps can time out on Debian 12.
 
 What differs on Linux:
 
@@ -44,12 +45,15 @@ What differs on Linux:
 - `libpulse0` and `libspeexdsp1`. The `.deb` depends on both; from source, they are in `scripts/linux-packages.txt`.
   The app loads them only while Cloud voice is on, so it builds and starts without them, and the switch names the one
   that is missing.
-- The two local speech models: [download them](live-voice.md#cloud-voice-the-two-local-speech-models). The `.deb`
-  bundles their runtime (`sherpa-onnx`); from source, run
+- The two local speech models: click **Download** under **Voice** in the panel or in the setup window (about 135 MB),
+  or [fetch them by hand](live-voice.md#cloud-voice-the-two-local-speech-models). The `.deb` bundles their runtime
+  (`sherpa-onnx`); from source, run
   `uv pip install --python bridge/.venv/bin/python -e "bridge[live,local-words]"` once.
-- The ear's key in the app's environment. The app reads it from the environment it starts in, so start it from a
-  terminal: `GEMINI_API_KEY=... openskydive` (installed) or `export GEMINI_API_KEY=...` before `scripts/start.sh`.
-  The other ears' variables are in [Cloud voice](live-voice.md#from-nothing-to-talking-over-a-task).
+- The ear's key. Pick the ear under **Voice** in the panel, then, for Gemini, GPT Realtime or OpenRouter, paste the key
+  and click **Save key**: it goes to the Secret Service keychain (GNOME Keyring or KWallet), which must be running.
+  A key set in your login shell's profile or in the environment the app starts in also works, for example
+  `GEMINI_API_KEY=... openskydive`; click **Use this key**. The other ears' variables are in
+  [Cloud voice](live-voice.md#from-nothing-to-talking-over-a-task).
 
 **The microphone.** Linux has no permission prompt for apps outside a sandbox. If nothing is heard, check in
 **Settings → Sound** that the right input is chosen and not muted, and on GNOME that **Settings → Privacy →

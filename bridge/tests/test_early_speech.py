@@ -204,7 +204,11 @@ async def test_a_listener_that_has_its_words_takes_no_more():
     ("OPEN MAIL", "Open Mail, I meant Notes.", False), ("OPEN MAIL", "Open Mail, make that Notes.", False),
     ("OPEN MAIL", "Open Mail, oh forget it.", False), ("OPEN MAIL BUT", "Open Mail, no, Notes.", False),
     ("OFF NADIR MAIL", "Öffne die Mail, nein, den Kalender.", False), ("OPEN THE MALE", "Open the mail and read it.", False),
-    ("", "Open Mail.", False),
+    ("", "Open Mail.", False), ("OPEN MAIL AND NOTES", "Open Mail", False),
+    ("OPEN MAIL AND DO", "Open Mail and don't send it", False), ("I CAN", "I can't", False),
+    ("OPEN MAIL", "Open Mail, oops.", False), ("OPEN MAIL", "Open Mail, ignore that.", False),
+    ("OPEN MAIL", "Open Mail or Calendar.", False), ("ÖFFNE DIE MAIL", "Öffne die Mail, nein, den Kalender.", False),
+    ("打开邮件", "打开邮件，没有", False),
 ])
 def test_the_rest_of_a_sentence_only_adds_unless_it_takes_something_back(told, whole, adds):
     assert SpokenSoFar(told).only_adds(whole) is adds

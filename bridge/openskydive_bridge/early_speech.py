@@ -117,9 +117,9 @@ def _length(text: str) -> int:
 
 
 # What takes back, limits or changes what was said just before it, in the recognizer's two languages.
-_TAKES_BACK = re.compile(r"\b(?:no|nope|not|don'?t|wait|hold|actually|instead|rather|sorry|scratch|cancel|stop|never|nevermind|"
+_TAKES_BACK = re.compile(r"\b(?:no|nope|nah|not|\w+n'?t|oops|ignore|or|nein|nicht|sondern|non|pas|wait|hold|actually|instead|rather|sorry|scratch|cancel|stop|never|nevermind|"
                          r"forget|correction|change|mean|meant|make|keep|except|but|only|just|leave|without|skip|unless)\b"
-                         r"|[不别錯错改换換停等]|除了|算了|取消|还是|還是", re.I)
+                         r"|[不别錯错改换換停等没沒]|除了|算了|取消|还是|還是", re.I)
 _WORDS = re.compile(rf"{_CJK.pattern}|[^\W_]+(?:'[^\W_]+)*")
 
 
@@ -134,6 +134,7 @@ class SpokenSoFar:
     def __init__(self, words: str) -> None:
         self.words = words
         self.open = True
+        self.ended: str | None = None  # all of it, once the person has finished: the next instruction brings it
         self._told = _plain(words)
         self._heard_at = time.monotonic()
         self._changed = asyncio.Event()
@@ -156,8 +157,10 @@ class SpokenSoFar:
         """Whether the whole sentence goes on from the words the agent was told and takes none of them back. Not when it
         was heard differently: another language, for one, whose words for "no" are not known here."""
         told, whole = _words(self._told), _words(words)
-        same = bool(told) and whole[:len(told) - 1] == told[:-1] and " ".join(whole[len(told) - 1:]).startswith(told[-1])
-        rest = whole[len(told):]
+        if not told or len(whole) < len(told):
+            return False
+        same = whole[:len(told) - 1] == told[:-1] and whole[len(told) - 1].startswith(told[-1])
+        rest = whole[len(told) - (whole[len(told) - 1] != told[-1]):]  # with the last word told when it was cut off: "do", "don't"
         return same and not any(_TAKES_BACK.search(between.join(rest)) for between in (" ", ""))  # "" for Chinese words
 
     def _wait_s(self) -> float | None:

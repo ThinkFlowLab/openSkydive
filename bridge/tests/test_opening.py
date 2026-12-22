@@ -7,11 +7,11 @@ import pytest
 from openskydive_bridge.authorizer import NOT_RUN
 from openskydive_bridge.confirmation import STEERED_NOTE
 from openskydive_bridge.early_speech import STARTED
-from openskydive_bridge.opening import HELD
+from openskydive_bridge.opening import HELD, UNREAD, look_code
 from openskydive_bridge.protocol import Command
 
 from .jiuwen_stand_ins import Connection, ScriptedModel, text_reply, tool_reply
-from .test_early_start import LISTEN, agent_with, needs_computer_use  # noqa: F401 - a fixture
+from .test_early_start import LISTEN, agent_with, ends, needs_computer_use  # noqa: F401 - a fixture
 from .test_jiuwen_agent import _allow, _messages, _until
 from .test_live_voice import App, Steerable
 
@@ -35,7 +35,7 @@ async def test_the_first_model_call_has_the_window_and_more_words(needs_computer
         await _until(lambda: run_code(connection))
         await asyncio.sleep(0.1)
         assert model.requests == []  # the app waits for words, not the model
-        assert agent.steer("In the mail window, open Newsletters.")
+        assert ends(agent, "In the mail window, open Newsletters.")
         assert await asyncio.wait_for(run, 5) == "Done."
     finally:
         run.cancel()
@@ -43,7 +43,7 @@ async def test_the_first_model_call_has_the_window_and_more_words(needs_computer
         model.close()
     first = _messages(model.requests[0])
     assert run_code(connection)[0] == 'app = computer.app("Mail")\napp.read(view="tree", full=True)'
-    assert any(m["role"] == "tool" and "34 button Newsletters" in str(m["content"]) for m in first)
+    assert [m["role"] for m in first] == ["system", "user"] and "34 button Newsletters" in str(first[-1]["content"])
     assert "has finished speaking" in str(first[-1]["content"]) and "open Newsletters." in str(first[-1]["content"])
     assert len(model.requests) == 2 and run_code(connection)[1] == CLICK[1]["code"]  # its numbers were the model's to use
 
@@ -63,7 +63,7 @@ async def test_the_look_is_asked_about_and_a_refused_one_leaves_the_task_going(n
     try:
         await _until(lambda: asked)
         await asyncio.sleep(0.05)
-        agent.steer("In the mail window, open Newsletters.")
+        ends(agent, "In the mail window, open Newsletters.")
         assert await asyncio.wait_for(run, 5) == "Done."
     finally:
         run.cancel()
@@ -77,8 +77,8 @@ async def test_a_typed_task_and_the_next_task_have_no_opening(needs_computer_use
     agent, model = agent_with([text_reply("One."), text_reply("Two.")], connection)
     try:
         assert await agent.run(TYPED, "o3", lambda kind, data: None, _allow) == "One."
-        agent.look_first("Mail")
         agent.expect_more("In the mail")
+        agent.look_first("Mail")
         run = asyncio.create_task(agent.run(STARTED + "In the mail", "o4", lambda kind, data: None, _allow))
         await _until(lambda: run_code(connection))
         run.cancel()
@@ -106,15 +106,15 @@ async def test_the_window_is_not_sent_while_the_person_speaks_and_is_once_they_h
         agent.hear("In the mail window open the label called news")
         await _until(lambda: len(model.requests) == 2)
         assert run_code(connection)  # it was read
-        agent.steer("In the mail window, open the label called Newsletters.")
+        ends(agent, "In the mail window, open the label called Newsletters.")
         await asyncio.wait_for(run, 5)
     finally:
         run.cancel()
         await agent.close()
         model.close()
     for request in model.requests[:2]:
-        assert "34 button" not in str(request) and HELD in str(request["messages"])
-    assert "34 button Newsletters" in str(model.requests[2]) and HELD not in str(model.requests[2])
+        assert "34 button" not in str(request) and HELD.format(app="Mail") in str(request["messages"])
+    assert "34 button Newsletters" in str(model.requests[2]) and "stays on this computer" not in str(model.requests[2])
 
 
 async def test_words_meant_for_somebody_else_send_no_window(needs_computer_use):  # noqa: F811
@@ -141,7 +141,7 @@ async def test_a_model_that_acted_on_the_words_gets_its_own_read_and_not_the_old
     try:
         await _until(lambda: len(model.requests) == 2)
         await asyncio.sleep(0.1)
-        agent.steer("In the mail window, open Newsletters.")
+        ends(agent, "In the mail window, open Newsletters.")
         await asyncio.wait_for(run, 5)
     finally:
         run.cancel()
@@ -235,7 +235,7 @@ async def test_the_step_under_way_goes_on_when_the_sentence_only_ends(needs_comp
 
     async def ends_at_the_second_step(title, code):
         if title == "Open Newsletters":
-            assert agent.steer(whole)
+            assert ends(agent, whole)
         return None
 
     try:
@@ -259,7 +259,7 @@ async def test_a_number_or_return_planned_on_part_of_the_sentence_never_runs(nee
 
     async def ends_at_the_first_step(title, code):
         if title == "Open Newsletters":
-            assert agent.steer("Open Newsletters and type 129312")
+            assert ends(agent, "Open Newsletters and type 129312")
         return None
 
     try:
@@ -277,7 +277,7 @@ async def test_numbers_of_a_window_that_was_kept_back_do_not_run(needs_computer_
     run = early_run(agent, "In the mail")
     try:
         await _until(lambda: len(model.requests) == 2)
-        agent.steer("In the mail window, open Newsletters.")
+        ends(agent, "In the mail window, open Newsletters.")
         await asyncio.wait_for(run, 5)
     finally:
         run.cancel()
@@ -300,6 +300,103 @@ async def test_a_window_kept_back_stays_so_in_the_next_run_of_the_conversation(n
         await agent.close()
         model.close()
     assert len(model.requests) == 2 and "34 button" not in str(model.requests)
+
+
+# ---- findings of the review ----------------------------------------------------------------------
+async def test_no_request_has_a_call_that_the_model_did_not_make(needs_computer_use):  # noqa: F811
+    """Google refuses a call without its own signature, which it puts on the calls its model makes."""
+    connection = Connection(lambda name, inputs: TREE)
+    agent, model = agent_with([tool_reply(LISTEN), tool_reply(CLICK), text_reply("Done.")], connection)
+    made = [call["id"] for reply in model.replies for call in reply.get("tool_calls") or ()]
+    run = early_run(agent, "In the mail")
+    try:
+        await _until(lambda: len(model.requests) == 1)
+        await asyncio.sleep(0.05)
+        ends(agent, "In the mail window, open Newsletters.")
+        assert await asyncio.wait_for(run, 5) == "Done."
+    finally:
+        run.cancel()
+        await agent.close()
+        model.close()
+    for request in model.requests:
+        calls = [call["id"] for m in _messages(request) for call in m.get("tool_calls") or ()]
+        assert calls == made[:len(calls)]
+        assert all(m["tool_call_id"] in made for m in _messages(request) if m["role"] == "tool")
+    assert run_code(connection)[-1] == CLICK[1]["code"]
+
+
+async def test_an_early_task_stopped_before_it_ran_leaves_no_look_for_a_typed_one(needs_computer_use):  # noqa: F811
+    connection = Connection(lambda name, inputs: TREE)
+    agent, model = agent_with([text_reply("Four.")], connection)
+    session = App(agent=agent).session
+    session._foreground = Front("Mail")
+    try:
+        await session._start(Command("start", {"task": "t1", "text": "In the mail", "mode": "act", "early": True}))
+        await session._halt()
+        await session._start(Command("start", {"task": "t2", "text": "What is two plus two", "mode": "act"}))
+        await _until(lambda: not session._running())
+    finally:
+        await agent.close()
+        model.close()
+    assert run_code(connection) == [] and len(model.requests) == 1
+    assert "listen" not in str(model.requests[0]["tools"]) and "Mail" not in str(_messages(model.requests[0])[1:])
+
+
+async def test_after_a_look_that_was_refused_the_models_own_read_counts(needs_computer_use):  # noqa: F811
+    connection = Connection(lambda name, inputs: TREE)
+    own = ("computer_use", {"title": "Read Mail", "code": look_code("Mail")})
+    agent, model = agent_with([tool_reply(own), tool_reply(CLICK), text_reply("Done.")], connection)
+    agent.ledger.renew()
+    asked = []
+
+    async def refuse_the_first(title, code):
+        asked.append(code)
+        return "Not run: the person is typing." if len(asked) == 1 else None
+
+    agent.expect_more("In the mail")
+    agent.look_first("Mail")
+    run = asyncio.create_task(agent.run(STARTED + "In the mail", "r1", lambda kind, data: None, refuse_the_first))
+    try:
+        await _until(lambda: asked)
+        await asyncio.sleep(0.05)
+        ends(agent, "In the mail window, open Newsletters.")
+        assert await asyncio.wait_for(run, 5) == "Done."
+    finally:
+        run.cancel()
+        await agent.close()
+        model.close()
+    assert UNREAD.format(app="Mail") in str(_messages(model.requests[0])[-1]["content"])
+    assert run_code(connection) == [look_code("Mail"), CLICK[1]["code"]]
+
+
+async def test_app_notes_do_not_make_the_end_of_a_sentence_a_correction(needs_computer_use):  # noqa: F811
+    agent, model = agent_with([], Connection())
+    try:
+        agent.expect_more("In the mail")
+        agent._steering.started()
+        agent.speech().ended = "In the mail open Newsletters"
+        assert agent.steer("Notes for Mail: never delete. In the mail open Newsletters")
+        assert agent.goes_on() and not agent.steered()
+    finally:
+        await agent.close()
+        model.close()
+
+
+async def test_a_task_does_not_wait_long_for_the_name_of_the_app_in_front():
+    import time
+
+    class Slow(Front):
+        def front(self):
+            time.sleep(0.6)
+            return 7
+
+    agent = Looking()
+    session = App(agent=agent).session
+    session._foreground = Slow("Mail")
+    began = time.monotonic()
+    await session._start(Command("start", {"task": "t1", "text": "In the mail", "mode": "act", "early": True}))
+    assert time.monotonic() - began < 0.55 and agent.looked == [None]
+    await session._halt()
 
 
 async def test_only_a_question_that_is_open_is_withdrawn_at_the_mere_end_of_the_sentence():
