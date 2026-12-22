@@ -256,14 +256,15 @@ class TaskOutcome:
         if calls and (self.restricted or self.save_requested):
             actions = {action for _, name in _BUTTON.findall(labels) for action in _actions(name, self.save_requested)}
             for node in ast.walk(tree):
-                if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                        and node.args and isinstance(node.args[0], ast.Constant)):
+                if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
                     continue
-                arg = str(node.args[0].value)
-                if node.func.attr == "element":
+                if node.func.attr == "element" and node.args and isinstance(node.args[0], ast.Constant):
+                    arg = str(node.args[0].value)
                     actions.update(self.actions.get(arg) or _actions(arg, self.save_requested))
-                elif node.func.attr == "press_key" and _SAVE_KEY.fullmatch(arg):
-                    actions.add("save")
+                elif node.func.attr == "press_key":
+                    key = node.args[0] if node.args else next((kw.value for kw in node.keywords if kw.arg == "key"), None)
+                    if isinstance(key, ast.Constant) and _SAVE_KEY.fullmatch(str(key.value)):
+                        actions.add("save")
             for action in ("save", "submit", "send", "overwrite"):
                 if action not in actions:
                     continue

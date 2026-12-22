@@ -105,6 +105,7 @@ async def test_edit_observed_value_and_save_boundary():
     ("把备注改成“巴黎”，不要保存。", "app.element(12).click()"),
     ("修改备注，不要点保存", "app.element('保存').perform_action('AXPress')"),
     ("把备注栏改为“保存”", "app.press_key('cmd+s')"),
+    ("修改备注，不要保存", "app.press_key(key='cmd+s')"),
     ("修改备注并保存，但不提交", "app.element(13).click()"),
     ("填写编号", "button = app.element(14)\nbutton.click()"),
     ("Edit the note, don't save", "app.press_key('cmd+shift+s')"),
