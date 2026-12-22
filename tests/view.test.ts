@@ -253,7 +253,7 @@ describe("the panel", () => {
   it("sends a follow-up typed under the answer", () => {
     show(opened([...started, { type: "done", task: "t1", summary: "Saved", steps: 1 }]));
     const input = root.querySelector("input") as HTMLInputElement;
-    expect(input.placeholder).toBe("Follow up");
+    expect(input.placeholder).toBe("Say or type a follow-up");
     input.value = "Now email it";
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     expect(intents).toEqual([{ type: "submit", text: "Now email it" }]);
@@ -597,7 +597,7 @@ describe("when listening stops on its own", () => {
     const voice: { available: boolean; reason: string | null; stopped: string | null } = { available: true, reason: null, stopped: null };
     show = createView(root, () => {}, () => keyLabels(defaultBindings("mac"), "mac"), voice);
     show(prompt);
-    expect([button("Microphone").disabled, note().hidden]).toEqual([false, true]);
+    expect([button("Microphone").disabled, note().textContent]).toEqual([false, "Listening with dictation."]);
     expect(button("Microphone").querySelector("kbd")).not.toBeNull();
     Object.assign(voice, { available: false, reason: WHY, stopped: WHY });
     show(prompt);
@@ -626,6 +626,65 @@ describe("when listening stops on its own", () => {
     show = createView(root, () => {}, () => NO_KEY_LABELS, false);
     show(prompt);
     expect(note().hidden).toBe(true);
+  });
+});
+
+describe("who is listening", () => {
+  const mac = { available: true, name: "Mac dictation" };
+  const done: OverlayInput[] = [...started, { type: "done", task: "t1", summary: "Saved", steps: 1 }];
+  const note = (): HTMLElement => root.querySelector<HTMLElement>("[data-part=voice-note]") as HTMLElement;
+  const input = (): HTMLInputElement => root.querySelector("input") as HTMLInputElement;
+  const pressed = (): string | null => button("Microphone").getAttribute("aria-pressed");
+  const inPanel = (inputs: OverlayInput[]): OverlayState => inputs.reduce(reduce, initialState({ defaultView: "panel" }));
+
+  beforeEach(() => {
+    show = createView(root, (intent) => intents.push(intent), () => keyLabels(defaultBindings("mac"), "mac"), mac);
+  });
+
+  it("names dictation while it listens for a task", () => {
+    show(state([{ type: "ui/open" }]));
+    expect([pressed(), note().hidden, note().textContent]).toEqual(["true", false, "Listening with Mac dictation."]);
+  });
+
+  it("asks for a spoken or typed follow-up under the answer", () => {
+    show(state([...done, { type: "ui/open" }]));
+    expect([pressed(), note().textContent]).toEqual(["true", "Listening for a follow-up with Mac dictation."]);
+    expect(input().placeholder).toBe("Say or type a follow-up");
+  });
+
+  it("shows the mic off, and how to talk, in a panel nobody opened; its mic opens it", () => {
+    show(inPanel(done));
+    expect([pressed(), note().textContent]).toEqual(["false", "Not listening. Click the mic or press ⌥Space to talk."]);
+    expect(input().placeholder).toBe("Follow up");
+    button("Microphone").click();
+    expect(intents).toEqual([{ type: "open" }]);
+  });
+
+  it("says the mic is off, and turns it on with a click", () => {
+    show(state([...done, { type: "ui/open" }, { type: "ui/toggleMic" }]));
+    expect([pressed(), note().textContent]).toEqual(["false", "Not listening. The mic is off."]);
+    button("Microphone").click();
+    expect(intents).toEqual([{ type: "toggleMic" }]);
+  });
+
+  it("shows no live mic while a task runs", () => {
+    show(state([...started, { type: "ui/open" }]));
+    const mic = button("Microphone");
+    expect([pressed(), mic.disabled, mic.title, note().hidden]).toEqual(["false", true, "Dictation waits until the task ends", true]);
+  });
+
+  it("leaves the line to Cloud voice while that has the microphone", () => {
+    const open = state([{ type: "ui/open" }]);
+    show({ ...open, liveVoice: { ...open.liveVoice, on: true } });
+    expect(note().hidden).toBe(true);
+  });
+
+  it("goes without the key when none is set", () => {
+    show = createView(root, () => {}, () => NO_KEY_LABELS, { available: true });
+    show(inPanel(done));
+    expect(note().textContent).toBe("Not listening. Click the mic to talk.");
+    show(state([{ type: "ui/open" }]));
+    expect(note().textContent).toBe("Listening with dictation.");
   });
 });
 

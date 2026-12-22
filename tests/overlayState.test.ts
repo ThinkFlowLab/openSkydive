@@ -1006,3 +1006,20 @@ describe("the voice alert", () => {
     expect(run([...started, alert]).voiceAlert).toBe("");
   });
 });
+
+describe("words heard for a follow-up", () => {
+  const done: OverlayInput[] = [
+    { type: "ui/open" },
+    { type: "ui/submit", task: "t1", text: "Export", at: 0 },
+    { type: "done", task: "t1", summary: "Saved", steps: 1 },
+  ];
+  const heard: OverlayInput = { type: "heard", task: "", text: "now email", final: false };
+
+  it("show in the entry of a finished task the person opened", () => {
+    expect(run([...done, { type: "ui/open" }, heard]).draft).toBe("now email");
+  });
+
+  it("change nothing on the pill", () => {
+    expect(run([...done, heard]).draft).toBe("");
+  });
+});

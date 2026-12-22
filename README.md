@@ -644,7 +644,8 @@ Settings → Appearance: **Top pill** (default), **Menu bar popover** (opens und
 While a task runs you see it one of two ways, in whichever of those places:
 
 - **Pill** (default): one steady line with the current step. It never changes width or jumps.
-- **Panel**: the whole task. Every step with a tick, the full answer, earlier turns, and a box to follow up.
+- **Panel**: the whole task. Every step with a tick, the full answer, earlier turns, and a box to follow up. Open the panel
+  to say the follow-up; a line under the box says whether dictation is listening.
 
 <table>
   <tr>

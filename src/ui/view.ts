@@ -10,6 +10,8 @@ import {
   HANDS_BUSY,
   isRunning,
   PICTURE_MAX_SIDE,
+  takesDictation,
+  takesRequest,
   takesSteering,
   type OverlayState,
   type Phase,
@@ -710,8 +712,6 @@ class Pill {
 
 // ---- the panel --------------------------------------------------------------------------------
 
-const TAKES_REQUEST: readonly Phase[] = ["prompt", "done", "failed"];
-
 /** What the panel says of the last new instruction typed while the task works. */
 export function steerNote(state: OverlayState): string {
   const { steering } = state;
@@ -733,9 +733,18 @@ export function steerNote(state: OverlayState): string {
 
 function placeholder(state: OverlayState, voice: boolean): string {
   if (isRunning(state.phase)) return takesSteering(state) ? "Change course: type and press Enter" : "Working…";
-  if (state.phase !== "prompt") return "Follow up";
+  if (state.phase !== "prompt") return voice && takesDictation(state) ? "Say or type a follow-up" : "Follow up";
   if (!voice) return "Type what to do (voice is not available here)";
   return state.micOn ? "Say or type what to do" : "Type what to do (mic is off, click the mic to turn it on)";
+}
+
+/** Whether dictation listens now and, when it does not, how to talk; "" while something else has the microphone. */
+function dictationLine(state: OverlayState, voice: VoiceInfo, toggleKey: string): string {
+  const { name = "dictation" } = voice;
+  if (!takesRequest(state.phase) || !voice.available || blocksDictation(state.liveVoice)) return "";
+  if (!state.micOn) return "Not listening. The mic is off.";
+  if (!takesDictation(state)) return `Not listening. Click the mic${toggleKey === "" ? "" : ` or press ${toggleKey}`} to talk.`;
+  return `Listening${state.task === null ? "" : " for a follow-up"} with ${name}.`;
 }
 
 interface StepLine {
@@ -867,7 +876,7 @@ class Panel {
       if (event.key === "Escape") emit({ type: "close" });
     });
     this.mic = el("button", { type: "button", class: "btn icon mic", "aria-label": "Microphone" }, [icon("mic")]);
-    this.mic.addEventListener("click", () => emit({ type: "toggleMic" }));
+    this.mic.addEventListener("click", () => emit(this.micIntent()));
     this.hinted.push([this.mic, "mic"]);
     this.voiceNote = el("p", { class: "voice-note", "data-part": "voice-note", role: "status" });
     this.steerNote = el("p", { class: "voice-note", "data-part": "steer-note", role: "status" });
@@ -1019,7 +1028,7 @@ class Panel {
     const wasPreview = previous?.opening === "gpt-live" || (previous?.on && previous.provider === "gpt-live");
     if (wasPreview && !state.liveVoice.on && !state.liveVoice.opening) this.resetCloudPermissions();
     this.last = state;
-    this.updateInput(state);
+    this.updateInput(state, labels);
     this.updateTurns(state);
     this.updateNow(state, labels);
     this.phase = state.phase;
@@ -1073,11 +1082,11 @@ class Panel {
     setShown(this.cloudNext, next !== null);
   }
 
-  private updateInput(state: OverlayState): void {
-    const takes = TAKES_REQUEST.includes(state.phase);
+  private updateInput(state: OverlayState, labels: KeyLabels): void {
+    const takes = takesRequest(state.phase);
     const steers = takesSteering(state);
     // What was typed went out as the request: clear it once the task runs.
-    if (TAKES_REQUEST.includes(this.phase) && !takes) this.input.value = "";
+    if (takesRequest(this.phase) && !takes) this.input.value = "";
     this.updateSteering(state);
     const cloud = blocksDictation(state.liveVoice);
     const voice = this.voice.available && !cloud;
@@ -1089,15 +1098,13 @@ class Panel {
     if (this.input.disabled === typing) this.input.disabled = !typing;
     if (this.run.disabled === typing) this.run.disabled = !typing;
     setText(this.run, steers ? "Change" : "Run");
-    if (this.mic.disabled === voice) this.mic.disabled = !voice;
-    setAttr(this.mic, "title", cloud ? "Turn off Cloud voice to use local dictation" : voice ? null : (this.voice.reason ?? VOICE_UNAVAILABLE));
-    setAttr(this.mic, "aria-pressed", String(voice && state.micOn));
+    this.updateMic(state, cloud);
     this.updateCloudVoice(state);
     // Listening that stopped on its own says why, where the person is looking; so does a spoken task held back
-    // because it is short.
-    const note = this.voice.stopped ?? this.voice.held ?? null;
-    setText(this.voiceNote, note ?? "");
-    setShown(this.voiceNote, takes && note !== null);
+    // because it is short. Otherwise the line says who listens.
+    const note = this.voice.stopped ?? this.voice.held ?? dictationLine(state, this.voice, labels.toggle);
+    setText(this.voiceNote, note);
+    setShown(this.voiceNote, takes && note !== "");
     for (const [mode, button] of this.modes) setAttr(button, "aria-pressed", String(mode === state.mode));
     setText(this.modeHint, MODES.find((m) => m.mode === state.mode)?.hint ?? "");
     setShown(this.modesRow, takes);
@@ -1105,6 +1112,24 @@ class Panel {
       this.input.value = state.draft;
       this.shownDraft = state.draft;
     }
+  }
+
+  /** In a panel nobody opened, a mic that is on but unlit opens the panel: that starts dictation. */
+  private micIntent(): Intent {
+    const unopened = this.last !== null && this.last.micOn && !this.last.focused;
+    return { type: unopened ? "open" : "toggleMic" };
+  }
+
+  /** The mic is lit only while dictation listens. */
+  private updateMic(state: OverlayState, cloud: boolean): void {
+    const voice = this.voice.available && !cloud;
+    const usable = voice && takesRequest(state.phase);
+    if (this.mic.disabled === usable) this.mic.disabled = !usable;
+    const why = cloud ? "Turn off Cloud voice to use local dictation"
+      : !voice ? (this.voice.reason || VOICE_UNAVAILABLE)
+      : usable ? null : "Dictation waits until the task ends";
+    setAttr(this.mic, "title", why);
+    setAttr(this.mic, "aria-pressed", String(voice && takesDictation(state)));
   }
 
   /** A new instruction typed while the task works: sent from the input, and its words back if it was not taken. */

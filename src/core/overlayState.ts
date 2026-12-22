@@ -328,10 +328,14 @@ const stopped = (state: OverlayState): OverlayState =>
 
 /** Where a request can be typed: the prompt, or under the answer of a finished task. */
 const TAKES_REQUEST: readonly Phase[] = ["prompt", "done", "failed"];
+export const takesRequest = (phase: Phase): boolean => TAKES_REQUEST.includes(phase);
+
+/** Whether dictated words are taken: only in a panel the person opened, so one that appears by itself hears nothing. */
+export const takesDictation = (state: OverlayState): boolean => takesRequest(state.phase) && state.focused && state.micOn;
 
 function submit(state: OverlayState, action: Extract<UiAction, { type: "ui/submit" }>): OverlayState {
   const text = action.text.trim();
-  if (!TAKES_REQUEST.includes(state.phase) || text === "") return state;
+  if (!takesRequest(state.phase) || text === "") return state;
   const { sharing } = state;
   if (sharing.kind === "unpicked") {
     const detail = "Private mode is on. Choose the app in Settings → Privacy and safety.";
@@ -467,7 +471,7 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
         { ...state.liveVoice, listening: false, note: "" } };
     case "ui/draft":
       // The prompt, or a finished task's box, where words run as its follow-up.
-      return ["prompt", "done", "failed"].includes(state.phase) ? { ...state, draft: action.text } : state;
+      return takesRequest(state.phase) ? { ...state, draft: action.text } : state;
     case "ui/submit":
       return submit(state, action);
     case "ui/steer":
@@ -559,7 +563,7 @@ function confirmOf(event: Extract<AgentEvent, { type: "confirm" }>, view: View):
 }
 
 function reduceHeard(state: OverlayState, event: Extract<AgentEvent, { type: "heard" }>): OverlayState {
-  return state.phase === "prompt" && state.micOn ? { ...state, draft: event.text } : state;
+  return takesDictation(state) ? { ...state, draft: event.text } : state;
 }
 
 function reduceTaskEvent(

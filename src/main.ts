@@ -56,6 +56,7 @@ async function startBar(): Promise<void> {
       get available() {
         return speech.available;
       },
+      name: speech.name,
       get reason() {
         return speech.reason ?? null;
       },

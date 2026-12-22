@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { initialState, reduce, type OverlayInput, type OverlayState } from "../src/core/overlayState";
+import type { AgentCommand, AgentEvent } from "../src/core/protocol";
+import { Controller } from "../src/ui/controller";
 import { tooShortToRun, VoiceLink, type SpeechSource } from "../src/ui/voice";
 
 class FakeSpeech implements SpeechSource {
@@ -145,11 +147,76 @@ describe("VoiceLink", () => {
     expect(voice.held).toBeNull();
   });
 
+  const ended = { done: { type: "done", task: "t1", summary: "Saved", steps: 1 }, failed: { type: "failed", task: "t1", reason: "No", detail: "" } } as const;
+  const running: OverlayInput[] = [{ type: "ui/open" }, { type: "ui/submit", task: "t1", text: "export this", at: 0 }];
+
+  it.each(["done", "failed"] as const)("listens for a follow-up once the person opens the panel of a %s task", (how) => {
+    const { source, voice, submitted } = link();
+    const over = state([...running, ended[how]]);
+    voice.update(over);
+    expect(source.listening).toBe(false);
+    voice.update(reduce(over, { type: "ui/open" }));
+    source.say("now email it", true);
+    expect(submitted).toEqual(["now email it"]);
+  });
+
+  it("does not listen on its own when a task ends in a panel nobody opened", () => {
+    const { source, voice } = link();
+    voice.update([...running, ended.done].reduce(reduce, initialState({ defaultView: "panel" })));
+    expect(source.listening).toBe(false);
+  });
+
+  it("does not listen while a task runs, with the panel open", () => {
+    const { source, voice } = link();
+    voice.update(state([...running, { type: "ui/open" }]));
+    expect(source.listening).toBe(false);
+  });
+
+  it("stops listening for a follow-up when the panel goes back to the pill or the mic goes off", () => {
+    const open = state([...running, ended.done, { type: "ui/open" }]);
+    for (const action of [{ type: "ui/close" }, { type: "ui/toggleMic" }] as const) {
+      const { source, voice } = link();
+      voice.update(open);
+      expect(source.listening).toBe(true);
+      voice.update(reduce(open, action));
+      expect(source.listening).toBe(false);
+    }
+  });
+
   it("does nothing when speech is not available", () => {
     const { source, voice } = link(new FakeSpeech(false));
     voice.update(prompt);
     expect(source.listening).toBe(false);
     expect(voice.available).toBe(false);
+  });
+});
+
+describe("dictation through the bar", () => {
+  it("sends a second spoken sentence as a follow-up of the finished task", () => {
+    const sent: AgentCommand[] = [];
+    let agent: (event: AgentEvent) => void = () => {};
+    const source = new FakeSpeech();
+    const voice = new VoiceLink(source, {
+      heard: (text) => bar.hear(text),
+      submit: (text) => bar.handle({ type: "submit", text }),
+    });
+    const bar: Controller = new Controller({
+      transport: { send: (command) => void sent.push(command), onEvent: (handler) => { agent = handler; return () => {}; } },
+      render: (shown) => voice.update(shown),
+      clock: () => 0,
+      newTaskId: () => "t1",
+      openPane: () => {},
+    });
+    bar.toggle();
+    source.say("open the calculator", true);
+    agent({ type: "done", task: "t1", summary: "It is open", steps: 1 });
+    bar.toggle();
+    source.say("now multiply twelve by seven", true);
+    bar.dispose();
+    expect(sent).toMatchObject([
+      { type: "start", task: "t1", text: "open the calculator" },
+      { type: "follow_up", task: "t1", text: "now multiply twelve by seven" },
+    ]);
   });
 });
 
