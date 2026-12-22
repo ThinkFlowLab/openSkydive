@@ -20,7 +20,7 @@ agents too.
   loosen their tests to make a change pass.
 - **Keys stay out of text.** No key in a log, event, error, test or fixture. Use `redact.py`.
 - **Name what leaves the computer.** A new network destination, permission or file on disk goes into the pull
-  request and the README's "What leaves your computer".
+  request and [docs/privacy.md](docs/privacy.md). Change the README's summary only when it stops being true.
 - **Protocol first.** A new or changed event goes into `protocol/fixtures.jsonl` before the code.
 
 ## Check the change

@@ -60,7 +60,7 @@ async def _refuse(title: str, code: str, **options: Any) -> str | None:
 
 
 class RealAgent:
-    """Builds the agent on first use and keeps it for the life of the bridge."""
+    """Builds the agent once, at ``warm`` or on first use, and keeps it for the life of the bridge."""
 
     # The texts of the id ledger (id_ledger.py), which every brain's calls go through here.
     STALE_IDS = STALE_IDS
@@ -117,6 +117,7 @@ class RealAgent:
                         self._look = await self._take_first_look(query, listing)
                     query = with_apps(query, listing)
                 result = await agent.invoke({"query": query, "conversation_id": conversation_id})
+                await self._verify_outcome()
             except asyncio.CancelledError:  # a stop, which may have come before the watch above saw it
                 self._worker.clear_soon()
                 raise
@@ -174,6 +175,24 @@ class RealAgent:
         """Whether this run's request is given the apps listed at its start (restart.py): every run of this agent."""
         return True
 
+    async def _verify_outcome(self) -> None:
+        """A popup's parent can still show the old value in the dispatch result. Read once after
+        the turn, only in the explicitly shared app, through the same gate and worker as other reads.
+        Never choose an app from window text or a model response.
+        """
+        outcome = getattr(self._authorize, "outcome", None)
+        if not outcome or not outcome.shared_app or not outcome.needs_readback() or self._toolkit is None:
+            return
+        code = f"computer.app({outcome.shared_app!r}).read(view='tree', full=True)"
+        if await self._authorize.may_look(code) is not None:
+            outcome.saw("", final=True)
+            return
+        if self._authorize.outcome is not outcome:
+            return
+        result = await self._toolkit.call(GATED_TOOL, {"title": "Verify final state", "code": code})
+        if self._authorize.outcome is outcome:
+            outcome.saw(_content(result), final=True)
+
     async def _task_ended(self) -> None:
         """A task ended (answered or failed): what its code left running in the worker ends with it."""
         if not self._task_going:
@@ -201,10 +220,8 @@ class RealAgent:
         return await asyncio.shield(self._building)
 
     def warm(self) -> None:
-        """Start the build now if no agent is built or being built: the session calls this when Cloud voice turns
-        on, so the first spoken task waits only for what is left of the build (1.1-4.1 s on the Mac, run logs of
-        2026-12-21) instead of all of it. Building looks at nothing and acts on nothing. A failed build is taken
-        by ``_build_ended`` and tried again by the next run."""
+        """Start the build now unless an agent is built or being built. It looks at nothing on screen and acts on
+        nothing. A build that fails is tried again by the next run."""
         if self._agent is None and self._building is None:
             self._building = asyncio.ensure_future(asyncio.to_thread(self._build))
             self._building.add_done_callback(self._build_ended)

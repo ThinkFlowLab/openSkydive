@@ -115,6 +115,24 @@ fn a_complete_setup_passes_and_names_where_the_key_was_found_without_its_value()
 }
 
 #[test]
+fn deepseek_report_names_the_missing_key() {
+    let model = ModelRef::parse("deepseek/deepseek-chat").unwrap();
+    let key = openskydive_lib::keys::key_variable(&model.provider).map(|name| (name, None));
+    let (text, healthy) = report(&lines(&Facts { model, key, ..facts() }), false);
+    assert!(!healthy);
+    assert!(text.contains("DEEPSEEK_API_KEY"), "{text}");
+}
+
+#[test]
+fn a_custom_server_without_a_key_is_healthy() {
+    let model = ModelRef::parse("custom/my-model").unwrap();
+    let key = Some(("OPENSKYDIVE_API_KEY", None));
+    let (text, healthy) = report(&lines(&Facts { model, key, ..facts() }), false);
+    assert!(healthy, "{text}");
+    assert!(text.contains("ok       Model key: OPENSKYDIVE_API_KEY not set, and custom works without one"), "{text}");
+}
+
+#[test]
 fn the_json_report_is_one_object_with_the_same_checks_and_fixes_as_the_text() {
     let facts = Facts {
         desktop: Desktop::Linux(LinuxSession::NoDisplay),

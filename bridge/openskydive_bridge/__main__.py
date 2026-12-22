@@ -4,11 +4,14 @@ import argparse
 import asyncio
 import os
 import sys
+from typing import Mapping
 
+from .agent_port import AgentPort
 from .driver import Desktop, Driving
 from .fake_agent import DEMO_SCRIPT, DemoDesktop, FakeAgent
 from .foreground import app_shower, desktop_foreground
 from .hands_off import HandsOff, desktop_idle
+from .locate_model import preload_asked
 from .pointer import screen_size
 from .protocol import Event, StepAnswer, encode_event, encode_reply
 from .redact import Redactor, scrub_stderr
@@ -158,6 +161,13 @@ def _live_voice(args):
     return build
 
 
+def _warm(agent: AgentPort, env: Mapping[str, str]) -> None:
+    """Build the agent before the first command, unless that would also load the local model (gigabytes of memory)."""
+    warm = getattr(agent, "warm", None)
+    if warm is not None and not preload_asked(env):
+        warm()
+
+
 def _hands_off(args) -> HandsOff | None:
     """Pause when you use the mouse or keyboard; on unless the app says otherwise, off for the demo."""
     if args.fake or os.environ.get(PAUSE_VARIABLE, "1").strip() == "0":
@@ -203,6 +213,7 @@ async def _run(args, redactor: Redactor) -> None:
     if live_voice is not None:
         # A new bridge starts with cloud voice off: the overlay's switch shows what this one says, not the last one.
         write(Event("live_voice", {"on": False, "connected": False, "spent_usd": 0.0, "reason": ""}))
+    _warm(agent, os.environ)
     try:
         await serve(stdin_reader(), session, on_input_end=lambda: end_within(CLOSE_SECONDS))
     finally:

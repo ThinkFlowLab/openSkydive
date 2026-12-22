@@ -18,6 +18,7 @@ pub mod mcp_mode;
 pub mod notes;
 pub mod model_ref;
 pub mod permissions;
+pub mod providers;
 pub mod remote;
 pub mod ring;
 pub mod running_apps;

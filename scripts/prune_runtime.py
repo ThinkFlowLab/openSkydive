@@ -18,7 +18,7 @@ from pathlib import Path
 MIB = 1024 * 1024
 Parts = tuple[str, ...]
 
-TEST_DIRS = frozenset({"tests", "test", "testing"})
+TEST_DIRS = frozenset({"tests", "test", "testing", "SelfTest"})
 # `from numpy import *` loads numpy.testing (numpy/__init__.py __getattr__): the folder stays, its tests go.
 KEPT_TEST_DIRS = frozenset({("numpy", "testing")})
 SOURCE_SUFFIXES = frozenset({".pyi", ".c", ".h", ".pxd", ".pyx", ".cpp", ".hpp"})
@@ -145,6 +145,8 @@ def rules_for(layout: Layout) -> list[Rule]:
             Rule("_tkinter module", "Tcl/Tk", in_folder(stdlib + ("lib-dynload",), lambda name: name.startswith("_tkinter."))),
             Rule("build configuration", "headers and import libraries", folder_under(stdlib, lambda name: name.startswith("config-"))),
             Rule("pkg-config files", "headers and import libraries", under(lib + ("pkgconfig",))),
+            # bin/python3.12 has the interpreter built in, and no module in the runtime links libpython.
+            Rule("libpython", "headers and import libraries", in_folder(lib, lambda name: name.startswith("libpython"))),
             # bin/python3 is what the app starts; on macOS it is a symlink to bin/python3.12.
             Rule("launchers", "launchers", in_folder(scripts, lambda name: not name.startswith("python"))),
         ]

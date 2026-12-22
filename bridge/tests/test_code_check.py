@@ -669,7 +669,7 @@ def test_repro_what_reaches_attributes_or_files_past_the_written_syntax_is_refus
 
 
 def test_every_listed_member_exists_here():
-    """The list is read against the Python and Pillow the agent is set up with (3.12, Pillow 12): a member
+    """The list is read against the Python and Pillow the agent is set up with (3.12, Pillow 13): a member
     renamed or gone fails here rather than in the model's code."""
     import importlib
 

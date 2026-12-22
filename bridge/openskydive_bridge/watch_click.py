@@ -709,8 +709,8 @@ _WHY = {
 }
 
 
-OWN_OVER = ("if that is openSkydive's own bar, question or mascot, move it off the control, or use the area mode "
-            "(region), which asks the bar to step aside")
+OWN_OVER = ("if that is openSkydive's own bar or question, move it off the control; if it is the mascot, ask the person to "
+            "turn it off in Settings, Appearance; or use the area mode (region), where they step aside")
 
 
 def _close(source: FrameSource) -> None:

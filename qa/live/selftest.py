@@ -41,6 +41,15 @@ TREE = """Window 0: "Calculator", computer.app('instance:A84B-1:51').read(window
 \t\t\t11 button 7 | 12 button 8 | 13 button 9     | 14 button 84x
 """
 
+DESCRIBED_TREE = """0 standard window Calculator, Actions: "AXRaise"
+\t\t\tRegion: 4 scroll area
+\t\t\t\t5 text Description: Last Expression, Value: \u200e12\u200e\u00d7\u200e7
+\t\t\tRegion: 6 scroll area
+\t\t\t\t7 text Description: Edit field, Value: \u200e{}
+\t\t\t8 button Delete | 9 button All Clear
+34 unknown (focusable, reports focus) Description: Edit field, Value description: 84
+"""
+
 full = [{"op": "name", "value": "Ada"}, {"op": "fruit", "value": "Banana"}, {"op": "star"}, {"op": "submit"}]
 checks = {
     "form: full goal passes": form_case(full) is True,
@@ -51,6 +60,8 @@ checks = {
     "calc: 0, 184, 8.4, 840 are not 84; 84 elsewhere in the tree is ignored": all(
         calc_display(TREE.format(v)) != "84" for v in ("0", "184", "8.4", "840")),
     "calc: reset reads 0": calc_display(TREE.format("0")) == "0",
+    "calc: a display with a description (driver a42ba92) reads its value, not the expression above it": all(
+        calc_display(DESCRIBED_TREE.format(v)) == v for v in ("84", "0", "1,234")),
 }
 
 # smoke.py: the agent table, and that each check fails with the right fix when its piece is missing
@@ -321,6 +332,63 @@ checks["bridge_task: an event of an earlier run does not end this one"] = (
     belongs is not None and not belongs({"type": "stopped", "task": "qa1"}, "qa2") and belongs({"type": "done", "task": "qa2"}, "qa2"))
 checks["run: a task or agent name it does not know is refused before anything runs"] = (
     refused_before_preflight("--tasks", "calc,fomr") and refused_before_preflight("--agents", "defualt"))
+import bridge_task  # noqa: E402
+from unittest import mock  # noqa: E402
+
+
+def recorded_agent(*agent, bridge=mock.DEFAULT):
+    """The agent bridge_task.py writes in runs.jsonl for these arguments, or "refused" (no bridge starts)."""
+    done = dict.fromkeys(("run", "wall_s", "ending", "ok", "valid", "paused", "asked"))
+    with tempfile.TemporaryDirectory() as td, open(os.devnull, "w") as quiet, \
+            contextlib.redirect_stdout(quiet), contextlib.redirect_stderr(quiet), \
+            mock.patch.object(sys, "argv", ["bridge_task.py", "--task", "calc", *agent, "--runs", "0", "--out", td]), \
+            mock.patch.object(bridge_task, "Bridge", bridge), mock.patch.object(bridge_task.time, "sleep"), \
+            mock.patch.object(bridge_task, "run_once", return_value=done):
+        try:
+            bridge_task.main()
+        except SystemExit:
+            return "refused"
+        return json.loads((Path(td) / "runs.jsonl").read_text())["agent"]
+
+
+checks["bridge_task: every agent run.py starts it with (default, default:anthropic, jiuwen) runs and is recorded"] = all(
+    recorded_agent("--agent", agent) == agent for agent in ("default", "default:anthropic", "jiuwen"))
+checks["bridge_task: without --agent nothing runs, so no result goes in without its agent"] = recorded_agent() == "refused"
+
+
+def bridge_command(**kw):
+    """The command line Bridge starts, with no process started."""
+    with tempfile.TemporaryDirectory() as td, mock.patch.object(bridge_task.subprocess, "Popen") as popen:
+        bridge_task.Bridge(Path(td), "l", **kw).close()
+        return popen.call_args.args[0][1:]
+
+
+def form_in(browser):
+    """The browser the form opens in and the task's text, with --browser naming this program."""
+    with mock.patch.object(bridge_task, "CHROME", bridge_task.CHROME), \
+            mock.patch.dict(bridge_task.TASKS, bridge_task.TASKS):
+        bridge_task.use_browser(browser)
+        return bridge_task.CHROME, bridge_task.TASKS["form"]
+
+
+checks["bridge_task: --private-app keeps the agent to that app; without it the bridge starts as before"] = (
+    bridge_command(private_app="Calculator") == ["-m", "openskydive_bridge", "--private-app", "Calculator"]
+    and bridge_command() == ["-m", "openskydive_bridge"])
+_browser = "/x/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
+
+
+def started_with(*options):
+    """The app main() limits the bridge to and the browser it opens, for these options (no bridge starts)."""
+    with mock.patch.object(bridge_task, "Bridge") as bridge, mock.patch.object(bridge_task, "use_browser") as browser:
+        recorded_agent("--agent", "jiuwen", *options, bridge=bridge)
+        return bridge.call_args.args[-1], [call.args[0] for call in browser.call_args_list]
+
+
+checks["bridge_task: main() passes --private-app and --browser on, and neither when not given"] = (
+    started_with("--private-app", "Calculator", "--browser", _browser) == ("Calculator", [_browser])
+    and started_with() == (None, []))
+checks["bridge_task: --browser opens the form in that browser and names it in the task"] = (
+    form_in(_browser)[0] == _browser and "in the Google Chrome for Testing window" in form_in(_browser)[1])
 with tempfile.TemporaryDirectory() as td:
     (Path(td) / "tasks").mkdir(); (Path(td) / "tasks" / "runs.jsonl").write_text("{}\n")
     checks["run: an --out that holds an earlier run's results is refused before anything runs"] = (

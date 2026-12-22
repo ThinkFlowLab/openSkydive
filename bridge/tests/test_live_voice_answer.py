@@ -11,7 +11,7 @@ from openskydive_bridge.fake_agent import FakeAgent
 from openskydive_bridge.live_port import ANSWER, INSTRUCTIONS, INSTRUCTIONS_WITH_ANSWERS, TOOLS, LiveEvent
 from openskydive_bridge.live_voice import ANSWERS_OFF
 
-from .test_live_voice import App, FakeBackend, call
+from .test_live_voice import App, FakeBackend, call, silence, tone
 
 SEND = ("Send the reply", "app.element(5).click()")
 
@@ -233,7 +233,7 @@ async def test_the_words_answer_even_when_the_model_says_the_opposite_or_nothing
     await app.session.close()
 
 
-@pytest.mark.parametrize("words,allow", [("可以", True), ("行", True), ("好", True), ("是", True), ("不行", False), ("好的，可以", True), ("Yes, go ahead.", True), ("不要", False),
+@pytest.mark.parametrize("words,allow", [("可以", True), ("行", None), ("好", None), ("是", None), ("不行", False), ("好的，可以", True), ("Yes, go ahead.", True), ("不要", False),
                                          ("no", False), ("嗯", None), ("可以吗？", None), ("可以，不要", None),
                                          ("让我想想", None), ("不要，别发", None), ("no, go ahead", None),
                                          ("好了", None), ("行了", None), ("删除吧", True), ("确定", True), ("确定删除", True), ("删吧", True), ("删掉吧", True), ("不删", False), ("对了", None), ("对吧", None), ("可以吧", None),
@@ -253,9 +253,105 @@ async def test_a_no_at_an_open_card_answers_it_and_never_drops_a_queued_request(
     await app.session.close()
 
 
-# 2026-12-21: "行" rhymes with "停"; with a card open a bare yes word answers it, heard on this machine too, and is
-# never held as a near miss of a holding word. The model does nothing here: the words alone answer.
-@pytest.mark.parametrize("said", ["行", "好", "可以", "是"])
+@pytest.mark.parametrize("said", ["行", "好", "是", "好 的。", "好的好的", "是的", "对", "嗯嗯", "OK", "okay",
+                                  "可以吗？", "确认 500", "有人说可以", "确认？！", "Yes? Okay."])
+async def test_an_acknowledgement_cannot_approve_even_if_both_transcripts_match(said):
+    from .test_local_words import FakeSpotter
+    app = await asking()
+    app.live._spotter = FakeSpotter(said)
+    await app.speak(said)
+    await app.backend.says(call(ANSWER, allow=True), LiveEvent("turn_done"))
+    assert not app.of("voice_answer") and app.session._open_question() == ("c1", "")
+    assert app.session._arbiter.holder != "voice"
+    await app.session.close()
+
+
+async def microphone_sentence(app, words, amplitude=850, spike=False):
+    speech = bytearray(tone(400, amplitude))
+    if spike:
+        speech[3200:3202] = b"\xff\x7f"
+    for data in (silence(400), speech, silence(850)):
+        for i in range(0, len(data), 640):
+            await app.live.listen(data[i:i + 640])
+    assert app.live._turn is not None and app.live._turn.spoken
+    await app.backend.says(LiveEvent("heard", text=words))
+
+
+@pytest.mark.parametrize("amplitude,spike", [(850, False), (850, True), (1600, False)])
+async def test_faint_approval_keeps_the_card_open_for_an_audible_retry(amplitude, spike):
+    app = await asking()
+    await microphone_sentence(app, "确认", amplitude, spike)
+    await app.backend.says(call(ANSWER, allow=True), LiveEvent("turn_done"))
+    assert not app.of("voice_answer") and app.session._open_question() == ("c1", "")
+    await microphone_sentence(app, "确认", amplitude=8000)
+    await app.backend.says(LiveEvent("turn_done"))
+    assert [e.fields["allow"] for e in app.of("voice_answer")] == [True]
+    await app.session.close()
+
+
+async def test_faint_denial_still_blocks_the_step():
+    app = await asking()
+    await microphone_sentence(app, "不要")
+    await app.backend.says(LiveEvent("turn_done"))
+    assert [e.fields["allow"] for e in app.of("voice_answer")] == [False]
+    await app.session.close()
+
+
+async def test_faint_speech_cannot_resume_a_paused_task_or_start_a_task():
+    app = App()
+    await app.voice_on()
+    await microphone_sentence(app, "打开计算器")
+    await app.backend.says(call("start_task", text="打开计算器"), LiveEvent("turn_done"))
+    assert not app.of("voice_request")
+    await app.start()
+    await app.speak("wait")
+    await app.backend.says(LiveEvent("turn_done"))
+    assert app.session._arbiter.paused
+    await microphone_sentence(app, "继续", amplitude=1600)
+    await app.backend.says(call("resume"), LiveEvent("turn_done"))
+    assert app.session._arbiter.paused
+    await microphone_sentence(app, "继续", amplitude=8000)
+    await app.backend.says(call("resume"), LiveEvent("turn_done"))
+    assert not app.session._arbiter.paused
+    await app.session.close()
+
+
+@pytest.mark.parametrize("local", ["好的", "不要", "不要提交", "还要确认吗", "改成五十"])
+async def test_a_cloud_yes_cannot_override_a_conflicting_local_transcript(local):
+    from .test_local_words import FakeSpotter
+    app = await asking()
+    app.live._spotter = FakeSpotter(local)
+    await app.speak("确认")
+    await app.backend.says(call(ANSWER, allow=True), LiveEvent("turn_done"))
+    assert not app.of("voice_answer") and app.session._open_question() == ("c1", "")
+    await app.session.close()
+
+
+@pytest.mark.parametrize("late_call", ["pause", "stop"])
+async def test_a_late_control_call_cannot_approve_after_user_speaks_again(late_call):
+    app = await asking()
+    await app.speak("确认")
+    await app.live.speech_start()
+    await app.live.audio(b"\0" * 3200)
+    await app.backend.says(call(late_call))
+    assert not app.of("voice_answer") and app.session._open_question() == ("c1", "")
+    await app.session.close()
+
+
+async def test_a_timed_out_transcript_fragment_cannot_approve():
+    app = await asking()
+    app.live._reply_timeout_s = .02
+    await app.speak("确认")
+    for _ in range(100):
+        if app.live._turn is None:
+            break
+        await asyncio.sleep(.01)
+    assert app.live._turn is None
+    assert not app.of("voice_answer") and app.session._open_question() == ("c1", "")
+    await app.session.close()
+
+
+@pytest.mark.parametrize("said", ["确认", "確認", "可以", "确定", "同意", "允许", "yes", "go ahead"])
 async def test_a_bare_yes_word_answers_the_card_and_is_never_held(said):
     from .test_local_words import FakeSpotter
     app = await asking()

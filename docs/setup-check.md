@@ -1,6 +1,17 @@
-[← openSkydive](../README.md) · [简体中文 · 检查安装状态](../README.zh-CN.md#检查安装状态)
+[← openSkydive](../README.md) · [All guides](README.md) · [简体中文 · 检查安装状态](../README.zh-CN.md#检查安装状态)
 
 # Check your setup
+
+| Symptom | What to try |
+| --- | --- |
+| Every task plays the same export | Demo is on. Pick a provider in **Settings → Models**, save, then check permissions. For a checkout started with `--demo`, restart without that flag. |
+| It asks for an OpenRouter key, and you have an OpenAI one | Pick **OpenAI** under **Provider** first, and check that the page names `OPENAI_API_KEY`. A key works only with its own provider. |
+| The shortcut does nothing or opens another app | Choose **Open openSkydive** from the menu bar or system tray. On a Mac, [Raycast](https://manual.raycast.com/settings) uses ⌥Space by default too. Change the shortcut in **Settings → Shortcuts**. |
+| On a Mac the panel opens, but the agent cannot read the screen | Open **Permissions and key…** and check both permissions of **Jiuwen CUA**. Screen Recording and Accessibility are turned on separately. |
+| A local model won't connect | Check the server and exact model ID. Ollama uses port `11434` by default and LM Studio uses `1234`. |
+| A task returns HTTP 413 | The request exceeded a server limit. Start a fresh task with the remaining steps or check the gateway limit. See [screenshot handling on main](jiuwen-agent.md#desktop-screenshots-and-http-413). |
+
+## The setup check
 
 `--doctor` prints one line per thing the agent needs, marked `ok`, `missing` or `warn`, then a numbered list
 of fixes. It checks the macOS permissions for the agent's helper (Accessibility and Screen Recording), the
@@ -9,8 +20,8 @@ the keychain or the environment, and whether the agent runtime loads. It prints 
 found them, never the keys. It exits with 0 when the agent has everything it needs, and with 1 otherwise.
 
 If the check reports a missing key, compare the provider in **Settings → Models** with the variable in
-the report. For example, an OpenAI key works with `openai/YOUR_MODEL_ID`. The default `openrouter/`
-provider looks for a separate OpenRouter key. [Check which key the app uses](../README.md#check-your-setup).
+the report. For example, OpenAI uses `OPENAI_API_KEY`, and the default provider, OpenRouter, uses
+`OPENROUTER_API_KEY`. The Models page says under **API key** whether the picked provider's key is set.
 
 It also says whether the fast local model (`locate`, `watch_and_click`) is on, and if not, why not and where
 [docs/local-model.md](local-model.md#with-the-installed-app) says how to turn it on. The model is optional, so

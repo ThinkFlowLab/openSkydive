@@ -20,8 +20,8 @@ https://github.com/user-attachments/assets/86c48cc8-d33d-4a9b-8b21-6c6cd51c13e8
   <a href="#openskydive-vs-traditional-computer-use-agents">vs. traditional agents</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#openskydive-vs-openai-skydive">Compare with OpenAI Skydive</a> ·
+  <b><a href="#guides">Guides</a></b> ·
   <a href="#frequently-asked-questions">FAQ</a> ·
-  <a href="#use-it-from-other-agents-mcp">MCP</a> ·
   <a href="https://thinkflowlab.ai/openskydive/">Website</a>
 </p>
 
@@ -38,7 +38,7 @@ https://github.com/user-attachments/assets/86c48cc8-d33d-4a9b-8b21-6c6cd51c13e8
 ## Download
 
 Choose an installer below, then [try the demo or run your first task](#quick-start). Installers contain
-the latest release. For changes still on `main`, [run from source](#run-from-source).
+the latest release. For changes still on `main`, [run from source](docs/install.md#run-from-source).
 
 <p align="center">
   <a href="https://github.com/ThinkFlowLab/openSkydive/releases/latest/download/openSkydive-macOS.dmg"><img src="brand/download-macos.svg" width="260" alt="Download openSkydive for macOS 14 or later on Apple silicon (DMG)"></a>
@@ -48,8 +48,8 @@ the latest release. For changes still on `main`, [run from source](#run-from-sou
 
 | System | First launch |
 | --- | --- |
-| macOS 14 or later, Apple silicon | Drag openSkydive to Applications and open it. The app is not signed with an Apple Developer ID yet, so macOS blocks it once: choose **Open Anyway** in System Settings → Privacy & Security. |
-| Windows x64 | SmartScreen warns because the installer is unsigned. Choose **More info → Run anyway**. |
+| macOS 14 or later, Apple silicon | Drag openSkydive to Applications and open it. macOS blocks the first launch because the app is not signed with an Apple Developer ID yet. [Allow it in System Settings](#first-launch-on-macos). |
+| Windows x64 | SmartScreen warns because the installer is unsigned. Choose **More info → Run anyway**. If Windows blocks openSkydive and shows no **Run anyway**, see [Smart App Control](docs/install.md#smart-app-control-on-windows). |
 | Linux x64 | `sudo apt install ./openSkydive-Linux.deb`. It needs an X11 session and a system whose python3 is 3.11 to 3.14, such as Ubuntu 24.04 or 26.04 or Debian 12 or 13. [More on Linux](docs/linux.md) |
 
 Check a download against the latest release's
@@ -61,23 +61,45 @@ which you did not download. On Windows, run
 with the `openSkydive-Windows-setup.exe` line in `SHA256SUMS`. The comparison ignores case:
 `Get-FileHash` prints capital letters and `SHA256SUMS` has small letters.
 
-[All releases](https://github.com/ThinkFlowLab/openSkydive/releases) · [Run from source](#run-from-source) · [Build the installers yourself](docs/building.md)
+[Update](docs/install.md#updates) · [All releases](https://github.com/ThinkFlowLab/openSkydive/releases) · [Build the installers yourself](docs/building.md)
 
 openSkydive is a small glass overlay at the top of your screen. Press **⌥Space** (Windows and Linux: **Ctrl+Shift+Space**),
 say or type a task, and an agent clicks and types through your apps to do it. The pill shows each step as it
 happens. **Esc Esc** stops it at any time.
 
-The agent is openSkydive's own (v2), built on openJiuwen's `DeepAgent` and the native drivers of
-[openJiuwen computer-use](https://github.com/openJiuwen-ai/computer-use). It reads each app's accessibility tree
-and screenshots, then clicks and types through those drivers. You pick the model.
-Its harness is described in [Towards Hyper Agents for Long-Horizon Computer Use](https://arxiv.org/abs/2611.36988)
-(Yu et al., 2026).
+### First launch on macOS
+
+macOS says it could not verify openSkydive because the app is not signed with an Apple Developer ID or notarized by
+Apple yet. Before you allow it, check the download against `SHA256SUMS` as described under [Download](#download).
+
+1. In the "openSkydive" Not Opened message, click **Done**. The highlighted button, **Move to Trash**,
+   removes the app from Applications.
+2. Open **System Settings → Privacy & Security**, scroll down to **Security** and click **Open Anyway** next to
+   "openSkydive" was blocked to protect your Mac.
+3. Click **Open Anyway** again (**Open** on some macOS versions), then confirm with your password or Touch ID if macOS
+   asks.
+
+<table>
+  <tr>
+    <th>1. Click Done</th>
+    <th>2. Click Open Anyway in Settings</th>
+    <th>3. Click Open Anyway again</th>
+  </tr>
+  <tr>
+    <td valign="top"><img src="assets/install/macos-1-not-opened.png" width="200" alt="The macOS message 'openSkydive Not Opened', with the buttons Move to Trash and Done."></td>
+    <td valign="top"><img src="assets/install/macos-2-open-anyway.png" width="370" alt="The Security section of Privacy & Security in System Settings, with an Open Anyway button next to 'openSkydive was blocked to protect your Mac'."></td>
+    <td valign="top"><img src="assets/install/macos-3-confirm.png" width="200" alt="The macOS message 'Open openSkydive?', with the buttons Move to Trash, Open Anyway and Done."></td>
+  </tr>
+</table>
+
+Settings shows **Open Anyway** for about an hour after macOS blocks the app. If the button is missing, open openSkydive
+again and return to that page. macOS may ask again after you install a new version.
 
 ## openSkydive vs. traditional computer-use agents
 
 A traditional computer-use agent calls the model once for every click or keystroke: take a screenshot, ask the
 model, act, and again. openSkydive's agent can carry out several steps in one model call, and with the
-[local model](#the-agent-and-the-local-model-opt-in) installed it clicks a moving target by itself. Below, the left
+[local model](docs/models.md#the-agent-and-the-local-model-opt-in) installed it clicks a moving target by itself. Below, the left
 side is openSkydive's classic agent ([v1](docs/jiuwen-agent.md#the-classic-agent-v1)), which works the traditional
 way. The right side is openSkydive's agent. Both use Claude Haiku 5.5 through OpenRouter.
 
@@ -161,14 +183,12 @@ larger than in the app so it stays readable.
   </tr>
 </table>
 
-To record the clips again, run `uv run scripts/demo-grid/record.py` (it needs Chrome and ffmpeg).
-
 ## Quick start
 
 ### Try the panel without a key
 
-1. [Install openSkydive](#download) and open it. Skip permissions with **Not now**. On the key screen,
-   choose **Use Demo instead → Start**. If setup is complete, choose **Settings → Models → Use Demo**.
+1. [Install openSkydive](#download) and open it. Skip permissions with **Not now**. On the model screen,
+   choose **Use Demo → Start**. If setup is complete, choose **Settings → Models → Use Demo**.
    This replaces the selected model, so note its name if you want to switch back later.
 2. Press **⌥Space** on macOS or **Ctrl+Shift+Space** on Windows and Linux. You can also choose
    **Open openSkydive** from the menu bar or system tray.
@@ -177,12 +197,10 @@ To record the clips again, run `uv run scripts/demo-grid/record.py` (it needs Ch
 
 ### Run your first desktop task
 
-1. **Choose a [model](#models) first.** If setup asks for an OpenRouter key and you use another provider,
-   choose **Not now → Start**. In **Settings → Models**, replace `demo/scripted` or the default with
-   your provider and model ID. Choose **Save**. Leave **Desktop task model** on **Your model** if shown.
-2. **Check the provider name.** For example, `openai/YOUR_MODEL_ID` uses `OPENAI_API_KEY`.
-   Replace `YOUR_MODEL_ID` with a model you can access. If the key is set, skip this step. Otherwise,
-   paste the matching key in **API key** and choose **Save key**. Ollama and LM Studio need no key.
+1. **Choose a [model](docs/models.md) first**, in the setup window or in **Settings → Models**. Pick your provider and
+   enter the ID of a model you can access. Leave **Desktop task model** on **Your model** if shown.
+2. **Add the provider's key.** If the page says the key is set, leave **API key** blank. Otherwise paste the key
+   there. Ollama and LM Studio need no key. Choose **Save** (**Save and continue** during setup).
 3. **On macOS**, open **Permissions and key…** from the menu bar after leaving Demo. Enable **Accessibility**
    and **Screen Recording** for **Jiuwen CUA**, the helper that reads and controls apps.
 4. **Open Calculator.** Bring up the panel, choose **Act**, type *Clear Calculator, multiply 12 by 7 and
@@ -193,155 +211,30 @@ To record the clips again, run `uv run scripts/demo-grid/record.py` (it needs Ch
 
 ### Run from source
 
-For all platforms, use a recent Node.js 22 release (22.12 or later in the 22.x line) to match CI.
-
-#### macOS
+On macOS and Linux, check [what your system needs](docs/install.md#run-from-source) first. On Linux, some of the packages
+to install are listed in the checkout.
 
 ```bash
 git clone https://github.com/ThinkFlowLab/openSkydive && cd openSkydive
 scripts/start.sh
 ```
 
-The first run sets everything up (a few minutes, once). Then a window asks for the two things the agent needs,
-and skips any you already have:
+On Windows, follow [the PowerShell steps](docs/install.md#windows).
 
-1. **Permissions.** Accessibility and Screen Recording. The window opens System Settings at the right place;
-   turn on **Jiuwen CUA**, the helper openSkydive sees and clicks through. The window moves on by itself once
-   each permission is on.
-2. **A model key.** The default model, `openrouter/anthropic/claude-haiku-5.5`, needs an OpenRouter key.
-   Paste it there (it goes to the system keychain), or export `OPENROUTER_API_KEY` in your shell profile.
+## Guides
 
-Open that window again any time from the menu bar: **Permissions and key…**
+| I want to | Guide |
+| --- | --- |
+| Fix a blocked install, update, or run from source | [Install](docs/install.md) |
+| Choose a mode, change shortcuts or the look | [Use openSkydive](docs/using.md) |
+| Set up a provider, a custom server or a local model | [Models](docs/models.md) |
+| Talk to the agent while it works (experimental) | [Cloud voice](docs/live-voice.md) |
+| Limit the agent to one app | [Private mode](docs/private-mode.md) |
+| See what is sent, to whom, and what is stored | [Privacy](docs/privacy.md) |
+| Connect Claude Code, Codex or Cursor | [MCP](docs/mcp.md) |
+| Find out why something does not work | [Check your setup](docs/setup-check.md) |
 
-You need [uv](https://docs.astral.sh/uv/), [Rust](https://rustup.rs), [Node.js](https://nodejs.org) and the
-Command Line Tools (`xcode-select --install`). `start.sh` says which one is missing.
-
-Without a key, `scripts/start.sh --demo` plays a scripted agent. It needs no key and clicks nothing.
-
-#### Windows
-
-You need Windows x64 with .NET Framework 4.8 (the agent's Windows driver is compiled with its C# compiler),
-[uv](https://docs.astral.sh/uv/), [Rust](https://rustup.rs), [Node.js](https://nodejs.org), Git and the Visual
-Studio C++ Build Tools. In PowerShell:
-
-```powershell
-git clone https://github.com/ThinkFlowLab/openSkydive; cd openSkydive
-Set-ExecutionPolicy -Scope Process Bypass -Force
-scripts\build-exe.ps1 -Install
-```
-
-`build-exe.ps1 -Install` builds the agent and the setup `.exe`, then installs it for the current user.
-If you already run the bridge from a source checkout, run `scripts\setup-agent.ps1` again after this driver
-upgrade to rebuild the Windows helper.
-`Set-ExecutionPolicy -Scope Process Bypass -Force` lets this PowerShell window run the script. SmartScreen warns
-on first run because the installer is unsigned. Choose More info → Run anyway.
-
-#### Linux
-
-openSkydive needs an X11 session. On Wayland the agent can read apps, but it can't take screenshots, click or
-type. `start.sh` warns when the session is Wayland. Pick an X11 session, such as "GNOME on Xorg" or
-"Plasma (X11)", at the login screen.
-
-You need [uv](https://docs.astral.sh/uv/), [Rust](https://rustup.rs), [Node.js](https://nodejs.org), Git and the
-packages in `scripts/linux-packages.txt`. On Debian or Ubuntu:
-
-```bash
-git clone https://github.com/ThinkFlowLab/openSkydive && cd openSkydive
-sudo apt install $(cat scripts/linux-packages.txt)
-scripts/start.sh
-```
-
-The window that opens asks only for a model key. The overlay, voice and Guide mode differ a little on Linux:
-see [openSkydive on Linux](docs/linux.md).
-
-### Cloud voice: the two local speech models
-
-[Cloud voice](docs/live-voice.md) needs two small speech models on your computer. The app does not download them,
-and without them it does not turn Cloud voice on. Both are open weights:
-
-| Model | What it does | Size | Licence |
-|---|---|---|---|
-| X-ASR 160 ms streaming recognizer, Chinese and English (sherpa-onnx) | Hears short commands such as "stop" or "停" on your computer, so they act at once | about 160 MB | Apache-2.0 |
-| Silero VAD | Detects when you start and stop speaking | under 1 MB | MIT |
-
-```bash
-mkdir -p ~/.cache/openskydive/voice && cd ~/.cache/openskydive/voice
-curl -LO https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-int8-2026-06-05.tar.bz2
-tar xjf sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-int8-2026-06-05.tar.bz2 && rm sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-int8-2026-06-05.tar.bz2
-curl -L -o silero_vad.onnx https://github.com/snakers4/silero-vad/raw/master/src/silero_vad/data/silero_vad.onnx
-```
-
-To keep them elsewhere, point `OPENSKYDIVE_VOICE_MODEL` at the extracted X-ASR folder and `OPENSKYDIVE_VAD_MODEL`
-at `silero_vad.onnx`. Cloud voice also needs the key of the voice provider you choose, for example
-`GEMINI_API_KEY` for Gemini; see [Cloud voice](docs/live-voice.md#setup).
-
-## Try full-duplex voice (experimental)
-
-> **Experimental (preview).** Full-duplex Cloud voice is off by default, and its behaviour and settings may
-> change. It will become the default in a later release. Details: [Cloud voice](docs/live-voice.md).
-
-With Cloud voice on, you talk to the agent while it works. You can change the task, queue the next one, pause
-it, or answer its questions, without the mouse. This section repeats the test we ran on macOS. It works the same
-on Windows.
-
-**You need**
-
-- **A key for the ear**, the cloud model that hears you. Choose one:
-  - **Gemini** (what we tested): `GEMINI_API_KEY`.
-  - **GPT Realtime**: `OPENAI_API_KEY`.
-  - **Qwen**: `DASHSCOPE_API_KEY`, `DASHSCOPE_REGION` and `DASHSCOPE_WORKSPACE_ID`.
-- **A key for the desktop task model**, the model that does the work: `OPENROUTER_API_KEY`.
-- **The two local speech models**: see [Cloud voice: the two local speech models](#cloud-voice-the-two-local-speech-models).
-- **Microphone access.** macOS asks the first time you turn Cloud voice on. On Windows, turn on *Let desktop apps
-  access your microphone* in Settings → Privacy & security → Microphone.
-
-**Start**
-
-1. Install the app ([Download](#download)), or run from source ([Run from source](#run-from-source)).
-   - From source, add the voice packages once:
-     `uv pip install --python bridge/.venv/bin/python -e "bridge[live,local-words]"`.
-2. Start the app with the ear's key in its environment.
-   - On macOS, an app opened from the Dock doesn't see your shell variables, so start it with
-     `open -n /Applications/openSkydive.app --env GEMINI_API_KEY="$GEMINI_API_KEY"`.
-   - For another ear, pass its variables the same way (`--env` once per variable).
-   - From source, export the key before `scripts/start.sh`.
-   - On Windows, set `GEMINI_API_KEY` as a user environment variable, then start openSkydive.
-3. Set the desktop task model in **Settings → Models**:
-   - enter `openrouter/qwen/qwen4-35b-a3b` (Qwen qwen4-35b-a3b, what we tested) or `openrouter/anthropic/claude-haiku-5.5`;
-   - paste the OpenRouter key in **API key**, choose **Save key**, then **Save**;
-   - leave **Desktop task model** on **Your model**.
-4. Check that **Settings → Privacy and safety → Approve confirmations by voice** is on (the default).
-5. Open the panel (⌥Space, or Ctrl+Shift+Space on Windows) and choose **Act** (⌘1 / Ctrl+1).
-6. Choose the ear in the list next to **Cloud voice** (**Gemini**, **GPT Realtime** or **Qwen · voice**). Below it
-   are two optional boxes, both off by default:
-   - **Show the task's window**: while a task runs, each sentence you say goes to the ear with one small picture of
-     the task's window, so you can ask about what it is doing.
-   - **Show my screen when no task runs**: while no task runs, each sentence goes with one picture of your whole
-     screen, so you can ask about what you see.
-
-   The pictures go to the ear's provider. With neither box ticked, the ear hears you but sees nothing; Cloud voice
-   works either way.
-7. Click **Cloud voice**. Allow the microphone if asked, and wait a second while the local models load. If a model
-   or the key is missing, the switch says which and stays off.
-8. Say a task, then talk while it works: change it, pause it ("停", "wait"), go on ("继续"), or stop it ("取消").
-   [Cloud voice](docs/live-voice.md#from-nothing-to-talking-over-a-task) explains each.
-
-**Known limits of this preview**
-
-- A sentence is decided when it ends, after about half a second of quiet.
-- The cloud model sometimes misses a call. The task then stays paused; say it again.
-- Single short words like a lone "停" are sometimes not recognized; the task then stays held.
-- Other people talking nearby hold the task like you do.
-- Spending is capped at $5 in any rolling hour.
-- More in [Known limits](docs/live-voice.md#known-limits).
-
-**If something fails**
-
-- The switch says what is missing.
-- Run logs are in `~/Library/Application Support/dev.thinkflowlab.openskydive/runs` on macOS, or
-  `%APPDATA%\dev.thinkflowlab.openskydive\runs` on Windows: one file per task, never your words.
-- The driver's log is in `~/.computer-use/logs` (`%USERPROFILE%\.computer-use\logs` on Windows).
-- See also [Check your setup](#check-your-setup).
+[All guides](docs/README.md), including Linux, benchmarks and the agent.
 
 ## openSkydive vs. OpenAI Skydive
 
@@ -352,15 +245,10 @@ much the agent may do.
 | --- | --- | --- |
 | Systems | macOS 14 or later, Windows x64 and Linux x64 (X11) | The ChatGPT desktop app for Mac, on macOS 26 or later |
 | Access | Free under [Apache-2.0](LICENSE), with no account. You pay your model provider; a model on your own computer costs nothing. | ChatGPT Pro, except in the EEA, the United Kingdom and Switzerland, or a Business Premium seat. Not included in ChatGPT Plus. |
-| Models | Any: OpenRouter, Anthropic, OpenAI, Google, Ollama, LM Studio or an OpenAI-compatible server | OpenAI's models |
+| Models | Any: OpenRouter, Anthropic, OpenAI, Google, DeepSeek, Ollama, LM Studio or an OpenAI-compatible server | OpenAI's models |
 | Source code | Open. You can read it, change it and fork it. | Closed |
-| What the model gets | Your task, and the accessibility text and screenshots of the apps the agent works in, or of one app in [Private mode](#private-mode) | Live video of your screen and audio from your microphone in voice mode |
+| What the model gets | Your task, and the accessibility text and screenshots of the apps the agent works in, or of one app in [Private mode](docs/private-mode.md) | Live video of your screen and audio from your microphone in voice mode |
 | Before risky steps | Tries to ask before sending, deleting or paying. Dry run, Guide and *Ask before every click or keystroke* limit it further. | Asks before it sends a message or shares sensitive information |
-
-On macOS and Windows, the opt-in [Cloud voice](docs/live-voice.md) switch lets you interrupt a spoken reply and
-change a running task. Choose Gemini, Qwen or GPT Realtime before turning it on. Each requires the matching provider credentials and [two local speech models](#cloud-voice-the-two-local-speech-models).
-The [GPT-Live-1.2 preview](docs/live-voice.md#gpt-live-12-preview) lets you speak over replies and ask about
-your screen in a one-minute conversation. Desktop commands still go through the task bar.
 
 Details for OpenAI Skydive are from OpenAI's [access guide](https://learn.chatgpt.com/docs/features/skydive),
 [Mac guide](https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac) and
@@ -370,30 +258,28 @@ Details for OpenAI Skydive are from OpenAI's [access guide](https://learn.chatgp
 
 - **Built for long tasks.** The agent reads each app's accessibility tree as well as screenshots, and its
   harness is made for long work across several apps ([paper](https://arxiv.org/abs/2611.36988)).
-- **Voice or text.** Speak while the bar is open, or type. A finished sentence starts the task.
-- **Four modes.** Act does the task with the app in front. Background does it without bringing the app to the
-  front. Dry run shows each step and clicks nothing. Guide shows you each step to do yourself.
-- **Asks before risky steps.** Before sending, deleting or paying, the agent asks and waits for you. See
-  [How sure is "asks first"?](#how-sure-is-asks-first)
-- **Stop and pause.** Esc Esc stops the task. Touching the mouse or keyboard just before the agent acts pauses
-  it, except in Background mode, where only a step that takes over the mouse and keyboard pauses.
-- **Windows direct input to controls (preview).** Turn on **Settings → Privacy and safety → Send input directly to controls (Windows)**
-  before starting a task. The agent can click or type in supported controls even when another window covers
-  them. Global mouse and keyboard input and repeated clicking are disabled. If a control requires the foreground,
-  the agent needs your help. Keep the window open and restored. Apps may bring themselves forward.
-  **Pause when I use the mouse or keyboard** still pauses the task in Act mode if enabled. This switch is
-  off by default and leaves your confirmation settings unchanged.
-- **Change course mid-task.** Type in the panel while it works ("not 30, make it 20") and press Enter: the agent
-  reads it before its next step. Clicking and typing in the panel is using the mouse and keyboard, so the agent
-  usually pauses meanwhile: press Resume once you have sent it. A question open then is withdrawn and asked again
-  only if still needed, and so is a guide's pointers. Words the agent did not get to before it finished come back
-  to the box. Retry, a follow-up and the history keep the changes it read. The classic agent cannot do this and
-  says so: stop it and start again.
-- **Any model.** OpenRouter, Anthropic, OpenAI, Google, Ollama, LM Studio, or any OpenAI-compatible server.
-- **MCP server.** Claude Code, Codex, Cursor and other MCP clients can start tasks that show in the overlay.
-- **Three looks.** A pill at the top of the screen, a menu bar popover, or Beebou the mascot in a corner.
-- **Local history.** Finished tasks are listed on your computer, with no screenshots.
-- **Private mode.** The agent sees and acts in one app you pick. See [Private mode](#private-mode).
+- **Voice or text.** Speak while the bar is open, or type. A finished sentence starts the task. With the opt-in
+  [Cloud voice](docs/live-voice.md) (macOS and Windows, experimental), you can talk over a running task to change it.
+- **[Four modes](docs/using.md#modes).** Act does the task with the app in front. Background does it without bringing
+  the app to the front. Dry run shows each step and clicks nothing, then offers to run it for real. Guide shows you each step to do yourself.
+- **Asks before risky steps.** Before sending, deleting or paying, the agent tries to ask and waits for you. It misses
+  some. For a hard guarantee, turn on *Ask before every click or keystroke*.
+  [How sure is "asks first"?](docs/using.md#how-sure-is-asks-first)
+- **Stop and pause.** Esc Esc stops the task. In Act mode, touching the mouse or keyboard pauses it, unless you turn
+  that off. While the agent is clicking or typing, a brief touch may not count. If you keep going, it pauses when that
+  step ends.
+- **[Change course mid-task](docs/using.md#change-course-mid-task).** Type "not 30, make it 20" while it works.
+- **[Private mode](docs/private-mode.md).** The agent works in one app you pick. openSkydive checks each step's
+  code before it runs. Code written to get past the check could still reach another app.
+- **[Any model](docs/models.md).** OpenRouter, Anthropic, OpenAI, Google, DeepSeek, Ollama, LM Studio, or any
+  OpenAI-compatible server.
+- **[MCP server](docs/mcp.md).** Claude Code, Codex, Cursor and other MCP clients can start tasks that show in the overlay.
+- **[Your layout](docs/using.md#appearance).** The bar opens at the top of the screen or under the menu bar icon, and
+  Glide the mascot sits in a corner until you turn it off.
+- **Local history.** Finished tasks are listed on your computer, with no screenshots. **History** in the panel shows
+  each one in full and puts its request back in the box to edit.
+- **[Windows direct input](docs/using.md#windows-direct-input-to-controls-preview) (preview).** The agent can click and
+  type in supported controls behind other windows.
 
 ## Coming soon
 
@@ -442,428 +328,47 @@ The overlay sends commands (`start`, `stop`, `pause`, `answer`) and draws the ev
 `confirm`, `done`, `failed`). The Rust core starts the bridge, registers the global hotkeys and reads keys from
 the keychain. The TypeScript, Rust and Python tests all check the same contract, `protocol/fixtures.jsonl`.
 
-## Modes
-
-| Mode | What happens |
-| --- | --- |
-| Act | The agent does the task. It brings the app it works in to the front, so you see what it does. It tries to ask first before sending, deleting or paying. |
-| Background | As Act, with the same questions, but the app is left where it is and touching the mouse or keyboard does not pause it: you keep using the computer while it works. A step that needs the real mouse and keyboard, such as a click at a point on the screen, still asks first and brings its app forward, and while that step runs, touching the mouse or keyboard pauses it as in Act. |
-| Dry run | The agent plans and shows each step; nothing is clicked or typed. |
-| Guide | The agent shows you each step to do yourself. |
-
-Choose the mode in the panel before you run a task; a task started by voice uses the mode chosen there. Background
-replaces the earlier *Work in the background* switch in Settings: if you had it on, the panel starts in Background once
-after the update.
-
-The screen's edge glows blue while the agent works, and amber when it needs you.
-
-If you touch the mouse or keyboard while the agent works in Act mode, it pauses within a moment (in Background
-mode only during a step that took over the mouse and keyboard, and not with *Pause when I use the mouse or keyboard* off). The bar says so, and
-**Resume** (or ⌘P in the panel) continues. What you pressed to start the task or to resume doesn't count, and neither do
-the agent's own clicks. While the agent is in the middle of one of its own steps, your input cannot be told apart from
-its clicks and keys: if you keep going, it pauses once that step ends; to stop it at once, press **Esc Esc**. Turn it
-off in Settings → Privacy and safety.
-
-### Notes for one app
-
-Keep short notes the agent follows in one app, for example Mail: *Sign emails with 'Best, Sam'*. Add and remove
-them in Settings → Notes for one app. A task gets an app's notes when its request names the app, or when that app
-was in front as you last opened the bar (on macOS). Other tasks never see them. You can keep notes for 10 apps, 5 notes per
-app, 200 characters per note. The check before risky steps never reads notes, and the agent is told that
-notes change no confirmation. *Never send notes* keeps them stored and sends none.
-
-### How sure is "asks first"?
-
-openSkydive judges whether a step is risky only from the words the agent uses to describe it. This catches most
-risky steps and misses some. For a hard guarantee, turn on Settings → Privacy and safety → *Ask before every
-click or keystroke*. With it on, every step that changes anything waits for you.
-
-## Private mode
-
-Turn on Settings → Privacy and safety → *Private mode*, then pick the app to share from the list of running
-apps. The agent then works in that app only. The task is not written to History. While a task runs, the
-pill and the panel show the app, for example "Sharing: Mail". With Private mode on and no app picked, a task
-does not start. The bar says to pick an app, and Settings opens at Privacy and safety. A task from another agent
-through MCP is turned down with the same reason.
-
-Before each step runs, openSkydive checks the step's code and refuses any use of the desktop outside the app
-you picked. It is a check on the code's text, not a sandbox: code written to get past it could still reach
-another app, and whatever the shared app shows goes to the model.
-[What the check refuses, and what Private mode does not guarantee](docs/private-mode.md)
-
-## Shortcuts
-
-| Action | macOS | Windows and Linux | Works |
-| --- | --- | --- | --- |
-| Open the panel / back to the pill | ⌥Space | Ctrl+Shift+Space | anywhere |
-| Stop | Esc Esc | Esc Esc | anywhere, while a task runs |
-| Pause / resume | ⌘P | Ctrl+P | in the panel |
-| Microphone | ⌘D | Ctrl+D | in the panel |
-| Act / Background / Dry run / Guide | ⌘1 / ⌘2 / ⌘3 / ⌘4 | Ctrl+1 / 2 / 3 / 4 | in the panel |
-| Allow / skip a confirmation | ⌘↩ / ⌘⌫ | Ctrl+Enter / Ctrl+Backspace | in the panel |
-| Run again | ⌘R | Ctrl+R | in the panel |
-| History / Settings | ⌘Y / ⌘, | Ctrl+H / Ctrl+, | in the panel |
-
-Each button in the overlay shows its shortcut. The pill shows only ⌥Space and Esc Esc, because the other keys
-work only while the panel has the keyboard.
-
-Change any of them in Settings → Shortcuts: click a shortcut and press the new keys. Esc Esc is fixed. Settings →
-Shortcuts → *Show shortcuts on buttons* hides the key caps.
-
-## Models
-
-Enter `provider/model` in **Settings → Models** and choose **Save**. Choose a model that supports tool
-calls and, for screenshots, vision. The prefix selects the service. The default
-`openrouter/anthropic/claude-haiku-5.5` uses an OpenRouter key. To use an OpenAI key directly,
-enter `openai/` followed by your model ID. For a local server, try `ollama/qwen3-vl` or
-`lmstudio/YOUR_MODEL_ID` with a model you have loaded.
-
-**Save key** stores the key in the system keychain. A matching environment variable takes priority.
-For a standalone Python bridge, set `OPENSKYDIVE_PROVIDER` and `OPENSKYDIVE_MODEL`.
-`OPENSKYDIVE_REASONING` (`none`, `minimal`, `low`, `medium`, `high` or `xhigh`) sets how much an OpenRouter
-model reasons before each step. Unset, each model keeps its own default. Less reasoning answers sooner
-and may make more mistakes.
-
-| Provider | Key |
-| --- | --- |
-| OpenRouter (default) | `OPENROUTER_API_KEY` |
-| Anthropic | `ANTHROPIC_API_KEY` |
-| OpenAI | `OPENAI_API_KEY` |
-| Google | `GEMINI_API_KEY` |
-| Ollama, on this computer | none |
-| LM Studio, on this computer | none |
-| Custom OpenAI-compatible URL | `OPENSKYDIVE_API_BASE`, and `OPENSKYDIVE_API_KEY` if it needs one |
-| Demo (`demo/scripted`), a scripted task | none; no model runs, nothing is sent over the network, and nothing is clicked |
-
-Error text in the overlay, in History and in the bridge's log shows `[redacted]` in place of a key. The bridge
-replaces the value of each variable above (8 characters or longer), and anything shaped like a key: a value of 16
-or more characters, with a digit, after `Bearer`, after `sk-`, or after a name such as `key`, `apikey`, `api_key`,
-`x-api-key` or `access_token` followed by `=` or `:`. It also replaces the password in a
-`user:password@` URL. openJiuwen writes no log files of its own; its log lines go to the bridge's log.
-
-### The agent, and the local model (opt-in)
-
-Tasks run with the jiuwen agent (v2), assembled on openJiuwen's `DeepAgent`. It takes a new instruction in the
-middle of a task without starting it over, and besides `computer_use` (a few lines of code against the driver)
-it has `run_plan`, which carries out several steps in one app in one model call, each with its own check. The
-agent openSkydive used before (v1, the classic agent) is one setting away:
-[what it is, how to switch back, and when](docs/jiuwen-agent.md#the-classic-agent-v1). On the same tasks v2
-succeeded about as often as v1 with fewer model calls, and on a 40-ticket inbox took about half the time on
-Linux and Windows (a few runs each: a direction, not a measurement). With the local model it clicked about 140 to
-220 targets a minute in the click test, where v1 managed 11 to 16 ([Benchmarks](docs/benchmarks.md#results-at-a-glance)).
-
-With a vision model that runs on this computer (GUI-Actor-2B, off by default, about 4.5 GB, not shipped), the
-agent can also find a described target such as "the third star" in a window (`locate`), and click the
-same kind of target again and again (`watch_and_click`). Today the local model helps with that repeated clicking
-only: in everyday tasks the cloud model has not called it in any test so far, so it does not make them faster
-yet; that is planned for a later version. On macOS, clicking a target that moves inside an area
-uses the screen stream, a small native program that keeps the newest frame of the window in shared memory for the
-local model. It writes no file and records no video; it asks for Screen Recording because macOS puts reading the
-screen's pixels under that permission. The macOS app for Apple silicon includes the screen stream (the first time
-it is used, the app copies it to `~/Library/Application Support/openSkydive/` and runs it from there, so macOS
-lists it as `OpenSkydiveScreenStream` for Screen Recording) and what runs the model; you download the model's files yourself (about 4.5 GB, into the Hugging Face cache), with the one
-command in [docs/local-model.md](docs/local-model.md#2-download-the-files-about-45-gb-at-the-pinned-revision).
-The Windows and Linux installers include neither the model's files nor PyTorch, which only the local model uses.
-[docs/local-model.md](docs/local-model.md#with-the-installed-app) gives the steps for both: PyTorch into the
-installed app's own runtime, then the same download. The Windows steps were run on an installed app; the Linux
-steps have not been verified yet.
-
-[The agent (v2), the classic agent (v1), `locate` and `watch_and_click`](docs/jiuwen-agent.md) · [The local model's settings and limits](docs/local-model.md)
-
-## Appearance
-
-Settings → Appearance: **Top pill** (default), **Menu bar popover** (opens under the tray icon), or **Mascot**
-(Beebou sits in a corner and shows the work; the bar appears only when it needs you).
-
-While a task runs you see it one of two ways, in whichever of those places:
-
-- **Pill** (default): one steady line with the current step. It never changes width or jumps.
-- **Panel**: the whole task. Every step with a tick, the full answer, earlier turns, and a box to follow up.
-
-<table>
-  <tr>
-    <th width="50%">Pill</th>
-    <th width="50%">Panel</th>
-  </tr>
-  <tr>
-    <td valign="top"><img src="assets/appearance/pill.png" width="100%" alt="The pill during a task: the current step, Choosing PDF, with the step count, time, an expand button, Pause and Stop."></td>
-    <td valign="top"><img src="assets/appearance/panel.png" width="100%" alt="The panel after the task: four ticked steps, the answer Saved Q3-revenue.pdf to Desktop, and a box to follow up."></td>
-  </tr>
-</table>
-
-Press **⌥Space** to open the panel and type there, and again to go back to the pill. To start in the panel
-instead, choose it under "Open tasks as".
-
-## Use it from other agents (MCP)
-
-```mermaid
-flowchart TB
-  caller(["Claude Code or Codex"]) -->|"MCP over stdio"| mcp["<b>openSkydive --mcp</b>"]
-  mcp -->|"socket on 127.0.0.1, with token"| app["<b>openSkydive app</b><br/>overlay, Allow or Skip"]
-  app -->|"Drive: the caller's act code"| apps[["Your apps"]]
-  app -->|"Hand off: openSkydive's agent, your key"| apps
-
-  classDef person fill:#dbeafe,stroke:#2563eb,stroke-width:2px,color:#1e3a8a
-  classDef core fill:#ede9fe,stroke:#7c3aed,stroke-width:2px,color:#3b0764
-  classDef outside fill:#f3f4f6,stroke:#6b7280,stroke-width:2px,color:#111827
-  class caller person
-  class mcp,app core
-  class apps outside
-```
-
-Turn on Settings → Privacy and safety → *Let other agents use openSkydive (MCP)*. The MCP server is the app
-itself, started with `--mcp`. It talks to the running app through a socket on 127.0.0.1 that only clients
-with its token can use. The command depends on how you installed openSkydive:
-
-For Claude Code on macOS:
-
-```bash
-claude mcp add openskydive -- /Applications/openSkydive.app/Contents/MacOS/openskydive --mcp
-```
-
-For Codex, in `~/.codex/config.toml` (allow 10 minutes, because a step waits while you decide on Allow or Skip):
-
-```toml
-[mcp_servers.openskydive]
-command = "/Applications/openSkydive.app/Contents/MacOS/openskydive"
-args = ["--mcp"]
-tool_timeout_sec = 600
-```
-
-[The command for Windows, Linux and a checkout](docs/mcp.md)
-
-The agent can use openSkydive in two ways:
-
-| Way | Tools | Who decides each click |
-| --- | --- | --- |
-| Drive | `begin`, `observe`, `act`, `finish` | The calling agent, with its own model. No openSkydive key needed. |
-| Hand off | `run_task`, `set_mode` | openSkydive's own agent, with your key. The caller gets the result. |
-
-`task_status` and `stop` work for both. When driving, `act` takes a step title and computer-use Python code,
-such as `computer.app('Mail').read()`. Each step shows in the overlay like your own, risky ones wait for your
-Allow or Skip, using the mouse pauses it, and Esc Esc stops it: the agent's waiting `act` then returns
-`stopped_by_user`. Only one task runs at a time, whoever started it. `--tools drive` or `--tools handoff`
-after the command offers only one way.
-
-## Updates
-
-Once at launch and once a day after, openSkydive asks GitHub for the latest
-[release](https://github.com/ThinkFlowLab/openSkydive/releases). When it is newer than the version you run, the
-tray menu shows **Update available: vX.Y.Z** and Settings → Updates shows a Download button. Both open the
-installer for your system in the browser, or the release page if that installer is missing. openSkydive never
-installs anything itself: download the new version and install it as you did the first one. Turn the check off
-in Settings → Updates → *Check for updates*.
+The agent is openSkydive's own (v2), built on openJiuwen's `DeepAgent` and the native drivers of
+[openJiuwen computer-use](https://github.com/openJiuwen-ai/computer-use). It reads each app's accessibility tree
+and screenshots, then clicks and types through those drivers. You pick the model.
+Its harness is described in [Towards Hyper Agents for Long-Horizon Computer Use](https://arxiv.org/abs/2611.36988)
+(Yu et al., 2026).
 
 ## What leaves your computer
 
-- **To the model provider you pick:** your task, and the screenshots and accessibility text of the apps the
-  agent works in. In [Private mode](#private-mode), only steps that pass the check run. Those steps read
-  screenshots and accessibility text from the one app you share. Code written to get past the check is not covered; see
-  [what Private mode does not guarantee](docs/private-mode.md#what-private-mode-does-not-guarantee). With Ollama or LM Studio, model calls stay on your computer.
+- **Your model provider** gets your task, and the screenshots and accessibility text of the apps the agent works
+  in. With Ollama or LM Studio, model calls stay on your computer.
   With Cloud voice on, when you start speaking and no task runs, the agent may send its instructions and tool list
   once more (with "." and no task, screen or earlier request) to the same provider, so the next task starts sooner.
   It does so only after an earlier task, and at most once in four minutes.
-- **Your keys** stay in the system keychain (or your environment) and go only to the provider they belong to.
-- **Notes for one app** stay on your computer and go to the model provider only with a request for that app.
-  In Private mode only the shared app's notes are sent.
-- **History** stays on your computer and keeps no screenshots. Private mode writes nothing to it.
-- **Demo recordings** are opt-in developer files. Running the Linux demo with `--record-cassettes`
-  sends synthetic tasks to OpenRouter and writes model replies and request fingerprints under
-  `qa/demo/cassettes/`. These replies may quote screen text. Review them before sharing.
-  Replay uses a local server and does not call a model service.
-- **Run logs** of the agent stay on your computer: one JSONL file per task, kept 7 days (at most 2000), in the `runs` folder of
-  openSkydive's application data (`~/Library/Application Support/dev.thinkflowlab.openskydive/runs` on macOS). They hold timings, step kinds, the model's id, token counts and generation ids, not your task, window titles, trees or code; typed
-  text only by its length. `OPENSKYDIVE_RUN_LOGS=off` turns them off.
-- **The driver's own log** is a second log, kept apart from the run logs, and it also stays on your computer. The
-  computer-use driver writes one JSONL file per session to `.computer-use/logs` in your user folder
-  (`~/.computer-use/logs`; on Windows `%USERPROFILE%\.computer-use\logs`). It holds the code of every step. Text
-  the agent types is part of that code and is kept in plain text, a password or a private message included. It
-  also holds the titles and text the agent read from your windows. It holds no pictures. Private mode does not
-  turn it off, and openSkydive has no setting for it. On macOS and Linux other users of the computer cannot read
-  the files: the driver creates the folder with mode `0700` and each file with mode `0600`. On Windows they have
-  the access rights of your user folder. The driver never deletes these files and sets no limit on their number
-  or size, and uninstalling openSkydive leaves them. To remove them, quit openSkydive and delete the files in
-  that folder.
-- **What uninstalling leaves** on Windows: the run logs in `%APPDATA%\dev.thinkflowlab.openskydive` (ticking
-  "Delete the application data" in the uninstaller removes them), any PyTorch you added for the local model in
-  `%LOCALAPPDATA%\openSkydive\bridge` ([how to remove it](docs/local-model.md#with-the-installed-app)), and the
-  local model's files in the Hugging Face cache, which other programs share. The webview's own data
-  (`EBWebView`, about 30 MB in `%LOCALAPPDATA%\dev.thinkflowlab.openskydive`) goes with the app.
-- **Text recognition on Linux** (`watch_and_click` and `locate`'s check, with the `local-ocr` extra) runs on your
-  computer (RapidOCR); the window pictures it reads are not sent anywhere by it. The text it finds is used as the
-  driver's own recognition is on macOS and Windows: in the answers the agent's model gets.
-- **The screen stream** (the area mode of `watch_and_click`, where its helper is built: macOS, Linux under
-  X11, and Windows) keeps the pixels of the one window it clicks in shared memory on your computer while it
-  runs. The memory is removed when the stream stops. Nothing of it is sent anywhere. On Linux it asks the X
-  server for that window's pixels and the app in front, and needs no permission; the .deb installs it beside the
-  bridge, in `/usr/lib/openSkydive/bridge/screen-stream-linux`. On Windows it captures the
-  screen at that window's place with Windows.Graphics.Capture, into a named mapping of your login session that
-  other users cannot open, and needs no permission; Windows draws a yellow border around the captured screen
-  while it runs.
-- **Other agents through MCP** (off until you turn on *Let other agents use openSkydive (MCP)*) talk to the app
-  through a socket on 127.0.0.1. Whatever they get also goes to their own model provider. Of a task any agent
-  started, every connected agent gets the step titles, the question a step waits on, why the task paused, and the
-  summary or failure. Step titles and reasons are written from what is on your screen, so they can name what is
-  there. An agent that drives also gets the screenshots and text its own steps return. openSkydive's MCP server
-  takes keys and paths out of those titles, questions, reasons, summaries and failures, but only the paths: a
-  path in your user folder becomes `~` plus the rest (`~/Documents/Q3 report.pdf` still names the folder and
-  file), and any other path keeps its last part (`…/plan.txt`). Your name anywhere else, such as in a window
-  title or an email address on screen, goes out as it is. A program that reads the app's token and talks to the
-  socket itself gets the full paths. Of a task you
-  started yourself, an agent learns only that the task is working, waiting for you, paused or over. No agent gets
-  the picture or window text shown with a question, where a guide mark sits on your screen, what voice heard, or
-  the keys you use.
-- **The update check** is one GET request to `api.github.com` for the latest release, at launch and once a
-  day, with a generic user agent and nothing else about you. Turn it off in Settings → Updates.
-- **Start at login** is in Settings → Appearance and is off by default. Turning it on adds a login item for your
-  account only, and turning it off removes it. On Windows the item is the value `openSkydive` under
-  `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run`. Where Windows already has the key
-  `HKEY_CURRENT_USER\...\Explorer\StartupApproved\Run`, which Task Manager's "Startup apps" reads, turning it on
-  also writes a value `openSkydive` there that marks the item enabled; that value stays after you turn it off. On
-  macOS it is the file `~/Library/LaunchAgents/openSkydive.plist`, on Linux the file
-  `~/.config/autostart/openSkydive.desktop`. Nothing about it is stored in openSkydive's own files or sent
-  anywhere.
-- **Voice** on macOS is turned into text by the system speech recogniser on your Mac only. If your language
-  cannot be recognised on the Mac, voice is off and nothing is sent. On Windows it uses the webview's speech
-  recognition, which may send your audio to Microsoft; type instead to keep it local. On Linux, voice works
-  only where WebKitGTK has speech recognition.
-- **The Qwen brain** is off by default. Only **Settings → Models → Desktop task model → Qwen Omni (realtime)** turns
-  it on in the app, never another agent, a shortcut or something said; it cannot be picked without the DashScope
-  variables below, and it is never used in Private mode, where your configured model runs. A change applies from the
-  next task, and the panel shows which model a task uses. The app then hands `DASHSCOPE_API_KEY`,
-  `DASHSCOPE_REGION` and `DASHSCOPE_WORKSPACE_ID` from your environment or login shell to the bridge it starts; they
-  are not written to any file. A bridge run on its own (QA) is turned on by `OPENSKYDIVE_BRAIN=qwen-omni` instead.
-  It replaces the jiuwen agent's configured model for desktop tasks. Each action of a task then sends
-  the request and what the action read back, the app's window tree as text and a screenshot of that app's window,
-  to the selected Alibaba Cloud workspace at `{workspace}.{region}.maas.aliyuncs.com` over WebSocket
-  (`qwen3.8-omni-flash-realtime`, `DASHSCOPE_API_KEY` in the Authorization header, `DASHSCOPE_WORKSPACE_ID` and
-  `DASHSCOPE_REGION` as for Cloud voice). Each screenshot rides on 0.2 s of silence, because the realtime API takes
-  pictures only with audio; no microphone audio is sent by the brain. Every action still runs through the jiuwen
-  agent's computer-use tool and asks first as any model's would. Spending stops at `OPENSKYDIVE_BRAIN_CAP_USD`
-  (0.5 dollar by default) per bridge run.
-- **Cloud voice** is off by default. Only you can start it from the panel before a task. Closing the overlay or
-  choosing Private mode stops it. The microphone and both picture permissions require separate choices.
-- **GPT-Live-1.2 preview** (macOS, `scripts/start.sh --gpt-live`). The bridge uses `OPENAI_API_KEY` to open a
-  session at `https://api.openai.com/v1/live/sessions`. WebRTC negotiation includes local network candidates.
-  Once connected, OpenAI receives continuous microphone audio, including silence, background speech and short
-  commands. With picture sharing enabled, OpenAI also receives up to one frame per second from the task's
-  latest window picture or a fresh whole-screen capture when idle. Each scope has its own switch, off by default.
-  The local Silero detector cuts playback and pauses a running task when you speak. Resume it manually.
-  The launch script fetches optional packages from PyPI, including Silero weights in `build/silero/` if missing.
-  The model has no desktop tools. The bridge reserves $0.05 for audio or $0.07 with video in the same hourly
-  ledger described below, even if you stop early. The preview ends after 60 seconds including connection time.
-  See [setup and the optional synthetic test](docs/live-voice.md#gpt-live-12-preview).
-- **Gemini, Qwen and GPT Realtime** require both local models described below, so when you start speaking is never
-  told by loudness alone, and a short holding word (停, 等一下, wait, pause…) is acted on here and never sent, also on a
-  slow connection or when the local recognizer fails. Other short commands (继续, 取消, continue, cancel) go to the
-  model like any sentence, with the hands held. While it is on, the panel and the pill say so in orange with what it
-  has cost. Closing the overlay turns it off. On macOS this uses microphone permission; on Windows it
-  needs "Let desktop apps access your microphone" on in Settings → Privacy & security → Microphone. Local dictation
-  stops during Cloud voice. On macOS an AVAudioEngine with voice processing enabled records and plays replies
-  together; on Windows the system's Voice Capture DSP records with echo cancellation while WASAPI plays replies.
-  Speech detected locally cuts off playback and holds the task. By default this voice stream sends no desktop
-  pictures; the two picture switches below are off unless you tick them before turning voice on.
-  A desktop task still uses its own configured model and sharing rules.
-  - *Where:* Qwen sends speech to the selected Alibaba Cloud workspace at
-    `{workspace}.{region}.maas.aliyuncs.com` over WebSocket with `DASHSCOPE_API_KEY` in the Authorization header.
-    Set `DASHSCOPE_WORKSPACE_ID` and `DASHSCOPE_REGION` (`cn-beijing` or `ap-southeast-1`) in the launch environment.
-    The model is `qwen3.8-omni-flash-realtime`. DashScope transcribes speech and receives tool results.
-    If you speak over a Qwen reply, the bridge asks DashScope to cancel that reply as soon as speech is
-    detected. This signals the interruption even for a local pause. The pause words and audio stay on your Mac.
-    Qwen receives the task state (idle or running) with each reply request. With `voice_screen` on (below), while a
-    task runs, it also gets before a sentence a status line with the task's step count and the title of its last
-    step (written by the task's model from what is on your screen, so it can name what is there). Prior session summaries stay local for Qwen. [Limits and pricing](docs/qwen-omni-live.md).
-    With **Settings → Privacy → Approve confirmations by voice** on (on by default; turn it off to answer only by clicking), while a question is on screen
-    Qwen is also told that one is open and gets one more tool, `answer`; with `voice_screen` on it also gets the
-    question's words (written from what is on your screen) as a status line before a sentence. Your spoken yes or
-    no then answers that question through the overlay, as its buttons do. Nothing is stored. Mishearing is not
-    guarded against yet: a misheard "可以" allows the step.
-  - *Where:* By default, Google's Gemini Live API, over one WebSocket to `generativelanguage.googleapis.com`, with your
-    `GEMINI_API_KEY` in the request header only. It is billed to that key. Only `gemini-4-live`, whose prices the
-    bridge knows, is used. Gemini gets what Qwen gets: the task state (idle, running, paused, a question on screen)
-    with the rules and tools for it (`contextUpdate`, sent again before a sentence when it changed), with
-    `voice_screen` on the same progress line, with Approve confirmations by voice on the question's words and the
-    `answer` tool, and the pictures below. The connection stays open while Cloud voice is on: with nothing said, the
-    bridge tells it every 60 s that it is still wanted (the rules again; no audio, nothing the model answers), since
-    Google closes one idle for 120 s, and replaces it after 50 minutes.
-  - *Where:* GPT Realtime (`voice_provider` `openai`), OpenAI's Realtime API, over one WebSocket to `api.openai.com`
-    (`/v1/realtime`), with your `OPENAI_API_KEY` in the Authorization header only, billed to that key. The model is
-    `gpt-realtime-2.1` (GPT-Live-1.2 itself is offered only on the preview's WebRTC session API); OpenAI transcribes
-    each sentence with `gpt-4o-mini-transcribe` and receives the answers to the model's own calls. Your voice goes as
-    24 kHz audio (the 16 kHz sentence, upsampled on your Mac). GPT Realtime gets what Gemini gets: the task state with the
-    rules and tools for it (`session.update`, before a sentence when it changed), with `voice_screen` on the progress
-    line, with Approve confirmations by voice on the question's words and the `answer` tool, the pictures below, and
-    when a connection opens again the text of what you said earlier (the same as Gemini's). If you speak over a
-    reply, the bridge asks OpenAI to cancel it. The connection stays open while Cloud voice is on: with nothing said,
-    the bridge sends the current rules again every 120 s (no audio, nothing the model answers) and replaces the
-    connection after 50 minutes (OpenAI ends one at 60).
-  - *What:* your voice as 16 kHz mono audio for each sentence that is not a holding word: from 300 ms before your
-    Mac hears you start (so the first syllable is whole) to about 500 ms after you stop (the quiet that ends the
-    sentence), and nothing between sentences. Short status lines (a task is running, paused) and the answers to the model's own calls.
-    When a connection opens again, the task's state and the text of what you said earlier while it was on (made on
-    your Mac; the server keeps no session; forgotten when the task ends or Cloud voice goes off). Holding words
-    ("停一下", "暂停", "wait") are recognised on your Mac and are not sent; "继续" and "cancel" are sent. When you start
-    speaking is told on your Mac by the Silero VAD model (`silero_vad.onnx`), and short commands by a local speech
-    model, both read from `~/.cache/openskydive/voice/` (or `OPENSKYDIVE_VAD_MODEL`, `OPENSKYDIVE_VOICE_MODEL`); the
-    bridge does not download them.
-  - *Pictures with a sentence while a task runs* (`voice_screen` on `set_live_voice`, Qwen, Gemini and GPT Realtime, off unless the
-    overlay sends it): with each sentence that goes to the model, at most one picture: the newest picture the task's
-    own model was given (a window the task may see, or a part of one), scaled down to fit 640x360 and sent as a JPEG
-    (about 8-40 KB). No new capture is made; with a local task model, this is the first time that picture leaves
-    your computer. Not while the task is paused, never in Private mode or while one app is shared, never for a
-    holding word kept on your computer, and nothing between sentences.
-  - *Pictures with a sentence while no task runs* (`voice_screen_idle`, a switch of its own, Qwen, Gemini and GPT Realtime, off unless
-    the overlay sends it): when you speak with no task running, one read of the whole screen through the computer-use driver,
-    made when your Mac hears you start, scaled down to fit 960x540 and sent as a JPEG (about 15-40 KB) with that
-    sentence only. It
-    shows whatever is on your screen, other apps included. Never in Private mode or while one app is shared (Cloud
-    voice cannot be on then), never for a holding word, nothing between sentences, nothing while the microphone is
-    off. Only the overlay's own switch line carries either switch; no remote action, MCP tool or voice intent can
-    turn them on, and turning Cloud voice off forgets both. With the GPT-Live-1.2 preview they work as its preview describes. In the panel they are two
-    boxes under the Cloud voice switch, shown when every app is shared (cleared in Private mode),
-    unticked each time, each with a line saying what goes; they are read when you click Cloud voice on and cannot be
-    changed while it is on.
-  - *When:* the microphone stays on while Cloud voice is enabled, including during replies. Audio leaves
-    the computer only for detected speech after local command checks. The
-    connection stays open while Cloud voice is on (Gemini, Qwen and GPT Realtime, above) and carries nothing between sentences.
-  - *Cost cap:* $5.00 in any rolling hour. The bridge checks before sending more and turns off at the limit.
-    Billing arrives after each reply, so the final reply can exceed the remaining budget. A reply whose
-    cost the server does not report is counted as $0.05, several times what one costs. What it spent is kept on
-    your computer, amounts and times only, in `live-voice-spend.jsonl` in openSkydive's application data
-    (`~/Library/Application Support/dev.thinkflowlab.openskydive/` on macOS), so a restart does not reset it.
-  - Run logs record that a sentence was heard and what was done, with text lengths, never your words.
+- **Voice** is turned into text on your Mac on macOS. On Windows, the speech recognition may send your audio to
+  Microsoft.
+- **Cloud voice** is off by default. It sends your speech to the provider you choose: Google, OpenAI or Alibaba
+  Cloud. Pictures of your screen go with it only if you turn that on. The GPT-Live preview, which you start from a
+  checkout, sends the microphone's sound all the time it is connected.
+- **Other agents through MCP** are off by default. They get step titles, questions and results, which can name what
+  is on your screen. An agent that drives also gets the screenshots and text its steps return.
+  Whatever they get also goes to their own model provider.
+- **GitHub** gets one request at launch and once a day, to check for updates. You can turn it off.
+- **Your keys** go only to the provider they belong to.
+
+**Text the agent types is kept on your computer in plain text, passwords included.** The computer-use driver writes it to
+`.computer-use/logs` in your user folder, in Private mode too. The log also keeps the code of every step, and the titles
+and text the agent read from your windows. openSkydive has no setting to turn it off, and the files stay until you
+delete them.
+
+[Privacy in detail](docs/privacy.md) has more on each of these, and on the other files openSkydive keeps.
 
 ## Check your setup
 
-| Symptom | What to try |
-| --- | --- |
-| Every task plays the same export | Replace `demo/scripted` in **Settings → Models**, save, then check permissions. For a checkout started with `--demo`, restart without that flag. |
-| The wrong provider appears after saving | On older releases, reopen **Models** and check the key name before pasting anything. OpenRouter and OpenAI use separate keys. |
-| A local model won't connect | Check the server and exact model ID. Ollama uses port `11434` by default and LM Studio uses `1234`. |
-| A task returns HTTP 413 | The request exceeded a server limit. Start a fresh task with the remaining steps or check the gateway limit. See [screenshot handling on main](docs/jiuwen-agent.md#desktop-screenshots-and-http-413). |
-
-<details>
-<summary>Which provider’s key will Save key update?</summary>
-
-Check the name under **API key** before choosing **Save key**. These examples use simulated key status.
-The model ID is a placeholder.
-
-| Reopen Models first | Matching key found |
-| --- | --- |
-| ![The model starts with openai/ but the key field still names OpenRouter](assets/appearance/models-stale-key.png) | ![Both the model and key field name OpenAI and the key is set](assets/appearance/models-openai.png) |
-| The model starts with `openai/` but the field still says `OPENROUTER_API_KEY`. Leave the field blank. | The field says `OPENAI_API_KEY`. **is set** means the app found a key. You can leave the field blank. |
-
-</details>
-
-`--doctor` prints one line per thing the agent needs, marked `ok`, `missing` or `warn`, then a numbered list
-of fixes. It prints the names of keys and where it found them, never the keys. Add `--ping` to send the chosen
-model one short request as well.
+If every task plays the same export, Demo is on: pick a provider in **Settings → Models**. For anything else, run the
+setup check. It names what is missing and how to fix it, and never prints a key. On macOS:
 
 ```bash
 /Applications/openSkydive.app/Contents/MacOS/openskydive --doctor
 ```
 
-[The command on Windows, on Linux and in a checkout, and what it checks](docs/setup-check.md)
+[Windows, Linux and a checkout, and common problems](docs/setup-check.md)
 
 ## Frequently asked questions
 
@@ -880,12 +385,13 @@ OpenAI Skydive runs only in the ChatGPT desktop app for Mac.
 
 ### Do I need a ChatGPT subscription?
 
-No. openSkydive does not use ChatGPT. Use a key from OpenRouter, Anthropic, OpenAI or Google, or a model on
-your own computer with no key. See [Models](#models).
+No. openSkydive does not use ChatGPT. Use a key from OpenRouter, Anthropic, OpenAI, Google or DeepSeek, or a model on
+your own computer with no key. See [Models](docs/models.md).
 
 ### Can it run with a local model?
 
-Yes. Pick Ollama or LM Studio in Settings → Models, and model calls stay on your computer. Voice is separate:
+Yes. Pick Ollama or LM Studio in Settings → Models, and model calls stay on your computer. See
+[what we tested and the limits](docs/models.md#run-the-agent-on-a-local-model). Voice is separate:
 on macOS it stays on your Mac; on Windows the speech recognition may send your audio to Microsoft. Type the task
 to keep it local. See
 [What leaves your computer](#what-leaves-your-computer).
@@ -898,13 +404,13 @@ Yes. Pick **Demo** in Settings → Models, or in the Permissions and key window 
 
 It can make mistakes. The agent tries to ask before sending, deleting or paying, and that check misses some
 risky steps. For a hard guarantee, turn on *Ask before every click or keystroke*. Dry run shows each step and
-clicks nothing, and **Esc Esc** stops a task at any time. See [How sure is "asks first"?](#how-sure-is-asks-first)
+clicks nothing, and **Esc Esc** stops a task at any time. See [How sure is "asks first"?](docs/using.md#how-sure-is-asks-first)
 
 ### Can Claude Code, Codex or Cursor use it?
 
 Yes. openSkydive is an MCP server. Another agent can drive each click itself, or hand a whole task to
 openSkydive's agent. Each step shows in the overlay, and risky ones wait for your Allow or Skip. See
-[Use it from other agents](#use-it-from-other-agents-mcp).
+[Use it from other agents](docs/mcp.md).
 
 ### What agent does openSkydive use?
 
@@ -915,30 +421,6 @@ Private mode for one app, and Dry run and Guide modes. See [Acknowledgements](#a
 ### Is openSkydive affiliated with OpenAI?
 
 No. openSkydive is an independent project by [ThinkFlow Lab](https://thinkflowlab.ai/).
-
-## Build the installers
-
-```bash
-scripts/build-dmg.sh        # macOS: openSkydive.app and a disk image
-scripts/build-linux.sh      # Linux: a .deb package
-```
-
-On Windows, in PowerShell: `scripts\build-exe.ps1`. Each build includes the agent. GitHub builds all three
-every night from `main`. A `v*` tag creates a draft release with the installers and `SHA256SUMS`, and a
-maintainer publishes it from the Releases page.
-[Options, signing and what each package needs](docs/building.md)
-
-## How it is built
-
-```
-src/core/        pure TypeScript: protocol, overlay state machine, shortcuts, window rules
-src/ui/          views over that state: bar, screen ink, mascot, voice
-src/settings/    the Settings window
-src-tauri/src/   Rust: windows, tray, hotkeys, settings, history, keychain, bridge process, MCP socket
-bridge/          Python: adapts computer-use to the protocol; modes, confirmations, MCP server
-protocol/        fixtures.jsonl, the one contract every language tests against
-brand/           logo, app icon and menu bar glyph sources
-```
 
 ## Contributing
 
@@ -951,12 +433,6 @@ or ask in [Discussions](https://github.com/ThinkFlowLab/openSkydive/discussions)
 scripts/start.sh --demo  # set up a checkout and run the scripted agent: no key, clicks nothing
 scripts/test.sh          # all suites: TypeScript, Rust and Python
 ```
-
-`scripts/record-overlay.sh` records the demo agent and measures how the bar moves between frames, to catch
-flicker (it needs ffmpeg, uv and Screen Recording permission).
-
-To change the logo or the menu bar glyph, edit `brand/app-icon.svg` or `brand/tray-template.svg` and run
-`scripts/export-icons.sh`. It renders both with transparent backgrounds and rebuilds `src-tauri/icons`.
 
 ## Acknowledgements
 
@@ -976,10 +452,11 @@ from [CITATION.cff](CITATION.cff).
 
 ```bibtex
 @software{yuan2026openskydive,
-  author  = {Yuan, Kai and Wang, Hongxing},
+  author  = {Yuan, Kai and Wang, Hongxing and Chang, Zherui and
+             Tsvirka, Zakhar and Singh, Shashank and Sirata, Aleh},
   title   = {{openSkydive}: An Open-Source Desktop Overlay for Computer-Use Agents},
   year    = {2026},
-  version = {0.2.0},
+  version = {0.2.1},
   url     = {https://github.com/ThinkFlowLab/openSkydive}
 }
 ```

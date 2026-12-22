@@ -2,7 +2,7 @@
 # requires-python = ">=3.12"
 # dependencies = ["playwright"]
 # ///
-"""Screenshots the pill and the panel for the README's Appearance section, from `npx vite` and its scripted agent.
+"""Screenshots the pill and the panel for the Appearance section of docs/using.md, from `npx vite` and its scripted agent.
 
   npx vite --port 1420 &   then   uv run scripts/demo-grid/appearance.py
 """
@@ -37,7 +37,7 @@ def main() -> None:
         page.get_by_text("Choosing PDF").wait_for()
         shoot(page, page.locator(".glass").first, "pill.png")
         page.get_by_role("button", name="Expand").click()
-        page.get_by_text("Saved Q3-revenue.pdf to Desktop").first.wait_for()
+        page.get_by_text("Saved Q3-revenue.pdf to Desktop").first.hover()
         page.wait_for_timeout(400)
         shoot(page, page.locator('[data-part="panel"]'), "panel.png")
         browser.close()

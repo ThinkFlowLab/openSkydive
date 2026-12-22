@@ -61,7 +61,7 @@ body:
     attributes:
       label: Output of --doctor
       description: |
-        It prints the names of keys, never the keys. The command for each install is in the README's
-        [Check your setup](https://github.com/ThinkFlowLab/openSkydive#check-your-setup); from a checkout it is
+        It prints the names of keys, never the keys. The command for each install is in
+        [Check your setup](https://github.com/ThinkFlowLab/openSkydive/blob/main/docs/setup-check.md); from a checkout it is
         `cargo run --manifest-path src-tauri/Cargo.toml --quiet -- --doctor`.
       render: text
