@@ -1,7 +1,9 @@
 """repack_deb.py on a small .deb whose links became copies, as Tauri writes it."""
 
+import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -20,6 +22,7 @@ class RepackDeb(unittest.TestCase):
         (self.runtime / "bin").mkdir(parents=True)
         (self.runtime / "bin/python3.12").write_bytes(b"python" * 1000)
         (self.runtime / "bin/python3.12").chmod(0o755)
+        os.utime(self.runtime / "bin/python3.12", (1_700_000_000, 1_700_000_000))
         (self.runtime / "bin/python3").symlink_to("python3.12")
         package = self.base / "package"
         # copytree follows links by default, so the package gets copies.
@@ -32,8 +35,9 @@ class RepackDeb(unittest.TestCase):
     def run_tool(self, *command: str) -> str:
         return subprocess.run(command, check=True, capture_output=True, text=True).stdout
 
-    def repack(self) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(["python3", str(SCRIPT), str(self.deb), str(self.runtime)], capture_output=True, text=True)
+    def repack(self, path: str = os.environ["PATH"]) -> subprocess.CompletedProcess[str]:
+        command = [sys.executable, str(SCRIPT), str(self.deb), str(self.runtime)]
+        return subprocess.run(command, capture_output=True, text=True, env={**os.environ, "PATH": path})
 
     def unpacked(self) -> Path:
         out = self.base / "out"
@@ -66,12 +70,31 @@ class RepackDeb(unittest.TestCase):
     def test_a_copy_that_differs_from_the_links_target_stops_the_build(self) -> None:
         (self.runtime / "bin/python3").unlink()
         (self.runtime / "bin/python3").symlink_to("other")
-        (self.runtime / "bin/other").write_bytes(b"other")
+        other = self.runtime / "bin/other"
+        other.write_bytes(b"PYTHON" * 1000)
+        # The same size and time as the copy: only the content differs.
+        copied = (self.runtime / "bin/python3.12").stat().st_mtime
+        os.utime(other, (int(copied), int(copied)))
         before = self.deb.read_bytes()
         result = self.repack()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("bin/python3", result.stderr)
         self.assertEqual(self.deb.read_bytes(), before)
+
+    def test_a_dpkg_deb_that_fails_after_writing_leaves_the_package_as_it_was(self) -> None:
+        before = self.deb.read_bytes()
+        for option in ("-R", "-b"):
+            with self.subTest(option=option):
+                tools = self.base / f"tools{option}"
+                tools.mkdir()
+                fake = tools / "dpkg-deb"
+                fake.write_text(
+                    f'#!/bin/sh\n"{shutil.which("dpkg-deb")}" "$@"\n'
+                    f'for argument in "$@"; do [ "$argument" != "{option}" ] || exit 1; done\n'
+                )
+                fake.chmod(0o755)
+                self.assertNotEqual(self.repack(f"{tools}{os.pathsep}{os.environ['PATH']}").returncode, 0)
+                self.assertEqual(self.deb.read_bytes(), before)
 
 
 if __name__ == "__main__":
