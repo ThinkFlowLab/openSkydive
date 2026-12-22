@@ -20,6 +20,9 @@ def run(coro):
     ("Type the sum", 'computer.app("Calculator").type_text("129312+1231")'),
     ("Press equals", 'computer.app("Calculator").press_key("=")'),
     ("打开火车时刻", "computer.app(3).click(4)"),
+    ("Write the title", 'computer.app(3).type_text("Return the book, then enter 5")'),
+    ("Type the sum", 'app = computer.app("Calculator")\ntext = "129312+1231"\napp.type_text(text)'),
+    ("Next field", 'computer.app(3).press_key("Tab")'),
 ])
 def test_any_step_that_can_be_corrected_runs_while_the_person_speaks(title, code):
     assert not is_final(title, code)
@@ -34,6 +37,12 @@ def test_any_step_that_can_be_corrected_runs_while_the_person_speaks(title, code
     ("Write the message", 'computer.app(3).press_key("Return")'),
     ("Write the message", "computer.app(3).press_key('cmd+Enter')"),
     ("Write the message", 'computer.app(3).type_text("hello\\n")'),
+    ("Write the message", 'computer.app(3).press_key("KP_Enter")'),
+    ("Write the message", 'computer.app(3).type_text("hi :) there\\n")'),
+    ("Write the message", 'computer.app(3).type_text("""hi\nthere""")'),
+    ("Write the message", 'computer.app(3).type_text("hi\\r")'),
+    ("Write the message", 'key = "Return"\ncomputer.app(3).press_key(key)'),
+    ("Write the message", 'computer.app(3).element(4).perform_action("AXConfirm")'),
 ])
 def test_a_final_step_waits_until_the_person_has_finished(title, code):
     assert is_final(title, code)

@@ -5,6 +5,7 @@ later. A final step (one the gate would ask about, or a press of Return) waits. 
 lets through is still asked about by the bridge's Authorizer like any other.
 """
 
+import ast
 import asyncio
 import re
 import time
@@ -24,8 +25,9 @@ NOT_YET = ("Not run: the person is still speaking, and a step that sends, submit
 STARTED = ("[STARTED EARLY] The person is still speaking, and these are only their first words. " + _HOW + " Do nothing "
            "if they are not asking for something on this computer, or if they ask you not to do it. Never finish "
            "before listen says that the person has finished.\n\n")
+_KEYS = ("press_key", "perform_action")
 _CJK = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
-_RETURN = re.compile(r"press_key\([^)]*\b(?:return|enter)\b|type_text\([^)]*\\n", re.I)
+_RETURN = re.compile(r"(?:^|[+_\- ])(?:return|enter)$|^AXConfirm$", re.I)
 
 
 def early_start(env: Mapping[str, str]) -> bool:
@@ -35,7 +37,27 @@ def early_start(env: Mapping[str, str]) -> bool:
 
 def is_final(title: str, code: str) -> bool:
     """Whether this step waits for the end of the sentence. Return counts: in many apps it sends what was typed."""
-    return needs_confirmation(title, code) or bool(_RETURN.search(code))
+    return needs_confirmation(title, code) or _presses_return(code)
+
+
+def _presses_return(code: str) -> bool:
+    try:
+        nodes = list(ast.walk(ast.parse(code)))
+    except SyntaxError:
+        return True
+    everywhere = [node for node in nodes if isinstance(node, ast.Constant)]
+    for node in nodes:
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+            continue
+        given = [*node.args, *(keyword.value for keyword in node.keywords)]
+        # A value the call does not spell out may be any string of the code.
+        values = given if all(isinstance(value, ast.Constant) for value in given) else everywhere
+        texts = [value.value for value in values if isinstance(value, ast.Constant) and isinstance(value.value, str)]
+        if node.func.attr in _KEYS and any(_RETURN.search(text.strip()) for text in texts):
+            return True
+        if node.func.attr == "type_text" and any("\n" in text or "\r" in text for text in texts):
+            return True
+    return False
 
 
 def _plain(text: str) -> str:
