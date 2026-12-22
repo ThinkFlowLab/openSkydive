@@ -15,6 +15,7 @@ from .arbiter import (VOICE, VOICE_HOLDS, VOICE_SOFT, Arbiter, new_instruction, 
 from .app_notes import with_app_notes
 from .authorizer import YOU_MOVED, Authorizer
 from .confirmation import Confirmations
+from .early_speech import STARTED
 from .driver import NO_TASK, Driver, Driving
 from .foreground import Foreground, Shower
 from .gate import Gate
@@ -239,7 +240,13 @@ class Session:
         self._take_mode(command)
         self._conversations[command.task] = uuid4().hex
         self._asked_for = command.text  # as typed or said: once done, a sentence said while it ran may follow it
-        await self._begin(command.task, self._scope.instructions(with_preamble(self._mode, _with_notes(command, command.text, self._scope))), self._agent, pictures=_shows_pictures(command))
+        expect_more = getattr(self._agent, "expect_more", None)
+        early = command.fields.get("early") is True and expect_more is not None
+        if early:
+            await self._halt()  # before the agent is told: ending a run clears what it was listening to
+            expect_more(command.text)
+        text = STARTED + command.text if early else command.text
+        await self._begin(command.task, self._scope.instructions(with_preamble(self._mode, _with_notes(command, text, self._scope))), self._agent, pictures=_shows_pictures(command))
 
     def _steer(self, command: Command) -> bool:
         """A new instruction for the running task (a ``follow_up`` for it), typed or said: whether the agent took it.
@@ -514,6 +521,7 @@ class Session:
             answer=answer,
             asking=lambda: self._running() and self._confirmations.waiting,
             soft_held=lambda: self._running() and self._arbiter.holder == VOICE_SOFT,
+            hear=getattr(self._agent, "hear", None),
         )
 
     def _open_question(self) -> tuple[str, str] | None:

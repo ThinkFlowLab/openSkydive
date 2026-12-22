@@ -63,6 +63,11 @@ class Steering:
         self._unread += 1
         return True
 
+    @property
+    def live(self) -> bool:
+        """A run is going and takes instructions."""
+        return self._live
+
     def model_call(self) -> None:
         """A model call is about to be made: what it no longer has pending, it has read (``on_read``).
 
