@@ -398,3 +398,28 @@ async def test_a_dropped_turn_setting_ends_voice():
     with pytest.raises(ConnectionError):
         await g.receive({"type": "error", "error": {"code": "session_option_ignored",
                                                     "param": "session.audio.input.turn_detection"}})
+
+
+# GPT Realtime through OpenRouter decides as the other ears do (2026-12-22): the same tool and card rule, its words
+# from the transcription endpoint, and its reply's own transcript for telling its echo (``voice_decide.echoes``).
+def test_its_rules_on_a_card_are_the_other_ears():
+    from openskydive_bridge.live_port import INTENT_TOOL
+    g, _ = backend(None)
+    g._tools = (INTENT_TOOL,)
+    g.bind_task_state(lambda: True, lambda: False)
+    g.bind_question(lambda: ("c1", ""))
+    settings = g._settings(g._state())
+    assert [t["name"] for t in settings["tools"]] == ["intent"]
+    assert 'A yes ("好", "好的", "行", "OK", "可以"' in settings["instructions"]
+    assert "evidence is the user's whole answer" in settings["instructions"]
+
+
+async def test_its_reply_s_own_words_reach_voice_for_telling_its_echo():
+    async def write_down(key, pcm):
+        return Words("点那个", 0.0)
+
+    g, sink = backend(write_down)
+    await say(g)
+    await g.receive({"type": "response.created", "response": {"id": "r1"}})
+    await g.receive({"type": "response.output_audio_transcript.delta", "response_id": "r1", "delta": "你指的是哪一个？"})
+    assert ("said", "你指的是哪一个？") in [(e.kind, getattr(e, "text", "")) for e in sink.events]

@@ -19,7 +19,8 @@ The screen's edge glows blue while the agent works, and amber when it needs you.
 
 If you touch the mouse or keyboard while the agent works in Act mode, it pauses within a moment (in Background
 mode only during a step that took over the mouse and keyboard, and not with *Pause when I use the mouse or keyboard* off). The bar says so, and
-**Resume** (or ⌘P in the panel) continues. What you pressed to start the task or to resume doesn't count, and neither do
+**Resume** (or ⌘P in the panel) continues; with Cloud voice on, so does saying "继续" (it goes on at once, and
+touching the desk again pauses it again). What you pressed to start the task or to resume doesn't count, and neither do
 the agent's own clicks. While the agent is in the middle of one of its own steps, your input cannot be told apart from
 its clicks and keys: if you keep going, it pauses once that step ends; to stop it at once, press **Esc Esc**. Turn it
 off in Settings → Privacy and safety.

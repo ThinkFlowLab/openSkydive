@@ -8,7 +8,7 @@ import pytest
 
 from openskydive_bridge import live_gemini
 from openskydive_bridge.live_gemini import GeminiLive
-from openskydive_bridge.live_port import ANSWER_TOOL, INSTRUCTIONS, TOOLS, LiveEvent
+from openskydive_bridge.live_port import INSTRUCTIONS, INTENT_TOOL, TOOLS, LiveEvent
 
 
 class Sink:
@@ -27,6 +27,13 @@ class Sink:
 
     def kinds(self):
         return [e.kind for e in self.events if e.kind not in ("progress", "usage")]
+
+
+@pytest.fixture(autouse=True)
+def words_settle_at_once(monkeypatch):
+    """Most tests here send their events back to back: the wait for more of a sentence's words is 0 unless a test
+    sets it (live it is WORDS_SETTLE_S)."""
+    monkeypatch.setattr(live_gemini, "WORDS_SETTLE_S", 0.0)
 
 
 def backend(running=None, paused=None):
@@ -171,7 +178,8 @@ async def test_calls_with_no_id_are_not_taken_for_one_sent_twice():
     await g.receive(WORDS("wait"))
     await g.receive(call("pause", call_id=""))
     await g.receive(call("stop", call_id=""))
-    assert sink.kinds() == ["heard", "call", "call"]  # both reach LiveVoice, which answers the second (ONE_CALL)
+    await g.receive(DONE)  # a stop waits for the end of the reply (S-1)
+    assert sink.kinds() == ["heard", "call", "call", "turn_done"]  # both reach LiveVoice, which answers the second
 
 
 async def test_the_task_state_picks_tools_and_rules_before_a_sentence():
@@ -195,15 +203,18 @@ async def test_the_task_state_picks_tools_and_rules_before_a_sentence():
     assert [list(m) for m in sink.sent] == [["realtimeInput"]]
 
 
-async def test_idle_has_no_control_tools_and_a_question_on_screen_gives_answer():
+async def test_idle_has_no_control_kinds_and_a_question_on_screen_gives_answer():
     g, sink = backend(running=lambda: False)
+    g._tools = (INTENT_TOOL,)
     told, tools = g._rules(g._state())
-    assert [t["name"] for t in tools] == ["start_task"]
+    assert [t["name"] for t in tools] == ["intent"]
+    assert "Kinds that apply now: request, question, chat, ack, unclear." in told
     g2, _ = backend(running=lambda: True)
-    g2._tools = (*TOOLS, ANSWER_TOOL)
+    g2._tools = (INTENT_TOOL,)
     g2.bind_question(lambda: ("q1", "Allow deleting the file?"))
     told, tools = g2._rules(g2._state())
-    assert "answer" in [t["name"] for t in tools] and "allow true" in told
+    assert [t["name"] for t in tools] == ["intent"] and "kind answer with answer allow" in told
+    assert "request, change, answer, stop" in told
 
 
 async def test_text_to_read_out_is_sent_as_a_turn_of_its_own_and_its_reply_is_played():
@@ -361,3 +372,56 @@ async def test_speech_with_no_words_is_not_no_speech(monkeypatch):
     await asyncio.sleep(0.05)
     assert "no_speech" not in [e.text for e in sink.events if e.kind == "progress"]
     assert sink.kinds() == ["turn_done"]
+
+
+@pytest.mark.parametrize("args", [{"kind": "answer", "answer": "allow", "evidence": "可以"},
+                                  {"kind": "resume", "evidence": "可以"}, {"kind": "stop", "evidence": "可以"}])
+async def test_an_answer_a_resume_or_a_stop_waits_for_all_of_the_sentences_words(args):
+    # Re-review S-1 (2026-12-22): Gemini sends the transcript in pieces. "可以" came, the call went and approved, and
+    # "等一下再说吗？" came after it. A call that lets something go on or end waits for the end of the reply.
+    g, sink = backend()
+    await say(g)
+    await g.receive(call("intent", args))
+    await g.receive(WORDS("可以"))
+    assert "call" not in sink.kinds()
+    await g.receive(WORDS("等一下再说吗？"))
+    await g.receive(DONE)
+    assert sink.kinds() == ["heard", "heard", "call", "turn_done"]
+
+
+async def test_a_pause_goes_at_its_first_words():
+    g, sink = backend()
+    await say(g)
+    await g.receive(call("intent", {"kind": "pause", "evidence": "停"}))
+    await g.receive(WORDS("停"))
+    assert sink.kinds() == ["heard", "call"]
+
+
+@pytest.mark.parametrize("kind", ["answer", "resume", "stop"])
+async def test_a_decisive_call_after_the_reply_ended_waits_for_the_transcript_to_settle(kind, monkeypatch):
+    # Delta review S-C (2026-12-22): toolCall, turnComplete, then the transcript in pieces; the call went at "可以".
+    monkeypatch.setattr(live_gemini, "WORDS_SETTLE_S", 0.05)
+    g, sink = backend()
+    await say(g)
+    await g.receive(call("intent", {"kind": kind, "answer": "allow", "evidence": "可以"}))
+    await g.receive(DONE)
+    await g.receive(WORDS("可以"))
+    assert "call" not in sink.kinds()
+    await asyncio.sleep(0.02)
+    await g.receive(WORDS("等一下再说吗？"))
+    assert "call" not in sink.kinds()
+    await asyncio.sleep(0.1)
+    assert sink.kinds() == ["heard", "heard", "call", "turn_done"]
+
+
+async def test_words_that_settled_before_the_reply_ended_let_the_call_go_at_its_end(monkeypatch):
+    # Measured live, 2026-12-22 (Gemini, 9 of 9): the transcript came in one piece 0.3-0.5 s before toolCall, and
+    # turnComplete came at once after the call, with no tool response yet.
+    monkeypatch.setattr(live_gemini, "WORDS_SETTLE_S", 0.05)
+    g, sink = backend()
+    await say(g)
+    await g.receive(WORDS("继续"))
+    await asyncio.sleep(0.08)
+    await g.receive(call("intent", {"kind": "resume", "evidence": "继续"}))
+    await g.receive(DONE)
+    assert sink.kinds() == ["heard", "call", "turn_done"]

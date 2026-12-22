@@ -5,10 +5,10 @@ import asyncio
 import pytest
 
 from openskydive_bridge.live_port import ONE_HEARING, LiveEvent
-from openskydive_bridge.voice_numbers import heard_once, needs_checking, read_back
+from openskydive_bridge.voice_numbers import heard_once, is_yes, needs_checking, read_back
 
 from .test_early_start import EarlyApp
-from .test_live_voice import SLOW, App, Steerable, call
+from .test_live_voice import SLOW, App, Steerable, call, ear
 from .test_live_voice_clarify import Responds
 from .test_local_words import FakeSpotter
 
@@ -235,3 +235,40 @@ async def test_a_number_question_of_an_earlier_task_does_not_hold_back_an_early_
     await app.send("start", task="typed", text="Open Notes", mode="act")  # typed instead of an answer
     assert not app.live._request_waits()
     await app.session.close()
+
+
+# ---- with the ear's one tool (``intent``), which does not know that a number is being asked about ----
+@pytest.mark.parametrize("kind", ["answer", "ack", "resume", "request", "change", "chat"])
+async def test_a_clear_yes_confirms_whatever_kind_the_ear_makes_of_it(kind):
+    app, agent = await asked()
+    await app.speak("yes")
+    await app.backend.says(ear(kind, "yes"), LiveEvent("turn_done"))
+    assert len(agent.steered) == 1 and agent.steered[0].endswith(PAY)
+    assert not app.session._arbiter.paused
+    await app.session.close()
+
+
+@pytest.mark.parametrize("kind", ["answer", "ack", "resume", "question", "unclear"])
+@pytest.mark.parametrize("said", ["ok", "yes but no", "is that right?", "continue"])
+async def test_no_kind_of_the_ear_s_confirms_what_is_no_clear_yes(kind, said):
+    app, agent = await asked()
+    await app.speak(said)
+    more = {"answer": "allow"} if kind == "answer" else {}
+    await app.backend.says(ear(kind, said, **more), LiveEvent("turn_done"))
+    assert agent.steered == [] and app.session._arbiter.paused
+    await app.session.close()
+
+
+async def test_a_correction_by_the_ear_goes_with_the_request():
+    app, agent = await asked()
+    await app.speak("no, 1900")
+    await app.backend.says(ear("change", "no, 1900"), LiveEvent("turn_done"))
+    assert len(agent.steered) == 1 and agent.steered[0].endswith("transfer 1500 to Anna, no, 1900")
+    await app.session.close()
+
+
+@pytest.mark.parametrize(("words", "yes"), [("Yes, go ahead.", True), ("好的，可以", True), ("ok yes", True), ("对的", False),
+                                            ("ok", False), ("可以吗", False), ("yes 1900", False), ("不可以", False),
+                                            ("yes 可以", False), ("", False)])
+def test_only_a_whole_clear_yes_is_one(words, yes):
+    assert is_yes(words) is yes

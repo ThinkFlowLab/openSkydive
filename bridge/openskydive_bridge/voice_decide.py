@@ -1,0 +1,246 @@
+"""The one decision of what a spoken sentence does (RFC v2, the user's decision, 2026-12-21).
+
+Every sentence, whenever it is said (no task, a task running, paused, a question on screen, a request on its way),
+is decided here, by one table of state x what the ear says it is (``decide``). Nothing here reads words for their
+meaning: the ear's ``intent`` says what kind of thing was said, and the user's own words it rests on (``evidence``)
+must be in the transcript (``grounded``). What the user cannot take back from here (an answer to the question on
+screen, going on after a pause, ending a task) needs that evidence; anything else unclear takes the one default: a
+running task stays paused and the bar says why, and with no task nothing starts.
+
+A stop is a pause (the user's decision: "默认都是暂停"): the task ends only on an explicit exit said while it is paused,
+or the overlay's button.
+"""
+
+from __future__ import annotations
+
+import functools
+import re
+import unicodedata
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+
+from .voice_numbers import to_compare
+
+# What a sentence does: the actions ``LiveVoice`` carries out.
+PAUSE, EXIT, RESUME, STEER, REQUEST, QUEUE, ANSWER = "pause", "exit", "resume", "steer", "request", "queue", "answer"
+CANCEL_QUEUED, RELEASE, ASK_WHICH, DEFAULT, NOTHING = "cancel_queued", "release", "ask_which", "default", "nothing"
+
+# The one word table (RFC v2 section 3, the user's decision, 2026-12-21): a hard pause at once, as the recognizer on this
+# machine hears it, before the ear's answer (0.5-1.5 s later) or with no connection. It never ends a task and never goes
+# on. Closed: a word missed is fixed by the length rule or the recognizer, never by adding words.
+HOLD = ("停", "等一下", "暂停", "stop", "wait", "hold on", "pause")
+HOLD_MAX_SYLLABLES = 4  # "停一下", "请暂停": a hold; "停车场在哪里": a sentence
+_CJK = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")  # kana, Han, hangul: a syllable each
+_EN = re.compile(r"[^\W\d_]+(?:'[^\W\d_]+)?")
+
+
+def syllables(text: str) -> int:
+    """Syllables, roughly: one per CJK character, one per other word."""
+    text = unicodedata.normalize("NFKC", text).casefold()
+    return len(_CJK.findall(text)) + len(_EN.findall(_CJK.sub(" ", text)))
+
+
+def hold(text: str) -> bool:
+    """Whether a short sentence (at most ``HOLD_MAX_SYLLABLES``) has a ``HOLD`` word in it: Chinese anywhere in it,
+    English as whole words."""
+    text = unicodedata.normalize("NFKC", text).casefold().replace("’", "'")
+    if not text.strip() or syllables(text) > HOLD_MAX_SYLLABLES:
+        return False
+    cjk = "".join(_CJK.findall(text))
+    en = " " + " ".join(_EN.findall(_CJK.sub(" ", text))) + " "
+    return any((word in cjk) if _CJK.search(word) else (f" {word} " in en) for word in HOLD)
+
+
+# Why, for the run log: fixed codes, never words.
+NO_CALL, NOT_GROUNDED, NO_CARD, CANNOT_RESUME, NOT_PAUSED, NO_TASK = (
+    "no_call", "not_grounded", "no_card", "not_voice_paused", "not_paused", "no_task")
+ECHO = "echo"  # the app's own words come back over or just after its audio: no decision, no approval
+QUIET = "quiet"  # too faint to grant anything (#294): a deny, a pause and a stop still work
+LOCAL_DIFFERS = "local_differs"  # this computer heard more, or a question: the cloud transcript does not cover it
+
+
+@dataclass(frozen=True)
+class State:
+    """What this machine knows when the sentence is decided; no words."""
+
+    running: bool = False  # a task runs (paused or not)
+    voice_paused: bool = False  # paused by voice: the one pause voice may undo
+    other_paused: bool = False  # paused by the pause button (or anything else voice never undoes)
+    hands_paused: bool = False  # paused by the user's mouse or keyboard: voice may undo it (user's decision, 12-21)
+    card: bool = False  # the question that was on screen when the sentence began is still open
+    queued: bool = False  # a request waits to start
+    echo: bool = False  # the app's own words coming back over or just after its audio (``echoes``)
+    overtaken: bool = False  # the user began another sentence before this one's reply: it may take it back
+    quiet: bool = False  # under 2 clear frames at the microphone (#294): it cannot allow a step or go on
+    paused_at_start: bool | None = None  # it was paused when the sentence began (None: as now). An exit needs it:
+    # a stop said while the task ran is a pause, though a hold word paused it before the ear's call came (review)
+
+
+@dataclass(frozen=True)
+class Heard:
+    """What is known of one sentence: the ear's ``intent`` (``kind`` None: it made no call), the transcript, and the
+    evidence that there was no speech in it."""
+
+    kind: str | None = None
+    evidence: str = ""
+    transcript: str = ""
+    answer: str | None = None  # allow or deny, for kind answer
+    needs_which: bool = False
+    no_speech: bool = False  # the ear's positive word of no speech (``progress`` "no_speech")
+    unsent_noise: bool = False  # short, and its audio never left this machine
+    local: str = ""  # what this computer's spotter heard of it, if anything
+
+
+def _plain(text: str) -> str:
+    return re.sub(r"[\W_]+", "", unicodedata.normalize("NFKC", text).casefold())
+
+
+def grounded(evidence: str, transcript: str) -> bool:
+    """Whether the words the ear says it rests on were said: in the transcript, ignoring case, spaces and
+    punctuation, and whether a number is spelled out. Nothing to rest on is not grounded."""
+    quoted = _plain(to_compare(evidence))
+    # A quote that begins or ends in a number has all of it: "200" is not in "2000".
+    whole_numbers = rf"{r'(?<!\d)' if quoted[:1].isdigit() else ''}{re.escape(quoted)}{r'(?!\d)' if quoted[-1:].isdigit() else ''}"
+    return bool(quoted) and re.search(whole_numbers, _plain(to_compare(transcript))) is not None
+
+
+@functools.cache
+def _simplified() -> Callable[[str], str]:
+    """Traditional Chinese characters as simplified ones (OpenCC, Apache-2.0), for comparing only: one transcriber
+    writes "繼續" where the ear quotes "继续" (GPT Realtime, live, 2026-12-22). The live and dev extras install it,
+    and a bundled runtime that cannot load it fails its check (scripts/check_runtime.py). Should it still be missing,
+    the words are compared as written: a resume or an answer in mixed characters is then refused, never granted."""
+    try:
+        import opencc
+        return opencc.OpenCC("t2s").convert
+    except Exception:  # noqa: BLE001 - not installed, or its tables missing: compare as written, as before
+        return lambda text: text
+
+
+def _same_script(text: str) -> str:
+    return _simplified()(_plain(text))
+
+
+def whole(evidence: str, transcript: str) -> bool:
+    """Whether the quoted words are the whole sentence (ignoring case, spaces and punctuation) and it asks nothing:
+    what an answer to a card, a resume and an exit rest on (the user's decision, 2026-12-22, "改成整句检查"). Part of
+    a sentence is no answer: "不可以" quoted as "可以", "先不要继续" as "继续"."""
+    quoted = _same_script(to_compare(evidence))
+    return bool(quoted) and quoted == _same_script(to_compare(transcript)) and not _asks(transcript)
+
+
+def _near_part(heard: str, said: str) -> tuple[int, int]:
+    """``heard`` against the stretch of ``said`` it matches best: the edits (a character changed, added or left out)
+    and the most of them in a row on that match."""
+    if not said:
+        return len(heard), len(heard)
+    # Each cell: (edits, most in a row so far, in a row now) for heard[:i] ending at said[:j]; any start in said.
+    row = [(0, 0, 0)] * (len(said) + 1)
+    for i, h in enumerate(heard, 1):
+        new = [(i, i, i)]
+        for j, s in enumerate(said, 1):
+            diag, up, left = row[j - 1], row[j], new[j - 1]
+            same = h == s
+            options = [(diag[0] + (not same), diag[1] if same else max(diag[1], diag[2] + 1), 0 if same else diag[2] + 1),
+                       (up[0] + 1, max(up[1], up[2] + 1), up[2] + 1),
+                       (left[0] + 1, max(left[1], left[2] + 1), left[2] + 1)]
+            new.append(min(options))
+        row = new
+    return min((cell[0], cell[1]) for cell in row)
+
+
+def echoes(heard: str, local: str, app_said: Iterable[str]) -> bool:
+    """Whether a sentence is the app's own voice coming back through the microphone: what the ear transcribed of it,
+    or what this computer's spotter heard of it, is a stretch of what the app itself just said (its replies' own
+    transcript), ignoring case, spaces, punctuation and traditional or simplified characters. No word list and no
+    model: the user's decision (2026-12-22), echo is told by its content, not by when it is said.
+
+    An echo comes back misheard by a character or two ("名字和位置" for "名字或位置", "題目上點選" for "屏幕上点选";
+    GPT Realtime, live, 2026-12-22): from 4 characters on, up to a third may differ, never 3 in a row. The user's own
+    words over the app's voice differ in 3 or more in a row ("红色那个，请直接说出名字或位置" is the user's), and a
+    shorter sentence must be the app's words exactly ("那一个" after "哪一个？" is the user's)."""
+    said = [s for s in (_same_script(t) for t in app_said) if s]
+    for words in {_same_script(heard), _same_script(local)} - {""}:
+        for s in said:
+            if words in s:
+                return True
+            if len(words) >= 4:
+                edits, in_a_row = _near_part(words, s)
+                if edits <= len(words) // 3 and in_a_row <= 2:
+                    return True
+    return False
+
+
+def _asks(text: str) -> bool:
+    """A question mark, in any script (NFKC folds the full-width one)."""
+    return any(q in unicodedata.normalize("NFKC", text) for q in "?؟¿")
+
+
+def decide(heard: Heard, state: State) -> tuple[str, str]:
+    """(action, reason): the one table. The reason is a fixed code, "" when it does what was asked."""
+    kind = heard.kind
+    said = bool(heard.transcript.strip())
+    paused = state.voice_paused or state.hands_paused or state.other_paused
+    if kind is None:  # the ear made no call
+        if not said and (heard.no_speech or heard.unsent_noise):
+            return RELEASE, ""
+        return (DEFAULT, NO_CALL) if state.running else (NOTHING, NO_CALL)
+    proven = said and grounded(heard.evidence, heard.transcript)
+    # An answer, a resume, an exit: the whole sentence, no question, and what this computer heard (if anything)
+    # within it: "不可以" heard here, "可以" in the cloud, is no answer (#289, re-review S-2). Less ("CONTINU") is fine.
+    agrees = not heard.local.strip() or (_same_script(heard.local) in _same_script(heard.transcript)
+                                         and not _asks(heard.local))
+    meant = said and whole(heard.evidence, heard.transcript) and agrees
+    unmeant = NOT_GROUNDED if agrees else LOCAL_DIFFERS
+    if kind == "pause":
+        return (PAUSE, "") if state.running else (NOTHING, NO_TASK)
+    if kind == "stop":  # a pause; the task ends only on an exit said while it is paused
+        if not state.running:
+            return NOTHING, NO_TASK
+        was_paused = paused if state.paused_at_start is None else state.paused_at_start
+        # Overtaken, it only holds: the newer sentence may take it back ("等等，别退出"; review S4).
+        # The app's own echo is no decision either (the user's rule, 2026-12-22): it holds.
+        return ((EXIT, "") if paused and was_paused and meant and not state.overtaken and not state.echo
+                else (PAUSE, ""))
+    if kind in ("request", "change"):
+        if state.echo:  # the app's own echo only cuts its audio (the user's decisions, 2026-12-22)
+            return (DEFAULT, ECHO) if state.running else (NOTHING, ECHO)
+        if not proven:
+            return (DEFAULT, NOT_GROUNDED) if state.running else (NOTHING, NOT_GROUNDED)
+        if heard.needs_which:
+            return ASK_WHICH, ""
+        if kind == "change" and state.running:
+            return STEER, ""
+        return (QUEUE, "") if state.running else (REQUEST, "")
+    if kind == "answer":
+        if state.echo:  # no answer, no approval (the user's rule, 2026-12-22)
+            return (DEFAULT, ECHO) if state.running else (NOTHING, ECHO)
+        if not state.card:
+            return (DEFAULT, NO_CARD) if state.running else (NOTHING, NO_CARD)
+        if not meant or heard.answer not in ("allow", "deny"):
+            return DEFAULT, unmeant
+        if heard.answer == "allow" and state.quiet:
+            return DEFAULT, QUIET
+        return ANSWER, ""
+    if kind == "resume":
+        if state.echo:  # no decision on the app's own echo
+            return DEFAULT, ECHO
+        if state.other_paused:
+            return DEFAULT, CANNOT_RESUME
+        if state.voice_paused or state.hands_paused:
+            if meant and state.quiet:
+                return DEFAULT, QUIET
+            return (RESUME, "") if meant else (DEFAULT, unmeant)
+        if state.running:
+            return (RELEASE, "") if meant else (DEFAULT, unmeant)
+        return NOTHING, NOT_PAUSED
+    if kind == "cancel_queued":
+        if state.echo:  # the app's own echo drops nothing (the user's rule; delta review S-B)
+            return (DEFAULT, ECHO) if state.running else (NOTHING, ECHO)
+        return (CANCEL_QUEUED, "") if state.queued and proven else (NOTHING, "nothing_queued")
+    if kind == "ack":  # the user's words, as for anything that lets a task go on (review: a change taken for an ack)
+        if proven:
+            return RELEASE, ""
+        return (DEFAULT, NOT_GROUNDED) if state.running else (NOTHING, NOT_GROUNDED)
+    # question, chat, unclear: the ear answers aloud; a running task stays paused (P0) until the user goes on
+    return (DEFAULT, kind) if state.running else (NOTHING, kind)

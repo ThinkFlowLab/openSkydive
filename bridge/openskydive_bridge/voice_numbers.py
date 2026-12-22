@@ -161,3 +161,81 @@ def request_conflicts(local: str, heard: str, model: str) -> bool:
     if not numbers_conflict(*texts):
         return False
     return numbers_conflict(*texts[:2]) or numbers_conflict(*map(_without_taken_back, texts))
+
+
+# ---- comparing what two recognizers wrote ----
+_UNITS = {word: n for n, word in enumerate(
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen "
+    "eighteen nineteen".split())} | {word: n * 10 for n, word in enumerate(
+        "twenty thirty forty fifty sixty seventy eighty ninety".split(), 2)}
+_SCALE_OF = {"hundred": 100, "thousand": 1000, "million": 1_000_000}
+_NAME = "|".join([*_UNITS, *_SCALE_OF])
+_SPELLED = re.compile(rf"\b(?:a (?=hundred|thousand|million))?(?:{_NAME})(?:(?:[\s-]+|\s+and\s+)(?:{_NAME}))*\b")
+_HAN_NUMBER = re.compile(r"[零〇一幺二两三四五六七八九十百千万]{1,16}")
+_SIGNS = {"+": " plus ", "=": " equals ", "×": " times ", "÷": " divided by ", "%": " percent ", "&": " and "}
+
+
+def _spelled(match: re.Match) -> str:
+    """An English number in digits; words that make no one number ("five five", "one two") stay apart, in order."""
+    said, total, group, last = [], 0, 0, 0
+    begun = False
+    for word in re.findall(r"[a-z]+", match[0]):
+        if word in _SCALE_OF:
+            scale = _SCALE_OF[word]
+            if scale == 100:
+                group = (group or 1) * 100
+            else:
+                total, group = total + (group or 1) * scale, 0
+            last, begun = scale, True
+        elif word in _UNITS:
+            value = _UNITS[word]
+            fits = not begun or last >= 100 or (20 <= last < 100 and 0 < value < 10)
+            if not fits:
+                said.append(total + group)
+                total = group = 0
+            group, last, begun = group + value, value or 1, True
+    return " ".join(str(n) for n in [*said, total + group])
+
+
+def to_compare(text: str) -> str:
+    """``text`` with its numbers in digits and its signs in words, for comparing only: one transcriber writes "1 to 30"
+    or "5 + 3" where the voice model quotes "one to thirty" or "five plus three" (Windows test, 2026-12-22)."""
+    text = unicodedata.normalize("NFKC", text).casefold()
+    for sign, word in _SIGNS.items():
+        text = text.replace(sign, word)
+    text = _HAN_NUMBER.sub(lambda m: str(_whole(m[0].translate(_DIGITS))) if re.search("[十百千万]", m[0])
+                           else m[0].translate(_DIGITS), text)
+    return _SPELLED.sub(_spelled, text)
+
+
+# ---- the yes to a number read back ----
+_YES = ("go ahead", "do it", "yes", "allow", "allow it", "approve", "confirm")
+_YES_TOO = ("yeah", "yep", "ok", "okay", "sure", "fine", "alright", "all right")  # beside a yes, never alone
+_YES_ZH = ("没问题", "可以", "确定", "允许", "同意", "确认", "批准", "確認", "確定", "允許")
+_YES_TOO_ZH = ("好", "行", "是", "对", "對")
+_BESIDE = {"please", "it", "that", "just", "then"}
+_HAN = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
+
+
+def is_yes(words: str) -> bool:
+    """Whether the whole sentence is a clear yes to a number that was read back. Read here from the user's words and not
+    left to the voice model, which does not know that a number is being asked about: a question, a digit, a no or any
+    other word makes it no yes."""
+    text = _plain(words).replace("\u2019", "'").strip()
+    if "?" in text or re.search(r"[吗呢么嘛][\W_]*$", text) or any(ch.isdigit() for ch in text):
+        return False
+    han = "".join(_HAN.findall(text))
+    if han:
+        if re.search(r"[^\W\d_]", _HAN.sub(" ", text)):
+            return False  # mixed languages
+        return _only(re.sub("[啊呀的哦噢]", "", han), _YES_ZH, _YES_TOO_ZH, "")
+    return _only(" ".join(w for w in re.findall(r"[a-z']+", text) if w not in _BESIDE), _YES, _YES_TOO, " ")
+
+
+def _only(text: str, yes: tuple[str, ...], beside: tuple[str, ...], sep: str) -> bool:
+    def left(of: tuple[str, ...]) -> str:
+        rest = sep + text + sep
+        for word in sorted(of, key=len, reverse=True):
+            rest = rest.replace(sep + word + sep, sep)
+        return rest.strip()
+    return bool(text) and not left(yes + beside) and bool(left(beside))

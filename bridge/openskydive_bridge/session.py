@@ -49,7 +49,7 @@ RUNNING_REFUSAL = "Cloud voice is turned on before a task, not while one runs"
 # is the conversation preview and is none of them.
 EARS = ("qwen", "gemini", "openai", "openrouter")
 # The pause your hands made while voice held the task (you spoke, or said 停): yours, so voice cannot let it go.
-YOU_MOVED_WHILE_VOICE = "Paused: you used the mouse or keyboard while voice held the task. Press Resume"
+YOU_MOVED_WHILE_VOICE = "Paused: you used the mouse or keyboard while voice held the task. Say 继续 or press Resume"
 VOICE_STEER_WAIT_S = 3.0  # how long a spoken change waits for the app to send it on
 VOICE_ANSWER_WAIT_S = 2.0  # how long a spoken answer waits for the overlay to answer the question with it
 
@@ -237,7 +237,10 @@ class Session:
         except OSError as error:
             log.info("Stopped the task; the app could not be told (%s)", type(error).__name__)
         if self.live is not None:
-            await self.live.turn_off(why="bridge_closing")
+            try:
+                await self.live.turn_off(why="bridge_closing")
+            except OSError as error:
+                log.info("Turned cloud voice off; the app could not be told (%s)", type(error).__name__)
         if self._driver is not None:
             await self._driver.close()
 
@@ -489,7 +492,14 @@ class Session:
             return changed
 
         def resume() -> bool:
-            changed = self._arbiter.signal(voice_resume(), running=self._running())
+            if self._arbiter.holder == "user_input":
+                # Your hands' pause, gone on by your spoken words (the user's decision, 2026-12-21): as strong as
+                # Resume, with the touch that paused it forgiven and no grace after it (``resumed_by_voice``).
+                changed = self._arbiter.signal(resume_button(), running=self._running())
+                if changed and self._hands_off is not None:
+                    self._hands_off.resumed_by_voice()
+            else:
+                changed = self._arbiter.signal(voice_resume(), running=self._running())
             if changed and self._authorize is not None:
                 self._authorize.resumed()
             return changed
@@ -573,6 +583,9 @@ class Session:
             # user speaks is no pause: they may ask about it).
             may_show=self._may_show_task,
             paused=lambda: self._running() and self._arbiter.holder == VOICE,
+            paused_by_other=lambda: (self._running() and self._arbiter.paused
+                                     and self._arbiter.holder not in (*VOICE_HOLDS, "user_input")),
+            paused_by_hands=lambda: self._running() and self._arbiter.paused and self._arbiter.holder == "user_input",
             # With no task: only with its own switch, and never in Private mode or while one app is shared.
             may_show_idle=self._may_show_idle,
             screen_enabled=self._screen_enabled,
@@ -663,7 +676,7 @@ class Session:
             await asyncio.sleep(self._watch_every)
             self._hands_off.observe()  # busy or not: input that follows on from a start is traced through
             # Input while voice holds the task (the user speaking, or a spoken pause) turns that hold into your hands'
-            # pause, so nothing voice does can let the task go on under them.
+            # pause. Only a sentence begun after it (a spoken "继续" quoting the whole sentence) lets it go.
             free = (self._arbiter.free or self._arbiter.holder in VOICE_HOLDS) and not self._confirmations.waiting and not run.ended
             if free and self._hands_pause() and self._hands_off.user_active():
                 why = YOU_MOVED_WHILE_VOICE if self._arbiter.holder in VOICE_HOLDS else YOU_MOVED

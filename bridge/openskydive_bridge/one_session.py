@@ -42,7 +42,7 @@ from .brain_port import Reply
 from .early_speech import early_start
 from .live_brain import ACTIONS, BRAIN_PROMPT, BRAIN_TOOLS, FINISH, LISTEN, NOTE, PRESS, STEPS
 from .live_gemini import GeminiLive, Sentence
-from .live_port import INTENTS, ONE_HEARING, START_TASK, STEER, LiveEvent, OnEvent
+from .live_port import INTENT, INTENTS, ONE_HEARING, START_TASK, STEER, LiveEvent, OnEvent
 from .voice_numbers import needs_checking
 
 if TYPE_CHECKING:
@@ -311,7 +311,7 @@ class _Link:
     async def _brain_call(self, owed: _Owed, brain: SessionBrain, call: dict) -> None:
         if owed.over.is_set():  # the server may still cancel it: answered once the reply has ended
             owed.late.append((call["id"], call["name"]))
-        elif call["name"] in INTENTS:
+        elif call["name"] == INTENT or call["name"] in INTENTS:
             log.warning("Refused a %s call in a reply to the brain", call["name"])
             await self.answer(call["id"], call["name"], REFUSED)
         elif brain.takes(call):

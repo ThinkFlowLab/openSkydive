@@ -7,64 +7,25 @@ import pytest
 
 from openskydive_bridge.live_port import PAUSE, RESUME, STOP, LiveEvent
 from openskydive_bridge.live_voice import HELD_NOT_CAUGHT, NOT_CAUGHT
-from openskydive_bridge.local_words import near_a_hold, command_of, sounds_like_a_hold
+from openskydive_bridge.voice_decide import hold
 
-from .test_live_voice import App, Steerable, call, SLOW
+from .test_live_voice import App, Steerable, call, ear, SLOW
 
 
-@pytest.mark.parametrize("heard, command", [
-    ("停一下", PAUSE), ("听一下", PAUSE), ("停", PAUSE), ("请停一下", PAUSE), ("暂停", PAUSE), ("等等", PAUSE),
-    ("灯一下", PAUSE), ("停止", PAUSE), ("先停一下吧", PAUSE),
-    ("继续", RESUME), ("好的继续吧", RESUME), ("接着做", RESUME),
-    ("取消", STOP), ("不做了", STOP), ("停止任务", STOP),
-    ("STOP", PAUSE), ("Stop for a moment.", PAUSE), ("wait", PAUSE), ("hold on", PAUSE), ("okay, pause", PAUSE),
-    ("go on", RESUME), ("Continue.", RESUME), ("STOP THE TASK", STOP), ("STOP THE TAS", STOP), ("cancel", STOP),
-    # going on and cancelling are never matched by sound: a misheard one is no command
-    ("记许", None), ("继序", None), ("去消", None), ("continual", None),
-    # a command inside a longer sentence is no command
-    ("停车场在哪里", None), ("等一下换成第二个", None), ("继续往下滚动然后点下一页", None), ("帮我取消那封邮件的订阅", None),
-    ("暂停按钮在哪里", None), ("Pause the video on YouTube.", None), ("Continue reading the article.", None),
-    ("Stop by the store and buy some milk.", None), ("Cancel my newsletter subscription.", None),
-    ("轻一点", None), ("嗯", None), ("", None), ("OK", None), ("停 the video", None),
+# RFC v2 (the user's decision, 2026-12-21): the one word table left, HOLD, for a hard pause at once. Seven words, a
+# short sentence (at most four syllables); no sound-alikes, no politeness lists. Everything else is the ear's.
+@pytest.mark.parametrize("heard, held", [
+    ("停", True), ("停一下", True), ("请停一下", True), ("先停一下吧", False), ("暂停", True), ("等一下", True),
+    ("stop", True), ("STOP", True), ("Stop for a moment.", True), ("wait", True), ("hold on", True),
+    ("okay, pause", True),
+    # longer than a command: a sentence, the ear's
+    ("停车场在哪里", False), ("等一下换成第二个", False), ("暂停按钮在哪里", False), ("Stop by the store and buy milk", False),
+    # no holding word: the ear's (a misheard one is caught by the soft hold and the default pause)
+    ("听一下", False), ("轻一点", False), ("继续", False), ("取消", False), ("不做了", False), ("go on", False),
+    ("cancel", False), ("嗯", False), ("", False), ("OK", False), ("waiting", False),
 ])
-def test_command_of(heard, command):
-    assert command_of(heard) == command
-
-
-@pytest.mark.parametrize("heard, maybe", [
-    ("", True), ("轻一点", True), ("听一下", True), ("等一下换成第二个", True), ("停车场在哪里", True),
-    ("stop, I mean the other one", True), ("OK", True), ("评了一下", True), ("顶一下", True),
-    # Being short is no hold (audit V6, 2026-12-21): only a holding word's sound or a near miss of one.
-    ("DON DON", True), ("嗯", False), ("打开设置", False), ("算九加一", False), ("保存", False), ("谢谢你", False),
-    ("打开设置把亮度调低一点", False), ("Open the calculator and work out twelve times seven", False),
-    ("Actually use my work email address instead", False),
-])
-def test_sounds_like_a_hold(heard, maybe):
-    assert sounds_like_a_hold(heard) is maybe
-
-
-# A short question is no misheard holding word: "做到哪了？" (4 characters) kept a task paused until "continue"
-# (package H, 2026-12-21). A short sentence with a holding sound in it still holds, question or not.
-@pytest.mark.parametrize("heard", ["做到哪了？", "做到哪了", "好了吗", "在干嘛呢", "几点了", "什么情况", "怎么样了",
-                                   "how far along"])
-def test_a_short_question_is_no_hold(heard):
-    assert sounds_like_a_hold(heard) is False
-
-
-# One hold rule (v6.2, after #266): a holding sound, a near miss of one, or nothing heard holds; shortness alone does not.
-@pytest.mark.parametrize("heard", ["停", "等等", "等一下", "停一下", "暂停", "wait", "stop", "hold on", "停吗？", "等？",
-                                   "等吗？", "wait?", "stop now?", "评了一下", "停车场在哪里",
-                                   # near misses of holding words (#266 review): "wait" as "what", "停停" as "done done"
-                                   "what", "when", "what now", "hey what", "done done", "DONE DONE", "done"])
-def test_a_short_hold_still_holds(heard):
-    assert sounds_like_a_hold(heard) is True
-
-
-# Short, but no holding sound and no near miss of one: let go (v6.2: "嗯" lets go; a refused command stays refused).
-@pytest.mark.parametrize("heard", ["嗯", "嗯？", "等多少", "is it", "did it", "have a", "Done yet?",
-                                   "What's happening?", "么", "呢", "吗", "嘛", "那么", "什么", "你呢", "是吗", "对吗"])
-def test_a_short_sentence_alone_does_not_hold(heard):
-    assert sounds_like_a_hold(heard) is False
+def test_hold_is_the_one_word_table(heard, held):
+    assert hold(heard) is held
 
 
 class FakeSpotter:
@@ -99,51 +60,41 @@ def to_model(app):
 
 
 async def test_a_short_stop_is_done_here_and_no_model_hears_it():
-    app = App(spotter=FakeSpotter("听一下"))
+    app = App(spotter=FakeSpotter("停一下"))
     await app.voice_on()
     await app.start()
     await spoken(app)
     assert app.session._arbiter.holder == "voice"  # the spoken pause, not the speaking hold
     assert to_model(app) == []
-    assert app.of("voice_intent")[-1].fields == {"intent": PAUSE, "text": "", "heard": "听一下", "done": True, "note": ""}
+    assert app.of("voice_intent")[-1].fields == {"intent": PAUSE, "text": "", "heard": "停一下", "done": True, "note": ""}
     await asyncio.sleep(0.01)
     assert app.session._arbiter.paused
     await app.session.close()
 
 
-async def test_a_short_go_on_after_a_voice_pause_is_done_here():
-    # B1 on Linux, 2026-12-21: left to the model, "好了，继续吧" got a spoken answer and no resume (300 s held).
+async def test_a_short_go_on_after_a_voice_pause_is_the_ears():
+    # RFC v2 (the user's decision, 2026-12-21): going on is decided by the ear only, never by this machine's words.
     app = App(spotter=FakeSpotter("停一下"))
     await app.voice_on()
     await app.start()
     await spoken(app)
     app.live._spotter.final = app.live._spotter.partial = "好的继续吧"
     await spoken(app)
-    assert not app.session._arbiter.paused  # the user's exact words decided it, no model asked
-    assert to_model(app) == []
+    assert app.session._arbiter.holder == "voice"
+    assert ("speech_end",) in to_model(app)  # the ear gets the sentence
     await app.session.close()
 
 
-async def test_a_go_on_while_only_speaking_holds_lets_go_here_and_never_reaches_the_model():
-    # v7 Gemini run (2026-12-21): "继续" under the speaking hold was no resume, went to the model, got no reply and
-    # left the task fully paused. It is over here: the soft hold lets go, nothing is sent.
-    app = App(spotter=FakeSpotter("继续"))
-    await app.voice_on()
-    await app.start()
-    await spoken(app)
-    assert ("speech_end",) not in to_model(app)
-    assert app.session._running() and not app.session._arbiter.paused
-    await app.session.close()
-
-
-@pytest.mark.parametrize("said", ["嗯", "嗯嗯", "好的", "哦哦"])  # backchannels (voice_overlap._ACK; "我知道了" has 知 for 止: held); a bare "好" is no backchannel (a yes)
-async def test_a_backchannel_while_only_speaking_holds_lets_go_here(said):
-    # v7 Gemini run: "嗯" handed over held the task until the model's reply, which another sentence then spoke over.
+@pytest.mark.parametrize("said", ["嗯", "嗯嗯", "好的", "继续"])
+async def test_a_backchannel_or_a_go_on_under_the_speaking_hold_is_the_ears(said):
+    # RFC v2: no word list reads "嗯" or "继续" here; the ear's ack (or resume) lets the speaking hold go.
     app = App(spotter=FakeSpotter(said))
     await app.voice_on()
     await app.start()
     await spoken(app)
-    assert ("speech_end",) not in to_model(app)
+    assert ("speech_end",) in to_model(app)
+    kind = "resume" if said == "继续" else "ack"
+    await app.backend.says(LiveEvent("heard", text=said), ear(kind, said), LiveEvent("turn_done"))
     assert app.session._running() and not app.session._arbiter.paused
     await app.session.close()
 
@@ -158,16 +109,15 @@ async def test_a_backchannel_with_a_holding_sound_still_holds():
     await app.session.close()
 
 
-async def test_a_local_cancel_holds_at_once_and_the_cloud_transcript_stops_the_task():
-    # A stop cannot be undone: this machine's recognizer alone only holds; the transcript of the same sentence stops.
+async def test_a_cancel_is_the_ears_and_a_pause():
+    # RFC v2: "取消" is no HOLD word: the ear's stop pauses the task (a stop is a pause); nothing ends it here.
     app = App(spotter=FakeSpotter("取消"))
     await app.voice_on()
     await app.start()
     await spoken(app)
-    assert app.session._running() and app.session._arbiter.holder == "voice"  # held at once, not stopped
-    assert ("speech_end",) in to_model(app)  # the sentence goes on to be confirmed
-    await app.backend.says(LiveEvent("heard", text="取消"), LiveEvent("turn_done"))
-    assert not app.session._running()
+    assert ("speech_end",) in to_model(app)
+    await app.backend.says(LiveEvent("heard", text="取消"), ear("stop", "取消"), LiveEvent("turn_done"))
+    assert app.session._running() and app.session._arbiter.holder == "voice"
     await app.session.close()
 
 
@@ -222,11 +172,9 @@ async def test_a_missed_stop_keeps_the_task_paused_when_the_model_does_nothing()
     await app.voice_on()
     await app.start()
     await spoken(app)
-    await app.backend.says(LiveEvent("heard", text="轻一点"), call("steer", text="轻一点"), LiveEvent("turn_done"))
+    await app.backend.says(LiveEvent("heard", text="轻一点"), ear("unclear", "轻一点"), LiveEvent("turn_done"))
     assert agent.steered == []
-    assert app.of("voice_intent")[-2].fields["note"] == NOT_CAUGHT
-    assert app.of("voice_intent")[-1].fields["note"] == HELD_NOT_CAUGHT
-    assert app.session._arbiter.holder == "voice"
+    assert app.session._arbiter.holder == "voice"  # the default pause (RFC v2)
     await asyncio.sleep(0.01)
     assert app.session._arbiter.paused
     await app.session.close()
@@ -324,30 +272,3 @@ async def test_a_command_told_here_is_not_in_what_a_later_connection_is_told():
     await app.session.close()
 
 
-@pytest.mark.parametrize("said", ["点一下", "看一下", "保存一下", "刷新一下", "确认一下", "截图一下", "确定", "清空", "静音",
-                                  "定位", "明天", "设定", "保存", "撤销", "save it", "下一步"])
-def test_a_real_short_command_is_no_near_miss_of_a_hold(said):
-    assert not near_a_hold(said) and not sounds_like_a_hold(said)
-
-
-@pytest.mark.parametrize("said", ["轻一点", "评了一下", "挺一点", "听一下", "等一些", "顶一下", "DON DON", "别弄", "贝动",
-                                  "少能", "招等", "慢走", "忙着", "赞成", "weight", "paws", "ting ting"])
-def test_a_near_miss_of_a_hold_is_one(said):
-    assert near_a_hold(said)
-
-
-# Real commands of two to four characters run: a near miss needs the whole utterance to sound like a hold phrase, not
-# one rhyming syllable and a shared "一下" ("登录一下", "订机票" were refused, 2026-12-21). (A sentence with "听" or "停"
-# in it may still keep a turn that did nothing held, ``sounds_like_a_hold``; it is not refused as a command.)
-@pytest.mark.parametrize("said", "登录一下 评论一下 登记一下 订机票 点一下 看一下 保存一下 刷新一下 确认一下 截图一下 确定 清空 静音 "
-                                 "定位 明天 设定 星期一 清理 打开 关闭 登录 评论 搜索 复制 粘贴 下载 上传 发送 退出 重启 截图 播放 "
-                                 "订票 听歌 开灯 关灯 刷新 返回 放大 缩小 运行 提交 新建文件 打开微信 登录邮箱 订个机票 评论一条 "
-                                 "听一首歌 请打开 定闹钟 听音乐 打印 静音一下 清空一下 登记 评分 订餐 停车场 平铺 应用 精简".split())
-def test_a_real_command_is_no_near_miss(said):
-    assert not near_a_hold(said)
-
-
-@pytest.mark.parametrize("said", "轻一点 评了一下 挺一点 听一下 等一些 顶一下 定一下 别弄 贝动 少能 招等 慢走 忙着 赞成 停 等吗 停吗 等等 "
-                                 "命令".split() + ["DON DON", "ting ting", "weight", "paws", "what", "done"])
-def test_a_near_miss_holds(said):
-    assert near_a_hold(said)

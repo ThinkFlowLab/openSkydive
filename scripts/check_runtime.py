@@ -17,7 +17,7 @@ if problem:
     sys.exit(problem)
 print(f"The agent runtime is ready: {sys.prefix}")
 # Cloud voice and the Qwen brain (the bridge's live and local-words extras), bundled on Windows and Apple silicon.
-VOICE_MODULES = ("websockets", "sherpa_onnx", "numpy", "certifi")
+VOICE_MODULES = ("websockets", "sherpa_onnx", "numpy", "certifi", "opencc")
 if sys.platform == "win32" or (sys.platform == "darwin" and platform.machine() == "arm64"):
     for name in VOICE_MODULES:
         try:
