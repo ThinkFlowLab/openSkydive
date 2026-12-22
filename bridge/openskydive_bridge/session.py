@@ -23,7 +23,7 @@ from .hands import READY_TIMEOUT as HANDS_TIMEOUT
 from .keys import READY_TIMEOUT
 from .protocol import Command, Event, StepAnswer
 from . import live_openai, voice_screen
-from .live_voice import PRIVATE_REFUSAL, LiveVoice, VoiceHands
+from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, LiveVoice, VoiceHands
 from .scope import OneApp, Scope
 from .hands_off import HandsOff
 from .task_outcome import TaskOutcome
@@ -173,6 +173,7 @@ class Session:
             "voice_pcm": self._voice_pcm,
             "voice_device_failed": self._device_failed,
             "voice_queue_cancel": self._voice_queue_cancel,
+            "voice_sound": self._voice_sound,
             "private_mode": self._private_mode,
         }
         # The overlay's switches for pictures to cloud voice (set_live_voice), off until it turns voice on with them.
@@ -209,6 +210,10 @@ class Session:
                 self._app_is_gone = True
                 log.warning("The app no longer reads the bridge (%s): stopping the task", type(error).__name__)
                 self._app_gone()
+                return
+            if event.type == "confirm" and self.live is not None:
+                read_out = SAY_QUESTION + ("" if self._voice_answers else ON_SCREEN)
+                self.live.say(read_out, self._asked[2], self._asked_for)
 
         return send
 
@@ -365,6 +370,10 @@ class Session:
         if self.live is not None:
             self.live.cancel_queue()
 
+    async def _voice_sound(self, command: Command) -> None:
+        if self.live is not None:
+            self.live.set_sound(command.on)
+
     async def _device_failed(self, command: Command) -> None:
         if self.live is not None and self.live.on:
             await self.live.turn_off(device_failure(command.fields.get("reason"), command.fields.get("denied")))
@@ -424,6 +433,7 @@ class Session:
         # Only the voices under the same rule (EARS) are told of the question and given the answer tool.
         self._voice_answers = self.live.provider in EARS and command.fields.get("voice_answers") is True
         self.live.answers = self._voice_answers
+        self.live.set_sound(command.fields.get("voice_sound") is not False)
         self.live.turn_on()
 
     def _voice_hands(self) -> VoiceHands:
@@ -660,6 +670,7 @@ class Session:
         if self._task_hands_off is not None:
             self._task_hands_off.started()
         self._run = run
+        self._asked_for = asked_for  # the user's own words: what is said about this task is in their language
         self._authorize = authorize
         said_before = self.live.held_at_start(asked_for) if self.live is not None else None  # as said, no preamble
         if said_before == "stop":  # the user cancelled this voice request before it began: it ends as it begins
@@ -721,6 +732,7 @@ class Session:
 
         watcher = asyncio.create_task(self._watch(run)) if self._task_hands_off and self._mode == "act" else None
         stopped = finished = False
+        result = ""  # of a task that ended by itself, for the voice to say
         try:
             summary = await agent.run(query, conversation_id, heard, authorize)
         except asyncio.CancelledError:
@@ -740,7 +752,7 @@ class Session:
             run.done(summary)
             if not stopped and not ended_before and run.ended and self._run is run:
                 self._last_request = asked_for  # ended by itself, with its answer
-                finished = True
+                finished, result = True, summary
         finally:
             authorize.ended(stopped)
             if watcher is not None:
@@ -748,3 +760,4 @@ class Session:
             if self.live is not None:
                 self.live.forget()  # what was said about this task is not told to a connection for the next
                 self.live.task_ended(finished)  # a request said while it ran starts now, or goes
+                self.live.say(SAY_RESULT, result, asked_for)
