@@ -192,7 +192,7 @@ async def test_task_state_is_sampled_for_each_reply_even_after_cancel():
 
 
 async def test_running_at_open_and_tools_before_audio(monkeypatch):
-    from openskydive_bridge.live_port import INSTRUCTIONS, TOOLS
+    from openskydive_bridge.live_port import INSTRUCTIONS, INTENT_TOOL
 
     class Peer(Sink):
         async def recv(self):
@@ -216,7 +216,7 @@ async def test_running_at_open_and_tools_before_audio(monkeypatch):
     monkeypatch.setattr(q, "_connect", connect)
     running = True
     q.bind_task_state(lambda: running)
-    await q.open(INSTRUCTIONS, TOOLS, peer.emit)
+    await q.open(INSTRUCTIONS, (INTENT_TOOL,), peer.emit)
     try:
         for i, running in enumerate((True, False, True)):
             await q.speech_start()
@@ -224,8 +224,12 @@ async def test_running_at_open_and_tools_before_audio(monkeypatch):
             assert peer.sent[-1]["type"] == "input_audio_buffer.append"
             update = next(m["session"] for m in reversed(peer.sent) if m["type"] == "session.update")
             names = {t["function"]["name"] for t in update["tools"]}
-            # While a task runs, a new request is start_task too: it waits for the task to end (user's decision, 2026-12-21).
-            assert names == ({"pause", "resume", "stop", "steer", "start_task"} if running else {"start_task"})
+            assert names == {"intent"}  # the one tool in every state; the state names the kinds that apply
+            # While a task runs, a new request is kind request too: it waits for the task to end (user's decision,
+            # 2026-12-21).
+            assert ("Kinds that apply now: request, change, stop, pause, resume, cancel_queued, question, chat, ack,"
+                    " unclear." if running else
+                    "Kinds that apply now: request, question, chat, ack, unclear.") in update["instructions"]
             assert update["instructions"].endswith("state: running" if running else "state: idle")
             await q.speech_end()
             await q.receive(dict(type="response.created", response=dict(id=str(i))))
@@ -620,10 +624,10 @@ async def test_a_task_voice_paused_is_told_so_and_continue_means_resume():
         update = next(m for m in reversed(sink.sent) if m["type"] == "session.update")
         rules = update["session"]["instructions"]
         names = {t["function"]["name"] for t in update["session"]["tools"]}
-        assert "resume" in names  # start_task too: a new request waits for the task to end
+        assert "resume" in names
         assert "file location" in rules and "name or spelling" in rules
         if held:
-            assert "state: paused" in rules and "call resume" in rules
+            assert "state: paused" in rules and "call intent with kind resume, with their words as evidence" in rules
         else:
             assert rules.endswith("state: running")
         await q.receive(dict(type="response.created", response=dict(id=str(n))))
@@ -636,11 +640,11 @@ def test_after_the_question_the_model_is_told_an_answer_is_the_change():
     asked = True
     q.bind_task_state(lambda: True, lambda: True, lambda: asked)
     rules = q._settings(q._state())["instructions"]
-    assert "state: paused" in rules and "call steer with their words" in rules
+    assert "state: paused" in rules and "call intent with kind change, with their words as evidence" in rules
     asked = False
     assert "which thing they meant" not in q._settings(q._state())["instructions"]
     q.bind_task_state(lambda: False, None, lambda: True)
-    assert "call start_task with their words" in q._settings(q._state())["instructions"]
+    assert "call intent with kind request, with their words as evidence" in q._settings(q._state())["instructions"]
 
 
 def test_every_task_state_tells_the_model_to_act_first_and_say_no_confirmation():
@@ -653,11 +657,11 @@ def test_every_task_state_tells_the_model_to_act_first_and_say_no_confirmation()
     for running, paused, asked in ((False, False, False), (True, False, False), (True, True, False), (True, True, True)):
         state.update(running=running, paused=paused, asked=asked)
         rules = q._settings(q._state())["instructions"]
-        assert "call the tool first" in rules and "no confirmation" in rules, (running, paused, asked)
+        assert "call intent first" in rules and "no confirmation" in rules, (running, paused, asked)
         if paused:
-            assert "call resume" in rules
+            assert "call intent with kind resume" in rules
         if asked:
-            assert "call steer with their words" in rules
+            assert "call intent with kind change, with their words as evidence" in rules
 
 
 @pytest.mark.parametrize("name", ["start_task", "resume"])
@@ -725,22 +729,24 @@ async def test_the_ears_resume_with_the_users_words_goes_on():
         await app.session.close()
 
 
-def test_the_answer_tool_and_its_rule_come_only_while_a_question_is_on_screen():
-    from openskydive_bridge.live_port import ANSWER_TOOL, TOOLS
+def test_the_answer_kind_and_its_rule_come_only_while_a_question_is_on_screen():
+    from openskydive_bridge.live_port import INTENT_TOOL
     q, _ = backend()
-    q._instructions, q._tools = "Original rules.", (*TOOLS, ANSWER_TOOL)
+    q._instructions, q._tools = "Original rules.", (INTENT_TOOL,)
     q.bind_task_state(lambda: True, lambda: False)
     asked = None
     q.bind_question(lambda: asked)
     settings = q._settings(q._state())
-    assert "answer" not in {t["function"]["name"] for t in settings["tools"]}
+    assert {t["function"]["name"] for t in settings["tools"]} == {"intent"}
+    assert "answer," not in settings["instructions"].split("Kinds that apply now: ")[1]
     assert "allow its next step" not in settings["instructions"]
     asked = ("c1", "")
     settings = q._settings(q._state())
-    assert "answer" in {t["function"]["name"] for t in settings["tools"]}
-    assert "allow its next step" in settings["instructions"] and "allow false" in settings["instructions"]
+    assert "request, change, answer, stop" in settings["instructions"].split("Kinds that apply now: ")[1]
+    assert "allow its next step" in settings["instructions"] and "kind answer with answer deny" in settings["instructions"]
+    assert "evidence is the user's whole answer" in settings["instructions"]
     q.bind_task_state(lambda: False)  # no task, no question to answer
-    assert "answer" not in {t["function"]["name"] for t in q._settings(q._state())["tools"]}
+    assert "answer," not in q._settings(q._state())["instructions"].split("Kinds that apply now: ")[1]
 
 
 async def test_the_question_words_are_told_once_as_status_before_a_sentence():

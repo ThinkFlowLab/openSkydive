@@ -136,7 +136,8 @@ MAX_SPEECH_S = 30.0  # a sentence longer than this ends here, held, so a loud ro
 CLARIFY_ZH = "你指的是哪一个？说说它的名字、颜色或位置。"
 CLARIFY_EN = "Which one do you mean? Say its name, colour or where it is."
 CLARIFY = ("not done: it does not say which one, and the task is paused. Ask the user aloud, in one short sentence: "
-           "{question} Then, if the user says which one, call steer with their words; if they say to go on, call resume.")
+           "{question} Then, if the user says which one, call intent with kind change and their words as evidence; if they "
+           "say to go on, call intent with kind resume.")
 CLARIFY_HELD = "Asked which one you mean: paused. Say which, then say continue"
 DROPPED_NOT_SPOKEN = "not in reply to the user speaking"
 ONE_CALL = "one call per sentence"

@@ -8,7 +8,7 @@ import pytest
 
 from openskydive_bridge import live_gemini
 from openskydive_bridge.live_gemini import GeminiLive
-from openskydive_bridge.live_port import ANSWER_TOOL, INSTRUCTIONS, TOOLS, LiveEvent
+from openskydive_bridge.live_port import INSTRUCTIONS, INTENT_TOOL, TOOLS, LiveEvent
 
 
 class Sink:
@@ -195,15 +195,18 @@ async def test_the_task_state_picks_tools_and_rules_before_a_sentence():
     assert [list(m) for m in sink.sent] == [["realtimeInput"]]
 
 
-async def test_idle_has_no_control_tools_and_a_question_on_screen_gives_answer():
+async def test_idle_has_no_control_kinds_and_a_question_on_screen_gives_answer():
     g, sink = backend(running=lambda: False)
+    g._tools = (INTENT_TOOL,)
     told, tools = g._rules(g._state())
-    assert [t["name"] for t in tools] == ["start_task"]
+    assert [t["name"] for t in tools] == ["intent"]
+    assert "Kinds that apply now: request, question, chat, ack, unclear." in told
     g2, _ = backend(running=lambda: True)
-    g2._tools = (*TOOLS, ANSWER_TOOL)
+    g2._tools = (INTENT_TOOL,)
     g2.bind_question(lambda: ("q1", "Allow deleting the file?"))
     told, tools = g2._rules(g2._state())
-    assert "answer" in [t["name"] for t in tools] and "allow true" in told
+    assert [t["name"] for t in tools] == ["intent"] and "kind answer with answer allow" in told
+    assert "request, change, answer, stop" in told
 
 
 async def test_text_to_read_out_is_sent_as_a_turn_of_its_own_and_its_reply_is_played():
