@@ -1,5 +1,5 @@
-"""Opening the app a spoken request asks for before the brain's first call (open_first.py), behind
-OPENSKYDIVE_OPEN_FIRST: the ear names the app, the bridge finds it among the closed apps the driver lists, opens and
+"""Opening the app a spoken request asks for before the brain's first call (open_first.py), on unless
+OPENSKYDIVE_OPEN_FIRST=0: the ear names the app, the bridge finds it among the closed apps the driver lists, opens and
 reads it through the model's own checks, and tells the model truthfully that it did."""
 
 import json
@@ -12,7 +12,8 @@ from openskydive_bridge.open_first import (CLOSED_MARK, ONLY_OPEN, OPEN_APP, OPE
 from openskydive_bridge.preamble import with_preamble
 from openskydive_bridge.restart import with_apps
 
-ON = {SWITCH: "1"}
+ON = {}  # on by default
+OFF = {SWITCH: "0"}
 RUNNING = "'Notes' 1 window(s)\n'Terminal' 1 window(s)"
 CLOSED = ("'计算器' 0 window(s), also 'Calculator'\n'科学计算器' 0 window(s)\n'日历' 0 window(s), also 'Calendar'\n"
           "'Google Chrome' 0 window(s)\n'Google Chrome for Testing' 0 window(s)\n'openSkydive Helper' 0 window(s)")
@@ -23,8 +24,9 @@ def act(text):
     return with_preamble("act", text, text)
 
 
-def test_the_switch_is_off_unless_set_to_1():
-    assert not enabled({}) and not enabled({SWITCH: "0"}) and not enabled({SWITCH: "yes"})
+def test_the_switch_is_on_unless_set_to_0():
+    assert enabled({}) and enabled({SWITCH: "1"}) and enabled({SWITCH: ""})
+    assert not enabled({SWITCH: "0"}) and not enabled({SWITCH: " 0 "})
     assert enabled(ON) and enabled({SWITCH: " 1 "})
 
 
@@ -191,7 +193,7 @@ async def test_open_only_that_failed_goes_to_the_brain_with_the_failure():
 
 
 async def test_nothing_is_opened_with_the_switch_off_with_no_hint_or_when_refused():
-    for env, hinted, refuse in ((({}), True, None), (ON, False, None), (ON, True, "Not run: Private mode")):
+    for env, hinted, refuse in (((OFF), True, None), (ON, False, None), (ON, True, "Not run: Private mode")):
         toolkit, sent, asked, hints = Toolkit(), [], [], Hints()
         if hinted:
             hints.remember("打开计算器", "计算器", True)
@@ -199,7 +201,7 @@ async def test_nothing_is_opened_with_the_switch_off_with_no_hint_or_when_refuse
         await agent.run(act("打开计算器"), "c", lambda kind, data: None, authorizing(asked, refuse, words="打开计算器"))
         assert toolkit.calls == [] and sent and agent.given is None
         # The closed apps are listed only when a hint may open one.
-        assert any(CLOSED_MARK in code for code in toolkit.listed) == (env == ON and hinted)
+        assert any(CLOSED_MARK in code for code in toolkit.listed) == (env is ON and hinted)
 
 
 async def test_an_app_already_running_is_read_as_today_not_opened():
@@ -407,3 +409,87 @@ async def test_a_follow_up_gets_no_element_numbers_from_the_open_and_none_after_
     agent.given = None
     await agent.run(act("再算 3+5"), "d", lambda kind, data: None, authorizing([], words="再算 3+5"))
     assert agent.given is None  # too long ago: nothing carried
+
+
+# --- On by default: the same checks as the model's own calls, and today's path whenever it cannot open ------------
+
+
+def gated(scope, asked=None):
+    """The run's authorize, judged by the real gate in Act mode as Authorizer does: ``may_look`` for the bridge's own
+    listing, the call itself for the open (Private mode's scope refuses what reaches past the shared app)."""
+    from openskydive_bridge.gate import Decision, Gate, OutOfScope
+
+    gate = Gate("act", scope)
+
+    def judged(title, code):
+        decision = gate.check(title, code)
+        if isinstance(decision, OutOfScope):
+            return decision.note
+        return None if decision is Decision.ALLOW else "Not run"
+
+    async def authorize(title, code):
+        if asked is not None:
+            asked.append((title, code))
+        return judged(title, code)
+
+    async def may_look(code):
+        return judged("", code)
+
+    authorize.may_look, authorize.acts_on_apps = may_look, True
+    return authorize
+
+
+def test_private_mode_s_gate_refuses_the_closed_app_listing_and_an_open_outside_the_shared_app():
+    from openskydive_bridge.gate import Gate, OutOfScope
+    from openskydive_bridge.open_first import with_closed
+    from openskydive_bridge.restart import OPENING_LIST
+    from openskydive_bridge.scope import OneApp
+
+    gate = Gate("act", OneApp("Notes"))
+    assert isinstance(gate.check("", with_closed(OPENING_LIST)), OutOfScope)
+    assert isinstance(gate.check("Open 计算器", look_code("计算器")), OutOfScope)
+
+
+async def test_private_mode_opens_no_app_outside_the_shared_one_with_the_default_on():
+    from openskydive_bridge.scope import OneApp
+
+    toolkit, sent, asked, hints = Toolkit(), [], [], Hints()
+    hints.remember("打开计算器，算 12*7", "计算器", False)
+    agent = agent_with(toolkit, sent, env={}, hints=hints)
+    authorize = gated(OneApp("Notes"), asked)
+    authorize.asked_for = "打开计算器，算 12*7"
+    await agent.run(act("打开计算器，算 12*7"), "c", lambda kind, data: None, authorize)
+    assert toolkit.calls == [] and asked == [] and toolkit.listed == []  # nothing listed, opened or asked about
+    assert sent == [act("打开计算器，算 12*7")] and agent.given is None  # the brain, as today
+
+
+async def test_with_the_default_on_an_open_is_asked_about_as_the_model_s_own_call_and_a_no_opens_nothing():
+    from openskydive_bridge.scope import EveryApp
+
+    toolkit, sent, asked, hints = Toolkit(), [], [], Hints()
+    hints.remember("打开计算器，算 12*7", "计算器", False)
+    agent = agent_with(toolkit, sent, env={}, hints=hints)
+    authorize = gated(EveryApp(), asked)
+    authorize.asked_for = "打开计算器，算 12*7"
+    await agent.run(act("打开计算器，算 12*7"), "c", lambda kind, data: None, authorize)
+    assert asked == [("Open 计算器", look_code("计算器"))] and toolkit.calls  # the gate saw it and let it run
+    for refusal in ("Not run: the user said no", "Paused", "Stopped"):  # a no, a pause, a stop: nothing opens
+        toolkit, sent, hints = Toolkit(), [], Hints()
+        hints.remember("打开计算器", "计算器", True)
+        agent = agent_with(toolkit, sent, env={}, hints=hints)
+        await agent.run(act("打开计算器"), "c", lambda kind, data: None,
+                        authorizing([], refusal, words="打开计算器"))
+        assert toolkit.calls == [] and sent  # the brain gets the task, as today
+
+
+async def test_with_the_default_on_today_s_path_runs_when_the_ear_names_no_app_two_apps_or_a_running_one():
+    for ear, words in ((None, "打开计算器"), ("Chrome", "打开Chrome"), ("Notes", "In Notes, add a line")):
+        toolkit, sent, asked, hints = Toolkit(read="Tree: full\n0 text area"), [], [], Hints()
+        if ear is not None:
+            hints.remember(words, ear, True)
+        agent = agent_with(toolkit, sent, env={}, hints=hints)
+        await agent.run(act(words), "c", lambda kind, data: None, authorizing(asked, words=words))
+        assert sent  # the brain gets the task
+        assert all(not title.startswith("Open ") for title, _ in asked)  # nothing opened
+        if ear == "Notes":  # running: the first look reads it, as with the switch off
+            assert asked == [("Read Notes", look_code("Notes"))]

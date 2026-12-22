@@ -1,4 +1,4 @@
-"""Open the app a spoken request asks for before the brain's first call (off unless OPENSKYDIVE_OPEN_FIRST=1).
+"""Open the app a spoken request asks for before the brain's first call (on unless OPENSKYDIVE_OPEN_FIRST=0).
 
 For "打开计算器，算 12*7" with Calculator closed the brain spent its first call (about 1.6 s on the Mac) only on
 reading Calculator, which opens it. With the switch on:
@@ -70,7 +70,8 @@ OPENED_NOTE = ("\n(openSkydive made this call before your first turn, not you: t
 
 
 def enabled(env) -> bool:
-    return (env.get(SWITCH) or "").strip() == "1"
+    """On unless OPENSKYDIVE_OPEN_FIRST is 0."""
+    return (env.get(SWITCH) or "").strip() != "0"
 
 
 CARRY_S = 300.0  # a follow-up after this long is a new start: the open is not carried to it

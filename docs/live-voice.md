@@ -138,6 +138,14 @@ Every change to cloud voice is checked against this rule.
 - **The rest of a request joins it.** A sentence begun within 1.5 s of the end of a request the ear heard cut off
   (`complete: false`), while that request waits, is starting or has just begun, goes with it as one request in your
   words.
+- **A spoken request in Act mode may open the app it names before the agent's first model call** (macOS). The ear's
+  `intent` for a request can also name an app to open and say whether opening it is the whole request. The bridge
+  opens it only when your words name that app by its whole name, it is closed, it is known by its system identity,
+  and no window app runs without one; then it opens and reads it through the same checks as the agent's own calls
+  (asking first, pause and stop, Private mode, which refuses any app but the shared one). "Open Calculator" alone then
+  ends with "Opened Calculator." and no model call; a follow-up is told what was done. With no app named, a name two
+  apps share, or an app already running, the task goes to the agent as before. A task that started on your first
+  words (early start) opens nothing this way. Set `OPENSKYDIVE_OPEN_FIRST=0` where the bridge starts to turn it off.
 
 ## GPT-Live-1.2 preview
 
@@ -476,6 +484,11 @@ the next one starts from a summary kept on this machine. Measured on 2026-12-18:
   reference; replies play there through WASAPI. CI and the test VM have no audio hardware: they compile it and run it
   with `OPENSKYDIVE_VOICE_WAV` (a recording in place of the microphone, development only).
 
+- **The cloud model may name an app you did not ask to open.** With synthesized voices, 4 of 68 sentences that
+  asked for no app opened one (such as "别打开计算器", heard as "计算器"), and 2 of those 4 ended as "Opened …"
+  without the agent seeing the request. It only opens a closed app; it types and clicks nothing. Not measured with
+  people's voices. `OPENSKYDIVE_OPEN_FIRST=0` turns it off. Linux and Windows drivers do not report what it needs (a
+  running app's identity, installed apps), so there nothing opens this way.
 - **Short commands by the cloud model are misheard.** On 2026-12-18 a synthetic "停一下" was heard as "轻一点" 3 times
   in 4. With the local model, short commands no longer go to it; the local recognizer misses some single words too
   (it writes nothing for a lone "停" from some synthetic voices), and then the hands stay held. Tested on synthetic
