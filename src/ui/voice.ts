@@ -31,9 +31,6 @@ export interface VoiceInfo {
 export const VOICE_UNAVAILABLE = "Voice is not available here";
 const NOT_STARTED = "Dictation did not start. Turn the mic off and on to try again. You can type instead.";
 
-/** GPT-Live is conversation only. Stop local task dictation as soon as the user requests it. */
-export const blocksDictation = (voice: OverlayState["liveVoice"]): boolean => voice.on || voice.opening === "gpt-live";
-
 export interface VoiceSink {
   heard(text: string): void;
   submit(text: string): void;
@@ -83,7 +80,7 @@ export class VoiceLink {
   }
 
   update(state: OverlayState): void {
-    const wanted = !blocksDictation(state.liveVoice) && this.source.available && takesDictation(state);
+    const wanted = this.source.available && takesDictation(state);
     if (wanted === (this.session !== null)) return;
     // A final result can arrive after stop(), even after cancelling the preview restarted dictation.
     const session = wanted ? Symbol() : null;

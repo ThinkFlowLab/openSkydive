@@ -4,6 +4,7 @@ import { elapsed, stepMeta } from "../core/format";
 import {
   asksWithPicture,
   awaitsInvite,
+  blocksDictation,
   canAllow,
   partsToSee,
   type AskPart,
@@ -21,7 +22,7 @@ import type { Intent } from "../core/intent";
 import { isPreviewDataUrl, isVoiceEar, type OverlayMode } from "../core/protocol";
 import { micIntent } from "../core/shortcutRouter";
 import { NO_KEY_LABELS, type KeyLabels } from "../core/shortcuts";
-import { blocksDictation, VOICE_UNAVAILABLE, type VoiceInfo } from "./voice";
+import { VOICE_UNAVAILABLE, type VoiceInfo } from "./voice";
 
 export type { Intent };
 
@@ -756,6 +757,15 @@ function dictationLine(state: OverlayState, voice: VoiceInfo, labels: KeyLabels)
   return `Listening${state.task === null ? "" : " for a follow-up"} with ${name}.`;
 }
 
+/**
+ * Listening that stopped on its own says why, where the person is looking; so does a spoken task held back because it
+ * is short. Otherwise the line says who listens, and so it does once a click on the mic would start dictation again.
+ */
+function voiceLine(state: OverlayState, voice: VoiceInfo, labels: KeyLabels): string {
+  const line = dictationLine(state, voice, labels);
+  return awaitsInvite(state) && line !== "" ? line : (voice.stopped ?? voice.held ?? line);
+}
+
 interface StepLine {
   title: string;
   dry: boolean;
@@ -1103,9 +1113,7 @@ class Panel {
     setText(this.run, steers ? "Change" : "Run");
     this.updateMic(state, cloud);
     this.updateCloudVoice(state);
-    // Listening that stopped on its own says why, where the person is looking; so does a spoken task held back
-    // because it is short. Otherwise the line says who listens.
-    const note = this.voice.stopped ?? this.voice.held ?? dictationLine(state, this.voice, labels);
+    const note = voiceLine(state, this.voice, labels);
     setText(this.voiceNote, note);
     setShown(this.voiceNote, takes && note !== "");
     for (const [mode, button] of this.modes) setAttr(button, "aria-pressed", String(mode === state.mode));
@@ -1120,7 +1128,7 @@ class Panel {
   }
 
   private dictates(state: OverlayState): boolean {
-    return this.voice.available && !this.voice.stopped && !blocksDictation(state.liveVoice) && takesDictation(state);
+    return this.voice.available && !this.voice.stopped && takesDictation(state);
   }
 
   /** The mic is lit only while dictation listens. */

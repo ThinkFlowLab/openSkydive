@@ -30,12 +30,12 @@ function call(shell: Invoker, effect: WindowEffect): void {
 }
 
 /**
- * The state as the other windows (the screen ink, the mascot) get it: without a question's picture or the text
- * read from the person's window, which only the bar shows.
+ * The state as the other windows (the screen ink, the mascot) get it: without the words in the input, a
+ * question's picture or the text read from the person's window, which only the bar shows.
  */
 export function forwardedState(state: OverlayState): OverlayState {
-  if (state.confirm === null) return state;
-  return { ...state, confirm: { ...state.confirm, preview: null, screenText: [] } };
+  const confirm = state.confirm && { ...state.confirm, preview: null, screenText: [] };
+  return { ...state, draft: "", confirm };
 }
 
 const sameMarks = (a: Marks | null, b: Marks): boolean => a !== null && a.ring === b.ring && a.ink === b.ink;

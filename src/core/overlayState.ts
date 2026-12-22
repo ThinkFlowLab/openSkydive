@@ -342,17 +342,23 @@ export const takesRequest = (phase: Phase): boolean => TAKES_REQUEST.includes(ph
 /** Whether a click on the mic, or its key, starts dictation: the mic is on, but a task ended since the last opening. */
 export const awaitsInvite = (state: OverlayState): boolean => takesRequest(state.phase) && state.micOn && !state.invited;
 
+/** GPT-Live is conversation only. Stop local task dictation as soon as the user requests it. */
+export const blocksDictation = (voice: LiveVoice): boolean => voice.on || voice.opening === "gpt-live";
+
 /** Whether dictated words are taken. Never because a task ended: talk in the room would then start another. */
 export const takesDictation = (state: OverlayState): boolean =>
-  takesRequest(state.phase) && state.micOn && state.invited && !state.typed;
+  takesRequest(state.phase) && state.micOn && state.invited && !state.typed && !blocksDictation(state.liveVoice);
 
 /** Words that went out leave the input; others the person typed stay in it. */
 const sentDraft = (state: OverlayState, text: string): Pick<OverlayState, "draft" | "typed"> =>
   state.typed && state.draft.trim() !== text ? { draft: state.draft, typed: true } : { draft: "", typed: false };
 
+/** Words as the input shows them: it has no lines. */
+const oneLine = (text: string): string => text.replace(/\s*[\r\n]+\s*/g, " ");
+
 /** Puts words back in the input, after any typed since. */
 const giveBack = (state: OverlayState, text: string): Pick<OverlayState, "draft" | "typed"> =>
-  ({ draft: state.draft === "" ? text : `${state.draft} ${text}`, typed: true });
+  ({ draft: oneLine(state.draft === "" ? text : `${state.draft} ${text}`), typed: true });
 
 function submit(state: OverlayState, action: Extract<UiAction, { type: "ui/submit" }>): OverlayState {
   const text = action.text.trim();
@@ -491,7 +497,8 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
     case "ui/close":
       if (state.phase === "prompt") return toIdle(state);
       if (state.phase === "idle" || (state.view === "pill" && !state.focused)) return state;
-      return { ...keepChosenView(state), view: "pill", focused: false, invited: false };
+      // Words heard so far go, as in a closed prompt.
+      return { ...keepChosenView(state), view: "pill", focused: false, invited: false, draft: takesDictation(state) ? "" : state.draft };
     case "ui/setPreferences":
       // Cloud voice stays as the bridge says it is: the controller asks it off for Private mode, and the line and badge
       // go off when the bridge says it is off, never before.
@@ -499,9 +506,9 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
         { ...state.liveVoice, listening: false, note: "" } };
     case "ui/draft":
       // The prompt, or a finished task's box, where words run as its follow-up.
-      return takesRequest(state.phase) ? { ...state, draft: action.text, typed: false } : state;
+      return takesRequest(state.phase) ? { ...state, draft: oneLine(action.text), typed: false } : state;
     case "ui/typed":
-      return { ...state, draft: action.text, typed: action.text !== "" };
+      return { ...state, draft: action.text, typed: action.text.trim() !== "" };
     case "ui/submit":
       return submit(state, action);
     case "ui/steer":
