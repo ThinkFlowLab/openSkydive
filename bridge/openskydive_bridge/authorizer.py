@@ -470,6 +470,11 @@ class Authorizer:
             return None
         if self.outcome and (why := self.outcome.refusal(code, self._labels.of(code), title)):
             return why
+        if self.outcome and self.outcome.overwrite:
+            always_ask = True
+            destination = self.save.path if self.save else self.outcome.shared_app or ""
+            title = (f"覆盖已有内容 {destination}" if self.outcome.chinese else
+                     f"Overwrite existing content {destination}").strip()
         if self.save and (why := self.save.refusal(code)):
             return why
         bridge_only = bridge_only_note(code) if repeat is None else None

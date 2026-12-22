@@ -8,30 +8,40 @@ import re
 from collections.abc import Iterator
 
 PLAIN_FAILURE = "The agent stopped unexpectedly"
+CONTEXT_FULL = ("The task's conversation grew longer than the model can read at once. Start a new task for the rest, or "
+                "choose a model with a larger context window in Settings → Models.")
 _ADDRESS = re.compile(r"https?://\S+?(?=[\s,;)]|$)")
 _HTTP_413 = re.compile(
     r"""\b(?:HTTP(?:/\d(?:\.\d)?)?|status(?:[ _]code)?|error code|client error)\s*[:=]?\s*['"]?413\b"""
     r"|\b413\s+(?:(?:payload|content|request(?: entity)?) too large|client error)\b", re.I,
 )
 
+
+def _status(code: int) -> str:
+    """The code as a number of its own: not the end of "140,429 tokens" or of a request id."""
+    return rf"(?<![\w,]){code}(?![\d,]*\d)\b"
+
+
 # (pattern, reason). The first match in any message of the chain wins.
 _KNOWN = (
     (
-        re.compile(r"\b402\b|more credits|insufficient (credits|funds|balance)|payment required", re.I),
+        re.compile(_status(402) + r"|more credits|insufficient (credits|funds|balance)|payment required", re.I),
         "Your model account is out of credits.",
     ),
     (
-        re.compile(r"\b401\b|no auth credentials|user not found|invalid.{0,20}api key|incorrect api key|unauthori[sz]ed", re.I),
+        re.compile(_status(401) + r"|no auth credentials|user not found|invalid.{0,20}api key|incorrect api key|unauthori[sz]ed", re.I),
         "The model key was refused. Paste a new one from the menu bar: Permissions and key…",
     ),
-    (re.compile(r"\b429\b|rate.?limit", re.I), "The model is busy right now. Try again in a moment."),
+    (re.compile(_status(429) + r"|rate.?limit|too many tokens.{0,40}(wait|per (minute|hour|day))", re.I), "The model is busy right now. Try again in a moment."),
     # The conversation outgrew the model's window (docs/jiuwen-agent.md): providers say it in their own words, often
-    # inside a plain "400 Bad Request" whose text is only the URL. The phrases are openJiuwen's own overflow test's.
+    # inside a plain "400 Bad Request" whose text is only the URL. The phrases are openJiuwen's own overflow test's and a
+    # few more. HintRail shortens the conversation for them, so none may fit an error that this does not help.
     (
-        re.compile(r"context.?length|maximum context|context.?window|context limit|prompt (is )?too long|"
-                   r"input (is )?too long|too many tokens|range of input length", re.I),
-        "The task's conversation grew longer than the model can read at once. Start a new task for the rest, or "
-        "choose a model with a larger context window in Settings → Models.",
+        re.compile(r"context.?(length|window)|context (size|limit)|maximum (context|prompt length)|"
+                   r"(?<![\w.])(prompt|input) (is )?too long|"
+                   r"too many tokens|range of input length|exceeded model token limit|"
+                   r"(?<![\w.])(prompt|input)(?![\w.])[^.]{0,60}exceeds (the )?max(imum)? (length|number of tokens)", re.I),
+        CONTEXT_FULL,
     ),
     (
         re.compile(r"\b404\b.{0,40}(model|endpoint)|no endpoints found|model.{0,20}not (found|exist)", re.I),
@@ -101,3 +111,8 @@ def reason_for(error: BaseException) -> str:
         if line and not re.fullmatch(r"\w*(Error|Exception)", line):
             return line
     return PLAIN_FAILURE
+
+
+def is_context_full(error: BaseException) -> bool:
+    """Whether a shorter conversation would help: not so for a rate limit or HTTP 413, whose text can say the same."""
+    return reason_for(error) == CONTEXT_FULL

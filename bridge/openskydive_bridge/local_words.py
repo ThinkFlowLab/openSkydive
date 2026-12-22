@@ -19,7 +19,7 @@ is not a command. It errs one way only:
 miss of one (``near_a_hold``):
 then a turn that ends with nothing done keeps the task paused (``LiveVoice``) instead of letting it go on.
 
-The model is not downloaded by the bridge. It is looked for in ``OPENSKYDIVE_VOICE_MODEL`` or
+The model is fetched only when the person asks (voice_models.py). It is looked for in ``OPENSKYDIVE_VOICE_MODEL`` or
 ``~/.cache/openskydive/voice/``; without it, or without sherpa-onnx, there is no spotter and every sentence goes
 to the cloud model as before.
 """

@@ -7,6 +7,7 @@ from openskydive_bridge.model_config import (
 
 KEYS = {
     "OPENROUTER_API_KEY": "k-or", "OPENAI_API_KEY": "k-oa", "ANTHROPIC_API_KEY": "k-an", "GEMINI_API_KEY": "k-ge",
+    "DEEPSEEK_API_KEY": "placeholder",
 }
 
 
@@ -14,6 +15,7 @@ KEYS = {
     ("provider", "api_base", "key_env", "client"),
     [
         ("openai", "https://api.openai.com/v1", "OPENAI_API_KEY", "OpenAI"),
+        ("deepseek", "https://api.deepseek.com", "DEEPSEEK_API_KEY", "OpenAI"),
         # The client that sends Gemini's thought signatures back (gemini_client.py, issue 240).
         ("google", "https://generativelanguage.googleapis.com/v1beta/openai/", "GEMINI_API_KEY", "GeminiOpenAI"),
     ],
@@ -90,7 +92,7 @@ def test_local_providers_need_no_key(provider, api_base):
 @pytest.mark.parametrize(
     ("provider", "key_env"),
     [("openrouter", "OPENROUTER_API_KEY"), ("openai", "OPENAI_API_KEY"), ("anthropic", "ANTHROPIC_API_KEY"),
-     ("google", "GEMINI_API_KEY")],
+     ("google", "GEMINI_API_KEY"), ("deepseek", "DEEPSEEK_API_KEY")],
 )
 def test_a_missing_key_is_an_error_that_names_the_variable(provider, key_env):
     with pytest.raises(MissingKey) as error:
@@ -121,7 +123,7 @@ def test_custom_without_a_key_is_allowed_for_servers_that_need_none():
 def test_custom_without_an_address_is_an_error_that_names_the_variable():
     with pytest.raises(MissingKey) as error:
         resolve("custom", "m", {})
-    assert "OPENSKYDIVE_API_BASE" in str(error.value)
+    assert str(error.value) == "Enter the server's address in Settings → Models, or set OPENSKYDIVE_API_BASE."
 
 
 def test_an_unknown_provider_is_an_error_that_lists_the_known_ones():

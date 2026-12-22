@@ -58,7 +58,7 @@ impl Playback {
         }
     }
 
-    #[cfg(any(test, target_os = "macos", windows))]
+    #[cfg(any(test, target_os = "macos", windows, target_os = "linux"))]
     pub(super) fn recv_timeout(&self, timeout: std::time::Duration) -> Option<Packet> {
         let mut queue = self.queue.lock().unwrap();
         if queue.is_empty() && !timeout.is_zero() {
@@ -143,7 +143,9 @@ impl Duplex {
                     let device = super::macos::duplex;
                     #[cfg(all(not(test), windows))]
                     let device = super::windows::duplex;
-                    #[cfg(all(not(test), not(target_os = "macos"), not(windows)))]
+                    #[cfg(all(not(test), target_os = "linux"))]
+                    let device = super::linux::duplex;
+                    #[cfg(all(not(test), not(target_os = "macos"), not(windows), not(target_os = "linux")))]
                     let device = unavailable;
                     *active = Some(Stream::start(send, device));
                 }
@@ -177,7 +179,7 @@ impl Duplex {
 
 type Device = fn(FrameSink, Output, &AtomicU64, &AtomicBool, &AtomicBool) -> Result<(), String>;
 
-#[cfg(any(test, not(any(target_os = "macos", windows))))]
+#[cfg(any(test, not(any(target_os = "macos", windows, target_os = "linux"))))]
 fn unavailable(_: FrameSink, _: Output, _: &AtomicU64, _: &AtomicBool, _: &AtomicBool) -> Result<(), String> {
     Err("Audio unavailable".into())
 }
@@ -318,8 +320,13 @@ mod tests {
         include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../qa/replay/duplex_native.rs"));
     }
 
-    #[cfg(windows)]
-    mod replay_windows {
-        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../qa/replay/duplex_windows.rs"));
+    #[cfg(any(windows, target_os = "linux"))]
+    mod replay_device {
+        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../qa/replay/duplex_device.rs"));
+    }
+
+    #[cfg(target_os = "linux")]
+    mod echo_linux {
+        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../qa/replay/echo_linux.rs"));
     }
 }

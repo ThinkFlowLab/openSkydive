@@ -88,12 +88,15 @@ else
   arch="$(uname -m | sed 's/arm64/aarch64/; s/x86_64/x64/')"
   dmg="$out/dmg/openSkydive_${version}_${arch}.dmg"
   stage="$(mktemp -d)"
+  uncompressed="$(mktemp -d)"
+  trap 'rm -rf "$stage" "$uncompressed"' EXIT
   ditto "$app" "$stage/openSkydive.app"
   ln -s /Applications "$stage/Applications"
   mkdir -p "$out/dmg"
   rm -f "$dmg"
-  hdiutil create -quiet -volname openSkydive -srcfolder "$stage" -format UDZO "$dmg"
-  rm -rf "$stage"
+  # Two steps: hdiutil create leaves hundreds of MB of unused space in a compressed image, and convert does not.
+  hdiutil create -quiet -volname openSkydive -srcfolder "$stage" -format UDRO "$uncompressed/image.dmg"
+  hdiutil convert -quiet "$uncompressed/image.dmg" -format ULMO -o "$dmg"
 fi
 echo
 echo "Disk image: $ROOT/$dmg"

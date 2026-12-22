@@ -1382,6 +1382,9 @@ async def test_a_reply_with_no_usage_report_is_billed_as_the_most_it_may_cost():
     await app.speak("and this one")
     await app.backend.says(LiveEvent("usage", usd=0.004), LiveEvent("turn_done"))
     assert app.live.spent_usd == pytest.approx(UNREPORTED_REPLY_USD + 0.004)
+    await app.speak("and that")  # the words of an earlier sentence, billed late, say nothing of this reply's cost
+    await app.backend.says(LiveEvent("usage", usd=0.001, tokens={"transcription": True}), LiveEvent("turn_done"))
+    assert app.live.spent_usd == pytest.approx(2 * UNREPORTED_REPLY_USD + 0.005)
 
 
 async def test_a_reply_that_never_comes_closes_the_connection_so_the_next_replies_stay_in_order():
@@ -1499,6 +1502,20 @@ async def test_a_denied_microphone_on_windows_points_to_windows_settings(monkeyp
     await app.voice_on()
     await app.send("voice_device_failed", reason="Echo cancellation could not start: Class not registered (0x80040154).")
     assert "0x80040154" in app.of("live_voice")[-1].fields["reason"]
+    await app.session.close()
+
+
+async def test_a_device_failure_on_linux_names_the_sound_server_not_system_settings(monkeypatch):
+    monkeypatch.setattr("openskydive_bridge.session.PLATFORM", "linux")
+    app = App()
+    await app.voice_on()
+    await app.send("voice_device_failed", reason="The sound server refused openSkydive the microphone.", denied=True)
+    said = app.of("live_voice")[-1].fields["reason"]
+    assert "sound server refused the microphone" in said and "System Settings" not in said
+    await app.voice_on()
+    await app.send("voice_device_failed",
+                   reason="Cloud voice on Linux needs libspeexdsp.so.1 (the libspeexdsp1 package on Debian and Ubuntu), which was not found.")
+    assert "libspeexdsp1" in app.of("live_voice")[-1].fields["reason"]
     await app.session.close()
 
 

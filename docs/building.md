@@ -1,4 +1,4 @@
-[← openSkydive](../README.md)
+[← openSkydive](../README.md) · [All guides](README.md)
 
 # Build the installers
 
@@ -17,8 +17,9 @@ scripts/build-dmg.sh
 This builds `openSkydive.app` and a disk image you drag into Applications. The app includes the agent: a
 portable Python 3.12 with computer-use and its helper, built by `scripts/bundle-runtime.sh` (about 4 minutes on an
 Apple silicon Mac). On Apple silicon the runtime also has the local model's MLX backend (about 460 MB unpacked,
-without the dataset, audio and video packages mlx-vlm asks for and GUI-Actor never loads; the DMG grows from
-about 410 MB to about 710 MB); the model's weights are not bundled ([docs/local-model.md](local-model.md)). The app
+without the dataset, audio and video packages mlx-vlm asks for and GUI-Actor never loads); the model's weights are
+not bundled ([docs/local-model.md](local-model.md)). The disk image (not with `--universal`) is compressed with LZMA
+(`ULMO`) in a separate `hdiutil convert` step, because `hdiutil create` leaves unused space in a compressed image. The app
 also includes the screen stream helper, `Contents/Helpers/OpenSkydiveScreenStream.app`, built by
 `scripts/build-screen-stream.sh` and signed on its own with the fixed identifier `dev.thinkflowlab.openskydive.capture`
 (with `APPLE_SIGNING_IDENTITY`: that identity and the hardened runtime), so the user's Screen Recording permission
@@ -46,7 +47,8 @@ scripts/build-linux.sh
 ```
 
 This builds the agent (`scripts/bundle-runtime.sh`) and a `.deb` package in
-`src-tauri/target/release/bundle/deb/` that includes it. Add `--install` to install the `.deb` with apt. The script
+`src-tauri/target/release/bundle/deb/` that includes it. `scripts/repack_deb.py` then rewrites the package with
+xz and turns the runtime's links, which Tauri copies as files, back into links. Add `--install` to install the `.deb` with apt. The script
 then checks the agent inside the package. That check needs a desktop session. On a server, run the script
 under `xvfb-run -a`.
 
@@ -54,7 +56,9 @@ The agent's AT-SPI driver runs on the system Python, because it uses the system'
 the driver for the system `python3` versions 3.11 to 3.14 (`scripts/linux_driver_pythons.py`; only Pillow's
 compiled modules differ between them, about 5.6 MB each), whatever Python the build machine has. The `.deb`
 depends on `python3 (>= 3.11)`, `python3 (<< 3.15)` and on `python3-gi`, `gir1.2-atspi-2.0`, `at-spi2-core`,
-`libx11-6`, `libxi6`, `libxss1` and `libxkbcommon0`. apt installs them with it. `libxss1` lets the agent see that
+`libx11-6`, `libxi6`, `libxss1`, `libxkbcommon0`, `libpulse0` and `libspeexdsp1`. apt installs them with it.
+Cloud voice loads `libpulse0` (the microphone and speaker) and `libspeexdsp1` (echo cancellation) while it is on, and
+the runtime bundles its Python packages (the bridge's `live` and `local-words` extras), as on Windows. `libxss1` lets the agent see that
 the mouse or keyboard was used on X11 and pause; without it, the agent does not pause for the user. `libxi6` tells
 your keys, wheel and other buttons apart by kind for the area mode of `watch_and_click`.
 
@@ -64,7 +68,7 @@ screen stream helper, the runtime, a first frame from the stream, `openskydive -
 removes it again. It asks for your password twice. It passes when it ends with "Installed, checked and removed".
 
 ```bash
-DISPLAY=:0 scripts/check-linux-install.sh src-tauri/target/release/bundle/deb/openSkydive_0.2.0_arm64.deb
+DISPLAY=:0 scripts/check-linux-install.sh src-tauri/target/release/bundle/deb/openSkydive_0.2.1_arm64.deb
 ```
 
 The nightly build runs it on x86_64, on ubuntu-24.04 (the `linux-deb-install` job). No arm64 machine runs it in

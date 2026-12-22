@@ -19,6 +19,7 @@ starts the bridge with --no-confirm so it never asks. Each run records how many 
 import argparse, json, os, queue, re, shutil, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
+import run_profile
 from anthropic_proxy import wants_proxy
 
 ENDINGS = ("done", "failed", "stopped")
@@ -58,7 +59,7 @@ def calc_tree(clear=False) -> str:
         return app.read(view="tree").text
 
 
-TEXT_LINE = re.compile(r"^\s*\d+ text (.*)$", re.M)
+TEXT_LINE = re.compile(r"^\s*\d+ text (?:Description: .*?, Value: )?(.*)$", re.M)
 
 
 def calc_display(tree: str):
@@ -125,13 +126,24 @@ def answer_for(ev, policy, task):
     return {"type": "answer", "task": task, "id": ev.get("id"), "allow": policy == "allow"}
 
 
+def use_browser(path):
+    """Open the form in this browser, and name it in the task as the agent sees it."""
+    global CHROME
+    CHROME = path
+    TASKS["form"] = TASKS["form"].replace("Google Chrome", Path(path).name)
+
+
 class Bridge:
     """One bridge process for all runs of a config; run 0 pays the start-up (agent build, model load)."""
 
-    def __init__(self, out, label, diag=False, confirm="allow"):
+    def __init__(self, out, label, diag=False, confirm="allow", private_app=None):
         self.err = open(out / f"{label}.bridge.stderr.log", "w")
         flags = ["--no-confirm"] if confirm == "off" else []
-        env, cmd = os.environ.copy(), [sys.executable, "-m", "openskydive_bridge", *flags]
+        if private_app:
+            flags += ["--private-app", private_app]
+        self.label = label
+        self.logs = run_profile.log_folder(os.environ, out, label)
+        env, cmd = {**os.environ, "OPENSKYDIVE_RUN_LOGS": str(self.logs)}, [sys.executable, "-m", "openskydive_bridge", *flags]
         if wants_proxy(env):  # a provider's own address replaced by a recording proxy (anthropic_proxy.py)
             cmd = [sys.executable, str(Path(__file__).with_name("anthropic_proxy.py")), *flags]
         self.tap = None
@@ -179,6 +191,7 @@ def run_once(bridge, task, n, out, label, scratch, timeout, confirm="allow"):
     events, paused, questions = [], None, []
     runs_before = set(TASK_RUNS.glob("*")) if TASK_RUNS.exists() else set()
     wins = windows("计算器", "Calculator", "Google Chrome")  # measured before the clock starts
+    logs_before = set(bridge.logs.glob("*.jsonl"))
     t0 = time.time()
     bridge.send({"type": "start", "task": tag, "text": TASKS[task], "mode": "act"})
     deadline = t0 + timeout
@@ -241,6 +254,7 @@ def run_once(bridge, task, n, out, label, scratch, timeout, confirm="allow"):
         for e in events:  # a question's picture of the user's window is not written to disk
             kept = {k: v for k, v in e.items() if k != "preview"} if isinstance(e, dict) else e
             f.write(json.dumps(kept, ensure_ascii=False) + "\n")
+    rec["profile"] = run_profile.save(bridge.logs, logs_before, f"{label} r{n}", events, t0, Path(f"{base}.profile.svg"))
     if TASK_RUNS.exists():  # the fast agent's own record of why it went back to the cloud
         for p in set(TASK_RUNS.glob("*")) - runs_before:
             if p.is_file():
@@ -251,18 +265,22 @@ def run_once(bridge, task, n, out, label, scratch, timeout, confirm="allow"):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--task", choices=TASKS, required=True)
-    ap.add_argument("--agent", choices=["default", "default:anthropic", "fast"], required=True)
+    ap.add_argument("--agent", choices=["default", "default:anthropic", "jiuwen", "fast"], required=True)
     ap.add_argument("--runs", type=int, default=3, help="warm runs after the cold one")
     ap.add_argument("--timeout", type=float, default=180)
     ap.add_argument("--out", required=True)
     ap.add_argument("--diag", action="store_true", help="log pause-check decisions and all input events")
     ap.add_argument("--confirm", choices=CONFIRM, default="allow",
                     help="answer the bridge's questions: allow (default), skip, or off (bridge started with --no-confirm)")
+    ap.add_argument("--private-app", metavar="APP", help="Private mode: the agent sees and uses only this app")
+    ap.add_argument("--browser", metavar="PATH", help="form: the browser program to open, such as Chrome for Testing's")
     a = ap.parse_args()
+    if a.browser:
+        use_browser(a.browser)
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     label = f"{a.agent}-{a.task}"
     scratch = tempfile.mkdtemp(prefix="qa-live-")
-    bridge = Bridge(out, label, a.diag, a.confirm)
+    bridge = Bridge(out, label, a.diag, a.confirm, a.private_app)
     try:
         for i in range(a.runs + 1):
             rec = run_once(bridge, a.task, i, out, label, scratch, a.timeout, a.confirm)
@@ -271,6 +289,7 @@ def main():
                 f.write(json.dumps(rec, ensure_ascii=False) + "\n")
             print(json.dumps({k: rec[k] for k in ("label", "run", "wall_s", "ending", "ok", "valid", "paused", "asked")}), flush=True)
             time.sleep(3)
+        run_profile.page(out)
     finally:
         bridge.close()
         shutil.rmtree(scratch, ignore_errors=True)

@@ -51,6 +51,10 @@ extras=(--extra mcp)
 if [ "$(uname)" = "Darwin" ] && [ "$(uname -m)" = "arm64" ]; then
   mlx=1
   extras+=(--extra local-mlx --extra live --extra local-words)
+elif [ "$(uname)" = "Linux" ]; then
+  # Cloud voice (live: websockets) and its local speech models' runtime (local-words: sherpa-onnx, numpy), as on
+  # Windows; the models themselves are downloaded by the user.
+  extras+=(--extra live --extra local-words)
 fi
 uv pip install -q --python "$RUNTIME/bin/python3" --break-system-packages \
   -r "$ROOT/bridge/pyproject.toml" "${extras[@]}" "$wheel[agent]" opentelemetry-exporter-otlp-proto-common
@@ -63,7 +67,13 @@ if [ "$mlx" = 1 ]; then
 fi
 # left-out-unless-mlx.txt names what the MLX backend needs, so it stays where that backend is bundled.
 left_out=("$ROOT/scripts/left-out-packages.txt")
-[ "$mlx" = 1 ] || left_out+=("$ROOT/scripts/left-out-unless-mlx.txt")
+if [ "$(uname)" = "Linux" ]; then
+  # Cloud voice imports websockets, which the list names for the Intel Mac runtime; it stays, as on Windows.
+  grep -vix 'websockets' "$ROOT/scripts/left-out-unless-mlx.txt" > "$BUILD/left-out-unless-mlx.txt"
+  left_out+=("$BUILD/left-out-unless-mlx.txt")
+elif [ "$mlx" != 1 ]; then
+  left_out+=("$ROOT/scripts/left-out-unless-mlx.txt")
+fi
 uv pip uninstall --python "$RUNTIME/bin/python3" --break-system-packages "${left_out[@]/#/-r}"
 if [ "$(uname)" = "Linux" ]; then
   # The AT-SPI driver runs on the system python3; computer-use staged it for the build machine's version only.

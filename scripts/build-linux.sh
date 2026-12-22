@@ -37,9 +37,10 @@ done
 # scripts/linux_driver_pythons.py, so the .deb asks for one of them.
 depends="$(python3 scripts/linux_driver_pythons.py depends)"
 # curl makes the update check and xdg-utils opens its download link. The screen stream helper links libX11, libXext,
-# libXcomposite and libXdamage.
+# libXcomposite and libXdamage. Cloud voice loads libpulse-simple (the microphone and speaker, through PipeWire or
+# PulseAudio) and libspeexdsp (echo cancellation) when it is turned on (src-tauri/src/voice/linux.rs).
 for package in python3-gi gir1.2-atspi-2.0 at-spi2-core libx11-6 libxext6 libxcomposite1 libxdamage1 libxi6 libxss1 \
-  libxkbcommon0 curl xdg-utils; do
+  libxkbcommon0 curl xdg-utils libpulse0 libspeexdsp1; do
   depends="$depends, \"$package\""
 done
 python3 scripts/third_party_licenses.py --out build/THIRD_PARTY_LICENSES.txt --standard-texts scripts/license-texts \
@@ -52,6 +53,7 @@ npx tauri build --bundles deb --config src-tauri/tauri.runtime.conf.json \
 
 out="src-tauri/target/release/bundle"
 deb="$(ls -t "$out"/deb/*.deb | head -n 1)"
+python3 scripts/repack_deb.py "$deb" build/runtime
 
 # Checks the copy of the runtime inside the package, which is what an installed app runs.
 unpacked="$(mktemp -d)"

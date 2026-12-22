@@ -53,6 +53,24 @@ two checks that need `openskydive` importable. Where `agent/` is present they ru
 - `fast`: the fast agent, only where `agent/` is present, and only for the `click` task: the bridge has no fast
   agent, so `calc` and `form` refuse it.
 
+## Spoken tasks
+
+```sh
+bridge/.venv/bin/python qa/live/spoken.py --out DIR --browser "/path/to/Google Chrome for Testing.app"
+bridge/.venv/bin/python qa/live/spoken.py --out DIR --tasks sum,open-only --bridge-root ../another-checkout
+```
+
+Nine sentences ([`spoken_tasks.py`](spoken_tasks.py)), said by macOS `say` and sent to the bridge as microphone frames.
+`--bridge-root` runs another checkout's bridge with the same sentences, to compare two commits. It needs
+`GEMINI_API_KEY` for cloud voice, the brain's key (`OPENROUTER_API_KEY` by default), the local speech models
+([docs/live-voice.md](../../docs/live-voice.md)) and the driver's permissions. The sentences and what the agent reads
+of the test apps go to those two services, as in the app. Quit Calculator, Dictionary and Google Chrome for Testing
+first: a run starts with them closed and closes them at its end.
+
+[`locked_bridge.py`](locked_bridge.py) lets the agent use only Calculator and Dictionary, or for a page Google Chrome for
+Testing. Each run writes its events, a [profile](../../docs/benchmarks.md#run-profiles) and a line in `runs.jsonl`;
+`false_start` says that it did something the sentence does not ask for.
+
 ## Preconditions (checked by the preflight; it stops on any)
 
 - `ANTHROPIC_API_KEY` in the environment. It is passed to the agent, never printed or written.
@@ -151,6 +169,24 @@ the timeout is a failure even when the app looks right. Events of another run (a
 A run in which the bridge reports `paused` (it saw mouse or keyboard input) is stopped and counted as invalid,
 not as a failure. Model calls go through `rec_proxy.py`, a local recording proxy to api.anthropic.com that logs
 timing and token usage, never request bodies or headers.
+
+## With a local model
+
+`bridge_task.py` alone needs no cloud key: it takes the provider and the model from the environment. Start Ollama with
+the model first ([setup](../../docs/models.md#run-the-agent-on-a-local-model)). These two commands repeat the Calculator and
+form runs in that section. They click and type; `--private-app` keeps the agent to the one app, and `--browser` opens
+the form away from your own Chrome windows.
+
+```sh
+export OPENSKYDIVE_PROVIDER=ollama OPENSKYDIVE_MODEL=qwen3.5:9b OPENSKYDIVE_AGENT=jiuwen OPENSKYDIVE_LOCATE=off COMPUTER_USE_POINTER=0
+bridge/.venv/bin/python qa/live/bridge_task.py --task calc --agent jiuwen --timeout 240 --private-app Calculator --out /tmp/local-calc
+bridge/.venv/bin/python qa/live/bridge_task.py --task form --agent jiuwen --timeout 130 --private-app "Google Chrome for Testing" \
+  --browser "/PATH/TO/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing" --out /tmp/local-form
+```
+
+Each run's result is a line in `runs.jsonl` in the `--out` folder. The Dry run in that section went through the bridge
+from a script that is not in this repository. To repeat it, choose **Dry run** in the app and ask for Calculator's
+buttons.
 
 ## Output
 

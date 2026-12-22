@@ -1,4 +1,4 @@
-//! Owns the bridge process: starts it on the first command, restarts it after it dies,
+//! Owns the bridge process: starts it when the app opens or on the first command, restarts it after it dies,
 //! and reports a task the dead process left unfinished.
 
 use std::path::PathBuf;
@@ -58,12 +58,8 @@ impl Agent {
         }
         self.tracker.lock().unwrap().sent(line);
         let mut running = self.running.lock().unwrap();
-        if !running.as_ref().is_some_and(|r| r.alive.load(Ordering::SeqCst)) {
-            *running = None;
-            match self.spawn() {
-                Ok(started) => *running = Some(started),
-                Err(error) => return self.fail(&format!("Couldn't start the agent: {error}")),
-            }
+        if let Err(error) = self.ensure_running(&mut running, &self.invocation) {
+            return self.fail(&format!("Couldn't start the agent: {error}"));
         }
         if let Some(started) = running.as_mut() {
             if let Err(error) = started.backend.send(line) {
@@ -71,6 +67,36 @@ impl Agent {
                 self.fail(&format!("Couldn't reach the agent: {error}"));
             }
         }
+    }
+
+    /// Starts the bridge if none runs and `ready` accepts how, so that it is up before the first command. A failure
+    /// is only logged: the next command tries again and reports it.
+    pub fn start(&self, ready: impl FnOnce(&Invocation) -> bool) {
+        // Finding the key may take seconds, so it is done before the lock that saving the settings waits for.
+        let generation = self.generation.load(Ordering::SeqCst);
+        let invocation = (self.invocation)();
+        if !ready(&invocation) {
+            return;
+        }
+        let mut running = self.running.lock().unwrap();
+        if self.generation.load(Ordering::SeqCst) != generation {
+            return; // started or replaced meanwhile: this invocation may have old settings
+        }
+        if let Err(error) = self.ensure_running(&mut running, || invocation) {
+            eprintln!("openSkydive: couldn't start the agent early: {error}");
+        }
+    }
+
+    fn ensure_running(
+        &self,
+        running: &mut Option<Running>,
+        invocation: impl FnOnce() -> Invocation,
+    ) -> std::io::Result<()> {
+        if !running.as_ref().is_some_and(|r| r.alive.load(Ordering::SeqCst)) {
+            *running = None;
+            *running = Some(self.spawn(&invocation())?);
+        }
+        Ok(())
     }
 
     /// Gives a line to the bridge that runs now, if one does; starts none. For news the core alone has, such as
@@ -114,7 +140,7 @@ impl Agent {
         }
     }
 
-    fn spawn(&self) -> std::io::Result<Running> {
+    fn spawn(&self, invocation: &Invocation) -> std::io::Result<Running> {
         let alive = Arc::new(AtomicBool::new(true));
         let mine = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let current = self.generation.clone();
@@ -162,7 +188,7 @@ impl Agent {
                 hook();
             }
         };
-        let backend = ProcessBackend::spawn(&(self.invocation)(), on_line, on_exit)?;
+        let backend = ProcessBackend::spawn(invocation, on_line, on_exit)?;
         Ok(Running { backend, alive })
     }
 }
@@ -421,6 +447,90 @@ mod tests {
         agent.send(line);
         let second = rx.recv_timeout(WAIT).unwrap();
         assert!(second.starts_with("pid ") && second != first, "{first} then {second}");
+    }
+
+    #[test]
+    fn a_bridge_started_early_takes_the_first_command() {
+        let (agent, rx) = agent(ECHO);
+        agent.start(|_| true);
+        let early = rx.recv_timeout(WAIT).unwrap();
+        assert!(early.starts_with("pid "), "{early}");
+        agent.start(|_| true);
+        agent.send(START);
+        assert_eq!(rx.recv_timeout(WAIT).unwrap(), START, "a second bridge was started");
+    }
+
+    #[test]
+    fn an_early_start_that_fails_shows_nothing_and_the_first_command_tries_again() {
+        let (tx, rx) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let tries = AtomicU64::new(0);
+        let echo = shell(ECHO);
+        let missing_once = move || {
+            let mut invocation = echo();
+            if tries.fetch_add(1, Ordering::SeqCst) == 0 {
+                invocation.program = "/no/such/python".into();
+            }
+            invocation
+        };
+        let agent = Agent::new(
+            missing_once,
+            Arc::new(move |line| tx.lock().unwrap().send(line).unwrap()),
+        );
+        agent.start(|_| true);
+        assert!(rx.try_recv().is_err());
+        agent.send(START);
+        assert!(rx.recv_timeout(WAIT).unwrap().starts_with("pid "));
+        assert_eq!(rx.recv_timeout(WAIT).unwrap(), START);
+    }
+
+    #[test]
+    fn a_start_after_a_restart_runs_a_new_bridge_before_any_command() {
+        let (agent, rx) = agent(ECHO);
+        agent.start(|_| true);
+        let first = rx.recv_timeout(WAIT).unwrap();
+        agent.restart();
+        agent.start(|_| true);
+        let second = rx.recv_timeout(WAIT).unwrap();
+        assert!(second.starts_with("pid ") && second != first, "{first} then {second}");
+    }
+
+    #[test]
+    fn a_start_after_a_restart_during_a_task_leaves_the_task_running() {
+        let (agent, rx) = agent(ECHO);
+        agent.send(START);
+        rx.recv_timeout(WAIT).unwrap();
+        rx.recv_timeout(WAIT).unwrap();
+        agent.restart();
+        agent.start(|_| true);
+        let pause = r#"{"dir":"command","type":"pause","task":"t1"}"#;
+        agent.send(pause);
+        assert_eq!(rx.recv_timeout(WAIT).unwrap(), pause, "the running bridge was replaced");
+    }
+
+    #[test]
+    fn an_early_start_that_is_not_ready_leaves_the_start_to_the_first_command() {
+        let (agent, rx) = agent(ECHO);
+        agent.start(|_| false);
+        assert!(agent.running.lock().unwrap().is_none());
+        agent.send(START);
+        assert!(rx.recv_timeout(WAIT).unwrap().starts_with("pid "));
+        assert_eq!(rx.recv_timeout(WAIT).unwrap(), START);
+    }
+
+    #[test]
+    fn settings_saved_while_an_early_start_looks_up_the_key_neither_wait_nor_get_the_old_bridge() {
+        let (agent, _rx) = agent(ECHO);
+        agent.start(|_| {
+            // As save_settings does, on another thread: both take the lock on the running bridge.
+            agent.tell_if_running("{}");
+            agent.restart();
+            true
+        });
+        assert!(
+            agent.running.lock().unwrap().is_none(),
+            "a bridge with the old settings was started"
+        );
     }
 
     #[test]

@@ -1,8 +1,10 @@
 import type { View } from "../core/overlayState";
 import type { ModelRef } from "../core/modelRef";
 import type { Platform } from "../core/shortcuts";
+import type { VoiceSource } from "../ui/voiceChecklist";
 
-export type Appearance = "pill" | "popover" | "mascot";
+/** Where the bar opens: the top of the screen, or under the tray icon. */
+export type Appearance = "pill" | "popover";
 
 /** The model that decides desktop tasks: the configured `model`, or the Qwen Omni realtime brain in its seat. */
 export type TaskModel = "configured" | "qwen-omni";
@@ -10,9 +12,12 @@ export type TaskModel = "configured" | "qwen-omni";
 /** Mirrors `Settings` in src-tauri/src/settings.rs. */
 export interface Settings {
   model: ModelRef;
+  /** The Custom provider's server; `null` until one is entered. Kept while another provider is in use. */
+  customAddress: string | null;
   /** Off ("configured") until picked here; the core refuses it in Private mode and without DashScope variables. */
   taskModel: TaskModel;
   appearance: Appearance;
+  showMascot: boolean;
   /** Where a task goes once it is sent: the steady pill, or the full panel. */
   defaultView: View;
   micOn: boolean;
@@ -22,6 +27,8 @@ export interface Settings {
   pauseOnInput: boolean;
   /** A spoken yes or no through Qwen cloud voice may answer the question on screen. On by default; can be turned off here. */
   voiceApprovals: boolean;
+  /** How the person talks. A provider here may use its key for voice; cloud voice still starts off. */
+  voiceSource: VoiceSource;
   /** Windows only. Send input directly to supported app controls. */
   backgroundInput: boolean;
   /** The agent sees and acts only in `privateApp`, and nothing is written to History. */
@@ -48,11 +55,12 @@ export interface HistoryItem {
   durationMs?: number | null;
 }
 
+/** The variable a provider's key lives in, or null when it needs none, and whether a key was found. */
 export interface KeyStatus {
   variable: string | null;
   found: boolean;
-  /** True when the Demo model is chosen: it needs no key and no permissions. */
-  demo?: boolean;
+  /** Whether OPENSKYDIVE_API_BASE gives an address for a provider without one of its own. */
+  addressFound: boolean;
 }
 
 /** Whether the Qwen brain can be picked (`brain_status`, src-tauri/src/brain.rs): variable names only, never a value. */
@@ -100,7 +108,7 @@ export interface SettingsApi extends NotesApi {
   platform(): Platform;
   history(): Promise<HistoryItem[]>;
   clearHistory(): Promise<void>;
-  keyStatus(): Promise<KeyStatus>;
+  keyStatus(provider: string): Promise<KeyStatus>;
   brainStatus(): Promise<BrainStatus>;
   /** Keeps the key in the system keychain. It is never written to a file. */
   storeKey(variable: string, key: string): Promise<void>;

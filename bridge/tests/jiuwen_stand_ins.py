@@ -8,6 +8,9 @@ from contextlib import asynccontextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
+CONTEXT_FULL = "This model's maximum context length is 128000 tokens. However, your messages resulted in 131072 tokens."
+
+
 def tool_reply(*calls: tuple[str, dict]) -> dict:
     """A model reply that calls these tools in order."""
     return {
@@ -27,10 +30,12 @@ def text_reply(text: str) -> dict:
 class ScriptedModel:
     """An OpenAI-compatible endpoint that answers each request with the next reply of its script.
 
-    ``delay`` holds every answer that long, for stops in the middle of a model call.
+    ``delay`` holds every answer that long, for stops in the middle of a model call. ``window`` is the longest
+    request, in bytes, that it reads: a longer one is refused as a provider refuses a conversation past its limit.
     """
 
-    def __init__(self, replies: list[dict], delay: float = 0.0, *, max_bytes: int | None = None):
+    def __init__(self, replies: list[dict], delay: float = 0.0, *, max_bytes: int | None = None,
+                 window: int | None = None):
         self.replies = list(replies)
         self.delay = delay
         self.requests: list[dict] = []
@@ -48,16 +53,22 @@ class ScriptedModel:
                 if max_bytes is not None and size > max_bytes:
                     self.send_error(413, "REQUEST ENTITY TOO LARGE")
                     return
+                if window is not None and size > window:
+                    self._answer(400, {"error": {"code": "context_length_exceeded", "message": CONTEXT_FULL}})
+                    return
                 time.sleep(owner.delay)
                 message = owner.replies.pop(0) if owner.replies else text_reply("Done.")
                 finish = "tool_calls" if message.get("tool_calls") else "stop"
-                body = json.dumps({
+                self._answer(200, {
                     "id": "scripted", "object": "chat.completion", "created": 0, "model": "m",
                     "choices": [{"index": 0, "message": message, "finish_reason": finish}],
                     "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
-                }).encode()
+                })
+
+            def _answer(self, status: int, reply: dict) -> None:
+                body = json.dumps(reply).encode()
                 try:
-                    self.send_response(200)
+                    self.send_response(status)
                     self.send_header("Content-Type", "application/json")
                     self.send_header("Content-Length", str(len(body)))
                     self.end_headers()

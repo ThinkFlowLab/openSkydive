@@ -1,6 +1,6 @@
 import type { OverlayState } from "../core/overlayState";
 import { marksFor, type Marks } from "../core/ring";
-import { windowEffects, type EffectOptions, type WindowEffect } from "../core/windowEffects";
+import { windowEffects, type WindowEffect } from "../core/windowEffects";
 
 export interface Invoker {
   invoke(command: string, args?: Record<string, unknown>): Promise<unknown>;
@@ -30,18 +30,18 @@ function call(shell: Invoker, effect: WindowEffect): void {
 }
 
 /**
- * The state as the other windows (the screen ink, the mascot) get it: without a question's picture or the text
- * read from the person's window, which only the bar shows.
+ * The state as the other windows (the screen ink, the mascot) get it: without the words in the input, a
+ * question's picture or the text read from the person's window, which only the bar shows.
  */
 export function forwardedState(state: OverlayState): OverlayState {
-  if (state.confirm === null) return state;
-  return { ...state, confirm: { ...state.confirm, preview: null, screenText: [] } };
+  const confirm = state.confirm && { ...state.confirm, preview: null, screenText: [] };
+  return { ...state, draft: "", confirm };
 }
 
 const sameMarks = (a: Marks | null, b: Marks): boolean => a !== null && a.ring === b.ring && a.ink === b.ink;
 
 /** Keeps the desktop shell in step with the overlay: windows, focus, Esc, history, the edge ring and the ink. */
-export function createShellSync(shell: Invoker, options: () => EffectOptions = () => ({})): (state: OverlayState) => void {
+export function createShellSync(shell: Invoker): (state: OverlayState) => void {
   let previous: OverlayState | null = null;
   let marks: Marks | null = null;
   return (state) => {
@@ -50,7 +50,7 @@ export function createShellSync(shell: Invoker, options: () => EffectOptions = (
     // Only on a change: the shell then shows, hides or recolours native windows.
     if (!sameMarks(marks, next)) void shell.invoke("set_marks", { marks: next });
     marks = next;
-    if (previous !== null) for (const effect of windowEffects(previous, state, options())) call(shell, effect);
+    if (previous !== null) for (const effect of windowEffects(previous, state)) call(shell, effect);
     previous = state;
   };
 }

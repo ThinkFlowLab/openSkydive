@@ -1,4 +1,110 @@
-# Cloud voice on macOS and Windows
+[← openSkydive](../README.md) · [All guides](README.md)
+
+# Cloud voice on macOS, Windows and Linux
+
+## Try full-duplex voice (experimental)
+
+> **Experimental (preview).** Full-duplex Cloud voice is off by default, and its behaviour and settings may
+> change. It will become the default in a later release.
+
+With Cloud voice on, you talk to the agent while it works. You can change the task, queue the next one, pause
+it, or answer its questions, without the mouse. This section repeats the test we ran on macOS. It works the same
+on Windows and Linux; on Linux it is newer and less tested (see [Cloud voice on Linux](linux.md#cloud-voice)).
+
+**You need**
+
+- **A key for the ear**, the cloud model that hears you. Choose one:
+  - **Gemini** (what we tested): `GEMINI_API_KEY`.
+  - **GPT Realtime**: `OPENAI_API_KEY`.
+  - **OpenRouter** (the same GPT Realtime model, not tested with a real key yet): `OPENROUTER_API_KEY`, the key the
+    default desktop task model uses.
+  - **Qwen**: `DASHSCOPE_API_KEY`, `DASHSCOPE_REGION` and `DASHSCOPE_WORKSPACE_ID`.
+- **A key for the desktop task model**, the model that does the work: `OPENROUTER_API_KEY`.
+- **The two local speech models**: see [Cloud voice: the two local speech models](#cloud-voice-the-two-local-speech-models).
+- **Microphone access.** macOS asks the first time you turn Cloud voice on. On Windows, turn on *Let desktop apps
+  access your microphone* in Settings → Privacy & security → Microphone. On Linux there is no prompt: the app uses
+  the default microphone and speaker of PipeWire or PulseAudio, and needs `libpulse0` and `libspeexdsp1` (the `.deb`
+  installs them).
+
+**Start**
+
+1. Install the app ([Download](../README.md#download)), or run from source ([Run from source](install.md#run-from-source)).
+   - From source, add the voice packages once:
+     `uv pip install --python bridge/.venv/bin/python -e "bridge[live,local-words]"`.
+2. Give the app the ear's key. For **Gemini**, **GPT Realtime** and **OpenRouter**, pick the ear under **Voice** in the panel, then
+   click **Use this key** if it was found in your shell or keychain, or paste it and click **Save key**. For **Qwen**,
+   set its three variables in your shell profile and click **Use this key**. You can also start the app with the key in
+   its environment, and then click **Use this key**:
+   - On macOS, an app opened from the Dock doesn't see your shell variables, so start it with
+     `open -n /Applications/openSkydive.app --env GEMINI_API_KEY="$GEMINI_API_KEY"`.
+   - For another ear, pass its variables the same way (`--env` once per variable).
+   - From source, export the key before `scripts/start.sh`.
+   - On Windows, set `GEMINI_API_KEY` as a user environment variable, then start openSkydive.
+   - On Linux, you can also start it from a terminal with the key set: `GEMINI_API_KEY=... openskydive`.
+3. Set the desktop task model in **Settings → Models**:
+   - pick **OpenRouter** and enter `qwen/qwen4-35b-a3b` (Qwen qwen4-35b-a3b, what we tested) or `anthropic/claude-haiku-5.5`;
+   - paste the OpenRouter key in **API key** and choose **Save**;
+   - leave **Desktop task model** on **Your model**.
+4. Check that **Settings → Privacy and safety → Approve confirmations by voice** is on (the default).
+   Say “confirm”, “yes” or “确认” to approve a step, or “no” or “不要” to decline. “Okay” and “好的” leave
+   the card open. In a shared space, turn voice approvals off to require a click. Voice cannot identify speakers.
+5. Open the panel (⌥Space, or Ctrl+Shift+Space on Windows and Linux) and choose **Act** (⌘1 / Ctrl+1).
+6. Click **Voice** and choose the ear in the list (**Gemini**, **GPT Realtime**, **OpenRouter** or **Qwen**). Beside it are two
+   optional boxes, both off by default:
+   - **Show the task's window**: while a task runs, each sentence you say goes to the ear with one small picture of
+     the task's window, so you can ask about what it is doing.
+   - **Show my screen when no task runs**: while no task runs, each sentence goes with one picture of your whole
+     screen, so you can ask about what you see.
+
+   The pictures go to the ear's provider. With neither box ticked, the ear hears you but sees nothing; Cloud voice
+   works either way.
+7. Click **Turn on cloud voice**. Allow the microphone if asked, and wait a second while the local models load. While a
+   model or the key is missing, the panel lists it with a button that gets it, and this button stays off.
+8. Say a task, then talk while it works: change it, pause it ("停", "wait"), go on ("继续"), or stop it ("取消").
+   [From nothing to talking over a task](#from-nothing-to-talking-over-a-task) explains each.
+
+**Known limits of this preview**
+
+- A sentence is decided when it ends, after about half a second of quiet.
+- The cloud model sometimes misses a call. The task then stays paused; say it again.
+- Single short words like a lone "停" are sometimes not recognized; the task then stays held.
+- Other people talking nearby hold the task like you do.
+- Spending is capped at $5 in any rolling hour.
+- More in [Known limits](#known-limits).
+
+**If something fails**
+
+- The switch says what is missing.
+- Run logs are in `~/Library/Application Support/dev.thinkflowlab.openskydive/runs` on macOS,
+  `%APPDATA%\dev.thinkflowlab.openskydive\runs` on Windows, or `~/.local/share/dev.thinkflowlab.openskydive/runs` on
+  Linux: one file per task, never your words.
+- The driver's log is in `~/.computer-use/logs` (`%USERPROFILE%\.computer-use\logs` on Windows).
+- See also [Check your setup](setup-check.md).
+
+## Cloud voice: the two local speech models
+
+Cloud voice needs two small speech models on your computer, and without them it does not turn on. Click
+**Download** under **Voice** in the panel, or on the voice page of the setup window: the app fetches what is missing
+(about 135 MB) from the sherpa-onnx releases on GitHub, checks each file's SHA-256 and keeps it in
+`~/.cache/openskydive/voice`. Nothing is downloaded before you click. Both are open weights:
+
+| Model | What it does | Size | Licence |
+|---|---|---|---|
+| X-ASR 160 ms streaming recognizer, Chinese and English (sherpa-onnx) | Hears short commands such as "stop" or "停" on your computer, so they act at once | 134 MB | Apache-2.0 |
+| Silero VAD | Detects when you start and stop speaking | under 1 MB | MIT |
+
+To fetch them by hand:
+
+```bash
+mkdir -p ~/.cache/openskydive/voice && cd ~/.cache/openskydive/voice
+curl -LO https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-int8-2026-06-05.tar.bz2
+tar xjf sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-int8-2026-06-05.tar.bz2 && rm sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-int8-2026-06-05.tar.bz2
+curl -L -o silero_vad.onnx https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx
+```
+
+To keep them elsewhere, point `OPENSKYDIVE_VOICE_MODEL` at the extracted X-ASR folder and `OPENSKYDIVE_VAD_MODEL`
+at `silero_vad.onnx`; the app then downloads nothing there. Cloud voice also needs the key of the voice provider you
+choose, for example `GEMINI_API_KEY` for Gemini; see [Setup](#setup).
 
 ## The rule voice follows
 
@@ -26,6 +132,12 @@ Every change to cloud voice is checked against this rule.
   voice on): a whole yes or no answers it; anything else answers nothing and the question stays open for your next
   sentence. The model's `answer` call goes through the same function. While a card is open, a whole yes or no is
   taken as the answer to that card, also when the model has just asked something aloud.
+  Say "确认", "可以" or "yes" to allow a step. "好的", "行" and "okay" leave the card open.
+  If a local transcript is available, it must also indicate clear consent. A late reply to an interrupted
+  sentence or an incomplete transcript after a timeout cannot approve a step. If the entire microphone
+  utterance is very faint, it cannot approve, resume, start or redirect a task. Pause, stop and refusal
+  remain available. A louder bystander can still be heard as a command. Voice does not identify speakers.
+  Turn off voice approvals in shared spaces to require a click.
 - **What you say while a task runs:** a holding or stop sentence is a control intent (above); a change to the task
   ("改成…", "不对…") is a steer; a new, different request is queued: the panel shows it ("Next: …"), and it starts
   by itself, as a typed task in your words, when the current task ends with its answer. The model tells a change
@@ -49,11 +161,11 @@ Use **Resume** to continue the task.
    `build/silero/` for its ONNX weights. This mode does not need the local command recognizer.
 3. Run `scripts/start.sh --gpt-live`. It installs the optional `bridge[gpt-live]` dependencies and enables
    the OpenAI key lookup even if the desktop agent uses a different provider. The mic stays off.
-4. Open the panel before starting any task. Choose **GPT-Live-1.2 · Preview** and consent to continuous
+4. Open the panel before starting any task. Click **Voice**, choose **GPT-Live-1.2** and consent to continuous
    microphone streaming. To ask about the screen while idle, also select **Show my screen when no task runs**.
-   The task-window option is independent. Click **Cloud voice** and wait until the connection is ready.
-5. Try asking it to count slowly. Change the picture, interrupt it and ask what it sees now. Turn off
-   **Cloud voice** to end the session. Reopening requires fresh consent.
+   The task-window option is independent. Click **Turn on cloud voice** and wait until the connection is ready.
+5. Try asking it to count slowly. Change the picture, interrupt it and ask what it sees now. Click
+   **Turn off** to end the session. Reopening requires fresh consent.
 
 The bridge exchanges SDP over HTTPS with OpenAI and sends 20 ms microphone blocks over WebRTC, including
 pauses and short commands. Incoming audio continues to drain when local speech cuts playback. Video uses at
@@ -105,26 +217,28 @@ it detects a 120 ms quiet interval or a gap in media timestamps. It can hold the
 in memory during the local pause. A gap is an estimate. A long pause in the previous answer or two
 answers without a gap can still confuse playback.
 
-## Gemini, Qwen and GPT Realtime
+## Gemini, Qwen, GPT Realtime and OpenRouter
 
 ### From nothing to talking over a task
 
-1. **Get the two local speech models.** Follow [Cloud voice: the two local speech models](../README.md#cloud-voice-the-two-local-speech-models).
+1. **Get the two local speech models.** Follow [Cloud voice: the two local speech models](#cloud-voice-the-two-local-speech-models).
    Without them, Cloud voice does not turn on.
-2. **Give the app the key of the ear you will use.** Cloud voice reads its key from the environment the app starts
-   in. Keys you save in **Settings → Models** are for the desktop task model: the voice ear gets one from there only
-   when it is the same provider (Gemini or OpenAI).
+2. **Give the app the key of the ear you will use.** Pick the ear under **Voice** in the panel. For Gemini,
+   GPT Realtime and OpenRouter, paste the key there and click **Save key**. If the app finds a key in your environment,
+   login shell or keychain, click **Use this key**. When your desktop task model uses the same provider (Gemini, OpenAI
+   or OpenRouter), its key from **Settings → Models** works without that click.
 
    | Ear (the panel's list) | What it needs |
    |---|---|
    | **Gemini** (the default) | `GEMINI_API_KEY` ([Google AI Studio](https://aistudio.google.com/apikey)) |
    | **GPT Realtime** | `OPENAI_API_KEY` |
+   | **OpenRouter** | `OPENROUTER_API_KEY` ([OpenRouter](https://openrouter.ai/keys)) |
    | **Qwen · voice** | `DASHSCOPE_API_KEY`, `DASHSCOPE_REGION` and `DASHSCOPE_WORKSPACE_ID` (Alibaba Cloud Model Studio) |
 
    On macOS, an app opened from the Dock or Finder does not see variables you set in a terminal. Start it with them,
    for example `open -n /Applications/openSkydive.app --env GEMINI_API_KEY="$GEMINI_API_KEY"`. From source,
    export the variable before `scripts/start.sh`. On Windows, set it as a user environment variable and start the
-   app again.
+   app again. On Linux, you can also start the app from a terminal with the variable set: `GEMINI_API_KEY=... openskydive`.
 3. **Choose the desktop task model** in **Settings → Models**, as in the [quick start](../README.md#run-your-first-desktop-task).
    It is separate from the ear: the ear hears you, and the desktop task model does the work. Under
    **Desktop task model**, **Your model** (the default) uses the model you entered; **Qwen Omni (realtime)** is an
@@ -132,35 +246,38 @@ answers without a gap can still confuse playback.
 4. **Choose the mode** in the panel: **Act** (⌘1 / Ctrl+1) or **Background** (⌘2 / Ctrl+2). In Act, the app a task
    works in comes to the front, and touching the mouse or keyboard pauses the task. In Background, the app stays
    where it is and your mouse and keyboard don't pause it, except during a step that takes them over (asked
-   first). See [Modes](../README.md#modes) and
-   [Shortcuts](../README.md#shortcuts).
+   first). See [Modes](using.md#modes) and
+   [Shortcuts](using.md#shortcuts).
 5. **Turn Cloud voice on.** Open the panel (⌥Space on macOS, Ctrl+Shift+Space elsewhere) before you start a task.
-   Pick the ear in the list next to **Cloud voice**, click **Cloud voice**, allow microphone access the first time,
-   and wait about a second while the local models load. If something is missing (a model or the key), the switch
-   says what and stays off.
+   Click **Voice**, pick the ear in the list, click **Turn on cloud voice**, allow microphone access the first time,
+   and wait about a second while the local models load. If something is missing (a model or the key), the panel
+   says what and cloud voice stays off.
 6. **Talk.** Say a task: "打开计算器，算十二乘七". While it runs, talk over it:
    - "停一下" or "wait" pauses at once; "继续" or "go on" resumes.
    - "改成八乘七" or "make it 8 times 7" changes the task before its next step.
    - A new request waits and starts when this task ends.
    - "取消" or "stop the task" stops it.
-   - With a confirmation card on screen, "好", "确定" or "yes" allows the step, and "不要" or "no" skips it.
+   - With a confirmation card on screen, "确认", "确定" or "yes" allows the step, and "不要" or "no" skips it.
      Turn this off in **Settings → Privacy and safety → Approve confirmations by voice**.
 7. **If a change did not get through**, the task stays paused. Saying "继续" or "continue" alone cannot restart it.
    - Repeat the change. Once the agent accepts it, say "继续" or "continue".
    - To go on with the current plan, press **Resume** (⌘P / Ctrl+P).
    - Say "取消", or press **Esc Esc**, to stop the task.
    A short "嗯" or a cough never pauses it.
-8. **Turn it off** with the same switch, or close the panel: Cloud voice never listens while the panel is closed.
+8. **Turn it off** with **Turn off** beside the cloud voice line, or close the panel: Cloud voice never listens while the panel is closed.
    Private mode turns it off.
 
 ### How it works
 
-Open the panel before starting a task, click **Cloud voice**, allow microphone access and wait for the local
+Open the panel before starting a task, click **Voice**, pick an ear, click **Turn on cloud voice**, allow microphone access and wait for the local
 models to load. Speak a task, then speak over a reply to change it. For example, say “Read the first row of
 the spreadsheet” and then “Change it to the second row.” Check the panel for whether the change was taken.
-Turn the switch off or close the overlay to stop listening. Private mode disables it.
+Click **Turn off** or close the overlay to stop listening. Private mode disables it.
 
-The same AVAudioEngine captures and plays speech with system echo cancellation enabled. Local dictation
+On macOS the same AVAudioEngine captures and plays speech with system echo cancellation enabled. On Windows the
+Voice Capture DSP captures with echo cancellation and WASAPI plays. On Linux libpulse-simple captures and plays
+through the sound server (PipeWire or PulseAudio), and Speex's echo canceller removes the replies from the microphone
+in the app, with what it plays as its reference ([Cloud voice on Linux](linux.md#cloud-voice)). Local dictation
 gives up the microphone while this switch is on. The native process sends 20 ms frames of 16 kHz mono PCM
 to the bridge. It plays 24 kHz mono replies and discards queued audio on interruption. Audio stays out of
 webviews, MCP and history. The live voice stream has no capture of its own and no stream of the screen. Two
@@ -179,20 +296,29 @@ desktop agent still uses its own model and sharing settings.
   The key is read only when a connection opens, goes only into the request header, and is scrubbed from
   everything the bridge sends or logs.
 - The `live` extra: `pip install -e "bridge[live]"` (`websockets`).
-- Gemini and GPT Realtime are heard, not listened to: their speech is played only when it asks you something back (which one you
-  meant). To small talk, and next to their calls, they say nothing you hear; the run log keeps only how long that was.
+- Gemini speaks when it asks which one you meant, when a step needs your OK, and when a task ends with a result. GPT Realtime
+  speaks only to ask which one you meant. To small talk, and next to their calls, they say nothing you hear; the run log
+  keeps only how long that was.
+- **The speaker button** by the panel's status mutes spoken replies at once, also during a reply. Cloud voice still hears you,
+  and everything it would say is on screen. A step that needs your OK still asks on screen. The button keeps its setting.
 - GPT Realtime (`voice_provider` `openai`): `OPENAI_API_KEY` in the bridge's environment, the same `live` extra.
   It uses `gpt-realtime-2.1` on OpenAI's Realtime WebSocket with `gpt-4o-mini-transcribe` (GPT-Live-1.2 itself is
   only on the WebRTC session API, refused on the WebSocket: the preview below). Speech goes up at 24 kHz, upsampled
   here from the 16 kHz sentence.
+- OpenRouter (`voice_provider` `openrouter`): `OPENROUTER_API_KEY`, the same extra, model, rules and prices as GPT Realtime.
+  OpenRouter relays the session (`/api/alpha/realtime`) and refuses to transcribe it, so each sentence also goes to its
+  transcription endpoint with `gpt-4o-mini-transcribe`. Every sentence waits for that text at most 3 s after its reply ended;
+  without it a call is refused and the bar asks you to say it again. OpenRouter calls Realtime an alpha that can
+  change without notice. It needs a key with Realtime access, and it reserves $0.50 of your balance while a session is
+  open. None of this has been tested with a real key.
 - `OPENSKYDIVE_LIVE_MODEL` picks the model; the default is `gemini-4-live`, and the only one with known prices: another
   model is refused, since its spend could not be held to the cap.
 - Required in the app, for short commands on this machine: the `local-words` extra (`sherpa-onnx`, `numpy`) and the X-ASR
   160 ms Chinese and English streaming model (open weights, Apache-2.0) in
   `~/.cache/openskydive/voice/sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-int8-2026-06-05/`, or a
-  folder named by `OPENSKYDIVE_VOICE_MODEL`. The bridge does not fetch it: the download commands for it and for
-  Silero VAD are in [Cloud voice: the two local speech models](../README.md#cloud-voice-the-two-local-speech-models). Without it the app does not turn cloud voice
-  on; until it has loaded (about a second after the switch), a sentence stays on this machine and keeps the task
+  folder named by `OPENSKYDIVE_VOICE_MODEL`. **Download** under **Voice** fetches it and Silero VAD, and
+  [Cloud voice: the two local speech models](#cloud-voice-the-two-local-speech-models) has the commands to fetch them by
+  hand. Without it the app does not turn cloud voice on; until it has loaded (about a second after the switch), a sentence stays on this machine and keeps the task
   paused.
 
 ### What it can and cannot do
@@ -204,7 +330,7 @@ desktop agent still uses its own model and sharing settings.
 | Resume | lets go of a pause made by voice (if your mouse or keyboard was used while voice held the task, the pause is yours: the panel says so, and only Resume ends it), and only when what you said has a word for "go on" (继续, 接着, continue, go on…); never of the pause button, a pause your hands made, a stop or an open question; no grace for input around it |
 | Steer | a follow-up to the running task using the transcript after checking for conflicting numbers; the bridge hands it to the overlay (`voice_steer`), which sends it exactly as words typed while the task runs (`follow_up` with `"steer": true`): one at a time, a question held back meanwhile and withdrawn (answered no) once it is taken, kept with the task's changes for history and Retry. The hands stay held until the overlay has sent it and the agent took it; if the overlay does not send it within 3 s (another change is on its way, your hands have the desk), it was not taken, and the panel and the model are told so |
 | Start a task | your words (the transcript, never the model's text) go to the overlay, which submits them at once exactly as typed text; said while a task runs, they wait and start when it ends by itself (`voice_queue`) |
-| Answer a question, allow a step | **only with Settings → Privacy → Approve confirmations by voice on** (on by default, can be turned off; Qwen, Gemini and GPT Realtime; read when you turn Cloud voice on). While a question is on screen the model gets an `answer` tool and is told a yes ("可以", "允许", "好", "yes", "go ahead") or no ("不要", "拒绝", "no") is the answer. It answers only the question that was on screen when you began speaking and is still open; the bridge hands it to the overlay (`voice_answer`), which answers it exactly as its buttons would, with their checks (the question's picture shown and seen, no new instruction on its way), or not at all; if the overlay does not answer within 2 s it was not done. Speaking while that question is open takes no "listening" hold (the run already waits at the question, and a hold would void the answer). The answer is decided by your words, not by the model's `answer` call (`answer_of`, as `control_of` decides pause, resume and stop): a whole yes (可以, 好的, yes, go ahead) or a whole no (不要, 不行, no); "嗯", a question (可以吗？) or a sentence with more in it answers nothing, and the question stays open, listening, for your next sentence (or its buttons). Otherwise **no**: click on the screen |
+| Answer a question, allow a step | **only with Settings → Privacy → Approve confirmations by voice on** (on by default, can be turned off; Qwen, Gemini, GPT Realtime and OpenRouter; read when you turn Cloud voice on). While a question is on screen the model gets an `answer` tool and is told a yes ("可以", "允许", "确认", "yes", "go ahead") or no ("不要", "拒绝", "no") is the answer. It answers only the question that was on screen when you began speaking and is still open; the bridge hands it to the overlay (`voice_answer`), which answers it exactly as its buttons would, with their checks (the question's picture shown and seen, no new instruction on its way), or not at all; if the overlay does not answer within 2 s it was not done. Speaking while that question is open takes no "listening" hold (the run already waits at the question, and a hold would void the answer). The answer is decided by your words, not by the model's `answer` call (`answer_of`, as `control_of` decides pause, resume and stop): an explicit yes (可以, 确认, yes, go ahead) or a whole no (不要, 不行, no); "嗯", a question (可以吗？) or a sentence with more in it answers nothing, and the question stays open, listening, for your next sentence (or its buttons). Otherwise **no**: click on the screen |
 | Pick a choice | **no**: there is no tool for it. Click on the screen |
 
 - **Only your voice asks.** The screen is untrusted. A tool call is taken only in the model's reply to a
@@ -222,7 +348,7 @@ desktop agent still uses its own model and sharing settings.
   (`live_reconnect`, `live_renew`). Gemini's stays open the same way: told every 60 s (Google closes a connection idle
   for 120 s, measured 2026-12-21; a `contextUpdate` with the current rules, which the model does not answer, keeps it),
   renewed after 50 minutes (Google sends `goAway` near the hour). GPT Realtime's too: the current rules again every 120 s
-  (OpenAI's idle limit is not documented and not measured), renewed after 50 minutes (a session ends at 60). Audio still goes only while you speak: an open connection carries no silence. If the line is so slow that this computer falls a second behind your voice, the sentence being said is dropped (none of it reaches the model), the task is held and the bar says "Slow network"; voice stays on and the next sentence is heard (`live_input_behind`). A connection that fails while a sentence
+  (OpenAI's idle limit is not documented and not measured), renewed after 50 minutes (a session ends at 60). OpenRouter's is told the same way and renewed after 25 minutes (a session ends at 30, or after 5 with nothing sent). Audio still goes only while you speak: an open connection carries no silence. If the line is so slow that this computer falls a second behind your voice, the sentence being said is dropped (none of it reaches the model), the task is held and the bar says "Slow network"; voice stays on and the next sentence is heard (`live_input_behind`). A connection that fails while a sentence
   is sent (its start, its audio or its end) is closed; the sentence goes on here, unsent, and ends when you stop,
   as one with no reply, so a holding word in it still keeps the task paused. A reply to anything said before a task began never acts on it.
 - **"Go on" means go on.** A spoken resume needs a word for it (继续, continue, go on…), English ones as whole words
@@ -276,8 +402,8 @@ desktop agent still uses its own model and sharing settings.
   cloud transcript and tool arguments. A conflict blocks the request and asks you to repeat it. Matching readings
   can still be wrong. Check the values on screen before confirming. Known limits:
   if the transcript lost the end of a sentence, the part that was heard runs (GPT-Live sends transcripts
-  in pieces, so a call can come before the rest of the sentence; Qwen, Gemini and GPT Realtime hold the call until its
-  transcript, Gemini and GPT Realtime at most 1.5 s after the reply ended); and
+  in pieces, so a call can come before the rest of the sentence; Qwen, Gemini, GPT Realtime and OpenRouter hold the
+  call until its transcript, Gemini and GPT Realtime at most 1.5 s after the reply ended, OpenRouter 3 s); and
   whether a sentence is a task is the model's call alone: text on a shown screen could make it call one for a
   question, which then runs as a task in your words (clicks still ask first).
 - **A sentence said as a task ends is not lost.** Said while a task ran, and the task ended by itself with its answer
@@ -319,6 +445,10 @@ the next one starts from a summary kept on this machine. Measured on 2026-12-18:
   reference; replies play there through WASAPI. CI and the test VM have no audio hardware: they compile it and run it
   with `OPENSKYDIVE_VOICE_WAV` (a recording in place of the microphone, development only).
 
+- **Linux echo cancellation is checked on a sound server without audio hardware only.** There the microphone is the
+  monitor of the speaker, and Speex's echo canceller removes 31 dB of the reply. A room's echo through real speakers
+  and a real microphone has not been measured: [Accepting Cloud voice on Linux](#accepting-cloud-voice-on-linux).
+
 - **Short commands by the cloud model are misheard.** On 2026-12-18 a synthetic "停一下" was heard as "轻一点" 3 times
   in 4. With the local model, short commands no longer go to it; the local recognizer misses some single words too
   (it writes nothing for a lone "停" from some synthetic voices), and then the hands stay held. Tested on synthetic
@@ -354,26 +484,84 @@ say -v Tingting -o build/change.wav --data-format=LEI16@16000 '请改成读取�
 (cd src-tauri && cargo test --lib duplex_native_replay -- --ignored --nocapture)
 ```
 
-## Windows device replay
+## Windows and Linux device replay
 
-Two ignored tests run the real Windows device (`src-tauri/src/voice/windows.rs`) against the real bridge
-process, on Windows only. The first needs Qwen settings in the environment and spends a little credit; the
+Two ignored tests run the real device (`src-tauri/src/voice/windows.rs` or `src-tauri/src/voice/linux.rs`)
+against the real bridge process, on Windows and Linux only. The first needs Qwen settings in the environment and spends a little credit; the
 second opens the real default audio endpoints; it needs the same settings to turn Cloud voice on but
 makes no model call.
 
-- `windows_device_with_a_recording_reaches_qwen_and_cuts`: `OPENSKYDIVE_VOICE_WAV` is a 16 kHz mono recording
+- `device_with_a_recording_reaches_qwen_and_cuts`: `OPENSKYDIVE_VOICE_WAV` is a 16 kHz mono recording
   that asks for a task, waits, then asks a question. When the spoken answer arrives, the device's next frames
   carry `OPENSKYDIVE_QA_BARGE_WAV` (for example "等一下"). It checks the request, the reply audio taken by the
   device, and the cut.
-- `windows_device_failure_reaches_the_bridge_with_its_reason`: no recording. On a machine without a speaker
+- `device_failure_reaches_the_bridge_with_its_reason`: no recording. On a machine without a speaker
   or microphone, the device's reason (for example "No speaker: no device was found.") reaches the panel.
 
 ```powershell
 $env:OPENSKYDIVE_VOICE_WAV = "C:\path\to\request-then-question.wav"
 $env:OPENSKYDIVE_QA_BARGE_WAV = "C:\path\to\wait.wav"
-cd src-tauri; cargo test --release --lib windows_device_with_a_recording -- --ignored --nocapture
+cd src-tauri; cargo test --release --lib device_with_a_recording -- --ignored --nocapture
 Remove-Item Env:OPENSKYDIVE_VOICE_WAV
-cargo test --release --lib windows_device_failure -- --ignored --nocapture
+cargo test --release --lib device_failure -- --ignored --nocapture
 ```
 
 A recording replaces only the microphone, so these runs do not show echo cancellation.
+
+On Linux, the same with `OPENSKYDIVE_VOICE_WAV=/path/to/request-then-question.wav OPENSKYDIVE_QA_BARGE_WAV=/path/to/wait.wav`
+before `cargo test`; the bridge's interpreter defaults to `bridge/.venv/bin/python`.
+
+## Linux echo check
+
+Two more ignored tests run the Linux device alone, with no bridge, key or model: it plays a reply of speech-shaped
+noise on the default speaker and keeps what the default microphone hears. The microphone must hear the speaker:
+speakers, not headphones, in a quiet room. On a machine without audio hardware, PipeWire's default microphone is the
+monitor of its dummy speaker, which is how they were run.
+
+- `linux_device_removes_its_own_reply_from_the_microphone`: plays the reply twice, without and with echo
+  cancellation, and compares the second half. It passes at 15 dB less echo or more.
+- `linux_device_cut_silences_the_speaker_at_once`: cuts the reply after 1.5 s; the microphone must be quiet (15 dB
+  down or more) from 300 ms after the cut.
+
+```bash
+cd src-tauri && cargo test --release --lib echo_linux -- --ignored --nocapture --test-threads=1
+```
+
+Each prints a `RESULT` line with what it measured. On the machine without audio hardware (Ubuntu 24.04, PipeWire
+1.0): 31.1 dB less echo; nothing heard from 300 ms after the cut.
+
+## Accepting Cloud voice on Linux
+
+For a tester with a Linux desktop (X11), a microphone and speakers, and a key for one ear. Everything here is
+experimental; note what you see at each step, and the `RESULT` lines.
+
+1. **Install.** The `.deb` (`sudo apt install ./openSkydive-Linux.deb`), or a checkout with
+   `sudo apt install $(cat scripts/linux-packages.txt)` and
+   `uv pip install --python bridge/.venv/bin/python -e "bridge[live,local-words]"`. Check:
+   `ldconfig -p | grep -E 'libpulse-simple.so.0|libspeexdsp.so.1'` lists both.
+2. **Models.** Open the panel, pick the ear under **Voice** and click **Download**. Expected: the line counts up to
+   100% (about 135 MB), then the list says "Speech models are on this computer".
+3. **Echo check, no key.** In a checkout, with speakers on at a normal level and the room quiet, run the two tests in
+   [Linux echo check](#linux-echo-check). Expected: both pass. Then with headphones: the first must fail with "the
+   microphone does not hear the speaker", which shows the test measures the room.
+4. **Start.** Paste the ear's key under **Voice** and click **Save key**, set the desktop task model in
+   **Settings → Models**, open the panel with Ctrl+Shift+Space, choose **Act**, pick the ear and click
+   **Cloud voice**. Expected: the switch turns orange after about a second. With a model or the key missing, it says
+   which and stays off.
+5. **A task by voice.** Say "打开计算器，算十二乘七" or "open the calculator and work out 12 times 7". Expected: the
+   task starts and the calculator shows 84.
+6. **Talk over it, on speakers.** Start a longer task, then say "停一下" / "wait": it pauses at once. "继续" /
+   "go on": it resumes. "改成八乘七" / "make it 8 times 7": the task changes. "取消" / "stop the task": it stops.
+7. **The agent does not hear itself.** Pick **Qwen · voice**, which answers aloud (Gemini and GPT Realtime speak
+   only when they ask you something back), and ask it a question. While it speaks through the speakers, stay silent.
+   Expected: the reply plays to the end and no task is paused by it. Then speak over a reply: it stops within about
+   half a second.
+8. **Device failures.** Turn Cloud voice on with no microphone (unplug it, or disable the input in Settings →
+   Sound). Expected: the switch turns off and says what failed, not a macOS or Windows setting. PipeWire may instead
+   give the app the speaker's monitor as its microphone; then the switch stays on and hears nothing you say. Note
+   which happened.
+9. **Off.** Close the panel: the orange pill goes away and `pactl list short source-outputs` (or `pw-top`) shows no
+   openSkydive stream.
+
+Report the distribution, the desktop (GNOME, KDE…), PipeWire or PulseAudio and its version (`pactl info`), the
+microphone and speakers, and the result of each step. Logs: `~/.local/share/dev.thinkflowlab.openskydive/runs`.

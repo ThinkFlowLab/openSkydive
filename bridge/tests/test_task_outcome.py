@@ -53,6 +53,152 @@ async def test_latest_state_and_read_only():
     assert (await replay(ADD, CALC + "4 text 11", mode="dry"))[0] == "done"
 
 
+async def test_named_form_goals_need_evidence_for_each_requested_change():
+    edit = "把备注栏改成“巴黎 Test-09”"
+    old = FORM + "8 text field (text-input) 备注, Value: 旧备注123, Actions: AXConfirm"
+    assert (await replay(edit, old))[0] == "failed"
+    assert (await replay(edit, old.replace("旧备注123", "巴黎 Test-09")))[0] == "done"
+    assert (await replay("将备注改为“新值”", FORM + "1 text Menu"))[0] == "failed"
+    both = "勾选加急，并将配送方式改成快递。"
+    assert (await replay(both, FORM + "9 [x] checkbox 加急"))[0] == "failed"
+    assert (await replay(both, FORM + ROW.replace("[ ]", "[x]")))[0] == "done"
+
+
+async def test_mac_form_window_under_app_header():
+    header = 'App: "Form".\nTree: full\nWindow 1: (current, reports input); window=1\n'
+    row = header + ROW.replace("[ ]", "[x]")
+    both = "勾选“加急”，并将配送方式改为“快递”。不要保存。"
+    assert (await replay(both, row))[0] == "done"
+    assert (await replay(both, row.replace("快递", "自提")))[0] == "failed"
+    assert (await replay(both, row.replace(" | ", "\nWindow 2: (other); window=2\n")))[0] == "failed"
+    assert (await replay("取消勾选“加急”，不要保存。", header + ROW))[0] == "done"
+    edit = "将备注栏的内容替换为“巴黎 Test-26”，不要点击保存。"
+    field = header + "8 text field (text-input, reports focus) 备注, Value: 巴黎 Test-26, Actions: AXConfirm"
+    assert (await replay(edit, field))[0] == "done"
+    selected = field.replace(", Actions:", ", Selected text: 巴黎 Test-26, Actions:")
+    assert (await replay(edit, selected))[0] == "done"
+    assert (await replay(edit, field.replace("26", "88")))[0] == "failed"
+
+
+async def test_standalone_choice_needs_the_requested_value():
+    assert (await replay("将配送方式改为自提", FORM + "1 text Menu"))[0] == "failed"
+    assert (await replay("将配送方式改为自提", FORM + ROW))[0] == "failed"
+    assert (await replay("将配送方式改为“快递”", FORM + ROW))[0] == "done"
+    assert (await replay('将配送方式设为"Express 26"', FORM + ROW.replace("快递", "Express 26")))[0] == "done"
+    note = FORM + "8 text field 备注, Value: 配送方式改为自提, Actions: AXConfirm"
+    assert (await replay("将备注改为“配送方式改为自提”", note + "\n" + ROW))[0] == "done"
+
+
+async def test_choice_like_label_can_be_a_text_field():
+    contact = FORM + "8 text field 联系方式, Value: test@example.org, Actions: AXConfirm"
+    assert (await replay("将联系方式改为“test@example.org”", contact))[0] == "done"
+    assert (await replay("将联系方式改为“other@example.org”", contact))[0] == "failed"
+    note = FORM + "8 text field 备注, Value: OK, Actions: AXConfirm"
+    assert (await replay("将备注改为“OK”，将配送方式改为自提", note))[0] == "failed"
+
+
+async def test_full_reread_cannot_reuse_a_disappeared_target():
+    checked = FORM + ROW.replace("[ ]", "[x]")
+    assert (await replay(CHECK, checked, FORM + "1 text Menu"))[0] == "failed"
+    assert (await replay(CHECK, checked, "Tree: delta\n1 text unrelated"))[0] == "done"
+
+
+@pytest.mark.parametrize("command", [
+    "将城市改为“青岛”，把工号栏填写为“00125”。",
+    "将工号栏填写为“00125”，再将城市改成“青岛”。",
+    "把城市换成青岛，并把工号填成 00125。",
+    "把城市改成青岛并将工号填成00125。",
+])
+async def test_every_requested_field_needs_its_own_final_value(command):
+    city = "3 text field 城市, Value: 青岛, Actions: AXConfirm"
+    badge = "5 text field 工号, Value: 00125, Actions: AXConfirm"
+    both = FORM + city + "\n" + badge
+    assert (await replay(command, both))[0] == "done"
+    for incomplete in (FORM + city, FORM + badge, both.replace("00125", "125"), both.replace("青岛", "青海")):
+        assert (await replay(command, incomplete))[0] == "failed"
+
+
+@pytest.mark.parametrize("command", ["把工号填成 00125。", "将工号栏填写为00125。", "工号改成00125"])
+async def test_unquoted_field_preserves_leading_zeroes(command):
+    actual = FORM + "5 text field 工号, Value: 00125, Actions: AXConfirm"
+    assert (await replay(command, actual))[0] == "done"
+    assert (await replay(command, actual.replace("00125", "125")))[0] == "failed"
+
+
+async def test_unquoted_choice_and_quoted_edit_contents():
+    assert (await replay("把配送方式换成快递。", FORM + ROW))[0] == "done"
+    assert (await replay("把配送方式换成自提。", FORM + ROW))[0] == "failed"
+    value = "勾选加急，并将配送方式改为自提"
+    form = FORM + f"8 text field 说明, Value: {value}, Actions: AXConfirm\n" + ROW
+    assert (await replay(f"请把说明改为“{value}”。", form))[0] == "done"
+
+
+@pytest.mark.parametrize("command", ["勾选“短信通知”。", "请帮我勾选短信通知。"])
+async def test_checkbox_requires_the_whole_name(command):
+    short = "3 [x] checkbox 短信"
+    exact = "4 [x] checkbox 短信通知"
+    assert (await replay(command, FORM + short))[0] == "failed"
+    assert (await replay(command, FORM + short.replace("[x]", "[ ]") + "\n" + exact))[0] == "done"
+
+
+async def test_all_named_boxes_must_be_present_and_match_independently():
+    command = "请勾选“通知”，并取消勾选“提醒”。"
+    first = FORM + "3 [x] checkbox 通知"
+    both = first + "\n4 [ ] checkbox 提醒"
+    assert (await replay(command, first))[0] == "failed"
+    assert (await replay(command, both))[0] == "done"
+    assert (await replay(command, both.replace("[ ]", "[x]")))[0] == "failed"
+
+
+@pytest.mark.parametrize("command", ["请在表单中勾选“短信通知”复选框。", "如果短信通知已选中就保持不变，否则选中它。"])
+async def test_exact_box_name_with_context(command):
+    assert (await replay(command, FORM + "3 [x] checkbox 短信"))[0] == "failed"
+    assert (await replay(command, FORM + "3 [x] checkbox 短信通知"))[0] == "done"
+
+
+async def test_checked_list_is_not_one_label():
+    command = "勾选“短信”和“邮件”。"
+    first = FORM + "3 [x] checkbox 短信"
+    assert (await replay(command, first))[0] == "failed"
+    assert (await replay(command, first + "\n4 [x] checkbox 邮件"))[0] == "done"
+
+
+@pytest.mark.parametrize("command", ["将阈值填成1,000", "把“阈值”改为“1,000”后保存"])
+async def test_do_not_truncate_field_names_or_values(command):
+    field = FORM + "5 text field 阈值, Value: 1,000, Actions: AXConfirm"
+    assert (await replay(command, field))[0] == "done"
+    assert (await replay(command, field.replace("1,000", "1")))[0] == "failed"
+    assert (await replay(command, FORM + "1 text Menu"))[0] == "failed"
+
+
+async def test_unrelated_windows_and_non_form_requests():
+    assert (await replay("取消选择所有文件", FORM + "1 text Menu"))[0] == "done"
+    assert (await replay("把文件名从“备注.txt”改为“周报.txt”", FORM + "1 text Menu"))[0] == "done"
+    assert (await replay(ADD, CALC + "4 text 37+48\n6 text 85", FORM + "1 text Menu"))[0] == "done"
+    checked = FORM + ROW.replace("[ ]", "[x]")
+    assert (await replay(CHECK, checked, CALC + "4 text 42"))[0] == "done"
+
+
+@pytest.mark.parametrize("command", ["把音量设为50", "把文件名改为“2026”", "把字号改为12，并将行距设为2"])
+async def test_numeric_changes_alone_do_not_make_a_form(command):
+    assert (await replay(command, FORM + "1 slider 音量, Value: 50"))[0] == "done"
+
+
+@pytest.mark.parametrize("command", ["将“工号”栏改成“00125”。", '把"工号"输入框的内容替换为00125。'])
+async def test_quoted_control_name_with_a_field_suffix(command):
+    actual = FORM + "5 text field 工号, Value: 00125, Actions: AXConfirm"
+    assert (await replay(command, actual))[0] == "done"
+    assert (await replay(command, actual.replace("00125", "125")))[0] == "failed"
+    assert (await replay(command, FORM + "1 text Menu"))[0] == "failed"
+
+
+async def test_a_matching_control_establishes_a_form_for_plain_edits():
+    command = "把城市改成青岛，并将地区改为市南。"
+    first = FORM + "5 text field 城市, Value: 青岛, Actions: AXConfirm"
+    assert (await replay(command, first))[0] == "failed"
+    assert (await replay(command, first + "\n6 text field 地区, Value: 市南, Actions: AXConfirm"))[0] == "done"
+
+
 async def test_edit_does_not_authorize_saving():
     code = "save_button = app.element(12)\nsave_button.click()"
     _, denied = await replay("把备注替换为巴黎", FORM + "12 button 保存", code=code)
@@ -76,9 +222,86 @@ async def test_edit_observed_value_and_save_boundary():
     assert (await replay("修改城市并保存", form, code=code))[1] == [None]
 
 
+@pytest.mark.parametrize("text,code", [
+    ("把备注改成“巴黎”，不要保存。", "app.element(12).click()"),
+    ("修改备注，不要点保存", "app.element('保存').perform_action('AXPress')"),
+    ("把备注栏改为“保存”", "app.press_key('cmd+s')"),
+    ("修改备注，不要保存", "app.press_key(key='cmd+s')"),
+    ("修改备注并保存，但不提交", "app.element(13).click()"),
+    ("填写编号", "button = app.element(14)\nbutton.click()"),
+    ("Edit the note, don't save", "app.press_key('cmd+shift+s')"),
+    ("Edit the note", "app.element('Submit').click()"),
+    ("保存修改，但不要覆盖", "app.element('覆盖').click()"),
+    ("填写备注，不要发送", "app.element('发送').click()"),
+    ("修改备注，不要提交或发送", "app.element(14).perform_action('AXPress')"),
+    ("只填写，不要保存、提交或发送", "app.element(14).click()"),
+    ("Edit only, do not save or submit", "app.element('Submit').click()"),
+    ("勾选加急", "app.element(12).click()"),
+    ("将配送方式切换到快递", "app.element(13).click()"),
+    ("修改备注并保存，不要提交", "app.element('保存并提交').click()"),
+    ("Edit and save", "app.element('Save and submit').click()"),
+])
+def test_edits_do_not_imply_other_actions(text, code):
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    check = TaskOutcome(text)
+    check.saw(FORM + "12 button 保存 | 13 button 提交 | 14 button 发送")
+    assert check.refusal(code, "")
+    assert check.failure()
+    assert not check.refusal("app.element(12).read()", "")
+
+
+def test_only_the_requested_form_action_is_allowed():
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    check = TaskOutcome("修改备注并点击保存，不要提交")
+    assert not check.refusal("app.element('保存').click()", "button 保存")
+    assert check.refusal("app.element('提交').click()", "button 提交")
+
+
+@pytest.mark.parametrize("label", ["覆盖", "替换", "Replace"])
+async def test_overwrite_button_needs_a_clear_confirmation(label):
+    async def script(emit, authorize):
+        emit("tool_result", {"name": "computer_use", "result": FORM + "12 button " + label})
+        await authorize("完成编辑", "app.element(12).click()")
+        return "结束"
+
+    overlay = Overlay(Scripted(script), confirm=False)
+    try:
+        await overlay.send("start", task="t", text="修改备注并保存", mode="act")
+        await overlay.until("confirm")
+        card = overlay.of("confirm")[0]
+        assert "覆盖" in card.fields["question"]
+        await overlay.send("answer", task="t", id=card.fields["id"], allow=False)
+    finally:
+        await overlay.session.close()
+
+
 async def test_mac_checkbox_recovery_goes_through_authorization():
     _, blocked = await replay(CHECK, FORM + ROW, code="app.element(9).click()")
     assert "AXPress" in blocked[0]
+
+
+@pytest.mark.parametrize("text", ["取消勾选“加急”", "取消勾选 加急", "取消选中加急", "请取消勾选加急"])
+async def test_uncheck_a_named_box(text):
+    assert (await replay(text, FORM + ROW))[0] == "done"
+    assert (await replay(text, FORM + ROW.replace("[ ]", "[x]")))[0] == "failed"
+
+
+@pytest.mark.parametrize("selector", ["9", "'加急'"])
+def test_do_not_toggle_a_checkbox_already_at_its_target(selector):
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    check = TaskOutcome("勾选加急")
+    check.saw(FORM + ROW)
+    target = f"app.element({selector})"
+    press = target + ".perform_action('AXPress')"
+    assert "AXPress" in check.refusal(target + ".click()", "")
+    assert not check.refusal(press, "")
+    check.saw(FORM + ROW.replace("[ ]", "[x]"))
+    assert "already" in check.refusal(press, "")
+    assert not check.refusal("app.element(10).perform_action('AXPress')", "")
+    assert not check.refusal(target + ".read()", "")
 
 
 async def test_settled_read_checks_the_shared_app_only():
@@ -105,12 +328,21 @@ async def test_settled_read_checks_the_shared_app_only():
     await agent._verify_outcome()
     assert len(calls) == 1 and not task.failure()
 
+    async def empty(name, inputs):
+        return SimpleNamespace(data={"content": "Window gone"})
+
+    agent._toolkit.call = empty
+    await agent._verify_outcome()
+    assert task.failure()
+
     async def deny(code):
         return "Not shared"
 
+    task.saw(FORM + ROW.replace("[ ]", "[x]"))
+    assert not task.failure()
     agent._authorize.may_look = deny
     await agent._verify_outcome()
-    assert len(calls) == 1
+    assert len(calls) == 1 and task.failure()
 
 
 async def test_literal_field_before_save():
@@ -148,6 +380,16 @@ async def test_mac_calculator_groups_of_three(separator):
     result = CALC + f"4 text ‎377‎×‎3\n6 text ‎1{separator}131"
     assert (await replay(req, result))[0] == "done"
     assert (await replay(req, result.replace("131", "132")))[0] == "failed"
+
+
+async def test_mac_calculator_window_under_app_header():
+    request = "请用计算器计算 12 × 8。"
+    tree = 'App: "计算器".\nTree: full\nWindow 1: "计算器" (main, current); window=1\n'
+    display = "4 text \u200e12\u200e×\u200e8\n6 text \u200e96"
+    assert (await replay(request, tree + display))[0] == "done"
+    assert (await replay(request, tree + display.replace("96", "97")))[0] == "failed"
+    split = display.replace("\n", '\nWindow 2: "Tape"; window=2\n')
+    assert (await replay(request, tree + split))[0] == "failed"
 
 
 async def test_mac_calculator_does_not_remove_decimal_commas():

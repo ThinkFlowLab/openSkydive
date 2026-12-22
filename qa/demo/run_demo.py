@@ -42,6 +42,7 @@ LIVE = REPO / "qa" / "live"
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(LIVE))
 
+import run_profile  # noqa: E402
 from server import DemoServer  # noqa: E402
 
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
@@ -635,6 +636,7 @@ def run_real_once(bt, bridge, server, item, n, seed, out, scratch, confirm) -> d
         bridge.q.get_nowait()
     tag = f"demo-{item}-{n}"  # unique per item and run: a late event of the previous item is not this run's
     events, paused, questions = [], None, []
+    logs_before = set(bridge.logs.glob("*.jsonl"))
     t0 = time.time()
     start = {"type": "start", "task": tag, "text": spec["text"], "mode": "act"}
     ui = os.environ.get("OPENSKYDIVE_AGENT") == "jiuwen" and not os.environ.get("OPENSKYDIVE_LOCATE") \
@@ -721,6 +723,8 @@ def run_real_once(bt, bridge, server, item, n, seed, out, scratch, confirm) -> d
     with open(out / f"{stamp(t0)}_{item}_r{n}.events.jsonl", "w") as f:
         for e in events:
             f.write(json.dumps(e, ensure_ascii=False) + "\n")
+    rec["profile"] = run_profile.save_typed(voice_dir is not None, bridge.logs, logs_before, f"{bridge.label} {item} r{n}",
+                                            events, t0, out / f"{stamp(t0)}_{item}_r{n}.profile.svg")
     return rec
 
 
@@ -874,7 +878,7 @@ def preflight(a, agents) -> list[str]:
 #   a running bridge (python -m openskydive_bridge) and every process under it,
 #   a desk script below run by python, or the openskydive CLI's `run` (qa/live's click benchmark),
 #   the computer-use driver itself (an active driver session).
-DESK_SCRIPTS = ("qa/live/run.py", "qa/live/e2e.py", "qa/live/smoke.py", "qa/live/diag_bridge.py", "qa/live/bridge_task.py",
+DESK_SCRIPTS = ("qa/live/run.py", "qa/live/e2e.py", "qa/live/smoke.py", "qa/live/diag_bridge.py", "qa/live/bridge_task.py", "qa/live/spoken.py",
                 "qa/local-model/locate_bench.py", "qa/local-model/window_read.py", "qa/local-model/click_bench.py",
                 "qa/demo/run_demo.py")
 DRIVER = "/Contents/MacOS/computer-use-driver"

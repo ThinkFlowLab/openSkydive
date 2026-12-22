@@ -313,9 +313,10 @@ def test_what_is_over_the_area_comes_from_the_helper_only_while_its_read_is_curr
 
 def test_only_openSkydives_click_through_overlays_are_left_out_and_they_are_the_apps_own():
     """The titles left out are titles app.rs gives its windows (the ring's strips, the ink), so a renamed window
-    fails here; the bar, the questions and the mascot take clicks and are not among them. That the ring and the ink
-    are click-through is the app's (shown through show_click_through on every system) and was checked on the
-    desktop (#125); this test does not read how app.rs builds them, so a change in that code alone does not fail it."""
+    fails here; the bar and the questions take clicks, the mascot does while the agent rests, and none is among them.
+    That the ring and the ink are click-through is the app's (shown through show_click_through on every system) and
+    was checked on the desktop (#125); this test does not read how app.rs builds them, so a change in that code alone
+    does not fail it."""
     import re
     from pathlib import Path
 

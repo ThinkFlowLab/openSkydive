@@ -280,6 +280,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: node qa/demo/selftest.mjs
+      - run: node --test qa/demo/selftest_cdp.mjs
       - run: python3 qa/demo/selftest_runner.py
       - run: python3 qa/demo/selftest_platform.py
 

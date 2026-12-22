@@ -1,9 +1,11 @@
-// The first-run window: one page per missing permission, one for the key, then how to start.
+// The first-run window: one page per missing permission, one for the model and its key, then how to start.
 // Pages that are already done are left out, and a permission page moves on by itself once
 // the permission is turned on in System Settings.
+import { DEMO_MODEL, isDemoModel } from "../core/modelRef";
 import { keysLabel, type Platform } from "../core/shortcuts";
-import type { KeyStatus } from "../settings/api";
-import { el } from "../ui/dom";
+import { createModelPicker, isReady, whileLocked, type ModelChoice, type ModelPickerApi } from "../settings/modelPicker";
+import { el, setShown, setText } from "../ui/dom";
+import { CLOUD_SOURCES, VoiceChecklist, type CloudSource, type VoiceSetupApi, type VoiceSource } from "../ui/voiceChecklist";
 
 export interface Permissions {
   accessibility: boolean;
@@ -11,7 +13,7 @@ export interface Permissions {
 }
 
 /** Everything the welcome window needs from the core. */
-export interface WelcomeApi {
+export interface WelcomeApi extends ModelPickerApi {
   platform(): Platform;
   /** Rejects with a message a person can read when the agent is not set up. */
   permissions(): Promise<Permissions>;
@@ -19,12 +21,14 @@ export interface WelcomeApi {
   openGuide(): Promise<void>;
   /** Forgets what macOS granted the helper for this permission, so it can be turned on again. */
   resetPermission(permission: PermissionStep): Promise<void>;
-  keyStatus(): Promise<KeyStatus>;
-  storeKey(variable: string, key: string): Promise<void>;
-  /** Chooses the scripted Demo model, which needs no key and no permissions. */
-  useDemo(): Promise<void>;
+  /** The model in use now, and the Custom provider's address. */
+  choice(): Promise<ModelChoice>;
   /** The keys that open the bar, such as "Alt+Space". */
   openShortcut(): Promise<string>;
+  /** Sets cloud voice up, or null where it does not run. */
+  voice: VoiceSetupApi | null;
+  /** Whether speech can be typed for the person without cloud voice. */
+  dictation: boolean;
   close(): void;
 }
 
@@ -51,7 +55,7 @@ export const STALE_MS = 15000;
 const HELPER = "Jiuwen CUA";
 
 export type PermissionStep = "accessibility" | "screen";
-type Step = PermissionStep | "key" | "ready";
+type Step = PermissionStep | "model" | "voice" | "ready";
 
 const PERMISSION_PAGES: Record<PermissionStep, { title: string; body: string; name: string }> = {
   accessibility: {
@@ -66,22 +70,15 @@ const PERMISSION_PAGES: Record<PermissionStep, { title: string; body: string; na
   },
 };
 
-const PROVIDERS: Record<string, { name: string; where: string }> = {
-  OPENROUTER_API_KEY: { name: "OpenRouter", where: "openrouter.ai/keys" },
-  ANTHROPIC_API_KEY: { name: "Anthropic", where: "console.anthropic.com" },
-  OPENAI_API_KEY: { name: "OpenAI", where: "platform.openai.com/api-keys" },
-  GEMINI_API_KEY: { name: "Google", where: "aistudio.google.com/apikey" },
-  OPENSKYDIVE_API_KEY: { name: "API", where: "your provider" },
-};
-
 export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, timer: Timer = browserTimer): Promise<void> {
   const platform = api.platform();
-  let key = await api.keyStatus();
+  let choice = await api.choice();
+  let modelReady = isDemoModel(choice.model) || isReady(choice, await api.keyStatus(choice.model.provider));
   let granted: Permissions;
   try {
     // Demo needs neither permission, so it is not blocked when the helper is not set up.
     granted =
-      platform === "mac" && key.demo !== true ? await api.permissions() : { accessibility: true, screen: true };
+      platform === "mac" && !isDemoModel(choice.model) ? await api.permissions() : { accessibility: true, screen: true };
   } catch (error) {
     root.replaceChildren(
       el("main", { class: "welcome" }, [
@@ -93,15 +90,15 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
     return;
   }
   const shortcut = keysLabel(await api.openShortcut(), platform);
-  const keyNeeded = (): boolean => key.variable !== null && !key.found;
 
   const steps: Step[] =
-    key.demo === true
+    isDemoModel(choice.model)
       ? ["ready"]
       : [
           ...(granted.accessibility ? [] : ["accessibility" as const]),
           ...(granted.screen ? [] : ["screen" as const]),
-          ...(keyNeeded() ? ["key" as const] : []),
+          ...(modelReady ? [] : ["model" as const]),
+          ...voiceStep(api),
           "ready",
         ];
   let index = 0;
@@ -111,6 +108,8 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
     stopPolling();
     stopPolling = () => {};
     index = Math.min(index + 1, steps.length - 1);
+    // Demo has no cloud voice.
+    if (steps[index] === "voice" && isDemoModel(choice.model)) index++;
     render();
   };
 
@@ -154,52 +153,31 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
     ];
   }
 
-  function keyPage(): HTMLElement[] {
-    const variable = key.variable ?? "";
-    const provider = PROVIDERS[variable] ?? { name: "API", where: "your provider" };
-    const field = el("input", { type: "password", autocomplete: "off", spellcheck: "false", placeholder: `Paste your ${provider.name} key`, "aria-label": `${provider.name} key` });
-    const save = button("Save key", "primary", () => void store());
+  function modelPage(): HTMLElement[] {
     const error = el("p", { class: "alert", role: "alert" });
-    save.disabled = true;
-    field.addEventListener("input", () => (save.disabled = field.value.trim() === ""));
-    field.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" && field.value.trim() !== "") void store();
-    });
-    async function store(): Promise<void> {
-      const value = field.value.trim();
-      if (value === "") return;
-      save.disabled = true;
-      try {
-        await api.storeKey(variable, value);
-        key = await api.keyStatus();
-        field.value = "";
-        if (!keyNeeded()) next();
-      } catch (failure) {
-        error.textContent = failure instanceof Error ? failure.message : String(failure);
-        save.disabled = false;
-      }
-    }
-    const demo = button("Use Demo instead", "", () => void chooseDemo());
+    const chosen = (saved: ModelChoice): void => {
+      choice = saved;
+      modelReady = true;
+      next();
+    };
+    const demo = button("Use Demo", "", () => void chooseDemo());
     async function chooseDemo(): Promise<void> {
-      demo.disabled = true;
+      error.textContent = "";
       try {
-        await api.useDemo();
-        key = { variable: null, found: true, demo: true };
-        next();
+        await whileLocked(demo, () => api.saveModel({ model: DEMO_MODEL }));
+        chosen({ ...choice, model: DEMO_MODEL });
       } catch (failure) {
         error.textContent = failure instanceof Error ? failure.message : String(failure);
-        demo.disabled = false;
       }
     }
     return [
-      el("h1", {}, [`Paste your ${provider.name} key`]),
-      el("p", {}, [`Get one at ${provider.where}. It is kept in the system keychain and given only to the agent on this computer.`]),
-      el("div", { class: "key-row" }, [field, save]),
+      el("h1", {}, ["Choose your model"]),
+      el("p", {}, ["Use a cloud provider or a model on this computer. You can change it later in Settings → Models."]),
+      createModelPicker(api, { inUse: choice, saveLabel: "Save and continue", actions: [demo, button("Not now", "", next)], saved: chosen }),
       error,
       el("p", { class: "hint" }, [
         "No key? Demo plays a scripted task. No model runs, nothing is sent over the network, and nothing is clicked or typed.",
       ]),
-      actions(demo, button("Not now", "", next)),
     ];
   }
 
@@ -209,13 +187,13 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
       el("kbd", {}, [shortcut]),
       `, then say or type anything to play it. Pick a real model in Settings → Models when you have a key.`,
     ]);
-    if (key.demo === true) {
+    if (isDemoModel(choice.model)) {
       return [el("h1", {}, ["You're set"]), howDemo, actions(button("Start", "primary", () => api.close()))];
     }
     const missing = [
       ...(granted.accessibility ? [] : ["Accessibility"]),
       ...(granted.screen ? [] : ["Screen Recording"]),
-      ...(keyNeeded() ? ["a key"] : []),
+      ...(modelReady ? [] : ["a model"]),
     ];
     const how = el("p", {}, [`Press `, el("kbd", {}, [shortcut]), `, then say or type what to do. Press Esc twice to stop it.`]);
     if (missing.length === 0) {
@@ -229,14 +207,87 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
     ];
   }
 
+  const pages: Record<Step, () => HTMLElement[]> = {
+    accessibility: () => permissionPage("accessibility"),
+    screen: () => permissionPage("screen"),
+    model: modelPage,
+    voice: () => voicePage(api.voice as VoiceSetupApi, withoutCloud(api), next),
+    ready: readyPage,
+  };
+
   function render(): void {
     const step = steps[index] ?? "ready";
-    const body = step === "key" ? keyPage() : step === "ready" ? readyPage() : permissionPage(step);
-    root.replaceChildren(el("main", { class: "welcome" }, [progress(), ...body]));
-    root.querySelector<HTMLInputElement>("input")?.focus();
+    root.replaceChildren(el("main", { class: "welcome" }, [progress(), ...pages[step]()]));
+    root.querySelector<HTMLElement>("select")?.focus();
   }
 
   render();
+}
+
+const voiceStep = (api: WelcomeApi): Step[] => (api.voice === null ? [] : ["voice"]);
+
+const VOICES: CloudSource[] = [CLOUD_SOURCES.gemini, CLOUD_SOURCES.openai, CLOUD_SOURCES.openrouter, CLOUD_SOURCES.qwen];
+
+function voiceOption(value: string, title: string, about: string): { box: HTMLInputElement; node: HTMLElement } {
+  const box = el("input", { type: "radio", name: "voice", value });
+  return { box, node: el("label", { class: "voice-option" }, [box, el("strong", {}, [title]), el("span", { class: "hint" }, [about])]) };
+}
+
+/** The choice that keeps cloud voice off: its name, and what happens to what the person says. */
+function withoutCloud(api: WelcomeApi): [title: string, about: string] {
+  if (!api.dictation) return ["Typing", "This computer has no dictation. Free."];
+  const where = api.platform() === "mac" ? "Your speech becomes text on this Mac." : "The system's speech recognition may send your audio to its maker.";
+  return ["Dictation", `${where} Free.`];
+}
+
+/** How the person talks. Picking cloud voice keeps the choice and turns nothing on. */
+function voicePage(api: VoiceSetupApi, free: [title: string, about: string], next: () => void): HTMLElement[] {
+  const dictation = voiceOption("dictation", ...free);
+  const cloud = voiceOption("cloud", "Cloud voice (preview)", "Change a task while it runs. The provider bills you.");
+  const list = el("select", { "aria-label": "Voice provider" }, VOICES.map(({ id, label }) => el("option", { value: id }, [label])));
+  const goes = el("p", { class: "hint" });
+  const error = el("p", { class: "alert", role: "alert" });
+  const save = button("Save and continue", "primary", () => void keep());
+  const checklist = new VoiceChecklist(api, () => void (save.disabled = checklist.ready !== true), () => {});
+  const details = el("div", { class: "voice-details" }, [list, goes, checklist.node]);
+  const picked = (): CloudSource => VOICES.find(({ id }) => id === list.value) as CloudSource;
+  function draw(): void {
+    setShown(details, cloud.box.checked);
+    setText(goes, `When you turn it on, your speech goes to ${picked().maker}.`);
+    checklist.show(cloud.box.checked ? picked() : null);
+  }
+  async function keep(): Promise<void> {
+    save.disabled = true;
+    error.textContent = "";
+    try {
+      await api.choose(cloud.box.checked ? (picked().id as VoiceSource) : "dictation");
+      next();
+    } catch (failure) {
+      save.disabled = false;
+      error.textContent = failure instanceof Error ? failure.message : String(failure);
+    }
+  }
+  let touched = false;
+  for (const node of [dictation.box, cloud.box, list]) {
+    node.addEventListener("change", () => {
+      touched = true;
+      draw();
+    });
+  }
+  dictation.box.checked = true;
+  draw();
+  void api.chosen().then((kept) => {
+    if (touched || kept === "dictation") return;
+    cloud.box.checked = true;
+    list.value = kept;
+    draw();
+  }, () => {}); // Unread, the page starts on dictation, where the person can pick.
+  return [
+    el("h1", {}, ["Choose how you talk"]),
+    el("p", {}, ["You can change this later under Voice in the bar."]),
+    dictation.node, cloud.node, details, error,
+    actions(save, button("Not now", "", next)),
+  ];
 }
 
 /** What a permission page shows when its switch may be on for another build of the helper. */

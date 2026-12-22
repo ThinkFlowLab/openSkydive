@@ -4,11 +4,14 @@ import argparse
 import asyncio
 import os
 import sys
+from typing import Mapping
 
+from .agent_port import AgentPort
 from .driver import Desktop, Driving
 from .fake_agent import DEMO_SCRIPT, DemoDesktop, FakeAgent
 from .foreground import app_shower, desktop_foreground
 from .hands_off import HandsOff, desktop_idle
+from .locate_model import preload_asked
 from .pointer import screen_size
 from .protocol import Event, StepAnswer, encode_event, encode_reply
 from .redact import Redactor, scrub_stderr
@@ -105,13 +108,10 @@ def _desktop(args) -> Desktop:
     return ComputerUseDesktop()
 
 
-def _live_voice(args):
-    """Cloud voice, built when the user turns it on: None without a configured provider (the switch then says so), and the
-    demo never has it. The key stays in the environment; only the backend reads it, per connection."""
+def _voices():
+    """The voices whose keys are here, each built when a connection opens."""
     from . import live_gemini, live_openai_realtime, live_qwen, realtime_backend
 
-    if args.fake:
-        return None
     providers = {}
     if live_gemini.available(os.environ):
         providers["gemini"] = lambda: live_gemini.GeminiLive(os.environ)
@@ -124,6 +124,19 @@ def _live_voice(args):
             providers["qwen"] = lambda: realtime_backend.create_backend(os.environ, provider="qwen")
     if live_openai_realtime.available(os.environ):
         providers["openai"] = lambda: realtime_backend.create_backend(os.environ, provider="openai")
+    if os.environ.get("OPENROUTER_API_KEY", "").strip():
+        providers["openrouter"] = lambda: realtime_backend.create_backend(os.environ, provider="openrouter")
+    return providers
+
+
+def _live_voice(args):
+    """Cloud voice, built when the user turns it on: None without a configured provider (the switch then says so), and the
+    demo never has it. The key stays in the environment; only the backend reads it, per connection."""
+    from . import realtime_backend
+
+    if args.fake:
+        return None
+    providers = _voices()
     openai = bool(os.environ.get("OPENAI_API_KEY", "").strip())
     if not providers and not openai:
         return None
@@ -148,7 +161,7 @@ def _live_voice(args):
                          spotter=default_spotter, detector_factory=lambda: speech_detect.default_detector(),
                          require_local=True)
         live.providers = providers.copy()
-        live.keep_open = frozenset({"qwen", "gemini", "openai"})  # while voice is on, the connection stays open, idle or not
+        live.keep_open = frozenset({"qwen", "gemini", "openai", "openrouter"})  # while voice is on, the connection stays open, idle or not
         if openai:
             # Negotiate a video track only if at least one picture permission was granted for this session.
             live.providers["gpt-live"] = lambda: realtime_backend.create_backend(
@@ -156,6 +169,13 @@ def _live_voice(args):
         return live
 
     return build
+
+
+def _warm(agent: AgentPort, env: Mapping[str, str]) -> None:
+    """Build the agent before the first command, unless that would also load the local model (gigabytes of memory)."""
+    warm = getattr(agent, "warm", None)
+    if warm is not None and not preload_asked(env):
+        warm()
 
 
 def _hands_off(args) -> HandsOff | None:
@@ -203,6 +223,7 @@ async def _run(args, redactor: Redactor) -> None:
     if live_voice is not None:
         # A new bridge starts with cloud voice off: the overlay's switch shows what this one says, not the last one.
         write(Event("live_voice", {"on": False, "connected": False, "spent_usd": 0.0, "reason": ""}))
+    _warm(agent, os.environ)
     try:
         await serve(stdin_reader(), session, on_input_end=lambda: end_within(CLOSE_SECONDS))
     finally:

@@ -1,3 +1,5 @@
+[← openSkydive](../README.md) · [All guides](README.md)
+
 # The local model (`locate`, `watch_and_click`)
 
 The agent (v2, the default) can find a described target ("the third star") in an
@@ -24,7 +26,7 @@ is missing to the runtime that came with the app, not to a checkout's `bridge/.v
 
 | Installed app | Runtime | Steps |
 | --- | --- | --- |
-| macOS, Apple silicon (the DMG) | inside the app, with the MLX backend | only [step 2](#2-download-the-files-about-45-gb-at-the-pinned-revision) |
+| macOS 26.2 or later, Apple silicon (the DMG) | inside the app, with the MLX backend | only [step 2](#2-download-the-files-about-45-gb-at-the-pinned-revision) |
 | Windows (`build-exe.ps1`'s installer, installed for the current user) | `%LOCALAPPDATA%\openSkydive\bridge\runtime\python.exe` | PyTorch as below, then step 2 |
 | Linux (`build-linux.sh`'s `.deb`) | `/usr/lib/openSkydive/bridge/runtime/bin/python3` | PyTorch as below (installed and found without a GPU; not run with an NVIDIA card), then step 2 |
 
@@ -98,7 +100,8 @@ torch. A CUDA build of torch on Linux or Windows is several GB more (not measure
 **The macOS app for Apple silicon** (`scripts/build-dmg.sh`, the DMG on the Releases page) includes the MLX
 backend in its runtime, and the screen stream helper that `watch_and_click`'s area mode reads frames from
 (below). It does not include the model's files: download them as in step 2, and the installed app finds
-them in the same place. The other installers (`--universal`, `build-linux.sh`, `build-exe.ps1`) bundle no
+them in the same place. The bundled backend (MLX) is built for macOS
+26.2 or later and has not been run on an older version. The other installers (`--universal`, `build-linux.sh`, `build-exe.ps1`) bundle no
 backend, so they do not offer `locate` until one is added to their runtime: see
 [With the installed app](#with-the-installed-app).
 
@@ -174,6 +177,8 @@ It must print `63c798ba4fe73c9a92c4d15fa58ca9739774d83bfcd7911d5d2c58310fbd9146`
 
 ## 4. Check that it is on
 
+Restart openSkydive first: the agent looks for the model when it is built, which happens when the app opens.
+
 Settings → Models says, under "Fast local model", whether `locate` and `watch_and_click` are on and, if not,
 why not. `openskydive --doctor` prints the same line (`local_model`; see [Check your setup](setup-check.md)).
 Both run the checks below without loading the model, and both take a few seconds (Settings keeps the answer
@@ -199,7 +204,7 @@ bridge's log says it when the agent starts.
 | `OPENSKYDIVE_LOCATE=off` | Never offer `locate`, nor `watch_and_click`. |
 | `OPENSKYDIVE_LOCATE_BACKEND=mlx\|torch` | Use this backend (default: MLX where it can run, else PyTorch). |
 | `OPENSKYDIVE_LOCATE_WEIGHTS=<folder>` | Read the files from this folder instead of the cache. They must be the pinned ones. |
-| `OPENSKYDIVE_LOCATE_PRELOAD=1` | Load the model in the background when the agent starts. Off by default: the model then loads at the first `locate` call, which takes several seconds. |
+| `OPENSKYDIVE_LOCATE_PRELOAD=1` | Load the model in the background when the first task starts. The agent is then also built at that task, not when the app opens. Off by default: the model then loads at the first `locate` call, which takes several seconds. |
 | `OPENSKYDIVE_MODEL_TIMING=1` | For measuring only (MLX): each look's time is split into the wait for the model's thread and its stages (`model_parts` in the run log: `queue`, `prep`, `vision`, `language`, `head`). It forces MLX's work at each stage, so a look may take a little longer. Off by default: nothing is timed or forced. |
 | `OPENSKYDIVE_LOCATE_DEVICE=cuda\|cuda:N\|mps\|cpu` | PyTorch only. Default: CUDA, then MPS, the first that is there; the CPU only when named (`cpu`), since a frame takes seconds there. A named device that is not there makes `locate` unavailable. |
 | `OPENSKYDIVE_LOCATE_DTYPE=float32\|float16\|bfloat16` | PyTorch only. Default: bfloat16 on CUDA cards that support it, else float16; float16 on MPS; float32 on the CPU. |
@@ -539,9 +544,9 @@ Either way nothing more is clicked. The reasons name no path of this computer. m
 unchanged (without the stream, the driver every cycle). Without RapidOCR (the `local-ocr` extra), Linux does not
 offer `watch_and_click` at all.
 
-In the control mode openSkydive's own bar, question and mascot count as over the control (the area mode asks the
-bar to step aside; the control mode does not): the run then ends with `covered`, and says to move it or use the
-area mode.
+In the control mode openSkydive's own bar, question and mascot count as over the control (in the area mode the bar
+and the mascot step aside; in the control mode they do not): the run then ends with `covered`, and says to move the
+bar, turn the mascot off or use the area mode.
 
 The desktop shell's own UI, on Linux. GNOME Shell draws its Activities overview, top-bar menus, the Alt-Tab
 switcher, the run dialog and the lock screen inside the compositor, not as windows over the target, so the stream

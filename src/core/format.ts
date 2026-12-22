@@ -17,6 +17,21 @@ function duration(ms: number): string {
   return `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m`;
 }
 
+const DAY_MS = 86_400_000;
+const dayStart = (ms: number): number => Date.parse(new Date(ms).toDateString());
+
+/** When a task ended, as short as it can be said: the time today, then the day, then the date. */
+export function historyWhen(atMs: number, now: number): string {
+  const at = new Date(atMs);
+  // Rounded: a day with a clock change is 23 or 25 hours long.
+  const days = Math.round((dayStart(now) - dayStart(atMs)) / DAY_MS);
+  if (days <= 0) return at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  if (days === 1) return "Yesterday";
+  if (days < 7) return at.toLocaleDateString("en-US", { weekday: "long" });
+  const year = at.getFullYear() === new Date(now).getFullYear() ? {} : { year: "numeric" as const };
+  return at.toLocaleDateString("en-US", { month: "short", day: "numeric", ...year });
+}
+
 /** The quiet detail under a History entry. Entries written before durations were kept have none to show. */
 export function historyMeta(steps: number, durationMs?: number | null): string {
   const counted = steps === 1 ? "1 step" : `${steps} steps`;

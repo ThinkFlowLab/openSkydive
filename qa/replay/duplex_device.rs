@@ -1,8 +1,10 @@
-// Only compiled in the Rust test binary on Windows. The real Windows device (`voice::windows::duplex`) runs against
-// the real bridge process and live Qwen. With OPENSKYDIVE_VOICE_WAV set, the recording takes the microphone's place
-// (the device's development path); without it, the device opens the real default endpoints.
+// Only compiled in the Rust test binary on Windows and Linux. The real device (`voice::windows::duplex`,
+// `voice::linux::duplex`) runs against the real bridge process and live Qwen. With OPENSKYDIVE_VOICE_WAV set, the
+// recording takes the microphone's place (the device's development path); without it, the device opens the real
+// default microphone and speaker.
 //
-//   OPENSKYDIVE_QA_BRIDGE_PYTHON  the bridge's interpreter (default bridge\.venv\Scripts\python.exe)
+//   OPENSKYDIVE_QA_BRIDGE_PYTHON  the bridge's interpreter (default bridge\.venv\Scripts\python.exe on Windows,
+//                                 bridge/.venv/bin/python on Linux)
 //   Qwen settings come from the environment, as for the app (a relay through the Mac in QA; never a key here).
 use super::*;
 use crate::backend::{AgentBackend, Invocation, ProcessBackend};
@@ -42,7 +44,10 @@ fn counted(
         }
         sink(frame)
     });
-    crate::voice::windows::duplex(counting, output, generation, stopped, overflow)
+    #[cfg(windows)]
+    return crate::voice::windows::duplex(counting, output, generation, stopped, overflow);
+    #[cfg(target_os = "linux")]
+    return crate::voice::linux::duplex(counting, output, generation, stopped, overflow);
 }
 
 struct Bridge {
@@ -60,7 +65,13 @@ impl Bridge {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf();
         let python = std::env::var_os("OPENSKYDIVE_QA_BRIDGE_PYTHON")
             .map(PathBuf::from)
-            .unwrap_or_else(|| root.join(r"bridge\.venv\Scripts\python.exe"));
+            .unwrap_or_else(|| {
+                if cfg!(windows) {
+                    root.join(r"bridge\.venv\Scripts\python.exe")
+                } else {
+                    root.join("bridge/.venv/bin/python")
+                }
+            });
         let invocation = Invocation {
             program: python,
             cwd: root.join("bridge"),
@@ -126,7 +137,7 @@ impl Bridge {
 
 #[test]
 #[ignore = "live Qwen through a relay; set OPENSKYDIVE_VOICE_WAV to a recording"]
-fn windows_device_with_a_recording_reaches_qwen_and_cuts() {
+fn device_with_a_recording_reaches_qwen_and_cuts() {
     let path = std::env::var_os("OPENSKYDIVE_VOICE_WAV").expect("a recording");
     let wav = crate::voice::frames::read_wav(&std::fs::read(path).unwrap()).unwrap();
     let recording = wav.samples.len() as f32 / wav.rate as f32;
@@ -208,7 +219,7 @@ fn windows_device_with_a_recording_reaches_qwen_and_cuts() {
 
 #[test]
 #[ignore = "opens the real default audio endpoints"]
-fn windows_device_failure_reaches_the_bridge_with_its_reason() {
+fn device_failure_reaches_the_bridge_with_its_reason() {
     assert!(std::env::var_os("OPENSKYDIVE_VOICE_WAV").is_none());
     let bridge = Bridge::start();
     std::thread::sleep(Duration::from_secs(2));

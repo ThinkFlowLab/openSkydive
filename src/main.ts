@@ -4,10 +4,11 @@ import { routeRemote, type RemoteRequest } from "./core/remoteRouter";
 import { routeShortcut } from "./core/shortcutRouter";
 import type { Platform } from "./core/shortcuts";
 import { createSettingsView } from "./settings/settingsView";
-import type { Settings } from "./settings/api";
-import { DEMO_MODEL } from "./core/modelRef";
+import type { HistoryItem, Settings } from "./settings/api";
 import { tauriSettingsApi } from "./settings/tauriSettingsApi";
+import { fakeHistory } from "./transport/fakeHistory";
 import { FakeTransport } from "./transport/fakeTransport";
+import { tauriVoiceSetup } from "./transport/tauriVoiceSetup";
 import { inTauri, listenJson, tauriShell } from "./transport/tauriShell";
 import { TauriTransport } from "./transport/tauriTransport";
 import { Controller } from "./ui/controller";
@@ -20,7 +21,9 @@ import { createBarSizer } from "./ui/barSizer";
 import { createShellSync } from "./ui/shellSync";
 import { PanelKeys, previewShortcuts, shellShortcuts, type ShortcutSource } from "./ui/panelKeys";
 import { createView } from "./ui/view";
-import { speechSourceFor, VoiceLink } from "./ui/voice";
+import { speechSourceFor, VoiceLink, WebSpeechSource } from "./ui/voice";
+import type { VoiceSetupApi } from "./ui/voiceChecklist";
+import { loadVoiceSound, saveVoiceSound } from "./ui/voiceSound";
 
 const params = new URLSearchParams(location.search);
 const root = document.getElementById("root") as HTMLElement;
@@ -33,6 +36,12 @@ const newTaskId = (): string => `task-${Date.now().toString(36)}-${++taskCount}`
 const shortcutSource = (): Promise<ShortcutSource> =>
   inTauri() ? shellShortcuts(tauriShell) : Promise.resolve(previewShortcuts());
 
+const readHistory = async (): Promise<HistoryItem[]> =>
+  inTauri() ? ((await tauriShell.invoke("list_history")) as HistoryItem[]) : fakeHistory(Date.now());
+
+/** The browser preview (no platform) has no audio device for cloud voice. */
+const voiceSetupOn = (platform: string): VoiceSetupApi | null => (platform === "" ? null : tauriVoiceSetup);
+
 async function startBar(): Promise<void> {
   const tauri = inTauri();
   const settings = tauri ? await tauriShell.invoke("get_settings") as Settings : null;
@@ -40,14 +49,15 @@ async function startBar(): Promise<void> {
   const startInBackground = tauri ? (await tauriShell.invoke("take_start_in_background")) === true : false;
   const transport = tauri && params.get("fake") !== "1" ? new TauriTransport(tauriShell) : new FakeTransport();
   let appearance = settings?.appearance ?? "pill";
-  // The popover hangs from the tray icon; the other styles can be dragged.
+  // The popover hangs from the tray icon; a bar at the top can be dragged.
   const movable = (): boolean => appearance !== "popover";
   const markMovable = (): void => void (document.documentElement.dataset["movable"] = String(movable()));
   markMovable();
   const keys = await PanelKeys.load(await shortcutSource());
-  const sync = tauri ? createShellSync(tauriShell, () => ({ quiet: appearance === "mascot" })) : () => {};
+  const sync = tauri ? createShellSync(tauriShell) : () => {};
   let controller: Controller | null = null;
-  const speech = await speechSourceFor(tauri ? ((await tauriShell.invoke("platform")) as string) : "", tauri ? tauriShell : null, navigator.language);
+  const platform = tauri ? ((await tauriShell.invoke("platform")) as string) : "";
+  const speech = await speechSourceFor(platform, tauri ? tauriShell : null, navigator.language);
   let voice: VoiceLink | null = null;
   const show = createView(
     root,
@@ -57,6 +67,7 @@ async function startBar(): Promise<void> {
       get available() {
         return speech.available;
       },
+      name: speech.name,
       get reason() {
         return speech.reason ?? null;
       },
@@ -66,7 +77,10 @@ async function startBar(): Promise<void> {
       get held() {
         return voice?.held ?? null;
       },
+      onDevice: speech.onDevice,
+      setup: voiceSetupOn(platform),
     },
+    readHistory,
   );
   const redraw = (): void => {
     if (controller !== null) show(controller.current);
@@ -78,9 +92,10 @@ async function startBar(): Promise<void> {
     ended: redraw,
   });
   const render = (state: OverlayState): void => {
+    // First, so the panel says what dictation does now.
+    voice.update(state);
     show(state);
     sync(state);
-    voice.update(state);
   };
   controller = new Controller({
     transport,
@@ -89,7 +104,8 @@ async function startBar(): Promise<void> {
     newTaskId,
     openPane: (pane) => void tauriShell.invoke("open_settings", { pane }),
     declineRemote: (request) => void tauriShell.invoke("remote_declined", { request }),
-    preferences: preferencesIn(settings, startInBackground),
+    preferences: { ...preferencesIn(settings, startInBackground), voiceSound: loadVoiceSound(localStorage) },
+    saveVoiceSound: (on) => saveVoiceSound(localStorage, on),
   });
   const active = controller;
   if (tauri) {
@@ -146,7 +162,7 @@ function startInk(): void {
 }
 
 function startMascot(): void {
-  const show = createMascotView(root, () => void tauriShell.invoke("mascot_clicked"));
+  const show = createMascotView(root, tauriShell, (run) => requestAnimationFrame(run));
   show(initialState());
   listenJson<OverlayState>("overlay-state", show);
 }
@@ -156,6 +172,7 @@ async function startSettings(): Promise<void> {
   const speech = await speechSourceFor(platform, tauriShell, navigator.language);
   const view = await createSettingsView(root, tauriSettingsApi(platform), params.get("pane") ?? "models", speech.available, speech.reason ?? undefined);
   listenJson<string>("show-pane", (pane) => void view.show(pane));
+  listenJson<Settings>("settings-changed", (next) => view.update(next));
 }
 
 async function startWelcome(): Promise<void> {
@@ -177,7 +194,8 @@ async function startWelcome(): Promise<void> {
         throw new Error(String(error));
       }
     },
-    keyStatus: async () => (await tauriShell.invoke("key_status")) as KeyStatus,
+    choice: async () => (await tauriShell.invoke("get_settings")) as Settings,
+    keyStatus: async (provider) => (await tauriShell.invoke("key_status", { provider })) as KeyStatus,
     storeKey: async (variable, key) => {
       try {
         await tauriShell.invoke("store_key", { variable, key });
@@ -185,15 +203,17 @@ async function startWelcome(): Promise<void> {
         throw new Error(String(error));
       }
     },
-    useDemo: async () => {
+    saveModel: async (change) => {
       try {
         const settings = (await tauriShell.invoke("get_settings")) as Settings;
-        await tauriShell.invoke("save_settings", { settings: { ...settings, model: DEMO_MODEL } });
+        await tauriShell.invoke("save_settings", { settings: { ...settings, ...change } });
       } catch (error) {
         throw new Error(String(error));
       }
     },
     openShortcut: async () => ((await tauriShell.invoke("get_bindings")) as Record<string, string>)["toggle"] ?? "Alt+Space",
+    voice: voiceSetupOn(platform),
+    dictation: platform === "mac" || new WebSpeechSource().available,
     close: () => void tauriShell.invoke("close_welcome"),
   });
 }

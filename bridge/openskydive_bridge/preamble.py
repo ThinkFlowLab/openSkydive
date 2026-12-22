@@ -4,6 +4,7 @@ import sys
 
 from .driver_options import background_input
 from .protocol import MODES
+from .request_language import LATIN, language_of
 from .restart import PROMPT as RESTART_PROMPT
 
 _GUIDE = (
@@ -69,17 +70,37 @@ _PREAMBLES = {"act": _TITLES + _INPUT + _RESTART + _LANGUAGE, "dry": _DRY + _RES
 assert set(_PREAMBLES) == set(MODES)
 
 
-def mode_preamble(mode: str) -> str:
-    """The instruction that goes before a request in this mode."""
+# The same rule with what the request's script says: told only "the same language as the request", qwen4-35b-a3b
+# wrote the titles and answer of an English request in Chinese, in Act and Background alike (Windows report 12-22,
+# finding 3). request_language.py reads the script alone: Chinese, Japanese or Korean are named; a request in the
+# Latin alphabet is said not to be in any of them, and keeps its own language, whichever that is (GPU box 12-22,
+# qwen4-35b-a3b: an English request's first title in Chinese 6 of 10 as before, 0 of 10 so; Spanish or German typed
+# without accents then got English titles 2 to 4 of 10).
+_NAMED_LANGUAGE = (
+    " The request below is written in {language}: write every title and reply in {language}, "
+    "even where your other instructions use another language."
+)
+_LATIN_SCRIPT = " The request below is not written in Chinese, Japanese or Korean." + _LANGUAGE
+
+
+def mode_preamble(mode: str, language: str | None = None) -> str:
+    """The instruction that goes before a request in this mode; ``language`` (request_language.language_of) is said."""
     if mode not in _PREAMBLES:
         raise ValueError(f"Unknown mode: {mode}")
     if mode == "act" and background_input():
-        return _TITLES + _BACKGROUND + _RESTART + _LANGUAGE
-    if mode == "act" and sys.platform == "darwin":
-        return _TITLES + _VERIFY + _INPUT + _RESTART + _LANGUAGE
-    return _PREAMBLES[mode]
+        text = _TITLES + _BACKGROUND + _RESTART + _LANGUAGE
+    elif mode == "act" and sys.platform == "darwin":
+        text = _TITLES + _VERIFY + _INPUT + _RESTART + _LANGUAGE
+    else:
+        text = _PREAMBLES[mode]
+    if language is None:
+        return text
+    named = _LATIN_SCRIPT if language == LATIN else _NAMED_LANGUAGE.format(language=language)
+    return text.removesuffix(_LANGUAGE) + named
 
 
-def with_preamble(mode: str, text: str) -> str:
-    """The request as the model should receive it in this mode."""
-    return f"{mode_preamble(mode)}\n\n{text}"
+def with_preamble(mode: str, text: str, request: str | None = None) -> str:
+    """The request as the model should receive it in this mode. ``request``: the request's own words, when ``text``
+    holds more (the app's notes); its language is read from them."""
+    language = language_of(text if request is None else request)
+    return f"{mode_preamble(mode, language)}\n\n{text}"

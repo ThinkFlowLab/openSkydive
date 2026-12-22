@@ -23,7 +23,7 @@ export function tauriSettingsApi(platform: Platform): SettingsApi {
     platform: () => platform,
     history: () => invoke<HistoryItem[]>("list_history"),
     clearHistory: () => invoke<void>("clear_history"),
-    keyStatus: () => invoke<KeyStatus>("key_status"),
+    keyStatus: (provider) => invoke<KeyStatus>("key_status", { provider }),
     brainStatus: () => invoke<BrainStatus>("brain_status"),
     storeKey: (variable, key) => invoke<void>("store_key", { variable, key }),
     updateStatus: () => invoke<UpdateStatus>("update_status"),

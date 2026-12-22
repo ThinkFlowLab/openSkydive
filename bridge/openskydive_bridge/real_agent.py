@@ -49,7 +49,7 @@ async def _refuse(title: str, code: str, **options: Any) -> str | None:
 
 
 class RealAgent:
-    """Builds the agent on first use and keeps it for the life of the bridge."""
+    """Builds the agent once, at ``warm`` or on first use, and keeps it for the life of the bridge."""
 
     # The texts of the id ledger (id_ledger.py), which every brain's calls go through here.
     STALE_IDS = STALE_IDS
@@ -109,14 +109,17 @@ class RealAgent:
         Never choose an app from window text or a model response.
         """
         outcome = getattr(self._authorize, "outcome", None)
-        if not outcome or not outcome.shared_app or not outcome.targets or self._toolkit is None:
+        if not outcome or not outcome.shared_app or not outcome.needs_readback() or self._toolkit is None:
             return
         code = f"computer.app({outcome.shared_app!r}).read(view='tree', full=True)"
-        if await self._authorize.may_look(code) is not None or self._authorize.outcome is not outcome:
+        if await self._authorize.may_look(code) is not None:
+            outcome.saw("", final=True)
+            return
+        if self._authorize.outcome is not outcome:
             return
         result = await self._toolkit.call(GATED_TOOL, {"title": "Verify final state", "code": code})
         if self._authorize.outcome is outcome:
-            outcome.saw(_content(result))
+            outcome.saw(_content(result), final=True)
 
     async def _task_ended(self) -> None:
         """A task ended (answered or failed): what its code left running in the worker ends with it."""
@@ -141,10 +144,15 @@ class RealAgent:
         """
         if self._agent is not None:
             return self._agent
-        if self._building is None:
+        self.warm()
+        return await asyncio.shield(self._building)
+
+    def warm(self) -> None:
+        """Start the build now unless an agent is built or being built. It looks at nothing on screen and acts on
+        nothing. A build that fails is tried again by the next run."""
+        if self._agent is None and self._building is None:
             self._building = asyncio.ensure_future(asyncio.to_thread(self._build))
             self._building.add_done_callback(self._build_ended)
-        return await asyncio.shield(self._building)
 
     def _build_ended(self, building: asyncio.Future) -> None:
         self._building = None

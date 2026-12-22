@@ -427,5 +427,5 @@ def test_many_user_names_sharing_a_start_stay_quick(size) -> None:
                     for n in range(30000))[:size]
     began = time.monotonic()
     left = without_user_folders(said)
-    assert time.monotonic() - began < 0.5
+    assert time.monotonic() - began < 5  # about 0.5 s on a CI runner; over 10 s when every name is tried at every word
     assert "useraaaq" not in left

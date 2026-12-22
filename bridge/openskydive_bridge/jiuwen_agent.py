@@ -15,7 +15,8 @@ checked on the app's tree (``plan_runner``). A new instruction while the task ru
 goes to openJiuwen's steering queue and is read at the next model call, in the same run
 (``steering``); a plan stops at its next step for it. Within a turn the conversation is only appended to; earlier
 replies are compacted at most once per turn, before its first model call, when nothing signed in
-that turn can be affected. After HTTP 413 the model client can omit older screenshots from outgoing
+that turn can be affected. Only a model that refuses the conversation as too long has it shortened within
+a turn (jiuwen_rails.HintRail). After HTTP 413 the model client can omit older screenshots from outgoing
 requests without changing this history (screenshot_budget.py).
 
 Nothing here can run without the computer-use library, so it is kept to wiring; the decisions

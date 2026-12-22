@@ -36,32 +36,14 @@ function record(prev: OverlayState, next: OverlayState): WindowEffect[] {
   return [{ type: "record", entry }];
 }
 
-export interface EffectOptions {
-  /** Mascot style: the bee shows the work, so the bar steps aside while the agent thinks or acts. */
-  quiet?: boolean;
-}
-
 /** Phases where the bar may hold the keyboard; leaving them for the agent's work hands it back. */
 const YOUR_MOVE: readonly Phase[] = ["prompt", "paused", "confirm"];
-
-const QUIET_PHASES: readonly Phase[] = ["thinking", "working"];
 
 /** True while the bar holds the keyboard: the prompt, or a panel the person opened. */
 const holdsKeyboard = (state: OverlayState): boolean => state.phase !== "idle" && state.focused;
 
-/** A panel the person opened stays on screen, whatever the style. */
-const isQuiet = (state: OverlayState): boolean => QUIET_PHASES.includes(state.phase) && state.view === "pill";
-
-function quietEffects(prev: OverlayState, next: OverlayState): WindowEffect[] {
-  const wasQuiet = isQuiet(prev);
-  const quiet = isQuiet(next);
-  if (quiet && !wasQuiet) return [{ type: "hide" }];
-  if (wasQuiet && !quiet && next.phase !== "idle") return [{ type: "show" }];
-  return [];
-}
-
 /** The shell's side of a state change. Pure, so the rules can be tested without windows. */
-export function windowEffects(prev: OverlayState, next: OverlayState, options: EffectOptions = {}): WindowEffect[] {
+export function windowEffects(prev: OverlayState, next: OverlayState): WindowEffect[] {
   if (prev === next) return [];
   const effects: WindowEffect[] = [];
   const wasRunning = isRunning(prev.phase);
@@ -75,7 +57,6 @@ export function windowEffects(prev: OverlayState, next: OverlayState, options: E
   if (handedBack || letGo || stoppedNow) effects.push({ type: "returnFocus" });
   if (running !== wasRunning) effects.push({ type: "escape", on: running });
   effects.push(...record(prev, next));
-  if (options.quiet === true) effects.push(...quietEffects(prev, next));
   if (next.phase === "idle" && prev.phase !== "idle") effects.push({ type: "hide" }, { type: "returnFocus" });
   return effects;
 }

@@ -1,18 +1,22 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { defaultBindings, type Platform } from "../src/core/shortcuts";
+import { PROVIDER_LIST } from "../src/core/providers";
 import type { AppNotes, BrainStatus, HistoryItem, LocalModelStatus, Settings, SettingsApi, UpdateStatus } from "../src/settings/api";
 import { createSettingsView, type SettingsView } from "../src/settings/settingsView";
 
 const DEFAULTS: Settings = {
   model: { provider: "openrouter", model: "anthropic/claude-haiku-5.5" },
+  customAddress: null,
   taskModel: "configured",
   appearance: "pill",
+  showMascot: true,
   defaultView: "pill",
   micOn: true,
   confirmRisky: true,
   confirmAll: false,
   pauseOnInput: true,
   voiceApprovals: true,
+  voiceSource: "dictation",
   backgroundInput: false,
   privateMode: false,
   privateApp: null,
@@ -55,11 +59,9 @@ class FakeApi implements SettingsApi {
     this.storedKeys.push([variable, key]);
     this.keyFound = true;
   }
-  async keyStatus() {
-    if (this.settings.model.provider === "demo") return { variable: null, found: true, demo: true };
-    if (this.settings.model.provider === "ollama") return { variable: null, found: true };
-    if (this.settings.model.provider === "openai") return { variable: "OPENAI_API_KEY", found: this.keyFound };
-    return { variable: "OPENROUTER_API_KEY", found: this.keyFound };
+  async keyStatus(provider: string) {
+    const variable = PROVIDER_LIST.find((listed) => listed.id === provider)?.keyVariable ?? null;
+    return { variable, found: variable === null || this.keyFound, addressFound: false };
   }
   brain: BrainStatus | Error = { available: true, missing: [], capUsd: 0.5 };
   async brainStatus() {
@@ -263,37 +265,61 @@ describe("models", () => {
     expect(root.querySelector("[data-part=local-model]")?.textContent).toBe("Fast local model: not checked (the runtime did not start)");
   });
 
-  it("shows the model in the short form", async () => {
+  it("shows the model in use", async () => {
     await open("models");
-    expect(byLabel<HTMLInputElement>("Model").value).toBe("openrouter/anthropic/claude-haiku-5.5");
-  });
-
-  it("saves a valid model", async () => {
-    await open("models");
-    change(byLabel("Model"), "anthropic/claude-sonnet-5-5");
-    button("Save").click();
-    await flush();
-    expect(api.saved.at(-1)?.model).toEqual({ provider: "anthropic", model: "claude-sonnet-5-5" });
-  });
-
-  it("refuses an unknown provider and says why", async () => {
-    await open("models");
-    change(byLabel("Model"), "acme/x");
-    button("Save").click();
-    await flush();
-    expect(api.saved).toEqual([]);
-    expect(root.querySelector("[role=alert]")?.textContent).toBe('Unknown provider "acme"');
-  });
-
-  it("says when the key variable is set, without showing it", async () => {
-    await open("models");
+    expect(byLabel<HTMLSelectElement>("Provider").value).toBe("openrouter");
+    expect(byLabel<HTMLInputElement>("Model").value).toBe("anthropic/claude-haiku-5.5");
     expect(text()).toContain("OPENROUTER_API_KEY is set");
   });
 
-  it("says how to set a missing key", async () => {
+  it("saves another provider's model and key, and keeps the other settings", async () => {
     api.keyFound = false;
+    api.settings.keepHistory = false;
     await open("models");
-    expect(text()).toContain("OPENROUTER_API_KEY is not set");
+    change(byLabel("Provider"), "deepseek");
+    change(byLabel("Model"), "deepseek-chat");
+    change(byLabel("API key"), "placeholder");
+    button("Save").click();
+    await flush();
+    expect(api.storedKeys).toEqual([["DEEPSEEK_API_KEY", "placeholder"]]);
+    expect(api.saved).toEqual([{ ...DEFAULTS, keepHistory: false, model: { provider: "deepseek", model: "deepseek-chat" } }]);
+    expect(text()).toContain("Saved deepseek/deepseek-chat. It applies from the next task.");
+    expect(text()).toContain("DEEPSEEK_API_KEY is set");
+  });
+
+  it("saves a custom server's address with its model", async () => {
+    await open("models");
+    change(byLabel("Provider"), "custom");
+    change(byLabel("Address"), "http://localhost:8000/v1");
+    change(byLabel("Model"), "my-model");
+    button("Save").click();
+    await flush();
+    expect(api.saved).toEqual([{ ...DEFAULTS, model: { provider: "custom", model: "my-model" }, customAddress: "http://localhost:8000/v1" }]);
+  });
+
+  it("says why the model was not saved, and keeps the one in use for later changes", async () => {
+    await open("models");
+    api.rejectWith = "Could not save model";
+    change(byLabel("Provider"), "openai");
+    change(byLabel("Model"), "some-model");
+    button("Save").click();
+    await flush();
+    expect(text()).toContain("Could not save model");
+    expect(text()).not.toContain("Saved openai");
+    api.rejectWith = null;
+    await view.show("privacy");
+    change(byLabel("Keep history"), false);
+    await flush();
+    expect(api.saved.at(-1)?.model).toEqual(DEFAULTS.model);
+  });
+
+  it("clears Saved once the person changes a field again", async () => {
+    await open("models");
+    button("Save").click();
+    await flush();
+    expect(text()).toContain("Saved openrouter/");
+    byLabel("Model").dispatchEvent(new Event("input", { bubbles: true }));
+    expect(text()).not.toContain("Saved openrouter/");
   });
 
   it("offers Demo and says no model runs and nothing is clicked", async () => {
@@ -305,9 +331,114 @@ describe("models", () => {
     button("Use Demo").click();
     await flush();
     expect(api.saved.at(-1)?.model).toEqual({ provider: "demo", model: "scripted" });
-    expect(byLabel<HTMLInputElement>("Model").value).toBe("demo/scripted");
-    expect(text()).toContain("Demo is on");
-    expect(text()).toContain("needs no key");
+    expect(text()).toContain("Demo is on. Save a model to turn it off.");
+    expect(button("Use Demo").disabled).toBe(true);
+  });
+
+  it("never says Demo is on while another model is saved, whichever button is pressed first", async () => {
+    let answer: () => void = () => {};
+    const check = api.keyStatus.bind(api);
+    api.keyStatus = async (provider) => (await new Promise<void>((resolve) => (answer = resolve)), check(provider));
+    await open("models");
+    button("Save").click();
+    button("Use Demo").click();
+    await flush();
+    answer();
+    await flush();
+    expect(api.saved.map((settings) => settings.model)).toEqual([DEFAULTS.model]);
+    expect(root.querySelector("p[hidden]")?.textContent).toContain("Demo is on");
+
+    let finish: () => void = () => {};
+    const store = api.save.bind(api);
+    api.save = async (settings) => (await new Promise<void>((resolve) => (finish = resolve)), store(settings));
+    button("Use Demo").click();
+    button("Save").click();
+    finish();
+    await flush();
+    answer();
+    finish();
+    await flush();
+    expect(api.saved.at(-1)?.model.provider).toBe("demo");
+    expect(api.saved).toHaveLength(2);
+  });
+
+  it("still says why it refused a model after another setting on the page was saved", async () => {
+    api.keyFound = false;
+    await open("models");
+    button("Save").click();
+    await flush();
+    change(root.querySelector("[data-part=task-model-qwen-omni] input") as HTMLInputElement, true);
+    await flush();
+    button("Save").click();
+    await flush();
+    expect(text()).toContain("Paste your OpenRouter key.");
+  });
+
+  it("does not say Demo is on when a save from before the page was reopened finishes last", async () => {
+    let answer: () => void = () => {};
+    const check = api.keyStatus.bind(api);
+    api.keyStatus = async (provider) => (await new Promise<void>((resolve) => (answer = resolve)), check(provider));
+    await open("models");
+    button("Save").click();
+    const answerFirst = answer;
+    await view.show("models");
+    button("Use Demo").click();
+    await flush();
+    answerFirst();
+    await flush();
+    expect(api.saved.map((settings) => settings.model.provider)).toEqual(["demo", "openrouter"]);
+    expect(root.querySelector("p[hidden]")?.textContent).toContain("Demo is on");
+  });
+
+  it("can choose Demo after a failed try", async () => {
+    await open("models");
+    api.rejectWith = "The disk is full";
+    button("Use Demo").click();
+    await flush();
+    expect(text()).toContain("The disk is full");
+    api.rejectWith = null;
+    button("Use Demo").click();
+    await flush();
+    expect(api.saved.at(-1)?.model.provider).toBe("demo");
+  });
+
+  it("keeps the model another window saved when a switch is changed here", async () => {
+    await open("privacy");
+    const model = { provider: "openai", model: "some-model" };
+    view.update({ ...api.settings, model });
+    change(byLabel("Keep history"), false);
+    await flush();
+    expect(api.saved.at(-1)).toEqual({ ...DEFAULTS, model, keepHistory: false });
+  });
+
+  it("clears an old failure once a model is saved", async () => {
+    await open("models");
+    api.rejectWith = "The disk is full";
+    button("Use Demo").click();
+    await flush();
+    api.rejectWith = null;
+    button("Save").click();
+    await flush();
+    expect(text()).toContain("Saved openrouter/");
+    expect(text()).not.toContain("The disk is full");
+  });
+
+  it("stops saying Demo is on when another window saves a model", async () => {
+    api.settings.model = { provider: "demo", model: "scripted" };
+    await open("models");
+    view.update({ ...api.settings, model: DEFAULTS.model });
+    expect(root.querySelector("p[hidden]")?.textContent).toContain("Demo is on");
+    expect(button("Use Demo").disabled).toBe(false);
+  });
+
+  it("turns Demo off when a model is saved", async () => {
+    api.settings.model = { provider: "demo", model: "scripted" };
+    await open("models");
+    button("Save").click();
+    await flush();
+    expect(api.saved.at(-1)?.model).toEqual(DEFAULTS.model);
+    expect(root.querySelector("p[hidden]")?.textContent).toContain("Demo is on");
+    expect(button("Use Demo").disabled).toBe(false);
   });
 });
 
@@ -358,7 +489,7 @@ describe("desktop task model", () => {
     await open("models");
     change(radio("qwen-omni"), true);
     await flush();
-    expect(root.querySelector("[role=alert]")?.textContent).toBe("Qwen Omni is off in Private mode.");
+    expect(root.querySelector(".pane-body > [role=alert]")?.textContent).toBe("Qwen Omni is off in Private mode.");
     // Nothing was saved, so the radio goes back to the model still in effect.
     expect(radio("qwen-omni").checked).toBe(false);
     expect(radio("configured").checked).toBe(true);
@@ -372,144 +503,39 @@ describe("desktop task model", () => {
   });
 });
 
-describe("api key", () => {
-  it("hides the previous provider's key form during a switch and drops any unsaved key", async () => {
-    await open("models");
-    change(byLabel("API key"), "unsaved");
-    const input = byLabel<HTMLInputElement>("Model");
-    input.value = "openai/test-model";
-    input.dispatchEvent(new Event("input"));
-    expect(button("Save key").closest("[hidden]")).not.toBeNull();
-    button("Save").click();
-    expect(input.disabled).toBe(true);
-    expect(button("Save key").closest("[hidden]")).not.toBeNull();
-    await flush();
-    expect(byLabel<HTMLInputElement>("API key").value).toBe("");
-    expect(button("Save key").closest("[hidden]")).toBeNull();
-    expect(api.storedKeys).toEqual([]);
-  });
-
-  it("offers a retry without displaying the rejected key", async () => {
-    api.storeKey = async (_, value) => { throw new Error(value); };
-    await open("models");
-    change(byLabel("API key"), "do-not-echo");
-    button("Save key").click();
-    await flush();
-    expect(root.querySelector("[role=alert]")?.textContent).toContain("OPENROUTER_API_KEY");
-    expect(text()).not.toContain("do-not-echo");
-    expect(button("Save key").disabled).toBe(false);
-  });
-
-  it("never restores the old key form when the new provider lookup fails", async () => {
-    await open("models");
-    api.keyStatus = async () => { throw new Error("unavailable"); };
-    change(byLabel("Model"), "openai/test-model");
-    button("Save").click();
-    await flush();
-    expect(text()).toContain("Could not check the API key");
-    expect(text()).not.toContain("OPENROUTER_API_KEY");
-    expect(root.querySelector('input[type="password"]')).toBeNull();
-    expect(byLabel<HTMLInputElement>("Model").disabled).toBe(false);
-  });
-
-  it("saves a new key only under the newly selected provider", async () => {
-    api.keyFound = false;
-    await open("models");
-    change(byLabel("Model"), "openai/test-model");
-    button("Save").click();
-    await flush();
-    change(byLabel("API key"), "test-key");
-    button("Save key").click();
-    await flush();
-    expect(api.storedKeys).toEqual([["OPENAI_API_KEY", "test-key"]]);
-    expect(text()).not.toContain("OPENROUTER_API_KEY");
-    expect(text()).toContain("OPENAI_API_KEY is set");
-  });
-
-  it("finds an existing key when leaving Demo without asking for it again", async () => {
-    api.settings.model = { provider: "demo", model: "scripted" };
-    await open("models");
-    change(byLabel("Model"), "openai/test-model");
-    button("Save").click();
-    await flush();
-    expect(text()).toContain("OPENAI_API_KEY is set");
-    expect(text()).not.toContain("Demo is on");
-    expect(button("Use Demo").disabled).toBe(false);
-    expect(api.storedKeys).toEqual([]);
-  });
-
-  it("removes the previous provider's key field for a local model", async () => {
-    await open("models");
-    change(byLabel("Model"), "ollama/qwen3-vl");
-    button("Save").click();
-    await flush();
-    expect(text()).toContain("needs no key");
-    expect(root.querySelector('input[type="password"]')).toBeNull();
-  });
-
-  it("keeps the saved provider and its key field together if the model save fails", async () => {
-    await open("models");
-    api.rejectWith = "Could not save model";
-    change(byLabel("Model"), "openai/test-model");
-    button("Save").click();
-    await flush();
-    expect(text()).toContain("Could not save model");
-    expect(byLabel<HTMLInputElement>("Model").value).toBe("openrouter/anthropic/claude-haiku-5.5");
-    expect(text()).toContain("OPENROUTER_API_KEY is set");
-    expect(api.storedKeys).toEqual([]);
-  });
-
-  it("stores a pasted key in the keychain under the provider's variable", async () => {
-    api.keyFound = false;
-    await open("models");
-    change(byLabel("API key"), "  sk-or-test  ");
-    button("Save key").click();
-    await flush();
-    expect(api.storedKeys).toEqual([["OPENROUTER_API_KEY", "sk-or-test"]]);
-  });
-
-  it("clears the field and says it is stored", async () => {
-    api.keyFound = false;
-    await open("models");
-    change(byLabel("API key"), "sk-or-test");
-    button("Save key").click();
-    await flush();
-    expect(byLabel<HTMLInputElement>("API key").value).toBe("");
-    expect(text()).toContain("OPENROUTER_API_KEY is set");
-  });
-
-  it("does not store an empty key", async () => {
-    await open("models");
-    button("Save key").click();
-    await flush();
-    expect(api.storedKeys).toEqual([]);
-  });
-
-  it("hides what is typed", async () => {
-    await open("models");
-    expect(byLabel<HTMLInputElement>("API key").type).toBe("password");
-  });
-});
-
 describe("appearance", () => {
-  it("offers the three styles with the top pill chosen", async () => {
+  it("opens the bar at the top of the screen, with the mascot beside it", async () => {
     await open("appearance");
-    expect(byLabel<HTMLInputElement>("Top pill").checked).toBe(true);
-    expect(byLabel<HTMLInputElement>("Menu bar popover").checked).toBe(false);
-    expect(byLabel<HTMLInputElement>("Mascot").checked).toBe(false);
+    expect(byLabel<HTMLInputElement>("Show mascot").checked).toBe(true);
+    expect(byLabel<HTMLInputElement>("Top of screen").checked).toBe(true);
+    expect(byLabel<HTMLInputElement>("Under the menu bar icon").checked).toBe(false);
   });
 
-  it("saves the chosen style at once", async () => {
+  it("turns the mascot off and leaves the bar where it is", async () => {
     await open("appearance");
-    change(byLabel("Mascot"), true);
+    change(byLabel("Show mascot"), false);
     await flush();
-    expect(api.saved.at(-1)?.appearance).toBe("mascot");
+    expect(api.saved.at(-1)).toMatchObject({ showMascot: false, appearance: "pill" });
   });
 
-  it("opens tasks in the pill unless you choose the panel", async () => {
+  it("moves the bar and leaves the mascot on", async () => {
     await open("appearance");
-    expect(byLabel<HTMLInputElement>("Pill").checked).toBe(true);
-    change(byLabel("Panel"), true);
+    change(byLabel("Under the menu bar icon"), true);
+    await flush();
+    expect(api.saved.at(-1)).toMatchObject({ showMascot: true, appearance: "popover" });
+  });
+
+  it("says on Linux that the bar opens at the top either way", async () => {
+    api.os = "linux";
+    await open("appearance");
+    expect(text()).toContain("On Linux the bar opens at the top of the screen either way.");
+  });
+
+  it("shows the current step unless you choose all steps, and says when that applies", async () => {
+    await open("appearance");
+    expect(byLabel<HTMLInputElement>("Current step").checked).toBe(true);
+    expect(text()).toContain("Applies to the next task you send.");
+    change(byLabel("All steps"), true);
     await flush();
     expect(api.saved.at(-1)?.defaultView).toBe("panel");
   });
@@ -634,7 +660,7 @@ describe("start at login", () => {
     expect(box().disabled).toBe(true);
     expect(box().checked).toBe(false);
     expect(text()).toContain("The system cannot find the path specified. (os error 3)");
-    expect(byLabel<HTMLInputElement>("Top pill").checked).toBe(true);
+    expect(byLabel<HTMLInputElement>("Top of screen").checked).toBe(true);
     expect(byLabel<HTMLInputElement>("Microphone on when the bar opens").checked).toBe(true);
   });
 
@@ -833,11 +859,12 @@ describe("privacy and safety", () => {
     expect(root.textContent).not.toContain("Work in the background");
   });
 
-  it("approves confirmations by voice unless turned off, and says mishearing is not guarded against", async () => {
+  it("explains voice confirmation, mishearing and speaker limitations before opt-out", async () => {
     await open("privacy");
     const voice = byLabel<HTMLInputElement>("Approve confirmations by voice");
     expect(voice.checked).toBe(true);
-    expect(root.textContent).toContain("Mishearing is not guarded against yet");
+    expect(root.textContent).toContain("“Okay” and “好的” leave the question open");
+    expect(root.textContent).toContain("Voice can mishear you and cannot identify speakers");
     change(voice, false);
     await flush();
     expect(api.saved.at(-1)).toMatchObject({ voiceApprovals: false });

@@ -37,6 +37,8 @@ COMMON_SITE_PACKAGES = {
     "sqlalchemy/testing/__init__.py": "",
     "sqlalchemy/orm/session.py": "",
     "greenlet/test/test_greenlet.py": "",
+    "Crypto/SelfTest/PublicKey/test_import_RSA.py": "",
+    "Crypto/PublicKey/RSA.py": "",
     "greenlet/greenlet.h": "",
     "greenlet/greenlet.cpp": "",
     "greenlet/greenlet_internal.hpp": "",
@@ -220,8 +222,11 @@ class SitePackagesWindows(FakeRuntime):
         self.run_prune()
         self.assert_gone(*map(self.sp_rel, (
             "numpy/_core/tests", "pandas/tests", "sqlalchemy/testing", "greenlet/test", "computer_use/tests",
+            "Crypto/SelfTest",
         )))
-        self.assert_kept(*map(self.sp_rel, ("numpy/_core/multiarray.py", "pandas/core/frame.py", "sqlalchemy/orm/session.py")))
+        self.assert_kept(*map(self.sp_rel, (
+            "numpy/_core/multiarray.py", "pandas/core/frame.py", "sqlalchemy/orm/session.py", "Crypto/PublicKey/RSA.py",
+        )))
 
     def test_numpy_testing_stays_without_its_tests(self) -> None:
         self.run_prune()
@@ -386,14 +391,14 @@ class PosixLayout(FakeRuntime):
             "lib/python3.12/lib-dynload/_tkinter.cpython-312-x86_64-linux-gnu.so",
             "lib/tcl9.0", "lib/tcl9", "lib/tk9.0", "lib/itcl4.3.9", "lib/thread3.0.7", "lib/libtcl9.0.so",
             "lib/libtcl9tk9.0.so", "include", "lib/python3.12/config-3.12-x86_64-linux-gnu", "lib/pkgconfig",
-            "bin/pip", "bin/pip3.12", "bin/mcp", "bin/2to3-3.12",
+            "bin/pip", "bin/pip3.12", "bin/mcp", "bin/2to3-3.12", "lib/libpython3.12.so",
         )
         self.assert_kept(
             f"{SP_POSIX}/numpy/testing/__init__.py", f"{SP_POSIX}/computer_use/_resources/tests/fixture.json",
             f"{SP_POSIX}/computer_use/_resources/helper/bridge.h", f"{SP_POSIX}/certifi/cacert.pem",
             *(f"lib/python3.12/{rel}" for rel in STDLIB_KEPT),
             "lib/python3.12/lib-dynload/_ssl.cpython-312-x86_64-linux-gnu.so", "lib/python3.12/configparser.py",
-            "lib/libpython3.12.so", "lib/libncursesw.so.6", "share/man/man1/python3.12.1", "bin/python3-config",
+            "lib/libncursesw.so.6", "share/man/man1/python3.12.1", "bin/python3-config",
         )
 
     def test_the_interpreter_and_its_symlink_stay(self) -> None:

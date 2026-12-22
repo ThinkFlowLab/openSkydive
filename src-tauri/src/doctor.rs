@@ -14,6 +14,7 @@ use crate::login_env;
 use crate::mcp_mode::after_flag;
 use crate::model_ref::ModelRef;
 use crate::permissions::{self, tcc_services, Permission, Permissions, HELPER_BUNDLE};
+use crate::providers::required_variable;
 
 const FLAG: &str = "--doctor";
 const PING: &str = "--ping";
@@ -240,6 +241,9 @@ fn key_line(provider: &str, key: Option<(&str, Option<KeySource>)>) -> Line {
         Some((variable, Some(KeySource::Keychain))) => {
             line("model_key", Status::Ok, format!("Model key: {variable} found in the keychain"), None)
         }
+        Some((variable, None)) if required_variable(provider) != Some(variable) => {
+            line("model_key", Status::Ok, format!("Model key: {variable} not set, and {provider} works without one"), None)
+        }
         Some((variable, None)) => line(
             "model_key",
             Status::Missing,
@@ -423,12 +427,12 @@ fn probe_invocation(bridge_dir: &Path, model: &ModelRef, ping: bool, windows: bo
 pub fn probe(
     bridge_dir: &Path,
     model: &ModelRef,
-    key: Option<(&str, String)>,
-    ping: bool,
+    given: Vec<(String, String)>,
+    asked: Options,
     background: bool,
 ) -> Result<Probe, String> {
-    let mut invocation = probe_invocation(bridge_dir, model, ping, cfg!(windows), background);
-    invocation.env.extend(key.map(|(variable, value)| (variable.to_string(), value)));
+    let mut invocation = probe_invocation(bridge_dir, model, asked.ping, cfg!(windows), background);
+    invocation.env.extend(given);
     let missing = || format!("not found or not working at {}", invocation.program.display());
     let output = login_env::output_within(invocation.command(), PROBE_TIMEOUT).ok_or_else(missing)?;
     parse_probe(&output).ok_or_else(missing)
@@ -450,7 +454,13 @@ fn background_input_reaches_the_windows_tool_probe() {
 }
 
 /// Checks the setup for `model`, prints the report and returns the exit code this process should end with.
-pub fn check(bridge_dir: &Path, model: &ModelRef, asked: Options, background: bool) -> i32 {
+pub fn check(
+    bridge_dir: &Path,
+    model: &ModelRef,
+    address: Option<(String, String)>,
+    asked: Options,
+    background: bool,
+) -> i32 {
     let variable = key_variable(&model.provider);
     let found = variable.and_then(|name| keys::locate_key(name, &login_env::lookup, &SystemVault));
     let facts = Facts {
@@ -460,8 +470,13 @@ pub fn check(bridge_dir: &Path, model: &ModelRef, asked: Options, background: bo
         probe: probe(
             bridge_dir,
             model,
-            variable.zip(found.map(|(value, _)| value)),
-            asked.ping,
+            variable
+                .map(String::from)
+                .zip(found.map(|(value, _)| value))
+                .into_iter()
+                .chain(address)
+                .collect(),
+            asked,
             background,
         ),
         ping_asked: asked.ping,

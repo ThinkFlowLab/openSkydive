@@ -950,6 +950,24 @@ describe("changing course while the task works", () => {
 
 describe("the request cloud voice queued", () => {
   const voiceOn: OverlayInput = { type: "live_voice", voice_provider: "qwen", on: true, connected: true, spent_usd: 0, reason: "" };
+
+  it("keeps why voice ended when the next bridge says that voice is off", () => {
+    const off = { type: "live_voice", on: false, connected: false, spent_usd: 0 } as const;
+    const lost = "Voice stopped with the agent. Turn Cloud voice on again.";
+    const ended = run([voiceOn, { ...off, reason: lost }]);
+    expect(reduce(ended, { ...off, reason: "" }).liveVoice.note).toBe(lost);
+    expect(reduce(ended, { ...off, reason: "Not available." }).liveVoice.note).toBe("Not available.");
+    expect(reduce(ended, voiceOn).liveVoice.note).toBe("");
+    const noted = run([voiceOn, { type: "voice_intent", intent: "cancel_next", text: "", heard: "never mind", done: true, note: "" }]);
+    expect(reduce(noted, { ...off, reason: "" }).liveVoice.note).toBe("");
+    expect(reduce(noted, { ...off, connected: true, reason: "" }).liveVoice.connected).toBe(false);
+  });
+  it.each(["GPT-Live needs OPENAI_API_KEY.", "Voice input stopped. Try again."])("drops \"%s\" when the next bridge says that voice is off", (reason) => {
+    const off = { type: "live_voice", on: false, connected: false, spent_usd: 0 } as const;
+    for (const before of [[], [voiceOn]]) {
+      expect(reduce(run([...before, { ...off, reason }]), { ...off, reason: "" }).liveVoice.note).toBe("");
+    }
+  });
   it("is kept from voice_queue, dropped at count 0, and cleared when cloud voice turns off", () => {
     const on = run([voiceOn]);
     expect(on.voiceNext).toBeNull();
@@ -986,5 +1004,138 @@ describe("the voice alert", () => {
 
   it("is ignored while cloud voice is off", () => {
     expect(run([...started, alert]).voiceAlert).toBe("");
+  });
+});
+
+describe("words heard for a follow-up", () => {
+  const done: OverlayInput[] = [
+    { type: "ui/open" },
+    { type: "ui/submit", task: "t1", text: "Export", at: 0 },
+    { type: "done", task: "t1", summary: "Saved", steps: 1 },
+  ];
+  const heard: OverlayInput = { type: "heard", task: "", text: "now email", final: false };
+
+  it("show in the entry of a finished task the person opened", () => {
+    expect(run([...done, { type: "ui/open" }, heard]).draft).toBe("now email");
+  });
+
+  it("never replace a change the task gave back when it ended", () => {
+    const back = run([
+      { type: "ui/open" },
+      { type: "ui/submit", task: "t1", text: "Export", at: 0 },
+      { type: "ui/open" },
+      { type: "ui/typed", text: "as a PDF" },
+      { type: "ui/steer", text: "as a PDF" },
+      { type: "done", task: "t1", summary: "Saved", steps: 1 },
+      { type: "ui/open" },
+      heard,
+    ]);
+    expect([back.steering?.state, back.draft]).toEqual(["ended", "as a PDF"]);
+  });
+
+  it("never replace a change the agent did not take", () => {
+    const back = run([
+      { type: "ui/open" },
+      { type: "ui/submit", task: "t1", text: "Export", at: 0 },
+      { type: "ui/steer", text: "as a PDF" },
+      { type: "steer", task: "t1", state: "not_taken" },
+      { type: "done", task: "t1", summary: "Saved", steps: 1 },
+      { type: "ui/open" },
+      heard,
+    ]);
+    expect(back.draft).toBe("as a PDF");
+  });
+
+  it("show again after typed text was sent, as a task or as a change", () => {
+    const typed = (text: string): OverlayInput => ({ type: "ui/typed", text });
+    const [open, submit, end] = done as [OverlayInput, OverlayInput, OverlayInput];
+    expect(run([open, typed(" Export "), submit, end, { type: "ui/open" }, heard]).draft).toBe("now email");
+    const read: OverlayInput[] = [{ type: "steer", task: "t1", state: "taken" }, { type: "steer", task: "t1", state: "read" }];
+    expect(run([open, submit, typed("as a PDF "), { type: "ui/steer", text: "as a PDF" }, ...read, end, { type: "ui/open" }, heard]).draft).toBe("now email");
+  });
+
+  it("never replace typed text that waited through a closed bar", () => {
+    const typed: OverlayInput = { type: "ui/typed", text: "in colour" };
+    expect(run([{ type: "ui/open" }, typed, { type: "ui/close" }, { type: "ui/open" }, heard]).draft).toBe("in colour");
+    expect(run([{ type: "ui/open" }, heard, typed, { type: "ui/close" }, { type: "ui/open" }]).draft).toBe("in colour");
+    expect(run([{ type: "ui/open" }, heard, { type: "ui/close" }, { type: "ui/open" }]).draft).toBe("");
+  });
+
+  it("changes nothing to close a bar that is already on the pill", () => {
+    const over = run(done);
+    expect(reduce(over, { type: "ui/close" })).toBe(over);
+  });
+
+  it("are not taken on the pill, though the mic is turned on there", () => {
+    expect(run([...done, { type: "ui/toggleMic" }, { type: "ui/toggleMic" }, heard]).draft).toBe("");
+  });
+
+  it("stay the person's to replace after cloud voice put a task in the box", () => {
+    const drafted = run([{ type: "ui/open" }, { type: "ui/typed", text: "in colour" }, { type: "ui/draft", text: "open notes" }]);
+    expect([drafted.draft, drafted.typed]).toEqual(["open notes", false]);
+  });
+
+  it("change nothing on the pill", () => {
+    expect(run([...done, heard]).draft).toBe("");
+  });
+});
+
+describe("the drawers", () => {
+  const toggle = (drawer: "voice" | "history"): OverlayInput => ({ type: "ui/toggleDrawer", drawer });
+  const started: OverlayInput[] = [{ type: "ui/open" }, { type: "ui/submit", task: "t1", text: "Export this report", at: 0 }];
+  const ask: OverlayInput = { type: "confirm", task: "t1", id: "c1", question: "Send?", allow: "Send" };
+
+  it("open one at a time, and close from the same button", () => {
+    const voice = run([{ type: "ui/open" }, toggle("voice")]);
+    expect(voice.drawer).toBe("voice");
+    expect(reduce(voice, toggle("history")).drawer).toBe("history");
+    expect(reduce(voice, toggle("voice")).drawer).toBeNull();
+  });
+
+  it("do not open where no panel shows them", () => {
+    expect(run([toggle("history")]).drawer).toBeNull();
+    expect(reduce(initialState({ defaultView: "panel" }), toggle("history")).drawer).toBeNull();
+    expect(run([...started, toggle("history")]).drawer).toBeNull();
+  });
+
+  it("close when a task starts, the panel closes, or a question comes, and stay closed over the question", () => {
+    expect(run([{ type: "ui/open" }, toggle("voice"), ...started.slice(1)]).drawer).toBeNull();
+    const running = run([...started, { type: "ui/open" }, toggle("history")]);
+    expect(running.drawer).toBe("history");
+    expect(reduce(running, { type: "ui/close" }).drawer).toBeNull();
+    const asked = reduce(running, ask);
+    expect(asked.drawer).toBeNull();
+    expect(reduce(asked, toggle("history")).drawer).toBeNull();
+  });
+
+  it("close when a pause over a question ends", () => {
+    const paused = run([...started, { type: "ui/open" }, ask, { type: "paused", task: "t1", reason: "Paused", resumable: true }, toggle("voice")]);
+    expect(paused.drawer).toBe("voice");
+    const back = reduce(paused, { type: "resumed", task: "t1" });
+    expect([back.phase, back.drawer]).toEqual(["confirm", null]);
+  });
+});
+
+describe("a past request put back in the box", () => {
+  const voice: OverlayInput = { type: "live_voice", voice_provider: "qwen", on: true, connected: true, spent_usd: 0, reason: "" };
+
+  it("starts afresh, so it does not follow up the task on screen, and keeps the voice session and the mode", () => {
+    const done = run([
+      { type: "ui/open" }, voice, { type: "voice_listening" }, { type: "ui/setMode", mode: "guide" },
+      { type: "ui/submit", task: "t1", text: "One", at: 0 }, { type: "done", task: "t1", summary: "ok", steps: 1 },
+      { type: "ui/open" }, { type: "ui/toggleDrawer", drawer: "history" },
+    ]);
+    const next = reduce(done, { type: "ui/reuse", text: "Two" });
+    expect(next).toMatchObject({ phase: "prompt", task: null, draft: "Two", drawer: null, view: "panel", focused: true, mode: "guide", turns: [] });
+    expect(next.liveVoice).toEqual(done.liveVoice);
+  });
+
+  it("turns the microphone off: a spoken sentence would replace the request and run", () => {
+    expect(reduce(run([{ type: "ui/open" }]), { type: "ui/reuse", text: "Two" }).micOn).toBe(false);
+  });
+
+  it("changes nothing while a task runs", () => {
+    const running = run([{ type: "ui/open" }, { type: "ui/submit", task: "t1", text: "One", at: 0 }]);
+    expect(reduce(running, { type: "ui/reuse", text: "Two" })).toBe(running);
   });
 });

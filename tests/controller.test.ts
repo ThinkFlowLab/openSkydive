@@ -55,8 +55,8 @@ const REFUSED_LINE =
 describe("Controller", () => {
   it("opens a Settings pane without changing the overlay", () => {
     const before = shown.length;
-    controller.handle({ type: "openPane", pane: "history" });
-    expect(opened).toEqual(["history"]);
+    controller.handle({ type: "openPane", pane: "models" });
+    expect(opened).toEqual(["models"]);
     expect(shown).toHaveLength(before);
   });
 
@@ -887,6 +887,44 @@ describe("cloud voice", () => {
   });
 });
 
+describe("the speaker button", () => {
+  it("starts with the sound on, which the start of Cloud voice need not say", () => {
+    expect(controller.current.voiceSound).toBe(true);
+    controller.handle({ type: "toggleLiveVoice", provider: "gemini" });
+    expect(transport.sent.at(-1)).not.toHaveProperty("voice_sound");
+  });
+
+  const voiceOn = (): void => transport.deliver({ type: "live_voice", on: true, connected: true, spent_usd: 0, reason: "" });
+
+  it("mutes at once, also while a task runs, and turns the sound back on", () => {
+    voiceOn();
+    controller.handle({ type: "toggleVoiceSound" });
+    expect(transport.sent.at(-1)).toEqual({ type: "voice_sound", on: false });
+    controller.handle({ type: "toggleVoiceSound" });
+    expect(transport.sent.at(-1)).toEqual({ type: "voice_sound", on: true });
+  });
+
+  it("goes with the next start of Cloud voice, and sends nothing while voice is off", () => {
+    controller.handle({ type: "toggleVoiceSound" });
+    expect(transport.sent.some((c) => c.type === "voice_sound")).toBe(false);
+    controller.handle({ type: "toggleLiveVoice", provider: "gemini" });
+    expect(transport.sent.at(-1)).toMatchObject({ type: "set_live_voice", on: true, voice_sound: false });
+    controller.handle({ type: "toggleVoiceSound" }); // it is still opening
+    expect(transport.sent.at(-1)).toEqual({ type: "voice_sound", on: true });
+  });
+
+  it("is kept for the next start, and through the end of a task", () => {
+    const saved: boolean[] = [];
+    const own = new Controller({ transport, render: () => {}, clock: () => 0, newTaskId: () => "t", openPane: () => {},
+      preferences: { voiceSound: false }, saveVoiceSound: (on) => saved.push(on) });
+    expect(own.current.voiceSound).toBe(false);
+    own.handle({ type: "dismiss" });
+    expect(own.current.voiceSound).toBe(false);
+    own.handle({ type: "toggleVoiceSound" });
+    expect(saved).toEqual([true]);
+  });
+});
+
 describe("cancelling the queued voice request", () => {
   it("sends voice_queue_cancel", () => {
     controller.handle({ type: "cancelVoiceQueue" });
@@ -921,5 +959,44 @@ describe("the voice alert", () => {
     expect(last().voiceAlert).toBe(words);
     vi.advanceTimersByTime(1);
     expect(last().voiceAlert).toBe("");
+  });
+});
+
+describe("the drawers and a dry run's next step", () => {
+  const plan = (): void => {
+    controller.handle({ type: "open" });
+    controller.handle({ type: "setMode", mode: "dry" });
+    controller.handle({ type: "submit", text: "Export this report" });
+    transport.deliver({ type: "step", task: "t1", n: 1, title: "Clicking Export", dry: true });
+  };
+
+  it("opens History in the bar, not the Settings window", () => {
+    controller.handle({ type: "open" });
+    controller.handle({ type: "toggleDrawer", drawer: "history" });
+    expect(last().drawer).toBe("history");
+    expect(opened).toEqual([]);
+  });
+
+  it("puts a past request in the box and sends nothing", () => {
+    controller.handle({ type: "open" });
+    controller.handle({ type: "reuse", text: "Sort it" });
+    expect(last().draft).toBe("Sort it");
+    expect(transport.sent).toEqual([]);
+  });
+
+  it("runs a finished dry run for real: the same request, as a new task, in Act", () => {
+    plan();
+    transport.deliver({ type: "done", task: "t1", summary: "Planned", steps: 1 });
+    controller.handle({ type: "runForReal" });
+    expect(transport.sent.at(-1)).toEqual({ type: "start", task: "t2", text: "Export this report", mode: "act", ui: ["confirm_picture"] });
+    expect(last().mode).toBe("act");
+  });
+
+  it("never runs for real what is not a finished dry run", () => {
+    plan();
+    const before = transport.sent.length;
+    controller.handle({ type: "runForReal" });
+    expect(transport.sent).toHaveLength(before);
+    expect(last().mode).toBe("dry");
   });
 });
