@@ -385,7 +385,15 @@ async def test_the_brain_s_note_comes_in_a_call_not_in_speech():
         note = await ask(brain, live_brain.NOTE)
         assert (note.text, note.calls) == ("Calculator is open. The sum remains.", [])
         assert one_session.NOTE_BY_CALL in server.last.turns[0].text and live_brain.NOTE not in server.last.turns[0].text
-        assert [c["name"] for c in (await ask(brain)).calls] == ["open"]
+        await brain.output("c9", "Tree: full")
+        assert [c["name"] for c in (await brain.reply(3)).calls] == ["open"]  # the reply after it is a step again
+
+
+async def test_a_brain_given_only_a_picture_gets_a_step_not_a_note():
+    async with gemini(Model([Call("open")])) as server:
+        brain = await hands_on(session_on(server))
+        await brain.picture("/9j/AAAA")
+        assert [c["name"] for c in (await brain.reply(3)).calls] == ["open"]
 
 
 async def test_a_note_the_person_speaks_over_is_asked_for_again_as_a_note():

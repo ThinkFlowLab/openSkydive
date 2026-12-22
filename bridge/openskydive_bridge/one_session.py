@@ -116,10 +116,17 @@ class _Owed:
         self.cut = True
         self.over.set()
 
-    def only_talks(self) -> bool:
-        if self.spoke_at is None:
-            self.spoke_at = time.monotonic()
-        return not self.reply.calls and time.monotonic() - self.spoke_at >= SPEAKS_S
+    def speaks(self, content: dict) -> None:
+        """Takes the reply's words. Speech that goes on with no call ends the reply for the brain."""
+        if self.over.is_set():
+            return
+        self.reply.text += (content.get("outputTranscription") or {}).get("text") or ""
+        if not content.get("modelTurn"):
+            return
+        now = time.monotonic()
+        self.spoke_at = self.spoke_at or now
+        if not self.reply.calls and now - self.spoke_at >= SPEAKS_S:
+            self.over.set()
 
 
 def _realtime(**what: object) -> dict:
@@ -271,10 +278,7 @@ class _Link:
             owed.end_early()
         for call in _calls(reply):
             await self._brain_call(owed, brain, call)
-        if not owed.over.is_set():
-            owed.reply.text += (content.get("outputTranscription") or {}).get("text") or ""
-            if content.get("modelTurn") and owed.only_talks():
-                owed.over.set()
+        owed.speaks(content)
         if content.get("turnComplete"):
             for call_id, name in owed.late:
                 await self.answer(call_id, name, CUT)
