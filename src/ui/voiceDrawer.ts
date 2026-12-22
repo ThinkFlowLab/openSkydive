@@ -3,7 +3,7 @@ import { isRunning, type OverlayState } from "../core/overlayState";
 import type { VoiceProvider } from "../core/protocol";
 import { el, setAttr, setShown, setText } from "./dom";
 import { VOICE_UNAVAILABLE, type VoiceInfo } from "./voice";
-import { CLOUD_SOURCES, keptSource, VoiceChecklist, type CloudSource } from "./voiceChecklist";
+import { CLOUD_SOURCES, keptSource, reasonOf, VoiceChecklist, type CloudSource } from "./voiceChecklist";
 
 export const CLOUD_PRIVATE = "Cloud voice is off in Private mode";
 
@@ -83,6 +83,7 @@ export class VoiceDrawer {
     this.heading, this.billing, this.preview, this.task.node, this.idle.node, this.consent.node,
   ]);
   private readonly checklist: VoiceChecklist | null;
+  private readonly unsaved = el("p", { class: "voice-error", role: "alert", "data-part": "voice-unsaved" });
   private readonly toggle = el("button", { type: "button", class: "btn cloud-switch", "data-part": "cloud-switch" });
 
   constructor(
@@ -96,7 +97,7 @@ export class VoiceDrawer {
     if (this.checklist !== null) this.cloud.append(this.checklist.node);
     this.node = el("div", { class: "drawer voice", "data-part": "voice-drawer" }, [
       el("div", { class: "voice-sources", role: "group", "aria-label": "Voice source" }, list),
-      el("div", { class: "voice-about" }, [this.isPrivate, this.local, this.cloud, this.toggle]),
+      el("div", { class: "voice-about" }, [this.isPrivate, this.local, this.cloud, this.unsaved, this.toggle]),
     ]);
   }
 
@@ -136,7 +137,7 @@ export class VoiceDrawer {
   private checkSetup(): void {
     this.checklist?.show(this.picked);
     void this.voice.setup?.chosen().then((kept) => {
-      if (this.touched || kept === "dictation") return;
+      if (this.touched || this.picked !== null || kept === "dictation") return;
       this.pick(CLOUD_SOURCES[kept]);
       this.redraw();
     }, () => {}); // Unread, the list stays on dictation, where the person can pick.
@@ -163,7 +164,7 @@ export class VoiceDrawer {
       this.touched = true;
       this.pick(source);
       this.redraw();
-      void this.keep(source).catch((error: unknown) => console.error("openSkydive: the voice was not kept", error));
+      void this.keep(source).catch((error: unknown) => setText(this.unsaved, `Your choice was not saved: ${reasonOf(error)}`));
     });
     this.sources.set(source, button);
     return button;
@@ -172,6 +173,7 @@ export class VoiceDrawer {
   /** Consent is for one provider: another one asks again. */
   private pick(source: CloudSource | null): void {
     this.reset();
+    setText(this.unsaved, "");
     this.picked = source;
     if (this.last?.drawer === "voice") this.checklist?.show(source);
   }
@@ -199,17 +201,18 @@ export class VoiceDrawer {
     this.idle.say(hints.idle);
   }
 
-  /** Whether something the person has to do comes before the switch; shows the checklist while it has any of it. */
-  private unready(active: boolean): boolean {
-    const incomplete = this.checklist?.ready === false;
-    if (this.checklist !== null) setShown(this.checklist.node, !active && incomplete);
-    return incomplete || (this.picked?.id === "gpt-live" && !this.consent.box.checked);
+  /** Whether something the person has to do comes before the switch. The checklist shows unless all is there; never while
+   *  a task runs, whose own clicks could reach it. */
+  private unready(fixed: boolean): boolean {
+    const ready = this.checklist?.ready;
+    if (this.checklist !== null) setShown(this.checklist.node, !fixed && ready !== true);
+    return ready === false || (this.picked?.id === "gpt-live" && !this.consent.box.checked);
   }
 
   private updateToggle(state: OverlayState, fixed: boolean, active: boolean): void {
     setShown(this.toggle, this.picked !== null);
     // The person can always stop a session, even when the permissions have just been cleared.
-    const unready = this.unready(active);
+    const unready = this.unready(fixed);
     this.toggle.disabled = !active && (fixed || unready);
     setAttr(this.toggle, "aria-pressed", String(state.liveVoice.on));
     const on = state.liveVoice.on ? "Turn off cloud voice" : "Turn on cloud voice";

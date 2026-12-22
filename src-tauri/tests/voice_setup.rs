@@ -1,10 +1,11 @@
-//! What cloud voice needs: which keys the bridge gets, and what is missing.
+//! What cloud voice needs: which keys the bridge gets, what is missing, and how the models' download ends.
 
 use openskydive_lib::brain;
 use openskydive_lib::keys::KeyVault;
 use openskydive_lib::model_ref::ModelRef;
 use openskydive_lib::settings::{Settings, VoiceSource};
-use openskydive_lib::voice_setup::{credentials, key, models, KeyState, Models, NO_ANSWER};
+use openskydive_lib::voice_setup::{credentials, download, key, models, KeyState, Models, NO_ANSWER};
+use std::sync::Mutex;
 
 struct Vault(&'static [&'static str]);
 
@@ -82,18 +83,19 @@ fn demo_is_named_because_cloud_voice_is_off_in_it() {
     let demo = Settings { model: ModelRef { provider: "demo".into(), model: "demo".into() }, ..Settings::default() };
     assert!(key(VoiceSource::Gemini, &demo, &everything, &Vault(&[])).demo);
     assert!(!key(VoiceSource::Gemini, &Settings::default(), &everything, &Vault(&[])).demo);
+    assert_eq!(credentials(&Settings { voice_source: VoiceSource::Gemini, ..demo }, &everything, &Vault(&[])), vec![]);
 }
 
-/// A bridge folder whose Python prints `lines` when it is asked for the models and nothing otherwise, and exits with `code`.
+/// A bridge folder whose Python prints `lines` when it runs with `arguments` and nothing otherwise, and exits with `code`.
 #[cfg(unix)]
-fn runtime(lines: &str, code: i32) -> tempfile::TempDir {
+fn runtime(arguments: &str, lines: &str, code: i32) -> tempfile::TempDir {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let bin = dir.path().join("runtime/bin");
     std::fs::create_dir_all(&bin).unwrap();
     let python = bin.join("python3");
     std::fs::write(&python, format!(
-        "#!/bin/sh\n[ \"$*\" = \"-B -s -E -m openskydive_bridge.voice_models\" ] && cat <<'END'\n{lines}\nEND\nexit {code}\n"
+        "#!/bin/sh\n[ \"$*\" = \"-B -s -E -m openskydive_bridge.voice_models{arguments}\" ] && cat <<'END'\n{lines}\nEND\nexit {code}\n"
     )).unwrap();
     std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
     dir
@@ -102,9 +104,9 @@ fn runtime(lines: &str, code: i32) -> tempfile::TempDir {
 #[cfg(unix)]
 #[test]
 fn the_models_answer_is_read_past_other_output() {
-    let dir = runtime("a warning\n{\"missing_bytes\": 5, \"problem\": null}", 0);
+    let dir = runtime("", "a warning\n{\"missing_bytes\": 5, \"problem\": null}", 0);
     assert_eq!(models(dir.path()), Ok(Models { missing_bytes: 5, problem: None }));
-    assert_eq!(models(runtime("a warning", 0).path()), Err(NO_ANSWER.into()));
+    assert_eq!(models(runtime("", "a warning", 0).path()), Err(NO_ANSWER.into()));
     assert_eq!(models(tempfile::tempdir().unwrap().path()), Err(NO_ANSWER.into()));
 }
 
@@ -124,4 +126,19 @@ fn another_voice_needs_a_new_bridge_to_get_its_key() {
     let gemini = picked(VoiceSource::Gemini);
     assert!(Settings::default().restarts_bridge(&gemini));
     assert!(!gemini.restarts_bridge(&gemini.clone()));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_download_tells_its_progress_and_how_it_ended() {
+    let run = |lines: &str, code| {
+        let seen = Mutex::new(vec![]);
+        let ended = download(runtime(" --download", lines, code).path(), |p| seen.lock().unwrap().push((p.done, p.total)));
+        (seen.into_inner().unwrap(), ended)
+    };
+    assert_eq!(run("{\"done\": 1, \"total\": 2}\n{\"ok\": true}", 0), (vec![(1, 2)], Ok(())));
+    let failed = run("{\"done\": 1, \"total\": 2}\n{\"error\": \"disk full\"}", 1);
+    assert_eq!(failed, (vec![(1, 2)], Err("Couldn't download the models: disk full".into())));
+    let cut = run("{\"done\": 1, \"total\": 2}", 0);
+    assert_eq!(cut.1, Err("The download stopped before it finished. Try again.".into()));
 }

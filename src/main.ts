@@ -212,6 +212,7 @@ async function startWelcome(): Promise<void> {
       }
     },
     openShortcut: async () => ((await tauriShell.invoke("get_bindings")) as Record<string, string>)["toggle"] ?? "Alt+Space",
+    voice: voiceSetupOn(platform),
     close: () => void tauriShell.invoke("close_welcome"),
   });
 }

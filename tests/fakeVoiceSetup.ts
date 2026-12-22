@@ -11,8 +11,11 @@ export class FakeVoiceSetup implements VoiceSetupApi {
   missing: VoiceModels = { missingBytes: 135_013_862, problem: null };
   stored: [string, string][] = [];
   asked: string[] = [];
+  downloads = 0;
   broken = false;
   refuse: string | null = null;
+  progress: (done: number, total: number) => void = () => {};
+  private ended: { ok: () => void; bad: (error: Error) => void } | null = null;
   private held: Promise<void> | null = null;
 
   chosen = async (): Promise<VoiceSource> => this.source;
@@ -38,6 +41,18 @@ export class FakeVoiceSetup implements VoiceSetupApi {
     if (this.broken) throw new Error("the runtime did not answer");
     return this.missing;
   };
+  download = (progress: (done: number, total: number) => void): Promise<void> => {
+    this.downloads++;
+    this.progress = progress;
+    return new Promise((ok, bad) => (this.ended = { ok, bad }));
+  };
+  finish(): void {
+    this.missing = { missingBytes: 0, problem: null };
+    this.ended?.ok();
+  }
+  fail(why: string): void {
+    this.ended?.bad(new Error(why));
+  }
   /** Holds the next key answer until the returned function runs. */
   holdKey(): () => void {
     let release = (): void => {};

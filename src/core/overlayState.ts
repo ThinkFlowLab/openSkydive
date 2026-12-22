@@ -189,6 +189,8 @@ export interface OverlayState {
   invited: boolean;
   /** The person typed the draft or was given it back: it outlives a closed bar, and dictation must not replace it. */
   typed: boolean;
+  /** The last words dictation put in the draft: they go when the bar closes, also with the microphone off by then. */
+  heard: string;
   /** The drawer open in the panel. Never over a question: it would push parts of the question out of the window. */
   drawer: Drawer | null;
   /** Earlier requests in this conversation, oldest first. */
@@ -321,6 +323,7 @@ export function initialState(preferences: Preferences = {}): OverlayState {
     focused: false,
     invited: false,
     typed: false,
+    heard: "",
     drawer: null,
     turns: [],
   };
@@ -519,7 +522,8 @@ function close(state: OverlayState): OverlayState {
   if (state.phase === "prompt") return toIdle(state);
   if (state.phase === "idle" || (state.view === "pill" && !state.focused)) return state;
   // Words heard so far go, as in a closed prompt.
-  return { ...keepChosenView(state), view: "pill", focused: false, invited: false, draft: takesDictation(state) ? "" : state.draft };
+  const draft = !state.typed && state.draft === state.heard ? "" : state.draft;
+  return { ...keepChosenView(state), view: "pill", focused: false, invited: false, draft };
 }
 
 function settled(state: OverlayState): OverlayState {
@@ -640,7 +644,7 @@ function confirmOf(event: Extract<AgentEvent, { type: "confirm" }>, view: View):
 }
 
 function reduceHeard(state: OverlayState, event: Extract<AgentEvent, { type: "heard" }>): OverlayState {
-  return takesDictation(state) ? { ...state, draft: event.text } : state;
+  return takesDictation(state) ? { ...state, draft: event.text, heard: event.text } : state;
 }
 
 function reduceTaskEvent(

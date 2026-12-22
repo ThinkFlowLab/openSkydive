@@ -1,12 +1,14 @@
 //! What cloud voice needs before it can be turned on: a key for the picked provider and two local speech models.
-//! The bridge's Python knows where the models go (`openskydive_bridge.voice_models`).
+//! The bridge's Python knows where the models go and fetches them (`openskydive_bridge.voice_models`).
 
 use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::backend::Invocation;
+use crate::backend::{pump, Invocation};
 use crate::keys::{self, key_variable, KeyVault};
 use crate::login_env;
 use crate::settings::{Settings, VoiceSource};
@@ -25,13 +27,13 @@ fn needs(source: VoiceSource) -> &'static [&'static str] {
     }
 }
 
-/// The picked voice's variables for the bridge, where they were found; none in Private mode, which keeps voice off.
+/// The picked voice's variables for the bridge, where they were found; none in Private mode or Demo, which keep voice off.
 pub fn credentials(
     settings: &Settings,
     shell: &dyn Fn(&str) -> Option<String>,
     vault: &dyn KeyVault,
 ) -> Vec<(String, String)> {
-    if settings.private_mode {
+    if settings.private_mode || settings.model.is_demo() {
         return vec![];
     }
     needs(settings.voice_source)
@@ -82,18 +84,61 @@ pub fn key(
 #[serde(rename_all(serialize = "camelCase"))]
 pub struct Models {
     pub missing_bytes: u64,
-    /// What fetching the models cannot fix, in words for the person.
+    /// What a download cannot fix, in words for the person.
     pub problem: Option<String>,
 }
 
 /// Which models are missing, as the bridge's Python sees it.
 pub fn models(bridge_dir: &Path) -> Result<Models, String> {
-    let mut command = Invocation::voice_models(bridge_dir, cfg!(windows)).command();
-    hide_console(&mut command);
-    let output = login_env::output_within(command, MODELS_TIMEOUT).ok_or(NO_ANSWER)?;
+    let output = login_env::output_within(command(bridge_dir, false), MODELS_TIMEOUT).ok_or(NO_ANSWER)?;
     output
         .lines()
         .rev()
         .find_map(|line| serde_json::from_str(line).ok())
         .ok_or_else(|| NO_ANSWER.into())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Progress {
+    pub done: u64,
+    pub total: u64,
+}
+
+/// One line the download prints.
+#[derive(Debug, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+enum Said {
+    Progress(Progress),
+    Failed { error: String },
+    Finished { ok: bool },
+}
+
+/// Fetches the missing models, and returns once they are in place or with why they are not.
+pub fn download(bridge_dir: &Path, on_progress: impl Fn(Progress)) -> Result<(), String> {
+    let mut child = command(bridge_dir, true)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .map_err(|error| format!("Couldn't start the download: {error}"))?;
+    let output = child.stdout.take().ok_or(NO_ANSWER)?;
+    let ended = Mutex::new(Err("The download stopped before it finished. Try again.".to_string()));
+    pump(
+        output,
+        |line| match serde_json::from_str(&line) {
+            Ok(Said::Progress(progress)) => on_progress(progress),
+            Ok(Said::Failed { error }) => *ended.lock().unwrap() = Err(format!("Couldn't download the models: {error}")),
+            Ok(Said::Finished { ok: true }) => *ended.lock().unwrap() = Ok(()),
+            Ok(Said::Finished { ok: false }) | Err(_) => {}
+        },
+        || {},
+    );
+    let _ = child.wait();
+    ended.into_inner().unwrap()
+}
+
+fn command(bridge_dir: &Path, download: bool) -> Command {
+    let mut command = Invocation::voice_models(bridge_dir, download, cfg!(windows)).command();
+    hide_console(&mut command);
+    command
 }
