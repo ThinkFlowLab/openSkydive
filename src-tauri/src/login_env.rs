@@ -61,6 +61,14 @@ pub fn run_with_timeout(program: &str, args: &[&str], timeout: Duration) -> Opti
     output_within(command, timeout)
 }
 
+/// Everything `output` holds. Bytes that are not UTF-8 are replaced: on Windows a program may print window titles in the
+/// system's code page, and one such byte must not lose the lines around it.
+fn text_of(mut output: impl Read) -> String {
+    let mut bytes = Vec::new();
+    let _ = output.read_to_end(&mut bytes);
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
 /// Runs `command` and returns what it printed, or `None` if it fails or outlives the timeout.
 pub fn output_within(mut command: Command, timeout: Duration) -> Option<String> {
     let mut child = command
@@ -69,12 +77,8 @@ pub fn output_within(mut command: Command, timeout: Duration) -> Option<String> 
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
-    let mut stdout = child.stdout.take()?;
-    let reader = std::thread::spawn(move || {
-        let mut text = String::new();
-        let _ = stdout.read_to_string(&mut text);
-        text
-    });
+    let stdout = child.stdout.take()?;
+    let reader = std::thread::spawn(move || text_of(stdout));
     let deadline = Instant::now() + timeout;
     loop {
         match child.try_wait() {
@@ -171,6 +175,14 @@ mod tests {
     fn returns_what_a_quick_shell_printed() {
         let output = run_with_timeout("/bin/sh", &["-c", "printf hi"], std::time::Duration::from_secs(5));
         assert_eq!(output.as_deref(), Some("hi"));
+    }
+
+    #[test]
+    fn output_in_another_code_page_keeps_the_lines_that_can_be_read() {
+        // A window title in Windows-1252 ("Résumé"), then the list the caller looks for.
+        let printed: &[u8] = b"R\xe9sum\xe9 - Word\n[\"Mail\", \"Notes\"]\n";
+        let text = text_of(printed);
+        assert_eq!(text.lines().last(), Some("[\"Mail\", \"Notes\"]"));
     }
 
     #[test]

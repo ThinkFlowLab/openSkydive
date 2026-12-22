@@ -2125,6 +2125,24 @@ async def test_when_the_app_is_gone_mid_question_closing_ends_the_run_and_nothin
     assert agent.made == []
 
 
+async def test_cloud_voice_and_the_driver_close_after_the_app_is_gone():
+    """Windows says a closed pipe as EINVAL: turning voice off then tells nobody, and what comes after it still runs."""
+    closed = []
+
+    class Voice:
+        async def turn_off(self, why=""):
+            raise OSError(22, "Invalid argument")
+
+    class Driver:
+        async def close(self):
+            closed.append("driver")
+
+    session = Session(GoesOn(READ), lambda event: None, scope=EveryApp())
+    session.live, session._driver = Voice(), Driver()
+    await asyncio.wait_for(session.close(), 2)
+    assert closed == ["driver"]
+
+
 async def test_a_write_the_app_does_not_read_stops_the_run_before_its_input_ends():
     agent, gone = GoesOn(READ, SEND, CLICK), False
     events = []

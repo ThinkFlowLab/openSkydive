@@ -237,7 +237,10 @@ class Session:
         except OSError as error:
             log.info("Stopped the task; the app could not be told (%s)", type(error).__name__)
         if self.live is not None:
-            await self.live.turn_off(why="bridge_closing")
+            try:
+                await self.live.turn_off(why="bridge_closing")
+            except OSError as error:
+                log.info("Turned cloud voice off; the app could not be told (%s)", type(error).__name__)
         if self._driver is not None:
             await self._driver.close()
 

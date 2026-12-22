@@ -106,6 +106,7 @@ class Guard(unittest.TestCase):
             return subprocess.run([sys.executable, "-I", str(Path(folder) / "guard.py")], capture_output=True,
                                   text=True)
 
+    @unittest.skipIf(sys.platform == "win32", "the driver is Linux's: the guard refuses Windows' ABI tag, as it should")
     def test_passes_on_a_listed_version(self):
         self.assertEqual(self.run_guard((sys.version_info[:2],)).returncode, 0)
 

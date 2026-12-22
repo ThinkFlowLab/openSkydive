@@ -81,13 +81,13 @@ def merge(driver: Path, extra: Path, version: tuple[int, int]) -> list[str]:
         here = driver / relative
         if tag.search(relative.name):
             if here.exists():
-                different.append(f"{relative} (already there)")
+                different.append(f"{relative.as_posix()} (already there)")
                 continue
             here.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(path, here)
-            added.append(str(relative))
+            added.append(relative.as_posix())
         elif not here.is_file() or not filecmp.cmp(path, here, shallow=False):
-            different.append(str(relative))
+            different.append(relative.as_posix())
     if different:
         raise SystemExit(
             f"The driver's dependencies for Python {version[0]}.{version[1]} differ from the build machine's in more "
