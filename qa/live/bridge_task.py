@@ -19,6 +19,7 @@ starts the bridge with --no-confirm so it never asks. Each run records how many 
 import argparse, json, os, queue, re, shutil, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
+import run_profile
 from anthropic_proxy import wants_proxy
 
 ENDINGS = ("done", "failed", "stopped")
@@ -140,7 +141,9 @@ class Bridge:
         flags = ["--no-confirm"] if confirm == "off" else []
         if private_app:
             flags += ["--private-app", private_app]
-        env, cmd = os.environ.copy(), [sys.executable, "-m", "openskydive_bridge", *flags]
+        self.label = label
+        self.logs = run_profile.log_folder(os.environ, out, label)
+        env, cmd = {**os.environ, "OPENSKYDIVE_RUN_LOGS": str(self.logs)}, [sys.executable, "-m", "openskydive_bridge", *flags]
         if wants_proxy(env):  # a provider's own address replaced by a recording proxy (anthropic_proxy.py)
             cmd = [sys.executable, str(Path(__file__).with_name("anthropic_proxy.py")), *flags]
         self.tap = None
@@ -188,6 +191,7 @@ def run_once(bridge, task, n, out, label, scratch, timeout, confirm="allow"):
     events, paused, questions = [], None, []
     runs_before = set(TASK_RUNS.glob("*")) if TASK_RUNS.exists() else set()
     wins = windows("计算器", "Calculator", "Google Chrome")  # measured before the clock starts
+    logs_before = set(bridge.logs.glob("*.jsonl"))
     t0 = time.time()
     bridge.send({"type": "start", "task": tag, "text": TASKS[task], "mode": "act"})
     deadline = t0 + timeout
@@ -250,6 +254,7 @@ def run_once(bridge, task, n, out, label, scratch, timeout, confirm="allow"):
         for e in events:  # a question's picture of the user's window is not written to disk
             kept = {k: v for k, v in e.items() if k != "preview"} if isinstance(e, dict) else e
             f.write(json.dumps(kept, ensure_ascii=False) + "\n")
+    rec["profile"] = run_profile.save(bridge.logs, logs_before, f"{label} r{n}", events, t0, Path(f"{base}.profile.svg"))
     if TASK_RUNS.exists():  # the fast agent's own record of why it went back to the cloud
         for p in set(TASK_RUNS.glob("*")) - runs_before:
             if p.is_file():
@@ -284,6 +289,7 @@ def main():
                 f.write(json.dumps(rec, ensure_ascii=False) + "\n")
             print(json.dumps({k: rec[k] for k in ("label", "run", "wall_s", "ending", "ok", "valid", "paused", "asked")}), flush=True)
             time.sleep(3)
+        run_profile.page(out)
     finally:
         bridge.close()
         shutil.rmtree(scratch, ignore_errors=True)

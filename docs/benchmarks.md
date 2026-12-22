@@ -162,6 +162,16 @@ needs, is in [its README](../qa/local-model/README.md). macOS.
 the result is judged against [`baseline.json`](../qa/live/baseline.json). How to run it, the preconditions and the
 baseline are in [its README](../qa/live/README.md). macOS.
 
+## Run profiles
+
+The live tasks and the comparison demo write a `.profile.svg` beside each typed run of v2, and its totals into the
+run's record. A demo run with a voice, or with `OPENSKYDIVE_RUN_LOGS=off`, has none. Four lanes: what the person waits on, their words when the task is spoken, the brain (model calls)
+and the hands (tool calls). Zero is the end of the sentence, or the moment a typed task was sent. "Hearing" is the time
+from there to the first model call; "between steps" is time after it in which neither the model nor a tool call runs, or a tool call that had not ended when the run did.
+`python qa/live/run_profile.py DIR` collects a folder's profiles on one page.
+The run logs behind them are in `<label>.logs` in the results folder, or where `OPENSKYDIVE_RUN_LOGS` says;
+`scripts/run-times.py` takes that folder as its argument.
+
 ## Comparison demo
 
 **What it measures.** [`qa/demo/run_demo.py`](../qa/demo/run_demo.py) runs the same tasks on three set-ups of one
