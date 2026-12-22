@@ -10,10 +10,11 @@ In:  ``speech_start`` / ``audio`` / ``speech_end`` (only while the local activit
      status that asks for no reply), ``tool_result`` (the answer to a call).
 Out: ``LiveEvent`` through the ``on_event`` callback given to ``open``.
 
-The intents are the tools the model gets. By default there is no tool that answers a question, allows a step
-or picks between choices: the live model can never say yes for the user. Only when the user turned on "Approve
-confirmations by voice" in Settings does it get one more, ``answer`` (``ANSWER_TOOL``): their spoken yes or no to the
-question on screen, which the overlay then sends as if its button were pressed, with the same checks.
+The model gets one tool, ``intent`` (``INTENT_TOOL``): what kind of thing the user said, with the user's words it
+rests on; ``voice_decide`` decides what that does. The model can never say yes for the user. Only when the user
+turned on "Approve confirmations by voice" in Settings is kind ``answer`` heard: their whole spoken sentence, no
+question, as their yes or no to the question on screen, which the overlay then sends as if its button were pressed,
+with the same checks. The older tools (``TOOLS``) are still understood for one release.
 """
 
 from __future__ import annotations
@@ -81,14 +82,6 @@ TOOLS: tuple[dict, ...] = (
     {"name": START_TASK, "description": "Start a new desktop task the user just asked for, in their words.",
      "parameters": _TEXT},
 )
-
-# Given only with the Settings switch on (``LiveVoice.answers``), and only while a question is on screen.
-ANSWER_TOOL: dict = {
-    "name": ANSWER,
-    "description": "The user's spoken answer to the question the assistant is asking now (allow this step?): "
-                   "allow true for yes, false for no.",
-    "parameters": {"type": "object", "properties": {"allow": {"type": "boolean"}}, "required": ["allow"]},
-}
 
 INSTRUCTIONS = (
     "You are the voice of a desktop assistant. You never touch the desktop: you pass on what the user asks only by "
