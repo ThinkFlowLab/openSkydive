@@ -39,7 +39,7 @@ class DryPage:
                     with page._lock:
                         self._send(200, json.dumps(page.state).encode(), "application/json")
                 elif self.path in ("/", "/index.html"):
-                    self._send(200, PAGE.read_bytes(), "text/html; charset=utf-8")
+                    self._send(200, page.document(), "text/html; charset=utf-8")
                 else:
                     self._send(404, b"", "text/plain")
 
@@ -62,6 +62,9 @@ class DryPage:
     def close(self) -> None:
         self.server.shutdown()
         self.server.server_close()
+
+    def document(self) -> bytes:
+        return PAGE.read_bytes()
 
     def apply(self, op: dict) -> None:
         with self._lock:
