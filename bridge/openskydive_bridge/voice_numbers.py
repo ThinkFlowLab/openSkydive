@@ -186,7 +186,7 @@ def to_compare(text: str) -> str:
 def quote_differs(quote: str, transcript: str) -> bool:
     """Whether a quote has a number that the transcript does not have there: "12.50" quoted from "1250"."""
     said, whole = ([value for _, value in _values(_plain(to_compare(text)))] for text in (quote, transcript))
-    return not any(whole[i:i + len(said)] == said for i in range(len(whole) - len(said) + 1))
+    return not any(whole[i:i + len(said)] == said for i in range(len(whole) + 1))
 
 
 # ---- the yes to a number read back ----
