@@ -224,12 +224,9 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   slow connection or when the local recognizer fails. Other short commands (继续, 取消, continue, cancel) go to the
   model like any sentence, with the hands held. While it is on, the panel and the pill say so in orange with what it
   has cost. Closing the overlay turns it off. On macOS this uses microphone permission; on Windows it
-  needs "Let desktop apps access your microphone" on in Settings → Privacy & security → Microphone; on Linux it uses
-  the default microphone and speaker of the sound server (PipeWire or PulseAudio), with no prompt. Local dictation
+  needs "Let desktop apps access your microphone" on in Settings → Privacy & security → Microphone. Local dictation
   stops during Cloud voice. On macOS an AVAudioEngine with voice processing enabled records and plays replies
-  together; on Windows the system's Voice Capture DSP records with echo cancellation while WASAPI plays replies; on
-  Linux libpulse-simple records and plays through the sound server, and Speex's echo canceller (libspeexdsp) removes
-  the replies from the microphone inside the app. Both Linux libraries are loaded only while Cloud voice is on.
+  together; on Windows the system's Voice Capture DSP records with echo cancellation while WASAPI plays replies.
   Speech detected locally cuts off playback and holds the task. By default this voice stream sends no desktop
   pictures; the two picture switches below are off unless you tick them before turning voice on.
   A desktop task still uses its own configured model and sharing rules.

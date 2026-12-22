@@ -1,6 +1,6 @@
 [← openSkydive](../README.md) · [All guides](README.md)
 
-# Cloud voice on macOS, Windows and Linux
+# Cloud voice on macOS and Windows
 
 ## Try full-duplex voice (experimental)
 
@@ -9,7 +9,7 @@
 
 With Cloud voice on, you talk to the agent while it works. You can change the task, queue the next one, pause
 it, or answer its questions, without the mouse. This section repeats the test we ran on macOS. It works the same
-on Windows and Linux; on Linux it is newer and less tested (see [Cloud voice on Linux](linux.md#cloud-voice)).
+on Windows.
 
 **You need**
 
@@ -22,9 +22,7 @@ on Windows and Linux; on Linux it is newer and less tested (see [Cloud voice on 
 - **A key for the desktop task model**, the model that does the work: `OPENROUTER_API_KEY`.
 - **The two local speech models**: see [Cloud voice: the two local speech models](#cloud-voice-the-two-local-speech-models).
 - **Microphone access.** macOS asks the first time you turn Cloud voice on. On Windows, turn on *Let desktop apps
-  access your microphone* in Settings → Privacy & security → Microphone. On Linux there is no prompt: the app uses
-  the default microphone and speaker of PipeWire or PulseAudio, and needs `libpulse0` and `libspeexdsp1` (the `.deb`
-  installs them).
+  access your microphone* in Settings → Privacy & security → Microphone.
 
 **Start**
 
@@ -40,7 +38,6 @@ on Windows and Linux; on Linux it is newer and less tested (see [Cloud voice on 
    - For another ear, pass its variables the same way (`--env` once per variable).
    - From source, export the key before `scripts/start.sh`.
    - On Windows, set `GEMINI_API_KEY` as a user environment variable, then start openSkydive.
-   - On Linux, you can also start it from a terminal with the key set: `GEMINI_API_KEY=... openskydive`.
 3. Set the desktop task model in **Settings → Models**:
    - pick **OpenRouter** and enter `qwen/qwen4-35b-a3b` (Qwen qwen4-35b-a3b, what we tested) or `anthropic/claude-haiku-5.5`;
    - paste the OpenRouter key in **API key** and choose **Save**;
@@ -48,7 +45,7 @@ on Windows and Linux; on Linux it is newer and less tested (see [Cloud voice on 
 4. Check that **Settings → Privacy and safety → Approve confirmations by voice** is on (the default).
    Say “confirm”, “yes” or “确认” to approve a step, or “no” or “不要” to decline. “Okay” and “好的” leave
    the card open. In a shared space, turn voice approvals off to require a click. Voice cannot identify speakers.
-5. Open the panel (⌥Space, or Ctrl+Shift+Space on Windows and Linux) and choose **Act** (⌘1 / Ctrl+1).
+5. Open the panel (⌥Space, or Ctrl+Shift+Space on Windows) and choose **Act** (⌘1 / Ctrl+1).
 6. Click **Voice** and choose the ear in the list (**Gemini**, **GPT Realtime**, **OpenRouter** or **Qwen**). Beside it are two
    optional boxes, both off by default:
    - **Show the task's window**: while a task runs, each sentence you say goes to the ear with one small picture of
@@ -75,9 +72,8 @@ on Windows and Linux; on Linux it is newer and less tested (see [Cloud voice on 
 **If something fails**
 
 - The switch says what is missing.
-- Run logs are in `~/Library/Application Support/dev.thinkflowlab.openskydive/runs` on macOS,
-  `%APPDATA%\dev.thinkflowlab.openskydive\runs` on Windows, or `~/.local/share/dev.thinkflowlab.openskydive/runs` on
-  Linux: one file per task, never your words.
+- Run logs are in `~/Library/Application Support/dev.thinkflowlab.openskydive/runs` on macOS, or
+  `%APPDATA%\dev.thinkflowlab.openskydive\runs` on Windows: one file per task, never your words.
 - The driver's log is in `~/.computer-use/logs` (`%USERPROFILE%\.computer-use\logs` on Windows).
 - See also [Check your setup](setup-check.md).
 
@@ -238,7 +234,7 @@ answers without a gap can still confuse playback.
    On macOS, an app opened from the Dock or Finder does not see variables you set in a terminal. Start it with them,
    for example `open -n /Applications/openSkydive.app --env GEMINI_API_KEY="$GEMINI_API_KEY"`. From source,
    export the variable before `scripts/start.sh`. On Windows, set it as a user environment variable and start the
-   app again. On Linux, you can also start the app from a terminal with the variable set: `GEMINI_API_KEY=... openskydive`.
+   app again.
 3. **Choose the desktop task model** in **Settings → Models**, as in the [quick start](../README.md#run-your-first-desktop-task).
    It is separate from the ear: the ear hears you, and the desktop task model does the work. Under
    **Desktop task model**, **Your model** (the default) uses the model you entered; **Qwen Omni (realtime)** is an
@@ -274,10 +270,7 @@ models to load. Speak a task, then speak over a reply to change it. For example,
 the spreadsheet” and then “Change it to the second row.” Check the panel for whether the change was taken.
 Click **Turn off** or close the overlay to stop listening. Private mode disables it.
 
-On macOS the same AVAudioEngine captures and plays speech with system echo cancellation enabled. On Windows the
-Voice Capture DSP captures with echo cancellation and WASAPI plays. On Linux libpulse-simple captures and plays
-through the sound server (PipeWire or PulseAudio), and Speex's echo canceller removes the replies from the microphone
-in the app, with what it plays as its reference ([Cloud voice on Linux](linux.md#cloud-voice)). Local dictation
+The same AVAudioEngine captures and plays speech with system echo cancellation enabled. Local dictation
 gives up the microphone while this switch is on. The native process sends 20 ms frames of 16 kHz mono PCM
 to the bridge. It plays 24 kHz mono replies and discards queued audio on interruption. Audio stays out of
 webviews, MCP and history. The live voice stream has no capture of its own and no stream of the screen. Two
@@ -450,10 +443,6 @@ the next one starts from a summary kept on this machine. Measured on 2026-12-18:
   reference; replies play there through WASAPI. CI and the test VM have no audio hardware: they compile it and run it
   with `OPENSKYDIVE_VOICE_WAV` (a recording in place of the microphone, development only).
 
-- **Linux echo cancellation is checked on a sound server without audio hardware only.** There the microphone is the
-  monitor of the speaker, and Speex's echo canceller removes 31 dB of the reply. A room's echo through real speakers
-  and a real microphone has not been measured: [Accepting Cloud voice on Linux](#accepting-cloud-voice-on-linux).
-
 - **Short commands by the cloud model are misheard.** On 2026-12-18 a synthetic "停一下" was heard as "轻一点" 3 times
   in 4. With the local model, short commands no longer go to it; the local recognizer misses some single words too
   (it writes nothing for a lone "停" from some synthetic voices), and then the hands stay held. Tested on synthetic
@@ -489,84 +478,26 @@ say -v Tingting -o build/change.wav --data-format=LEI16@16000 '请改成读取�
 (cd src-tauri && cargo test --lib duplex_native_replay -- --ignored --nocapture)
 ```
 
-## Windows and Linux device replay
+## Windows device replay
 
-Two ignored tests run the real device (`src-tauri/src/voice/windows.rs` or `src-tauri/src/voice/linux.rs`)
-against the real bridge process, on Windows and Linux only. The first needs Qwen settings in the environment and spends a little credit; the
+Two ignored tests run the real Windows device (`src-tauri/src/voice/windows.rs`) against the real bridge
+process, on Windows only. The first needs Qwen settings in the environment and spends a little credit; the
 second opens the real default audio endpoints; it needs the same settings to turn Cloud voice on but
 makes no model call.
 
-- `device_with_a_recording_reaches_qwen_and_cuts`: `OPENSKYDIVE_VOICE_WAV` is a 16 kHz mono recording
+- `windows_device_with_a_recording_reaches_qwen_and_cuts`: `OPENSKYDIVE_VOICE_WAV` is a 16 kHz mono recording
   that asks for a task, waits, then asks a question. When the spoken answer arrives, the device's next frames
   carry `OPENSKYDIVE_QA_BARGE_WAV` (for example "等一下"). It checks the request, the reply audio taken by the
   device, and the cut.
-- `device_failure_reaches_the_bridge_with_its_reason`: no recording. On a machine without a speaker
+- `windows_device_failure_reaches_the_bridge_with_its_reason`: no recording. On a machine without a speaker
   or microphone, the device's reason (for example "No speaker: no device was found.") reaches the panel.
 
 ```powershell
 $env:OPENSKYDIVE_VOICE_WAV = "C:\path\to\request-then-question.wav"
 $env:OPENSKYDIVE_QA_BARGE_WAV = "C:\path\to\wait.wav"
-cd src-tauri; cargo test --release --lib device_with_a_recording -- --ignored --nocapture
+cd src-tauri; cargo test --release --lib windows_device_with_a_recording -- --ignored --nocapture
 Remove-Item Env:OPENSKYDIVE_VOICE_WAV
-cargo test --release --lib device_failure -- --ignored --nocapture
+cargo test --release --lib windows_device_failure -- --ignored --nocapture
 ```
 
 A recording replaces only the microphone, so these runs do not show echo cancellation.
-
-On Linux, the same with `OPENSKYDIVE_VOICE_WAV=/path/to/request-then-question.wav OPENSKYDIVE_QA_BARGE_WAV=/path/to/wait.wav`
-before `cargo test`; the bridge's interpreter defaults to `bridge/.venv/bin/python`.
-
-## Linux echo check
-
-Two more ignored tests run the Linux device alone, with no bridge, key or model: it plays a reply of speech-shaped
-noise on the default speaker and keeps what the default microphone hears. The microphone must hear the speaker:
-speakers, not headphones, in a quiet room. On a machine without audio hardware, PipeWire's default microphone is the
-monitor of its dummy speaker, which is how they were run.
-
-- `linux_device_removes_its_own_reply_from_the_microphone`: plays the reply twice, without and with echo
-  cancellation, and compares the second half. It passes at 15 dB less echo or more.
-- `linux_device_cut_silences_the_speaker_at_once`: cuts the reply after 1.5 s; the microphone must be quiet (15 dB
-  down or more) from 300 ms after the cut.
-
-```bash
-cd src-tauri && cargo test --release --lib echo_linux -- --ignored --nocapture --test-threads=1
-```
-
-Each prints a `RESULT` line with what it measured. On the machine without audio hardware (Ubuntu 24.04, PipeWire
-1.0): 31.1 dB less echo; nothing heard from 300 ms after the cut.
-
-## Accepting Cloud voice on Linux
-
-For a tester with a Linux desktop (X11), a microphone and speakers, and a key for one ear. Everything here is
-experimental; note what you see at each step, and the `RESULT` lines.
-
-1. **Install.** The `.deb` (`sudo apt install ./openSkydive-Linux.deb`), or a checkout with
-   `sudo apt install $(cat scripts/linux-packages.txt)` and
-   `uv pip install --python bridge/.venv/bin/python -e "bridge[live,local-words]"`. Check:
-   `ldconfig -p | grep -E 'libpulse-simple.so.0|libspeexdsp.so.1'` lists both.
-2. **Models.** Open the panel, pick the ear under **Voice** and click **Download**. Expected: the line counts up to
-   100% (about 135 MB), then the list says "Speech models are on this computer".
-3. **Echo check, no key.** In a checkout, with speakers on at a normal level and the room quiet, run the two tests in
-   [Linux echo check](#linux-echo-check). Expected: both pass. Then with headphones: the first must fail with "the
-   microphone does not hear the speaker", which shows the test measures the room.
-4. **Start.** Paste the ear's key under **Voice** and click **Save key**, set the desktop task model in
-   **Settings → Models**, open the panel with Ctrl+Shift+Space, choose **Act**, pick the ear and click
-   **Cloud voice**. Expected: the switch turns orange after about a second. With a model or the key missing, it says
-   which and stays off.
-5. **A task by voice.** Say "打开计算器，算十二乘七" or "open the calculator and work out 12 times 7". Expected: the
-   task starts and the calculator shows 84.
-6. **Talk over it, on speakers.** Start a longer task, then say "停一下" / "wait": it pauses at once. "继续" /
-   "go on": it resumes. "改成八乘七" / "make it 8 times 7": the task changes. "取消" / "stop the task": it stops.
-7. **The agent does not hear itself.** Pick **Qwen · voice**, which answers aloud (Gemini and GPT Realtime speak
-   only when they ask you something back), and ask it a question. While it speaks through the speakers, stay silent.
-   Expected: the reply plays to the end and no task is paused by it. Then speak over a reply: it stops within about
-   half a second.
-8. **Device failures.** Turn Cloud voice on with no microphone (unplug it, or disable the input in Settings →
-   Sound). Expected: the switch turns off and says what failed, not a macOS or Windows setting. PipeWire may instead
-   give the app the speaker's monitor as its microphone; then the switch stays on and hears nothing you say. Note
-   which happened.
-9. **Off.** Close the panel: the orange pill goes away and `pactl list short source-outputs` (or `pw-top`) shows no
-   openSkydive stream.
-
-Report the distribution, the desktop (GNOME, KDE…), PipeWire or PulseAudio and its version (`pactl info`), the
-microphone and speakers, and the result of each step. Logs: `~/.local/share/dev.thinkflowlab.openskydive/runs`.

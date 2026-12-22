@@ -259,7 +259,7 @@ Details for OpenAI Skydive are from OpenAI's [access guide](https://learn.chatgp
 - **Built for long tasks.** The agent reads each app's accessibility tree as well as screenshots, and its
   harness is made for long work across several apps ([paper](https://arxiv.org/abs/2611.36988)).
 - **Voice or text.** Speak while the bar is open, or type. A finished sentence starts the task. With the opt-in
-  [Cloud voice](docs/live-voice.md) (macOS, Windows and Linux, experimental), you can talk over a running task to change it.
+  [Cloud voice](docs/live-voice.md) (macOS and Windows, experimental), you can talk over a running task to change it.
 - **[Four modes](docs/using.md#modes).** Act does the task with the app in front. Background does it without bringing
   the app to the front. Dry run shows each step and clicks nothing, then offers to run it for real. Guide shows you each step to do yourself.
 - **Asks before risky steps.** Before sending, deleting or paying, the agent tries to ask and waits for you. It misses
