@@ -177,6 +177,7 @@ fn bridge_invocation(app: &AppHandle) -> Invocation {
             invocation.env.push((name.into(), value));
         }
     }
+    invocation.env.push(("OPENSKYDIVE_BAR".into(), "1".into()));
     invocation.env.extend(settings.address_env(&login_env::lookup));
     invocation.env.extend(crate::brain::credentials(&settings, &key_lookup(&login_env::lookup, &SystemVault)));
     invocation.env.extend(voice_setup::credentials(&settings, &login_env::lookup, &SystemVault));
@@ -584,12 +585,16 @@ impl hands::Host for HandsHost<'_> {
     // ponytail: Tauri only queues this for the event loop, so an error here means the queue is gone; on Windows and
     // Linux the call has not been tried on a real window.
     fn click_through(&mut self, on: bool) -> Result<(), String> {
-        let bar = window(self.0, BAR).ok_or("the bar window is missing")?;
-        bar.set_ignore_cursor_events(on).map_err(|e| e.to_string())?;
+        self.step_through(on)?;
         let app = self.0;
         app.state::<Core>().mascot_away.lock().unwrap().step_aside(on);
         place_mascot(app);
         Ok(())
+    }
+
+    fn step_through(&mut self, on: bool) -> Result<(), String> {
+        let bar = window(self.0, BAR).ok_or("the bar window is missing")?;
+        bar.set_ignore_cursor_events(on).map_err(|e| e.to_string())
     }
 
     fn send(&mut self, line: &str) {

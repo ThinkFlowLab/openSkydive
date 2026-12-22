@@ -90,7 +90,9 @@ Settings → Appearance has three choices, each independent of the others:
   **Hide until next start** to send it away until you open openSkydive again, or until you turn **Show mascot** off
   and on. While the agent clicks and types, clicks pass through it.
 - **Bar position**: **Top of screen** (default) or **Under the menu bar icon** (**By the tray icon** on Windows). On
-  Linux the bar opens at the top either way.
+  Linux the bar opens at the top either way. When a step uses the shared mouse, its clicks pass through the bar for
+  up to 3 seconds; the bar's own buttons cannot be clicked meanwhile. **Esc Esc** still stops the task, unless that step
+  presses keys itself.
 - **While a task runs**: what the bar shows, from the next task you send:
   - **Current step** (default), the pill: one steady line. It never changes width or jumps.
   - **All steps**, the panel: every step with a tick, the full answer, earlier turns, and a box to follow up. When the

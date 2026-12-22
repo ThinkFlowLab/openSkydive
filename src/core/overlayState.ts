@@ -649,7 +649,7 @@ function reduceHeard(state: OverlayState, event: Extract<AgentEvent, { type: "he
 
 function reduceTaskEvent(
   state: OverlayState,
-  event: Exclude<AgentEvent, { type: "heard" | "live_voice" | "voice_intent" | "voice_request" | "voice_steer" | "voice_answer" | "voice_cut" | "voice_ready" | "voice_listening" | "voice_audio" | "voice_queue" | "voice_alert" }>,
+  event: Exclude<AgentEvent, { type: "heard" | "hands" | "live_voice" | "voice_intent" | "voice_request" | "voice_steer" | "voice_answer" | "voice_cut" | "voice_ready" | "voice_listening" | "voice_audio" | "voice_queue" | "voice_alert" }>,
 ): OverlayState {
   if (event.task !== state.task || !isRunning(state.phase)) return state;
   switch (event.type) {
@@ -690,7 +690,7 @@ function reduceTaskEvent(
     case "resumed":
       return state.phase === "paused" ? { ...state, phase: state.resumeTo, message: "" } : state;
     case "keys":
-    case "hands":
+    case "pointer":
       return state;
     case "steer":
       return steered(state, event.state);

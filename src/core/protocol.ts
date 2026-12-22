@@ -63,6 +63,8 @@ export type AgentEvent =
   | { type: "resumed"; task: string }
   /** A step is about to press keys (active) or is over. The core handles it; the overlay never sees it. */
   | { type: "keys"; task: string; active: boolean }
+  /** A step is about to use the shared mouse (active) or is over: the core lets its clicks through the bar meanwhile. */
+  | { type: "pointer"; task: string; active: boolean }
   /**
    * An area agreement holds (`busy`, until `until_ms`, Unix ms) or is over (`free`; any state the overlay does not
    * know counts as free). While busy the bar lets the agent's clicks through. The core answers busy with
@@ -147,6 +149,7 @@ export type AgentCommand =
   | { type: "answer"; task: string; id: string; allow: boolean }
   | { type: "set_mode"; mode: Mode; background?: boolean }
   | { type: "keys_ready"; task: string }
+  | { type: "pointer_ready"; task: string }
   /** The core's answer to a `hands` busy: ok once the bar lets clicks through and Esc stops the task. */
   | { type: "hands_ready"; task: string; agreement: string; ok: boolean }
   /** Cloud voice on or off: only the panel's switch sends it. Off says why, for the bridge's run log. */
@@ -194,6 +197,7 @@ const EVENT_FIELDS: Record<EventType, Record<string, FieldKind>> = {
   paused: { task: "string", reason: "string", resumable: "boolean" },
   resumed: { task: "string" },
   keys: { task: "string", active: "boolean" },
+  pointer: { task: "string", active: "boolean" },
   hands: { task: "string", state: "string", agreement: "string" },
   undone: { task: "string", summary: "string" },
   done: { task: "string", summary: "string", steps: "number" },

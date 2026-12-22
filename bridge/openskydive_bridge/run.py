@@ -28,7 +28,8 @@ class Run:
     ):
         self.task = task
         self._emit = emit
-        self.keys = KeyHold(self.say, keys_timeout)
+        self.keys = KeyHold("keys", self.say, keys_timeout)
+        self.bar = KeyHold("pointer", self.say, keys_timeout)
         self.hands = HandsHold(task, lambda event: self._emit(event), lambda: not self.ended, hands_timeout)
         self._mapper = EventMapper(task)
         self._acted = False
@@ -78,7 +79,7 @@ class Run:
         if kind == "tool_result":
             self._pointer.saw(self._last_code, data.get("result"))
         if kind in CALL_ENDED:
-            self.keys.release()
+            self.step_over()
         for event in self._mapper.map(kind, data):
             if event.type == "step":
                 self.last_step = (event.fields.get("n", 0), event.fields.get("title", ""))
@@ -100,8 +101,13 @@ class Run:
     def stopped(self) -> None:
         self._end("stopped")
 
-    def _end(self, kind: str, **fields: Any) -> None:
+    def step_over(self) -> None:
+        """Nothing of the step is left to run: the app may take back Esc and the bar."""
         self.keys.release()
+        self.bar.release()
+
+    def _end(self, kind: str, **fields: Any) -> None:
+        self.step_over()
         self.say(kind, **fields)
         self.ended = True
 

@@ -132,6 +132,7 @@ class Session:
         on_app_gone: Callable[[], None] = lambda: None,
         live_voice: Callable[[VoiceHands, Callable[[Event], None]], LiveVoice] | None = None,
         task_model: tuple[str, bool] | None = None,
+        bar: bool = False,
     ):
         self._agent = agent
         self._task_model = task_model
@@ -144,6 +145,7 @@ class Session:
         self._confirm = confirm
         self._confirm_all = confirm_all
         self._keys_timeout = keys_timeout
+        self._bar = bar  # whether the app's bar is over the screen, where a click could land on it
         self._hands_timeout = hands_timeout
         self._hands_off = hands_off
         self._watch_every = watch_every
@@ -175,6 +177,7 @@ class Session:
             "answer": self._answer,
             "set_mode": self._set_mode,
             "keys_ready": self._keys_ready,
+            "pointer_ready": self._pointer_ready,
             "hands_ready": self._hands_ready,
             "drive": self._drive_task,
             "step": self._step,
@@ -667,6 +670,10 @@ class Session:
         if self._running() and self._run.task == command.task:
             self._run.keys.ready()
 
+    async def _pointer_ready(self, command: Command) -> None:
+        if self._running() and self._run.task == command.task:
+            self._run.bar.ready()
+
     async def _hands_ready(self, command: Command) -> None:
         if self._running() and self._run.task == command.task:
             self._run.hands.ready(command.agreement, command.ok)
@@ -733,6 +740,7 @@ class Session:
             pictures=pictures,
             # Guiding or a dry run acts on no app; Background mode acts on it where it is.
             show=self._show if self._mode == "act" and not self._background else None,
+            bar=self._bar,
         )
         if self._task_hands_off is not None:
             self._task_hands_off.started()

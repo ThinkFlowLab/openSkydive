@@ -377,6 +377,7 @@ class Authorizer:
         pictures: bool = False,
         scrub: Callable[[str], str] | None = None,
         show: Shower | None = None,
+        bar: bool = False,
     ):
         """``pictures``: the overlay that asks shows a question's picture, and allows nothing without it.
         ``scrub``: what every line sent goes through (by default the bridge's own, ``sent_scrub``).
@@ -392,6 +393,7 @@ class Authorizer:
         self._on_allowed = on_allowed
         self._hands_off = hands_off
         self._hands_only_taking_over = hands_only_taking_over
+        self._bar = bar  # the app's bar is over the screen: a step with the shared mouse asks for its clicks to pass it
         self._foreground = foreground
         self._user_app: int | None = None  # in front before the first step that took over
         self._agent_app: int | None = None  # in front when the last step that took over ended
@@ -536,8 +538,7 @@ class Authorizer:
         if asked and self._agent_app is not None and points_at_screen(code):
             if not await self._in_front(self._agent_app, settle=True):
                 return self._pointer_not_run(self._front())
-        if presses_keys(code):
-            await self._run.keys.hold()
+        await self._make_way(code, taking_over or continuing, repeat)
         if note := self.before_dispatch():
             return note
         self._step = code if taking_over or continuing else None
@@ -552,6 +553,14 @@ class Authorizer:
                 repeat.used += 1
         return None
 
+    async def _make_way(self, code: str, shared_mouse: bool, repeat: Agreement | None) -> None:
+        """The app lets go of Esc for a step that presses it, and lets the step's clicks through its bar."""
+        if presses_keys(code):
+            await self._run.keys.hold()
+        # Repeated clicking has the bar aside for the whole agreement (``hands_busy``).
+        if self._bar and shared_mouse and repeat is None:
+            await self._run.bar.hold()
+
     @property
     def taking_over_now(self) -> bool:
         """Whether a step that took over the mouse and keyboard runs, or ended within TAKEOVER_TAIL_S."""
@@ -564,7 +573,7 @@ class Authorizer:
         if not cancelled and not steered and self._arbiter.free and self.holds == epoch:
             return None
         # No tool result will arrive to return Esc for a step we never dispatched.
-        self._run.keys.release()
+        self._run.step_over()
         self._step = None
         self._drags.clear()
         if self._give_back_after_step:
