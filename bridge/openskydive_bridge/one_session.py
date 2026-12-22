@@ -75,8 +75,10 @@ GO_ON = "Go on with the task."
 TAKEN = f"Taken. Its result comes as text in the next {MARK} turn. Do not repeat the call."
 CUT = "Not run: the person spoke."
 DECIDE_S = 0.5  # the most a turn waits for the app's word on a sentence just answered
+SAID_HERE = "osk_said_here"  # the id of a request this computer passes on itself: no call of the model's has it
 ACCEPTED = "started"  # live_voice's answer to a request that the task was given
 AHEAD = frozenset({*ACTIONS, STEPS, PRESS})  # what the task may take from the reply to the sentence itself
+ACTED = AHEAD | {"open"}
 OVERTAKEN = "Not run: something else came first. Decide from what this turn says."
 REFUSED = "Refused: this tool is only for what the person says aloud, and they did not ask for it."
 UNASKED = "Not run: no reply was asked for."
@@ -451,6 +453,9 @@ class SessionVoice(GeminiLive):
         link = self._linked()
         if not self.has_audio:
             raise ValueError("Gemini requires speech")  # still speaking: closing it then drops the open activity
+        if self._known_request():
+            self._pass_on_here()
+            return
         self.ending = True
         try:
             async with link.writing:
@@ -469,6 +474,27 @@ class SessionVoice(GeminiLive):
         finally:
             self.ending = False
             self._session.moved()
+
+    def _known_request(self) -> bool:
+        """Whether the sentence needs no reply of the model's voice side: the task that its first words began has acted on
+        them, so it is a request, and this computer heard all of it, with no number that wants a second hearing."""
+        hands = self._session.hands
+        return (self.split and not self.pending and not self.idle() and hands is not None and hands.acted()
+                and bool(self._words_here) and not needs_checking(self._words_here))
+
+    def _pass_on_here(self) -> None:
+        self.speaking = self.has_audio = self.split = self.sent_frame = False
+        passing = asyncio.create_task(self._said_here(self._words_here))
+        self._checks.add(passing)
+        passing.add_done_callback(self._checks.discard)
+        self._session.moved()
+
+    async def _said_here(self, words: str) -> None:
+        """What LiveVoice hears of a sentence that the model answered with steer."""
+        await self._emit(LiveEvent("heard", text=words, reason=ONE_HEARING))
+        await self._emit(LiveEvent("call", call_id=SAID_HERE, name=STEER, args={}))
+        await self._emit(LiveEvent("usage"))  # it cost nothing
+        await self._emit(LiveEvent("turn_done"))
 
     async def _replay(self, link: _Link) -> None:
         """The whole sentence as the person's own turn, up to its end, as the words this computer heard. Its audio goes
@@ -561,6 +587,8 @@ class SessionVoice(GeminiLive):
         await self.tool_result(call.call_id, call.name, NO_MORE_WORDS if again else NO_REQUEST)
 
     async def tool_result(self, call_id: str, name: str, result: str) -> None:
+        if call_id == SAID_HERE:
+            return
         called, ahead = self._called.pop(call_id, None), self._ahead.pop(call_id, None)
         hands = self._session.hands
         if called is not None:
@@ -718,6 +746,10 @@ class SessionBrain:
             return False
         self._names[call["id"]] = call["name"]
         return True
+
+    def acted(self) -> bool:
+        """Whether the task has taken a step of its own on an app."""
+        return any(name in ACTED for name in self._names.values())
 
     def answer_ahead(self, call: dict) -> bool:
         """Takes an action from the model's reply to the finished sentence, when it was only waiting for more words: the

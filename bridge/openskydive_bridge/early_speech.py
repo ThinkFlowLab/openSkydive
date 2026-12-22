@@ -27,6 +27,10 @@ STARTED = ("[STARTED EARLY] The person is still speaking, and you get their word
            "need to know for the first step. If their words say not to, tell of the past, or are meant for another "
            "person, do nothing and call listen. Take each later step as soon as its words have come; until then call listen. Answer "
            "only after listen says that they have finished.\n\n")
+NUMBER_NOT_YET = ("Not run: the person is still speaking, and a number they are saying may go on. Enter no digits until they "
+                  "finish. Do another useful step, or call listen.")
+_ENTERS = re.compile(r"(?:^|; *)(?:(?:type|press|enter|click|tap|key|input|calculate|add|键入|输入|按)[^;]*?)?\d", re.I)
+_TYPES_DIGIT = re.compile(r"type_text\([^\n]*\d")
 _KEYS = ("press_key", "perform_action")
 _TYPES = (*_KEYS, "type_text")
 _CJK = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
@@ -41,6 +45,11 @@ def early_start(env: Mapping[str, str]) -> bool:
 def is_final(title: str, code: str) -> bool:
     """Whether this step waits for the end of the sentence. Return counts: in many apps it sends what was typed."""
     return needs_confirmation(title, code) or _presses_return(code)
+
+
+def enters_number(title: str, code: str) -> bool:
+    """Whether this step enters digits, by its title (a keypad's keys are clicked by element number) or its typed text."""
+    return _ENTERS.search(title) is not None or _TYPES_DIGIT.search(code) is not None
 
 
 def _presses_return(code: str) -> bool:

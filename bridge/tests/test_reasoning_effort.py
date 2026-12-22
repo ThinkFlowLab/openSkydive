@@ -3,7 +3,7 @@ address, so a relay or a proxy in front of the provider changes nothing."""
 
 from dataclasses import replace
 
-from openskydive_bridge.model_config import from_env, reasoning_request
+from openskydive_bridge.model_config import from_env, reasoning_request, routing_request
 
 
 def test_nothing_is_asked_unless_an_effort_is_set():
@@ -46,11 +46,19 @@ async def test_the_effort_is_in_the_request_the_model_gets():
         return httpx2.Response(200, json={"id": "r", "object": "chat.completion", "created": 0, "model": "m", "choices": [
             {"index": 0, "message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}]})
 
-    env = {"OPENROUTER_API_KEY": "k", "OPENSKYDIVE_MODEL": "qwen/qwen4-35b-a3b", "OPENSKYDIVE_REASONING": "low"}
+    env = {"OPENROUTER_API_KEY": "k", "OPENSKYDIVE_MODEL": "qwen/qwen4-35b-a3b", "OPENSKYDIVE_REASONING": "low",
+           "OPENSKYDIVE_HOSTS": "Morph, Inworld"}
     settings = from_env(env)
     model = RealAgent(env)._model(settings)
     client = openai.AsyncOpenAI(api_key="test", base_url=settings.api_base, max_retries=0,
                                 http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handle)))
     model._client._create_async_openai_client = lambda timeout: client
     await model.invoke([UserMessage(content="hi")])
-    assert sent[0]["reasoning"] == {"effort": "low"}
+    assert sent[0]["reasoning"] == {"effort": "low"} and sent[0]["provider"] == {"order": ["Morph", "Inworld"]}
+
+
+def test_hosts_are_named_only_to_openrouter_and_only_when_set():
+    settings = from_env({"OPENROUTER_API_KEY": "k"})
+    assert routing_request(settings, {}) == routing_request(settings, {"OPENSKYDIVE_HOSTS": " , "}) == {}
+    direct = from_env({"OPENSKYDIVE_PROVIDER": "anthropic", "ANTHROPIC_API_KEY": "k", "OPENSKYDIVE_MODEL": "claude-haiku-5-5"})
+    assert routing_request(direct, {"OPENSKYDIVE_HOSTS": "Morph"}) == {}

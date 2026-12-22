@@ -169,6 +169,16 @@ def reasoning_request(settings: ModelSettings, env: Mapping[str, str]) -> dict[s
     return {"reasoning": {"effort": effort}} if effort in REASONING_EFFORTS else {}
 
 
+HOSTS_VARIABLE = "OPENSKYDIVE_HOSTS"
+
+
+def routing_request(settings: ModelSettings, env: Mapping[str, str]) -> dict[str, dict[str, dict[str, list[str]]]]:
+    """Which of OpenRouter's hosts to try first, from OPENSKYDIVE_HOSTS (names with commas between them); it goes on to
+    its others when none of them answers. Hosts differ several times over in how fast they answer."""
+    hosts = [host.strip() for host in (env.get(HOSTS_VARIABLE) or "").split(",") if host.strip()]
+    return {"extra_body": {"provider": {"order": hosts}}} if hosts and settings.provider == "openrouter" else {}
+
+
 def _max_tokens(env: Mapping[str, str]) -> int:
     try:
         value = int((env.get(MAX_TOKENS_VARIABLE) or "").strip())

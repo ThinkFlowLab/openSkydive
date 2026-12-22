@@ -4,7 +4,7 @@ import asyncio
 
 import pytest
 
-from openskydive_bridge.early_speech import FINISHED, PAUSE_S, SPEAKING, SpokenSoFar, is_final
+from openskydive_bridge.early_speech import FINISHED, PAUSE_S, SPEAKING, SpokenSoFar, enters_number, is_final
 from openskydive_bridge.live_voice import enough_to_start
 
 
@@ -172,3 +172,12 @@ async def test_a_pause_after_the_first_words_alone_is_worth_a_decision_once():
 ])
 def test_the_rest_of_a_sentence_only_adds_unless_it_takes_something_back(told, whole, adds):
     assert SpokenSoFar(told).only_adds(whole) is adds
+
+
+@pytest.mark.parametrize(("title", "code", "enters"), [
+    ("Type 1; Type 6; Type 2", "app.element(18).click()", True), ("1; 2; Add", "app.element(18).click()", True),
+    ("Enter the amount", 'app.element(3).type_text("129")', True), ("键入1", "app.element(18).click()", True),
+    ("Open Newsletters 3", "app.element(34).click()", False), ("Open Calculator", 'computer.app("Calculator")', False),
+    ("Type the name", 'app.element(3).type_text("Nora")', False)])
+def test_which_steps_enter_a_number(title, code, enters):
+    assert enters_number(title, code) is enters

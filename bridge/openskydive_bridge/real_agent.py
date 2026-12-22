@@ -20,6 +20,7 @@ from .model_config import (
     ModelSettings,
     checks_thinking_history,
     reasoning_request,
+    routing_request,
     from_env,
 )
 from . import driver_patches
@@ -321,7 +322,8 @@ class RealAgent:
                 custom_headers=headers, **profile,
             ),
             model_config=ModelRequestConfig(model=settings.model, max_tokens=settings.max_tokens, **thinking,
-                                            **reasoning_request(settings, self._env)),
+                                            **reasoning_request(settings, self._env),
+                                            **routing_request(settings, self._env)),
         )
         install_stream_retry(model)
         self._screenshots.install(model)

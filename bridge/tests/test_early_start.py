@@ -13,7 +13,7 @@ from .test_live_voice import App, Steerable, call
 from .test_local_words import FakeSpotter
 
 OPEN = ("computer_use", {"title": "Open Calculator", "code": 'app = computer.app("Calculator")\napp.read()'})
-TYPE = ("computer_use", {"title": "Type the sum", "code": 'computer.app("Calculator").type_text("5+6=")'})
+TYPE = ("computer_use", {"title": "Type the name", "code": 'computer.app("Calculator").type_text("Nora")'})
 LISTEN = ("listen", {})
 
 
@@ -36,7 +36,7 @@ def agent_with(replies, connection, delay=0.0):
 
 
 def ran(connection):
-    return [inputs["title"] for _, inputs in connection.calls if inputs["title"] in ("Open Calculator", "Type the sum")]
+    return [inputs["title"] for _, inputs in connection.calls if inputs["title"] in ("Open Calculator", "Type the name")]
 
 
 async def test_the_app_opens_while_the_person_speaks_and_the_rest_runs_after(needs_computer_use):
@@ -56,7 +56,7 @@ async def test_the_app_opens_while_the_person_speaks_and_the_rest_runs_after(nee
         run.cancel()
         await agent.close()
         model.close()
-    assert ran(connection) == ["Open Calculator", "Type the sum"]
+    assert ran(connection) == ["Open Calculator", "Type the name"]
     told = [m for m in _messages(model.requests[2]) if m["role"] == "tool"][-1]["content"]
     assert "has finished speaking" in told and "add 5 and 6." in told
     assert "STEERING" not in str(model.requests[2]["messages"])  # told once, by the listener
@@ -73,7 +73,7 @@ async def test_typing_runs_while_the_person_speaks_and_submitting_waits(needs_co
     run = asyncio.create_task(agent.run("Add five and", "e2", lambda kind, data: None, _allow))
     try:
         await _until(lambda: len(model.requests) == 3)
-        assert [i["title"] for _, i in connection.calls if i["title"] in ("Type the sum", "Submit the form")] == ["Type the sum"]
+        assert [i["title"] for _, i in connection.calls if i["title"] in ("Type the name", "Submit the form")] == ["Type the name"]
         assert NOT_YET in str(_messages(model.requests[2]))
         agent.steer("Add five and six, then submit.")
         await asyncio.wait_for(run, 5)

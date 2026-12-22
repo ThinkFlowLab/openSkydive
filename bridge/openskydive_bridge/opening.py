@@ -22,6 +22,7 @@ FEWEST_CALLS = """
   Archive. A step that sends, submits, deletes or pays stays in a call of its own.
 - To press a key such as 7, use the number written before it in the tree, not 7. Before you click the same control a
   second time in one call, put app.read(view="tree") between the two clicks.
+- One call for one piece of work: never a second call in the same reply that does the first one again.
 - Do not read a window only to confirm a step whose result already shows it.
 """
 LISTEN = "listen"

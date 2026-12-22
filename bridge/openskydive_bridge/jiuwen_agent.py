@@ -28,7 +28,7 @@ import logging
 from typing import Any
 
 from .agent_choice import AGENT_VARIABLE, CHOICE, CLASSIC, DEFAULT_CHOICES, chosen  # noqa: F401 - used by __main__ and tests
-from .early_speech import FINISHED, NOT_YET, SpokenSoFar, early_start, is_final
+from .early_speech import FINISHED, NOT_YET, NUMBER_NOT_YET, SpokenSoFar, early_start, enters_number, is_final
 from .model_config import from_env
 from .opening import FEWEST_CALLS, Opening, OpeningClient
 from .voice_screen import LatestPicture
@@ -353,6 +353,8 @@ class JiuwenAgent(RealAgent):
             return STEERED_NOTE
         if self.speech() is not None and (risky or always_ask or is_final(title, code)):
             return NOT_YET
+        if self.speech() is not None and enters_number(title, code):
+            return NUMBER_NOT_YET
         options: dict = {name: True for name, value in
                          (("risky", risky), ("always_ask", always_ask), ("probe", probe)) if value}
         options |= {name: value for name, value in
