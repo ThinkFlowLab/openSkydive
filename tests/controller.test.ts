@@ -191,6 +191,13 @@ describe("Controller", () => {
       expect(JSON.stringify(transport.sent.at(-1))).not.toContain("ledger");
     });
 
+    it("stays another agent's when the person retries it", () => {
+      for (const intent of routeRemote({ type: "run_task", text: "Export the ledger", mode: "act", request: "q1" }, remote.current)) remote.handle(intent);
+      transport.deliver({ type: "failed", task: last().task as string, reason: "No Export button", detail: "" });
+      for (const intent of [{ type: "retry" }, { type: "stop" }, { type: "open" }, { type: "submit", text: "Open my calendar" }] as Intent[]) remote.handle(intent);
+      expect(transport.sent.at(-1)).toMatchObject({ type: "start", text: "Open my calendar" });
+    });
+
     it("stays out of the task after next too, once the person followed it up", () => {
       for (const intent of routeRemote({ type: "run_task", text: "Export the ledger", mode: "act", request: "q1" }, remote.current)) remote.handle(intent);
       transport.deliver({ type: "done", task: last().task as string, summary: "ok", steps: 1 });
