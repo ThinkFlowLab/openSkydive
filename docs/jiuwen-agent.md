@@ -24,12 +24,19 @@ in the same run: the step in progress ends first (at most 15 s for a step that s
 had planned after it do not run, and a plan stops at its next step.
 
 The agent trims earlier screenshots and text before the first model call of each instruction. This usually
-preserves the cached prompt during that instruction. On the qa/demo tasks (139 runs, Haiku 5.5), the conversation
-grew by about 2,400 tokens per model call (median, at most 5,400). One instruction makes at most 40 model calls, so it
-ends at about 110,000 to 230,000 tokens: inside the 1,000,000-token window of Haiku 5.5 and Sonnet 5.5, but a
-model with a window of 128,000 tokens or so can reach it. The agent does not summarise the conversation: the task
-then fails, and the app says that the conversation grew longer than the model can read and to start a new task or
-choose a model with a larger window.
+preserves the cached prompt during that instruction. On the qa/demo tasks (139 runs, Haiku 5.5), the
+conversation grew by about 2,400 tokens per model call (median, at most 5,400). One instruction makes at most 40
+model calls, so it ends at about 110,000 to 230,000 tokens: inside the 1,000,000-token window of Haiku 5.5 and
+Sonnet 5.5, but a model with a window of 128,000 tokens or so can reach it.
+
+If the model refuses the conversation as too long, the agent shortens window text and screenshots the model has
+already read, then makes the same call again, and shortens further if it is refused again. Results the model has
+not read yet are cut last, and what each step of a plan did is kept. The refused call ran no desktop action, so
+none is repeated. When nothing is left to shorten the task fails, and the app says to start a new task or choose
+a model with a larger window. The shorter conversation costs the prompt cache for that call, and the agent does
+not summarise, so it may read a window again. It knows a refusal by its words, those of the common providers. A
+model server that cuts a long conversation without an error gets no such retry: give a local server a context
+length large enough for the task. The same holds for a refusal sent as a rate limit, a key or a credit error.
 
 How it compares with v1 on the same tasks, on macOS, Windows and Linux: [Benchmarks](benchmarks.md#results-at-a-glance).
 
