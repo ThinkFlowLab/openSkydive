@@ -151,6 +151,12 @@ describe("the Voice drawer", () => {
     expect(api.asked).toEqual([]);
   });
 
+  it("opens on Dictation until a cloud voice is saved", async () => {
+    drawer.update(opened);
+    await settle();
+    expect(source("local").getAttribute("aria-pressed")).toBe("true");
+  });
+
   it("opens on the voice picked in setup, still off", async () => {
     api.source = "gemini";
     drawer.update(opened);
@@ -299,6 +305,22 @@ describe("the Voice drawer", () => {
     for (const next of [talking, { ...talking, drawer: null }, talking]) drawer.update(next);
     await settle();
     expect(idle.checked).toBe(true);
+  });
+
+  it("opens on a voice that setup saved since, but never changes a running session's", async () => {
+    api.source = "gemini";
+    drawer.update(opened);
+    await settle();
+    api.source = "openai";
+    const talking = { ...opened, liveVoice: { ...opened.liveVoice, on: true, provider: "gemini" as const } };
+    const idle = document.querySelector("[data-part=cloud-screen-idle]") as HTMLInputElement;
+    idle.checked = true;
+    for (const next of [talking, { ...talking, drawer: null }, talking]) drawer.update(next);
+    await settle();
+    expect([source("gemini").getAttribute("aria-pressed"), idle.checked]).toEqual(["true", true]);
+    for (const next of [{ ...opened, drawer: null }, opened]) drawer.update(next);
+    await settle();
+    expect(source("openai").getAttribute("aria-pressed")).toBe("true");
   });
 
   it("offers nothing to click while a task runs", async () => {

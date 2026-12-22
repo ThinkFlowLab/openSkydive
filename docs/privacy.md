@@ -46,10 +46,10 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   under `dev.thinkflowlab.openskydive`. openSkydive can replace a saved key but never deletes one: remove it in the
   keychain itself.
 - **A Cloud voice key** goes to its provider only while Cloud voice is on. The app looks a provider's variables up in your
-  environment, login shell or keychain when you pick that provider under **Voice** or in the setup window. It hands them
-  to the bridge it starts after you click **Use this key**, **Save key** or, in setup, **Save and continue**, except in
-  Private mode. Your task model's key also works for the same company's voice. The bridge sees every variable the app
-  itself was started with, whatever you pick.
+  environment, login shell or keychain when **Voice** or the setup window's voice page shows that provider, and when it
+  starts the bridge with that voice saved. It hands them to the bridge after you click **Use this key**, **Save key** or,
+  in setup, **Save and continue**, except in Private mode. Your task model's key also works for the same company's voice.
+  The bridge sees every variable the app itself was started with, whatever you pick.
 - **The speech models for Cloud voice** are downloaded from `github.com` (which redirects to GitHub's file servers) when
   you click **Download**, and at no other time. The request has no key and nothing about you or your tasks. The files are
   kept in `~/.cache/openskydive/voice`.

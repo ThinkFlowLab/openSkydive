@@ -137,7 +137,8 @@ export class VoiceDrawer {
   private checkSetup(): void {
     this.checklist?.show(this.picked);
     void this.voice.setup?.chosen().then((kept) => {
-      if (this.touched || this.picked !== null || kept === "dictation") return;
+      if (this.touched || kept === "dictation" || this.picked === CLOUD_SOURCES[kept]) return;
+      if (this.last !== null && voiceActive(this.last)) return;
       this.pick(CLOUD_SOURCES[kept]);
       this.redraw();
     }, () => {}); // Unread, the list stays on dictation, where the person can pick.
