@@ -44,9 +44,8 @@ Rules for the turn-based providers:
   in a reply to a frame, a note or a tool result. Others are dropped and logged.
 * **Words come from the user, not the model.** The text of a task or an instruction is the transcript of
   what the user said, never the model's own text. No transcript, or one too short to be an instruction
-  (``too_short``): no task and no instruction (the hands stay stopped). The model's own text decides nothing: a
-  spoken task or change runs with the transcript at once, never waits in the input box (the user's decision,
-  2026-12-21: voice never sends them to the mouse).
+  (``too_short``): no task and no instruction. Conflicting numbers in the local recognition, transcript
+  or tool arguments also block the request. The tool's words never replace the transcript.
 * **A vague instruction gets a question, not an action.** A task or a change whose transcript names no thing to act on
   ("点它", "点那个按钮", "click it": ``which_one``) is not passed on, whatever the model made of it: the model is asked to
   say a short question aloud instead (``CLARIFY``), and a running task stays paused: the user's answer goes to the
@@ -98,6 +97,7 @@ from .live_port import (ANSWER, ANSWER_TOOL, INSTRUCTIONS, INSTRUCTIONS_WITH_ANS
 from .local_words import Spotter, command_of, has_a_holding_sound, near_a_hold, sounds_like_a_hold
 from .protocol import Event
 from .speech_detect import BLOCK_MS, FloorDetector
+from .voice_numbers import numbers_conflict
 from .voice_overlap import CONTINUATION_MS, Overlap, acknowledgement, faint_audio, possible_ack, unfinished
 
 log = logging.getLogger(__name__)
@@ -129,19 +129,20 @@ MIN_WORDS = 1
 # Sounds and fillers are not words of an instruction, however many: "uh uh uh", "嗯嗯嗯嗯".
 FILLERS = frozenset({"uh", "um", "umm", "er", "erm", "ah", "eh", "oh", "hm", "hmm", "mm", "mhm", "huh"})
 FILLER_CHARS = frozenset("嗯啊呃哦唔嘛呀哈噢欸诶")
-# A spoken resume needs one of these in what the user said: the screen cannot talk the model into going on. Chinese,
-# Japanese and Korean ones are found anywhere in the sentence; English ones only as whole words ("go on" is not in
-# "go online", "continue" not in "discontinue").
-GO_ON_WORDS = ("继续", "接着", "恢复", "开始吧", "往下", "続け", "계속",
-               "continue", "resume", "go on", "carry on", "keep going", "go ahead", "proceed", "unpause")
-# A sentence with any of these is no go-on, whatever else it says ("不要继续", "don't go on", "stop, don't resume"). Some
-# sentences that mean go on are refused too ("不错，继续"): the task stays paused, and Resume or "继续" lets it go.
-NO_WORDS_CJK = ("不", "别", "没", "勿", "莫", "停", "等", "ない", "말", "안 ", "마")
-# Said to agree, though a no word is in them: taken out before NO_WORDS_CJK is looked for ("好了，没问题了，你继续做吧",
-# a Gemini replay, 2026-12-21). "没事" alone answers nothing; with a go-on word it is one.
-AGREEING_CJK = ("没问题", "没关系", "没事", "不错", "不客气")
-NO_WORDS = frozenset({"no", "not", "don't", "dont", "never", "stop", "wait", "hold", "pause", "cancel", "without",
-                      "can't", "cannot", "won't", "shouldn't", "didn't", "doesn't", "isn't", "aren't", "nor"})
+# Match the entire request. A mention, a condition or a correction ("核对账号再继续", "继续，算了")
+# does not release a pause. Allow agreement and politeness even when the recognizer omits punctuation.
+_RESUME_ZH = re.compile(
+    r"(?:嗯|好[的了吧]?|行了?|没问题了?|没关系|没事了?|不错|不客气|确认好了){0,3}"
+    r"(?:那就?)?请?你?(?:现在)?(?:可以|先|快)?"
+    r"(?:(?:继续|接着|恢复)(?:下去|往下做|做|执行|操作|(?:执行)?(?:当前的?|刚才的|这个)?任务)?|往下做?|开始吧)"
+    r"了?[吧啊呀]?(?:接着(?:把)?(?:表[格单]填完|(?:任务|工作)做完))?"
+)
+_RESUME_EN = re.compile(
+    r"(?:(?:ok|okay|alright|yes|please|now|just|so|then|you can) ){0,3}"
+    r"(?:continue|resume|go on|carry on|keep going|go ahead|proceed|unpause)"
+    r"(?: the (?:current )?task)?(?: now| please)?"
+)
+_RESUME_JA_KO = re.compile(r"続け(?:て(?:ください)?)?|계속(?:해(?:주세요)?|하세요)?")
 # The control intents, all decided from the user's words (``control_of``), on this machine too: the local recognizer
 # gets some words right 18 to 20 times in 20 but others 2 in 20 ("Resume", 2026-12-19), so a missed go-on or stop goes
 # on to the cloud transcript; one misheard exactly as a stop sentence stops (accepted with the contract, 2026-12-21).
@@ -202,11 +203,13 @@ SAY_AGAIN = "Didn't catch that request: say it again"  # a request or change wit
 # A sentence begun this soon after the one whose request started the running task is its rest (a breath split it):
 # that task gets the whole sentence (v8.1 test, turns 2 and 3).
 JOIN_GAP_S = 1.5
-STEER_NOT_TAKEN = "not taken: the task goes on as it was"
+STEER_NOT_TAKEN = "not taken: repeat the instruction or press Resume"
 # A change or request said mid-task that was not delivered: the task stays paused, never goes on with the old plan
 # (a customer's requirement, 2026-12-21). On the bar (``voice_alert``) and in the panel.
 UNDELIVERED_ZH = "没听清，任务已暂停，请再说一遍"
-UNDELIVERED_EN = "Didn't catch that: paused. Say it again, or say continue"
+UNDELIVERED_EN = "Didn't catch that: paused. Repeat the instruction or press Resume."
+NUMBERS_ZH = "数字不一致，未执行。请重新说出完整指令。"
+NUMBERS_EN = "The numbers don't match. Nothing was sent. Repeat the full instruction."
 # Speech shorter than this with no words heard is a cough or a click (v8.1 test, turns 22-30: 0.6-0.8 s): it lets
 # a task go on. A longer one is a command that was lost (turn 18), and the task stays paused.
 NOISE_UNDER_S = 1.0
@@ -299,6 +302,8 @@ _WHY = ((NOT_CAUGHT, "not_caught"), (STEER_NOT_TAKEN, "not_taken"), (QUEUED, "qu
         ("the question changed", "question_changed"), ("say yes or no, or click", "not_bool"),
         ("answer it on the screen", "app_refused"), ("no task is running", "no_task"),
         (VOICE_CANNOT_RESUME, "not_voice_paused"), ("not answered: the user's words were", "was_control"),
+        (NUMBERS_ZH, "numbers_conflict"), (NUMBERS_EN, "numbers_conflict"),
+        (UNDELIVERED_ZH, "undelivered"), (UNDELIVERED_EN, "undelivered"),
         (LOST_ZH, "other_task"), (LOST_EN, "other_task"))
 
 
@@ -378,29 +383,42 @@ def _backchannel(said: str) -> bool:
     return acknowledgement(said) or (bool(words) and not _SYLLABLE.search(said) and words in _BACKCHANNEL_EN)
 
 
+def _standalone_prohibition(words: str) -> bool:
+    return re.sub(r"\s+", "", _normal(words)).rstrip(".!。") in ("禁止继续", "禁止繼續")
+
+
 def control_of(words: str, voice_paused: bool) -> str | None:
     """The one decision of a control intent, from the user's words alone (see the contract above): STOP for a whole
-    stop sentence ("取消", "cancel the task"); RESUME for a go-on with no "no" and no question in it, only while voice
+    stop sentence ("取消", "cancel the task"); RESUME for a clear request to go on, only while voice
     paused the task (the one pause voice may undo); PAUSE for a whole holding sentence ("停一下", "wait"); else None."""
     command = command_of(words)
     if command in (STOP, PAUSE):
         return command
+    # A standalone prohibition holds the task until a fresh "继续".
+    if _standalone_prohibition(words):
+        return PAUSE
     if voice_paused and asks_to_go_on(words) and not _asks_something(words):
         return RESUME
     return None
 
 
 def asks_to_go_on(heard: str) -> bool:
-    """Whether the user asked to go on: a word for it, and no word that says no (``NO_WORDS``). English words are
-    matched whole, so "go online" and "discontinue" are not "go on" and "continue"."""
-    text = _normal(heard).replace("’", "'")
-    words = _WORD.findall(_SYLLABLE.sub(" ", text))
-    # Only where the phrase ends a clause: "没事情要继续", "不错过继续" keep their no (review, 2026-12-21).
-    plain = re.sub(rf"({'|'.join(AGREEING_CJK)})(?=[了吧啊呀，,。！!？?\s]|$)", " ", text)
-    if any(word in NO_WORDS for word in words) or any(no in plain for no in NO_WORDS_CJK):
-        return False
-    spaced = " " + " ".join(words) + " "
-    return any((f" {go} " in spaced) if go.isascii() else (go in text) for go in GO_ON_WORDS)
+    """Only an affirmative request to continue the current task, including its whole context."""
+    # Keep question marks, quotes, digits and all other words. Remove only speech separators.
+    text = re.sub(r"[\s,.!。]+", " ", _normal(heard)).strip()
+    if _SYLLABLE.search(text):
+        compact = text.replace(" ", "")
+        return bool(_RESUME_ZH.fullmatch(compact) or _RESUME_JA_KO.fullmatch(compact))
+    return bool(_RESUME_EN.fullmatch(text))
+
+
+def _agrees_with_resume(local: str, transcript: str) -> bool:
+    """Check a cloud resume against the local words, when available."""
+    if not local.strip() or asks_to_go_on(local):
+        return True
+    # X-ASR sometimes drops the final silent e. Only a matching complete cloud word can confirm it.
+    word = _normal(local).strip()
+    return word in ("continu", "resum") and _normal(transcript).rstrip(".!") == word + "e"
 
 
 @dataclass
@@ -465,6 +483,8 @@ class _Turn:
     intents: list[str] = field(default_factory=list)
     done: list[str] = field(default_factory=list)  # the intents that did something
     held: bool = False
+    local_words: str = ""  # final spotter result for checking numbers and a cloud resume
+    unfinished_before: bool = False  # speech started over an unresolved turn of this paused task
     spotting: bool = False  # the spotter has this sentence (until it is finished)
     local: bool = False  # the spotter hears it first: the model gets nothing until it is handed over
     buffer: list[bytes] = field(default_factory=list)
@@ -650,6 +670,7 @@ class LiveVoice:
         self._connecting: asyncio.Task | None = None
         self._frames: asyncio.Queue[bytes] = asyncio.Queue(maxsize=50)
         self._turns = 0
+        self._retry_after = 0  # an undelivered instruction needs a newer accepted change or manual Resume
         self._task_epoch = 0  # counts the tasks that ended (``forget``)
         # The last sentence too vague to act on (``which_one``): (turn, task, words). The very next sentence's task or
         # change is passed on with it, both the user's words: "点那个按钮" + "红色那个" → "点那个按钮，红色那个".
@@ -1141,6 +1162,7 @@ class LiveVoice:
             self._emit(Event("voice_cut"))
         self._lines.clear()
         self._task_epoch += 1
+        self._retry_after = 0
         self._owed_pause = None
         self._started_at = None  # a task began (or ended): no request is on its way any more
         self._behind_start = False
@@ -1211,6 +1233,16 @@ class LiveVoice:
         self._turns += 1
         self._before = self._turn  # a sentence still waiting for its reply: it decides again if this one is taken back
         self._turn = turn = _Turn(self._turns, task_epoch=self._task_epoch, began=self._clock())
+        if not (self._hands.paused() or self._hands.soft_held()):
+            self._retry_after = 0
+        else:
+            # A correction may still be under a soft hold when "禁止继续" arrives. "不要 ... 继续"
+            # can also be split in two. Remember what was pending at onset, even if its
+            # reply arrives before the second half ends. A disconnected turn may not be queued yet.
+            turn.unfinished_before = any(
+                prev is not None and prev.task_epoch == turn.task_epoch and not self._handled(prev)
+                for prev in (*self._pending, self._before)
+            )
         turn.held = self._hands.soft_hold()  # first, before anything is connected or sent
         self._hands.prepare()
         asked = self._hands.question() if self.answers else None
@@ -1379,6 +1411,7 @@ class LiveVoice:
             turn.spotting = False
             said = await self._spot(turn, None)
             if said is not None:
+                turn.local_words = said
                 # While a task runs and only the speaking hold holds it (no card open): "嗯" or a plain "继续" is over
                 # here, and lets go of it, as before the user spoke: the model never gets it (v7 Gemini run,
                 # 2026-12-21: a "嗯" handed over held the task until its reply; "继续" was no resume of a soft hold).
@@ -1393,6 +1426,12 @@ class LiveVoice:
                     turn.spoken = True
                     # A backchannel ("嗯嗯") leaves the task as it was before the user spoke (GPU box, 2026-12-21: it
                     # was left paused); one with a holding sound in it may be a misheard "停" and keeps it held.
+                    # Keep an unanswered change held. A backchannel over an audible reply is still harmless.
+                    previous = self._before
+                    if (soft and previous is not None and previous.held and previous.task_epoch == self._task_epoch
+                            and previous in self._pending and not self._handled(previous)
+                            and not (turn.overlapped and previous.reply_bytes and acknowledgement(said))):
+                        self._owed_pause = previous
                     turn.keep_hold = has_a_holding_sound(said)
                     turn.handled = True
                     await self._turn_done(hold_note="Task paused. Say continue or press Resume.")
@@ -1474,6 +1513,10 @@ class LiveVoice:
         command = control_of(words, self._hands.paused() and may_resume and not turn.playback_only)
         if command is None or command in turn.done or command in turn.intents:
             return None
+        if command == PAUSE and _standalone_prohibition(words):
+            # Pausing cannot acknowledge an earlier correction or one lost from a shortened transcript.
+            if turn.unfinished_before or (turn.local_words.strip() and not _standalone_prohibition(turn.local_words)):
+                self._retry_after = max(self._retry_after, turn.n)
         if command in (PAUSE, STOP) and source == "local" and not self._hands.running():
             self._drop_waiting()  # this machine alone never stops: a held start, the transcript may make it a stop
         if command == STOP and source == "local":
@@ -1488,7 +1531,15 @@ class LiveVoice:
                 self._emit(Event("voice_intent", {"intent": PAUSE, "text": "", "heard": words, "done": True,
                                                   "note": STOP_CONFIRMING}))
             return STOP_HELD
-        done, note = await self._control(command)
+        if command == RESUME and (self._retry_after or turn.unfinished_before):
+            done, note = False, UNDELIVERED_ZH if _SYLLABLE.search(words) else UNDELIVERED_EN
+            self._alert(note)
+        elif command == RESUME and source != "local" and not _agrees_with_resume(turn.local_words, words):
+            # A cloud transcript can lose the "不要" in "不要继续". A tool call cannot settle that conflict.
+            done, note = False, HELD_NOT_CAUGHT
+            self._alert(note)
+        else:
+            done, note = await self._control(command)
         turn.intents.append(command)
         if done:
             turn.done.append(command)
@@ -1533,7 +1584,8 @@ class LiveVoice:
                 if now >= until:
                     break
                 await asyncio.sleep(min(until - now, 0.5))
-        if self._turn is turn:
+        # A local resume refused while this reply was pending must not leave the queue stuck forever.
+        if self._turn is turn or (self._turn is None and turn in self._pending):
             self._mark("live_no_reply", turn=turn.n, **_lengths(turn))
             turn.keep_hold = True  # no reply is a failure, not a decision: it never sets the hands going again
             if turn in self._pending:
@@ -1541,7 +1593,10 @@ class LiveVoice:
                 # one before it. The connection goes, and with it the queue; the next sentence opens a new one.
                 await self._close()
                 self._say_state()
-            await self._turn_done()
+            if turn.task_epoch == self._task_epoch and self._hands.running() and not turn.done:
+                self._retry_after = max(self._retry_after, turn.n)
+            if self._turn is turn:
+                await self._turn_done(hold_note=UNDELIVERED_EN)
 
     def _send_backlog_s(self) -> float:
         """Seconds of speech written to the connection here and not yet sent on: 0 when the backend cannot tell."""
@@ -1921,9 +1976,16 @@ class LiveVoice:
                 # waits in the queue until the user goes on (review of the v8.2 fixes).
                 done, note, submit = False, STOPPED_AFTER, False
                 self._alert(f"{STOPPED_AFTER}: \u201c{heard}\u201d")
+            elif name in TAKES_TEXT and heard and numbers_conflict(turn.local_words, heard, model_text):
+                done, note, submit = False, NUMBERS_ZH if _SYLLABLE.search(heard) else NUMBERS_EN, False
+                self._alert(note)
+                if self._hands.running():
+                    self._hands.pause()
+                    self._retry_after = turn.n
             else:
-                # Runs at once with the user's words, whatever the model wrote (user's decision, 2026-12-21).
                 done, note, submit = await self._apply(name, model_text, heard, words, said)
+                if name == STEER and done and turn.n > self._retry_after:
+                    self._retry_after = 0
             if name == START_TASK and done and note == "" and any(d[0] < turn.n for d in self._deferred):
                 done, note, submit = True, QUEUED, False  # an earlier sentence's request waits: in the order said
             if name == START_TASK and done and note != QUEUED and turn is not self._turn:
@@ -1945,6 +2007,10 @@ class LiveVoice:
                    **({"carried": event.name} if carried else {}))
         self._emit(Event("voice_intent", {"intent": name, "text": words if name in TAKES_TEXT else "", "heard": heard,
                                           "done": done, "note": note}))
+        # Do not let a local "continue" release the speaking hold while the failed reply is still ending.
+        if note == STEER_NOT_TAKEN and turn.task_epoch == self._task_epoch:
+            if self._hands.pause() or self._hands.paused():
+                self._undelivered(turn, turn)
         if name == START_TASK and done and note == QUEUED:
             self._queued.append(words)
             self._behind_start = self._behind_start or not self._hands.running()
@@ -2008,7 +2074,8 @@ class LiveVoice:
         if name in turn.done:
             await self._answer(event, "done" if decided == name else "already done")
             return
-        if name in turn.intents and name not in before:  # decided now, but could not be done (nothing running, say)
+        # A committed transcript may already have rejected this resume. Keep its reason and report it once.
+        if name in turn.intents and (name not in before or name == RESUME):
             await self._answer(event, "not done")
             return
         if name == RESUME:
@@ -2067,7 +2134,11 @@ class LiveVoice:
         if turn is None or not turn.spoken:
             return
         self._turn = None
-        if self._waiting is not None and self._waiting is not asyncio.current_task():
+        if turn.local and turn.unfinished_before and self._pending:
+            # This local turn has no timer of its own. The previous reply still needs its timeout.
+            if self._waiting is None or self._waiting.done():
+                self._waiting = asyncio.create_task(self._let_go_without_reply(self._pending[-1]))
+        elif self._waiting is not None and self._waiting is not asyncio.current_task():
             self._waiting.cancel()
         # Transcripts that come in pieces (Gemini, GPT-Live): the words decide once the reply is over.
         await self._decide(turn, " ".join(turn.heard), source="transcript")
@@ -2081,6 +2152,9 @@ class LiveVoice:
             self._vague = (turn.n, turn.task_epoch, " ".join(turn.heard))
         if turn.task_epoch != self._task_epoch:  # said during a task that has ended: it holds nothing now
             self._hands.release_soft_hold()
+        elif not turn.held and self._hands.paused() and not turn.intents and not turn.asked and not self._handled(turn):
+            # Speech during an existing voice pause has no soft hold of its own.
+            self._undelivered(turn, turn)
         elif turn.held and not ({PAUSE, STOP} & set(turn.intents)):
             if turn.keep_hold and not turn.done and self._hands.pause():  # it may have been "停", misheard; or vague
                 self._mark("live_kept_held", turn=turn.n)
@@ -2118,6 +2192,8 @@ class LiveVoice:
     def _undelivered(self, said: "_Turn", ended: "_Turn") -> None:
         """The task was paused because ``said`` delivered nothing: the panel and the bar say so, with its words."""
         heard = " ".join(said.heard).strip()
+        if STEER in said.intents or not _asks_something(heard):
+            self._retry_after = max(self._retry_after, said.n)
         note = UNDELIVERED_ZH if _SYLLABLE.search(heard) or not heard else UNDELIVERED_EN
         self._mark("live_kept_held", turn=ended.n, undelivered=True)
         self._emit(Event("voice_intent", {"intent": PAUSE, "text": "", "heard": heard, "done": True, "note": note}))
@@ -2128,7 +2204,7 @@ class LiveVoice:
         only when what it said was handled (a change taken, a request queued, a control applied, a card answered),
         when it was a backchannel, or when it was a short noise with no words. Anything else (a change not taken or
         not caught, a sentence the ear made no call for, a question) leaves the task paused: it never goes on with
-        the old plan. The user says continue."""
+        the old plan. A missed change needs a retry or manual resume."""
         if turn.handled:
             return True
         if turn.intents:  # every one of them done: one done does not deliver another (review of the P0 fix)
@@ -2139,7 +2215,7 @@ class LiveVoice:
         # transcript): it holds (P0 review and refinement, 2026-12-21).
         if heard:
             return _backchannel(heard)
-        return turn.no_speech or (turn.local and turn.ended - turn.began < NOISE_UNDER_S)
+        return turn.no_speech or (turn.local and not turn.local_words.strip() and turn.ended - turn.began < NOISE_UNDER_S)
 
     def _stop_after(self, turn: "_Turn") -> bool:
         """Whether a later sentence said, or may have said, pause or stop: one that ended, or one heard but not yet
