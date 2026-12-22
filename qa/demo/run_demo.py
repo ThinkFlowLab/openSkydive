@@ -407,11 +407,12 @@ def model_check(log: Path, t0: float, t1: float) -> str | None:
             f"served by {c.get('served_by')!r}" + (f", {c['refused']}" if c.get("refused") else ""))
 
 
-def watch_endings(new: set) -> list[dict] | None:
-    """Each watch_and_click call in the bridge's run logs written during a run: its `ended` code (watch_click._WHY's
+def watch_endings(folder: Path, known: set[Path]) -> list[dict] | None:
+    """Each watch_and_click call in the bridge's run logs that are new since `known`: its `ended` code (watch_click._WHY's
     keys, such as limit_seconds or too_slow; "?" when the line has none, as on the bridge's invalid and unsafe paths)
     and its `clicks` (None when the line has none), and nothing else of it; None when no run log was written (a
     bridge without one, or OPENSKYDIVE_RUN_LOGS=off)."""
+    new = set(folder.glob("*.jsonl")) - known
     if not new:
         return None
     ended = []
@@ -696,7 +697,7 @@ def run_real_once(bt, bridge, server, item, n, seed, out, scratch, confirm) -> d
            "end_event": events[-1]["ev"], "n_events": len(events), "reset_ok": reset_ok, "paused": paused,
            "confirm": confirm, "asked": len(questions), "questions": questions, "oracle_ok": bool(page.get("ok")),
            "ok": ok, "valid": valid, "said_why": why, "ax_check": ax, "page": page, "ui": start.get("ui"), "hands": hands}
-    rec["watch_ended"] = watch_endings(set(bridge.logs.glob("*.jsonl")) - logs_before)
+    rec["watch_ended"] = watch_endings(bridge.logs, logs_before)
     if voice_dir:
         rec["voice"] = {"plan": plan, "stage": voice_stage, "task_text": start["text"], "log": voice_log}
         if plan == "interrupt":

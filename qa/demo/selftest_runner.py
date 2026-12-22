@@ -168,13 +168,16 @@ def local_floor_checks():
             {"event": "locate", "t_ms": 950, "ended": "too_slow"},
             {"event": "watch_and_click", "t_ms": 3000, "clicks": 2},
             {"event": "watch_and_click", "t_ms": 4000, "ended": "too_slow"})) + "\nnot json\n")
-        got = run_demo.watch_endings({log})
+        earlier = Path(d) / "20261219-110000-1-000001.jsonl"
+        earlier.write_text(json.dumps({"event": "watch_and_click", "t_ms": 1, "ended": "covered", "clicks": 1}))
+        got = run_demo.watch_endings(Path(d), {earlier})
+        none_new = run_demo.watch_endings(Path(d), {earlier, log})
     check(got == [{"ended": "limit_seconds", "clicks": 40}, {"ended": "?", "clicks": 2},
                   {"ended": "too_slow", "clicks": None}],
           "run log: each watch_and_click call's ended code ('?' when missing) and clicks (None when missing), other "
-          "tools left out", str(got))
+          "tools and earlier runs left out", str(got))
     check("Invoice" not in json.dumps(got), "run log: no text of the call is kept, only its code")
-    check(run_demo.watch_endings(set()) is None, "run log: none written is not known (None), not 'no endings'")
+    check(none_new is None, "run log: none written is not known (None), not 'no endings'")
 
     def summary(items=("grid", "whack", "counter"), hits=30, watch=(1, 1), cached=500, ended=None, cold_cached=0):
         """Two runs (cold, warm) per item; watch: watch_and_click calls per run; ended: per run, the run log's endings
@@ -208,9 +211,10 @@ def local_floor_checks():
         with tempfile.TemporaryDirectory() as d:
             ended = []
             for n, lines in enumerate(lines_per_run):
+                known = set(Path(d).glob("*.jsonl"))
                 log = Path(d) / f"20261219-12000{n}-1-00000{n}.jsonl"
                 log.write_text("".join(json.dumps(x) + "\n" for x in lines))
-                ended.append(run_demo.watch_endings({log}))
+                ended.append(run_demo.watch_endings(Path(d), known))
             return ended
 
     unsafe_only = floor_from_logs([[{"event": "watch_and_click", "t_ms": 900, "result": "unsafe"}]] * 2)
