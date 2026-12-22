@@ -76,8 +76,8 @@ class ConfigError(ValueError):
 class MissingKey(ConfigError):
     """A variable the chosen provider needs is not set."""
 
-    def __init__(self, variable: str, provider: str):
-        super().__init__(f"Set {variable} to use the {provider} provider.")
+    def __init__(self, variable: str, fix: str):
+        super().__init__(fix)
         self.variable = variable
 
 
@@ -115,7 +115,8 @@ def _is_set(env: Mapping[str, str], variable: str) -> bool:
 
 def _custom(model: str, env: Mapping[str, str]) -> ModelSettings:
     if not _is_set(env, CUSTOM_BASE_VARIABLE):
-        raise MissingKey(CUSTOM_BASE_VARIABLE, CUSTOM)
+        raise MissingKey(CUSTOM_BASE_VARIABLE,
+                         f"Enter the server's address in Settings → Models, or set {CUSTOM_BASE_VARIABLE}.")
     key_env = CUSTOM_KEY_VARIABLE if _is_set(env, CUSTOM_KEY_VARIABLE) else None
     return ModelSettings(api_base=env[CUSTOM_BASE_VARIABLE].strip(), api_key_env=key_env, model=model)
 
@@ -128,7 +129,7 @@ def resolve(provider: str, model: str, env: Mapping[str, str]) -> ModelSettings:
         raise UnknownProvider(provider)
     api_base, key_env = _PROVIDERS[name]
     if key_env is not None and not _is_set(env, key_env):
-        raise MissingKey(key_env, name)
+        raise MissingKey(key_env, f"Set {key_env} to use the {name} provider.")
     if name == "anthropic":
         return ModelSettings(api_base=api_base, api_key_env=key_env, model=model, client_provider=ANTHROPIC_CLIENT)
     if name == "google":

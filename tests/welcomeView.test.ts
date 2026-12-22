@@ -4,6 +4,7 @@ import { createWelcomeView, STALE_MS, type Permissions, type WelcomeApi } from "
 import { DEMO_MODEL, type ModelRef } from "../src/core/modelRef";
 import { PROVIDER_LIST } from "../src/core/providers";
 import type { KeyStatus } from "../src/settings/api";
+import type { ModelChange, ModelChoice } from "../src/settings/modelPicker";
 
 const NONE: Permissions = { accessibility: false, screen: false };
 const ALL: Permissions = { accessibility: true, screen: true };
@@ -28,19 +29,21 @@ class FakeApi implements WelcomeApi {
     if (this.failReset) throw new Error("tccutil: Failed to reset Accessibility approval status");
     this.resets.push(permission);
   };
-  model = async (): Promise<ModelRef> => this.inUse;
+  customAddress: string | null = null;
+  choice = async (): Promise<ModelChoice> => ({ model: this.inUse, customAddress: this.customAddress });
   keyStatus = async (provider: string): Promise<KeyStatus> => {
     const variable = PROVIDER_LIST.find((listed) => listed.id === provider)?.keyVariable ?? null;
-    return { variable, found: variable === null || this.keyFound };
+    return { variable, found: variable === null || this.keyFound, addressFound: false };
   };
   storeKey = async (variable: string, key: string): Promise<void> => {
     this.stored.push([variable, key]);
     this.keyFound = true;
   };
   failSave = false;
-  saveModel = async (model: ModelRef): Promise<void> => {
+  saveModel = async ({ model, customAddress }: ModelChange): Promise<void> => {
     if (this.failSave) throw new Error("The disk is full");
     this.inUse = model;
+    if (customAddress !== undefined) this.customAddress = customAddress;
   };
   openShortcut = async (): Promise<string> => "Alt+Space";
   close = (): void => void (this.closed = true);
@@ -71,9 +74,7 @@ class FakeTimer {
   }
 }
 
-const flush = async (): Promise<void> => {
-  for (let i = 0; i < 20; i++) await Promise.resolve();
-};
+const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
 let root: HTMLElement;
 let api: FakeApi;
@@ -240,7 +241,8 @@ describe("welcome", () => {
     await start();
     root.querySelector("select")!.value = "openai";
     root.querySelector("select")!.dispatchEvent(new Event("change"));
-    root.querySelector<HTMLInputElement>("input[type=text]")!.value = "some-model";
+    const model = [...root.querySelectorAll("label")].find((label) => label.textContent === "Model")!;
+    model.querySelector("input")!.value = "some-model";
     root.querySelector<HTMLInputElement>("input[type=password]")!.value = "  sk-test  ";
     await click("Save and continue");
     expect(api.stored).toEqual([["OPENAI_API_KEY", "sk-test"]]);
@@ -270,6 +272,22 @@ describe("welcome", () => {
     api.inUse = { provider: "ollama", model: "qwen3-vl" };
     await start();
     expect(title()).toBe("You're set");
+  });
+
+  it("asks for a custom server's address, and keeps it when Demo is chosen", async () => {
+    api.granted = { ...ALL };
+    api.inUse = { provider: "custom", model: "my-model" };
+    api.keyFound = true;
+    await start();
+    expect(title()).toBe("Choose your model");
+    api.customAddress = "https://my-server/v1";
+    await start();
+    expect(title()).toBe("You're set");
+    api.inUse = { provider: "openai", model: "some-model" };
+    api.keyFound = false;
+    await start();
+    await click("Use Demo");
+    expect(api.customAddress).toBe("https://my-server/v1");
   });
 
   it("says why Demo could not be chosen", async () => {

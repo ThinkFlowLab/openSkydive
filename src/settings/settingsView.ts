@@ -325,8 +325,8 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         {
           keyStatus: (provider) => api.keyStatus(provider),
           storeKey: (variable, key) => api.storeKey(variable, key),
-          saveModel: async (model) => {
-            const next = { ...settings, model };
+          saveModel: async (change) => {
+            const next = { ...settings, ...change };
             await api.save(next);
             settings = next;
             syncDemo();
@@ -334,10 +334,10 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           },
         },
         {
-          model: settings.model,
+          inUse: settings,
           saveLabel: "Save",
           actions: [demo],
-          saved: (model) => {
+          saved: ({ model }) => {
             saved.textContent = `Saved ${formatModelRef(model)}. It applies from the next task.`;
           },
         },

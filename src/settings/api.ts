@@ -10,6 +10,8 @@ export type TaskModel = "configured" | "qwen-omni";
 /** Mirrors `Settings` in src-tauri/src/settings.rs. */
 export interface Settings {
   model: ModelRef;
+  /** The Custom provider's server; `null` until one is entered. Kept while another provider is in use. */
+  customAddress: string | null;
   /** Off ("configured") until picked here; the core refuses it in Private mode and without DashScope variables. */
   taskModel: TaskModel;
   appearance: Appearance;
@@ -52,6 +54,8 @@ export interface HistoryItem {
 export interface KeyStatus {
   variable: string | null;
   found: boolean;
+  /** Whether OPENSKYDIVE_API_BASE gives an address for a provider without one of its own. */
+  addressFound: boolean;
 }
 
 /** Whether the Qwen brain can be picked (`brain_status`, src-tauri/src/brain.rs): variable names only, never a value. */

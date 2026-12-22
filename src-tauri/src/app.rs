@@ -21,10 +21,11 @@ use crate::backend::Invocation;
 use crate::bar_spot::SpotFile;
 use crate::esc_esc::EscEsc;
 use crate::focus::{system_focus, SystemFocus};
+use crate::doctor::Options;
 use crate::hands::{self, Hands, Received};
 use crate::history::{History, HistoryEntry};
 use crate::key_hold::{self, KeyLine};
-use crate::keys::{self, key_variable, SystemVault};
+use crate::keys::{self, key_variable, KeyVault, SystemVault};
 use crate::layout::{
     bar_origin, clamp_size, dragged, nearest_area, needs_move, popover_origin, spot_of, spot_origin, Area, Placement,
     Spot,
@@ -33,6 +34,7 @@ use crate::login_env;
 use crate::login_item;
 use crate::notes::{self, AppNotes, NotesFile};
 use crate::permissions::{self, Permissions};
+use crate::providers::{required_variable, ADDRESS_VARIABLE};
 use crate::remote::{self, BarInbox, RemoteAction, RemoteHub, Reply};
 use crate::ring::{self, Marks, Ring};
 use crate::running_apps;
@@ -170,6 +172,7 @@ fn bridge_invocation(app: &AppHandle) -> Invocation {
             invocation.env.push((name.into(), value));
         }
     }
+    invocation.env.extend(settings.address_env(&login_env::lookup));
     invocation.env.extend(crate::brain::credentials(&settings, &login_env::lookup));
     invocation
 }
@@ -181,15 +184,15 @@ fn start_bridge(app: &AppHandle) {
     std::thread::spawn(move || {
         let core = app.state::<Core>();
         let settings = core.store.load();
-        core.agent.start(|invocation| has_its_key(&settings, invocation));
+        core.agent.start(|invocation| has_what_it_needs(&settings, invocation));
     });
 }
 
-/// Whether the bridge gets the key its agent needs. One started without it would keep failing after the key can be
-/// read, such as once the keychain is unlocked.
-fn has_its_key(settings: &Settings, invocation: &Invocation) -> bool {
+/// Whether the bridge gets the key, or the server's address, its agent needs. One started without it would keep
+/// failing after the key can be read, such as once the keychain is unlocked.
+fn has_what_it_needs(settings: &Settings, invocation: &Invocation) -> bool {
     settings.brain()
-        || key_variable(&settings.model.provider)
+        || required_variable(&settings.model.provider)
             .is_none_or(|needed| invocation.env.iter().any(|(name, _)| name == needed))
 }
 
@@ -807,12 +810,27 @@ fn clear_history(core: tauri::State<'_, Core>) -> Result<(), String> {
 /// Whether this provider's key was found, chosen in Settings or not. Async, so a slow login shell never holds up the
 /// main thread.
 #[tauri::command]
-async fn key_status(provider: String) -> serde_json::Value {
-    let variable = key_variable(&provider);
-    let found = variable
-        .map(|name| keys::find_key(name, &login_env::lookup, &SystemVault).is_some())
-        .unwrap_or(true);
-    serde_json::json!({ "variable": variable, "found": found })
+async fn key_status(provider: String) -> KeyStatus {
+    key_status_of(&provider, &login_env::lookup, &SystemVault)
+}
+
+/// Names only, never a value.
+#[derive(Debug, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct KeyStatus {
+    variable: Option<&'static str>,
+    found: bool,
+    /// Whether the shell gives an address for a provider without one of its own.
+    address_found: bool,
+}
+
+fn key_status_of(provider: &str, shell: &dyn Fn(&str) -> Option<String>, vault: &dyn KeyVault) -> KeyStatus {
+    let variable = key_variable(provider);
+    KeyStatus {
+        variable,
+        found: variable.is_none_or(|name| keys::find_key(name, shell, vault).is_some()),
+        address_found: required_variable(provider) == Some(ADDRESS_VARIABLE) && shell(ADDRESS_VARIABLE).is_some(),
+    }
 }
 
 /// Whether the Qwen brain can be picked, and its spending cap, for Settings. Names only, never a value. Async, so a
@@ -864,7 +882,7 @@ async fn local_model_status(app: AppHandle) -> serde_json::Value {
     }
     let dir = bridge_dir(app.path().resource_dir().ok());
     let line = tauri::async_runtime::spawn_blocking(move || {
-        let probe = crate::doctor::probe(&dir, &settings.model, None, false, background);
+        let probe = crate::doctor::probe(&dir, &settings.model, Vec::new(), Options::default(), background);
         crate::doctor::local_model_line(&probe, dir.join(".venv").is_dir())
     })
     .await;
@@ -929,18 +947,29 @@ fn close_welcome(app: AppHandle) {
     }
 }
 
-/// Whether the agent is missing a permission or its key, so the welcome window should open.
+/// Whether the agent is missing a permission or what its model needs, so the welcome window should open.
 fn needs_welcome(app: &AppHandle) -> bool {
-    let model = app.state::<Core>().store.load().model;
-    // Demo clicks nothing and calls no model, so it needs neither permission nor a key.
-    if model.is_demo() {
-        return false;
+    let granted = || permissions::check(&bridge_dir(app.path().resource_dir().ok())).is_ok_and(|given| given.all());
+    setup_is_needed(&app.state::<Core>().store.load(), &login_env::lookup, &SystemVault, granted)
+}
+
+/// Demo clicks nothing and calls no model, so it needs neither permission nor a key.
+fn setup_is_needed(
+    settings: &Settings,
+    shell: &dyn Fn(&str) -> Option<String>,
+    vault: &dyn KeyVault,
+    granted: impl FnOnce() -> bool,
+) -> bool {
+    !settings.model.is_demo() && !(model_is_ready(settings, shell, vault) && granted())
+}
+
+/// Whether the model in use has its key, or its address when it is a server of the person's own.
+fn model_is_ready(settings: &Settings, shell: &dyn Fn(&str) -> Option<String>, vault: &dyn KeyVault) -> bool {
+    match required_variable(&settings.model.provider) {
+        None => true,
+        Some(ADDRESS_VARIABLE) => settings.address_env(shell).is_some(),
+        Some(key) => keys::find_key(key, shell, vault).is_some(),
     }
-    let granted = permissions::check(&bridge_dir(app.path().resource_dir().ok())).is_ok_and(|p| p.all());
-    let provider = model.provider;
-    let key =
-        key_variable(&provider).is_none_or(|name| keys::find_key(name, &login_env::lookup, &SystemVault).is_some());
-    !(granted && key)
 }
 
 fn show_welcome(app: &AppHandle) {
@@ -1580,6 +1609,7 @@ fn check_setup_if_asked(context: &tauri::Context) {
     std::process::exit(crate::doctor::check(
         &bridge_dir(resources.ok()),
         &settings.model,
+        settings.address_env(&login_env::lookup),
         asked,
         background,
     ));
@@ -1850,7 +1880,7 @@ mod tests {
             invocation
                 .env
                 .extend(key.map(|name| (name.to_string(), "test-key".to_string())));
-            has_its_key(settings, &invocation)
+            has_what_it_needs(settings, &invocation)
         };
         let openrouter = Settings::default();
         assert!(ready(&openrouter, Some("OPENROUTER_API_KEY")));
@@ -1858,12 +1888,77 @@ mod tests {
         assert!(!ready(&openrouter, Some("OPENAI_API_KEY")));
         let local: Settings = serde_json::from_str(r#"{"model":{"provider":"ollama","model":"qwen"}}"#).unwrap();
         assert!(ready(&local, None));
+        // A server of the person's own needs its address; its key is optional.
+        let custom: Settings = serde_json::from_str(r#"{"model":{"provider":"custom","model":"m"}}"#).unwrap();
+        assert!(ready(&custom, Some("OPENSKYDIVE_API_BASE")));
+        assert!(!ready(&custom, Some("OPENSKYDIVE_API_KEY")));
         // The Qwen brain replaces the configured provider, and Settings accept it only with its own keys.
         let brain = Settings {
             task_model: TaskModel::QwenOmni,
             ..Settings::default()
         };
         assert!(ready(&brain, None));
+    }
+
+    /// A keychain that has one key and stores nothing.
+    struct OneKey(&'static str);
+
+    impl KeyVault for OneKey {
+        fn get(&self, variable: &str) -> Option<String> {
+            (variable == self.0).then(|| "test-key".into())
+        }
+        fn set(&self, _: &str, _: &str) -> Result<(), String> {
+            Err("not in this test".into())
+        }
+    }
+
+    fn address_in_shell(name: &str) -> Option<String> {
+        (name == ADDRESS_VARIABLE).then(|| "http://from-shell/v1".into())
+    }
+
+    #[test]
+    fn the_key_status_names_the_providers_variable_and_what_was_found() {
+        let status = |provider, shell: &dyn Fn(&str) -> Option<String>| {
+            serde_json::to_value(key_status_of(provider, shell, &OneKey("OPENAI_API_KEY"))).unwrap()
+        };
+        let expected = |variable: Option<&str>, found: bool, address_found: bool| {
+            serde_json::json!({ "variable": variable, "found": found, "addressFound": address_found })
+        };
+        assert_eq!(status("openai", &address_in_shell), expected(Some("OPENAI_API_KEY"), true, false));
+        assert_eq!(status("anthropic", &|_| None), expected(Some("ANTHROPIC_API_KEY"), false, false));
+        assert_eq!(status("ollama", &|_| None), expected(None, true, false));
+        assert_eq!(status("custom", &address_in_shell), expected(Some("OPENSKYDIVE_API_KEY"), false, true));
+        assert_eq!(status("custom", &|_| None), expected(Some("OPENSKYDIVE_API_KEY"), false, false));
+    }
+
+    #[test]
+    fn a_model_is_ready_with_its_key_or_the_address_of_a_persons_own_server() {
+        let settings = |json: &str| serde_json::from_str::<Settings>(json).unwrap();
+        let ready = |json, shell: &dyn Fn(&str) -> Option<String>, key| model_is_ready(&settings(json), shell, &OneKey(key));
+        let custom = r#"{"model":{"provider":"custom","model":"m"}}"#;
+        let entered = r#"{"model":{"provider":"custom","model":"m"},"customAddress":"https://my-server/v1"}"#;
+        assert!(ready("{}", &|_| None, "OPENROUTER_API_KEY"));
+        assert!(!ready("{}", &address_in_shell, "OPENAI_API_KEY"));
+        assert!(ready(r#"{"model":{"provider":"ollama","model":"m"}}"#, &|_| None, ""));
+        assert!(!ready(custom, &|_| None, "OPENSKYDIVE_API_KEY"));
+        assert!(ready(custom, &address_in_shell, ""));
+        assert!(ready(entered, &|_| None, ""));
+    }
+
+    #[test]
+    fn setup_opens_without_a_permission_or_a_ready_model_and_never_in_demo() {
+        let needed = |settings: &Settings, granted: bool, key| {
+            setup_is_needed(settings, &|_| None, &OneKey(key), || granted)
+        };
+        let openrouter = Settings::default();
+        assert!(!needed(&openrouter, true, "OPENROUTER_API_KEY"));
+        assert!(needed(&openrouter, false, "OPENROUTER_API_KEY"));
+        assert!(needed(&openrouter, true, ""));
+        let demo = Settings {
+            model: crate::model_ref::ModelRef::demo(),
+            ..Settings::default()
+        };
+        assert!(!needed(&demo, false, ""));
     }
 
     #[test]

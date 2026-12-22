@@ -6,6 +6,7 @@ import { createSettingsView, type SettingsView } from "../src/settings/settingsV
 
 const DEFAULTS: Settings = {
   model: { provider: "openrouter", model: "anthropic/claude-haiku-5.5" },
+  customAddress: null,
   taskModel: "configured",
   appearance: "pill",
   defaultView: "pill",
@@ -58,7 +59,7 @@ class FakeApi implements SettingsApi {
   }
   async keyStatus(provider: string) {
     const variable = PROVIDER_LIST.find((listed) => listed.id === provider)?.keyVariable ?? null;
-    return { variable, found: variable === null || this.keyFound };
+    return { variable, found: variable === null || this.keyFound, addressFound: false };
   }
   brain: BrainStatus | Error = { available: true, missing: [], capUsd: 0.5 };
   async brainStatus() {
@@ -282,6 +283,16 @@ describe("models", () => {
     expect(api.saved).toEqual([{ ...DEFAULTS, keepHistory: false, model: { provider: "deepseek", model: "deepseek-chat" } }]);
     expect(text()).toContain("Saved deepseek/deepseek-chat. It applies from the next task.");
     expect(text()).toContain("DEEPSEEK_API_KEY is set");
+  });
+
+  it("saves a custom server's address with its model", async () => {
+    await open("models");
+    change(byLabel("Provider"), "custom");
+    change(byLabel("Address"), "http://localhost:8000/v1");
+    change(byLabel("Model"), "my-model");
+    button("Save").click();
+    await flush();
+    expect(api.saved).toEqual([{ ...DEFAULTS, model: { provider: "custom", model: "my-model" }, customAddress: "http://localhost:8000/v1" }]);
   });
 
   it("says why the model was not saved, and keeps the one in use for later changes", async () => {

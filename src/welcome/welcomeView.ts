@@ -1,9 +1,9 @@
 // The first-run window: one page per missing permission, one for the model and its key, then how to start.
 // Pages that are already done are left out, and a permission page moves on by itself once
 // the permission is turned on in System Settings.
-import { DEMO_MODEL, isDemoModel, type ModelRef } from "../core/modelRef";
+import { DEMO_MODEL, isDemoModel } from "../core/modelRef";
 import { keysLabel, type Platform } from "../core/shortcuts";
-import { createModelPicker, whileLocked, type ModelPickerApi } from "../settings/modelPicker";
+import { createModelPicker, isReady, whileLocked, type ModelChoice, type ModelPickerApi } from "../settings/modelPicker";
 import { el } from "../ui/dom";
 
 export interface Permissions {
@@ -20,8 +20,8 @@ export interface WelcomeApi extends ModelPickerApi {
   openGuide(): Promise<void>;
   /** Forgets what macOS granted the helper for this permission, so it can be turned on again. */
   resetPermission(permission: PermissionStep): Promise<void>;
-  /** The model in use now. */
-  model(): Promise<ModelRef>;
+  /** The model in use now, and the Custom provider's address. */
+  choice(): Promise<ModelChoice>;
   /** The keys that open the bar, such as "Alt+Space". */
   openShortcut(): Promise<string>;
   close(): void;
@@ -67,13 +67,13 @@ const PERMISSION_PAGES: Record<PermissionStep, { title: string; body: string; na
 
 export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, timer: Timer = browserTimer): Promise<void> {
   const platform = api.platform();
-  let model = await api.model();
-  let modelReady = isDemoModel(model) || (await api.keyStatus(model.provider)).found;
+  let choice = await api.choice();
+  let modelReady = isDemoModel(choice.model) || isReady(choice, await api.keyStatus(choice.model.provider));
   let granted: Permissions;
   try {
     // Demo needs neither permission, so it is not blocked when the helper is not set up.
     granted =
-      platform === "mac" && !isDemoModel(model) ? await api.permissions() : { accessibility: true, screen: true };
+      platform === "mac" && !isDemoModel(choice.model) ? await api.permissions() : { accessibility: true, screen: true };
   } catch (error) {
     root.replaceChildren(
       el("main", { class: "welcome" }, [
@@ -87,7 +87,7 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
   const shortcut = keysLabel(await api.openShortcut(), platform);
 
   const steps: Step[] =
-    isDemoModel(model)
+    isDemoModel(choice.model)
       ? ["ready"]
       : [
           ...(granted.accessibility ? [] : ["accessibility" as const]),
@@ -147,8 +147,8 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
 
   function modelPage(): HTMLElement[] {
     const error = el("p", { class: "alert", role: "alert" });
-    const chosen = (saved: ModelRef): void => {
-      model = saved;
+    const chosen = (saved: ModelChoice): void => {
+      choice = saved;
       modelReady = true;
       next();
     };
@@ -156,8 +156,8 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
     async function chooseDemo(): Promise<void> {
       error.textContent = "";
       try {
-        await whileLocked(demo, () => api.saveModel(DEMO_MODEL));
-        chosen(DEMO_MODEL);
+        await whileLocked(demo, () => api.saveModel({ model: DEMO_MODEL }));
+        chosen({ ...choice, model: DEMO_MODEL });
       } catch (failure) {
         error.textContent = failure instanceof Error ? failure.message : String(failure);
       }
@@ -165,7 +165,7 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
     return [
       el("h1", {}, ["Choose your model"]),
       el("p", {}, ["Use a cloud provider or a model on this computer. You can change it later in Settings → Models."]),
-      createModelPicker(api, { model, saveLabel: "Save and continue", actions: [demo, button("Not now", "", next)], saved: chosen }),
+      createModelPicker(api, { inUse: choice, saveLabel: "Save and continue", actions: [demo, button("Not now", "", next)], saved: chosen }),
       error,
       el("p", { class: "hint" }, [
         "No key? Demo plays a scripted task. No model runs, nothing is sent over the network, and nothing is clicked or typed.",
@@ -179,7 +179,7 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
       el("kbd", {}, [shortcut]),
       `, then say or type anything to play it. Pick a real model in Settings → Models when you have a key.`,
     ]);
-    if (isDemoModel(model)) {
+    if (isDemoModel(choice.model)) {
       return [el("h1", {}, ["You're set"]), howDemo, actions(button("Start", "primary", () => api.close()))];
     }
     const missing = [

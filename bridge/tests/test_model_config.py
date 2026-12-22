@@ -123,7 +123,7 @@ def test_custom_without_a_key_is_allowed_for_servers_that_need_none():
 def test_custom_without_an_address_is_an_error_that_names_the_variable():
     with pytest.raises(MissingKey) as error:
         resolve("custom", "m", {})
-    assert "OPENSKYDIVE_API_BASE" in str(error.value)
+    assert str(error.value) == "Enter the server's address in Settings → Models, or set OPENSKYDIVE_API_BASE."
 
 
 def test_an_unknown_provider_is_an_error_that_lists_the_known_ones():

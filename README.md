@@ -535,6 +535,14 @@ as `qwen3-vl`.
 | ![Setup asks for a provider, a model and a key](assets/appearance/setup-model.png) | ![Settings has the same three fields, and says that the Anthropic key is set](assets/appearance/settings-models.png) |
 
 **Save** stores a pasted key in the system keychain. A matching environment variable takes priority.
+
+For **Custom server**, enter the address up to the version, such as `http://localhost:8000/v1`. With no address
+entered, the app uses `OPENSKYDIVE_API_BASE` from your shell. The address is kept in the settings file as plain text.
+An address with a user name, a password, `?` or `#` is refused. Do not put a key in its path. Use `https://` for a
+server on another computer: over `http://`, others on the network can read the key and the screenshots.
+
+![Setup with Custom server chosen: provider, address, model and an optional key](assets/appearance/setup-custom.png)
+
 For a standalone Python bridge, set `OPENSKYDIVE_PROVIDER` and `OPENSKYDIVE_MODEL`.
 
 | Provider | Key |
@@ -546,7 +554,7 @@ For a standalone Python bridge, set `OPENSKYDIVE_PROVIDER` and `OPENSKYDIVE_MODE
 | DeepSeek (e.g. `deepseek-flash`) | `DEEPSEEK_API_KEY` |
 | Ollama, on this computer | none |
 | LM Studio, on this computer | none |
-| Custom OpenAI-compatible URL | `OPENSKYDIVE_API_BASE`, and `OPENSKYDIVE_API_KEY` if it needs one |
+| Custom server, any OpenAI-compatible address | `OPENSKYDIVE_API_KEY`, if it needs one |
 | Demo (`demo/scripted`), a scripted task | none; no model runs, nothing is sent over the network, and nothing is clicked |
 
 Error text in the overlay, in History and in the bridge's log shows `[redacted]` in place of a key. The bridge
@@ -676,6 +684,8 @@ in Settings → Updates → *Check for updates*.
   screenshots and accessibility text from the one app you share. Code written to get past the check is not covered; see
   [what Private mode does not guarantee](docs/private-mode.md#what-private-mode-does-not-guarantee). With Ollama or LM Studio, model calls stay on your computer.
 - **DeepSeek** receives the model requests described above at `https://api.deepseek.com` only when you select the DeepSeek provider.
+- **A custom server** receives the same model requests, and `OPENSKYDIVE_API_KEY` if it is set, at the address you enter.
+  The address is kept in `settings.json` on your computer.
 - **Your keys** stay in the system keychain (or your environment) and go only to the provider they belong to.
 - **Notes for one app** stay on your computer and go to the model provider only with a request for that app.
   In Private mode only the shared app's notes are sent.

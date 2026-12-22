@@ -177,7 +177,7 @@ async function startWelcome(): Promise<void> {
         throw new Error(String(error));
       }
     },
-    model: async () => ((await tauriShell.invoke("get_settings")) as Settings).model,
+    choice: async () => (await tauriShell.invoke("get_settings")) as Settings,
     keyStatus: async (provider) => (await tauriShell.invoke("key_status", { provider })) as KeyStatus,
     storeKey: async (variable, key) => {
       try {
@@ -186,10 +186,10 @@ async function startWelcome(): Promise<void> {
         throw new Error(String(error));
       }
     },
-    saveModel: async (model) => {
+    saveModel: async (change) => {
       try {
         const settings = (await tauriShell.invoke("get_settings")) as Settings;
-        await tauriShell.invoke("save_settings", { settings: { ...settings, model } });
+        await tauriShell.invoke("save_settings", { settings: { ...settings, ...change } });
       } catch (error) {
         throw new Error(String(error));
       }

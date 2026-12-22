@@ -85,6 +85,6 @@
     "keyOptional": true,
     "suggestedModel": "",
     "exampleModel": "YOUR_MODEL_ID",
-    "about": "Any OpenAI-compatible server. Set its address in the OPENSKYDIVE_API_BASE environment variable before you open the app. The key is optional."
+    "about": "Any OpenAI-compatible server. A key you set is sent to this address. Use https:// for a server on another computer."
   }
 ]
