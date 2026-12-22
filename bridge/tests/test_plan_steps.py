@@ -533,3 +533,13 @@ def test_the_prompt_says_before_any_call_that_code_clicking_one_target_twice_is_
     from openskydive_bridge.plan_steps import read_plan
     twice = read_plan(plan(step(element=93, label="7"), step(element=93, label="7")), CALC)
     assert [s.element for s in twice.steps] == [93, 93] and not twice.cut
+
+
+def test_the_prompt_asks_for_the_read_the_next_step_needs_at_the_end_of_the_call_that_acts():
+    """GPU 12-21 (B runs): Qwen4 sent 26 computer_use calls that acted without reading, and 24 of them were followed by
+    a call that only read (a picture: an action's result shows only what changed in the tree). Reading at the end of
+    the call that acts gives the model the same result one model call sooner."""
+    from openskydive_bridge.plan_steps import PROMPT_SECTION, READ_AFTER_ACTING
+
+    assert READ_AFTER_ACTING in PROMPT_SECTION
+    assert "same code" in READ_AFTER_ACTING and "picture" in READ_AFTER_ACTING

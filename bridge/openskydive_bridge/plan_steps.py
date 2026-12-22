@@ -107,6 +107,13 @@ TOOL_DESCRIPTION = (
 # computer_use code the repeat rule refuses (code_loop.clicks_repeatedly), as the prompt shows it: the same key
 # clicked twice, as when a keypad types 11. The rule is told before the first call rather than after a refused one.
 REPEAT_EXAMPLE = "app.element(14).click()\napp.element(14).click()"
+# An action's result often shows only what changed in the tree (macOS, Linux): a model that needs to see the result
+# read it in a call of its own (GPU 12-21: 24 of Qwen4's 26 calls that acted without reading). Asked for at the end
+# of the call that acts instead, it comes one model call sooner.
+READ_AFTER_ACTING = ("When your next step depends on what this call's actions do, end this call's code with the read "
+                     "that step needs (in the same code, after the actions; a picture too, if you will need one): an "
+                     "action's own result may show only what changed in the tree. Read in a call of its own only where "
+                     "nothing is done before the read.")
 
 PROMPT_SECTION = f"""
 
@@ -129,6 +136,8 @@ not run, so a number with a repeated digit (11 on a keypad) cannot be typed as c
 
 Give such clicks as run_plan steps (the same element may come twice there), or type the keys where the app takes
 them from the keyboard.
+
+{READ_AFTER_ACTING}
 
 - `app` is the exact selector you passed to computer.app(...); element numbers are that App's.
 - Each step: `kind` ({", ".join(KINDS)}), `title`, and its place: `element` with `label` (the words
