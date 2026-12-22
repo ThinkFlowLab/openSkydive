@@ -523,3 +523,13 @@ async def test_a_typed_task_is_asked_once_however_late_the_answer_is(monkeypatch
 
     client = OpeningClient(Slow(), Opening(lambda: False), lambda: None, lambda answer: None)
     assert (await client.invoke([UserMessage(content="Open it")])).content == "Done" and len(asked) == 1
+
+
+def test_a_name_is_found_without_the_marks_that_the_list_has():
+    from openskydive_bridge.live_brain import _as_titled, _pressable
+
+    rows = ('Tree: diff\n~\t177 [ ] Tick box "Select Newsletter: five tools we tried this week", Minimum: 0\n'
+            '~\t186 [ ] Tick box "Select Newsletter: winter routes and a new start time", Minimum: 0')
+    title = "Select Newsletter five tools we tried this week"
+    assert _as_titled({"title": title, "at": [521, 438]}, rows)["element"] == 177 and _pressable(rows, title) == ["177"]
+    assert _pressable(CALCULATOR, "+") == [] and _pressable(CALCULATOR, "Equals") == ["25"]

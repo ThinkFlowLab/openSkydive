@@ -983,11 +983,14 @@ def _control(tree: str, name: str) -> list[str]:
     return re.findall(rf"(?:^|[|:]|^[+~\t ]+) ?(\d+) (?:button )?{re.escape(name)}(?= *(?:\||,|\(|$))", tree, re.I | re.M)
 
 
+def _said(name: str) -> str:
+    """A name as it is compared: Gemini leaves out marks that the list has ("Newsletter: five tools")."""
+    return " ".join(re.sub(r"[^\w\s+\-=/*×÷−%]", " ", name).lower().split())
+
+
 def _pressable(tree: str, name: str) -> list[str]:
     """The numbers of the tree's buttons, boxes, links and tabs with this name, whatever state they are in."""
-    kind = r"(?:button|tick box|check ?box|radio button|link|tab|menu item|switch|toggle)"
-    return re.findall(rf"(?:^|\|)[+~\t ]*(\d+) (?:\[[^\]]*\] )?{kind} (?:\([^)\n]*\) )*\"?{re.escape(name)}\"?(?= *(?:\||,|\(|$))",
-                      tree, re.I | re.M)
+    return list(dict.fromkeys(number for number, listed in _CONTROL_LINE.findall(tree) if _said(listed) == _said(name)))
 
 
 def _operator(title: str, tree: str) -> str | None:
@@ -1013,11 +1016,11 @@ def _named_control(title: str, tree: str) -> tuple[str, str] | None:
     found: dict[str, set[str]] = {}
     for start in {title, _VERB.sub("", title)}:
         for number, name in _CONTROL_LINE.findall(tree):
-            name = re.sub(r" \d+$", "", name.strip())  # "Newsletters 3": a count
-            rest = start[len(name):]
+            name, said = _said(re.sub(r" \d+$", "", name.strip())), _said(start)  # "Newsletters 3": a count
+            rest = said[len(name):]
             whole = " " in name and rest[:1] in ("", " ")
-            if name and start.lower().startswith(name.lower()) and (whole or _STILL_IT.match(rest)):
-                found.setdefault(name.lower(), set()).add(number)
+            if name and said.startswith(name) and (whole or _STILL_IT.match(rest)):
+                found.setdefault(name, set()).add(number)
     if not found:
         return None
     longest = max(found, key=len)
