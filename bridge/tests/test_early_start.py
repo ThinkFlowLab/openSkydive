@@ -221,6 +221,19 @@ async def test_the_task_starts_on_the_first_words_and_the_agent_hears_the_rest()
     await app.session.close()
 
 
+async def test_a_corrected_number_reaches_the_task_though_the_voice_model_passes_only_the_last_one_on():
+    """Live, 2026-12-22: the request was refused as "the numbers don't match", and the task was dropped."""
+    app = await early_app()
+    await app.say("Open Calculator and", "Open Calculator and add")
+    await app.finish("Open Calculator and add 129312 plus 1231 no 1232")
+    said = "Open Calculator, and add 129312 plus 1231, no, 1232."
+    await app.backend.says(LiveEvent("heard", text=said), call("start_task", text="Open Calculator and add 129312 plus 1232."),
+                           LiveEvent("turn_done"))
+    await asyncio.sleep(0.02)
+    assert app.session._agent.steered[-1].endswith(said) and app.session._running()
+    await app.session.close()
+
+
 async def test_a_sentence_the_voice_model_takes_for_no_task_ends_what_began():
     app = await early_app()
     await app.say("Mum I will", "Mum I will call you")

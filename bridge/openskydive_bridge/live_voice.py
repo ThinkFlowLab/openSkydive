@@ -99,7 +99,7 @@ from .protocol import Event
 from .redact import Redactor
 from .request_language import LATIN, language_of
 from .speech_detect import BLOCK_BYTES, BLOCK_MS, FloorDetector, _rms
-from .voice_numbers import heard_once, in_digits, needs_checking, numbers_conflict, read_back
+from .voice_numbers import heard_once, in_digits, needs_checking, read_back, request_conflicts
 from .voice_overlap import CONTINUATION_MS, Overlap, acknowledgement, faint_audio, possible_ack, unfinished
 
 log = logging.getLogger(__name__)
@@ -2166,7 +2166,7 @@ class LiveVoice:
                 self._alert(f"{STOPPED_AFTER}: \u201c{heard}\u201d")
             elif name in TAKES_TEXT and turn.faint:
                 done, note, submit = False, NOT_CAUGHT, False
-            elif name in TAKES_TEXT and heard and numbers_conflict(*map(in_digits, (turn.local_words, heard, model_text))):
+            elif name in TAKES_TEXT and heard and request_conflicts(turn.local_words, heard, model_text):
                 done, note, submit = False, NUMBERS_ZH if _SYLLABLE.search(heard) else NUMBERS_EN, False
                 self._alert(note)
                 if self._hands.running():
