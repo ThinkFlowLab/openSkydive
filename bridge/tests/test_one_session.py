@@ -1429,6 +1429,7 @@ async def test_a_turn_the_model_stays_silent_on_is_asked_again_once(monkeypatch)
         await brain.text("Open the label")
         assert [c["name"] for c in (await brain.reply(3)).calls] == ["click"]
         assert len(server.last.turns) == 2 and one_session.AGAIN in server.last.turns[1].text
+        assert one_session.NEW_TASK not in server.last.turns[1].text
 
 
 async def test_a_slow_answer_that_has_begun_is_waited_for(monkeypatch):

@@ -658,6 +658,7 @@ class SessionBrain:
         self._noting = False  # the next reply is the brain's note: asked for in a call, as words are spoken
         self._pictures: list[str] = []
         self._names: dict[str, str] = {}
+        self._new_said = False
         self._asked_again = False  # this reply was asked for a second time, as nothing came of the first
         self._ahead: list[dict] = []  # actions the model named in its reply to the finished sentence itself
 
@@ -744,7 +745,9 @@ class SessionBrain:
             return owed
 
     def _words(self, link: _Link, split: bool) -> str:
-        fresh = [NEW_TASK] if link.worked and not self._names and not self.answered else []
+        # Said once: with the same question again, it would tell the model to forget the task and window it has just read.
+        fresh = [NEW_TASK] if link.worked and not self._names and not self.answered and not self._new_said else []
+        self._new_said = True
         return "\n\n".join([MARK, *([SPLIT] if split else []), *fresh, *(self._texts or [GO_ON])])
 
     def takes(self, call: dict) -> bool:

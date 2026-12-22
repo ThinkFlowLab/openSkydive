@@ -1,6 +1,7 @@
 """What the app does before a spoken task's first model call: a look at the window in front, then more of the words."""
 
 import asyncio
+import json
 import re
 
 import pytest
@@ -543,3 +544,59 @@ def test_press_finds_a_name_that_the_list_quotes():
     b = gemini([[act(1, "press", app=1, names=["Select Newsletter: winter routes"])], [act(2, "finish", answer="Done")]])
     b._keep_tree(1, 'Tree: full\n\t190 [ ] Tick box "Select Newsletter: winter routes", Minimum: 0\n\t191 button "Archive Newsletter: winter routes", Value: ""')
     assert "element(190)" in hear(b, [SYSTEM, {"role": "user", "content": preamble_act() + "Tick it"}]).calls[0]["args"]["code"]
+
+
+# ---- v2 cloud: a control drawn anew, a click that changed nothing ---------------------------------------------------
+def step(code, result):
+    from openjiuwen.core.foundation.llm.schema.message import AssistantMessage, ToolMessage
+    from openjiuwen.core.foundation.llm.schema.tool_call import ToolCall
+
+    call = ToolCall(id="s", type="function", name="computer_use", arguments=json.dumps({"title": "Do it", "code": code}), index=0)
+    return [AssistantMessage(content="", tool_calls=[call]), ToolMessage(content=result, tool_call_id="s")]
+
+
+def cloud(*answers):
+    from openjiuwen.core.foundation.llm.schema.message import AssistantMessage
+
+    from openskydive_bridge.opening import Opening, OpeningClient
+
+    asked = []
+
+    class Client:
+        async def invoke(self, messages, **kwargs):
+            asked.append(messages)
+            return AssistantMessage(content=answers[len(asked) - 1])
+
+    return OpeningClient(Client(), Opening(lambda: False), lambda: None, lambda answer: None), asked
+
+
+async def test_v2_cloud_reads_the_window_itself_when_a_control_was_drawn_anew():
+    client, asked = cloud("unused")
+    reply = await client.invoke(step('app = computer.app("Mail")\napp.element(6).click()',
+                                     "ComputerUseError: click: the original reference was retired"))
+    code = json.loads(reply.tool_calls[0].arguments)["code"]
+    assert 'computer.app("Mail")' in code and "full=True" in code
+    assert not asked
+    assert (await client.invoke(step("app.element(6).click()", "Tree: diff"))).content == "unused"
+
+
+async def test_v2_cloud_is_asked_once_more_when_it_is_done_after_a_click_at_a_point_that_changed_nothing():
+    from openskydive_bridge.opening import MISSED
+
+    client, asked = cloud("Archived", "It was done before", "Archived")
+    missed = step('computer.app("Mail").click(at=(5, 5))', "Action [dispatched]: #1\nTree: unchanged")
+    assert (await client.invoke(missed)).content == "It was done before" and asked[1][-1].content == MISSED
+    assert (await client.invoke(missed)).content == "Archived" and len(asked) == 3  # sent back once in a task
+
+
+async def test_v2_cloud_is_done_after_a_click_by_number_whatever_the_window_shows():
+    client, asked = cloud("Archived")
+    assert (await client.invoke(step("app.element(6).click()", "Tree: unchanged"))).content == "Archived" and len(asked) == 1
+
+
+def test_what_an_earlier_task_tried_does_not_hold_back_the_next():
+    b = gemini([[act(1, "finish", answer="Done")]])
+    b._banned.add(("x",)), b._objected.append("y")
+    hear(b, [SYSTEM, {"role": "user", "content": preamble_act() + "Open it"}])
+    b._forget_tries()
+    assert not b._banned and not b._objected

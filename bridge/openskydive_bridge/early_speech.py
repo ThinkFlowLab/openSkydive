@@ -20,7 +20,9 @@ SPEAKING = ("The person is still speaking. Their words so far: \"{words}\". Deci
             "before. If they tell this computer to open or select something that you can see (the last word may be cut off) "
             "and it is not done, do it now, and do not wait for the rest. If they speak to somebody else, tell of the past, "
             "say not to, or name no step yet, call listen.")
-FINISHED = "The person has finished speaking. The whole request: \"{words}\". Do all of it, then answer."
+FINISHED = ("The person has finished speaking. The whole request: \"{words}\". Do all that it asks for and nothing else, then "
+            "answer. If it only says not to do something, or is meant for another person, open and change nothing: answer in "
+            "one short sentence.")
 NOT_YET = ("Not run: the person is still speaking, and a step that sends, submits, deletes, pays or presses Return "
            "waits until they finish. Do another useful step, or call listen.")
 STARTED = ("[STARTED EARLY] The person is still speaking, and you get their words as they come. If they ask you for "

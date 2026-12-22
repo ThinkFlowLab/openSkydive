@@ -1511,6 +1511,7 @@ class LiveBrain:
         another = prints[:len(self._sent)] != self._sent  # another task than the one asked about last
         if (another or not self._started) and rest and all(m.get("role") == "user" for m in rest):
             self._started = True
+            self._forget_tries()
             self._opening = asyncio.ensure_future(self._open_with(signature, rest, prints))
             return self._own_call("apps", {})
         if last is not None and not steered and self._names.get(last.get("tool_call_id")) == "apps" \
@@ -1524,6 +1525,12 @@ class LiveBrain:
                 self._queue, self._handed = own[1:], own[0]["id"]
                 return own[0]
         return None
+
+    def _forget_tries(self) -> None:
+        """What an earlier task tried, and what came of it, says nothing about this one."""
+        for kept in (self._banned, self._told, self._outcomes, self._sequence, self._failed, self._objected, self._no_such):
+            kept.clear()
+        self._missed, self._again = False, None
 
     def _first_app(self, listing: str) -> int | None:
         """The app to look at first: the one in front, else the only one with a window."""

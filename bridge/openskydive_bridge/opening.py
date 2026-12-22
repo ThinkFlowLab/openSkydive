@@ -36,6 +36,16 @@ LISTEN = "listen"
 LATE_S = 3.0  # an answer that has not come by then is asked for a second time, and the first to come is taken: half of
 # v2 cloud's come within 1 s, nine of ten within 2 s, and a few never do
 _UNCONFIRMED = re.compile(r"^OUTCOME: unconfirmed\b.*$", re.M)  # openJiuwen's advice to read the window after every click
+# A number that the app drew anew, as the driver refuses it, and a click at a point after which nothing had changed.
+_RETIRED = re.compile(r"^ComputerUseError: [^\n]*(?:element reference expired|the original reference was retired|"
+                      r"element reference was not observed)", re.M)
+_UNCHANGED = re.compile(r"^Tree: unchanged\b", re.M)
+_AT_A_POINT = re.compile(r"\.(?:double_)?click\([^\n]*\bat=")
+_APP = re.compile(r"computer\.app\(\s*(\"[^\"\n]*\"|'[^'\n]*')\s*\)")
+LOOK_AGAIN = "Look at the window again"
+MISSED = ("Not finished yet: your last click was at a point and changed nothing in the window, so what it was for is not done. "
+          "Read the window, do it with an element's number, and answer only when the window shows it. If the task was done "
+          "before that click, give your answer again.")
 SENT = "Sent. What changed is listed below. Do not repeat it only to see whether it landed."
 TITLE = "Look at the window"
 
@@ -82,12 +92,18 @@ class OpeningClient:
         self._speech = speech
         self._answered = answered  # told the provider's id of each answer
         self._ahead: tuple[str, asyncio.Task] | None = None
+        self._app = ""  # the app the agent's code named last, as the code writes it
+        self._sent_back = False  # an answer of this task was not taken once
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._client, name)
 
-    def _reply(self, chunk: bool) -> Any:
+    def _reply(self, chunk: bool, messages: Any) -> Any:
         calls = self._opening.take()
+        if calls:
+            self._app, self._sent_back = "", False
+        elif (look := self._look_again(messages)) is not None:
+            calls = [look]
         if not calls:
             return None
         from openjiuwen.core.foundation.llm.schema.message import AssistantMessage
@@ -99,18 +115,23 @@ class OpeningClient:
         return (AssistantMessageChunk if chunk else AssistantMessage)(content="", tool_calls=made, finish_reason="tool_calls")
 
     async def invoke(self, messages: Any, **kwargs: Any) -> Any:
-        opening = self._reply(chunk=False)
+        opening = self._reply(False, messages)
         if opening is not None:
             return opening
 
         async def ask(said: Any) -> Any:
             return await _first_of_two(lambda: self._client.invoke(said, **kwargs))
         reply = await self._ask(ask, messages)
+        if not getattr(reply, "tool_calls", None) and not self._sent_back and _missed(messages):
+            from openjiuwen.core.foundation.llm.schema.message import UserMessage
+
+            self._sent_back = True
+            reply = await ask([*_shorter(messages), reply, UserMessage(content=MISSED)])
         self._answered(getattr(reply, "response_id", None) or "")
         return reply
 
     async def stream(self, messages: Any, **kwargs: Any) -> Any:
-        opening = self._reply(chunk=True)
+        opening = self._reply(True, messages)
         if opening is not None:
             yield opening
             return
@@ -126,6 +147,16 @@ class OpeningClient:
             return await _first_of_two(lambda: parts(said))
         for part in await self._ask(ask, messages):
             yield part
+
+    def _look_again(self, messages: Any) -> tuple[str, dict] | None:
+        """A whole read of the app when it had drawn a control anew: the model would only ask for the same."""
+        code, result = _last_step(messages)
+        if (named := _APP.findall(code)) and code:
+            self._app = named[-1]
+        app = self._app or (json.dumps(self._opening.app, ensure_ascii=False) if self._opening.app else "")
+        if not app or not _RETIRED.search(result) or "Tree: full" in result:
+            return None
+        return "computer_use", {"title": LOOK_AGAIN, "code": f"app = computer.app({app})\napp.read(view=\"tree\", full=True)"}
 
     async def _ask(self, ask: Callable[[Any], Awaitable[Any]], messages: Any) -> Any:
         ahead, self._ahead = self._ahead, None
@@ -185,6 +216,26 @@ def _shorter(messages: list) -> list:
     kept = [message for i, message in enumerate(messages)
             if i not in listens[:-1] and getattr(message, "tool_call_id", None) not in old]
     return [_plain_result(message) for message in kept]
+
+
+def _last_step(messages: Any) -> tuple[str, str]:
+    """The newest computer_use call's code and its result, when nothing but results came after it."""
+    results = []
+    for message in reversed(messages if isinstance(messages, list) else []):
+        if getattr(message, "role", "") == "assistant":
+            calls = [c for c in getattr(message, "tool_calls", None) or [] if c.name == "computer_use"]
+            try:
+                return str(json.loads(calls[-1].arguments).get("code") or "") if calls else "", "\n".join(results)
+            except (ValueError, AttributeError):
+                return "", ""
+        if getattr(message, "role", "") == "tool":
+            results.append(str(getattr(message, "content", "")))
+    return "", ""
+
+
+def _missed(messages: Any) -> bool:
+    code, result = _last_step(messages)
+    return _AT_A_POINT.search(code) is not None and _UNCHANGED.search(result) is not None
 
 
 def _listens_only(message: Any) -> bool:
