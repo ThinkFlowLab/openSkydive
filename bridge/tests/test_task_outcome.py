@@ -136,3 +136,77 @@ def test_digit_check_uses_title_only_for_a_single_click():
     assert check.refusal("app.element(13).click()", "", "点击数字3")
     assert not check.refusal("app.element(19).click()", "", "点击数字3")
     assert not check.refusal("app.element(13).click()", "", "输入第二项")
+
+
+@pytest.mark.parametrize("separator", ["\u202f", "\xa0", ","])
+async def test_mac_calculator_groups_of_three(separator):
+    req = "用计算器计算 377 乘以 3"
+    result = CALC + f"4 text ‎377‎×‎3\n6 text ‎1{separator}131"
+    assert (await replay(req, result))[0] == "done"
+    assert (await replay(req, result.replace("131", "132")))[0] == "failed"
+
+
+async def test_mac_calculator_does_not_remove_decimal_commas():
+    assert (await replay(ADD, CALC + "4 text 37+48\n6 text 8,5"))[0] == "failed"
+
+
+async def test_failed_read_cannot_reuse_previous_success():
+    valid = CALC + "4 text 37+48\n6 text 85"
+    assert (await replay(ADD, valid, CALC + "4 text 0.1"))[0] == "failed"
+
+
+def test_do_not_repeat_equals_after_verified_result():
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    check = TaskOutcome("用计算器把当前显示的数字乘以 3")
+    buttons = "\n21 button 3 | 26 button 等于"
+    check.saw(CALC + "4 text 85" + buttons)
+    equals = "computer.app('计算器').element(26).click()"
+    assert check.refusal(equals, "") is None
+    check.saw(CALC + "55 text 85×3\n4 text 255" + buttons)
+    assert "already" in check.refusal(equals, "")
+    assert not check.refusal("app.read(view='tree', full=True)", "")
+    assert not check.refusal("app.element(8).click()", "")
+    check.saw(CALC + "4 text 0" + buttons)
+    assert not check.refusal(equals, "")
+
+
+def test_repeat_digit_only_blocked_when_it_breaks_the_expression():
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    check = TaskOutcome("用计算器计算 377 加 48")
+    seven = "app.element(9).click()"
+    check.saw(CALC + "4 text 37\n9 button 7")
+    assert not check.refusal(seven, "")
+    check.saw(CALC + "4 text 377\n9 button 7")
+    assert check.refusal(seven, "")
+
+
+def test_incomplete_operand_does_not_allow_early_operator():
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    check = TaskOutcome("用计算器先清零，再计算 46 加 29。")
+    buttons = "\n9 button 6 | 10 button 9 | 11 button 加 | 12 button 等于"
+    check.saw(CALC + "4 text 4" + buttons)
+    assert "46+29" in check.refusal("app.element(11).click()", "")
+    assert not check.refusal("app.element(9).click()", "")
+    check.saw(CALC + "4 text 46" + buttons)
+    assert not check.refusal("app.element(11).click()", "")
+    check.saw(CALC + "4 text 46+2" + buttons)
+    assert check.refusal("app.element(12).click()", "")
+    assert not check.refusal("app.element(10).click()", "")
+    check.saw(CALC + "4 text 46+29" + buttons)
+    assert not check.refusal("app.element(12).click()", "")
+
+
+def test_operand_hint_preserves_repeated_digits_without_expanding_other_tasks():
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    assert "1 → 1 → 2 → + → 8 → =" in TaskOutcome("计算器计算 112 加 8").calculation_hint()
+    assert not TaskOutcome("读取当前数字").calculation_hint()
+
+
+def test_read_only_math_has_no_input_instructions():
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    assert not TaskOutcome("只读取计算器上 25 加 18 的结果，不要点击").calculation_hint()

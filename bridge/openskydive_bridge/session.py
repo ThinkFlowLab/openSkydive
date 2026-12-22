@@ -665,6 +665,8 @@ class Session:
             return
         if self._mode == "act" and asked_for:
             authorize.outcome = self._outcome(asked_for)
+            if authorize.outcome:
+                request = authorize.outcome.calculation_hint() + request
         authorize.save = save
         if save is not None:
             request = save.guidance + "\n\n" + request

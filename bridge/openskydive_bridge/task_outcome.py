@@ -16,8 +16,12 @@ _SAVE = re.compile(r'^(?:button|按钮|menu item) (?:保存|另存为|save(?: as
 _EDIT = re.compile(r'替换|改为|修改|填写|填入|输入|\b(?:edit|replace|fill|type)\b', re.I)
 _CALC = re.compile(r'(?<![.\d])(\d{1,10}|当前(?:显示的)?(?:数字|数值|结果))\s*(加|减|乘以|[+×*-])\s*(\d{1,10})(?![.\d])')
 _DIGIT = re.compile(r'\b(\d{1,8}) (?:button|按钮) ([0-9])(?=\s|,|$)')
+_OPERATOR = re.compile(r'\b(\d{1,8}) (?:button|按钮) (?:加|减|乘|[+×−-])(?=\s|,|$)')
+_EQUALS = re.compile(r'\b(\d{1,8}) (?:button|按钮) (?:等于|=|Equals)(?=\s|,|$)')
 _DIGIT_TITLE = re.compile(r'(?:点击|按下|click|press)\s*(?:数字键?|digit|button)?\s*[“"]?([0-9])[”"]?\s*(?:按钮)?[.。]?', re.I)
-_DISPLAY = re.compile(r'^[+~]?\s*\d+ text ([-+×*0-9,]+)\s*$', re.M)
+_DISPLAY = re.compile(r'^[+~]?[ \t]*\d+ text ([-+×*0-9,.\u00a0\u202f]+)[ \t]*$', re.M)
+# Only remove separators from complete thousands groups. A comma can be a decimal mark.
+_GROUP = re.compile(r'(?<![\d.,\u00a0\u202f])\d{1,3}([,\u00a0\u202f])\d{3}(?:\1\d{3})*(?![\d.,\u00a0\u202f])')
 _OP = {"加": "+", "减": "-", "乘以": "×", "*": "×"}
 
 
@@ -44,6 +48,10 @@ class TaskOutcome:
         calculations = _CALC.findall(request) if "计算器" in request else []
         self.calc = calculations[0] if len(calculations) == 1 else None
         self.digits: dict[str, str] = {}
+        self.equals: set[str] = set()
+        self.operators: set[str] = set()
+        self.pending = ""
+        self.expression = ""
         self.start = None
         self.chinese = bool(re.search(r'[一-龥]', request))
 
@@ -58,6 +66,8 @@ class TaskOutcome:
                 continue
             if "Tree: full" in part:
                 self.digits.clear()
+                self.equals.clear()
+                self.operators.clear()
                 self.boxes.clear()
                 self.save_ids.clear()
             if self.edit_only:
@@ -69,6 +79,8 @@ class TaskOutcome:
                         self.targets[name] = self.literal[1] == value
             if self.calc and re.search(r'App: "(?:计算器|Calculator)"', part):
                 self.digits.update(_DIGIT.findall(part))
+                self.equals.update(_EQUALS.findall(part))
+                self.operators.update(_OPERATOR.findall(part))
                 self._calculator(part)
             for number, mark, name in _BOX.findall(part):
                 label = name.strip()
@@ -99,8 +111,12 @@ class TaskOutcome:
         return None
 
     def _calculator(self, part: str) -> None:
-        values = [s.replace(',', '') for s in _DISPLAY.findall(part.replace('\u200e', ''))]
+        values = [_GROUP.sub(lambda m: m[0].replace(m[1], ""), value)
+                  for value in _DISPLAY.findall(part.replace("\u200e", ""))]
+        self.pending = values[0] if len(values) == 1 else ""
         if not values:
+            if "Tree: full" in part:
+                self.targets["calculation"] = False
             return
         left, op, right = self.calc
         if not left.isdigit():
@@ -108,16 +124,29 @@ class TaskOutcome:
                 self.start = values[-1]
             left = self.start
         self.targets["calculation"] = False
-        if left is None or len(values) < 2:
+        if left is None:
             return
         op = _OP.get(op, op)
+        self.expression = left + op + right
         a, b = int(left), int(right)
         answer = {"+": a + b, "-": a - b, "×": a * b}[op]
-        self.targets["calculation"] = values[-2:] == [left + op + right, str(answer)]
+        self.targets["calculation"] = values[-2:] == [self.expression, str(answer)]
+
+    def calculation_hint(self) -> str:
+        if (not self.calc or not re.search(r"计算(?!器)|按等号|按下等号", self.request)
+                or re.search(r"只读|只看|仅查看|不要点击|不操作|不执行|不要操作|勿点击", self.request)):
+            return ""
+        left, op, right = self.calc
+        sequence = [*left] if left.isdigit() else ["current display"]
+        sequence.extend([_OP.get(op, op), *right, "="])
+        return ("Only if the user requested calculation input, the key order is " + " → ".join(sequence)
+                + ". Match button labels to IDs in the latest tree. Check each operand before advancing. "
+                "After a partial input, read the display and continue at the next missing key. "
+                "Do not repeat equals.\n")
 
     def _wrong_digit(self, calls, title: str) -> str | None:
         """Reject a contradictory literal calculator target. Never rewrite a click or run it here."""
-        if not self.calc or not self.digits or len(self.digits) > 20:
+        if not self.calc or len(self.digits) > 20:
             return None
         left, _, right = self.calc
         expected = (left if left.isdigit() else "") + right
@@ -128,7 +157,21 @@ class TaskOutcome:
                     and target.func.attr == "element" and target.args and isinstance(target.args[0], ast.Constant)):
                 continue
             number = str(target.args[0].value)
+            if len(calls) == 1 and number in self.equals and self.targets.get("calculation"):
+                return ("Not run: the requested expression and result are already displayed. "
+                        "Read the result and finish. Pressing equals again repeats the operation.")
+            if len(calls) == 1 and self.pending and self.expression.startswith(self.pending):
+                short_left = left.isdigit() and self.pending != left and left.startswith(self.pending)
+                short_expression = self.pending != self.expression and not self.pending.isdigit()
+                if (number in self.operators and short_left) or (number in self.equals and short_expression):
+                    return (f"Not run: the requested expression {self.expression} is incomplete. "
+                            "Read the display, then enter the missing digits before advancing.")
             digit = self.digits.get(number)
+            if (len(calls) == 1 and digit and self.pending.endswith(digit)
+                    and self.expression.startswith(self.pending)
+                    and not self.expression.startswith(self.pending + digit)):
+                return ("Not run: that digit is already present. Re-read the display and continue "
+                        "from the next requested input without repeating the last digit.")
             if digit and (digit not in expected or (named and named[1] != digit)):
                 choices = ", ".join(f"{n}={v}" for n, v in self.digits.items() if v in expected)
                 return (f"Not run: element {number} is digit {digit}, inconsistent with the requested input. "
@@ -136,7 +179,7 @@ class TaskOutcome:
         return None
 
     def refusal(self, code: str, labels: str, title: str = "") -> str | None:
-        if not (self.edit_only or self.boxes or self.digits) or len(code) > 16000:
+        if not (self.edit_only or self.boxes or self.digits or self.equals or self.operators) or len(code) > 16000:
             return None
         if not re.search(r'\.(?:click|perform_action|press_key)\s*\(', code):
             return None
