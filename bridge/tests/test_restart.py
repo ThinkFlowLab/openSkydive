@@ -216,10 +216,20 @@ def test_the_opening_list_gives_each_app_s_other_names():
     assert printed == ["'计算器' 1 window(s), also 'Calculator'", "'gnome-calculator' 1 window(s)"]
 
 
+
+def test_the_opening_list_is_a_plain_read_in_every_mode():
+    """Review 12-22: ``getattr`` in it made code_loop take it for a step that may send input, so the gate refused
+    the listing in the modes that ask before every step."""
+    from openskydive_bridge.code_loop import may_send_input
+
+    assert not may_send_input(OPENING_LIST)
+
+
 def test_the_opening_list_puts_apps_with_windows_first_so_a_cut_list_keeps_them():
     class App:
         def __init__(self, name, windows, running=True):
             self.display_name, self.visible_window_count, self.is_running = name, windows, running
+            self.aliases = ()
 
     printed = []
     computer = type("C", (), {"list_apps": staticmethod(lambda: [App("Dock", 0), App("Notes", 2), App("Gone", 1, False),

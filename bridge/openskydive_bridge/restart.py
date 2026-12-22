@@ -46,7 +46,7 @@ LISTING_CAP = 3000  # characters of the listing given with the request; a longer
 OPENING_LIST = ("apps = [a for a in computer.list_apps() if a.is_running]\n"
                 "apps.sort(key=lambda a: -(a.visible_window_count or 0))\n"
                 "for a in apps:\n"
-                "    also = [n for n in dict.fromkeys(getattr(a, 'aliases', None) or ()) if n != a.display_name]\n"
+                "    also = [n for n in dict.fromkeys(a.aliases or ()) if n != a.display_name]\n"
                 "    print(repr(a.display_name), a.visible_window_count or 0,\n"
                 "          'window(s)' + (', also ' + ', '.join(map(repr, also)) if also else ''))")
 # A running app may be listed under its name in the system's language (macOS: 计算器) and also have the names it is
