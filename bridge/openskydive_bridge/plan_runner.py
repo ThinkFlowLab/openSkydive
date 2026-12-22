@@ -669,8 +669,11 @@ class PlanRun:
         # The driver's base is now this whole tree: a plain read would give only "Tree: unchanged".
         cut = f"\n... (cut; for the rest read the whole tree: {read_code(app)})"
         shown = tree if len(tree) <= SHOWN_TREE else tree[:SHOWN_TREE] + cut
-        return f"{text}\n\nThe app now:\n{shown}"
+        return f"{text}\n\n{APP_NOW}\n\n{shown}"
 
+
+# Ends a plan's report; the tree after it is a paragraph of its own, which jiuwen_rails.HintRail can shorten alone.
+APP_NOW = "The app now:"
 
 # What the driver says when the app's process it knew on this connection is gone.
 # What the bridge answers a step in dry run or guide: shown to the user, not run (authorizer.NOT_RUN).

@@ -94,6 +94,78 @@ async def test_screenshots_the_history_no_longer_holds_are_forgotten_between_tur
     assert rail._hints._image_scopes == {}
 
 
+def _refused(context, error):
+    asked = []
+    return SimpleNamespace(context=context, exception=error, request_retry=lambda: asked.append(True)), asked
+
+
+def _pictures(context):
+    return [block["type"] for m in context.messages if m.role == "user" and isinstance(m.content, list) for block in m.content]
+
+
+async def test_a_model_that_finds_the_conversation_too_long_is_asked_again_with_fewer_pictures_each_time():
+    url = {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}
+    messages = [UserMessage(content="task")]
+    for i in range(6):  # fewer than a turn's first call would drop
+        messages += [AssistantMessage(content="", tool_calls=[]), ToolMessage(content="read", tool_call_id=f"t{i}"),
+                     UserMessage(content=[url])]
+    context = Context(messages)
+    rail = HintRail(toolkit=SimpleNamespace())
+    kept = []
+    for _ in range(4):
+        ctx, asked = _refused(context, RuntimeError("prompt is too long: 210000 tokens > 200000 maximum"))
+        await rail.on_model_exception(ctx)
+        kept.append((_pictures(context).count("image_url"), bool(asked)))
+    assert kept == [(5, True), (3, True), (1, True), (1, False)]
+    assert _pictures(context)[-1] == "image_url"  # the newest one
+
+
+async def test_a_plan_report_keeps_what_each_step_did_and_loses_only_its_old_tree():
+    from openjiuwen.core.single_agent.rail.base import ToolCallInputs
+
+    from openskydive_bridge.plan_runner import APP_NOW
+
+    steps = "\n".join(f"{n}. Press key {n}: ran, its check held" for n in range(1, 41))  # past the 800 characters kept
+    report = ToolMessage(content=f"{steps}\nAll steps ran.\n\n{APP_NOW}\n\nWindow 0: \"Notes\"\nTree: full\n{LONG}",
+                         tool_call_id="plan")
+    rail = HintRail(toolkit=SimpleNamespace())
+    await rail.after_tool_call(SimpleNamespace(inputs=ToolCallInputs(tool_name="run_plan", tool_msg=report), extra={}))
+    context = Context([UserMessage(content="task"), AssistantMessage(content="", tool_calls=[]), report, *_history()[1:]])
+    while True:
+        ctx, asked = _refused(context, RuntimeError("prompt is too long"))
+        await rail.on_model_exception(ctx)
+        if not asked:
+            break
+    kept = context.messages[2].content
+    assert steps in kept and "All steps ran." in kept and len(kept) < len(steps) + 1_200
+
+
+async def test_a_refused_model_call_is_not_taken_for_an_answer_given_while_the_person_speaks():
+    from openskydive_bridge.early_speech import SpokenSoFar
+    from openskydive_bridge.jiuwen_rails import EarlyRail
+
+    done = []
+    ctx = SimpleNamespace(exception=RuntimeError("prompt is too long"), inputs=SimpleNamespace(response=None),
+                          push_steering=done.append, request_model_continue=lambda: done.append("again"))
+    speech = SpokenSoFar("open")
+    speech.hear("open the notes and read")
+    await EarlyRail(lambda: speech).after_model_call(ctx)
+    assert done == []
+
+
+async def test_an_error_that_a_shorter_conversation_does_not_help_leaves_it_alone():
+    context = Context(_history())
+    ctx, asked = _refused(context, RuntimeError("Error code: 429 - rate limit: too many tokens this minute"))
+    await HintRail(toolkit=SimpleNamespace()).on_model_exception(ctx)
+    assert context.writes == 0 and not asked
+
+
+async def test_a_full_context_with_no_history_to_shorten_is_left_to_fail():
+    ctx, asked = _refused(None, RuntimeError("prompt is too long"))
+    await HintRail(toolkit=SimpleNamespace()).on_model_exception(ctx)
+    assert not asked
+
+
 async def test_the_picture_rail_keeps_the_newest_picture_and_changes_nothing():
     import base64
     import io
