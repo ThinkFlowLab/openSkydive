@@ -45,19 +45,14 @@ https://github.com/user-attachments/assets/86c48cc8-d33d-4a9b-8b21-6c6cd51c13e8
 
 | 系统 | 首次启动 |
 | --- | --- |
-| macOS 14 或更高版本，Apple 芯片 | 把 openSkydive 拖到“应用程序”并打开。这个应用还没有用 Apple Developer ID 签名，所以 macOS 会拦截首次启动。[在系统设置里允许它](#在-macos-上首次启动)。 |
-| Windows x64 | 安装包没有签名，所以 SmartScreen 会发出警告。选择**更多信息 → 仍要运行**。如果 Windows 拦截了 openSkydive，又没有显示**仍要运行**，请看[智能应用控制](docs/install.md#smart-app-control-on-windows)。 |
+| macOS 14 或更高版本，Apple 芯片 | 把 openSkydive 拖到“应用程序”并打开。这个应用还没有用 Apple Developer ID 签名，所以 macOS 会拦截首次启动。点击**完成**，然后打开**系统设置 → 隐私与安全性**，点击**仍要打开**。截图步骤在表格下方。 |
+| Windows x64 | 安装包没有签名，所以 SmartScreen 会发出警告。选择**更多信息 → 仍要运行**。如果 Windows 拦截了 openSkydive，又没有显示**仍要运行**，请看[智能应用控制](docs/install.md#smart-app-control-on-windows)。[Windows 步骤（英文）](docs/install.md#windows-smartscreen) |
 | Linux x64 | `sudo apt install ./openSkydive-Linux.deb`。需要 X11 会话，并且系统的 python3 为 3.11 到 3.14，例如 Ubuntu 24.04 或 26.04，或 Debian 12 或 13。[更多 Linux 说明](docs/linux.md) |
 
-用最新发布版的 [SHA256SUMS](https://github.com/ThinkFlowLab/openSkydive/releases/latest/download/SHA256SUMS) 核对下载的文件：把它保存在安装包旁边，然后运行 `sha256sum -c --ignore-missing SHA256SUMS`（macOS：`shasum -a 256 -c --ignore-missing SHA256SUMS`）。`--ignore-missing` 会跳过你没有下载的其他系统的安装包。在 Windows 上，请在 PowerShell 里运行 `Get-FileHash openSkydive-Windows-setup.exe -Algorithm SHA256`，把显示的哈希值与 `SHA256SUMS` 里 `openSkydive-Windows-setup.exe` 那一行比较。比较时不区分大小写：`Get-FileHash` 显示大写字母，`SHA256SUMS` 用小写字母。
+<details>
+<summary>macOS 首次启动的截图步骤</summary>
 
-[更新](docs/install.md#updates) · [所有发布版](https://github.com/ThinkFlowLab/openSkydive/releases) · [自己构建安装包](docs/building.md)
-
-openSkydive 是屏幕顶部的一个小玻璃浮层。按 **⌥Space**（Windows：**Alt+Space**，Linux：**Ctrl+Shift+Space**），说出或输入一个任务，智能体就会在你的应用里点击和打字，把它完成。胶囊条会实时显示每一步。随时按 **Esc Esc** 都能停止。
-
-### 在 macOS 上首次启动
-
-macOS 会提示无法验证 openSkydive，因为这个应用还没有用 Apple Developer ID 签名，也没有经过 Apple 公证。允许它运行之前，请先按[下载](#下载)一节的说明，用 `SHA256SUMS` 核对下载的文件。
+macOS 会提示无法验证 openSkydive，因为这个应用还没有用 Apple Developer ID 签名，也没有经过 Apple 公证。允许它运行之前，请先按下方的说明，用 `SHA256SUMS` 核对下载的文件。
 
 1. 在“未打开 openSkydive”的提示里点击**完成**。突出显示的按钮**移到废纸篓**会把应用从“应用程序”里移除。
 2. 打开**系统设置 → 隐私与安全性**，向下滚动到**安全性**，在提示 openSkydive 已被阻止以保护 Mac 的那一项旁边，点击**仍要打开**。
@@ -77,6 +72,14 @@ macOS 会提示无法验证 openSkydive，因为这个应用还没有用 Apple D
 </table>
 
 macOS 拦截应用后，设置里的**仍要打开**按钮会显示大约一小时。如果找不到这个按钮，请再次打开 openSkydive，然后回到那个页面。安装新版本后，macOS 可能会再次询问。
+
+</details>
+
+打开下载的文件之前，请用最新发布版的 [SHA256SUMS](https://github.com/ThinkFlowLab/openSkydive/releases/latest/download/SHA256SUMS) 核对下载的文件：把它保存在安装包旁边，然后运行 `sha256sum -c --ignore-missing SHA256SUMS`（macOS：`shasum -a 256 -c --ignore-missing SHA256SUMS`）。`--ignore-missing` 会跳过你没有下载的其他系统的安装包。在 Windows 上，请在 PowerShell 里运行 `Get-FileHash openSkydive-Windows-setup.exe -Algorithm SHA256`，把显示的哈希值与 `SHA256SUMS` 里 `openSkydive-Windows-setup.exe` 那一行比较。比较时不区分大小写：`Get-FileHash` 显示大写字母，`SHA256SUMS` 用小写字母。
+
+[更新](docs/install.md#updates) · [所有发布版](https://github.com/ThinkFlowLab/openSkydive/releases) · [自己构建安装包](docs/building.md)
+
+openSkydive 是屏幕顶部的一个小玻璃浮层。按 **⌥Space**（Windows：**Alt+Space**，Linux：**Ctrl+Shift+Space**），说出或输入一个任务，智能体就会在你的应用里点击和打字，把它完成。胶囊条会实时显示每一步。随时按 **Esc Esc** 都能停止。
 
 ## openSkydive 与传统电脑操作智能体对比
 
