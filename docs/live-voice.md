@@ -255,6 +255,9 @@ answers without a gap can still confuse playback.
    - With a confirmation card on screen, answer it in your own words: "批准粘贴", "可以" or "yes" allows the step,
      and "跳过" or "no" skips it. The words must be what you said; the card stays open otherwise.
      Turn this off in **Settings → Privacy and safety → Approve confirmations by voice**.
+   The bar says what voice does: **Listening**, **Hearing you** (green, with your words as they are heard), **Heard you**
+   or **Speaking**. While voice has the task paused, it says whether "continue" works or the change must be repeated.
+   Stopping the task also turns Cloud voice off, and the bar says so.
 7. **If a change did not get through**, the task stays paused, and the bar says **没听清，任务已暂停，请再说一遍**
    (in English: *Didn't catch that: paused. Repeat the instruction or press Resume.*). Saying "继续" or "continue"
    alone cannot restart it, and neither can a sentence begun while an earlier one was still undecided.

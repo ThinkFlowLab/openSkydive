@@ -2,9 +2,46 @@
 
 # Install, update and run from source
 
-The download buttons, the first launch on each system and the checksum check are in the [README](../README.md#download).
+The download buttons and the checksum check are in the [README](../README.md#download).
 
-## Smart App Control on Windows
+## If your system blocks the first launch
+
+macOS and Windows warn about openSkydive or block it because it is not signed yet. Before you allow it, check the download against `SHA256SUMS` as described under [Download](../README.md#download).
+
+### macOS could not verify openSkydive
+
+macOS says it could not verify openSkydive because the app is not signed with an Apple Developer ID or notarized by
+Apple yet.
+
+1. In the "openSkydive" Not Opened message, click **Done**. The highlighted button, **Move to Trash**,
+   removes the app from Applications.
+2. Open **System Settings → Privacy & Security**, scroll down to **Security** and click **Open Anyway** next to
+   "openSkydive" was blocked to protect your Mac.
+3. Click **Open Anyway** again (**Open** on some macOS versions), then confirm with your password or Touch ID if macOS
+   asks.
+
+<table>
+  <tr>
+    <th>1. Click Done</th>
+    <th>2. Click Open Anyway in Settings</th>
+    <th>3. Click Open Anyway again</th>
+  </tr>
+  <tr>
+    <td valign="top"><img src="../assets/install/macos-1-not-opened.png" width="200" alt="The macOS message 'openSkydive Not Opened', with the buttons Move to Trash and Done."></td>
+    <td valign="top"><img src="../assets/install/macos-2-open-anyway.png" width="370" alt="The Security section of Privacy & Security in System Settings, with an Open Anyway button next to 'openSkydive was blocked to protect your Mac'."></td>
+    <td valign="top"><img src="../assets/install/macos-3-confirm.png" width="200" alt="The macOS message 'Open openSkydive?', with the buttons Move to Trash, Open Anyway and Done."></td>
+  </tr>
+</table>
+
+Settings shows **Open Anyway** for about an hour after macOS blocks the app. If the button is missing, open openSkydive
+again and return to that page. macOS may ask again after you install a new version.
+
+### Windows SmartScreen
+
+SmartScreen warns when you run the installer because it is unsigned. Choose **More info**, then **Run anyway**. If
+Windows blocks openSkydive and shows no **Run anyway**, see [Smart App Control](#smart-app-control-on-windows).
+
+### Smart App Control on Windows
 
 Smart App Control is a Windows 11 feature, separate from SmartScreen. It may block openSkydive because the app is not
 signed yet. It has no **Run anyway** button and no exception for a single app.

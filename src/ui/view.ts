@@ -17,11 +17,12 @@ import {
   takesDictation,
   takesRequest,
   takesSteering,
+  type LiveVoice,
   type OverlayState,
   type Phase,
 } from "../core/overlayState";
 import type { Intent } from "../core/intent";
-import { isPreviewDataUrl, type OverlayMode } from "../core/protocol";
+import { isPreviewDataUrl, type OverlayMode, type VoiceState } from "../core/protocol";
 import { micIntent } from "../core/shortcutRouter";
 import { NO_KEY_LABELS, type KeyLabels } from "../core/shortcuts";
 import { MODES, modeInfo } from "./modes";
@@ -578,13 +579,53 @@ export function cloudLine(state: OverlayState): string {
 
 const cloudBadge = (): HTMLElement => el("span", { class: "cloud-badge", "data-part": "cloud-badge" }, [CLOUD_ON]);
 
-function updateBadge(badge: HTMLElement, { liveVoice }: OverlayState): void {
-  const on = liveVoice.provider === "gpt-live" ? "OpenAI · live mic" : CLOUD_ON;
-  setText(badge, liveVoice.listening ? on : "Starting voice…");
-  setShown(badge, liveVoice.on || liveVoice.opening === "gpt-live");
+const ACTIVITY: Record<VoiceState, string> = {
+  listening: "Listening",
+  hearing: "Hearing you",
+  thinking: "Heard you",
+  speaking: "Speaking",
+};
+
+/** `short`: on the pill, the badge leaves the room to the step's title. */
+function badgeText({ provider, activity }: LiveVoice, short: boolean): string {
+  if (provider === "gpt-live") return "OpenAI · live mic";
+  if (activity === undefined) return CLOUD_ON;
+  return short ? ACTIVITY[activity.state] : `Cloud voice: ${ACTIVITY[activity.state].toLowerCase()}`;
+}
+
+function updateBadge(badge: HTMLElement, { liveVoice, phase }: OverlayState, short: boolean): void {
+  const { activity } = liveVoice;
+  setAttr(badge, "title", CLOUD_ON);
+  setAttr(badge, "data-voice", liveVoice.listening && activity ? activity.state : null);
+  setText(badge, liveVoice.listening ? badgeText(liveVoice, short) : "Starting voice…");
+  setShown(badge, phase !== "stopped" && (liveVoice.on || liveVoice.opening === "gpt-live"));
 }
 
 // ---- the pill ---------------------------------------------------------------------------------
+
+// The reasons of the bridge's own voice holds, word for word (arbiter.py).
+export const SPEAKING_HOLD = "Holding…";
+export const VOICE_PAUSE = "Paused by voice";
+
+const WORDS_SHOWN = 32; // the newest characters of a sentence being said: what fits beside the buttons
+
+const newestWords = (text: string): string => (text.length > WORDS_SHOWN ? `…${text.slice(-WORDS_SHOWN).trimStart()}` : text);
+
+/** The sentence being said so far; "" when none is, or no word was heard yet. */
+const wordsSaid = ({ liveVoice: { activity } }: OverlayState): string => (activity?.state === "hearing" ? activity.text : "");
+
+/** A line about the work gives way to the words being said: a task may start on a sentence's first words. */
+const orWordsSaid = (state: OverlayState, title: string): string =>
+  wordsSaid(state) === "" ? title : `“${newestWords(wordsSaid(state))}”`;
+
+/** Why the task is paused. A hold by voice shows the words being heard, and then how to go on. */
+function pausedLine(state: OverlayState): string {
+  const { message, liveVoice: { activity } } = state;
+  if (message === SPEAKING_HOLD) return orWordsSaid(state, message);
+  // Until the sentence is decided, neither way to go on is certain.
+  if (message !== VOICE_PAUSE || activity === undefined || activity.state === "thinking") return message;
+  return orWordsSaid(state, activity.resumes ? "Paused. Say “continue” or press Resume" : "Paused. Repeat your change, or Resume");
+}
 
 interface PillLine {
   title: string;
@@ -625,10 +666,10 @@ function phaseLine(state: OverlayState): PillLine {
     case "idle":
     case "prompt":
     case "thinking":
-      return { title: "Thinking", meta: "", tag: "", buttons: [EXPAND, STOP] };
+      return { title: orWordsSaid(state, "Thinking"), meta: "", tag: "", buttons: [EXPAND, STOP] };
     case "working":
       return {
-        title: state.step?.title ?? "Working",
+        title: orWordsSaid(state, state.step?.title ?? "Working"),
         meta,
         tag: state.step?.dry === true ? "Dry run" : "",
         buttons: [EXPAND, PAUSE, STOP],
@@ -636,7 +677,7 @@ function phaseLine(state: OverlayState): PillLine {
     case "guiding":
       return { title: state.guide?.title ?? "", meta: guideMeta(state), tag: "", buttons: [guideButton(state), STOP] };
     case "paused":
-      return { title: state.message, meta: "", tag: "", buttons: state.resumable ? [RESUME, STOP] : [EXPAND, STOP] };
+      return { title: pausedLine(state), meta: "", tag: "", buttons: state.resumable ? [RESUME, STOP] : [EXPAND, STOP] };
     case "confirm":
       // A question with a picture is answered in the panel only: the pill can show neither it nor its allow.
       if (asksWithPicture(state)) return { title: OPEN_TO_REVIEW, meta: "", tag: "", buttons: [EXPAND, SKIP] };
@@ -700,7 +741,9 @@ class Pill {
   /** The pill never has the keyboard, so it shows only the keys that work from any app. */
   update(state: OverlayState, labels: KeyLabels): void {
     const line = withSharing(pillLine(state), state);
-    updateBadge(this.cloud, state);
+    updateBadge(this.cloud, state, true);
+    // Words change several times a second: a screen reader hears the badge, not every word back.
+    setAttr(this.node, "aria-live", wordsSaid(state) === "" ? null : "off");
     setAttr(this.dot, "data-tone", TONES[state.phase]);
     markOutcome(this.node, state);
     setText(this.title, line.title);
@@ -761,6 +804,8 @@ function dictationLine(state: OverlayState, voice: VoiceInfo, labels: KeyLabels)
  * is short. Otherwise the line says who listens, and so it does once a click on the mic would start dictation again.
  */
 function voiceLine(state: OverlayState, voice: VoiceInfo, labels: KeyLabels): string {
+  if (isRunning(state.phase))
+    return voice.available && state.micOn && !blocksDictation(state.liveVoice) ? "Not listening while the task runs." : "";
   const line = dictationLine(state, voice, labels);
   return awaitsInvite(state) && line !== "" ? line : (voice.stopped ?? voice.held ?? line);
 }
@@ -793,6 +838,7 @@ function cloudPlaceholder({ liveVoice, voiceSound }: OverlayState): string {
     return liveVoice.opening === "gpt-live" ? "Wait for GPT-Live to connect or type" : "Wait for the microphone or type";
   if (liveVoice.provider === "gpt-live")
     return liveVoice.connected ? "Talk to GPT-Live. Type to control the desktop." : "Wait for GPT-Live to connect";
+  if (liveVoice.activity?.state === "hearing" && liveVoice.activity.text !== "") return liveVoice.activity.text;
   return voiceSound ? "Speak or type. Speak over a reply to interrupt." : "Speak or type. Replies are muted.";
 }
 
@@ -1082,7 +1128,7 @@ class Panel {
 
   /** Stays in sight whichever drawer is open: where speech goes, and one click to stop it. */
   private updateCloudStatus(state: OverlayState): void {
-    updateBadge(this.badge, state);
+    updateBadge(this.badge, state, false);
     const voiceSound = state.voiceSound ? "Mute spoken replies" : "Turn spoken replies on";
     setAttr(this.sound, "aria-label", voiceSound);
     setAttr(this.sound, "title", voiceSound);
@@ -1113,7 +1159,7 @@ class Panel {
     this.updateMic(state, cloud);
     const note = voiceLine(state, this.voice, labels);
     setText(this.voiceNote, note);
-    setShown(this.voiceNote, takes && note !== "");
+    setShown(this.voiceNote, note !== "");
     if (this.input.value !== state.draft) this.setInput(state.draft);
   }
 
@@ -1277,7 +1323,7 @@ class Panel {
       text = state.confirm?.question ?? "";
       buttons = answerButtons(state);
     } else if (state.phase === "paused") {
-      text = state.message;
+      text = pausedLine(state);
       buttons = state.resumable ? [RESUME] : [];
     } else if (state.phase === "guiding") {
       text = [state.guide?.title ?? "", guideMeta(state)].filter((part) => part !== "").join(" · ");

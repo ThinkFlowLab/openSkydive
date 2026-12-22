@@ -107,6 +107,11 @@ export type AgentEvent =
   | { type: "voice_cut" }
   | { type: "voice_ready" }
   | { type: "voice_listening" }
+  /**
+   * What cloud voice does now, sent when it changes. `text`: while `hearing`, the person's words so far, from this
+   * computer's recognizer. `resumes`: the task is paused by voice and a spoken "continue" would let it go on.
+   */
+  | { type: "voice_activity"; state: VoiceState; text: string; resumes: boolean }
   | { type: "voice_steer"; task: string; text: string }
   /**
    * The person's spoken yes (`allow`) or no to the open question `id`, with "Approve confirmations by voice" on: the
@@ -118,6 +123,8 @@ export type AgentEvent =
   /** Voice could not pass on something the person said; the bar shows it for a few seconds. */
   | { type: "voice_alert"; text: string };
 
+const VOICE_STATES = ["listening", "hearing", "thinking", "speaking"] as const;
+export type VoiceState = (typeof VOICE_STATES)[number];
 export type HandsState = "busy" | "free";
 export type SteerState = "taken" | "read" | "not_taken";
 const STEER_STATES: readonly SteerState[] = ["taken", "read", "not_taken"];
@@ -212,6 +219,7 @@ const EVENT_FIELDS: Record<EventType, Record<string, FieldKind>> = {
   voice_cut: {},
   voice_ready: {},
   voice_listening: {},
+  voice_activity: { state: "string", text: "string", resumes: "boolean" },
   voice_steer: { task: "string", text: "string" },
   voice_answer: { task: "string", id: "string", allow: "boolean" },
   voice_queue: { text: "string", count: "number" },
@@ -271,6 +279,9 @@ function keepEarly(event: Record<string, unknown>, json: Record<string, unknown>
   if (event["type"] === "voice_request" && json["early"] === true) event["early"] = true;
 }
 
+/** Events whose `state` must be a word this overlay knows. */
+const KNOWN_STATES: Partial<Record<string, readonly unknown[]>> = { steer: STEER_STATES, voice_activity: VOICE_STATES };
+
 /** Reads one line from the bridge. Anything that is not a well-formed event is `null`. */
 export function parseEvent(line: string): AgentEvent | null {
   const json = parseJson(line);
@@ -300,7 +311,8 @@ export function parseEvent(line: string): AgentEvent | null {
     if (isTarget(json["target"])) event["target"] = json["target"];
   }
   keepEarly(event, json);
-  if (event["type"] === "steer" && !STEER_STATES.includes(event["state"] as SteerState)) return null;
+  const known = KNOWN_STATES[event["type"] as string];
+  if (known && !known.includes(event["state"])) return null;
   if (event["type"] === "live_voice" && VOICE_PROVIDERS.includes(json["voice_provider"] as VoiceProvider)) {
     event["voice_provider"] = json["voice_provider"];
   }

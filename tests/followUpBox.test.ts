@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { initialState, type Preferences } from "../src/core/overlayState";
+import { initialState, reduce, type OverlayInput, type Preferences } from "../src/core/overlayState";
 import type { AgentCommand, AgentEvent } from "../src/core/protocol";
 import { routeRemote } from "../src/core/remoteRouter";
 import { routeShortcut } from "../src/core/shortcutRouter";
@@ -216,6 +216,15 @@ it("keeps the words in the box from the other windows", () => {
   toggle();
   type("my password is");
   expect(JSON.stringify(forwardedState(controller.current))).not.toContain("my password is");
+});
+
+it("keeps the words being said from the other windows", () => {
+  const said: OverlayInput[] = [
+    { type: "ui/open" }, { type: "live_voice", voice_provider: "qwen", on: true, connected: true, spent_usd: 0, reason: "" },
+    { type: "voice_activity", state: "hearing", text: "my password is", resumes: false }];
+  const forwarded = forwardedState(said.reduce(reduce, initialState()));
+  expect(JSON.stringify(forwarded)).not.toContain("my password is");
+  expect(forwarded.liveVoice.on).toBe(true);
 });
 
 it("keeps a past request put back in the box through a closed bar, and does not dictate over it", () => {

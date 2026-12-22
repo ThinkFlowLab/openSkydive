@@ -5,6 +5,8 @@
 {"dir":"event","type":"confirm","task":"t1","id":"c1","question":"Send this reply to Mara?","allow":"Send"}
 {"dir":"event","type":"confirm","task":"t1","id":"c2","question":"Click in Board, again and again, a block of about 40x40 px of colour #2f6bff wherever one shows inside the area outlined in the picture; up to 20 clicks within 30 s.","allow":"Allow","preview":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAAE0lEQVR4nGPUz/7PAANMcBY6BwA66QGfSfzMgAAAAABJRU5ErkJggg==","screen_text":["Score 12"],"target":"the lit cell"}
 {"dir":"event","type":"paused","task":"t1","reason":"You are using the window the agent needs","resumable":true}
+{"dir":"event","type":"paused","task":"t1","reason":"Holding…","resumable":true}
+{"dir":"event","type":"paused","task":"t1","reason":"Paused by voice","resumable":true}
 {"dir":"event","type":"resumed","task":"t1"}
 {"dir":"event","type":"keys","task":"t1","active":true}
 {"dir":"event","type":"pointer","task":"t1","active":true}
@@ -56,6 +58,7 @@
 {"dir":"event","type":"voice_cut"}
 {"dir":"event","type":"voice_ready"}
 {"dir":"event","type":"voice_listening"}
+{"dir":"event","type":"voice_activity","state":"hearing","text":"open the calc","resumes":false}
 {"dir":"command","type":"set_live_voice","on":true,"voice_provider":"qwen"}
 {"dir":"event","type":"live_voice","on":true,"connected":false,"spent_usd":0.0,"reason":"","voice_provider":"qwen"}
 {"dir":"command","type":"set_live_voice","on":true,"voice_provider":"qwen","voice_screen":true,"voice_screen_idle":true}

@@ -25,6 +25,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from openskydive_bridge import screen_stream as ss  # noqa: E402
 
 PAGE = 16384
+WORD = struct.Struct("<Q")
 
 
 def fail(code, kind, message):
@@ -38,6 +39,13 @@ def unlink(name):
         _posixshmem.shm_unlink(name)
     except FileNotFoundError:  # the reader unlinks it as soon as it has mapped it
         pass
+
+
+# ponytail: the lock is never odd while a record changes, as the helper's is: a paused Python writer would leave it odd
+# for longer than the reader tries again. Two parts of two records can still meet, but never a zero.
+def store(mm, at, record, *fields):
+    """A whole record in one copy: ``pack_into`` zeroes its place first, and a reader in another process sees that."""
+    mm[at:at + record.size] = record.pack(*fields)
 
 
 def main():
@@ -103,7 +111,7 @@ def main():
     def set_window(n, wseq=[0]):
         x, y, ww, wh, state = place(n)
         wseq[0] += 2
-        ss._WINDOW.pack_into(mm, ss._WINDOW_AT, wseq[0], x, y, ww, wh, state, time.monotonic_ns())
+        store(mm, ss._WINDOW_AT, ss._WINDOW, wseq[0], x, y, ww, wh, state, time.monotonic_ns())
         return x, y, ww, wh, state
 
     if window_id:
@@ -131,7 +139,7 @@ def main():
             return
         front[0] += 2
         t = time.clock_gettime_ns(getattr(time, "CLOCK_UPTIME_RAW", time.CLOCK_MONOTONIC))
-        ss._FRONT.pack_into(mm, ss._FRONT_AT, front[0], a.front_pid, t, 1 if a.front_is_own else 0)
+        store(mm, ss._FRONT_AT, ss._FRONT, front[0], a.front_pid, t, 1 if a.front_is_own else 0)
 
     front_now()
 
@@ -145,7 +153,7 @@ def main():
         cover[0] += 2
         cover[1] += 1
         t = time.clock_gettime_ns(getattr(time, "CLOCK_UPTIME_RAW", time.CLOCK_MONOTONIC))
-        ss._COVER.pack_into(mm, ss._COVER_AT, cover[0], state, t, count, 900 if count else 0, 901 if count else 0)
+        store(mm, ss._COVER_AT, ss._COVER, cover[0], state, t, count, 900 if count else 0, 901 if count else 0)
 
     cover_now()
 
@@ -153,7 +161,7 @@ def main():
         confirm[1] += is_idle
         confirm[0] += 2
         t = time.clock_gettime_ns(getattr(time, "CLOCK_UPTIME_RAW", time.CLOCK_MONOTONIC))
-        ss._CONFIRM.pack_into(mm, ss._CONFIRM_AT, confirm[0], 0 if confirm[2] else seq, t, confirm[1])
+        store(mm, ss._CONFIRM_AT, ss._CONFIRM, confirm[0], 0 if confirm[2] else seq, t, confirm[1])
 
     while a.no_frames:  # ready, but no callback ever comes
         time.sleep(0.05)
@@ -177,15 +185,15 @@ def main():
         slot = (seq - 1) % a.slots
         meta = ss.SLOT_TABLE + slot * ss.SLOT_META
         gen = struct.unpack_from("<Q", mm, meta)[0]
-        struct.pack_into("<Q", mm, meta, gen + 1)
+        store(mm, meta, WORD, gen + 1)
         start = PAGE + slot * stride
         mm[start:start + w * h * 4] = bytes((seq & 0xFF, (seq >> 8) & 0xFF, 0x7F, 0xFF)) * (w * h)
         win = set_window(seq) if window_id else (0.0, 0.0, 0.0, 0.0, 0)
         t = time.clock_gettime_ns(getattr(time, "CLOCK_UPTIME_RAW", time.CLOCK_MONOTONIC))
-        ss._SLOT.pack_into(mm, meta, gen + 1, seq, t, t, t, t, *win)
-        struct.pack_into("<Q", mm, meta, gen + 2)
-        struct.pack_into("<Q", mm, ss._SEEN, seq)
-        struct.pack_into("<Q", mm, ss._LATEST, seq)
+        store(mm, meta, ss._SLOT, gen + 1, seq, t, t, t, t, *win)
+        store(mm, meta, WORD, gen + 2)
+        store(mm, ss._SEEN, WORD, seq)
+        store(mm, ss._LATEST, WORD, seq)
         confirmed(0)
         try:
             os.write(1, struct.pack("<Q", seq))
