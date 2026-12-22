@@ -14,6 +14,8 @@
     {"said": "那个不要了", "state": "running, one queued", "intent": {"kind": "cancel_queued", "evidence": "那个不要了", "complete": true}},
     {"said": "现在做到哪了？", "state": "running", "intent": {"kind": "question", "evidence": "现在做到哪了", "complete": true}},
     {"said": "点那个", "state": "running", "intent": {"kind": "change", "evidence": "点那个", "complete": true, "needs_which": true}},
+    {"said": "click it", "state": "idle", "intent": {"kind": "request", "evidence": "click it", "complete": true, "needs_which": true}},
+    {"said": "press that button", "state": "idle", "intent": {"kind": "request", "evidence": "press that button", "complete": true, "needs_which": true}},
     {"said": "嗯", "state": "running", "intent": {"kind": "ack", "evidence": "嗯", "complete": true}},
     {"said": "帮我把备忘录", "state": "idle", "intent": {"kind": "request", "evidence": "帮我把备忘录", "complete": false}}
   ]

@@ -41,7 +41,8 @@ INTENT_TOOL: dict = {
         "answer allow or deny), stop (end or cancel the task), pause, resume (go on after a pause), cancel_queued "
         "(drop the request waiting to start), question (asks you something), chat, ack (a backchannel such as "
         "\"嗯\", \"ok\"), unclear. evidence: the user's own words this rests on, quoted exactly as said. complete: "
-        "false when the user stopped mid-sentence. needs_which: true when it does not say what it acts on."),
+        "false when the user stopped mid-sentence. needs_which: true when it does not name the thing it acts on, "
+        "only points at it (\"click it\", \"open it\", \"press that button\", \"点那个\")."),
     "parameters": {"type": "object", "properties": {
         "kind": {"type": "string", "enum": list(KINDS)},
         "answer": {"type": "string", "enum": ["allow", "deny"]},
@@ -59,6 +60,8 @@ _AS_LEGACY = {"request": START_TASK, "change": STEER, "stop": STOP, "pause": PAU
 def as_legacy(args: dict) -> tuple[str, dict] | None:
     """(tool name, args) of an ``intent`` call in the tools before it, or None for a kind that asks for nothing."""
     name = _AS_LEGACY.get(str(args.get("kind")))
+    if name is None and args.get("needs_which") and args.get("kind") == "unclear":
+        name = START_TASK  # "click it" (live GPT Realtime, 2026-12-22): asked which one, like a vague request
     if name is None:
         return None
     evidence = str(args.get("evidence") or "")

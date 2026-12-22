@@ -149,6 +149,7 @@ FOLLOWS_ZH = "接着上一个任务（{before}）：{now}"
 FOLLOWS_EN = 'After the last task ("{before}"): {now}'
 LOST_ZH = "没有转交：你说话时任务结束了。请再说一遍"
 LOST_EN = "not passed on: the task ended while you spoke. Say it again"
+SAY_AGAIN_ZH = "没听清，请再说一遍"  # words with no call and nothing said back, no task running (Windows test, 12-22)
 SAY_AGAIN = "Didn't catch that request: say it again"  # a request or change with no words heard (``voice_alert``)
 # A sentence begun this soon after the one whose request started the running task is its rest (a breath split it):
 # that task gets the whole sentence (v8.1 test, turns 2 and 3).
@@ -1802,7 +1803,8 @@ class LiveVoice:
         heard = " ".join(turn.heard).strip()
         model_text = str(event.args.get("text") or "").strip() if name in TAKES_TEXT else ""
         ear = turn.intent if event.tool == INTENT else None
-        if ear is not None and not vd.grounded(str(ear.get("evidence") or ""), heard):
+        if ear is not None and not ear.get("needs_which") and not vd.grounded(str(ear.get("evidence") or ""), heard):
+            # (A question back runs nothing, so it needs no grounding: "Klik it." for "Click it", live, 2026-12-22.)
             # The words the ear says it rests on were not said: nothing runs, and a running task stays paused.
             turn.intents.append(name)
             self._mark("live_intent", intent=name, turn=turn.n, done=False, text_len=0, heard_len=len(heard),
@@ -1996,6 +1998,12 @@ class LiveVoice:
             self._say_queue()
             await self._did(turn, CANCEL_NEXT, True, heard, "", kind=kind)
             await self._answer(event, "done")
+        elif action == vd.NOTHING and kind == "unclear" and heard and not h.running():
+            # Words the ear could not place, no task running: never silence (Windows test, 2026-12-22).
+            note = SAY_AGAIN_ZH if _SYLLABLE.search(heard) else SAY_AGAIN
+            await self._did(turn, START_TASK, False, heard, note, kind=kind)
+            self._alert(note)
+            await self._answer(event, f"not done: {note}")
         elif action in (vd.RELEASE, vd.NOTHING):
             turn.handled = True  # nothing to do, or a backchannel: the hold lets go at the end of the sentence
             self._mark("live_intent_kind", kind=kind[:20], turn=turn.n, action=action, why=reason)
@@ -2073,6 +2081,16 @@ class LiveVoice:
         if (not turn.done and heard and PAUSE not in turn.intents and not vd.hold(heard)
                 and (kind in ("unclear", "chat") if turn.intent is not None else not turn.intents)):
             await self._join(turn, heard)  # the rest of a request still in flight, whatever the ear made of it alone
+        if (heard and turn.intent is None and not turn.intents and not turn.called and not turn.reply_bytes
+                and not turn.handled and not turn.joined and turn.task_epoch == self._task_epoch
+                and not self._hands.running()):
+            # The ear made no call and said nothing aloud (it may have answered in text, which is never played):
+            # never silence for words the user said. Any ear; a running task is paused by the default instead.
+            note = SAY_AGAIN_ZH if _SYLLABLE.search(heard) else SAY_AGAIN
+            self._mark("live_no_call", turn=turn.n)
+            self._emit(Event("voice_intent", {"intent": START_TASK, "text": "", "heard": heard, "done": False,
+                                              "note": note}))
+            self._alert(note)
         if (turn.local_words and heard and turn.task_epoch == self._task_epoch and self._hands.running()
                 and vd.syllables(turn.local_words) >= vd.syllables(heard) + 2):
             # The cloud transcript lost words this machine heard ("禁止继续，改成500" as "禁止继续"): what was lost may
