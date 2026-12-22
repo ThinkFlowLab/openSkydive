@@ -173,7 +173,8 @@ BRAIN_PROMPT = (
     "5. When the task picks some items of a list (unread ones, red ones, those over 100), decide for each item from "
     "what the picture shows (bold text, a dot, a colour, a number) and act only on those that match. A screen may "
     "have none; then scroll on.\n"
-    "6. A toggle (a checkbox, a star) changes on every click: before clicking it again, check the picture.\n"
+    "6. A toggle (a checkbox, a star) changes on every click: before clicking it again, check the picture. When one "
+    "control picks exactly the items the task needs, such as Select all, use it, not each item.\n"
     "7. A [STEERING] message updates the task. Apply changes in order, keeping all requirements the user "
     "did not change. If the user changes a colour, for example, still draw and save if requested. "
     "Continue from the latest result and picture without repeating completed steps.\n"
@@ -281,6 +282,11 @@ RESET_DROPPED = ("Not run: the driver was reset after this action was planned (a
                  "long), and it numbers the elements anew: a number from before now names another element. A new "
                  "whole look follows; decide from it.")
 REACT_MOST = 2  # relooks in a row the brain makes for a reset, before an action of the model's goes through
+# A page that draws a control anew (a list after each tick) retires the number it had, and the driver refuses that number.
+_RETIRED = re.compile(r"^ComputerUseError: [^\n]*(?:element reference expired|the original reference was retired|"
+                      r"element reference was not observed)", re.M)
+REDRAWN = ("The app drew that control anew, so its number is gone. This look is new: find the control in it, check what is "
+           "already done, and go on with its numbers.")
 RENUMBERED = ("The driver was reset (a pause, a stop or a call that ran too long) and numbers every element anew. "
               "This look is whole and new: use only its numbers, none from before.")
 
@@ -1130,6 +1136,7 @@ class LiveBrain:
         self.plan: Callable[[], None] | None = None
         self._app_now: int | None = None  # the app of the latest call made that names one
         self._renumbered: set[str] = set()  # the whole looks made after a reset
+        self._redrawn: set[str] = set()  # the looks made after an app drew a control anew
         # app -> its latest whole tree as the model read it in this driver session: a new connection starts from a
         # record and the last picture, with no numbered tree unless the record's last read had one.
         self._trees: dict[int, str] = {}
@@ -1324,12 +1331,21 @@ class LiveBrain:
         said = texts[last]
         if went_through(said):
             self._reacted = 0
-        if RENUMBERED_SAID not in said and not said.lstrip().startswith(STALE_IDS):
+        redrawn = _RETIRED.search(said) is not None
+        if not redrawn and RENUMBERED_SAID not in said and not said.lstrip().startswith(STALE_IDS):
             return None
         if self._reacted >= REACT_MOST:
             return None  # the model hears it and decides: no relooks in a loop
         self._reacted += 1
-        return self._after_reset(self._acting.get(last, self._app_now))
+        app = self._acting.get(last, self._app_now)
+        if redrawn and app is not None:
+            for call in self._queue:
+                self._unrun.update(dict.fromkeys(self._members.get(call["id"], [call["id"]]), DROPPED))
+            look = self._own_call("look", {"app": app})
+            self._redrawn.add(look["id"])
+            self._queue, self._handed = [], look["id"]
+            return look
+        return self._after_reset(app)
 
     def _after_reset(self, app: int | None) -> dict | None:
         """The driver session changed: no call of the reply planned before it runs (their numbers name other elements
@@ -1905,6 +1921,7 @@ class LiveBrain:
             self._answered.add(parent)
         elif call_id in self._own:  # no call of the model's to answer: said as the start's reads
             await self._wire.text((RENUMBERED + "\n" if call_id in self._renumbered else "")
+                                  + (REDRAWN + "\n" if call_id in self._redrawn else "")
                                   + GIVEN[name].format(app=app) + "\n" + (slim(text) or "(no output)") + _other_windows(text)
                                   + (self._no_list() if name == "apps" else ""))
         elif quiet and went_through(text) and not _TREE_WHOLE.search(text):

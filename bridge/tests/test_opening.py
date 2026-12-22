@@ -6,6 +6,8 @@ import pytest
 
 from openskydive_bridge.early_speech import SPEAKING, STARTED
 
+from openskydive_bridge.live_brain import REDRAWN, GaveUp
+
 from .jiuwen_stand_ins import Connection, ScriptedModel, text_reply, tool_reply
 from .test_early_start import agent_with, needs_computer_use  # noqa: F401 - a fixture
 from .test_jiuwen_agent import _allow, _messages, _until
@@ -224,3 +226,35 @@ def test_words_like_add_mean_nothing_special_outside_a_calculator():
     args = {"title": "Add the second row", "element": 4}
     assert _as_titled(args, "4 checkbox Row 2\n11 button Add") == args
     assert _as_titled(args, KEYPAD) == args  # a sentence, not a key
+
+
+# ---- a page that draws its controls anew ----------------------------------------------------------
+EXPIRED = "ComputerUseError: click [Window 0 / Element 249 / native request]: element reference expired; read its window again"
+RETIRED = ("Action [dispatched]: #1 Window 0 / Element 249 / click.\nComputerUseError: click [Window 0 / Element 258 / native "
+           "request]: element identity boundary changed: element role=AXCheckBox AX status -25202; the original reference was retired")
+
+
+@pytest.mark.parametrize("error", [EXPIRED, RETIRED])
+def test_a_control_the_app_drew_anew_is_looked_for_with_no_model_call(error):
+    b = gemini([[act(1, "steps", app=1, actions=[{"do": "click", "element": n, "title": f"Tick {n}"} for n in (249, 258)])],
+                [act(2, "click", app=1, element=322, title="Tick the second")]])
+    history = [SYSTEM, {"role": "user", "content": preamble_act() + "Tick both rows"}]
+    first = hear(b, history).calls[0]
+    history += result(first["id"], error)
+    look = hear(b, history).calls[0]
+    assert b.calls == 1 and look["name"] == "computer_use" and "full=True" in look["args"]["code"]
+    history += result(look["id"], "Window 0\nTree: full\n322 checkbox second", png(9, 9))
+    assert "element(322)" in hear(b, history).calls[0]["args"]["code"] and b.calls == 2
+    assert any(REDRAWN in s[1] and "322 checkbox second" in s[1] for s in sent() if s[0] == "text")
+
+
+def test_a_model_that_keeps_naming_the_old_number_ends_and_does_not_loop():
+    b = gemini([[act(n, "click", app=1, element=249, title="Tick")] for n in range(1, 9)])
+    history = [SYSTEM, {"role": "user", "content": preamble_act() + "Tick the row"}]
+    looks = clicks = 0
+    with pytest.raises(GaveUp):
+        for _ in range(9):
+            code = (call := hear(b, history).calls[0])["args"]["code"]
+            looks, clicks = looks + ("full=True" in code), clicks + ("element(249)" in code)
+            history += result(call["id"], "Window 0\nTree: full\n249 checkbox x" if "full=True" in code else EXPIRED)
+    assert (looks, clicks) == (1, 1)
