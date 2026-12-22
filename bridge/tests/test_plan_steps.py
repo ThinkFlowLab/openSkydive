@@ -529,10 +529,10 @@ def test_the_prompt_says_before_any_call_that_code_clicking_one_target_twice_is_
     assert REPEAT_EXAMPLE in PROMPT_SECTION
     assert check(REPEAT_EXAMPLE) is not None  # the example is what the rule refuses
     assert re.search(r"not run", PROMPT_SECTION[PROMPT_SECTION.index(REPEAT_EXAMPLE) - 400:])
-    # What the prompt sends there instead runs: run_plan takes the same key twice.
-    from openskydive_bridge.plan_steps import read_plan
-    twice = read_plan(plan(step(element=93, label="7"), step(element=93, label="7")), CALC)
-    assert [s.element for s in twice.steps] == [93, 93] and not twice.cut
+    # What the prompt says to write instead runs.
+    from openskydive_bridge.plan_steps import REPEAT_INSTEAD
+    assert 'app.type_text("11")' in PROMPT_SECTION and 'app.read(view="tree")' in PROMPT_SECTION
+    assert all(check(code) is None for code in REPEAT_INSTEAD)
 
 
 def test_the_prompt_asks_for_the_read_the_next_step_needs_at_the_end_of_the_call_that_acts():
