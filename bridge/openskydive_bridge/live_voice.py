@@ -93,7 +93,7 @@ from .redact import Redactor
 from .request_language import LATIN, language_of
 from .speech_detect import BLOCK_BYTES, BLOCK_MS, FloorDetector, _rms
 from . import voice_decide as vd
-from .voice_numbers import heard_once, in_digits, is_yes, needs_checking, read_back, request_conflicts
+from .voice_numbers import heard_once, in_digits, is_yes, needs_checking, numbers_conflict, read_back
 from .voice_overlap import Overlap, faint_audio, possible_ack
 
 log = logging.getLogger(__name__)
@@ -2060,7 +2060,7 @@ class LiveVoice:
                 self._alert(f"{STOPPED_AFTER}: \u201c{heard}\u201d")
             elif name in TAKES_TEXT and turn.faint:
                 done, note, submit = False, NOT_CAUGHT, False
-            elif name in TAKES_TEXT and heard and request_conflicts(turn.local_words, heard, model_text):
+            elif name in TAKES_TEXT and heard and self._numbers_differ(turn, heard, model_text, quoted=ear is not None):
                 done, note, submit = False, NUMBERS_ZH if _SYLLABLE.search(heard) else NUMBERS_EN, False
                 self._alert(note)
                 if self._hands.running():
@@ -2137,6 +2137,12 @@ class LiveVoice:
         elif question is not None:
             self._ask_which(turn, heard, question)
         return question, CLARIFY
+
+    @staticmethod
+    def _numbers_differ(turn: _Turn, heard: str, model_text: str, quoted: bool) -> bool:
+        """Whether the hearings of a request differ in a number. The ear's quote is no hearing of its own: it is part of the
+        transcript (``vd.grounded``), and may leave out some of the numbers."""
+        return numbers_conflict(*map(in_digits, (turn.local_words, heard, "" if quoted else model_text)))
 
     def _check_number(self, turn: _Turn, name: str, words: str, heard: str) -> bool:
         """A long number that was heard once: whether it is asked about. Muted, it is shown and the request goes on."""

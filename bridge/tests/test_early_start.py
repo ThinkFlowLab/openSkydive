@@ -221,16 +221,33 @@ async def test_the_task_starts_on_the_first_words_and_the_agent_hears_the_rest()
     await app.session.close()
 
 
-async def test_a_corrected_number_reaches_the_task_though_the_voice_model_passes_only_the_last_one_on():
-    """Live, 2026-12-22: the request was refused as "the numbers don't match", and the task was dropped."""
+def quoted(evidence):
+    return LiveEvent("call", call_id="c1", name="intent", args={"kind": "request", "evidence": evidence})
+
+
+SUM = "Open Calculator, and add 129312 plus 1231, no, 1232."
+
+
+@pytest.mark.parametrize("evidence", [SUM, "add 129312 plus 1231", "1231, no, 1232"])
+async def test_a_request_quoted_in_part_goes_on_whichever_of_its_numbers_the_quote_has(evidence):
+    """Live, 2026-12-22: a sentence with a corrected number was refused as "the numbers don't match"."""
     app = await early_app()
     await app.say("Open Calculator and", "Open Calculator and add")
     await app.finish("Open Calculator and add 129312 plus 1231 no 1232")
-    said = "Open Calculator, and add 129312 plus 1231, no, 1232."
-    await app.backend.says(LiveEvent("heard", text=said), call("start_task", text="Open Calculator and add 129312 plus 1232."),
+    await app.backend.says(LiveEvent("heard", text=SUM), quoted(evidence), LiveEvent("turn_done"))
+    await asyncio.sleep(0.02)
+    assert app.session._agent.steered[-1].endswith(SUM) and app.session._running()
+    await app.session.close()
+
+
+async def test_two_hearings_with_different_numbers_still_refuse_a_quoted_request():
+    app = await early_app()
+    await app.say("Open Calculator and", "Open Calculator and add")
+    await app.finish("Open Calculator and add 129312 plus 1231")
+    await app.backend.says(LiveEvent("heard", text="Open Calculator, and add 129321 plus 1231."), quoted("add 129321 plus 1231"),
                            LiveEvent("turn_done"))
     await asyncio.sleep(0.02)
-    assert app.session._agent.steered[-1].endswith(said) and app.session._running()
+    assert app.session._agent.steered == [] and not app.session._running()
     await app.session.close()
 
 

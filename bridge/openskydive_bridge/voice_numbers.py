@@ -138,31 +138,6 @@ def in_digits(text: str, more_to_come: bool = False) -> str:
     return _RUN.sub(digits, text)
 
 
-# All that may stand between a number and the one that takes its place: "1231, no, 1232".
-_TAKEN_BACK = re.compile(r"(?:[\W_]|元|块|\b(?:no|sorry|wait|actually|rather|oops|i mean|make (?:it|that))\b|不对|不是|不|错了|应该是|我是说)+")
-_SAYS_NO = re.compile(r"[^\W_]")
-
-
-def _without_taken_back(text: str) -> str:
-    """The text without each number that the person replaced with the next one."""
-    text = _plain(text)
-    numbers = _numbers(text)
-    for number, following in reversed(list(zip(numbers, numbers[1:]))):
-        between = text[number.end():following.start()]
-        if _TAKEN_BACK.fullmatch(between) and _SAYS_NO.search(between.replace("元", "").replace("块", "")):
-            text = text[:number.start()] + text[following.start():]
-    return text
-
-
-def request_conflicts(local: str, heard: str, model: str) -> bool:
-    """Whether the numbers of a request differ between this computer's recognizer, the transcript and the model's words.
-    The model may leave out a number that the person took back: what is passed on is what the person said."""
-    texts = [in_digits(text) for text in (local, heard, model)]
-    if not numbers_conflict(*texts):
-        return False
-    return numbers_conflict(*texts[:2]) or numbers_conflict(*map(_without_taken_back, texts))
-
-
 # ---- comparing what two recognizers wrote ----
 _UNITS = {word: n for n, word in enumerate(
     "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen "

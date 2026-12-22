@@ -2,7 +2,7 @@
 
 import pytest
 
-from openskydive_bridge.voice_numbers import numbers_conflict, request_conflicts
+from openskydive_bridge.voice_numbers import numbers_conflict
 
 
 @pytest.mark.parametrize("texts", [
@@ -36,31 +36,3 @@ def test_conflicting_values(texts):
 ])
 def test_equivalent_or_not_sensitive(texts):
     assert not numbers_conflict(*texts)
-
-
-LOCAL = ("OPEN CALCULATOR AND CALCULATE ONE HUNDRED TWENTY NINE THOUSAND THREE HUNDRED TWELVE PLUS ONE THOUSAND TWO HUNDRED "
-         "THIRTY ONE NO ONE THOUSAND TWO HUNDRED THIRTY TWO")
-SAID = "Open Calculator, and calculate 129312 plus 1231, no, 1232."
-
-
-@pytest.mark.parametrize(("local", "heard", "model"), [
-    (LOCAL, SAID, SAID),
-    (LOCAL, SAID, "Open Calculator and calculate 129312 plus 1232."),  # live, 2026-12-22: refused in every run
-    ("", "Pay $250, sorry, I mean $300 to Anna", "Pay $300 to Anna"),
-    ("", "转账5000，不对，6000元", "转账6000元"),
-    ("", "Set it to 100, no, 200, no, 300", "Set it to 300"),
-])
-def test_a_number_that_the_person_took_back_may_be_missing_from_the_model_s_words(local, heard, model):
-    assert not request_conflicts(local, heard, model)
-
-
-@pytest.mark.parametrize(("local", "heard", "model"), [
-    (LOCAL, SAID, "Open Calculator and calculate 129312 plus 1231."),  # the number that was taken back
-    (LOCAL, SAID, "Open Calculator and calculate 1232."),  # one that was not
-    (LOCAL, SAID, "Open Calculator and calculate 129312 plus 1233."),
-    (LOCAL, SAID.replace("1232", "1222"), "Open Calculator and calculate 129312 plus 1222."),  # the two hearings differ
-    ("", "Pay $250 and $300", "Pay $300"),
-    ("", "Pay $250, not $300", "Pay $300"),  # here the second number is the one taken back
-])
-def test_any_other_difference_is_still_a_conflict(local, heard, model):
-    assert request_conflicts(local, heard, model)
