@@ -308,9 +308,14 @@ def _short(error: BaseException) -> str:
     return " ".join(str(error).split())[:200]
 
 
+def preload_asked(env: Mapping[str, str]) -> bool:
+    """Whether the local model is to load with the agent; off unless the variable says 1."""
+    return (env.get(PRELOAD) or "").strip() == "1"
+
+
 def preload(env: Mapping[str, str], backend: Backend) -> threading.Thread | None:
     """With ``OPENSKYDIVE_LOCATE_PRELOAD=1``, start loading the model in the background now."""
-    if (env.get(PRELOAD) or "").strip() != "1" or not isinstance(backend, OnFirstUse):
+    if not preload_asked(env) or not isinstance(backend, OnFirstUse):
         return None
 
     def load() -> None:

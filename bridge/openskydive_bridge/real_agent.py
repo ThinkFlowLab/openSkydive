@@ -49,7 +49,7 @@ async def _refuse(title: str, code: str, **options: Any) -> str | None:
 
 
 class RealAgent:
-    """Builds the agent on first use and keeps it for the life of the bridge."""
+    """Builds the agent once, at ``warm`` or on first use, and keeps it for the life of the bridge."""
 
     # The texts of the id ledger (id_ledger.py), which every brain's calls go through here.
     STALE_IDS = STALE_IDS
@@ -144,10 +144,15 @@ class RealAgent:
         """
         if self._agent is not None:
             return self._agent
-        if self._building is None:
+        self.warm()
+        return await asyncio.shield(self._building)
+
+    def warm(self) -> None:
+        """Start the build now unless an agent is built or being built. It looks at nothing on screen and acts on
+        nothing. A build that fails is tried again by the next run."""
+        if self._agent is None and self._building is None:
             self._building = asyncio.ensure_future(asyncio.to_thread(self._build))
             self._building.add_done_callback(self._build_ended)
-        return await asyncio.shield(self._building)
 
     def _build_ended(self, building: asyncio.Future) -> None:
         self._building = None

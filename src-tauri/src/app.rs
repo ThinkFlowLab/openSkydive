@@ -174,6 +174,13 @@ fn bridge_invocation(app: &AppHandle) -> Invocation {
     invocation
 }
 
+/// Starts the bridge ahead of the first command, off the main thread: finding the key may ask the login shell.
+// ponytail: after a settings change during a task, the new bridge starts with the next command, not at the task's end
+fn start_bridge(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || app.state::<Core>().agent.start());
+}
+
 fn window(app: &AppHandle, label: &str) -> Option<WebviewWindow> {
     app.get_webview_window(label)
 }
@@ -681,6 +688,7 @@ fn save_settings(app: AppHandle, core: tauri::State<'_, Core>, settings: Setting
     }
     if before.restarts_bridge(&settings) {
         core.agent.restart();
+        start_bridge(&app);
     }
     if before.appearance != settings.appearance {
         show_mascot(&app, settings.appearance == Appearance::Mascot);
@@ -803,9 +811,10 @@ async fn brain_status() -> crate::brain::Status {
 }
 
 #[tauri::command]
-fn store_key(core: tauri::State<'_, Core>, variable: String, key: String) -> Result<(), String> {
+fn store_key(app: AppHandle, core: tauri::State<'_, Core>, variable: String, key: String) -> Result<(), String> {
     keys::store_key(&SystemVault, &variable, &key)?;
     core.agent.restart();
+    start_bridge(&app);
     Ok(())
 }
 
@@ -1681,6 +1690,7 @@ pub fn run() {
             let watcher = handle.clone();
             std::thread::spawn(move || watch_updates(watcher, nudges));
             show_mascot(&handle, settings.appearance == Appearance::Mascot);
+            start_bridge(&handle);
             if !demo_from_env() {
                 // The check starts the helper and may ask the login shell for the key: off the main thread.
                 let checking = handle.clone();
