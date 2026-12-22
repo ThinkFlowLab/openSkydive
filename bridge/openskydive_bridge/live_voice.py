@@ -1102,8 +1102,7 @@ class LiveVoice:
         self._hands.release_soft_hold()  # the hold kept while the user spoke, whichever sentence took it
         epoch = self._on_epoch
         await self._close()
-        if unfinished is not None:
-            await self._drop_early(unfinished)
+        await self._drop_early(unfinished)
         if connection is not None and connection is not asyncio.current_task():
             await asyncio.gather(connection, return_exceptions=True)
         if epoch == self._on_epoch:
@@ -1487,15 +1486,16 @@ class LiveVoice:
             self._mark("live_early_start", turn=turn.n, words_len=len(words))
             self._request(words, words, True, early=True)
 
-    def _to_early_task(self, turn: _Turn | None, name: str) -> str:
+    def _to_early_task(self, turn: _Turn | None, name: str, dropped: str) -> str:
         """A request whose first words started the task that runs is that task's: it gets the whole sentence."""
         started = turn is not None and turn.early and turn.task_epoch == self._task_epoch and self._hands.running()
-        return STEER if started and name == START_TASK else name
+        return STEER if started and name == START_TASK and not dropped else name
 
-    async def _drop_early(self, turn: _Turn) -> None:
+    async def _drop_early(self, turn: _Turn | None) -> None:
         """Ends the task that a sentence's first words started, unless the task got the whole sentence: it was no request
         after all, or its reply is lost, and nobody would tell the task that the sentence is over."""
-        if turn.early and turn.task_epoch == self._task_epoch and STEER not in turn.done and self._hands.running():
+        mine = turn is not None and turn.early and turn.task_epoch == self._task_epoch
+        if mine and STEER not in turn.done and self._hands.running():
             self._mark("live_early_dropped", turn=turn.n)
             await self._hands.stop()
 
@@ -2062,7 +2062,7 @@ class LiveVoice:
                     why, name = "", START_TASK
         if turn is not None:
             turn.called = True
-        name = name if why else self._to_early_task(turn, name)
+        name = self._to_early_task(turn, name, why)
         if why:
             log.warning("Cloud voice dropped a %s call: %s", name if name in INTENTS else "tool", why)
             self._mark("live_intent_dropped", intent=name if name in INTENTS else "other", why=why)

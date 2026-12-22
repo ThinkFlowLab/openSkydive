@@ -345,12 +345,13 @@ async def test_a_second_request_in_a_later_sentence_is_not_taken_for_the_first()
     await app.say("Open Calculator and add")  # said over a task: nothing starts early
     await app.finish("Open Calculator and add")
     turn = app.live._pending[0]
-    assert app.live._to_early_task(turn, "start_task") == "start_task"
+    assert app.live._to_early_task(turn, "start_task", "") == "start_task"
     turn.early = True
-    assert app.live._to_early_task(turn, "start_task") == "steer" and app.live._to_early_task(turn, "pause") == "pause"
+    assert app.live._to_early_task(turn, "start_task", "") == "steer" and app.live._to_early_task(turn, "pause", "") == "pause"
+    assert app.live._to_early_task(turn, "start_task", "superseded") == "start_task"
     turn.task_epoch -= 1
-    assert app.live._to_early_task(turn, "start_task") == "start_task"
-    assert app.live._to_early_task(None, "start_task") == "start_task"
+    assert app.live._to_early_task(turn, "start_task", "") == "start_task"
+    assert app.live._to_early_task(None, "start_task", "") == "start_task"
     await app.session.close()
 
 
