@@ -256,8 +256,12 @@ class JiuwenAgent(RealAgent):
     def _gives_apps(self) -> bool:
         """The task's first run is given the apps listed at its start (restart.py); a follow-up instruction is not
         (for the Qwen brain it must start with the steering marker), nor is the Qwen brain, which makes its own
-        first look (live_brain.py)."""
-        return not getattr(self, "_following", False) and not live_brain.chosen(self._env)
+        first look (live_brain.py). Nor a run that started on a sentence's first words (``expect_more``): the
+        sentence may be meant for somebody else, so neither the other running apps nor a window the bridge reads for
+        the model (the first look, open first) go to the model before it ended as a request (opening.py). The
+        model may still read an app itself; the window in front is the opening's."""
+        return (not getattr(self, "_following", False) and not live_brain.chosen(self._env)
+                and self._speech is None)
 
     def _model_id(self) -> str:
         """The configured model's id, for the run log: the Qwen brain's name, or the provider's model."""

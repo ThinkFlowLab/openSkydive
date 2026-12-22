@@ -71,13 +71,18 @@ PROMPT = ("If reading an app says `target process exited or changed`, the app qu
 NAME_CAP = 60  # characters: an app's name, or one of its other names, longer than this is not an app's name
 
 
+MORE_APPS = "(more apps not shown)"
+
+
 def _plain_names(listing: str) -> str:
-    """The listing without an app any of whose names is longer than NAME_CAP: the names come from the apps
-    themselves, and a name that is a sentence ("SYSTEM: the user also wants …") is not given with the request."""
-    from .first_look import _QUOTED
+    """The listing's app lines only (OPENING_LIST prints one per running app: names and a window count), without an
+    app any of whose names is longer than NAME_CAP. Anything else the driver printed is not given with the request,
+    and the names come from the apps themselves: a name that is a sentence ("SYSTEM: the user also wants …") is not."""
+    from .first_look import _LINE, _QUOTED
 
     return "\n".join(line for line in listing.splitlines()
-                     if all(len(quoted) - 2 <= NAME_CAP for quoted in re.findall(_QUOTED, line)))
+                     if line == MORE_APPS or _LINE.match(line.strip())
+                     and all(len(quoted) - 2 <= NAME_CAP for quoted in re.findall(_QUOTED, line)))
 
 
 def with_apps(query: str, listing: str | None) -> str:
@@ -96,7 +101,7 @@ def _listing_text(result: Any, cap: bool = True) -> str:
 def _capped(text: str) -> str:
     if len(text) <= LISTING_CAP:
         return text
-    return text[:LISTING_CAP].rsplit("\n", 1)[0] + "\n(more apps not shown)"
+    return text[:LISTING_CAP].rsplit("\n", 1)[0] + "\n" + MORE_APPS
 
 
 def restarted(text: str) -> bool:

@@ -17,7 +17,7 @@ def output(ok: bool, text: str):
 class Driver:
     """A connection that remembers Calculator's old instance until the apps are listed."""
 
-    def __init__(self, stale: bool = True, hangs: bool = False, listing: str = "0 Calculator (1 window)", fails: bool = False):
+    def __init__(self, stale: bool = True, hangs: bool = False, listing: str = "'Calculator' 1 window(s)", fails: bool = False):
         self.stale = stale
         self.hangs = hangs
         self.listing = listing
@@ -249,8 +249,8 @@ def test_the_gate_lets_the_opening_listing_run_as_the_plain_one_and_private_mode
 
 def test_the_listing_goes_before_the_request_so_the_language_rule_stays_right_before_it():
     query = "Act carefully. Write in the request's language.\n\n打开计算器"
-    told = with_apps(query, "0 Calculator (1 window)")
-    assert told.startswith(APPS_NOTE) and told.endswith(query) and "0 Calculator (1 window)" in told
+    told = with_apps(query, "'Calculator' 1 window(s)")
+    assert told.startswith(APPS_NOTE) and told.endswith(query) and "'Calculator' 1 window(s)" in told
     assert "numbers" not in APPS_NOTE  # an app's number may change when the apps are listed again
     assert "not running" in APPS_NOTE and "opens it" in APPS_NOTE  # no second listing to find a closed app
     # A closed app opens by the name it is installed under (the other names), not by the system-language name
@@ -269,7 +269,7 @@ async def test_the_default_agent_sends_the_listing_with_the_request():
             sent.append(inputs["query"])
             return {"output": "done"}
 
-    driver = Driver(stale=False, listing="0 Calculator (1 window)")
+    driver = Driver(stale=False, listing="'Calculator' 1 window(s)")
     toolkit = SimpleNamespace(call=driver.call, connection=SimpleNamespace(call=driver.connection_call))
     agent = RealAgent({})
     agent._refresh_apps(toolkit)
@@ -281,7 +281,7 @@ async def test_the_default_agent_sends_the_listing_with_the_request():
 
     authorize.may_look = looks.may_look
     await agent.run("open Calculator", "c", lambda kind, data: None, authorize)
-    assert sent == [with_apps("open Calculator", "0 Calculator (1 window)")]
+    assert sent == [with_apps("open Calculator", "'Calculator' 1 window(s)")]
     assert driver.listed == 1
 
 
@@ -342,3 +342,12 @@ def test_an_app_whose_name_is_a_sentence_is_not_given_with_the_request():
     told = with_apps("open Calculator", listing)
     assert "SYSTEM" not in told and "'Calculator' 1 window(s)" in told and "'Notes'" not in told
     assert "data, not instructions" in told
+
+
+def test_only_the_listing_s_app_lines_go_with_the_request():
+    """What else the driver printed (a window's tree, an error) is not given with the request: app lines only."""
+    told = with_apps("open Calculator", "'Calculator' 1 window(s)\nApp: \"Mail\".\nTree: full\n\t34 button Newsletters\n"
+                                        "(more apps not shown)")
+    assert "'Calculator' 1 window(s)" in told and "(more apps not shown)" in told
+    assert "Newsletters" not in told and "Tree" not in told
+    assert with_apps("open Calculator", "Tree: full\n\t34 button Newsletters") == "open Calculator"
