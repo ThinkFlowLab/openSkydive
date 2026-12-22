@@ -342,8 +342,10 @@ def run_real_worker(a) -> None:
     scratch = tempfile.mkdtemp(prefix="qa-demo-")
     label = a.agent
     # The bridge's run log (no user content by its design: timings and each local tool's record) goes beside the
-    # results, so each run's watch_and_click endings can be read from it (watch_endings).
-    os.environ["OPENSKYDIVE_RUN_LOGS"] = str(out / "run-logs" / label.replace("+", "-"))
+    # results, so each run's watch_and_click endings can be read from it (watch_endings). OPENSKYDIVE_RUN_LOGS=off
+    # is kept: then no ending is read, and local_floor.py fails its ended check for any run that called the tool.
+    if (os.environ.get("OPENSKYDIVE_RUN_LOGS") or "").strip().lower() not in ("off", "0", "false", "no"):
+        os.environ["OPENSKYDIVE_RUN_LOGS"] = str(out / "run-logs" / label.replace("+", "-"))
     if os.getenv("DEMO_PRIVATE_XVFB") and a.items not in ("calc", "calc-long", "edit"):
         demo_platform.prepare_portal()
     bridge = bt.Bridge(out, label.replace("+", "-"), False, a.confirm)
@@ -410,14 +412,17 @@ def model_check(log: Path, t0: float, t1: float) -> str | None:
 
 
 def run_logs() -> set:
-    folder = os.environ.get("OPENSKYDIVE_RUN_LOGS")
+    folder = (os.environ.get("OPENSKYDIVE_RUN_LOGS") or "").strip()
+    if folder.lower() in ("off", "0", "false", "no"):
+        return set()
     return set(Path(folder).glob("*.jsonl")) if folder and Path(folder).is_dir() else set()
 
 
-def watch_endings(new: set) -> list[str] | None:
-    """The `ended` code of each watch_and_click call in the bridge's run logs written during a run (watch_click._WHY's
-    keys, such as limit_seconds or too_slow), and nothing else of them; None when no run log was written (a bridge
-    without one, or logs off)."""
+def watch_endings(new: set) -> list[dict] | None:
+    """Each watch_and_click call in the bridge's run logs written during a run: its `ended` code (watch_click._WHY's
+    keys, such as limit_seconds or too_slow; "?" when the line has none, as on the bridge's invalid and unsafe paths)
+    and its `clicks` (None when the line has none), and nothing else of it; None when no run log was written (a
+    bridge without one, or OPENSKYDIVE_RUN_LOGS=off)."""
     if not new:
         return None
     ended = []
@@ -428,7 +433,9 @@ def watch_endings(new: set) -> list[str] | None:
             except ValueError:
                 continue
             if isinstance(rec, dict) and rec.get("event") == "watch_and_click":
-                ended.append(str(rec.get("ended") or "?")[:40])
+                clicks = rec.get("clicks")
+                ended.append({"ended": str(rec.get("ended") or "?")[:40],
+                              "clicks": clicks if isinstance(clicks, int) and not isinstance(clicks, bool) else None})
     return ended
 
 

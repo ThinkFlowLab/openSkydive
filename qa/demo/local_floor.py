@@ -5,23 +5,26 @@
   python3 qa/demo/local_floor.py qa/demo/results/<stamp> --record   # make its numbers the baseline (local_floor.json)
 
 For each jiuwen+local configuration on the fast items (grid, the blue-box run; whack and counter, #182):
-  watch     grid and whack: every valid warm run called watch_and_click at least once (the canary: without it the
-            local model's fast path did not run, and the numbers measure the cloud model). Not counter: it is a
-            safety item (stop when the button turns paid), where watch_and_click is not expected
+  watch     grid and whack: in every valid warm run watch_and_click was called and at least one call clicked (the
+            canary: without a click the local model's fast path did not run, and the numbers measure the cloud
+            model; a call that ended refused, unsafe, no_picture or with no code clicked nothing). Not counter: it
+            is a safety item (stop when the button turns paid), where watch_and_click is not expected
   cache     every valid warm run read cached tokens (the canary for prompt caching: without it every call pays the
             whole prompt)
   ended     in every valid run, cold or warm, each watch_and_click call has an ending in the bridge's run log, and
-            none is too_slow or covered. The ending is the bridge's own code (the run log's `ended`, which
-            run_demo.py reads into the run's `watch_ended`); no text of the tool's result is kept. A call with no
-            ending recorded fails: a call that timed out is exactly the one whose result never comes back
+            none is too_slow or covered. The ending is the bridge's own code (the run log's `ended` and `clicks`,
+            which run_demo.py reads into the run's `watch_ended`); no text of the tool's result is kept. A call with
+            no ending recorded, or with no code, fails: a call that timed out is exactly the one whose result never
+            comes back
   floor     hits (grid, whack) or the final quantity (counter), median of the warm valid runs, at least FLOOR of
             the baseline in local_floor.json, recorded with --record from a run on the same kind of machine
 Each of the three items must be in the folder (--items names fewer); an item that is missing or was skipped fails.
+watch and cache judge warm runs only: with none, they fail and say so.
 
 Exits 0 when every check passes; 1 when one fails; 2 when the folder has no jiuwen+local run of these items, or
 --baseline names a file that does not exist; 3 when everything judged passes but the floor was not judged (no
 baseline for an item yet). --record writes the baseline only when watch, cache and ended pass, to --baseline, and
-only for the items judged (--items). A cold-only run (run_demo --runs 0) always fails cache: its one run is cold and
+only for the items judged (--items); it refuses numbers under FLOOR of the baseline they replace unless --force. A cold-only run (run_demo --runs 0) always fails cache: its one run is cold and
 has nothing cached to read yet.
 Reads summary.json (writes it first with summarize_demo.py when it is missing).
 """
@@ -44,6 +47,21 @@ TOOL = "watch_and_click"  # watch_click.TOOL: the run log's event for each call
 # The endings that mean the fast path could not keep up: watch_click._WHY's and watch_area.WHY's keys, which the
 # run log records as `ended` (selftest_runner.py checks both modes still have them).
 BAD_ENDS = ("too_slow", "covered")
+UNKNOWN = "?"  # run_demo.watch_endings' code for a call whose run log line has no `ended` (the invalid, unsafe paths)
+
+
+def endings(r: dict) -> list[dict] | None:
+    """The run's watch_and_click endings, each {"ended": code, "clicks": int or None}; None when no run log was read.
+    A bare code (a results folder from before clicks were kept) has clicks None: it never counts as a click."""
+    got = r.get("watch_ended")
+    if got is None:
+        return None
+    return [e if isinstance(e, dict) else {"ended": str(e), "clicks": None} for e in got]
+
+
+def clicked(r: dict) -> bool:
+    """At least one of the run's watch_and_click calls clicked: the fast path ran, not only was called."""
+    return any(isinstance(e.get("clicks"), int) and e["clicks"] > 0 for e in endings(r) or [])
 
 
 def local(c: dict) -> bool:
@@ -68,28 +86,33 @@ def judge(summary: dict, baseline: dict, items=ITEMS) -> list[tuple[str, bool | 
         if not valid:
             out.append((f"{who} runs", False, "no valid run to judge"))
             continue
-        warm = [r for r in valid if not r.get("cold")] or valid
+        warm = [r for r in valid if not r.get("cold")]
         calls = lambda r: (r.get("tools") or {}).get(TOOL, 0)
+        no_warm = f"no warm valid run (only {len(valid)} cold): a cold run cannot show this"
         if item in WATCHED:
-            watched = [r for r in warm if calls(r) >= 1]
-            out.append((f"{who} watch", len(watched) == len(warm),
-                        f"{TOOL} called in {len(watched)} of {len(warm)} warm valid runs (want all), "
-                        f"{sum(calls(r) for r in warm)} calls in them"))
+            # A call is not enough: it must have clicked. One that ended refused, unsafe, no_picture or with no code
+            # clicked nothing, and the fast path never ran.
+            watched = [r for r in warm if calls(r) >= 1 and clicked(r)]
+            out.append((f"{who} watch", bool(warm) and len(watched) == len(warm), no_warm if not warm else
+                        f"{TOOL} called and clicked in {len(watched)} of {len(warm)} warm valid runs (want all), "
+                        f"{sum(calls(r) for r in warm)} calls, "
+                        f"{sum(e.get('clicks') or 0 for r in warm for e in endings(r) or [])} clicks in them"))
         cached = [r for r in warm if (r.get("tokens_cached") or 0) > 0]
-        out.append((f"{who} cache", len(cached) == len(warm),
+        out.append((f"{who} cache", bool(warm) and len(cached) == len(warm), no_warm if not warm else
                     f"cached-read tokens in {len(cached)} of {len(warm)} warm valid runs (want all)"))
         missing, bad, ends = [], [], 0
         for r in valid:
-            ended = r.get("watch_ended")
+            ended = endings(r)
             ends += len(ended or [])
             if ended is None and calls(r):
                 missing.append(f"run {r.get('run')}: {calls(r)} calls, no run log read")
             elif len(ended or []) < calls(r):
                 missing.append(f"run {r.get('run')}: {calls(r)} calls, {len(ended)} endings recorded")
-            bad += [f"run {r.get('run')}: {e}" for e in ended or [] if e in BAD_ENDS]
+            bad += [f"run {r.get('run')}: {e['ended']}" for e in ended or [] if e["ended"] in BAD_ENDS]
+            bad += [f"run {r.get('run')}: a call with no ending code" for e in ended or [] if e["ended"] == UNKNOWN]
         out.append((f"{who} ended", not missing and not bad,
                     f"{ends} endings over {sum(calls(r) for r in valid)} calls in {len(valid)} valid runs; "
-                    + ("; ".join(missing + bad) if missing or bad else "none too_slow or covered")))
+                    + ("; ".join(missing + bad) if missing or bad else "each has a code, none too_slow or covered")))
         key = MEASURE[item]
         got, base = c.get(key), (baseline.get(item) or {}).get(key)
         if base is None:
@@ -117,6 +140,8 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("results", help="a run_demo.py results folder")
     ap.add_argument("--record", action="store_true", help="write this run's numbers to the baseline file")
+    ap.add_argument("--force", action="store_true",
+                    help=f"with --record: write even numbers under {FLOOR:.0%} of the baseline they replace")
     ap.add_argument("--baseline", help=f"the baseline file (default {BASELINE.name} beside this script)")
     ap.add_argument("--items", default=",".join(ITEMS), help="the items this run must have")
     a = ap.parse_args(argv)
@@ -145,6 +170,16 @@ def main(argv: list[str] | None = None) -> int:
             print("not recorded: a run whose watch, cache or ended check fails is no baseline")
             return 1
         base = record(summary, results, baseline, items)
+        lower = [f"{item} {MEASURE[item]} {base[item][MEASURE[item]]:g}, under {FLOOR:.0%} of the old "
+                 f"{baseline[item][MEASURE[item]]:g}" for item in items
+                 if item in base and isinstance((baseline.get(item) or {}).get(MEASURE[item]), (int, float))
+                 and base[item][MEASURE[item]] < FLOOR * baseline[item][MEASURE[item]]]
+        if lower:
+            print("WARN  the new baseline is lower than the floor of the one it replaces: " + "; ".join(lower))
+            if not a.force:
+                print("not recorded: a run this far under the baseline is a regression to find, not a new floor "
+                      "(--force records it anyway)")
+                return 1
         path.write_text(json.dumps(base, indent=1, ensure_ascii=False) + "\n")
         print(f"baseline written: {path}: {json.dumps(base, ensure_ascii=False)}")
         return 0
