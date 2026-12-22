@@ -4,7 +4,7 @@ import json
 import pytest
 
 from openskydive_bridge.fake_agent import FakeAgent
-from openskydive_bridge.preamble import mode_preamble
+from openskydive_bridge.preamble import with_preamble
 from openskydive_bridge.protocol import Event, parse_command
 from openskydive_bridge.scope import EveryApp, OneApp
 from openskydive_bridge.session import Session
@@ -29,7 +29,7 @@ def command(kind, **fields):
 
 
 def acting(text):
-    return mode_preamble("act") + "\n\n" + text
+    return with_preamble("act", text)
 
 
 def event(kind, **fields):
@@ -331,7 +331,7 @@ async def test_the_model_is_told_how_to_behave_in_a_mode_that_does_not_act(mode)
     await overlay.send("follow_up", task="t1", text="Now email it")
     await overlay.until("done", 2)
     assert [query for query, _ in agent.conversations] == [
-        mode_preamble(mode) + "\n\nExport this report", mode_preamble(mode) + "\n\nNow email it",
+        with_preamble(mode, "Export this report"), with_preamble(mode, "Now email it"),
     ]
 
 
