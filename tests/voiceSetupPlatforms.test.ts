@@ -38,7 +38,7 @@ afterEach(() => {
   clearMocks();
 });
 
-describe.each(["linux", "windows", "mac"])("on %s", (platform) => {
+describe.each(["windows", "mac"])("on %s", (platform) => {
   let asked: string[];
   beforeEach(() => app(platform, (asked = [])));
 
@@ -64,7 +64,33 @@ describe.each(["linux", "windows", "mac"])("on %s", (platform) => {
   });
 });
 
-it.each(["linux", "windows"])("offers dictation in setup on %s where the web view has speech recognition", async (platform) => {
+describe("on linux, where Cloud voice has no audio device yet", () => {
+  let asked: string[];
+  beforeEach(() => app("linux", (asked = [])));
+
+  it("leaves the voice step out of setup", async () => {
+    await open("welcome");
+    await expect.poll(() => asked).toContain("get_settings");
+    await new Promise((done) => setTimeout(done, 50));
+    expect(page()).not.toContain("Choose how you talk");
+    expect(page()).not.toContain("Needs your Gemini key");
+    expect(asked).not.toContain("voice_models");
+  });
+
+  it("offers no Cloud voice setup in the bar's Voice list", async () => {
+    vi.stubGlobal("ResizeObserver", class { observe(): void {} });
+    await open("bar");
+    await expect.poll(() => asked).toContain("bar_listening");
+    await emit("shortcut", "toggle");
+    button("Voice")?.click();
+    await new Promise((done) => setTimeout(done, 50));
+    expect(page()).not.toContain("Needs your Gemini key");
+    expect(page()).not.toContain("Needs local speech models");
+    expect(asked).not.toContain("voice_models");
+  });
+});
+
+it.each(["windows"])("offers dictation in setup on %s where the web view has speech recognition", async (platform) => {
   app(platform, []);
   vi.stubGlobal("webkitSpeechRecognition", class {});
   await open("welcome");
