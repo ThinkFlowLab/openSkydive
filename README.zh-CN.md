@@ -42,7 +42,7 @@ openSkydive 基于 openJiuwen 的 DeepAgent 和 [computer-use](https://github.co
 
 先用 **Demo** 看一遍任务怎样开始、结束和停止。它播放固定的导出流程，无需 API 密钥或桌面权限，不调用模型，也不会真的导出文件。
 
-1. 首次打开时，权限页可点 **Not now**。到密钥页选 **Use Demo instead → Start**。已完成设置的用户可从 **Settings → Models → Use Demo** 进入。Demo 会替换当前模型，建议先记下原模型名，方便切回。
+1. 首次打开时，权限页可点 **Not now**。到模型页选 **Use Demo → Start**。已完成设置的用户可从 **Settings → Models → Use Demo** 进入。Demo 会替换当前模型，建议先记下原模型名，方便切回。
 2. 在 Mac 上按 **⌥ Option + 空格**，在 Windows 或 Linux 上按 **Ctrl + Shift + 空格**。也可以从菜单栏或系统托盘选择 **Open openSkydive**。
 3. 输入任意文字，例如“导出一份报告”，点 **Run**。看到四个步骤完成就说明演示流程已跑通。
 4. 再运行一次，中途连按两次 **Esc**，观察任务是否停止。
@@ -53,7 +53,7 @@ openSkydive 基于 openJiuwen 的 DeepAgent 和 [computer-use](https://github.co
 
 ### 1. 选择模型并保存
 
-如果向导提示输入 OpenRouter 密钥，而你用的是其他服务商，选 **Not now → Start**。在 **Settings → Models** 里先选 **Provider**（服务商），再填 **Model**（模型 ID），点击 **Save**。如果看到 **Desktop task model**，首次试用可保留 **Your model**。
+在向导的 **Choose your model** 页，或在 **Settings → Models** 里，先选 **Provider**（服务商），再填 **Model**（模型 ID），点击 **Save**（向导里是 **Save and continue**）。两处的服务商列表相同。如果看到 **Desktop task model**，首次试用可保留 **Your model**。
 
 | Provider | Model 填写示例 | 还需要做什么 |
 | --- | --- | --- |

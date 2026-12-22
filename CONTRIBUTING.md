@@ -138,7 +138,8 @@ deleting, paying, buying, publishing.
 1. Add it to `bridge/openskydive_bridge/providers.json`: its id, name, address, the variable that holds its key and the
    page where people get one. Use `null` for the key and its page when it runs locally. Set `suggestedModel` only to a
    model you ran a desktop task with, and leave it empty otherwise; `exampleModel` is grey text in an empty field. The bridge, the app's core and
-   its windows all read this file: Settings then offers the provider, and `redact.py` scrubs its key.
+   its windows all read this file: the welcome window and Settings then offer the provider, and `redact.py` scrubs
+   its key.
 2. If it needs more than an OpenAI-compatible client, choose its client in `resolve` in
    `bridge/openskydive_bridge/model_config.py`.
 3. Add it to the README's [Models](README.md#models) and

@@ -1,4 +1,4 @@
-// The provider, model and key fields of the Models page.
+// The provider, model and key fields that the welcome window and Settings both show.
 import type { ModelRef } from "../core/modelRef";
 import { PROVIDER_LIST, type ProviderInfo } from "../core/providers";
 import { el } from "../ui/dom";

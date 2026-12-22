@@ -9,6 +9,8 @@ import { createModelPicker, whileLocked } from "./modelPicker";
 import { notesPane } from "./notesPane";
 
 export interface SettingsView {
+  /** Settings another window saved: later changes here are made on top of them. */
+  update(next: Settings): void;
   show(pane: string): Promise<void>;
 }
 
@@ -177,12 +179,14 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
   const nav = el("nav", { "aria-label": "Settings" });
   root.replaceChildren(el("div", { class: "settings" }, [nav, body]));
 
+  /** Removes the page's own message: the model form keeps its own. */
+  const clearAlert = (page: HTMLElement): void => page.querySelector(":scope > [role=alert]")?.remove();
+
   /** Shows on the open Models page whether Demo is on. */
   let syncDemo = (): void => {};
 
   const save = async (next: Settings, where: HTMLElement): Promise<boolean> => {
-    // Only the page's own message: the model form keeps its own.
-    where.querySelector(":scope > [role=alert]")?.remove();
+    clearAlert(where);
     try {
       await api.save(next);
       settings = next;
@@ -326,6 +330,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
             await api.save(next);
             settings = next;
             syncDemo();
+            clearAlert(into);
           },
         },
         {
@@ -511,5 +516,10 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
   };
 
   await render();
-  return { show };
+  const update = (next: Settings): void => {
+    settings = next;
+    syncDemo();
+  };
+
+  return { show, update };
 }

@@ -389,6 +389,35 @@ describe("models", () => {
     expect(api.saved.at(-1)?.model.provider).toBe("demo");
   });
 
+  it("keeps the model another window saved when a switch is changed here", async () => {
+    await open("privacy");
+    const model = { provider: "openai", model: "some-model" };
+    view.update({ ...api.settings, model });
+    change(byLabel("Keep history"), false);
+    await flush();
+    expect(api.saved.at(-1)).toEqual({ ...DEFAULTS, model, keepHistory: false });
+  });
+
+  it("clears an old failure once a model is saved", async () => {
+    await open("models");
+    api.rejectWith = "The disk is full";
+    button("Use Demo").click();
+    await flush();
+    api.rejectWith = null;
+    button("Save").click();
+    await flush();
+    expect(text()).toContain("Saved openrouter/");
+    expect(text()).not.toContain("The disk is full");
+  });
+
+  it("stops saying Demo is on when another window saves a model", async () => {
+    api.settings.model = { provider: "demo", model: "scripted" };
+    await open("models");
+    view.update({ ...api.settings, model: DEFAULTS.model });
+    expect(root.querySelector("p[hidden]")?.textContent).toContain("Demo is on");
+    expect(button("Use Demo").disabled).toBe(false);
+  });
+
   it("turns Demo off when a model is saved", async () => {
     api.settings.model = { provider: "demo", model: "scripted" };
     await open("models");

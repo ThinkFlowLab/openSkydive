@@ -1,9 +1,9 @@
-// The first-run window: one page per missing permission, one for the key, then how to start.
+// The first-run window: one page per missing permission, one for the model and its key, then how to start.
 // Pages that are already done are left out, and a permission page moves on by itself once
 // the permission is turned on in System Settings.
-import { PROVIDER_LIST } from "../core/providers";
+import { DEMO_MODEL, isDemoModel, type ModelRef } from "../core/modelRef";
 import { keysLabel, type Platform } from "../core/shortcuts";
-import type { KeyStatus } from "../settings/api";
+import { createModelPicker, whileLocked, type ModelPickerApi } from "../settings/modelPicker";
 import { el } from "../ui/dom";
 
 export interface Permissions {
@@ -12,7 +12,7 @@ export interface Permissions {
 }
 
 /** Everything the welcome window needs from the core. */
-export interface WelcomeApi {
+export interface WelcomeApi extends ModelPickerApi {
   platform(): Platform;
   /** Rejects with a message a person can read when the agent is not set up. */
   permissions(): Promise<Permissions>;
@@ -20,10 +20,8 @@ export interface WelcomeApi {
   openGuide(): Promise<void>;
   /** Forgets what macOS granted the helper for this permission, so it can be turned on again. */
   resetPermission(permission: PermissionStep): Promise<void>;
-  keyStatus(): Promise<KeyStatus>;
-  storeKey(variable: string, key: string): Promise<void>;
-  /** Chooses the scripted Demo model, which needs no key and no permissions. */
-  useDemo(): Promise<void>;
+  /** The model in use now. */
+  model(): Promise<ModelRef>;
   /** The keys that open the bar, such as "Alt+Space". */
   openShortcut(): Promise<string>;
   close(): void;
@@ -52,7 +50,7 @@ export const STALE_MS = 15000;
 const HELPER = "Jiuwen CUA";
 
 export type PermissionStep = "accessibility" | "screen";
-type Step = PermissionStep | "key" | "ready";
+type Step = PermissionStep | "model" | "ready";
 
 const PERMISSION_PAGES: Record<PermissionStep, { title: string; body: string; name: string }> = {
   accessibility: {
@@ -67,21 +65,15 @@ const PERMISSION_PAGES: Record<PermissionStep, { title: string; body: string; na
   },
 };
 
-/** Whose key goes into this variable and where to get one. */
-function keyOwner(variable: string): { name: string; where: string } {
-  const provider = PROVIDER_LIST.find((listed) => listed.keyVariable === variable);
-  if (provider === undefined || provider.keyPage === null) return { name: "API", where: "your provider" };
-  return { name: provider.name, where: provider.keyPage };
-}
-
 export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, timer: Timer = browserTimer): Promise<void> {
   const platform = api.platform();
-  let key = await api.keyStatus();
+  let model = await api.model();
+  let modelReady = isDemoModel(model) || (await api.keyStatus(model.provider)).found;
   let granted: Permissions;
   try {
     // Demo needs neither permission, so it is not blocked when the helper is not set up.
     granted =
-      platform === "mac" && key.demo !== true ? await api.permissions() : { accessibility: true, screen: true };
+      platform === "mac" && !isDemoModel(model) ? await api.permissions() : { accessibility: true, screen: true };
   } catch (error) {
     root.replaceChildren(
       el("main", { class: "welcome" }, [
@@ -93,15 +85,14 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
     return;
   }
   const shortcut = keysLabel(await api.openShortcut(), platform);
-  const keyNeeded = (): boolean => key.variable !== null && !key.found;
 
   const steps: Step[] =
-    key.demo === true
+    isDemoModel(model)
       ? ["ready"]
       : [
           ...(granted.accessibility ? [] : ["accessibility" as const]),
           ...(granted.screen ? [] : ["screen" as const]),
-          ...(keyNeeded() ? ["key" as const] : []),
+          ...(modelReady ? [] : ["model" as const]),
           "ready",
         ];
   let index = 0;
@@ -154,52 +145,31 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
     ];
   }
 
-  function keyPage(): HTMLElement[] {
-    const variable = key.variable ?? "";
-    const provider = keyOwner(variable);
-    const field = el("input", { type: "password", autocomplete: "off", spellcheck: "false", placeholder: `Paste your ${provider.name} key`, "aria-label": `${provider.name} key` });
-    const save = button("Save key", "primary", () => void store());
+  function modelPage(): HTMLElement[] {
     const error = el("p", { class: "alert", role: "alert" });
-    save.disabled = true;
-    field.addEventListener("input", () => (save.disabled = field.value.trim() === ""));
-    field.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" && field.value.trim() !== "") void store();
-    });
-    async function store(): Promise<void> {
-      const value = field.value.trim();
-      if (value === "") return;
-      save.disabled = true;
-      try {
-        await api.storeKey(variable, value);
-        key = await api.keyStatus();
-        field.value = "";
-        if (!keyNeeded()) next();
-      } catch (failure) {
-        error.textContent = failure instanceof Error ? failure.message : String(failure);
-        save.disabled = false;
-      }
-    }
-    const demo = button("Use Demo instead", "", () => void chooseDemo());
+    const chosen = (saved: ModelRef): void => {
+      model = saved;
+      modelReady = true;
+      next();
+    };
+    const demo = button("Use Demo", "", () => void chooseDemo());
     async function chooseDemo(): Promise<void> {
-      demo.disabled = true;
+      error.textContent = "";
       try {
-        await api.useDemo();
-        key = { variable: null, found: true, demo: true };
-        next();
+        await whileLocked(demo, () => api.saveModel(DEMO_MODEL));
+        chosen(DEMO_MODEL);
       } catch (failure) {
         error.textContent = failure instanceof Error ? failure.message : String(failure);
-        demo.disabled = false;
       }
     }
     return [
-      el("h1", {}, [`Paste your ${provider.name} key`]),
-      el("p", {}, [`Get one at ${provider.where}. It is kept in the system keychain and given only to the agent on this computer.`]),
-      el("div", { class: "key-row" }, [field, save]),
+      el("h1", {}, ["Choose your model"]),
+      el("p", {}, ["Use a cloud provider or a model on this computer. You can change it later in Settings → Models."]),
+      createModelPicker(api, { model, saveLabel: "Save and continue", actions: [demo, button("Not now", "", next)], saved: chosen }),
       error,
       el("p", { class: "hint" }, [
         "No key? Demo plays a scripted task. No model runs, nothing is sent over the network, and nothing is clicked or typed.",
       ]),
-      actions(demo, button("Not now", "", next)),
     ];
   }
 
@@ -209,13 +179,13 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
       el("kbd", {}, [shortcut]),
       `, then say or type anything to play it. Pick a real model in Settings → Models when you have a key.`,
     ]);
-    if (key.demo === true) {
+    if (isDemoModel(model)) {
       return [el("h1", {}, ["You're set"]), howDemo, actions(button("Start", "primary", () => api.close()))];
     }
     const missing = [
       ...(granted.accessibility ? [] : ["Accessibility"]),
       ...(granted.screen ? [] : ["Screen Recording"]),
-      ...(keyNeeded() ? ["a key"] : []),
+      ...(modelReady ? [] : ["a model"]),
     ];
     const how = el("p", {}, [`Press `, el("kbd", {}, [shortcut]), `, then say or type what to do. Press Esc twice to stop it.`]);
     if (missing.length === 0) {
@@ -231,9 +201,9 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
 
   function render(): void {
     const step = steps[index] ?? "ready";
-    const body = step === "key" ? keyPage() : step === "ready" ? readyPage() : permissionPage(step);
+    const body = step === "model" ? modelPage() : step === "ready" ? readyPage() : permissionPage(step);
     root.replaceChildren(el("main", { class: "welcome" }, [progress(), ...body]));
-    root.querySelector<HTMLInputElement>("input")?.focus();
+    root.querySelector<HTMLElement>("select")?.focus();
   }
 
   render();

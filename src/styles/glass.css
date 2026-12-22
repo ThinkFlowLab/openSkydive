@@ -480,7 +480,7 @@ body {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
 
-/* ---- the model picker ----------------------------------------------------- */
+/* ---- the model picker, in Settings and the welcome window ------------------ */
 .model-picker fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 .model-picker .field-row { grid-template-columns: 90px minmax(0, 1fr); }
 .model-picker .field-row[hidden] { display: none; }
@@ -502,10 +502,9 @@ body {
 .welcome .btn { color: #1c1e24; background: #fff; border-color: #cfd3da; }
 .welcome .btn.primary { background: #1f6feb; color: #fff; border-color: transparent; }
 .welcome .btn:disabled { opacity: 0.5; }
+.welcome .alert { color: #b42318; }
 .welcome .status { display: flex; align-items: center; gap: 8px; color: #6b7080; }
 .welcome .spinner { width: 10px; height: 10px; border-radius: 50%; border: 2px solid #cfd3da; border-top-color: #1f6feb; animation: spin 0.9s linear infinite; }
-.welcome .key-row { display: flex; gap: 8px; margin-top: 10px; }
-.welcome .key-row input { flex: 1; font: inherit; font-size: 13px; padding: 7px 10px; border: 1px solid #cfd3da; border-radius: 7px; background: #fff; }
 .welcome kbd { font: inherit; font-weight: 600; padding: 1px 6px; border: 1px solid #cfd3da; border-bottom-width: 2px; border-radius: 5px; background: #fff; }
 @keyframes spin { to { transform: rotate(360deg); } }
 

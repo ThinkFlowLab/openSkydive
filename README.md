@@ -178,8 +178,8 @@ To record the clips again, run `uv run scripts/demo-grid/record.py` (it needs Ch
 
 ### Try the panel without a key
 
-1. [Install openSkydive](#download) and open it. Skip permissions with **Not now**. On the key screen,
-   choose **Use Demo instead → Start**. If setup is complete, choose **Settings → Models → Use Demo**.
+1. [Install openSkydive](#download) and open it. Skip permissions with **Not now**. On the model screen,
+   choose **Use Demo → Start**. If setup is complete, choose **Settings → Models → Use Demo**.
    This replaces the selected model, so note its name if you want to switch back later.
 2. Press **⌥Space** on macOS or **Ctrl+Shift+Space** on Windows and Linux. You can also choose
    **Open openSkydive** from the menu bar or system tray.
@@ -188,11 +188,10 @@ To record the clips again, run `uv run scripts/demo-grid/record.py` (it needs Ch
 
 ### Run your first desktop task
 
-1. **Choose a [model](#models) first.** If setup asks for an OpenRouter key and you use another provider,
-   choose **Not now → Start**. In **Settings → Models**, pick your provider and enter the ID of a model you can
-   access. Leave **Desktop task model** on **Your model** if shown.
+1. **Choose a [model](#models) first**, in the setup window or in **Settings → Models**. Pick your provider and
+   enter the ID of a model you can access. Leave **Desktop task model** on **Your model** if shown.
 2. **Add the provider's key.** If the page says the key is set, leave **API key** blank. Otherwise paste the key
-   there. Ollama and LM Studio need no key. Choose **Save**.
+   there. Ollama and LM Studio need no key. Choose **Save** (**Save and continue** during setup).
 3. **On macOS**, open **Permissions and key…** from the menu bar after leaving Demo. Enable **Accessibility**
    and **Screen Recording** for **Jiuwen CUA**, the helper that reads and controls apps.
 4. **Open Calculator.** Bring up the panel, choose **Act**, type *Clear Calculator, multiply 12 by 7 and
@@ -218,8 +217,9 @@ and skips any you already have:
 1. **Permissions.** Accessibility and Screen Recording. The window opens System Settings at the right place;
    turn on **Jiuwen CUA**, the helper openSkydive sees and clicks through. The window moves on by itself once
    each permission is on.
-2. **A model key.** The default model, `openrouter/anthropic/claude-haiku-5.5`, needs an OpenRouter key.
-   Paste it there (it goes to the system keychain), or export `OPENROUTER_API_KEY` in your shell profile.
+2. **A model.** Pick any [provider](#models), enter a model ID and paste its key, which goes to the system keychain.
+   OpenRouter with `anthropic/claude-haiku-5.5` is filled in. The window skips this step when that provider's key is
+   already in your shell profile, such as `OPENROUTER_API_KEY`.
 
 Open that window again any time from the menu bar: **Permissions and key…**
 
@@ -525,9 +525,14 @@ Shortcuts → *Show shortcuts on buttons* hides the key caps.
 
 ## Models
 
-Pick a provider in **Settings → Models**, enter a model ID, paste the key if it needs one and choose **Save**. Choose a model that supports tool calls and, for screenshots, vision. The
+Pick a provider in **Settings → Models**, enter a model ID, paste the key if it needs one and choose **Save**. The
+setup window offers the same providers. Choose a model that supports tool calls and, for screenshots, vision. The
 default is OpenRouter with `anthropic/claude-haiku-5.5`. For Ollama or LM Studio, enter a model you have loaded, such
 as `qwen3-vl`.
+
+| Setup | Settings → Models |
+| --- | --- |
+| ![Setup asks for a provider, a model and a key](assets/appearance/setup-model.png) | ![Settings has the same three fields, and says that the Anthropic key is set](assets/appearance/settings-models.png) |
 
 **Save** stores a pasted key in the system keychain. A matching environment variable takes priority.
 For a standalone Python bridge, set `OPENSKYDIVE_PROVIDER` and `OPENSKYDIVE_MODEL`.

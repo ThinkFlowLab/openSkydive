@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from "vitest";
 import { createWelcomeView, STALE_MS, type Permissions, type WelcomeApi } from "../src/welcome/welcomeView";
+import { DEMO_MODEL, type ModelRef } from "../src/core/modelRef";
+import { PROVIDER_LIST } from "../src/core/providers";
 import type { KeyStatus } from "../src/settings/api";
 
 const NONE: Permissions = { accessibility: false, screen: false };
@@ -8,7 +10,8 @@ const ALL: Permissions = { accessibility: true, screen: true };
 
 class FakeApi implements WelcomeApi {
   granted: Permissions = { ...NONE };
-  key: KeyStatus = { variable: "OPENROUTER_API_KEY", found: false };
+  inUse: ModelRef = { provider: "openrouter", model: "anthropic/claude-haiku-5.5" };
+  keyFound = false;
   guides = 0;
   stored: [string, string][] = [];
   closed = false;
@@ -25,15 +28,19 @@ class FakeApi implements WelcomeApi {
     if (this.failReset) throw new Error("tccutil: Failed to reset Accessibility approval status");
     this.resets.push(permission);
   };
-  keyStatus = async (): Promise<KeyStatus> => ({ ...this.key });
+  model = async (): Promise<ModelRef> => this.inUse;
+  keyStatus = async (provider: string): Promise<KeyStatus> => {
+    const variable = PROVIDER_LIST.find((listed) => listed.id === provider)?.keyVariable ?? null;
+    return { variable, found: variable === null || this.keyFound };
+  };
   storeKey = async (variable: string, key: string): Promise<void> => {
     this.stored.push([variable, key]);
-    this.key = { ...this.key, found: true };
+    this.keyFound = true;
   };
-  demoUsed = 0;
-  useDemo = async (): Promise<void> => {
-    this.demoUsed += 1;
-    this.key = { variable: null, found: true, demo: true };
+  failSave = false;
+  saveModel = async (model: ModelRef): Promise<void> => {
+    if (this.failSave) throw new Error("The disk is full");
+    this.inUse = model;
   };
   openShortcut = async (): Promise<string> => "Alt+Space";
   close = (): void => void (this.closed = true);
@@ -65,7 +72,7 @@ class FakeTimer {
 }
 
 const flush = async (): Promise<void> => {
-  for (let i = 0; i < 5; i++) await Promise.resolve();
+  for (let i = 0; i < 20; i++) await Promise.resolve();
 };
 
 let root: HTMLElement;
@@ -96,14 +103,14 @@ const click = async (label: string): Promise<void> => {
 };
 
 describe("welcome", () => {
-  it("asks for Accessibility first, then Screen Recording, then the key", async () => {
+  it("asks for Accessibility first, then Screen Recording, then the model", async () => {
     await start();
     expect(title()).toBe("Let openSkydive use your apps");
     expect(root.textContent).toContain("Step 1 of 4");
     await click("Not now");
     expect(title()).toBe("Let openSkydive see your screen");
     await click("Not now");
-    expect(title()).toBe("Paste your OpenRouter key");
+    expect(title()).toBe("Choose your model");
   });
 
   it("names the helper to turn on, since that is what System Settings lists", async () => {
@@ -204,7 +211,7 @@ describe("welcome", () => {
 
   it("stops checking once it has left the permission pages", async () => {
     api.granted = { ...ALL };
-    api.key.found = true;
+    api.keyFound = true;
     let checks = 0;
     const permissions = api.permissions;
     api.permissions = async () => (checks++, permissions());
@@ -221,52 +228,63 @@ describe("welcome", () => {
     expect(root.textContent).toContain("Step 1 of 3");
   });
 
-  it("skips the key when one is already found, for example in the shell", async () => {
+  it("skips the model when its key is already found, for example in the shell", async () => {
     api.granted = { ...ALL };
-    api.key.found = true;
+    api.keyFound = true;
     await start();
     expect(title()).toBe("You're set");
   });
 
-  it("saves a pasted key to the keychain and moves on", async () => {
+  it("saves the pasted key and the model, then moves on", async () => {
     api.granted = { ...ALL };
     await start();
-    const field = root.querySelector<HTMLInputElement>("input[type=password]");
-    expect(field).not.toBeNull();
-    field!.value = "  sk-or-test  ";
-    field!.dispatchEvent(new Event("input"));
-    await click("Save key");
-    expect(api.stored).toEqual([["OPENROUTER_API_KEY", "sk-or-test"]]);
+    root.querySelector("select")!.value = "openai";
+    root.querySelector("select")!.dispatchEvent(new Event("change"));
+    root.querySelector<HTMLInputElement>("input[type=text]")!.value = "some-model";
+    root.querySelector<HTMLInputElement>("input[type=password]")!.value = "  sk-test  ";
+    await click("Save and continue");
+    expect(api.stored).toEqual([["OPENAI_API_KEY", "sk-test"]]);
+    expect(api.inUse).toEqual({ provider: "openai", model: "some-model" });
     expect(title()).toBe("You're set");
   });
 
-  it("does not save an empty key", async () => {
+  it("offers the same providers as Settings", async () => {
     api.granted = { ...ALL };
     await start();
-    expect(button("Save key").disabled).toBe(true);
+    const offered = [...root.querySelectorAll("option")].map((option) => option.value);
+    expect(offered).toEqual(PROVIDER_LIST.map((provider) => provider.id));
   });
 
-  it("says where to get a key", async () => {
+  it("stays on the page while no key is given, and names the model as missing when skipped", async () => {
     api.granted = { ...ALL };
     await start();
-    expect(root.textContent).toContain("openrouter.ai/keys");
+    await click("Save and continue");
+    expect(title()).toBe("Choose your model");
+    await click("Not now");
+    expect(title()).toBe("Almost set");
+    expect(root.textContent).toContain("until it has a model");
   });
 
-  it.each([
-    ["ANTHROPIC_API_KEY", "Paste your Anthropic key", "console.anthropic.com"],
-    ["DEEPSEEK_API_KEY", "Paste your DeepSeek key", "platform.deepseek.com/api_keys"],
-    ["OPENSKYDIVE_API_KEY", "Paste your API key", "your provider"],
-  ])("names the provider of %s and where to get its key", async (variable, heading, where) => {
+  it("skips the model when the one in use needs no key", async () => {
     api.granted = { ...ALL };
-    api.key = { variable, found: false };
+    api.inUse = { provider: "ollama", model: "qwen3-vl" };
     await start();
-    expect(title()).toBe(heading);
-    expect(root.textContent).toContain(`Get one at ${where}.`);
+    expect(title()).toBe("You're set");
+  });
+
+  it("says why Demo could not be chosen", async () => {
+    api.granted = { ...ALL };
+    api.failSave = true;
+    await start();
+    await click("Use Demo");
+    expect(root.textContent).toContain("The disk is full");
+    expect(title()).toBe("Choose your model");
+    expect(button("Use Demo").disabled).toBe(false);
   });
 
   it("shows the shortcut that opens the bar, and closes on Start", async () => {
     api.granted = { ...ALL };
-    api.key.found = true;
+    api.keyFound = true;
     await start();
     expect(root.textContent).toContain("⌥Space");
     await click("Start");
@@ -275,7 +293,7 @@ describe("welcome", () => {
 
   it("says what is still missing when a step was skipped", async () => {
     api.granted = { accessibility: true, screen: false };
-    api.key.found = true;
+    api.keyFound = true;
     await start();
     await click("Not now");
     expect(title()).toBe("Almost set");
@@ -289,32 +307,31 @@ describe("welcome", () => {
     expect(root.textContent).toContain("scripts/start.sh");
   });
 
-  it("offers Demo on the key page and needs no permissions or key after picking it", async () => {
+  it("offers Demo on the model page and needs no permissions or key after picking it", async () => {
     await start();
     await click("Not now");
     await click("Not now");
-    expect(title()).toBe("Paste your OpenRouter key");
+    expect(title()).toBe("Choose your model");
     expect(root.textContent).toContain("No model runs");
     expect(root.textContent).toContain("nothing is clicked");
-    await click("Use Demo instead");
-    expect(api.demoUsed).toBe(1);
+    await click("Use Demo");
+    expect(api.inUse).toEqual(DEMO_MODEL);
     expect(title()).toBe("You're set");
     expect(root.textContent).toContain("Demo");
     expect(root.textContent).not.toContain("can't act");
   });
 
-  it("skips permissions and the key when Demo is already chosen", async () => {
-    api.key = { variable: null, found: true, demo: true };
+  it("skips permissions and the model when Demo is already chosen", async () => {
+    api.inUse = DEMO_MODEL;
     await start();
     expect(title()).toBe("You're set");
     expect(root.textContent).toContain("Demo");
   });
 
-  it("asks only for the key on Windows", async () => {
+  it("asks only for the model on Windows", async () => {
     api.platform = () => "windows";
-    api.granted = { ...ALL };
     await start();
-    expect(title()).toBe("Paste your OpenRouter key");
+    expect(title()).toBe("Choose your model");
     expect(root.textContent).toContain("Step 1 of 2");
   });
 });

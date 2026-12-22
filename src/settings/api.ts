@@ -52,8 +52,6 @@ export interface HistoryItem {
 export interface KeyStatus {
   variable: string | null;
   found: boolean;
-  /** True when the Demo model is chosen: it needs no key and no permissions. Only the welcome window asks. */
-  demo?: boolean;
 }
 
 /** Whether the Qwen brain can be picked (`brain_status`, src-tauri/src/brain.rs): variable names only, never a value. */

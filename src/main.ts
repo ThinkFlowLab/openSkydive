@@ -5,7 +5,6 @@ import { routeShortcut } from "./core/shortcutRouter";
 import type { Platform } from "./core/shortcuts";
 import { createSettingsView } from "./settings/settingsView";
 import type { Settings } from "./settings/api";
-import { DEMO_MODEL, isDemoModel } from "./core/modelRef";
 import { tauriSettingsApi } from "./settings/tauriSettingsApi";
 import { FakeTransport } from "./transport/fakeTransport";
 import { inTauri, listenJson, tauriShell } from "./transport/tauriShell";
@@ -156,6 +155,7 @@ async function startSettings(): Promise<void> {
   const speech = await speechSourceFor(platform, tauriShell, navigator.language);
   const view = await createSettingsView(root, tauriSettingsApi(platform), params.get("pane") ?? "models", speech.available, speech.reason ?? undefined);
   listenJson<string>("show-pane", (pane) => void view.show(pane));
+  listenJson<Settings>("settings-changed", (next) => view.update(next));
 }
 
 async function startWelcome(): Promise<void> {
@@ -177,11 +177,8 @@ async function startWelcome(): Promise<void> {
         throw new Error(String(error));
       }
     },
-    keyStatus: async () => {
-      const { model } = (await tauriShell.invoke("get_settings")) as Settings;
-      const status = (await tauriShell.invoke("key_status", { provider: model.provider })) as KeyStatus;
-      return { ...status, demo: isDemoModel(model) };
-    },
+    model: async () => ((await tauriShell.invoke("get_settings")) as Settings).model,
+    keyStatus: async (provider) => (await tauriShell.invoke("key_status", { provider })) as KeyStatus,
     storeKey: async (variable, key) => {
       try {
         await tauriShell.invoke("store_key", { variable, key });
@@ -189,10 +186,10 @@ async function startWelcome(): Promise<void> {
         throw new Error(String(error));
       }
     },
-    useDemo: async () => {
+    saveModel: async (model) => {
       try {
         const settings = (await tauriShell.invoke("get_settings")) as Settings;
-        await tauriShell.invoke("save_settings", { settings: { ...settings, model: DEMO_MODEL } });
+        await tauriShell.invoke("save_settings", { settings: { ...settings, model } });
       } catch (error) {
         throw new Error(String(error));
       }

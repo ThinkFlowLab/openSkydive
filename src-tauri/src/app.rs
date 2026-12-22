@@ -952,7 +952,7 @@ fn show_welcome(app: &AppHandle) {
     let url = WebviewUrl::App("index.html?view=welcome".into());
     let _ = WebviewWindowBuilder::new(app, WELCOME, url)
         .title("Welcome to openSkydive")
-        .inner_size(520.0, 440.0)
+        .inner_size(520.0, 590.0)
         .resizable(false)
         .center()
         .build()
