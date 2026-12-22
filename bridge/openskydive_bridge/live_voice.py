@@ -1707,6 +1707,9 @@ class LiveVoice:
                 answers = self.answers and bind_question is not None  # only a backend that is told of the question
                 if answers:
                     bind_question(self._hands.question)
+                bind_may_show = getattr(backend, "bind_may_show", None)
+                if bind_may_show is not None:
+                    bind_may_show(lambda: self._hands.may_show() or self._hands.may_show_idle())
                 await backend.open(INSTRUCTIONS_WITH_ANSWERS if answers else INSTRUCTIONS,
                                    (*TOOLS, ANSWER_TOOL) if answers else TOOLS,
                                    lambda event, source=backend: self._on_event(source, event))

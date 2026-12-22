@@ -588,7 +588,9 @@ export function cloudLine(state: OverlayState): string {
     ? "your microphone is on. Speech goes to Qwen, billed to your DashScope key"
     : liveVoice.provider === "openai"
       ? "your microphone is on. Speech goes to OpenAI, billed to your OpenAI key"
-      : "your microphone is on. Speech goes to Gemini, billed to your Gemini key";
+      : liveVoice.provider === "asr-chat"
+        ? "your microphone is on. Local speech text goes to your configured OpenAI-compatible model"
+        : "your microphone is on. Speech goes to Gemini, billed to your Gemini key";
   return `${CLOUD_ON}: ${where}, ${spent}.${liveVoice.note === "" ? "" : ` ${liveVoice.note}`}`;
 }
 
@@ -876,6 +878,7 @@ class Panel {
     this.cloudProvider = el("select", { "aria-label": "Cloud voice provider", "data-part": "cloud-provider" }, [
       el("option", { value: "gemini" }, ["Gemini"]), el("option", { value: "qwen", title: "Requires speech. Silent screen tasks are unavailable." }, ["Qwen · voice"]),
       el("option", { value: "openai" }, ["GPT Realtime"]),
+      el("option", { value: "asr-chat" }, ["Local ASR + Chat"]),
       el("option", { value: "gpt-live" }, ["GPT-Live-1.2 · Preview"]),
     ]);
     this.cloudContinuous = el("input", { type: "checkbox", "data-part": "cloud-continuous" });
@@ -1047,7 +1050,7 @@ class Panel {
     if (!shared || (active && provider && provider !== this.cloudProvider.value)) this.resetCloudPermissions();
     if (active && provider) this.cloudProvider.value = provider;
     const gpt = this.cloudProvider.value === "gpt-live";
-    const ear = { qwen: "Qwen", openai: "OpenAI" }[this.cloudProvider.value] ?? "Gemini";
+    const ear = { qwen: "Qwen", openai: "OpenAI", "asr-chat": "your configured chat model" }[this.cloudProvider.value] ?? "Gemini";
     const fixed = active || !shared || isRunning(state.phase);
     this.cloudProvider.disabled = fixed;
     this.cloudContinuous.disabled = this.cloudScreenTask.disabled = this.cloudScreenIdle.disabled = fixed;

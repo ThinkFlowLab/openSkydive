@@ -251,6 +251,17 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
     reply, the bridge asks OpenAI to cancel it. The connection stays open while Cloud voice is on: with nothing said,
     the bridge sends the current rules again every 120 s (no audio, nothing the model answers) and replaces the
     connection after 50 minutes (OpenAI ends one at 60).
+  - *Where:* Local ASR + Chat (`voice_provider` `asr-chat`, opt-in only when `OPENSKYDIVE_LIVE_BACKEND=asr-chat` and
+    `OPENSKYDIVE_LIVE_CHAT_API_BASE` are explicitly set): raw microphone audio never leaves your computer — it is
+    transcribed locally by the same streaming X-ASR model (`sherpa-onnx`) already required for short commands. Only the
+    resulting transcript (plus, when `voice_screen` or `voice_screen_idle` is ticked and `OPENSKYDIVE_LIVE_CHAT_VISION`
+    is not `0`, the single frame offered for that sentence, cleared once sent and re-checked at send time) is posted
+    over HTTPS (or plaintext HTTP for loopback hosts only) to `{OPENSKYDIVE_LIVE_CHAT_API_BASE}/chat/completions`,
+    with `OPENSKYDIVE_LIVE_CHAT_API_KEY` in the Authorization header only. Desktop agent variables
+    (`OPENSKYDIVE_API_BASE` / `OPENSKYDIVE_API_KEY`) are never read by this backend. Loopback endpoints are billed
+    `$0.00`; DeepSeek models (`deepseek-flash`, default, and `deepseek-v4-pro`) are billed at DeepSeek's peak token
+    rates ([api-docs.deepseek.com/quick_start/pricing](https://api-docs.deepseek.com/quick_start/pricing), read
+    2026-12-22); other remote models count as `$0.05` per reply against the `$5.00`/hour rolling cap.
   - *What:* your voice as 16 kHz mono audio for each sentence that is not a holding word: from 300 ms before your
     Mac hears you start (so the first syllable is whole) to about 500 ms after you stop (the quiet that ends the
     sentence), and nothing between sentences. Short status lines (a task is running, paused) and the answers to the model's own calls.

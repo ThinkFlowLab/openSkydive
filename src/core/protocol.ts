@@ -18,10 +18,10 @@ export type OverlayMode = "act" | "background" | "dry" | "guide";
 /** The mode fields a start, drive or set_mode carries for the overlay's mode. */
 export const agentMode = (mode: OverlayMode): { mode: Mode; background?: true } =>
   mode === "background" ? { mode: "act", background: true } : { mode };
-const VOICE_PROVIDERS = ["gemini", "qwen", "openai", "gpt-live"] as const;
+const VOICE_PROVIDERS = ["gemini", "qwen", "openai", "gpt-live", "asr-chat"] as const;
 export type VoiceProvider = (typeof VOICE_PROVIDERS)[number];
 /** The full voice ears: start, steer, pause and stop by voice, voice approvals and pictures. Not the GPT-Live preview. */
-export const VOICE_EARS = ["gemini", "qwen", "openai"] as const;
+export const VOICE_EARS = ["gemini", "qwen", "openai", "asr-chat"] as const;
 export type VoiceEar = (typeof VOICE_EARS)[number];
 export const isVoiceEar = (provider: unknown): provider is VoiceEar => VOICE_EARS.includes(provider as VoiceEar);
 

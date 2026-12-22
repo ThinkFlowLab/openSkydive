@@ -111,7 +111,7 @@ def _desktop(args) -> Desktop:
 def _live_voice(args):
     """Cloud voice, built when the user turns it on: None without a configured provider (the switch then says so), and the
     demo never has it. The key stays in the environment; only the backend reads it, per connection."""
-    from . import live_gemini, live_openai_realtime, live_qwen, realtime_backend
+    from . import live_asr_chat, live_gemini, live_openai_realtime, live_qwen, realtime_backend
 
     if args.fake:
         return None
@@ -127,6 +127,8 @@ def _live_voice(args):
             providers["qwen"] = lambda: realtime_backend.create_backend(os.environ, provider="qwen")
     if live_openai_realtime.available(os.environ):
         providers["openai"] = lambda: realtime_backend.create_backend(os.environ, provider="openai")
+    if os.environ.get("OPENSKYDIVE_LIVE_BACKEND") == "asr-chat" and live_asr_chat.available(os.environ):
+        providers["asr-chat"] = lambda: realtime_backend.create_backend(os.environ, provider="asr-chat")
     openai = bool(os.environ.get("OPENAI_API_KEY", "").strip())
     if not providers and not openai:
         return None

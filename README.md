@@ -340,8 +340,9 @@ Its harness is described in [Towards Hyper Agents for Long-Horizon Computer Use]
 - **Voice** is turned into text on your Mac on macOS. On Windows, the speech recognition may send your audio to
   Microsoft.
 - **Cloud voice** is off by default. It sends your speech to the provider you choose: Google, OpenAI or Alibaba
-  Cloud. Pictures of your screen go with it only if you turn that on. The GPT-Live preview, which you start from a
-  checkout, sends the microphone's sound all the time it is connected.
+  Cloud. With the opt-in Local ASR + Chat backend, raw audio stays on your computer and only the local transcript goes
+  to the OpenAI-compatible server you configure. Pictures of your screen go with it only if you turn that on. The
+  GPT-Live preview, which you start from a checkout, sends the microphone's sound all the time it is connected.
 - **Other agents through MCP** are off by default. They get step titles, questions and results, which can name what
   is on your screen. An agent that drives also gets the screenshots and text its steps return.
   Whatever they get also goes to their own model provider.

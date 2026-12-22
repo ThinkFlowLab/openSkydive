@@ -277,7 +277,13 @@ desktop agent still uses its own model and sharing settings.
 - The ear's key in the bridge's environment (see the table above): `GEMINI_API_KEY` for Gemini. Without it the switch says cloud voice is not set up.
   The key is read only when a connection opens, goes only into the request header, and is scrubbed from
   everything the bridge sends or logs.
-- The `live` extra: `pip install -e "bridge[live]"` (`websockets`).
+- The `live` extra: `pip install -e "bridge[live]"` (`websockets`, `httpx`).
+- Local ASR + Chat (`voice_provider` `asr-chat`, opt-in): requires `OPENSKYDIVE_LIVE_BACKEND=asr-chat`,
+  `OPENSKYDIVE_LIVE_CHAT_API_BASE` (`https://` for remote servers, or `http://` for loopback hosts like Ollama/vLLM),
+  `OPENSKYDIVE_LIVE_CHAT_API_KEY` (required for remote servers; scrubbed from logs), and optionally
+  `OPENSKYDIVE_LIVE_CHAT_MODEL` (default `deepseek-flash`) and `OPENSKYDIVE_LIVE_CHAT_VISION=0` to disable frames.
+  Audio stays on this machine via the X-ASR model already required below; only the transcript (and any permitted
+  single frame for that sentence) goes to `/chat/completions`. No audio replies are synthesized (`said` text only).
 - Gemini and GPT Realtime are heard, not listened to: their speech is played only when it asks you something back (which one you
   meant). To small talk, and next to their calls, they say nothing you hear; the run log keeps only how long that was.
 - GPT Realtime (`voice_provider` `openai`): `OPENAI_API_KEY` in the bridge's environment, the same `live` extra.
