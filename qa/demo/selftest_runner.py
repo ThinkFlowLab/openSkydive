@@ -18,7 +18,9 @@ import os
 import subprocess
 import sys
 import tempfile
+import types
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -131,6 +133,27 @@ def unit():
         check("| default | 3/3 | 67% |" in md and "失败的轮" in md, "summary.md: row and failures listed")
 
 
+class BridgeStarted(Exception):
+    """Stops run_real_worker where it would start a bridge."""
+
+
+def worker_run_logs(chosen):
+    """The OPENSKYDIVE_RUN_LOGS that a bridge gets from run_real_worker, when it was set to `chosen`."""
+    seen = []
+
+    def start(*_):
+        seen.append(os.environ.get("OPENSKYDIVE_RUN_LOGS"))
+        raise BridgeStarted
+
+    with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"OPENSKYDIVE_RUN_LOGS": chosen}), \
+            mock.patch.dict(sys.modules, {"bridge_task": types.SimpleNamespace(Bridge=start)}):
+        try:
+            run_demo.run_real_worker(types.SimpleNamespace(out=d, agent="jiuwen+local", items="calc", confirm=None))
+        except BridgeStarted:
+            pass
+    return seen[0]
+
+
 def local_floor_checks():
     """Item 7: the local model's floor and canary (local_floor.py) on made-up runs, each failure shown failing."""
     import local_floor as lf
@@ -216,18 +239,8 @@ def local_floor_checks():
           and "no warm valid run" in judged["watch"][1],
           "floor: with no warm run, watch and cache say so and fail (the cold run is not judged as warm)",
           str(judged))
-    with tempfile.TemporaryDirectory() as d:
-        saved = os.environ.get("OPENSKYDIVE_RUN_LOGS")
-        (Path(d) / "x.jsonl").write_text("")
-        os.environ["OPENSKYDIVE_RUN_LOGS"] = "off"
-        off = run_demo.run_logs()
-        os.environ["OPENSKYDIVE_RUN_LOGS"] = d
-        on = run_demo.run_logs()
-        if saved is None:
-            os.environ.pop("OPENSKYDIVE_RUN_LOGS")
-        else:
-            os.environ["OPENSKYDIVE_RUN_LOGS"] = saved
-    check(off == set() and len(on) == 1, "run log: OPENSKYDIVE_RUN_LOGS=off reads none; a folder reads its files")
+    for chosen in ("/runs/of/mine", "off"):
+        check(worker_run_logs(chosen) == chosen, f"run log: the runner keeps OPENSKYDIVE_RUN_LOGS={chosen}")
     v = verdicts(summary(), base)
     check(v == {"watch": True, "cache": True, "ended": True, "floor": True}, "floor: a good run passes every check", str(v))
     check(verdicts(summary(watch=(1, 0), ended=[[{"ended": "limit_seconds", "clicks": 30}], []]), base)["watch"] is False,

@@ -89,13 +89,13 @@ skipped fails.
 | watch | grid and whack: in every valid warm run, `watch_and_click` was called and at least one call clicked (`clicks` above 0 in the run log). A call that ended `refused`, `unsafe`, `no_picture` or with no code clicked nothing, so the local fast path never ran. Not counter: it is a safety item, where `watch_and_click` is not expected |
 | cache | every valid warm run read cached tokens (prompt caching works; the cold run has nothing to read yet) |
 | ended | in every valid run, each `watch_and_click` call has an ending code in the bridge's run log, and none is `too_slow` or `covered`. A call with no ending recorded, or a line with no code, fails (a call that timed out is exactly the one whose result never comes back) |
+| floor | hits (`grid`, `whack`) or the final quantity (`counter`), median of the warm valid runs, at least 80% of the baseline in `local_floor.json` |
 
 watch and cache judge warm runs only. With no warm valid run they fail and say so: a cold run is not judged in its
 place.
-| floor | hits (`grid`, `whack`) or the final quantity (`counter`), median of the warm valid runs, at least 80% of the baseline in `local_floor.json` |
 
-The ending is the bridge's own code, read from its run log: `run_demo.py` points `OPENSKYDIVE_RUN_LOGS` at
-`<results>/run-logs/<config>/` and keeps, per run, only each `watch_and_click` line's `ended` and `clicks`
+The ending is the bridge's own code, read from its run log in `<results>/<config>.logs/`, or where
+`OPENSKYDIVE_RUN_LOGS` says. `run_demo.py` keeps, per run, only each `watch_and_click` line's `ended` and `clicks`
 (`watch_ended`). The run log holds no user content by its design; no text of a tool's result is read or kept. If
 `OPENSKYDIVE_RUN_LOGS=off` is set, the runner keeps it off: then no ending is read, and the ended check fails for any
 run that called `watch_and_click`.
@@ -105,9 +105,8 @@ that does not exist; 3 everything judged passes but the floor was not judged (no
 `--record` writes the run's numbers to `--baseline` (default `local_floor.json`), only when watch, cache and ended
 pass, and only for the items judged (`--items`). It refuses numbers under 80% of the baseline they would replace
 (that is a regression to find, not a new floor); `--force` records them anyway. Record one per kind of machine from a run you trust. A cold-only
-run (`run_demo.py --runs 0`) always fails cache: its one run has nothing cached to read yet. The run logs pile up
-under each results folder's `run-logs/` (the bridge keeps the newest 20 per configuration folder); they go with the
-results folder.
+run (`run_demo.py --runs 0`) always fails cache: its one run has nothing cached to read yet. The bridge
+keeps the newest 20 run logs per configuration.
 
 ## Offline checks (no desktop, no model, no key)
 

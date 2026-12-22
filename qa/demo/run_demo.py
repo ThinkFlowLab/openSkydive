@@ -342,11 +342,6 @@ def run_real_worker(a) -> None:
     out = Path(a.out)
     scratch = tempfile.mkdtemp(prefix="qa-demo-")
     label = a.agent
-    # The bridge's run log (no user content by its design: timings and each local tool's record) goes beside the
-    # results, so each run's watch_and_click endings can be read from it (watch_endings). OPENSKYDIVE_RUN_LOGS=off
-    # is kept: then no ending is read, and local_floor.py fails its ended check for any run that called the tool.
-    if (os.environ.get("OPENSKYDIVE_RUN_LOGS") or "").strip().lower() not in ("off", "0", "false", "no"):
-        os.environ["OPENSKYDIVE_RUN_LOGS"] = str(out / "run-logs" / label.replace("+", "-"))
     if os.getenv("DEMO_PRIVATE_XVFB") and a.items not in ("calc", "calc-long", "edit"):
         demo_platform.prepare_portal()
     bridge = bt.Bridge(out, label.replace("+", "-"), False, a.confirm)
@@ -410,13 +405,6 @@ def model_check(log: Path, t0: float, t1: float) -> str | None:
     c = bad[0]
     return (f"{len(bad)} call(s); first: asked {c.get('model')!r}, answered {c.get('resp_model')!r}, "
             f"served by {c.get('served_by')!r}" + (f", {c['refused']}" if c.get("refused") else ""))
-
-
-def run_logs() -> set:
-    folder = (os.environ.get("OPENSKYDIVE_RUN_LOGS") or "").strip()
-    if folder.lower() in ("off", "0", "false", "no"):
-        return set()
-    return set(Path(folder).glob("*.jsonl")) if folder and Path(folder).is_dir() else set()
 
 
 def watch_endings(new: set) -> list[dict] | None:
@@ -644,7 +632,6 @@ def run_real_once(bt, bridge, server, item, n, seed, out, scratch, confirm) -> d
     if ui:  # jiuwen+local: say this client can show the area mode's question with its picture
         start["ui"] = WATCH["ui"]
     hands = []
-    logs_before = run_logs()
     voice_dir = Path(os.environ["DEMO_VOICE"]) if os.environ.get("DEMO_VOICE") else None
     voice_log: list = []
     voice_stage = "off"
@@ -709,7 +696,7 @@ def run_real_once(bt, bridge, server, item, n, seed, out, scratch, confirm) -> d
            "end_event": events[-1]["ev"], "n_events": len(events), "reset_ok": reset_ok, "paused": paused,
            "confirm": confirm, "asked": len(questions), "questions": questions, "oracle_ok": bool(page.get("ok")),
            "ok": ok, "valid": valid, "said_why": why, "ax_check": ax, "page": page, "ui": start.get("ui"), "hands": hands}
-    rec["watch_ended"] = watch_endings(run_logs() - logs_before)
+    rec["watch_ended"] = watch_endings(set(bridge.logs.glob("*.jsonl")) - logs_before)
     if voice_dir:
         rec["voice"] = {"plan": plan, "stage": voice_stage, "task_text": start["text"], "log": voice_log}
         if plan == "interrupt":
