@@ -14,7 +14,7 @@ pub const BRAIN_VARIABLE: &str = "OPENSKYDIVE_BRAIN";
 pub const QWEN_OMNI: &str = "qwen-omni";
 /// What the brain may spend in one bridge's life, in dollars (`live_brain.CAP_VARIABLE`, `DEFAULT_CAP_USD`).
 pub const CAP_VARIABLE: &str = "OPENSKYDIVE_BRAIN_CAP_USD";
-pub const DEFAULT_CAP_USD: f64 = 0.5;
+pub const DEFAULT_CAP_USD: f64 = 3.0;
 /// What the brain needs to reach the person's Model Studio workspace.
 pub const NEEDS: [&str; 3] = ["DASHSCOPE_API_KEY", "DASHSCOPE_REGION", "DASHSCOPE_WORKSPACE_ID"];
 pub const PRIVATE: &str = "Qwen Omni is off in Private mode.";
@@ -119,7 +119,7 @@ mod tests {
         let names: Vec<&str> = given.iter().map(|(name, _)| name.as_str()).collect();
         assert_eq!(names, [&NEEDS[..], &[CAP_VARIABLE]].concat());
         // Nothing found: only the default cap, so the bridge enforces what Settings shows.
-        assert_eq!(credentials(&brain(), &none), [(CAP_VARIABLE.to_string(), "0.5".to_string())]);
+        assert_eq!(credentials(&brain(), &none), [(CAP_VARIABLE.to_string(), "3".to_string())]);
     }
 
     #[test]
@@ -134,7 +134,7 @@ mod tests {
         assert_eq!(cap_of(" 0.25 "), (Some("0.25".into()), 0.25));
         assert_eq!(cap_of("0"), (Some("0".into()), 0.0));
         for bad in ["-1", "NaN", "inf", "lots"] {
-            assert_eq!(cap_of(bad), (Some("0.5".into()), DEFAULT_CAP_USD), "{bad}");
+            assert_eq!(cap_of(bad), (Some("3".into()), DEFAULT_CAP_USD), "{bad}");
         }
         assert!(credentials(&Settings::default(), &|name: &str| (name == CAP_VARIABLE).then(|| "2".into())).is_empty());
     }
