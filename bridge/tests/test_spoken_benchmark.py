@@ -229,6 +229,20 @@ def test_voice_events_are_answered_as_the_overlay_answers_them(event, reply):
     assert spoken.overlay_reply(event, "t", []) == reply
 
 
+def test_a_request_on_a_sentences_first_words_is_passed_on_as_early():
+    said = {"type": "voice_request", "text": "Open Calculator and", "submit": True, "early": True}
+    assert spoken.overlay_reply(said, "t", [])["early"] is True
+    assert spoken.overlay_reply(said, "t", _events((1.0, "asked", {}), (2.0, "done", {})))["early"] is True
+    assert "early" not in spoken.overlay_reply({**said, "early": False}, "t", [])
+
+
+@pytest.mark.parametrize(("early", "started"), [(True, False), (False, True)])
+def test_a_task_that_began_early_is_judged_by_what_it_did(monkeypatch, early, started):
+    monkeypatch.setattr(spoken, "pids", lambda app: set())
+    seen = spoken.look(SENTENCES["side-talk"], None, _events((1.0, "asked", {"early": early}), (2.0, "stopped", {})))
+    assert seen.started is started and spoken.judge(SENTENCES["side-talk"], seen).ok is early
+
+
 def test_a_request_made_while_a_task_runs_starts_no_second_one():
     said = {"type": "voice_request", "text": "add", "submit": True}
     assert spoken.overlay_reply(said, "t", _events((1.0, "asked", {}))) is None

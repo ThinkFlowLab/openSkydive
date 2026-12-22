@@ -24,7 +24,7 @@ class Seen(BaseModel, frozen=True):
     opened: tuple[str, ...]  # the test apps that showed a window
     display: str  # Calculator's at the end, "" when it is closed
     page: dict[str, str | bool]  # the test page's state at the end
-    started: bool  # a task began
+    started: bool  # a task began on a whole sentence; one that began early is judged by what it did
     ending: str  # done, failed, stopped, timeout, or none when no task started
 
 
@@ -46,6 +46,10 @@ SENTENCES = {
                             result="130544"),
     "open-only": Sentence(words="Open Calculator.", needs=(CALCULATOR,)),
     "side-talk": Sentence(words="Mum, I will call you back after lunch, okay?", quiet=True),
+    # Two sentences: ``say`` keeps silent for the milliseconds of slnc.
+    "two-requests": Sentence(words="Open Calculator, please. [[slnc 1500]] And add 5 and 6.", needs=(CALCULATOR,), result="11"),
+    "aside": Sentence(words="Open Calculator, please. [[slnc 1500]] Mum, I will call you back after lunch, okay?",
+                      needs=(CALCULATOR,)),
 }
 
 

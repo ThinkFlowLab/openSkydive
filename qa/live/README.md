@@ -60,7 +60,7 @@ bridge/.venv/bin/python qa/live/spoken.py --out DIR --browser "/path/to/Google C
 bridge/.venv/bin/python qa/live/spoken.py --out DIR --tasks sum,open-only --bridge-root ../another-checkout
 ```
 
-Nine sentences ([`spoken_tasks.py`](spoken_tasks.py)), said by macOS `say` and sent to the bridge as microphone frames.
+Eleven sentences ([`spoken_tasks.py`](spoken_tasks.py)), said by macOS `say` and sent to the bridge as microphone frames.
 `--bridge-root` runs another checkout's bridge with the same sentences, to compare two commits. It needs
 `GEMINI_API_KEY` for cloud voice, the brain's key (`OPENROUTER_API_KEY` by default), the local speech models
 ([docs/live-voice.md](../../docs/live-voice.md)) and the driver's permissions. The sentences and what the agent reads
