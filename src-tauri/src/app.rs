@@ -1080,13 +1080,18 @@ struct MascotMenu {
     menu: Menu<tauri::Wry>,
 }
 
+fn hides_mascot(menu_choice: &str) -> bool {
+    menu_choice == HIDE_MASCOT
+}
+
 fn build_mascot_menu(app: &AppHandle) -> tauri::Result<()> {
     let menu = MenuBuilder::new(app).text(HIDE_MASCOT, "Hide until next start").build()?;
     app.manage(MascotMenu { menu });
     // This hears every menu's choices, the tray's too.
-    app.on_menu_event(|app, event| match event.id.as_ref() {
-        HIDE_MASCOT => hide_mascot(app),
-        _ => {}
+    app.on_menu_event(|app, event| {
+        if hides_mascot(event.id.as_ref()) {
+            hide_mascot(app);
+        }
     });
     Ok(())
 }
@@ -1913,6 +1918,12 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_its_own_menu_choice_hides_the_mascot() {
+        assert!(hides_mascot(HIDE_MASCOT));
+        assert!(!hides_mascot("quit"));
+    }
+
     #[test]
     fn the_page_cannot_say_private_mode_or_turn_cloud_voice_on_in_it() {
         let on = r#"{"dir":"command","type":"set_live_voice","on":true}"#;
