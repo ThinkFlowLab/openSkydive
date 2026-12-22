@@ -503,7 +503,8 @@ class SessionVoice(GeminiLive):
     async def _end(self, turn: Sentence) -> None:
         if turn.words_here and not turn.heard and turn is self.pending[0]:
             turn.heard = True
-            turn.words, turn.told = [turn.words_here], 1
+            turn.words = [turn.words_here]
+            turn.told = len(turn.words)
             await self._emit(LiveEvent("heard", text=turn.words_here, reason=ONE_HEARING))
         if await self._ask_again(turn):
             return

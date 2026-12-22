@@ -21,13 +21,13 @@ import { createShellSync } from "./ui/shellSync";
 import { PanelKeys, previewShortcuts, shellShortcuts, type ShortcutSource } from "./ui/panelKeys";
 import { createView } from "./ui/view";
 import { speechSourceFor, VoiceLink } from "./ui/voice";
+import { loadVoiceSound, saveVoiceSound } from "./ui/voiceSound";
 
 const params = new URLSearchParams(location.search);
 const root = document.getElementById("root") as HTMLElement;
 document.documentElement.dataset["view"] = params.get("view") ?? "bar";
 document.documentElement.dataset["shell"] = inTauri() ? "tauri" : "browser";
 
-const VOICE_SOUND = "openskydive.voiceSound"; // the speaker button, kept in this window's storage
 let taskCount = 0;
 const newTaskId = (): string => `task-${Date.now().toString(36)}-${++taskCount}`;
 
@@ -90,8 +90,8 @@ async function startBar(): Promise<void> {
     newTaskId,
     openPane: (pane) => void tauriShell.invoke("open_settings", { pane }),
     declineRemote: (request) => void tauriShell.invoke("remote_declined", { request }),
-    preferences: { ...preferencesIn(settings, startInBackground), voiceSound: localStorage.getItem(VOICE_SOUND) !== "off" },
-    saveVoiceSound: (on) => localStorage.setItem(VOICE_SOUND, on ? "on" : "off"),
+    preferences: { ...preferencesIn(settings, startInBackground), voiceSound: loadVoiceSound(localStorage) },
+    saveVoiceSound: (on) => saveVoiceSound(localStorage, on),
   });
   const active = controller;
   if (tauri) {

@@ -1303,3 +1303,12 @@ async def test_the_brain_does_not_wait_for_what_is_read_out():
         assert [c["name"] for c in (await ask(brain)).calls] == ["open"]
         await until(lambda: ear.of("turn_done"))
         assert server.last.cuts == 1 and not server.wrong
+
+
+async def test_a_number_heard_once_and_answered_with_listen_is_told_once_and_asked_about_in_its_words():
+    voice = [[Call("listen")], [Call("steer", {"text": "x"})], [Say("Is that right?")]]
+    async with gemini(Model([Call("open", {"app_name": "Calculator"})], voice=voice)) as server:
+        app = await told_early(server, lambda words: "")
+        assert server.last.turns[2].text == one_session.ASK_AGAIN.format(words=BIG)
+        assert app.of("voice_intent")[-1].fields["heard"] == BIG and app.session._arbiter.paused  # told once, read back
+        await app.session.close()

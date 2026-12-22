@@ -2044,25 +2044,13 @@ class LiveVoice:
         corrects = self._unchecked if name in TAKES_TEXT and heard and self._answers_check(turn) else None
         if corrects is not None:  # it goes with the request whose number it corrects
             name, words, question = corrects[2], joined(corrects[3], heard), None
-        once = name in TAKES_TEXT and turn.one_hearing and needs_checking(heard) and not self._stop_after(turn)
-        if once and not self.sound:
-            self._alert(heard_once(in_digits(heard)))  # the user chose no questions aloud: shown, and it goes on
-        if once and self.sound:
-            done, note, submit = False, read_back(in_digits(heard)), False
-            question, instruction = note, CHECK_NUMBERS
-            turn.asking = turn.asked = turn.keep_hold = turn.checking = True
-            self._unchecked = (turn.n, turn.task_epoch, name, words)
-            self._alert(note)
-            if self._hands.running():
-                self._hands.pause()  # a sentence that began its task holds nothing by itself
-                self._retry_after = turn.n  # "continue" is no yes
-        elif question is not None:  # nothing is passed on: the user is asked which one, and a running task stays held
+        if name in TAKES_TEXT and turn.one_hearing and needs_checking(heard) and not self._stop_after(turn):
+            if self._check_number(turn, name, words, heard):
+                question, instruction = read_back(in_digits(heard)), CHECK_NUMBERS
+        elif question is not None:
+            self._ask_which(turn, heard, question)
+        if question is not None:  # nothing is passed on until the user answers, and a running task stays held
             done, note, submit = False, question, False
-            turn.asked = turn.keep_hold = True
-            turn.asking = self.sound
-            if not self.sound:
-                self._alert(question)
-            self._vague = (turn.n, turn.task_epoch, heard)
         else:
             vague, self._vague = self._vague, None
             if name in TAKES_TEXT and vague is not None and vague[:2] == (turn.n - 1, turn.task_epoch) and heard:
@@ -2131,6 +2119,26 @@ class LiveVoice:
         if name in TAKES_TEXT and not done and note == NOT_CAUGHT and not heard:
             self._alert(SAY_AGAIN)  # a request with no words heard: never only a note in the panel (v8.1 test)
         await self._answer(event, "started" if done and submit else f"not done: {note}" if not done else "shown to the user")
+
+    def _check_number(self, turn: _Turn, name: str, words: str, heard: str) -> bool:
+        """A long number that was heard once: whether it is asked about. Muted, it is shown and the request goes on."""
+        if not self.sound:
+            self._alert(heard_once(in_digits(heard)))
+            return False
+        turn.asking = turn.asked = turn.keep_hold = turn.checking = True
+        self._unchecked = (turn.n, turn.task_epoch, name, words)
+        self._alert(read_back(in_digits(heard)))
+        if self._hands.running():
+            self._hands.pause()  # a sentence that began its task holds nothing by itself
+            self._retry_after = turn.n  # "continue" is no yes
+        return True
+
+    def _ask_which(self, turn: _Turn, heard: str, question: str) -> None:
+        turn.asked = turn.keep_hold = True
+        turn.asking = self.sound
+        if not self.sound:
+            self._alert(question)
+        self._vague = (turn.n, turn.task_epoch, heard)
 
     def _answers_check(self, turn: _Turn) -> bool:
         """Whether this sentence is the first with words after a number was read back, in the same task."""

@@ -3,7 +3,7 @@
 import pytest
 
 from openskydive_bridge.live_port import ONE_HEARING, LiveEvent
-from openskydive_bridge.voice_numbers import needs_checking, read_back
+from openskydive_bridge.voice_numbers import heard_once, needs_checking, read_back
 
 from .test_live_voice import SLOW, App, Steerable, call
 from .test_live_voice_clarify import Responds
@@ -142,3 +142,60 @@ async def test_two_hearings_or_no_long_number_ask_nothing():
         await app.backend.says(event, call("steer", text=event.text), LiveEvent("turn_done"))
         assert len(agent.steered) == 1 and not any(s[0] == "respond" for s in app.backend.sent)
         await app.session.close()
+
+
+@pytest.mark.parametrize("spoken, taken", [("transfer to Anna", False), ("transfer 999 to Anna", True), ("一下子就好", False),
+                                           ("add 99", False)])
+def test_three_figures_are_a_long_number(spoken, taken):
+    assert needs_checking(spoken) is taken
+
+
+def test_a_chinese_number_written_out_is_shown_in_its_language():
+    assert heard_once("把金额改成两千元") == "听到的是两千" and heard_once("转账给安娜") == "听到的是转账给安娜"
+    assert heard_once("transfer it") == "Heard: transfer it"
+
+
+async def test_a_sentence_answered_after_the_user_spoke_again_keeps_that_it_was_heard_once():
+    class Transcribes(Responds):
+        transcribes_committed_audio_only = True  # as Gemini and Qwen: the words are the oldest open sentence's
+
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = App(agent, backend=Transcribes)
+    await app.voice_on()
+    await app.start()
+    await app.speak()
+    await app.live.speech_start()  # the next sentence has begun, and the reply to the first comes now
+    await app.backend.says(once(PAY), call("steer", text=PAY))
+    assert agent.steered == [] and app.of("voice_alert")[-1].fields["text"] == read_back(PAY)
+    await app.session.close()
+
+
+async def test_a_control_after_the_question_is_no_correction_and_the_log_says_it_was_read_back():
+    app, agent = await asked()
+    assert [f["why"] for e, f in app.marks if e == "live_intent"] == ["read_back"]
+    await app.speak("wait")
+    await app.backend.says(call("pause"), LiveEvent("turn_done"))
+    assert agent.steered == [] and app.session._arbiter.paused
+    await app.session.close()
+
+
+async def test_after_the_yes_the_next_change_is_an_ordinary_one():
+    app, agent = await asked()
+    await app.speak("yes")
+    await app.backend.says(call("steer", text="yes"), LiveEvent("turn_done"))
+    await app.speak("use the blue one")
+    await app.backend.says(call("steer", text="use the blue one"), LiveEvent("turn_done"))
+    assert agent.steered[-1].endswith("use the blue one") and PAY not in agent.steered[-1]
+    assert len(agent.steered) == 2 and not app.session._arbiter.paused
+    await app.session.close()
+
+
+async def test_a_yes_in_the_next_task_confirms_nothing_of_the_last():
+    app = App(backend=Responds)
+    await app.voice_on()
+    await app.speak()
+    await app.backend.says(once(PAY), call("start_task", text=PAY), LiveEvent("turn_done"), LiveEvent("turn_done"))
+    app.live.forget()  # another task began
+    await app.speak("yes")
+    await app.backend.says(LiveEvent("turn_done"))
+    assert app.of("voice_request") == []
