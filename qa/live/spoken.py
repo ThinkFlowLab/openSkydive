@@ -48,8 +48,8 @@ def overlay_reply(ev: dict, task: str, events: list[dict]) -> dict | None:
             return {"type": "start", "task": task, "text": text.strip(), "mode": "act", "ui": UI}
         case {"type": "voice_steer", "task": str(steered), "text": str(text)}:
             return {"type": "follow_up", "task": steered, "text": text, "steer": True, "ui": UI}
-        case {"type": "confirm", "id": str(asked)}:
-            return {"type": "answer", "task": task, "id": asked, "allow": False}
+        case {"type": "confirm", "id": str(question)}:
+            return {"type": "answer", "task": task, "id": question, "allow": False}
     return None
 
 
