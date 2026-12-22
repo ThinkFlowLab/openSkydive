@@ -2,7 +2,7 @@
 # requires-python = ">=3.12"
 # dependencies = ["playwright"]
 # ///
-"""Screenshots the pill and the panel for the README's Appearance section, from `npx vite` and its scripted agent.
+"""Screenshots the pill and the panel for the Appearance section of docs/using.md, from `npx vite` and its scripted agent.
 
   npx vite --port 1420 &   then   uv run scripts/demo-grid/appearance.py
 """

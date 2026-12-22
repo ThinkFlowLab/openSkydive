@@ -183,7 +183,8 @@ larger than in the app so it stays readable.
 
 ### Run from source
 
-On macOS and Linux, after installing [what each system needs](docs/install.md#run-from-source):
+On macOS and Linux, check [what your system needs](docs/install.md#run-from-source) first. On Linux, some of the packages
+to install are listed in the checkout.
 
 ```bash
 git clone https://github.com/ThinkFlowLab/openSkydive && cd openSkydive
@@ -236,7 +237,8 @@ Details for OpenAI Skydive are from OpenAI's [access guide](https://learn.chatgp
 - **Asks before risky steps.** Before sending, deleting or paying, the agent tries to ask and waits for you. It misses
   some. For a hard guarantee, turn on *Ask before every click or keystroke*.
   [How sure is "asks first"?](docs/using.md#how-sure-is-asks-first)
-- **Stop and pause.** Esc Esc stops the task. In Act mode, touching the mouse or keyboard pauses it.
+- **Stop and pause.** Esc Esc stops the task. In Act mode, touching the mouse or keyboard pauses it, unless you turn
+  that off. During one of the agent's own steps, the pause can wait until the step ends.
 - **[Change course mid-task](docs/using.md#change-course-mid-task).** Type "not 30, make it 20" while it works.
 - **[Private mode](docs/private-mode.md).** The agent works in one app you pick. openSkydive checks each step's
   code before it runs. Code written to get past the check could still reach another app.
@@ -309,17 +311,20 @@ Its harness is described in [Towards Hyper Agents for Long-Horizon Computer Use]
 - **Voice** is turned into text on your Mac on macOS. On Windows, the speech recognition may send your audio to
   Microsoft.
 - **Cloud voice** is off by default. It sends your speech to the provider you choose: Google, OpenAI or Alibaba
-  Cloud. Pictures of your screen go with it only if you turn that on.
+  Cloud. Pictures of your screen go with it only if you turn that on. The GPT-Live preview, which you start from a
+  checkout, sends the microphone's sound all the time it is connected.
 - **Other agents through MCP** are off by default. They get step titles, questions and results, which can name what
   is on your screen. An agent that drives also gets the screenshots and text its steps return.
+  Whatever they get also goes to their own model provider.
 - **GitHub** gets one request at launch and once a day, to check for updates. You can turn it off.
 - **Your keys** go only to the provider they belong to.
 
 **Text the agent types is kept on your computer in plain text, passwords included.** The computer-use driver writes it to
-`.computer-use/logs` in your user folder, in Private mode too. openSkydive has no setting to turn this log off, and
-the files stay until you delete them.
+`.computer-use/logs` in your user folder, in Private mode too. The log also keeps the code of every step, and the titles
+and text the agent read from your windows. openSkydive has no setting to turn it off, and the files stay until you
+delete them.
 
-[Privacy in detail](docs/privacy.md) names each address, file and permission.
+[Privacy in detail](docs/privacy.md) has more on each of these, and on the other files openSkydive keeps.
 
 ## Check your setup
 

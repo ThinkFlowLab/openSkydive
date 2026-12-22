@@ -2,7 +2,7 @@
 
 # Privacy: what leaves your computer
 
-This page names the network destinations, permissions and files on disk that openSkydive uses. The
+This page describes what openSkydive sends, to whom, and what it keeps on your computer. The
 [README](../README.md#what-leaves-your-computer) has the short version.
 
 ## Model providers
