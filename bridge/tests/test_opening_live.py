@@ -3,6 +3,7 @@
 import asyncio
 import json
 import re
+from importlib.util import find_spec
 
 import pytest
 
@@ -16,6 +17,7 @@ from .test_live_brain import SYSTEM, FakeWire, act, gemini, png, preamble_act, r
 from .test_live_brain_early import hear, listened
 
 MAIL = "Mock Mail"
+needs_openjiuwen = pytest.mark.skipif(find_spec("openjiuwen") is None, reason="needs openJiuwen's message classes")
 TREE = 'App: "Mail".\nTree: full\n0 window Mail\n\t34 button Newsletters'
 
 
@@ -335,6 +337,7 @@ def heard(words):
             ToolMessage(content=FINISHED.format(words=words), tool_call_id=call.id)]
 
 
+@needs_openjiuwen
 async def test_the_whole_sentence_is_asked_with_while_an_answer_that_only_listens_is_still_coming():
     from openjiuwen.core.foundation.llm.schema.message import AssistantMessage, ToolMessage, UserMessage
 
@@ -361,6 +364,7 @@ async def test_the_whole_sentence_is_asked_with_while_an_answer_that_only_listen
     assert (await client.invoke([*messages, listened, told])).content == "ahead" and len(asked) == 2
 
 
+@needs_openjiuwen
 async def test_an_answer_that_acted_is_not_followed_by_the_one_asked_ahead():
     from openjiuwen.core.foundation.llm.schema.message import AssistantMessage, ToolMessage, UserMessage
     from openjiuwen.core.foundation.llm.schema.tool_call import ToolCall
@@ -402,6 +406,7 @@ def test_press_says_which_name_it_did_not_find():
     assert any('2 controls in the list have exactly the name "Star"' in str(v) for v in sent())
 
 
+@needs_openjiuwen
 def test_only_the_newest_listen_is_sent_and_a_clicks_result_is_said_plainly():
     from openjiuwen.core.foundation.llm.schema.message import ToolMessage, UserMessage
 
@@ -471,6 +476,7 @@ def cloud(*answers):
     return OpeningClient(Client(), under_way(lambda: False), lambda: None, lambda answer: None, twice=True), asked
 
 
+@needs_openjiuwen
 async def test_v2_cloud_reads_the_window_itself_when_a_control_was_drawn_anew():
     from openjiuwen.core.foundation.llm.schema.message import ToolMessage
 
@@ -487,6 +493,7 @@ async def test_v2_cloud_reads_the_window_itself_when_a_control_was_drawn_anew():
     assert (await client.invoke(step("app.element(6).click()", "Tree: diff"))).content == "unused"
 
 
+@needs_openjiuwen
 async def test_v2_cloud_is_asked_once_more_when_it_is_done_after_a_click_at_a_point_that_changed_nothing():
     from openskydive_bridge.opening import MISSED
 
@@ -496,6 +503,7 @@ async def test_v2_cloud_is_asked_once_more_when_it_is_done_after_a_click_at_a_po
     assert (await client.invoke(missed)).content == "Archived" and len(asked) == 3  # sent back once in a task
 
 
+@needs_openjiuwen
 async def test_v2_cloud_is_done_after_a_click_by_number_whatever_the_window_shows():
     client, asked = cloud("Archived")
     assert (await client.invoke(step("app.element(6).click()", "Tree: unchanged"))).content == "Archived" and len(asked) == 1
@@ -509,6 +517,7 @@ def test_what_an_earlier_task_tried_does_not_hold_back_the_next():
     assert not b._banned and not b._objected
 
 
+@needs_openjiuwen
 async def test_a_typed_task_is_asked_once_however_late_the_answer_is(monkeypatch):
     from openjiuwen.core.foundation.llm.schema.message import AssistantMessage, UserMessage
 
@@ -618,6 +627,7 @@ def asked_about_mail(opening, speaking_words):
             ToolMessage(content=TREE, tool_call_id=calls[0][0]), ToolMessage(content="more", tool_call_id=calls[1][0])]
 
 
+@needs_openjiuwen
 def test_v2_cloud_does_not_send_that_window_with_the_question_asked_ahead_in_the_next_run():
     from openjiuwen.core.foundation.llm.schema.message import UserMessage
 
@@ -631,6 +641,7 @@ def test_v2_cloud_does_not_send_that_window_with_the_question_asked_ahead_in_the
     assert "34 button" not in str(opening.told_ahead(messages, "OPEN NOTES AND WRITE"))
 
 
+@needs_openjiuwen
 async def test_the_question_asked_ahead_ends_with_the_run():
     from openjiuwen.core.foundation.llm.schema.message import UserMessage
 
@@ -663,6 +674,7 @@ async def test_the_question_asked_ahead_ends_with_the_run():
     assert ended == [True]
 
 
+@needs_openjiuwen
 @pytest.mark.parametrize(("twice", "requests"), [(True, 2), (False, 1)])
 async def test_a_late_answer_is_asked_for_again_only_where_another_host_may_be_sooner(monkeypatch, twice, requests):
     from openjiuwen.core.foundation.llm.schema.message import AssistantMessage, UserMessage

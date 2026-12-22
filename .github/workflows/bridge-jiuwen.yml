@@ -41,4 +41,4 @@ jobs:
         run: |
           python -c "import importlib; from openskydive_bridge.doctor import JIUWEN_BUILD; [getattr(importlib.import_module(m), n) for m, n in JIUWEN_BUILD]; print('jiuwen build names: ok')"
           xvfb-run -a python -m pytest -q -rs tests/test_doctor.py tests/test_jiuwen_agent.py tests/test_jiuwen_plan_cancel.py tests/test_jiuwen_rails.py tests/test_jiuwen_locate.py \
-            tests/test_gemini_signatures.py tests/test_background_input.py
+            tests/test_gemini_signatures.py tests/test_background_input.py tests/test_opening.py tests/test_opening_live.py
