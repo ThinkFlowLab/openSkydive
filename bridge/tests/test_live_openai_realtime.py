@@ -5,6 +5,8 @@ import base64
 import json
 from array import array
 
+import pytest
+
 from openskydive_bridge import live_openai_realtime as oai
 from openskydive_bridge import realtime_backend
 from openskydive_bridge.live_openai_realtime import OpenAIRealtime, Upsampler
@@ -108,7 +110,7 @@ async def test_words_first_then_the_call_goes_at_once():
 
 
 async def test_a_call_with_no_words_goes_after_a_short_wait_and_is_judged_unheard(monkeypatch):
-    monkeypatch.setattr(oai, "WORDS_WAIT_S", 0.01)
+    monkeypatch.setattr(OpenAIRealtime, "words_wait_s", 0.01)
     g, sink = backend()
     await say(g)
     await g.receive(call("steer", {"text": "x"}))
@@ -295,7 +297,7 @@ def test_upsampling_is_seamless_across_blocks():
 
 
 async def test_late_words_while_a_given_up_call_is_passed_on_end_the_sentence_once(monkeypatch):
-    monkeypatch.setattr(oai, "WORDS_WAIT_S", 0.01)
+    monkeypatch.setattr(OpenAIRealtime, "words_wait_s", 0.01)
     g, sink = backend()
     slow = asyncio.Event()
 
@@ -363,7 +365,7 @@ async def test_a_call_on_an_empty_transcript_goes_after_the_word_of_no_speech():
 
 
 async def test_a_failed_transcription_or_none_at_all_is_no_word_of_no_speech(monkeypatch):
-    monkeypatch.setattr(oai, "WORDS_WAIT_S", 0.01)
+    monkeypatch.setattr(OpenAIRealtime, "words_wait_s", 0.01)
     g, sink = backend()
     await say(g)
     await g.receive(done())
@@ -373,3 +375,30 @@ async def test_a_failed_transcription_or_none_at_all_is_no_word_of_no_speech(mon
     await g.receive(done("r2"))
     await asyncio.sleep(0.05)  # no transcript in time: missing words are no evidence
     assert ("progress", "no_speech") not in [(e.kind, e.text) for e in sink.events]
+
+
+async def test_a_transcript_sent_twice_is_heard_once():
+    g, sink = backend()
+    await say(g)
+    await g.receive(words("wait"))
+    await g.receive(words("go on"))
+    assert [e.text for e in sink.events if e.kind == "heard"] == ["wait"]
+
+
+async def test_a_session_the_server_refuses_does_not_open(monkeypatch):
+    import websockets
+
+    class Refusing(Sink):
+        transport = None
+
+        async def recv(self):
+            answers = [{"type": "error", "error": {"code": "invalid_model"}}, {"type": "session.updated"}]
+            self.asked = getattr(self, "asked", -1) + 1
+            return json.dumps(answers[self.asked])
+
+    async def connect(url, **_):
+        return Refusing()
+
+    monkeypatch.setattr(websockets, "connect", connect)
+    with pytest.raises(ConnectionError):
+        await OpenAIRealtime({"OPENAI_API_KEY": "k"}).open(INSTRUCTIONS, TOOLS, Sink().emit)

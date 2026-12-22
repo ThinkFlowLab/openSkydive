@@ -215,7 +215,7 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   The model has no desktop tools. The bridge reserves $0.05 for audio or $0.07 with video in the same hourly
   ledger described below, even if you stop early. The preview ends after 60 seconds including connection time.
   See [setup and the optional synthetic test](live-voice.md#gpt-live-12-preview).
-- **Gemini, Qwen and GPT Realtime** require both local models described below, so when you start speaking is never
+- **Gemini, Qwen, GPT Realtime and OpenRouter** require both local models described below, so when you start speaking is never
   told by loudness alone, and a short holding word (停, 等一下, wait, pause…) is acted on here and never sent, also on a
   slow connection or when the local recognizer fails. Other short commands (继续, 取消, continue, cancel) go to the
   model like any sentence, with the hands held. While it is on, the panel and the pill say so in orange with what it
@@ -266,6 +266,12 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
     reply, the bridge asks OpenAI to cancel it. The connection stays open while Cloud voice is on: with nothing said,
     the bridge sends the current rules again every 120 s (no audio, nothing the model answers) and replaces the
     connection after 50 minutes (OpenAI ends one at 60).
+  - *Where:* OpenRouter (`voice_provider` `openrouter`), over one WebSocket to `openrouter.ai` (`/api/alpha/realtime`)
+    with your `OPENROUTER_API_KEY` in the Authorization header only, billed to that key. OpenRouter passes everything on
+    to OpenAI, the only provider the bridge lets it use, and gets what GPT Realtime gets. Each sentence goes there twice:
+    in the session, and as a 16 kHz WAV file to `https://openrouter.ai/api/v1/audio/transcriptions`, because OpenRouter
+    does not transcribe inside a session. OpenRouter's Realtime guide does not say how long it keeps a session's audio.
+    The connection stays open as GPT Realtime's does and is replaced after 25 minutes (OpenRouter ends one at 30).
   - *What:* your voice as 16 kHz mono audio for each sentence that is not a holding word: from 300 ms before your
     Mac hears you start (so the first syllable is whole) to about 500 ms after you stop (the quiet that ends the
     sentence), and nothing between sentences. Short status lines (a task is running, paused) and the answers to the model's own calls.
@@ -275,13 +281,13 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
     speaking is told on your Mac by the Silero VAD model (`silero_vad.onnx`), and short commands by a local speech
     model, both read from `~/.cache/openskydive/voice/` (or `OPENSKYDIVE_VAD_MODEL`, `OPENSKYDIVE_VOICE_MODEL`); the
     app downloads them only when you click **Download** (see [Model providers](#model-providers)).
-  - *Pictures with a sentence while a task runs* (`voice_screen` on `set_live_voice`, Qwen, Gemini and GPT Realtime, off unless the
+  - *Pictures with a sentence while a task runs* (`voice_screen` on `set_live_voice`, Qwen, Gemini, GPT Realtime and OpenRouter, off unless the
     overlay sends it): with each sentence that goes to the model, at most one picture: the newest picture the task's
     own model was given (a window the task may see, or a part of one), scaled down to fit 640x360 and sent as a JPEG
     (about 8-40 KB). No new capture is made; with a local task model, this is the first time that picture leaves
     your computer. Not while the task is paused, never in Private mode or while one app is shared, never for a
     holding word kept on your computer, and nothing between sentences.
-  - *Pictures with a sentence while no task runs* (`voice_screen_idle`, a switch of its own, Qwen, Gemini and GPT Realtime, off unless
+  - *Pictures with a sentence while no task runs* (`voice_screen_idle`, a switch of its own, Qwen, Gemini, GPT Realtime and OpenRouter, off unless
     the overlay sends it): when you speak with no task running, one read of the whole screen through the computer-use driver,
     made when your Mac hears you start, scaled down to fit 960x540 and sent as a JPEG (about 15-40 KB) with that
     sentence only. It
@@ -294,7 +300,7 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
     changed while it is on.
   - *When:* the microphone stays on while Cloud voice is enabled, including during replies. Audio leaves
     the computer only for detected speech after local command checks. The
-    connection stays open while Cloud voice is on (Gemini, Qwen and GPT Realtime, above) and carries nothing between sentences.
+    connection stays open while Cloud voice is on (Gemini, Qwen, GPT Realtime and OpenRouter, above) and carries nothing between sentences.
   - *Cost cap:* $5.00 in any rolling hour. The bridge checks before sending more and turns off at the limit.
     Billing arrives after each reply, so the final reply can exceed the remaining budget. A reply whose
     cost the server does not report is counted as $0.05, several times what one costs. What it spent is kept on

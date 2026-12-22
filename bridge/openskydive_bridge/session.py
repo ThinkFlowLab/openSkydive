@@ -44,7 +44,7 @@ NO_LIVE_VOICE = "Cloud voice needs a configured provider outside Demo mode."
 RUNNING_REFUSAL = "Cloud voice is turned on before a task, not while one runs"
 # The voices under the one voice rule (``live_voice``): they start, steer, hold and answer. GPT-Live-1.2 ("gpt-live")
 # is the conversation preview and is none of them.
-EARS = ("qwen", "gemini", "openai")
+EARS = ("qwen", "gemini", "openai", "openrouter")
 # The pause your hands made while voice held the task (you spoke, or said 停): yours, so voice cannot let it go.
 YOU_MOVED_WHILE_VOICE = "Paused: you used the mouse or keyboard while voice held the task. Press Resume"
 VOICE_STEER_WAIT_S = 3.0  # how long a spoken change waits for the app to send it on

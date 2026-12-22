@@ -34,7 +34,7 @@ What differs on Linux:
 ## Cloud voice
 
 > **Experimental (preview).** [Cloud voice](live-voice.md), full-duplex voice you can talk over while a task runs,
-> works on Linux as on macOS and Windows: the same ears (Gemini, GPT Realtime, Qwen), the same two local speech
+> works on Linux as on macOS and Windows: the same ears (Gemini, GPT Realtime, OpenRouter, Qwen), the same two local speech
 > models and the same rules for pausing, changing and stopping a task. The Linux audio device is newer and has been
 > checked on a sound server without audio hardware only; see [what has been checked](#what-has-been-checked).
 
@@ -49,10 +49,11 @@ What differs on Linux:
   or [fetch them by hand](live-voice.md#cloud-voice-the-two-local-speech-models). The `.deb` bundles their runtime
   (`sherpa-onnx`); from source, run
   `uv pip install --python bridge/.venv/bin/python -e "bridge[live,local-words]"` once.
-- The ear's key. Pick the ear under **Voice** in the panel, then, for Gemini or GPT Realtime, paste the key and
-  click **Save key**: it goes to the Secret Service keychain (GNOME Keyring or KWallet), which must be running.
+- The ear's key. Pick the ear under **Voice** in the panel, then, for Gemini, GPT Realtime or OpenRouter, paste the key
+  and click **Save key**: it goes to the Secret Service keychain (GNOME Keyring or KWallet), which must be running.
   A key set in your login shell's profile or in the environment the app starts in also works, for example
-  `GEMINI_API_KEY=... openskydive`; click **Use this key**. The other ears' variables are in [Cloud voice](live-voice.md#from-nothing-to-talking-over-a-task).
+  `GEMINI_API_KEY=... openskydive`; click **Use this key**. The other ears' variables are in
+  [Cloud voice](live-voice.md#from-nothing-to-talking-over-a-task).
 
 **The microphone.** Linux has no permission prompt for apps outside a sandbox. If nothing is heard, check in
 **Settings → Sound** that the right input is chosen and not muted, and on GNOME that **Settings → Privacy →

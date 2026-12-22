@@ -3,7 +3,7 @@ import { PROVIDER_LIST } from "../core/providers";
 import { el, setText } from "./dom";
 
 /** Mirrors `VoiceSource` in src-tauri/src/settings.rs. */
-export type VoiceSource = "dictation" | "gemini" | "openai" | "qwen";
+export type VoiceSource = "dictation" | "gemini" | "openai" | "openrouter" | "qwen";
 
 /** Mirrors `VoiceKey` in src-tauri/src/voice_setup.rs: variable names only, never a value. */
 export interface VoiceKey {
@@ -49,6 +49,7 @@ export interface CloudSource {
 export const CLOUD_SOURCES: Record<VoiceProvider, CloudSource> = {
   gemini: { id: "gemini", label: "Gemini", note: "", maker: "Gemini", keyName: "Gemini", billing: "Billed to your Gemini key. Speak over a reply to interrupt." },
   openai: { id: "openai", label: "GPT Realtime", note: "", maker: "OpenAI", keyName: "OpenAI", billing: "Billed to your OpenAI key. Speak over a reply to interrupt." },
+  openrouter: { id: "openrouter", label: "OpenRouter", note: "GPT Realtime", maker: "OpenRouter and OpenAI", keyName: "OpenRouter", billing: "Billed to your OpenRouter key. Speak over a reply to interrupt." },
   qwen: { id: "qwen", label: "Qwen", note: "Voice only", maker: "Qwen", keyName: "DashScope", billing: "Billed to your DashScope key. Speak over a reply to interrupt. Silent screen tasks are unavailable." },
   "gpt-live": { id: "gpt-live", label: "GPT-Live-1.2", note: "Preview", maker: "OpenAI", keyName: "OpenAI", billing: "Billed by time, up to 60 seconds per session. $0.05/min for audio or $0.07/min with video." },
 };
