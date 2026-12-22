@@ -155,7 +155,7 @@ timing and token usage, never request bodies or headers.
 ## With a local model
 
 `bridge_task.py` alone needs no cloud key: it takes the provider and the model from the environment. Start Ollama with
-the model first ([setup](../../README.md#run-the-agent-on-a-local-model)). These two commands repeat the Calculator and
+the model first ([setup](../../docs/models.md#run-the-agent-on-a-local-model)). These two commands repeat the Calculator and
 form runs in that section. They click and type; `--private-app` keeps the agent to the one app, and `--browser` opens
 the form away from your own Chrome windows.
 

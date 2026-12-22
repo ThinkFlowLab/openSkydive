@@ -1,0 +1,103 @@
+[← openSkydive](../README.md) · [All guides](README.md)
+
+# Use openSkydive
+
+## Modes
+
+| Mode | What happens |
+| --- | --- |
+| Act | The agent does the task. It brings the app it works in to the front, so you see what it does. It tries to ask first before sending, deleting or paying. |
+| Background | As Act, with the same questions, but the app is left where it is and touching the mouse or keyboard does not pause it: you keep using the computer while it works. A step that needs the real mouse and keyboard, such as a click at a point on the screen, still asks first and brings its app forward, and while that step runs, touching the mouse or keyboard pauses it as in Act. |
+| Dry run | The agent plans and shows each step; nothing is clicked or typed. |
+| Guide | The agent shows you each step to do yourself. |
+
+Choose the mode in the panel before you run a task; a task started by voice uses the mode chosen there. Background
+replaces the earlier *Work in the background* switch in Settings: if you had it on, the panel starts in Background once
+after the update.
+
+The screen's edge glows blue while the agent works, and amber when it needs you.
+
+If you touch the mouse or keyboard while the agent works in Act mode, it pauses within a moment (in Background
+mode only during a step that took over the mouse and keyboard, and not with *Pause when I use the mouse or keyboard* off). The bar says so, and
+**Resume** (or ⌘P in the panel) continues. What you pressed to start the task or to resume doesn't count, and neither do
+the agent's own clicks. While the agent is in the middle of one of its own steps, your input cannot be told apart from
+its clicks and keys: if you keep going, it pauses once that step ends; to stop it at once, press **Esc Esc**. Turn it
+off in Settings → Privacy and safety.
+
+### Notes for one app
+
+Keep short notes the agent follows in one app, for example Mail: *Sign emails with 'Best, Sam'*. Add and remove
+them in Settings → Notes for one app. A task gets an app's notes when its request names the app, or when that app
+was in front as you last opened the bar (on macOS). Other tasks never see them. You can keep notes for 10 apps, 5 notes per
+app, 200 characters per note. The check before risky steps never reads notes, and the agent is told that
+notes change no confirmation. *Never send notes* keeps them stored and sends none.
+
+### How sure is "asks first"?
+
+openSkydive judges whether a step is risky only from the words the agent uses to describe it. This catches most
+risky steps and misses some. For a hard guarantee, turn on Settings → Privacy and safety → *Ask before every
+click or keystroke*. With it on, every step that changes anything waits for you.
+
+For your first try, open an app with nothing sensitive in it. Before you allow a step that sends, pays or deletes, check
+the target and the content yourself.
+
+## Change course mid-task
+
+Type in the panel while it works ("not 30, make it 20") and press Enter: the agent
+reads it before its next step. Clicking and typing in the panel is using the mouse and keyboard, so the agent
+usually pauses meanwhile: press Resume once you have sent it. A question open then is withdrawn and asked again
+only if still needed, and so is a guide's pointers. Words the agent did not get to before it finished come back
+to the box. Retry, a follow-up and the history keep the changes it read. The classic agent cannot do this and
+says so: stop it and start again.
+
+## Windows direct input to controls (preview)
+
+Turn on **Settings → Privacy and safety → Send input directly to controls (Windows)**
+before starting a task. The agent can click or type in supported controls even when another window covers
+them. Global mouse and keyboard input and repeated clicking are disabled. If a control requires the foreground,
+the agent needs your help. Keep the window open and restored. Apps may bring themselves forward.
+**Pause when I use the mouse or keyboard** still pauses the task in Act mode if enabled. This switch is
+off by default and leaves your confirmation settings unchanged.
+
+## Shortcuts
+
+| Action | macOS | Windows and Linux | Works |
+| --- | --- | --- | --- |
+| Open the panel / back to the pill | ⌥Space | Ctrl+Shift+Space | anywhere |
+| Stop | Esc Esc | Esc Esc | anywhere, while a task runs |
+| Pause / resume | ⌘P | Ctrl+P | in the panel |
+| Microphone | ⌘D | Ctrl+D | in the panel |
+| Act / Background / Dry run / Guide | ⌘1 / ⌘2 / ⌘3 / ⌘4 | Ctrl+1 / 2 / 3 / 4 | in the panel |
+| Allow / skip a confirmation | ⌘↩ / ⌘⌫ | Ctrl+Enter / Ctrl+Backspace | in the panel |
+| Run again | ⌘R | Ctrl+R | in the panel |
+| History / Settings | ⌘Y / ⌘, | Ctrl+H / Ctrl+, | in the panel |
+
+Each button in the overlay shows its shortcut. The pill shows only ⌥Space and Esc Esc, because the other keys
+work only while the panel has the keyboard.
+
+Change any of them in Settings → Shortcuts: click a shortcut and press the new keys. Esc Esc is fixed. Settings →
+Shortcuts → *Show shortcuts on buttons* hides the key caps.
+
+## Appearance
+
+Settings → Appearance: **Top pill** (default), **Menu bar popover** (opens under the tray icon), or **Mascot**
+(Beebou sits in a corner and shows the work; the bar appears only when it needs you).
+
+While a task runs you see it one of two ways, in whichever of those places:
+
+- **Pill** (default): one steady line with the current step. It never changes width or jumps.
+- **Panel**: the whole task. Every step with a tick, the full answer, earlier turns, and a box to follow up.
+
+<table>
+  <tr>
+    <th width="50%">Pill</th>
+    <th width="50%">Panel</th>
+  </tr>
+  <tr>
+    <td valign="top"><img src="../assets/appearance/pill.png" width="100%" alt="The pill during a task: the current step, Choosing PDF, with the step count, time, an expand button, Pause and Stop."></td>
+    <td valign="top"><img src="../assets/appearance/panel.png" width="100%" alt="The panel after the task: four ticked steps, the answer Saved Q3-revenue.pdf to Desktop, and a box to follow up."></td>
+  </tr>
+</table>
+
+Press **⌥Space** to open the panel and type there, and again to go back to the pill. To start in the panel
+instead, choose it under "Open tasks as".

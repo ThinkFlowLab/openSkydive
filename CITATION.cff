@@ -7,6 +7,14 @@ authors:
     family-names: Yuan
   - given-names: Hongxing
     family-names: Wang
+  - given-names: Zherui
+    family-names: Chang
+  - given-names: Zakhar
+    family-names: Tsvirka
+  - given-names: Shashank
+    family-names: Singh
+  - given-names: Aleh
+    family-names: Sirata
 abstract: "openSkydive is a desktop overlay for macOS, Windows and Linux that runs a computer-use agent in your apps and shows each step while it works."
 version: 0.2.1
 license: Apache-2.0

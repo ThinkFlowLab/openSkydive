@@ -1,3 +1,5 @@
+[← openSkydive](../README.md) · [All guides](README.md)
+
 # The local model (`locate`, `watch_and_click`)
 
 The agent (v2, the default) can find a described target ("the third star") in an

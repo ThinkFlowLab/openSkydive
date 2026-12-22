@@ -1,0 +1,288 @@
+[← openSkydive](../README.md) · [All guides](README.md)
+
+# Privacy: what leaves your computer
+
+This page describes what openSkydive sends, to whom, and what it keeps on your computer. The
+[README](../README.md#what-leaves-your-computer) has the short version.
+
+## Model providers
+
+- **To the model provider you pick:** your task, and the screenshots and accessibility text of the apps the
+  agent works in. In [Private mode](private-mode.md), only steps that pass the check run. Those steps read
+  screenshots and accessibility text from the one app you share. Code written to get past the check is not covered; see
+  [what Private mode does not guarantee](private-mode.md#what-private-mode-does-not-guarantee). With Ollama or LM Studio, model calls stay on your computer.
+  Only the provider you select gets these requests, at the address below, with the key from the variable named beside it:
+
+  | Provider | Address | Key |
+  | --- | --- | --- |
+  | OpenRouter (the default) | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY` |
+  | Anthropic | `https://api.anthropic.com` | `ANTHROPIC_API_KEY` |
+  | OpenAI | `https://api.openai.com/v1` | `OPENAI_API_KEY` |
+  | Google | `https://generativelanguage.googleapis.com/v1beta/openai/` | `GEMINI_API_KEY` |
+  | DeepSeek | `https://api.deepseek.com` | `DEEPSEEK_API_KEY` |
+  | Ollama | `http://localhost:11434/v1` (your computer) | none |
+  | LM Studio | `http://localhost:1234/v1` (your computer) | none |
+  | Custom server | the address you enter | `OPENSKYDIVE_API_KEY`, optional |
+
+  OpenRouter passes a request on to a company that runs the model you chose.
+- **A custom server** receives the same model requests, and `OPENSKYDIVE_API_KEY` if it is set, at the address you enter.
+  The address is kept in `settings.json` on your computer.
+- **The Qwen brain** is off by default. Only **Settings → Models → Desktop task model → Qwen Omni (realtime)** turns
+  it on in the app, never another agent, a shortcut or something said; it cannot be picked without the DashScope
+  variables below, and it is never used in Private mode, where your configured model runs. A change applies from the
+  next task, and the panel shows which model a task uses. The app then hands `DASHSCOPE_API_KEY`,
+  `DASHSCOPE_REGION` and `DASHSCOPE_WORKSPACE_ID` from your environment or login shell to the bridge it starts; they
+  are not written to any file. A bridge run on its own (QA) is turned on by `OPENSKYDIVE_BRAIN=qwen-omni` instead.
+  It replaces the jiuwen agent's configured model for desktop tasks. Each action of a task then sends
+  the request and what the action read back, the app's window tree as text and a screenshot of that app's window,
+  to the selected Alibaba Cloud workspace at `{workspace}.{region}.maas.aliyuncs.com` over WebSocket
+  (`qwen3.8-omni-flash-realtime`, `DASHSCOPE_API_KEY` in the Authorization header, `DASHSCOPE_WORKSPACE_ID` and
+  `DASHSCOPE_REGION` as for Cloud voice). Each screenshot rides on 0.2 s of silence, because the realtime API takes
+  pictures only with audio; no microphone audio is sent by the brain. Every action still runs through the jiuwen
+  agent's computer-use tool and asks first as any model's would. Spending stops at `OPENSKYDIVE_BRAIN_CAP_USD`
+  (0.5 dollar by default) per bridge run.
+- **Your keys** stay in the system keychain (or your environment) and go only to the provider they belong to. The
+  keychain is Keychain on macOS, Credential Manager on Windows and Secret Service on Linux, and the entries are
+  under `dev.thinkflowlab.openskydive`. openSkydive can replace a saved key but never deletes one: remove it in the
+  keychain itself.
+- **The setup check** (`--doctor`) sends nothing to a model unless you add `--ping`. It then sends the selected provider
+  one short fixed request with your key ([setup check](setup-check.md)).
+- **Notes for one app** stay on your computer, in `app-notes.json`. An app's notes go to the model provider with a
+  request that names the app or, on macOS, when that app was in front as you last opened the bar. In Private mode the shared app's notes go
+  with every request, and no other notes are sent. **Settings → Notes for one app → Never send notes**
+  stops all of them.
+
+## Permissions
+
+- **Accessibility and Screen Recording on macOS** go to **Jiuwen CUA** (`com.openjiuwen.cua`), the computer-use helper
+  that the agent works through. Accessibility lets it read the text and controls of your apps, and click and type in
+  them. Screen Recording lets it take pictures of windows and of the screen.
+- **Screen Recording for the screen stream on macOS** is a second, separate permission. macOS lists it as
+  `OpenSkydiveScreenStream`. It is asked for only when the area mode of `watch_and_click` first needs it
+  ([the screen stream](local-model.md#the-screen-stream-macos)).
+- **Microphone and Speech Recognition on macOS** go to openSkydive. Dictation needs both, and Cloud voice needs the
+  microphone. macOS asks the first time you use them.
+- **Windows and Linux** have no permission for openSkydive to request for reading the screen, clicking or typing. On
+  Windows, voice depends on the microphone settings of the system.
+
+## Files openSkydive keeps on your computer
+
+openSkydive's own files are in its application data, a folder named `dev.thinkflowlab.openskydive`:
+
+| System | Folder |
+| --- | --- |
+| macOS | `~/Library/Application Support/dev.thinkflowlab.openskydive` |
+| Windows | `%APPDATA%\dev.thinkflowlab.openskydive` |
+| Linux | `~/.config/dev.thinkflowlab.openskydive` for `settings.json` and `bar-spot.json`, `~/.local/share/dev.thinkflowlab.openskydive` for the rest |
+
+| File | What it has |
+| --- | --- |
+| `settings.json` | Your choices in Settings, the custom server's address and the name of the app Private mode shares. No keys. |
+| `bar-spot.json` | Where you dragged the bar to. |
+| `app-notes.json` | The notes you wrote for each app. |
+| `history.jsonl` | Your history, described below. |
+| `mcp.json` | The port and token for other agents, described below. |
+| `live-voice-spend.jsonl` | What Cloud voice cost and when ([Cloud voice](#cloud-voice)). |
+| `runs` | The run logs, described below. |
+
+- **History** stays on your computer and keeps no screenshots. It is on by default. For each finished task it keeps your
+  request in full, the mode, how the task ended, the agent's summary, the number of steps, the time and the duration.
+  The summary can name what was on your screen. The file is plain text and has no size limit; Settings shows
+  the latest 200 tasks. Private mode writes nothing to it. Turning off **Settings → Privacy and safety → Keep history**
+  stops new entries and keeps the old ones. **Settings → History → Clear history** deletes the file.
+- **The connection file for other agents**, `mcp.json`, exists only after you turn on *Let other agents use openSkydive
+  (MCP)*. It has the port of the local socket and a token. A program that can read the file can start tasks and drive
+  apps through openSkydive. On macOS and Linux only your user account can read it (mode `0600`); on Windows it has the
+  access rights of your user folder. The token is new each time the app starts or you turn the setting on. Turning the
+  setting off deletes the file. Quitting leaves it, with a token that no longer works.
+  `OPENSKYDIVE_MCP_FILE` names another place for it. `live-voice-spend.jsonl` and, unless `OPENSKYDIVE_RUN_LOGS` names a
+  folder, `runs` then go to the same folder as that file.
+- **Run logs** of the agent stay on your computer: one JSONL file per task, the latest 20, in the `runs` folder of
+  openSkydive's application data (`~/Library/Application Support/dev.thinkflowlab.openskydive/runs` on macOS). They hold timings and step kinds, not your task, window titles, trees or code; typed
+  text only by its length. `OPENSKYDIVE_RUN_LOGS=off` turns them off, and a folder name there moves them.
+- **The driver's own log** is a second log, kept apart from the run logs, and it also stays on your computer. The
+  computer-use driver writes one JSONL file per session to `.computer-use/logs` in your user folder
+  (`~/.computer-use/logs`; on Windows `%USERPROFILE%\.computer-use\logs`). It holds the code of every step. Text
+  the agent types is part of that code and is kept in plain text, a password or a private message included. It
+  also holds the titles and text the agent read from your windows. It holds no pictures. Private mode does not
+  turn it off, and openSkydive has no setting for it. On macOS and Linux other users of the computer cannot read
+  the files: the driver creates the folder with mode `0700` and each file with mode `0600`. On Windows they have
+  the access rights of your user folder. The driver never deletes these files and sets no limit on their number
+  or size, which can reach many gigabytes, and uninstalling openSkydive leaves them. To remove them, quit openSkydive and delete the files in
+  that folder.
+- **The driver's temporary files:** when the window text it has read outgrows its memory limit, the driver writes the
+  older part, compressed, to a folder named `computer-use-delivered-…` in the system's temporary folder. It removes
+  the folder when its worker exits normally; a worker that is killed can leave it. It also makes small lock files and
+  working folders in temporary folders, with names that start with `computer-use-` or `jiuwen-cua-`.
+- **The installed app's copy of the driver** is unpacked to `~/.computer-use/runtime` the first time it is needed. On macOS
+  it includes **Jiuwen CUA**, the helper that has the Accessibility and Screen Recording permissions. On Windows the
+  folder is used only when the driver cannot run from the app's own folder. It has programs and none of your data. It
+  stays after you remove openSkydive: delete the folder, and on macOS remove Jiuwen CUA from both permission lists.
+- **The screen stream's helper** on macOS is copied from the app to `~/Library/Application Support/openSkydive/` the first
+  time it is needed. It is a program and has none of your data.
+- **The local models** are files you download yourself. `~/.cache/openskydive/locate` has links to the files of the
+  [local model](local-model.md) and the result of checking them, and `~/.cache/openskydive/voice` has the speech models
+  for Cloud voice. Neither has any of your data.
+- **The webview** that draws the windows keeps its own cache. On macOS it is in a folder named after the app in
+  `~/Library/WebKit` and in `~/Library/Caches`. openSkydive stores nothing of yours in it.
+- **Test logs of the Qwen brain** are written only if you set a variable that names a file. `OPENSKYDIVE_BRAIN_LOG`
+  gets counts, timings and errors. `OPENSKYDIVE_BRAIN_TRACE` gets your request, the model's actions, the text they
+  returned and, in a folder beside the file, every picture the model was given. Do not set it on a computer with private content.
+- **Running from source** puts the computer-use driver in `~/.openskydive/computer-use`. The setup fetches it from GitHub and
+  the packages from PyPI, npm and crates.io.
+- **What uninstalling leaves** on Windows: openSkydive's own files, listed above, in
+  `%APPDATA%\dev.thinkflowlab.openskydive` (ticking "Delete the application data" in the uninstaller removes them),
+  the driver's log, `%USERPROFILE%\.computer-use\runtime` if it was used, your keys in Credential Manager,
+  the files in `%USERPROFILE%\.cache\openskydive`, any PyTorch you added for the local model in
+  `%LOCALAPPDATA%\openSkydive\bridge` ([how to remove it](local-model.md#with-the-installed-app)), and the
+  local model's files in the Hugging Face cache, which other programs share. The webview's own data
+  (`EBWebView`, about 30 MB in `%LOCALAPPDATA%\dev.thinkflowlab.openskydive`) goes with the app.
+- **Demo recordings** are opt-in developer files. Running the Linux demo with `--record-cassettes`
+  sends synthetic tasks to OpenRouter and writes model replies and request fingerprints under
+  `qa/demo/cassettes/`. These replies may quote screen text. Review them before sharing.
+  Replay uses a local server and does not call a model service.
+
+## Reading the screen on your computer
+
+- **Text recognition on Linux** (`watch_and_click` and `locate`'s check, with the `local-ocr` extra) runs on your
+  computer (RapidOCR); the window pictures it reads are not sent anywhere by it. The text it finds is used as the
+  driver's own recognition is on macOS and Windows: in the answers the agent's model gets.
+- **The screen stream** (the area mode of `watch_and_click`, where its helper is built: macOS, Linux under
+  X11, and Windows) keeps the pixels of the one window it clicks in shared memory on your computer while it
+  runs. The memory is removed when the stream stops. Nothing of it is sent anywhere. On macOS it needs its own Screen
+  Recording [permission](#permissions). On Linux it asks the X
+  server for that window's pixels and the app in front, and needs no permission; the .deb installs it beside the
+  bridge, in `/usr/lib/openSkydive/bridge/screen-stream-linux`. On Windows it captures the
+  screen at that window's place with Windows.Graphics.Capture, into a named mapping of your login session that
+  other users cannot open, and needs no permission; Windows draws a yellow border around the captured screen
+  while it runs.
+
+## Other agents, the update check and start at login
+
+- **Other agents through MCP** (off until you turn on *Let other agents use openSkydive (MCP)*) talk to the app
+  through a socket on 127.0.0.1. Whatever they get also goes to their own model provider. Of a task any agent
+  started, every connected agent gets the step titles, the question a step waits on, why the task paused, and the
+  summary or failure. Step titles and reasons are written from what is on your screen, so they can name what is
+  there. An agent that drives also gets the screenshots and text its own steps return. openSkydive's MCP server
+  takes keys and paths out of those titles, questions, reasons, summaries and failures, but only the paths: a
+  path in your user folder becomes `~` plus the rest (`~/Documents/Q3 report.pdf` still names the folder and
+  file), and any other path keeps its last part (`…/plan.txt`). Your name anywhere else, such as in a window
+  title or an email address on screen, goes out as it is. A program that reads the app's token and talks to the
+  socket itself gets the full paths. Of a task you
+  started yourself, an agent learns only that the task is working, waiting for you, paused or over. No agent gets
+  the picture or window text shown with a question, where a guide mark sits on your screen, what voice heard, or
+  the keys you use.
+- **The update check** is one GET request to `api.github.com` for the latest release, at launch, once a day and when you
+  turn the check on. It has the user agent `openSkydive-update-check` and nothing else about you. GitHub sees your IP
+  address, as any server you connect to does. Turn it off in Settings → Updates. openSkydive installs nothing itself:
+  choosing the update opens its `github.com` address in your browser.
+- **Start at login** is in Settings → Appearance and is off by default. Turning it on adds a login item for your
+  account only, and turning it off removes it. On Windows the item is the value `openSkydive` under
+  `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run`. Where Windows already has the key
+  `HKEY_CURRENT_USER\...\Explorer\StartupApproved\Run`, which Task Manager's "Startup apps" reads, turning it on
+  also writes a value `openSkydive` there that marks the item enabled; that value stays after you turn it off. On
+  macOS it is the file `~/Library/LaunchAgents/openSkydive.plist`, on Linux the file
+  `~/.config/autostart/openSkydive.desktop`. Nothing about it is stored in openSkydive's own files or sent
+  anywhere.
+
+## Voice
+
+- **Voice** on macOS is turned into text by the system speech recogniser on your Mac only. If your language
+  cannot be recognised on the Mac, voice is off and nothing is sent. On Windows it uses the webview's speech
+  recognition, which may send your audio to Microsoft; type instead to keep it local. On Linux, voice works
+  only where WebKitGTK has speech recognition.
+
+## Cloud voice
+
+- **Cloud voice** is off by default. Only you can start it from the panel before a task. Closing the overlay or
+  choosing Private mode stops it. The microphone and both picture permissions require separate choices.
+- **GPT-Live-1.2 preview** (macOS, `scripts/start.sh --gpt-live`). The bridge uses `OPENAI_API_KEY` to open a
+  session at `https://api.openai.com/v1/live/sessions`. WebRTC negotiation includes local network candidates.
+  Once connected, OpenAI receives continuous microphone audio, including silence, background speech and short
+  commands. With picture sharing enabled, OpenAI also receives up to one frame per second from the task's
+  latest window picture or a fresh whole-screen capture when idle. Each scope has its own switch, off by default.
+  The local Silero detector cuts playback and pauses a running task when you speak. Resume it manually.
+  The launch script fetches optional packages from PyPI, including Silero weights in `build/silero/` if missing.
+  The model has no desktop tools. The bridge reserves $0.05 for audio or $0.07 with video in the same hourly
+  ledger described below, even if you stop early. The preview ends after 60 seconds including connection time.
+  See [setup and the optional synthetic test](live-voice.md#gpt-live-12-preview).
+- **Gemini, Qwen and GPT Realtime** require both local models described below, so when you start speaking is never
+  told by loudness alone, and a short holding word (停, 等一下, wait, pause…) is acted on here and never sent, also on a
+  slow connection or when the local recognizer fails. Other short commands (继续, 取消, continue, cancel) go to the
+  model like any sentence, with the hands held. While it is on, the panel and the pill say so in orange with what it
+  has cost. Closing the overlay turns it off. On macOS this uses microphone permission; on Windows it
+  needs "Let desktop apps access your microphone" on in Settings → Privacy & security → Microphone. Local dictation
+  stops during Cloud voice. On macOS an AVAudioEngine with voice processing enabled records and plays replies
+  together; on Windows the system's Voice Capture DSP records with echo cancellation while WASAPI plays replies.
+  Speech detected locally cuts off playback and holds the task. By default this voice stream sends no desktop
+  pictures; the two picture switches below are off unless you tick them before turning voice on.
+  A desktop task still uses its own configured model and sharing rules.
+  - *Where:* Qwen sends speech to the selected Alibaba Cloud workspace at
+    `{workspace}.{region}.maas.aliyuncs.com` over WebSocket with `DASHSCOPE_API_KEY` in the Authorization header.
+    Set `DASHSCOPE_WORKSPACE_ID` and `DASHSCOPE_REGION` (`cn-beijing` or `ap-southeast-1`) in the launch environment.
+    The model is `qwen3.8-omni-flash-realtime`. DashScope transcribes speech and receives tool results.
+    If you speak over a Qwen reply, the bridge asks DashScope to cancel that reply as soon as speech is
+    detected. This signals the interruption even for a local pause. The pause words and audio stay on your Mac.
+    Qwen receives the task state (idle or running) with each reply request. With `voice_screen` on (below), while a
+    task runs, it also gets before a sentence a status line with the task's step count and the title of its last
+    step (written by the task's model from what is on your screen, so it can name what is there). Prior session summaries stay local for Qwen. [Limits and pricing](qwen-omni-live.md).
+    With **Settings → Privacy and safety → Approve confirmations by voice** on (on by default; turn it off to answer only by clicking), while a question is on screen
+    Qwen is also told that one is open and gets one more tool, `answer`; with `voice_screen` on it also gets the
+    question's words (written from what is on your screen) as a status line before a sentence. Your spoken yes or
+    no then answers that question through the overlay, as its buttons do. Nothing is stored. A conflicting local
+    transcript blocks approval. A misheard approval can still allow a step if both transcripts agree or only the
+    cloud transcript is available.
+  - *Where:* By default, Google's Gemini Live API, over one WebSocket to `generativelanguage.googleapis.com`, with your
+    `GEMINI_API_KEY` in the request header only. It is billed to that key. Only `gemini-4-live`, whose prices the
+    bridge knows, is used. Gemini gets what Qwen gets: the task state (idle, running, paused, a question on screen)
+    with the rules and tools for it (`contextUpdate`, sent again before a sentence when it changed), with
+    `voice_screen` on the same progress line, with Approve confirmations by voice on the question's words and the
+    `answer` tool, and the pictures below. The connection stays open while Cloud voice is on: with nothing said, the
+    bridge tells it every 60 s that it is still wanted (the rules again; no audio, nothing the model answers), since
+    Google closes one idle for 120 s, and replaces it after 50 minutes.
+  - *Where:* GPT Realtime (`voice_provider` `openai`), OpenAI's Realtime API, over one WebSocket to `api.openai.com`
+    (`/v1/realtime`), with your `OPENAI_API_KEY` in the Authorization header only, billed to that key. The model is
+    `gpt-realtime-2.1` (GPT-Live-1.2 itself is offered only on the preview's WebRTC session API); OpenAI transcribes
+    each sentence with `gpt-4o-mini-transcribe` and receives the answers to the model's own calls. Your voice goes as
+    24 kHz audio (the 16 kHz sentence, upsampled on your Mac). GPT Realtime gets what Gemini gets: the task state with the
+    rules and tools for it (`session.update`, before a sentence when it changed), with `voice_screen` on the progress
+    line, with Approve confirmations by voice on the question's words and the `answer` tool, the pictures below, and
+    when a connection opens again the text of what you said earlier (the same as Gemini's). If you speak over a
+    reply, the bridge asks OpenAI to cancel it. The connection stays open while Cloud voice is on: with nothing said,
+    the bridge sends the current rules again every 120 s (no audio, nothing the model answers) and replaces the
+    connection after 50 minutes (OpenAI ends one at 60).
+  - *What:* your voice as 16 kHz mono audio for each sentence that is not a holding word: from 300 ms before your
+    Mac hears you start (so the first syllable is whole) to about 500 ms after you stop (the quiet that ends the
+    sentence), and nothing between sentences. Short status lines (a task is running, paused) and the answers to the model's own calls.
+    When a connection opens again, the task's state and the text of what you said earlier while it was on (made on
+    your Mac; the server keeps no session; forgotten when the task ends or Cloud voice goes off). Holding words
+    ("停一下", "暂停", "wait") are recognised on your Mac and are not sent; "继续" and "cancel" are sent. When you start
+    speaking is told on your Mac by the Silero VAD model (`silero_vad.onnx`), and short commands by a local speech
+    model, both read from `~/.cache/openskydive/voice/` (or `OPENSKYDIVE_VAD_MODEL`, `OPENSKYDIVE_VOICE_MODEL`); the
+    bridge does not download them.
+  - *Pictures with a sentence while a task runs* (`voice_screen` on `set_live_voice`, Qwen, Gemini and GPT Realtime, off unless the
+    overlay sends it): with each sentence that goes to the model, at most one picture: the newest picture the task's
+    own model was given (a window the task may see, or a part of one), scaled down to fit 640x360 and sent as a JPEG
+    (about 8-40 KB). No new capture is made; with a local task model, this is the first time that picture leaves
+    your computer. Not while the task is paused, never in Private mode or while one app is shared, never for a
+    holding word kept on your computer, and nothing between sentences.
+  - *Pictures with a sentence while no task runs* (`voice_screen_idle`, a switch of its own, Qwen, Gemini and GPT Realtime, off unless
+    the overlay sends it): when you speak with no task running, one read of the whole screen through the computer-use driver,
+    made when your Mac hears you start, scaled down to fit 960x540 and sent as a JPEG (about 15-40 KB) with that
+    sentence only. It
+    shows whatever is on your screen, other apps included. Never in Private mode or while one app is shared (Cloud
+    voice cannot be on then), never for a holding word, nothing between sentences, nothing while the microphone is
+    off. Only the overlay's own switch line carries either switch; no remote action, MCP tool or voice intent can
+    turn them on, and turning Cloud voice off forgets both. With the GPT-Live-1.2 preview they work as its preview describes. In the panel they are two
+    boxes under the Cloud voice switch, shown when every app is shared (cleared in Private mode),
+    unticked each time, each with a line saying what goes; they are read when you click Cloud voice on and cannot be
+    changed while it is on.
+  - *When:* the microphone stays on while Cloud voice is enabled, including during replies. Audio leaves
+    the computer only for detected speech after local command checks. The
+    connection stays open while Cloud voice is on (Gemini, Qwen and GPT Realtime, above) and carries nothing between sentences.
+  - *Cost cap:* $5.00 in any rolling hour. The bridge checks before sending more and turns off at the limit.
+    Billing arrives after each reply, so the final reply can exceed the remaining budget. A reply whose
+    cost the server does not report is counted as $0.05, several times what one costs. What it spent is kept on
+    your computer, amounts and times only, in `live-voice-spend.jsonl` in openSkydive's application data
+    (`~/Library/Application Support/dev.thinkflowlab.openskydive/` on macOS), so a restart does not reset it.
+  - Run logs record that a sentence was heard and what was done, with text lengths, never your words.

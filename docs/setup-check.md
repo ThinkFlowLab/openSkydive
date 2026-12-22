@@ -1,6 +1,17 @@
-[← openSkydive](../README.md) · [简体中文 · 检查安装状态](../README.zh-CN.md#检查安装状态)
+[← openSkydive](../README.md) · [All guides](README.md) · [简体中文 · 检查安装状态](../README.zh-CN.md#检查安装状态)
 
 # Check your setup
+
+| Symptom | What to try |
+| --- | --- |
+| Every task plays the same export | Demo is on. Pick a provider in **Settings → Models**, save, then check permissions. For a checkout started with `--demo`, restart without that flag. |
+| It asks for an OpenRouter key, and you have an OpenAI one | Pick **OpenAI** under **Provider** first, and check that the page names `OPENAI_API_KEY`. A key works only with its own provider. |
+| The shortcut does nothing or opens another app | Choose **Open openSkydive** from the menu bar or system tray. On a Mac, [Raycast](https://manual.raycast.com/settings) uses ⌥Space by default too. Change the shortcut in **Settings → Shortcuts**. |
+| On a Mac the panel opens, but the agent cannot read the screen | Open **Permissions and key…** and check both permissions of **Jiuwen CUA**. Screen Recording and Accessibility are turned on separately. |
+| A local model won't connect | Check the server and exact model ID. Ollama uses port `11434` by default and LM Studio uses `1234`. |
+| A task returns HTTP 413 | The request exceeded a server limit. Start a fresh task with the remaining steps or check the gateway limit. See [screenshot handling on main](jiuwen-agent.md#desktop-screenshots-and-http-413). |
+
+## The setup check
 
 `--doctor` prints one line per thing the agent needs, marked `ok`, `missing` or `warn`, then a numbered list
 of fixes. It checks the macOS permissions for the agent's helper (Accessibility and Screen Recording), the

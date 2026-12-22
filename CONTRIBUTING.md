@@ -77,7 +77,22 @@ pull request is merged, the checks on a pull request from a fork start after a m
 `scripts/test-live.sh` runs the real agent and model in Dry run. It needs `OPENROUTER_API_KEY`, the macOS
 permissions and a few cents of credit. It is optional; say in the pull request whether you ran it.
 
+## Record clips and change the logo
+
+`scripts/record-overlay.sh` records the demo agent and measures how the bar moves between frames, to catch
+flicker (it needs ffmpeg, uv and Screen Recording permission). To record the README's scripted clips again, run
+`uv run scripts/demo-grid/record.py` (it needs Chrome and ffmpeg).
+
+To change the logo or the menu bar glyph, edit `brand/app-icon.svg` or `brand/tray-template.svg` and run
+`scripts/export-icons.sh`. It renders both with transparent backgrounds and rebuilds `src-tauri/icons`.
+
 ## Where things live
+
+The README says what openSkydive is, how to start it and what a person must know before running it. Settings,
+steps and limits go into a guide in [`docs/`](docs/README.md). A new guide gets a line in that index.
+
+`README.zh-CN.md` is a translation of `README.md`, with the same sections in the same order. Change both in the same pull
+request. The guides are in English only.
 
 | Area | Start here |
 | --- | --- |
@@ -107,7 +122,8 @@ permissions and a few cents of credit. It is optional; say in the pull request w
 3. **Keys never appear in text.** Not in logs, errors, events, tests or fixtures. Keys come from the keychain
    or the environment; `redact.py` scrubs what the bridge sends.
 4. **No telemetry.** A new network destination, permission or file on disk is named in the pull request and in
-   the README's [What leaves your computer](README.md#what-leaves-your-computer).
+   [docs/privacy.md](docs/privacy.md). Change the README's
+   [summary](README.md#what-leaves-your-computer) only when it stops being true.
 5. **Pin what you add.** Give a new dependency a version range and say why it is needed. Pin GitHub Actions by
    full commit SHA, as the existing workflows do.
 6. **Change the protocol first.** A new or changed event goes into `protocol/fixtures.jsonl`, which the
@@ -142,8 +158,8 @@ deleting, paying, buying, publishing.
    file: the welcome window and Settings then offer the provider, and `redact.py` scrubs its key.
 2. If it needs more than an OpenAI-compatible client, choose its client in `resolve` in
    `bridge/openskydive_bridge/model_config.py`.
-3. Add it to the README's [Models](README.md#models) and
-   [What leaves your computer](README.md#what-leaves-your-computer) sections.
+3. Add it to [docs/models.md](docs/models.md) and [docs/privacy.md](docs/privacy.md), and to the provider lists in the
+   README.
 
 Add its address and key variable to `bridge/tests/test_model_config.py`, and its key variable to the table in the
 tests of `src-tauri/src/keys.rs`.
@@ -152,7 +168,7 @@ tests of `src-tauri/src/keys.rs`.
 
 Tools live in `bridge/openskydive_bridge/mcp_server.py`, in the `drive` set (`begin`, `observe`, `act`,
 `finish`) or the `handoff` set (`run_task`, `set_mode`). Add a test to `bridge/tests/test_mcp_server.py` and
-describe the tool in the README's [MCP section](README.md#use-it-from-other-agents-mcp).
+describe the tool in [docs/mcp.md](docs/mcp.md).
 
 ## Pull requests
 
