@@ -81,8 +81,6 @@ struct Core {
     /// Step id to the client that sent the step, until the bridge answers it.
     pending_steps: Mutex<HashMap<String, Reply>>,
     mcp_file: PathBuf,
-    /// Where the tray icon was last clicked, in logical pixels, for the popover style.
-    tray_icon: Mutex<Option<Area>>,
     /// Where the bar was last put, so an unchanged size never touches the window.
     placed: Mutex<Option<Placement>>,
     /// Where the person dragged the bar; none puts it in its default place.
@@ -332,11 +330,13 @@ fn place_bar(app: AppHandle, width: f64, height: f64) {
         return;
     };
     let (w, h) = clamp_size(area, width.ceil(), height.ceil());
-    let icon = *core.tray_icon.lock().unwrap();
-    let (x, y) = match (appearance, icon, spot) {
-        (Appearance::Popover, Some(icon), _) => popover_origin(icon, area, w, h),
-        (_, _, Some(spot)) => spot_origin(spot, area, w, h),
-        _ => bar_origin(area, w),
+    let (x, y) = match (appearance, spot) {
+        (Appearance::Popover, _) => match tray_icon_area(&app) {
+            Some(icon) => popover_origin(icon, area, w, h),
+            None => bar_origin(area, w),
+        },
+        (_, Some(spot)) => spot_origin(spot, area, w, h),
+        (_, None) => bar_origin(area, w),
     };
     move_bar(&bar, &core, (x, y, w, h));
 }
@@ -1325,17 +1325,18 @@ fn show_mascot(app: &AppHandle, on: bool) {
     let _ = mascot.show();
 }
 
-fn remember_tray_icon(app: &AppHandle, rect: tauri::Rect) {
+/// Where the tray icon is now, read from the system; none where it does not say (Linux).
+fn tray_icon_area(app: &AppHandle) -> Option<Area> {
+    let rect = app.tray_by_id(TRAY)?.rect().ok().flatten()?;
     let scale = window(app, BAR).and_then(|bar| bar.scale_factor().ok()).unwrap_or(1.0);
     let position = rect.position.to_logical::<f64>(scale);
     let size = rect.size.to_logical::<f64>(scale);
-    let icon = Area {
+    Some(Area {
         x: position.x,
         y: position.y,
         w: size.width,
         h: size.height,
-    };
-    *app.state::<Core>().tray_icon.lock().unwrap() = Some(icon);
+    })
 }
 
 /// The menu bar glyph: one colour, drawn as a template so macOS tints it for light and dark menu bars.
@@ -1377,13 +1378,11 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     };
     tray.on_tray_icon_event(|tray, event| {
         if let TrayIconEvent::Click {
-            rect,
             button: MouseButton::Left,
             button_state: MouseButtonState::Up,
             ..
         } = event
         {
-            remember_tray_icon(tray.app_handle(), rect);
             shortcut_fired(tray.app_handle(), "toggle");
         }
     })
@@ -1709,7 +1708,6 @@ pub fn run() {
                 pending_remote: remote::Waiting::default(),
                 bar_inbox: Mutex::new(BarInbox::default()),
                 pending_steps: Mutex::new(HashMap::new()),
-                tray_icon: Mutex::new(None),
                 placed: Mutex::new(None),
                 spot: Mutex::new(spot_file.load().unwrap_or_else(|error| {
                     eprintln!("openSkydive: ignoring the saved bar spot: {error}");
