@@ -5,7 +5,7 @@ import asyncio
 import pytest
 
 from openskydive_bridge.live_port import LiveEvent
-from openskydive_bridge.live_voice import SAY_RESULT, Ledger, _language
+from openskydive_bridge.live_voice import ON_SCREEN, SAID_MOST, SAY_RESULT, Ledger, _language
 
 from .test_live_voice import SLOW, App, FakeAgent, Steerable, call
 from .test_live_voice_clarify import Responds
@@ -206,5 +206,31 @@ async def test_a_question_is_read_out_in_the_language_the_task_was_asked_in():
     await app.session.close()
 
 
-def test_it_speaks_the_language_of_the_request():
-    assert _language("打开计算器") == "Chinese" and _language("OPEN CALCULATOR") == "English"
+async def test_a_question_that_a_spoken_yes_cannot_answer_says_where_to_answer_it():
+    app = App(FakeAgent([("Send the message", "app.element(1).click()")]), backend=Says)
+    await app.voice_on()
+    await app.live._connect()
+    await app.start()
+    await until(lambda: said(app))
+    assert said(app)[0].endswith(ON_SCREEN)
+    await app.session.close()
+
+
+async def test_a_key_in_a_result_does_not_reach_the_voice(monkeypatch):
+    key = "AQ" + "x7" * 20
+    monkeypatch.setenv("GEMINI_API_KEY", key)
+    app = await finished()
+    app.live._turn = None
+    app.live._pending.clear()
+    app.live.say(SAY_RESULT, "z" * (SAID_MOST - 10) + key, "Export it")  # cut at SAID_MOST, half the key would be left
+    await until(lambda: len(said(app)) == 2)
+    assert key[:6] not in said(app)[1]
+    await app.session.close()
+
+
+@pytest.mark.parametrize(("request_text", "spoken"), [
+    ("打开计算器", "Chinese"), ("電卓をひらいてください", "Japanese"), ("계산기를 열어 줘", "Korean"),
+    ("Ouvre la calculatrice", "the user speaks"), ("Open the calculator", "the user speaks"),
+    ("Type 明天下午三点开会 into Notepad", "the user speaks")])
+def test_it_speaks_the_language_of_the_request(request_text, spoken):
+    assert spoken in _language(request_text)

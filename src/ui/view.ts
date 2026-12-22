@@ -778,7 +778,6 @@ export function stepLines(state: OverlayState): StepLine[] {
   return lines;
 }
 
-/** The whole task: the input on top, then the conversation so far, the steps and the answer. */
 /** What the empty input says while Cloud voice is on or starting. */
 function cloudPlaceholder({ liveVoice, voiceSound }: OverlayState): string {
   if (!liveVoice.listening)
@@ -788,6 +787,7 @@ function cloudPlaceholder({ liveVoice, voiceSound }: OverlayState): string {
   return voiceSound ? "Speak or type. Speak over a reply to interrupt." : "Speak or type. Replies are muted.";
 }
 
+/** The whole task: the input on top, then the conversation so far, the steps and the answer. */
 class Panel {
   readonly node: HTMLElement;
   private readonly dot: HTMLElement;

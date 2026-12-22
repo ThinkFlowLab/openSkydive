@@ -23,7 +23,7 @@ from .hands import READY_TIMEOUT as HANDS_TIMEOUT
 from .keys import READY_TIMEOUT
 from .protocol import Command, Event, StepAnswer
 from . import live_openai, voice_screen
-from .live_voice import PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, LiveVoice, VoiceHands
+from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, LiveVoice, VoiceHands
 from .scope import OneApp, Scope
 from .hands_off import HandsOff
 from .task_outcome import TaskOutcome
@@ -212,7 +212,8 @@ class Session:
                 self._app_gone()
                 return
             if event.type == "confirm" and self.live is not None:
-                self.live.say(SAY_QUESTION, self._asked[2], self._asked_for)
+                read_out = SAY_QUESTION + ("" if self._voice_answers else ON_SCREEN)
+                self.live.say(read_out, self._asked[2], self._asked_for)
 
         return send
 
