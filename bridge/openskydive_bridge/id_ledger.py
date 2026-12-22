@@ -76,6 +76,18 @@ class IdLedger:
     _names: dict = field(default_factory=dict)  # ("n", number) -> ("s", name), as a read's header named the app
     _planned: Planned | None = None
     _notice_due: bool = False
+    _last_app: str | None = None  # the app of the last whole read given to the model, as its header names it
+
+    def read_again(self) -> str | None:
+        """The app to read again before the next model call: the one the model last had a whole read of, when the
+        driver session changed since the model was last called and nothing was read in the new one (``look_again``)."""
+        if self._planned is None or self._planned.session == self.session or self._read:
+            return None
+        return self._last_app
+
+    def forget(self) -> None:
+        """A new task: what the last one read is not read again for it."""
+        self._last_app = None
 
     def renew(self) -> None:
         """A new driver session: its worker reset, or its connection replaced or restarted."""
@@ -127,6 +139,8 @@ class IdLedger:
         apps = apps_of(code)
         header = app_of(text)
         name = ("s", header.strip().lower()) if header else None
+        if header:
+            self._last_app = header.strip()
         if len(apps) > 1:  # one code with several apps: the read is of the app its header names, or none known
             self._read |= {name} if name and self._same({name}) & self._same(apps) else set()
             return
@@ -144,6 +158,7 @@ class IdLedger:
         keys = plan_app(app)
         header = app_of(text)
         if header:
+            self._last_app = header.strip()
             name = ("s", header.strip().lower())
             for key in keys:
                 if key[0] == "n":
