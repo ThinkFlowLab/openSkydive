@@ -1474,8 +1474,15 @@ class LiveVoice:
             self._watch_send(turn, self._send_backlog_s())
 
     def _may_start_early(self) -> bool:
-        busy = self._hands.running() or self._starting() or bool(self._queued)
-        return self._early_start and self._hands.hear is not None and not busy
+        """Only when nothing the user said before is open: an earlier sentence's request goes first."""
+        busy = self._hands.running() or self._starting() or self._late_start()
+        said_before = [turn for turn in self._pending if turn is not self._turn]
+        waits = self._queued or self._deferred or said_before
+        return self._early_start and self._hands.hear is not None and not busy and not waits
+
+    def _late_start(self) -> bool:
+        """Whether a start that was given up may still come (``_hold_start``)."""
+        return self._hold_start is not None and self._clock() - self._hold_start[1] < START_WAIT_S
 
     def _early(self, turn: _Turn, words: str) -> None:
         """Starts the task on a sentence's first words, then hands it each word more. Only a sentence said while
@@ -1518,11 +1525,11 @@ class LiveVoice:
         if turn is None or not turn.early or turn.handed:
             return
         await self._begun(turn)
-        if turn.task_epoch != self._task_epoch:
+        if turn.task_epoch not in (self._task_epoch, NO_EPOCH):
             return
         turn.early = False
         self._mark("live_early_dropped", turn=turn.n)
-        if self._hands.running():
+        if self._hands.running() and turn.task_epoch == self._task_epoch:
             await self._hands.stop()
             self._keep_said(turn, turn.task_epoch)
         if self.on and not turn.heard:

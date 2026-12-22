@@ -734,18 +734,74 @@ async def test_a_task_that_starts_too_late_ends_as_it_begins_and_the_person_is_a
     await app.session.close()
 
 
-@pytest.mark.parametrize("answer", ["steer", "stop", "pause"])
-async def test_the_reply_to_an_older_sentence_is_not_the_end_of_the_one_being_said(answer):
+@pytest.mark.parametrize("next_words", ["Mum I will call you", "and add five and six"])
+@pytest.mark.parametrize("answered", ["while they speak", "after the next sentence"])
+async def test_a_request_runs_first_when_the_person_goes_on_before_its_reply(next_words, answered):
+    """As with early start off: nothing starts on a sentence's first words while an older one waits for its reply."""
     app = await early_app()
     await app.say("Open Mail")
     await app.finish("Open Mail")
-    await app.backend.says(LiveEvent("heard", text="Open Mail please."))
-    await app.say("and add five and six")
-    assert app.session._running()
-    await app.backend.says(call(answer, text="Open Mail please."), LiveEvent("turn_done"))
+    await app.live.speech_start()
+    reply = [LiveEvent("heard", text="Open Mail please."), call("start_task", text="x"), LiveEvent("turn_done")]
+    app.live._pending[0].heard.append("Open Mail please.")
+    if answered == "while they speak":
+        await app.backend.says(*reply[1:])
+    await app.say_more(next_words)
+    assert not any(e.fields.get("early") and e.fields["text"] == next_words for e in app.of("voice_request"))
+    await app.finish(next_words)
+    if answered != "while they speak":
+        await app.backend.says(*reply[1:])
+    nothing = next_words.startswith("Mum")
+    await app.backend.says(LiveEvent("heard", text=next_words), *([] if nothing else [call("start_task", text="x")]),
+                           LiveEvent("turn_done"))
     await asyncio.sleep(0.02)
-    agent = app.session._agent
-    assert agent.steered == [] and agent.open and app.session._running() and not app.session._arbiter.paused
+    whole = [e.fields["text"] for e in app.of("voice_request") if not e.fields.get("early")]
+    asked = [e.fields["text"] for e in app.of("voice_steer")]
+    assert (whole + asked)[0] == "Open Mail please." and app.session._running()
+    assert app.live._queued == ([] if nothing else [next_words])
+    await app.session.close()
+
+
+async def test_an_older_sentence_does_not_move_to_the_task_that_begins():
+    app = await early_app()
+    await app.say("Open Mail")
+    await app.finish("Open Mail")
+    older = app.live._pending[0]
+    await app.live.speech_start()
+    before, app.live._task_epoch = app.live._task_epoch, app.live._task_epoch + 1
+    app.live._keep_said(app.live._turn, before)
+    assert older.task_epoch == before and app.live._turn.task_epoch == before + 1
+    await app.session.close()
+
+
+async def test_nothing_starts_early_while_a_start_that_was_given_up_may_still_come(monkeypatch):
+    from openskydive_bridge import live_voice
+
+    monkeypatch.setattr(live_voice, "EARLY_WAIT_S", 0.05)
+    app = await slow_app()
+    app.wait = 0.4
+    for _ in range(2):
+        await app.say("Open Calculator and add")
+        await app.finish("Open Calculator and add 5")
+        await app.backend.says(LiveEvent("heard", text="Open Calculator and add 5."), LiveEvent("turn_done"))
+    assert len(app.of("voice_request")) == 1
+    await asyncio.gather(*app.tasks)
+    await asyncio.sleep(0.02)
+    assert not app.session._running() and app.live._may_start_early()
+    await app.session.close()
+
+
+async def test_a_sentence_given_up_with_no_words_heard_is_asked_for_again(monkeypatch):
+    from openskydive_bridge import live_voice
+
+    monkeypatch.setattr(live_voice, "EARLY_WAIT_S", 0.05)
+    app = await slow_app()
+    app.wait = 0.4
+    await app.say("Open Calculator and add")
+    await app.finish("Open Calculator and add 5")
+    await app.backend.says(LiveEvent("turn_done"))
+    assert SAY_AGAIN in str([e.fields for e in app.of("voice_alert")])
+    await asyncio.gather(*app.tasks)
     await app.session.close()
 
 
