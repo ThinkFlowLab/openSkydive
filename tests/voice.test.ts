@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { initialState, reduce, type OverlayInput, type OverlayState } from "../src/core/overlayState";
 import type { AgentCommand, AgentEvent } from "../src/core/protocol";
 import { Controller } from "../src/ui/controller";
-import { NativeSpeechSource, tooShortToRun, VoiceLink, type SpeechSource, type VoiceShell } from "../src/ui/voice";
+import { NativeSpeechSource, speechLocale, tooShortToRun, VoiceLink, type SpeechSource, type VoiceShell } from "../src/ui/voice";
 
 class FakeSpeech implements SpeechSource {
   listening = false;
@@ -43,6 +43,17 @@ function link(source = new FakeSpeech()) {
 }
 
 describe("VoiceLink", () => {
+  it("starts listening over when My language changes, in the new language", () => {
+    const { source, voice } = link();
+    voice.update(prompt);
+    voice.update(prompt);
+    expect(source.starts).toBe(1);
+    voice.relisten(prompt);
+    expect([source.starts, source.listening]).toEqual([2, true]);
+    voice.relisten(promptMicOff);
+    expect([source.starts, source.listening]).toEqual([2, false]);
+  });
+
   it("listens while the prompt is open and the mic is on", () => {
     const { source, voice } = link();
     voice.update(prompt);
@@ -252,7 +263,49 @@ describe("tooShortToRun", () => {
   });
 });
 
+describe("speechLocale", () => {
+  it("listens in the system's locale on Automatic, as before", () => {
+    expect(speechLocale("auto", "zh-TW")).toBe("zh-TW");
+    expect(speechLocale(undefined, "en-GB")).toBe("en-GB");
+  });
+
+  it("listens in the picked language, with the system's region when the system speaks it", () => {
+    expect(speechLocale("en", "en-GB")).toBe("en-GB");
+    expect(speechLocale("en", "zh-CN")).toBe("en-US");
+    expect(speechLocale("fr", "fr-CA")).toBe("fr-CA");
+    expect(speechLocale("ja", "en-US")).toBe("ja-JP");
+  });
+
+  it("listens for Simplified Chinese when it is picked, whatever the system's Chinese", () => {
+    expect(speechLocale("zh-CN", "zh-TW")).toBe("zh-CN");
+    expect(speechLocale("zh-CN", "en-US")).toBe("zh-CN");
+  });
+});
+
 describe("WebSpeechSource", () => {
+  it("listens in the locale given when it starts, not when it was made", async () => {
+    const { WebSpeechSource } = await import("../src/ui/voice");
+    const made: { lang: string }[] = [];
+    class Recognition {
+      lang = "";
+      continuous = true;
+      interimResults = false;
+      onresult = null;
+      onend = null;
+      constructor() {
+        made.push(this);
+      }
+      start() {}
+      stop() {}
+    }
+    let locale = "en-US";
+    const source = new WebSpeechSource({ webkitSpeechRecognition: Recognition }, () => locale);
+    locale = "zh-CN";
+    source.start(() => {});
+    expect(made[0]?.lang).toBe("zh-CN");
+  });
+
+
   it("is unavailable where the web view has no speech recognition", async () => {
     const { WebSpeechSource } = await import("../src/ui/voice");
     expect(new WebSpeechSource({}).available).toBe(false);
@@ -326,6 +379,39 @@ describe("NativeSpeechSource", () => {
     shell.emit("voice-text", { text: "打开备忘录。", final: true });
     expect(shell.calls).toEqual([["voice_start", { locale: "zh-CN" }]]);
     expect(seen).toEqual([["打开备忘录", false], ["打开备忘录。", true]]);
+  });
+
+  it("listens in My language as it is when listening starts", async () => {
+    const { NativeSpeechSource } = await import("../src/ui/voice");
+    const shell = new FakeShell();
+    let locale = "en-US";
+    const source = new NativeSpeechSource(shell, { available: true, reason: null }, () => locale);
+    locale = "zh-CN";
+    source.start(() => {});
+    expect(shell.calls).toEqual([["voice_start", { locale: "zh-CN" }]]);
+  });
+
+  it("says when the app refuses to listen in My language, and asks again once the language changes", async () => {
+    const { NativeSpeechSource } = await import("../src/ui/voice");
+    const shell = new FakeShell();
+    const refused = "macOS has no speech recognition for xx-XX. Type instead.";
+    shell.invoke = (command: string, args?: Record<string, unknown>) => {
+      shell.calls.push([command, args]);
+      if (command === "voice_start" && args?.["locale"] === "xx-XX") return Promise.reject(refused);
+      return Promise.resolve(command === "voice_status" ? { available: true, reason: null } : null);
+    };
+    let locale = "xx-XX";
+    const source = new NativeSpeechSource(shell, { available: true, reason: null }, () => locale);
+    const ended: string[] = [];
+    source.start(() => {}, (reason) => ended.push(reason));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const notStarted = "Dictation did not start. Turn the mic off and on to try again. You can type instead.";
+    expect(ended).toEqual([notStarted]);
+    expect(source.stopped).toBe(notStarted);
+    locale = "en-US";
+    await source.refresh();
+    expect([source.available, source.stopped]).toEqual([true, null]);
+    expect(shell.calls.at(-1)).toEqual(["voice_status", { locale: "en-US" }]);
   });
 
   it("stops the app listening and hears nothing after", async () => {

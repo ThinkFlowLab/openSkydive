@@ -50,6 +50,10 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   pictures only with audio; no microphone audio is sent by the brain. Every action still runs through the jiuwen
   agent's computer-use tool and asks first as any model's would. Spending stops at `OPENSKYDIVE_BRAIN_CAP_USD`
   (3 dollars by default) per bridge run.
+- **My language**, when you pick one in Settings → Appearance, goes only to providers you already use: its name with
+  each request to the task model's provider (and to the Qwen brain), and a language hint to GPT Realtime, OpenRouter
+  or Gemini when you turn Cloud voice on. On Automatic nothing is sent. A task another agent starts through MCP goes
+  without it. The choice is kept in `settings.json`.
 - **Streaming: one Gemini Live session for the voice and the actions** (experimental) is off by default. Only
   **Settings → Models → How tasks run → Streaming** turns it on in the app, never another agent, a shortcut or something
   said. It cannot be picked without a Gemini API key or on Linux, and it is never used in Private mode or Demo. While it is picked,

@@ -11,6 +11,7 @@ pub mod hands;
 pub mod history;
 pub mod key_hold;
 pub mod keys;
+pub mod language;
 pub mod layout;
 pub mod login_env;
 mod login_item;

@@ -114,3 +114,19 @@ The box grows with your request. **Enter** runs it and **Shift+Enter** starts a 
 **History** opens your finished tasks inside the panel. Click one to see its whole request and its result. **Edit and
 run again** puts the request back in the box and turns dictation off, so that it does not replace the request. Turn it
 on again with the microphone button: it listens once the box has no text you typed or put back. Cloud voice stays on, and a task you say to it still starts.
+
+### My language
+
+Settings → Appearance → **My language**: Automatic (the default), English, 中文（简体）, 日本語, 한국어, Español,
+Français or Deutsch. Automatic leaves each model to tell your language from what you say and type. Pick yours when it
+guesses wrong, for example when a short English request gets Chinese steps, or when cloud voice writes "继续" as "繼續"
+or hears "click it" as another language. A picked language:
+
+- is named to the task model with each request, which then writes its step titles and answers in it;
+- is given to cloud voice's speech recognition as a hint (GPT Realtime, OpenRouter and Gemini) the next time you turn
+  cloud voice on. Qwen and GPT-Live are not told and still guess ([why](live-voice.md#setup));
+- is named to the Qwen Omni brain too, when it decides the task;
+- is the language the microphone's speech recognition listens in, instead of your system's.
+
+The language's name goes to the model providers you already use, with your request or your speech. A task another
+agent starts through MCP goes without it.

@@ -210,6 +210,17 @@ async def test_the_setup_and_every_later_rule_have_both_sets_of_tools():
         await ear.side.close()
 
 
+async def test_my_language_goes_with_the_shared_setup_when_the_voice_opens_it():
+    from openskydive_bridge.languages import LANGUAGES
+
+    async with gemini(Model()) as server:
+        ear = Ear(session_on(server))
+        ear.side.language = LANGUAGES["zh-CN"]
+        await ear.open()
+        assert server.last.setup["inputAudioTranscription"] == {"languageCodes": ["cmn-Hans-CN"]}
+        await ear.side.close()
+
+
 async def test_a_noise_gets_no_reply_and_gives_the_brain_its_turn_back(monkeypatch):
     monkeypatch.setattr(live_gemini, "UNHEARD_WAIT_S", 0.05)
     async with gemini(Model([Say("a")])) as server:

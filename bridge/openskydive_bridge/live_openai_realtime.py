@@ -25,7 +25,7 @@ import socket
 from collections import deque
 from dataclasses import dataclass, field
 
-from .live_port import LiveEvent
+from .live_port import LiveEvent, SetupRefused
 from .live_voice import UNREPORTED_REPLY_USD
 from .live_qwen import NOT_SENT_LOW_BYTES, PROGRESS_NOTE, QUESTION_NOTE, WAITS_FOR_WORDS, WRITE_LIMIT, TaskRules
 
@@ -73,6 +73,15 @@ def cost_usd(usage) -> float:
     total += spoken * PRICES_OUT["audio"]
     total += max(0, int(usage.get("output_tokens") or 0) - spoken) * PRICES_OUT["text"]
     return total / 1e6
+
+
+def transcription(language) -> dict:
+    """The transcription settings: the person's language, when picked in Settings, as a prompt that describes the
+    speaker (``languages.py``). No ``language`` code: with it, English said by a person who picked Chinese came back
+    translated into Chinese, and "继续" still came back as "繼續" without the prompt."""
+    if language is None:
+        return {"model": TRANSCRIBE_MODEL}
+    return {"model": TRANSCRIBE_MODEL, "prompt": language.prompt}
 
 
 def transcription_usd(usage) -> float:
@@ -152,6 +161,7 @@ class OpenAIRealtime(TaskRules):
 
     def __init__(self, env, url=URL):
         self.env = env
+        self.language = None  # the person's language, when picked in Settings (``LiveVoice.language``)
         self._url = url
         self._configured = None
         self.ws = self.reader = self.emit = None
@@ -205,7 +215,7 @@ class OpenAIRealtime(TaskRules):
             await self._send("session.update", session={
                 **self._settings(self._configured), "output_modalities": ["audio"],
                 "audio": {"input": {"format": {"type": "audio/pcm", "rate": RATE}, "turn_detection": None,
-                                    "transcription": self.transcription},
+                                    "transcription": None if self.transcription is None else transcription(self.language)},
                           "output": {"format": {"type": "audio/pcm", "rate": RATE}, "voice": VOICE}},
             })
             async with asyncio.timeout(15):
@@ -214,12 +224,13 @@ class OpenAIRealtime(TaskRules):
                     if event.get("type") == "session.updated":
                         break
                     if event.get("type") == "error" and not self._harmless(event):
-                        raise ConnectionError("setup rejected")
+                        refused = (event.get("error") or {}).get("type") == "invalid_request_error"
+                        raise (SetupRefused if refused else ConnectionError)("setup rejected")
             self.emit = on_event
             self.reader = asyncio.create_task(self._read())
         except Exception as error:  # noqa: BLE001 - the message may carry the request: only its kind goes on
             await self.close()
-            raise ConnectionError(type(error).__name__) from None
+            raise (SetupRefused if isinstance(error, SetupRefused) else ConnectionError)(type(error).__name__) from None
 
     async def context(self, summary):
         if summary:

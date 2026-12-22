@@ -956,7 +956,8 @@ class OneSession:
     async def _connect(self, voice: SessionVoice | None) -> _Link:
         state = UNTOLD if voice is None else voice._state()
         told, offered = self._hands_only() if voice is None else voice._rules(state)
-        message = live_gemini.setup_message(self.model, told, tuple(offered))
+        language = None if voice is None else voice.language  # a socket that the brain opened first goes without it
+        message = live_gemini.setup_message(self.model, told, tuple(offered), language)
         setup = message["setup"]
         del setup["generationConfig"]["mediaResolution"]  # LOW is 70 tokens a picture: too few to aim by
         setup["contextWindowCompression"] = {"triggerTokens": COMPRESS_AT,

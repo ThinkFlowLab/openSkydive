@@ -388,14 +388,18 @@ async def test_a_transcript_sent_twice_is_heard_once():
     assert [e.text for e in sink.events if e.kind == "heard"] == ["wait"]
 
 
-async def test_a_session_the_server_refuses_does_not_open(monkeypatch):
+@pytest.mark.parametrize("kind, refused", [("invalid_request_error", True), ("server_error", False), (None, False)])
+async def test_a_session_the_server_refuses_does_not_open(monkeypatch, kind, refused):
+    """Only a request it does not take says something about the settings it was given (``SetupRefused``)."""
     import websockets
+
+    from openskydive_bridge.live_port import SetupRefused
 
     class Refusing(Sink):
         transport = None
 
         async def recv(self):
-            answers = [{"type": "error", "error": {"code": "invalid_model"}}, {"type": "session.updated"}]
+            answers = [{"type": "error", "error": {"type": kind, "code": "invalid_value"}}, {"type": "session.updated"}]
             self.asked = getattr(self, "asked", -1) + 1
             return json.dumps(answers[self.asked])
 
@@ -403,5 +407,6 @@ async def test_a_session_the_server_refuses_does_not_open(monkeypatch):
         return Refusing()
 
     monkeypatch.setattr(websockets, "connect", connect)
-    with pytest.raises(ConnectionError):
+    with pytest.raises(ConnectionError) as raised:
         await OpenAIRealtime({"OPENAI_API_KEY": "k"}).open(INSTRUCTIONS, TOOLS, Sink().emit)
+    assert isinstance(raised.value, SetupRefused) is refused

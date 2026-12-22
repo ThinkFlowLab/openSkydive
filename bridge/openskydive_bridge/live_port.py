@@ -131,6 +131,11 @@ class LiveEvent:
 OnEvent = Callable[[LiveEvent], Awaitable[None]]
 
 
+class SetupRefused(ConnectionError):
+    """The provider was reached and refused the settings it was given, such as a language it does not know. Any other
+    failed connection (no network, a timeout, a refused key) says nothing about the settings."""
+
+
 class LiveBackend(Protocol):
     """One connection to a live model. ``open`` starts it; ``context`` then gives it what came before, said by this
     machine, as untrusted context. Every other call is valid only between ``open`` and ``close``.

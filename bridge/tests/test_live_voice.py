@@ -12,7 +12,7 @@ import pytest
 from openskydive_bridge import live_gemini, live_voice
 from openskydive_bridge.arbiter import user_input
 from openskydive_bridge.fake_agent import FakeAgent
-from openskydive_bridge.live_port import INTENTS, TOOLS, LiveEvent
+from openskydive_bridge.live_port import INTENTS, TOOLS, LiveEvent, SetupRefused
 from openskydive_bridge.live_voice import CAPPED, DROPPED_NOT_SPOKEN, PRIVATE_REFUSAL, LiveVoice
 from openskydive_bridge.protocol import Event, parse_command
 from openskydive_bridge.redact import Redactor
@@ -2572,6 +2572,119 @@ async def test_a_knock_taken_back_before_an_owed_sentence_ended_keeps_the_task_p
     await app.backend.says(LiveEvent("turn_done"))
     assert agent.steered == [] and app.session._arbiter.holder == "voice"
     assert app.of("voice_alert") and "改成发给李四" in app.of("voice_alert")[-1].fields["text"]
+    await app.session.close()
+
+
+# --- "My language" in Settings: each connection's speech recognition is told it ---------------------------
+class HintedBackend(FakeBackend):
+    """A provider told the language (GPT Realtime, Gemini Live): it has ``language``."""
+
+    def __init__(self):
+        super().__init__()
+        self.language = "not set"
+
+
+async def test_the_picked_language_reaches_each_connection_that_takes_a_hint():
+    app = App(backend=HintedBackend)
+    await app.voice_on(language="zh-CN")
+    await app.speak("继续")
+    assert app.backend.language.name == "Simplified Chinese" and app.backend.language.bcp47 == "cmn-Hans-CN"
+    await app.send("set_live_voice", on=False, why="switch")
+    await app.voice_on()  # Automatic: the provider guesses, as before
+    await app.speak("click it")
+    assert app.backend.language is None
+    await app.session.close()
+
+
+async def test_a_provider_with_no_hint_is_left_as_it_is():
+    app = App()
+    await app.voice_on(language="en")
+    await app.speak("click it")
+    assert not hasattr(app.backend, "language")
+    await app.session.close()
+
+
+class RefusingHint(HintedBackend):
+    """A provider that refuses the language hint at setup (Gemini closes on a code it does not know; OpenAI and Qwen
+    answer the setup with an error)."""
+
+    async def open(self, instructions, tools, on_event):
+        if self.language is not None:
+            raise SetupRefused("setup rejected")
+        await super().open(instructions, tools, on_event)
+
+
+async def test_a_refused_language_hint_connects_once_more_without_it_and_says_so():
+    from openskydive_bridge.live_voice import LANGUAGE_REFUSED
+
+    app = App(backend=RefusingHint)
+    await app.voice_on(language="ja")
+    await app.speak("続けて")
+    first, second = app.backends
+    assert first.language.name == "Japanese" and second.language is None  # the second went without the hint
+    assert app.backend.on_event is not None and app.live.on
+    assert [e.fields["text"] for e in app.of("voice_alert")] == [LANGUAGE_REFUSED]
+    assert not [e for e in app.of("live_voice") if e.fields.get("reason")]
+    await app.session.close()
+
+
+@pytest.mark.parametrize("error", [ConnectionError("TimeoutError"), TimeoutError(), OSError("no network")])
+async def test_a_lost_network_is_not_taken_for_a_refused_language(error):
+    class Unreachable(HintedBackend):
+        async def open(self, instructions, tools, on_event):
+            raise error
+
+    app = App(backend=Unreachable)
+    await app.voice_on(language="ja")
+    await app.speak()
+    assert len(app.backends) == 1 and not app.of("voice_alert")
+    assert app.live.language.name == "Japanese"  # kept for the next connection
+    assert app.of("live_voice")[-1].fields["reason"] == "Could not reach the cloud voice model"
+    await app.session.close()
+
+
+async def test_a_setup_refused_without_the_language_too_is_not_blamed_on_it():
+    class RefusesAll(HintedBackend):
+        async def open(self, instructions, tools, on_event):
+            raise SetupRefused("setup rejected")
+
+    app = App(backend=RefusesAll)
+    await app.voice_on(language="ja")
+    await app.speak()
+    assert [b.language and b.language.name for b in app.backends] == ["Japanese", None]
+    assert not app.of("voice_alert") and app.live.language.name == "Japanese"
+    assert app.of("live_voice")[-1].fields["reason"] == "Could not reach the cloud voice model"
+    await app.session.close()
+
+
+async def test_a_failure_is_not_blamed_on_a_hint_that_setup_does_not_carry():
+    class LaterHint(HintedBackend):
+        """Told the language for each sentence's own request (OpenRouter), not at setup."""
+
+        language_at_setup = False
+
+        async def open(self, instructions, tools, on_event):
+            raise ConnectionError("down")
+
+    app = App(backend=LaterHint)
+    await app.voice_on(language="zh-CN")
+    await app.speak()
+    assert len(app.backends) == 1 and not app.of("voice_alert")
+    assert app.backend.language.name == "Simplified Chinese"  # kept for the next connection
+    assert app.of("live_voice")[-1].fields["reason"] == "Could not reach the cloud voice model"
+    await app.session.close()
+
+
+async def test_a_failure_without_a_hint_is_not_tried_again():
+    class Down(HintedBackend):
+        async def open(self, instructions, tools, on_event):
+            raise ConnectionError("down")
+
+    app = App(backend=Down)
+    await app.voice_on()
+    await app.speak()
+    assert len(app.backends) == 1 and not app.of("voice_alert")
+    assert app.of("live_voice")[-1].fields["reason"] == "Could not reach the cloud voice model"
     await app.session.close()
 
 

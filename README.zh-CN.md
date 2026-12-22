@@ -326,6 +326,10 @@ flowchart TB
 
 它可能会出错。智能体在发送、删除或付款前会尽量先问你，但这项检查会漏掉一些有风险的步骤。如果需要严格保证，请打开 *Ask before every click or keystroke*。Dry run 显示每一步，不点击任何东西；**Esc Esc** 随时可以停止任务。见[“先问你”有多可靠？](docs/using.md#how-sure-is-asks-first)
 
+### 它用什么语言回答？
+
+默认由模型根据你说的和输入的内容判断。判断错时（比如英文请求得到中文步骤，或云端语音把“继续”写成繁体“繼續”），在 **Settings → Appearance → My language** 里选你的语言：任务模型会用它写步骤和回答，云端语音（GPT Realtime、OpenRouter、Gemini）和麦克风识别也按它来听。Qwen 和 GPT-Live 不会收到语言提示，仍由它们自己判断。只有语言的名字会随请求或语音发给你已经在用的服务商。见 [My language](docs/using.md#my-language)。
+
 ### Claude Code、Codex 或 Cursor 能用它吗？
 
 可以。openSkydive 是一个 MCP 服务器。其他智能体可以自己驱动每次点击，也可以把整个任务交给 openSkydive 的智能体。每一步都显示在浮层里，有风险的步骤会等你选择 Allow 或 Skip。见[在其他智能体里使用](docs/mcp.md)。

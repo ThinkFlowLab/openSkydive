@@ -2276,3 +2276,30 @@ async def test_the_brains_give_up_reaches_the_overlay_as_a_failure_with_retry():
     await overlay.until("failed")
     assert not overlay.of("done")
     assert overlay.events[-1] == event("failed", reason=live_brain.GAVE_UP, detail="nothing changed")
+
+
+async def test_the_language_picked_in_settings_is_named_to_the_task_model():
+    """"My language" in Settings: the core puts it on each request, and the preamble names it, so a short or mixed
+    request is answered in it (an English request was answered in Chinese when the model was left to guess)."""
+    from openskydive_bridge.preamble import mode_preamble
+
+    agent = Scripted(plays(), plays())
+    overlay = Overlay(agent)
+    await overlay.start(language="en")
+    await overlay.until("done")
+    await overlay.send("follow_up", task="t1", text="继续", language="zh-CN")
+    await overlay.until("done", 2)
+    first, second = [query for query, _ in agent.conversations]
+    assert first == mode_preamble("act", user_language="English") + "\n\nExport this report"
+    assert second == mode_preamble("act", user_language="Simplified Chinese") + "\n\n继续"
+    assert "The user's language is English: write every title and reply in English" in first
+
+
+async def test_automatic_or_a_language_this_bridge_does_not_know_keeps_the_same_language_rule():
+    agent = Scripted(plays(), plays())
+    overlay = Overlay(agent)
+    await overlay.start()
+    await overlay.until("done")
+    await overlay.send("follow_up", task="t1", text="Now email it", language="tlh")
+    await overlay.until("done", 2)
+    assert [query for query, _ in agent.conversations] == [acting("Export this report"), acting("Now email it")]

@@ -55,11 +55,13 @@ def _estimate(pcm16_16k: bytes) -> float:
     return len(pcm16_16k) / (2 * MIC_RATE) * TRANSCRIBE_USD_PER_S
 
 
-def _ask(key: str, pcm16_16k: bytes, url: str) -> Words:
+def _ask(key: str, pcm16_16k: bytes, url: str, prompt: str | None = None) -> Words:
     import certifi  # in the ``live`` extra; the bundled Python has no certificates of its own
 
     body = {"model": f"openai/{TRANSCRIBE_MODEL}", "provider": ONLY_OPENAI,
             "input_audio": {"data": base64.b64encode(_wav(pcm16_16k)).decode(), "format": "wav"}}
+    if prompt is not None:
+        body["prompt"] = prompt  # My language, as the speaker's description that OpenAI's own sessions get
     request = Request(url, json.dumps(body).encode(), {"Authorization": "Bearer " + key, "Content-Type": "application/json"})
     https = HTTPSHandler(context=ssl.create_default_context(cafile=certifi.where()))
     with build_opener(_NoRedirect, https).open(request, timeout=WORDS_TIMEOUT_S) as page:
@@ -70,14 +72,15 @@ def _ask(key: str, pcm16_16k: bytes, url: str) -> Words:
     return Words(answer["text"], _estimate(pcm16_16k) if cost is None else float(cost))
 
 
-async def write_down(key: str, pcm16_16k: bytes, url: str = WORDS_URL) -> Words:
-    return await asyncio.to_thread(_ask, key, pcm16_16k, url)
+async def write_down(key: str, pcm16_16k: bytes, url: str = WORDS_URL, prompt: str | None = None) -> Words:
+    return await asyncio.to_thread(_ask, key, pcm16_16k, url, prompt)
 
 
 class OpenRouterRealtime(OpenAIRealtime):
     name = "openrouter"
     key_variable = "OPENROUTER_API_KEY"
     transcription = None
+    language_at_setup = False  # My language goes with each sentence's transcription request (``_words_of``)
     harmless_errors = HARMLESS_ERRORS | {"session_option_ignored"}
     words_wait_s = 3.0  # not measured: a request of its own is slower than OpenAI's transcript in the session
     renew_after_s = 25 * 60.0  # OpenRouter ends a session at 30 minutes
@@ -122,7 +125,10 @@ class OpenRouterRealtime(OpenAIRealtime):
 
     async def _words_of(self, turn: Reply, pcm: bytes):
         try:
-            words = await self._write_down(self._key(), pcm)
+            if self.language is None:
+                words = await self._write_down(self._key(), pcm)
+            else:
+                words = await self._write_down(self._key(), pcm, prompt=self.language.prompt)
             text, usd = words.text, words.usd
         except Exception as error:  # noqa: BLE001 - its text may name the request; the call is refused as unheard
             log.warning("OpenRouter wrote down no words: %s %s", type(error).__name__, getattr(error, "code", ""))

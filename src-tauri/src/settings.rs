@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::brain::Brain;
+use crate::language::{language_or_auto, Language};
 use crate::model_ref::ModelRef;
 use crate::providers::{self, ADDRESS_VARIABLE};
 
@@ -91,6 +92,9 @@ pub struct Settings {
     pub voice_approvals: bool,
     #[serde(deserialize_with = "known_or_default")]
     pub voice_source: VoiceSource,
+    /// "My language": the language the person speaks and writes in. Automatic (the default) lets each model guess.
+    #[serde(deserialize_with = "language_or_auto")]
+    pub language: Language,
     /// Windows only. Send input directly to supported app controls.
     pub background_input: bool,
     /// Private mode: the agent sees and uses only `private_app`, and nothing is written to History.
@@ -158,6 +162,7 @@ impl Default for Settings {
             pause_on_input: true,
             voice_approvals: true,
             voice_source: VoiceSource::default(),
+            language: Language::Auto,
             background_input: false,
             private_mode: false,
             private_app: None,
@@ -484,6 +489,19 @@ mod tests {
     }
 
     #[test]
+    fn my_language_is_automatic_by_default_in_files_from_before_it_and_from_a_newer_version() {
+        assert_eq!(Settings::default().language, Language::Auto);
+        let older: Settings = serde_json::from_str(r#"{"privateMode":true}"#).unwrap();
+        assert_eq!(older.language, Language::Auto);
+        let newer: Settings = serde_json::from_str(r#"{"privateMode":true,"language":"tlh"}"#).unwrap();
+        assert_eq!((newer.language, newer.private_mode), (Language::Auto, true));
+        let picked: Settings = serde_json::from_str(r#"{"language":"zh-CN"}"#).unwrap();
+        assert_eq!(picked.language, Language::SimplifiedChinese);
+        assert_eq!(serde_json::to_value(&picked).unwrap()["language"], "zh-CN");
+        assert_eq!(serde_json::to_value(Settings::default()).unwrap()["language"], "auto");
+    }
+
+    #[test]
     fn a_private_mode_file_from_before_the_shared_app_loads_into_private_mode_with_no_app_picked() {
         let (_dir, store) = store();
         store.save(&Settings::default()).unwrap();
@@ -566,6 +584,11 @@ mod tests {
             // The overlay reads it, and gives it to the bridge when cloud voice is turned on.
             Settings {
                 voice_approvals: false,
+                ..before.clone()
+            },
+            // The core puts it on each request and on cloud voice turned on, from the file as it is then.
+            Settings {
+                language: Language::English,
                 ..before.clone()
             },
         ];

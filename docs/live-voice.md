@@ -317,6 +317,31 @@ desktop agent still uses its own model and sharing settings.
   without it a call is refused and the bar asks you to say it again. OpenRouter calls Realtime an alpha that can
   change without notice. It needs a key with Realtime access, and it reserves $0.50 of your balance while a session is
   open. None of this has been tested with a real key.
+- **My language** (Settings → Appearance; Automatic by default) is given to the ear's speech recognition when cloud
+  voice is turned on, where it helped when measured:
+  - GPT Realtime and OpenRouter: a one-line transcription `prompt` in that language that describes the speaker
+    ("说话人主要讲普通话，有时夹杂英文。"); OpenRouter sends it with each sentence to its transcription endpoint. No
+    `language` code: with the code, English said by someone who picked Chinese came back translated into Chinese
+    ("click it" → "点击它。", about a third of the time).
+  - Gemini: its BCP-47 code (`inputAudioTranscription.languageCodes`; `cmn-Hans-CN` for Chinese).
+  - Qwen: nothing. Qwen documents `language` only for its separate speech-recognition service, not for Omni-Realtime's
+    `session.update`; sent anyway with English picked, it turned Chinese speech into English words ("She she.").
+  - GPT-Live: nothing; its API takes no hint.
+
+  A provider that refuses the settings at setup gets one more try without the hint. If that connects, the bar says cloud
+  voice could not take your language. A timeout or a lost network is not taken for a refusal: your language stays. Measured on 2026-12-22 with synthetic clips (macOS voices saying "click it", "open it", "stop", "yes"
+  and "继续"):
+  - GPT Realtime, English picked: "click it" in Cyrillic, Japanese or Korean 4 times in 36 on Automatic, 0 in 36.
+  - GPT Realtime, 中文 picked: "继续" as "繼續" 3 times in 3, 0 in 3. English said with 中文 picked stayed English 35
+    times in 36.
+  - OpenRouter, English picked: English 35 times in 36, against 30 on Automatic (the rest Russian, Polish or Swedish);
+    "click it" written right 11 times in 18, against 4 ("Kliket" and the like).
+  - OpenRouter, 中文 picked: "继续" written in simplified characters 9 times in 15, against 1 in 15 on Automatic.
+    English said with 中文 picked came back as English 35 times in 36 (one "クリック").
+
+  What it does not fix: four of the five synthetic Chinese voices are heard as "嗯哼" or "嗯嗯" on GPT Realtime with
+  中文 picked (as kana on Automatic), and one voice still gets "繼續" on OpenRouter. The script is right more often,
+  but a word can still be wrong. Gemini and Qwen made none of these mistakes, with or without a language.
 - `OPENSKYDIVE_LIVE_MODEL` picks the model; the default is `gemini-4-live`, and the only one with known prices: another
   model is refused, since its spend could not be held to the cap.
 - Required in the app, for short commands on this machine: the `local-words` extra (`sherpa-onnx`, `numpy`) and the X-ASR

@@ -20,6 +20,7 @@ from .opening import FEWEST_CALLS, look_code
 from .driver import NO_TASK, Driver, Driving
 from .foreground import Foreground, Shower
 from .gate import Gate
+from .languages import language as picked_language
 from .preamble import with_preamble
 from .hands import READY_TIMEOUT as HANDS_TIMEOUT
 from .keys import READY_TIMEOUT
@@ -70,6 +71,12 @@ UI_PICTURES = "confirm_picture"  # the overlay shows a question's picture, and a
 def _shows_pictures(command: Command) -> bool:
     ui = command.fields.get("ui")
     return isinstance(ui, list) and UI_PICTURES in ui
+
+
+def _language_name(command: Command) -> str | None:
+    """The language the person picked as "My language" in Settings, as the preamble names it; None for Automatic."""
+    picked = picked_language(command.fields.get("language"))
+    return picked.name if picked is not None else None
 
 
 def _with_notes(command: Command, text: str, scope: Scope) -> str:
@@ -272,7 +279,8 @@ class Session:
             expect_more(command.text if early else None)
         if early:
             await self._look_first()
-        request = with_preamble(self._mode, _with_notes(command, text, self._scope), command.text)
+        request = with_preamble(self._mode, _with_notes(command, text, self._scope), command.text,
+                                language=_language_name(command))
         await self._begin(command.task, self._scope.instructions(request), self._agent, pictures=_shows_pictures(command),
                           save=TextEditSave.requested(self._mode, command.text))
 
@@ -480,6 +488,8 @@ class Session:
         self._voice_answers = self.live.provider in EARS and command.fields.get("voice_answers") is True
         self.live.answers = self._voice_answers
         self.live.set_sound(command.fields.get("voice_sound") is not False)
+        # "My language" in Settings: each ear's speech recognition is told it, where its API takes a hint.
+        self.live.language = picked_language(command.fields.get("language"))
         self.live.turn_on()
 
     def _voice_hands(self) -> VoiceHands:

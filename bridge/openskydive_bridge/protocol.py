@@ -65,6 +65,9 @@ _OPTIONAL: Mapping[str, Callable[[object], bool]] = {
     "denied": lambda value: isinstance(value, bool),
     # set_live_voice off: what the overlay turned voice off for (the run log says it; nothing else reads it).
     "why": lambda value: value in VOICE_OFF_WHY,
+    # start, follow_up and set_live_voice: "My language" in Settings, added by the core; none means Automatic. A tag
+    # this bridge does not know (``languages.TAGS``) is taken as Automatic, not as a broken line.
+    "language": lambda value: isinstance(value, str) and 0 < len(value) <= 16,
 }
 
 

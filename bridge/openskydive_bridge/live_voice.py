@@ -85,7 +85,8 @@ from pathlib import Path
 from typing import Awaitable, Callable
 
 from .live_port import (ANSWER, INSTRUCTIONS, INSTRUCTIONS_WITH_ANSWERS, INTENT, INTENT_TOOL, INTENTS, ONE_HEARING, PAUSE, RESUME,
-                        START_TASK, STEER, STOP, TAKES_TEXT, LiveBackend, LiveEvent, as_legacy)
+                        START_TASK, STEER, STOP, TAKES_TEXT, LiveBackend, LiveEvent, SetupRefused,
+                        as_legacy)
 from .local_words import Spotter
 from .protocol import Event
 from .redact import Redactor
@@ -161,6 +162,8 @@ FOLLOWS_ZH = "接着上一个任务（{before}）：{now}"
 FOLLOWS_EN = 'After the last task ("{before}"): {now}'
 LOST_ZH = "没有转交：你说话时任务结束了。请再说一遍"
 LOST_EN = "not passed on: the task ended while you spoke. Say it again"
+# The voice's provider refused "My language" as a hint: it connected without it (``_connect``).
+LANGUAGE_REFUSED = "Cloud voice could not take My language: it guesses your language until you turn it on again"
 SAY_AGAIN_ZH = "没听清，请再说一遍"  # words with no call and nothing said back, no task running (Windows test, 12-22)
 SAY_AGAIN = "Didn't catch that request: say it again"  # a request or change with no words heard (``voice_alert``)
 # A sentence begun this soon after the one whose request started the running task is its rest (a breath split it):
@@ -613,6 +616,9 @@ class LiveVoice:
         # The user's Settings switch "Approve confirmations by voice", given with the overlay's voice switch:
         # with it the model gets the answer tool. Off here until the overlay says so (the Settings switch is on by default).
         self.answers = False
+        # "My language" in Settings, given with the overlay's voice switch (``languages.Language``): each connection's
+        # speech recognition is told it, where the provider's API takes a hint. None (Automatic): it guesses.
+        self.language = None
         # A further check of a spoken answer before it goes to the card, or None (the default): risky cards will need
         # the card's tail number said too (the number-check RFC, behind its own switch, off). Given the question's id
         # and the user's quoted words; False keeps the card open.
@@ -1641,52 +1647,77 @@ class LiveVoice:
                 return
             backend = None
             epoch = self._on_epoch
-            try:
-                backend = self.providers[self.provider]() if self.providers else self._factory()
-                bind_state = getattr(backend, "bind_task_state", None)
-                if bind_state is not None:
-                    bind_state(self._hands.running, self._paused_by_user,
-                               lambda: self._vague is not None and self._vague[1] == self._task_epoch)
-                bind_progress = getattr(backend, "bind_progress", None)
-                if bind_progress is not None:
-                    bind_progress(self._hands.progress)
-                bind_card = getattr(backend, "bind_card", None)
-                if bind_card is not None:
-                    bind_card(self._hands.asking)
-                bind_question = getattr(backend, "bind_question", None)
-                answers = self.answers and bind_question is not None  # only a backend that is told of the question
-                if answers:
-                    bind_question(self._hands.question)
-                await backend.open(INSTRUCTIONS_WITH_ANSWERS if answers else INSTRUCTIONS,
-                                   (INTENT_TOOL,),
-                                   lambda event, source=backend: self._on_event(source, event))
-                if self._on_epoch != epoch:  # turned off while it connected: it goes, told nothing
-                    await self._quietly_close(backend)
+            refused = False  # the provider refused "My language": this try goes without it
+            while True:
+                hinted = False
+                try:
+                    backend = self.providers[self.provider]() if self.providers else self._factory()
+                    if hasattr(backend, "language"):
+                        backend.language = None if refused else self.language
+                        # Only a hint the setup carries can be why it failed; OpenRouter's goes with each sentence.
+                        hinted = backend.language is not None and getattr(backend, "language_at_setup", True)
+                    if not await self._open(backend, epoch):
+                        return
+                    break
+                except asyncio.CancelledError:
+                    if backend is not None:
+                        await self._quietly_close(backend)
+                    raise
+                except Exception as error:  # noqa: BLE001 - a failed connection is said, never raised
+                    log.warning("Cloud voice could not connect: %s", type(error).__name__)
+                    self._mark("live_connect_failed", error=type(error).__name__, language_hint=hinted)
+                    if backend is not None:
+                        await self._quietly_close(backend)
+                    if not self.on or self._on_epoch != epoch:
+                        return
+                    if hinted and isinstance(error, SetupRefused):
+                        # A provider that refuses the language hint (an unknown code closes the connection, or the
+                        # setup is answered with an error) gets one more try without it. A timeout or a lost network
+                        # is not about the language, which stays for the next connection.
+                        refused = True
+                        continue
+                    self._emit(Event("live_voice", {"voice_provider": self.provider, "on": self.on, "connected": False, "spent_usd": round(self.spent_usd, 4),
+                                                    "reason": "Could not reach the cloud voice model"}))
                     return
-                await backend.context(self._summary())
-                if self._on_epoch != epoch:  # turned off while it was told what came before
-                    await self._quietly_close(backend)
-                    return
-            except asyncio.CancelledError:
-                if backend is not None:
-                    await self._quietly_close(backend)
-                raise
-            except Exception as error:  # noqa: BLE001 - a failed connection is said, never raised
-                log.warning("Cloud voice could not connect: %s", type(error).__name__)
-                self._mark("live_connect_failed", error=type(error).__name__)
-                if backend is not None:
-                    await self._quietly_close(backend)
-                if not self.on:
-                    return
-                self._emit(Event("live_voice", {"voice_provider": self.provider, "on": self.on, "connected": False, "spent_usd": round(self.spent_usd, 4),
-                                                "reason": "Could not reach the cloud voice model"}))
-                return
+            if refused:
+                # It connects without the hint, so the hint was why: the user is told that cloud voice works, guessing
+                # the language, until it is turned on again.
+                self.language = None
+                self._alert(LANGUAGE_REFUSED)
             self._backend = backend
             self._last_frame = b""
             self._mark("live_connected", backend=backend.name, summary_lines=len(self._lines))
             self._say_state()
             if self._idle is None or self._idle.done():
                 self._idle = asyncio.create_task(self._close_when_idle())
+
+    async def _open(self, backend: LiveBackend, epoch: int) -> bool:
+        """Open ``backend`` and tell it what came before: False when voice was turned off meanwhile (it is closed)."""
+        bind_state = getattr(backend, "bind_task_state", None)
+        if bind_state is not None:
+            bind_state(self._hands.running, self._paused_by_user,
+                       lambda: self._vague is not None and self._vague[1] == self._task_epoch)
+        bind_progress = getattr(backend, "bind_progress", None)
+        if bind_progress is not None:
+            bind_progress(self._hands.progress)
+        bind_card = getattr(backend, "bind_card", None)
+        if bind_card is not None:
+            bind_card(self._hands.asking)
+        bind_question = getattr(backend, "bind_question", None)
+        answers = self.answers and bind_question is not None  # only a backend that is told of the question
+        if answers:
+            bind_question(self._hands.question)
+        await backend.open(INSTRUCTIONS_WITH_ANSWERS if answers else INSTRUCTIONS,
+                           (INTENT_TOOL,),
+                           lambda event, source=backend: self._on_event(source, event))
+        if self._on_epoch != epoch:  # turned off while it connected: it goes, told nothing
+            await self._quietly_close(backend)
+            return False
+        await backend.context(self._summary())
+        if self._on_epoch != epoch:  # turned off while it was told what came before
+            await self._quietly_close(backend)
+            return False
+        return True
 
     @staticmethod
     async def _quietly_close(backend: LiveBackend) -> None:

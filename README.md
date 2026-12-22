@@ -406,6 +406,12 @@ It can make mistakes. The agent tries to ask before sending, deleting or paying,
 risky steps. For a hard guarantee, turn on *Ask before every click or keystroke*. Dry run shows each step and
 clicks nothing, and **Esc Esc** stops a task at any time. See [How sure is "asks first"?](docs/using.md#how-sure-is-asks-first)
 
+### Which language does it answer in?
+
+By default, the language it hears or reads from you. If it guesses wrong, for example Chinese steps for a short
+English request, pick yours in Settings → Appearance → **My language**. The task model, cloud voice and dictation then
+follow it. See [My language](docs/using.md#my-language).
+
 ### Can Claude Code, Codex or Cursor use it?
 
 Yes. openSkydive is an MCP server. Another agent can drive each click itself, or hand a whole task to

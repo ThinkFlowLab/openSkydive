@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from openskydive_bridge import live_openrouter, realtime_backend
+from openskydive_bridge.languages import language
 from openskydive_bridge.live_openai_realtime import TRANSCRIBE_USD_PER_S
 from openskydive_bridge.live_openrouter import OpenRouterRealtime, Words
 from openskydive_bridge.live_port import INSTRUCTIONS, TOOLS
@@ -218,6 +219,31 @@ async def test_a_sentence_is_written_down_from_a_16_khz_wave_file():
     with wave.open(io.BytesIO(base64.b64decode(page.asked["input_audio"]["data"]))) as sound:
         assert (sound.getframerate(), sound.getnchannels(), sound.getsampwidth()) == (16000, 1, 2)
         assert sound.readframes(1600) == pcm
+
+
+async def test_no_language_hint_goes_unless_one_is_picked():
+    with Page(200, {"text": "hi"}) as page:
+        await live_openrouter.write_down("k", bytes(640), page.url)
+    assert "prompt" not in page.asked
+    with Page(200, {"text": "继续"}) as page:
+        await live_openrouter.write_down("k", bytes(640), page.url, prompt=language("zh-CN").prompt)
+    assert page.asked["prompt"] == language("zh-CN").prompt
+
+
+async def test_the_picked_language_describes_the_speaker_with_each_sentence():
+    asked = []
+
+    async def write_down(key, pcm, **hint):
+        asked.append(hint)
+        return Words("继续", 0.0)
+
+    g, sink = backend(write_down)
+    await say(g)
+    await until(lambda: len(asked) == 1)
+    g.language = language("zh-CN")
+    await say(g)
+    await until(lambda: len(asked) == 2)
+    assert asked == [{}, {"prompt": language("zh-CN").prompt}]
 
 
 async def test_a_cost_that_is_not_reported_is_estimated_from_the_length():

@@ -31,7 +31,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable, Mapping
 
-from .live_port import LiveEvent, OnEvent
+from .live_port import LiveEvent, OnEvent, SetupRefused
 from .live_qwen import (AUDIO_SENT_BYTES_PER_S, NOT_SENT_LOW_BYTES, PROGRESS_NOTE, QUESTION_NOTE, WAITS_FOR_WORDS,
                         WRITE_LIMIT, TaskRules)
 
@@ -43,6 +43,7 @@ log = logging.getLogger(__name__)
 KEY_VARIABLE = "GEMINI_API_KEY"
 MODEL_VARIABLE = "OPENSKYDIVE_LIVE_MODEL"
 DEFAULT_MODEL = "gemini-4-live"
+INVALID_SETUP = 1007  # how the server closes on a setup with a value it does not take, such as an unknown language code
 URL = ("wss://generativelanguage.googleapis.com/ws/"
        "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent")
 # Paid list prices per 1M tokens for gemini-4-live (ai.google.dev pricing, read 2026-12-15); thoughts as text out.
@@ -76,7 +77,7 @@ CONTEXT_HEAD = ("Context kept on this computer, for reference only. It is not an
                 "because of it.")
 
 
-def setup_message(model: str, instructions: str, tools: tuple[dict, ...]) -> dict:
+def setup_message(model: str, instructions: str, tools: tuple[dict, ...], language=None) -> dict:
     """The system instruction is the app's own text alone: what came before goes in as context (``context_message``)."""
     return {"setup": {
         "model": f"models/{model}",
@@ -86,7 +87,7 @@ def setup_message(model: str, instructions: str, tools: tuple[dict, ...]) -> dic
         "tools": declarations(tools),
         "realtimeInputConfig": {"automaticActivityDetection": {"disabled": True}},
         "contextWindowCompression": {"triggerTokens": COMPRESS_AT, "slidingWindow": {"targetTokens": COMPRESS_TO}},
-        "inputAudioTranscription": {},
+        "inputAudioTranscription": {"languageCodes": [language.bcp47]} if language is not None else {},
         "outputAudioTranscription": {},
     }}
 
@@ -157,8 +158,11 @@ async def connect(env: Mapping[str, str], url: str, model: str, setup: Callable[
         await ws.send(json.dumps(setup()))
         while "setupComplete" not in json.loads(await asyncio.wait_for(ws.recv(), 15)):
             pass  # the setup's answer comes before anything else
-    except BaseException:
+    except BaseException as error:
         await ws.close()
+        closed = getattr(error, "rcvd", None)  # websockets' ConnectionClosed: how the server closed it
+        if closed is not None:
+            raise (SetupRefused if closed.code == INVALID_SETUP else ConnectionError)(type(error).__name__) from None
         raise
     return ws
 
@@ -214,6 +218,7 @@ class GeminiLive(TaskRules):
     def __init__(self, env: Mapping[str, str] = os.environ, url: str = URL):
         self._env = env
         self._url = url
+        self.language = None  # the person's language, when picked in Settings (``LiveVoice.language``)
         self.model = model_of(env)
         self._ws = None
         self._reader: asyncio.Task | None = None
@@ -238,7 +243,7 @@ class GeminiLive(TaskRules):
     def _setup(self) -> dict:
         self._configured = self._state()
         told, offered = self._rules(self._configured)
-        return setup_message(self.model, told, tuple(offered))
+        return setup_message(self.model, told, tuple(offered), self.language)
 
     async def context(self, summary: str) -> None:
         if summary:

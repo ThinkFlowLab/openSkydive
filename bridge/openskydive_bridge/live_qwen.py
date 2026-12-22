@@ -254,6 +254,9 @@ class QwenLive(TaskRules):
             self._configured = self._state()
             await self._send("session.update", session={
                 **self._settings(self._configured), "modalities": ["text", "audio"],
+                # No "My language" hint: ``language`` is documented for Qwen's speech-recognition service, not for
+                # Omni sessions, and measured (2026-12-22) it turned Chinese said with English picked into English
+                # words ("继续" -> "She she.") without helping speech in the picked language.
                 "input_audio_transcription": {"model": "qwen3-asr-flash-realtime"},
                 "audio": {"input": {"format": {"type": "pcm", "sample_rate": 16000, "channels": 1,
                                                "sample_format": "s16le", "packing": "interleaved", "channel_layout": "mono"}},

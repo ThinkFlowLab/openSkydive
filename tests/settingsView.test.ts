@@ -17,6 +17,7 @@ const DEFAULTS: Settings = {
   pauseOnInput: true,
   voiceApprovals: true,
   voiceSource: "dictation",
+  language: "auto",
   backgroundInput: false,
   privateMode: false,
   privateApp: null,
@@ -704,6 +705,30 @@ describe("appearance", () => {
     change(byLabel("All steps"), true);
     await flush();
     expect(api.saved.at(-1)?.defaultView).toBe("panel");
+  });
+
+  it("leaves My language on Automatic until you pick one, and saves a pick at once", async () => {
+    await open("appearance");
+    const select = byLabel<HTMLSelectElement>("My language");
+    expect(select.value).toBe("auto");
+    expect([...select.options].map((option) => option.textContent)).toEqual([
+      "Automatic", "English", "中文（简体）", "日本語", "한국어", "Español", "Français", "Deutsch",
+    ]);
+    select.value = "zh-CN";
+    select.dispatchEvent(new Event("change"));
+    await flush();
+    expect(api.saved.at(-1)?.language).toBe("zh-CN");
+  });
+
+  it("shows the language still in effect when the core refuses the change", async () => {
+    await open("appearance");
+    api.rejectWith = "Could not save";
+    const select = byLabel<HTMLSelectElement>("My language");
+    select.value = "en";
+    select.dispatchEvent(new Event("change"));
+    await flush();
+    expect(select.value).toBe("auto");
+    expect(text()).toContain("Could not save");
   });
 
   it("turns the mic on when the bar opens unless switched off", async () => {

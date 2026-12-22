@@ -21,7 +21,7 @@ import { createBarSizer } from "./ui/barSizer";
 import { createShellSync } from "./ui/shellSync";
 import { PanelKeys, previewShortcuts, shellShortcuts, type ShortcutSource } from "./ui/panelKeys";
 import { createView } from "./ui/view";
-import { speechSourceFor, VoiceLink, WebSpeechSource } from "./ui/voice";
+import { speechLocale, speechSourceFor, VoiceLink, WebSpeechSource } from "./ui/voice";
 import type { VoiceSetupApi } from "./ui/voiceChecklist";
 import { loadVoiceSound, saveVoiceSound } from "./ui/voiceSound";
 
@@ -57,7 +57,10 @@ async function startBar(): Promise<void> {
   const sync = tauri ? createShellSync(tauriShell) : () => {};
   let controller: Controller | null = null;
   const platform = tauri ? ((await tauriShell.invoke("platform")) as string) : "";
-  const speech = await speechSourceFor(platform, tauri ? tauriShell : null, navigator.language);
+  // "My language" in Settings, read again when Settings change: listening starts in the language picked then.
+  let language = settings?.language;
+  const locale = (): string => speechLocale(language, navigator.language);
+  const speech = await speechSourceFor(platform, tauri ? tauriShell : null, locale);
   let voice: VoiceLink | null = null;
   const show = createView(
     root,
@@ -111,6 +114,14 @@ async function startBar(): Promise<void> {
   if (tauri) {
     listenJson<Settings>("settings-changed", (next) => {
       appearance = next.appearance;
+      if (next.language !== language) {
+        language = next.language;
+        // Listening may work in one language and not in another: the mic's state is asked again.
+        void (speech.refresh?.() ?? Promise.resolve()).then(() => {
+          voice?.relisten(active.current);
+          redraw();
+        });
+      }
       markMovable();
       active.handle({ type: "setPreferences", chosen: chosenIn(next) });
       void keys.reload().then(() => show(active.current));
@@ -169,7 +180,8 @@ function startMascot(): void {
 
 async function startSettings(): Promise<void> {
   const platform = (await tauriShell.invoke("platform")) as Platform;
-  const speech = await speechSourceFor(platform, tauriShell, navigator.language);
+  const settings = (await tauriShell.invoke("get_settings")) as Settings;
+  const speech = await speechSourceFor(platform, tauriShell, () => speechLocale(settings.language, navigator.language));
   const view = await createSettingsView(root, tauriSettingsApi(platform), params.get("pane") ?? "models", speech.available, speech.reason ?? undefined);
   listenJson<string>("show-pane", (pane) => void view.show(pane));
   listenJson<Settings>("settings-changed", (next) => view.update(next));

@@ -4,7 +4,7 @@ import { ACTIONS, findClashes, isGlobal, keysLabel, keysOf, type Action, type Bi
 import { el } from "../ui/dom";
 import { VOICE_UNAVAILABLE } from "../ui/voice";
 import type { View } from "../core/overlayState";
-import type { Appearance, HistoryItem, Settings, SettingsApi, UpdateStatus } from "./api";
+import type { Appearance, HistoryItem, Language, Settings, SettingsApi, UpdateStatus } from "./api";
 import { createModelPicker, whileLocked } from "./modelPicker";
 import { notesPane } from "./notesPane";
 import { configuredName, createTaskModes } from "./taskModes";
@@ -50,6 +50,18 @@ const VIEWS: [View, string][] = [
 const barPlaces = (platform: Platform): [Appearance, string][] => [
   ["pill", "Top of screen"],
   ["popover", platform === "mac" ? "Under the menu bar icon" : "By the tray icon"],
+];
+
+/** Each language by its own name, so a person who reads only that one finds it. */
+export const LANGUAGES: [Language, string][] = [
+  ["auto", "Automatic"],
+  ["en", "English"],
+  ["zh-CN", "中文（简体）"],
+  ["ja", "日本語"],
+  ["ko", "한국어"],
+  ["es", "Español"],
+  ["fr", "Français"],
+  ["de", "Deutsch"],
 ];
 
 const isPane = (pane: string): pane is Pane => PANES.some(([id]) => id === pane);
@@ -355,6 +367,21 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       const micLabel = "Microphone on when the bar opens";
       into.append(voice ? toggle(micLabel, "micOn", "You can always type instead.", into) : unavailableToggle(micLabel, voiceUnavailable));
       into.append(await startAtLoginRow(into));
+      const language = el("select", { name: "language" });
+      language.replaceChildren(...LANGUAGES.map(([value, label]) => el("option", { value }, [label])));
+      language.value = settings.language ?? "auto";
+      language.addEventListener("change", async () => {
+        if (!(await save({ ...settings, language: language.value as Language }, into))) language.value = settings.language ?? "auto";
+      });
+      into.append(
+        el("h3", {}, ["Language"]),
+        field(
+          "My language",
+          language,
+          "The language you speak and type in. Speech recognition listens for it, and the agent writes its steps and answers in it. " +
+            "Automatic guesses from what you say and type. Cloud voice takes a change the next time you turn it on.",
+        ),
+      );
     },
     async shortcuts(into) {
       const bindings = (await api.bindings()) as Bindings;

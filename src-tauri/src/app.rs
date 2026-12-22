@@ -297,7 +297,8 @@ fn send_command(app: AppHandle, core: tauri::State<'_, Core>, line: String) {
             hub.started(&task, command.remote.is_some());
         }
     }
-    let line = with_app_notes(&core, command.line);
+    let language = crate::language::for_request(command.remote.is_some(), core.store.load().language);
+    let line = crate::language::with_language(with_app_notes(&core, command.line), language);
     let _ = core.commands.lock().unwrap().send(line);
     if let Some((task, reply)) = command.remote {
         reply.send(&serde_json::json!({ "type": "accepted", "task": task }).to_string());

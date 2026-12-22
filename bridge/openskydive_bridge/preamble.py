@@ -1,5 +1,6 @@
 """What the model is told about a mode in which it must not act."""
 
+import re
 import sys
 
 from .driver_options import background_input
@@ -81,10 +82,24 @@ _NAMED_LANGUAGE = (
     "even where your other instructions use another language."
 )
 _LATIN_SCRIPT = " The request below is not written in Chinese, Japanese or Korean." + _LANGUAGE
+# The rule with the language the person picked as "My language" in Settings: theirs, whatever the request is written in.
+_USER_LANGUAGE = (
+    " The user's language is {language}: write every title and reply in {language}, "
+    "even where the request or your other instructions use another language."
+)
+_ANY_NAME = r"([^:\n]{1,40})"
+# Any of the language rules, and the language it names (``request_in``, ``language_named``).
+_EITHER_RULE = re.compile("|".join([
+    re.escape(_LATIN_SCRIPT),
+    re.escape(_LANGUAGE),
+    re.escape(_NAMED_LANGUAGE).replace(re.escape("{language}"), _ANY_NAME, 1).replace(re.escape("{language}"), r"[^:\n]{1,40}"),
+    re.escape(_USER_LANGUAGE).replace(re.escape("{language}"), _ANY_NAME, 1).replace(re.escape("{language}"), r"[^:\n]{1,40}"),
+]))
 
 
-def mode_preamble(mode: str, language: str | None = None) -> str:
-    """The instruction that goes before a request in this mode; ``language`` (request_language.language_of) is said."""
+def mode_preamble(mode: str, language: str | None = None, *, user_language: str | None = None) -> str:
+    """The instruction that goes before a request in this mode. ``user_language``, the one the person picked in
+    Settings, is named as theirs; else ``language``, the request's when known, is named as the request's."""
     if mode not in _PREAMBLES:
         raise ValueError(f"Unknown mode: {mode}")
     if mode == "act" and background_input():
@@ -93,14 +108,41 @@ def mode_preamble(mode: str, language: str | None = None) -> str:
         text = _TITLES + _VERIFY + _INPUT + _RESTART + _LANGUAGE
     else:
         text = _PREAMBLES[mode]
+    if user_language is not None:
+        return text.removesuffix(_LANGUAGE) + _USER_LANGUAGE.format(language=user_language)
     if language is None:
         return text
     named = _LATIN_SCRIPT if language == LATIN else _NAMED_LANGUAGE.format(language=language)
     return text.removesuffix(_LANGUAGE) + named
 
 
-def with_preamble(mode: str, text: str, request: str | None = None) -> str:
-    """The request as the model should receive it in this mode. ``request``: the request's own words, when ``text``
-    holds more (the app's notes); its language is read from them."""
-    language = language_of(text if request is None else request)
-    return f"{mode_preamble(mode, language)}\n\n{text}"
+def with_preamble(mode: str, text: str, request: str | None = None, *, language: str | None = None) -> str:
+    """The request as the model should receive it in this mode. ``language``: the one the person picked as "My
+    language" in Settings (``languages.Language.name``), named as theirs. On Automatic (None), the request's language
+    is read from ``request``, its own words, when ``text`` holds more (the app's notes)."""
+    if language is not None:
+        return f"{mode_preamble(mode, user_language=language)}\n\n{text}"
+    return f"{mode_preamble(mode, language_of(text if request is None else request))}\n\n{text}"
+
+
+def split_request(mode: str, text: str) -> tuple[str, str | None, str] | None:
+    """(what comes before this mode's preamble in ``text``, the language its rule names if any, the request after it),
+    whichever language rule it ends with; None when the preamble is not there."""
+    head = mode_preamble(mode).removesuffix(_LANGUAGE)
+    at = text.find(head)
+    rule = _EITHER_RULE.match(text, at + len(head)) if at >= 0 else None
+    if rule is None or not text.startswith("\n\n", rule.end()):
+        return None
+    return text[:at], next((name for name in rule.groups() if name is not None), None), text[rule.end() + 2:]
+
+
+def request_in(mode: str, text: str) -> str | None:
+    """The request after this mode's preamble in ``text``, whichever language its rule names; else None."""
+    parts = split_request(mode, text)
+    return None if parts is None else parts[2]
+
+
+def language_named(mode: str, text: str) -> str | None:
+    """The language this mode's preamble in ``text`` names, if it names one."""
+    parts = split_request(mode, text)
+    return None if parts is None else parts[1]

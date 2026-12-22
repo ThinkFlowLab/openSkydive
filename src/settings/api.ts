@@ -12,6 +12,9 @@ export type BrainId = "qwen-omni" | "gemini-live";
 /** What decides desktop tasks: the configured `model`, or a realtime model. */
 export type TaskModel = "configured" | BrainId;
 
+/** "My language": the language the person speaks and types in, as a tag; "auto" lets each model guess (src-tauri/src/language.rs). */
+export type Language = "auto" | "en" | "zh-CN" | "ja" | "ko" | "es" | "fr" | "de";
+
 /** Mirrors `Settings` in src-tauri/src/settings.rs. */
 export interface Settings {
   model: ModelRef;
@@ -32,6 +35,8 @@ export interface Settings {
   voiceApprovals: boolean;
   /** How the person talks. A provider here may use its key for voice; cloud voice still starts off. */
   voiceSource: VoiceSource;
+  /** Sent with each request and with cloud voice turned on; local speech recognition listens for it. */
+  language: Language;
   /** Windows only. Send input directly to supported app controls. */
   backgroundInput: boolean;
   /** The agent sees and acts only in `privateApp`, and nothing is written to History. */

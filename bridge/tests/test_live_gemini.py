@@ -425,3 +425,26 @@ async def test_words_that_settled_before_the_reply_ended_let_the_call_go_at_its_
     await g.receive(call("intent", {"kind": "resume", "evidence": "继续"}))
     await g.receive(DONE)
     assert sink.kinds() == ["heard", "call", "turn_done"]
+
+
+@pytest.mark.parametrize("code, refused", [(1007, True), (1008, False), (1011, False)])
+async def test_a_connection_closed_on_the_setup_says_whether_the_settings_were_refused(monkeypatch, code, refused):
+    """1007: a value it does not take, such as a language code. A refused key (1008) or a server error is none of that."""
+    import websockets
+    from websockets.frames import Close
+
+    from openskydive_bridge.live_port import SetupRefused
+
+    class Closing(Sink):
+        transport = None
+
+        async def recv(self):
+            raise websockets.ConnectionClosedError(Close(code, "no"), None)
+
+    async def connect(url, **_):
+        return Closing()
+
+    monkeypatch.setattr(websockets, "connect", connect)
+    with pytest.raises(ConnectionError) as raised:
+        await GeminiLive({"GEMINI_API_KEY": "k"}).open(INSTRUCTIONS, TOOLS, Sink().emit)
+    assert isinstance(raised.value, SetupRefused) is refused

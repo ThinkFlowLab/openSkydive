@@ -80,3 +80,6 @@
 {"dir":"event","type":"live_voice","on":true,"connected":true,"spent_usd":0.0031,"reason":"","voice_provider":"openai"}
 {"dir":"command","type":"set_live_voice","on":true,"voice_provider":"openrouter","voice_screen":true,"voice_screen_idle":true,"voice_answers":true}
 {"dir":"event","type":"live_voice","on":true,"connected":true,"spent_usd":0.0031,"reason":"","voice_provider":"openrouter"}
+{"dir":"command","type":"start","task":"t5","text":"Open Notepad and write the date","mode":"act","language":"en"}
+{"dir":"command","type":"follow_up","task":"t5","text":"继续","language":"zh-CN"}
+{"dir":"command","type":"set_live_voice","on":true,"voice_provider":"openai","voice_screen":true,"voice_screen_idle":true,"voice_answers":true,"language":"zh-CN"}
