@@ -5,7 +5,7 @@ Pictures are drawn here as a game board and the things that must not pass for it
 
 from PIL import Image, ImageDraw
 
-from openskydive_bridge.color_block import agreed, changed, find, grow, matches
+from openskydive_bridge.color_block import agreed, changed, find, grow, matches, only
 from openskydive_bridge.region_guard import grid, lines_in, new_text, outside, over, placed_lines_in, wordy
 
 GREY, BLUE, WHITE = (200, 200, 200), (47, 107, 255), (255, 255, 255)
@@ -225,3 +225,10 @@ def test_the_agreed_block_is_found_anywhere_in_the_area_or_not_at_all():
 def test_a_line_with_a_letter_is_words_and_numbers_alone_are_not():
     assert wordy("Buy a life") and wordy("x2") and wordy("Score 12")
     assert not wordy("1250") and not wordy("1,250") and not wordy("+1") and not wordy("12:30") and not wordy("")
+
+
+def test_only_names_the_block_when_exactly_one_shows():
+    block = kept()
+    assert only(board(lit=((7, 0),)), AREA, block, []).middle == (475, 125)
+    assert only(board(lit=((7, 0), (2, 3))), AREA, block, []) is None  # two: the colour does not tell
+    assert only(board(lit=()), AREA, block, []) is None

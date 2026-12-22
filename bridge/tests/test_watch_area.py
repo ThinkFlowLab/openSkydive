@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image, ImageDraw
 
+from openskydive_bridge import watch_area
 from openskydive_bridge.authorizer import valid_preview
 from openskydive_bridge.frame_source import Shot
 from openskydive_bridge.pixels import decode
@@ -27,6 +28,11 @@ from .desk_fakes import StillDesk, overlay_freed, overlay_ready
 SIZE = (600, 500)
 REGION = [100, 100, 420, 420]  # 8 x 8 cells of 40 px, 32 px of colour each
 GREY, BLUE = (200, 200, 200), (47, 107, 255)
+
+@pytest.fixture
+def model_decides(monkeypatch):
+    """The model points at every target, as it does where the colour alone does not tell."""
+    monkeypatch.setattr(watch_area, "only", lambda *args: None)
 
 
 def cell_middle(c, r):
@@ -541,7 +547,7 @@ def test_the_model_is_shown_the_area_and_a_band_around_it_kept_inside_the_window
     assert model_scale((30, 100, 570, 420), SIZE) == MODEL_SIDE / 600
 
 
-def test_a_lit_cell_at_the_areas_edge_is_clicked_and_a_point_in_the_band_is_not():
+def test_a_lit_cell_at_the_areas_edge_is_clicked_and_a_point_in_the_band_is_not(model_decides):
     """The model sees the cells just outside the area (the band); what is clicked is still only inside it."""
     seen = []
 
@@ -1296,7 +1302,7 @@ def test_the_area_question_reaches_the_bridges_authorizer_through_the_agent_with
     assert sent["target"] == made[0]["target"] == "the lit cell"
 
 
-def test_each_cycle_goes_to_the_run_log_as_it_ends_with_numbers_and_codes_alone():
+def test_each_cycle_goes_to_the_run_log_as_it_ends_with_numbers_and_codes_alone(model_decides):
     """The run log has every cycle even when the call never returns (the app closed), and no window text."""
     import json
 
@@ -1340,7 +1346,7 @@ class Stopping(Model):
         return super().locate(image, description)
 
 
-def test_a_cancelled_call_keeps_what_it_did_where_it_can_be_logged():
+def test_a_cancelled_call_keeps_what_it_did_where_it_can_be_logged(model_decides):
     """Cancelled from outside (a new instruction, the app closing): its record says so and stays reachable."""
     told = []
     clicker = loop(Desk(moving(12)), model=type("Stop", (Stopping,), {"calls": 0}), on_cycle=told.append)
@@ -1353,7 +1359,7 @@ def test_a_cancelled_call_keeps_what_it_did_where_it_can_be_logged():
     assert partial["ended"] == "stopped" and partial["clicks"] >= 2 and len(told) == len(partial["cycles"])
 
 
-def test_the_tool_logs_a_cancelled_calls_record_and_the_area_modes_cycles_as_a_count():
+def test_the_tool_logs_a_cancelled_calls_record_and_the_area_modes_cycles_as_a_count(model_decides):
     jiuwen_local_tools = pytest.importorskip("openskydive_bridge.jiuwen_local_tools",
                                              reason="the agent's tools need openjiuwen, which CI does not install")
     told, logged = [], []
@@ -1424,3 +1430,34 @@ def test_on_windows_with_an_unpatched_driver_the_loop_clicks_and_checks_the_slow
     assert done.clicks == 12 and len(done.record["checks"]) >= 2
     assert all(k == {} for k in desk.settles)
     assert not any("observe" in code for code in clicked(desk))
+
+
+# ---- the colour alone tells where to click ---------------------------------------------------------------------------
+class Counted(Model):
+    looks = 0
+
+    def locate(self, image, description):
+        type(self).looks += 1
+        return super().locate(image, description)
+
+
+def test_one_clear_target_is_clicked_with_the_model_asked_once_for_the_question(monkeypatch):
+    monkeypatch.setattr(Counted, "looks", 0)
+    desk = Desk(moving(12))
+    done = go(loop(desk, model=Counted), most=6)
+    assert done.clicks == 6 and Counted.looks == 1
+    assert clicked(desk) == [click_code(7, *cell_middle(*s["lit"]), 0) for s in moving(7)[1:]]
+
+
+def test_after_a_click_that_changed_nothing_the_model_decides(monkeypatch):
+    monkeypatch.setattr(Counted, "looks", 0)
+    done = go(loop(Desk([{"lit": (2, 3)}]), model=Counted))
+    assert done.ended == "no_reaction" and done.clicks == NO_REACTION
+    assert [c["found_by"] for c in done.record["cycles"] if "found_by" in c][:2] == ["colour", "model"]
+
+
+def test_a_picture_too_old_is_not_clicked_on_the_colour_either():
+    desk = Desk(moving(12))
+    desk.ask_takes = MAX_AGE + 0.1
+    done = go(loop(desk), most=6)
+    assert done.clicks == 0 and done.ended == "too_slow" and not clicked(desk)

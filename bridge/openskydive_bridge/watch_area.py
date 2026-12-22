@@ -76,7 +76,7 @@ from PIL import Image, ImageDraw
 from . import driver_options
 from .authorizer import MORE_TEXT, PREVIEW_LIMIT, Agreement, fit_screen_text, fit_target, sent_scrub
 from .frame_source import FrameSource, Opener, Refused, WindowChanged, missing
-from .color_block import Block, Why, agreed, changed, find, matches
+from .color_block import Block, Why, agreed, changed, find, matches, only
 from .desk_input import AreaInput
 from .locate import MIN_REGION, locate_with
 from .locate_model import Backend
@@ -789,7 +789,12 @@ class AreaClicker:
                     ended, detail = stop
                     break
                 stage("checked")
-                found = await self._point(looked, area, target, cycle)
+                # Milliseconds, against about 300 for the model. After a click that changed nothing the model decides.
+                # So it does on the driver's picture while a stream is open: a click then follows the stream's frames.
+                clear = cycle.get("reacted") is not False and (source is None or looked.source == "frames")
+                spot = only(looked.image, area, block, looked.lines) if clear else None
+                cycle["found_by"] = "model" if spot is None else "colour"
+                found = await self._point(looked, area, target, cycle) if spot is None else spot.middle
                 stage("model")
                 hit = miss = None
                 if isinstance(found, tuple) and isinstance(found[0], str):
