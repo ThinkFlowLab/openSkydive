@@ -600,3 +600,13 @@ def test_what_an_earlier_task_tried_does_not_hold_back_the_next():
     hear(b, [SYSTEM, {"role": "user", "content": preamble_act() + "Open it"}])
     b._forget_tries()
     assert not b._banned and not b._objected
+
+
+def test_a_name_is_found_without_the_marks_that_the_list_has():
+    from openskydive_bridge.live_brain import _as_titled, _pressable
+
+    rows = ('Tree: diff\n~\t177 [ ] Tick box "Select Newsletter: five tools we tried this week", Minimum: 0\n'
+            '~\t186 [ ] Tick box "Select Newsletter: winter routes and a new start time", Minimum: 0')
+    title = "Select Newsletter five tools we tried this week"
+    assert _as_titled({"title": title, "at": [521, 438]}, rows)["element"] == 177 and _pressable(rows, title) == ["177"]
+    assert _pressable(CALCULATOR, "+") == [] and _pressable(CALCULATOR, "Equals") == ["25"]
