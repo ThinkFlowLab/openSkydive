@@ -64,6 +64,39 @@ async def test_named_form_goals_need_evidence_for_each_requested_change():
     assert (await replay(both, FORM + ROW.replace("[ ]", "[x]")))[0] == "done"
 
 
+async def test_mac_form_window_under_app_header():
+    header = 'App: "Form".\nTree: full\nWindow 1: (current, reports input); window=1\n'
+    row = header + ROW.replace("[ ]", "[x]")
+    both = "勾选“加急”，并将配送方式改为“快递”。不要保存。"
+    assert (await replay(both, row))[0] == "done"
+    assert (await replay(both, row.replace("快递", "自提")))[0] == "failed"
+    assert (await replay(both, row.replace(" | ", "\nWindow 2: (other); window=2\n")))[0] == "failed"
+    assert (await replay("取消勾选“加急”，不要保存。", header + ROW))[0] == "done"
+    edit = "将备注栏的内容替换为“巴黎 Test-26”，不要点击保存。"
+    field = header + "8 text field (text-input, reports focus) 备注, Value: 巴黎 Test-26, Actions: AXConfirm"
+    assert (await replay(edit, field))[0] == "done"
+    selected = field.replace(", Actions:", ", Selected text: 巴黎 Test-26, Actions:")
+    assert (await replay(edit, selected))[0] == "done"
+    assert (await replay(edit, field.replace("26", "88")))[0] == "failed"
+
+
+async def test_standalone_choice_needs_the_requested_value():
+    assert (await replay("将配送方式改为自提", FORM + "1 text Menu"))[0] == "failed"
+    assert (await replay("将配送方式改为自提", FORM + ROW))[0] == "failed"
+    assert (await replay("将配送方式改为“快递”", FORM + ROW))[0] == "done"
+    assert (await replay('将配送方式设为"Express 26"', FORM + ROW.replace("快递", "Express 26")))[0] == "done"
+    note = FORM + "8 text field 备注, Value: 配送方式改为自提, Actions: AXConfirm"
+    assert (await replay("将备注改为“配送方式改为自提”", note + "\n" + ROW))[0] == "done"
+
+
+async def test_choice_like_label_can_be_a_text_field():
+    contact = FORM + "8 text field 联系方式, Value: test@example.org, Actions: AXConfirm"
+    assert (await replay("将联系方式改为“test@example.org”", contact))[0] == "done"
+    assert (await replay("将联系方式改为“other@example.org”", contact))[0] == "failed"
+    note = FORM + "8 text field 备注, Value: OK, Actions: AXConfirm"
+    assert (await replay("将备注改为“OK”，将配送方式改为自提", note))[0] == "failed"
+
+
 async def test_full_reread_cannot_reuse_a_disappeared_target():
     checked = FORM + ROW.replace("[ ]", "[x]")
     assert (await replay(CHECK, checked, FORM + "1 text Menu"))[0] == "failed"
