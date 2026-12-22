@@ -39,8 +39,8 @@ _RETURN = re.compile(r"(?:^|[+_\- ])(?:return|enter)$|^AXConfirm$", re.I)
 
 
 def early_start(env: Mapping[str, str]) -> bool:
-    """Whether a spoken task starts on its first words; off unless the variable says 1. A realtime brain cannot listen on."""
-    return (env.get(EARLY_VARIABLE) or "").strip() == "1" and not live_brain.chosen(env)
+    """Whether a spoken task starts on its first words; unless the variable says 0. A realtime brain cannot listen on."""
+    return (env.get(EARLY_VARIABLE) or "").strip() != "0" and not live_brain.chosen(env)
 
 
 def is_final(title: str, code: str) -> bool:
@@ -99,6 +99,11 @@ def _length(text: str) -> int:
     return len(_CJK.findall(text)) + len(_CJK.sub(" ", text).split())
 
 
+# What takes back or limits what was said just before it. Without one, the rest of a sentence only adds to it.
+_TAKES_BACK = re.compile(r"\b(?:no|not|don'?t|wait|actually|instead|rather|sorry|scratch|cancel|stop|never|correction|mean|keep|"
+                         r"except|but|only|leave|without|skip|unless)\b|不|别|除了|等等|算了|取消", re.I)
+
+
 class SpokenSoFar:
     """One sentence that started a task: words are added until ``finish`` closes it."""
 
@@ -121,6 +126,10 @@ class SpokenSoFar:
         self.words, self.open = words, False
         self._changed.set()
         return self._listeners > 0
+
+    def only_adds(self, words: str) -> bool:
+        """Whether the whole sentence takes back nothing the agent was told of it."""
+        return len(_TAKES_BACK.findall(words)) <= len(_TAKES_BACK.findall(self._told))
 
     def _wait_s(self) -> float | None:
         """How much longer the listener waits for more words; None: until some come."""
