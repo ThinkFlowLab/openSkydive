@@ -119,6 +119,8 @@ macOS 上做过的测试，Windows 上步骤相同。
    - 在 **API key** 里粘贴 OpenRouter 的 key，点 **Save key**，再点 **Save**；
    - **Desktop task model** 保持 **Your model**。
 4. 确认 **Settings → Privacy and safety → Approve confirmations by voice** 是打开的（默认打开）。
+   说“确认”“可以”同意操作，说“不要”拒绝操作。“好的”“行”等附和语会让确认框保持打开。
+   语音无法区分说话人。在多人环境中，建议关掉此选项，改用点击确认。
 5. 打开面板（⌥Space，Windows 上是 Ctrl+Shift+Space），选 **Act**（⌘1 / Ctrl+1）。
 6. 在 **Cloud voice** 旁边的列表里选耳朵（**Gemini**、**GPT Realtime** 或 **Qwen · voice**）。下面有两个可选的勾选框，默认都不勾：
    - **Show the task's window**（显示任务窗口）：任务进行时，你说的每句话都会附带一张任务窗口的小截图发给耳朵，

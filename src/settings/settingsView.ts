@@ -464,8 +464,8 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         toggle(
           "Approve confirmations by voice",
           "voiceApprovals",
-          "With cloud voice on (Qwen or Gemini), saying yes (“可以”, “确定”, “删除吧”, “go ahead”) or no (“不要”) answers the question on screen, " +
-            "like its buttons. Mishearing is not guarded against yet. Turn off to answer only by clicking. Applies the next time you turn cloud voice on.",
+          "With cloud voice on, say “yes” or “确认” to approve a step, or “no” or “不要” to decline. “Okay” and “好的” leave the question open. " +
+            "Voice can mishear you and cannot identify speakers. Turn off to answer only by clicking. Applies the next time you turn cloud voice on.",
           into,
         ),
       );

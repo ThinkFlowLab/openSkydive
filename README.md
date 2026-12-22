@@ -311,6 +311,8 @@ on Windows.
    - paste the OpenRouter key in **API key**, choose **Save key**, then **Save**;
    - leave **Desktop task model** on **Your model**.
 4. Check that **Settings → Privacy and safety → Approve confirmations by voice** is on (the default).
+   Say “confirm”, “yes” or “确认” to approve a step, or “no” or “不要” to decline. “Okay” and “好的” leave
+   the card open. In a shared space, turn voice approvals off to require a click. Voice cannot identify speakers.
 5. Open the panel (⌥Space, or Ctrl+Shift+Space on Windows) and choose **Act** (⌘1 / Ctrl+1).
 6. Choose the ear in the list next to **Cloud voice** (**Gemini**, **GPT Realtime** or **Qwen · voice**). Below it
    are two optional boxes, both off by default:
@@ -770,8 +772,9 @@ in Settings → Updates → *Check for updates*.
     With **Settings → Privacy → Approve confirmations by voice** on (on by default; turn it off to answer only by clicking), while a question is on screen
     Qwen is also told that one is open and gets one more tool, `answer`; with `voice_screen` on it also gets the
     question's words (written from what is on your screen) as a status line before a sentence. Your spoken yes or
-    no then answers that question through the overlay, as its buttons do. Nothing is stored. Mishearing is not
-    guarded against yet: a misheard "可以" allows the step.
+    no then answers that question through the overlay, as its buttons do. Nothing is stored. A conflicting local
+    transcript blocks approval. A misheard approval can still allow a step if both transcripts agree or only the
+    cloud transcript is available.
   - *Where:* By default, Google's Gemini Live API, over one WebSocket to `generativelanguage.googleapis.com`, with your
     `GEMINI_API_KEY` in the request header only. It is billed to that key. Only `gemini-4-live`, whose prices the
     bridge knows, is used. Gemini gets what Qwen gets: the task state (idle, running, paused, a question on screen)

@@ -58,7 +58,7 @@ INSTRUCTIONS = (
 INSTRUCTIONS_WITH_ANSWERS = INSTRUCTIONS.replace(
     "You cannot answer questions the assistant asks the user, allow steps, or pick between choices: "
     "tell the user to click on the screen for those.",
-    "While the assistant asks the user to allow a step, the user's spoken yes (\"可以\", \"允许\", \"好\", \"yes\", "
+    "While the assistant asks the user to allow a step, the user's spoken yes (\"可以\", \"允许\", \"确认\", \"yes\", "
     "\"go ahead\") or no (\"不要\", \"拒绝\", \"no\") is their answer: call answer, not resume, steer or stop. "
     "You cannot pick between choices: tell the user to click on the screen for those.")
 

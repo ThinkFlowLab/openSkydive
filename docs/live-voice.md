@@ -26,6 +26,12 @@ Every change to cloud voice is checked against this rule.
   voice on): a whole yes or no answers it; anything else answers nothing and the question stays open for your next
   sentence. The model's `answer` call goes through the same function. While a card is open, a whole yes or no is
   taken as the answer to that card, also when the model has just asked something aloud.
+  Say "确认", "可以" or "yes" to allow a step. "好的", "行" and "okay" leave the card open.
+  If a local transcript is available, it must also indicate clear consent. A late reply to an interrupted
+  sentence or an incomplete transcript after a timeout cannot approve a step. If the entire microphone
+  utterance is very faint, it cannot approve, resume, start or redirect a task. Pause, stop and refusal
+  remain available. A louder bystander can still be heard as a command. Voice does not identify speakers.
+  Turn off voice approvals in shared spaces to require a click.
 - **What you say while a task runs:** a holding or stop sentence is a control intent (above); a change to the task
   ("改成…", "不对…") is a steer; a new, different request is queued: the panel shows it ("Next: …"), and it starts
   by itself, as a typed task in your words, when the current task ends with its answer. The model tells a change
@@ -143,7 +149,7 @@ answers without a gap can still confuse playback.
    - "改成八乘七" or "make it 8 times 7" changes the task before its next step.
    - A new request waits and starts when this task ends.
    - "取消" or "stop the task" stops it.
-   - With a confirmation card on screen, "好", "确定" or "yes" allows the step, and "不要" or "no" skips it.
+   - With a confirmation card on screen, "确认", "确定" or "yes" allows the step, and "不要" or "no" skips it.
      Turn this off in **Settings → Privacy and safety → Approve confirmations by voice**.
 7. **If a change did not get through**, the task stays paused. Saying "继续" or "continue" alone cannot restart it.
    - Repeat the change. Once the agent accepts it, say "继续" or "continue".
@@ -204,7 +210,7 @@ desktop agent still uses its own model and sharing settings.
 | Resume | lets go of a pause made by voice (if your mouse or keyboard was used while voice held the task, the pause is yours: the panel says so, and only Resume ends it), and only when what you said has a word for "go on" (继续, 接着, continue, go on…); never of the pause button, a pause your hands made, a stop or an open question; no grace for input around it |
 | Steer | a follow-up to the running task using the transcript after checking for conflicting numbers; the bridge hands it to the overlay (`voice_steer`), which sends it exactly as words typed while the task runs (`follow_up` with `"steer": true`): one at a time, a question held back meanwhile and withdrawn (answered no) once it is taken, kept with the task's changes for history and Retry. The hands stay held until the overlay has sent it and the agent took it; if the overlay does not send it within 3 s (another change is on its way, your hands have the desk), it was not taken, and the panel and the model are told so |
 | Start a task | your words (the transcript, never the model's text) go to the overlay, which submits them at once exactly as typed text; said while a task runs, they wait and start when it ends by itself (`voice_queue`) |
-| Answer a question, allow a step | **only with Settings → Privacy → Approve confirmations by voice on** (on by default, can be turned off; Qwen, Gemini and GPT Realtime; read when you turn Cloud voice on). While a question is on screen the model gets an `answer` tool and is told a yes ("可以", "允许", "好", "yes", "go ahead") or no ("不要", "拒绝", "no") is the answer. It answers only the question that was on screen when you began speaking and is still open; the bridge hands it to the overlay (`voice_answer`), which answers it exactly as its buttons would, with their checks (the question's picture shown and seen, no new instruction on its way), or not at all; if the overlay does not answer within 2 s it was not done. Speaking while that question is open takes no "listening" hold (the run already waits at the question, and a hold would void the answer). The answer is decided by your words, not by the model's `answer` call (`answer_of`, as `control_of` decides pause, resume and stop): a whole yes (可以, 好的, yes, go ahead) or a whole no (不要, 不行, no); "嗯", a question (可以吗？) or a sentence with more in it answers nothing, and the question stays open, listening, for your next sentence (or its buttons). Otherwise **no**: click on the screen |
+| Answer a question, allow a step | **only with Settings → Privacy → Approve confirmations by voice on** (on by default, can be turned off; Qwen, Gemini and GPT Realtime; read when you turn Cloud voice on). While a question is on screen the model gets an `answer` tool and is told a yes ("可以", "允许", "确认", "yes", "go ahead") or no ("不要", "拒绝", "no") is the answer. It answers only the question that was on screen when you began speaking and is still open; the bridge hands it to the overlay (`voice_answer`), which answers it exactly as its buttons would, with their checks (the question's picture shown and seen, no new instruction on its way), or not at all; if the overlay does not answer within 2 s it was not done. Speaking while that question is open takes no "listening" hold (the run already waits at the question, and a hold would void the answer). The answer is decided by your words, not by the model's `answer` call (`answer_of`, as `control_of` decides pause, resume and stop): an explicit yes (可以, 确认, yes, go ahead) or a whole no (不要, 不行, no); "嗯", a question (可以吗？) or a sentence with more in it answers nothing, and the question stays open, listening, for your next sentence (or its buttons). Otherwise **no**: click on the screen |
 | Pick a choice | **no**: there is no tool for it. Click on the screen |
 
 - **Only your voice asks.** The screen is untrusted. A tool call is taken only in the model's reply to a
