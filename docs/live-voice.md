@@ -304,7 +304,9 @@ desktop agent still uses its own model and sharing settings.
 - `OPENSKYDIVE_EARLY_START=1` starts a task on the first three words of a sentence, while you still speak (off by default,
   v2 only, not with the Qwen brain). The agent gets your words as this computer's recognizer hears them. It takes steps
   that can be corrected. A step that sends, submits, deletes, pays, presses Return or enters digits waits until you have
-  finished. If the ear decides that the sentence was no request, the task ends.
+  finished. So does any step that would
+  open a question. If the ear decides that the sentence was no request, or voice goes off before you have finished, the
+  task ends. Speech too faint to start a task starts none early either.
 - `OPENSKYDIVE_LIVE_MODEL` picks the model; the default is `gemini-4-live`, and the only one with known prices: another
   model is refused, since its spend could not be held to the cap.
 - Required in the app, for short commands on this machine: the `local-words` extra (`sherpa-onnx`, `numpy`) and the X-ASR

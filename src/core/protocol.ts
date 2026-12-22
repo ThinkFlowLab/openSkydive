@@ -262,6 +262,11 @@ export function isTarget(value: unknown): value is string {
   return typeof value === "string" && chars(value) <= TARGET_MAX_CHARS;
 }
 
+/** Only a voice request that is a sentence still being said has it; anything but `true` is left out. */
+function keepEarly(event: Record<string, unknown>, json: Record<string, unknown>): void {
+  if (event["type"] === "voice_request" && json["early"] === true) event["early"] = true;
+}
+
 /** Reads one line from the bridge. Anything that is not a well-formed event is `null`. */
 export function parseEvent(line: string): AgentEvent | null {
   const json = parseJson(line);
@@ -290,7 +295,7 @@ export function parseEvent(line: string): AgentEvent | null {
     if (isScreenText(json["screen_text"])) event["screen_text"] = [...json["screen_text"]];
     if (isTarget(json["target"])) event["target"] = json["target"];
   }
-  if (event["type"] === "voice_request" && json["early"] === true) event["early"] = true;
+  keepEarly(event, json);
   if (event["type"] === "steer" && !STEER_STATES.includes(event["state"] as SteerState)) return null;
   if (event["type"] === "live_voice" && VOICE_PROVIDERS.includes(json["voice_provider"] as VoiceProvider)) {
     event["voice_provider"] = json["voice_provider"];

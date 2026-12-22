@@ -26,7 +26,7 @@ def run(coro):
     ("Press the digits", 'app = computer.app(3)\nfor digit in "129":\n    app.press_key(digit)'),
 ])
 def test_any_step_that_can_be_corrected_runs_while_the_person_speaks(title, code):
-    assert not is_final(title, code)
+    assert not is_final(title, code, "")
 
 
 @pytest.mark.parametrize(("title", "code"), [
@@ -48,15 +48,18 @@ def test_any_step_that_can_be_corrected_runs_while_the_person_speaks(title, code
     ("Write the message", 'getattr(computer.app(3), "press_key")("Return")'),
     ("Write the message", 'computer.app(3).type_text("hi" + chr(10))'),
     ("Write the message", 'computer.app(3).type_text(f"hi{chr(10)}")'),
+    ("Write the message", 'computer.app(3).paste("hello\\n")'),
+    ("Write the message", "computer.app(3).type_text("),  # code that cannot be read
 ])
 def test_a_final_step_waits_until_the_person_has_finished(title, code):
-    assert is_final(title, code)
+    assert is_final(title, code, "")
 
 
 @pytest.mark.parametrize(("text", "is_enough"), [
     ("Open", False), ("Open Calculator", False), ("Open Calculator and", True), ("I need to", True),
     ("wait a moment", False), ("stop", False), ("", False), ("uh uh uh", False),
     ("打开", False), ("打开计算器", True), ("停一下", False), ("嗯嗯嗯嗯", False),
+    ("wait wait wait", False), ("打开 Calculator", True), ("打 Calculator", False),
 ])
 def test_a_task_starts_early_only_on_words_that_are_no_command_and_no_filler(text, is_enough):
     assert enough_to_start(text) is is_enough
@@ -166,9 +169,14 @@ async def test_a_pause_after_the_first_words_alone_is_worth_a_decision_once():
     ("Type 1; Type 6; Type 2", "app.element(18).click()", True), ("1; 2; Add", "app.element(18).click()", True),
     ("Enter the amount", 'app.element(3).type_text("129")', True), ("键入1", "app.element(18).click()", True),
     ("Open Newsletters 3", "app.element(34).click()", False), ("Open Calculator", 'computer.app("Calculator")', False),
-    ("Type the name", 'app.element(3).type_text("Nora")', False)])
+    ("Type the name", 'app.element(3).type_text("Nora")', False),
+    ("Type it", 'n = "129"\napp.type_text(n)', True), ("Type it", 'app.type_text(\n    "129")', True),
+    ("Type it", 'app.paste("129")', True),
+    ("Press a key", 'app.press_key("7")', True), ("Press keys", 'for key in "12":\n    app.press_key(key)', True),
+    ("Go down", 'app.press_key("Down")', False),
+    ("Open Mail", 'computer.app("1Mail").element(3).click()', False)])
 def test_which_steps_enter_a_number(title, code, enters):
-    assert enters_number(title, code) is enters
+    assert enters_number(title, code, "") is enters
 
 
 @pytest.mark.parametrize(("env", "on"), [
@@ -176,3 +184,9 @@ def test_which_steps_enter_a_number(title, code, enters):
     ({"OPENSKYDIVE_EARLY_START": "1", "OPENSKYDIVE_BRAIN": "qwen-omni"}, False)])  # that brain has no listen tool
 def test_when_a_task_may_start_early(env, on):
     assert early_start(env) is on
+
+
+async def test_a_listener_that_has_its_words_takes_no_more():
+    speech = SpokenSoFar("Open Calculator and")
+    await speech.more()
+    assert speech.finish("Open Calculator, and add 5.") is False

@@ -38,7 +38,6 @@ class Run:
         self._last_spot: tuple[float, float] | None = None
         self.ended = False
         self.asked_for = ""  # the user's own words; "" for a task another agent drives
-        self.first_words_only = False  # they are still saying them (``early_speech``)
 
     def say(self, kind: str, **fields: Any) -> None:
         if not self.ended:

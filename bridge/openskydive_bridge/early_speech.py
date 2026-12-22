@@ -9,11 +9,12 @@ import ast
 import asyncio
 import re
 import time
-from typing import Mapping
+from typing import Mapping, NamedTuple
 
 from . import live_brain
 from .gate import needs_confirmation
 
+LISTEN = "listen"  # the tool that waits for more words (jiuwen_tools.ListenTool)
 EARLY_VARIABLE = "OPENSKYDIVE_EARLY_START"
 NEW_WORDS = 5  # this many new words are passed on at once,
 PAUSE_S = 0.6  # and fewer once the person has said nothing more for this long
@@ -31,9 +32,12 @@ STARTED = ("[STARTED EARLY] The person is still speaking, and you get their word
 NUMBER_NOT_YET = ("Not run: the person is still speaking, and a number they are saying may go on. Enter no digits until they "
                   "finish. Do another useful step, or call listen.")
 _ENTERS = re.compile(r"(?:^|; *)(?:(?:type|press|enter|click|tap|key|input|calculate|add|键入|输入|按)[^;]*?)?\d", re.I)
-_TYPES_DIGIT = re.compile(r"type_text\([^\n]*\d")
+_DIGIT = re.compile(r"\d")
+_DIGIT_BUTTON = re.compile(r"^(?:\w+ )?\d$", re.M)
+PLANNED_BEFORE = ("Not run: it was planned before the person's newest words, which listen just gave you. Decide again with "
+                  "them.")
 _KEYS = ("press_key", "perform_action")
-_TYPES = (*_KEYS, "type_text")
+_TYPES = (*_KEYS, "type_text", "paste")
 _CJK = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
 _RETURN = re.compile(r"(?:^|[+_\- ])(?:return|enter)$|^AXConfirm$", re.I)
 
@@ -43,51 +47,64 @@ def early_start(env: Mapping[str, str]) -> bool:
     return (env.get(EARLY_VARIABLE) or "").strip() == "1" and not live_brain.chosen(env)
 
 
-def is_final(title: str, code: str) -> bool:
-    """Whether this step waits for the end of the sentence. Return counts: in many apps it sends what was typed."""
-    return needs_confirmation(title, code) or _presses_return(code)
+def is_final(title: str, code: str, label: str) -> bool:
+    """Whether this step waits for the end of the sentence. Return counts: in many apps it sends what was typed.
+    ``label``: what the app shows on the controls that the code names."""
+    typed = _typed(code)
+    return needs_confirmation(title, code, label=label) or typed is None or any(_sends(call) for call in typed)
 
 
-def enters_number(title: str, code: str) -> bool:
-    """Whether this step enters digits, by its title (a keypad's keys are clicked by element number) or its typed text."""
-    return _ENTERS.search(title) is not None or _TYPES_DIGIT.search(code) is not None
+def enters_number(title: str, code: str, label: str) -> bool:
+    """Whether this step enters digits: by its title, by the keypad's button that it clicks, or by the text it types."""
+    typed = _typed(code) or []
+    return any((_ENTERS.search(title), _DIGIT_BUTTON.search(label), *(_DIGIT.search(text) for call in typed for text in call.texts)))
 
 
-def _presses_return(code: str) -> bool:
+class _Typing(NamedTuple):
+    method: str
+    texts: list[str]  # what the call may type
+
+
+def _typed(code: str) -> list[_Typing] | None:
+    """The calls that type or press keys; None when the code hides one or cannot be read."""
     try:
         nodes = list(ast.walk(ast.parse(code)))
     except SyntaxError:
-        return True
-    everywhere = [node for node in nodes if isinstance(node, ast.Constant)]
-    if _hidden_typing(nodes):
-        return True
-    for node in nodes:
-        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
-            continue
-        given = [*node.args, *(keyword.value for keyword in node.keywords)]
-        # A value the call does not spell out may be any string of the code.
-        values = given if all(isinstance(value, ast.Constant) for value in given) else everywhere
-        texts = [value.value for value in values if isinstance(value, ast.Constant) and isinstance(value.value, str)]
-        if node.func.attr in _KEYS and any(_RETURN.search(text.strip()) for text in texts):
-            return True
-        if node.func.attr == "type_text" and any("\n" in text or "\r" in text for text in texts):
-            return True
-    return False
+        return None
+    calls = [node for node in nodes if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)]
+    if _hidden_typing(nodes, calls):
+        return None
+    everywhere = [str(node.value) for node in nodes if isinstance(node, ast.Constant)]
+    return [_Typing(call.func.attr, _texts(call, everywhere)) for call in calls if call.func.attr in _TYPES]
 
 
-def _hidden_typing(nodes: list[ast.AST]) -> bool:
+def _given(call: ast.Call) -> list[ast.expr]:
+    return [*call.args, *(keyword.value for keyword in call.keywords)]
+
+
+def _texts(call: ast.Call, everywhere: list[str]) -> list[str]:
+    given = _given(call)
+    if all(isinstance(value, ast.Constant) for value in given):
+        return [value.value for value in given if isinstance(value.value, str)]
+    return everywhere  # a value the call does not spell out may be any of the code's
+
+
+def _sends(call: _Typing) -> bool:
+    if call.method in _KEYS:
+        return any(_RETURN.search(text.strip()) for text in call.texts)
+    return any(end in text for text in call.texts for end in "\n\r")
+
+
+def _hidden_typing(nodes: list[ast.AST], calls: list[ast.Call]) -> bool:
     """Whether a typing method is reached or given its text in a way the code does not show."""
-    direct = {id(node.func) for node in nodes if isinstance(node, ast.Call)}
-    for node in nodes:
-        if isinstance(node, ast.Constant) and node.value in _TYPES:
-            return True
-        if isinstance(node, ast.Attribute) and node.attr in _TYPES and id(node) not in direct:
-            return True
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in _TYPES:
-            given = [*node.args, *(keyword.value for keyword in node.keywords)]
-            if any(isinstance(part, ast.Call) for value in given for part in ast.walk(value)):
-                return True
-    return False
+    direct = {id(call.func) for call in calls}
+    reached = any(isinstance(node, ast.Attribute) and node.attr in _TYPES and id(node) not in direct for node in nodes)
+    named = any(isinstance(node, ast.Constant) and node.value in _TYPES for node in nodes)
+    return reached or named or any(_computes(call) for call in calls)
+
+
+def _computes(call: ast.Call) -> bool:
+    return call.func.attr in _TYPES and any(isinstance(part, ast.Call) for value in _given(call) for part in ast.walk(value))
 
 
 def _plain(text: str) -> str:
@@ -109,6 +126,7 @@ class SpokenSoFar:
         self._heard_at = time.monotonic()
         self._changed = asyncio.Event()
         self._listeners = 0
+        self.listened = False  # the model's last reply has asked for words: what it planned after that is out of date
         self._first = True  # nobody has listened yet: a pause after the first words alone is worth a decision too
 
     def hear(self, words: str) -> None:
@@ -143,5 +161,6 @@ class SpokenSoFar:
                     break
         finally:
             self._listeners -= 1
+        self.listened = True
         self._told, self._first = _plain(self.words), False
         return (SPEAKING if self.open else FINISHED).format(words=self.words)

@@ -39,6 +39,14 @@ async def enable(session, **fields):
     await session.handle(command)
 
 
+@pytest.mark.parametrize("switch", ["1", "0"])
+async def test_cloud_voice_starts_tasks_early_only_with_the_switch_and_needs_the_local_words(configured, switch):
+    configured.update(GEMINI_API_KEY="configured", OPENSKYDIVE_EARLY_START=switch)
+    session, _ = new_session()
+    session.live._hands.hear = lambda words: None
+    assert session.live._may_start_early() is (switch == "1") and session.live._require_local is True
+
+
 @pytest.mark.parametrize("fields", [
     {"voice_provider": "gpt-live"}, {"voice_provider": "gpt-live", "voice_continuous": False},
     {"voice_provider": "gemini", "voice_continuous": True}, {"voice_provider": "qwen", "voice_continuous": True},

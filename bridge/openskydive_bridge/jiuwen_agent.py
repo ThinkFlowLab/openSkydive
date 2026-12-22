@@ -28,7 +28,7 @@ import logging
 from typing import Any
 
 from .agent_choice import AGENT_VARIABLE, CHOICE, CLASSIC, DEFAULT_CHOICES, chosen  # noqa: F401 - used by __main__ and tests
-from .early_speech import NOT_YET, NUMBER_NOT_YET, SpokenSoFar, early_start, enters_number, is_final
+from .early_speech import NOT_YET, NUMBER_NOT_YET, PLANNED_BEFORE, SpokenSoFar, early_start, enters_number, is_final
 from .model_config import from_env
 from .voice_screen import LatestPicture
 from . import driver_patches, live_brain
@@ -56,7 +56,7 @@ _LOG = logging.getLogger(__name__)
 # a fallback here. Only an authorize that is not the Authorizer may lack them, and then gets the fallback given
 # with the part: between runs it is real_agent's ``_refuse``, and tests use stand-in functions that carry some.
 AUTHORIZER_PARTS = ("revoke", "revoke_all", "user_moved", "hands_busy", "hands_free", "holds", "saw", "may_look",
-                    "admitted")
+                    "admitted", "label_of", "asks")
 
 
 POINTER = "COMPUTER_USE_POINTER"  # the driver's switch for its agent cursor (SHOW-02), read once when it starts
@@ -117,9 +117,10 @@ class JiuwenAgent(RealAgent):
         self._speech: SpokenSoFar | None = None  # the sentence that started this run, until the person has finished
         self.pictures = LatestPicture()  # the newest picture its model was given: what cloud voice may be shown
 
-    def expect_more(self, words: str) -> None:
-        """The next run starts on these first words of a sentence; ``hear`` adds to them and ``steer`` closes it."""
-        self._speech = SpokenSoFar(words) if self._early_start else None
+    def expect_more(self, words: str | None) -> None:
+        """The next run starts on these first words of a sentence; ``hear`` adds to them and ``steer`` closes it. None: its
+        request is whole."""
+        self._speech = SpokenSoFar(words) if self._early_start and words is not None else None
 
     def hear(self, words: str) -> None:
         if self._speech is not None:
@@ -302,16 +303,27 @@ class JiuwenAgent(RealAgent):
         from .jiuwen_tools import PlanRail
         from .real_agent import _list_apps_rail
 
-        return [HoldRail(lambda: self._part("admitted", None)), PlanningRail(self.ledger, getattr(self, "_brain", None)), SteeringRail(self._steering), PlanRail(self._plans), _list_apps_rail(lambda: self._refresher),
+        return [HoldRail(lambda: self._part("admitted", None)), PlanningRail(self.ledger, getattr(self, "_brain", None)), SteeringRail(self._steering), PlanRail(self._plans),
+                *([EarlyRail(lambda: self._speech)] if self._early_start else []), _list_apps_rail(lambda: self._refresher),
                 _authorize_rail(self._gated, lambda: self._offers_watch, offers_plan=True), HintRail(toolkit),
-                PictureRail(self.pictures), TimingRail(lambda: self._run_log),
-                *([EarlyRail(self.speech)] if self._early_start else [])]
+                PictureRail(self.pictures), TimingRail(lambda: self._run_log)]
 
     def _saw(self, text: str) -> None:
         """run_plan's own read: the Authorizer keeps its tree's labels, as it does a call's (gate.risky_element)."""
         saw = self._part("saw", None)
         if saw is not None:
             saw(text)
+
+    def _waits(self, risky: bool, title: str, code: str) -> str | None:
+        """Why a step does not run while the person still speaks, if it is one that waits for the whole sentence."""
+        if self._speech is not None and self._speech.listened:
+            return PLANNED_BEFORE
+        if self.speech() is None:
+            return None
+        label = self._part("label_of", lambda code: "")(code)
+        if risky or self._part("asks", lambda title, code: False)(title, code) or is_final(title, code, label):
+            return NOT_YET
+        return NUMBER_NOT_YET if enters_number(title, code, label) else None
 
     async def _gated(self, title: str, code: str, *, risky: bool = False, always_ask: bool = False,
                      repeat: object | None = None, probe: bool = False, preview: str | None = None,
@@ -329,10 +341,8 @@ class JiuwenAgent(RealAgent):
             return blocked
         if self.steered():
             return STEERED_NOTE
-        if self.speech() is not None and (risky or always_ask or is_final(title, code)):
-            return NOT_YET
-        if self.speech() is not None and enters_number(title, code):
-            return NUMBER_NOT_YET
+        if waits := self._waits(risky or always_ask, title, code):
+            return waits
         options: dict = {name: True for name, value in
                          (("risky", risky), ("always_ask", always_ask), ("probe", probe)) if value}
         options |= {name: value for name, value in

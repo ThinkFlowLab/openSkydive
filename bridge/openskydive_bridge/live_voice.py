@@ -1096,12 +1096,14 @@ class LiveVoice:
             self._detector = FloorDetector()  # discard prior PCM and VAD state across privacy boundaries
             self._detector_factory = self._new_detector
         self._on_epoch += 1
-        self._turn = None
+        unfinished, self._turn = self._turn, None
         self._lines.clear()  # what the user said goes with the switch: a later connection starts knowing nothing
         self.cancel_queue()  # nor does a request said while a task ran start after voice is off
         self._hands.release_soft_hold()  # the hold kept while the user spoke, whichever sentence took it
         epoch = self._on_epoch
         await self._close()
+        if unfinished is not None:
+            await self._drop_early(unfinished)
         if connection is not None and connection is not asyncio.current_task():
             await asyncio.gather(connection, return_exceptions=True)
         if epoch == self._on_epoch:
@@ -1468,17 +1470,34 @@ class LiveVoice:
             await self._offer_picture(turn)
             self._watch_send(turn, self._send_backlog_s())
 
+    def _may_start_early(self) -> bool:
+        busy = self._hands.running() or self._starting() or bool(self._queued)
+        return self._early_start and self._hands.hear is not None and not busy
+
     def _early(self, turn: _Turn, words: str) -> None:
         """Starts the task on a sentence's first words, then hands it each word more. Only a sentence said while
         nothing runs: one said over a task still holds it. The voice model decides at the end whether it was a task."""
+        if turn.faint:
+            return  # too quiet to be meant for the computer: it could change nothing at its end either
         if turn.early:
             if turn.task_epoch == self._task_epoch and self._hands.running():
                 self._hands.hear(words)
-        elif (self._early_start and self._hands.hear is not None and not self._hands.running()
-              and not self._starting() and not self._queued and enough_to_start(words)):
+        elif self._may_start_early() and enough_to_start(words):
             turn.early = True
             self._mark("live_early_start", turn=turn.n, words_len=len(words))
             self._request(words, words, True, early=True)
+
+    def _to_early_task(self, turn: _Turn | None, name: str) -> str:
+        """A request whose first words started the task that runs is that task's: it gets the whole sentence."""
+        started = turn is not None and turn.early and turn.task_epoch == self._task_epoch and self._hands.running()
+        return STEER if started and name == START_TASK else name
+
+    async def _drop_early(self, turn: _Turn) -> None:
+        """Ends the task that a sentence's first words started, unless the task got the whole sentence: it was no request
+        after all, or its reply is lost, and nobody would tell the task that the sentence is over."""
+        if turn.early and turn.task_epoch == self._task_epoch and STEER not in turn.done and self._hands.running():
+            self._mark("live_early_dropped", turn=turn.n)
+            await self._hands.stop()
 
     async def _would_pass_cap(self) -> bool:
         """Turns voice off when the next reply, judged by the last (twice it, to be safe), would pass the cap."""
@@ -1833,10 +1852,13 @@ class LiveVoice:
         backend, self._backend = self._backend, None
         if backend is not None:
             self._emit(Event("voice_cut"))
+        lost = [turn for turn in self._pending if turn is not self._turn]  # the open sentence has its own end
         self._pending.clear()  # replies still owed by that connection never come
         if backend is not None:
             await self._quietly_close(backend)
             self._mark("live_closed")
+        for turn in lost:
+            await self._drop_early(turn)
         if self._idle is not None and self._idle is not asyncio.current_task():
             self._idle.cancel()
         self._idle = None
@@ -1995,6 +2017,7 @@ class LiveVoice:
                     await self._turn_done()
                 else:
                     self._mark("live_reply_spoken_over", turn=answered.n, **_lengths(answered))
+                    await self._drop_early(answered)
                     if answered.held and answered.task_epoch == self._task_epoch and not self._handled(answered):
                         # Its end is never reached (``_turn_done``): what it did not deliver keeps the task paused at
                         # the end of the sentence said over it, whatever that one says (review of the P0 fix).
@@ -2039,8 +2062,7 @@ class LiveVoice:
                     why, name = "", START_TASK
         if turn is not None:
             turn.called = True
-        if not why and turn.early and name == START_TASK and self._hands.running():
-            name = STEER  # its first words started this task: it gets the whole sentence
+        name = name if why else self._to_early_task(turn, name)
         if why:
             log.warning("Cloud voice dropped a %s call: %s", name if name in INTENTS else "tool", why)
             self._mark("live_intent_dropped", intent=name if name in INTENTS else "other", why=why)
@@ -2251,9 +2273,7 @@ class LiveVoice:
             self._waiting.cancel()
         # Transcripts that come in pieces (Gemini, GPT-Live): the words decide once the reply is over.
         await self._decide(turn, " ".join(turn.heard), source="transcript")
-        if turn.early and turn.task_epoch == self._task_epoch and not turn.done and self._hands.running():
-            self._mark("live_early_dropped", turn=turn.n)  # no task after all, or its words were not caught
-            await self._hands.stop()
+        await self._drop_early(turn)
         if turn.heard and turn.task_epoch == self._task_epoch:  # an ended task's words are not told again
             self._lines.append(" ".join(turn.heard))
         if self._vague is not None and turn.n > self._vague[0]:

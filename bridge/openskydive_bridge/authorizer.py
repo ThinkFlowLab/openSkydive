@@ -571,6 +571,14 @@ class Authorizer:
             self.give_back()
         return STEERED_NOTE if steered else INTERRUPTED
 
+    def label_of(self, code: str) -> str:
+        """What the app shows on the controls that this code names, from the reads so far."""
+        return self._labels.of(code)
+
+    def asks(self, title: str, code: str) -> bool:
+        """Whether this step would open a question."""
+        return self._gate.check(title, code, label=self._labels.of(code)) is Decision.CONFIRM
+
     def saw(self, result) -> None:
         """Observe both the toolkit's results and run_plan's separate verification reads."""
         self._labels.saw(result)

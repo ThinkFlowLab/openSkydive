@@ -268,23 +268,25 @@ class Session:
         early = command.fields.get("early") is True and expect_more is not None
         if early:
             await self._halt()  # before the agent is told: ending a run clears what it was listening to
-            expect_more(command.text)
             text = STARTED + text
+        if expect_more is not None:
+            expect_more(command.text if early else None)
         request = with_preamble(self._mode, _with_notes(command, text, self._scope), command.text)
         await self._begin(command.task, self._scope.instructions(request), self._agent, pictures=_shows_pictures(command),
-                          save=TextEditSave.requested(self._mode, command.text), early=early)
+                          save=TextEditSave.requested(self._mode, command.text))
 
     def _steer(self, command: Command) -> bool:
         """A new instruction for the running task (a ``follow_up`` for it), typed or said: whether the agent took it.
         A question open now is withdrawn, answered no; the app hears ``steer`` taken or not_taken."""
         instruction = self._scope.instructions(_with_notes(command, command.text, self._scope))
+        speech = getattr(self._agent, "speech", None)
+        whole = speech is not None and speech() is not None  # the sentence that began the task, now complete
         if self._arbiter.signal(new_instruction(instruction)):
             self._confirmations.withdraw()
             self._authorize.outcome = self._outcome(command.text)
             self._authorize.save = TextEditSave.requested(self._mode, command.text)
-            if self._run.first_words_only:  # the whole sentence is the request, not a change to it
-                self._run.asked_for, self._run.first_words_only = command.text, False
-                self._asked_for = command.text
+            if whole:
+                self._run.asked_for = self._asked_for = command.text
             self._run.say("steer", state="taken")
             return True
         self._run.say("steer", state="not_taken")
@@ -655,9 +657,8 @@ class Session:
         return self._run is not None and not self._run.ended
 
     async def _begin(self, task: str, request: str, agent: AgentPort, *, pictures: bool = False,
-                     save: TextEditSave | None = None, early: bool = False) -> None:
-        """``pictures``: the overlay that sent the task shows a question's picture (it said so in ``ui``). ``early``: the
-        request is a sentence's first words."""
+                     save: TextEditSave | None = None) -> None:
+        """``pictures``: the overlay that sent the task shows a question's picture (it said so in ``ui``)."""
         await self._halt()
         asked_for, self._asked_for, self._last_request = ("" if isinstance(agent, Driver) else self._asked_for), "", ""
         if self.live is not None:
@@ -689,7 +690,7 @@ class Session:
         if self._task_hands_off is not None:
             self._task_hands_off.started()
         self._run = run
-        run.asked_for, run.first_words_only = asked_for, early
+        run.asked_for = asked_for
         self._asked_for = asked_for  # the user's own words: what is said about this task is in their language
         self._authorize = authorize
         said_before = self.live.held_at_start(asked_for) if self.live is not None else None  # as said, no preamble
