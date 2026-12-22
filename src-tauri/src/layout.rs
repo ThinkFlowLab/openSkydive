@@ -19,6 +19,20 @@ pub fn bar_origin(work_area: Area, width: f64) -> (f64, f64) {
     (x, work_area.y + GAP_BELOW_MENU_BAR)
 }
 
+/// Whether the mascot goes on screen: switched on, on a desktop that can draw a see-through window, and not stepping
+/// aside for an area the agent watches.
+pub fn mascot_shows(on: bool, can_draw: bool, aside: bool) -> bool {
+    on && can_draw && !aside
+}
+
+pub const CORNER_GAP: f64 = 16.0;
+
+/// Where a square of the given size sits in the bottom-right corner of the work area.
+pub fn corner_origin(work_area: Area, size: f64) -> (f64, f64) {
+    let inset = size + CORNER_GAP;
+    (work_area.x + work_area.w - inset, work_area.y + work_area.h - inset)
+}
+
 pub const POPOVER_GAP: f64 = 6.0;
 
 /// Where a popover goes for a tray icon: below it when the icon is in the top half, above it otherwise,
@@ -225,6 +239,20 @@ mod tests {
             h: 24.0,
         };
         assert_eq!(popover_origin(corner, SCREEN, 400.0, 100.0).0, 1040.0);
+    }
+
+    #[test]
+    fn the_mascot_stays_hidden_when_off_or_a_black_box_or_in_the_way() {
+        assert!(mascot_shows(true, true, false));
+        assert!(!mascot_shows(false, true, false));
+        assert!(!mascot_shows(true, false, false));
+        assert!(!mascot_shows(true, true, true));
+    }
+
+    #[test]
+    fn a_corner_square_keeps_its_gap_on_each_screen() {
+        assert_eq!(corner_origin(SCREEN, 120.0), (1304.0, 764.0));
+        assert_eq!(corner_origin(RIGHT_SCREEN, 120.0), (3224.0, 944.0));
     }
 
     #[test]

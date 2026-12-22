@@ -10,13 +10,15 @@ use serde::{Deserialize, Serialize};
 use crate::model_ref::ModelRef;
 use crate::providers::{self, ADDRESS_VARIABLE};
 
+/// Where the bar opens: the top of the screen, or under the tray icon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Appearance {
+    /// A file with the old mascot style reads as this; an unknown name would reset the whole file.
     #[default]
+    #[serde(alias = "mascot")]
     Pill,
     Popover,
-    Mascot,
 }
 
 /// Where a task goes once it is sent: the steady pill, or the full panel.
@@ -48,6 +50,7 @@ pub struct Settings {
     #[serde(deserialize_with = "task_model_or_configured")]
     pub task_model: TaskModel,
     pub appearance: Appearance,
+    pub show_mascot: bool,
     pub default_view: View,
     pub mic_on: bool,
     pub confirm_risky: bool,
@@ -97,6 +100,13 @@ impl FileStore {
     }
 }
 
+/// What a change of settings does to the windows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LookChange {
+    pub moves_bar: bool,
+    pub mascot: bool,
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -107,6 +117,7 @@ impl Default for Settings {
             custom_address: None,
             task_model: TaskModel::default(),
             appearance: Appearance::default(),
+            show_mascot: true,
             default_view: View::default(),
             mic_on: true,
             confirm_risky: true,
@@ -144,6 +155,14 @@ impl Settings {
     /// Whether the Qwen brain decides the next task: chosen here, and Private mode is off.
     pub fn brain(&self) -> bool {
         self.task_model == TaskModel::QwenOmni && !self.private_mode
+    }
+
+    /// What changes on screen when going to `after`. Only what changed is touched.
+    pub fn look_change(&self, after: &Settings) -> LookChange {
+        LookChange {
+            moves_bar: self.appearance != after.appearance,
+            mascot: self.show_mascot != after.show_mascot,
+        }
     }
 
     /// Whether going to `after` needs a new bridge, which reads these settings only when it starts. A bridge running
@@ -291,12 +310,43 @@ mod tests {
     fn what_is_saved_is_loaded_back() {
         let (_dir, store) = store();
         let mut settings = Settings {
-            appearance: Appearance::Mascot,
+            appearance: Appearance::Popover,
+            show_mascot: false,
             ..Settings::default()
         };
         settings.shortcuts.insert("pause".into(), "Ctrl+Alt+K".into());
         store.save(&settings).unwrap();
         assert_eq!(store.load(), settings);
+    }
+
+    #[test]
+    fn a_file_with_the_mascot_style_keeps_its_other_settings_and_shows_the_bar_and_the_mascot() {
+        let (_dir, store) = store();
+        store.save(&Settings::default()).unwrap();
+        fs::write(&store.path, r#"{"appearance":"mascot","defaultView":"panel","privateMode":true}"#).unwrap();
+        let loaded = store.load();
+        assert_eq!((loaded.appearance, loaded.show_mascot), (Appearance::Pill, true));
+        assert_eq!((loaded.default_view, loaded.private_mode), (View::Panel, true));
+    }
+
+    #[test]
+    fn a_file_from_before_the_mascot_switch_shows_the_mascot() {
+        let (_dir, store) = store();
+        store.save(&Settings::default()).unwrap();
+        fs::write(&store.path, r#"{"appearance":"popover"}"#).unwrap();
+        let loaded = store.load();
+        assert_eq!((loaded.appearance, loaded.show_mascot), (Appearance::Popover, true));
+    }
+
+    #[test]
+    fn the_bar_and_the_mascot_change_apart_from_each_other() {
+        let before = Settings::default();
+        let moved = Settings { appearance: Appearance::Popover, ..before.clone() };
+        let alone = Settings { show_mascot: false, ..before.clone() };
+        assert_eq!(before.look_change(&before), LookChange { moves_bar: false, mascot: false });
+        assert_eq!(before.look_change(&moved), LookChange { moves_bar: true, mascot: false });
+        assert_eq!(before.look_change(&alone), LookChange { moves_bar: false, mascot: true });
+        assert_eq!(alone.look_change(&before), LookChange { moves_bar: false, mascot: true });
     }
 
     fn custom(address: Option<&str>) -> Settings {
@@ -472,7 +522,7 @@ mod tests {
         assert!(unpicked.restarts_bridge(&picked));
         let unread = [
             Settings {
-                appearance: Appearance::Mascot,
+                show_mascot: false,
                 ..before.clone()
             },
             Settings {

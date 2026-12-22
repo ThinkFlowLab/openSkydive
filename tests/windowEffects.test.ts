@@ -151,30 +151,4 @@ describe("windowEffects", () => {
       expect(types(panelWorking, next)).toEqual([]);
     });
   });
-
-  describe("in mascot style, where the bee shows the work", () => {
-    const quiet = { quiet: true };
-
-    it("hides the bar while the agent thinks or acts", () => {
-      expect(windowEffects(prompt, thinking, quiet).map((e) => e.type)).toContain("hide");
-    });
-
-    it("shows the bar again when it needs you", () => {
-      const asked = after(working, [{ type: "confirm", task: "t1", id: "c", question: "Send?", allow: "Send" }]);
-      expect(windowEffects(working, asked, quiet).map((e) => e.type)).toContain("show");
-    });
-
-    it("shows the bar with the result", () => {
-      expect(windowEffects(working, done, quiet).map((e) => e.type)).toContain("show");
-    });
-
-    it("keeps the panel on screen when you opened it", () => {
-      const next = reduce(panelWorking, { type: "step", task: "t1", n: 2, title: "x", dry: false });
-      expect(windowEffects(panelWorking, next, quiet).map((e) => e.type)).not.toContain("hide");
-    });
-
-    it("does nothing between steps", () => {
-      expect(windowEffects(thinking, working, quiet)).toEqual([]);
-    });
-  });
 });
