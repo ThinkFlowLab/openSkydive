@@ -151,7 +151,7 @@ function startInk(): void {
 }
 
 function startMascot(): void {
-  const show = createMascotView(root, () => void tauriShell.invoke("mascot_clicked"));
+  const show = createMascotView(root, tauriShell, (run) => requestAnimationFrame(run));
   show(initialState());
   listenJson<OverlayState>("overlay-state", show);
 }

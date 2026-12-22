@@ -83,7 +83,9 @@ Shortcuts → *Show shortcuts on buttons* hides the key caps.
 Settings → Appearance has three choices, each independent of the others:
 
 - **Show mascot** (on by default): Glide the owl sits in the bottom-right corner and shows by its pose how the task is
-  going. Click it to open the bar. While the agent clicks and types, clicks pass through it.
+  going. Click it to open the bar, or drag it anywhere on the screen; it stays there. Right-click it and choose
+  **Hide until next start** to send it away until you open openSkydive again, or until you turn **Show mascot** off
+  and on. While the agent clicks and types, clicks pass through it.
 - **Bar position**: **Top of screen** (default) or **Under the menu bar icon** (**By the tray icon** on Windows). On
   Linux the bar opens at the top either way.
 - **While a task runs**: what the bar shows, from the next task you send:

@@ -19,10 +19,44 @@ pub fn bar_origin(work_area: Area, width: f64) -> (f64, f64) {
     (x, work_area.y + GAP_BELOW_MENU_BAR)
 }
 
-/// Whether the mascot goes on screen: switched on, on a desktop that can draw a see-through window, and not stepping
-/// aside for an area the agent watches.
-pub fn mascot_shows(on: bool, can_draw: bool, aside: bool) -> bool {
-    on && can_draw && !aside
+/// What keeps a switched-on mascot off the screen for now.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct MascotAway {
+    /// An area agreement holds: the mascot would count as over the area.
+    aside: bool,
+    /// The person hid it from its menu.
+    hidden: bool,
+}
+
+impl MascotAway {
+    pub fn step_aside(&mut self, on: bool) {
+        self.aside = on;
+    }
+
+    pub fn hide(&mut self) {
+        self.hidden = true;
+    }
+
+    /// Its switch in Settings was used, which takes back an earlier hide.
+    pub fn switched(&mut self) {
+        self.hidden = false;
+    }
+}
+
+/// Whether the mascot goes on screen: switched on, on a desktop that can draw a see-through window, and not away.
+pub fn mascot_shows(on: bool, can_draw: bool, away: MascotAway) -> bool {
+    on && can_draw && !away.aside && !away.hidden
+}
+
+/// Where the mascot goes: where it was dragged, on the screen nearest to that, or the corner of its `home` screen.
+pub fn mascot_origin(spot: Option<Spot>, home: Area, areas: &[Area], size: f64) -> (f64, f64) {
+    match spot {
+        Some(spot) => {
+            let area = nearest_area((spot.centre_x, spot.top), areas).unwrap_or(home);
+            spot_origin(spot, area, size, size)
+        }
+        None => corner_origin(home, size),
+    }
 }
 
 pub const CORNER_GAP: f64 = 16.0;
@@ -68,7 +102,7 @@ pub fn needs_move(last: Option<Placement>, next: Placement) -> bool {
         .any(|(a, b)| (a - b).abs() >= 0.5)
 }
 
-/// Where a person dragged the bar: its horizontal centre and its top edge, in logical pixels.
+/// Where a person dragged the bar or the mascot: its horizontal centre and its top edge, in logical pixels.
 /// The centre, so the pill and the wider panel stay on the same point.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -242,11 +276,49 @@ mod tests {
     }
 
     #[test]
-    fn the_mascot_stays_hidden_when_off_or_a_black_box_or_in_the_way() {
-        assert!(mascot_shows(true, true, false));
-        assert!(!mascot_shows(false, true, false));
-        assert!(!mascot_shows(true, false, false));
-        assert!(!mascot_shows(true, true, true));
+    fn the_mascot_stays_hidden_when_off_or_where_it_would_be_a_black_box() {
+        let here = MascotAway::default();
+        assert!(mascot_shows(true, true, here));
+        assert!(!mascot_shows(false, true, here));
+        assert!(!mascot_shows(true, false, here));
+    }
+
+    #[test]
+    fn a_hidden_mascot_stays_away_until_its_switch_is_used() {
+        let mut away = MascotAway::default();
+        away.hide();
+        assert!(!mascot_shows(true, true, away));
+        away.step_aside(true);
+        away.step_aside(false);
+        assert!(!mascot_shows(true, true, away), "the end of an area agreement must not bring it back");
+        away.switched();
+        assert!(mascot_shows(true, true, away));
+    }
+
+    #[test]
+    fn a_mascot_steps_aside_only_while_an_area_is_watched() {
+        let mut away = MascotAway::default();
+        away.step_aside(true);
+        assert!(!mascot_shows(true, true, away));
+        away.step_aside(false);
+        assert!(mascot_shows(true, true, away));
+    }
+
+    #[test]
+    fn the_mascot_starts_in_the_corner_and_stays_where_it_was_dragged() {
+        let screens = [SCREEN, RIGHT_SCREEN];
+        assert_eq!(mascot_origin(None, SCREEN, &screens, 120.0), corner_origin(SCREEN, 120.0));
+        let left = Spot { centre_x: 100.0, top: 300.0 };
+        assert_eq!(mascot_origin(Some(left), SCREEN, &screens, 120.0), (40.0, 300.0));
+        let on_right = Spot { centre_x: RIGHT_SCREEN.x + 200.0, top: 300.0 };
+        assert_eq!(mascot_origin(Some(on_right), SCREEN, &screens, 120.0), (RIGHT_SCREEN.x + 140.0, 300.0));
+    }
+
+    #[test]
+    fn a_mascot_left_on_a_screen_that_is_gone_comes_back_into_view() {
+        let gone = Spot { centre_x: RIGHT_SCREEN.x + 900.0, top: 300.0 };
+        let (x, _) = mascot_origin(Some(gone), SCREEN, &[SCREEN], 120.0);
+        assert_eq!(x, SCREEN.x + SCREEN.w - 120.0);
     }
 
     #[test]

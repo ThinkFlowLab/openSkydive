@@ -27,8 +27,8 @@ use crate::history::{History, HistoryEntry};
 use crate::key_hold::{self, KeyLine};
 use crate::keys::{self, key_variable, KeyVault, SystemVault};
 use crate::layout::{
-    bar_origin, clamp_size, corner_origin, dragged, mascot_shows, nearest_area, needs_move, popover_origin, spot_of,
-    spot_origin, Area, Placement, Spot,
+    bar_origin, clamp_size, dragged, mascot_origin, mascot_shows, nearest_area, needs_move, popover_origin,
+    spot_of, spot_origin, Area, MascotAway, Placement, Spot,
 };
 use crate::login_env;
 use crate::login_item;
@@ -46,6 +46,7 @@ const BAR: &str = "bar";
 const INK: &str = "ink";
 const SETTINGS: &str = "settings";
 const MASCOT: &str = "mascot";
+const HIDE_MASCOT: &str = "hide-mascot";
 const WELCOME: &str = "welcome";
 const ESCAPE: &str = "Escape";
 
@@ -59,8 +60,7 @@ struct Core {
     agent_keys: AtomicBool,
     /// Whether an area agreement holds Esc as its stop key.
     hands_esc: AtomicBool,
-    /// The mascot is off the screen while an area agreement holds: it would count as over the area.
-    mascot_aside: AtomicBool,
+    mascot_away: Mutex<MascotAway>,
     /// The area agreement, while the bar lets the agent's clicks through. Used on the main thread only.
     hands: Mutex<Hands>,
     store: FileStore,
@@ -90,6 +90,10 @@ struct Core {
     /// The spot when the current drag began, while one is under way.
     drag_from: Mutex<Option<Spot>>,
     spot_file: SpotFile,
+    /// Where the person dragged the mascot; none puts it in the corner.
+    mascot_spot: Mutex<Option<Spot>>,
+    mascot_drag_from: Mutex<Option<Spot>>,
+    mascot_spot_file: SpotFile,
     /// The newer release the last check found, for the tray and Settings.
     update: Mutex<Option<Update>>,
     /// Wakes the update watcher early, when its switch in Settings changes.
@@ -387,7 +391,7 @@ fn end_bar_drag(core: tauri::State<'_, Core>) {
     if core.drag_from.lock().unwrap().take().is_none() {
         return;
     }
-    save_spot(&core);
+    save_spot(&core.spot_file, &core.spot);
 }
 
 /// Sends the bar back to its default place, now and after a restart.
@@ -395,7 +399,7 @@ fn end_bar_drag(core: tauri::State<'_, Core>) {
 fn reset_bar_spot(app: AppHandle) {
     let core = app.state::<Core>();
     *core.spot.lock().unwrap() = None;
-    save_spot(&core);
+    save_spot(&core.spot_file, &core.spot);
     place_again(&app);
 }
 
@@ -407,11 +411,18 @@ fn place_again(app: &AppHandle) {
     }
 }
 
-fn save_spot(core: &Core) {
-    let spot = *core.spot.lock().unwrap();
-    if let Err(error) = core.spot_file.save(spot) {
-        eprintln!("openSkydive: could not save where the bar is: {error}");
+fn save_spot(file: &SpotFile, spot: &Mutex<Option<Spot>>) {
+    let spot = *spot.lock().unwrap();
+    if let Err(error) = file.save(spot) {
+        eprintln!("openSkydive: could not save where a window was dragged: {error}");
     }
+}
+
+fn saved_spot(file: &SpotFile) -> Option<Spot> {
+    file.load().unwrap_or_else(|error| {
+        eprintln!("openSkydive: ignoring a saved window spot: {error}");
+        None
+    })
 }
 
 #[tauri::command]
@@ -561,8 +572,9 @@ impl hands::Host for HandsHost<'_> {
     fn click_through(&mut self, on: bool) -> Result<(), String> {
         let bar = window(self.0, BAR).ok_or("the bar window is missing")?;
         bar.set_ignore_cursor_events(on).map_err(|e| e.to_string())?;
-        self.0.state::<Core>().mascot_aside.store(on, Ordering::SeqCst);
-        place_mascot(self.0);
+        let app = self.0;
+        app.state::<Core>().mascot_away.lock().unwrap().step_aside(on);
+        place_mascot(app);
         Ok(())
     }
 
@@ -678,6 +690,42 @@ fn set_marks(app: AppHandle, core: tauri::State<'_, Core>, marks: Marks) {
 #[tauri::command]
 fn mascot_clicked(app: AppHandle) {
     shortcut_fired(&app, "toggle");
+}
+
+/// Opens the mascot's own menu at the pointer.
+#[tauri::command]
+fn mascot_menu(app: AppHandle, kept: tauri::State<'_, MascotMenu>) -> Result<(), String> {
+    let mascot = window(&app, MASCOT).ok_or("the mascot window is missing")?;
+    mascot.popup_menu(&kept.menu).map_err(|e| e.to_string())
+}
+
+/// Takes the mascot off the screen until the next start, or until its switch is turned on again.
+fn hide_mascot(app: &AppHandle) {
+    app.state::<Core>().mascot_away.lock().unwrap().hide();
+    place_mascot(app);
+}
+
+#[tauri::command]
+fn begin_mascot_drag(app: AppHandle, core: tauri::State<'_, Core>) {
+    let origin = window(&app, MASCOT).and_then(|mascot| origin_of_mascot(&mascot, &core));
+    *core.mascot_drag_from.lock().unwrap() = origin.map(|(x, y)| spot_of((x, y, MASCOT_PX, MASCOT_PX)));
+}
+
+/// Moves the mascot by the pointer's offset from where the drag began.
+#[tauri::command]
+fn drag_mascot(app: AppHandle, core: tauri::State<'_, Core>, dx: f64, dy: f64) {
+    let Some(mascot) = window(&app, MASCOT) else { return };
+    let Some(from) = *core.mascot_drag_from.lock().unwrap() else { return };
+    let spot = dragged(from, dx, dy, &work_areas(&mascot), MASCOT_PX, MASCOT_PX);
+    *core.mascot_spot.lock().unwrap() = Some(spot);
+    move_mascot(&mascot, &core);
+}
+
+#[tauri::command]
+fn end_mascot_drag(core: tauri::State<'_, Core>) {
+    if core.mascot_drag_from.lock().unwrap().take().is_some() {
+        save_spot(&core.mascot_spot_file, &core.mascot_spot);
+    }
 }
 
 #[tauri::command]
@@ -1027,6 +1075,22 @@ fn glass_effect() -> tauri::utils::config::WindowEffectsConfig {
     EffectsBuilder::new().effect(effect).state(EffectState::Active).build()
 }
 
+/// Built once and kept: on Linux the menu must outlive the call that opens it.
+struct MascotMenu {
+    menu: Menu<tauri::Wry>,
+}
+
+fn build_mascot_menu(app: &AppHandle) -> tauri::Result<()> {
+    let menu = MenuBuilder::new(app).text(HIDE_MASCOT, "Hide until next start").build()?;
+    app.manage(MascotMenu { menu });
+    // This hears every menu's choices, the tray's too.
+    app.on_menu_event(|app, event| match event.id.as_ref() {
+        HIDE_MASCOT => hide_mascot(app),
+        _ => {}
+    });
+    Ok(())
+}
+
 fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
     let bar = WebviewWindowBuilder::new(app, BAR, WebviewUrl::App("index.html?view=bar".into()))
         .title("openSkydive")
@@ -1082,6 +1146,7 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
         .inner_size(MASCOT_PX, MASCOT_PX)
         .visible(false)
         .build()?;
+    build_mascot_menu(app)?;
     let ink = ink.as_ref().window();
     above_the_dock(&ink);
     keep_click_through(&ink);
@@ -1322,20 +1387,31 @@ fn apply_look(app: &AppHandle, before: &Settings, after: &Settings) {
         place_again(app);
     }
     if change.mascot {
+        app.state::<Core>().mascot_away.lock().unwrap().switched();
         place_mascot(app);
     }
 }
 
-/// Shows the mascot in the bottom-right corner of the screen, or hides it, as its switch and the desktop ask now.
+fn origin_of_mascot(mascot: &WebviewWindow, core: &Core) -> Option<(f64, f64)> {
+    let (home, _) = work_area(mascot)?;
+    let spot = *core.mascot_spot.lock().unwrap();
+    Some(mascot_origin(spot, home, &work_areas(mascot), MASCOT_PX))
+}
+
+fn move_mascot(mascot: &WebviewWindow, core: &Core) {
+    if let Some((x, y)) = origin_of_mascot(mascot, core) {
+        let _ = mascot.set_position(LogicalPosition::new(x, y));
+    }
+}
+
+/// Shows the mascot in its corner or where it was dragged, or hides it, as its switch, its menu and the desktop ask.
 fn place_mascot(app: &AppHandle) {
     let Some(mascot) = window(app, MASCOT) else { return };
     let core = app.state::<Core>();
     let can_draw = see_through(&mascot.as_ref().window());
-    if mascot_shows(core.store.load().show_mascot, can_draw, core.mascot_aside.load(Ordering::SeqCst)) {
-        if let Some((area, _)) = work_area(&mascot) {
-            let (x, y) = corner_origin(area, MASCOT_PX);
-            let _ = mascot.set_position(LogicalPosition::new(x, y));
-        }
+    let away = *core.mascot_away.lock().unwrap();
+    if mascot_shows(core.store.load().show_mascot, can_draw, away) {
+        move_mascot(&mascot, &core);
         let _ = mascot.show();
         // Queued after the show, which Linux needs (tao#1409); asked here, a window just shown may still say hidden.
         let ring = core.marks.lock().unwrap().ring;
@@ -1721,6 +1797,7 @@ pub fn run() {
             let worker = agent.clone();
             std::thread::spawn(move || queue.iter().for_each(|line| worker.send(&line)));
             let spot_file = SpotFile::new(config.join("bar-spot.json"));
+            let mascot_spot_file = SpotFile::new(config.join("mascot-spot.json"));
             let (nudge, nudges) = mpsc::channel::<()>();
             app.manage(crate::voice::Voice::default());
             let store = FileStore::new(config.join("settings.json"));
@@ -1731,7 +1808,7 @@ pub fn run() {
                 escape_on: AtomicBool::new(false),
                 agent_keys: AtomicBool::new(false),
                 hands_esc: AtomicBool::new(false),
-                mascot_aside: AtomicBool::default(),
+                mascot_away: Mutex::default(),
                 hands: Mutex::new(Hands::new()),
                 store,
                 start_in_background: AtomicBool::new(start_in_background),
@@ -1745,12 +1822,12 @@ pub fn run() {
                 bar_inbox: Mutex::new(BarInbox::default()),
                 pending_steps: Mutex::new(HashMap::new()),
                 placed: Mutex::new(None),
-                spot: Mutex::new(spot_file.load().unwrap_or_else(|error| {
-                    eprintln!("openSkydive: ignoring the saved bar spot: {error}");
-                    None
-                })),
+                spot: Mutex::new(saved_spot(&spot_file)),
                 drag_from: Mutex::new(None),
                 spot_file,
+                mascot_spot: Mutex::new(saved_spot(&mascot_spot_file)),
+                mascot_drag_from: Mutex::new(None),
+                mascot_spot_file,
                 update: Mutex::new(None),
                 update_nudge: nudge,
                 mcp_file: std::env::var_os("OPENSKYDIVE_MCP_FILE")
@@ -1804,6 +1881,10 @@ pub fn run() {
             forward_state,
             set_marks,
             mascot_clicked,
+            mascot_menu,
+            begin_mascot_drag,
+            drag_mascot,
+            end_mascot_drag,
             get_settings,
             take_start_in_background,
             save_settings,
