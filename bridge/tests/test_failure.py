@@ -108,6 +108,53 @@ def test_a_model_call_answered_only_not_found_points_to_settings(address):
     assert "Settings → Models" in reason and "https://" not in reason
 
 
+GOOGLE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+RETIRED = ("This model models/gemini-2.5-flash-lite is no longer available to new users. Please update your code to use "
+           "models/gemini-3.5-flash-lite for the latest features and improvements.")
+
+
+def refused(status: str, body: object) -> Exception:
+    """An error whose texts have only the status and the address, as the OpenAI SDK leaves Google's: body is a list."""
+    error = wrapped(f"Client error '{status}' for url '{GOOGLE_URL}'")
+    error.body = body
+    return error
+
+
+def google_body(message: str) -> list[dict[str, dict[str, str]]]:
+    return [{"error": {"message": message, "status": "NOT_FOUND"}}]
+
+
+def test_a_retired_model_is_explained_in_the_providers_words():
+    reason = reason_for(refused("404 Not Found", google_body(RETIRED)))
+    assert RETIRED in reason and "Settings → Models" in reason and "https://" not in reason
+
+
+def test_a_long_explanation_is_cut_between_words_and_put_on_one_line():
+    key = "k" * 200
+    reason = reason_for(refused("404 Not Found", google_body(f"Gone.\n{key} {key}")))
+    assert reason.endswith(f"Gone. {key} …")
+
+
+def test_a_wrong_address_keeps_the_general_advice():
+    reason = reason_for(refused("404 Not Found", {"detail": "Not Found"}))
+    assert "its address is wrong" in reason and "Settings → Models" in reason
+
+
+@pytest.mark.parametrize("body", [None, "Not Found", [], [{"error": {"code": 404}}], {"error": {"message": "  "}}])
+def test_a_not_found_without_an_explanation_keeps_the_general_reason(body):
+    assert reason_for(refused("404 Not Found", body)) == reason_for(wrapped(f"404 Not Found: {GOOGLE_URL}"))
+
+
+def test_a_full_context_told_only_in_the_body_is_known():
+    said = "The input token count (1200000) exceeds the maximum number of tokens allowed (1048576)."
+    assert is_context_full(refused("400 Bad Request", google_body(said)))
+
+
+def test_an_unknown_refusal_is_told_in_the_providers_words():
+    said = "Tool names must be unique."
+    assert reason_for(refused("400 Bad Request", google_body(said))) == said
+
+
 def test_a_page_that_was_not_found_is_not_taken_for_a_missing_model():
     text = "Client error '404 Not Found' for url 'https://example.invalid/report'"
     assert reason_for(RuntimeError(text)) == text
