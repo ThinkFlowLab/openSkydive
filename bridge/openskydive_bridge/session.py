@@ -90,6 +90,10 @@ DEVICE_FAILED = ("Cloud voice stopped. Allow Microphone in System Settings → P
 # Windows asks desktop apps no question: the switch for all of them in Settings decides.
 DEVICE_FAILED_WINDOWS = ("Cloud voice stopped. Turn on \"Let desktop apps access your microphone\" in Settings → Privacy & "
                          "security → Microphone, check audio devices, then turn Cloud voice on again.")
+# Linux asks apps outside a sandbox no question: the sound server refusing the client is the nearest to a denial.
+DEVICE_FAILED_LINUX = ("Cloud voice stopped. The sound server refused the microphone: check that openSkydive runs in your "
+                       "desktop session and that the microphone is allowed in Settings → Privacy → Microphone, check "
+                       "audio devices, then turn Cloud voice on again.")
 PLATFORM = sys.platform
 
 
@@ -98,7 +102,9 @@ def device_failure(reason: object, denied: object) -> str:
     (or a core too old to say why), else the core's reason (echo cancellation that would not start, a device that
     went away), which the permission text used to hide."""
     if denied is True or not isinstance(reason, str) or not reason.strip():
-        return DEVICE_FAILED_WINDOWS if PLATFORM == "win32" else DEVICE_FAILED
+        if PLATFORM == "win32":
+            return DEVICE_FAILED_WINDOWS
+        return DEVICE_FAILED_LINUX if PLATFORM.startswith("linux") else DEVICE_FAILED
     text = " ".join(reason.split())[:240].rstrip(" .")
     return f"Cloud voice stopped: {text}. Check audio devices, then turn Cloud voice on again."
 

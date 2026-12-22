@@ -56,7 +56,9 @@ The agent's AT-SPI driver runs on the system Python, because it uses the system'
 the driver for the system `python3` versions 3.11 to 3.14 (`scripts/linux_driver_pythons.py`; only Pillow's
 compiled modules differ between them, about 5.6 MB each), whatever Python the build machine has. The `.deb`
 depends on `python3 (>= 3.11)`, `python3 (<< 3.15)` and on `python3-gi`, `gir1.2-atspi-2.0`, `at-spi2-core`,
-`libx11-6`, `libxi6`, `libxss1` and `libxkbcommon0`. apt installs them with it. `libxss1` lets the agent see that
+`libx11-6`, `libxi6`, `libxss1`, `libxkbcommon0`, `libpulse0` and `libspeexdsp1`. apt installs them with it.
+Cloud voice loads `libpulse0` (the microphone and speaker) and `libspeexdsp1` (echo cancellation) while it is on, and
+the runtime bundles its Python packages (the bridge's `live` and `local-words` extras), as on Windows. `libxss1` lets the agent see that
 the mouse or keyboard was used on X11 and pause; without it, the agent does not pause for the user. `libxi6` tells
 your keys, wheel and other buttons apart by kind for the area mode of `watch_and_click`.
 

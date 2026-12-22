@@ -16,9 +16,9 @@ problem = runtime_problem(importlib.import_module)
 if problem:
     sys.exit(problem)
 print(f"The agent runtime is ready: {sys.prefix}")
-# Cloud voice and the Qwen brain (the bridge's live and local-words extras), bundled on Windows and Apple silicon.
+# Cloud voice and the Qwen brain (the bridge's live and local-words extras), bundled on Windows, Linux and Apple silicon.
 VOICE_MODULES = ("websockets", "sherpa_onnx", "numpy")
-if sys.platform == "win32" or (sys.platform == "darwin" and platform.machine() == "arm64"):
+if sys.platform in ("win32", "linux") or (sys.platform == "darwin" and platform.machine() == "arm64"):
     for name in VOICE_MODULES:
         try:
             importlib.import_module(name)

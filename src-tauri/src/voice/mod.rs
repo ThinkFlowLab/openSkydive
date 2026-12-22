@@ -11,6 +11,8 @@ pub(crate) mod duplex;
 mod macos;
 #[cfg(any(windows, test))]
 mod windows;
+#[cfg(any(target_os = "linux", test))]
+mod linux;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -102,13 +104,17 @@ impl Status {
 }
 
 /// The microphone permission is off: the only device failure whose text points to System Settings.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 pub(crate) const DENIED_MIC: &str =
     "The microphone is off for openSkydive. Turn it on in System Settings → Privacy & Security → Microphone, or type instead.";
 /// Windows asks no question for desktop apps: the privacy switch alone decides, and the capture is refused.
 #[cfg(windows)]
 pub(crate) const DENIED_MIC: &str =
     "The microphone is off for desktop apps. Turn on \"Let desktop apps access your microphone\" in Settings → Privacy & security → Microphone, or type instead.";
+/// Linux has no permission prompt for apps outside a sandbox: the sound server refusing the client is the nearest.
+#[cfg(target_os = "linux")]
+pub(crate) const DENIED_MIC: &str =
+    "The sound server refused openSkydive the microphone. Check that openSkydive runs in your own desktop session and that the microphone is allowed in Settings → Privacy → Microphone, or type instead.";
 
 /// How long without new words ends a sentence when the recogniser has not said it is final.
 pub const QUIET: Duration = Duration::from_millis(1500);
