@@ -53,6 +53,17 @@ const isPane = (pane: string): pane is Pane => PANES.some(([id]) => id === pane)
 
 const alert = (message: string): HTMLElement => el("p", { role: "alert", class: "alert" }, [message]);
 
+/** The canonical form of a language tag (`de-de` becomes `de-DE`), "" for none, or null when it is not a well-formed tag. */
+const canonicalLanguageTag = (typed: string): string | null => {
+  if (typed === "") return "";
+  try {
+    const [tag] = Intl.getCanonicalLocales(typed);
+    return tag ?? null;
+  } catch {
+    return null;
+  }
+};
+
 function field(label: string, control: HTMLElement, hint = ""): HTMLElement {
   const parts: (Node | string)[] = [el("span", { class: "label" }, [label]), control];
   if (hint !== "") parts.push(el("span", { class: "hint" }, [hint]));
@@ -410,8 +421,27 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       into.append(voice ? toggle(micLabel, "micOn", "You can always type instead.", into) : unavailableToggle(micLabel, voiceUnavailable));
       const speechLanguage = el("input", { type: "text", spellcheck: "false" });
       speechLanguage.value = settings.speechLanguage;
-      speechLanguage.addEventListener("change", () => void save({ ...settings, speechLanguage: speechLanguage.value.trim() }, into));
-      into.append(field("Speech language", speechLanguage, "What speech recognition listens for, like de-DE. Empty: the system's language."));
+      speechLanguage.addEventListener("change", () => {
+        const typed = speechLanguage.value.trim();
+        const canonical = canonicalLanguageTag(typed);
+        if (canonical === null) {
+          into.querySelector("[role=alert]")?.remove();
+          into.append(alert(`"${typed}" is not a language tag. Use one like de-DE, or leave it empty for the system's language.`));
+          return;
+        }
+        speechLanguage.value = canonical;
+        void save({ ...settings, speechLanguage: canonical }, into);
+      });
+      speechLanguage.disabled = !voice;
+      into.append(
+        field(
+          "Speech language",
+          speechLanguage,
+          voice
+            ? "What speech recognition listens for, like de-DE. Empty: the system's language. Applies when openSkydive restarts."
+            : voiceUnavailable,
+        ),
+      );
       into.append(await startAtLoginRow(into));
     },
     async shortcuts(into) {

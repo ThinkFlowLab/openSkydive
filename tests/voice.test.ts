@@ -168,10 +168,10 @@ describe("tooShortToRun", () => {
 describe("WebSpeechSource", () => {
   it("is unavailable where the web view has no speech recognition", async () => {
     const { WebSpeechSource } = await import("../src/ui/voice");
-    expect(new WebSpeechSource({}).available).toBe(false);
+    expect(new WebSpeechSource({}, "en-US").available).toBe(false);
   });
 
-  it("listens in the language set in Settings, and in the system's language when none is set", async () => {
+  it("listens in the language it is given, and never chooses one itself", async () => {
     const { WebSpeechSource } = await import("../src/ui/voice");
     let made: { lang: string } | null = null;
     class Recognition {
@@ -190,9 +190,9 @@ describe("WebSpeechSource", () => {
     chosen.start(() => {});
     expect(made!.lang).toBe("de-DE");
     made = null;
-    const system = new WebSpeechSource({ webkitSpeechRecognition: Recognition });
-    system.start(() => {});
-    expect(made!.lang).toBe(navigator.language);
+    const given = new WebSpeechSource({ webkitSpeechRecognition: Recognition }, "ja-JP");
+    given.start(() => {});
+    expect(made!.lang).toBe("ja-JP");
   });
 
   it("joins the results into one line and reports when it is final", async () => {
@@ -210,7 +210,7 @@ describe("WebSpeechSource", () => {
       start() {}
       stop() {}
     }
-    const source = new WebSpeechSource({ webkitSpeechRecognition: Recognition });
+    const source = new WebSpeechSource({ webkitSpeechRecognition: Recognition }, "en-US");
     const seen: [string, boolean][] = [];
     source.start((text, final) => seen.push([text, final]));
     const results = [{ isFinal: false, 0: { transcript: "export " } }, { isFinal: true, 0: { transcript: "this" } }];

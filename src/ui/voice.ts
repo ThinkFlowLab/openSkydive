@@ -123,15 +123,14 @@ interface Recognition {
 }
 type RecognitionClass = new () => Recognition;
 
-/** The web view's own speech recognition, where the platform provides it. */
+/** The web view's own speech recognition, where the platform provides it. It listens in `language` and chooses none itself. */
 export class WebSpeechSource implements SpeechSource {
   private recognition: Recognition | null = null;
   private readonly Recognition: RecognitionClass | undefined;
-  private readonly language: string;
 
-  constructor(scope: Record<string, unknown> = window as unknown as Record<string, unknown>, language = "") {
-    this.Recognition = (scope["SpeechRecognition"] ?? scope["webkitSpeechRecognition"]) as RecognitionClass | undefined;
-    this.language = language;
+  constructor(scope: Record<string, unknown> | Window, private readonly language: string) {
+    const globals = scope as Record<string, unknown>;
+    this.Recognition = (globals["SpeechRecognition"] ?? globals["webkitSpeechRecognition"]) as RecognitionClass | undefined;
   }
 
   get available(): boolean {
@@ -143,7 +142,7 @@ export class WebSpeechSource implements SpeechSource {
     const recognition = new this.Recognition();
     recognition.continuous = false;
     recognition.interimResults = true;
-    recognition.lang = this.language !== "" ? this.language : navigator.language;
+    recognition.lang = this.language;
     recognition.onresult = (event) => {
       let text = "";
       let final = false;
@@ -244,7 +243,7 @@ export class NativeSpeechSource implements SpeechSource, VoiceInfo {
 
 /** The listener for this platform: the app's own on macOS, the webview's elsewhere. */
 export async function speechSourceFor(platform: string, shell: VoiceShell | null, locale: string): Promise<SpeechSource & VoiceInfo> {
-  if (platform !== "mac" || shell === null) return new WebSpeechSource(undefined, locale);
+  if (platform !== "mac" || shell === null) return new WebSpeechSource(window, locale);
   try {
     const status = (await shell.invoke("voice_status", { locale })) as VoiceStatus;
     return new NativeSpeechSource(shell, status, locale);

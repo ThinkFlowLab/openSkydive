@@ -526,14 +526,25 @@ describe("appearance", () => {
     expect(api.saved.at(-1)?.micOn).toBe(false);
   });
 
-  it("saves the speech language as typed, trimmed", async () => {
+  it("saves the speech language in its canonical form, trimmed", async () => {
     await open("appearance");
     const input = byLabel<HTMLInputElement>("Speech language");
     expect(input.value).toBe("");
     expect(text()).toContain("Empty: the system's language.");
-    change(input, " de-DE ");
+    expect(text()).toContain("Applies when openSkydive restarts.");
+    change(input, " de-de ");
     await flush();
     expect(api.saved.at(-1)?.speechLanguage).toBe("de-DE");
+    expect(input.value).toBe("de-DE");
+  });
+
+  it("refuses a speech language that is not a language tag and saves nothing", async () => {
+    await open("appearance");
+    const input = byLabel<HTMLInputElement>("Speech language");
+    change(input, "de_DE");
+    await flush();
+    expect(api.saved).toEqual([]);
+    expect(root.querySelector("[role=alert]")?.textContent).toContain("is not a language tag");
   });
 
   it("shows the saved speech language and saves empty back for the system's language", async () => {
@@ -553,6 +564,13 @@ describe("appearance", () => {
     expect(box.checked).toBe(false);
     expect(text()).toContain("Voice is not available here.");
     expect(text()).not.toContain("You can always type instead.");
+    expect(api.saved).toEqual([]);
+  });
+
+  it("greys out the speech language field too when voice is not available", async () => {
+    await openWithVoice("appearance", false);
+    const input = byLabel<HTMLInputElement>("Speech language");
+    expect(input.disabled).toBe(true);
     expect(api.saved).toEqual([]);
   });
 });
