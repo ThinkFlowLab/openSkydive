@@ -277,6 +277,7 @@ ASK_LATER = ("Not run: a step the user may be asked to confirm runs on its own, 
 AFTER_CHANGE = ("Not run: it came after an action that changes what the picture shows ({title!r}). Decide it from "
                 "the new picture.")
 FINISH_LATER = "Not run: finish after you have seen the picture your actions return."
+TICKED_ONCE = "Not run: an earlier action of this reply ticked the same box, and a second click would take the tick off again."
 FUSED_FAILED = "Stopped: see the result of the last action of this group, and check the picture before redoing any."
 GROUP_DONE = "Done; the picture after the last action of this reply shows the result."
 GIVEN = {"click": "That control's number was gone, so nothing was clicked. It was found again by its name and clicked once "
@@ -1647,6 +1648,7 @@ class LiveBrain:
         last_kind, same = None, 0
         for _ in range(ROUNDS_MOST):
             acting, finish, listen = self._sorted(reply.calls)
+            acting, twice = self._ticked_once(acting)
             if listen is not None and not acting:
                 self._queue, self._handed = [], listen["id"]
                 return Reply(calls=self._listen(reply.calls, listen, now=True), usd=reply.usd)
@@ -1730,6 +1732,7 @@ class LiveBrain:
                     refusals.append((c, str(why)))
                 self._note_point(c, app, calls[-1]["args"]["code"] if calls and calls[-1]["id"] == c["id"] else None)
             if not refusals and calls:
+                self._hold_all(twice, TICKED_ONCE)
                 cut = group[-1]
                 for c in acting + finish:
                     if c in group:
@@ -1861,6 +1864,33 @@ class LiveBrain:
         self._pending[call["id"]] = self._names[call["id"]] = call["name"]
         self._args[call["id"]] = call["args"]
         self._unrun[call["id"]] = why
+
+    def _hold_all(self, calls: list[dict], why: str) -> None:
+        for call in calls:
+            self._hold(call, why)
+
+    def _ticked_once(self, calls: list[dict]) -> tuple[list[dict], list[dict]]:
+        """The calls without a click that ticks the box of the click just before it again, and those clicks."""
+        kept: list[dict] = []
+        twice: list[dict] = []
+        last: tuple[int | None, int] | None = None
+        for call in calls:
+            box = self._box_of(call)
+            (twice if box is not None and box == last else kept).append(call)
+            last = box
+        return kept, twice
+
+    def _box_of(self, call: dict) -> tuple[int | None, int] | None:
+        """The app and number of the tick box or switch that a click is for, if it is for one."""
+        if call["name"] != "click":
+            return None
+        app = self._app_of(call)
+        try:
+            element = self._click_args(app, call["args"]).get("element")
+        except Refused:
+            return None  # refused again, with the reason, as it is translated
+        box = re.compile(rf"(?:^|\|)[+~\t ]*{element} (?:\[[^\]]*\] )?(?:tick box|check ?box|switch|toggle)\b", re.I | re.M)
+        return (app, element) if isinstance(element, int) and self._found(app, box.search) else None
 
     def _numbered(self, calls: list[dict]) -> list[dict]:
         """With no list of apps: each app that a call gives by name (always in open) gets a number of the brain's."""

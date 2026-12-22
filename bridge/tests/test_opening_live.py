@@ -7,7 +7,7 @@ import re
 import pytest
 
 from openskydive_bridge.early_speech import FINISHED, SPEAKING, STARTED, SpokenSoFar
-from openskydive_bridge.live_brain import KEPT_BACK, REDRAWN, GaveUp
+from openskydive_bridge.live_brain import KEPT_BACK, REDRAWN, TICKED_ONCE, GaveUp
 from openskydive_bridge.opening import Opening, OpeningClient
 
 from .test_jiuwen_agent import _until
@@ -533,3 +533,36 @@ def test_a_name_is_found_without_the_marks_that_the_list_has():
     title = "Select Newsletter five tools we tried this week"
     assert _as_titled({"title": title, "at": [521, 438]}, rows)["element"] == 177 and _pressable(rows, title) == ["177"]
     assert _pressable(CALCULATOR, "+") == [] and _pressable(CALCULATOR, "Equals") == ["25"]
+
+
+def ticks(*calls):
+    """The code that a reply of these clicks becomes, on the mail list."""
+    b = gemini([list(calls)])
+    b._keep_tree(1, INBOX)
+    b._labels.saw(INBOX)
+    return b, hear(b, [SYSTEM, {"role": "user", "content": preamble_act() + "Archive all"}]).calls[0]["args"]["code"]
+
+
+@pytest.mark.parametrize("again", [{"title": "Select all newsletters", "at": [248, 340]}, {"title": "Select all", "element": 39}])
+def test_a_box_that_one_reply_ticks_twice_is_ticked_once(again):
+    """Live, 2026-12-22: Gemini sent the call twice under two ids, and the second one took the ticks off again."""
+    b, code = ticks(act(1, "click", app=1, title="Select all newsletters", at=[248, 340]), act(2, "click", app=1, **again),
+                    act(3, "click", app=1, title="Archive selected", element=40))
+    assert re.findall(r"element\((\d+)\)", code) == ["39", "40"]
+    assert b._unrun["c2"] == TICKED_ONCE
+
+
+def test_a_key_that_one_reply_presses_twice_is_pressed_twice():
+    b = gemini([[act(n, "click", app=1, title="Press 1", element=18) for n in (1, 2)], [act(3, "finish", answer="11")]])
+    b._keep_tree(1, CALCULATOR)
+    history = [SYSTEM, {"role": "user", "content": preamble_act() + "Press 1 twice"}]
+    pressed = 0
+    while (reply := hear(b, history)).calls:
+        pressed += reply.calls[0]["args"]["code"].count("element(18)")
+        history += result(reply.calls[0]["id"], "Action [dispatched]: #1 Window 0 / click.")
+    assert pressed == 2
+
+
+def test_two_boxes_are_both_ticked():
+    _, code = ticks(act(1, "click", app=1, title="Select all", element=39), act(2, "click", app=1, title="Select Garden Notes", element=45))
+    assert re.findall(r"element\((\d+)\)", code) == ["39", "45"]
