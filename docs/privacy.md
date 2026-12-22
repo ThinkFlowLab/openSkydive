@@ -11,6 +11,9 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   agent works in. In [Private mode](private-mode.md), only steps that pass the check run. Those steps read
   screenshots and accessibility text from the one app you share. Code written to get past the check is not covered; see
   [what Private mode does not guarantee](private-mode.md#what-private-mode-does-not-guarantee). With Ollama or LM Studio, model calls stay on your computer.
+  With Cloud voice on, when you start speaking and no task runs, the agent may send its instructions and tool list
+  once more (with "." and no task, screen or earlier request) to the same provider, so the next task starts sooner.
+  It does so only after an earlier task, and at most once in four minutes.
   Only the provider you select gets these requests, at the address below, with the key from the variable named beside it:
 
   | Provider | Address | Key |
