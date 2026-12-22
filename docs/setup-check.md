@@ -9,8 +9,8 @@ the keychain or the environment, and whether the agent runtime loads. It prints 
 found them, never the keys. It exits with 0 when the agent has everything it needs, and with 1 otherwise.
 
 If the check reports a missing key, compare the provider in **Settings → Models** with the variable in
-the report. For example, an OpenAI key works with `openai/YOUR_MODEL_ID`. The default `openrouter/`
-provider looks for a separate OpenRouter key. [Check which key the app uses](../README.md#check-your-setup).
+the report. For example, OpenAI uses `OPENAI_API_KEY`, and the default provider, OpenRouter, uses
+`OPENROUTER_API_KEY`. The Models page says under **API key** whether the picked provider's key is set.
 
 It also says whether the fast local model (`locate`, `watch_and_click`) is on, and if not, why not and where
 [docs/local-model.md](local-model.md#with-the-installed-app) says how to turn it on. The model is optional, so

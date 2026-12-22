@@ -53,17 +53,17 @@ openSkydive 基于 openJiuwen 的 DeepAgent 和 [computer-use](https://github.co
 
 ### 1. 选择模型并保存
 
-如果向导提示输入 OpenRouter 密钥，而你用的是其他服务商，选 **Not now → Start**。打开 **Settings → Models**，将 `demo/scripted` 或默认值改成 `服务商/模型名`，点击 **Save**。如果看到 **Desktop task model**，首次试用可保留 **Your model**。
+如果向导提示输入 OpenRouter 密钥，而你用的是其他服务商，选 **Not now → Start**。在 **Settings → Models** 里先选 **Provider**（服务商），再填 **Model**（模型 ID），点击 **Save**。如果看到 **Desktop task model**，首次试用可保留 **Your model**。
 
-| 使用方式 | Model 填写示例 | 还需要做什么 |
+| Provider | Model 填写示例 | 还需要做什么 |
 | --- | --- | --- |
-| OpenRouter，默认配置 | `openrouter/anthropic/claude-haiku-5.5` | 使用 OpenRouter 密钥，对应 `OPENROUTER_API_KEY`。 |
-| 直接使用 OpenAI | `openai/YOUR_MODEL_ID` | 将 `YOUR_MODEL_ID` 换成账号可用的模型 ID，确认页面显示 `OPENAI_API_KEY`。 |
-| 直接使用 DeepSeek | `deepseek/deepseek-chat` | 使用 DeepSeek 密钥，对应 `DEEPSEEK_API_KEY`。 |
-| Ollama | `ollama/qwen3-vl` | 启动本地服务并准备好模型，将斜杠后的名称换成本机实际模型名。 |
-| LM Studio | `lmstudio/模型ID` | 在 LM Studio 加载模型、启动本地服务器，填入服务显示的模型 ID。 |
+| OpenRouter，默认配置 | `anthropic/claude-haiku-5.5` | 使用 OpenRouter 密钥，对应 `OPENROUTER_API_KEY`。 |
+| OpenAI | `YOUR_MODEL_ID` | 将 `YOUR_MODEL_ID` 换成账号可用的模型 ID，确认页面显示 `OPENAI_API_KEY`。 |
+| DeepSeek | `deepseek-flash` | 使用 DeepSeek 密钥，对应 `DEEPSEEK_API_KEY`。 |
+| Ollama | `qwen3-vl` | 启动本地服务并准备好模型，换成本机实际模型名。 |
+| LM Studio | `模型ID` | 在 LM Studio 加载模型、启动本地服务器，填入服务显示的模型 ID。 |
 
-看到对应密钥 **is set** 即可继续。若显示 **is not set**，请在 **API key** 输入框粘贴该服务商的密钥，点 **Save key** 保存到系统钥匙串。同名环境变量优先。云端服务可能按用量收费。
+看到对应密钥 **is set** 即可直接保存。否则请先在 **API key** 输入框粘贴该服务商的密钥，点 **Save** 时会一并存入系统钥匙串。同名环境变量优先。云端服务可能按用量收费。
 
 桌面任务需要模型能调用工具，理解截图还需要视觉能力。其他选项包括 Anthropic、Google 和自定义兼容接口，详见[模型配置](README.md#models)。
 
@@ -123,8 +123,8 @@ macOS 上做过的测试，Windows 上步骤相同。
    - 从源码运行时，在 `scripts/start.sh` 之前 export。
    - Windows 把 `GEMINI_API_KEY` 设成用户环境变量后，再打开 openSkydive。
 3. 在 **Settings → Models** 里设置执行任务的模型：
-   - 填 `openrouter/qwen/qwen4-35b-a3b`（Qwen qwen4-35b-a3b，我们测试用的）或 `openrouter/anthropic/claude-haiku-5.5`；
-   - 在 **API key** 里粘贴 OpenRouter 的 key，点 **Save key**，再点 **Save**；
+   - **Provider** 选 **OpenRouter**，**Model** 填 `qwen/qwen4-35b-a3b`（Qwen qwen4-35b-a3b，我们测试用的）或 `anthropic/claude-haiku-5.5`；
+   - 在 **API key** 里粘贴 OpenRouter 的 key，点 **Save**；
    - **Desktop task model** 保持 **Your model**。
 4. 确认 **Settings → Privacy and safety → Approve confirmations by voice** 是打开的（默认打开）。
    说“确认”“可以”同意操作，说“不要”拒绝操作。“好的”“行”等附和语会让确认框保持打开。
@@ -168,25 +168,13 @@ macOS 上做过的测试，Windows 上步骤相同。
 
 | 现象 | 先检查这里 |
 | --- | --- |
-| 每次都播放同一段导出演示 | 在 **Settings → Models** 将 `demo/scripted` 改为实际模型并保存。如果是用 `--demo` 启动的源码版，退出后去掉该参数重新启动。 |
-| 已有 OpenAI 密钥，却仍提示填写 OpenRouter 密钥 | 确认模型以 `openai/` 开头并已保存。旧版可退出 **Models** 再进入，确认显示 `OPENAI_API_KEY` 后再填写。两家服务商的密钥不能混用。 |
+| 每次都播放同一段导出演示 | Demo 还开着。在 **Settings → Models** 选择服务商和模型并保存。如果是用 `--demo` 启动的源码版，退出后去掉该参数重新启动。 |
+| 已有 OpenAI 密钥，却仍提示填写 OpenRouter 密钥 | 在 **Provider** 里选 **OpenAI**，确认输入框下方显示 `OPENAI_API_KEY` 后再填写。两家服务商的密钥不能混用。 |
 | 启动后找不到窗口 | 从菜单栏或托盘选择 **Open openSkydive**。Mac 上的 [Raycast](https://manual.raycast.com/settings) 也默认使用 ⌥ + 空格。如果唤出了其他应用，可在 openSkydive 的 **Settings → Shortcuts** 修改快捷键。 |
 | Mac 能打开面板，无法读取画面 | 从 **Permissions and key…** 检查 **Jiuwen CUA** 的两项权限。屏幕录制与辅助功能需要分别开启。 |
 | 本地模型连接失败 | 核实服务已启动、模型名完全一致。Ollama 和 LM Studio 默认端口分别为 `11434` 和 `1234`。 |
 | Linux 能读取信息，却无法点击 | 检查是否使用 Wayland。注销后切换到 X11 会话再试。 |
 | 提示 HTTP 413 | 模型接口拒绝了过大的请求。可新建任务继续剩余步骤，或检查网关的请求体上限。[主线截图压缩与重试机制](docs/jiuwen-agent.md#desktop-screenshots-and-http-413) |
-
-<details>
-<summary>怎样确认密钥会保存在哪个服务商名下？</summary>
-
-点击 **Save key** 之前，核对 **API key** 输入框下方的变量名。下图使用模拟的密钥状态，`YOUR_MODEL_ID` 需换成实际模型 ID。
-
-| 需要重新进入 Models | 已找到匹配的密钥 |
-| --- | --- |
-| ![模型已切换到 OpenAI，密钥框下方仍显示 OpenRouter](assets/appearance/models-stale-key.png) | ![模型和密钥框均显示 OpenAI，密钥状态为已设置](assets/appearance/models-openai.png) |
-| 模型以 `openai/` 开头，密钥框却仍显示 `OPENROUTER_API_KEY`。请先不要填写。 | 密钥框下方是 `OPENAI_API_KEY`，且显示 **is set**。无需再次填写。 |
-
-</details>
 
 ### 检查安装状态
 

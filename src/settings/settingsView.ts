@@ -1,10 +1,11 @@
 import { historyMeta } from "../core/format";
-import { DEMO_MODEL, formatModelRef, isDemoModel, parseModelRef, PROVIDERS } from "../core/modelRef";
+import { DEMO_MODEL, formatModelRef, isDemoModel } from "../core/modelRef";
 import { ACTIONS, findClashes, isGlobal, keysLabel, keysOf, type Action, type Bindings, type Platform } from "../core/shortcuts";
 import { el } from "../ui/dom";
 import { VOICE_UNAVAILABLE } from "../ui/voice";
 import type { View } from "../core/overlayState";
-import type { Appearance, BrainStatus, HistoryItem, KeyStatus, Settings, SettingsApi, TaskModel, UpdateStatus } from "./api";
+import type { Appearance, BrainStatus, HistoryItem, Settings, SettingsApi, TaskModel, UpdateStatus } from "./api";
+import { createModelPicker, whileLocked } from "./modelPicker";
 import { notesPane } from "./notesPane";
 
 export interface SettingsView {
@@ -57,14 +58,6 @@ function field(label: string, control: HTMLElement, hint = ""): HTMLElement {
   const parts: (Node | string)[] = [el("span", { class: "label" }, [label]), control];
   if (hint !== "") parts.push(el("span", { class: "hint" }, [hint]));
   return el("label", { class: "field-row" }, parts);
-}
-
-function keyLine(status: KeyStatus): HTMLElement {
-  if (status.variable === null) return el("p", { class: "ok" }, ["This provider needs no key."]);
-  if (status.found) return el("p", { class: "ok" }, [`${status.variable} is set.`]);
-  return el("p", { class: "warn" }, [
-    `${status.variable} is not set. Paste the key below and choose Save key, or set it in your shell profile and restart openSkydive.`,
-  ]);
 }
 
 /** The running version, and the newer release with its Download button when there is one. */
@@ -184,8 +177,12 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
   const nav = el("nav", { "aria-label": "Settings" });
   root.replaceChildren(el("div", { class: "settings" }, [nav, body]));
 
+  /** Shows on the open Models page whether Demo is on. */
+  let syncDemo = (): void => {};
+
   const save = async (next: Settings, where: HTMLElement): Promise<boolean> => {
-    where.querySelector("[role=alert]")?.remove();
+    // Only the page's own message: the model form keeps its own.
+    where.querySelector(":scope > [role=alert]")?.remove();
     try {
       await api.save(next);
       settings = next;
@@ -211,26 +208,6 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     return field(label, input, why);
   };
   const voiceUnavailable = voiceWhy ?? `${VOICE_UNAVAILABLE}.`;
-
-  const keyEntry = (variable: string, statusLine: HTMLElement): HTMLElement[] => {
-    const key = el("input", { type: "password", autocomplete: "off", spellcheck: "false" });
-    const store = el("button", { type: "button", class: "btn" }, ["Save key"]);
-    store.addEventListener("click", async () => {
-      const value = key.value.trim();
-      if (value === "") return;
-      store.disabled = true;
-      try {
-        await api.storeKey(variable, value);
-        key.value = "";
-        statusLine.replaceChildren(keyLine(await api.keyStatus()));
-      } catch {
-        statusLine.replaceChildren(alert(`Could not confirm that ${variable} was saved. Check your system keychain and try again.`));
-      } finally {
-        store.disabled = false;
-      }
-    });
-    return [field("API key", key, `Stored in the system keychain as ${variable}. A variable set in your shell wins.`), store];
-  };
 
   /** Filled in when the check answers, a few seconds later; the pane is usable meanwhile. */
   const localModelLine = (): HTMLElement => {
@@ -333,61 +310,45 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
 
   const panes: Record<Pane, (into: HTMLElement) => Promise<void>> = {
     async models(into) {
-      const input = el("input", { type: "text", spellcheck: "false" });
-      input.value = formatModelRef(settings.model);
-      const submit = el("button", { type: "button", class: "btn primary" }, ["Save"]);
-      const demo = el("button", { type: "button", class: "btn" });
-      const credentials = el("div");
-      const hint = el("p", { class: "hint" }, ["Save the model to check its API key."]);
-      const syncControls = () => {
-        const parsed = parseModelRef(input.value);
-        const changed = !parsed.ok || parsed.value.provider !== settings.model.provider;
-        credentials.hidden = changed || input.disabled;
-        hint.hidden = !changed || input.disabled;
-        demo.disabled = input.disabled || isDemoModel(settings.model);
-        demo.textContent = isDemoModel(settings.model) ? "Demo is on" : "Use Demo";
+      const demoOn = el("p", { class: "ok" }, ["Demo is on. Save a model to turn it off."]);
+      const demo = el("button", { type: "button", class: "btn" }, ["Use Demo"]);
+      syncDemo = () => {
+        demoOn.hidden = !isDemoModel(settings.model);
+        demo.disabled = isDemoModel(settings.model);
       };
-      const refreshKey = async () => {
-        // The core resolves the key from the persisted model. Discard the old save handler with its field.
-        credentials.replaceChildren();
-        try {
-          const status = await api.keyStatus();
-          const line = el("div", {}, [keyLine(status)]);
-          credentials.append(line);
-          if (status.variable !== null) credentials.append(...keyEntry(status.variable, line));
-        } catch {
-          credentials.append(alert("Could not check the API key. Reopen Models to retry."));
-        }
-      };
-      const saveModel = async (model: Settings["model"]) => {
-        input.disabled = submit.disabled = true;
-        syncControls();
-        if (await save({ ...settings, model }, into)) await refreshKey();
-        input.value = formatModelRef(settings.model);
-        input.disabled = submit.disabled = false;
-        syncControls();
-      };
-      input.addEventListener("input", syncControls);
-      submit.addEventListener("click", () => {
-        const parsed = parseModelRef(input.value);
-        into.querySelector("[role=alert]")?.remove();
-        if (!parsed.ok) into.append(alert(parsed.error));
-        else void saveModel(parsed.value);
+      const saved = el("p", { class: "ok", role: "status" });
+      const picker = createModelPicker(
+        {
+          keyStatus: (provider) => api.keyStatus(provider),
+          storeKey: (variable, key) => api.storeKey(variable, key),
+          saveModel: async (model) => {
+            const next = { ...settings, model };
+            await api.save(next);
+            settings = next;
+            syncDemo();
+          },
+        },
+        {
+          model: settings.model,
+          saveLabel: "Save",
+          actions: [demo],
+          saved: (model) => {
+            saved.textContent = `Saved ${formatModelRef(model)}. It applies from the next task.`;
+          },
+        },
+      );
+      picker.addEventListener("input", () => (saved.textContent = ""));
+      demo.addEventListener("click", async () => {
+        if (await whileLocked(demo, () => save({ ...settings, model: DEMO_MODEL }, into))) await show("models");
       });
-      demo.addEventListener("click", () => void saveModel(DEMO_MODEL));
-      syncControls();
-      await refreshKey();
+      syncDemo();
       into.append(
-        field("Model", input, "provider/model, for example openrouter/anthropic/claude-haiku-5.5 or ollama/qwen3-vl"),
-        el("p", { class: "hint" }, [`Providers: ${PROVIDERS.join(", ")}.`]),
-        submit,
-        hint,
-        credentials,
-        el("h3", {}, ["Demo"]),
+        demoOn,
+        picker,
+        saved,
         el("p", { class: "hint" }, [
           "Demo plays a scripted task so you can see openSkydive work with no key. No model runs, nothing is sent over the network, and nothing is clicked or typed.",
         ]),
-        demo,
       );
       into.append(...(await taskModelRows(into)));
       into.append(el("h3", {}, ["Fast local model"]), localModelLine());

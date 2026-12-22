@@ -804,15 +804,15 @@ fn clear_history(core: tauri::State<'_, Core>) -> Result<(), String> {
     core.history.clear().map_err(|e| e.to_string())
 }
 
-/// Async, so a slow login shell never holds up the main thread.
+/// Whether this provider's key was found, chosen in Settings or not. Async, so a slow login shell never holds up the
+/// main thread.
 #[tauri::command]
-async fn key_status(app: AppHandle) -> serde_json::Value {
-    let model = app.state::<Core>().store.load().model;
-    let variable = key_variable(&model.provider);
+async fn key_status(provider: String) -> serde_json::Value {
+    let variable = key_variable(&provider);
     let found = variable
         .map(|name| keys::find_key(name, &login_env::lookup, &SystemVault).is_some())
         .unwrap_or(true);
-    serde_json::json!({ "variable": variable, "found": found, "demo": model.is_demo() })
+    serde_json::json!({ "variable": variable, "found": found })
 }
 
 /// Whether the Qwen brain can be picked, and its spending cap, for Settings. Names only, never a value. Async, so a

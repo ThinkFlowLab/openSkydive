@@ -48,10 +48,11 @@ export interface HistoryItem {
   durationMs?: number | null;
 }
 
+/** The variable a provider's key lives in, or null when it needs none, and whether a key was found. */
 export interface KeyStatus {
   variable: string | null;
   found: boolean;
-  /** True when the Demo model is chosen: it needs no key and no permissions. */
+  /** True when the Demo model is chosen: it needs no key and no permissions. Only the welcome window asks. */
   demo?: boolean;
 }
 
@@ -100,7 +101,7 @@ export interface SettingsApi extends NotesApi {
   platform(): Platform;
   history(): Promise<HistoryItem[]>;
   clearHistory(): Promise<void>;
-  keyStatus(): Promise<KeyStatus>;
+  keyStatus(provider: string): Promise<KeyStatus>;
   brainStatus(): Promise<BrainStatus>;
   /** Keeps the key in the system keychain. It is never written to a file. */
   storeKey(variable: string, key: string): Promise<void>;

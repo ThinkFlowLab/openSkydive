@@ -480,6 +480,13 @@ body {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
 
+/* ---- the model picker ----------------------------------------------------- */
+.model-picker fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.model-picker .field-row { grid-template-columns: 90px minmax(0, 1fr); }
+.model-picker .field-row[hidden] { display: none; }
+.model-picker select, .model-picker input { font: inherit; padding: 6px 9px; border: 1px solid #cfd3da; border-radius: 7px; background: #fff; color: #1c1e24; min-width: 0; }
+.model-picker p:empty { display: none; }
+
 /* ---- the welcome window --------------------------------------------------- */
 [data-view="welcome"] body { overflow: hidden; background: #f5f6f8; color: #1c1e24; user-select: text; -webkit-user-select: text; }
 [data-view="welcome"] { color: #1c1e24; }

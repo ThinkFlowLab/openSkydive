@@ -189,11 +189,10 @@ To record the clips again, run `uv run scripts/demo-grid/record.py` (it needs Ch
 ### Run your first desktop task
 
 1. **Choose a [model](#models) first.** If setup asks for an OpenRouter key and you use another provider,
-   choose **Not now → Start**. In **Settings → Models**, replace `demo/scripted` or the default with
-   your provider and model ID. Choose **Save**. Leave **Desktop task model** on **Your model** if shown.
-2. **Check the provider name.** For example, `openai/YOUR_MODEL_ID` uses `OPENAI_API_KEY`.
-   Replace `YOUR_MODEL_ID` with a model you can access. If the key is set, skip this step. Otherwise,
-   paste the matching key in **API key** and choose **Save key**. Ollama and LM Studio need no key.
+   choose **Not now → Start**. In **Settings → Models**, pick your provider and enter the ID of a model you can
+   access. Leave **Desktop task model** on **Your model** if shown.
+2. **Add the provider's key.** If the page says the key is set, leave **API key** blank. Otherwise paste the key
+   there. Ollama and LM Studio need no key. Choose **Save**.
 3. **On macOS**, open **Permissions and key…** from the menu bar after leaving Demo. Enable **Accessibility**
    and **Screen Recording** for **Jiuwen CUA**, the helper that reads and controls apps.
 4. **Open Calculator.** Bring up the panel, choose **Act**, type *Clear Calculator, multiply 12 by 7 and
@@ -319,8 +318,8 @@ on Windows.
    - From source, export the key before `scripts/start.sh`.
    - On Windows, set `GEMINI_API_KEY` as a user environment variable, then start openSkydive.
 3. Set the desktop task model in **Settings → Models**:
-   - enter `openrouter/qwen/qwen4-35b-a3b` (Qwen qwen4-35b-a3b, what we tested) or `openrouter/anthropic/claude-haiku-5.5`;
-   - paste the OpenRouter key in **API key**, choose **Save key**, then **Save**;
+   - pick **OpenRouter** and enter `qwen/qwen4-35b-a3b` (Qwen qwen4-35b-a3b, what we tested) or `anthropic/claude-haiku-5.5`;
+   - paste the OpenRouter key in **API key** and choose **Save**;
    - leave **Desktop task model** on **Your model**.
 4. Check that **Settings → Privacy and safety → Approve confirmations by voice** is on (the default).
    Say “confirm”, “yes” or “确认” to approve a step, or “no” or “不要” to decline. “Okay” and “好的” leave
@@ -526,13 +525,11 @@ Shortcuts → *Show shortcuts on buttons* hides the key caps.
 
 ## Models
 
-Enter `provider/model` in **Settings → Models** and choose **Save**. Choose a model that supports tool
-calls and, for screenshots, vision. The prefix selects the service. The default
-`openrouter/anthropic/claude-haiku-5.5` uses an OpenRouter key. To use an OpenAI key directly,
-enter `openai/` followed by your model ID. For a local server, try `ollama/qwen3-vl` or
-`lmstudio/YOUR_MODEL_ID` with a model you have loaded.
+Pick a provider in **Settings → Models**, enter a model ID, paste the key if it needs one and choose **Save**. Choose a model that supports tool calls and, for screenshots, vision. The
+default is OpenRouter with `anthropic/claude-haiku-5.5`. For Ollama or LM Studio, enter a model you have loaded, such
+as `qwen3-vl`.
 
-**Save key** stores the key in the system keychain. A matching environment variable takes priority.
+**Save** stores a pasted key in the system keychain. A matching environment variable takes priority.
 For a standalone Python bridge, set `OPENSKYDIVE_PROVIDER` and `OPENSKYDIVE_MODEL`.
 
 | Provider | Key |
@@ -541,7 +538,7 @@ For a standalone Python bridge, set `OPENSKYDIVE_PROVIDER` and `OPENSKYDIVE_MODE
 | Anthropic | `ANTHROPIC_API_KEY` |
 | OpenAI | `OPENAI_API_KEY` |
 | Google | `GEMINI_API_KEY` |
-| DeepSeek (e.g. `deepseek/deepseek-chat`) | `DEEPSEEK_API_KEY` |
+| DeepSeek (e.g. `deepseek-flash`) | `DEEPSEEK_API_KEY` |
 | Ollama, on this computer | none |
 | LM Studio, on this computer | none |
 | Custom OpenAI-compatible URL | `OPENSKYDIVE_API_BASE`, and `OPENSKYDIVE_API_KEY` if it needs one |
@@ -848,23 +845,9 @@ in Settings → Updates → *Check for updates*.
 
 | Symptom | What to try |
 | --- | --- |
-| Every task plays the same export | Replace `demo/scripted` in **Settings → Models**, save, then check permissions. For a checkout started with `--demo`, restart without that flag. |
-| The wrong provider appears after saving | On older releases, reopen **Models** and check the key name before pasting anything. OpenRouter and OpenAI use separate keys. |
+| Every task plays the same export | Demo is on. Pick a provider in **Settings → Models**, save, then check permissions. For a checkout started with `--demo`, restart without that flag. |
 | A local model won't connect | Check the server and exact model ID. Ollama uses port `11434` by default and LM Studio uses `1234`. |
 | A task returns HTTP 413 | The request exceeded a server limit. Start a fresh task with the remaining steps or check the gateway limit. See [screenshot handling on main](docs/jiuwen-agent.md#desktop-screenshots-and-http-413). |
-
-<details>
-<summary>Which provider’s key will Save key update?</summary>
-
-Check the name under **API key** before choosing **Save key**. These examples use simulated key status.
-The model ID is a placeholder.
-
-| Reopen Models first | Matching key found |
-| --- | --- |
-| ![The model starts with openai/ but the key field still names OpenRouter](assets/appearance/models-stale-key.png) | ![Both the model and key field name OpenAI and the key is set](assets/appearance/models-openai.png) |
-| The model starts with `openai/` but the field still says `OPENROUTER_API_KEY`. Leave the field blank. | The field says `OPENAI_API_KEY`. **is set** means the app found a key. You can leave the field blank. |
-
-</details>
 
 `--doctor` prints one line per thing the agent needs, marked `ok`, `missing` or `warn`, then a numbered list
 of fixes. It prints the names of keys and where it found them, never the keys. Add `--ping` to send the chosen
