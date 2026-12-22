@@ -1833,7 +1833,15 @@ class LiveVoice:
         question = ((CLARIFY_ZH if _SYLLABLE.search(heard) else CLARIFY_EN)
                     if ear is not None and ear.get("needs_which") else None)
         words = heard
-        if question is not None:  # nothing is passed on: the user is asked which one, and a running task stays held
+        if question is not None and not heard:
+            # No words came for it: there is nothing for an answer to go on with (re-review S-3, "，好的"). Nothing is
+            # asked or remembered; the user is asked to say it again, and a running task stays held.
+            note = SAY_AGAIN_ZH if _SYLLABLE.search(str(ear.get("evidence") or "")) else SAY_AGAIN
+            done, submit = False, False
+            self._alert(note)
+            turn.keep_hold = True
+            question, said = None, heard
+        elif question is not None:  # nothing is passed on: the user is asked which one, and a running task stays held
             done, note, submit = False, question, False
             turn.asked = turn.keep_hold = True
             self._ask_which(turn, question)

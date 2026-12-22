@@ -100,3 +100,21 @@ async def test_a_yes_just_after_the_app_spoke_approves_nothing():
         assert not app.of("voice_answer")
     finally:
         await app.session.close()
+
+
+async def test_a_which_one_with_no_words_heard_asks_to_say_it_again_and_nothing_joins_it():
+    # Re-review S-3 (2026-12-22): the ear marked needs_which with no transcript; "好的" after it started "，好的".
+    app = App()
+    try:
+        await app.voice_on()
+        await app.live.speech_start()
+        await app.live.audio(b"\1" * 640)
+        await app.live.speech_end()
+        await app.backend.says(ear("request", "click it", needs_which=True), LiveEvent("turn_done"))
+        assert app.of("voice_alert")
+        app.live._overlap.until = 0.0
+        await app.speak("好的好的")
+        await app.backend.says(ear("request", "好的好的"), LiveEvent("turn_done"))
+        assert all(not e.fields["text"].startswith("，") for e in app.of("voice_request"))
+    finally:
+        await app.session.close()
