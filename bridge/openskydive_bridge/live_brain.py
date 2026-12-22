@@ -2243,15 +2243,17 @@ class LiveBrain:
         if call_id in self._kept_ids:
             await self._wire.text(KEPT_BACK.format(app=app))
             return []
-        listed = name == "apps"
-        if listed and self._speaking:
-            self._untitled.add(call_id)
-        if call_id in self._untitled:
-            text = _TITLES.sub(r"\1", text)
+        text = self._listed(call_id, text) if name == "apps" else text
         why = (RENUMBERED + "\n" if call_id in self._renumbered else "") + (REDRAWN + "\n" if call_id in self._redrawn else "")
         await self._wire.text(why + GIVEN[name].format(app=app) + "\n" + (slim(text) or "(no output)") + _other_windows(text)
-                              + (self._no_list() if listed else ""))
+                              + (self._no_list() if name == "apps" else ""))
         return pictures
+
+    def _listed(self, call_id: str, text: str) -> str:
+        """The list of apps as the model may have it: without the windows' titles, once it was asked for early."""
+        if self._speaking:
+            self._untitled.add(call_id)
+        return _TITLES.sub(r"\1", text) if call_id in self._untitled else text
 
     async def _give_kept(self) -> None:
         """The look kept back while the person spoke, now that they have asked for something."""
