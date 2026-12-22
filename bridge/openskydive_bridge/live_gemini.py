@@ -107,6 +107,13 @@ def declarations(tools) -> list[dict]:
         {"name": t["name"], "description": t["description"], "parametersJsonSchema": t["parameters"]} for t in tools]}]
 
 
+def _decisive(call: LiveEvent) -> bool:
+    """An answer to a card, a resume or a stop: it waits for all of the sentence's words, not the first piece of its
+    transcript ("可以" then "等一下再说吗？"; re-review S-1, 2026-12-22). They are complete when the reply ends."""
+    kind = call.args.get("kind") if call.name == "intent" else call.name
+    return kind in ("answer", "resume", "stop")
+
+
 @dataclass
 class Sentence:
     """One sentence sent to the model, until its reply ends (``turnComplete``)."""
@@ -289,7 +296,7 @@ class GeminiLive(TaskRules):
         while turn.told < len(turn.words):
             turn.told += 1
             await self._emit(LiveEvent("heard", text=turn.words[turn.told - 1]))
-        if turn.heard and turn.held is not None:
+        if turn.heard and turn.held is not None and (turn.ended or not _decisive(turn.held)):
             await self._release(turn)
             if turn.ended:
                 await self._end(turn)
@@ -305,7 +312,7 @@ class GeminiLive(TaskRules):
         # request said just before the next sentence is not lost; a resume is), as it does for Qwen.
         if turn.held is not None:
             await self.tool_result(call.call_id, call.name, "ignored: one call per sentence")
-        elif call.name in WAITS_FOR_WORDS and not turn.heard and not turn.continuation:
+        elif call.name in WAITS_FOR_WORDS and (not turn.heard or _decisive(call)) and not turn.continuation:
             turn.held = call  # the call can beat the transcript: it waits for the words that decide it
         else:
             await self._emit(call)

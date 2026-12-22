@@ -171,7 +171,8 @@ async def test_calls_with_no_id_are_not_taken_for_one_sent_twice():
     await g.receive(WORDS("wait"))
     await g.receive(call("pause", call_id=""))
     await g.receive(call("stop", call_id=""))
-    assert sink.kinds() == ["heard", "call", "call"]  # both reach LiveVoice, which answers the second (ONE_CALL)
+    await g.receive(DONE)  # a stop waits for the end of the reply (S-1)
+    assert sink.kinds() == ["heard", "call", "call", "turn_done"]  # both reach LiveVoice, which answers the second
 
 
 async def test_the_task_state_picks_tools_and_rules_before_a_sentence():
@@ -364,3 +365,26 @@ async def test_speech_with_no_words_is_not_no_speech(monkeypatch):
     await asyncio.sleep(0.05)
     assert "no_speech" not in [e.text for e in sink.events if e.kind == "progress"]
     assert sink.kinds() == ["turn_done"]
+
+
+@pytest.mark.parametrize("args", [{"kind": "answer", "answer": "allow", "evidence": "可以"},
+                                  {"kind": "resume", "evidence": "可以"}, {"kind": "stop", "evidence": "可以"}])
+async def test_an_answer_a_resume_or_a_stop_waits_for_all_of_the_sentences_words(args):
+    # Re-review S-1 (2026-12-22): Gemini sends the transcript in pieces. "可以" came, the call went and approved, and
+    # "等一下再说吗？" came after it. A call that lets something go on or end waits for the end of the reply.
+    g, sink = backend()
+    await say(g)
+    await g.receive(call("intent", args))
+    await g.receive(WORDS("可以"))
+    assert "call" not in sink.kinds()
+    await g.receive(WORDS("等一下再说吗？"))
+    await g.receive(DONE)
+    assert sink.kinds() == ["heard", "heard", "call", "turn_done"]
+
+
+async def test_a_pause_goes_at_its_first_words():
+    g, sink = backend()
+    await say(g)
+    await g.receive(call("intent", {"kind": "pause", "evidence": "停"}))
+    await g.receive(WORDS("停"))
+    assert sink.kinds() == ["heard", "call"]
