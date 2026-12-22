@@ -27,7 +27,7 @@ from .model_config import (
 from . import driver_patches
 from .openjiuwen_shapes import AgentFailed, Call, answer_text, as_sent, read_call
 from .prompt_cache import CacheKeeper
-from .first_look import choose_app, exchange, look_code, request_of, running_apps
+from .first_look import choose_app, exchange, look_again_code, look_code, request_of, running_apps
 from .restart import Refresher, with_apps
 from .screenshot_budget import ScreenshotBudget
 
@@ -150,11 +150,12 @@ class RealAgent:
             return None
         return await self._read_for_model(app, f"Read {app}", "first_look")
 
-    async def _read_for_model(self, app: str, title: str, mark: str, note: str = "") -> tuple[dict, dict] | None:
+    async def _read_for_model(self, app: str, title: str, mark: str, note: str = "",
+                              code: str | None = None) -> tuple[dict, dict] | None:
         """A whole read of ``app``, as the model's own call and that call's reply, or None when refused or empty.
         Checked and run as the model's own computer_use call would be (``_limited_call``): its numbers count as the
         model's, the overlay shows it, and the run's limits, pause and stop apply."""
-        code = look_code(app)
+        code = code or look_code(app)
         started = time.monotonic()
         call = await screen({"title": title, "code": code}, self._look_authorize(), self._offers_watch,
                             self._offers_plan)
@@ -180,7 +181,12 @@ class RealAgent:
         if app is None:
             return
         self.ledger.notice()  # said here, with the read, rather than in the read's own result
-        self._look = await self._read_for_model(app, f"Read {app} again", "look_again", RENUMBERED_READ)
+        look = await self._read_for_model(app, f"Read {app} again", "look_again", RENUMBERED_READ,
+                                          look_again_code(app))
+        if look is None or "Tree: full" not in look[1]["content"]:
+            self.ledger.say_renumbered()  # nothing read: the model's next result says so instead
+            return
+        self._look = look
 
     def took_first_look(self) -> tuple[dict, dict] | None:
         """The first look not yet given to the model, once (the agent's first-look rail gives it)."""

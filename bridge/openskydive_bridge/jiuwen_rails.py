@@ -202,13 +202,20 @@ class LookAgainRail(AgentRail):
 
     priority = 500
 
-    def __init__(self, look_again):
+    def __init__(self, look_again, admitted=lambda: None):
         super().__init__()
         self._look_again = look_again
+        self._admitted = admitted  # () -> the run's wait until nothing holds it, or None (HoldRail's)
 
     async def before_model_call(self, ctx):
-        if ctx.context is not None:
-            await self._look_again()
+        if ctx.context is None:
+            return
+        await self._look_again()
+        # The read takes time: a pause in it holds the model call as HoldRail does, or the model would be asked
+        # while the task is paused and could end it there.
+        admitted = self._admitted()
+        if admitted is not None:
+            await admitted()
 
 
 class FirstLookRail(AgentRail):

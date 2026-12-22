@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from openskydive_bridge.first_look import look_code
+from openskydive_bridge.first_look import look_again_code
 from openskydive_bridge.id_ledger import IdLedger
 
 READ = 'app = computer.app("计算器")\napp.read(view="tree", full=True)'
@@ -75,7 +75,7 @@ async def test_after_a_reset_the_app_is_read_again_through_the_model_s_own_check
     assert agent._toolkit.calls == [] and agent.took_first_look() is None  # no reset: nothing to read
     agent.session += 1  # a pause reset the worker
     await agent.look_again()
-    code = look_code("计算器")
+    code = look_again_code("计算器")
     assert asked == ["Read 计算器 again"] and agent._toolkit.calls == [{"title": "Read 计算器 again", "code": code}]
     call, reply = agent.took_first_look()
     assert json.loads(call["arguments"])["code"] == code and reply["tool_call_id"] == call["id"]
@@ -141,3 +141,54 @@ def test_a_name_two_apps_share_joins_neither():
     ledger.given('app = computer.app("Chrome")\napp.read(view="tree", full=True)', 'Window 0, App: "Chrome"\nTree: full\n1 x')
     ledger.plan()
     assert ledger.stale('app = computer.app("Helper")\napp.element(1).click()')
+
+
+async def test_the_rail_waits_for_the_hold_again_after_the_read():
+    """Review 12-22: a pause during the read must not let the model be asked while paused (HoldRail's reason)."""
+    pytest.importorskip("openjiuwen")
+    from openskydive_bridge.jiuwen_rails import LookAgainRail
+
+    order = []
+
+    async def look_again():
+        order.append("look")
+
+    async def admitted():
+        order.append("admitted")
+
+    rail = LookAgainRail(look_again, lambda: admitted)
+    await rail.before_model_call(SimpleNamespace(context=object()))
+    assert order == ["look", "admitted"]
+
+
+async def test_an_app_no_longer_running_is_not_read_again_nor_opened():
+    """Review 12-22: a read by name opens an app that is not running (restart.py); the task may have quit it."""
+    agent, asked = agent_reading()
+    agent.session += 1
+    code = look_again_code("计算器")
+    assert "is_running" in code and code.index("is_running") < code.index("computer.app(")
+    from openskydive_bridge.code_check import check
+    from openskydive_bridge.code_loop import may_send_input
+
+    assert check(code) is None and not may_send_input(code)  # checked as a read, as the first look is
+
+    async def not_running(name, inputs):
+        agent._toolkit.calls.append(inputs)
+        return SimpleNamespace(success=True, data={"content": "'计算器' is not running"}, error=None)
+
+    agent._toolkit.call = lambda name, inputs: agent._limited_call(not_running, name, inputs)
+    await agent.look_again()
+    assert agent._toolkit.calls and agent.took_first_look() is None  # nothing read: nothing given
+    assert agent.ledger.notice()  # the model's next result still says the numbers are new
+
+
+async def test_the_qwen_brain_makes_its_own_looks():
+    from openskydive_bridge.jiuwen_agent import JiuwenAgent
+
+    agent = JiuwenAgent({"OPENSKYDIVE_BRAIN": "qwen-omni"})
+    agent._toolkit = Toolkit()
+    agent.ledger.given(READ, TREE)
+    agent.ledger.plan()
+    agent.session += 1
+    await agent.look_again()
+    assert agent._toolkit.calls == []

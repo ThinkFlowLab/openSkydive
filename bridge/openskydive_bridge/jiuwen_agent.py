@@ -208,6 +208,11 @@ class JiuwenAgent(RealAgent):
     def _mark(self, event: str, **fields) -> None:
         self._run_log.mark(event, **fields)
 
+    async def look_again(self) -> None:
+        """As the default agent's, but not for the Qwen brain, which makes its own looks (live_brain.py)."""
+        if not live_brain.chosen(self._env):
+            await super().look_again()
+
     def _gives_apps(self) -> bool:
         """The task's first run is given the apps listed at its start (restart.py); a follow-up instruction is not
         (for the Qwen brain it must start with the steering marker), nor is the Qwen brain, which makes its own
@@ -314,7 +319,7 @@ class JiuwenAgent(RealAgent):
 
         return [HoldRail(lambda: self._part("admitted", None)), PlanningRail(self.ledger, getattr(self, "_brain", None)), SteeringRail(self._steering), PlanRail(self._plans), _list_apps_rail(lambda: self._refresher),
                 _authorize_rail(self._gated, lambda: self._offers_watch, offers_plan=True), HintRail(toolkit),
-                PictureRail(self.pictures), TimingRail(lambda: self._run_log), LookAgainRail(self.look_again),
+                PictureRail(self.pictures), TimingRail(lambda: self._run_log), LookAgainRail(self.look_again, lambda: self._part("admitted", None)),
                 FirstLookRail(self.took_first_look)]
 
     def _saw(self, text: str) -> None:

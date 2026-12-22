@@ -96,6 +96,10 @@ class IdLedger:
             return None
         return self._last_app
 
+    def say_renumbered(self) -> None:
+        """The next result given to the model says the numbers are new (``notice``), as after a reset."""
+        self._notice_due = True
+
     def forget(self) -> None:
         """A new task: what the last one read is not read again for it."""
         self._last_app = None
