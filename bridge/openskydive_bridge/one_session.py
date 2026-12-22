@@ -11,7 +11,9 @@ Each reply the server owes belongs to the side that asked for it, kept in order 
   ``reply`` is one generation and the server never has an open call while a task runs;
 * speech cuts the brain's reply. Nothing of it runs, and it is asked for again after the voice reply;
 * a turn that a newer one replaced before its reply began gets no reply and no end (live, 2026-12-22). It leaves the
-  line as the newer one's reply comes (``_Link._skip_replaced``).
+  line as the newer one's reply comes (``_Link._skip_replaced``);
+* a brain's reply that talks and does not act is over for the brain at once: the server sends speech only as fast as it
+  is spoken. The brain's next turn cuts the rest of it.
 
 With ``OPENSKYDIVE_EARLY_START`` the brain may ask during a sentence that began its task: the activity ends there as the
 brain's, and the voice is told the whole sentence at its end (``SessionVoice._replay``).
@@ -35,7 +37,7 @@ from typing import TYPE_CHECKING, Any, Callable, Mapping
 from . import live_gemini
 from .brain_port import Reply
 from .early_speech import early_start
-from .live_brain import BRAIN_PROMPT, BRAIN_TOOLS
+from .live_brain import BRAIN_PROMPT, BRAIN_TOOLS, FINISH, NOTE
 from .live_gemini import GeminiLive, Sentence
 from .live_port import INTENTS, START_TASK, STEER, LiveEvent, OnEvent
 
@@ -52,11 +54,15 @@ PIECE_BYTES = 32000
 REPLAY_WAIT_S = 1.5  # the most a finished sentence waits for the brain's reply under way
 NOTES_KEPT = 8
 IN_FLIGHT_S = 0.25  # what comes this soon after a new turn began may still be the reply to the last one
+SPEAKS_S = 0.3  # a brain's reply that has spoken this long with no call is a talk: its calls come before any speech
 
 MARK = "[DESKTOP TASK]"
 SPLIT = ("The person is still speaking, and this turn has only their first words. If those may be meant for somebody "
          "else, or do not make a first step certain, do not act on them.")
 AGAIN = "Your last reply was cut and none of it was run. Decide the next step again from the latest result and picture."
+NOTE_BY_CALL = ("Stop acting for a moment and write a short progress note for yourself: which parts of the task are done (name "
+                "the items), which remain, and what the screen showed that you must remember. Call finish now with the note "
+                "as its answer. This call does not end the task. Say nothing.")
 NEW_TASK = "A new record starts here. Nothing said before it about a desktop task counts."
 GO_ON = "Go on with the task."
 TAKEN = f"Taken. Its result comes as text in the next {MARK} turn. Do not repeat the call."
@@ -101,6 +107,7 @@ class _Owed:
     reply: Reply = field(default_factory=Reply)
     started: bool = False
     cut: bool = False
+    spoke_at: float | None = None  # when its speech began
     replaced_at: float | None = None  # when a newer turn began before anything of this reply came
     late: list[tuple[str, str]] = field(default_factory=list)  # calls that came after the cut: (id, name)
     over: asyncio.Event = field(default_factory=asyncio.Event)
@@ -108,6 +115,11 @@ class _Owed:
     def end_early(self) -> None:
         self.cut = True
         self.over.set()
+
+    def only_talks(self) -> bool:
+        if self.spoke_at is None:
+            self.spoke_at = time.monotonic()
+        return not self.reply.calls and time.monotonic() - self.spoke_at >= SPEAKS_S
 
 
 def _realtime(**what: object) -> dict:
@@ -150,7 +162,7 @@ class _Link:
                 {"id": call_id, "name": name, "response": {"result": result}, "scheduling": "SILENT"}]}})
 
     def brain_asked(self) -> bool:
-        return any(o.brain is not None and not o.cut for o in self.owed)
+        return any(o.brain is not None and not o.over.is_set() for o in self.owed)
 
     def begins(self) -> None:
         """A new turn is about to begin on the socket."""
@@ -259,14 +271,17 @@ class _Link:
             owed.end_early()
         for call in _calls(reply):
             await self._brain_call(owed, brain, call)
-        owed.reply.text += (content.get("outputTranscription") or {}).get("text") or ""
+        if not owed.over.is_set():
+            owed.reply.text += (content.get("outputTranscription") or {}).get("text") or ""
+            if content.get("modelTurn") and owed.only_talks():
+                owed.over.set()
         if content.get("turnComplete"):
             for call_id, name in owed.late:
                 await self.answer(call_id, name, CUT)
             owed.over.set()
 
     async def _brain_call(self, owed: _Owed, brain: SessionBrain, call: dict) -> None:
-        if owed.cut:  # the server may still cancel it: answered once the reply has ended
+        if owed.over.is_set():  # the server may still cancel it: answered once the reply has ended
             owed.late.append((call["id"], call["name"]))
         elif call["name"] in INTENTS:
             log.warning("Refused a %s call in a reply to the brain", call["name"])
@@ -516,6 +531,7 @@ class SessionBrain:
         self.answered = False
         self._session = session
         self._texts: list[str] = []
+        self._noting = False  # the next reply is the brain's note: asked for in a call, as words are spoken
         self._pictures: list[str] = []
         self._names: dict[str, str] = {}
 
@@ -523,7 +539,8 @@ class SessionBrain:
         await self._session.join_brain(self, (instructions, tuple(tools)))
 
     async def text(self, text: str) -> None:
-        self._texts.append(text)
+        self._noting = text == NOTE
+        self._texts.append(NOTE_BY_CALL if self._noting else text)
 
     async def output(self, call_id: str, text: str) -> None:
         self._texts.append(f"Result of {self._names.get(call_id, 'a call')} ({call_id}):\n{text}")
@@ -540,13 +557,17 @@ class SessionBrain:
         try:
             owed = await self._asked(timeout)
             while owed.cut:
-                self._texts = [AGAIN]
+                self._texts = [NOTE_BY_CALL if self._noting else AGAIN]
                 owed = await self._asked(timeout)
         except TimeoutError:
             await self._session.drop(link, "TimeoutError")  # what it still owes is unknown: neither side can go on
             raise
         self.answered = True
         reply, self.usd = replace(owed.reply, text=owed.reply.text.strip(), usd=self.usd), 0.0
+        if self._noting:
+            self._noting = False
+            said = next((c["args"].get("answer") for c in reply.calls if c["name"] == FINISH), None)
+            return replace(reply, text=str(said or reply.text).strip(), calls=[])
         return reply
 
     async def _asked(self, timeout: float) -> _Owed:
@@ -580,8 +601,8 @@ class SessionBrain:
             await link.send(_realtime(text=self._words(link, split)))
             for b64 in self._pictures:
                 await link.send(_picture(b64))
-            self._texts, self._pictures = [], []
             owed = _Owed(brain=self)
+            self._texts, self._pictures = [], []
             link.owed.append(owed)
             link.worked = True
             await link.send(_realtime(activityEnd={}))

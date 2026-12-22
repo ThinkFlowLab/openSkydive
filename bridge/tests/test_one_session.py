@@ -351,6 +351,68 @@ async def test_the_price_sent_after_a_reply_ended_goes_to_the_side_that_asked():
         assert (await ask(brain)).usd == pytest.approx(first.usd + 2000 * 0.75 / 1e6)
 
 
+# --- a reply that talks and does not act ------------------------------------------------------------------------
+async def test_a_reply_that_only_talks_ends_at_once_and_the_next_turn_gets_its_own(monkeypatch):
+    """Live, 2026-12-22: the server sends speech as fast as it is spoken, 10 to 13 s for one sentence, and no call follows."""
+    monkeypatch.setattr(one_session, "SPEAKS_S", 0.0)
+    async with gemini(Model([Say("I still need"), asyncio.Event()], [Call("open", {"app_name": "Calculator"})])) as server:
+        brain = await hands_on(session_on(server))
+        talked = await ask(brain, timeout=1.0)
+        assert (talked.text, talked.calls) == ("I still need", [])
+        acted = await ask(brain, live_brain.NUDGE)
+        assert [c["args"] for c in acted.calls] == [{"app_name": "Calculator"}]
+        assert acted.usd == pytest.approx(2 * (1000 * 0.75 + 10 * 4.5) / 1e6)  # the talk was billed too
+        assert server.last.cuts == 1 and not server.wrong
+
+
+async def test_a_call_that_comes_after_a_talking_reply_was_ended_is_not_run(monkeypatch):
+    monkeypatch.setattr(one_session, "SPEAKS_S", 0.0)
+    thinking = asyncio.Event()
+    async with gemini(Model([Say("Well"), thinking, Call("open")], [Say("b")])) as server:
+        brain = await hands_on(session_on(server))
+        talked = await ask(brain, timeout=1.0)
+        thinking.set()
+        await until(lambda: server.last.answers)
+        assert talked.calls == [] and server.last.answers["c0"]["response"]["result"] == one_session.CUT
+        assert not server.wrong
+
+
+async def test_the_brain_s_note_comes_in_a_call_not_in_speech():
+    """Live, 2026-12-22: a spoken note took 15 s."""
+    model = Model([Call("finish", {"answer": "Calculator is open. The sum remains."})], [Call("open")])
+    async with gemini(model) as server:
+        brain = await hands_on(session_on(server))
+        note = await ask(brain, live_brain.NOTE)
+        assert (note.text, note.calls) == ("Calculator is open. The sum remains.", [])
+        assert one_session.NOTE_BY_CALL in server.last.turns[0].text and live_brain.NOTE not in server.last.turns[0].text
+        assert [c["name"] for c in (await ask(brain)).calls] == ["open"]
+
+
+async def test_a_note_the_person_speaks_over_is_asked_for_again_as_a_note():
+    async with gemini(Model([asyncio.Event()], [Call("finish", {"answer": "Half done."})])) as server:
+        session = session_on(server)
+        ear, brain = await Ear(session, lambda: True).open(), await hands_on(session)
+        asking = asyncio.create_task(ask(brain, live_brain.NOTE))
+        await until(lambda: server.last.turns)
+        await ear.say("wait")
+        assert (await asking).text == "Half done."
+        assert one_session.NOTE_BY_CALL in server.last.turns[-1].text
+
+
+async def test_a_sentence_does_not_wait_for_a_talking_reply_that_was_ended(monkeypatch):
+    monkeypatch.setattr(one_session, "SPEAKS_S", 0.0)
+    async with gemini(Model([Say("Well"), asyncio.Event()])) as server:
+        session = early_session(server)
+        ear, brain = await Ear(session).open(), await hands_on(session)
+        await ear.say(FIRST, end=False)
+        await ask(brain, timeout=1.0)
+        await ear.side.audio(speech(REST))
+        async with asyncio.timeout(one_session.REPLAY_WAIT_S / 2):
+            await ear.side.speech_end()
+        await until(lambda: ear.of("turn_done"))
+        assert ear.heard == [WHOLE] and not server.wrong
+
+
 # --- the person has priority ----------------------------------------------------------------------------------
 @pytest.mark.parametrize("blocking", [False, True])
 async def test_speech_cuts_the_brain_s_reply_and_it_is_asked_for_again_after_the_voice_s(blocking):
