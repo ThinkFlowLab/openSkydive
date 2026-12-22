@@ -239,17 +239,19 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
     task runs, it also gets before a sentence a status line with the task's step count and the title of its last
     step (written by the task's model from what is on your screen, so it can name what is there). Prior session summaries stay local for Qwen. [Limits and pricing](qwen-omni-live.md).
     With **Settings → Privacy and safety → Approve confirmations by voice** on (on by default; turn it off to answer only by clicking), while a question is on screen
-    Qwen is also told that one is open and gets one more tool, `answer`; with `voice_screen` on it also gets the
-    question's words (written from what is on your screen) as a status line before a sentence. Your spoken yes or
-    no then answers that question through the overlay, as its buttons do. Nothing is stored. A conflicting local
-    transcript blocks approval. A misheard approval can still allow a step if both transcripts agree or only the
-    cloud transcript is available.
+    Qwen is also told that one is open, and may answer it with its one tool, `intent` (kind answer, allow or deny,
+    with your words quoted); with `voice_screen` on it also gets the question's words (written from what is on your
+    screen) as a status line before a sentence. The answer counts only if the quoted words are the whole of what you
+    said and not a question (a part, such as "可以" out of "不可以", or a question, such as "可以吗？", answers
+    nothing), for the question open when you began; it then answers that question through the overlay, as its
+    buttons do. Nothing is stored. A conflicting local transcript blocks approval. A mishearing that the transcript
+    shares is not guarded against: a misheard "可以" allows the step.
   - *Where:* By default, Google's Gemini Live API, over one WebSocket to `generativelanguage.googleapis.com`, with your
     `GEMINI_API_KEY` in the request header only. It is billed to that key. Only `gemini-4-live`, whose prices the
     bridge knows, is used. Gemini gets what Qwen gets: the task state (idle, running, paused, a question on screen)
     with the rules and tools for it (`contextUpdate`, sent again before a sentence when it changed), with
     `voice_screen` on the same progress line, with Approve confirmations by voice on the question's words and the
-    `answer` tool, and the pictures below. The connection stays open while Cloud voice is on: with nothing said, the
+    answer kind of `intent`, and the pictures below. The connection stays open while Cloud voice is on: with nothing said, the
     bridge tells it every 60 s that it is still wanted (the rules again; no audio, nothing the model answers), since
     Google closes one idle for 120 s, and replaces it after 50 minutes.
   - *What Gemini says aloud:* while the panel's speaker button is on (its default), Google also gets the text of what
@@ -261,7 +263,7 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
     each sentence with `gpt-4o-mini-transcribe` and receives the answers to the model's own calls. Your voice goes as
     24 kHz audio (the 16 kHz sentence, upsampled on your Mac). GPT Realtime gets what Gemini gets: the task state with the
     rules and tools for it (`session.update`, before a sentence when it changed), with `voice_screen` on the progress
-    line, with Approve confirmations by voice on the question's words and the `answer` tool, the pictures below, and
+    line, with Approve confirmations by voice on the question's words and the answer kind of `intent`, the pictures below, and
     when a connection opens again the text of what you said earlier (the same as Gemini's). If you speak over a
     reply, the bridge asks OpenAI to cancel it. The connection stays open while Cloud voice is on: with nothing said,
     the bridge sends the current rules again every 120 s (no audio, nothing the model answers) and replaces the
