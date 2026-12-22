@@ -4,6 +4,8 @@ import { PROVIDER_LIST } from "../src/core/providers";
 import type { AppNotes, BrainId, BrainStatus, HistoryItem, KeyStatus, LocalModelStatus, Settings, SettingsApi, UpdateStatus } from "../src/settings/api";
 import { createSettingsView, type SettingsView } from "../src/settings/settingsView";
 
+new Date(0).toLocaleString(); // The first call loads the locale's data: on a slow Windows runner that is longer than a test may take.
+
 const DEFAULTS: Settings = {
   model: { provider: "openrouter", model: "anthropic/claude-haiku-5.5" },
   customAddress: null,

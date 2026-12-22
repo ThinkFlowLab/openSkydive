@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { elapsed, historyMeta, historyWhen, stepMeta } from "../src/core/format";
 
+new Date(0).toLocaleString(); // The first call loads the locale's data: on a slow Windows runner that is longer than a test may take.
+
 describe("elapsed", () => {
   it.each([
     [0, "0:00"],

@@ -12,6 +12,8 @@ let intents: Intent[];
 let show: (state: OverlayState) => void;
 
 const MIC_OFF = "Type what to do (mic is off, click the mic to turn it on)";
+new Date(0).toLocaleString(); // The first call loads the locale's data: on a slow Windows runner that is longer than a test may take.
+
 const state = (inputs: OverlayInput[]): OverlayState => inputs.reduce(reduce, initialState());
 const started: OverlayInput[] = [
   { type: "ui/open" },
