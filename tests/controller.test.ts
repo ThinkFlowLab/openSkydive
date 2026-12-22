@@ -887,6 +887,44 @@ describe("cloud voice", () => {
   });
 });
 
+describe("the speaker button", () => {
+  it("starts with the sound on, which the start of Cloud voice need not say", () => {
+    expect(controller.current.voiceSound).toBe(true);
+    controller.handle({ type: "toggleLiveVoice", provider: "gemini" });
+    expect(transport.sent.at(-1)).not.toHaveProperty("voice_sound");
+  });
+
+  const voiceOn = (): void => transport.deliver({ type: "live_voice", on: true, connected: true, spent_usd: 0, reason: "" });
+
+  it("mutes at once, also while a task runs, and turns the sound back on", () => {
+    voiceOn();
+    controller.handle({ type: "toggleVoiceSound" });
+    expect(transport.sent.at(-1)).toEqual({ type: "voice_sound", on: false });
+    controller.handle({ type: "toggleVoiceSound" });
+    expect(transport.sent.at(-1)).toEqual({ type: "voice_sound", on: true });
+  });
+
+  it("goes with the next start of Cloud voice, and sends nothing while voice is off", () => {
+    controller.handle({ type: "toggleVoiceSound" });
+    expect(transport.sent.some((c) => c.type === "voice_sound")).toBe(false);
+    controller.handle({ type: "toggleLiveVoice", provider: "gemini" });
+    expect(transport.sent.at(-1)).toMatchObject({ type: "set_live_voice", on: true, voice_sound: false });
+    controller.handle({ type: "toggleVoiceSound" }); // it is still opening
+    expect(transport.sent.at(-1)).toEqual({ type: "voice_sound", on: true });
+  });
+
+  it("is kept for the next start, and through the end of a task", () => {
+    const saved: boolean[] = [];
+    const own = new Controller({ transport, render: () => {}, clock: () => 0, newTaskId: () => "t", openPane: () => {},
+      preferences: { voiceSound: false }, saveVoiceSound: (on) => saved.push(on) });
+    expect(own.current.voiceSound).toBe(false);
+    own.handle({ type: "dismiss" });
+    expect(own.current.voiceSound).toBe(false);
+    own.handle({ type: "toggleVoiceSound" });
+    expect(saved).toEqual([true]);
+  });
+});
+
 describe("cancelling the queued voice request", () => {
   it("sends voice_queue_cancel", () => {
     controller.handle({ type: "cancelVoiceQueue" });

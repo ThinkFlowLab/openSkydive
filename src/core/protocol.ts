@@ -150,6 +150,8 @@ export type AgentCommand =
   | { type: "set_live_voice"; on: false; why: VoiceOffWhy }
   /** Drops the request cloud voice queued to start when the task ends. */
   | { type: "voice_queue_cancel" }
+  /** The speaker button: off, Cloud voice still listens and says things on screen only. */
+  | { type: "voice_sound"; on: boolean }
   | ({
       type: "set_live_voice";
       on: true;
@@ -159,6 +161,8 @@ export type AgentCommand =
       voice_screen_idle?: boolean;
       /** "Approve confirmations by voice" is on in Settings (Qwen, Gemini and GPT Realtime). */
       voice_answers?: boolean;
+      /** The speaker button is off; without it the sound is on. */
+      voice_sound?: false;
     } & (
       | { voice_provider?: VoiceEar; voice_continuous?: never }
       | { voice_provider: "gpt-live"; voice_continuous: true }

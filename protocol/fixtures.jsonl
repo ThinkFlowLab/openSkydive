@@ -33,6 +33,8 @@
 {"dir":"command","type":"set_live_voice","on":true}
 {"dir":"command","type":"set_live_voice","on":false,"why":"overlay_closed"}
 {"dir":"command","type":"private_mode","on":true}
+{"dir":"command","type":"voice_sound","on":false}
+{"dir":"command","type":"set_live_voice","on":true,"voice_provider":"gemini","voice_sound":false}
 {"dir":"event","type":"live_voice","on":true,"connected":false,"spent_usd":0.0,"reason":""}
 {"dir":"event","type":"voice_intent","intent":"start_task","text":"Open the calculator","heard":"open the calculator","done":true,"note":""}
 {"dir":"event","type":"voice_request","text":"open the calculator","heard":"open the calculator","submit":true}

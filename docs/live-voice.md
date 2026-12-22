@@ -278,8 +278,11 @@ desktop agent still uses its own model and sharing settings.
   The key is read only when a connection opens, goes only into the request header, and is scrubbed from
   everything the bridge sends or logs.
 - The `live` extra: `pip install -e "bridge[live]"` (`websockets`).
-- Gemini and GPT Realtime are heard, not listened to: their speech is played only when it asks you something back (which one you
-  meant). To small talk, and next to their calls, they say nothing you hear; the run log keeps only how long that was.
+- Gemini speaks when it asks which one you meant, when a step needs your OK, and when a task ends with a result. GPT Realtime
+  speaks only to ask which one you meant. To small talk, and next to their calls, they say nothing you hear; the run log
+  keeps only how long that was.
+- **The speaker button** by the panel's status mutes spoken replies at once, also during a reply. Cloud voice still hears you,
+  and everything it would say is on screen. A step that needs your OK still asks on screen. The button keeps its setting.
 - GPT Realtime (`voice_provider` `openai`): `OPENAI_API_KEY` in the bridge's environment, the same `live` extra.
   It uses `gpt-realtime-2.1` on OpenAI's Realtime WebSocket with `gpt-4o-mini-transcribe` (GPT-Live-1.2 itself is
   only on the WebRTC session API, refused on the WebSocket: the preview below). Speech goes up at 24 kHz, upsampled

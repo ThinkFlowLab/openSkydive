@@ -206,6 +206,16 @@ async def test_idle_has_no_control_tools_and_a_question_on_screen_gives_answer()
     assert "answer" in [t["name"] for t in tools] and "allow true" in told
 
 
+async def test_text_to_read_out_is_sent_as_a_turn_of_its_own_and_its_reply_is_played():
+    g, sink = backend()
+    await g.say("Tell the user: 130,543")
+    assert [m["realtimeInput"] for m in sink.sent] == [{"activityStart": {}}, {"text": "Tell the user: 130,543"}, {"activityEnd": {}}]
+    await g.receive(AUDIO)
+    await g.receive(DONE)
+    assert [k for k in sink.kinds() if k != "said"] == ["audio", "turn_done"] and not g.pending
+    await g.close()
+
+
 async def test_respond_lets_the_model_speak_once_more_for_the_same_sentence():
     g, sink = backend()
     await say(g)

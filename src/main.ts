@@ -21,6 +21,7 @@ import { createShellSync } from "./ui/shellSync";
 import { PanelKeys, previewShortcuts, shellShortcuts, type ShortcutSource } from "./ui/panelKeys";
 import { createView } from "./ui/view";
 import { speechSourceFor, VoiceLink } from "./ui/voice";
+import { loadVoiceSound, saveVoiceSound } from "./ui/voiceSound";
 
 const params = new URLSearchParams(location.search);
 const root = document.getElementById("root") as HTMLElement;
@@ -96,7 +97,8 @@ async function startBar(): Promise<void> {
     newTaskId,
     openPane: (pane) => void tauriShell.invoke("open_settings", { pane }),
     declineRemote: (request) => void tauriShell.invoke("remote_declined", { request }),
-    preferences: preferencesIn(settings, startInBackground),
+    preferences: { ...preferencesIn(settings, startInBackground), voiceSound: loadVoiceSound(localStorage) },
+    saveVoiceSound: (on) => saveVoiceSound(localStorage, on),
   });
   const active = controller;
   if (tauri) {

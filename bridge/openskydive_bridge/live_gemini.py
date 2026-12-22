@@ -472,6 +472,13 @@ class GeminiLive(TaskRules):
         elif not self.speaking:
             self._expect_continuation()
 
+    async def say(self, text: str) -> None:
+        """A reply the model speaks to this computer's text, not to the user's words: it is played, and can call
+        nothing."""
+        self._expect_continuation()
+        for said in ({"activityStart": {}}, {"text": text}, {"activityEnd": {}}):
+            await self._send({"realtimeInput": said})
+
     def interrupt_playback(self) -> None:
         """Stop an audible reply at local speech onset, even if the new words stay on this machine: its late audio
         and calls are dropped here (the server finishes it unheard; a new activity would cut it there)."""

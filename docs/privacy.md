@@ -241,6 +241,9 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
     `answer` tool, and the pictures below. The connection stays open while Cloud voice is on: with nothing said, the
     bridge tells it every 60 s that it is still wanted (the rules again; no audio, nothing the model answers), since
     Google closes one idle for 120 s, and replaces it after 50 minutes.
+  - *What Gemini says aloud:* while the panel's speaker button is on (its default), Google also gets the text of what
+    Gemini is to say: a finished task's result, and the question of a step that needs your OK, also with Approve
+    confirmations by voice off. Up to 600 characters each. They can name what is in your apps. Muted, neither is sent.
   - *Where:* GPT Realtime (`voice_provider` `openai`), OpenAI's Realtime API, over one WebSocket to `api.openai.com`
     (`/v1/realtime`), with your `OPENAI_API_KEY` in the Authorization header only, billed to that key. The model is
     `gpt-realtime-2.1` (GPT-Live-1.2 itself is offered only on the preview's WebRTC session API); OpenAI transcribes
