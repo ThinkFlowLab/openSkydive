@@ -332,7 +332,7 @@ def test_choice_and_relay_address_are_checked():
     assert live_brain.chosen({}) is None and live_brain.model_name({}) is None
     assert live_brain.chosen({"OPENSKYDIVE_BRAIN": " Qwen-Omni "}) == live_brain.QWEN_OMNI
     assert live_brain.chosen({"OPENSKYDIVE_BRAIN": "gemini-live"}) == live_brain.GEMINI_LIVE
-    with pytest.raises(ValueError, match="'gemini' is not a brain: set it to 'qwen-omni' or 'gemini-live', or leave it"):
+    with pytest.raises(ValueError, match="'gemini' is not a brain: set it to 'qwen-omni' or 'gemini-live' or 'qwen4-local', or leave it"):
         live_brain.chosen({"OPENSKYDIVE_BRAIN": "gemini"})
     assert live_qwen.address({"OPENSKYDIVE_QWEN_URL": "ws://127.0.0.1:18521/api-ws/v1/realtime?model=m"})
     with pytest.raises(ValueError):

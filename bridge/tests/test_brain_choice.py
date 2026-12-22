@@ -145,7 +145,7 @@ def test_local_qwen4_needs_no_cloud_settings_and_is_named_by_its_folder(monkeypa
     assert bridge_main._task_model(_args(), LOCAL) == ("qwen4", True)
     wire = live_brain.wires(LOCAL, None)()
     assert isinstance(wire, ChatWire) and wire.model == "/models/qwen4"
-    assert live_brain.LiveBrain(LOCAL, live_brain.wires(LOCAL, None)).model == "/models/qwen4"
+    assert live_brain.LiveBrain(LOCAL, live_brain.wires(LOCAL, None)).model == "qwen4"  # what the panel shows
 
 
 def test_local_qwen4_refuses_a_server_elsewhere_and_a_missing_model():
