@@ -779,3 +779,55 @@ async def test_a_sentence_that_the_task_did_not_take_is_said_to_be_over_and_not_
     said = str([e.fields for e in app.of("voice_alert")])
     assert not app.session._running() and SAY_AGAIN in said and "Resume" not in said
     await app.session.close()
+
+
+# ---- what one sentence's end changes, and what it does not ------------------------------------------
+async def test_a_task_is_dropped_once_and_voice_that_is_off_asks_for_nothing():
+    app = await early_app()
+    await app.say("Open Calculator and add")
+    turn = app.live._turn
+    await app.live._drop_early(turn)
+    await app.live._drop_early(turn)
+    assert len(app.of("voice_alert")) == 1 and not app.session._running()
+    await app.live.turn_off()
+    turn.early, turn.task_epoch, app.live.on = True, app.live._task_epoch, False
+    await app.live._drop_early(turn)
+    assert len(app.of("voice_alert")) == 1
+    await app.session.close()
+
+
+async def test_which_one_still_goes_with_its_request_after_other_sentences():
+    app = await early_app()
+    for words in ("Mum I will call you", "after lunch okay then"):  # sentence and task numbers part ways
+        await app.say(words)
+        await app.finish(words)
+        await app.backend.says(LiveEvent("heard", text=words), LiveEvent("turn_done"))
+        await asyncio.sleep(0.02)
+    await app.say("嗯")
+    await app.live.speech_cancel()
+    await app.say("点那个按钮")
+    await app.finish("点那个按钮")
+    await app.backend.says(LiveEvent("heard", text="点那个按钮"), call("start_task", text="点那个按钮"), LiveEvent("turn_done"),
+                           LiveEvent("turn_done"))
+    await asyncio.sleep(0.02)
+    await app.say("红色")
+    await app.finish("红色的保存")
+    await app.backend.says(LiveEvent("heard", text="红色的保存"), call("start_task", text="红色的保存"), LiveEvent("turn_done"))
+    await asyncio.sleep(0.02)
+    assert app.of("voice_request")[-1].fields["text"] == "点那个按钮，红色的保存"
+    await app.session.close()
+
+
+async def test_a_change_typed_while_voice_hands_the_sentence_over_is_not_taken_for_it():
+    agent = Early()
+    session = App(agent).session
+    await session._start(command("start", "Open Calculator and", mode="act", early=True))
+    agent.ended = None
+    said = asyncio.create_task(session._voice_hands().steer("Open Calculator and add 5"))
+    await asyncio.sleep(0)
+    typed = command("follow_up", "use the dark theme", steer=True)
+    assert not session._ends_sentence(typed) and agent.ended is None
+    assert session._ends_sentence(command("follow_up", " Open Calculator and add 5 ", steer=True)) and agent.ended is not None
+    said.cancel()
+    await asyncio.gather(said, return_exceptions=True)
+    await session.close()
