@@ -1,9 +1,11 @@
-import { el } from "./dom";
+import { el, setAttr, setShown, setText } from "./dom";
+import { HistoryDrawer, type ReadHistory } from "./historyDrawer";
 import { icon, type IconName } from "./icons";
 import { elapsed, stepMeta } from "../core/format";
 import {
   asksWithPicture,
   canAllow,
+  canRunForReal,
   partsToSee,
   type AskPart,
   guideComplete,
@@ -16,8 +18,10 @@ import {
   type Steering,
 } from "../core/overlayState";
 import type { Intent } from "../core/intent";
-import { isPreviewDataUrl, isVoiceEar, type OverlayMode } from "../core/protocol";
+import { isPreviewDataUrl, type OverlayMode } from "../core/protocol";
 import { NO_KEY_LABELS, type KeyLabels } from "../core/shortcuts";
+import { MODES, modeInfo } from "./modes";
+import { makerOf, VoiceDrawer, voiceActive } from "./voiceDrawer";
 import { blocksDictation, VOICE_UNAVAILABLE, type VoiceInfo } from "./voice";
 
 export type { Intent };
@@ -116,20 +120,13 @@ interface ButtonSpec {
   key?: keyof KeyLabels;
 }
 
-/** In this order; their keys, Cmd/Ctrl+1 to 4, follow it. */
-const MODES: { mode: OverlayMode; label: string; hint: string; key?: keyof KeyLabels }[] = [
-  { mode: "act", label: "Act", hint: "It clicks and types for you, with the app in front.", key: "modeAct" },
-  { mode: "background", label: "Background", hint: "It clicks and types for you, without bringing the app to the front. Your mouse and keyboard pause it only during a step that takes them over.", key: "modeBackground" },
-  { mode: "dry", label: "Dry run", hint: "It plans every step and shows them, but touches nothing.", key: "modeDry" },
-  { mode: "guide", label: "Guide", hint: "It points at where to click, and you do the clicking.", key: "modeGuide" },
-];
-
 const EXPAND: ButtonSpec = { label: "Expand", intent: { type: "open" }, icon: "expand", key: "toggle" };
 const PAUSE: ButtonSpec = { label: "Pause", intent: { type: "pause" }, key: "pause" };
 const STOP: ButtonSpec = { label: "Stop", intent: { type: "stop" }, key: "stop" };
 const RESUME: ButtonSpec = { label: "Resume", intent: { type: "resume" }, primary: true, key: "pause" };
 const DISMISS: ButtonSpec = { label: "Dismiss", intent: { type: "dismiss" }, icon: "dismiss" };
 const RETRY: ButtonSpec = { label: "Retry", intent: { type: "retry" }, key: "rerun" };
+const RUN_FOR_REAL: ButtonSpec = { label: "Run it for real", intent: { type: "runForReal" }, primary: true };
 const FOLLOW_UP: ButtonSpec = { label: "Follow up", intent: { type: "open" }, key: "toggle" };
 
 const TONES: Record<Phase, Tone> = {
@@ -159,25 +156,6 @@ const STATUS: Record<Phase, string> = {
   failed: "Failed",
   stopped: "Stopped",
 };
-
-// ---- small helpers that touch the page only when something really changed ----------------
-// Each write to the page, even of the same value, is work for the browser and a chance to
-// flicker, so every update below compares first.
-
-function setText(node: Element, text: string): void {
-  if (node.textContent !== text) node.textContent = text;
-}
-
-function setAttr(node: Element, name: string, value: string | null): void {
-  if (node.getAttribute(name) === value) return;
-  if (value === null) node.removeAttribute(name);
-  else node.setAttribute(name, value);
-}
-
-function setShown(node: HTMLElement, shown: boolean): void {
-  if (node.hidden === !shown) return;
-  node.hidden = !shown;
-}
 
 /** Puts a key cap on a button, changes it, or takes it off; hidden from screen readers, which read the label. */
 function setHint(button: HTMLElement, hint: string): void {
@@ -567,12 +545,11 @@ export function taskModelLabel(state: Pick<OverlayState, "taskModel">): { text: 
 // ---- cloud voice -------------------------------------------------------------------------------
 
 export const CLOUD_ON = "Cloud voice on";
-export const CLOUD_PRIVATE = "Cloud voice is off in Private mode";
 
 /** The active destination and the provider's cost or budget reservation. */
 export function cloudLine(state: OverlayState): string {
   const { liveVoice } = state;
-  if (liveVoice.opening === "gpt-live") return "Starting GPT-Live with OpenAI. Click Cloud voice to cancel.";
+  if (liveVoice.opening) return `Starting cloud voice with ${makerOf(liveVoice.opening)}.`;
   if (!liveVoice.on) return liveVoice.note;
   if (liveVoice.provider === "gpt-live") {
     const status = state.sharing.kind !== "all" ? "Turning off cloud voice for Private mode."
@@ -590,6 +567,14 @@ export function cloudLine(state: OverlayState): string {
       ? "your microphone is on. Speech goes to OpenAI, billed to your OpenAI key"
       : "your microphone is on. Speech goes to Gemini, billed to your Gemini key";
   return `${CLOUD_ON}: ${where}, ${spent}.${liveVoice.note === "" ? "" : ` ${liveVoice.note}`}`;
+}
+
+const cloudBadge = (): HTMLElement => el("span", { class: "cloud-badge", "data-part": "cloud-badge" }, [CLOUD_ON]);
+
+function updateBadge(badge: HTMLElement, { liveVoice }: OverlayState): void {
+  const on = liveVoice.provider === "gpt-live" ? "OpenAI · live mic" : CLOUD_ON;
+  setText(badge, liveVoice.listening ? on : "Starting voice…");
+  setShown(badge, liveVoice.on || liveVoice.opening === "gpt-live");
 }
 
 // ---- the pill ---------------------------------------------------------------------------------
@@ -669,6 +654,12 @@ function markOutcome(node: Element, state: OverlayState): void {
   setAttr(node, "data-fresh", ended && state.fresh ? "true" : null);
 }
 
+function resultButtons(state: OverlayState): ButtonSpec[] {
+  if (state.phase === "failed") return [RETRY, DISMISS];
+  if (canRunForReal(state)) return [RUN_FOR_REAL, DISMISS];
+  return ENDED.includes(state.phase) ? [DISMISS] : [];
+}
+
 /** One steady line at a fixed width: it is built once and only its words change. */
 class Pill {
   readonly node: HTMLElement;
@@ -681,7 +672,8 @@ class Pill {
   private readonly cloud: HTMLElement;
 
   constructor(emit: Emit) {
-    this.cloud = el("span", { class: "cloud-badge", "data-part": "cloud-badge", role: "status" }, [CLOUD_ON]);
+    this.cloud = cloudBadge();
+    this.cloud.setAttribute("role", "status");
     this.dot = el("span", { class: "dot" });
     this.title = el("span", { class: "title", "data-part": "title" });
     this.buttons = new ButtonRow(emit, "actions");
@@ -695,9 +687,7 @@ class Pill {
   /** The pill never has the keyboard, so it shows only the keys that work from any app. */
   update(state: OverlayState, labels: KeyLabels): void {
     const line = withSharing(pillLine(state), state);
-    const badge = state.liveVoice.provider === "gpt-live" ? "OpenAI · live mic" : CLOUD_ON;
-    setText(this.cloud, state.liveVoice.listening ? badge : "Starting voice…");
-    setShown(this.cloud, state.liveVoice.on || state.liveVoice.opening === "gpt-live");
+    updateBadge(this.cloud, state);
     setAttr(this.dot, "data-tone", TONES[state.phase]);
     markOutcome(this.node, state);
     setText(this.title, line.title);
@@ -767,22 +757,19 @@ class Panel {
   private readonly status: HTMLElement;
   /** Buttons built once, whose key caps follow the bindings. */
   private readonly hinted: [HTMLElement, keyof KeyLabels][] = [];
-  private readonly input: HTMLInputElement;
+  private readonly input: HTMLTextAreaElement;
   private readonly mic: HTMLButtonElement;
-  private readonly cloudProvider: HTMLSelectElement;
-  private readonly cloudSwitch: HTMLButtonElement;
+  private readonly badge = cloudBadge();
+  private readonly historyButton: HTMLButtonElement;
+  private readonly voiceButton: HTMLButtonElement;
+  private readonly voiceDrawer: VoiceDrawer;
+  private readonly historyDrawer: HistoryDrawer;
+  private readonly cloudStatus: HTMLElement;
   private readonly cloudNote: HTMLElement;
+  private readonly cloudOff: HTMLButtonElement;
   private readonly cloudNext: HTMLElement;
   private readonly cloudNextText: HTMLElement;
-  private readonly cloudScreen: HTMLElement;
-  private readonly cloudPreview: HTMLElement;
-  private readonly cloudContinuous: HTMLInputElement;
-  private readonly cloudScreenTask: HTMLInputElement;
-  private readonly cloudScreenIdle: HTMLInputElement;
-  private readonly cloudTaskHint: HTMLElement;
-  private readonly cloudIdleHint: HTMLElement;
   private readonly run: HTMLButtonElement;
-  private readonly modesRow: HTMLElement;
   private readonly modes = new Map<OverlayMode, HTMLButtonElement>();
   private readonly modeHint: HTMLElement;
   private readonly voiceNote: HTMLElement;
@@ -844,6 +831,7 @@ class Panel {
   constructor(
     emit: Emit,
     private readonly voice: VoiceInfo,
+    readHistory: ReadHistory,
     private readonly seeing: Seeing,
   ) {
     this.dot = el("span", { class: "dot" });
@@ -853,17 +841,26 @@ class Panel {
       this.hinted.push([button, spec.key]);
       return button;
     };
+    this.historyButton = headButton({ label: "History", intent: { type: "toggleDrawer", drawer: "history" }, key: "history" });
     const head = el("div", { class: "panel-head" }, [
       this.dot,
       this.status,
-      headButton({ label: "History", intent: { type: "openPane", pane: "history" }, key: "history" }),
+      this.badge,
+      el("span", { class: "gap" }),
+      this.historyButton,
       headButton({ label: "Settings", intent: { type: "openPane", pane: "models" }, key: "settings" }),
       headButton({ label: "Collapse", intent: { type: "close" }, icon: "collapse", key: "toggle" }),
     ]);
 
-    this.input = el("input", { type: "text", class: "field", "data-part": "input", autocomplete: "off", spellcheck: "false" });
+    this.input = el("textarea", { class: "field", rows: "1", "aria-label": "What to do", "data-part": "input", autocomplete: "off", spellcheck: "false" });
+    this.input.addEventListener("input", () => this.fitInput());
     this.input.addEventListener("keydown", (event) => {
-      if (event.key === "Enter") emit({ type: "submit", text: this.input.value });
+      // An input method uses Enter to choose its words; WebKit marks that key only by its code.
+      const composing = event.isComposing || event.keyCode === 229;
+      if (event.key === "Enter" && !event.shiftKey && !composing) {
+        event.preventDefault();
+        emit({ type: "submit", text: this.input.value });
+      }
       if (event.key === "Escape") emit({ type: "close" });
     });
     this.mic = el("button", { type: "button", class: "btn icon mic", "aria-label": "Microphone" }, [icon("mic")]);
@@ -871,71 +868,32 @@ class Panel {
     this.hinted.push([this.mic, "mic"]);
     this.voiceNote = el("p", { class: "voice-note", "data-part": "voice-note", role: "status" });
     this.steerNote = el("p", { class: "voice-note", "data-part": "steer-note", role: "status" });
-    // Off until the person clicks it: no remote request, shortcut or spoken word turns it on.
-    this.cloudSwitch = el("button", { type: "button", class: "btn cloud-switch", "data-part": "cloud-switch" }, ["Cloud voice"]);
-    this.cloudProvider = el("select", { "aria-label": "Cloud voice provider", "data-part": "cloud-provider" }, [
-      el("option", { value: "gemini" }, ["Gemini"]), el("option", { value: "qwen", title: "Requires speech. Silent screen tasks are unavailable." }, ["Qwen · voice"]),
-      el("option", { value: "openai" }, ["GPT Realtime"]),
-      el("option", { value: "gpt-live" }, ["GPT-Live-1.2 · Preview"]),
-    ]);
-    this.cloudContinuous = el("input", { type: "checkbox", "data-part": "cloud-continuous" });
-    this.cloudPreview = el("div", { class: "cloud-preview" }, [
-      el("strong", {}, ["GPT-Live-1.2 preview"]),
-      " · Talk in real time and optionally share your screen. GPT-Live cannot control your desktop.",
-      el("div", {}, ["When you speak, the app stops playback and pauses any running task. Click Resume to continue."]),
-      el("div", { class: "cloud-rates" }, ["Billed by time, up to 60 seconds per session. $0.05/min for audio or $0.07/min with video."]),
-      el("label", { class: "cloud-consent" }, [
-        this.cloudContinuous, "I agree to send all microphone audio to OpenAI continuously, including pauses and short commands.",
-      ]),
-    ]);
-    const pictureSwitch = (part: string, label: string): [HTMLElement, HTMLInputElement, HTMLElement] => {
-      const box = el("input", { type: "checkbox", "data-part": part });
-      const hint = el("span", { class: "cloud-screen-hint" });
-      return [el("label", { class: "cloud-screen-option" }, [box, ` ${label}`, hint]), box, hint];
-    };
-    const [taskOption, taskBox, taskHint] = pictureSwitch("cloud-screen-task", "Show the task's window");
-    const [idleOption, idleBox, idleHint] = pictureSwitch("cloud-screen-idle", "Show my screen when no task runs");
-    this.cloudScreenTask = taskBox;
-    this.cloudScreenIdle = idleBox;
-    this.cloudTaskHint = taskHint;
-    this.cloudIdleHint = idleHint;
-    this.cloudScreen = el("div", { class: "cloud-screen", "data-part": "cloud-screen" }, [this.cloudPreview, taskOption, idleOption]);
-    this.cloudScreen.hidden = true;
-    this.cloudProvider.addEventListener("change", () => {
-      this.resetCloudPermissions();
-      if (this.last) this.updateCloudVoice(this.last);
-    });
-    this.cloudContinuous.addEventListener("change", () => {
-      if (this.last) this.updateCloudVoice(this.last);
-    });
-    this.cloudSwitch.addEventListener("click", () => {
-      const provider = this.cloudProvider.value;
-      if (this.last?.liveVoice.on || this.last?.liveVoice.opening) return emit({ type: "toggleLiveVoice" });
-      if (provider !== "gpt-live" && !isVoiceEar(provider)) return;
-      emit({
-        type: "toggleLiveVoice", provider, screen: taskBox.checked, screenIdle: idleBox.checked,
-        ...(provider === "gpt-live" ? { continuous: this.cloudContinuous.checked } : {}),
-      });
+    this.voiceDrawer = new VoiceDrawer(emit, voice);
+    this.voiceButton = el("button", { type: "button", class: "btn voice-button" }, ["Voice", icon("expand")]);
+    this.voiceButton.addEventListener("click", () => emit({ type: "toggleDrawer", drawer: "voice" }));
+    this.historyDrawer = new HistoryDrawer(readHistory, (text) => {
+      this.setInput(text);
+      emit({ type: "reuse", text });
+      this.focus();
     });
     this.cloudNote = el("p", { class: "cloud-note", "data-part": "cloud-note", role: "status" });
+    this.cloudOff = el("button", { type: "button", class: "btn cloud-off", "data-part": "cloud-off" });
+    this.cloudOff.addEventListener("click", () => emit({ type: "toggleLiveVoice" }));
+    this.cloudStatus = el("div", { class: "cloud-status", "data-part": "cloud-status" }, [this.cloudNote, this.cloudOff]);
     this.cloudNextText = el("span", { class: "cloud-next-text", "data-part": "cloud-next-text" });
     const cancelNext = el("button", { type: "button", class: "cloud-next-cancel", "data-part": "cloud-next-cancel", "aria-label": "Cancel next request", title: "Cancel next request" }, ["×"]);
     cancelNext.addEventListener("click", () => emit({ type: "cancelVoiceQueue" }));
     this.cloudNext = el("p", { class: "cloud-note cloud-next", "data-part": "cloud-next" }, [this.cloudNextText, cancelNext]);
-    this.run = el("button", { type: "button", class: "btn primary" }, ["Run"]);
+    this.run = el("button", { type: "button", class: "btn primary run", "data-part": "run" }, ["Run"]);
     this.run.addEventListener("click", () => emit({ type: "submit", text: this.input.value }));
-    const segments = MODES.map(({ mode, label, hint, key }) => {
-      const button = el("button", { type: "button", class: "segment", title: hint }, [label]);
+    const segments = MODES.map(({ mode, label, hint, more, key }) => {
+      const button = el("button", { type: "button", class: "segment", title: more === undefined ? hint : `${hint} ${more}` }, [label]);
       button.addEventListener("click", () => emit({ type: "setMode", mode }));
       this.modes.set(mode, button);
-      if (key !== undefined) this.hinted.push([button, key]);
+      this.hinted.push([button, key]);
       return button;
     });
-    this.modeHint = el("span", { class: "mode-hint", "data-part": "mode-hint" });
-    this.modesRow = el("div", { class: "row mode-row" }, [
-      el("div", { class: "modes", role: "group", "aria-label": "Mode" }, segments),
-      this.modeHint,
-    ]);
+    this.modeHint = el("p", { class: "mode-hint", "data-part": "mode-hint" });
 
     this.turns = el("ol", { class: "turns", "data-part": "turns" });
     this.request = el("span", { class: "request", "data-part": "request" });
@@ -999,13 +957,18 @@ class Panel {
 
     this.node = el("div", { class: "glass panel", "data-part": "panel" }, [
       head,
-      el("div", { class: "row" }, [this.mic, this.cloudProvider, this.cloudSwitch, this.input, this.run]),
-      this.cloudScreen,
-      this.cloudNote,
+      this.input,
+      el("div", { class: "tools" }, [
+        el("div", { class: "modes", role: "group", "aria-label": "Mode" }, segments),
+        el("div", { class: "tools-end" }, [this.mic, this.voiceButton, this.run]),
+      ]),
+      this.modeHint,
+      this.cloudStatus,
       this.cloudNext,
       this.voiceNote,
       this.steerNote,
-      this.modesRow,
+      this.voiceDrawer.node,
+      this.historyDrawer.node,
       body,
     ]);
   }
@@ -1015,11 +978,10 @@ class Panel {
     setText(this.status, STATUS[state.phase]);
     // A mic that cannot listen carries no key cap.
     for (const [button, key] of this.hinted) setHint(button, button === this.mic && !this.voice.available ? "" : labels[key]);
-    const previous = this.last?.liveVoice;
-    const wasPreview = previous?.opening === "gpt-live" || (previous?.on && previous.provider === "gpt-live");
-    if (wasPreview && !state.liveVoice.on && !state.liveVoice.opening) this.resetCloudPermissions();
     this.last = state;
     this.updateInput(state);
+    this.updateCloudStatus(state);
+    this.updateDrawers(state);
     this.updateTurns(state);
     this.updateNow(state, labels);
     this.phase = state.phase;
@@ -1029,6 +991,17 @@ class Panel {
     this.input.focus();
   }
 
+  private setInput(text: string): void {
+    this.input.value = text;
+    this.fitInput();
+  }
+
+  /** As tall as its text; the stylesheet says where it stops growing and scrolls. */
+  private fitInput(): void {
+    this.input.style.height = "auto";
+    this.input.style.height = `${this.input.scrollHeight}px`;
+  }
+
   /** Lets go of a question's picture while the panel is not on screen. */
   dropPreview(): void {
     this.askPreview.update("", "");
@@ -1036,38 +1009,39 @@ class Panel {
   }
 
   resetCloudPermissions(): void {
-    this.cloudContinuous.checked = this.cloudScreenTask.checked = this.cloudScreenIdle.checked = false;
+    this.voiceDrawer.reset();
   }
 
-  private updateCloudVoice(state: OverlayState): void {
-    const { on, opening } = state.liveVoice;
-    const provider = opening ?? state.liveVoice.provider;
-    const shared = state.sharing.kind === "all";
-    const active = on || opening !== undefined;
-    if (!shared || (active && provider && provider !== this.cloudProvider.value)) this.resetCloudPermissions();
-    if (active && provider) this.cloudProvider.value = provider;
-    const gpt = this.cloudProvider.value === "gpt-live";
-    const ear = { qwen: "Qwen", openai: "OpenAI" }[this.cloudProvider.value] ?? "Gemini";
-    const fixed = active || !shared || isRunning(state.phase);
-    this.cloudProvider.disabled = fixed;
-    this.cloudContinuous.disabled = this.cloudScreenTask.disabled = this.cloudScreenIdle.disabled = fixed;
-    // The person can always stop a session, even when the permissions have just been cleared.
-    this.cloudSwitch.disabled = !active && (fixed || (gpt && !this.cloudContinuous.checked));
-    setAttr(this.cloudSwitch, "aria-pressed", String(on));
-    const title = gpt ? "Continuously send microphone audio to OpenAI" : `Use your microphone and send speech to ${ear}`;
-    setAttr(this.cloudSwitch, "title", opening ? "Cancel cloud voice" : on ? "Turn off cloud voice" : shared ? title : CLOUD_PRIVATE);
-    setShown(this.cloudScreen, shared);
-    setShown(this.cloudPreview, gpt);
-    setText(this.cloudTaskHint, gpt
-      ? "While a task runs, send OpenAI up to 1 frame per second of the task’s window."
-      : `With each sentence you say while a task runs, one small picture of the task's window goes to ${ear}.`);
-    setText(this.cloudIdleHint, gpt
-      ? "While no task runs, send OpenAI up to 1 frame per second of your whole screen."
-      : `With each sentence you say while no task runs, one picture of your whole screen goes to ${ear}.`);
-    const cloud = cloudLine(state);
-    setText(this.cloudNote, cloud);
-    setAttr(this.cloudNote, "data-on", String(on));
-    setShown(this.cloudNote, cloud !== "");
+  private updateModes(state: OverlayState, steers: boolean): void {
+    for (const [mode, button] of this.modes) {
+      setAttr(button, "aria-pressed", String(mode === state.mode));
+      button.disabled = isRunning(state.phase);
+    }
+    const { hint, run } = modeInfo(state.mode);
+    setText(this.modeHint, hint);
+    setText(this.run, steers ? "Change" : run);
+  }
+
+  private updateDrawers(state: OverlayState): void {
+    const asking = state.phase === "confirm";
+    for (const [button, drawer] of [[this.voiceButton, "voice"], [this.historyButton, "history"]] as const) {
+      setAttr(button, "aria-expanded", String(state.drawer === drawer));
+      button.disabled = asking;
+    }
+    setAttr(this.voiceButton, "data-on", String(state.liveVoice.on));
+    this.voiceDrawer.update(state);
+    this.historyDrawer.update(state.drawer === "history", isRunning(state.phase));
+  }
+
+  /** Stays in sight whichever drawer is open: where speech goes, and one click to stop it. */
+  private updateCloudStatus(state: OverlayState): void {
+    updateBadge(this.badge, state);
+    const line = cloudLine(state);
+    setText(this.cloudNote, line);
+    setAttr(this.cloudNote, "data-on", String(state.liveVoice.on));
+    setText(this.cloudOff, state.liveVoice.opening === undefined ? "Turn off" : "Cancel");
+    setShown(this.cloudOff, voiceActive(state));
+    setShown(this.cloudStatus, line !== "");
     const next = state.liveVoice.on ? state.voiceNext : null;
     setText(this.cloudNextText, next === null ? "" : `Next: ${next.text}${next.count > 1 ? ` (+${next.count - 1})` : ""}`);
     setShown(this.cloudNext, next !== null);
@@ -1077,7 +1051,7 @@ class Panel {
     const takes = TAKES_REQUEST.includes(state.phase);
     const steers = takesSteering(state);
     // What was typed went out as the request: clear it once the task runs.
-    if (TAKES_REQUEST.includes(this.phase) && !takes) this.input.value = "";
+    if (TAKES_REQUEST.includes(this.phase) && !takes) this.setInput("");
     this.updateSteering(state);
     const cloud = blocksDictation(state.liveVoice);
     const voice = this.voice.available && !cloud;
@@ -1088,21 +1062,17 @@ class Panel {
     const typing = takes || steers;
     if (this.input.disabled === typing) this.input.disabled = !typing;
     if (this.run.disabled === typing) this.run.disabled = !typing;
-    setText(this.run, steers ? "Change" : "Run");
+    this.updateModes(state, steers);
     if (this.mic.disabled === voice) this.mic.disabled = !voice;
     setAttr(this.mic, "title", cloud ? "Turn off Cloud voice to use local dictation" : voice ? null : (this.voice.reason ?? VOICE_UNAVAILABLE));
     setAttr(this.mic, "aria-pressed", String(voice && state.micOn));
-    this.updateCloudVoice(state);
     // Listening that stopped on its own says why, where the person is looking; so does a spoken task held back
     // because it is short.
     const note = this.voice.stopped ?? this.voice.held ?? null;
     setText(this.voiceNote, note ?? "");
     setShown(this.voiceNote, takes && note !== null);
-    for (const [mode, button] of this.modes) setAttr(button, "aria-pressed", String(mode === state.mode));
-    setText(this.modeHint, MODES.find((m) => m.mode === state.mode)?.hint ?? "");
-    setShown(this.modesRow, takes);
     if (state.draft !== this.shownDraft) {
-      this.input.value = state.draft;
+      this.setInput(state.draft);
       this.shownDraft = state.draft;
     }
   }
@@ -1111,10 +1081,10 @@ class Panel {
   private updateSteering(state: OverlayState): void {
     const { steering } = state;
     if (steering !== this.shownSteering && steering !== null) {
-      if (steering.state === "sending") this.input.value = "";
+      if (steering.state === "sending") this.setInput("");
       const givenBack = steering.state === "not_taken" || steering.state === "ended";
       // After anything typed since, never in its place: the note says the words are back in the box.
-      if (givenBack) this.input.value = this.input.value === "" ? steering.text : `${this.input.value} ${steering.text}`;
+      if (givenBack) this.setInput(this.input.value === "" ? steering.text : `${this.input.value} ${steering.text}`);
     }
     this.shownSteering = steering;
     const note = steerNote(state);
@@ -1374,7 +1344,7 @@ class Panel {
     setText(this.answer, finished ? state.message : "");
     setText(this.detail, state.phase === "failed" ? state.detail : "");
     setShown(this.detail, state.phase === "failed" && state.detail !== "");
-    this.resultButtons.update(state.phase === "failed" ? [RETRY, DISMISS] : state.phase === "done" || state.phase === "stopped" ? [DISMISS] : [], labels);
+    this.resultButtons.update(resultButtons(state), labels);
   }
 }
 
@@ -1388,6 +1358,7 @@ export function createView(
   emit: Emit,
   keys: () => KeyLabels,
   voice: boolean | VoiceInfo,
+  readHistory: ReadHistory,
   seeing: Seeing = PAGE_SEEING,
 ): Show {
   const info: VoiceInfo = typeof voice === "boolean" ? { available: voice } : voice;
@@ -1405,7 +1376,7 @@ export function createView(
       return;
     }
     if (state.phase === "prompt" || state.view === "panel") {
-      panel ??= new Panel(emit, info, seeing);
+      panel ??= new Panel(emit, info, readHistory, seeing);
       if (root.firstChild !== panel.node) root.replaceChildren(panel.node);
       panel.update(state, keys());
       if (state.focused && !focused) panel.focus();

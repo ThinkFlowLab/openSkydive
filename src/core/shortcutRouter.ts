@@ -38,7 +38,7 @@ export function routeShortcut(action: string, state: OverlayState): Intent | nul
     case "rerun":
       return state.phase === "failed" || state.phase === "done" ? { type: "retry" } : null;
     case "history":
-      return { type: "openPane", pane: "history" };
+      return { type: "toggleDrawer", drawer: "history" };
     case "settings":
       return { type: "openPane", pane: "models" };
     case "stop":

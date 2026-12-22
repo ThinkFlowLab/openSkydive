@@ -178,19 +178,27 @@ body {
 .segment .key-hint { font-size: 10px; margin-left: 5px; }
 
 /* the panel: input on top, then the conversation, the steps and the answer */
+/* Never taller than the screen has room for: a question's picture and its buttons must not fall outside the window. */
 .panel {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(var(--body-max, 560px) + 180px);
+  scrollbar-color: rgba(255, 255, 255, 0.4) transparent;
   box-sizing: border-box;
   width: 680px;
   border-radius: var(--radius);
   padding: 8px;
   animation: drop 220ms ease-out;
 }
+.panel > * { flex: none; }
+.gap { flex: 1; }
 [hidden] { display: none !important; }
 /* Every row shares two edges: text and marks start 10 px in, buttons end flush with the panel's padding. */
 .panel-head { display: flex; align-items: center; gap: 10px; padding: 4px 0 8px 10px; }
-.panel-head .status { flex: 1; font-size: 13px; font-weight: 600; color: var(--meta); letter-spacing: 0.02em; }
+.panel-head .status { font-size: 13px; font-weight: 600; color: var(--meta); letter-spacing: 0.02em; }
 .panel-head .btn.icon { width: 26px; height: 26px; }
 .panel-head .btn:not(.icon) { height: 26px; padding: 0 9px; font-size: 12px; color: var(--meta); background: transparent; border-color: transparent; }
+.panel-head .btn[aria-expanded="true"],
 .panel-head .btn:not(.icon):hover { background: rgba(255, 255, 255, 0.14); color: var(--text); }
 .field:disabled { opacity: 0.55; }
 
@@ -200,6 +208,7 @@ body {
   overflow-y: auto;
   margin-top: 8px;
 }
+.panel > .panel-body { flex: 0 1 auto; min-height: 0; }
 .panel-body:has(> :not([hidden])) { border-top: 1px solid rgba(255, 255, 255, 0.14); }
 
 .turns { list-style: none; margin: 0; padding: 8px 0 0 10px; }
@@ -309,28 +318,40 @@ body {
 .scroll-hint .show-rest:disabled { opacity: 0.45; cursor: default; }
 .detail { font-size: 13px; color: var(--meta); }
 .panel-head .dot[data-tone="green"], .panel-head .dot[data-tone="red"] { animation: none; }
-.panel .row { display: flex; align-items: center; gap: 8px; }
-.panel .row + .row { margin-top: 8px; }
 
+/* The request box: a line at first, as tall as its text up to eight lines, then it scrolls. */
 .field {
-  flex: 1;
-  min-width: 0;
-  height: 40px;
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 40px;
+  max-height: 208px;
+  padding: 8px 10px;
+  resize: none;
   font: inherit;
   font-size: 17px;
+  line-height: 24px;
   color: var(--text);
   background: transparent;
   border: 0;
   outline: none;
 }
-.field::placeholder { color: rgba(255, 255, 255, 0.6); }
+.field::placeholder { color: var(--meta); }
+/* The question needs the room more than words typed meanwhile. */
+[data-phase="confirm"] .field { max-height: 64px; }
+
+/* Long key names, as "Ctrl+Shift+1", put the buttons on a second line inside the panel. */
+.tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+.tools-end { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+/* Wide enough for each of its words, so no button beside it moves when the mode changes. */
+.run { width: 78px; padding: 0; }
 
 .mic[aria-pressed="true"] { color: var(--red); border-color: rgba(255, 143, 134, 0.6); }
 .mic[aria-pressed="false"] { color: var(--meta); }
 
-.mode-row { gap: 12px; }
-.mode-hint { font-size: 13px; color: var(--meta); }
-.voice-note { margin: 0; font-size: 13px; color: var(--meta); }
+/* One line whatever the mode, so choosing one moves nothing. */
+.mode-hint { margin: 0; padding: 7px 10px 4px; font-size: 13px; line-height: 18px; color: var(--meta); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.voice-note { margin: 0; padding: 0 10px; font-size: 13px; color: var(--meta); }
 .modes {
   display: flex;
   background: rgba(0, 0, 0, 0.16);
@@ -346,9 +367,11 @@ body {
   background: transparent;
   border: 0;
   height: 26px;
-  padding: 0 12px;
+  padding: 0 9px;
   border-radius: 11px;
+  white-space: nowrap;
 }
+.segment:disabled:not([aria-pressed="true"]) { opacity: 0.45; }
 .segment[aria-pressed="true"] { background: rgba(255, 255, 255, 0.2); color: var(--text); }
 
 /* ---- the ink window: never takes the mouse -------------------------------- */
@@ -510,25 +533,79 @@ body {
 
 /* Cloud voice: loud on purpose while speech and the screen leave the machine. */
 .cloud-switch[aria-pressed="true"] { color: #fff; background: #c2410c; border-color: #fb923c; }
-.cloud-note { margin: 0; font-size: 13px; color: var(--meta); }
-.cloud-next { display: flex; align-items: center; gap: 6px; }
-.cloud-next[hidden] { display: none; }
+.voice-button { display: inline-flex; align-items: center; gap: 6px; padding: 0 11px; }
+.voice-button[aria-expanded="true"] { background: rgba(255, 255, 255, 0.24); }
+.voice-button[data-on="true"] { background: #c2410c; border-color: #fb923c; }
+.cloud-status { display: flex; align-items: center; gap: 8px; padding: 0 0 4px 10px; }
+.cloud-off { height: 26px; padding: 0 10px; font-size: 12px; }
+.cloud-note { flex: 1; min-width: 0; margin: 0; font-size: 13px; color: var(--meta); }
+.cloud-next { display: flex; align-items: center; gap: 6px; padding: 0 0 4px 10px; }
 .cloud-next-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .cloud-next-cancel { flex: none; border: 0; background: none; color: inherit; cursor: pointer; font-size: 14px; line-height: 1; }
-.cloud-screen { display: flex; flex-direction: column; gap: 4px; margin: 2px 0 6px; font-size: 13px; }
-.cloud-screen[hidden] { display: none; }
-/* Keep questions and answers scrollable below the longer GPT-Live disclosure. */
-.panel:has(.cloud-screen:not([hidden]) .cloud-preview:not([hidden])) {
+
+/* Voice and History open inside the panel, under the request box. They give up height first; a task keeps its own. */
+.drawer { margin: 6px 0 0; border-top: 1px solid rgba(255, 255, 255, 0.14); max-height: 340px; overflow-y: auto; }
+.panel > .drawer { flex: 0 100 auto; min-height: 0; }
+
+/* Whole wherever the screen has room: its switch sits below what turning it on sends. */
+.voice { max-height: none; display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 16px; padding: 8px 0 2px; font-size: 13px; line-height: 18px; }
+.voice-sources { display: flex; flex-direction: column; gap: 2px; }
+.voice-source {
   display: flex;
-  flex-direction: column;
-  max-height: calc(var(--body-max, 560px) + 180px);
+  justify-content: space-between;
+  align-items: center;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 11px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-weight: 500;
 }
-.cloud-preview { line-height: 1.4; padding: 8px; border-radius: 8px; background: rgba(0, 0, 0, 0.18); }
-.cloud-rates { color: var(--meta); margin-top: 3px; }
-.cloud-consent { display: flex; align-items: flex-start; gap: 6px; margin-top: 6px; cursor: pointer; }
-.cloud-consent input { flex: none; margin: 3px 0 0; }
-.cloud-screen-option { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; cursor: pointer; }
-.cloud-screen-hint { flex-basis: 100%; padding-left: 20px; font-size: 12px; color: var(--meta); }
+.voice-source[aria-pressed="true"] { background: rgba(255, 255, 255, 0.2); }
+.voice-source:not(:disabled):hover { background: rgba(255, 255, 255, 0.14); }
+.voice-source:disabled:not([aria-pressed="true"]) { opacity: 0.45; }
+.voice-source-note { font-size: 12px; font-weight: 400; color: var(--meta); }
+.voice-about { padding: 6px 8px 6px 0; color: var(--meta); }
+.voice-about strong { font-size: 14px; color: var(--text); }
+.voice-about p { margin: 0; }
+.cloud-screen { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+.cloud-screen-option { display: grid; grid-template-columns: auto 1fr; gap: 0 8px; color: var(--text); }
+.cloud-screen-option input { margin: 3px 0 0; }
+.cloud-screen-hint { grid-column: 2; color: var(--meta); }
+
+.past { list-style: none; padding: 6px 0 0; }
+.past li:has(> .past-body:not([hidden])) { border-radius: 11px; background: rgba(255, 255, 255, 0.1); }
+.past-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 11px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  text-align: left;
+}
+.past-head:hover { background: rgba(255, 255, 255, 0.08); }
+.past-dot { flex: none; width: 9px; height: 9px; margin-top: 6px; border-radius: 50%; background: rgba(255, 255, 255, 0.55); }
+.past li[data-outcome="done"] .past-dot { background: var(--green); }
+.past li[data-outcome="failed"] .past-dot { background: var(--red); }
+.past-request { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.past-head[aria-expanded="true"] .past-request { white-space: pre-wrap; overflow-wrap: anywhere; }
+.past-when, .past-meta { font-size: 12px; color: var(--meta); }
+.past-when { flex: none; }
+.past-body { padding: 0 10px 10px 29px; font-size: 13px; line-height: 19px; }
+.past-body p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.past-body .past-meta { margin: 2px 0 8px; }
+.past-reuse { height: 28px; padding: 0 11px; font-size: 12px; }
+.past-empty { padding: 8px 10px; font-size: 13px; color: var(--meta); }
+
 /* The always-on notice is information, not an error: the orange badge already says cloud voice is on. */
 .cloud-note[data-on="true"] { color: var(--meta); font-size: 12px; }
 .cloud-badge { flex: none; font-size: 12px; font-weight: 700; color: #fff; background: #c2410c; border-radius: 999px; padding: 2px 8px; }

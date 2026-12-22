@@ -24,6 +24,8 @@ export interface VoiceInfo {
   readonly stopped?: string | null;
   /** A spoken task too short to run on its own, kept in the entry: what to do with it. */
   readonly held?: string | null;
+  /** True where speech is turned into text on this computer only; the web view's recogniser may send it to its maker. */
+  readonly onDevice?: boolean | undefined;
 }
 
 export const VOICE_UNAVAILABLE = "Voice is not available here";
@@ -187,6 +189,7 @@ export interface VoiceStatus {
  * WKWebView's speech recognition gives no text inside the app, so on macOS this replaces `WebSpeechSource`.
  */
 export class NativeSpeechSource implements SpeechSource, VoiceInfo {
+  readonly onDevice = true;
   private unlisten: (() => void)[] = [];
   private stoppedWhy: string | null = null;
 

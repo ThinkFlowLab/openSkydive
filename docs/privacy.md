@@ -274,8 +274,8 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
     voice cannot be on then), never for a holding word, nothing between sentences, nothing while the microphone is
     off. Only the overlay's own switch line carries either switch; no remote action, MCP tool or voice intent can
     turn them on, and turning Cloud voice off forgets both. With the GPT-Live-1.2 preview they work as its preview describes. In the panel they are two
-    boxes under the Cloud voice switch, shown when every app is shared (cleared in Private mode),
-    unticked each time, each with a line saying what goes; they are read when you click Cloud voice on and cannot be
+    boxes under **Voice**, above the cloud voice switch, shown when every app is shared (cleared in Private mode),
+    unticked each time, each with a line saying what goes; they are read when you turn cloud voice on and cannot be
     changed while it is on.
   - *When:* the microphone stays on while Cloud voice is enabled, including during replies. Audio leaves
     the computer only for detected speech after local command checks. The

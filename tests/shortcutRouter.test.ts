@@ -128,7 +128,7 @@ describe("routeShortcut", () => {
   });
 
   it("opens History and Settings in their window", () => {
-    expect(routeShortcut("history", initialState())).toEqual({ type: "openPane", pane: "history" });
+    expect(routeShortcut("history", initialState())).toEqual({ type: "toggleDrawer", drawer: "history" });
     expect(routeShortcut("settings", working)).toEqual({ type: "openPane", pane: "models" });
   });
 });

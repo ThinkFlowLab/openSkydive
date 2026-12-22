@@ -8,7 +8,7 @@
 | --- | --- |
 | Act | The agent does the task. It brings the app it works in to the front, so you see what it does. It tries to ask first before sending, deleting or paying. |
 | Background | As Act, with the same questions, but the app is left where it is and touching the mouse or keyboard does not pause it: you keep using the computer while it works. A step that needs the real mouse and keyboard, such as a click at a point on the screen, still asks first and brings its app forward, and while that step runs, touching the mouse or keyboard pauses it as in Act. |
-| Dry run | The agent plans and shows each step; nothing is clicked or typed. |
+| Dry run | The agent plans and shows each step; nothing is clicked or typed. When it is done, **Run it for real** does the same request in Act mode. A follow-up has no such button. |
 | Guide | The agent shows you each step to do yourself. |
 
 Choose the mode in the panel before you run a task; a task started by voice uses the mode chosen there. Background
@@ -101,3 +101,9 @@ While a task runs you see it one of two ways, in whichever of those places:
 
 Press **⌥Space** to open the panel and type there, and again to go back to the pill. To start in the panel
 instead, choose it under "Open tasks as".
+
+The box grows with your request. **Enter** runs it and **Shift+Enter** starts a new line.
+
+**History** opens your finished tasks inside the panel. Click one to see its whole request and its result. **Edit and
+run again** puts the request back in the box and turns dictation off, so that it does not replace the request. Turn it
+on again with the microphone button. Cloud voice stays on, and a task you say to it still starts.

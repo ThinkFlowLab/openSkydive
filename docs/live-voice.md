@@ -41,8 +41,8 @@ on Windows.
    Say “confirm”, “yes” or “确认” to approve a step, or “no” or “不要” to decline. “Okay” and “好的” leave
    the card open. In a shared space, turn voice approvals off to require a click. Voice cannot identify speakers.
 5. Open the panel (⌥Space, or Ctrl+Shift+Space on Windows) and choose **Act** (⌘1 / Ctrl+1).
-6. Choose the ear in the list next to **Cloud voice** (**Gemini**, **GPT Realtime** or **Qwen · voice**). Below it
-   are two optional boxes, both off by default:
+6. Click **Voice** and choose the ear in the list (**Gemini**, **GPT Realtime** or **Qwen**). Beside it are two
+   optional boxes, both off by default:
    - **Show the task's window**: while a task runs, each sentence you say goes to the ear with one small picture of
      the task's window, so you can ask about what it is doing.
    - **Show my screen when no task runs**: while no task runs, each sentence goes with one picture of your whole
@@ -50,8 +50,8 @@ on Windows.
 
    The pictures go to the ear's provider. With neither box ticked, the ear hears you but sees nothing; Cloud voice
    works either way.
-7. Click **Cloud voice**. Allow the microphone if asked, and wait a second while the local models load. If a model
-   or the key is missing, the switch says which and stays off.
+7. Click **Turn on cloud voice**. Allow the microphone if asked, and wait a second while the local models load. If a model
+   or the key is missing, the panel says which and cloud voice stays off.
 8. Say a task, then talk while it works: change it, pause it ("停", "wait"), go on ("继续"), or stop it ("取消").
    [From nothing to talking over a task](#from-nothing-to-talking-over-a-task) explains each.
 
@@ -148,11 +148,11 @@ Use **Resume** to continue the task.
    `build/silero/` for its ONNX weights. This mode does not need the local command recognizer.
 3. Run `scripts/start.sh --gpt-live`. It installs the optional `bridge[gpt-live]` dependencies and enables
    the OpenAI key lookup even if the desktop agent uses a different provider. The mic stays off.
-4. Open the panel before starting any task. Choose **GPT-Live-1.2 · Preview** and consent to continuous
+4. Open the panel before starting any task. Click **Voice**, choose **GPT-Live-1.2** and consent to continuous
    microphone streaming. To ask about the screen while idle, also select **Show my screen when no task runs**.
-   The task-window option is independent. Click **Cloud voice** and wait until the connection is ready.
-5. Try asking it to count slowly. Change the picture, interrupt it and ask what it sees now. Turn off
-   **Cloud voice** to end the session. Reopening requires fresh consent.
+   The task-window option is independent. Click **Turn on cloud voice** and wait until the connection is ready.
+5. Try asking it to count slowly. Change the picture, interrupt it and ask what it sees now. Click
+   **Turn off** to end the session. Reopening requires fresh consent.
 
 The bridge exchanges SDP over HTTPS with OpenAI and sends 20 ms microphone blocks over WebRTC, including
 pauses and short commands. Incoming audio continues to drain when local speech cuts playback. Video uses at
@@ -234,9 +234,9 @@ answers without a gap can still confuse playback.
    first). See [Modes](using.md#modes) and
    [Shortcuts](using.md#shortcuts).
 5. **Turn Cloud voice on.** Open the panel (⌥Space on macOS, Ctrl+Shift+Space elsewhere) before you start a task.
-   Pick the ear in the list next to **Cloud voice**, click **Cloud voice**, allow microphone access the first time,
-   and wait about a second while the local models load. If something is missing (a model or the key), the switch
-   says what and stays off.
+   Click **Voice**, pick the ear in the list, click **Turn on cloud voice**, allow microphone access the first time,
+   and wait about a second while the local models load. If something is missing (a model or the key), the panel
+   says what and cloud voice stays off.
 6. **Talk.** Say a task: "打开计算器，算十二乘七". While it runs, talk over it:
    - "停一下" or "wait" pauses at once; "继续" or "go on" resumes.
    - "改成八乘七" or "make it 8 times 7" changes the task before its next step.
@@ -249,15 +249,15 @@ answers without a gap can still confuse playback.
    - To go on with the current plan, press **Resume** (⌘P / Ctrl+P).
    - Say "取消", or press **Esc Esc**, to stop the task.
    A short "嗯" or a cough never pauses it.
-8. **Turn it off** with the same switch, or close the panel: Cloud voice never listens while the panel is closed.
+8. **Turn it off** with **Turn off** beside the cloud voice line, or close the panel: Cloud voice never listens while the panel is closed.
    Private mode turns it off.
 
 ### How it works
 
-Open the panel before starting a task, click **Cloud voice**, allow microphone access and wait for the local
+Open the panel before starting a task, click **Voice**, pick an ear, click **Turn on cloud voice**, allow microphone access and wait for the local
 models to load. Speak a task, then speak over a reply to change it. For example, say “Read the first row of
 the spreadsheet” and then “Change it to the second row.” Check the panel for whether the change was taken.
-Turn the switch off or close the overlay to stop listening. Private mode disables it.
+Click **Turn off** or close the overlay to stop listening. Private mode disables it.
 
 The same AVAudioEngine captures and plays speech with system echo cancellation enabled. Local dictation
 gives up the microphone while this switch is on. The native process sends 20 ms frames of 16 kHz mono PCM

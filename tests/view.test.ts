@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { HANDS_BUSY, initialState, reduce, type OverlayInput, type OverlayState } from "../src/core/overlayState";
 import { defaultBindings, keyLabels, NO_KEY_LABELS, type KeyLabels } from "../src/core/shortcuts";
 import { routeKey, routeShortcut } from "../src/core/shortcutRouter";
+import type { HistoryItem } from "../src/settings/api";
 import { createView, LOOK_AGAIN_MS, PAGE_SEEING, SEEN_AFTER_MS, type Intent, type Seeing } from "../src/ui/view";
 
 let root: HTMLElement;
@@ -15,6 +16,7 @@ const started: OverlayInput[] = [
   { type: "ui/submit", task: "t1", text: "Export this report", at: 0 },
 ];
 const text = (selector: string): string => root.querySelector(selector)?.textContent?.trim() ?? "";
+const noHistory = async (): Promise<HistoryItem[]> => [];
 const button = (name: string): HTMLButtonElement => {
   const found = [...root.querySelectorAll("button")].find(
     (b) => b.textContent?.trim() === name || b.getAttribute("aria-label") === name,
@@ -27,7 +29,7 @@ beforeEach(() => {
   document.body.innerHTML = '<div id="root"></div>';
   root = document.getElementById("root") as HTMLElement;
   intents = [];
-  show = createView(root, (intent) => intents.push(intent), () => NO_KEY_LABELS, true);
+  show = createView(root, (intent) => intents.push(intent), () => NO_KEY_LABELS, true, noHistory);
 });
 
 describe("idle", () => {
@@ -42,35 +44,43 @@ describe("prompt", () => {
   beforeEach(() => show(state([{ type: "ui/open" }])));
 
   it("invites speech or typing while the mic is on", () => {
-    expect(root.querySelector("input")?.placeholder).toBe("Say or type what to do");
+    expect(root.querySelector("textarea")?.placeholder).toBe("Say or type what to do");
   });
 
   it("says the mic is off when it is", () => {
     show(state([{ type: "ui/open" }, { type: "ui/toggleMic" }]));
-    expect(root.querySelector("input")?.placeholder).toBe(MIC_OFF);
+    expect(root.querySelector("textarea")?.placeholder).toBe(MIC_OFF);
   });
 
   it("says the mic is off in the same words whatever the mic shortcut is", () => {
     const rebound = keyLabels({ ...defaultBindings("windows"), mic: "Ctrl+Shift+M" }, "windows");
-    createView(root, () => {}, () => rebound, true)(state([{ type: "ui/open" }, { type: "ui/toggleMic" }]));
-    expect(root.querySelector("input")?.placeholder).toBe(MIC_OFF);
+    createView(root, () => {}, () => rebound, true, noHistory)(state([{ type: "ui/open" }, { type: "ui/toggleMic" }]));
+    expect(root.querySelector("textarea")?.placeholder).toBe(MIC_OFF);
+  });
+
+  it.each([{ isComposing: true }, { keyCode: 229 }])("leaves Enter to the input method while it composes: %o", (composing) => {
+    show(state([{ type: "ui/open" }]));
+    const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...composing });
+    root.querySelector("[data-part=input]")!.dispatchEvent(enter);
+    expect(intents).toEqual([]);
+    expect(enter.defaultPrevented).toBe(false);
   });
 
   it("submits the typed text on Enter", () => {
-    const input = root.querySelector("input") as HTMLInputElement;
+    const input = root.querySelector("textarea") as HTMLTextAreaElement;
     input.value = "Export this report";
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     expect(intents).toEqual([{ type: "submit", text: "Export this report" }]);
   });
 
   it("submits the typed text from the Run button", () => {
-    (root.querySelector("input") as HTMLInputElement).value = "Sort it";
+    (root.querySelector("textarea") as HTMLTextAreaElement).value = "Sort it";
     button("Run").click();
     expect(intents).toEqual([{ type: "submit", text: "Sort it" }]);
   });
 
   it("closes on Escape", () => {
-    root.querySelector("input")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    root.querySelector("textarea")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     expect(intents).toEqual([{ type: "close" }]);
   });
 
@@ -96,7 +106,7 @@ describe("prompt", () => {
 
   it.each([
     ["act", "It clicks and types for you, with the app in front."],
-    ["background", "It clicks and types for you, without bringing the app to the front. Your mouse and keyboard pause it only during a step that takes them over."],
+    ["background", "It clicks and types for you, without bringing the app to the front."],
     ["dry", "It plans every step and shows them, but touches nothing."],
     ["guide", "It points at where to click, and you do the clicking."],
   ] as const)("explains %s mode under the mode buttons", (mode, hint) => {
@@ -106,14 +116,14 @@ describe("prompt", () => {
 
   it("shows heard words in the input", () => {
     show(state([{ type: "ui/open" }, { type: "heard", task: "", text: "export this", final: false }]));
-    expect((root.querySelector("input") as HTMLInputElement).value).toBe("export this");
+    expect((root.querySelector("textarea") as HTMLTextAreaElement).value).toBe("export this");
   });
 
   it("keeps what was typed when an unrelated update arrives", () => {
-    const input = root.querySelector("input") as HTMLInputElement;
+    const input = root.querySelector("textarea") as HTMLTextAreaElement;
     input.value = "half typed";
     show(state([{ type: "ui/open" }, { type: "ui/toggleMic" }]));
-    expect((root.querySelector("input") as HTMLInputElement).value).toBe("half typed");
+    expect((root.querySelector("textarea") as HTMLTextAreaElement).value).toBe("half typed");
   });
 });
 
@@ -252,7 +262,7 @@ describe("the panel", () => {
 
   it("sends a follow-up typed under the answer", () => {
     show(opened([...started, { type: "done", task: "t1", summary: "Saved", steps: 1 }]));
-    const input = root.querySelector("input") as HTMLInputElement;
+    const input = root.querySelector("textarea") as HTMLTextAreaElement;
     expect(input.placeholder).toBe("Follow up");
     input.value = "Now email it";
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
@@ -261,17 +271,17 @@ describe("the panel", () => {
 
   it("keeps the input, and what was typed in it, while the task runs on", () => {
     show(opened([...started, step(1, "Reading the window")]));
-    const input = root.querySelector("input") as HTMLInputElement;
+    const input = root.querySelector("textarea") as HTMLTextAreaElement;
     show(opened([...started, step(1, "Reading the window"), step(2, "Clicking Export")]));
-    expect(root.querySelector("input")).toBe(input);
+    expect(root.querySelector("textarea")).toBe(input);
   });
 
   it("takes a new instruction, not a new request, while a task runs; none while the bar lets clicks through", () => {
     show(opened([...started, step(1, "Reading the window")]));
-    expect((root.querySelector("input") as HTMLInputElement).disabled).toBe(false);
+    expect((root.querySelector("textarea") as HTMLTextAreaElement).disabled).toBe(false);
     // Only the pill shows then, and it takes no typing.
     show(state([...started, step(1, "Reading the window"), { type: "hands", task: "t1", state: "busy", agreement: "a1" }]));
-    const input = root.querySelector<HTMLInputElement>("input");
+    const input = root.querySelector<HTMLTextAreaElement>("textarea");
     expect(input === null || input.disabled || input.closest("[hidden]") !== null).toBe(true);
   });
 
@@ -318,7 +328,7 @@ describe("the panel", () => {
   it("collapses to the pill from its button and on Escape", () => {
     show(opened([...started, step(1, "Reading the window")]));
     button("Collapse").click();
-    root.querySelector("input")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    root.querySelector("textarea")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     expect(intents).toEqual([{ type: "close" }, { type: "close" }]);
   });
 
@@ -447,7 +457,7 @@ describe("shortcut hints", () => {
 
   beforeEach(() => {
     labels = MAC;
-    show = createView(root, (intent) => intents.push(intent), () => labels, true);
+    show = createView(root, (intent) => intents.push(intent), () => labels, true, noHistory);
   });
 
   it("shows only the keys that work from any app on the pill, which never has the keyboard", () => {
@@ -489,7 +499,7 @@ describe("shortcut hints", () => {
       [...root.querySelectorAll("button")].find((b) => b.firstChild?.textContent === name)?.click();
     }
     expect(intents).toEqual([
-      { type: "openPane", pane: "history" },
+      { type: "toggleDrawer", drawer: "history" },
       { type: "openPane", pane: "models" },
     ]);
   });
@@ -595,7 +605,7 @@ describe("when listening stops on its own", () => {
 
   it("greys out the mic and shows why under the input on the next draw", () => {
     const voice: { available: boolean; reason: string | null; stopped: string | null } = { available: true, reason: null, stopped: null };
-    show = createView(root, () => {}, () => keyLabels(defaultBindings("mac"), "mac"), voice);
+    show = createView(root, () => {}, () => keyLabels(defaultBindings("mac"), "mac"), voice, noHistory);
     show(prompt);
     expect([button("Microphone").disabled, note().hidden]).toEqual([false, true]);
     expect(button("Microphone").querySelector("kbd")).not.toBeNull();
@@ -604,12 +614,12 @@ describe("when listening stops on its own", () => {
     const mic = button("Microphone");
     expect([mic.disabled, mic.title, mic.getAttribute("aria-pressed"), mic.querySelector("kbd")]).toEqual([true, WHY, "false", null]);
     expect([note().hidden, note().textContent]).toEqual([false, WHY]);
-    expect((root.querySelector("input") as HTMLInputElement).placeholder).toBe("Type what to do (voice is not available here)");
+    expect((root.querySelector("textarea") as HTMLTextAreaElement).placeholder).toBe("Type what to do (voice is not available here)");
   });
 
   it("after a passing stop keeps the mic usable and shows why under the input", () => {
     const why = "No microphone was found. Turn the mic off and on, or reopen the bar, to try again. You can type instead.";
-    show = createView(root, () => {}, () => NO_KEY_LABELS, { available: true, reason: null, stopped: why });
+    show = createView(root, () => {}, () => NO_KEY_LABELS, { available: true, reason: null, stopped: why }, noHistory);
     show(prompt);
     expect([button("Microphone").disabled, button("Microphone").getAttribute("title")]).toEqual([false, null]);
     expect([note().hidden, note().textContent]).toEqual([false, why]);
@@ -617,13 +627,13 @@ describe("when listening stops on its own", () => {
 
   it("shows the note for a spoken task kept in the entry because it is short", () => {
     const held = "Heard \u201c英语\u201d. That is short for a task: press Run to run it, or say or type more.";
-    show = createView(root, () => {}, () => NO_KEY_LABELS, { available: true, reason: null, stopped: null, held });
+    show = createView(root, () => {}, () => NO_KEY_LABELS, { available: true, reason: null, stopped: null, held }, noHistory);
     show(prompt);
     expect([button("Microphone").disabled, note().hidden, note().textContent]).toEqual([false, false, held]);
   });
 
   it("shows no note when voice was never there", () => {
-    show = createView(root, () => {}, () => NO_KEY_LABELS, false);
+    show = createView(root, () => {}, () => NO_KEY_LABELS, false, noHistory);
     show(prompt);
     expect(note().hidden).toBe(true);
   });
@@ -634,10 +644,10 @@ describe("without voice", () => {
   const prompt = state([{ type: "ui/open" }]);
   const micOff = state([{ type: "ui/open" }, { type: "ui/toggleMic" }]);
   const opened = (inputs: OverlayInput[]): OverlayState => state([...inputs, { type: "ui/open" }]);
-  const placeholder = (): string => (root.querySelector("input") as HTMLInputElement).placeholder;
+  const placeholder = (): string => (root.querySelector("textarea") as HTMLTextAreaElement).placeholder;
 
   beforeEach(() => {
-    show = createView(root, (intent) => intents.push(intent), () => NO_KEY_LABELS, false);
+    show = createView(root, (intent) => intents.push(intent), () => NO_KEY_LABELS, false, noHistory);
   });
 
   it("asks for typing only, whether the mic is on or off", () => {
@@ -660,7 +670,7 @@ describe("without voice", () => {
   });
 
   it("puts no key cap on the mic, though other buttons keep theirs", () => {
-    show = createView(root, () => {}, () => keyLabels(defaultBindings("mac"), "mac"), false);
+    show = createView(root, () => {}, () => keyLabels(defaultBindings("mac"), "mac"), false, noHistory);
     show(prompt);
     expect(button("Microphone").querySelector("kbd")).toBeNull();
     const act = [...root.querySelectorAll("button")].find((b) => b.firstChild?.textContent === "Act");
@@ -803,6 +813,7 @@ describe("a question's picture", () => {
       },
       () => NO_KEY_LABELS,
       true,
+      noHistory,
       sight.seeing,
     );
     root.replaceChildren();
@@ -1875,7 +1886,7 @@ describe("looking again without animation frames", () => {
 
 describe("changing course while the task works", () => {
   const working: OverlayInput[] = [...started, { type: "step", task: "t1", n: 1, title: "Typing 30", dry: false }, { type: "ui/open" }];
-  const input = (): HTMLInputElement => root.querySelector("[data-part=input]") as HTMLInputElement;
+  const input = (): HTMLTextAreaElement => root.querySelector("[data-part=input]") as HTMLTextAreaElement;
   const note = (): string => (root.querySelector<HTMLElement>("[data-part=steer-note]")?.hidden ? "" : text("[data-part=steer-note]"));
   const rows = (): string[] => [...root.querySelectorAll<HTMLElement>("[data-part=steps] li")].map((row) => row.textContent ?? "");
 
@@ -1962,15 +1973,17 @@ describe("changing course while the task works", () => {
 describe("cloud voice picture switches", () => {
   const box = (part: string): HTMLInputElement => root.querySelector(`[data-part=${part}]`) as HTMLInputElement;
   const panel = (): HTMLElement => root.querySelector("[data-part=cloud-screen]") as HTMLElement;
+  const source = (value: string): HTMLButtonElement => root.querySelector(`[data-source=${value}]`) as HTMLButtonElement;
+  const cloud = (): HTMLButtonElement => root.querySelector("[data-part=cloud-switch]") as HTMLButtonElement;
   const provider = (value: string): void => {
-    const select = root.querySelector("[data-part=cloud-provider]") as HTMLSelectElement;
-    select.value = value;
-    select.dispatchEvent(new Event("change"));
+    source(value).click();
   };
 
   it("explains the per-sentence pictures, names who gets them and leaves them off by default", () => {
     show(state([{ type: "ui/open" }]));
-    expect(panel().hidden).toBe(false); // Gemini, the first choice
+    expect(panel().hidden).toBe(true); // this computer, the first choice
+    provider("gemini");
+    expect(panel().hidden).toBe(false);
     expect(panel().textContent).toContain("one small picture of the task's window goes to Gemini");
     provider("qwen");
     expect(panel().hidden).toBe(false);
@@ -1988,15 +2001,14 @@ describe("cloud voice picture switches", () => {
 
   it("offers GPT-Live as a full voice ear next to the GPT-Live-1.2 preview, and names OpenAI as the destination", () => {
     show(state([{ type: "ui/open" }]));
-    const select = root.querySelector("[data-part=cloud-provider]") as HTMLSelectElement;
-    expect([...select.options].map((o) => [o.value, o.textContent])).toEqual([
-      ["gemini", "Gemini"], ["qwen", "Qwen · voice"], ["openai", "GPT Realtime"], ["gpt-live", "GPT-Live-1.2 · Preview"],
+    expect([...root.querySelectorAll("[data-source]")].map((s) => s.textContent)).toEqual([
+      "Dictation", "Gemini", "GPT Realtime", "QwenVoice only", "GPT-Live-1.2Preview",
     ]);
-    expect(select.value).toBe("gemini");
+    expect(source("local").getAttribute("aria-pressed")).toBe("true");
     provider("openai");
     box("cloud-screen-task").click();
-    expect(button("Cloud voice").disabled).toBe(false); // no continuous-mic consent needed
-    button("Cloud voice").click();
+    expect(cloud().disabled).toBe(false); // no continuous-mic consent needed
+    cloud().click();
     expect(intents.at(-1)).toEqual({ type: "toggleLiveVoice", provider: "openai", screen: true, screenIdle: false });
     show(state([{ type: "ui/open" }, { type: "live_voice", voice_provider: "openai", on: true, connected: true, spent_usd: 0.0031, reason: "" }, { type: "voice_listening" }]));
     const note = root.querySelector("[data-part=cloud-note]") as HTMLElement;
@@ -2007,7 +2019,7 @@ describe("cloud voice picture switches", () => {
     show(state([{ type: "ui/open" }]));
     provider("gpt-live");
     const consent = box("cloud-continuous");
-    const start = button("Cloud voice");
+    const start = cloud();
     expect(panel().hidden).toBe(false);
     expect(panel().textContent).toContain("all microphone audio to OpenAI");
     expect(panel().textContent).toContain("pauses and short commands");
@@ -2038,16 +2050,16 @@ describe("cloud voice picture switches", () => {
     box("cloud-screen-idle").click();
     for (const next of ["qwen", "gemini", "private"]) {
       provider("gpt-live");
-      expect(button("Cloud voice").disabled).toBe(true);
+      expect(cloud().disabled).toBe(true);
       expect(box("cloud-screen-idle").checked).toBe(false);
       for (const part of ["cloud-continuous", "cloud-screen-task", "cloud-screen-idle"]) box(part).click();
       if (next === "private") {
         show(state([{ type: "ui/open" }, { type: "ui/setPreferences", chosen: { defaultView: "pill", sharing: { kind: "app", app: "Mail" } } }]));
         expect(panel().hidden).toBe(true);
-        expect(button("Cloud voice").disabled).toBe(true);
+        expect(cloud().disabled).toBe(true);
       } else {
         provider(next);
-        expect(button("Cloud voice").disabled).toBe(false);
+        expect(cloud().disabled).toBe(false);
       }
       for (const part of ["cloud-continuous", "cloud-screen-task", "cloud-screen-idle"]) expect(box(part).checked).toBe(false);
     }
@@ -2059,20 +2071,20 @@ describe("cloud voice picture switches", () => {
     provider("gpt-live");
     box("cloud-continuous").click();
     box("cloud-screen-idle").click();
-    button("Cloud voice").click();
+    cloud().click();
     const opening = reduce(open, { type: "ui/openingVoice", provider: "gpt-live" });
     show(opening);
-    expect(box("cloud-provider").disabled).toBe(true);
+    expect(source("gemini").disabled).toBe(true);
     expect(box("cloud-continuous").disabled).toBe(true);
     expect(box("cloud-screen-idle").disabled).toBe(true);
-    expect(button("Cloud voice").disabled).toBe(false);
-    button("Cloud voice").click();
+    expect(cloud().disabled).toBe(false);
+    cloud().click();
     expect(intents.at(-1)).toEqual({ type: "toggleLiveVoice" });
     show(reduce(opening, { type: "live_voice", on: false, connected: false, spent_usd: 0, reason: "Unavailable" }));
-    expect(box("cloud-provider").disabled).toBe(false);
+    expect(source("gemini").disabled).toBe(false);
     expect(box("cloud-continuous").checked).toBe(false);
     expect(box("cloud-screen-idle").checked).toBe(false);
-    expect(button("Cloud voice").disabled).toBe(true);
+    expect(cloud().disabled).toBe(true);
   });
 
   it("disables local dictation while GPT-Live opens and keeps typed tasks available", () => {
@@ -2095,11 +2107,11 @@ describe("cloud voice picture switches", () => {
     for (const part of parts) box(part).click();
     const running = state(started);
     show({ ...running, view: "panel" });
-    expect(button("Cloud voice").disabled).toBe(true);
+    expect(cloud().disabled).toBe(true);
     for (const part of parts) expect(box(part).disabled).toBe(true);
     show(how === "close" ? initialState() : { ...running, view: "pill", sharing: { kind: "app", app: "Mail" } });
     show(open);
-    expect(button("Cloud voice").disabled).toBe(true);
+    expect(cloud().disabled).toBe(true);
     for (const part of parts) expect(box(part).checked).toBe(false);
   });
 
@@ -2124,24 +2136,25 @@ describe("cloud voice picture switches", () => {
     expect(text("[data-part=cloud-note]")).not.toContain("so far");
     expect(box("cloud-continuous").disabled).toBe(true);
     expect(box("cloud-screen-task").disabled).toBe(true);
-    expect(button("Cloud voice").disabled).toBe(false);
-    button("Cloud voice").click();
+    expect(cloud().disabled).toBe(false);
+    cloud().click();
     expect(intents.at(-1)).toEqual({ type: "toggleLiveVoice" });
     show(reduce(on, { type: "live_voice", on: false, connected: false, spent_usd: 0.07, reason: "Session ended" }));
     expect(box("cloud-continuous").checked).toBe(false);
     expect(box("cloud-screen-task").checked).toBe(false);
-    expect(button("Cloud voice").disabled).toBe(true);
+    expect(cloud().disabled).toBe(true);
   });
 
   it("go with the switch's click as ticked, for Gemini as for Qwen", () => {
     show(state([{ type: "ui/open" }]));
-    button("Cloud voice").click();
+    provider("gemini");
+    cloud().click();
     expect(intents.at(-1)).toEqual({ type: "toggleLiveVoice", provider: "gemini", screen: false, screenIdle: false });
     provider("qwen");
-    button("Cloud voice").click();
+    cloud().click();
     expect(intents.at(-1)).toEqual({ type: "toggleLiveVoice", provider: "qwen", screen: false, screenIdle: false });
     box("cloud-screen-idle").click();
-    button("Cloud voice").click();
+    cloud().click();
     expect(intents.at(-1)).toEqual({ type: "toggleLiveVoice", provider: "qwen", screen: false, screenIdle: true });
   });
 
@@ -2256,5 +2269,331 @@ describe("the voice alert on the pill", () => {
   it("is not shown while cloud voice is off", () => {
     show(state([...working, alert]));
     expect(text("[data-part=pill] [data-part=title]")).toBe("Typing the reply");
+  });
+});
+
+describe("the request box", () => {
+  const box = (): HTMLTextAreaElement => root.querySelector("[data-part=input]") as HTMLTextAreaElement;
+  const press = (init: KeyboardEventInit): KeyboardEvent => {
+    const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+    box().dispatchEvent(event);
+    return event;
+  };
+  /** jsdom lays nothing out: 24 px a line, as the page would report. */
+  const layOut = (): void =>
+    void Object.defineProperty(box(), "scrollHeight", { configurable: true, get: () => 24 * box().value.split("\n").length });
+
+  it("grows with what is typed and shrinks once it is sent", () => {
+    const open = state([{ type: "ui/open" }]);
+    show(open);
+    layOut();
+    box().value = "one\ntwo\nthree";
+    box().dispatchEvent(new Event("input"));
+    expect(box().style.height).toBe("72px");
+    show(reduce(open, { type: "ui/submit", task: "t1", text: "one", at: 0 }));
+    show({ ...state(started), view: "panel" });
+    expect(box().style.height).toBe("24px");
+  });
+
+  it("grows with words heard and with words given back", () => {
+    show(state([{ type: "ui/open" }]));
+    layOut();
+    show(state([{ type: "ui/open" }, { type: "heard", task: "", text: "one\ntwo", final: false }]));
+    expect(box().style.height).toBe("48px");
+    const sent: OverlayInput[] = [...started, { type: "ui/open" }, { type: "ui/steer", text: "a\nb\nc" }];
+    show(state(sent));
+    expect(box().style.height).toBe("24px");
+    show(state([...sent, { type: "steer", task: "t1", state: "not_taken" }]));
+    expect(box().style.height).toBe("72px");
+  });
+
+  it("sends on Enter without adding a line, and leaves Shift+Enter to add one", () => {
+    show(state([{ type: "ui/open" }]));
+    box().value = "Sort it";
+    expect(press({ key: "Enter", shiftKey: true }).defaultPrevented).toBe(false);
+    expect(intents).toEqual([]);
+    expect(press({ key: "Enter" }).defaultPrevented).toBe(true);
+    expect(intents).toEqual([{ type: "submit", text: "Sort it" }]);
+  });
+});
+
+describe("the mode buttons", () => {
+  const modes = (): HTMLButtonElement[] => [...root.querySelectorAll<HTMLButtonElement>("[aria-label=Mode] button")];
+  const go = (): string => text("[data-part=run]");
+
+  it("name what the main button will do", () => {
+    const shown = (["act", "background", "dry", "guide"] as const).map((mode) => {
+      show(state([{ type: "ui/open" }, { type: "ui/setMode", mode }]));
+      return go();
+    });
+    expect(shown).toEqual(["Run", "Run", "Plan", "Guide me"]);
+  });
+
+  it("stay in sight but cannot be pressed while a task runs", () => {
+    show(state([...started, { type: "ui/open" }]));
+    expect(modes().every((b) => b.disabled && b.closest("[hidden]") === null)).toBe(true);
+    expect(go()).toBe("Change");
+    show(state([...started, { type: "ui/open" }, { type: "done", task: "t1", summary: "ok", steps: 1 }]));
+    expect(modes().some((b) => b.disabled)).toBe(false);
+  });
+
+  it("keep the whole explanation of Background on hover", () => {
+    show(state([{ type: "ui/open" }]));
+    expect(button("Background").title).toContain("Your mouse and keyboard pause it only during a step that takes them over.");
+  });
+});
+
+describe("a dry run's result", () => {
+  const dry: OverlayInput[] = [
+    { type: "ui/open" },
+    { type: "ui/setMode", mode: "dry" },
+    { type: "ui/submit", task: "t1", text: "Export this report", at: 0 },
+    { type: "step", task: "t1", n: 1, title: "Reading the window", dry: false },
+    { type: "step", task: "t1", n: 2, title: "Clicking Export", dry: true },
+    { type: "ui/open" },
+  ];
+  const done: OverlayInput = { type: "done", task: "t1", summary: "Export is top right.", steps: 2 };
+  const labels = (): string[] => [...root.querySelectorAll(".result button")].map((b) => b.textContent || (b.getAttribute("aria-label") ?? ""));
+
+  it("offers to run it for real", () => {
+    show(state([...dry, done]));
+    expect(labels()).toEqual(["Run it for real", "Dismiss"]);
+    button("Run it for real").click();
+    expect(intents).toEqual([{ type: "runForReal" }]);
+  });
+
+  it("is not offered after a real task, a failed plan or a follow-up, whose request makes no sense alone", () => {
+    const step: OverlayInput = { type: "step", task: "t1", n: 1, title: "Clicking Export", dry: false };
+    show(state([...started, step, { type: "ui/open" }, done]));
+    expect(labels()).toEqual(["Dismiss"]);
+    show(state([...dry, { type: "failed", task: "t1", reason: "no", detail: "" }]));
+    expect(labels()).not.toContain("Run it for real");
+    const again: OverlayInput[] = [...dry, done, { type: "ui/submit", task: "t2", text: "And the next one", at: 0 }];
+    show(state([...again, { type: "step", task: "t1", n: 1, title: "Clicking Next", dry: true }, { type: "ui/open" }, done]));
+    expect(labels()).toEqual(["Dismiss"]);
+  });
+});
+
+describe("the Voice drawer", () => {
+  const part = (name: string): HTMLElement => root.querySelector(`[data-part=${name}]`) as HTMLElement;
+  const voiceOn: OverlayInput = { type: "live_voice", voice_provider: "gemini", on: true, connected: true, spent_usd: 0, reason: "" };
+  const open: OverlayInput[] = [{ type: "ui/open" }, { type: "ui/toggleDrawer", drawer: "voice" }];
+
+  it("keeps the voice choices out of the bar until its button opens it", () => {
+    show(state([{ type: "ui/open" }]));
+    expect(part("voice-drawer").hidden).toBe(true);
+    expect(button("Voice").getAttribute("aria-expanded")).toBe("false");
+    button("Voice").click();
+    expect(intents).toEqual([{ type: "toggleDrawer", drawer: "voice" }]);
+    show(state(open));
+    expect(part("voice-drawer").hidden).toBe(false);
+    expect(button("Voice").getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it.each([
+    ["the Mac's own recogniser", { available: true, onDevice: true }, "Your words appear in the box as you speak. They are turned into text on this Mac."],
+    ["another recogniser", { available: true }, "Your words appear in the box as you speak. The system's speech recognition may send your audio to its maker, such as Microsoft on Windows."],
+    ["none, with a reason", { available: false, reason: "Dictation is off in System Settings" }, "Dictation is off in System Settings"],
+    ["none", { available: false }, "Voice is not available here"],
+  ])("says where dictation is turned into text: %s", (_name, voice, words) => {
+    root = document.createElement("div");
+    show = createView(root, () => {}, () => NO_KEY_LABELS, voice, noHistory);
+    show(state(open));
+    expect(text("[data-source=local]")).toBe("Dictation");
+    expect(text("[data-part=voice-local] p")).toBe(words);
+  });
+
+  it("asks again about the screen after every session, also one that failed to start", () => {
+    for (const during of [voiceOn, { type: "ui/openingVoice", provider: "gemini" } as OverlayInput]) {
+      show(state(open));
+      (root.querySelector("[data-source=gemini]") as HTMLButtonElement).click();
+      part("cloud-screen-idle").click();
+      show(state([...open, during]));
+      expect((part("cloud-screen-idle") as HTMLInputElement).checked).toBe(true);
+      show(state(open));
+      expect((part("cloud-screen-idle") as HTMLInputElement).checked).toBe(false);
+    }
+  });
+
+  it("has no switch for dictation", () => {
+    show(state(open));
+    expect(part("voice-local").hidden).toBe(false);
+    expect(part("cloud-switch").hidden).toBe(true);
+    (root.querySelector("[data-source=qwen]") as HTMLButtonElement).click();
+    expect(part("voice-local").hidden).toBe(true);
+    expect(text("[data-part=voice-billing]")).toBe("Billed to your DashScope key. Speak over a reply to interrupt. Silent screen tasks are unavailable.");
+    expect(text("[data-part=cloud-switch]")).toBe("Turn on cloud voice");
+  });
+
+  it("shows cloud voice is on, where speech goes and a way to turn it off with the drawer closed", () => {
+    show(state([{ type: "ui/open" }, voiceOn, { type: "voice_listening" }]));
+    expect(part("voice-drawer").hidden).toBe(true);
+    expect(part("cloud-badge").hidden).toBe(false);
+    expect(text("[data-part=cloud-badge]")).toBe("Cloud voice on");
+    expect(text("[data-part=cloud-note]")).toContain("Speech goes to Gemini");
+    expect(text("[data-part=cloud-off]")).toBe("Turn off");
+    part("cloud-off").click();
+    expect(intents).toEqual([{ type: "toggleLiveVoice" }]);
+  });
+
+  it.each(["gemini", "gpt-live"] as const)("lets the person cancel while %s starts", (provider) => {
+    show(state([{ type: "ui/open" }, { type: "ui/openingVoice", provider }]));
+    expect(text("[data-part=cloud-off]")).toBe("Cancel");
+    expect(part("cloud-status").hidden).toBe(false);
+    expect(text("[data-part=cloud-note]")).toBe(`Starting cloud voice with ${provider === "gemini" ? "Gemini" : "OpenAI"}.`);
+    part("cloud-off").click();
+    expect(intents).toEqual([{ type: "toggleLiveVoice" }]);
+  });
+
+  it("shows why cloud voice went off, without a button to turn it off again", () => {
+    show(state([{ type: "ui/open" }, voiceOn, { ...voiceOn, on: false, connected: false, reason: "No key" }]));
+    expect(text("[data-part=cloud-note]")).toBe("No key");
+    expect(part("cloud-status").hidden).toBe(false);
+    show(state([{ type: "ui/open" }]));
+    expect(part("cloud-status").hidden).toBe(true);
+    expect(part("cloud-off").hidden).toBe(true);
+    expect(part("cloud-badge").hidden).toBe(true);
+  });
+
+  it("shows the provider in use, and keeps what was ticked for it while it is on", () => {
+    show(state(open));
+    show(state([...open, voiceOn]));
+    expect(root.querySelector("[data-source=gemini]")?.getAttribute("aria-pressed")).toBe("true");
+    expect(text("[data-part=cloud-switch]")).toBe("Turn off cloud voice");
+    show(state(open));
+    part("cloud-screen-task").click();
+    show(state([...open, voiceOn]));
+    expect((part("cloud-screen-task") as HTMLInputElement).checked).toBe(true);
+  });
+
+  it("offers no cloud source in Private mode and says why", () => {
+    show(state(open));
+    expect(part("voice-private").hidden).toBe(true);
+    show(state([...open, { type: "ui/setPreferences", chosen: { defaultView: "pill", sharing: { kind: "app", app: "Mail" } } }]));
+    expect(part("voice-private").hidden).toBe(false);
+    expect(text("[data-part=voice-private]")).toBe("Cloud voice is off in Private mode");
+    expect([...root.querySelectorAll<HTMLButtonElement>("[data-source]")].every((b) => b.disabled)).toBe(true);
+  });
+});
+
+describe("the History drawer", () => {
+  const NOW = new Date(2026, 9, 14, 12, 0).getTime();
+  const long = "Rename the screenshots on my Desktop by date\nand move them into a folder";
+  const entry = (over: Partial<HistoryItem>): HistoryItem => ({
+    atMs: NOW, request: long, mode: "act", outcome: "done", summary: "Renamed 14 files.", steps: 9, durationMs: 72_000, ...over,
+  });
+  const open: OverlayInput[] = [{ type: "ui/open" }, { type: "ui/toggleDrawer", drawer: "history" }];
+  const rows = (): HTMLElement[] => [...root.querySelectorAll<HTMLElement>("[data-part=history-drawer] li")];
+  const head = (row: number): HTMLButtonElement => rows()[row]?.querySelector("button") as HTMLButtonElement;
+  const opened = (): boolean[] => rows().map((_, i) => head(i).getAttribute("aria-expanded") === "true");
+  const settle = async (): Promise<void> => void (await new Promise((done) => setTimeout(done, 0)));
+  let read: ReturnType<typeof vi.fn<() => Promise<HistoryItem[]>>>;
+
+  beforeEach(() => {
+    read = vi.fn(async () => [entry({}), entry({ request: "Fill in the form", outcome: "stopped", summary: "", mode: "dry", steps: 1, durationMs: null })]);
+    show = createView(root, (intent) => intents.push(intent), () => NO_KEY_LABELS, true, read);
+  });
+
+  it("reads the finished tasks each time it opens, not while it stays open", async () => {
+    show(state([{ type: "ui/open" }]));
+    expect(read).not.toHaveBeenCalled();
+    show(state(open));
+    show(state([...open, { type: "ui/toggleMic" }]));
+    await settle();
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(rows().map((row) => row.querySelector(".past-request")?.textContent)).toEqual([long, "Fill in the form"]);
+    show(state([{ type: "ui/open" }]));
+    show(state(open));
+    await settle();
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("opens one task at a time, with its whole request, how it ended and what it took", async () => {
+    show(state(open));
+    await settle();
+    expect(opened()).toEqual([false, false]);
+    head(0).click();
+    expect(opened()).toEqual([true, false]);
+    expect(rows()[0]?.querySelector(".past-summary")?.textContent).toBe("Renamed 14 files.");
+    expect(rows()[0]?.querySelector(".past-meta")?.textContent).toBe("Act · 9 steps · 1m 12s");
+    head(1).click();
+    expect(opened()).toEqual([false, true]);
+    expect(rows()[1]?.querySelector(".past-summary")?.textContent).toBe("stopped");
+    expect(rows()[1]?.querySelector(".past-meta")?.textContent).toBe("Dry run · 1 step");
+    head(1).click();
+    expect(opened()).toEqual([false, false]);
+  });
+
+  it("puts a past request back in the box to edit, and runs nothing", async () => {
+    show(state(open));
+    await settle();
+    (root.querySelector("textarea") as HTMLTextAreaElement).value = "half typed";
+    rows()[0]?.querySelector<HTMLButtonElement>(".past-reuse")?.click();
+    expect(root.querySelector("textarea")?.value).toBe(long);
+    expect(document.activeElement).toBe(root.querySelector("textarea"));
+    expect(intents).toEqual([{ type: "reuse", text: long }]);
+  });
+
+  it("does not offer a past request while a task runs", async () => {
+    show(state([...started, ...open]));
+    await settle();
+    expect(rows()[0]?.querySelector<HTMLButtonElement>(".past-reuse")?.disabled).toBe(true);
+  });
+
+  it("says when there is nothing, and when the history cannot be read", async () => {
+    read.mockResolvedValueOnce([]);
+    show(state(open));
+    await settle();
+    expect(text("[data-part=history-drawer]")).toBe("No finished tasks yet.");
+    show(state([{ type: "ui/open" }]));
+    read.mockRejectedValueOnce(new Error("disk"));
+    show(state(open));
+    await settle();
+    expect(text("[data-part=history-drawer]")).toBe("The history could not be read: disk");
+  });
+
+  it("reads them again when a task ends while it is open, after the task was kept", async () => {
+    const order: string[] = [];
+    read.mockImplementation(async () => (order.push("read"), [entry({})]));
+    show(state([{ type: "ui/open" }, { type: "ui/submit", task: "t1", text: "One", at: 0 }, { type: "ui/open" }, { type: "ui/toggleDrawer", drawer: "history" }]));
+    await settle();
+    order.length = 0;
+    show(state([{ type: "ui/open" }, { type: "ui/submit", task: "t1", text: "One", at: 0 }, { type: "ui/open" }, { type: "ui/toggleDrawer", drawer: "history" }, { type: "done", task: "t1", summary: "Done.", steps: 1 }]));
+    order.push("kept");
+    await settle();
+    expect(order).toEqual(["kept", "read"]);
+  });
+
+  it.each(["opened", "focused"])("leaves the list alone when a task ends while a row is %s", async (how) => {
+    document.body.append(root);
+    const running: OverlayInput[] = [{ type: "ui/open" }, { type: "ui/submit", task: "t1", text: "One", at: 0 }, { type: "ui/open" }, { type: "ui/toggleDrawer", drawer: "history" }];
+    show(state(running));
+    await settle();
+    const row = rows()[0];
+    if (how === "opened") head(0).click();
+    else head(0).focus();
+    show(state([...running, { type: "done", task: "t1", summary: "Done.", steps: 1 }]));
+    await settle();
+    expect(rows()[0]).toBe(row);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it("names a mode it does not know as it was written", async () => {
+    read.mockResolvedValueOnce([entry({ mode: "watch" })]);
+    show(state(open));
+    await settle();
+    expect(root.querySelector(".past-meta")?.textContent).toBe("watch · 9 steps · 1m 12s");
+  });
+
+  it("shows a request as text, never as markup", async () => {
+    read.mockResolvedValueOnce([entry({ request: "<b>x</b>" })]);
+    show(state(open));
+    await settle();
+    expect(root.querySelector(".past-request b")).toBeNull();
+  });
+
+  it("cannot be opened over a question, nor can Voice", () => {
+    show(state([...started, { type: "ui/open" }, { type: "confirm", task: "t1", id: "c1", question: "Send?", allow: "Send" }]));
+    expect([button("History").disabled, button("Voice").disabled]).toEqual([true, true]);
   });
 });

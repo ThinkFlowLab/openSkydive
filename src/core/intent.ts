@@ -1,8 +1,17 @@
-import type { AskPart, Chosen } from "./overlayState";
+import type { AskPart, Chosen, Drawer } from "./overlayState";
 import type { OverlayMode, VoiceProvider } from "./protocol";
 
 /** The Settings panes the overlay opens. */
-export type Pane = "history" | "models" | "privacy";
+export type Pane = "models" | "privacy";
+
+/** What only the open panel offers. */
+export type PanelIntent =
+  /** Opens Voice or History inside the panel, or closes it. */
+  | { type: "toggleDrawer"; drawer: Drawer }
+  /** Puts a past request back in the box, to edit; it does not run. */
+  | { type: "reuse"; text: string }
+  /** Runs what a finished dry run planned, in Act mode. */
+  | { type: "runForReal" };
 
 /** What a person asked the overlay to do, by click or by key. */
 export type Intent =
@@ -36,4 +45,5 @@ export type Intent =
   | { type: "dismiss" }
   /** Opens the Settings window on a pane. */
   | { type: "openPane"; pane: Pane }
-  | { type: "retry" };
+  | { type: "retry" }
+  | PanelIntent;

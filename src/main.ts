@@ -4,8 +4,9 @@ import { routeRemote, type RemoteRequest } from "./core/remoteRouter";
 import { routeShortcut } from "./core/shortcutRouter";
 import type { Platform } from "./core/shortcuts";
 import { createSettingsView } from "./settings/settingsView";
-import type { Settings } from "./settings/api";
+import type { HistoryItem, Settings } from "./settings/api";
 import { tauriSettingsApi } from "./settings/tauriSettingsApi";
+import { fakeHistory } from "./transport/fakeHistory";
 import { FakeTransport } from "./transport/fakeTransport";
 import { inTauri, listenJson, tauriShell } from "./transport/tauriShell";
 import { TauriTransport } from "./transport/tauriTransport";
@@ -31,6 +32,9 @@ const newTaskId = (): string => `task-${Date.now().toString(36)}-${++taskCount}`
 
 const shortcutSource = (): Promise<ShortcutSource> =>
   inTauri() ? shellShortcuts(tauriShell) : Promise.resolve(previewShortcuts());
+
+const readHistory = async (): Promise<HistoryItem[]> =>
+  inTauri() ? ((await tauriShell.invoke("list_history")) as HistoryItem[]) : fakeHistory(Date.now());
 
 async function startBar(): Promise<void> {
   const tauri = inTauri();
@@ -65,7 +69,9 @@ async function startBar(): Promise<void> {
       get held() {
         return voice?.held ?? null;
       },
+      onDevice: speech.onDevice,
     },
+    readHistory,
   );
   const redraw = (): void => {
     if (controller !== null) show(controller.current);

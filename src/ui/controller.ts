@@ -1,17 +1,19 @@
 import {
   adoptedRequest,
   canAllow,
+  canRunForReal,
   initialState,
   isRunning,
   reduce,
   takesSteering,
+  type Chosen,
   type OverlayInput,
   type OverlayState,
   type Preferences,
 } from "../core/overlayState";
 import { OVERLAY_UI, agentMode, isVoiceEar, type AgentCommand, type OverlayMode, type VoiceOffWhy } from "../core/protocol";
 import type { AgentTransport } from "../transport/transport";
-import type { Intent, Pane } from "../core/intent";
+import type { Intent, Pane, PanelIntent } from "../core/intent";
 import { routeShortcut } from "../core/shortcutRouter";
 
 const TICK_MS = 1000;
@@ -109,17 +111,26 @@ export class Controller {
       case "guideNext":
         return this.apply({ type: "ui/guideNext" });
       case "setPreferences":
-        this.apply({ type: "ui/setPreferences", chosen: intent.chosen });
-        // Private mode: the core tells the bridge that runs now itself (`private_mode`); this asks too, when voice shows
-        // on. Not always: a line to no bridge would start one.
-        if (intent.chosen.sharing.kind !== "all") this.closeVoice("private");
-        return;
+        return this.setPreferences(intent.chosen);
       case "dismiss":
         return this.apply({ type: "ui/dismiss" });
       case "retry":
         return this.retry();
       case "openPane":
         return this.deps.openPane(intent.pane);
+      default:
+        return this.handlePanel(intent);
+    }
+  }
+
+  private handlePanel(intent: PanelIntent): void {
+    switch (intent.type) {
+      case "toggleDrawer":
+        return this.apply({ type: "ui/toggleDrawer", drawer: intent.drawer });
+      case "reuse":
+        return this.apply({ type: "ui/reuse", text: intent.text });
+      case "runForReal":
+        return this.runForReal();
     }
   }
 
@@ -279,6 +290,19 @@ export class Controller {
     this.apply({ type: "ui/dismiss" });
     this.apply({ type: "ui/open" });
     this.submit(request, false);
+  }
+
+  private setPreferences(chosen: Chosen): void {
+    this.apply({ type: "ui/setPreferences", chosen });
+    // Private mode: the core tells the bridge that runs now itself (`private_mode`); this asks too, when voice shows
+    // on. Not always: a line to no bridge would start one.
+    if (chosen.sharing.kind !== "all") this.closeVoice("private");
+  }
+
+  private runForReal(): void {
+    if (!canRunForReal(this.state)) return;
+    this.apply({ type: "ui/setMode", mode: "act" });
+    this.retry();
   }
 
   private tick(): void {

@@ -220,7 +220,7 @@ OpenAI Skydive 的信息来自 OpenAI 的[使用条件说明](https://learn.chat
 
 - **为长任务设计。** 智能体除了看截图，还会读取每个应用的无障碍树。它的运行框架是为跨多个应用的长时间工作设计的（[论文](https://arxiv.org/abs/2611.36988)）。
 - **语音或文字。** 面板条打开时直接说话，或者打字。说完一句话，任务就开始。打开可选的[云端语音](docs/live-voice.md)（macOS 和 Windows，实验功能）后，可以在任务运行时说话来修改它。
-- **[四种模式](docs/using.md#modes)。** Act 会把所操作的应用切到前台来完成任务。Background 完成任务时不把应用切到前台。Dry run 显示每一步，不点击任何东西。Guide 显示每一步，由你自己操作。
+- **[四种模式](docs/using.md#modes)。** Act 会把所操作的应用切到前台来完成任务。Background 完成任务时不把应用切到前台。Dry run 显示每一步，不点击任何东西，完成后可以选择真正执行。Guide 显示每一步，由你自己操作。
 - **有风险的步骤先问你。** 在发送、删除或付款前，智能体会尽量先问你，并等你回答。它会漏掉一些。如果需要严格保证，请打开 *Ask before every click or keystroke*。[“先问你”有多可靠？](docs/using.md#how-sure-is-asks-first)
 - **停止和暂停。** Esc Esc 停止任务。在 Act 模式下，动鼠标或键盘会让它暂停，除非你关掉了这个设置。智能体正在点击或打字时，短暂碰一下可能不算。如果你继续操作，它会在这一步结束时暂停。
 - **[中途改变任务](docs/using.md#change-course-mid-task)。** 在它工作时输入“不是 30，改成 20”。
@@ -228,7 +228,7 @@ OpenAI Skydive 的信息来自 OpenAI 的[使用条件说明](https://learn.chat
 - **[任意模型](docs/models.md)。** OpenRouter、Anthropic、OpenAI、Google、DeepSeek、Ollama、LM Studio，或任何兼容 OpenAI 接口的服务器。
 - **[MCP 服务器](docs/mcp.md)。** Claude Code、Codex、Cursor 和其他 MCP 客户端可以发起任务，任务会显示在浮层里。
 - **[三种外观](docs/using.md#appearance)。** 屏幕顶部的胶囊条、菜单栏弹窗，或待在角落里的吉祥物 Beebou。
-- **本地历史记录。** 完成的任务列在你的电脑上，不含截图。
+- **本地历史记录。** 完成的任务列在你的电脑上，不含截图。面板里的 **History** 显示每个任务的完整内容，也可以把它的请求放回输入框里修改。
 - **[Windows 直接输入](docs/using.md#windows-direct-input-to-controls-preview)（预览）。** 智能体可以在被其他窗口挡住的受支持控件里点击和打字。
 
 ## 即将推出
