@@ -59,6 +59,7 @@ class FakeApi implements SettingsApi {
     if (this.settings.model.provider === "demo") return { variable: null, found: true, demo: true };
     if (this.settings.model.provider === "ollama") return { variable: null, found: true };
     if (this.settings.model.provider === "openai") return { variable: "OPENAI_API_KEY", found: this.keyFound };
+    if (this.settings.model.provider === "deepseek") return { variable: "DEEPSEEK_API_KEY", found: this.keyFound };
     return { variable: "OPENROUTER_API_KEY", found: this.keyFound };
   }
   brain: BrainStatus | Error = { available: true, missing: [], capUsd: 0.5 };
@@ -274,6 +275,24 @@ describe("models", () => {
     button("Save").click();
     await flush();
     expect(api.saved.at(-1)?.model).toEqual({ provider: "anthropic", model: "claude-sonnet-5-5" });
+  });
+
+  it("lists DeepSeek and saves its model", async () => {
+    api.keyFound = false;
+    await open("models");
+    expect(text()).toContain("deepseek");
+    change(byLabel("Model"), "deepseek/deepseek-chat");
+    button("Save").click();
+    await flush();
+    expect(api.saved.at(-1)?.model).toEqual({ provider: "deepseek", model: "deepseek-chat" });
+    expect(text()).toContain("DEEPSEEK_API_KEY is not set");
+    expect(text()).not.toContain("OPENROUTER_API_KEY");
+    change(byLabel("API key"), "placeholder");
+    button("Save key").click();
+    await flush();
+    expect(api.storedKeys).toEqual([["DEEPSEEK_API_KEY", "placeholder"]]);
+    expect(text()).toContain("DEEPSEEK_API_KEY is set");
+    expect(text()).not.toContain("OPENROUTER_API_KEY");
   });
 
   it("refuses an unknown provider and says why", async () => {

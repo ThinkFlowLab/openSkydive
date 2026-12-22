@@ -252,6 +252,18 @@ describe("welcome", () => {
     expect(root.textContent).toContain("openrouter.ai/keys");
   });
 
+  it.each([
+    ["ANTHROPIC_API_KEY", "Paste your Anthropic key", "console.anthropic.com"],
+    ["DEEPSEEK_API_KEY", "Paste your DeepSeek key", "platform.deepseek.com/api_keys"],
+    ["OPENSKYDIVE_API_KEY", "Paste your API key", "your provider"],
+  ])("names the provider of %s and where to get its key", async (variable, heading, where) => {
+    api.granted = { ...ALL };
+    api.key = { variable, found: false };
+    await start();
+    expect(title()).toBe(heading);
+    expect(root.textContent).toContain(`Get one at ${where}.`);
+  });
+
   it("shows the shortcut that opens the bar, and closes on Start", async () => {
     api.granted = { ...ALL };
     api.key.found = true;

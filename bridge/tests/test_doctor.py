@@ -339,6 +339,17 @@ def test_a_ping_asks_the_chosen_model_for_a_short_answer_with_the_key() -> None:
     assert body["model"] == "a/b" and body["max_tokens"] <= 32
 
 
+def test_deepseek_ping_uses_the_builtin_endpoint_and_selected_model() -> None:
+    sent, send = answers(ANSWER)
+    env = {"OPENSKYDIVE_PROVIDER": "deepseek", "OPENSKYDIVE_MODEL": "deepseek-chat", "DEEPSEEK_API_KEY": "placeholder"}
+    assert probe(True, env, READY, send).ping == Ping(ok=True, reason="")
+    [request] = sent
+    assert request.full_url == "https://api.deepseek.com/chat/completions"
+    assert request.get_header("Authorization") == "Bearer placeholder"
+    assert isinstance(request.data, bytes)
+    assert json.loads(request.data)["model"] == "deepseek-chat"
+
+
 def test_a_local_model_is_pinged_without_a_key() -> None:
     sent, send = answers(ANSWER)
     probe(True, {"OPENSKYDIVE_PROVIDER": "ollama", "OPENSKYDIVE_MODEL": "llama3"}, READY, send)

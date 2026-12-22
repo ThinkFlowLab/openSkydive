@@ -1,5 +1,5 @@
 import { historyMeta } from "../core/format";
-import { DEMO_MODEL, formatModelRef, isDemoModel, parseModelRef } from "../core/modelRef";
+import { DEMO_MODEL, formatModelRef, isDemoModel, parseModelRef, PROVIDERS } from "../core/modelRef";
 import { ACTIONS, findClashes, isGlobal, keysLabel, keysOf, type Action, type Bindings, type Platform } from "../core/shortcuts";
 import { el } from "../ui/dom";
 import { VOICE_UNAVAILABLE } from "../ui/voice";
@@ -379,7 +379,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       await refreshKey();
       into.append(
         field("Model", input, "provider/model, for example openrouter/anthropic/claude-haiku-5.5 or ollama/qwen3-vl"),
-        el("p", { class: "hint" }, ["Providers: openrouter, anthropic, openai, google, ollama, lmstudio, custom, demo."]),
+        el("p", { class: "hint" }, [`Providers: ${PROVIDERS.join(", ")}.`]),
         submit,
         hint,
         credentials,
