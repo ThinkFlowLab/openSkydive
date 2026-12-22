@@ -91,6 +91,9 @@ To change the logo or the menu bar glyph, edit `brand/app-icon.svg` or `brand/tr
 The README says what openSkydive is, how to start it and what a person must know before running it. Settings,
 steps and limits go into a guide in [`docs/`](docs/README.md). A new guide gets a line in that index.
 
+`README.zh-CN.md` is a translation of `README.md`, with the same sections in the same order. Change both in the same pull
+request. The guides are in English only.
+
 | Area | Start here |
 | --- | --- |
 | The bar, screen ink, the mascot, voice | `src/ui/`: `view.ts`, `inkView.ts`, `mascotView.ts`, `voice.ts` |
