@@ -15,6 +15,8 @@ _SAVE_BUTTON = re.compile(r'\b(\d{1,8}) (?:button|按钮) (?:保存|另存为|sa
 _SAVE = re.compile(r'^(?:button|按钮|menu item) (?:保存|另存为|save(?: as)?)(?:$|[, …])', re.I | re.M)
 _EDIT = re.compile(r'替换|改为|修改|填写|填入|输入|\b(?:edit|replace|fill|type)\b', re.I)
 _CALC = re.compile(r'(?<![.\d])(\d{1,10}|当前(?:显示的)?(?:数字|数值|结果))\s*(加|减|乘以|[+×*-])\s*(\d{1,10})(?![.\d])')
+_DIGIT = re.compile(r'\b(\d{1,8}) (?:button|按钮) ([0-9])(?=\s|,|$)')
+_DIGIT_TITLE = re.compile(r'(?:点击|按下|click|press)\s*(?:数字键?|digit|button)?\s*[“"]?([0-9])[”"]?\s*(?:按钮)?[.。]?', re.I)
 _DISPLAY = re.compile(r'^[+~]?\s*\d+ text ([-+×*0-9,]+)\s*$', re.M)
 _OP = {"加": "+", "减": "-", "乘以": "×", "*": "×"}
 
@@ -41,6 +43,7 @@ class TaskOutcome:
                        or bool(re.search("计算器|切换到|改成|改为|设为", request)))
         calculations = _CALC.findall(request) if "计算器" in request else []
         self.calc = calculations[0] if len(calculations) == 1 else None
+        self.digits: dict[str, str] = {}
         self.start = None
         self.chinese = bool(re.search(r'[一-龥]', request))
 
@@ -54,6 +57,7 @@ class TaskOutcome:
             if "Tree:" not in part:
                 continue
             if "Tree: full" in part:
+                self.digits.clear()
                 self.boxes.clear()
                 self.save_ids.clear()
             if self.edit_only:
@@ -64,6 +68,7 @@ class TaskOutcome:
                         self.saw_field = True
                         self.targets[name] = self.literal[1] == value
             if self.calc and re.search(r'App: "(?:计算器|Calculator)"', part):
+                self.digits.update(_DIGIT.findall(part))
                 self._calculator(part)
             for number, mark, name in _BOX.findall(part):
                 label = name.strip()
@@ -110,8 +115,28 @@ class TaskOutcome:
         answer = {"+": a + b, "-": a - b, "×": a * b}[op]
         self.targets["calculation"] = values[-2:] == [left + op + right, str(answer)]
 
-    def refusal(self, code: str, labels: str) -> str | None:
-        if not (self.edit_only or self.boxes) or len(code) > 16000:
+    def _wrong_digit(self, calls, title: str) -> str | None:
+        """Reject a contradictory literal calculator target. Never rewrite a click or run it here."""
+        if not self.calc or not self.digits or len(self.digits) > 20:
+            return None
+        left, _, right = self.calc
+        expected = (left if left.isdigit() else "") + right
+        named = _DIGIT_TITLE.fullmatch(title.strip()) if len(calls) == 1 else None
+        for call in calls:
+            target = call.func.value
+            if not (isinstance(target, ast.Call) and isinstance(target.func, ast.Attribute)
+                    and target.func.attr == "element" and target.args and isinstance(target.args[0], ast.Constant)):
+                continue
+            number = str(target.args[0].value)
+            digit = self.digits.get(number)
+            if digit and (digit not in expected or (named and named[1] != digit)):
+                choices = ", ".join(f"{n}={v}" for n, v in self.digits.items() if v in expected)
+                return (f"Not run: element {number} is digit {digit}, inconsistent with the requested input. "
+                        f"Last observed IDs and digits: {choices}. Read the current tree before retrying.")
+        return None
+
+    def refusal(self, code: str, labels: str, title: str = "") -> str | None:
+        if not (self.edit_only or self.boxes or self.digits) or len(code) > 16000:
             return None
         if not re.search(r'\.(?:click|perform_action|press_key)\s*\(', code):
             return None
@@ -120,11 +145,11 @@ class TaskOutcome:
         except (SyntaxError, ValueError, RecursionError):
             return None
         hits_save = any(n in self.save_ids for n in re.findall(r'\.element\(\s*(\d{1,8})\s*[,)]', code))
-        for call in ast.walk(tree):
-            if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Attribute):
-                continue
-            if call.func.attr not in ("click", "perform_action", "press_key"):
-                continue
+        calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)
+                 and isinstance(node.func, ast.Attribute) and node.func.attr in ("click", "perform_action", "press_key")]
+        if reason := self._wrong_digit(calls, title):
+            return reason
+        for call in calls:
             if self.edit_only and (hits_save or _SAVE.search(labels) or re.search(
                     r'''\.element\(\s*['"](?:保存|save)['"]|(?:cmd|command|ctrl|control)\+s\b''', code, re.I)):
                 self.blocked_save = True

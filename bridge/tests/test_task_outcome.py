@@ -114,3 +114,25 @@ async def test_literal_field_before_save():
     command = "将说明改为纯英文 Night Train（保留空格），点击保存"
     assert (await replay(command, form))[0] == "failed"
     assert (await replay(command, form.replace("旧值", "Night Train")))[0] == "done"
+
+
+def test_wrong_digit_is_rejected_before_the_batch_can_act():
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    check = TaskOutcome("用计算器把当前显示的数字乘以 3，按等号后告诉我结果。")
+    check.saw(CALC + "4 text 47\n17 button 1 | 18 button 2 | 19 button 3 | 20 button 加")
+    code = "app.element(12).click()\napp.element(18).click()\napp.element(24).click()"
+    assert "19" in check.refusal(code, "")
+    assert check.refusal(code.replace("(18)", "(19)"), "") is None
+    check.saw(CALC + "4 text 47\n18 button 3 | 19 button 4")
+    assert check.refusal(code, "") is None
+
+
+def test_digit_check_uses_title_only_for_a_single_click():
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    check = TaskOutcome(ADD)
+    check.saw(CALC + "4 text 0\n9 button 7 | 13 button 4 | 19 button 3")
+    assert check.refusal("app.element(13).click()", "", "点击数字3")
+    assert not check.refusal("app.element(19).click()", "", "点击数字3")
+    assert not check.refusal("app.element(13).click()", "", "输入第二项")

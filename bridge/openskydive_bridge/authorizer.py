@@ -468,7 +468,7 @@ class Authorizer:
                 case Decision.REFUSE:
                     return NOT_RUN[self._gate.mode]
             return None
-        if self.outcome and (why := self.outcome.refusal(code, self._labels.of(code))):
+        if self.outcome and (why := self.outcome.refusal(code, self._labels.of(code), title)):
             return why
         if self.save and (why := self.save.refusal(code)):
             return why
