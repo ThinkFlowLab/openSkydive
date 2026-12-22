@@ -579,6 +579,15 @@ class AreaClicker:
         why = watch.why()
         return ("user_input", why) if why is not None else None
 
+    async def _found(self, looked: Look, area, target, block: Block, cycle: dict, source: FrameSource | None):
+        """Where to click: the one block of the agreed kind, in milliseconds, else what the model points at in about 300.
+        After a click that changed nothing the model decides. So it does on the driver's picture while a stream is open:
+        a click then follows the stream's frames."""
+        clear = cycle.get("reacted") is not False and (source is None or looked.source == "frames")
+        spot = only(looked.image, area, block, looked.lines) if clear else None
+        cycle["found_by"] = "model" if spot is None else "colour"
+        return await self._point(looked, area, target, cycle) if spot is None else spot.middle
+
     async def _clicks(self, app, target, area, asked: Look, block: Block, words, agreement, seconds, most,
                       click_code, record, watch: AreaInput, holds: int) -> Done:
         clicks, ended, detail = 0, "", ""
@@ -789,12 +798,7 @@ class AreaClicker:
                     ended, detail = stop
                     break
                 stage("checked")
-                # Milliseconds, against about 300 for the model. After a click that changed nothing the model decides.
-                # So it does on the driver's picture while a stream is open: a click then follows the stream's frames.
-                clear = cycle.get("reacted") is not False and (source is None or looked.source == "frames")
-                spot = only(looked.image, area, block, looked.lines) if clear else None
-                cycle["found_by"] = "model" if spot is None else "colour"
-                found = await self._point(looked, area, target, cycle) if spot is None else spot.middle
+                found = await self._found(looked, area, target, block, cycle, source)
                 stage("model")
                 hit = miss = None
                 if isinstance(found, tuple) and isinstance(found[0], str):

@@ -709,14 +709,21 @@ class SessionBrain:
                 owed = await asyncio.shield(self._turn())  # stopped half-way, it would leave an activity open
         async with asyncio.timeout(timeout):
             if not self._noting and not self._asked_again:
-                await self._session.wait(lambda: owed.started or owed.over.is_set() or self._gone(), SILENT_S)
-                if not owed.started and not owed.over.is_set() and not self._gone():
-                    self._asked_again = True
-                    log.info("The model sent nothing for %.1f s: asked again", SILENT_S)
-                    owed.end_early()
+                await self._end_if_silent(owed)
             await owed.over.wait()
         self._linked()
         return owed
+
+    async def _end_if_silent(self, owed: _Owed) -> None:
+        """A turn that the model has sent nothing for after a while ends, to be asked again."""
+        def answered() -> bool:
+            return owed.started or owed.over.is_set() or self._gone()
+
+        await self._session.wait(answered, SILENT_S)
+        if not answered():
+            self._asked_again = True
+            log.info("The model sent nothing for %.1f s: asked again", SILENT_S)
+            owed.end_early()
 
     async def _turn(self) -> _Owed | None:
         link = self._linked()

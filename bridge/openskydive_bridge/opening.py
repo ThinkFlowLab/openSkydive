@@ -145,16 +145,20 @@ class Opening:
         """The messages with the app's own calls as text. ``over``: as if the end of the sentence had been decided on."""
         out: list = []
         for message in messages:
-            call_id = getattr(message, "tool_call_id", None)
-            if call_id in self._again:
-                _add(out, READ_AGAIN.format(text=message.content))
-            elif call_id in self._made:
-                look = self._made[call_id]
-                text = str(message.content)
-                _add(out, text if look is None else look.says(text, look.shown or (over and look.ran and not look.closed)))
-            elif not any(call.id in self._made or call.id in self._again for call in getattr(message, "tool_calls", None) or ()):
+            if self._is_own(getattr(message, "tool_call_id", None)):
+                _add(out, self._said(message.tool_call_id, str(message.content), over))
+            elif not any(self._is_own(call.id) for call in getattr(message, "tool_calls", None) or ()):
                 out.append(message)
         return out
+
+    def _is_own(self, call_id: str | None) -> bool:
+        return call_id in self._made or call_id in self._again
+
+    def _said(self, call_id: str, text: str, over: bool) -> str:
+        if call_id in self._again:
+            return READ_AGAIN.format(text=text)
+        look = self._made[call_id]
+        return text if look is None else look.says(text, look.shown or (over and look.ran and not look.closed))
 
     def _decide(self, messages: list) -> None:
         """Shows the text once the person has finished, unless the model went on without: its own reads are newer then."""

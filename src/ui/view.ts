@@ -794,7 +794,6 @@ class Panel {
   private readonly hinted: [HTMLElement, keyof KeyLabels][] = [];
   private readonly input: HTMLTextAreaElement;
   private readonly mic: HTMLButtonElement;
-  private readonly sound: HTMLButtonElement;
   private readonly badge = cloudBadge();
   private readonly sound: HTMLButtonElement;
   private readonly historyButton: HTMLButtonElement;
@@ -874,8 +873,6 @@ class Panel {
       this.hinted.push([button, spec.key]);
       return button;
     };
-    this.sound = el("button", { type: "button", class: "btn icon sound", "data-part": "voice-sound" }, [icon("sound"), icon("muted")]);
-    this.sound.addEventListener("click", () => emit({ type: "toggleVoiceSound" }));
     this.historyButton = headButton({ label: "History", intent: { type: "toggleDrawer", drawer: "history" }, key: "history" });
     this.sound = el("button", { type: "button", class: "btn icon sound", "data-part": "voice-sound" }, [icon("sound"), icon("muted")]);
     this.sound.addEventListener("click", () => emit({ type: "toggleVoiceSound" }));
