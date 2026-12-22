@@ -174,3 +174,14 @@ async def test_the_picture_rail_keeps_the_newest_picture_and_changes_nothing():
     assert Image.open(io.BytesIO(latest.take())).size == (480, 360)
     await rail.after_invoke(_ctx(context))
     assert latest.take() is None
+
+
+async def test_a_plan_s_result_passes_the_hints_without_an_error():
+    rail = HintRail(toolkit=SimpleNamespace())
+
+    async def nothing(ctx):
+        pass
+
+    rail._hints = SimpleNamespace(after_tool_call=nothing)
+    await rail.after_tool_call(SimpleNamespace(inputs=SimpleNamespace(
+        tool_name="run_plan", tool_msg=ToolMessage(content="1. Press 7 -> ok", tool_call_id="p"))))

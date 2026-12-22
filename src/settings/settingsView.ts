@@ -4,9 +4,10 @@ import { ACTIONS, findClashes, isGlobal, keysLabel, keysOf, type Action, type Bi
 import { el } from "../ui/dom";
 import { VOICE_UNAVAILABLE } from "../ui/voice";
 import type { View } from "../core/overlayState";
-import type { Appearance, BrainStatus, HistoryItem, Settings, SettingsApi, TaskModel, UpdateStatus } from "./api";
+import type { Appearance, HistoryItem, Settings, SettingsApi, UpdateStatus } from "./api";
 import { createModelPicker, whileLocked } from "./modelPicker";
 import { notesPane } from "./notesPane";
+import { configuredName, createTaskModes } from "./taskModes";
 
 export interface SettingsView {
   /** Settings another window saved: later changes here are made on top of them. */
@@ -196,8 +197,10 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
   /** Removes the page's own message: the model form keeps its own. */
   const clearAlert = (page: HTMLElement): void => page.querySelector(":scope > [role=alert]")?.remove();
 
-  /** Shows on the open Models page whether Demo is on. */
-  let syncDemo = (): void => {};
+  /** Shows on the open Models page the mode and model in use, and whether Demo is on. */
+  let syncModels = (): void => {};
+  /** Looks again, on the open Models page, which modes can be picked: a key may have been saved elsewhere. */
+  let refreshModes = async (): Promise<void> => {};
 
   const save = async (next: Settings, where: HTMLElement): Promise<boolean> => {
     clearAlert(where);
@@ -281,56 +284,20 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     return row;
   };
 
-  /**
-   * Which model decides desktop tasks. The Qwen brain is greyed out in Private mode and without its DashScope
-   * variables; the core refuses it there too. A change applies from the next task: a running task keeps its model.
-   */
-  const taskModelRows = async (into: HTMLElement): Promise<HTMLElement[]> => {
-    let brain: BrainStatus;
-    try {
-      brain = await api.brainStatus();
-    } catch (error) {
-      brain = { available: false, missing: [], capUsd: 0 };
-      into.append(alert(`Qwen Omni: not checked (${messageOf(error)})`));
-    }
-    const cap = `$${brain.capUsd.toFixed(2)}`;
-    const needs = brain.missing.length > 0 ? brain.missing.join(", ") : "the DashScope variables";
-    const why = settings.privateMode
-      ? "Off in Private mode: your model above runs every task."
-      : brain.available
-        ? `Sends your request, the window text and screenshots of the apps it works in to your Alibaba Cloud Model Studio workspace, billed to your DashScope key. Stops spending at ${cap} until the agent restarts.`
-        : `Needs ${needs} set in your shell.`;
-    const options: [TaskModel, string, string, boolean][] = [
-      ["configured", "Your model", "The model above decides each step.", true],
-      ["qwen-omni", "Qwen Omni (realtime)", why, brain.available && !settings.privateMode],
-    ];
-    const rows = options.map(([value, label, hint, enabled]) => {
-      const input = el("input", { type: "radio", name: "taskModel", value });
-      input.checked = (settings.privateMode ? "configured" : settings.taskModel) === value;
-      input.disabled = !enabled;
-      input.addEventListener("change", async () => {
-        if (!input.checked || (await save({ ...settings, taskModel: value }, into))) return;
-        // Refused by the core: show the model that is still in effect, not an unsaved pick.
-        for (const other of into.querySelectorAll<HTMLInputElement>("input[name=taskModel]")) {
-          other.checked = other.value === (settings.privateMode ? "configured" : settings.taskModel);
-        }
-      });
-      const row = field(label, input, hint);
-      row.setAttribute("data-part", `task-model-${value}`);
-      return row;
-    });
-    return [
-      el("h3", {}, ["Desktop task model"]),
-      ...rows,
-      el("p", { class: "hint" }, ["A change applies from the next task. The panel shows which model a task uses."]),
-    ];
-  };
-
   const panes: Record<Pane, (into: HTMLElement) => Promise<void>> = {
     async models(into) {
       const demoOn = el("p", { class: "ok" }, ["Demo is on. Save a model to turn it off."]);
       const demo = el("button", { type: "button", class: "btn" }, ["Use Demo"]);
-      syncDemo = () => {
+      const modes = await createTaskModes({
+        api,
+        settings: () => settings,
+        pick: (taskModel) => save({ ...settings, taskModel }, into),
+      });
+      refreshModes = () => modes.refresh();
+      const heading = el("h3");
+      syncModels = () => {
+        modes.sync();
+        heading.textContent = configuredName(settings.model);
         demoOn.hidden = !isDemoModel(settings.model);
         demo.disabled = isDemoModel(settings.model);
       };
@@ -338,12 +305,15 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       const picker = createModelPicker(
         {
           keyStatus: (provider) => api.keyStatus(provider),
-          storeKey: (variable, key) => api.storeKey(variable, key),
+          storeKey: async (variable, key) => {
+            await api.storeKey(variable, key);
+            await modes.refresh();
+          },
           saveModel: async (change) => {
             const next = { ...settings, ...change };
             await api.save(next);
             settings = next;
-            syncDemo();
+            syncModels();
             clearAlert(into);
           },
         },
@@ -360,8 +330,10 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       demo.addEventListener("click", async () => {
         if (await whileLocked(demo, () => save({ ...settings, model: DEMO_MODEL }, into))) await show("models");
       });
-      syncDemo();
+      syncModels();
       into.append(
+        modes.node,
+        heading,
         demoOn,
         picker,
         saved,
@@ -369,7 +341,6 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           "Demo plays a scripted task so you can see openSkydive work with no key. No model runs, nothing is sent over the network, and nothing is clicked or typed.",
         ]),
       );
-      into.append(...(await taskModelRows(into)));
       into.append(el("h3", {}, ["Fast local model"]), localModelLine());
     },
     async appearance(into) {
@@ -527,7 +498,8 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
   await render();
   const update = (next: Settings): void => {
     settings = next;
-    syncDemo();
+    syncModels();
+    if (pane === "models") void refreshModes();
   };
 
   return { show, update };

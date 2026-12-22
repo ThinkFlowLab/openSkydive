@@ -41,7 +41,7 @@ on Windows.
 3. Set the desktop task model in **Settings → Models**:
    - pick **OpenRouter** and enter `qwen/qwen4-35b-a3b` (Qwen qwen4-35b-a3b, what we tested) or `anthropic/claude-haiku-5.5`;
    - paste the OpenRouter key in **API key** and choose **Save**;
-   - leave **Desktop task model** on **Your model**.
+   - leave **How tasks run** on **Cloud model** (**Your model** for a local or custom server).
 4. Check that **Settings → Privacy and safety → Approve confirmations by voice** is on (the default).
    Say “confirm”, “yes” or “确认” to approve a step, or “no” or “不要” to decline. “Okay” and “好的” leave
    the card open. In a shared space, turn voice approvals off to require a click. Voice cannot identify speakers.
@@ -232,8 +232,11 @@ answers without a gap can still confuse playback.
    app again.
 3. **Choose the desktop task model** in **Settings → Models**, as in the [quick start](../README.md#run-your-first-desktop-task).
    It is separate from the ear: the ear hears you, and the desktop task model does the work. Under
-   **Desktop task model**, **Your model** (the default) uses the model you entered; **Qwen Omni (realtime)** is an
-   opt-in alternative that needs the DashScope variables above.
+   **How tasks run**, **Cloud model** (the default; **Your model** for a local or custom server) uses the model you
+   entered. **Streaming** (experimental) uses one Gemini Live session to hear you and to act: it is faster, but it may
+   get steps wrong, or say that a step is done when it is not. It is not available on Linux yet. It needs a Gemini API key, and shares one session with your voice only when the ear is **Gemini**.
+   **Qwen Omni (realtime)**, under **Another realtime model**, needs the DashScope variables above. A change applies
+   from the next task, and turns Cloud voice off: turn it on again in the panel.
 4. **Choose the mode** in the panel: **Act** (⌘1 / Ctrl+1) or **Background** (⌘2 / Ctrl+2). In Act, the app a task
    works in comes to the front, and touching the mouse or keyboard pauses the task: say "继续" or press ⌘P. In Background, the app stays
    where it is and your mouse and keyboard don't pause it, except during a step that takes them over (asked
@@ -289,11 +292,12 @@ desktop agent still uses its own model and sharing settings.
   The key is read only when a connection opens, goes only into the request header, and is scrubbed from
   everything the bridge sends or logs.
 - The `live` extra: `pip install -e "bridge[live]"` (`websockets`).
-- Gemini speaks when it asks which one you meant, when a step needs your OK, and when a task ends with a result. GPT Realtime
-  speaks only to ask which one you meant. To small talk, and next to their calls, they say nothing you hear; the run log
-  keeps only how long that was.
-- **The speaker button** by the panel's status mutes spoken replies at once, also during a reply. Cloud voice still hears you,
-  and everything it would say is on screen. A step that needs your OK still asks on screen. The button keeps its setting.
+- Gemini speaks when it asks you something back (which one you meant, or, with one session for the voice and the actions, whether it heard a number right), when a step needs
+  your OK, and when a task ends with a result. GPT Realtime speaks only to ask which one you meant. To
+  small talk, and next to their calls, they say nothing you hear; the run log keeps only how long that was.
+- **The speaker button** by the panel's status mutes spoken replies at once, also during a reply. Cloud voice still hears you.
+  Everything it would say is on screen. With one session, a number that was heard only once is then shown as "Heard: 1500" and the task goes
+  on without a question. A step that needs your OK still asks on screen. The button keeps its setting.
 - GPT Realtime (`voice_provider` `openai`): `OPENAI_API_KEY` in the bridge's environment, the same `live` extra.
   It uses `gpt-realtime-2.1` on OpenAI's Realtime WebSocket with `gpt-4o-mini-transcribe` (GPT-Live-1.2 itself is
   only on the WebRTC session API, refused on the WebSocket: the preview below). Speech goes up at 24 kHz, upsampled

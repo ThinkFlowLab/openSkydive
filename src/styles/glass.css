@@ -477,6 +477,20 @@ body {
 .shortcut-row .btn { margin-top: 0; justify-self: start; min-width: 96px; }
 .shortcut-row .hint { grid-column: 2 / -1; }
 .pane .btn.link { border-color: transparent; background: none; color: #1f6feb; min-width: 0; }
+.mode-row { padding: 10px 0; border-bottom: 1px solid #e3e5ea; font-size: 13px; }
+.mode-row label { display: flex; align-items: center; gap: 10px; }
+.mode-row input[type="radio"] { flex: none; width: 14px; height: 14px; margin: 0; }
+.mode-row input:disabled ~ .mode-name { color: #6b7080; }
+.mode-name { font-weight: 600; }
+.mode-tag { font-size: 11px; padding: 1px 7px; border-radius: 8px; background: #fff3d6; color: #8a5d00; }
+.mode-row .hint { display: block; margin: 3px 0 0 24px; line-height: 1.5; }
+.mode-key { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0 0 24px; }
+.mode-key[hidden] { display: none; }
+.mode-key input { flex: 1; min-width: 160px; font: inherit; padding: 6px 9px; border: 1px solid #cfd3da; border-radius: 7px; background: #fff; color: #1c1e24; }
+.pane .mode-key .btn { margin-top: 0; }
+.mode-key .alert { flex-basis: 100%; margin: 0; }
+.mode-key .alert:empty, .pane section > p:empty { display: none; }
+.mode-other { padding: 10px 0 0; }
 .alert { color: #b42318; font-weight: 500; }
 .ok { color: #1a7f37; }
 .warn { color: #9a6700; }

@@ -6,15 +6,18 @@ import type { VoiceSource } from "../ui/voiceChecklist";
 /** Where the bar opens: the top of the screen, or under the tray icon. */
 export type Appearance = "pill" | "popover";
 
-/** The model that decides desktop tasks: the configured `model`, or the Qwen Omni realtime brain in its seat. */
-export type TaskModel = "configured" | "qwen-omni";
+/** A realtime model that can take the configured model's seat; `gemini-live` is "Streaming" in the window. */
+export type BrainId = "qwen-omni" | "gemini-live";
+
+/** What decides desktop tasks: the configured `model`, or a realtime model. */
+export type TaskModel = "configured" | BrainId;
 
 /** Mirrors `Settings` in src-tauri/src/settings.rs. */
 export interface Settings {
   model: ModelRef;
   /** The Custom provider's server; `null` until one is entered. Kept while another provider is in use. */
   customAddress: string | null;
-  /** Off ("configured") until picked here; the core refuses it in Private mode and without DashScope variables. */
+  /** Off ("configured") until picked here; the core refuses a realtime model in Private mode and without its key. */
   taskModel: TaskModel;
   appearance: Appearance;
   showMascot: boolean;
@@ -63,11 +66,11 @@ export interface KeyStatus {
   addressFound: boolean;
 }
 
-/** Whether the Qwen brain can be picked (`brain_status`, src-tauri/src/brain.rs): variable names only, never a value. */
+/** Whether a realtime model can be picked (`brain_status`, src-tauri/src/brain.rs): variable names only, never a value. */
 export interface BrainStatus {
   available: boolean;
   missing: string[];
-  /** What the brain may spend before it stops, in dollars, until the agent restarts. */
+  /** What it may spend before it stops, in dollars, until the agent restarts. */
   capUsd: number;
 }
 
@@ -109,7 +112,7 @@ export interface SettingsApi extends NotesApi {
   history(): Promise<HistoryItem[]>;
   clearHistory(): Promise<void>;
   keyStatus(provider: string): Promise<KeyStatus>;
-  brainStatus(): Promise<BrainStatus>;
+  brainStatus(): Promise<Record<BrainId, BrainStatus>>;
   /** Keeps the key in the system keychain. It is never written to a file. */
   storeKey(variable: string, key: string): Promise<void>;
   updateStatus(): Promise<UpdateStatus>;

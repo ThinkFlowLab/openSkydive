@@ -558,6 +558,14 @@ describe("the model label", () => {
     expect(label()?.title).toContain("qwen3.8-omni-flash-realtime");
   });
 
+  it("names Streaming, and any other realtime model by its own name, never as Qwen Omni", () => {
+    show(state([...started, { type: "task_model", task: "t1", model: "gemini-4-live", brain: true }, { type: "ui/open" }]));
+    expect(label()?.textContent).toBe("Streaming · Gemini Live");
+    expect(label()?.title).toContain("gemini-4-live");
+    show(state([...started, { type: "task_model", task: "t1", model: "qwen4", brain: true }, { type: "ui/open" }]));
+    expect(label()?.textContent).toBe("qwen4");
+  });
+
   it("names the configured model by its own name, with provider and maker on hover", () => {
     show(state([...started, { type: "task_model", task: "t1", model: "openrouter/anthropic/claude-haiku-5.5", brain: false }, { type: "ui/open" }]));
     expect(label()?.textContent).toBe("claude-haiku-5.5");

@@ -33,7 +33,7 @@ from .textedit_save import TextEditSave
 from .run import CALL_ENDED, Run, sends_input
 
 FRONT_WITHIN_S = 0.3  # the most that a task waits for the name of the app in front
-BRAIN_PRIVATE = "Private mode is on, so the Qwen brain stopped. Run the task again: your own model runs it."
+BRAIN_PRIVATE = "Private mode is on, so the realtime model stopped. Run the task again: your own model runs it."
 
 log = logging.getLogger(__name__)
 
@@ -128,7 +128,7 @@ class Session:
     ):
         self._agent = agent
         self._task_model = task_model
-        self._brain_stopped = False  # Private mode came on while this bridge's agent is the Qwen brain
+        self._brain_stopped = False  # Private mode came on while this bridge's agent is a realtime brain
         self._scope = scope
         self._app_is_gone = False
         self._on_app_gone = on_app_gone
@@ -423,7 +423,7 @@ class Session:
 
     async def _private_mode(self, command: Command) -> None:
         """The app's core says Private mode was chosen or left while this bridge runs: cloud voice goes off at once,
-        and so does the Qwen brain. Its run ends now with why, and this bridge asks it nothing more (the core starts
+        and so does a realtime brain. Its run ends now with why, and this bridge asks it nothing more (the core starts
         another bridge, without the brain, for the next task)."""
         self._private = command.on
         if command.on and self.live is not None and self.live.on:

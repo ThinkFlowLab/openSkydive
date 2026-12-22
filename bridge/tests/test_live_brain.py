@@ -3,12 +3,19 @@ import asyncio
 import base64
 import json
 import struct
+from pathlib import Path
 
 import pytest
 from openskydive_bridge.code_loop import clicks_repeatedly
 
 from openskydive_bridge import live_brain, live_qwen
+from openskydive_bridge.authorizer import INTERRUPTED
+from openskydive_bridge.confirmation import STEERED_NOTE
 from openskydive_bridge.id_ledger import RENUMBERED_SAID, STALE_IDS
+from openskydive_bridge.openjiuwen_shapes import AgentFailed
+from openskydive_bridge.scope import OneApp
+
+from .driver_fixtures import CALCULATOR
 
 SYSTEM = {"role": "system", "content": "You are the jiuwen agent (a long prompt the brain does not send)."}
 TOOLS = [{"type": "function", "function": {"name": n, "description": "", "parameters": {"type": "object"}}}
@@ -22,12 +29,18 @@ def png(w, h):
     return base64.b64encode(raw + b"\x00" * 32).decode()
 
 
+def earlier(pic):
+    """The window before a click changed it: a picture of the same size with other content."""
+    return base64.b64encode(base64.b64decode(pic) + b"\x01").decode()
+
+
 def act(i, name, **args):
     return {"id": f"c{i}", "name": name, "args": args}
 
 
 class FakeWire:
     opened: list["FakeWire"] = []
+    model, reopen_at, pictures_at = "a-live-model", live_brain.QwenWire.reopen_at, live_brain.QwenWire.pictures_at
 
     def __init__(self, replies):
         self.replies = replies
@@ -48,7 +61,7 @@ class FakeWire:
     async def picture(self, b64):
         self.sent.append(("picture", b64))
 
-    async def reply(self, region, timeout):
+    async def reply(self, timeout):
         self.sent.append(("reply",))
         item = self.replies.pop(0)
         if isinstance(item, live_brain.Reply):
@@ -89,7 +102,7 @@ def test_the_model_gets_the_brains_own_prompt_and_actions_not_the_agents():
     wire = FakeWire.opened[0]
     assert wire.instructions == live_brain.BRAIN_PROMPT and "jiuwen" not in wire.instructions
     assert [t["name"] for t in wire.tools] == ["apps", "look", "open", "click", "type", "key", "drag", "scroll", "wait",
-                                                "steps", "finish"]
+                                                "steps", "press", "finish"]
     assert sent() == [("text", "Add 2 and 3"), ("reply",)]
     assert reply.calls == [{"id": "c1", "name": "computer_use",
                             "args": {"title": "List the running apps", "code": "print(computer.list_apps())"}}]
@@ -291,18 +304,18 @@ def test_a_rewritten_history_reopens_from_a_record_with_the_last_picture():
 
 
 def test_a_grown_context_or_too_many_pictures_reopens():
-    b = brain([live_brain.Reply(calls=[act(1, "apps")], input_tokens=live_brain.REOPEN_AT + 1),
+    b = brain([live_brain.Reply(calls=[act(1, "apps")], input_tokens=live_brain.QwenWire.reopen_at + 1),
                live_brain.Reply(text="Done: listed apps"), [act(2, "apps")]])
     history = [SYSTEM, {"role": "user", "content": "Task"}]
     ask(b, history)
     ask(b, history + result("c1", "apps"))
     assert len(FakeWire.opened) == 2
     replies = [[act(i, "look", app=1)] for i in range(1, 9)]
-    replies.insert(live_brain.PICTURES_AT + 1, live_brain.Reply(text="note"))
+    replies.insert(live_brain.QwenWire.pictures_at + 1, live_brain.Reply(text="note"))
     b = brain(replies)
     history = [SYSTEM, {"role": "user", "content": "Task"}]
     ask(b, history)
-    for i in range(1, live_brain.PICTURES_AT + 2):
+    for i in range(1, live_brain.QwenWire.pictures_at + 2):
         history += result(f"c{i}", "w", png(10, 10))
         ask(b, history)
     assert len(FakeWire.opened) == 2
@@ -324,9 +337,11 @@ def test_the_log_has_no_text(tmp_path):
 
 
 def test_choice_and_relay_address_are_checked():
-    assert live_brain.chosen({"OPENSKYDIVE_BRAIN": "qwen-omni"}) and not live_brain.chosen({})
-    with pytest.raises(ValueError):
-        live_brain.chosen({"OPENSKYDIVE_BRAIN": "gemini-live"})
+    assert live_brain.chosen({}) is None and live_brain.model_name({}) is None
+    assert live_brain.chosen({"OPENSKYDIVE_BRAIN": " Qwen-Omni "}) == live_brain.QWEN_OMNI
+    assert live_brain.chosen({"OPENSKYDIVE_BRAIN": "gemini-live"}) == live_brain.GEMINI_LIVE
+    with pytest.raises(ValueError, match="'gemini' is not a brain: set it to 'qwen-omni' or 'gemini-live' or 'qwen4-local', or leave it"):
+        live_brain.chosen({"OPENSKYDIVE_BRAIN": "gemini"})
     assert live_qwen.address({"OPENSKYDIVE_QWEN_URL": "ws://127.0.0.1:18521/api-ws/v1/realtime?model=m"})
     with pytest.raises(ValueError):
         live_qwen.address({"OPENSKYDIVE_QWEN_URL": "wss://example.com/api-ws/v1/realtime?model=m"})
@@ -399,7 +414,7 @@ def test_a_record_shows_the_models_own_points_not_the_pixels_they_became():
 
 def test_before_reopening_the_model_writes_a_note_that_the_new_connection_gets():
     pic = png(10, 10)
-    b = brain([live_brain.Reply(calls=[act(1, "look", app=1)], input_tokens=live_brain.REOPEN_AT + 1),
+    b = brain([live_brain.Reply(calls=[act(1, "look", app=1)], input_tokens=live_brain.QwenWire.reopen_at + 1),
                live_brain.Reply(text="Ticked rows 1-6; rows below remain."), [act(2, "apps")]])
     history = [SYSTEM, {"role": "user", "content": preamble_act() + "Tick the unread rows"}]
     ask(b, history)
@@ -419,7 +434,7 @@ def test_a_reopened_connection_gets_the_stored_numbered_tree():
     unchanged = 'Action [dispatched]: #1 Window 0 / Element 38 / click.\nWindow 0: "Calculator"\nTree: unchanged'
     b = brain([[act(1, "look", app=1)],
                live_brain.Reply(calls=[act(2, "click", app=1, title="2", element=38)],
-                                input_tokens=live_brain.REOPEN_AT + 1),
+                                input_tokens=live_brain.QwenWire.reopen_at + 1),
                live_brain.Reply(text="Pressed 2."), [act(3, "click", app=1, title="3", element=44)],
                [act(4, "click", app=1, title="2", element=38)]])
     history = [SYSTEM, {"role": "user", "content": "23"}]
@@ -591,7 +606,7 @@ def test_several_actions_in_one_reply_run_as_one_call_with_their_titles_and_one_
                [act(5, "finish", answer="12")]])
     history = [SYSTEM, {"role": "user", "content": "Type 12"}]
     ask(b, history)
-    history += result("c1", "w", pic)
+    history += result("c1", "w", earlier(pic))
     calls = ask(b, history).calls
     assert calls == [{"id": "c2~g", "name": "computer_use", "args": {
         "title": "Press 1; Press 2; Press =",
@@ -731,7 +746,7 @@ def test_a_steps_call_is_one_call_answered_once_with_a_line_per_action():
                [act(3, "finish", answer="12")]])
     history = [SYSTEM, {"role": "user", "content": "Type 12"}]
     ask(b, history)
-    history += result("c1", "w", pic)
+    history += result("c1", "w", earlier(pic))
     call = ask(b, history).calls[0]
     assert call["id"] == "c2~1~g" and call["args"]["title"] == "Press 1; Press 2; Press ="
     history += result(call["id"], DONE, pic)
@@ -739,7 +754,7 @@ def test_a_steps_call_is_one_call_answered_once_with_a_line_per_action():
     outs = [x for x in sent() if x[0] == "output"]
     assert outs == [("output", "c1", "w"), ("output", "c2", "1. Press 1: done.\n2. Press 2: done.\n3. Press =: "
                                             + live_brain.slim(DONE))]
-    assert sent().count(("picture", pic)) == 2
+    assert [v[1] for v in sent() if v[0] == "picture"] == [earlier(pic), pic]
 
 
 def test_a_steps_call_stops_at_enter_and_at_a_failure_and_says_which_did_not_run():
@@ -777,7 +792,7 @@ def test_an_archive_after_picking_rows_before_any_scroll_is_sent_back_once():
     ask(b, history)
     history += result("c1", "w", pic)
     ask(b, history)
-    history += result("c2~1~g", DONE, pic)
+    history += result("c2~1~g", DONE + "\n1 scroll area", pic)
     assert ask(b, history).calls[0]["id"] == "c4"
     assert ("output", "c3", live_brain.NOT_SCROLLED) in sent()
 
@@ -818,11 +833,11 @@ def test_a_connection_the_server_closes_or_a_reply_that_never_came_is_opened_aga
     b = brain([[act(1, "look", app=1)], failure, [act(2, "apps")]])
     real = FakeWire.reply
 
-    async def reply(self, region, timeout):
+    async def reply(self, timeout):
         if self.replies and isinstance(self.replies[0], Exception):
             self.sent.append(("reply",))
             raise self.replies.pop(0)
-        return await real(self, region, timeout)
+        return await real(self, timeout)
 
     FakeWire.reply = reply
     try:
@@ -1066,10 +1081,10 @@ def test_a_second_timeout_in_a_row_is_not_tried_a_third_time():
     b = brain([[act(1, "look", app=1)], TimeoutError(), TimeoutError(), [act(2, "apps")]])
     real = FakeWire.reply
 
-    async def reply(self, region, timeout):
+    async def reply(self, timeout):
         if self.replies and isinstance(self.replies[0], Exception):
             raise self.replies.pop(0)
-        return await real(self, region, timeout)
+        return await real(self, timeout)
 
     FakeWire.reply = reply
     try:
@@ -1097,7 +1112,7 @@ def test_the_same_element_clicked_again_starts_the_next_call():
         history += result(call["id"], DONE, pic)
     assert [c.count("app.element(9).click()") for c in codes] == [1, 1, 1]
     # Each call before the next click on that element reads the window, so its label is checked fresh.
-    assert all(c.endswith('app.read(view="both", window=0)') for c in codes)
+    assert all(c.endswith('app.read(view="tree", window=0)') for c in codes[:-1])
     assert all(not clicks_repeatedly(c) for c in codes)
     assert "app.element(3).click()" in codes[1] and b.calls == 2
     assert ask(b, history).text == "ok"
@@ -1179,7 +1194,7 @@ def test_a_second_click_on_one_element_reads_first_in_a_group_that_is_not_fused(
         codes.append(call["args"]["code"])
         history += result(call_id, DONE, pic)
     assert all(c.count("app.element(9).click()") == 1 for c in codes)
-    assert codes[0].endswith('app.read(view="both", window=0)')
+    assert codes[0].endswith('app.read(view="tree", window=0)')
     assert not clicks_repeatedly(codes[0] + "\n" + codes[1].split("\n", 1)[1])
 
 
@@ -1219,7 +1234,7 @@ def test_a_repeat_as_the_groups_last_action_is_cut_too(twice):
         codes.append(call["args"]["code"])
         history += result(call["id"], DONE, pic)
     assert not any(clicks_repeatedly(c) for c in codes)
-    assert all(c.endswith('app.read(view="both", window=0)') for c in codes)
+    assert all(c.endswith('app.read(view="tree", window=0)') for c in codes[:-1])
 
 
 def test_typed_text_that_looks_like_a_read_is_not_taken_for_one():
@@ -1231,7 +1246,7 @@ def test_typed_text_that_looks_like_a_read_is_not_taken_for_one():
     ask(b, history)
     history += result("c1", "w", pic)
     call = ask(b, history).calls[0]
-    assert call["args"]["code"].endswith('app.read(view="both", window=0)')
+    assert call["args"]["code"].endswith('app.read(view="tree", window=0)')
 
 
 # ---- point clicks: on the grid, and in the run's log --------------------------------------------------------------
@@ -1275,7 +1290,7 @@ def test_a_point_actions_numbers_go_to_the_run_log():
     b.mark = lambda event, **fields: marks.append((event, fields))
     history = [SYSTEM, {"role": "user", "content": "7"}]
     ask(b, history)
-    history += result("c1", "Window 0", pic)
+    history += result("c1", "Window 0", earlier(pic))
     ask(b, history)
     history += result("c2", DONE, pic)
     assert ask(b, history).text == "no"
@@ -1328,3 +1343,328 @@ def test_when_looks_keep_failing_the_brain_stops_relooking_and_the_model_hears_t
     assert ("output", "c3", STALE_IDS) in every_sent() and "c5" in ran
 
 
+
+
+# ---- which brain, and the wire it is given ------------------------------------------------------------------------
+GEMINI = {"OPENSKYDIVE_BRAIN": "gemini-live"}
+
+
+def test_an_unpriced_region_is_refused_when_the_brain_is_made_and_one_wire_serves_each_connection():
+    with pytest.raises(ValueError, match="^Set DASHSCOPE_REGION to a priced region$"):
+        live_brain.wires({**ENV, "DASHSCOPE_REGION": "mars"}, None)
+    with pytest.raises(ValueError, match="workspace ID"):
+        live_brain.wires({**ENV, "DASHSCOPE_WORKSPACE_ID": ""}, None)
+    wire = live_brain.wires(ENV, None)()
+    assert (wire.model, wire.reopen_at, wire.pictures_at) == (live_qwen.MODEL, 24000, 6)
+
+
+def test_the_qwen_wire_prices_a_reply_by_its_region():
+    usage = {"input_tokens": 1000, "output_tokens": 10, "input_tokens_details": {"audio_tokens": 0},
+             "output_tokens_details": {"audio_tokens": 0}}
+
+    class Socket:
+        async def send(self, text):
+            assert json.loads(text) == {"type": "response.create"}
+
+        async def recv(self):
+            return json.dumps({"type": "response.done", "response": {"usage": usage}})
+
+    wire = live_brain.QwenWire({**ENV, "DASHSCOPE_REGION": "ap-southeast-1"})
+    wire.ws = Socket()
+    reply = asyncio.run(wire.reply(5))
+    assert reply.usd == live_qwen.price(usage, "ap-southeast-1") != live_qwen.price(usage, "cn-beijing")
+    assert reply.input_tokens == 1000
+
+
+def test_the_gemini_brain_uses_the_session_it_is_given_and_says_what_to_do_without_one():
+    session = object()
+    assert live_brain.wires(GEMINI, lambda: session)() is session
+    with pytest.raises(AgentFailed, match="Streaming needs a Gemini API key. Add it in Settings"):
+        live_brain.wires(GEMINI, None)
+
+
+def test_the_wires_own_limits_decide_when_a_new_connection_starts():
+    class Small(FakeWire):
+        reopen_at = 500  # below the 1000 tokens each FakeWire reply reports
+
+    replies = [[act(1, "apps")], live_brain.Reply(text="note"), [act(2, "apps")]]
+    FakeWire.opened = []
+    b = live_brain.LiveBrain(GEMINI, wire=lambda: Small(replies), start=False)
+    history = [SYSTEM, {"role": "user", "content": "Go"}]
+    ask(b, history)
+    ask(b, history + result("c1", "[app=1 'A' (running) · 1 window 'A']"))
+    assert len(FakeWire.opened) == 2 and b.model == "a-live-model"
+
+
+def test_a_wire_that_costs_nothing_never_reaches_the_cap():
+    replies = [live_brain.Reply(calls=[act(i, "apps")]) for i in range(1, 4)]
+    b = brain(replies)
+    history = [SYSTEM, {"role": "user", "content": "Go"}]
+    for i in range(1, 4):
+        assert ask(b, history).calls[0]["id"] == f"c{i}"
+        history += result(f"c{i}", "[app=1 'A' (running) · 1 window 'A']")
+    assert b.spent == 0.0
+
+
+def gemini(replies, start=False):
+    FakeWire.opened = []
+    return live_brain.LiveBrain(GEMINI, wire=lambda: FakeWire(replies), start=start)
+
+
+# ---- a scope that shares only some apps ---------------------------------------------------------------------------
+SCOPE = OneApp("Calculator")
+
+
+def in_scope(replies, request="Add 5 and 6", steps=20):
+    """The brain as the agent runs it in a scope: calls that the scope refuses return its words."""
+    b = gemini(replies, start=True)
+    history = [SYSTEM, {"role": "user", "content": SCOPE.instructions(preamble_act() + request)}]
+    codes = []
+    for _ in range(steps):
+        reply = ask(b, history)
+        if not reply.calls:
+            return b, history, codes, reply
+        call = reply.calls[0]
+        code = call["args"]["code"]
+        refusal = SCOPE.refusal(code)
+        codes.append((code, refusal))
+        history += result(call["id"], refusal or DONE + "\nWindow 0\nTree: full\n3 button 5",
+                          None if refusal else png(100 + len(codes), 100))
+    raise AssertionError("the task did not end")
+
+
+def test_in_a_scope_the_model_opens_the_app_by_name_and_every_call_after_the_refused_list_runs():
+    b, _, codes, reply = in_scope([
+        [act(1, "open", app_name="Calculator", title="Open Calculator")],
+        [act(2, "click", app=1, title="Press 5", element=3), act(3, "click", app=1, title="Press +", element=4)],
+        [act(4, "click", app=1, title="Press 6", at=[500, 500]), act(5, "click", app=1, title="Press =", at=[10, 10])],
+        [act(6, "type", app="Calculator", title="Type", text="import time\ntime.sleep(1)\nx", element=3, enter=True)],
+        [act(7, "key", app=1, title="Clear", key="Escape")],
+        [act(8, "drag", app=1, title="Drag", **{"from": [0, 0], "to": [10, 10]})],
+        [act(9, "scroll", app=1, title="Down", direction="down")],
+        [act(10, "click", app=1, title="Select", element=3, double=True), act(11, "wait", app=1, seconds=0.5)],
+        [act(12, "look", app=1)], [act(13, "finish", answer="11")], [act(14, "finish", answer="11")]])
+    assert reply.text == "11"
+    assert codes[0] == ("print(computer.list_apps())", SCOPE.refusal("print(computer.list_apps())"))
+    assert codes[1][0] == 'app = computer.app("Calculator")\napp.read(view="both", full=True)'
+    assert codes[2][0] == ('app = computer.app("Calculator")\napp.element(3).click()\napp.element(4).click()\n'
+                           'app.read(view="both", window=0)')
+    assert [refusal for _, refusal in codes[1:]] == [None] * (len(codes) - 1)
+    # Two points of a picture are two calls: no sleep may stand between them.
+    assert [c.count("app.point(") for c, _ in codes[3:5]] == [1, 1]
+    assert json.dumps("import time\ntime.sleep(1)\nx") in codes[5][0]
+
+
+def test_the_model_is_told_the_scopes_rule_and_to_name_an_app_and_gets_its_number():
+    b, _, _, _ = in_scope([[act(1, "open", app_name="Calculator", title="Open Calculator")],
+                           [act(2, "finish", answer="ok")]])
+    first, told = sent()[0][1], sent()[1][1]
+    assert first == SCOPE.instructions("Add 5 and 6")  # the scope's words stay, those for a code-writing model go
+    assert told.startswith(live_brain.GIVEN["apps"]) and told.endswith(live_brain.NO_LIST)
+    assert next(s[2] for s in sent() if s[:2] == ("output", "c1")).startswith("This is app 1 (Calculator).\n")
+
+
+def test_in_a_scope_apps_and_a_number_never_given_are_answered_without_a_call():
+    b = gemini([[act(1, "apps")], [act(2, "look", app=4)], [act(3, "look", app=0)]], start=True)
+    history = [SYSTEM, {"role": "user", "content": SCOPE.instructions("Go")}]
+    first = ask(b, history).calls[0]
+    history += result(first["id"], SCOPE.refusal(first["args"]["code"]))
+    with pytest.raises(live_brain.GaveUp):  # the same refusal three times
+        ask(b, history)
+    assert [s for s in sent() if s[0] == "output"] == [("output", f"c{i}", live_brain.NO_LIST) for i in (1, 2)]
+
+
+def test_after_a_reset_in_a_scope_the_app_is_looked_at_without_asking_for_the_list_again():
+    b = gemini([[act(1, "open", app_name="Calculator", title="Open Calculator")],
+               [act(2, "click", app=1, title="Press 5", element=3)], [act(3, "finish", answer="ok")]], start=True)
+    history = [SYSTEM, {"role": "user", "content": SCOPE.instructions("Go")}]
+    first = ask(b, history).calls[0]
+    history += result(first["id"], SCOPE.refusal(first["args"]["code"]))
+    ask(b, history)
+    history += result("c1", "Window 0\nTree: full\n3 button 5", png(10, 10))
+    ask(b, history)
+    history += result("c2", STALE_IDS)
+    look = ask(b, history).calls[0]
+    assert look["args"]["code"] == 'app = computer.app("Calculator")\napp.read(view="both", full=True)'
+    history += result(look["id"], "Window 0\nTree: full\n5 button 5", png(10, 11))
+    assert ask(b, history).text == "ok"
+    assert any(s[0] == "text" and s[1].startswith(live_brain.RENUMBERED) for s in sent())
+
+
+def test_a_new_connection_in_a_scope_is_told_the_numbers_given_so_far():
+    b, history, _, _ = in_scope([[act(1, "open", app_name="Calculator", title="Open Calculator")],
+                                 [act(2, "finish", answer="ok")], [act(3, "look", app=1)]])
+    asyncio.run(b.close())
+    code = ask(b, history + [{"role": "assistant", "content": "ok"}, {"role": "user", "content": "Again"}]).calls[0]
+    assert 'computer.app("Calculator")' in code["args"]["code"]
+    assert sent(1)[0][1].endswith(live_brain.NO_LIST + "\nThis is app 1 (Calculator).")
+
+
+@pytest.mark.parametrize("why", [STEERED_NOTE, INTERRUPTED])
+def test_a_list_that_a_new_instruction_or_a_pause_cut_is_no_scope(why):
+    b = gemini([[act(1, "look", app=2)]], start=True)
+    history = [SYSTEM, {"role": "user", "content": "Go"}]
+    first = ask(b, history).calls[0]
+    assert "computer.app(2)" in ask(b, history + result(first["id"], why)).calls[0]["args"]["code"]
+
+
+def test_in_a_scope_the_brain_waits_itself_before_the_code_reads(monkeypatch):
+    slept = []
+
+    async def sleep(seconds):
+        slept.append(seconds)
+
+    monkeypatch.setattr(live_brain.asyncio, "sleep", sleep)
+    _, _, codes, _ = in_scope([[act(1, "open", app_name="Calculator", title="Open Calculator")],
+                               [act(2, "wait", app=1, seconds=3)],
+                               [act(3, "click", app=1, title="Press 5", element=3), act(4, "wait", app=1, seconds=2)],
+                               [act(5, "finish", answer="ok")]])
+    assert slept == [3.0, 2.0]
+    assert codes[2][0] == codes[4][0] == 'app = computer.app("Calculator")\napp.read(view="both", window=0)'
+
+
+@pytest.mark.parametrize("answer", ["129312 plus 1231 results in 130,543.",
+                                    "It equals one hundred thirty thousand, five hundred forty-three."])
+def test_a_number_the_window_does_not_show_is_sent_back_once(answer):
+    b = gemini([[act(1, "click", app=1, element=3, title="Equals")], [act(2, "finish", answer=answer)],
+                [act(3, "finish", answer="It shows 194,442.")]])
+    history = [SYSTEM, {"role": "user", "content": "Add 129312 and 1231"}]
+    ask(b, history)
+    reply = ask(b, history + result("c1", "Window 0\nTree: full\n1 text \"194\u202f442\"\n2 text \"129\u202f312 + 1\u202f231\""))
+    assert ("output", "c2", live_brain.UNSEEN.format(numbers="130543", shown="194442, 129312, 1231")) in sent() and reply.text == "It shows 194,442."
+
+
+@pytest.mark.parametrize("answer", ["The sum is 130,543.", "The sum is one hundred thirty thousand five hundred forty three",
+                                    "Done: 2 of 12 rows", "Done"])
+def test_an_answer_with_what_the_window_shows_ends_the_task_at_once(answer):
+    b = gemini([[act(1, "click", app=1, element=3, title="Equals")], [act(2, "finish", answer=answer)]])
+    history = [SYSTEM, {"role": "user", "content": "Add 129312 and 1231"}]
+    ask(b, history)
+    assert ask(b, history + result("c1", "Window 0\nTree: full\n1 text \"130\u202f543\"")).text == answer
+
+
+def test_a_result_that_is_never_shown_is_sent_back_three_times_at_most():
+    """Live, 2026-12-22: sent back once, the model claimed the right sum over a wrong display in 4 of 4."""
+    claim = "The sum is 130543"
+    b = gemini([[act(1, "click", app=1, element=3, title="Equals")], *[[act(n, "finish", answer=claim)] for n in range(2, 6)]])
+    history = [SYSTEM, {"role": "user", "content": "Add 129312 and 1231"}]
+    ask(b, history)
+    assert ask(b, history + result("c1", "Window 0\nTree: full\n1 image")).text == claim
+    back = live_brain.UNSEEN.format(numbers="130543", shown="no such number")
+    assert [s[1] for s in sent() if s[0] == "output" and s[2] == back] == ["c2", "c3", "c4"]
+
+
+KEYPAD = "Window 0\nTree: full\n10 button 7 | 11 button 8\n17 button 1 | 18 button 2\n20 button Add\nElements [button]: 30 Clear | 31 OK | 32 OK"
+
+
+def clicked(title, **where):
+    b = gemini([[act(1, "look", app=1)], [act(2, "click", app=1, title=title, **where)]])
+    history = [SYSTEM, {"role": "user", "content": "Add"}]
+    ask(b, history)
+    return ask(b, history + result("c1", KEYPAD, png(1000, 1000))).calls[0]["args"]["code"]
+
+
+@pytest.mark.parametrize("title, element", [("Type 1", 17), ("Click button 2", 18), ("press add", 20), ("Click Clear", 30),
+                                            ("键入7", 10)])
+def test_a_point_goes_to_the_listed_control_that_the_title_names(title, element):
+    """Live, 2026-12-22: pointed at in the picture, 1 was 7 and every sum came out wrong."""
+    code = clicked(title, at=[100, 500])
+    assert f"element({element})" in code and "point(" not in code
+
+
+@pytest.mark.parametrize("title", ["Click OK", "Pick the red dot", "Type 9", "Click"])  # two of them, not listed, no name
+def test_a_point_at_anything_else_is_clicked(title):
+    b = gemini([[act(1, "look", app=1)], [act(2, "click", app=1, title=title, at=[100, 500])]])
+    history = [SYSTEM, {"role": "user", "content": "Add"}]
+    ask(b, history)
+    reply = ask(b, history + result("c1", KEYPAD, png(1000, 1000)))
+    assert "app.point((100, 500)" in reply.calls[0]["args"]["code"]
+
+
+def test_the_check_before_the_end_is_asked_for_once_and_not_after_another_reason():
+    asked = {live_brain.CHECK_VARIABLE: "1"}
+    history = [SYSTEM, {"role": "user", "content": "Add 2 and 3"}]
+    b = brain([[act(1, "apps")], [act(2, "finish", answer="5")], [act(3, "finish", answer="5")]], **asked)
+    ask(b, history)
+    assert ask(b, history + result("c1", "apps")).text == "5" and ("output", "c2", live_brain.CHECK) in sent()
+    b = brain([[act(1, "apps")], [act(2, "finish", answer="It is wrong")], [act(3, "finish", answer="5")]], **asked)
+    ask(b, history)
+    assert ask(b, history + result("c1", "apps")).text == "5" and ("output", "c2", live_brain.OFF) in sent()
+
+
+def test_a_real_calculator_s_keys_are_found_by_name():
+    tree = live_brain.slim(CALCULATOR)
+    assert [live_brain._as_titled({"title": f"Type {key}", "at": [1, 1]}, tree)["element"] for key in "1790"] == [17, 9, 11, 22]
+    clear = {"title": "全部清除", "element": 6}
+    assert live_brain._as_titled(clear, tree) == clear  # its last sign alone, 除, is the key that divides
+    assert live_brain._as_titled({"title": "点击 乘", "element": 6}, tree)["element"] == 12
+
+
+def test_a_number_with_the_driver_s_marks_and_spaces_in_it_is_one_number():
+    assert live_brain._long_numbers("4 text \u200e129\u200e\u202f\u200e312\u200e+\u200e1\u202f231") == ["129312", "1231"]
+
+
+@pytest.mark.parametrize("title, element, hit", [("Type 7", 7, 10), ("Type 1", 18, 17), ("Type 1", 17, 17),
+                                                 ("Clear", 10, 10), ("Press Clear", 11, 11)])
+def test_a_key_is_clicked_by_the_name_in_the_title(title, element, hit):
+    """Live, 2026-12-22: "Type 9" clicked element 9, which is the key 7: the plan was right in 1 of 24 by number, in 16
+    by title. A longer name may stand on a screen twice, so its element is kept."""
+    assert f"element({hit})" in clicked(title, element=element)
+
+
+def test_an_answer_may_repeat_the_request_s_numbers_that_the_display_shows_no_more():
+    answer = "129312 plus 1231 is 130543"
+    b = gemini([[act(1, "click", app=1, element=3, title="Equals")], [act(2, "finish", answer=answer)]])
+    history = [SYSTEM, {"role": "user", "content": "ADD 1231 AND ONE HUNDRED TWENTY NINE THOUSAND THREE HUNDRED TWELVE"}]
+    ask(b, history)
+    assert ask(b, history + result("c1", "Window 0\nTree: full\n4 text \u200e130\u202f543")).text == answer
+
+
+FRONT, OTHER = ((Path(__file__).parent / "fixtures" / "driver-two-windows" / name).read_text(encoding="utf-8")
+                for name in ("front.txt", "other.txt"))  # one app's two windows, read on a Mac on 2026-12-22
+
+
+def two_windows(*replies):
+    """The brain after its look at an app with two windows, of which the driver shows window 0, and the history so far."""
+    b = gemini([[act(1, "look", app=1)], *replies])
+    history = [SYSTEM, {"role": "user", "content": "Find a train"}]
+    ask(b, history)
+    return b, history + result("c1", FRONT, png(1000, 1000))
+
+
+def test_a_point_goes_into_the_window_that_the_picture_shows():
+    """Live, 2026-12-22: the driver names the other window first, and clicks on one picture went into the other window."""
+    b, history = two_windows([act(2, "click", app=1, title="Click the page", at=[500, 500])])
+    code = ask(b, history).calls[0]["args"]["code"]
+    assert "window=0" in code and "window=1" not in code
+
+
+def test_the_model_is_told_of_the_other_window_and_stays_in_the_one_it_chooses():
+    b, history = two_windows([act(2, "look", app=1, window=1)],
+                             [act(3, "click", app=1, title="Click the page", at=[500, 500])], [act(4, "look", app=1)],
+                             [act(5, "look", app=1, window=0)])
+    chosen = ask(b, history).calls[0]["args"]["code"]
+    told = live_brain.OTHER_WINDOWS.format(shown=0, others='1 "Mock Travel"')
+    assert any(told in s[-1] for s in sent())
+    assert 'app.read(view="both", window=1, full=True)' in chosen
+    history += result("c2", OTHER, png(1000, 1000))
+    assert "window=1" in ask(b, history).calls[0]["args"]["code"]
+    history += result("c3", "Action [dispatched]\n" + OTHER, png(1000, 1000))
+    assert 'app.read(view="both", window=1, full=True)' in ask(b, history).calls[0]["args"]["code"]
+    history += result("c4", OTHER, png(1000, 1000))
+    assert 'app.read(view="both", window=0, full=True)' in ask(b, history).calls[0]["args"]["code"]
+
+
+def test_a_chosen_window_that_is_gone_is_chosen_no_more():
+    b, history = two_windows([act(2, "look", app=1, window=1)], [act(3, "look", app=1)])
+    ask(b, history)
+    history += result("c2", "ComputerUseError: window 1 is not in this app")
+    assert 'app.read(view="both", full=True)' in ask(b, history).calls[0]["args"]["code"]
+
+
+def test_an_app_with_one_window_gets_no_word_about_others():
+    b = gemini([[act(1, "look", app=1)], [act(2, "look", app=1)]])
+    history = [SYSTEM, {"role": "user", "content": "Read"}]
+    ask(b, history)
+    ask(b, history + result("c1", CALCULATOR, png(1000, 1000)))
+    assert not any("Other windows" in s[-1] for s in sent())

@@ -198,7 +198,7 @@ larger than in the app so it stays readable.
 ### Run your first desktop task
 
 1. **Choose a [model](docs/models.md) first**, in the setup window or in **Settings → Models**. Pick your provider and
-   enter the ID of a model you can access. Leave **Desktop task model** on **Your model** if shown.
+   enter the ID of a model you can access. Leave **How tasks run** on **Cloud model** if shown.
 2. **Add the provider's key.** If the page says the key is set, leave **API key** blank. Otherwise paste the key
    there. Ollama and LM Studio need no key. Choose **Save** (**Save and continue** during setup).
 3. **On macOS**, open **Permissions and key…** from the menu bar after leaving Demo. Enable **Accessibility**
@@ -337,7 +337,8 @@ Its harness is described in [Towards Hyper Agents for Long-Horizon Computer Use]
 ## What leaves your computer
 
 - **Your model provider** gets your task, and the screenshots and accessibility text of the apps the agent works
-  in. With Ollama or LM Studio, model calls stay on your computer.
+  in. With Ollama or LM Studio, model calls stay on your computer. With **Streaming** picked in Settings, Google gets these
+  instead.
 - **Voice** is turned into text on your Mac on macOS. On Windows, the speech recognition may send your audio to
   Microsoft.
 - **Cloud voice** is off by default. It sends your speech to the provider you choose: Google, OpenAI,

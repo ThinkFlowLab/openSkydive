@@ -43,9 +43,10 @@ def overlay_reply(ev: dict, task: str, events: list[dict]) -> dict | None:
     """What the overlay sends back for a voice event; a question is answered no, since no sentence needs one."""
     match ev:
         case {"type": "voice_request", "submit": True, "text": str(text)} if text.strip() and not running(events):
+            early = {"early": True} if ev.get("early") is True else {}
             if asked(events):
-                return {"type": "follow_up", "task": task, "text": text.strip(), "ui": UI}
-            return {"type": "start", "task": task, "text": text.strip(), "mode": "act", "ui": UI}
+                return {"type": "follow_up", "task": task, "text": text.strip(), "ui": UI, **early}
+            return {"type": "start", "task": task, "text": text.strip(), "mode": "act", "ui": UI, **early}
         case {"type": "voice_steer", "task": str(steered), "text": str(text)}:
             return {"type": "follow_up", "task": steered, "text": text, "steer": True, "ui": UI}
         case {"type": "confirm", "id": str(question)}:
@@ -147,7 +148,7 @@ def listen(bridge: VoiceBridge, task: Sentence, tag: str, pcm: bytes, events: li
         if reply is not None:
             bridge.send(reply)
             if ev["type"] == "voice_request":
-                events.append({"t": time.time(), "ev": {"type": ASKED}})
+                events.append({"t": time.time(), "ev": {"type": ASKED, "early": "early" in reply}})
         if touched(events):
             break
     speaking.join()
@@ -221,12 +222,32 @@ def test_page(task: Sentence, browser: Path | None) -> Iterator[DryPage | None]:
             page.close()
 
 
+def without_dropped(events: list[dict]) -> list[dict]:
+    """The events without the requests that began on a sentence's first words and were stopped before the whole of it was
+    passed on: the voice model decided that they were no requests."""
+    kinds = [str(e["ev"].get("type")) for e in events]
+    dropped: set[int] = set()
+    for start, event in enumerate(events):
+        if kinds[start] != ASKED or not event["ev"].get("early"):
+            continue
+        end = next((n for n in range(start + 1, len(events)) if kinds[n] in ("stopped", "voice_steer", ASKED)), None)
+        if end is not None and kinds[end] == "stopped":
+            dropped.update(range(start, end + 1))
+    return [event for n, event in enumerate(events) if n not in dropped]
+
+
+def passed_on(events: list[dict]) -> tuple[str, ...]:
+    return tuple(str(e["ev"].get("text")) for e in events if e["ev"].get("type") == "voice_steer"
+                 or (e["ev"].get("type") == "voice_request" and e["ev"].get("submit") and not e["ev"].get("early")))
+
+
 def look(task: Sentence, page: DryPage | None, events: list[dict]) -> Seen:
     """The desktop at the end of a run, before its apps are closed."""
     opened = tuple(app for app in (CALCULATOR, DICTIONARY) if pids(app))
     display = (calc_display(calc_tree()) or "") if task.result and CALCULATOR in opened else ""
-    return Seen(opened=opened, display=display, page=dict(page.state) if page else {},
-                started=asked(events), ending=ending(events))
+    whole = any(e["ev"].get("type") == ASKED and not e["ev"].get("early") for e in events)
+    return Seen(opened=opened, display=display, page=dict(page.state) if page else {}, started=whole,
+                ending=ending(without_dropped(events)), passed_on=passed_on(events))
 
 
 def run_once(bridge: VoiceBridge, name: str, n: int, pcm: bytes, page: DryPage | None, out: Path) -> dict:

@@ -20,7 +20,7 @@
 //     (CoreGraphics' window list, front to back) and publishes whether any of them overlaps that area (screen
 //     points), and whether the area lies on one display. Every window counts, transparent or not, except those
 //     of the app whose bundle id --cover-own names whose title is a --cover-pass one (openSkydive's click-through
-//     overlays), and it says so when the tracked window is not on screen. Guarded by its own sequence lock;
+//     overlays), the system pointer, and the Dock's transparent backdrop away from its bar; it says so when the tracked window is not on screen. Guarded by its own sequence lock;
 //     the time is when the read began. A read that fails publishes nothing, so the reader sees the stamp age.
 //     --list-cover WINDOW --cover-area ... prints one such read with the windows that count, and exits.
 //   * On failure it prints one JSON line {"error": kind, "message": ...} on stderr and exits:
@@ -263,11 +263,44 @@ func isSystemPointer(layer: Int?, ownerIsWindowServer: Bool) -> Bool {
     return layer == kCursorLevel && ownerIsWindowServer
 }
 
-/// Whether a pid is the WindowServer process: its executable's path (the system gives the one through
-/// Versions/A), asked again after 1 s (pids are reused).
-final class WindowServerPID {
-    static let path = "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer"
-    static let paths: Set<String> = [path, URL(fileURLWithPath: path).resolvingSymlinksInPath().path]
+/// The Dock's window on macOS 27: transparent, as large as the display and always there, at the Dock's own level; only
+/// the bar in it takes clicks. It is left out where the area is clear of the bar (`dockRoom`). All must hold: the owner
+/// is the system's Dock, the layer was read and is the Dock's, and the bounds are one display's. Mission Control and
+/// Launchpad show at other levels and count, as does any window of another process.
+let kDockLevel = Int(CGWindowLevelForKey(.dockWindow))
+let kDockEdge: CGFloat = 8  // pt from a side or the bottom of the display
+let kHiddenDockEdge: CGFloat = 200  // the same where the Dock hides: it comes out over the windows, and the visible frame
+// leaves no room for it. Its largest icons, 128 pt also when magnified, and the bar around them fit in.
+func isDockBackdrop(layer: Int?, bounds: CGRect?, ownerIsDock: Bool, area: CGRect, displays: [CGRect],
+                    dockRoom: [CGRect]) -> Bool {
+    guard let layer = layer, let bounds = bounds, ownerIsDock, layer == kDockLevel, displays.contains(bounds) else {
+        return false
+    }
+    return dockRoom.contains { $0.contains(area) }
+}
+
+/// The part of each display that no Dock is or comes over, in global points: the visible frame, and at least kDockEdge
+/// from the sides and the bottom (kHiddenDockEdge with a Dock that hides).
+func dockRooms() -> [CGRect] {
+    let hides = UserDefaults(suiteName: "com.apple.dock")?.bool(forKey: "autohide") ?? true
+    let edge = hides ? kHiddenDockEdge : kDockEdge
+    let top = NSScreen.screens.first?.frame.maxY ?? 0  // AppKit counts from the bottom of the first screen
+    return NSScreen.screens.map { s in
+        let v = s.visibleFrame
+        let free = CGRect(x: v.minX, y: top - v.maxY, width: v.width, height: v.height)
+        let f = CGRect(x: s.frame.minX, y: top - s.frame.maxY, width: s.frame.width, height: s.frame.height)
+        let clear = CGRect(x: f.minX + edge, y: f.minY, width: f.width - 2 * edge, height: f.height - edge)
+        return free.intersection(clear)
+    }
+}
+
+/// Whether a pid is a system process: its executable's path (the system gives some through Versions/A), asked again
+/// after 1 s (pids are reused).
+final class SystemPID {
+    static let windowServer = "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer"
+    static let dock = "/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock"
+    private let paths: Set<String>
+    init(_ path: String) { paths = [path, URL(fileURLWithPath: path).resolvingSymlinksInPath().path] }
     private var known: [pid_t: (yes: Bool, at: UInt64)] = [:]
     func contains(_ pid: pid_t) -> Bool {
         guard pid > 0 else { return false }
@@ -275,7 +308,7 @@ final class WindowServerPID {
         if let k = known[pid], now &- k.at < OwnOverlays.keepNS { return k.yes }
         var buf = [CChar](repeating: 0, count: 4096)  // PROC_PIDPATHINFO_MAXSIZE
         let n = proc_pidpath(pid, &buf, UInt32(buf.count))
-        let yes = n > 0 && Self.paths.contains(String(cString: buf))
+        let yes = n > 0 && paths.contains(String(cString: buf))
         known[pid] = (yes, now)
         return yes
     }
@@ -313,7 +346,7 @@ func listed(_ w: [String: Any]) -> ListedWindow {
 /// What is over `area` (global points), given the windows in front of the tracked one (front to back), whether that
 /// window was on screen around the read, and the displays' bounds. Every window that overlaps the area counts,
 /// whatever its alpha or layer, and so does one whose bounds cannot be read; `passes` says which do not (openSkydive's
-/// click-through overlays and the system pointer).
+/// click-through overlays, the system pointer and the Dock's backdrop).
 func coverIn(_ windows: [ListedWindow], area: CGRect, onScreen: Bool, displays: [CGRect],
              passes: (ListedWindow) -> Bool, detail: Bool = false) -> CoverRead {
     var read = CoverRead()
@@ -339,24 +372,28 @@ func coverIn(_ windows: [ListedWindow], area: CGRect, onScreen: Bool, displays: 
 }
 
 /// The windows in front of `id` that overlap `area`, read from the system now; nil when the list cannot be read.
-func coverOf(_ id: CGWindowID, area: CGRect, own: OwnOverlays, server: WindowServerPID,
+func coverOf(_ id: CGWindowID, area: CGRect, own: OwnOverlays, server: SystemPID, dock: SystemPID,
              detail: Bool = false) -> CoverRead? {
     let before = windowBounds(id).1
     guard let list = CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow], id) as? [[String: Any]] else {
         return nil
     }
     let after = windowBounds(id).1
+    let displays = activeDisplays().map { CGDisplayBounds($0) }, rooms = dockRooms()
     return coverIn(list.map(listed), area: area, onScreen: before == kWinOnScreen && after == kWinOnScreen,
-                   displays: activeDisplays().map { CGDisplayBounds($0) },
+                   displays: displays,
                    passes: { own.contains(pid: $0.pid, name: $0.name)
-                       || isSystemPointer(layer: $0.layer, ownerIsWindowServer: server.contains($0.pid)) },
+                       || isSystemPointer(layer: $0.layer, ownerIsWindowServer: server.contains($0.pid))
+                       || isDockBackdrop(layer: $0.layer, bounds: $0.bounds, ownerIsDock: dock.contains($0.pid),
+                                         area: area, displays: displays, dockRoom: rooms) },
                    detail: detail)
 }
 
 /// --cover-test FILE: coverIn on a made-up desktop (tests). The file holds {"area": [x, y, w, h], "on_screen": bool,
 /// "displays": [[x, y, w, h]], "windows": [{"id", "pid", "bounds": [x, y, w, h] or null, "name", "own": bool,
-/// "layer": int (absent: unread; "cursor": the cursor level), "window_server": bool}]}; a window passes when it is
-/// "own" and its name is a --cover-pass title, or when it is the system pointer (isSystemPointer).
+/// "layer": int (absent: unread; "cursor": the cursor level; "dock": the Dock's), "window_server": bool, "dock": bool}],
+/// "dock_room": [[x, y, w, h]]}; a window passes when it is "own" and its name is a --cover-pass title, or when it is the
+/// system pointer (isSystemPointer) or the Dock's backdrop (isDockBackdrop).
 func coverTest(_ path: String, passes: [String]) -> Never {
     func rect(_ v: Any?) -> CGRect? {
         guard let a = v as? [Double], a.count == 4 else { return nil }
@@ -366,20 +403,26 @@ func coverTest(_ path: String, passes: [String]) -> Never {
           let doc = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
           let area = rect(doc["area"]), let ws = doc["windows"] as? [[String: Any]]
     else { fail(2, "usage", "--cover-test wants a JSON desktop") }
-    var own: Set<UInt64> = [], server: Set<UInt64> = []
+    var own: Set<UInt64> = [], server: Set<UInt64> = [], dock: Set<UInt64> = []
     let windows = ws.map { w -> ListedWindow in
         let id = UInt64(w["id"] as? Int ?? 0)
         if w["own"] as? Bool ?? false { own.insert(id) }
         if w["window_server"] as? Bool ?? false { server.insert(id) }
-        let layer = (w["layer"] as? String) == "cursor" ? kCursorLevel : w["layer"] as? Int
+        if w["dock"] as? Bool ?? false { dock.insert(id) }
+        let levels = ["cursor": kCursorLevel, "dock": kDockLevel]
+        let layer = (w["layer"] as? String).flatMap { levels[$0] } ?? w["layer"] as? Int
         return ListedWindow(id: id, pid: pid_t(w["pid"] as? Int ?? 0), bounds: rect(w["bounds"]),
                             name: w["name"] as? String ?? "", layer: layer, info: ["id": id])
     }
     let names = Set(passes)
+    let displays = (doc["displays"] as? [Any] ?? []).compactMap(rect)
+    let rooms = (doc["dock_room"] as? [Any] ?? []).compactMap(rect)
     let c = coverIn(windows, area: area, onScreen: doc["on_screen"] as? Bool ?? true,
-                    displays: (doc["displays"] as? [Any] ?? []).compactMap(rect),
+                    displays: displays,
                     passes: { own.contains($0.id) && names.contains($0.name)
-                        || isSystemPointer(layer: $0.layer, ownerIsWindowServer: server.contains($0.id)) },
+                        || isSystemPointer(layer: $0.layer, ownerIsWindowServer: server.contains($0.id))
+                        || isDockBackdrop(layer: $0.layer, bounds: $0.bounds, ownerIsDock: dock.contains($0.id),
+                                          area: area, displays: displays, dockRoom: rooms) },
                     detail: true)
     printJSON(["state": c.state, "count": c.count, "window": c.window, "pid": c.pid, "over": c.over])
 }
@@ -688,11 +731,11 @@ func trackWindow(_ id: CGWindowID, _ slot: FrameSlots) {
 /// Publish the windows over the area every 10 ms (and once now), each time read anew; a read that fails publishes
 /// nothing, so the stamp ages and the reader asks the system itself.
 func trackCover(_ id: CGWindowID, _ slot: FrameSlots, area: CGRect, own: String?, passes: [String]) {
-    let apps = OwnOverlays(own, passes: passes), server = WindowServerPID()
+    let apps = OwnOverlays(own, passes: passes), server = SystemPID(SystemPID.windowServer), dock = SystemPID(SystemPID.dock)
     let q = DispatchQueue(label: "screen-stream.cover", qos: .userInitiated)
     func read() {
         let at = nowNS()  // before the read: the answer is at least this new
-        if let c = coverOf(id, area: area, own: apps, server: server) { slot.setCover(c, atNS: at) }
+        if let c = coverOf(id, area: area, own: apps, server: server, dock: dock) { slot.setCover(c, atNS: at) }
     }
     q.sync { read() }
     let t = DispatchSource.makeTimerSource(queue: q)
@@ -923,7 +966,7 @@ if opts.listWindows {
 if let path = opts.coverTest { coverTest(path, passes: opts.coverPass) }
 if let id = opts.listCover, let area = opts.coverArea {
     guard let c = coverOf(id, area: area, own: OwnOverlays(opts.coverOwn, passes: opts.coverPass),
-                          server: WindowServerPID(), detail: true) else {
+                          server: SystemPID(SystemPID.windowServer), dock: SystemPID(SystemPID.dock), detail: true) else {
         fail(5, "system", "the window list could not be read")
     }
     printJSON(["state": c.state, "count": c.count, "window": c.window, "pid": c.pid, "over": c.over])

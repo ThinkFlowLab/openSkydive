@@ -13,6 +13,9 @@ import re
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
+from openskydive_bridge import watch_area
 from openskydive_bridge.frame_source import WindowChanged
 from openskydive_bridge.watch_area import BYPASS_LIMIT, CHECK_DEADLINE, MAX_AGE
 from openskydive_bridge.watch_click import TextFrames
@@ -20,6 +23,11 @@ from openskydive_bridge.watch_click import TextFrames
 from .test_watch_area import SIZE, Hands, Model, Stream, StreamDesk, at, board, clicked, go, loop, moving
 
 _PNG = bytes([137, 80, 78, 71, 13, 10, 26, 10])
+
+@pytest.fixture
+def model_decides(monkeypatch):
+    """The model points at every target, as it does where the colour alone does not tell."""
+    monkeypatch.setattr(watch_area, "only", lambda *args: None)
 
 
 def _capture_header(width, height):
@@ -399,7 +407,7 @@ class SlowModel(Model):
         return super().locate(image, description)
 
 
-def test_on_linux_a_stream_check_late_past_the_deadline_drops_the_stream_and_ends_it():
+def test_on_linux_a_stream_check_late_past_the_deadline_drops_the_stream_and_ends_it(model_decides):
     desk = LinuxDesk([{"lit": (2, 3)}] + moving(30, start=3), click_takes=0.02)
     stream = TitledStream(desk, [{"lit": (2, 3)}] + moving(40, start=3))
 

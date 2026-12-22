@@ -2223,7 +2223,7 @@ async def test_a_brain_that_gave_up_ends_the_task_as_failed_not_done(monkeypatch
         async def _answer(self, messages, tools, chunk):
             raise live_brain.GaveUp(live_brain.GAVE_UP)
 
-    def model(env):
+    def model(env, gemini):
         shell = Model(model_client_config=ModelClientConfig(client_provider="OpenAI", api_base="http://127.0.0.1:9/v1",
                                                             api_key="not-needed"),
                       model_config=ModelRequestConfig(model="qwen"))

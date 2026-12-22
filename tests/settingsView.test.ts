@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { defaultBindings, type Platform } from "../src/core/shortcuts";
 import { PROVIDER_LIST } from "../src/core/providers";
-import type { AppNotes, BrainStatus, HistoryItem, LocalModelStatus, Settings, SettingsApi, UpdateStatus } from "../src/settings/api";
+import type { AppNotes, BrainId, BrainStatus, HistoryItem, LocalModelStatus, Settings, SettingsApi, UpdateStatus } from "../src/settings/api";
 import { createSettingsView, type SettingsView } from "../src/settings/settingsView";
 
 const DEFAULTS: Settings = {
@@ -63,10 +63,13 @@ class FakeApi implements SettingsApi {
     const variable = PROVIDER_LIST.find((listed) => listed.id === provider)?.keyVariable ?? null;
     return { variable, found: variable === null || this.keyFound, addressFound: false };
   }
-  brain: BrainStatus | Error = { available: true, missing: [], capUsd: 0.5 };
+  brains: Record<BrainId, BrainStatus> | Error = {
+    "qwen-omni": { available: true, missing: [], capUsd: 3 },
+    "gemini-live": { available: true, missing: [], capUsd: 3 },
+  };
   async brainStatus() {
-    if (this.brain instanceof Error) throw this.brain;
-    return this.brain;
+    if (this.brains instanceof Error) throw this.brains;
+    return structuredClone(this.brains);
   }
   update: UpdateStatus = { current: "0.1.0", available: null };
   opened = 0;
@@ -442,64 +445,227 @@ describe("models", () => {
   });
 });
 
-describe("desktop task model", () => {
-  const radio = (value: string): HTMLInputElement =>
-    root.querySelector(`[data-part=task-model-${value}] input`) as HTMLInputElement;
-  const hint = (value: string): string => root.querySelector(`[data-part=task-model-${value}] .hint`)?.textContent ?? "";
+describe("how tasks run", () => {
+  const row = (value: string): HTMLElement => root.querySelector(`[data-part=task-model-${value}]`) as HTMLElement;
+  const radio = (value: string): HTMLInputElement => row(value).querySelector("input[type=radio]") as HTMLInputElement;
+  const hint = (value: string): string => row(value).querySelector(".hint")?.textContent ?? "";
+  const key = (): HTMLInputElement => row("gemini-live").querySelector("input[type=password]") as HTMLInputElement;
+  const note = (): string => root.querySelector("[data-part=task-model-note]")?.textContent ?? "";
+  const picked = (): string[] =>
+    [...root.querySelectorAll<HTMLInputElement>("input[name=taskModel]")].filter((r) => r.checked).map((r) => r.value);
+  const pick = async (value: string): Promise<void> => {
+    change(radio(value), true);
+    await flush();
+  };
+  const without = (id: BrainId, missing: string[]): void => {
+    api.brains = { ...(api.brains as Record<BrainId, BrainStatus>), [id]: { available: false, missing, capUsd: 3 } };
+  };
 
-  it("is your model by default and offers Qwen Omni with what it sends and its cap", async () => {
+  it("starts on the cloud model, above the model form, and says what Streaming sends and may spend", async () => {
     await open("models");
-    expect(radio("configured").checked).toBe(true);
-    expect(radio("qwen-omni").checked).toBe(false);
-    expect(radio("qwen-omni").disabled).toBe(false);
-    expect(hint("qwen-omni")).toContain("screenshots of the apps it works in");
-    expect(hint("qwen-omni")).toContain("Alibaba Cloud Model Studio");
-    expect(hint("qwen-omni")).toContain("$0.50");
-    expect(text()).toContain("A change applies from the next task.");
+    expect(picked()).toEqual(["configured"]);
+    expect(row("configured").textContent).toContain("Cloud model");
+    expect(hint("configured")).toContain("More reliable, slower.");
+    expect(row("gemini-live").textContent).toContain("Experimental");
+    expect(hint("gemini-live")).toContain("Faster, but it may get steps wrong.");
+    expect(hint("gemini-live")).toContain("Google gets your request, window text and screenshots.");
+    expect(hint("gemini-live")).toContain("$3.00");
+    const form = root.querySelector(".model-picker") as HTMLElement;
+    expect(row("gemini-live").compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("saves the pick, and picking your model again turns it off", async () => {
+  it("switches between all three, one at a time, and saves each pick", async () => {
     await open("models");
-    change(radio("qwen-omni"), true);
-    await flush();
-    expect(api.saved.at(-1)?.taskModel).toBe("qwen-omni");
-    change(radio("configured"), true);
-    await flush();
-    expect(api.saved.at(-1)?.taskModel).toBe("configured");
+    for (const value of ["gemini-live", "configured", "qwen-omni", "gemini-live", "qwen-omni", "configured"]) {
+      await pick(value);
+      expect(api.saved.at(-1)?.taskModel).toBe(value);
+      expect(picked()).toEqual([value]);
+      expect(root.querySelector("[data-part=task-model-saved]")?.textContent).toContain("It applies from the next task.");
+    }
+    expect(api.saved).toHaveLength(6);
   });
 
-  it("is greyed out without the DashScope variables and names them", async () => {
-    api.brain = { available: false, missing: ["DASHSCOPE_REGION", "DASHSCOPE_WORKSPACE_ID"], capUsd: 0.5 };
+  it("shows the saved pick when the page opens again, with Qwen Omni unfolded only when it is in use", async () => {
+    const folded = (): boolean => !(row("qwen-omni").closest("details") as HTMLDetailsElement).open;
+    api.settings = { ...api.settings, taskModel: "gemini-live" };
+    await open("models");
+    expect(picked()).toEqual(["gemini-live"]);
+    expect(folded()).toBe(true);
+    api.settings = { ...api.settings, taskModel: "qwen-omni" };
+    await open("models");
+    expect(picked()).toEqual(["qwen-omni"]);
+    expect(folded()).toBe(false);
+  });
+
+  it("asks for a Gemini key right there, and can be picked once it is saved", async () => {
+    without("gemini-live", ["GEMINI_API_KEY"]);
+    await open("models");
+    expect(radio("gemini-live").disabled).toBe(true);
+    expect(hint("gemini-live")).toContain("Needs a Gemini API key");
+    expect(key().closest<HTMLElement>("[data-part=task-model-key]")?.hidden).toBe(false);
+    key().value = "  fake-gemini-key ";
+    api.storeKey = async (variable, value) => {
+      api.storedKeys.push([variable, value]);
+      api.brains = { ...(api.brains as Record<BrainId, BrainStatus>), "gemini-live": { available: true, missing: [], capUsd: 3 } };
+    };
+    button("Save key").click();
+    await flush();
+    expect(api.storedKeys).toEqual([["GEMINI_API_KEY", "fake-gemini-key"]]);
+    expect(key().value).toBe("");
+    expect(key().closest<HTMLElement>("[data-part=task-model-key]")?.hidden).toBe(true);
+    // The key alone switches nothing: the person still picks, and the cloud model stays as it was.
+    expect(picked()).toEqual(["configured"]);
+    expect(api.saved).toEqual([]);
+    await pick("gemini-live");
+    expect(api.saved.at(-1)).toEqual({ ...DEFAULTS, taskModel: "gemini-live" });
+  });
+
+  it("refuses an empty key, and says when the keychain does", async () => {
+    without("gemini-live", ["GEMINI_API_KEY"]);
+    await open("models");
+    button("Save key").click();
+    await flush();
+    expect(text()).toContain("Paste your Gemini key.");
+    api.storeKey = async () => {
+      throw new Error("locked");
+    };
+    key().value = "fake-gemini-key";
+    button("Save key").click();
+    await flush();
+    expect(text()).toContain("Could not confirm that GEMINI_API_KEY was saved.");
+    expect(text()).not.toContain("Paste your Gemini key.");
+    expect(radio("gemini-live").disabled).toBe(true);
+  });
+
+  it("stores a key once, however often Save key is clicked, and can be used again after a failure", async () => {
+    without("gemini-live", ["GEMINI_API_KEY"]);
+    await open("models");
+    let fail: () => void = () => {};
+    let asked = 0;
+    api.storeKey = () => new Promise((_resolve, reject) => ((asked += 1), (fail = () => reject(new Error("locked")))));
+    key().value = "fake-gemini-key";
+    button("Save key").click();
+    button("Save key").click();
+    expect(asked).toBe(1);
+    fail();
+    await flush();
+    button("Save key").click();
+    expect(asked).toBe(2);
+  });
+
+  it("says what Qwen Omni sends and may spend, or the one variable it misses", async () => {
+    await open("models");
+    expect(hint("qwen-omni")).toContain("Alibaba Cloud Model Studio gets your request, window text and screenshots");
+    expect(hint("qwen-omni")).toContain("$3.00");
+    without("qwen-omni", ["DASHSCOPE_REGION"]);
+    await open("models");
+    expect(hint("qwen-omni")).toBe("Needs DASHSCOPE_REGION set in your shell.");
+  });
+
+  it("names the DashScope variables that Qwen Omni misses", async () => {
+    without("qwen-omni", ["DASHSCOPE_REGION", "DASHSCOPE_WORKSPACE_ID"]);
     await open("models");
     expect(radio("qwen-omni").disabled).toBe(true);
+    expect(radio("gemini-live").disabled).toBe(false);
     expect(hint("qwen-omni")).toBe("Needs DASHSCOPE_REGION, DASHSCOPE_WORKSPACE_ID set in your shell.");
   });
 
-  it("is greyed out in Private mode, where your model runs even if Qwen was picked before", async () => {
-    api.settings = { ...api.settings, privateMode: true, taskModel: "qwen-omni" };
+  it.each(["gemini-live", "qwen-omni"] as const)("runs the cloud model in Private mode, even after %s was picked", async (brain) => {
+    api.settings = { ...api.settings, privateMode: true, taskModel: brain };
+    without("gemini-live", ["GEMINI_API_KEY"]);
     await open("models");
-    expect(radio("qwen-omni").disabled).toBe(true);
-    expect(radio("qwen-omni").checked).toBe(false);
-    expect(radio("configured").checked).toBe(true);
-    expect(hint("qwen-omni")).toContain("Off in Private mode");
+    expect(picked()).toEqual(["configured"]);
+    expect(radio("gemini-live").disabled && radio("qwen-omni").disabled).toBe(true);
+    expect(hint(brain)).toContain("Off in Private mode");
+    expect(hint(brain)).toContain("comes back when you turn Private mode off");
+    expect(key().closest<HTMLElement>("[data-part=task-model-key]")?.hidden).toBe(true);
   });
 
-  it("says when the core refuses the pick", async () => {
-    api.rejectWith = "Qwen Omni is off in Private mode.";
+  it("goes back to the mode in effect when the core refuses the pick", async () => {
+    api.rejectWith = "Streaming is off in Private mode.";
     await open("models");
-    change(radio("qwen-omni"), true);
+    await pick("gemini-live");
+    expect(root.querySelector(".pane-body > [role=alert]")?.textContent).toBe("Streaming is off in Private mode.");
+    expect(picked()).toEqual(["configured"]);
+    expect(text()).not.toContain("It applies from the next task.");
+  });
+
+  it("offers neither when the check fails, and says so", async () => {
+    api.brains = new Error("no answer");
+    await open("models");
+    expect(radio("gemini-live").disabled && radio("qwen-omni").disabled).toBe(true);
+    expect(text()).toContain("Streaming and Qwen Omni: not checked (no answer)");
+    expect(key().closest<HTMLElement>("[data-part=task-model-key]")?.hidden).toBe(true);
+  });
+
+  it("says how to talk to Streaming with the voice that is set up", async () => {
+    await open("models");
+    expect(note()).toBe("");
+    for (const [voiceSource, said] of [
+      ["gemini", "turn on Cloud voice in the panel"],
+      ["dictation", "turn on Gemini"],
+      ["openai", "Your voice goes to OpenAI and your tasks to Google"],
+    ] as const) {
+      api.settings = { ...api.settings, taskModel: "gemini-live", voiceSource };
+      await open("models");
+      expect(note()).toContain(said);
+    }
+  });
+
+  it("is not offered on Linux, whose package cannot connect to it, and asks for no key there", async () => {
+    api.os = "linux";
+    without("gemini-live", ["GEMINI_API_KEY"]);
+    await open("models");
+    expect(radio("gemini-live").disabled).toBe(true);
+    expect(hint("gemini-live")).toBe("Not available on Linux yet.");
+    expect(key().closest<HTMLElement>("[data-part=task-model-key]")?.hidden).toBe(true);
+  });
+
+  it("can be picked once its key is saved in the model form or by another window", async () => {
+    const found = api.brains;
+    without("gemini-live", ["GEMINI_API_KEY"]);
+    const missing = api.brains;
+    await open("models");
+    const provider = byLabel<HTMLSelectElement>("Provider");
+    provider.value = "google";
+    provider.dispatchEvent(new Event("change", { bubbles: true }));
     await flush();
-    expect(root.querySelector(".pane-body > [role=alert]")?.textContent).toBe("Qwen Omni is off in Private mode.");
-    // Nothing was saved, so the radio goes back to the model still in effect.
-    expect(radio("qwen-omni").checked).toBe(false);
-    expect(radio("configured").checked).toBe(true);
+    byLabel<HTMLInputElement>("Model").value = "some-gemini";
+    byLabel<HTMLInputElement>("API key").value = "fake-gemini-key";
+    api.brains = found;
+    button("Save").click();
+    await flush();
+    expect(radio("gemini-live").disabled).toBe(false);
+    api.brains = missing;
+    await open("models");
+    expect(radio("gemini-live").disabled).toBe(true);
+    api.brains = found;
+    view.update({ ...api.settings, voiceSource: "gemini" });
+    await flush();
+    expect(radio("gemini-live").disabled).toBe(false);
   });
 
-  it("is greyed out when the check fails, and says so", async () => {
-    api.brain = new Error("no answer");
+  it("follows what another window saves", async () => {
+    const view = await createSettingsView(root, api, "models", true);
+    view.update({ ...api.settings, taskModel: "gemini-live" });
+    expect(picked()).toEqual(["gemini-live"]);
+    view.update({ ...api.settings, taskModel: "gemini-live", privateMode: true });
+    expect(picked()).toEqual(["configured"]);
+  });
+
+  it("calls a model that may run on this computer yours, also after the form saves another provider", async () => {
+    api.settings = { ...api.settings, model: { provider: "ollama", model: "qwen3-vl" } };
     await open("models");
-    expect(radio("qwen-omni").disabled).toBe(true);
-    expect(text()).toContain("Qwen Omni: not checked (no answer)");
+    expect(row("configured").textContent).toContain("Your model");
+    expect(row("configured").textContent).not.toContain("Cloud model");
+    view.update({ ...api.settings, model: DEFAULTS.model });
+    expect(row("configured").textContent).toContain("Cloud model");
+  });
+
+  it("says that Demo plays its script in any mode", async () => {
+    api.settings = { ...api.settings, model: { provider: "demo", model: "demo" }, taskModel: "gemini-live" };
+    await open("models");
+    expect(note()).toBe("Demo is on, so a scripted task plays in any mode.");
   });
 });
 
