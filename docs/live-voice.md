@@ -328,8 +328,8 @@ desktop agent still uses its own model and sharing settings.
     `session.update`; sent anyway with English picked, it turned Chinese speech into English words ("She she.").
   - GPT-Live: nothing; its API takes no hint.
 
-  A provider that refuses the hint at setup gets one more try without it, and the bar says cloud voice could not take
-  your language. Measured on 2026-12-22 with synthetic clips (macOS voices saying "click it", "open it", "stop", "yes"
+  A provider that refuses the settings at setup gets one more try without the hint. If that connects, the bar says cloud
+  voice could not take your language. A timeout or a lost network is not taken for a refusal: your language stays. Measured on 2026-12-22 with synthetic clips (macOS voices saying "click it", "open it", "stop", "yes"
   and "继续"):
   - GPT Realtime, English picked: "click it" in Cyrillic, Japanese or Korean 4 times in 36 on Automatic, 0 in 36.
   - GPT Realtime, 中文 picked: "继续" as "繼續" 3 times in 3, 0 in 3. English said with 中文 picked stayed English 35
