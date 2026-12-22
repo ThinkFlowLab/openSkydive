@@ -377,7 +377,8 @@ def test_a_failed_ping_says_why_in_plain_words(error: Exception, reason: str) ->
 @pytest.mark.parametrize("body, reason", [
     (json.dumps([{"error": {"code": 404, "message": "Use models/new."}}], indent=2), "Use models/new."),  # as Google sends it
     ("<html>proxy</html>", "HTTP Error 404: Not Found"),
-])
+    ("[" * 200_000, "HTTP Error 404: Not Found"),
+], ids=["google", "html", "nested"])
 def test_a_refused_ping_gives_the_providers_explanation(monkeypatch: pytest.MonkeyPatch, body: str, reason: str) -> None:
     def refuse(request: Request, timeout: float) -> None:
         raise HTTPError(request.full_url, 404, "Not Found", Message(), io.BytesIO(body.encode()))

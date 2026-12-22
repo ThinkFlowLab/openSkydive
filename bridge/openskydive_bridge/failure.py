@@ -131,7 +131,7 @@ def _most_specific(messages: list[str], said: str) -> str:
     """The first line of the innermost message that says more than its class, or the explanation that line lacks."""
     lines = (_first_line(text) for text in reversed(messages))
     line = next((line for line in lines if line and not re.fullmatch(r"\w*(Error|Exception)", line)), PLAIN_FAILURE)
-    return line if said in line else said
+    return line if said in " ".join(line.split()) else said
 
 
 def reason_for(error: BaseException) -> str:

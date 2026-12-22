@@ -254,7 +254,7 @@ def send_request(request: Request, timeout: float) -> bytes:
 def _json(text: str) -> object:
     try:
         return json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):  # RecursionError: brackets nested too deep
         return None
 
 

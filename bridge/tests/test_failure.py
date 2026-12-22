@@ -180,6 +180,12 @@ def test_a_text_that_has_the_explanation_is_kept_whole():
     assert reason_for(error) == "529 Overloaded (type: overloaded_error)"
 
 
+def test_a_text_that_has_the_explanation_with_other_spacing_is_kept_whole():
+    error = RuntimeError("Bad  tool name. (param: tools[3].name)")
+    error.body = {"message": "Bad  tool name."}
+    assert reason_for(error) == "Bad  tool name. (param: tools[3].name)"
+
+
 def test_a_deeply_nested_body_has_no_explanation():
     body: list[object] = []
     for _ in range(5000):
