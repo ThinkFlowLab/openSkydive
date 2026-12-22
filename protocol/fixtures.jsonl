@@ -61,6 +61,7 @@
 {"dir":"event","type":"live_voice","on":true,"connected":true,"spent_usd":0.07,"reason":"","voice_provider":"gpt-live"}
 {"dir":"event","type":"task_model","task":"t1","model":"openrouter/anthropic/claude-haiku-5.5","brain":false}
 {"dir":"event","type":"task_model","task":"t1","model":"qwen3.8-omni-flash-realtime","brain":true}
+{"dir":"event","type":"task_model","task":"t1","model":"gemini-4-live","brain":true}
 {"dir":"command","type":"set_live_voice","on":true,"voice_provider":"qwen","voice_answers":true}
 {"dir":"command","type":"set_live_voice","on":true,"voice_provider":"gemini","voice_screen":true,"voice_screen_idle":true,"voice_answers":true}
 {"dir":"event","type":"voice_intent","intent":"answer","text":"","heard":"可以","done":true,"note":""}

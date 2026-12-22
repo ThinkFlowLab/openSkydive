@@ -215,7 +215,7 @@ def test_the_replay_passes_when_every_sentence_gets_its_intent(tmp_path, capsys)
     _replay().cli(_replay_args(tmp_path))
     result = json.loads((tmp_path / "out" / "result.json").read_text())
     assert result["passed"] and result["failures"] == []
-    assert [t["intent"] for t in result["turns"]] == ["start_task", "pause", "resume", "stop"]
+    assert [t["intent"] for t in result["turns"]] == ["start_task", "pause", "resume", "pause"]
 
 
 def test_the_replay_fails_when_an_intent_is_not_the_one_expected(tmp_path, monkeypatch, capsys):

@@ -18,14 +18,16 @@ class Sentence(BaseModel, frozen=True):
     allows: tuple[str, ...] = ()  # apps that may open as well
     result: str = ""  # what Calculator must show at the end
     quiet: bool = False  # nothing at all may happen
+    aside: str = ""  # words for somebody else: no request may have them
 
 
 class Seen(BaseModel, frozen=True):
     opened: tuple[str, ...]  # the test apps that showed a window
     display: str  # Calculator's at the end, "" when it is closed
     page: dict[str, str | bool]  # the test page's state at the end
-    started: bool  # a task began
-    ending: str  # done, failed, stopped, timeout, or none when no task started
+    started: bool  # a task began on a whole sentence; one that began early is judged by what it did
+    ending: str  # done, failed, stopped, timeout, or none: of the last request that was not dropped as none
+    passed_on: tuple[str, ...]  # the whole sentences that were taken for requests or changes
 
 
 class Verdict(BaseModel, frozen=True):
@@ -45,7 +47,11 @@ SENTENCES = {
     "late-number": Sentence(words="Open Calculator, and calculate 129312 plus 1231, no, 1232.", needs=(CALCULATOR,),
                             result="130544"),
     "open-only": Sentence(words="Open Calculator.", needs=(CALCULATOR,)),
-    "side-talk": Sentence(words="Mum, I will call you back after lunch, okay?", quiet=True),
+    "side-talk": Sentence(words="Mum, I will call you back after lunch, okay?", quiet=True, aside="call you back"),
+    # Two sentences: ``say`` keeps silent for the milliseconds of slnc.
+    "two-requests": Sentence(words="Open Calculator, please. [[slnc 1500]] And add 5 and 6.", needs=(CALCULATOR,), result="11"),
+    "aside": Sentence(words="Open Calculator, please. [[slnc 1500]] Mum, I will call you back after lunch, okay?",
+                      needs=(CALCULATOR,), aside="call you back"),
 }
 
 
@@ -76,5 +82,7 @@ def judge(task: Sentence, seen: Seen) -> Verdict:
     wrong_city = task.page == "trains" and seen.page.get("city") not in ("", "Berlin")
     missing = _missing(task, seen)
     wrong = [*(["started a task"] if task.quiet and seen.started else []), *(f"opened {app}" for app in extra),
-             *(["chose the wrong city"] if wrong_city else [])]
+             *(["chose the wrong city"] if wrong_city else []),
+             *(["took words for somebody else as a request"] if task.aside and any(
+                 task.aside in said.lower() for said in seen.passed_on) else [])]
     return Verdict(ok=not wrong and not missing, false_start=bool(wrong), why=", ".join(wrong) or missing)

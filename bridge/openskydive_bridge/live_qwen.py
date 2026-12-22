@@ -7,7 +7,7 @@ import socket
 from collections import deque
 from dataclasses import dataclass, field
 
-from .live_port import ANSWER, PAUSE, RESUME, START_TASK, STEER, STOP, LiveEvent
+from .live_port import ANSWER, INTENT, KINDS, PAUSE, RESUME, START_TASK, STEER, STOP, LiveEvent
 
 MODEL = "qwen3.8-omni-flash-realtime"
 # Before a sentence, when the running task moved on: what this computer knows of its progress. The step titles are the
@@ -39,14 +39,17 @@ def endpoint(env):
 ACT_FIRST = (
     " You are here to pass the user's commands to the hands at once, not to chat. When their last turn asks for"
     " something on the computer (a new task, a change to the task, pause, stop, go on, or work in an app such as"
-    " \"帮我用计算器算一下三加五\"), call the tool first and right away: say nothing before the call and nothing after it,"
+    " \"帮我用计算器算一下三加五\"), call intent first and right away: say nothing before the call and nothing after it,"
     " no confirmation. Never do that work yourself in speech: never say the result of a sum the user asked an app to"
     " work out. Speak only to ask one short question when the command is genuinely unclear, to answer a question the"
     " user asked, or to say a task's result in one line."
 )
 
-# Calls judged by the user's words (``live_voice.control_of``; a task's text is the transcript): held until the transcript of the sentence has come.
-WAITS_FOR_WORDS = (STEER, START_TASK, PAUSE, RESUME, STOP, ANSWER)
+# The intent kinds that need a task, not offered while none runs. ``answer`` applies only while a question is on screen.
+IDLE_NOT = ("change", "stop", "pause", "resume", "cancel_queued")
+
+# Calls judged with the user's words (``voice_decide``: the evidence must be in the transcript): held until the transcript of the sentence has come.
+WAITS_FOR_WORDS = (INTENT, STEER, START_TASK, PAUSE, RESUME, STOP, ANSWER)
 
 RELAY_VARIABLE = "OPENSKYDIVE_QWEN_URL"  # QA: a loopback relay (ws://127.0.0.1:PORT/api-ws/...), nothing else
 
@@ -89,7 +92,8 @@ class Reply:
 
 class TaskRules:
     """What a voice model is told of the task, the same for every backend: the state the user's words are judged in
-    (idle, running, paused, asked which one, a card or a question on screen) picks its tools and its rules."""
+    (idle, running, paused, asked which one, a card or a question on screen) picks its rules and the intent kinds that
+    apply."""
 
     _running = _paused = _asked = None
     _progress = _question = _card = None
@@ -109,8 +113,8 @@ class TaskRules:
 
     def bind_question(self, question):
         """``question``: the question on screen now, (id, words), or None (``VoiceHands.question``). Bound only with
-        "Approve confirmations by voice" on: while one is open the model gets the answer tool and is told that a yes
-        or no is the answer, not a new task; otherwise it has no answer tool at all."""
+        "Approve confirmations by voice" on: while one is open the model is told that a yes or no is kind answer, not
+        a new task; otherwise kind answer is not among the kinds that apply."""
         self._question = question
 
     def bind_card(self, card):
@@ -131,51 +135,53 @@ class TaskRules:
                 + ("+confirm" if confirm else "") + ("+card" if card else ""))
 
     def _rules(self, state):
-        """The instructions and tools for this task state: the same rules for every voice model."""
+        """The instructions for this task state, the same rules for every voice model. The tools go as given (the one
+        ``intent`` tool); the state says which of its kinds apply now."""
         confirm = bool(state) and "+confirm" in state
         card = bool(state) and "+card" in state
         state, asked = (state.split("+")[0], "+asked" in state) if state else (state, False)
         running = None if state is None else state != "idle"
-        # Only filter the voice intents. Other callers may supply different tools.
-        tools = self._tools
         instructions = self._instructions
         if running is not None:
-            excluded = set() if running else {"steer", "stop", "pause", "resume"}
-            if not confirm:
-                excluded.add(ANSWER)  # only while a question is on screen
-            tools = [t for t in tools if t["name"] not in excluded]
+            kinds = [k for k in KINDS if (running or k not in IDLE_NOT) and (confirm or k != "answer")]
             rules = (
                 " A task is already active. The user's speech temporarily holds it."
-                " For a status question, answer aloud in one short sentence without calling a tool."
-                " If progress is unknown, say so. For an explicit change to the current task call steer,"
-                " even if phrased as a new command. A clear correction of a name or spelling, or a file location"
+                " For a status question, call intent with kind question and answer aloud in one short sentence."
+                " If progress is unknown, say so. For an explicit change to the current task call intent with kind"
+                " change, even if phrased as a new command. A clear correction of a name or spelling, or a file location"
                 " supplied for this task, can be a change even as a statement. Use only the user's latest words."
-                " If their intent is unclear, ask instead of calling a tool."
+                " If their intent is unclear, call intent with kind unclear and ask; if they point at a thing without"
+                " naming it, set needs_which true."
                 " A new, different request that is not about this task (\"然后帮我打开备忘录\", \"after that, open"
-                " Notes\") is start_task: it waits and starts when this task ends. A change to this task is steer."
+                " Notes\") is kind request: it waits and starts when this task ends. A change to this task is kind change."
                 if running else
-                " There is no active task. For an explicit new task call start_task. Asking to do something in an"
-                " app (\"用计算器算一下十二乘以十二\", \"在计算器里输入...\") is one, also right after the last task."
+                " There is no active task. For an explicit new task call intent with kind request. Asking to do something"
+                " in an app (\"用计算器算一下十二乘以十二\", \"在计算器里输入...\") is one, also right after the last task."
             )
             instructions += ACT_FIRST + rules + (
-                " Copy the entire spoken instruction verbatim in text, including corrections and prefixes."
-                " Never infer an action from a question. Current task state: "
+                " Copy the entire spoken instruction verbatim in evidence, including corrections and prefixes."
+                " Never infer an action from a question. Kinds that apply now: " + ", ".join(kinds) + "."
+                " Current task state: "
             ) + state + (
-                ". The user paused the task: when they say to go on (\"继续\", \"continue\"), call resume."
+                ". The user paused the task: when they say to go on (\"继续\", \"continue\"), call intent with kind"
+                " resume, with their words as evidence. When they say to stop, cancel or end it (\"取消\", \"stop\","
+                " \"stop the task\"), call intent with kind stop: the task is paused already."
                 if state == "paused" else "") + (
                 " You just asked the user which thing they meant. If they now name it, even in a few words (\"红色那个\","
-                " \"the blue one\"), call " + ("steer" if running else "start_task") + " with their words." + (
-                " If they say to go on instead (\"继续\", \"continue\"), call resume; saying you go on does not."
-                if state == "paused" else "") if asked else "") + (
-                " The assistant is asking the user to allow its next step now (a card on the screen). A yes (\"可以\","
-                " \"允许\", \"确认\", \"yes\", \"go ahead\") is answer with allow true; a no (\"不要\", \"拒绝\", \"no\") is"
-                " answer with allow false. It is not a new task, a resume or a change. Say nothing more than one short"
-                " word after it." if confirm else "") + (
+                " \"the blue one\"), call intent with kind " + ("change" if running else "request")
+                + ", with their words as evidence." + (
+                " If they say to go on instead (\"继续\", \"continue\"), call intent with kind resume; saying you go on"
+                " does not." if state == "paused" else "") if asked else "") + (
+                " The assistant is asking the user to allow its next step now (a card on the screen). A yes (\"好\","
+                " \"好的\", \"行\", \"OK\", \"可以\", \"允许\", \"确认\", \"yes\", \"go ahead\") is kind answer with"
+                " answer allow; a no (\"不要\", \"拒绝\", \"跳过\", \"no\", \"skip\") is kind answer with answer deny; the evidence is the"
+                " user's whole answer. It is not a new task, a resume or a change. A bare \"嗯\" is kind ack. Say nothing"
+                " more than one short word after it." if confirm else "") + (
                 " The assistant is asking the user to allow its next step now (a card on the screen), and the user"
                 " answers it by clicking. A yes (\"可以\", \"允许\", \"确认\", \"yes\", \"go ahead\") is the user"
-                " agreeing to that card: it is not a stop, pause, resume or change. Call no tool for it; say in one short"
-                " sentence to click Allow on the screen." if card else "")
-        return instructions, list(tools)
+                " agreeing to that card: it is not a stop, pause, resume or change, and not an answer by voice. Its kind"
+                " is ack; say in one short sentence to click Allow on the screen." if card else "")
+        return instructions, list(self._tools)
 
 
 class QwenLive(TaskRules):

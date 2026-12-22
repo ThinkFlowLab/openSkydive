@@ -10,7 +10,7 @@ import pytest
 from openskydive_bridge import live_openai_realtime as oai
 from openskydive_bridge import realtime_backend
 from openskydive_bridge.live_openai_realtime import OpenAIRealtime, Upsampler
-from openskydive_bridge.live_port import ANSWER_TOOL, INSTRUCTIONS, TOOLS
+from openskydive_bridge.live_port import INSTRUCTIONS, INTENT_TOOL, TOOLS
 
 
 class Sink:
@@ -201,18 +201,21 @@ async def test_the_task_state_picks_tools_and_rules_before_a_sentence():
     assert "A task is already active" in update["session"]["instructions"]
 
 
-async def test_idle_has_no_control_tools_and_a_question_on_screen_gives_answer():
+async def test_idle_has_no_control_kinds_and_a_question_on_screen_gives_answer():
     g, sink = backend(lambda: True)
-    g._tools = (*TOOLS, ANSWER_TOOL)
+    g._tools = (INTENT_TOOL,)
     g.bind_question(lambda: ("c1", "Allow the click?"))
     await g.speech_start()
     kinds = [(m["type"], m.get("item", {}).get("content", [{}])[0].get("text", "")) for m in sink.sent]
-    assert any("answer" in {t["name"] for t in m["session"]["tools"]} for m in sink.sent if m["type"] == "session.update")
+    assert any("request, change, answer, stop" in m["session"]["instructions"]
+               for m in sink.sent if m["type"] == "session.update")
     assert ("conversation.item.create", oai.QUESTION_NOTE + "Allow the click?") in kinds
     g2, sink2 = backend(lambda: False)
+    g2._tools = (INTENT_TOOL,)
     await g2.speech_start()
-    names = {t["name"] for t in sink2.sent[0]["session"]["tools"]}
-    assert names == {"start_task"}
+    session = sink2.sent[0]["session"]
+    assert {t["name"] for t in session["tools"]} == {"intent"}
+    assert "Kinds that apply now: request, question, chat, ack, unclear." in session["instructions"]
 
 
 async def test_respond_lets_the_model_speak_once_more_for_the_same_sentence():

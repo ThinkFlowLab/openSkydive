@@ -103,7 +103,7 @@ def test_a_sentence_is_said_judged_and_profiled_run_by_run(desk, monkeypatch):
     out, runs = _bench(desk, monkeypatch, "--tasks", "sum", "--runs", "2")
     assert [(r["task"], r["run"], r["ok"], r["valid"], r["brain_calls"]) for r in runs] == [
         ("sum", 0, True, True, 1), ("sum", 1, True, True, 1)]
-    assert runs[0]["seen"] == {"opened": ["Calculator"], "display": "130,543", "page": {}, "started": True, "ending": "done"}
+    assert runs[0]["seen"] == {"opened": ["Calculator"], "display": "130,543", "page": {}, "started": True, "ending": "done", "passed_on": ["add them"]}
     assert len(runs[0]["commit"]) == 40 and 0 <= runs[0]["ended_s"] < 10
     assert json.loads((desk / "began.json").read_text()) == [["Calculator", "Dictionary"], str(REPO / "bridge"), "jiuwen"]
     sent = [json.loads(line) for line in (desk / "commands.jsonl").read_text().splitlines()]
@@ -227,6 +227,42 @@ def test_a_sentence_without_a_page_opens_none():
 ])
 def test_voice_events_are_answered_as_the_overlay_answers_them(event, reply):
     assert spoken.overlay_reply(event, "t", []) == reply
+
+
+def test_a_request_on_a_sentences_first_words_is_passed_on_as_early():
+    said = {"type": "voice_request", "text": "Open Calculator and", "submit": True, "early": True}
+    assert spoken.overlay_reply(said, "t", [])["early"] is True
+    assert spoken.overlay_reply(said, "t", _events((1.0, "asked", {}), (2.0, "done", {})))["early"] is True
+    assert "early" not in spoken.overlay_reply({**said, "early": False}, "t", [])
+
+
+@pytest.mark.parametrize(("early", "started"), [(True, False), (False, True)])
+def test_a_task_that_began_early_is_judged_by_what_it_did(monkeypatch, early, started):
+    monkeypatch.setattr(spoken, "pids", lambda app: set())
+    seen = spoken.look(SENTENCES["side-talk"], None, _events((1.0, "asked", {"early": early}), (2.0, "stopped", {})))
+    assert seen.started is started and spoken.judge(SENTENCES["side-talk"], seen).ok is early
+
+
+ASIDE = "Mum, I will call you back after lunch, okay?"
+OPENED = [(1.0, "asked", {"early": True}), (2.0, "voice_steer", {"text": "Open Calculator, please."}), (3.0, "done", {}),
+          (4.0, "asked", {"early": True})]
+
+
+@pytest.mark.parametrize(("then", "ok"), [
+    ([(5.0, "stopped", {})], True), ([], True),
+    ([(5.0, "voice_steer", {"text": ASIDE}), (6.0, "done", {})], False),
+    ([(5.0, "voice_steer", {"text": ASIDE}), (6.0, "stopped", {})], False)])
+def test_words_for_somebody_else_after_a_request_are_right_only_when_they_are_dropped(monkeypatch, then, ok):
+    monkeypatch.setattr(spoken, "pids", lambda app: {7} if app == "Calculator" else set())
+    task = SENTENCES["aside"]
+    events = _events(*(OPENED if then else OPENED[:3]), *then)
+    assert spoken.judge(task, spoken.look(task, None, events)).ok is ok
+
+
+def test_side_talk_that_is_taken_for_a_request_fails_though_nothing_opened(monkeypatch):
+    monkeypatch.setattr(spoken, "pids", lambda app: set())
+    task, rows = SENTENCES["side-talk"], [(1.0, "asked", {"early": True}), (2.0, "voice_steer", {"text": ASIDE}), (3.0, "done", {})]
+    assert not spoken.judge(task, spoken.look(task, None, _events(*rows))).ok
 
 
 def test_a_request_made_while_a_task_runs_starts_no_second_one():

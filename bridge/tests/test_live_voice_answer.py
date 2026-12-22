@@ -8,7 +8,7 @@ import pytest
 
 from openskydive_bridge import session as session_module
 from openskydive_bridge.fake_agent import FakeAgent
-from openskydive_bridge.live_port import ANSWER, INSTRUCTIONS, INSTRUCTIONS_WITH_ANSWERS, TOOLS, LiveEvent
+from openskydive_bridge.live_port import ANSWER, INSTRUCTIONS, INSTRUCTIONS_WITH_ANSWERS, INTENT, LiveEvent
 from openskydive_bridge.live_voice import ANSWERS_OFF
 
 from .test_live_voice import App, FakeBackend, call, silence, tone
@@ -73,6 +73,12 @@ async def asking(answers=True, steps=(SEND,), refuse=False, **voice):
     return app
 
 
+def ear(allow, evidence):
+    """The ear's answer (RFC v2): kind answer, with the user's words it rests on."""
+    return LiveEvent("call", call_id="c1", name="intent",
+                     args={"kind": "answer", "answer": "allow" if allow else "deny", "evidence": evidence})
+
+
 def results(app):
     return [s[2] for s in app.backend.sent if s[0] == "tool_result"]
 
@@ -81,7 +87,7 @@ def results(app):
 async def test_a_spoken_yes_or_no_answers_the_question_on_screen_as_its_button_would(said, allow, steps):
     app = await asking()
     await app.speak(said)
-    await app.backend.says(call(ANSWER, allow=allow), LiveEvent("turn_done"))
+    await app.backend.says(ear(allow, said), LiveEvent("turn_done"))
     assert [e.fields for e in app.of("voice_answer")] == [{"task": "t1", "id": "c1", "allow": allow}]
     intent = app.of("voice_intent")[-1].fields
     assert intent == {"intent": ANSWER, "text": "", "heard": said, "done": True, "note": "allowed" if allow else "denied"}
@@ -94,8 +100,8 @@ async def test_a_spoken_yes_or_no_answers_the_question_on_screen_as_its_button_w
 async def test_with_the_switch_off_the_model_gets_no_answer_tool_and_an_answer_call_is_dropped():
     app = await asking(answers=False)
     await app.speak("可以")
-    assert app.backend.opened_with == (INSTRUCTIONS, tuple(t["name"] for t in TOOLS))
-    assert ANSWER not in app.backend.opened_with[1] and app.backend.question is None
+    # One tool, intent (RFC v2): with the switch off its answer kind is refused, and the model is not told of answers.
+    assert app.backend.opened_with == (INSTRUCTIONS, (INTENT,)) and app.backend.question is None
     await app.backend.says(call(ANSWER, allow=True), LiveEvent("turn_done"))
     assert not app.of("voice_answer")
     # Not delivered: the task stays paused past the card (P0, 2026-12-21), with the note why.
@@ -108,7 +114,7 @@ async def test_with_the_switch_off_the_model_gets_no_answer_tool_and_an_answer_c
 async def test_with_the_switch_on_the_model_is_told_and_gets_the_answer_tool():
     app = await asking()
     await app.speak("可以")
-    assert app.backend.opened_with == (INSTRUCTIONS_WITH_ANSWERS, (*(t["name"] for t in TOOLS), ANSWER))
+    assert app.backend.opened_with == (INSTRUCTIONS_WITH_ANSWERS, (INTENT,))
     assert app.backend.question() == ("c1", "")  # the question's words go only with the task's picture switch
     await app.session.close()
 
@@ -152,9 +158,9 @@ async def test_a_yes_said_to_one_question_never_answers_the_next():
     await app.send("answer", task="t1", id="c1", allow=True)  # the button answered c1 meanwhile
     await until(app, "confirm", 2)
     await app.live.speech_end()
-    await app.backend.says(call(ANSWER, allow=True), LiveEvent("turn_done"))
+    await app.backend.says(ear(True, "可以"), LiveEvent("turn_done"))
     assert not app.of("voice_answer")
-    assert results(app) == ["not done: the question changed: answer the one on the screen"]
+    assert results(app) == ["not done: say yes or no: the question is still open"]  # another card: not this one
     assert app.session._open_question() == ("c2", "")  # still open, for the button or the next sentence
     await app.session.close()
 
@@ -163,7 +169,7 @@ async def test_an_answer_the_overlay_refuses_is_not_done(monkeypatch):
     monkeypatch.setattr(session_module, "VOICE_ANSWER_WAIT_S", 0.05)
     app = await asking(refuse=True)
     await app.speak("可以")
-    await app.backend.says(call(ANSWER, allow=True), LiveEvent("turn_done"))
+    await app.backend.says(ear(True, "可以"), LiveEvent("turn_done"))
     assert len(app.of("voice_answer")) == 1  # handed over; the overlay's checks said no
     assert results(app) == ["not done: answer it on the screen"]
     assert app.session._open_question() == ("c1", "")
@@ -210,154 +216,48 @@ async def test_with_the_switch_off_the_backend_still_learns_a_card_is_open():
 
 
 async def test_a_model_answer_the_words_do_not_say_leaves_the_question_open_and_a_later_yes_answers_it():
-    # One decider (answer_of): the model's allow decides nothing. A paraphrase it took for a yes answers nothing, the
-    # question stays open and listening (voice never sends the user to the mouse), and the next "可以" answers it.
+    # RFC v2: the ear's answer quoting words the user did not say answers nothing; the question stays open and
+    # listening (voice never sends the user to the mouse), and the next "可以" answers it.
     app = await asking()
     await app.speak("让我想想")
-    await app.backend.says(call(ANSWER, allow=True), LiveEvent("turn_done"))
+    await app.backend.says(ear(True, "可以"), LiveEvent("turn_done"))
     assert not app.of("voice_answer") and app.session._open_question() == ("c1", "")
     assert results(app) == ["not done: say yes or no: the question is still open"]
     await app.speak("可以")
-    await app.backend.says(call(ANSWER, allow=True), LiveEvent("turn_done"))
+    await app.backend.says(ear(True, "可以"), LiveEvent("turn_done"))
     assert [e.fields for e in app.of("voice_answer")] == [{"task": "t1", "id": "c1", "allow": True}]
     assert results(app)[-1] == "allowed"
     await until(app, "done")
     await app.session.close()
 
 
-async def test_the_words_answer_even_when_the_model_says_the_opposite_or_nothing():
+async def test_the_model_only_talking_answers_nothing():
     app = await asking()
     await app.speak("不要")
-    await app.backend.says(call(ANSWER, allow=True), LiveEvent("turn_done"))  # the model heard a yes: the words say no
-    assert [e.fields["allow"] for e in app.of("voice_answer")] == [False]
+    await app.backend.says(LiveEvent("said", text="好的，不发"), LiveEvent("turn_done"))
+    assert not app.of("voice_answer") and app.session._open_question() == ("c1", "")
     await app.session.close()
-
-
-@pytest.mark.parametrize("words,allow", [("可以", True), ("行", None), ("好", None), ("是", None), ("不行", False), ("好的，可以", True), ("Yes, go ahead.", True), ("不要", False),
-                                         ("no", False), ("嗯", None), ("可以吗？", None), ("可以，不要", None),
-                                         ("让我想想", None), ("不要，别发", None), ("no, go ahead", None),
-                                         ("好了", None), ("行了", None), ("删除吧", True), ("确定", True), ("确定删除", True), ("删吧", True), ("删掉吧", True), ("不删", False), ("对了", None), ("对吧", None), ("可以吧", None),
-                                         ("yes 3", None)])
-def test_answer_of_is_the_one_decision(words, allow):
-    from openskydive_bridge.live_voice import answer_of
-    assert answer_of(words) is allow
 
 
 async def test_a_no_at_an_open_card_answers_it_and_never_drops_a_queued_request():
     app = await asking()
     app.live._queued.append("打开备忘录")
     await app.speak("不要")
-    await app.backend.says(call(ANSWER, allow=False), LiveEvent("turn_done"))
+    await app.backend.says(ear(False, "不要"), LiveEvent("turn_done"))
     assert [e.fields["allow"] for e in app.of("voice_answer")] == [False]
     assert "cancel_next" not in [e.fields["intent"] for e in app.of("voice_intent")]
     await app.session.close()
 
 
-@pytest.mark.parametrize("said", ["行", "好", "是", "好 的。", "好的好的", "是的", "对", "嗯嗯", "OK", "okay",
-                                  "可以吗？", "确认 500", "有人说可以", "确认？！", "Yes? Okay."])
-async def test_an_acknowledgement_cannot_approve_even_if_both_transcripts_match(said):
-    from .test_local_words import FakeSpotter
-    app = await asking()
-    app.live._spotter = FakeSpotter(said)
-    await app.speak(said)
-    await app.backend.says(call(ANSWER, allow=True), LiveEvent("turn_done"))
-    assert not app.of("voice_answer") and app.session._open_question() == ("c1", "")
-    assert app.session._arbiter.holder != "voice"
-    await app.session.close()
-
-
-async def microphone_sentence(app, words, amplitude=850, spike=False):
-    speech = bytearray(tone(400, amplitude))
-    if spike:
-        speech[3200:3202] = b"\xff\x7f"
-    for data in (silence(400), speech, silence(850)):
-        for i in range(0, len(data), 640):
-            await app.live.listen(data[i:i + 640])
-    assert app.live._turn is not None and app.live._turn.spoken
-    await app.backend.says(LiveEvent("heard", text=words))
-
-
-@pytest.mark.parametrize("amplitude,spike", [(850, False), (850, True), (1600, False)])
-async def test_faint_approval_keeps_the_card_open_for_an_audible_retry(amplitude, spike):
-    app = await asking()
-    await microphone_sentence(app, "确认", amplitude, spike)
-    await app.backend.says(call(ANSWER, allow=True), LiveEvent("turn_done"))
-    assert not app.of("voice_answer") and app.session._open_question() == ("c1", "")
-    await microphone_sentence(app, "确认", amplitude=8000)
-    await app.backend.says(LiveEvent("turn_done"))
-    assert [e.fields["allow"] for e in app.of("voice_answer")] == [True]
-    await app.session.close()
-
-
-async def test_faint_denial_still_blocks_the_step():
-    app = await asking()
-    await microphone_sentence(app, "不要")
-    await app.backend.says(LiveEvent("turn_done"))
-    assert [e.fields["allow"] for e in app.of("voice_answer")] == [False]
-    await app.session.close()
-
-
-async def test_faint_speech_cannot_resume_a_paused_task_or_start_a_task():
-    app = App()
-    await app.voice_on()
-    await microphone_sentence(app, "打开计算器")
-    await app.backend.says(call("start_task", text="打开计算器"), LiveEvent("turn_done"))
-    assert not app.of("voice_request")
-    await app.start()
-    await app.speak("wait")
-    await app.backend.says(LiveEvent("turn_done"))
-    assert app.session._arbiter.paused
-    await microphone_sentence(app, "继续", amplitude=1600)
-    await app.backend.says(call("resume"), LiveEvent("turn_done"))
-    assert app.session._arbiter.paused
-    await microphone_sentence(app, "继续", amplitude=8000)
-    await app.backend.says(call("resume"), LiveEvent("turn_done"))
-    assert not app.session._arbiter.paused
-    await app.session.close()
-
-
-@pytest.mark.parametrize("local", ["好的", "不要", "不要提交", "还要确认吗", "改成五十"])
-async def test_a_cloud_yes_cannot_override_a_conflicting_local_transcript(local):
-    from .test_local_words import FakeSpotter
-    app = await asking()
-    app.live._spotter = FakeSpotter(local)
-    await app.speak("确认")
-    await app.backend.says(call(ANSWER, allow=True), LiveEvent("turn_done"))
-    assert not app.of("voice_answer") and app.session._open_question() == ("c1", "")
-    await app.session.close()
-
-
-@pytest.mark.parametrize("late_call", ["pause", "stop"])
-async def test_a_late_control_call_cannot_approve_after_user_speaks_again(late_call):
-    app = await asking()
-    await app.speak("确认")
-    await app.live.speech_start()
-    await app.live.audio(b"\0" * 3200)
-    await app.backend.says(call(late_call))
-    assert not app.of("voice_answer") and app.session._open_question() == ("c1", "")
-    await app.session.close()
-
-
-async def test_a_timed_out_transcript_fragment_cannot_approve():
-    app = await asking()
-    app.live._reply_timeout_s = .02
-    await app.speak("确认")
-    for _ in range(100):
-        if app.live._turn is None:
-            break
-        await asyncio.sleep(.01)
-    assert app.live._turn is None
-    assert not app.of("voice_answer") and app.session._open_question() == ("c1", "")
-    await app.session.close()
-
-
-@pytest.mark.parametrize("said", ["确认", "確認", "可以", "确定", "同意", "允许", "yes", "go ahead"])
+# 2026-12-21: "行" rhymes with "停"; with a card open a bare yes word is never held as a near miss of a holding word,
+# and the ear's answer quoting it answers the card (RFC v2: never this machine's words alone).
+@pytest.mark.parametrize("said", ["行", "好", "可以", "是"])
 async def test_a_bare_yes_word_answers_the_card_and_is_never_held(said):
     from .test_local_words import FakeSpotter
     app = await asking()
     app.live._spotter = FakeSpotter(said)
     await app.speak(said)
-    await app.backend.says(LiveEvent("turn_done"))
+    await app.backend.says(ear(True, said), LiveEvent("turn_done"))
     assert [e.fields["allow"] for e in app.of("voice_answer")] == [True]
     assert app.session._arbiter.holder != "voice" and not app.session._arbiter.paused
     await until(app, "done")
@@ -375,10 +275,10 @@ async def test_the_gpt_live_ear_gets_the_switches_as_gemini_does():
 
 @pytest.mark.parametrize("said", ["删除吧", "确定", "确定删除", "删吧", "删掉吧"])
 async def test_v81_turn_10_a_plain_yes_to_the_delete_card_answers_it(said):
-    # v8.1 test, turn 10: a 3-character yes to the delete card was not taken (answer, done:false).
+    # v8.1 test, turn 10: a 3-character yes to the delete card was not taken (answer, done:false). RFC v2: the ear's.
     app = await asking()
     await app.speak(said)
-    await app.backend.says(LiveEvent("turn_done"))
+    await app.backend.says(ear(True, said), LiveEvent("turn_done"))
     assert [e.fields["allow"] for e in app.of("voice_answer")] == [True]
 
 

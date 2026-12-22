@@ -99,6 +99,19 @@ def test_an_unknown_model_points_to_settings():
     assert "Settings" in reason and "Models" in reason
 
 
+@pytest.mark.parametrize("address", [
+    "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", "https://api.anthropic.com/v1/messages"])
+def test_a_model_call_answered_only_not_found_points_to_settings(address):
+    """The provider's own words are lost on the way: only the status and the address are left (issue 336)."""
+    reason = reason_for(wrapped(f"Client error '404 Not Found' for url '{address}'\nFor more information check: https://x/404"))
+    assert "Settings → Models" in reason and "https://" not in reason
+
+
+def test_a_page_that_was_not_found_is_not_taken_for_a_missing_model():
+    text = "Client error '404 Not Found' for url 'https://example.invalid/report'"
+    assert reason_for(RuntimeError(text)) == text
+
+
 def test_anything_else_keeps_the_first_line_of_the_innermost_message():
     assert reason_for(wrapped("Couldn't find Export in Ledger\nTraceback ...")) == "Couldn't find Export in Ledger"
 

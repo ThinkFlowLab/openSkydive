@@ -93,3 +93,10 @@ def test_the_live_brain_is_told_the_picked_language_too():
     text = request_of(with_preamble("act", "Open Notepad", language="English"))
     assert text == LANGUAGE_IS.format(language="English") + "\n\nOpen Notepad"
     assert request_of(with_preamble("act", "Open Notepad")) == "Open Notepad"
+
+
+def test_what_a_scope_says_before_the_instructions_stays_with_a_picked_language():
+    from openskydive_bridge.live_brain import request_of
+
+    text = request_of("Only Notes is shared.\n\n" + with_preamble("act", "Open it", language="English"))
+    assert text.startswith("Only Notes is shared.\n\n") and text.endswith("\n\nOpen it") and "English" in text

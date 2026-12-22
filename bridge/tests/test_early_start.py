@@ -10,7 +10,7 @@ from openskydive_bridge.live_voice import SAY_AGAIN
 
 from .jiuwen_stand_ins import Connection, ScriptedModel, text_reply, tool_reply
 from .test_jiuwen_agent import _allow, _messages, _until
-from .test_live_voice import App, Steerable, call
+from .test_live_voice import App, Steerable, call, ear
 from .test_local_words import FakeSpotter
 
 OPEN = ("computer_use", {"title": "Open Calculator", "code": 'app = computer.app("Calculator")\napp.read()'})
@@ -166,8 +166,8 @@ class Early(Steerable):
 class EarlyApp(App):
     """The overlay's side too: it submits a voice request as a start, marked early when the request is."""
 
-    def __init__(self, spotter, agent=None):
-        super().__init__(agent or Early(), spotter=spotter, early_start=True)
+    def __init__(self, spotter, agent=None, **options):
+        super().__init__(agent or Early(), spotter=spotter, early_start=True, **options)
         self.tasks = []
         emit = self.session._emit
 
@@ -595,7 +595,7 @@ async def test_the_answer_to_which_one_goes_on_with_the_request_that_was_asked_a
     app = await early_app()
     await app.say("点那个按钮")
     await app.finish("点那个按钮")
-    await app.backend.says(LiveEvent("heard", text="点那个按钮"), call("start_task", text="点那个按钮"), LiveEvent("turn_done"),
+    await app.backend.says(LiveEvent("heard", text="点那个按钮"), ear("request", "点那个按钮", needs_which=True), LiveEvent("turn_done"),
                            LiveEvent("turn_done"))
     await asyncio.sleep(0.02)
     assert not app.session._running()
@@ -809,7 +809,7 @@ async def test_a_long_answer_to_which_one_goes_on_with_the_request_too():
     app = await early_app()
     await app.say("点那个按钮")
     await app.finish("点那个按钮")
-    await app.backend.says(LiveEvent("heard", text="点那个按钮"), call("start_task", text="点那个按钮"), LiveEvent("turn_done"),
+    await app.backend.says(LiveEvent("heard", text="点那个按钮"), ear("request", "点那个按钮", needs_which=True), LiveEvent("turn_done"),
                            LiveEvent("turn_done"))
     await asyncio.sleep(0.02)
     await app.say("红色的保存按钮")  # enough to start early itself
@@ -863,7 +863,7 @@ async def test_which_one_still_goes_with_its_request_after_other_sentences():
     await app.live.speech_cancel()
     await app.say("点那个按钮")
     await app.finish("点那个按钮")
-    await app.backend.says(LiveEvent("heard", text="点那个按钮"), call("start_task", text="点那个按钮"), LiveEvent("turn_done"),
+    await app.backend.says(LiveEvent("heard", text="点那个按钮"), ear("request", "点那个按钮", needs_which=True), LiveEvent("turn_done"),
                            LiveEvent("turn_done"))
     await asyncio.sleep(0.02)
     await app.say("红色")

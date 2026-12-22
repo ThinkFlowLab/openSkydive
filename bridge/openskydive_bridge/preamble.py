@@ -125,23 +125,24 @@ def with_preamble(mode: str, text: str, request: str | None = None, *, language:
     return f"{mode_preamble(mode, language_of(text if request is None else request))}\n\n{text}"
 
 
-def _rule_after_head(mode: str, text: str) -> re.Match | None:
+def split_request(mode: str, text: str) -> tuple[str, str | None, str] | None:
+    """(what comes before this mode's preamble in ``text``, the language its rule names if any, the request after it),
+    whichever language rule it ends with; None when the preamble is not there."""
     head = mode_preamble(mode).removesuffix(_LANGUAGE)
-    if not text.startswith(head):
+    at = text.find(head)
+    rule = _EITHER_RULE.match(text, at + len(head)) if at >= 0 else None
+    if rule is None or not text.startswith("\n\n", rule.end()):
         return None
-    rule = _EITHER_RULE.match(text, len(head))
-    return rule if rule is not None and text.startswith("\n\n", rule.end()) else None
+    return text[:at], next((name for name in rule.groups() if name is not None), None), text[rule.end() + 2:]
 
 
 def request_in(mode: str, text: str) -> str | None:
-    """The request in ``text`` if it starts with this mode's preamble, whichever language its rule names; else None."""
-    rule = _rule_after_head(mode, text)
-    return None if rule is None else text[rule.end() + 2:]
+    """The request after this mode's preamble in ``text``, whichever language its rule names; else None."""
+    parts = split_request(mode, text)
+    return None if parts is None else parts[2]
 
 
 def language_named(mode: str, text: str) -> str | None:
-    """The language this mode's preamble at the start of ``text`` names, if it names one."""
-    rule = _rule_after_head(mode, text)
-    if rule is None:
-        return None
-    return next((name for name in rule.groups() if name is not None), None)
+    """The language this mode's preamble in ``text`` names, if it names one."""
+    parts = split_request(mode, text)
+    return None if parts is None else parts[1]

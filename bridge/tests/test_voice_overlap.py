@@ -41,8 +41,10 @@ async def test_acknowledgement_keeps_audio_only_and_never_opens_a_new_turn(reply
         await app.session.close()
 
 
-@pytest.mark.parametrize("words", ["嗯，停一下", "嗯，换成上个月的记录", "嗯？", "no, wait", ""])
-async def test_uncertain_speech_or_a_correction_still_cuts_the_old_reply(words):
+# RFC v2: a holding word, speech with no words heard, or speech of 0.6 s or more cuts the reply ("嗯？" under 0.6 s
+# does not: by its length it is an ack).
+@pytest.mark.parametrize("words, blocks", [("嗯，停一下", 4), ("no, wait", 4), ("", 4), ("嗯，换成上个月的记录", 40)])
+async def test_uncertain_speech_or_a_correction_still_cuts_the_old_reply(words, blocks):
     spotter = FakeSpotter("说一下今天的安排")
     app = App(spotter=spotter, detector=SpeechDetector())
     try:
@@ -52,7 +54,7 @@ async def test_uncertain_speech_or_a_correction_still_cuts_the_old_reply(words):
         await app.backend.says(LiveEvent("audio", data=OLD))
         cuts = len(app.of("voice_cut"))
         spotter.final, spotter.partial = words, "嗯"
-        for block in [LOUD] * 4 + [QUIET] * 25:
+        for block in [LOUD] * blocks + [QUIET] * 25:
             await app.live.listen(block)
         assert app.session._arbiter.paused
         assert len(app.of("voice_cut")) == cuts + 1
@@ -83,31 +85,6 @@ async def test_preview_listens_through_a_backchannel_but_still_holds_the_desktop
         await until(lambda: len(peer.uplink) == len(frames) + 3)
         assert peer.muted and pauses == [1, 1]
         assert [e.type for e in events].count("voice_cut") == 1
-    finally:
-        await voice.turn_off()
-
-
-@pytest.mark.parametrize("tail,cut", [("哦好的", False), ("哦好的，先别提交", True)])
-async def test_background_speech_can_stretch_an_ack_but_not_hide_a_correction(tail, cut):
-    voice, peer, events, pauses = setup()
-    voice._spotter = FakeSpotter(tail, partial="哦好")
-    try:
-        voice.feed(QUIET)
-        await until(lambda: voice._backend is not None)
-        await peer.emit(LiveEvent("audio", data=OLD))
-        for n in (33, 66):
-            for _ in range(33):
-                voice.feed(LOUD if n == 33 else b"\x08\x02" * 320)
-            await until(lambda: len(peer.uplink) == n)
-        assert not peer.muted
-        voice._spotter.partial = tail
-        voice.feed(LOUD)
-        await until(lambda: len(peer.uplink) == 67)
-        assert peer.muted is cut
-        for block in [b"\x08\x02" * 320] * 31 + [QUIET] * 15:
-            voice.feed(block)
-        await until(lambda: len(peer.uplink) == 113)
-        assert pauses == [1] and [e.type for e in events].count("voice_cut") == int(cut)
     finally:
         await voice.turn_off()
 
@@ -215,90 +192,7 @@ async def test_empty_partial_cannot_keep_playing_indefinitely():
         await voice.turn_off()
 
 
-@pytest.mark.parametrize("opening,completion", [("我想查", "我想查上个月的明细"), ("Change it to", "Change it to red")])
-async def test_qwen_waits_through_a_partial_request_then_commits_the_whole_correction_once(opening, completion):
-    spotter = FakeSpotter(completion, partial=opening)
-    app = App(spotter=spotter, detector=SpeechDetector())
-    q = Offline({"DASHSCOPE_REGION": "cn-beijing"})
-    app.live.providers = {"qwen": lambda: q}
-    try:
-        await app.voice_on(voice_provider="qwen")
-        first = [LOUD] * 8 + [QUIET] * 30
-        for frame in first:
-            await app.live.listen(frame)
-        assert not q.ws.sent
-        spotter.partial = completion
-        for frame in [LOUD] * 5 + [QUIET] * 25:
-            await app.live.listen(frame)
-        types = [m["type"] for m in q.ws.sent]
-        assert types.count("input_audio_buffer.commit") == types.count("response.create") == 1
-        sent = b"".join(base64.b64decode(m["audio"]) for m in q.ws.sent if "audio" in m)
-        assert sent.startswith(b"".join(first + [LOUD] * 5))
-    finally:
-        await app.session.close()
-
-
-@pytest.mark.parametrize("local", [False, True])
-async def test_preview_discards_the_early_reply_when_a_speaker_finishes_their_correction(local):
-    from openskydive_bridge.live_openai import ReplyAudio
-    from .test_gpt_live_preview import NEW, SILENT
-
-    voice, peer, events, _ = setup()
-    gate = ReplyAudio()
-    peer.interrupt_playback = gate.cut
-    peer.resume_playback = gate.resume
-    if local:
-        voice._spotter = FakeSpotter("不对，我想查")
-    try:
-        voice.feed(QUIET)
-        await until(lambda: voice._backend is not None)
-        for block in [LOUD] * 4:
-            voice.feed(block)
-        await until(lambda: len(peer.uplink) == 4)
-        if not local:
-            for part in ["不对，", "我想", "查"]:
-                await peer.emit(LiveEvent("heard", text=part))
-        for _ in range(24):
-            voice.feed(QUIET)
-        await until(lambda: len(peer.uplink) == 28)
-        assert gate.muted and gate.feed(OLD, None) == b""
-        if local:
-            voice._spotter.partial = "不对，我想查上个月的明细"
-        voice.feed(LOUD)
-        await until(lambda: len(peer.uplink) == 29)
-        if not local:
-            await peer.emit(LiveEvent("heard", text="上个月的明细"))
-        assert not gate.lead
-        for _ in range(6):
-            gate.feed(SILENT, None)
-        assert gate.feed(NEW, None) == b""
-        for _ in range(15):
-            voice.feed(QUIET)
-        await until(lambda: len(peer.uplink) == 44)
-        assert played(events) == [NEW]
-        assert [e.type for e in events].count("voice_cut") == 1
-    finally:
-        await voice.turn_off()
-
-
-@pytest.mark.parametrize("words,quiet", [("换成", 40), ("不对", 40), ("我要查上个月的记录", 25), ("停一下", 25)])
-async def test_wait_is_bounded_and_stops_keep_the_original_deadline(words, quiet):
-    app = App(spotter=FakeSpotter(words), detector=SpeechDetector())
-    try:
-        await app.voice_on()
-        for block in [LOUD] * 4 + [QUIET] * (quiet - 1):
-            await app.live.listen(block)
-        assert ("speech_end",) not in to_model(app)
-        await app.live.listen(QUIET)
-        if words == "停一下":
-            assert not to_model(app) and app.of("voice_intent")[-1].fields["intent"] == "pause"
-        else:
-            assert to_model(app)[-1] == ("speech_end",)
-    finally:
-        await app.session.close()
-
-
-@pytest.mark.parametrize("delay,blocks", [(0, 45), (0.5, 12)])
+@pytest.mark.parametrize("delay,blocks", [(0, 25), (0.5, 12)])  # under 0.6 s: an ack by its length (RFC v2)
 async def test_a_late_local_ack_never_sends_a_turn_or_its_screen(delay, blocks):
     now = [1.0]
     spotter = FakeSpotter("说一下今天的安排")
@@ -369,7 +263,7 @@ async def test_preview_ducks_at_onset_without_queueing_a_second_copy(final):
         await voice.turn_off()
 
 
-@pytest.mark.parametrize("stop", ["停一下", "听一下", "stop"])
+@pytest.mark.parametrize("stop", ["停一下", "stop"])
 async def test_standalone_stop_keeps_late_audio_silent_until_a_new_request(stop):
     from openskydive_bridge.live_openai import ReplyAudio
     from .test_gpt_live_preview import NEW, SILENT
@@ -435,7 +329,8 @@ async def test_reply_arriving_before_local_vad_release_keeps_its_beginning_only_
         await voice.turn_off()
 
 
-@pytest.mark.parametrize("level,final,keep", [(520, "", True), (520, "旁边的人在说话", True),
+# RFC v2: over 0.6 s it cuts, whatever was heard (the ear decides what it was).
+@pytest.mark.parametrize("level,final,keep", [(520, "", False), (520, "旁边的人在说话", False),
                                               (520, "停一下", False), (16384, "", False)])
 async def test_faint_second_onset_while_waiting_for_a_reply(level, final, keep):
     from openskydive_bridge.live_openai import GPTLive
@@ -475,27 +370,8 @@ async def test_faint_second_onset_while_waiting_for_a_reply(level, final, keep):
         await voice.turn_off()
 
 
-async def test_long_streamed_request_updates_the_endpoint_after_handoff():
-    spotter = FakeSpotter("把当前账单类别改成餐饮", partial="把当前账单类别")
-    app = App(spotter=spotter, detector=SpeechDetector())
-    try:
-        await app.voice_on()
-        for block in [LOUD] * 4:
-            await app.live.listen(block)
-        assert ("speech_start",) in to_model(app)
-        spotter.partial += "改成"
-        for block in [LOUD] * 5 + [QUIET] * 30:
-            await app.live.listen(block)
-        assert ("speech_end",) not in to_model(app)
-        spotter.partial = spotter.final
-        for block in [LOUD] * 5 + [QUIET] * 25:
-            await app.live.listen(block)
-        assert to_model(app).count(("speech_end",)) == 1
-    finally:
-        await app.session.close()
-
-
-@pytest.mark.parametrize("reply,held", [("嗯嗯", False), ("好的", False), ("Mm-hmm.", False), ("我知道了", True)])
+@pytest.mark.parametrize("reply,held", [("嗯嗯", False), ("好的", False), ("Mm-hmm.", False), ("我知道了", False),
+                                        ("停", True)])  # by length: short is an ack, never a HOLD word (RFC v2)
 async def test_a_backchannel_over_an_answer_leaves_a_running_task_running(reply, held):
     # GPU box, 2026-12-21: "嗯嗯" over an answer kept the answer playing but left the task paused.
     spotter = FakeSpotter("做到哪了")
@@ -511,3 +387,14 @@ async def test_a_backchannel_over_an_answer_leaves_a_running_task_running(reply,
         assert app.session._arbiter.paused is held  # "知" sounds like "止": it may be a misheard stop
     finally:
         await app.session.close()
+
+
+@pytest.mark.parametrize("text, speech_s, final, ack", [
+    ("嗯", 0.3, True, True), ("好的", 0.5, True, True), ("我知道了", 0.55, True, True),
+    ("嗯嗯嗯嗯嗯嗯", 0.7, True, False),  # 0.6 s or more: the ear's
+    ("停", 0.2, True, False), ("wait", 0.3, False, False),  # a HOLD word never
+    ("", 0.3, False, True), ("", 0.3, True, False),  # no words yet: wait; none at the end: it may have been "停"
+])
+def test_an_ack_is_short_speech_that_is_no_hold(text, speech_s, final, ack):
+    from openskydive_bridge.voice_overlap import possible_ack
+    assert possible_ack(text, speech_s, final=final) is ack

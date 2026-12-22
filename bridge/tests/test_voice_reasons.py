@@ -5,7 +5,7 @@ import re
 
 import pytest
 
-from .test_live_voice import SLOW, App, LiveEvent, Steerable, call
+from .test_live_voice import SLOW, App, LiveEvent, Steerable, call, ear
 from .test_live_voice_answer import ANSWER, asking
 from .test_voice_undelivered import Refusing, running, said_while_running
 
@@ -21,10 +21,10 @@ def no_words_logged(app):
         assert not any(isinstance(v, str) and _HAN.search(v) for v in f.values()), (m, f)
 
 
-@pytest.mark.parametrize("heard, why", [("", "no_words"), ("发", "too_short"), ("好的", "backchannel")])
+@pytest.mark.parametrize("heard, why", [("", "not_grounded"), ("发", "not_grounded"), ("好的", "not_grounded")])
 async def test_a_change_not_caught_says_why(heard, why):
     app = running()
-    await said_while_running(app, heard, call("steer", text="改成发给李四"))
+    await said_while_running(app, heard, ear("change", "改成发给李四"))
     assert intents(app)[0]["why"] == why
     no_words_logged(app)
     await app.session.close()
@@ -44,18 +44,15 @@ async def test_a_done_intent_has_no_reason():
     await app.session.close()
 
 
-@pytest.mark.parametrize("said, flags", [
-    ("批准粘贴", {"has_yes": True, "has_no": False, "extra": True}),  # v8.2 test, turns 2 and 3 (the user's words)
-    ("同意粘贴", {"has_yes": True, "has_no": False, "extra": True}),
-    ("嗯，可以", {"has_yes": True, "has_no": False, "extra": True}),
-    ("粘贴", {"has_yes": False, "has_no": False, "extra": True}),
-])
-async def test_an_answer_not_taken_says_why_and_its_shape_without_the_words(said, flags):
+@pytest.mark.parametrize("said", ["批准粘贴", "同意粘贴", "嗯，可以", "粘贴"])
+async def test_an_answer_not_taken_says_why_without_the_words(said):
+    # RFC v2: the ear's answer quoting words the user did not say is not taken: the code says so, never the words.
     app = await asking()
     await app.speak(said)
-    await app.backend.says(call(ANSWER, allow=True), LiveEvent("turn_done"))
+    await app.backend.says(LiveEvent("call", call_id="c1", name="intent",
+                                     args={"kind": "answer", "answer": "allow", "evidence": "确定执行"}),
+                           LiveEvent("turn_done"))
     answer = [f for f in intents(app) if f["intent"] == ANSWER][-1]
-    assert answer["done"] is False and answer["why"] == "not_yes_or_no"
-    assert {k: answer[k] for k in flags} == flags
+    assert answer["done"] is False and answer["why"] == "not_grounded"
     no_words_logged(app)
     await app.session.close()

@@ -22,21 +22,21 @@ def _args(argv=()):
 
 def test_the_jiuwen_agent_is_the_default_and_classic_runs_the_previous_one(monkeypatch):
     monkeypatch.delenv("OPENSKYDIVE_AGENT", raising=False)
-    assert type(bridge_main._agent(_args())) is JiuwenAgent
+    assert type(bridge_main._agent(_args(), None)) is JiuwenAgent
     for default in ("", " ", "default", "Default", "jiuwen"):
         monkeypatch.setenv("OPENSKYDIVE_AGENT", default)
-        assert type(bridge_main._agent(_args())) is JiuwenAgent
+        assert type(bridge_main._agent(_args(), None)) is JiuwenAgent
     for classic in ("classic", " Classic "):
         monkeypatch.setenv("OPENSKYDIVE_AGENT", classic)
-        assert type(bridge_main._agent(_args())) is RealAgent
+        assert type(bridge_main._agent(_args(), None)) is RealAgent
     for unknown in ("fast", "jiuwenx", "classicx"):
         # A misspelt choice runs no agent, and each task fails with why (test_a_misspelt_agent_fails_each_task_...).
         monkeypatch.setenv("OPENSKYDIVE_AGENT", unknown)
-        refused = bridge_main._agent(_args())
+        refused = bridge_main._agent(_args(), None)
         assert type(refused) is bridge_main.Refused
         assert refused.reason.startswith(f"OPENSKYDIVE_AGENT='{unknown}' is not an agent")
     monkeypatch.setenv("OPENSKYDIVE_AGENT", " Jiuwen ")
-    assert type(bridge_main._agent(_args())) is JiuwenAgent
+    assert type(bridge_main._agent(_args(), None)) is JiuwenAgent
     assert chosen({"OPENSKYDIVE_AGENT": "jiuwen"}) and chosen({}) and not chosen({"OPENSKYDIVE_AGENT": "classic"})
 
 
@@ -46,7 +46,7 @@ async def test_a_misspelt_agent_fails_each_task_with_why_and_the_bridge_stays_up
     from .test_session import Overlay
 
     monkeypatch.setenv("OPENSKYDIVE_AGENT", "jiuwn")
-    overlay = Overlay(bridge_main._agent(_args()), confirm=False)
+    overlay = Overlay(bridge_main._agent(_args(), None), confirm=False)
     try:
         for task in ("t1", "t2"):
             await overlay.start(task=task)
@@ -62,7 +62,7 @@ async def test_a_misspelt_agent_fails_each_task_with_why_and_the_bridge_stays_up
 
 def test_the_demo_ignores_the_choice(monkeypatch):
     monkeypatch.setenv("OPENSKYDIVE_AGENT", "jiuwen")
-    assert type(bridge_main._agent(_args(argv=["--fake"]))).__name__ == "FakeAgent"
+    assert type(bridge_main._agent(_args(argv=["--fake"]), None)).__name__ == "FakeAgent"
 
 
 @pytest.fixture
@@ -76,7 +76,7 @@ async def test_qwen_desktop_task_needs_only_dashscope(needs_computer_use, monkey
     from .test_live_brain import ENV, FakeWire, act
 
     wire = FakeWire([[act(1, "finish", answer="Ready")]])
-    monkeypatch.setattr(live_brain, "QwenWire", lambda env, url: wire)
+    monkeypatch.setattr(live_brain, "QwenWire", lambda env: wire)
     agent = JiuwenAgent({**ENV, "OPENSKYDIVE_RUN_LOGS": "off", "OPENSKYDIVE_LOCATE": "off"})
     try:
         agent._agent = agent._build()

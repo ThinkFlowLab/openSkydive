@@ -11,17 +11,21 @@ import re
 import time
 from typing import Mapping, NamedTuple
 
-from . import live_brain
 from .gate import needs_confirmation
 
 LISTEN = "listen"  # the tool that waits for more words (jiuwen_tools.ListenTool)
 EARLY_VARIABLE = "OPENSKYDIVE_EARLY_START"
+BRAIN_VARIABLE = "OPENSKYDIVE_BRAIN"
+ONLY_WHOLE = "qwen-omni"  # the brain that starts on whole sentences only: early start was never tried live with it
 NEW_WORDS = 5  # this many new words are passed on at once,
 PAUSE_S = 0.6  # and fewer once the person has said nothing more for this long
-SPEAKING = ("The person is still speaking. Their words so far: \"{words}\". If they name a step that you can take now and "
-            "that is not done, such as opening the app, page, label or tab they name, take it now: the last word may be "
-            "cut off. Otherwise call listen.")
-FINISHED = "The person has finished speaking. The whole request: \"{words}\". Do all of it, then answer."
+SPEAKING = ("The person is still speaking. Their words so far: \"{words}\". Decide on these words alone, whatever you did "
+            "before. If they tell this computer to open or select something that you can see (the last word may be cut off) "
+            "and it is not done, do it now, and do not wait for the rest. If they speak to somebody else, tell of the past, "
+            "say not to, or name no step yet, call listen.")
+FINISHED = ("The person has finished speaking. The whole request: \"{words}\". Do all that it asks for and nothing else, then "
+            "answer. If it only says not to do something, or is meant for another person, open and change nothing: answer in "
+            "one short sentence.")
 NOT_YET = ("Not run: the person is still speaking, and a step that sends, submits, deletes, pays or presses Return "
            "waits until they finish. Do another useful step, or call listen.")
 STARTED = ("[STARTED EARLY] The person is still speaking, and you get their words as they come. If they ask you for "
@@ -43,8 +47,8 @@ _RETURN = re.compile(r"(?:^|[+_\- ])(?:return|enter)$|^AXConfirm$", re.I)
 
 
 def early_start(env: Mapping[str, str]) -> bool:
-    """Whether a spoken task starts on its first words; unless the variable says 0. A realtime brain cannot listen on."""
-    return (env.get(EARLY_VARIABLE) or "").strip() != "0" and not live_brain.chosen(env)
+    """Whether a spoken task starts on its first words; unless the variable says 0."""
+    return (env.get(EARLY_VARIABLE) or "").strip() != "0" and (env.get(BRAIN_VARIABLE) or "").strip().lower() != ONLY_WHOLE
 
 
 def is_final(title: str, code: str, label: str) -> bool:
@@ -137,7 +141,7 @@ class SpokenSoFar:
         self.ended: str | None = None  # all of it, once the person has finished: the next instruction brings it
         self._told = _plain(words)
         self._heard_at = time.monotonic()
-        self._changed = asyncio.Event()
+        self._changed, self._over = asyncio.Event(), asyncio.Event()
         self._listeners = 0
         self.listened = False  # the model's last reply has asked for words: what it planned after that is out of date
         self._first = True  # nobody has listened yet: a pause after the first words alone is worth a decision too
@@ -151,7 +155,13 @@ class SpokenSoFar:
         """The whole sentence; whether a listener takes it. If none does, the caller has to pass it on."""
         self.words, self.open = words, False
         self._changed.set()
+        self._over.set()
         return self._listeners > 0
+
+    async def over(self) -> str:
+        """The whole sentence, once the person has finished it."""
+        await self._over.wait()
+        return self.words
 
     def only_adds(self, words: str) -> bool:
         """Whether the whole sentence goes on from the words the agent was told and takes none of them back. Not when it

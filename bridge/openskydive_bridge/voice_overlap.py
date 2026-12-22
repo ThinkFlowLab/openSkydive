@@ -1,49 +1,20 @@
 """Short listener responses during audible speech. Never grants permission to run or resume a task."""
 from __future__ import annotations
 
-import re
-import unicodedata
 from array import array
 
-# Only complete, unambiguous acknowledgements. In particular keep questions, numbers and negations.
-_ACK = frozenset({"嗯", "嗯嗯", "嗯嗯嗯", "好的", "哦好的", "嗯好的", "嗯好", "哦哦", "我听着呢", "我知道了",
-                  "mhm", "mmhmm", "uhhuh", "mmhm", "hmm"})
-# The local decoder updates every 160 ms. Allow one more update for a prefix such
-# as “哦好” and keep completed matches below the two-second command handoff.
-MAX_ACK_S = 1.36
-MAX_COMPLETE_ACK_S = 1.98
-# X-ASR can take 800 ms to return the first character of "哦，好的". Duck from onset throughout.
-MAX_BLANK_S = 0.84
-CONTINUATION_MS = 800
+from .voice_decide import hold
 
-# Give explicit corrections and incomplete phrases a little more time. A complete question,
-# a bare "stop" or a missing transcript must not add latency to every turn.
-_OPEN_END = re.compile(
-    r"(?:^不|不对|不是这个|我是说|我的意思是|换成|改成|改为|我要查|我想|我想查|帮我查|查一下|"
-    r"\b(?:i mean|actually|change (?:it|that) to|switch to|i (?:want|need) to|i'd like to))$"
-)
+# Speech this short while a reply plays does not cut it (RFC v2: a duration, no word list): "嗯", "ok". Longer speech
+# cuts it, and the ear decides what it was.
+ACK_UNDER_S = 0.6
+CONTINUATION_MS = 800  # how long the GPT-Live preview waits for more words it was told to expect
 
 
-def unfinished(text: str) -> bool:
-    tail = unicodedata.normalize("NFKC", text[-96:]).casefold().rstrip(" ,、…")
-    return bool(_OPEN_END.search(tail))
-
-
-def _words(text: str) -> str:
-    return re.sub(r"[\s,。.!、-]", "", unicodedata.normalize("NFKC", text).casefold())
-
-
-def possible_ack(text: str, speech_s: float) -> bool:
-    prefix = _words(text)
-    if not prefix:
-        return speech_s <= MAX_BLANK_S
-    if prefix in _ACK:
-        return speech_s <= MAX_COMPLETE_ACK_S
-    return speech_s <= MAX_ACK_S and any(word.startswith(prefix) for word in _ACK)
-
-
-def acknowledgement(text: str) -> bool:
-    return _words(text) in _ACK
+def possible_ack(text: str, speech_s: float, final: bool = False) -> bool:
+    """Short speech, by its length alone; never a holding word (``voice_decide.HOLD``). Once the sentence has ended
+    (``final``) it needs words heard: unrecognized speech may have been a "停" the recognizer missed."""
+    return speech_s < ACK_UNDER_S and not hold(text) and (bool(text.strip()) or not final)
 
 
 def faint_audio(pcm: bytes) -> bool:
