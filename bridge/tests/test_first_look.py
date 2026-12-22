@@ -235,16 +235,18 @@ async def test_the_first_look_rail_puts_the_look_after_the_request_once():
 
 @pytest.mark.parametrize("request_", ["Find the cheapest flight to Paris", "Signal me when the download finishes",
                                       "Numbers in column B look wrong", "Time to tidy up the desktop",
-                                      "Done. Signal me later"])
+                                      "Done. Signal me later", "Please do this:\nNumbers in column B look wrong",
+                                      "To do:\n- Signal me at noon", "Things I need to do today: buy milk"])
 def test_a_word_that_is_also_an_app_s_name_or_its_first_word_reads_no_app(request_):
-    """A capitalised first word is a word, and one Latin word is not a start of a name of several: no window of an app
-    the request did not mean is read and sent to the model."""
-    apps = [("Find My", 1, ()), ("Signal", 1, ()), ("Numbers", 1, ()), ("Time Machine", 1, ())]
+    """A capitalised word starting a sentence, a line or a bullet is a word: no window of an app the request did not
+    mean is read and sent to the model."""
+    apps = [("Find My", 1, ()), ("Signal", 1, ()), ("Numbers", 1, ()), ("Time Machine", 1, ()), ("Things", 1, ())]
     assert choose_app(apps, request_) is None
 
 
 @pytest.mark.parametrize("request_, app", [("Numbers: add a row", "Numbers"), ("Open Signal and reply", "Signal"),
-                                           ("Notes, add a line", "Notes"), ("In Find My, where is my phone?", "Find My")])
+                                           ("Notes, add a line", "Notes"), ("In Find My, where is my phone?", "Find My"),
+                                           ("Open Telegram and reply", "Telegram Desktop")])
 def test_an_app_named_at_a_sentence_start_or_inside_it_is_still_read(request_, app):
-    apps = [("Find My", 1, ()), ("Signal", 1, ()), ("Numbers", 1, ()), ("Notes", 1, ())]
+    apps = [("Find My", 1, ()), ("Signal", 1, ()), ("Numbers", 1, ()), ("Notes", 1, ()), ("Telegram Desktop", 1, ())]
     assert choose_app(apps, request_) == app

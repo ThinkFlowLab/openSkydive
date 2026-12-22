@@ -44,8 +44,8 @@ def _within(text: str, name: str) -> bool:
     return re.search(rf"(?<![A-Za-z0-9]){re.escape(name)}(?![A-Za-z0-9])", text) is not None
 
 
-_SENTENCE_START = re.compile(r"(?:^|[.!?。！？]\s*)$")
-_GOES_ON = re.compile(r"\s+[a-z]")  # "Signal me when …": a capitalised first word, not an app's name
+_SENTENCE_START = re.compile(r"(?:^|[.!?。！？:：]\s*|\n\s*(?:[-*•]\s+)?)$")  # also a line's or a bullet's start
+_GOES_ON = re.compile(r"\s+(?:[a-z]|I\b)")  # "Signal me when …", "Things I need …": a word, not an app's name
 
 
 def _names(request: str, name: str) -> bool:
@@ -63,14 +63,10 @@ def _names(request: str, name: str) -> bool:
 
 def _starts(name: str) -> list[str]:
     """The name's starts that end at a word's end, shortest first: "Safari浏览器" gives "Safari"; "Google Chrome for
-    Testing" gives "Google Chrome", "Google Chrome for". A run of Latin letters and digits is one word, and so is a run
-    of other letters (Chinese has no spaces). One Latin word alone is not a start of a Latin name of several words:
-    "Find" is a word before it is Find My, "Time" before Time Machine."""
-    words = list(re.finditer(r"[A-Za-z0-9]+|[^\sA-Za-z0-9]+", name))
-    starts = [name[:found.end()].rstrip() for found in words[:-1]]
-    if len(words) > 1 and words[1].group().isascii():
-        starts = starts[1:]
-    return starts
+    Testing" gives "Google", "Google Chrome", "Google Chrome for". A run of Latin letters and digits is one word, and so
+    is a run of other letters (Chinese has no spaces). "Find" for Find My at a sentence's start is a word (``_names``)."""
+    ends = [found.end() for found in re.finditer(r"[A-Za-z0-9]+|[^\sA-Za-z0-9]+", name)]
+    return [name[:end].rstrip() for end in ends[:-1]]
 
 
 def choose_app(apps: list[tuple], request: str) -> str | None:
