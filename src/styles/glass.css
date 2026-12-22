@@ -509,7 +509,7 @@ body {
 .model-picker p:empty { display: none; }
 
 /* ---- the welcome window --------------------------------------------------- */
-[data-view="welcome"] body { overflow: hidden; background: #f5f6f8; color: #1c1e24; user-select: text; -webkit-user-select: text; }
+[data-view="welcome"] body { overflow: hidden auto; background: #f5f6f8; color: #1c1e24; user-select: text; -webkit-user-select: text; }
 [data-view="welcome"] { color: #1c1e24; }
 .welcome { padding: 32px 36px; display: flex; flex-direction: column; gap: 4px; min-height: 100vh; box-sizing: border-box; }
 .welcome h1 { font-size: 22px; letter-spacing: -0.3px; margin: 10px 0 6px; }
@@ -577,6 +577,13 @@ body {
 .voice-item input { flex: 1 1 160px; min-width: 0; font: inherit; padding: 5px 9px; border: 1px solid rgba(255, 255, 255, 0.24); border-radius: 9px; background: rgba(0, 0, 0, 0.2); color: inherit; }
 .voice-item .btn { height: 28px; padding: 0 12px; font-size: 12px; }
 .voice-error { flex-basis: 100%; }
+.welcome .voice-option { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; padding: 10px 12px; margin-top: 8px; font-size: 13px; background: #fff; border: 1px solid #cfd3da; border-radius: 8px; }
+.welcome .voice-option:has(:checked) { border-color: #1f6feb; }
+.welcome .voice-option .hint { grid-column: 2; }
+.welcome .voice-details { display: flex; flex-direction: column; gap: 6px; margin: 10px 0 0; font-size: 13px; }
+.welcome .voice-details[hidden] { display: none; }
+.welcome .voice-details select, .welcome .voice-item input { font: inherit; padding: 6px 9px; color: #1c1e24; background: #fff; border: 1px solid #cfd3da; border-radius: 7px; }
+.welcome .voice-error { margin: 0; color: #b42318; }
 .cloud-screen { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
 .cloud-screen-option { display: grid; grid-template-columns: auto 1fr; gap: 0 8px; color: var(--text); }
 .cloud-screen-option input { margin: 3px 0 0; }

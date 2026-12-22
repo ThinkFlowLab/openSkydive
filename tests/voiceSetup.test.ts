@@ -31,13 +31,41 @@ describe("the checklist", () => {
     expect(text("[data-part=voice-key]")).toBe("Gemini key added");
   });
 
-  it("stores a pasted key once, on Enter, and picks that voice", async () => {
+  it("downloads the models only on a click, shows how far it is, and is ready after", async () => {
+    button("Use this key").click();
+    await settle();
+    expect(text("[data-part=voice-models]")).toContain("135 MB from GitHub");
+    expect(api.downloads).toBe(0);
+    button("Download").click();
+    expect(text("[data-part=voice-models]")).toContain(" 0%");
+    api.progress(27, 100);
+    expect(text("[data-part=voice-models]")).toContain("27%");
+    expect(list.ready).toBe(false);
+    api.finish();
+    await settle();
+    expect(text("[data-part=voice-models]")).toBe("Speech models are on this computer");
+    expect([list.ready, changes > 0]).toEqual([true, true]);
+    expect(text("strong")).toBe("Cloud voice is ready");
+  });
+
+  it("says why a download failed and offers it again", async () => {
+    button("Download").click();
+    api.fail("Couldn't download the models: no route to host");
+    await settle();
+    expect(text("[data-part=voice-models]")).toContain("no route to host");
+    expect(button("Download").disabled).toBe(false);
+  });
+
+  it("keeps a pasted key while a download goes on, stores it once, on Enter, and picks that voice", async () => {
     api.keys.openai = { state: "missing", variables: ["OPENAI_API_KEY"], demo: false };
     list.show(CLOUD_SOURCES.openai);
     await settle();
     expect(text("[data-part=voice-key]")).toContain("platform.openai.com/api-keys");
     const input = document.querySelector("input[type=password]") as HTMLInputElement;
     input.value = " sk-test ";
+    button("Download").click();
+    api.progress(1, 100);
+    expect(document.querySelector("input[type=password]")).toBe(input);
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
     expect([input.disabled, button("Save key").disabled]).toEqual([true, true]);
     await settle();
@@ -87,18 +115,12 @@ describe("the checklist", () => {
     expect(list.ready).toBe(false);
   });
 
-  it("is ready with the key in use and the models here, and says what is missing before", async () => {
-    expect(text("[data-part=voice-models]")).toContain("135 MB");
+  it("offers no download that cannot help", async () => {
     api.missing = { missingBytes: 5, problem: "Python packages are not installed: sherpa_onnx." };
     list.show(CLOUD_SOURCES.gemini);
     await settle();
     expect(text("[data-part=voice-models]")).toContain("sherpa_onnx");
-    api.missing = { missingBytes: 0, problem: null };
-    button("Use this key").click();
-    list.show(CLOUD_SOURCES.gemini);
-    await settle();
-    expect(text("[data-part=voice-models]")).toBe("Speech models are on this computer");
-    expect([text("strong"), list.ready, changes > 0]).toEqual(["Cloud voice is ready", true, true]);
+    expect(() => button("Download")).toThrow();
   });
 
   it("does not claim to know when it could not check", async () => {
@@ -142,12 +164,9 @@ describe("the Voice drawer", () => {
     await settle();
     expect(text("[data-part=voice-checklist]")).toContain("2 things left to set up");
     expect(button("Turn on cloud voice").disabled).toBe(true);
-    api.missing = { missingBytes: 0, problem: null };
-    drawer.update({ ...opened, drawer: null });
-    drawer.update(opened);
-    await settle();
-    expect(text("[data-part=voice-checklist]")).toContain("1 thing left to set up");
     button("Use this key").click();
+    button("Download").click();
+    api.finish();
     await settle();
     expect(button("Turn on cloud voice").disabled).toBe(false);
     expect((document.querySelector("[data-part=voice-checklist]") as HTMLElement).hidden).toBe(true);

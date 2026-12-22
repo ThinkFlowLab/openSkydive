@@ -63,9 +63,10 @@ impl Invocation {
         Self::python_module(bridge_dir, "openskydive_bridge.doctor", ping.then(|| "--ping".into()), windows)
     }
 
-    /// How to check the speech models cloud voice needs.
-    pub fn voice_models(bridge_dir: &Path, windows: bool) -> Self {
-        Self::python_module(bridge_dir, "openskydive_bridge.voice_models", [], windows)
+    /// How to check the speech models cloud voice needs, or fetch the missing ones when `download`.
+    pub fn voice_models(bridge_dir: &Path, download: bool, windows: bool) -> Self {
+        let arguments = download.then(|| "--download".into());
+        Self::python_module(bridge_dir, "openskydive_bridge.voice_models", arguments, windows)
     }
 
     // `-m` puts the working directory on the import path: that is how the bundled runtime finds the bridge.

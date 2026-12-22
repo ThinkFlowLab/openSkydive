@@ -924,6 +924,26 @@ async fn voice_models(app: AppHandle) -> Result<voice_setup::Models, String> {
         .map_err(|error| error.to_string())?
 }
 
+/// Fetches the missing speech models, telling every window how far it is. The bridge looks for them once, when it
+/// starts, so it starts again after.
+#[tauri::command]
+async fn download_voice_models(app: AppHandle) -> Result<(), String> {
+    static ONE_AT_A_TIME: tauri::async_runtime::Mutex<()> = tauri::async_runtime::Mutex::const_new(());
+    let _busy = ONE_AT_A_TIME.try_lock().map_err(|_| "The speech models are already downloading.")?;
+    let dir = bridge_dir(app.path().resource_dir().ok());
+    let teller = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        voice_setup::download(&dir, |progress| {
+            let _ = teller.emit("voice-models", progress);
+        })
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+    app.state::<Core>().agent.restart();
+    start_bridge(&app);
+    Ok(())
+}
+
 /// How long Settings shows the last answer instead of asking again: opening the Models pane twice in a row does
 /// not start the bridge's Python twice, and a backend installed meanwhile shows within a minute.
 const LOCAL_MODEL_FRESH: std::time::Duration = std::time::Duration::from_secs(60);
@@ -1933,6 +1953,7 @@ pub fn run() {
             voice_key,
             choose_voice,
             voice_models,
+            download_voice_models,
             open_settings,
             update_status,
             open_update,
