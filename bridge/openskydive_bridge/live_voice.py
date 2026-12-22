@@ -106,9 +106,13 @@ REPLY_TIMEOUT_S = 8.0  # a held turn with no reply by then lets the hands go, an
 # here: on a slow line a 15 s sentence reached DashScope 2-8 s late (2026-12-21), and every reply then came within 1 s.
 # Until that word, the turn waits while the sentence is still on its way, but never longer than this in all.
 REPLY_CAP_S = 30.0
-# How long after the estimated end of the app's own audio speech may still be its echo: the estimate is from when the
-# audio arrived, and the speakers' buffer, a Bluetooth link and the speech detector's onset all come after it.
-ECHO_TAIL_S = 1.0
+# How long after the estimated end of the app's own audio speech may still be its echo, if it says the app's own words
+# (``voice_decide.echoes``): the estimate is from when the audio arrived, with 0.16 s for jitter, and the speakers'
+# buffer (Windows keeps 40 ms queued), a Bluetooth link (0.1-0.3 s, not measured here) and the speech detector's
+# onset come after it (Silero: 75-175 ms on synthesized speech at 0 to -20 dB, 2026-12-22; median 102-259 ms in the
+# replay, ``default_detector``). Only echo is told by it: other speech is the user's at any time.
+ECHO_TAIL_S = 0.5
+APP_SAID_KEPT = 2  # the app's words remembered for telling its echo: its current reply and the one before
 SLOW_SEND_S = 2.0  # speech this far behind on its way to the model: the line is slow, and the bar says so
 SLOW_NETWORK = "Slow network: your words are still on their way."
 RECONNECT_MAX_S = 30.0  # a connection that keeps failing or dropping is retried at most this far apart
@@ -341,7 +345,7 @@ class _Turn:
     framed: bool = False  # its picture went to the model (at most one a sentence)
     question: str = ""  # the id of the question on screen when it began (``VoiceHands.question``): the only one it answers
     paused_at_start: bool = False  # the task was paused when it began: only then can a stop in it end the task
-    over_playback: bool = False  # it began while the app played audio: it may cut it, but it answers nothing
+    near_playback: bool = False  # it began while the app played audio, or within ECHO_TAIL_S: it may be its echo
     hands_paused_at_start: bool = False  # your hands had paused the task before it began: only then may it go on
 
 
@@ -542,6 +546,9 @@ class LiveVoice:
         self.spent_usd = 0.0
         self._preview_reserve = 0.0
         self._overlap = Overlap()
+        # What the app's voice said in its last replies (the ear's own transcript of them), by the sentence each
+        # answers: only to tell its echo (``_echo``). Kept in memory, never logged.
+        self._app_said: dict[int | None, str] = {}
         self._preview_words = ""
         self._preview_spotting = False
         self._lines: deque[str] = deque(maxlen=SUMMARY_LINES)  # the user's own words only
@@ -1114,8 +1121,8 @@ class LiveVoice:
         self._before = self._turn  # a sentence still waiting for its reply: it decides again if this one is taken back
         self._turn = turn = _Turn(self._turns, task_epoch=self._task_epoch, began=self._clock())
         # The app's own audio may come back through the microphone (laptop speakers, Windows test, 2026-12-22: "好。",
-        # "体を"). Such a sentence may cut the playback, but it is no answer and no approval (the user's rule).
-        turn.over_playback = self._overlap.until > 0 and turn.began < self._overlap.until + ECHO_TAIL_S
+        # "体を"). Begun near it, the sentence is its echo if it says the app's own words (``_echo``).
+        turn.near_playback = self._overlap.until > 0 and turn.began < self._overlap.until + ECHO_TAIL_S
         last = self._last_end
         if last is not None and last[0] == turn.n - 1 and turn.began - last[1] <= JOIN_GAP_S:
             turn.after = last
@@ -1670,6 +1677,10 @@ class LiveVoice:
             case "said":
                 if self._pending:
                     self._pending[0].said_chars += len(event.text)
+                key = self._pending[0].n if self._pending else None
+                self._app_said[key] = self._app_said.pop(key, "") + event.text
+                while len(self._app_said) > APP_SAID_KEPT:
+                    del self._app_said[next(iter(self._app_said))]
             case "heard":
                 # A committed transcript cannot belong to speech still being checked locally.
                 # Such a backend (Qwen, Gemini's ear) transcribes the oldest unanswered sentence: it is that one's even
@@ -1848,11 +1859,11 @@ class LiveVoice:
         else:
             vague, self._vague = self._vague, None
             answers = name in TAKES_TEXT and vague is not None and vague[:2] == (turn.n - 1, turn.task_epoch) and heard
-            if turn.over_playback or (answers and vd.syllables(heard) < 2):
-                # Said over the app's own audio (or within ECHO_TAIL_S of its end): it may cut it, but it starts no
-                # task and changes none (the user's decision, 2026-12-22); a running task stays held, and the bar
-                # and the ear's reply ask to say it again. Or too short to answer "which one?" ("好", an echo). A
-                # question still waits for a whole sentence said after it (Windows test, finding 5).
+            if (echo := self._echo(turn)) or (answers and vd.syllables(heard) < 2):
+                # The app's own words coming back over or just after its audio: it may cut it, but it starts no task
+                # and changes none (the user's decisions, 2026-12-22); a running task stays held, and the bar and the
+                # ear's reply ask to say it again. Or too short to answer "which one?" ("好"). A question still waits
+                # for a whole sentence (Windows test, finding 5).
                 if answers:
                     self._vague = (turn.n, turn.task_epoch, vague[2])
                 turn.keep_hold = True
@@ -1860,7 +1871,7 @@ class LiveVoice:
                 self._alert(note)
                 turn.intents.append(name)
                 self._mark("live_intent", intent=name, turn=turn.n, done=False, text_len=0, heard_len=len(heard),
-                           why="over_playback" if turn.over_playback else "too_short")
+                           why=vd.ECHO if echo else "too_short")
                 self._emit(Event("voice_intent", {"intent": name, "text": "", "heard": heard, "done": False,
                                                   "note": note}))
                 await self._answer(event, f"not done: {note}")
@@ -1979,6 +1990,11 @@ class LiveVoice:
             return False, "answer it on the screen"
         return True, "allowed" if allow else "denied"
 
+    def _echo(self, turn: _Turn) -> bool:
+        """Begun over the app's own audio or just after it, and saying a part of what the app just said: its echo
+        (the user's decision, 2026-12-22). Anything else is the user's own speech, even said over the app's voice."""
+        return turn.near_playback and vd.echoes(" ".join(turn.heard), turn.local_words, self._app_said.values())
+
     def _state(self, turn: _Turn) -> vd.State:
         h = self._hands
         asked = h.question()
@@ -1988,7 +2004,7 @@ class LiveVoice:
                         hands_paused=h.paused_by_hands() and turn.hands_paused_at_start,
                         card=bool(turn.question) and asked is not None and asked[0] == turn.question,
                         queued=bool(self._queued), paused_at_start=turn.paused_at_start,
-                        over_playback=turn.over_playback, overtaken=turn is not self._turn,
+                        echo=self._echo(turn), overtaken=turn is not self._turn,
                         quiet=turn.clear_frames is not None and turn.clear_frames < 2)
 
     async def _ear_decides(self, turn: _Turn, event: LiveEvent) -> None:
@@ -2050,9 +2066,9 @@ class LiveVoice:
             turn.intents.append(kind)
             # A go-on not done is said why on the bar; anything else is the pause the end of the sentence says.
             note = (VOICE_CANNOT_RESUME if reason == vd.CANNOT_RESUME
-                    else (SAY_AGAIN_ZH if _SYLLABLE.search(heard) else SAY_AGAIN) if reason == vd.OVER_PLAYBACK
+                    else (SAY_AGAIN_ZH if _SYLLABLE.search(heard) else SAY_AGAIN) if reason == vd.ECHO
                     else NOT_CAUGHT if kind == RESUME else "")
-            if reason == vd.OVER_PLAYBACK:
+            if reason == vd.ECHO:
                 self._alert(note)  # it only cut the app's audio: say it again once that has stopped
             self._mark("live_intent", intent=kind[:20], turn=turn.n, done=False, text_len=0, heard_len=len(heard),
                        why=reason)
@@ -2196,9 +2212,9 @@ class LiveVoice:
         whose request the ear heard cut off (``complete`` false) and is still in flight: "deferred" (it waits for this
         sentence), "starting" (sent to the app, not begun) or "running" (it began, and is the task now). None
         otherwise: a whole request said right after another is a request of its own."""
-        if (turn.after is None or turn.after[0] not in self._incomplete or turn.joined or turn.over_playback
+        if (turn.after is None or turn.after[0] not in self._incomplete or turn.joined or self._echo(turn)
                 or turn.task_epoch != self._task_epoch and not self._hands.running()):
-            return None  # begun over the app's own audio: it may be its echo, and only cuts it (delta review S-A)
+            return None  # the app's own echo only cuts its audio (delta review S-A)
         n = turn.after[0]
         if any(d[0] == n and d[1] == self._task_epoch for d in self._deferred):
             return "deferred"

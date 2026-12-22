@@ -388,12 +388,18 @@ desktop agent still uses its own model and sharing settings.
 - **Short speech over an answer does not cut it.** Under 0.6 s, and no holding word ("嗯嗯", "好的", "Mm-hmm"), by its
   length alone: the answer goes on and the task is left as it was. Longer speech cuts it, and the ear decides what it
   was.
-- **Nothing said over the app's own voice answers or approves.** Speech that begins while the app is playing the voice
-  model's audio may cut it, but it answers no question and no card: with laptop speakers the app can hear itself (a
-  Windows test, 2026-12-22: echo heard as "好。" joined a vague request and started it). The same holds for 1 s after it seems to end
-  (speakers and Bluetooth play a little later than the app sends), and for everything else but a pause: said then, a
-  new task, a change, "继续" or an exit does nothing, the task stays paused, and the bar asks you to say it again
-  (the user's decision, 2026-12-22). A pause ("停") always pauses. Say the answer once it has stopped. An answer to "which one?" also needs more than one syllable.
+- **The app's own voice coming back is not you.** With laptop speakers the app can hear itself (a Windows test,
+  2026-12-22: echo heard as "好。" joined a vague request and started it). Speech that begins while the app plays the
+  voice model's audio, or within 0.5 s after it seems to end (speakers and Bluetooth play a little later than the app
+  sends), is its echo when what was heard of it, by the ear or by this computer's spotter, is one unbroken part of
+  what the app just said (its last two replies' own transcript, ignoring case, spaces, punctuation and traditional or
+  simplified characters). Echo may cut the audio, but it answers no question and no card, starts or changes no task,
+  joins no request, drops no queued one, does not go on or exit; the task stays paused and the bar asks you to say it
+  again. Anything else is your own speech, said over the app's voice or not: a quick "红色那个" to "哪一个？", or a
+  new request while it talks, is handled at once (the user's decision, 2026-12-22). A pause ("停") always pauses. If
+  you repeat the app's own words within 0.5 s of its end, they are taken for its echo: say them again. An echo heard
+  as words the app did not say, by both the ear and the spotter, is taken as speech; the ear's other checks (a whole
+  sentence for a yes, the words it quotes) still apply. An answer to "which one?" also needs more than one syllable.
 - **Faint speech grants nothing** (#294). If the whole sentence is very faint at the microphone, it cannot allow a
   step, go on, start or change a task; a no, a pause and a stop still work. Voice does not identify speakers: a
   louder bystander can still be heard. Turn off voice approvals in shared spaces to require a click. A late reply to

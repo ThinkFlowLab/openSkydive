@@ -16,7 +16,7 @@ from __future__ import annotations
 import functools
 import re
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
 # What a sentence does: the actions ``LiveVoice`` carries out.
@@ -52,7 +52,7 @@ def hold(text: str) -> bool:
 # Why, for the run log: fixed codes, never words.
 NO_CALL, NOT_GROUNDED, NO_CARD, CANNOT_RESUME, NOT_PAUSED, NO_TASK = (
     "no_call", "not_grounded", "no_card", "not_voice_paused", "not_paused", "no_task")
-OVER_PLAYBACK = "over_playback"  # begun while the app played audio: no answer, no approval
+ECHO = "echo"  # the app's own words come back over or just after its audio: no decision, no approval
 QUIET = "quiet"  # too faint to grant anything (#294): a deny, a pause and a stop still work
 LOCAL_DIFFERS = "local_differs"  # this computer heard more, or a question: the cloud transcript does not cover it
 
@@ -67,7 +67,7 @@ class State:
     hands_paused: bool = False  # paused by the user's mouse or keyboard: voice may undo it (user's decision, 12-21)
     card: bool = False  # the question that was on screen when the sentence began is still open
     queued: bool = False  # a request waits to start
-    over_playback: bool = False  # the sentence began while the app played audio: it may be the app's own echo
+    echo: bool = False  # the app's own words coming back over or just after its audio (``echoes``)
     overtaken: bool = False  # the user began another sentence before this one's reply: it may take it back
     quiet: bool = False  # under 2 clear frames at the microphone (#294): it cannot allow a step or go on
     paused_at_start: bool | None = None  # it was paused when the sentence began (None: as now). An exit needs it:
@@ -125,6 +125,16 @@ def whole(evidence: str, transcript: str) -> bool:
     return bool(quoted) and quoted == _same_script(transcript) and not _asks(transcript)
 
 
+def echoes(heard: str, local: str, app_said: Iterable[str]) -> bool:
+    """Whether a sentence is the app's own voice coming back through the microphone: what the ear transcribed of it,
+    or what this computer's spotter heard of it, is one unbroken part of what the app itself just said (its reply's
+    own transcript), ignoring case, spaces, punctuation and traditional or simplified characters. No word list and
+    no model: the user's decision (2026-12-22), echo is told by its content, not by when it is said. A part of the
+    app's words is echo; anything more ("位置在左边" after "…或位置") is the user's."""
+    said = [s for s in (_same_script(t) for t in app_said) if s]
+    return any(h and any(h in s for s in said) for h in (_same_script(heard), _same_script(local)))
+
+
 def _asks(text: str) -> bool:
     """A question mark, in any script (NFKC folds the full-width one)."""
     return any(q in unicodedata.normalize("NFKC", text) for q in "?؟¿")
@@ -153,12 +163,12 @@ def decide(heard: Heard, state: State) -> tuple[str, str]:
             return NOTHING, NO_TASK
         was_paused = paused if state.paused_at_start is None else state.paused_at_start
         # Overtaken, it only holds: the newer sentence may take it back ("等等，别退出"; review S4).
-        # Over the app's own audio it is no decision either (the user's rule, 2026-12-22): it holds.
-        return ((EXIT, "") if paused and was_paused and meant and not state.overtaken and not state.over_playback
+        # The app's own echo is no decision either (the user's rule, 2026-12-22): it holds.
+        return ((EXIT, "") if paused and was_paused and meant and not state.overtaken and not state.echo
                 else (PAUSE, ""))
     if kind in ("request", "change"):
-        if state.over_playback:  # over the app's own audio it only cuts it (the user's decision, 2026-12-22)
-            return (DEFAULT, OVER_PLAYBACK) if state.running else (NOTHING, OVER_PLAYBACK)
+        if state.echo:  # the app's own echo only cuts its audio (the user's decisions, 2026-12-22)
+            return (DEFAULT, ECHO) if state.running else (NOTHING, ECHO)
         if not proven:
             return (DEFAULT, NOT_GROUNDED) if state.running else (NOTHING, NOT_GROUNDED)
         if heard.needs_which:
@@ -167,8 +177,8 @@ def decide(heard: Heard, state: State) -> tuple[str, str]:
             return STEER, ""
         return (QUEUE, "") if state.running else (REQUEST, "")
     if kind == "answer":
-        if state.over_playback:  # no answer, no approval (the user's rule, 2026-12-22): say it after it ends
-            return (DEFAULT, OVER_PLAYBACK) if state.running else (NOTHING, OVER_PLAYBACK)
+        if state.echo:  # no answer, no approval (the user's rule, 2026-12-22)
+            return (DEFAULT, ECHO) if state.running else (NOTHING, ECHO)
         if not state.card:
             return (DEFAULT, NO_CARD) if state.running else (NOTHING, NO_CARD)
         if not meant or heard.answer not in ("allow", "deny"):
@@ -177,8 +187,8 @@ def decide(heard: Heard, state: State) -> tuple[str, str]:
             return DEFAULT, QUIET
         return ANSWER, ""
     if kind == "resume":
-        if state.over_playback:  # no decision over the app's own audio: say it after it ends
-            return DEFAULT, OVER_PLAYBACK
+        if state.echo:  # no decision on the app's own echo
+            return DEFAULT, ECHO
         if state.other_paused:
             return DEFAULT, CANNOT_RESUME
         if state.voice_paused or state.hands_paused:
@@ -189,8 +199,8 @@ def decide(heard: Heard, state: State) -> tuple[str, str]:
             return (RELEASE, "") if meant else (DEFAULT, unmeant)
         return NOTHING, NOT_PAUSED
     if kind == "cancel_queued":
-        if state.over_playback:  # it drops nothing over the app's own audio (the user's rule; delta review S-B)
-            return (DEFAULT, OVER_PLAYBACK) if state.running else (NOTHING, OVER_PLAYBACK)
+        if state.echo:  # the app's own echo drops nothing (the user's rule; delta review S-B)
+            return (DEFAULT, ECHO) if state.running else (NOTHING, ECHO)
         return (CANCEL_QUEUED, "") if state.queued and proven else (NOTHING, "nothing_queued")
     if kind == "ack":  # the user's words, as for anything that lets a task go on (review: a change taken for an ack)
         if proven:

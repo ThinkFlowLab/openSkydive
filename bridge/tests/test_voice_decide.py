@@ -93,8 +93,8 @@ def test_a_hands_pause_goes_on_by_the_ears_resume_with_the_users_words():
 
 # The user's rule (2026-12-22): speech that began while the app played audio is no answer and no approval.
 def test_an_answer_begun_over_the_apps_own_audio_answers_nothing():
-    card = State(running=True, card=True, over_playback=True)
-    assert decide(said("answer", "好", answer="allow"), card) == (DEFAULT, "over_playback")
+    card = State(running=True, card=True, echo=True)
+    assert decide(said("answer", "好", answer="allow"), card) == (DEFAULT, "echo")
 
 
 
@@ -128,10 +128,10 @@ def test_an_exit_is_the_whole_sentence():
 
 # Re-review B-1 (2026-12-22): within the app's own audio, a resume and an exit are no decision either; a pause is.
 def test_a_resume_or_an_exit_begun_over_the_apps_own_audio_decides_nothing():
-    over = State(running=True, voice_paused=True, over_playback=True)
+    over = State(running=True, voice_paused=True, echo=True)
     assert decide(said("resume", "继续"), over)[0] == DEFAULT
     assert decide(said("stop", "退出"), over)[0] == PAUSE
-    assert decide(said("pause", "停"), State(running=True, over_playback=True))[0] == PAUSE
+    assert decide(said("pause", "停"), State(running=True, echo=True))[0] == PAUSE
 
 
 # Re-review S-2 (2026-12-22): what this computer heard must agree for an answer and an exit too, as for a resume (#289).

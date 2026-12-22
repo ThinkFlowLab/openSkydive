@@ -185,6 +185,7 @@ async def test_speech_begun_over_the_apps_own_audio_joins_no_request(second):
     await app.voice_on()
     await start(app, clock, 66.99)
     await end(app, clock, 69.89, FIRST)
+    await app.backend.says(LiveEvent("said", text="好的，正在打开计算器。"))  # the ear's reply, coming back as ECHO
     app.live._overlap.until = 70.4  # the ear's voice played until just before the next sentence began
     await start(app, clock, 70.58)
     await app.backend.says(cut(), LiveEvent("turn_done"))

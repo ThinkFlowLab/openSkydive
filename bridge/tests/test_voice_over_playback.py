@@ -1,13 +1,15 @@
 """Windows test, 2026-12-22, finding 5: talking over the ear's question started a task, 2 times in 2. 0.6 s of echo or
 noise over the question, transcribed "体を" and "好。", was joined onto the vague request ("Press that button，好。").
 The user's rule (2026-12-22): speech heard while the app plays audio may cut the playback, but it is no answer and no
-approval. Only a whole sentence after playback stopped counts."""
+approval. The user's later decision (2026-12-22): it is echo when it says the app's own words (test_voice_echo_by_content.py);
+other speech over the app's voice is the user's. "体を" for "位置" is told by what this computer heard of it."""
 import pytest
 
 from .test_live_voice import App, LiveEvent
 from .test_live_voice_answer import asking
 
 LOUD_REPLY = b"\x00\x10" * 24000  # 1 s of the ear's voice
+QUESTION = "好的，你指的是哪一个？说说它的颜色或位置。"  # what the ear says aloud
 
 
 def ear(kind, evidence, **more):
@@ -17,10 +19,11 @@ def ear(kind, evidence, **more):
 async def asked_which(app):
     await app.voice_on()
     await app.speak("press that button")
-    await app.backend.says(ear("request", "press that button", needs_which=True), LiveEvent("audio", data=LOUD_REPLY))
+    await app.backend.says(ear("request", "press that button", needs_which=True), LiveEvent("said", text=QUESTION),
+                           LiveEvent("audio", data=LOUD_REPLY))
 
 
-@pytest.mark.parametrize("echo", ["好。", "体を"])
+@pytest.mark.parametrize("echo", ["好。", "位置"])
 async def test_speech_over_the_ears_question_is_no_answer_and_starts_nothing(echo):
     app = App()
     try:
@@ -59,24 +62,10 @@ async def test_a_one_syllable_answer_after_the_question_starts_nothing():
         await app.session.close()
 
 
-async def test_a_yes_said_while_the_app_plays_audio_approves_nothing():
-    app = await asking()
-    try:
-        app.live._overlap.until = app.live._clock() + 5  # the ear is speaking
-        await app.speak("好")
-        await app.backend.says(LiveEvent("call", call_id="c1", name="intent",
-                                         args={"kind": "answer", "answer": "allow", "evidence": "好"}),
-                               LiveEvent("turn_done"))
-        assert not app.of("voice_answer")
-        assert app.session._open_question() is not None
-    finally:
-        await app.session.close()
-
-
 # Re-review B-1 (2026-12-22): the playback clock is estimated from when audio arrives; speakers, Bluetooth and the
-# speech detector put the echo's start after it. Speech just after it is still the app's own audio.
-@pytest.mark.parametrize("after", [0.01, 0.5, 0.9])
-async def test_speech_just_after_the_estimated_end_of_playback_is_still_over_it(after):
+# speech detector put the echo's start after it. Its words just after it are still its echo (ECHO_TAIL_S).
+@pytest.mark.parametrize("after", [0.01, 0.4])
+async def test_the_app_s_words_just_after_the_estimated_end_of_playback_are_still_its_echo(after):
     app = App()
     try:
         await asked_which(app)
@@ -85,19 +74,6 @@ async def test_speech_just_after_the_estimated_end_of_playback_is_still_over_it(
         await app.speak("好的")
         await app.backend.says(ear("request", "好的"), LiveEvent("turn_done"))
         assert not app.of("voice_request")
-    finally:
-        await app.session.close()
-
-
-async def test_a_yes_just_after_the_app_spoke_approves_nothing():
-    app = await asking()
-    try:
-        app.live._overlap.until = app.live._clock() - 0.5
-        await app.speak("好的")
-        await app.backend.says(LiveEvent("call", call_id="c1", name="intent",
-                                         args={"kind": "answer", "answer": "allow", "evidence": "好的"}),
-                               LiveEvent("turn_done"))
-        assert not app.of("voice_answer")
     finally:
         await app.session.close()
 
