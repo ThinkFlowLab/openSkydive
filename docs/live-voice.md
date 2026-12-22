@@ -140,12 +140,10 @@ answers without a gap can still confuse playback.
    - "取消" or "stop the task" stops it.
    - With a confirmation card on screen, "好", "确定" or "yes" allows the step, and "不要" or "no" skips it.
      Turn this off in **Settings → Privacy and safety → Approve confirmations by voice**.
-7. **If what you said mid-task did not get through**, the task does not go on with the old plan. It stays paused, and
-   the bar says **没听清，任务已暂停，请再说一遍** (in English: *Didn't catch that: paused. Say it again, or say
-   continue*). Then:
-   - say the change again;
-   - say "继续" or "continue", or press **Resume** (⌘P / Ctrl+P), to go on as it was;
-   - say "取消", or press **Esc Esc**, to stop the task.
+7. **If a change did not get through**, the task stays paused. Saying "继续" or "continue" alone cannot restart it.
+   - Repeat the change. Once the agent accepts it, say "继续" or "continue".
+   - To go on with the current plan, press **Resume** (⌘P / Ctrl+P).
+   - Say "取消", or press **Esc Esc**, to stop the task.
    A short "嗯" or a cough never pauses it.
 8. **Turn it off** with the same switch, or close the panel: Cloud voice never listens while the panel is closed.
    Private mode turns it off.
@@ -199,7 +197,7 @@ desktop agent still uses its own model and sharing settings.
 | Stop | ends the running task, only on a whole stop sentence in your words; a model's stop otherwise holds it |
 | Pause | holds the hands, as the pause button does |
 | Resume | lets go of a pause made by voice (if your mouse or keyboard was used while voice held the task, the pause is yours: the panel says so, and only Resume ends it), and only when what you said has a word for "go on" (继续, 接着, continue, go on…); never of the pause button, a pause your hands made, a stop or an open question; no grace for input around it |
-| Steer | a follow-up to the running task, in your words (the transcript), whatever words the model put in its call; the bridge hands it to the overlay (`voice_steer`), which sends it exactly as words typed while the task runs (`follow_up` with `"steer": true`): one at a time, a question held back meanwhile and withdrawn (answered no) once it is taken, kept with the task's changes for history and Retry. The hands stay held until the overlay has sent it and the agent took it; if the overlay does not send it within 3 s (another change is on its way, your hands have the desk), it was not taken, and the panel and the model are told so |
+| Steer | a follow-up to the running task using the transcript after checking for conflicting numbers; the bridge hands it to the overlay (`voice_steer`), which sends it exactly as words typed while the task runs (`follow_up` with `"steer": true`): one at a time, a question held back meanwhile and withdrawn (answered no) once it is taken, kept with the task's changes for history and Retry. The hands stay held until the overlay has sent it and the agent took it; if the overlay does not send it within 3 s (another change is on its way, your hands have the desk), it was not taken, and the panel and the model are told so |
 | Start a task | your words (the transcript, never the model's text) go to the overlay, which submits them at once exactly as typed text; said while a task runs, they wait and start when it ends by itself (`voice_queue`) |
 | Answer a question, allow a step | **only with Settings → Privacy → Approve confirmations by voice on** (on by default, can be turned off; Qwen, Gemini and GPT Realtime; read when you turn Cloud voice on). While a question is on screen the model gets an `answer` tool and is told a yes ("可以", "允许", "好", "yes", "go ahead") or no ("不要", "拒绝", "no") is the answer. It answers only the question that was on screen when you began speaking and is still open; the bridge hands it to the overlay (`voice_answer`), which answers it exactly as its buttons would, with their checks (the question's picture shown and seen, no new instruction on its way), or not at all; if the overlay does not answer within 2 s it was not done. Speaking while that question is open takes no "listening" hold (the run already waits at the question, and a hold would void the answer). The answer is decided by your words, not by the model's `answer` call (`answer_of`, as `control_of` decides pause, resume and stop): a whole yes (可以, 好的, yes, go ahead) or a whole no (不要, 不行, no); "嗯", a question (可以吗？) or a sentence with more in it answers nothing, and the question stays open, listening, for your next sentence (or its buttons). Otherwise **no**: click on the screen |
 | Pick a choice | **no**: there is no tool for it. Click on the screen |
@@ -268,8 +266,10 @@ desktop agent still uses its own model and sharing settings.
   transcript, one shorter than 2 Chinese characters (kana and hangul too) or 1 English word, a backchannel ("好的",
   "okay", "thanks") or a near miss of a holding word: nothing starts or changes ("Didn't catch that"). A real short
   command runs ("保存", "撤销", "save"). In a mixed sentence a Latin word counts as two characters
-  ("打开 Chrome"); fillers ("uh", "嗯"), digits and punctuation count for nothing. The model's own text decides
-  nothing: a spoken task or change runs with your words at once and never waits in the input box. Known limits:
+  ("打开 Chrome"). Fillers ("uh", "嗯"), digits and punctuation do not count toward that length.
+  The bridge checks for conflicting numbers such as amounts and account numbers in the available local recognition,
+  cloud transcript and tool arguments. A conflict blocks the request and asks you to repeat it. Matching readings
+  can still be wrong. Check the values on screen before confirming. Known limits:
   if the transcript lost the end of a sentence, the part that was heard runs (GPT-Live sends transcripts
   in pieces, so a call can come before the rest of the sentence; Qwen, Gemini and GPT Realtime hold the call until its
   transcript, Gemini and GPT Realtime at most 1.5 s after the reply ended); and
