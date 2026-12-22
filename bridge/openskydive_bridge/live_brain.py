@@ -896,7 +896,8 @@ def _task_messages(messages: list[dict]) -> list[dict]:
         if text is not None:
             if STARTED not in goal:  # else it goes on with the sentence that is the goal, and changes nothing
                 m = _with_goal(m, text, goal)
-            goal = _goal(goal, text)
+            # What listen returns is the task only once it says the whole request.
+            goal = _goal(goal, text) if m.get("role") == "user" else finished_request(text) or goal
         rest.append(m)
     return rest
 

@@ -52,7 +52,24 @@ class Refused:
         return None
 
 
-def _agent(args):
+def _one_session(args):
+    """The Gemini Live session the voice and the brain share, with OPENSKYDIVE_BRAIN=gemini-live and a key; else None."""
+    from . import live_brain, live_gemini
+    from .agent_choice import chosen
+
+    env = _agent_env(args)
+    try:
+        shared = not args.fake and chosen(env) and live_brain.chosen(env) == live_brain.GEMINI_LIVE
+    except ValueError:  # a misspelt choice: each task says so
+        return None
+    if not shared or not live_gemini.available(env):
+        return None
+    from .one_session import OneSession
+
+    return OneSession(env)
+
+
+def _agent(args, session):
     if args.fake:
         return FakeAgent(DEMO_SCRIPT, step_delay=args.step_delay)
     from .jiuwen_agent import JiuwenAgent, chosen
@@ -64,7 +81,7 @@ def _agent(args):
         print(f"openSkydive bridge: {error}", file=sys.stderr, flush=True)
         return Refused(str(error))
     if jiuwen:
-        return JiuwenAgent(_agent_env(args))
+        return JiuwenAgent(_agent_env(args), session.brain if session else None)
     from .real_agent import RealAgent
 
     return RealAgent(os.environ)
@@ -106,7 +123,7 @@ def _desktop(args) -> Desktop:
     return ComputerUseDesktop()
 
 
-def _live_voice(args):
+def _live_voice(args, session):
     """Cloud voice, built when the user turns it on: None without a configured provider (the switch then says so), and the
     demo never has it. The key stays in the environment; only the backend reads it, per connection."""
     from . import live_gemini, live_openai_realtime, live_qwen, realtime_backend
@@ -115,7 +132,7 @@ def _live_voice(args):
         return None
     providers = {}
     if live_gemini.available(os.environ):
-        providers["gemini"] = lambda: live_gemini.GeminiLive(os.environ)
+        providers["gemini"] = session.voice if session else lambda: live_gemini.GeminiLive(os.environ)
     if os.environ.get("DASHSCOPE_API_KEY"):
         try:
             live_qwen.endpoint(os.environ)
@@ -183,9 +200,10 @@ async def _run(args, redactor: Redactor) -> None:
     def answer(step: StepAnswer) -> None:
         print(encode_reply(step, redactor.scrub), file=events, flush=True)
 
-    agent = _agent(args)
+    one_session = _one_session(args)
+    agent = _agent(args, one_session)
     desktop = _desktop(args)
-    live_voice = _live_voice(args)
+    live_voice = _live_voice(args, one_session)
     session = Session(
         agent,
         write,

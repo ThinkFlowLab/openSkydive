@@ -29,7 +29,7 @@ from .scope import OneApp, Scope
 from .hands_off import HandsOff
 from .run import CALL_ENDED, Run, sends_input
 
-BRAIN_PRIVATE = "Private mode is on, so the Qwen brain stopped. Run the task again: your own model runs it."
+BRAIN_PRIVATE = "Private mode is on, so the realtime model stopped. Run the task again: your own model runs it."
 
 log = logging.getLogger(__name__)
 

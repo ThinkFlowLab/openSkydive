@@ -735,6 +735,15 @@ in Settings → Updates → *Check for updates*.
   pictures only with audio; no microphone audio is sent by the brain. Every action still runs through the jiuwen
   agent's computer-use tool and asks first as any model's would. Spending stops at `OPENSKYDIVE_BRAIN_CAP_USD`
   (0.5 dollar by default) per bridge run.
+- **One Gemini Live session for the voice and the actions** (experimental) is off by default. There is no switch for it
+  in the app: a bridge is started with `OPENSKYDIVE_BRAIN=gemini-live` and `GEMINI_API_KEY`, and Private mode never uses
+  it. The session that Cloud voice opens with Google then also chooses the desktop actions. For each action Google gets
+  the request, the window tree of the task's app as text and a screenshot of that window, beside your speech. The two
+  picture switches of Cloud voice do not limit these screenshots. A typed task opens the session too, without microphone
+  audio. Only your own speech can start, change, stop or approve a task: the bridge refuses these calls when they come
+  from a turn about the screen. The actions stop at `OPENSKYDIVE_BRAIN_CAP_USD`, and the voice has the hourly limit
+  described below. With `OPENSKYDIVE_EARLY_START=1`, up to 35 seconds of the sentence you are saying are kept in memory
+  and sent a second time when it ends.
 - **Cloud voice** is off by default. Only you can start it from the panel before a task. Closing the overlay or
   choosing Private mode stops it. The microphone and both picture permissions require separate choices.
 - **GPT-Live-1.2 preview** (macOS, `scripts/start.sh --gpt-live`). The bridge uses `OPENAI_API_KEY` to open a

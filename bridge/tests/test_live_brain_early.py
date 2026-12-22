@@ -124,6 +124,21 @@ def test_a_correction_after_listen_said_the_whole_request_has_that_request_besid
     assert next(s[1] for s in sent() if "use 7" in str(s)).endswith("precedence): " + whole)
 
 
+def test_a_listen_after_the_sentence_ended_does_not_become_the_task():
+    b = gemini([[act(1, "listen")], [act(2, "apps")], [act(3, "apps")]])
+    history = first_words("Open Calculator and")
+    hear(b, history)
+    whole = "Open Calculator and add 5 and 6"
+    history += listened("c1", "The person is not speaking. Go on with the request.")
+    history.append({"role": "user", "content": "[STEERING] " + whole})
+    hear(b, history)
+    assert ("text", "[STEERING] " + whole) in sent()
+    history += result("c2", "[app=1 'Calculator' (running) · 1 window 'Calculator']")
+    history.append({"role": "user", "content": "[STEERING] use 7"})
+    hear(b, history)
+    assert next(s[1] for s in sent() if "use 7" in str(s)).endswith("precedence): " + whole)
+
+
 def test_a_new_connection_gets_the_whole_sentence_and_a_long_change_uncut():
     b = gemini([[act(1, "listen")], [act(2, "apps")], [act(3, "apps")]])
     history = first_words("Open")
