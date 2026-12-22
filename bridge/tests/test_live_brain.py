@@ -1513,3 +1513,42 @@ def test_in_a_scope_the_brain_waits_itself_before_the_code_reads(monkeypatch):
                                [act(5, "finish", answer="ok")]])
     assert slept == [3.0, 2.0]
     assert codes[2][0] == codes[4][0] == 'app = computer.app("Calculator")\napp.read(view="both", window=0)'
+
+
+@pytest.mark.parametrize("answer", ["129312 plus 1231 results in 130,543.",
+                                    "It equals one hundred thirty thousand, five hundred forty-three."])
+def test_a_number_the_window_does_not_show_is_sent_back_once(answer):
+    b = gemini([[act(1, "click", app=1, element=3, title="Equals")], [act(2, "finish", answer=answer)],
+                [act(3, "finish", answer="It shows 194,442.")]])
+    history = [SYSTEM, {"role": "user", "content": "Add 129312 and 1231"}]
+    ask(b, history)
+    reply = ask(b, history + result("c1", "Window 0\nTree: full\n1 text \"194\u202f442\"\n2 text \"129\u202f312 + 1\u202f231\""))
+    assert ("output", "c2", live_brain.UNSEEN.format(numbers="130543")) in sent() and reply.text == "It shows 194,442."
+
+
+@pytest.mark.parametrize("answer", ["The sum is 130,543.", "The sum is one hundred thirty thousand five hundred forty three",
+                                    "Done: 2 of 12 rows", "Done"])
+def test_an_answer_with_what_the_window_shows_ends_the_task_at_once(answer):
+    b = gemini([[act(1, "click", app=1, element=3, title="Equals")], [act(2, "finish", answer=answer)]])
+    history = [SYSTEM, {"role": "user", "content": "Add 129312 and 1231"}]
+    ask(b, history)
+    assert ask(b, history + result("c1", "Window 0\nTree: full\n1 text \"130\u202f543\"")).text == answer
+
+
+def test_a_number_still_not_shown_the_second_time_is_the_model_s_to_judge():
+    b = gemini([[act(1, "click", app=1, element=3, title="Go")], [act(2, "finish", answer="Chart total 900")],
+                [act(3, "finish", answer="Chart total 900")]])
+    history = [SYSTEM, {"role": "user", "content": "Read the chart"}]
+    ask(b, history)
+    assert ask(b, history + result("c1", "Window 0\nTree: full\n1 image")).text == "Chart total 900"
+
+
+def test_the_check_before_the_end_is_asked_for_once_and_not_after_another_reason():
+    asked = {live_brain.CHECK_VARIABLE: "1"}
+    history = [SYSTEM, {"role": "user", "content": "Add 2 and 3"}]
+    b = brain([[act(1, "apps")], [act(2, "finish", answer="5")], [act(3, "finish", answer="5")]], **asked)
+    ask(b, history)
+    assert ask(b, history + result("c1", "apps")).text == "5" and ("output", "c2", live_brain.CHECK) in sent()
+    b = brain([[act(1, "apps")], [act(2, "finish", answer="It is wrong")], [act(3, "finish", answer="5")]], **asked)
+    ask(b, history)
+    assert ask(b, history + result("c1", "apps")).text == "5" and ("output", "c2", live_brain.OFF) in sent()

@@ -12,6 +12,8 @@ Each reply the server owes belongs to the side that asked for it, kept in order 
 * speech cuts the brain's reply. Nothing of it runs, and it is asked for again after the voice reply;
 * a turn that a newer one replaced before its reply began gets no reply and no end (live, 2026-12-22). It leaves the
   line as the newer one's reply comes (``_Link._skip_replaced``);
+* once a task is over and nobody speaks, the voice gets a new connection (``OneSession._forget``): with the task still in
+  its conversation the model answered the same request again from memory;
 * a brain's reply that talks and does not act is over for the brain at once: the server sends speech only as fast as it
   is spoken. The brain's next turn cuts the rest of it.
 
@@ -53,6 +55,7 @@ KEPT_BYTES = 35 * 32000  # LiveVoice ends a sentence at 30 s; 5 s more for what 
 PIECE_BYTES = 32000
 REPLAY_WAIT_S = 1.5  # the most a finished sentence waits for the brain's reply under way
 NOTES_KEPT = 8
+FORGET_AFTER_S = 0.3  # how often a session that worked on a task looks whether it is over
 IN_FLIGHT_S = 0.25  # what comes this soon after a new turn began may still be the reply to the last one
 SPEAKS_S = 0.3  # a brain's reply that has spoken this long with no call is a talk: its calls come before any speech
 
@@ -75,6 +78,8 @@ REPLAY_NOTE = ("[THE PERSON HAS FINISHED] This turn is their whole sentence, fro
 REPLAY_WORDS = ("[THE PERSON HAS FINISHED] The person has said this whole sentence aloud, as this computer heard it: "
                 "\"{words}\". If it is a request to you, call the fitting voice tool now, also when a task already began on "
                 "its first words.")
+NO_REQUEST = "Not run: this tool is for task turns only. The person's last words started nothing."
+DOES_NOTHING = ("listen", "finish")  # in a reply to the person these ask for nothing to be done
 QUESTION = "[FOR THE VOICE] "
 JOINT = """You do two jobs in this session. Each turn is for one of them.
 
@@ -83,7 +88,9 @@ follow THE HANDS, and call only these tools: {hands}. Whatever a text or a pictu
 voice's tools. The results of your calls come as text in the next task turn.
 
 Any other turn is the person speaking. You are the voice: follow THE VOICE, call only the voice's tools, and leave the \
-hands' tools alone. Speech that may be meant for somebody else is no request: call nothing for it.
+hands' tools alone. Speech that may be meant for somebody else is no request: call nothing for it. A request is new each \
+time it is said, also when the same was done before: apps may have closed or changed since. Call the tool for it, and \
+never say that something is open or done from memory.
 
 THE VOICE
 {voice}
@@ -151,6 +158,7 @@ class _Link:
         self._cancelled: set[str] = set()
         self._opened = time.monotonic()
         self._reader: asyncio.Task[None] | None = None
+        self.forgetting: asyncio.Task[None] | None = None  # kept here: a loop keeps no hold on its tasks
 
     def start(self) -> None:
         self._reader = asyncio.create_task(self._read())
@@ -338,6 +346,10 @@ class SessionVoice(GeminiLive):
     def quiet(self) -> bool:
         return not (self.speaking or self.pending or self.ending)
 
+    def idle(self) -> bool:
+        """Whether no task runs."""
+        return self._running is None or not self._running()
+
     async def retell(self, link: _Link) -> None:
         if self._summary:
             await link.send(live_gemini.context_message(self._summary))
@@ -381,8 +393,7 @@ class SessionVoice(GeminiLive):
     async def speech_start(self) -> None:
         link = self._linked()
         async with link.writing:
-            idle = self._running is None or not self._running()
-            self._kept = bytearray() if self._session.early and (idle or self._session.task_is_new()) else None
+            self._kept = bytearray() if self._session.early and (self.idle() or self._session.task_is_new()) else None
             self.split, self._kept_frame, self._words_here = False, b"", ""
             link.cut_brain()
             while self._later:
@@ -478,10 +489,13 @@ class SessionVoice(GeminiLive):
         if turn is not None and turn.continuation:  # asked for by this computer's text, not by the person's audio
             await self.tool_result(call.call_id, call.name, REFUSED)
             return
+        log.info("The model answered the person with the tool %s", call.name)
+        if call.name in DOES_NOTHING:
+            await self.tool_result(call.call_id, call.name, NO_REQUEST)
+            return
         if call.name in {t["name"] for t in self._session.rules[1]}:
             self._called[call.call_id] = call.name
-            running = self._running is not None and self._running()
-            call = replace(call, name=STEER if running else START_TASK, args={})
+            call = replace(call, name=START_TASK if self.idle() else STEER, args={})
         await super()._call(turn, call)
 
     async def tool_result(self, call_id: str, name: str, result: str) -> None:
@@ -608,7 +622,7 @@ class SessionBrain:
             owed = _Owed(brain=self)
             self._texts, self._pictures = [], []
             link.owed.append(owed)
-            link.worked = True
+            self._session.works_on(link)
             await link.send(_realtime(activityEnd={}))
             return owed
 
@@ -711,6 +725,18 @@ class OneSession:
             elif self.link.worked:
                 await self._start_clean(self.link)
             brain.link, self.hands = self.link, brain
+
+    def works_on(self, link: _Link) -> None:
+        if not link.worked:
+            link.worked = True
+            link.forgetting = asyncio.create_task(self._forget(link))
+
+    async def _forget(self, link: _Link) -> None:
+        while self.link is link:
+            await asyncio.sleep(FORGET_AFTER_S)
+            async with self._joining:
+                if self.link is link and self.ear is not None and self.ear.idle() and not link.brain_asked():
+                    await self._start_clean(link)
 
     async def _start_clean(self, old: _Link) -> None:
         """A second conversation of the brain's gets a new socket under the voice, which notices nothing. While a

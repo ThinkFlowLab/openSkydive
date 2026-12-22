@@ -246,3 +246,43 @@ async def test_the_gemini_brain_without_a_session_fails_the_task_with_what_to_do
             await agent.run("Open Calculator", "g3", lambda kind, data: None, _allow)
     finally:
         await agent.close()
+
+
+def test_numbers_the_recognizer_wrote_in_words_reach_the_model_in_digits():
+    b = gemini([[act(1, "listen")], [act(2, "listen")], [act(3, "apps")], [act(4, "apps")]])
+    history = first_words("ADD ONE THOUSAND TWO HUNDRED")
+    hear(b, history)
+    history += listened("c1", SPEAKING.format(words="ADD ONE THOUSAND TWO HUNDRED THIRTY ONE AND ONE HUNDRED"))
+    hear(b, history)
+    history += listened("c2", FINISHED.format(words="ADD ONE THOUSAND TWO HUNDRED THIRTY ONE AND ONE HUNDRED TEN"))
+    hear(b, history)
+    history += result("c3", "[app=1 'Notes' (running) · 1 window 'ONE HUNDRED DAYS']")
+    history.append({"role": "user", "content": "[STEERING] NO ONE HUNDRED ELEVEN"})
+    hear(b, history)
+    texts = [s[-1] for s in sent()]
+    assert any(t.endswith("ADD ONE THOUSAND TWO HUNDRED") for t in texts)  # more of it may come
+    assert SPEAKING.format(words="ADD 1231 AND ONE HUNDRED") in texts and FINISHED.format(words="ADD 1231 AND 110") in texts
+    assert any(t.startswith("[STEERING] NO 111") and t.endswith("ADD 1231 AND 110") for t in texts)
+    assert any("ONE HUNDRED DAYS" in t for t in texts)  # what a window shows is left alone
+    assert len(FakeWire.opened) == 1
+
+
+@pytest.mark.parametrize("told", [FINISHED.format(words="OPEN NOTES NO REMINDERS"), "[STEERING] OPEN NOTES NO REMINDERS"])
+def test_a_no_in_the_recognizer_s_whole_sentence_is_shown_with_the_commas_it_may_have(told):
+    """Live, 2026-12-22: without them Gemini opened the first app in 6 of 6."""
+    b = gemini([[act(1, "listen")], [act(2, "apps")]])
+    history = first_words("OPEN NOTES NO")
+    hear(b, history)
+    assert not any("OPEN NOTES, no" in s[-1] for s in sent())  # they may still go on
+    history += listened("c1", told)
+    hear(b, history)
+    assert sent()[-2][-1] == told + live_brain.WITH_COMMAS.format(words="OPEN NOTES, no, REMINDERS")
+
+
+@pytest.mark.parametrize("words", ["Open Notes, no, Reminders", "OPEN NOTES", "NO THANKS", "OPEN NOTES NO"])
+def test_words_with_no_such_no_get_no_note(words):
+    b = gemini([[act(1, "listen")], [act(2, "apps")]])
+    history = first_words("Open")
+    hear(b, history)
+    hear(b, history + listened("c1", FINISHED.format(words=words)))
+    assert sent()[-2][-1] == FINISHED.format(words=words)

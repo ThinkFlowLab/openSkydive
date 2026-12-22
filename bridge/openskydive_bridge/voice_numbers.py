@@ -55,3 +55,42 @@ def numbers_conflict(*texts: str) -> bool:
     if len({tuple(value for _, value in values) for values in readings}) > 1:
         return True
     return any(len({kind for kind, _ in column if kind}) > 1 for column in zip(*readings))
+
+
+_SMALL = {word: n for n, word in enumerate(
+    "ONE TWO THREE FOUR FIVE SIX SEVEN EIGHT NINE TEN ELEVEN TWELVE THIRTEEN FOURTEEN FIFTEEN SIXTEEN SEVENTEEN EIGHTEEN "
+    "NINETEEN".split(), 1)}
+_TENS = {word: n * 10 for n, word in enumerate("TWENTY THIRTY FORTY FIFTY SIXTY SEVENTY EIGHTY NINETY".split(), 2)}
+_SCALES = ("HUNDRED", "THOUSAND", "MILLION")
+_ANY = "|".join((*_SMALL, *_TENS, *_SCALES, "BILLION", "ZERO", "OH", "POINT"))
+_ORDINAL = r"FIRST|SECOND|THIRD|FIFTH|EIGHTH|NINTH|TWELFTH|[A-Z]+TIETH|(?:FOUR|SIX|SEVEN|TEN|ELEVEN|[A-Z]+TEEN|HUNDRED)TH"
+_RUN = re.compile(rf"\b(?:{_ANY})(?: (?:{_ANY}))*\b")
+_ENDS_OPEN = re.compile(rf" (?:{_ORDINAL})\b")
+_AND_MORE = re.compile(rf" AND (?:{_ANY})\b")
+_BELOW_100 = rf"(?:(?:{'|'.join(_TENS)})(?: (?:{'|'.join(list(_SMALL)[:9])}))?|{'|'.join(_SMALL)})"
+_BELOW_1000 = rf"(?:(?:{'|'.join(_SMALL)}) HUNDRED(?: {_BELOW_100})?|{_BELOW_100})"
+_SPOKEN = re.compile(rf"(?:(?P<millions>{_BELOW_1000}) MILLION\b ?)?(?:(?P<thousands>{_BELOW_1000}) THOUSAND\b ?)?"
+                     rf"(?P<rest>{_BELOW_1000})?")
+
+
+def _below_1000(words: str | None) -> int:
+    total = 0
+    for word in (words or "").split():
+        total = total * 100 if word == "HUNDRED" else total + _SMALL.get(word, 0) + _TENS.get(word, 0)
+    return total
+
+
+def in_digits(text: str, more_to_come: bool = False) -> str:
+    """The recognizer's numbers (all capitals) of a hundred or more in digits. What may be no number, or two, stays in
+    words, and so does the last one while ``more_to_come``."""
+    def digits(run: re.Match) -> str:
+        after = text[run.end():]
+        number = _SPOKEN.fullmatch(run[0])
+        open_end = run[0].endswith(_SCALES) and _AND_MORE.match(after)
+        coming = more_to_come and not after.startswith(" ")
+        if number is None or not any(w in run[0] for w in _SCALES) or open_end or coming \
+                or _ENDS_OPEN.match(after) or text[:run.start()].endswith(tuple(f"{w} AND " for w in _SCALES)):
+            return run[0]
+        return str(_below_1000(number["millions"]) * 1_000_000 + _below_1000(number["thousands"]) * 1000
+                   + _below_1000(number["rest"]))
+    return _RUN.sub(digits, text)

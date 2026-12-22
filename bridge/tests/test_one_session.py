@@ -46,6 +46,7 @@ class Model:
 @pytest.fixture(autouse=True)
 def the_stand_in_answers_at_once(monkeypatch):
     monkeypatch.setattr(one_session, "IN_FLIGHT_S", 0.0)
+    monkeypatch.setattr(one_session, "FORGET_AFTER_S", 60.0)
 
 
 class Ear:
@@ -293,6 +294,20 @@ async def test_a_desktop_tool_called_in_the_person_s_reply_is_their_request_with
         await until(lambda: "c0" in server.last.answers)
         answer = server.last.answers["c0"]
         assert answer["name"] == "open" and "started" in answer["response"]["result"] and MARK in answer["response"]["result"]
+        assert not server.wrong
+
+
+@pytest.mark.parametrize("tool", ["listen", "finish"])
+async def test_a_desktop_tool_that_does_nothing_is_no_request_of_the_person_s(tool):
+    """Live, 2026-12-22: listen, called on a whole "Don't open Calculator", became a request, and Dictionary opened."""
+    tools = (*HANDS[1], *({"name": n, "description": n, "parameters": {"type": "object"}} for n in ("listen", "finish")))
+    async with gemini(Model(voice=[[Call(tool)]])) as server:
+        session = session_on(server)
+        ear, brain = await Ear(session, lambda: True).open(), session.brain()
+        await brain.open(HANDS[0], tools)
+        await ear.say("Don't open Calculator")
+        await until(lambda: ear.of("turn_done"))
+        assert not ear.of("call") and server.last.answers["c0"]["response"]["result"] == one_session.NO_REQUEST
         assert not server.wrong
 
 
@@ -846,6 +861,40 @@ async def test_a_second_task_gets_a_new_connection_under_the_voice():
         await until(lambda: ear.of("turn_done"))
         assert len(server.sessions) == 2 and ear.kinds() == ["heard", "turn_done"]
         assert server.last.context[0].endswith("Task: none") and len(server.last.turns) == 2
+
+
+async def test_a_task_that_is_over_is_forgotten_before_the_next_sentence(monkeypatch):
+    """Live, 2026-12-22: "Open Calculator" again was answered with "I've already opened the calculator for you"."""
+    monkeypatch.setattr(one_session, "FORGET_AFTER_S", 0.02)
+    running = [True]
+    async with gemini(Model([Say("a")], [Say("b")])) as server:
+        session = session_on(server)
+        ear, brain = await Ear(session, lambda: running[0]).open(), await hands_on(session)
+        await ask(brain)
+        await settle()
+        assert len(server.sessions) == 1  # it still runs
+        running[0] = False
+        await until(lambda: len(server.sessions) == 2 and server.sessions[0].closed.is_set())
+        await ear.say("hello")
+        await until(lambda: ear.of("turn_done"))
+        assert (await ask(await hands_on(session))).text == "b"
+        assert len(server.sessions) == 2 and len(server.last.turns) == 2 and ear.kinds() == ["heard", "turn_done"]
+
+
+async def test_nothing_is_forgotten_while_the_person_speaks(monkeypatch):
+    monkeypatch.setattr(one_session, "FORGET_AFTER_S", 0.02)
+    async with gemini(Model([Say("a")])) as server:
+        session = early_session(server)
+        ear, brain = await Ear(session).open(), await hands_on(session)
+        await ear.say(FIRST, end=False)
+        await ask(brain)
+        await settle()
+        assert len(server.sessions) == 1
+        await ear.side.audio(speech(REST))
+        await ear.side.speech_end()
+        await until(lambda: ear.of("turn_done"))
+        assert ear.heard == [WHOLE]
+        await until(lambda: len(server.sessions) == 2)
 
 
 async def test_a_second_task_during_a_sentence_goes_on_on_the_same_connection_and_says_a_record_starts():

@@ -58,6 +58,7 @@ from .id_ledger import RENUMBERED_SAID, STALE_IDS
 from .gate import needs_confirmation
 from .model_config import MODEL_VARIABLE
 from .openjiuwen_shapes import AgentFailed
+from .voice_numbers import in_digits
 
 _LOG = logging.getLogger(__name__)
 
@@ -193,7 +194,12 @@ EARLY_PROMPT = (
     "10. After a step, call listen again: it may be in the same reply, last. A step that is refused because the user still "
     "speaks can be done once they have finished: until then, listen on. Never call finish before they have finished. A "
     "[STEERING] message that does not say they are still speaking is their whole request.\n"
-    "11. Then do the whole request. If it was not meant for this computer, call finish and do nothing.")
+    "11. Then do the whole request and nothing it does not ask for. If it says not to do something, or was not meant for "
+    "this computer, call finish and do nothing.")
+# Right behind the words: as a rule in the prompt it changed nothing (0 of 6 live, against 18 of 20 here).
+WITH_COMMAS = (" (A recognizer wrote this without commas. If the person corrected themselves, they said: \"{words}\", and what "
+               "follows \"no\" replaces what they said just before it.)")
+_CORRECTED = re.compile(r"\b[A-Z0-9][A-Z0-9' ]* NO [A-Z0-9][A-Z0-9' ]*")  # the recognizer writes in capitals
 LISTEN_FIRST = "Not run: it came with listen. Decide it from what listen returns."
 LISTEN_AGAIN = "Not run: look at the result of the action before it, then call listen again."
 # A scope that shares only some apps refuses the list, and the request says which apps those are.
@@ -210,6 +216,9 @@ ADMITS = re.compile(r"\b(?:but|however|instead|wrong|incorrect|mistake|error|fai
 OFF = ("Not finished: your answer says the result is not what the task asked. Fix it now (clear or undo, then do the "
        "wrong or missing steps again) and finish with what the last picture then shows. If it cannot be done, call "
        "finish again and say why.")
+UNSEEN = ("Not finished: your answer has {numbers}, and the last result does not show that number. Look at the app. If the "
+          "display differs from what the task needs, clear it and do it again. Then finish with what the last picture shows.")
+_GROUPS = re.compile(r"(?<=\d)[\u202f\u00a0,.'’](?=\d{3}(?!\d))")  # what may stand between a number's thousands
 REPEATED = ("Not run: this same action just failed ({error}), and nothing has changed since. Change it, or do "
             "something else.")
 NO_EFFECT = ("This picture is the same as the one before your click at a point: the click changed nothing. You may have "
@@ -887,6 +896,21 @@ def _with_goal(message: dict, text: str, goal: str) -> dict:
     return {**message, "content": amended}
 
 
+def _as_said(text: str, more_to_come: bool) -> str:
+    """The recognizer's words as a person would write them: numbers in digits, and a possible correction shown."""
+    text = in_digits(text, more_to_come)
+    corrected = None if more_to_come else _CORRECTED.search(text)
+    return text + WITH_COMMAS.format(words=corrected[0].replace(" NO ", ", no, ")) if corrected else text
+
+
+def _readable(message: dict, more_to_come: bool) -> dict:
+    content = message.get("content")
+    if isinstance(content, list):
+        return {**message, "content": [{**p, "text": _as_said(p["text"], more_to_come)} if "text" in p else p
+                                       for p in content]}
+    return {**message, "content": _as_said(str(content or ""), more_to_come)}
+
+
 def _task_messages(messages: list[dict]) -> list[dict]:
     """Keep the original request beside a mid-task change, including when reopening from history."""
     goal = ""
@@ -897,6 +921,7 @@ def _task_messages(messages: list[dict]) -> list[dict]:
             continue
         text = _person_said(m, listens)
         if text is not None:
+            m, text = _readable(m, still_speaking(text)), _as_said(text, still_speaking(text))
             if STARTED not in goal:  # else it goes on with the sentence that is the goal, and changes nothing
                 m = _with_goal(m, text, goal)
             # What listen returns is the task only once it says the whole request.
@@ -985,7 +1010,6 @@ class LiveBrain:
         self._windowed: set[int] | None = None  # apps the last apps list showed running with a window
         self._running: dict[int, tuple[str, list[str]]] = {}  # running apps with a window: name, window titles
         self._warned: set[int] = set()  # apps without a window the model was told about once
-        self._asked_end = False  # whether the model was asked once, at its first finish, if it saw the list's end
         self._memo = ""  # the model's own progress note, written before a grown connection is closed
         self._clean = True
         self._queue: list[dict] = []  # the rest of a reply's group of actions, as calls, handed out one per ask
@@ -1005,7 +1029,8 @@ class LiveBrain:
         self._picked = 0  # clicks run so far (rows picked in a list, among others)
         self._bulk_warned = False
         self._failed: dict[str, str] = {}  # an action that failed (as the model wrote it) -> its error, until a picture
-        self._offed = False  # whether a final answer that says the result is off was sent back once
+        self._objected: set[str] = set()  # why a finish was sent back so far in this task
+        self._last_result = ""  # the newest result's text, which a final answer is held against
         self._labels = ElementLabels()  # what the elements showed in the trees read, as the Authorizer keeps it
         self._reacted = 0  # relooks made for a reset since an action of the model's last went through
         # The run's log (run_log.RunLog.mark), as the agent gives it: where a point action's numbers are kept on every
@@ -1025,7 +1050,6 @@ class LiveBrain:
         self._told: set[tuple] = set()  # such groups the model was told about once
         self.handed = 0  # actions handed out without a model call (a group's later actions, the start's reads)
         self._check = (env.get(CHECK_VARIABLE) or "").strip() == "1"
-        self._checked = False  # whether a first finish was sent back once for that check
         try:
             self._picture_max = int(env.get(PICTURE_VARIABLE) or 0)
         except ValueError:
@@ -1306,20 +1330,8 @@ class LiveBrain:
             if listen is not None and not acting:
                 self._queue, self._handed = [], listen["id"]
                 return Reply(calls=self._listen(reply.calls, listen, now=True), usd=reply.usd)
-            if finish and not acting and not self._asked_end and self.calls > 0 and self._scrolled_any:
-                # A list was scrolled and no picture has shown its end yet: asked once.
-                self._asked_end = True
-                reply = await self._sent_back(reply, finish[0], ENDS)
-                continue
-            if finish and not acting and not self._offed and self.calls > 0 and ADMITS.search(
-                    str(finish[0]["args"].get("answer") or "")):
-                self._offed = True
-                reply = await self._sent_back(reply, finish[0], OFF)
-                continue
-            if finish and not acting and self._check and not self._checked and self.calls > 0 \
-                    and not self._asked_end and not self._offed:
-                self._checked = True
-                reply = await self._sent_back(reply, finish[0], CHECK)
+            if finish and not acting and (why := self._objection(str(finish[0]["args"].get("answer") or ""))):
+                reply = await self._sent_back(reply, finish[0], why)
                 continue
             if finish and not acting:
                 # The task's end: the agent gets the answer in words. The call is answered at the next instruction.
@@ -1445,6 +1457,27 @@ class LiveBrain:
             reply = await self._reply()
         # A failure, not an answer: as an answer the task ended as done, with no Retry (seen on a Mac).
         raise GaveUp(GAVE_UP)
+
+    def _objection(self, answer: str) -> str | None:
+        """Why this finish is sent back, each reason at most once in a task."""
+        if self.calls == 0:
+            return None
+        missing = self._not_shown(answer)
+        reasons = ((ENDS, self._scrolled_any),  # no picture has shown the list's end yet
+                   (OFF, ADMITS.search(answer)),
+                   (CHECK, self._check and not self._objected),
+                   (UNSEEN, missing))
+        for why, applies in reasons:
+            if applies and why not in self._objected:
+                self._objected.add(why)
+                return why.replace("{numbers}", ", ".join(missing))
+        return None
+
+    def _not_shown(self, answer: str) -> list[str]:
+        """The answer's numbers of three digits or more that the last result does not have."""
+        said = in_digits(re.sub(r"(?<=[A-Z])(?:-|, | AND )(?=[A-Z])", " ", answer.upper()))
+        shown = set(re.findall(r"\d+", _GROUPS.sub("", self._last_result)))
+        return [n for n in re.findall(r"\d{3,}", _GROUPS.sub("", said)) if n not in shown]
 
     async def _sent_back(self, reply: Reply, finish: dict, why: str) -> Reply:
         """The model's next reply after its finish was not taken, with why."""
@@ -1720,6 +1753,7 @@ class LiveBrain:
         """One action's result for the model: its call's output (or a line of its steps call's, or the start's words),
         then its pictures unless a later action of its group reads. Returns the app its pictures belong to."""
         self._pending.pop(call_id)
+        self._last_result = text
         self._labels.saw(text)
         if text.lstrip().startswith("ComputerUseError") and call_id in self._args:
             self._failed[_action_key({"name": self._names.get(call_id), "args": self._args[call_id]})] = \
