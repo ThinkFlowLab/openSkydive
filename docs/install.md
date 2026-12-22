@@ -52,6 +52,16 @@ Open that window again any time from the menu bar: **Permissions and key…**
 You need [uv](https://docs.astral.sh/uv/), [Rust](https://rustup.rs), [Node.js](https://nodejs.org) and the
 Command Line Tools (`xcode-select --install`). `start.sh` says which one is missing.
 
+On Windows and Linux the window opens once, even when a key is already found, and again whenever the model has none:
+
+1. **A model.** The list says which providers have a key, and whether it comes from an environment variable or was saved
+   in the app. Paste a key to replace a saved one. A variable wins over a saved key: change it there and choose
+   **Check again**, with no restart. After removing a variable, restart openSkydive.
+2. **How you talk** (Windows only). Dictation, [Cloud voice](live-voice.md) or Streaming.
+3. **How it works.** The shortcut, how to pause and stop the agent, and when it asks.
+
+Open it again from the tray icon: **Setup and keys…**
+
 Without a key, `scripts/start.sh --demo` plays a scripted agent. It needs no key and clicks nothing.
 
 ### Windows

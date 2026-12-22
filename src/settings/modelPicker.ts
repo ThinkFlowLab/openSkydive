@@ -17,7 +17,17 @@ export interface ModelPickerApi {
   saveModel(change: ModelChange): Promise<void>;
 }
 
+/** What the provider is picked with, where it is not the plain list. It also says where each key was found. */
+export interface ProviderChooser {
+  node: HTMLElement;
+  set(id: string): void;
+  onPick(picked: (id: string) => void): void;
+  /** Called after the keys were looked for again. */
+  onRecheck(rechecked: () => void): void;
+}
+
 export interface ModelPickerOptions {
+  chooser?: ProviderChooser;
   inUse: ModelChoice;
   saveLabel: string;
   /** Buttons shown beside Save. */
@@ -40,6 +50,15 @@ function keyNote(provider: ProviderInfo, status: KeyStatus): string {
   if (status.found) return `${status.variable} is set. To replace it, paste a new key. A variable set in your shell wins.`;
   const source = provider.keyPage === null ? "" : `Get one at ${provider.keyPage}. `;
   return `${source}Stored in the system keychain as ${status.variable}. A variable set in your shell wins.`;
+}
+
+/** The key note beside a chooser, which can look for the keys again. */
+function sourceNote(provider: ProviderInfo, status: KeyStatus): string {
+  if (status.source === "environment") {
+    return `${status.variable} is set on this computer and wins over a saved key. To use another key, change it there, then choose Check again.`;
+  }
+  if (status.source === "keychain") return "Saved in the system keychain. To replace it, paste a new key.";
+  return `${provider.keyPage === null ? "" : `Get one at ${provider.keyPage}. `}It will be saved in the system keychain.`;
 }
 
 /** Whether a task can start with this choice: it has its key, or its address when it is a server of the person's own. */
@@ -82,7 +101,7 @@ class ModelPicker {
   constructor(private readonly api: ModelPickerApi, private readonly options: ModelPickerOptions) {
     this.saveButton = el("button", { type: "submit", class: "btn primary" }, [options.saveLabel]);
     this.fields = el("fieldset", {}, [
-      row("Provider", this.select, null),
+      options.chooser === undefined ? row("Provider", this.select, null) : options.chooser.node,
       this.addressRow,
       row("Model", this.model, null),
       this.keyRow,
@@ -95,10 +114,13 @@ class ModelPicker {
     this.provider = providerFor(options.inUse.model.provider);
     if (options.inUse.customAddress !== null) this.address.value = options.inUse.customAddress;
     this.show();
-    this.select.addEventListener("change", () => {
-      this.provider = providerFor(this.select.value);
+    const pick = (id: string): void => {
+      this.provider = providerFor(id);
       this.show();
-    });
+    };
+    this.select.addEventListener("change", () => pick(this.select.value));
+    options.chooser?.onPick(pick);
+    options.chooser?.onRecheck(() => this.check());
     this.form.addEventListener("submit", (event) => {
       event.preventDefault();
       if (!this.fields.disabled) void this.submit();
@@ -108,10 +130,10 @@ class ModelPicker {
   private show(): void {
     const picked = this.provider;
     this.select.value = picked.id;
+    this.options.chooser?.set(picked.id);
     this.model.value = this.inUse.model.provider === picked.id ? this.inUse.model.model : picked.suggestedModel;
     this.model.placeholder = picked.exampleModel;
     this.key.value = "";
-    this.key.placeholder = picked.keyOptional ? "Only if your server needs one" : `Paste your ${picked.name} key`;
     this.addressRow.hidden = picked.address !== null;
     this.keyRow.hidden = picked.keyVariable === null;
     this.about.textContent = picked.about;
@@ -123,6 +145,8 @@ class ModelPicker {
   private check(): void {
     const asked = this.provider;
     this.note.textContent = "";
+    this.key.disabled = false;
+    this.key.placeholder = asked.keyOptional ? "Only if your server needs one" : `Paste your ${asked.name} key`;
     this.checking = this.api.keyStatus(asked.id).catch(() => null);
     void this.checking.then((status) => {
       if (this.provider === asked) this.showKey(status);
@@ -132,7 +156,13 @@ class ModelPicker {
   private showKey(status: KeyStatus | null): void {
     this.address.placeholder = status?.addressFound === true ? "OPENSKYDIVE_API_BASE is set" : "https://your-server/v1";
     this.note.classList.toggle("ok", status !== null && status.found);
-    this.note.textContent = status === null ? "Could not check the API key." : keyNote(this.provider, status);
+    const noteOf = this.options.chooser === undefined ? keyNote : sourceNote;
+    this.note.textContent = status === null ? "Could not check the API key." : noteOf(this.provider, status);
+    if (this.options.chooser === undefined || status?.source !== "environment") return;
+    // A key pasted here would be saved and never used.
+    this.key.value = "";
+    this.key.disabled = true;
+    this.key.placeholder = `Using ${status.variable}`;
   }
 
   private async submit(): Promise<void> {

@@ -398,7 +398,7 @@ to keep it local. See
 
 ### Can I try it without a key?
 
-Yes. Pick **Demo** in Settings → Models, or in the Permissions and key window when no key is found. It plays a scripted task: no model runs, nothing is sent over the network, and nothing is clicked. From a checkout, `scripts/start.sh --demo` does the same.
+Yes. Pick **Demo** in Settings → Models, or in the setup window. It plays a scripted task: no model runs, nothing is sent over the network, and nothing is clicked. From a checkout, `scripts/start.sh --demo` does the same.
 
 ### Will it click something I did not want?
 

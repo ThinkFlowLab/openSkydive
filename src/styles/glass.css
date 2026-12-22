@@ -522,6 +522,18 @@ body {
 .model-picker select, .model-picker input { font: inherit; padding: 6px 9px; border: 1px solid #cfd3da; border-radius: 7px; background: #fff; color: #1c1e24; min-width: 0; }
 .model-picker p:empty { display: none; }
 
+/* ---- the providers with the keys found, in setup on Windows and Linux ------- */
+.provider-list { font-size: 13px; }
+.provider-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid #e3e5ea; }
+.provider-row input { margin: 0; }
+.provider-row .hint { margin-left: auto; }
+.provider-row .hint.ok { color: #1a7f37; }
+.provider-list summary { padding: 6px 0; cursor: pointer; }
+.provider-list .btn { margin: 6px 0; }
+.model-picker input:disabled { background: #eceef2; }
+.welcome .how { margin: 6px 0; padding-left: 18px; font-size: 13px; line-height: 1.5; color: #3d4250; }
+.welcome .how li { margin: 8px 0; }
+
 /* ---- the welcome window --------------------------------------------------- */
 [data-view="welcome"] body { overflow: hidden auto; background: #f5f6f8; color: #1c1e24; user-select: text; -webkit-user-select: text; }
 [data-view="welcome"] { color: #1c1e24; }

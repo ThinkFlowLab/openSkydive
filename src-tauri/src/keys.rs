@@ -19,7 +19,8 @@ fn is_known(variable: &str) -> bool {
     PROVIDERS.iter().any(|provider| provider.key_variable.as_deref() == Some(variable))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum KeySource {
     /// This process's environment or the login shell's.
     Environment,

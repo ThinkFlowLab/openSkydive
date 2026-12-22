@@ -32,6 +32,11 @@ async function open(view: string): Promise<void> {
 const button = (name: string): HTMLButtonElement | undefined =>
   [...document.querySelectorAll("button")].find((each) => each.textContent === name || each.getAttribute("aria-label") === name);
 const page = (): string => document.body.textContent ?? "";
+/** Windows and Linux always show the model page first. */
+async function skipModel(): Promise<void> {
+  await expect.poll(page).toContain("Choose your model");
+  button("Not now")?.click();
+}
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -44,8 +49,10 @@ describe.each(["windows", "mac"])("on %s", (platform) => {
 
   it("offers the voice step in setup, with the missing key and the models", async () => {
     await open("welcome");
+    if (platform === "windows") await skipModel();
     await expect.poll(page).toContain("Choose how you talk");
     await expect.poll(page).toContain("Needs your Gemini key");
+    expect(page().includes("Streaming (experimental)")).toBe(platform === "windows");
     expect(page()).toContain("Needs local speech models, 135 MB");
     expect(page()).toContain(platform === "mac" ? "DictationYour speech becomes text on this Mac." : "TypingThis computer has no dictation.");
     expect(asked).not.toContain("download_voice_models");
@@ -70,8 +77,8 @@ describe("on linux, where Cloud voice has no audio device yet", () => {
 
   it("leaves the voice step out of setup", async () => {
     await open("welcome");
-    await expect.poll(() => asked).toContain("get_settings");
-    await new Promise((done) => setTimeout(done, 50));
+    await skipModel();
+    await expect.poll(page).toContain("How it works");
     expect(page()).not.toContain("Choose how you talk");
     expect(page()).not.toContain("Needs your Gemini key");
     expect(asked).not.toContain("voice_models");
@@ -90,10 +97,41 @@ describe("on linux, where Cloud voice has no audio device yet", () => {
   });
 });
 
+it.each([
+  ["streaming", "configured", "gemini", "gemini-live"],
+  ["dictation", "gemini-live", "dictation", "configured"],
+  ["dictation", "qwen-omni", "dictation", "qwen-omni"],
+])("keeps %s over %s in one save", async (pick, before, voiceSource, taskModel) => {
+  const saves: { voiceSource: string; taskModel: string; keepHistory: boolean }[] = [];
+  mockIPC((command, args) => {
+    switch (command) {
+      case "platform": return "windows";
+      case "get_settings": return { model: MODEL, customAddress: null, voiceSource: "gemini", taskModel: before, keepHistory: false };
+      case "key_status": return { variable: "OPENROUTER_API_KEY", found: true, source: "keychain", addressFound: false };
+      case "get_bindings": return { toggle: "Ctrl+Shift+Space" };
+      case "voice_key": return { state: "ready", variables: ["GEMINI_API_KEY"], demo: false };
+      case "voice_models": return { missingBytes: 0, problem: null };
+      case "save_settings": return void saves.push((args as { settings: (typeof saves)[number] }).settings);
+      default: return null;
+    }
+  }, { shouldMockEvents: true });
+  await open("welcome");
+  await skipModel();
+  await expect.poll(page).toContain("Choose how you talk");
+  await new Promise((done) => setTimeout(done, 20));
+  document.querySelector<HTMLInputElement>(`input[value=${pick}]`)?.click();
+  await expect.poll(() => button("Save and continue")?.disabled).toBe(false);
+  button("Save and continue")?.click();
+  await expect.poll(page).toContain("How it works");
+  expect(saves).toHaveLength(1);
+  expect(saves[0]).toMatchObject({ voiceSource, taskModel, keepHistory: false });
+});
+
 it.each(["windows"])("offers dictation in setup on %s where the web view has speech recognition", async (platform) => {
   app(platform, []);
   vi.stubGlobal("webkitSpeechRecognition", class {});
   await open("welcome");
+  await skipModel();
   await expect.poll(page).toContain("DictationThe system's speech recognition may send your audio to its maker.");
   expect(page()).not.toContain("Typing");
 });

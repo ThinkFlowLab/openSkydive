@@ -42,7 +42,7 @@ libc = "0.2"
 gtk = "0.19"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_UI_WindowsAndMessaging"] }
 # Cloud voice audio (src/voice/windows.rs): WASAPI and the Voice Capture DSP are COM interfaces, which windows-sys lacks.
 # The same version tauri already builds.
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Media_Audio", "Win32_Media_DxMediaObjects", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_System_Performance", "Win32_UI_Shell_PropertiesSystem"] }

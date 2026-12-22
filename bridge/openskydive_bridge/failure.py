@@ -5,6 +5,7 @@ just its class name, so the whole chain of causes is read.
 """
 
 import re
+import sys
 from collections.abc import Iterator
 
 PLAIN_FAILURE = "The agent stopped unexpectedly"
@@ -30,7 +31,8 @@ _KNOWN = (
     ),
     (
         re.compile(_status(401) + r"|no auth credentials|user not found|invalid.{0,20}api key|incorrect api key|unauthori[sz]ed", re.I),
-        "The model key was refused. Paste a new one from the menu bar: Permissions and key…",
+        "The model key was refused. Paste a new one from "
+        + ("the menu bar: Permissions and key…" if sys.platform == "darwin" else "the tray icon: Setup and keys…"),
     ),
     (re.compile(_status(429) + r"|rate.?limit|too many tokens.{0,40}(wait|per (minute|hour|day))", re.I), "The model is busy right now. Try again in a moment."),
     # The conversation outgrew the model's window (docs/jiuwen-agent.md): providers say it in their own words, often

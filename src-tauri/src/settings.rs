@@ -109,6 +109,8 @@ pub struct Settings {
     pub show_shortcut_hints: bool,
     /// Ask GitHub once a day whether a newer release exists.
     pub check_updates: bool,
+    /// Whether the setup window was shown. On Windows and Linux it opens once even when nothing is missing.
+    pub setup_seen: bool,
 }
 
 /// A choice this version does not know (a file from a newer one) reads as the default, and the rest of the
@@ -171,6 +173,7 @@ impl Default for Settings {
             shortcuts: BTreeMap::new(),
             show_shortcut_hints: true,
             check_updates: true,
+            setup_seen: false,
         }
     }
 }
@@ -239,6 +242,21 @@ impl FileStore {
         }
         old == serde_json::Value::Bool(true)
     }
+
+    /// Notes that the setup window was shown and keeps the rest of the file as written. A file that cannot be read is
+    /// left as it is, for the person to repair.
+    pub fn mark_setup_seen(&self) -> io::Result<()> {
+        let mut fields = match fs::read_to_string(&self.path) {
+            Ok(text) => serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&text)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => serde_json::Map::new(),
+            Err(error) => return Err(error),
+        };
+        fields.insert("setupSeen".into(), true.into());
+        if let Some(dir) = self.path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        fs::write(&self.path, serde_json::to_string_pretty(&fields)?)
+    }
 }
 
 impl SettingsStore for FileStore {
@@ -265,6 +283,24 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = FileStore::new(dir.path().join("nested").join("settings.json"));
         (dir, store)
+    }
+
+    #[test]
+    fn showing_setup_is_noted_without_touching_the_rest_of_the_file() {
+        let (_dir, store) = store();
+        assert!(!store.load().setup_seen);
+        store.mark_setup_seen().unwrap();
+        assert_eq!(store.load(), Settings { setup_seen: true, ..Settings::default() });
+
+        fs::write(&store.path, r#"{"keepHistory":false,"fromANewerVersion":1}"#).unwrap();
+        assert!(!store.load().setup_seen);
+        store.mark_setup_seen().unwrap();
+        assert!(store.load().setup_seen && !store.load().keep_history);
+        assert!(fs::read_to_string(&store.path).unwrap().contains("fromANewerVersion"));
+
+        fs::write(&store.path, "{broken").unwrap();
+        assert!(store.mark_setup_seen().is_err());
+        assert_eq!(fs::read_to_string(&store.path).unwrap(), "{broken");
     }
 
     #[test]

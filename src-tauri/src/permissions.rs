@@ -11,6 +11,9 @@ use serde_json::Value;
 use crate::backend::python;
 use crate::login_env::run_with_timeout;
 
+/// The tray menu's item that opens the setup window. Only macOS has permissions to give.
+pub const SETUP_ITEM: &str = if cfg!(target_os = "macos") { "Permissions and key…" } else { "Setup and keys…" };
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Permissions {

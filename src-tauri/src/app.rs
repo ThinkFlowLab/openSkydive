@@ -34,7 +34,7 @@ use crate::login_env;
 use crate::login_item;
 use crate::notes::{self, AppNotes, NotesFile};
 use crate::permissions::{self, Permissions};
-use crate::providers::{required_variable, ADDRESS_VARIABLE};
+use crate::providers::{required_variable, ADDRESS_VARIABLE, PROVIDERS};
 use crate::remote::{self, BarInbox, RemoteAction, RemoteHub, Reply};
 use crate::ring::{self, Marks, Ring};
 use crate::running_apps;
@@ -761,6 +761,8 @@ fn save_settings(app: AppHandle, core: tauri::State<'_, Core>, settings: Setting
         return Err(format!("{} is used by {}", clash.keys, clash.actions.join(" and ")));
     }
     let before = core.store.load();
+    // A window that read the settings before setup was shown must not bring it back.
+    let settings = Settings { setup_seen: settings.setup_seen || before.setup_seen, ..settings };
     crate::brain::check(&before, &settings, cfg!(target_os = "linux"), &key_lookup(&login_env::lookup, &SystemVault))?;
     core.store.save(&settings).map_err(|e| e.to_string())?;
     if before.private_mode != settings.private_mode {
@@ -885,17 +887,40 @@ async fn key_status(provider: String) -> KeyStatus {
 struct KeyStatus {
     variable: Option<&'static str>,
     found: bool,
+    /// Where the key is; none without one.
+    source: Option<keys::KeySource>,
     /// Whether the shell gives an address for a provider without one of its own.
     address_found: bool,
 }
 
 fn key_status_of(provider: &str, shell: &dyn Fn(&str) -> Option<String>, vault: &dyn KeyVault) -> KeyStatus {
     let variable = key_variable(provider);
+    let source = variable.and_then(|name| keys::locate_key(name, shell, vault)).map(|(_, source)| source);
     KeyStatus {
         variable,
-        found: variable.is_none_or(|name| keys::find_key(name, shell, vault).is_some()),
+        found: variable.is_none() || source.is_some(),
+        source,
         address_found: required_variable(provider) == Some(ADDRESS_VARIABLE) && shell(ADDRESS_VARIABLE).is_some(),
     }
+}
+
+/// Looks again for the keys in the person's environment variables, for one set or changed while the app runs. It may ask
+/// the login shell, so it runs off the async threads.
+#[tauri::command]
+async fn recheck_keys(app: AppHandle) -> Result<(), String> {
+    let changed = tauri::async_runtime::spawn_blocking(|| {
+        let mut names: Vec<&str> = PROVIDERS.iter().filter_map(|provider| provider.key_variable.as_deref()).collect();
+        names.push(ADDRESS_VARIABLE);
+        names.extend(crate::brain::NEEDS);
+        login_env::recheck(&names)
+    })
+    .await
+    .map_err(|error| error.to_string())?;
+    if changed {
+        app.state::<Core>().agent.restart();
+        start_bridge(&app);
+    }
+    Ok(())
 }
 
 /// Whether each brain can be picked, and its spending cap, for Settings. Names only, never a value. Async, so a slow
@@ -1056,20 +1081,24 @@ fn close_welcome(app: AppHandle) {
     }
 }
 
-/// Whether the agent is missing a permission or what its model needs, so the welcome window should open.
+/// Whether the welcome window should open: the agent is missing a permission or what its model needs, or the person has
+/// not seen the window's instructions yet (Windows and Linux).
 fn needs_welcome(app: &AppHandle) -> bool {
     let granted = || permissions::check(&bridge_dir(app.path().resource_dir().ok())).is_ok_and(|given| given.all());
-    setup_is_needed(&app.state::<Core>().store.load(), &login_env::lookup, &SystemVault, granted)
+    let settings = app.state::<Core>().store.load();
+    setup_is_needed(&settings, cfg!(target_os = "macos"), &login_env::lookup, &SystemVault, granted)
 }
 
 /// Demo clicks nothing and calls no model, so it needs neither permission nor a key.
 fn setup_is_needed(
     settings: &Settings,
+    mac: bool,
     shell: &dyn Fn(&str) -> Option<String>,
     vault: &dyn KeyVault,
     granted: impl FnOnce() -> bool,
 ) -> bool {
-    !settings.model.is_demo() && !(model_is_ready(settings, shell, vault) && granted())
+    let unseen = !mac && !settings.setup_seen;
+    unseen || (!settings.model.is_demo() && !(model_is_ready(settings, shell, vault) && granted()))
 }
 
 /// Whether the model in use has its key, or its address when it is a server of the person's own.
@@ -1088,13 +1117,21 @@ fn show_welcome(app: &AppHandle) {
         return;
     }
     let url = WebviewUrl::App("index.html?view=welcome".into());
-    let _ = WebviewWindowBuilder::new(app, WELCOME, url)
+    // Windows and Linux list the providers with the keys found, which takes more room.
+    let height = if cfg!(target_os = "macos") { 590.0 } else { 680.0 };
+    let shown = WebviewWindowBuilder::new(app, WELCOME, url)
         .title("Welcome to openSkydive")
-        .inner_size(520.0, 590.0)
+        .inner_size(520.0, height)
         .resizable(false)
         .center()
         .build()
         .map(|w| w.set_focus());
+    let store = &app.state::<Core>().store;
+    if !cfg!(target_os = "macos") && shown.is_ok() && !store.load().setup_seen {
+        if let Err(error) = store.mark_setup_seen() {
+            eprintln!("openSkydive: could not note that setup was shown: {error}");
+        }
+    }
 }
 
 /// Async: building a window from a sync command can deadlock on Windows.
@@ -1530,7 +1567,7 @@ fn tray_menu(app: &AppHandle, update: Option<&Update>) -> tauri::Result<Menu<tau
         .text("open", "Open openSkydive")
         .text("history", "History")
         .text("settings", "Settings…")
-        .text("welcome", "Permissions and key…")
+        .text("welcome", permissions::SETUP_ITEM)
         .separator()
         .text("quit", "Quit openSkydive")
         .build()
@@ -1961,6 +1998,7 @@ pub fn run() {
             remove_app_note,
             set_never_send_notes,
             key_status,
+            recheck_keys,
             brain_status,
             store_key,
             voice_key,
@@ -2121,8 +2159,11 @@ mod tests {
             serde_json::to_value(key_status_of(provider, shell, &OneKey("OPENAI_API_KEY"))).unwrap()
         };
         let expected = |variable: Option<&str>, found: bool, address_found: bool| {
-            serde_json::json!({ "variable": variable, "found": found, "addressFound": address_found })
+            let source = (found && variable.is_some()).then_some("keychain");
+            serde_json::json!({ "variable": variable, "found": found, "source": source, "addressFound": address_found })
         };
+        let in_shell = |name: &str| (name == "OPENAI_API_KEY").then(|| "test-key".to_string());
+        assert_eq!(status("openai", &in_shell)["source"], "environment");
         assert_eq!(status("openai", &address_in_shell), expected(Some("OPENAI_API_KEY"), true, false));
         assert_eq!(status("anthropic", &|_| None), expected(Some("ANTHROPIC_API_KEY"), false, false));
         assert_eq!(status("ollama", &|_| None), expected(None, true, false));
@@ -2147,7 +2188,7 @@ mod tests {
     #[test]
     fn setup_opens_without_a_permission_or_a_ready_model_and_never_in_demo() {
         let needed = |settings: &Settings, granted: bool, key| {
-            setup_is_needed(settings, &|_| None, &OneKey(key), || granted)
+            setup_is_needed(settings, true, &|_| None, &OneKey(key), || granted)
         };
         let openrouter = Settings::default();
         assert!(!needed(&openrouter, true, "OPENROUTER_API_KEY"));
@@ -2158,6 +2199,17 @@ mod tests {
             ..Settings::default()
         };
         assert!(!needed(&demo, false, ""));
+    }
+
+    #[test]
+    fn setup_opens_once_off_the_mac_even_with_a_key() {
+        let needed = |settings: &Settings, mac: bool, key| setup_is_needed(settings, mac, &|_| None, &OneKey(key), || true);
+        let new = Settings::default();
+        let seen = Settings { setup_seen: true, ..Settings::default() };
+        assert!(needed(&new, false, "OPENROUTER_API_KEY"));
+        assert!(!needed(&new, true, "OPENROUTER_API_KEY"));
+        assert!(!needed(&seen, false, "OPENROUTER_API_KEY"));
+        assert!(needed(&seen, false, ""));
     }
 
     #[test]
