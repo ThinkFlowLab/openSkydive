@@ -14,6 +14,8 @@ from openskydive_bridge.id_ledger import RENUMBERED_SAID, STALE_IDS
 from openskydive_bridge.openjiuwen_shapes import AgentFailed
 from openskydive_bridge.scope import OneApp
 
+from .driver_fixtures import CALCULATOR
+
 SYSTEM = {"role": "system", "content": "You are the jiuwen agent (a long prompt the brain does not send)."}
 TOOLS = [{"type": "function", "function": {"name": n, "description": "", "parameters": {"type": "object"}}}
          for n in ("computer_use", "run_plan")]
@@ -1523,7 +1525,7 @@ def test_a_number_the_window_does_not_show_is_sent_back_once(answer):
     history = [SYSTEM, {"role": "user", "content": "Add 129312 and 1231"}]
     ask(b, history)
     reply = ask(b, history + result("c1", "Window 0\nTree: full\n1 text \"194\u202f442\"\n2 text \"129\u202f312 + 1\u202f231\""))
-    assert ("output", "c2", live_brain.UNSEEN.format(numbers="130543")) in sent() and reply.text == "It shows 194,442."
+    assert ("output", "c2", live_brain.UNSEEN.format(numbers="130543", shown="194442, 129312, 1231")) in sent() and reply.text == "It shows 194,442."
 
 
 @pytest.mark.parametrize("answer", ["The sum is 130,543.", "The sum is one hundred thirty thousand five hundred forty three",
@@ -1535,12 +1537,42 @@ def test_an_answer_with_what_the_window_shows_ends_the_task_at_once(answer):
     assert ask(b, history + result("c1", "Window 0\nTree: full\n1 text \"130\u202f543\"")).text == answer
 
 
-def test_a_number_still_not_shown_the_second_time_is_the_model_s_to_judge():
-    b = gemini([[act(1, "click", app=1, element=3, title="Go")], [act(2, "finish", answer="Chart total 900")],
-                [act(3, "finish", answer="Chart total 900")]])
-    history = [SYSTEM, {"role": "user", "content": "Read the chart"}]
+def test_a_result_that_is_never_shown_is_sent_back_three_times_at_most():
+    """Live, 2026-12-22: sent back once, the model claimed the right sum over a wrong display in 4 of 4."""
+    claim = "The sum is 130543"
+    b = gemini([[act(1, "click", app=1, element=3, title="Equals")], *[[act(n, "finish", answer=claim)] for n in range(2, 6)]])
+    history = [SYSTEM, {"role": "user", "content": "Add 129312 and 1231"}]
     ask(b, history)
-    assert ask(b, history + result("c1", "Window 0\nTree: full\n1 image")).text == "Chart total 900"
+    assert ask(b, history + result("c1", "Window 0\nTree: full\n1 image")).text == claim
+    back = live_brain.UNSEEN.format(numbers="130543", shown="no such number")
+    assert [s[1] for s in sent() if s[0] == "output" and s[2] == back] == ["c2", "c3", "c4"]
+
+
+KEYPAD = "Window 0\nTree: full\n10 button 7 | 11 button 8\n17 button 1 | 18 button 2\n20 button Add\nElements [button]: 30 Clear | 31 OK | 32 OK"
+
+
+def clicked(title, **where):
+    b = gemini([[act(1, "look", app=1)], [act(2, "click", app=1, title=title, **where)]])
+    history = [SYSTEM, {"role": "user", "content": "Add"}]
+    ask(b, history)
+    return ask(b, history + result("c1", KEYPAD, png(1000, 1000))).calls[0]["args"]["code"]
+
+
+@pytest.mark.parametrize("title, element", [("Type 1", 17), ("Click button 2", 18), ("press add", 20), ("Click Clear", 30),
+                                            ("键入7", 10)])
+def test_a_point_goes_to_the_listed_control_that_the_title_names(title, element):
+    """Live, 2026-12-22: pointed at in the picture, 1 was 7 and every sum came out wrong."""
+    code = clicked(title, at=[100, 500])
+    assert f"element({element})" in code and "point(" not in code
+
+
+@pytest.mark.parametrize("title", ["Click OK", "Pick the red dot", "Type 9", "Click"])  # two of them, not listed, no name
+def test_a_point_at_anything_else_is_clicked(title):
+    b = gemini([[act(1, "look", app=1)], [act(2, "click", app=1, title=title, at=[100, 500])]])
+    history = [SYSTEM, {"role": "user", "content": "Add"}]
+    ask(b, history)
+    reply = ask(b, history + result("c1", KEYPAD, png(1000, 1000)))
+    assert "app.point((100, 500)" in reply.calls[0]["args"]["code"]
 
 
 def test_the_check_before_the_end_is_asked_for_once_and_not_after_another_reason():
@@ -1552,3 +1584,31 @@ def test_the_check_before_the_end_is_asked_for_once_and_not_after_another_reason
     b = brain([[act(1, "apps")], [act(2, "finish", answer="It is wrong")], [act(3, "finish", answer="5")]], **asked)
     ask(b, history)
     assert ask(b, history + result("c1", "apps")).text == "5" and ("output", "c2", live_brain.OFF) in sent()
+
+
+def test_a_real_calculator_s_keys_are_found_by_name():
+    tree = live_brain.slim(CALCULATOR)
+    assert [live_brain._as_titled({"title": f"Type {key}", "at": [1, 1]}, tree)["element"] for key in "1790"] == [17, 9, 11, 22]
+    clear = {"title": "全部清除", "element": 6}
+    assert live_brain._as_titled(clear, tree) == clear  # its last sign alone, 除, is the key that divides
+    assert live_brain._as_titled({"title": "点击 乘", "element": 6}, tree)["element"] == 12
+
+
+def test_a_number_with_the_driver_s_marks_and_spaces_in_it_is_one_number():
+    assert live_brain._long_numbers("4 text \u200e129\u200e\u202f\u200e312\u200e+\u200e1\u202f231") == ["129312", "1231"]
+
+
+@pytest.mark.parametrize("title, element, hit", [("Type 7", 7, 10), ("Type 1", 18, 17), ("Type 1", 17, 17),
+                                                 ("Clear", 10, 10), ("Press Clear", 11, 11)])
+def test_a_key_is_clicked_by_the_name_in_the_title(title, element, hit):
+    """Live, 2026-12-22: "Type 9" clicked element 9, which is the key 7: the plan was right in 1 of 24 by number, in 16
+    by title. A longer name may stand on a screen twice, so its element is kept."""
+    assert f"element({hit})" in clicked(title, element=element)
+
+
+def test_an_answer_may_repeat_the_request_s_numbers_that_the_display_shows_no_more():
+    answer = "129312 plus 1231 is 130543"
+    b = gemini([[act(1, "click", app=1, element=3, title="Equals")], [act(2, "finish", answer=answer)]])
+    history = [SYSTEM, {"role": "user", "content": "ADD 1231 AND ONE HUNDRED TWENTY NINE THOUSAND THREE HUNDRED TWELVE"}]
+    ask(b, history)
+    assert ask(b, history + result("c1", "Window 0\nTree: full\n4 text \u200e130\u202f543")).text == answer

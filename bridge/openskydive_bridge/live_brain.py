@@ -58,7 +58,7 @@ from .id_ledger import RENUMBERED_SAID, STALE_IDS
 from .gate import needs_confirmation
 from .model_config import MODEL_VARIABLE
 from .openjiuwen_shapes import AgentFailed
-from .voice_numbers import in_digits
+from .voice_numbers import ends_on_a_number, in_digits
 
 _LOG = logging.getLogger(__name__)
 
@@ -200,6 +200,7 @@ EARLY_PROMPT = (
 WITH_COMMAS = (" (A recognizer wrote this without commas. If the person corrected themselves, they said: \"{words}\", and what "
                "follows \"no\" replaces what they said just before it.)")
 _CORRECTED = re.compile(r"\b[A-Z0-9][A-Z0-9' ]* NO [A-Z0-9][A-Z0-9' ]*")  # the recognizer writes in capitals
+MAY_GO_ON = " (The number at the end may not be complete: do not enter it yet.)"
 LISTEN_FIRST = "Not run: it came with listen. Decide it from what listen returns."
 LISTEN_AGAIN = "Not run: look at the result of the action before it, then call listen again."
 # A scope that shares only some apps refuses the list, and the request says which apps those are.
@@ -216,8 +217,11 @@ ADMITS = re.compile(r"\b(?:but|however|instead|wrong|incorrect|mistake|error|fai
 OFF = ("Not finished: your answer says the result is not what the task asked. Fix it now (clear or undo, then do the "
        "wrong or missing steps again) and finish with what the last picture then shows. If it cannot be done, call "
        "finish again and say why.")
-UNSEEN = ("Not finished: your answer has {numbers}, and the last result does not show that number. Look at the app. If the "
-          "display differs from what the task needs, clear it and do it again. Then finish with what the last picture shows.")
+UNSEEN = ("Not finished: your answer has {numbers}, but the app shows {shown}. The app is right and your answer is not: "
+          "something was entered wrong. Look at the app, clear it, enter it again and check each number. Finish only with a "
+          "number that the app shows.")
+UNSEEN_MOST = 3
+_DIRECTION = re.compile("[\u200e\u200f]")  # the driver writes these between a display's numbers
 _GROUPS = re.compile(r"(?<=\d)[\u202f\u00a0,.'’](?=\d{3}(?!\d))")  # what may stand between a number's thousands
 REPEATED = ("Not run: this same action just failed ({error}), and nothing has changed since. Change it, or do "
             "something else.")
@@ -896,10 +900,36 @@ def _with_goal(message: dict, text: str, goal: str) -> dict:
     return {**message, "content": amended}
 
 
+_AS_RECOGNIZED = re.compile(r"(?<=[A-Z])(?:-|, | AND )(?=[A-Z])")  # between a number's words, as people write them
+
+
+def _long_numbers(text: str) -> list[str]:
+    """The numbers of three digits or more, without what stands between their thousands."""
+    return re.findall(r"\d{3,}", _GROUPS.sub("", _DIRECTION.sub("", text)))
+
+
+_TITLE_NAME = re.compile(r"(?:\S+ |[\u4e00-\u9fff]+(?=[^\u4e00-\u9fff\s]))(?:button )?(.+)$", re.I)  # "Type 1", "键入1"
+
+
+def _as_titled(args: dict, tree: str) -> dict:
+    """A click's arguments aimed at the one listed control that its title names: a click by a point, and one on a key of
+    one letter. Gemini names the right key far more often than it finds its number or its place."""
+    name = _TITLE_NAME.match(str(args.get("title") or "").strip())
+    if name is None or (args.get("element") is not None and len(name[1]) > 1):
+        return args
+    found = re.findall(rf"(?:^|[|:]|^[+~\t ]+) ?(\d+) (?:button )?{re.escape(name[1])}(?= *(?:\||,|\(|$))", tree, re.I | re.M)
+    return {**{k: v for k, v in args.items() if k != "at"}, "element": int(found[0])} if len(found) == 1 else args
+
+
 def _as_said(text: str, more_to_come: bool) -> str:
     """The recognizer's words as a person would write them: numbers in digits, and a possible correction shown."""
-    text = in_digits(text, more_to_come)
-    corrected = None if more_to_come else _CORRECTED.search(text)
+    heard, text = text, in_digits(text, more_to_come)
+    if more_to_come:
+        return text + MAY_GO_ON if ends_on_a_number(text) else text
+    corrected = _CORRECTED.search(text)
+    if text != heard:  # to press them one by one: with this the plans were right in 20 of 24, without it in 16
+        spelled = [f"{n} is {' '.join(n)}" for n in dict.fromkeys(re.findall(r"\d{4,}", text))]
+        text += f" ({'; '.join(spelled)}.)" if spelled else ""
     return text + WITH_COMMAS.format(words=corrected[0].replace(" NO ", ", no, ")) if corrected else text
 
 
@@ -909,6 +939,11 @@ def _readable(message: dict, more_to_come: bool) -> dict:
         return {**message, "content": [{**p, "text": _as_said(p["text"], more_to_come)} if "text" in p else p
                                        for p in content]}
     return {**message, "content": _as_said(str(content or ""), more_to_come)}
+
+
+def _all_said(messages: list[dict]) -> str:
+    listens = _listen_calls(messages)
+    return "\n".join(_as_said(_person_said(m, listens) or "", False) for m in messages)
 
 
 def _task_messages(messages: list[dict]) -> list[dict]:
@@ -1029,7 +1064,8 @@ class LiveBrain:
         self._picked = 0  # clicks run so far (rows picked in a list, among others)
         self._bulk_warned = False
         self._failed: dict[str, str] = {}  # an action that failed (as the model wrote it) -> its error, until a picture
-        self._objected: set[str] = set()  # why a finish was sent back so far in this task
+        self._objected: list[str] = []  # why a finish was sent back so far in this task
+        self._request = ""  # all that the person said in this task
         self._last_result = ""  # the newest result's text, which a final answer is held against
         self._labels = ElementLabels()  # what the elements showed in the trees read, as the Authorizer keeps it
         self._reacted = 0  # relooks made for a reset since an action of the model's last went through
@@ -1155,6 +1191,7 @@ class LiveBrain:
         if COMPUTER_USE not in tool_names(tools):
             raise RuntimeError("the brain needs the agent's computer_use tool")
         rest = _task_messages(messages)
+        self._request = _all_said(messages)
         self._listens = tuple(fn for fn in declared(tools) if fn["name"] == LISTEN)
         request = next((m for m in rest if m.get("role") == "user" and not _picture_message(m)), None)
         if request is not None:
@@ -1462,22 +1499,24 @@ class LiveBrain:
         """Why this finish is sent back, each reason at most once in a task."""
         if self.calls == 0:
             return None
-        missing = self._not_shown(answer)
         reasons = ((ENDS, self._scrolled_any),  # no picture has shown the list's end yet
                    (OFF, ADMITS.search(answer)),
-                   (CHECK, self._check and not self._objected),
-                   (UNSEEN, missing))
+                   (CHECK, self._check and not self._objected))
         for why, applies in reasons:
             if applies and why not in self._objected:
-                self._objected.add(why)
-                return why.replace("{numbers}", ", ".join(missing))
-        return None
+                self._objected.append(why)
+                return why
+        return self._not_shown(answer) if self._objected.count(UNSEEN) < UNSEEN_MOST else None
 
-    def _not_shown(self, answer: str) -> list[str]:
-        """The answer's numbers of three digits or more that the last result does not have."""
-        said = in_digits(re.sub(r"(?<=[A-Z])(?:-|, | AND )(?=[A-Z])", " ", answer.upper()))
-        shown = set(re.findall(r"\d+", _GROUPS.sub("", self._last_result)))
-        return [n for n in re.findall(r"\d{3,}", _GROUPS.sub("", said)) if n not in shown]
+    def _not_shown(self, answer: str) -> str | None:
+        """What to say to an answer with a number of three digits or more that neither the app nor the person gave."""
+        said, shown = _long_numbers(in_digits(_AS_RECOGNIZED.sub(" ", answer.upper()))), _long_numbers(self._last_result)
+        asked = _long_numbers(self._request)  # after "=" a calculator shows the result alone
+        missing = [n for n in said if n not in shown and n not in asked]
+        if not missing:
+            return None
+        self._objected.append(UNSEEN)
+        return UNSEEN.format(numbers=", ".join(missing), shown=", ".join(shown[:6]) or "no such number")
 
     async def _sent_back(self, reply: Reply, finish: dict, why: str) -> Reply:
         """The model's next reply after its finish was not taken, with why."""
@@ -1530,7 +1569,10 @@ class LiveBrain:
     def _translated(self, call: dict, app: int | None, read: bool) -> dict:
         if self._unlisted and self._shared_name(app) is None:
             raise Refused(NO_LIST)
-        written = translate(call["name"], call["args"], self._sizes.get(app), read=read, window=self._windows.get(app, 0))
+        args = call["args"]
+        if call["name"] == "click":
+            args = _as_titled(args, self._trees.get(app, ""))
+        written = translate(call["name"], args, self._sizes.get(app), read=read, window=self._windows.get(app, 0))
         if self._unlisted and call["name"] == "open":  # it is the look at a running app too: the whole tree
             written["code"] = translate("look", call["args"], None)["code"]
         return in_language(written, self._chinese)

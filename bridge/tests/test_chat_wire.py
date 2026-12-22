@@ -403,7 +403,7 @@ def seated(server: Model, start: bool = False) -> live_brain.LiveBrain:
 
 
 async def test_a_task_of_several_steps_with_a_picture_and_a_steering_message(server):
-    server.will(streamed(*acted("m1", "click", app=2, title="Press 5", at=[500, 500])),
+    server.will(streamed(*acted("m1", "click", app=2, title="Press the middle", at=[500, 500])),
                 streamed(*acted("m2", "finish", answer="It shows 6.")))
     brain = seated(server, start=True)
     history = [SYSTEM, {"role": "user", "content": "Press 5"}]

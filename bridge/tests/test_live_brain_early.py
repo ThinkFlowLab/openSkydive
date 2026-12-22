@@ -260,9 +260,9 @@ def test_numbers_the_recognizer_wrote_in_words_reach_the_model_in_digits():
     history.append({"role": "user", "content": "[STEERING] NO ONE HUNDRED ELEVEN"})
     hear(b, history)
     texts = [s[-1] for s in sent()]
-    assert any(t.endswith("ADD ONE THOUSAND TWO HUNDRED") for t in texts)  # more of it may come
-    assert SPEAKING.format(words="ADD 1231 AND ONE HUNDRED") in texts and FINISHED.format(words="ADD 1231 AND 110") in texts
-    assert any(t.startswith("[STEERING] NO 111") and t.endswith("ADD 1231 AND 110") for t in texts)
+    assert any(t.endswith("ADD ONE THOUSAND TWO HUNDRED" + live_brain.MAY_GO_ON) for t in texts)
+    assert SPEAKING.format(words="ADD 1231 AND ONE HUNDRED") + live_brain.MAY_GO_ON in texts and FINISHED.format(words="ADD 1231 AND 110") + " (1231 is 1 2 3 1.)" in texts
+    assert any(t.startswith("[STEERING] NO 111") and "ADD 1231 AND 110" in t for t in texts)
     assert any("ONE HUNDRED DAYS" in t for t in texts)  # what a window shows is left alone
     assert len(FakeWire.opened) == 1
 
@@ -286,3 +286,12 @@ def test_words_with_no_such_no_get_no_note(words):
     hear(b, history)
     hear(b, history + listened("c1", FINISHED.format(words=words)))
     assert sent()[-2][-1] == FINISHED.format(words=words)
+
+
+@pytest.mark.parametrize("words", ["OPEN CALCULATOR AND", "ADD FIVE TO THE LIST", "Add one hundred"])
+def test_words_that_end_on_no_number_get_no_note_about_it(words):
+    b = gemini([[act(1, "listen")], [act(2, "listen")]])
+    history = first_words("OPEN")
+    hear(b, history)
+    hear(b, history + listened("c1", SPEAKING.format(words=words)))
+    assert sent()[-2][-1] == SPEAKING.format(words=words)
