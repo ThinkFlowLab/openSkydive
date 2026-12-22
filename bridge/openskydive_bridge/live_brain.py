@@ -987,12 +987,42 @@ def _operator(title: str, tree: str) -> str | None:
     return found[0] if len(found) == 1 else None
 
 
+_CONTROL_LINE = re.compile(r"(?:^|\|)[+~\t ]*(\d+) (?:\[[^\]]*\] )?(?:button|tick box|check ?box|radio button|link|tab|menu item|switch|toggle) "
+                           r"(?:\([^)\n]*\) )*([^,|(\n]+)", re.I | re.M)
+_VERB = re.compile(r"^(?:open|click|press|tap|tick|select|choose|go to|switch to)(?: on)? (?:the )?", re.I)
+# What a title may say after a control's name and still mean that control, not one row's: "Archive selected emails".
+_STILL_IT = re.compile(r"^(?: (?:the )?(?:label|button|checkbox|checkboxes|tick box|folder|tab|link|box|control)$"
+                       r"| (?:all|the selected|selected|the remaining|remaining)\b.*)?$", re.I)
+
+
+def _named_control(title: str, tree: str) -> tuple[str, str] | None:
+    """The one listed control that a click's title begins with the name of, as (number, name): the longest such name."""
+    found: dict[str, set[str]] = {}
+    for start in {title, _VERB.sub("", title)}:
+        for number, name in _CONTROL_LINE.findall(tree):
+            name = re.sub(r" \d+$", "", name.strip())  # "Newsletters 3": a count
+            rest = start[len(name):]
+            whole = " " in name and rest[:1] in ("", " ")
+            if name and start.lower().startswith(name.lower()) and (whole or _STILL_IT.match(rest)):
+                found.setdefault(name.lower(), set()).add(number)
+    if not found:
+        return None
+    longest = max(found, key=len)
+    return (next(iter(found[longest])), longest) if len(found[longest]) == 1 else None
+
+
 def _as_titled(args: dict, tree: str) -> dict:
     """A click's arguments aimed at the one listed control that its title names: a click by a point, and one on a key of
     one letter. Gemini names the right key far more often than it finds its number or its place."""
     title = str(args.get("title") or "").strip()
     if (operator := _operator(title, tree)) is not None:
         return {**{k: v for k, v in args.items() if k != "at"}, "element": int(operator)}
+    if (named := _named_control(title, tree)) is not None:
+        number, words = named
+        given = args.get("element")
+        # A number that the title contradicts: "Select all ..." on the box of one row.
+        if given is None or (" " in words and str(given) != number):
+            return {**{k: v for k, v in args.items() if k != "at"}, "element": int(number)}
     name = _TITLE_NAME.match(title)
     if name is None or (args.get("element") is not None and len(name[1]) > 1):
         return args

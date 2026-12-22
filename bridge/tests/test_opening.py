@@ -352,3 +352,25 @@ def test_a_press_that_ends_on_a_sending_button_leaves_it_to_a_call_of_its_own():
 
 def test_a_name_that_two_controls_have_presses_nothing():
     assert not any("element(5" in c for c in pressed(MAILBOX, "Star"))
+
+
+INBOX = ('App: "Mail".\nTree: full\n0 window Mail\n\t34 button Newsletters 3, Value: ""\n\t\t35 text Newsletters\n'
+         '\t39 [ ] Tick box Select all, Minimum: 0 | 40 button (disabled) Archive, Value: "" | 42 text 1-8 of 8\n'
+         '\t45 [ ] Tick box Select Garden Notes, Minimum: 0\n\t50 button Star\n\t51 button Star')
+
+
+@pytest.mark.parametrize(("args", "element"), [
+    ({"title": "Open Newsletters label", "at": [62, 408]}, 34),
+    ({"title": "Select all newsletters", "at": [248, 281]}, 39),
+    ({"title": "Click Select all checkbox", "at": [247, 185]}, 39),
+    ({"title": "Archive selected emails", "at": [246, 346]}, 40),
+    ({"title": "Select all newsletters", "element": 45, "at": [248, 348]}, 39),  # the box of one row
+    ({"title": "Select Garden Notes", "at": [248, 348]}, 45),
+    ({"title": "Archive selected emails", "element": 77}, 77),  # its own number stands
+    ({"title": "Archive Garden Notes", "at": [900, 348]}, None),  # one row's button, not the bar's
+    ({"title": "Star", "at": [10, 10]}, None),
+    ({"title": "Draw a point", "at": [10, 10]}, None)])
+def test_a_click_goes_to_the_control_its_title_names(args, element):
+    from openskydive_bridge.live_brain import _as_titled
+
+    assert _as_titled(args, INBOX).get("element") == element
