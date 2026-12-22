@@ -1,0 +1,257 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { initialState, reduce, type OverlayInput, type OverlayState } from "../src/core/overlayState";
+import type { Intent } from "../src/core/intent";
+import { VoiceDrawer } from "../src/ui/voiceDrawer";
+import { CLOUD_SOURCES, VoiceChecklist } from "../src/ui/voiceChecklist";
+import { button, FakeVoiceSetup, settle, text } from "./fakeVoiceSetup";
+
+let api: FakeVoiceSetup;
+beforeEach(() => {
+  document.body.innerHTML = "";
+  api = new FakeVoiceSetup();
+});
+
+describe("the checklist", () => {
+  let list: VoiceChecklist;
+  let changes: number;
+  beforeEach(async () => {
+    changes = 0;
+    list = new VoiceChecklist(api, () => void changes++);
+    document.body.append(list.node);
+    list.show(CLOUD_SOURCES.gemini);
+    await settle();
+  });
+
+  it("asks before it uses a key found on this computer", async () => {
+    expect(text("[data-part=voice-key]")).toContain("Found GEMINI_API_KEY on this computer");
+    expect([api.source, list.ready]).toEqual(["dictation", false]);
+    button("Use this key").click();
+    await settle();
+    expect(api.source).toBe("gemini");
+    expect(text("[data-part=voice-key]")).toBe("Gemini key added");
+  });
+
+  it("stores a pasted key once, on Enter, and picks that voice", async () => {
+    api.keys.openai = { state: "missing", variables: ["OPENAI_API_KEY"], demo: false };
+    list.show(CLOUD_SOURCES.openai);
+    await settle();
+    expect(text("[data-part=voice-key]")).toContain("platform.openai.com/api-keys");
+    const input = document.querySelector("input[type=password]") as HTMLInputElement;
+    input.value = " sk-test ";
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    expect([input.disabled, button("Save key").disabled]).toEqual([true, true]);
+    await settle();
+    expect([api.stored, api.source]).toEqual([[["OPENAI_API_KEY", "sk-test"]], "openai"]);
+    expect(text("[data-part=voice-key]")).toBe("OpenAI key added");
+    expect(document.body.innerHTML).not.toContain("sk-test");
+  });
+
+  it("does not store an empty key, and says when one could not be stored", async () => {
+    api.keys.openai = { state: "missing", variables: ["OPENAI_API_KEY"], demo: false };
+    list.show(CLOUD_SOURCES.openai);
+    await settle();
+    button("Save key").click();
+    await settle();
+    expect(api.stored).toEqual([]);
+    api.refuse = "The keychain is locked";
+    (document.querySelector("input[type=password]") as HTMLInputElement).value = "sk-test";
+    button("Save key").click();
+    await settle();
+    expect(text("[data-part=voice-key]")).toContain("The keychain is locked");
+    expect(api.source).toBe("dictation");
+  });
+
+  it("names the variables a workspace provider lacks, with no field to paste them in", async () => {
+    list.show(CLOUD_SOURCES.qwen);
+    await settle();
+    expect(text("[data-part=voice-key]")).toContain("Set DASHSCOPE_REGION, DASHSCOPE_WORKSPACE_ID in your shell");
+    expect(document.querySelector("input[type=password]")).toBeNull();
+  });
+
+  it("ignores a late answer for a voice picked earlier", async () => {
+    const late = api.holdKey();
+    list.show(CLOUD_SOURCES.gemini);
+    list.show(CLOUD_SOURCES.qwen);
+    await settle();
+    late();
+    await settle();
+    expect(text("[data-part=voice-key]")).toContain("DASHSCOPE_REGION");
+  });
+
+  it("says that Demo has no cloud voice, whatever is set up", async () => {
+    api.keys.gemini = { state: "ready", variables: ["GEMINI_API_KEY"], demo: true };
+    api.missing = { missingBytes: 0, problem: null };
+    list.show(CLOUD_SOURCES.gemini);
+    await settle();
+    expect(text("[data-part=voice-key]")).toContain("Demo");
+    expect(list.ready).toBe(false);
+  });
+
+  it("is ready with the key in use and the models here, and says what is missing before", async () => {
+    expect(text("[data-part=voice-models]")).toContain("135 MB");
+    api.missing = { missingBytes: 5, problem: "Python packages are not installed: sherpa_onnx." };
+    list.show(CLOUD_SOURCES.gemini);
+    await settle();
+    expect(text("[data-part=voice-models]")).toContain("sherpa_onnx");
+    api.missing = { missingBytes: 0, problem: null };
+    button("Use this key").click();
+    list.show(CLOUD_SOURCES.gemini);
+    await settle();
+    expect(text("[data-part=voice-models]")).toBe("Speech models are on this computer");
+    expect([text("strong"), list.ready, changes > 0]).toEqual(["Cloud voice is ready", true, true]);
+  });
+
+  it("does not claim to know when it could not check", async () => {
+    api.broken = true;
+    list.show(CLOUD_SOURCES.gemini);
+    await settle();
+    expect(list.ready).toBeNull();
+    expect(text("[data-part=voice-models]")).toContain("the runtime did not answer");
+  });
+});
+
+describe("the Voice drawer", () => {
+  let drawer: VoiceDrawer;
+  let intents: Intent[];
+  const state = (inputs: OverlayInput[]): OverlayState => inputs.reduce(reduce, initialState());
+  const opened = state([{ type: "ui/open" }, { type: "ui/toggleDrawer", drawer: "voice" }]);
+  const source = (id: string): HTMLButtonElement => document.querySelector(`[data-source=${id}]`) as HTMLButtonElement;
+  beforeEach(() => {
+    intents = [];
+    drawer = new VoiceDrawer((intent) => intents.push(intent), { available: true, setup: api });
+    document.body.append(drawer.node);
+  });
+
+  it("looks for no key until the drawer is open", async () => {
+    drawer.update(state([{ type: "ui/open" }]));
+    await settle();
+    expect(api.asked).toEqual([]);
+  });
+
+  it("opens on the voice picked in setup, still off", async () => {
+    api.source = "gemini";
+    drawer.update(opened);
+    await settle();
+    expect(source("gemini").getAttribute("aria-pressed")).toBe("true");
+    expect(intents).toEqual([]);
+  });
+
+  it("says what is missing, and lets cloud voice be turned on once nothing is", async () => {
+    drawer.update(opened);
+    source("gemini").click();
+    await settle();
+    expect(text("[data-part=voice-checklist]")).toContain("2 things left to set up");
+    expect(button("Turn on cloud voice").disabled).toBe(true);
+    api.missing = { missingBytes: 0, problem: null };
+    drawer.update({ ...opened, drawer: null });
+    drawer.update(opened);
+    await settle();
+    expect(text("[data-part=voice-checklist]")).toContain("1 thing left to set up");
+    button("Use this key").click();
+    await settle();
+    expect(button("Turn on cloud voice").disabled).toBe(false);
+    expect((document.querySelector("[data-part=voice-checklist]") as HTMLElement).hidden).toBe(true);
+    button("Turn on cloud voice").click();
+    expect(intents).toEqual([{ type: "toggleLiveVoice", provider: "gemini", screen: false, screenIdle: false }]);
+  });
+
+  it("asks again when the drawer opens again, and not on every draw", async () => {
+    drawer.update(opened);
+    source("gemini").click();
+    await settle();
+    const before = api.asked.length;
+    drawer.update({ ...opened, draft: "a" });
+    drawer.update({ ...opened, draft: "ab" });
+    await settle();
+    expect(api.asked.length).toBe(before);
+    drawer.update({ ...opened, drawer: null });
+    drawer.update(opened);
+    await settle();
+    expect(api.asked.length).toBeGreaterThan(before);
+  });
+
+  it("does not put the kept voice over one picked before the answer came, or after", async () => {
+    api.source = "gemini";
+    drawer.update(opened);
+    source("qwen").click();
+    await settle();
+    expect(source("qwen").getAttribute("aria-pressed")).toBe("true");
+    drawer.update({ ...opened, drawer: null });
+    drawer.update(opened);
+    await settle();
+    expect(source("qwen").getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("stays on Dictation when that was picked before the kept voice was read", async () => {
+    let answer: (kept: "gemini") => void = () => {};
+    api.chosen = () => new Promise((done) => (answer = done));
+    drawer.update(opened);
+    source("local").click();
+    answer("gemini");
+    await settle();
+    expect(source("local").getAttribute("aria-pressed")).toBe("true");
+    drawer.update({ ...opened, drawer: null });
+    drawer.update(opened);
+    answer("gemini");
+    await settle();
+    expect(source("local").getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("keeps a pick made before the first draw", async () => {
+    source("qwen").click();
+    drawer.update(opened);
+    await settle();
+    expect(source("qwen").getAttribute("aria-pressed")).toBe("true");
+    expect(text("[data-part=voice-key]")).toContain("DASHSCOPE_REGION");
+  });
+
+  it("shows the voice in use, not the kept one, when it was turned on elsewhere", async () => {
+    api.source = "gemini";
+    drawer.update({ ...opened, liveVoice: { ...opened.liveVoice, on: true, provider: "openai" } });
+    await settle();
+    expect(source("openai").getAttribute("aria-pressed")).toBe("true");
+    expect(new Set(api.asked)).toEqual(new Set(["openai"]));
+    expect((document.querySelector("[data-part=voice-checklist]") as HTMLElement).hidden).toBe(true);
+  });
+
+  it("keeps Dictation when it is picked, so the provider's key is no longer used", async () => {
+    api.source = "gemini";
+    drawer.update(opened);
+    await settle();
+    source("local").click();
+    await settle();
+    expect(api.source).toBe("dictation");
+  });
+
+  it("keeps a picked voice whose key is in use already, and no other", async () => {
+    api.keys.openai = { state: "ready", variables: ["OPENAI_API_KEY"], demo: false };
+    drawer.update(opened);
+    source("gemini").click();
+    await settle();
+    expect(api.source).toBe("dictation");
+    source("openai").click();
+    await settle();
+    expect(api.source).toBe("openai");
+    source("gpt-live").click();
+    await settle();
+    expect(api.asked).not.toContain(null);
+    expect(api.source).toBe("openai");
+  });
+
+  it("keeps only the last of two quick picks", async () => {
+    api.keys.openai = { state: "ready", variables: ["OPENAI_API_KEY"], demo: false };
+    drawer.update(opened);
+    source("openai").click();
+    source("local").click();
+    await settle();
+    expect(api.source).toBe("dictation");
+  });
+
+  it("lets the bridge answer when the setup could not be checked", async () => {
+    api.broken = true;
+    drawer.update(opened);
+    source("gemini").click();
+    await settle();
+    expect(button("Turn on cloud voice").disabled).toBe(false);
+  });
+});

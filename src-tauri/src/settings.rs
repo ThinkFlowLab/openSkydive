@@ -40,6 +40,18 @@ pub enum TaskModel {
     QwenOmni,
 }
 
+/// How the person talks: dictation, or cloud voice through one provider. Picking a provider is also the consent to
+/// use its key for voice. It never turns cloud voice on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum VoiceSource {
+    #[default]
+    Dictation,
+    Gemini,
+    OpenAi,
+    Qwen,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
@@ -47,7 +59,7 @@ pub struct Settings {
     /// The Custom provider's server; none until one is entered. Kept while another provider is in use.
     pub custom_address: Option<String>,
     /// Off (`Configured`) until the person picks the Qwen brain here; never in effect in Private mode (`brain`).
-    #[serde(deserialize_with = "task_model_or_configured")]
+    #[serde(deserialize_with = "known_or_default")]
     pub task_model: TaskModel,
     pub appearance: Appearance,
     pub show_mascot: bool,
@@ -62,6 +74,8 @@ pub struct Settings {
     /// (and in files from before it), so voice does not send the person to the mouse; it can be turned off. The overlay
     /// reads it, and gives it to the bridge when cloud voice is turned on.
     pub voice_approvals: bool,
+    #[serde(deserialize_with = "known_or_default")]
+    pub voice_source: VoiceSource,
     /// Windows only. Send input directly to supported app controls.
     pub background_input: bool,
     /// Private mode: the agent sees and uses only `private_app`, and nothing is written to History.
@@ -78,9 +92,13 @@ pub struct Settings {
     pub check_updates: bool,
 }
 
-/// A task model this version does not know (a file from a newer one) reads as `Configured`, and the rest of the
+/// A choice this version does not know (a file from a newer one) reads as the default, and the rest of the
 /// file is kept: it never resets the other settings, Private mode among them.
-fn task_model_or_configured<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<TaskModel, D::Error> {
+fn known_or_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned + Default,
+{
     let value = serde_json::Value::deserialize(deserializer)?;
     Ok(serde_json::from_value(value).unwrap_or_default())
 }
@@ -124,6 +142,7 @@ impl Default for Settings {
             confirm_all: false,
             pause_on_input: true,
             voice_approvals: true,
+            voice_source: VoiceSource::default(),
             background_input: false,
             private_mode: false,
             private_app: None,
@@ -170,7 +189,7 @@ impl Settings {
     pub fn restarts_bridge(&self, after: &Settings) -> bool {
         self.model != after.model
             || self.custom_address != after.custom_address
-            || self.brain() != after.brain()
+            || (self.brain(), self.voice_source) != (after.brain(), after.voice_source)
             || self.confirm_risky != after.confirm_risky
             || self.confirm_all != after.confirm_all
             || self.pause_on_input != after.pause_on_input

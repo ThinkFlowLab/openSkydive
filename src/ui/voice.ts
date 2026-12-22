@@ -1,4 +1,5 @@
 import { takesDictation, type OverlayState } from "../core/overlayState";
+import type { VoiceSetupApi } from "./voiceChecklist";
 
 /** Something that turns speech into text. The bar does not care which engine it is. */
 export interface SpeechSource {
@@ -28,6 +29,8 @@ export interface VoiceInfo {
   readonly held?: string | null;
   /** True where speech is turned into text on this computer only; the web view's recogniser may send it to its maker. */
   readonly onDevice?: boolean | undefined;
+  /** Sets cloud voice up; none where it does not run. */
+  readonly setup?: VoiceSetupApi | null;
 }
 
 export const VOICE_UNAVAILABLE = "Voice is not available here";

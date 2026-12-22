@@ -27,5 +27,6 @@ pub mod shortcuts;
 pub mod tracker;
 pub mod update;
 pub mod voice;
+pub mod voice_setup;
 
 pub use app::run;

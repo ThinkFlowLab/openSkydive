@@ -8,6 +8,7 @@ import type { HistoryItem, Settings } from "./settings/api";
 import { tauriSettingsApi } from "./settings/tauriSettingsApi";
 import { fakeHistory } from "./transport/fakeHistory";
 import { FakeTransport } from "./transport/fakeTransport";
+import { tauriVoiceSetup } from "./transport/tauriVoiceSetup";
 import { inTauri, listenJson, tauriShell } from "./transport/tauriShell";
 import { TauriTransport } from "./transport/tauriTransport";
 import { Controller } from "./ui/controller";
@@ -21,6 +22,7 @@ import { createShellSync } from "./ui/shellSync";
 import { PanelKeys, previewShortcuts, shellShortcuts, type ShortcutSource } from "./ui/panelKeys";
 import { createView } from "./ui/view";
 import { speechSourceFor, VoiceLink } from "./ui/voice";
+import type { VoiceSetupApi } from "./ui/voiceChecklist";
 
 const params = new URLSearchParams(location.search);
 const root = document.getElementById("root") as HTMLElement;
@@ -36,6 +38,9 @@ const shortcutSource = (): Promise<ShortcutSource> =>
 const readHistory = async (): Promise<HistoryItem[]> =>
   inTauri() ? ((await tauriShell.invoke("list_history")) as HistoryItem[]) : fakeHistory(Date.now());
 
+/** Cloud voice has no audio device on Linux, nor in the browser preview (no platform). */
+const voiceSetupOn = (platform: string): VoiceSetupApi | null => (["", "linux"].includes(platform) ? null : tauriVoiceSetup);
+
 async function startBar(): Promise<void> {
   const tauri = inTauri();
   const settings = tauri ? await tauriShell.invoke("get_settings") as Settings : null;
@@ -50,7 +55,8 @@ async function startBar(): Promise<void> {
   const keys = await PanelKeys.load(await shortcutSource());
   const sync = tauri ? createShellSync(tauriShell) : () => {};
   let controller: Controller | null = null;
-  const speech = await speechSourceFor(tauri ? ((await tauriShell.invoke("platform")) as string) : "", tauri ? tauriShell : null, navigator.language);
+  const platform = tauri ? ((await tauriShell.invoke("platform")) as string) : "";
+  const speech = await speechSourceFor(platform, tauri ? tauriShell : null, navigator.language);
   let voice: VoiceLink | null = null;
   const show = createView(
     root,
@@ -71,6 +77,7 @@ async function startBar(): Promise<void> {
         return voice?.held ?? null;
       },
       onDevice: speech.onDevice,
+      setup: voiceSetupOn(platform),
     },
     readHistory,
   );

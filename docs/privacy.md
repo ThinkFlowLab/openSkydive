@@ -45,6 +45,9 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   keychain is Keychain on macOS, Credential Manager on Windows and Secret Service on Linux, and the entries are
   under `dev.thinkflowlab.openskydive`. openSkydive can replace a saved key but never deletes one: remove it in the
   keychain itself.
+- **A Cloud voice key** is used only after you pick that voice: with **Use this key** or **Save key** under **Voice**.
+  The app then hands that provider's variables from your environment, login shell or keychain to the bridge it starts,
+  except in Private mode. The panel looks for them, by name, when you open **Voice** on that provider.
 - **The setup check** (`--doctor`) sends nothing to a model unless you add `--ping`. It then sends the selected provider
   one short fixed request with your key ([setup check](setup-check.md)).
 - **Notes for one app** stay on your computer, in `app-notes.json`. An app's notes go to the model provider with a

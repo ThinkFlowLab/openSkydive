@@ -568,6 +568,12 @@ body {
 .voice-about { padding: 6px 8px 6px 0; color: var(--meta); }
 .voice-about strong { font-size: 14px; color: var(--text); }
 .voice-about p { margin: 0; }
+.voice-checklist { display: flex; flex-direction: column; gap: 8px; }
+.voice-item { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.voice-item:empty { display: none; }
+.voice-item input { flex: 1 1 160px; min-width: 0; font: inherit; padding: 5px 9px; border: 1px solid rgba(255, 255, 255, 0.24); border-radius: 9px; background: rgba(0, 0, 0, 0.2); color: inherit; }
+.voice-item .btn { height: 28px; padding: 0 12px; font-size: 12px; }
+.voice-error { flex-basis: 100%; }
 .cloud-screen { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
 .cloud-screen-option { display: grid; grid-template-columns: auto 1fr; gap: 0 8px; color: var(--text); }
 .cloud-screen-option input { margin: 3px 0 0; }

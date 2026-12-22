@@ -27,7 +27,10 @@ on Windows.
 1. Install the app ([Download](../README.md#download)), or run from source ([Run from source](install.md#run-from-source)).
    - From source, add the voice packages once:
      `uv pip install --python bridge/.venv/bin/python -e "bridge[live,local-words]"`.
-2. Start the app with the ear's key in its environment.
+2. Give the app the ear's key. For **Gemini** and **GPT Realtime**, pick the ear under **Voice** in the panel, then
+   click **Use this key** if it was found in your shell or keychain, or paste it and click **Save key**. For **Qwen**,
+   set its three variables in your shell profile and click **Use this key**. You can also start the app with the key in
+   its environment:
    - On macOS, an app opened from the Dock doesn't see your shell variables, so start it with
      `open -n /Applications/openSkydive.app --env GEMINI_API_KEY="$GEMINI_API_KEY"`.
    - For another ear, pass its variables the same way (`--env` once per variable).
@@ -50,8 +53,8 @@ on Windows.
 
    The pictures go to the ear's provider. With neither box ticked, the ear hears you but sees nothing; Cloud voice
    works either way.
-7. Click **Turn on cloud voice**. Allow the microphone if asked, and wait a second while the local models load. If a model
-   or the key is missing, the panel says which and cloud voice stays off.
+7. Click **Turn on cloud voice**. Allow the microphone if asked, and wait a second while the local models load. While a
+   model or the key is missing, the panel says which, and this button stays off.
 8. Say a task, then talk while it works: change it, pause it ("停", "wait"), go on ("继续"), or stop it ("取消").
    [From nothing to talking over a task](#from-nothing-to-talking-over-a-task) explains each.
 
@@ -75,18 +78,18 @@ on Windows.
 ## Cloud voice: the two local speech models
 
 Cloud voice needs two small speech models on your computer. The app does not download them,
-and without them it does not turn Cloud voice on. Both are open weights:
+and without them it does not turn Cloud voice on: the **Voice** list says they are missing. Both are open weights:
 
 | Model | What it does | Size | Licence |
 |---|---|---|---|
-| X-ASR 160 ms streaming recognizer, Chinese and English (sherpa-onnx) | Hears short commands such as "stop" or "停" on your computer, so they act at once | about 160 MB | Apache-2.0 |
+| X-ASR 160 ms streaming recognizer, Chinese and English (sherpa-onnx) | Hears short commands such as "stop" or "停" on your computer, so they act at once | 134 MB | Apache-2.0 |
 | Silero VAD | Detects when you start and stop speaking | under 1 MB | MIT |
 
 ```bash
 mkdir -p ~/.cache/openskydive/voice && cd ~/.cache/openskydive/voice
 curl -LO https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-int8-2026-06-05.tar.bz2
 tar xjf sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-int8-2026-06-05.tar.bz2 && rm sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-int8-2026-06-05.tar.bz2
-curl -L -o silero_vad.onnx https://github.com/snakers4/silero-vad/raw/master/src/silero_vad/data/silero_vad.onnx
+curl -L -o silero_vad.onnx https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx
 ```
 
 To keep them elsewhere, point `OPENSKYDIVE_VOICE_MODEL` at the extracted X-ASR folder and `OPENSKYDIVE_VAD_MODEL`
