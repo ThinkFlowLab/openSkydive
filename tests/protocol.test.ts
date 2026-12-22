@@ -36,6 +36,14 @@ describe("parseEvent", () => {
     expect(read({ type: "resumed", task: "t1", early: true })).toEqual({ type: "resumed", task: "t1" });
   });
 
+  it("keeps the withdrawn mark of a stopped task only when it is true, and of no other event", () => {
+    const read = (event: object) => parseEvent(JSON.stringify({ dir: "event", ...event }));
+    const stopped = { type: "stopped", task: "t5" };
+    expect(read({ ...stopped, withdrawn: true })).toEqual({ ...stopped, withdrawn: true });
+    for (const withdrawn of [false, "true", 1]) expect(read({ ...stopped, withdrawn })).toEqual(stopped);
+    expect(read({ type: "resumed", task: "t5", withdrawn: true })).toEqual({ type: "resumed", task: "t5" });
+  });
+
   it("returns null for a line that is not JSON", () => {
     expect(parseEvent("Traceback (most recent call last):")).toBeNull();
   });

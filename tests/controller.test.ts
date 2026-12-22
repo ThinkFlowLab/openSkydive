@@ -699,6 +699,30 @@ describe("cloud voice", () => {
     expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false, why: "overlay_closed" });
   });
 
+  it("keeps listening in the open panel when a task its own early start began is withdrawn", () => {
+    controller.handle({ type: "open" });
+    on();
+    transport.deliver({ type: "voice_listening" });
+    transport.deliver({ type: "voice_request", text: "All right what", heard: "All right what", submit: true, early: true });
+    const { task } = last();
+    transport.deliver({ type: "stopped", task: task!, withdrawn: true });
+    expect(last()).toMatchObject({ phase: "prompt", view: "panel", focused: false, task: null });
+    expect(last().liveVoice).toMatchObject({ on: true, listening: true });
+    expect(transport.sent.some((c) => c.type === "set_live_voice")).toBe(false);
+    transport.deliver({ type: "voice_request", text: "Open Calculator", heard: "Open Calculator", submit: true });
+    expect(transport.sent.at(-1)).toMatchObject({ type: "start", text: "Open Calculator" });
+    controller.handle({ type: "stop" }); // the person's own stop still turns it off
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false, why: "overlay_closed" });
+  });
+
+  it("ignores a withdrawal that comes after the person stopped the task", () => {
+    on();
+    start();
+    controller.handle({ type: "stop" });
+    transport.deliver({ type: "stopped", task: "t1", withdrawn: true });
+    expect(last().phase).toBe("stopped");
+  });
+
   it("asks it off again when the bridge says it is on after the overlay closed", () => {
     controller.handle({ type: "open" });
     controller.handle({ type: "toggleLiveVoice" });
