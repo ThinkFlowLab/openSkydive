@@ -64,6 +64,7 @@ class State:
     card: bool = False  # the question that was on screen when the sentence began is still open
     queued: bool = False  # a request waits to start
     over_playback: bool = False  # the sentence began while the app played audio: it may be the app's own echo
+    overtaken: bool = False  # the user began another sentence before this one's reply: it may take it back
     paused_at_start: bool | None = None  # it was paused when the sentence began (None: as now). An exit needs it:
     # a stop said while the task ran is a pause, though a hold word paused it before the ear's call came (review)
 
@@ -118,7 +119,8 @@ def decide(heard: Heard, state: State) -> tuple[str, str]:
         if not state.running:
             return NOTHING, NO_TASK
         was_paused = paused if state.paused_at_start is None else state.paused_at_start
-        return (EXIT, "") if paused and was_paused and meant else (PAUSE, "")
+        # Overtaken, it only holds: the newer sentence may take it back ("等等，别退出"; review S4).
+        return (EXIT, "") if paused and was_paused and meant and not state.overtaken else (PAUSE, "")
     if kind in ("request", "change"):
         if not proven:
             return (DEFAULT, NOT_GROUNDED) if state.running else (NOTHING, NOT_GROUNDED)

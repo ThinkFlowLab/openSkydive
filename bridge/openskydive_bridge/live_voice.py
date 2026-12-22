@@ -1974,7 +1974,7 @@ class LiveVoice:
                         hands_paused=h.paused_by_hands() and turn.hands_paused_at_start,
                         card=bool(turn.question) and asked is not None and asked[0] == turn.question,
                         queued=bool(self._queued), paused_at_start=turn.paused_at_start,
-                        over_playback=turn.over_playback)
+                        over_playback=turn.over_playback, overtaken=turn is not self._turn)
 
     async def _ear_decides(self, turn: _Turn, event: LiveEvent) -> None:
         """A call with no words to run (stop, pause, resume, cancel_queued, ack, question, chat, unclear), decided by

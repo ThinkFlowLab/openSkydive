@@ -157,3 +157,17 @@ async def test_a_vague_change_asks_which_and_holds():
     await app.backend.says(intent("change", "点那个", needs_which=True), LiveEvent("turn_done"))
     assert not app.of("voice_steer") and app.session._arbiter.holder == "voice"
     await app.session.close()
+
+
+async def test_an_exit_a_later_sentence_overtook_only_holds():
+    # Review S4 (2026-12-22): the user spoke again before the ear's reply to "退出吧" came. The newer sentence may take
+    # it back ("等等，别退出"): the stop holds the task, it does not end it.
+    app = await _running_app()
+    await app.speak("等一下")
+    await app.backend.says(intent("pause", "等一下"), LiveEvent("turn_done"))
+    await app.speak("退出吧")
+    await app.speak("等等，别退出")
+    await app.backend.says(intent("stop", "退出吧"), LiveEvent("turn_done"))
+    await asyncio.sleep(0.05)
+    assert app.session._running()
+    await app.session.close()

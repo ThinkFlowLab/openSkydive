@@ -117,6 +117,10 @@ def test_a_resume_is_the_whole_sentence_and_no_question(words, evidence, ok):
     assert (decide(said("resume", words, evidence=evidence), VOICE_PAUSED)[0] == RESUME) is ok
 
 
+def test_an_exit_a_later_sentence_overtook_only_holds():
+    assert decide(said("stop", "不做了"), State(running=True, voice_paused=True, overtaken=True))[0] == PAUSE
+
+
 def test_an_exit_is_the_whole_sentence():
     assert decide(said("stop", "不做了"), VOICE_PAUSED)[0] == EXIT
     assert decide(said("stop", "先别说不做了", evidence="不做了"), VOICE_PAUSED)[0] == PAUSE
