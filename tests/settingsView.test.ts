@@ -63,7 +63,7 @@ class FakeApi implements SettingsApi {
     const variable = PROVIDER_LIST.find((listed) => listed.id === provider)?.keyVariable ?? null;
     return { variable, found: variable === null || this.keyFound, addressFound: false };
   }
-  brain: BrainStatus | Error = { available: true, missing: [], capUsd: 0.5 };
+  brain: BrainStatus | Error = { available: true, missing: [], capUsd: 3 };
   async brainStatus() {
     if (this.brain instanceof Error) throw this.brain;
     return this.brain;
@@ -454,7 +454,7 @@ describe("desktop task model", () => {
     expect(radio("qwen-omni").disabled).toBe(false);
     expect(hint("qwen-omni")).toContain("screenshots of the apps it works in");
     expect(hint("qwen-omni")).toContain("Alibaba Cloud Model Studio");
-    expect(hint("qwen-omni")).toContain("$0.50");
+    expect(hint("qwen-omni")).toContain("$3.00");
     expect(text()).toContain("A change applies from the next task.");
   });
 
@@ -469,7 +469,7 @@ describe("desktop task model", () => {
   });
 
   it("is greyed out without the DashScope variables and names them", async () => {
-    api.brain = { available: false, missing: ["DASHSCOPE_REGION", "DASHSCOPE_WORKSPACE_ID"], capUsd: 0.5 };
+    api.brain = { available: false, missing: ["DASHSCOPE_REGION", "DASHSCOPE_WORKSPACE_ID"], capUsd: 3 };
     await open("models");
     expect(radio("qwen-omni").disabled).toBe(true);
     expect(hint("qwen-omni")).toBe("Needs DASHSCOPE_REGION, DASHSCOPE_WORKSPACE_ID set in your shell.");

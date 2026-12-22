@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol, TypeVar
 
 from .early_speech import FINISHED, LISTEN, SpokenSoFar
+from .id_ledger import shows_window
 
 FEWEST_CALLS = """## As few calls as possible
 
@@ -33,8 +34,8 @@ FEWEST_CALLS = """## As few calls as possible
 
 """
 HELD = ("The window in front, {app}, was read. Its text stays on this computer while the person is still speaking. If their words "
-        "so far ask for something in this app, read it yourself. Otherwise call listen.")
-UNREAD = "The window in front, {app}, was not read. Read it yourself if you need it."
+        "so far ask for something in this app, read it yourself with app.read(view=\"tree\", full=True). Otherwise call listen.")
+UNREAD = "The window in front, {app}, was not read. If you need it, read it yourself with app.read(view=\"tree\", full=True)."
 SHOWN = "The window in front, {app}, was read for you with app = computer.app({name}). Its numbers are yours to use:\n{text}"
 TITLE = "Look at the window"
 T = TypeVar("T")
@@ -115,10 +116,10 @@ class Opening:
             self._made[calls[-1][0]] = None
         return calls
 
-    def keeps(self, code: str, show: Callable[[], None]) -> bool:
-        """Whether this result is the opening's own read. ``show`` is called when the model gets its text."""
+    def keeps(self, code: str, text: str, show: Callable[[], None]) -> bool:
+        """Whether this result is the opening's own read of a window. ``show`` is called when the model gets its text."""
         look = self._look
-        if look is None or look.closed or look.ran or code != look_code(look.app):
+        if look is None or look.closed or look.ran or code != look_code(look.app) or not shows_window(text):
             return False
         look.ran, look.show = True, show
         return True

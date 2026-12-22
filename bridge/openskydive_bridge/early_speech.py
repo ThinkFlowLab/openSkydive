@@ -121,7 +121,7 @@ def _length(text: str) -> int:
 
 
 # What takes back, limits or changes what was said just before it, in the recognizer's two languages.
-_TAKES_BACK = re.compile(r"\b(?:no|nope|nah|not|\w+n'?t|oops|ignore|or|nein|nicht|sondern|non|pas|wait|hold|actually|instead|rather|sorry|scratch|cancel|stop|never|nevermind|"
+_TAKES_BACK = re.compile(r"\b(?:no|nope|nah|not|\w+n't|dont|cant|wont|oops|ignore|or|nein|nicht|sondern|non|pas|wait|hold|actually|instead|rather|sorry|scratch|cancel|stop|never|nevermind|"
                          r"forget|correction|change|mean|meant|make|keep|except|but|only|just|leave|without|skip|unless)\b"
                          r"|[不别錯错改换換停等没沒]|除了|算了|取消|还是|還是", re.I)
 _WORDS = re.compile(rf"{_CJK.pattern}|[^\W_]+(?:'[^\W_]+)*")

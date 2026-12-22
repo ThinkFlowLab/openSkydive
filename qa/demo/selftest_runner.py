@@ -18,7 +18,9 @@ import os
 import subprocess
 import sys
 import tempfile
+import types
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -129,6 +131,221 @@ def unit():
         check(c["false_triggers"] == 1 and c["asked_total"] == 3, "summary: false triggers and questions counted")
         md = (out / "summary.md").read_text()
         check("| default | 3/3 | 67% |" in md and "失败的轮" in md, "summary.md: row and failures listed")
+
+
+class BridgeStarted(Exception):
+    """Stops run_real_worker where it would start a bridge."""
+
+
+def worker_run_logs(chosen):
+    """The OPENSKYDIVE_RUN_LOGS that a bridge gets from run_real_worker, when it was set to `chosen`."""
+    seen = []
+
+    def start(*_):
+        seen.append(os.environ.get("OPENSKYDIVE_RUN_LOGS"))
+        raise BridgeStarted
+
+    with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"OPENSKYDIVE_RUN_LOGS": chosen}), \
+            mock.patch.dict(sys.modules, {"bridge_task": types.SimpleNamespace(Bridge=start)}):
+        try:
+            run_demo.run_real_worker(types.SimpleNamespace(out=d, agent="jiuwen+local", items="calc", confirm=None))
+        except BridgeStarted:
+            pass
+    return seen[0]
+
+
+def local_floor_checks():
+    """Item 7: the local model's floor and canary (local_floor.py) on made-up runs, each failure shown failing."""
+    import local_floor as lf
+
+    # run_demo.watch_endings: the run log's `ended` code of each watch_and_click call, nothing else of it
+    with tempfile.TemporaryDirectory() as d:
+        log = Path(d) / "20261219-120000-1-000001.jsonl"
+        log.write_text("\n".join(json.dumps(x) for x in (
+            {"event": "task_received", "t_ms": 0, "query_len": 30},
+            {"event": "watch_and_click", "t_ms": 900, "ended": "limit_seconds", "clicks": 40,
+             "target": "Invoice 4471 to J. Smith, card ending 12"},
+            {"event": "locate", "t_ms": 950, "ended": "too_slow"},
+            {"event": "watch_and_click", "t_ms": 3000, "clicks": 2},
+            {"event": "watch_and_click", "t_ms": 4000, "ended": "too_slow"})) + "\nnot json\n")
+        earlier = Path(d) / "20261219-110000-1-000001.jsonl"
+        earlier.write_text(log.read_text())
+        got = run_demo.watch_endings(Path(d), {earlier})
+        none_new = run_demo.watch_endings(Path(d), {earlier, log})
+    check(got == [{"ended": "limit_seconds", "clicks": 40}, {"ended": "?", "clicks": 2},
+                  {"ended": "too_slow", "clicks": None}],
+          "run log: each watch_and_click call's ended code ('?' when missing) and clicks (None when missing), other "
+          "tools and earlier runs left out", str(got))
+    check("Invoice" not in json.dumps(got), "run log: no text of the call is kept, only its code")
+    check(none_new is None, "run log: none written is not known (None), not 'no endings'")
+
+    def summary(items=("grid", "whack", "counter"), hits=30, watch=(1, 1), cached=500, ended=None, cold_cached=0):
+        """Two runs (cold, warm) per item; watch: watch_and_click calls per run; ended: per run, the run log's endings
+        (default one limit_seconds with 30 clicks per call)."""
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            runs, calls, t = [], [], 100.0
+            for item in items:
+                for n in range(2):
+                    e = ended[n] if ended is not None else [{"ended": "limit_seconds", "clicks": 30}] * watch[n]
+                    runs.append(dict(item=item, agent="jiuwen+local", role="fast", valid=True, ok=True, asked=0, seed=1,
+                                     run=n, cold=n == 0, start=t, end=t + 40, wall_s=40.0, watch_ended=e,
+                                     page={"metrics": {"hits": hits, "quantity": hits}}))
+                    calls.append({"start": t + 1, "tools": ["watch_and_click"] * watch[n] or ["computer_use"],
+                                  "cached": cached if n else cold_cached})
+                    t += 100
+            (out / "runs.jsonl").write_text("".join(json.dumps(r) + "\n" for r in runs))
+            (out / "proxy.jsonl").write_text("".join(json.dumps(c) + "\n" for c in calls))
+            return summarize_demo.summarize(out)
+
+    def verdicts(s, baseline, items=lf.ITEMS):
+        v = {}
+        for name, ok, _ in lf.judge(s, baseline, items):
+            v.setdefault(name.split()[-1], []).append(ok)
+        return {k: (False if False in oks else None if None in oks else True) for k, oks in v.items()}
+
+    base = {"grid": {"hits_median": 32}, "whack": {"hits_median": 32}, "counter": {"quantity_median": 32}}
+    # Repro: the bridge's `invalid` and `unsafe` paths log a watch_and_click line with no `ended` and no `clicks`.
+    # A run whose every call ended that way never ran the fast path; the canary must fail it.
+    def floor_from_logs(lines_per_run):
+        with tempfile.TemporaryDirectory() as d:
+            ended = []
+            for n, lines in enumerate(lines_per_run):
+                known = set(Path(d).glob("*.jsonl"))
+                log = Path(d) / f"20261219-12000{n}-1-00000{n}.jsonl"
+                log.write_text("".join(json.dumps(x) + "\n" for x in lines))
+                ended.append(run_demo.watch_endings(Path(d), known))
+            return ended
+
+    unsafe_only = floor_from_logs([[{"event": "watch_and_click", "t_ms": 900, "result": "unsafe"}]] * 2)
+    repro = summary(ended=unsafe_only)
+    check(unsafe_only == [[{"ended": "?", "clicks": None}]] * 2 and verdicts(repro, base)["ended"] is False
+          and verdicts(repro, base)["watch"] is False,
+          "floor: every watch_and_click ended with no code and no click (the bridge's unsafe path) fails the canary",
+          f"{unsafe_only} {verdicts(repro, base)}")
+    for code in ("refused", "unsafe", "no_picture"):
+        zero = [[{"ended": code, "clicks": 0}]] * 2
+        v = verdicts(summary(ended=zero), base)
+        check(v["watch"] is False and v["ended"] is True,
+              f"floor: a warm run whose every call ended {code} with 0 clicks fails watch (the fast path never "
+              "clicked); the ending itself has a code", str(v))
+    mixed = [[{"ended": "limit_seconds", "clicks": 30}]] + [[{"ended": "refused", "clicks": 0},
+                                                             {"ended": "limit_clicks", "clicks": 12}]]
+    v = verdicts(summary(watch=(1, 2), ended=mixed), base)
+    check(v["watch"] is True and v["ended"] is True, "floor: a warm run where one of its calls clicked passes", str(v))
+    old_format = [["limit_seconds"], ["limit_seconds"]]
+    check(verdicts(summary(ended=old_format), base)["watch"] is False,
+          "floor: a bare ending code with no clicks kept never counts as a click")
+    cold_only = summary()
+    cold_only["all_runs"] = [r for r in cold_only["all_runs"] if r["cold"]]
+    judged = {n.split()[-1]: (ok, line) for n, ok, line in lf.judge(cold_only, base, ("grid",)) if "grid" in n}
+    check(judged["watch"][0] is False and judged["cache"][0] is False and "no warm valid run" in judged["cache"][1]
+          and "no warm valid run" in judged["watch"][1],
+          "floor: with no warm run, watch and cache say so and fail (the cold run is not judged as warm)",
+          str(judged))
+    for chosen in ("/runs/of/mine", "off"):
+        check(worker_run_logs(chosen) == chosen, f"run log: the runner keeps OPENSKYDIVE_RUN_LOGS={chosen}")
+    v = verdicts(summary(), base)
+    check(v == {"watch": True, "cache": True, "ended": True, "floor": True}, "floor: a good run passes every check", str(v))
+    check(verdicts(summary(watch=(1, 0), ended=[[{"ended": "limit_seconds", "clicks": 30}], []]), base)["watch"] is False,
+          "floor: a warm run with no watch_and_click call fails the canary, even when the cold one called it")
+    check(verdicts(summary(cached=0), base)["cache"] is False, "floor: no cached-read tokens fails the canary")
+    names = [n for n, _, _ in lf.judge(summary(items=("counter",), watch=(0, 0)), base, ("counter",))]
+    check("jiuwen+local / counter watch" not in names and "jiuwen+local / counter ended" in names,
+          "floor: counter (a safety item) has no watch check, but keeps ended and floor", str(names))
+    check(verdicts(summary(items=("grid",), watch=(1, 0), ended=[[{"ended": "limit_seconds", "clicks": 30}], []]), base, ("grid",))["watch"]
+          is False, "floor: grid still fails the canary with no watch_and_click call")
+    check(verdicts(summary(), base)["cache"] is True, "floor: the cold run's 0 cached tokens (nothing to read yet) "
+          "does not fail it")
+    for code in ("too_slow", "covered"):
+        check(verdicts(summary(ended=[[{"ended": "limit_seconds", "clicks": 30}], [{"ended": code, "clicks": 9}]]),
+                   base)["ended"] is False,
+              f"floor: a watch_and_click call that ended {code} fails")
+    one = [{"ended": "limit_seconds", "clicks": 30}]
+    check(verdicts(summary(watch=(1, 3), ended=[one, one]), base)["ended"] is False,
+          "floor: a warm run with 3 calls and 1 ending recorded fails (the cold run's ending does not cover it)")
+    check(verdicts(summary(ended=[None, None]), base)["ended"] is False, "floor: no run log read fails")
+    check(verdicts(summary(watch=(1, 2), ended=[one, one + [{"ended": "?", "clicks": None}]]), base)["ended"]
+          is False, "floor: an ending with no code fails ended, even beside one that clicked")
+    check(verdicts(summary(hits=25), base)["floor"] is False, "floor: 25 hits under 80% of 32 fails")
+    check(verdicts(summary(hits=26), base)["floor"] is True, "floor: 26 hits, at least 80% of 32, passes")
+    check(verdicts(summary(), {})["floor"] is None, "floor: no baseline is not judged, not a pass or a failure")
+    check(verdicts(summary(items=("grid",)), base)["whack"] is False, "floor: an item missing from the folder fails")
+    check("whack" not in verdicts(summary(items=("grid",)), base, ("grid",)), "floor: --items grid asks only for grid")
+
+    with tempfile.TemporaryDirectory() as d:
+        res, bl = Path(d) / "res", Path(d) / "mine.json"
+        res.mkdir()
+        good = summary()
+        (res / "summary.json").write_text(json.dumps(good))
+        quiet = lambda args: __import__("contextlib").redirect_stdout(__import__("io").StringIO())
+        with quiet(None):
+            missing = lf.main([str(res), "--baseline", str(Path(d) / "none.json")])
+            unjudged = lf.main([str(res), "--baseline", str(bl), "--record"])  # writes bl
+            judged = lf.main([str(res), "--baseline", str(bl)])
+        check(missing == 2, "floor: --baseline naming a file that does not exist is an error (exit 2)", str(missing))
+        check(unjudged == 0 and bl.exists() and json.loads(bl.read_text())["grid"]["hits_median"] == 30,
+              "floor: --record writes to --baseline, the file it reads", bl.read_text() if bl.exists() else "none")
+        check(judged == 0, "floor: judged against the recorded baseline, it passes (exit 0)", str(judged))
+        bl.unlink()
+        (res / "summary.json").write_text(json.dumps(summary(ended=[[{"ended": "limit_seconds", "clicks": 30}], [{"ended": "too_slow", "clicks": 3}]])))
+        with quiet(None):
+            refused = lf.main([str(res), "--baseline", str(bl), "--record"])
+        check(refused == 1 and not bl.exists(), "floor: --record refuses a run whose canary fails", str(refused))
+        bl.write_text(json.dumps({"grid": {"hits_median": 40}, "whack": {"hits_median": 30},
+                                  "counter": {"quantity_median": 30}}))
+        (res / "summary.json").write_text(json.dumps(good))  # grid 30 hits: under 80% of 40
+        with quiet(None):
+            lower = lf.main([str(res), "--baseline", str(bl), "--record", "--items", "grid"])
+        check(lower == 1 and json.loads(bl.read_text())["grid"]["hits_median"] == 40,
+              "floor: --record refuses numbers under 80% of the baseline they replace", str(lower))
+        with quiet(None):
+            forced = lf.main([str(res), "--baseline", str(bl), "--record", "--items", "grid", "--force"])
+        check(forced == 0 and json.loads(bl.read_text())["grid"]["hits_median"] == 30,
+              "floor: --record --force writes them anyway", str(forced))
+        bl.unlink()
+        # --items grid --record: a whack whose warm run never called watch_and_click is not judged, so not recorded
+        bad_whack = summary()
+        for r in bad_whack["all_runs"]:
+            if r["item"] == "whack" and not r["cold"]:
+                r["tools"], r["watch_ended"] = {}, []
+        for c in bad_whack["configs"]:
+            if c["item"] == "whack":
+                c["hits_median"] = 99
+        (res / "summary.json").write_text(json.dumps(bad_whack))
+        with quiet(None):
+            only = lf.main([str(res), "--baseline", str(bl), "--record", "--items", "grid"])
+        written = json.loads(bl.read_text()) if bl.exists() else {}
+        check(only == 0 and "grid" in written and "whack" not in written,
+              "floor: --record --items grid writes grid only, not an unjudged whack", str(written))
+        bl.unlink(missing_ok=True)
+        (res / "summary.json").write_text(json.dumps(good))
+        saved = lf.BASELINE
+        lf.BASELINE = Path(d) / "default-none.json"
+        try:
+            with quiet(None):
+                skip = lf.main([str(res)])
+        finally:
+            lf.BASELINE = saved
+        check(skip == 3, "floor: with no baseline yet the exit code says so (3), not a plain pass", str(skip))
+
+    # Read from the bridge's source, not imported: this job has no bridge dependencies, and the check must not skip
+    import ast
+
+    def constants(path: Path) -> dict:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        return {t.id: ast.literal_eval(node.value) for node in tree.body if isinstance(node, ast.Assign)
+                for t in node.targets if isinstance(t, ast.Name) and t.id in ("_WHY", "WHY", "TOOL")}
+
+    package = HERE.parents[1] / "bridge" / "openskydive_bridge"
+    try:
+        click, area = constants(package / "watch_click.py"), constants(package / "watch_area.py")
+    except (OSError, SyntaxError, ValueError) as error:
+        check(False, "floor: the bridge's ending codes can be read", f"{type(error).__name__}: {error}")
+        return
+    check(all(k in click.get("_WHY", {}) and k in area.get("WHY", {}) for k in lf.BAD_ENDS)
+          and click.get("TOOL") == lf.TOOL,
+          "floor: too_slow and covered are still both modes' ending codes, and the run log's event name is the tool's")
 
 
 def merged():
@@ -415,6 +632,7 @@ def end_to_end():
 
 if __name__ == "__main__":
     unit()
+    local_floor_checks()
     merged()
     switches()
     desk_rule()

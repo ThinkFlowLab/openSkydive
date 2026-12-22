@@ -256,7 +256,7 @@ class JiuwenAgent(RealAgent):
                 self.ledger.given(code, text)
                 self.ledger.plan()
 
-        if not self._opening.keeps(code, shown):
+        if not self._opening.keeps(code, text, shown):
             super()._given(code, text)
 
     def _record_local(self, tool: str, record: dict) -> None:
