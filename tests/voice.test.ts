@@ -178,11 +178,11 @@ describe("VoiceLink", () => {
   it.each([[prompt], [state([...running, ended.done, { type: "ui/open" }])]])("leaves text the person typed alone, and listens once the box is empty", (open) => {
     const { source, voice } = link();
     voice.update(open);
-    const typing = reduce(open, { type: "ui/typed", typed: true });
+    const typing = reduce(open, { type: "ui/typed", text: "in colour" });
     voice.update(typing);
     expect(source.listening).toBe(false);
-    expect(reduce(typing, { type: "heard", task: "", text: "so anyway", final: false }).draft).toBe("");
-    voice.update(reduce(typing, { type: "ui/typed", typed: false }));
+    expect(reduce(typing, { type: "heard", task: "", text: "so anyway", final: false }).draft).toBe("in colour");
+    voice.update(reduce(typing, { type: "ui/typed", text: "" }));
     expect(source.listening).toBe(true);
   });
 

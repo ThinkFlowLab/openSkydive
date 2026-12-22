@@ -18,8 +18,8 @@ export type Intent =
   | { type: "pause" }
   | { type: "resume" }
   | { type: "toggleMic" }
-  /** The person changed the words in the box: whether any are left. */
-  | { type: "typed"; typed: boolean }
+  /** The person changed the words in the box to these. */
+  | { type: "typed"; text: string }
   /**
    * The panel's cloud voice switch. Only the person can give consent to continuous audio and to each screen scope.
    */

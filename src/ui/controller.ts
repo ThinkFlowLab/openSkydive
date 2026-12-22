@@ -110,7 +110,7 @@ export class Controller {
       case "guideNext":
         return this.apply({ type: "ui/guideNext" });
       case "typed":
-        return this.apply({ type: "ui/typed", typed: intent.typed });
+        return this.apply({ type: "ui/typed", text: intent.text });
       case "setPreferences":
         return this.setPreferences(intent.chosen);
       case "dismiss":

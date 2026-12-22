@@ -16,7 +16,6 @@ import {
   takesSteering,
   type OverlayState,
   type Phase,
-  type Steering,
 } from "../core/overlayState";
 import type { Intent } from "../core/intent";
 import { isPreviewDataUrl, isVoiceEar, type OverlayMode } from "../core/protocol";
@@ -806,8 +805,6 @@ class Panel {
   private readonly modeHint: HTMLElement;
   private readonly voiceNote: HTMLElement;
   private readonly steerNote: HTMLElement;
-  /** The instruction last drawn: the input is cleared as it is sent, and given its words back if not taken. */
-  private shownSteering: Steering | null = null;
   private readonly turns: HTMLOListElement;
   private readonly now: HTMLElement;
   private readonly request: HTMLElement;
@@ -856,9 +853,7 @@ class Panel {
   private readonly answer: HTMLElement;
   private readonly detail: HTMLElement;
   private readonly resultButtons: ButtonRow;
-  private shownDraft = "";
   private shownTurns = -1;
-  private phase: Phase = "idle";
 
   constructor(
     emit: Emit,
@@ -881,7 +876,7 @@ class Panel {
     ]);
 
     this.input = el("input", { type: "text", class: "field", "data-part": "input", autocomplete: "off", spellcheck: "false" });
-    this.input.addEventListener("input", () => emit({ type: "typed", typed: this.input.value !== "" }));
+    this.input.addEventListener("input", () => emit({ type: "typed", text: this.input.value }));
     this.input.addEventListener("keydown", (event) => {
       if (event.key === "Enter") emit({ type: "submit", text: this.input.value });
       if (event.key === "Escape") emit({ type: "close" });
@@ -1042,7 +1037,6 @@ class Panel {
     this.updateInput(state, labels);
     this.updateTurns(state);
     this.updateNow(state, labels);
-    this.phase = state.phase;
   }
 
   focus(): void {
@@ -1096,8 +1090,6 @@ class Panel {
   private updateInput(state: OverlayState, labels: KeyLabels): void {
     const takes = takesRequest(state.phase);
     const steers = takesSteering(state);
-    // What was typed went out as the request: clear it once the task runs.
-    if (takesRequest(this.phase) && !takes) this.input.value = "";
     this.updateSteering(state);
     const cloud = blocksDictation(state.liveVoice);
     const voice = this.voice.available && !cloud;
@@ -1119,14 +1111,12 @@ class Panel {
     for (const [mode, button] of this.modes) setAttr(button, "aria-pressed", String(mode === state.mode));
     setText(this.modeHint, MODES.find((m) => m.mode === state.mode)?.hint ?? "");
     setShown(this.modesRow, takes);
-    if (state.draft !== this.shownDraft) {
-      this.input.value = state.draft;
-      this.shownDraft = state.draft;
-    }
+    if (this.input.value !== state.draft) this.input.value = state.draft;
   }
 
   private pressMic(emit: Emit): void {
-    if (this.last !== null) emit(micIntent(this.last));
+    const intent = this.last && micIntent(this.last);
+    if (intent) emit(intent);
   }
 
   private dictates(state: OverlayState): boolean {
@@ -1145,16 +1135,7 @@ class Panel {
     setAttr(this.mic, "aria-pressed", String(this.dictates(state)));
   }
 
-  /** A new instruction typed while the task works: sent from the input, and its words back if it was not taken. */
   private updateSteering(state: OverlayState): void {
-    const { steering } = state;
-    if (steering !== this.shownSteering && steering !== null) {
-      if (steering.state === "sending") this.input.value = "";
-      const givenBack = steering.state === "not_taken" || steering.state === "ended";
-      // After anything typed since, never in its place: the note says the words are back in the box.
-      if (givenBack) this.input.value = this.input.value === "" ? steering.text : `${this.input.value} ${steering.text}`;
-    }
-    this.shownSteering = steering;
     const note = steerNote(state);
     setText(this.steerNote, note);
     setShown(this.steerNote, note !== "");

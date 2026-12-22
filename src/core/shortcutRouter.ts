@@ -11,7 +11,9 @@ export function activityOf(state: OverlayState): Activity {
 }
 
 /** What the mic and its key do: start dictation that waits for the person, else turn the mic on or off. */
-export const micIntent = (state: OverlayState): Intent => ({ type: awaitsInvite(state) ? "open" : "toggleMic" });
+export const micIntent = (state: OverlayState): Intent | null =>
+  // Dictation waits until the task ends, as the greyed out mic says.
+  isRunning(state.phase) ? null : { type: awaitsInvite(state) ? "open" : "toggleMic" };
 
 /** Turns a global shortcut into what it means right now, or `null` when it means nothing. */
 export function routeShortcut(action: string, state: OverlayState): Intent | null {

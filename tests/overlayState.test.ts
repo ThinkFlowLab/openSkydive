@@ -1024,13 +1024,13 @@ describe("words heard for a follow-up", () => {
       { type: "ui/open" },
       { type: "ui/submit", task: "t1", text: "Export", at: 0 },
       { type: "ui/open" },
-      { type: "ui/typed", typed: true },
+      { type: "ui/typed", text: "as a PDF" },
       { type: "ui/steer", text: "as a PDF" },
       { type: "done", task: "t1", summary: "Saved", steps: 1 },
       { type: "ui/open" },
       heard,
     ]);
-    expect([back.steering?.state, back.draft]).toEqual(["ended", ""]);
+    expect([back.steering?.state, back.draft]).toEqual(["ended", "as a PDF"]);
   });
 
   it("never replace a change the agent did not take", () => {
@@ -1043,22 +1043,31 @@ describe("words heard for a follow-up", () => {
       { type: "ui/open" },
       heard,
     ]);
-    expect(back.draft).toBe("");
+    expect(back.draft).toBe("as a PDF");
   });
 
   it("show again after typed text was sent, as a task or as a change", () => {
-    const typed: OverlayInput = { type: "ui/typed", typed: true };
+    const typed = (text: string): OverlayInput => ({ type: "ui/typed", text });
     const [open, submit, end] = done as [OverlayInput, OverlayInput, OverlayInput];
-    expect(run([open, typed, submit, end, { type: "ui/open" }, heard]).draft).toBe("now email");
+    expect(run([open, typed(" Export "), submit, end, { type: "ui/open" }, heard]).draft).toBe("now email");
     const read: OverlayInput[] = [{ type: "steer", task: "t1", state: "taken" }, { type: "steer", task: "t1", state: "read" }];
-    expect(run([open, submit, typed, { type: "ui/steer", text: "as a PDF" }, ...read, end, { type: "ui/open" }, heard]).draft).toBe("now email");
+    expect(run([open, submit, typed("as a PDF "), { type: "ui/steer", text: "as a PDF" }, ...read, end, { type: "ui/open" }, heard]).draft).toBe("now email");
   });
 
   it("never replace typed text that waited through a closed bar", () => {
-    const typed: OverlayInput = { type: "ui/typed", typed: true };
-    expect(run([{ type: "ui/open" }, typed, { type: "ui/close" }, { type: "ui/open" }, heard]).draft).toBe("");
-    // The box is emptied of dictated words when the bar opens again, with what was typed after them.
-    expect(run([{ type: "ui/open" }, heard, typed, { type: "ui/close" }, { type: "ui/open" }, heard]).draft).toBe("now email");
+    const typed: OverlayInput = { type: "ui/typed", text: "in colour" };
+    expect(run([{ type: "ui/open" }, typed, { type: "ui/close" }, { type: "ui/open" }, heard]).draft).toBe("in colour");
+    expect(run([{ type: "ui/open" }, heard, typed, { type: "ui/close" }, { type: "ui/open" }]).draft).toBe("in colour");
+    expect(run([{ type: "ui/open" }, heard, { type: "ui/close" }, { type: "ui/open" }]).draft).toBe("");
+  });
+
+  it("are not taken on the pill, though the mic is turned on there", () => {
+    expect(run([...done, { type: "ui/toggleMic" }, { type: "ui/toggleMic" }, heard]).draft).toBe("");
+  });
+
+  it("stay the person's to replace after cloud voice put a task in the box", () => {
+    const drafted = run([{ type: "ui/open" }, { type: "ui/typed", text: "in colour" }, { type: "ui/draft", text: "open notes" }]);
+    expect([drafted.draft, drafted.typed]).toEqual(["open notes", false]);
   });
 
   it("change nothing on the pill", () => {

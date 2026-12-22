@@ -110,9 +110,7 @@ describe("prompt", () => {
   });
 
   it("keeps what was typed when an unrelated update arrives", () => {
-    const input = root.querySelector("input") as HTMLInputElement;
-    input.value = "half typed";
-    show(state([{ type: "ui/open" }, { type: "ui/toggleMic" }]));
+    show(state([{ type: "ui/open" }, { type: "ui/typed", text: "half typed" }, { type: "ui/toggleMic" }]));
     expect((root.querySelector("input") as HTMLInputElement).value).toBe("half typed");
   });
 });
@@ -673,8 +671,8 @@ describe("who is listening", () => {
       input().value = text;
       input().dispatchEvent(new Event("input", { bubbles: true }));
     }
-    expect(intents).toEqual([{ type: "typed", typed: true }, { type: "typed", typed: false }]);
-    show(state([{ type: "ui/open" }, { type: "ui/typed", typed: true }]));
+    expect(intents).toEqual([{ type: "typed", text: "use the red one" }, { type: "typed", text: "" }]);
+    show(state([{ type: "ui/open" }, { type: "ui/typed", text: "in colour" }]));
     expect([pressed(), note().textContent]).toEqual(["false", "Not listening while the box has text you typed."]);
   });
 
@@ -2028,9 +2026,8 @@ describe("changing course while the task works", () => {
   });
 
   it("puts given-back words after what was typed since, so the note that they are back is true", () => {
-    show(state([...working, { type: "ui/steer", text: "Not 30" }]));
-    input().value = "and save it";
-    show(state([...working, { type: "ui/steer", text: "Not 30" }, { type: "steer", task: "t1", state: "not_taken" }]));
+    const since: OverlayInput[] = [...working, { type: "ui/steer", text: "Not 30" }, { type: "ui/typed", text: "and save it" }];
+    show(state([...since, { type: "steer", task: "t1", state: "not_taken" }]));
     expect(input().value).toBe("and save it Not 30");
   });
 
