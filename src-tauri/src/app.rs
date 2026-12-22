@@ -1126,9 +1126,9 @@ fn show_welcome(app: &AppHandle) {
         .center()
         .build()
         .map(|w| w.set_focus());
-    let store = &app.state::<Core>().store;
-    if !cfg!(target_os = "macos") && shown.is_ok() && !store.load().setup_seen {
-        if let Err(error) = store.mark_setup_seen() {
+    let core = app.state::<Core>();
+    if !cfg!(target_os = "macos") && shown.is_ok() && !core.store.load().setup_seen {
+        if let Err(error) = core.store.mark_setup_seen() {
             eprintln!("openSkydive: could not note that setup was shown: {error}");
         }
     }

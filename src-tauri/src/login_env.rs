@@ -196,8 +196,9 @@ mod tests {
         let found = Mutex::new(BTreeMap::new());
         assert!(!recheck_with(&["GONE", "SAME"], &known, &now, &found));
         assert!(recheck_with(&["GONE", "SAME", "CHANGED", "NEW"], &known, &now, &found));
-        let kept: Vec<_> = found.into_inner().unwrap().into_iter().collect();
-        assert_eq!(kept, [("CHANGED".into(), "fresh".into()), ("NEW".into(), "fresh".into())]);
+        let kept = found.into_inner().unwrap();
+        let kept: Vec<(&str, &str)> = kept.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
+        assert_eq!(kept, [("CHANGED", "fresh"), ("NEW", "fresh")]);
     }
 
     #[cfg(windows)]
