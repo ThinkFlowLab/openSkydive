@@ -251,6 +251,20 @@ async def test_two_hearings_with_different_numbers_still_refuse_a_quoted_request
     await app.session.close()
 
 
+@pytest.mark.parametrize(("local", "heard", "evidence"), [
+    ("SET THE PRICE TO TWELVE FIFTY", "Set the price to 1250.", "set the price to 12.50"),
+    ("SET THE PRICE TO TWELVE FIFTY", "Set the price to 12.50.", "set the price to 1250"),
+    ("SET IT TO FIVE HUNDRED", "Set it to 500.", "set it to -500")])
+async def test_a_quote_with_another_number_refuses_the_request(local, heard, evidence):
+    app = await early_app()
+    await app.say("Set the price", "Set the price to")
+    await app.finish(local)
+    await app.backend.says(LiveEvent("heard", text=heard), quoted(evidence), LiveEvent("turn_done"))
+    await asyncio.sleep(0.02)
+    assert app.session._agent.steered == [] and not app.session._running()
+    await app.session.close()
+
+
 async def test_a_sentence_the_voice_model_takes_for_no_task_ends_what_began():
     app = await early_app()
     await app.say("Mum I will", "Mum I will call you")
