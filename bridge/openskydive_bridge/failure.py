@@ -4,14 +4,17 @@ openJiuwen wraps provider errors (bad key, no credits) in its own error whose te
 just its class name, so the whole chain of causes is read.
 """
 
+import os
 import re
 import sys
-import textwrap
 from collections.abc import Iterator
+
+from .redact import Redactor
 
 PLAIN_FAILURE = "The agent stopped unexpectedly"
 CONTEXT_FULL = ("The task's conversation grew longer than the model can read at once. Start a new task for the rest, or "
                 "choose a model with a larger context window in Settings → Models.")
+NOT_AVAILABLE = "That model isn't available. Pick another in Settings → Models."
 NOT_OFFERED = "The provider doesn't offer that model, or its address is wrong (404). Check both in Settings → Models."
 SAID_KEEP = 300  # characters of a provider's explanation that are shown
 _ADDRESS = re.compile(r"https?://\S+?(?=[\s,;)]|$)")
@@ -50,7 +53,7 @@ _KNOWN = (
     ),
     (
         re.compile(r"\b404\b.{0,40}(model|endpoint)|no endpoints found|model.{0,20}not (found|exist)", re.I),
-        "That model isn't available. Pick another in Settings → Models.",
+        NOT_AVAILABLE,
     ),
     # The texts can have only the status and the address of the model call: Google answers so for a model it does not
     # offer to this key (issue 336), and a custom server for a wrong address.
@@ -100,21 +103,20 @@ def is_payload_too_large(error: BaseException) -> bool:
 
 def message_in(body: object) -> str:
     """The message of an error body, in the shapes model servers use; Google puts the error in a list."""
-    match body:
-        case [first, *_]:
-            return message_in(first)
+    match body[0] if isinstance(body, list) and body else body:
         case {"error": {"message": str(message)}} | {"error": str(message)} | {"detail": str(message)}:
             return message
-        case {"detail": [{"msg": str(message)}, *_]}:
+        case {"detail": [{"msg": str(message)}, *_]} | {"message": str(message)}:
             return message
     return ""
 
 
 def _said(error: BaseException) -> str:
     """The provider's explanation from the error's body, on one line: the texts of the chain can lack it."""
+    scrub = Redactor.from_env(os.environ).scrub
     for cause in _causes(error):
-        # Cut between words: a key cut in half would pass redact.py.
-        said = textwrap.shorten(message_in(getattr(cause, "body", None)), SAID_KEEP, placeholder=" …")
+        # Scrubbed before the cut: half a key would pass redact.py.
+        said = " ".join(scrub(message_in(getattr(cause, "body", None))).split())[:SAID_KEEP]
         if said:
             return said
     return ""
@@ -125,13 +127,11 @@ def _first_line(text: str) -> str:
     return lines[0] if lines else ""
 
 
-def _most_specific(messages: list[str]) -> str:
-    """The first line of the last message, which is the most specific; ones that only name a class are skipped."""
-    for text in reversed(messages):
-        line = _first_line(text)
-        if line and not re.fullmatch(r"\w*(Error|Exception)", line):
-            return line
-    return PLAIN_FAILURE
+def _most_specific(messages: list[str], said: str) -> str:
+    """The first line of the innermost message that says more than its class, or the explanation that line lacks."""
+    lines = (_first_line(text) for text in reversed(messages))
+    line = next((line for line in lines if line and not re.fullmatch(r"\w*(Error|Exception)", line)), PLAIN_FAILURE)
+    return line if said in line else said
 
 
 def reason_for(error: BaseException) -> str:
@@ -139,7 +139,7 @@ def reason_for(error: BaseException) -> str:
         return ("The model request was too large (HTTP 413). Start a new task for the remaining steps "
                 "or choose a provider that accepts larger requests in Settings → Models.")
     said = _said(error)
-    messages = [*(str(cause) for cause in _causes(error)), said]
+    messages = [str(cause) for cause in _causes(error)]
     for pattern, reason in _KNOWN:
         for text in messages:
             if pattern.search(text):
@@ -147,10 +147,10 @@ def reason_for(error: BaseException) -> str:
                     address = _ADDRESS.search(text)
                     if address:
                         return f"{reason} Add some at {address.group(0)}"
-                if reason == NOT_OFFERED and said:
+                if reason in (NOT_AVAILABLE, NOT_OFFERED) and said:
                     return f"{reason} The provider says: {said}"
                 return reason
-    return _most_specific(messages)
+    return _most_specific(messages, said)
 
 
 def is_context_full(error: BaseException) -> bool:

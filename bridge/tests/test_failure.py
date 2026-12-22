@@ -129,10 +129,27 @@ def test_a_retired_model_is_explained_in_the_providers_words():
     assert RETIRED in reason and "Settings → Models" in reason and "https://" not in reason
 
 
-def test_a_long_explanation_is_cut_between_words_and_put_on_one_line():
-    key = "k" * 200
-    reason = reason_for(refused("404 Not Found", google_body(f"Gone.\n{key} {key}")))
-    assert reason.endswith(f"Gone. {key} …")
+def test_a_key_in_a_long_explanation_is_redacted_before_the_cut():
+    key = "sk-or-v1-abcdefgh-ijklmnop-1234567890"
+    reason = reason_for(refused("404 Not Found", google_body("x" * 280 + f"\n{key} was refused")))
+    assert "sk-or" not in reason and "x" * 280 in reason and "\n" not in reason
+
+
+def test_a_long_explanation_without_spaces_is_cut():
+    reason = reason_for(refused("400 Bad Request", google_body("错" * 5000)))
+    assert reason == "错" * 300
+
+
+@pytest.mark.parametrize("body", [
+    google_body("models/zz is not found for API version v1main"),
+    {"message": "The model gpt-4x has been deprecated, use gpt-5x"},  # the OpenAI SDK takes it out of "error"
+])
+def test_every_refusal_of_a_model_has_the_providers_explanation(body):
+    error = refused("404 Not Found", body)
+    error.args = (f"Error code: 404 - model: {body}",)
+    said = body["message"] if isinstance(body, dict) else body[0]["error"]["message"]
+    reason = reason_for(error)
+    assert reason.startswith("That model isn't available.") and reason.endswith(said)
 
 
 def test_a_wrong_address_keeps_the_general_advice():
@@ -145,9 +162,24 @@ def test_a_not_found_without_an_explanation_keeps_the_general_reason(body):
     assert reason_for(refused("404 Not Found", body)) == reason_for(wrapped(f"404 Not Found: {GOOGLE_URL}"))
 
 
-def test_a_full_context_told_only_in_the_body_is_known():
-    said = "The input token count (1200000) exceeds the maximum number of tokens allowed (1048576)."
-    assert is_context_full(refused("400 Bad Request", google_body(said)))
+@pytest.mark.parametrize("said", [
+    "max_tokens is too large: this model's context window is 8192", "Tool result 'HTTP 401' is malformed"])
+def test_words_in_the_body_do_not_decide_what_failed(said):
+    error = refused("400 Bad Request", google_body(said))
+    assert reason_for(error) == said and not is_context_full(error)
+
+
+def test_a_text_that_has_the_explanation_is_kept_whole():
+    error = RuntimeError("529 Overloaded (type: overloaded_error)")
+    error.body = {"error": {"message": "Overloaded"}}
+    assert reason_for(error) == "529 Overloaded (type: overloaded_error)"
+
+
+def test_a_deeply_nested_body_has_no_explanation():
+    body: list[object] = []
+    for _ in range(5000):
+        body = [body]
+    assert "its address is wrong" in reason_for(refused("404 Not Found", body))
 
 
 def test_an_unknown_refusal_is_told_in_the_providers_words():
