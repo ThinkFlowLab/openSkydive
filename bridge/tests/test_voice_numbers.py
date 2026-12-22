@@ -41,7 +41,7 @@ def test_equivalent_or_not_sensitive(texts):
 @pytest.mark.parametrize(("quote", "transcript"), [
     ("add 129312 plus 1231", "Add 129312 plus 1231, no, 1232."), ("1231, no, 1232", "Add 129312 plus 1231, no, 1232."),
     ("open the calculator", "Open the calculator and add 5 and 6."), ("from one to thirty", "Count from 1 to 30."),
-    ("五千元", "转账5000元")])
+    ("五千元", "转账5000元"), ("open mail", "Open Mail, please.")])
 def test_a_quote_may_leave_numbers_out_or_write_them_another_way(quote, transcript):
     assert not quote_differs(quote, transcript)
 
