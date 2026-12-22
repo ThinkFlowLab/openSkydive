@@ -45,6 +45,61 @@ async def paused_app():
     return app
 
 
+@pytest.mark.parametrize("local,pieces,change", [
+    ("禁止继续", 2, None), ("", 2, None), ("禁止继续", 105, None),  # local, cloud, both (long audio)
+    ("禁止继续", 2, "missed"), ("禁止继续，改成500", 2, "truncated"),
+])
+async def test_prohibition_holds_until_a_fresh_resume_without_clearing_a_missed_change(local, pieces, change):
+    app = await paused_app()
+    try:
+        if change == "missed":
+            app.live._spotter = FakeSpotter("把金额改成两千元")
+            await spoken(app)
+            await app.backend.says(LiveEvent("turn_done"))
+        app.live._spotter = FakeSpotter(local)
+        await spoken(app, pieces=pieces)
+        if app.live._pending:
+            await app.backend.says(LiveEvent("heard", text="禁止繼續。"), LiveEvent("turn_done"))
+        assert holder(app) == "voice" and not app.of("resumed")
+        app.live._spotter = FakeSpotter("继续")
+        await spoken(app)
+        assert holder(app) == ("voice" if change else None)
+        assert len(app.of("resumed")) == (0 if change else 1)
+    finally:
+        await app.session.close()
+
+
+@pytest.mark.parametrize("already_paused", [False, True])
+@pytest.mark.parametrize("cloud_pause", [False, True])
+async def test_prohibition_does_not_hide_a_pending_correction(already_paused, cloud_pause):
+    app = App(spotter=FakeSpotter("暂停"), backend=CommittedBackend)
+    try:
+        await app.voice_on()
+        await app.start()
+        if already_paused:
+            await spoken(app)
+        app.live._spotter = FakeSpotter("把金额改成两千元")
+        await spoken(app)
+        assert holder(app) == ("voice" if already_paused else "voice_soft")
+        app.live._spotter = FakeSpotter("禁止继续")
+        await spoken(app, pieces=105 if cloud_pause else 2)
+        await app.backend.says(LiveEvent("heard", text="把金额改成两千元"), LiveEvent("turn_done"))
+        if cloud_pause:
+            await app.backend.says(LiveEvent("heard", text="禁止继续"), call("pause"), LiveEvent("turn_done"))
+        elif app.live._pending:
+            await app.backend.says(LiveEvent("heard", text="禁止继续"), LiveEvent("turn_done"))
+        app.live._spotter = FakeSpotter("继续")
+        await spoken(app)
+        assert holder(app) == "voice" and not app.of("resumed")
+    finally:
+        await app.session.close()
+
+
+@pytest.mark.parametrize("words", ["禁止继续？", "禁止继续500", "禁止继续，先改账号"])
+def test_only_a_standalone_prohibition_is_a_pause(words):
+    assert control_of(words, voice_paused=True) is None
+
+
 @pytest.mark.parametrize("local,cloud", [
     ("不要继续", "继续"), ("可以继续吗", "继续"), ("先改金额再继续", "继续"),
     ("Never resume", "Resume"), ("RESUM?", "Resume"), ("NEVER RESUM", "Resume"),

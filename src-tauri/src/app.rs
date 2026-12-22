@@ -21,18 +21,20 @@ use crate::backend::Invocation;
 use crate::bar_spot::SpotFile;
 use crate::esc_esc::EscEsc;
 use crate::focus::{system_focus, SystemFocus};
+use crate::doctor::Options;
 use crate::hands::{self, Hands, Received};
 use crate::history::{History, HistoryEntry};
 use crate::key_hold::{self, KeyLine};
-use crate::keys::{self, key_variable, SystemVault};
+use crate::keys::{self, key_variable, KeyVault, SystemVault};
 use crate::layout::{
-    bar_origin, clamp_size, dragged, nearest_area, needs_move, popover_origin, spot_of, spot_origin, Area, Placement,
-    Spot,
+    bar_origin, clamp_size, dragged, mascot_origin, mascot_shows, nearest_area, needs_move, popover_origin,
+    spot_of, spot_origin, Area, MascotAway, Placement, Spot,
 };
 use crate::login_env;
 use crate::login_item;
 use crate::notes::{self, AppNotes, NotesFile};
 use crate::permissions::{self, Permissions};
+use crate::providers::{required_variable, ADDRESS_VARIABLE};
 use crate::remote::{self, BarInbox, RemoteAction, RemoteHub, Reply};
 use crate::ring::{self, Marks, Ring};
 use crate::running_apps;
@@ -44,6 +46,7 @@ const BAR: &str = "bar";
 const INK: &str = "ink";
 const SETTINGS: &str = "settings";
 const MASCOT: &str = "mascot";
+const HIDE_MASCOT: &str = "hide-mascot";
 const WELCOME: &str = "welcome";
 const ESCAPE: &str = "Escape";
 
@@ -57,6 +60,7 @@ struct Core {
     agent_keys: AtomicBool,
     /// Whether an area agreement holds Esc as its stop key.
     hands_esc: AtomicBool,
+    mascot_away: Mutex<MascotAway>,
     /// The area agreement, while the bar lets the agent's clicks through. Used on the main thread only.
     hands: Mutex<Hands>,
     store: FileStore,
@@ -79,8 +83,6 @@ struct Core {
     /// Step id to the client that sent the step, until the bridge answers it.
     pending_steps: Mutex<HashMap<String, Reply>>,
     mcp_file: PathBuf,
-    /// Where the tray icon was last clicked, in logical pixels, for the popover style.
-    tray_icon: Mutex<Option<Area>>,
     /// Where the bar was last put, so an unchanged size never touches the window.
     placed: Mutex<Option<Placement>>,
     /// Where the person dragged the bar; none puts it in its default place.
@@ -88,6 +90,10 @@ struct Core {
     /// The spot when the current drag began, while one is under way.
     drag_from: Mutex<Option<Spot>>,
     spot_file: SpotFile,
+    /// Where the person dragged the mascot; none puts it in the corner.
+    mascot_spot: Mutex<Option<Spot>>,
+    mascot_drag_from: Mutex<Option<Spot>>,
+    mascot_spot_file: SpotFile,
     /// The newer release the last check found, for the tray and Settings.
     update: Mutex<Option<Update>>,
     /// Wakes the update watcher early, when its switch in Settings changes.
@@ -170,8 +176,28 @@ fn bridge_invocation(app: &AppHandle) -> Invocation {
             invocation.env.push((name.into(), value));
         }
     }
+    invocation.env.extend(settings.address_env(&login_env::lookup));
     invocation.env.extend(crate::brain::credentials(&settings, &login_env::lookup));
     invocation
+}
+
+/// Starts the bridge ahead of the first command, off the main thread: finding the key may ask the login shell.
+// ponytail: after a settings change during a task, the new bridge starts with the next command, not at the task's end
+fn start_bridge(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let core = app.state::<Core>();
+        let settings = core.store.load();
+        core.agent.start(|invocation| has_what_it_needs(&settings, invocation));
+    });
+}
+
+/// Whether the bridge gets the key, or the server's address, its agent needs. One started without it would keep
+/// failing after the key can be read, such as once the keychain is unlocked.
+fn has_what_it_needs(settings: &Settings, invocation: &Invocation) -> bool {
+    settings.brain()
+        || required_variable(&settings.model.provider)
+            .is_none_or(|needed| invocation.env.iter().any(|(name, _)| name == needed))
 }
 
 fn window(app: &AppHandle, label: &str) -> Option<WebviewWindow> {
@@ -310,11 +336,13 @@ fn place_bar(app: AppHandle, width: f64, height: f64) {
         return;
     };
     let (w, h) = clamp_size(area, width.ceil(), height.ceil());
-    let icon = *core.tray_icon.lock().unwrap();
-    let (x, y) = match (appearance, icon, spot) {
-        (Appearance::Popover, Some(icon), _) => popover_origin(icon, area, w, h),
-        (_, _, Some(spot)) => spot_origin(spot, area, w, h),
-        _ => bar_origin(area, w),
+    let (x, y) = match (appearance, spot) {
+        (Appearance::Popover, _) => match tray_icon_area(&app) {
+            Some(icon) => popover_origin(icon, area, w, h),
+            None => bar_origin(area, w),
+        },
+        (_, Some(spot)) => spot_origin(spot, area, w, h),
+        (_, None) => bar_origin(area, w),
     };
     move_bar(&bar, &core, (x, y, w, h));
 }
@@ -363,7 +391,7 @@ fn end_bar_drag(core: tauri::State<'_, Core>) {
     if core.drag_from.lock().unwrap().take().is_none() {
         return;
     }
-    save_spot(&core);
+    save_spot(&core.spot_file, &core.spot);
 }
 
 /// Sends the bar back to its default place, now and after a restart.
@@ -371,7 +399,7 @@ fn end_bar_drag(core: tauri::State<'_, Core>) {
 fn reset_bar_spot(app: AppHandle) {
     let core = app.state::<Core>();
     *core.spot.lock().unwrap() = None;
-    save_spot(&core);
+    save_spot(&core.spot_file, &core.spot);
     place_again(&app);
 }
 
@@ -383,11 +411,18 @@ fn place_again(app: &AppHandle) {
     }
 }
 
-fn save_spot(core: &Core) {
-    let spot = *core.spot.lock().unwrap();
-    if let Err(error) = core.spot_file.save(spot) {
-        eprintln!("openSkydive: could not save where the bar is: {error}");
+fn save_spot(file: &SpotFile, spot: &Mutex<Option<Spot>>) {
+    let spot = *spot.lock().unwrap();
+    if let Err(error) = file.save(spot) {
+        eprintln!("openSkydive: could not save where a window was dragged: {error}");
     }
+}
+
+fn saved_spot(file: &SpotFile) -> Option<Spot> {
+    file.load().unwrap_or_else(|error| {
+        eprintln!("openSkydive: ignoring a saved window spot: {error}");
+        None
+    })
 }
 
 #[tauri::command]
@@ -536,7 +571,11 @@ impl hands::Host for HandsHost<'_> {
     // Linux the call has not been tried on a real window.
     fn click_through(&mut self, on: bool) -> Result<(), String> {
         let bar = window(self.0, BAR).ok_or("the bar window is missing")?;
-        bar.set_ignore_cursor_events(on).map_err(|e| e.to_string())
+        bar.set_ignore_cursor_events(on).map_err(|e| e.to_string())?;
+        let app = self.0;
+        app.state::<Core>().mascot_away.lock().unwrap().step_aside(on);
+        place_mascot(app);
+        Ok(())
     }
 
     fn send(&mut self, line: &str) {
@@ -638,6 +677,7 @@ fn set_marks(app: AppHandle, core: tauri::State<'_, Core>, marks: Marks) {
     drop(held);
     if let Some(next) = change.ring {
         show_ring(&app, next);
+        let_agent_click_past_mascot(&app, next);
     }
     if let Some(wanted) = change.ink {
         if let Some(ink) = app.get_webview_window(INK) {
@@ -650,6 +690,42 @@ fn set_marks(app: AppHandle, core: tauri::State<'_, Core>, marks: Marks) {
 #[tauri::command]
 fn mascot_clicked(app: AppHandle) {
     shortcut_fired(&app, "toggle");
+}
+
+/// Opens the mascot's own menu at the pointer.
+#[tauri::command]
+fn mascot_menu(app: AppHandle, kept: tauri::State<'_, MascotMenu>) -> Result<(), String> {
+    let mascot = window(&app, MASCOT).ok_or("the mascot window is missing")?;
+    mascot.popup_menu(&kept.menu).map_err(|e| e.to_string())
+}
+
+/// Takes the mascot off the screen until the next start, or until its switch is turned on again.
+fn hide_mascot(app: &AppHandle) {
+    app.state::<Core>().mascot_away.lock().unwrap().hide();
+    place_mascot(app);
+}
+
+#[tauri::command]
+fn begin_mascot_drag(app: AppHandle, core: tauri::State<'_, Core>) {
+    let origin = window(&app, MASCOT).and_then(|mascot| origin_of_mascot(&mascot, &core));
+    *core.mascot_drag_from.lock().unwrap() = origin.map(|(x, y)| spot_of((x, y, MASCOT_PX, MASCOT_PX)));
+}
+
+/// Moves the mascot by the pointer's offset from where the drag began.
+#[tauri::command]
+fn drag_mascot(app: AppHandle, core: tauri::State<'_, Core>, dx: f64, dy: f64) {
+    let Some(mascot) = window(&app, MASCOT) else { return };
+    let Some(from) = *core.mascot_drag_from.lock().unwrap() else { return };
+    let spot = dragged(from, dx, dy, &work_areas(&mascot), MASCOT_PX, MASCOT_PX);
+    *core.mascot_spot.lock().unwrap() = Some(spot);
+    move_mascot(&mascot, &core);
+}
+
+#[tauri::command]
+fn end_mascot_drag(core: tauri::State<'_, Core>) {
+    if core.mascot_drag_from.lock().unwrap().take().is_some() {
+        save_spot(&core.mascot_spot_file, &core.mascot_spot);
+    }
 }
 
 #[tauri::command]
@@ -681,11 +757,9 @@ fn save_settings(app: AppHandle, core: tauri::State<'_, Core>, settings: Setting
     }
     if before.restarts_bridge(&settings) {
         core.agent.restart();
+        start_bridge(&app);
     }
-    if before.appearance != settings.appearance {
-        show_mascot(&app, settings.appearance == Appearance::Mascot);
-        place_again(&app);
-    }
+    apply_look(&app, &before, &settings);
     if before.mcp_enabled != settings.mcp_enabled {
         set_remote(&app, settings.mcp_enabled);
     }
@@ -784,15 +858,30 @@ fn clear_history(core: tauri::State<'_, Core>) -> Result<(), String> {
     core.history.clear().map_err(|e| e.to_string())
 }
 
-/// Async, so a slow login shell never holds up the main thread.
+/// Whether this provider's key was found, chosen in Settings or not. Async, so a slow login shell never holds up the
+/// main thread.
 #[tauri::command]
-async fn key_status(app: AppHandle) -> serde_json::Value {
-    let model = app.state::<Core>().store.load().model;
-    let variable = key_variable(&model.provider);
-    let found = variable
-        .map(|name| keys::find_key(name, &login_env::lookup, &SystemVault).is_some())
-        .unwrap_or(true);
-    serde_json::json!({ "variable": variable, "found": found, "demo": model.is_demo() })
+async fn key_status(provider: String) -> KeyStatus {
+    key_status_of(&provider, &login_env::lookup, &SystemVault)
+}
+
+/// Names only, never a value.
+#[derive(Debug, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct KeyStatus {
+    variable: Option<&'static str>,
+    found: bool,
+    /// Whether the shell gives an address for a provider without one of its own.
+    address_found: bool,
+}
+
+fn key_status_of(provider: &str, shell: &dyn Fn(&str) -> Option<String>, vault: &dyn KeyVault) -> KeyStatus {
+    let variable = key_variable(provider);
+    KeyStatus {
+        variable,
+        found: variable.is_none_or(|name| keys::find_key(name, shell, vault).is_some()),
+        address_found: required_variable(provider) == Some(ADDRESS_VARIABLE) && shell(ADDRESS_VARIABLE).is_some(),
+    }
 }
 
 /// Whether the Qwen brain can be picked, and its spending cap, for Settings. Names only, never a value. Async, so a
@@ -803,9 +892,10 @@ async fn brain_status() -> crate::brain::Status {
 }
 
 #[tauri::command]
-fn store_key(core: tauri::State<'_, Core>, variable: String, key: String) -> Result<(), String> {
+fn store_key(app: AppHandle, core: tauri::State<'_, Core>, variable: String, key: String) -> Result<(), String> {
     keys::store_key(&SystemVault, &variable, &key)?;
     core.agent.restart();
+    start_bridge(&app);
     Ok(())
 }
 
@@ -843,7 +933,7 @@ async fn local_model_status(app: AppHandle) -> serde_json::Value {
     }
     let dir = bridge_dir(app.path().resource_dir().ok());
     let line = tauri::async_runtime::spawn_blocking(move || {
-        let probe = crate::doctor::probe(&dir, &settings.model, None, false, background);
+        let probe = crate::doctor::probe(&dir, &settings.model, Vec::new(), Options::default(), background);
         crate::doctor::local_model_line(&probe, dir.join(".venv").is_dir())
     })
     .await;
@@ -908,18 +998,29 @@ fn close_welcome(app: AppHandle) {
     }
 }
 
-/// Whether the agent is missing a permission or its key, so the welcome window should open.
+/// Whether the agent is missing a permission or what its model needs, so the welcome window should open.
 fn needs_welcome(app: &AppHandle) -> bool {
-    let model = app.state::<Core>().store.load().model;
-    // Demo clicks nothing and calls no model, so it needs neither permission nor a key.
-    if model.is_demo() {
-        return false;
+    let granted = || permissions::check(&bridge_dir(app.path().resource_dir().ok())).is_ok_and(|given| given.all());
+    setup_is_needed(&app.state::<Core>().store.load(), &login_env::lookup, &SystemVault, granted)
+}
+
+/// Demo clicks nothing and calls no model, so it needs neither permission nor a key.
+fn setup_is_needed(
+    settings: &Settings,
+    shell: &dyn Fn(&str) -> Option<String>,
+    vault: &dyn KeyVault,
+    granted: impl FnOnce() -> bool,
+) -> bool {
+    !settings.model.is_demo() && !(model_is_ready(settings, shell, vault) && granted())
+}
+
+/// Whether the model in use has its key, or its address when it is a server of the person's own.
+fn model_is_ready(settings: &Settings, shell: &dyn Fn(&str) -> Option<String>, vault: &dyn KeyVault) -> bool {
+    match required_variable(&settings.model.provider) {
+        None => true,
+        Some(ADDRESS_VARIABLE) => settings.address_env(shell).is_some(),
+        Some(key) => keys::find_key(key, shell, vault).is_some(),
     }
-    let granted = permissions::check(&bridge_dir(app.path().resource_dir().ok())).is_ok_and(|p| p.all());
-    let provider = model.provider;
-    let key =
-        key_variable(&provider).is_none_or(|name| keys::find_key(name, &login_env::lookup, &SystemVault).is_some());
-    !(granted && key)
 }
 
 fn show_welcome(app: &AppHandle) {
@@ -931,7 +1032,7 @@ fn show_welcome(app: &AppHandle) {
     let url = WebviewUrl::App("index.html?view=welcome".into());
     let _ = WebviewWindowBuilder::new(app, WELCOME, url)
         .title("Welcome to openSkydive")
-        .inner_size(520.0, 440.0)
+        .inner_size(520.0, 590.0)
         .resizable(false)
         .center()
         .build()
@@ -972,6 +1073,27 @@ fn glass_effect() -> tauri::utils::config::WindowEffectsConfig {
         Effect::Acrylic
     };
     EffectsBuilder::new().effect(effect).state(EffectState::Active).build()
+}
+
+/// Built once and kept: on Linux the menu must outlive the call that opens it.
+struct MascotMenu {
+    menu: Menu<tauri::Wry>,
+}
+
+fn hides_mascot(menu_choice: &str) -> bool {
+    menu_choice == HIDE_MASCOT
+}
+
+fn build_mascot_menu(app: &AppHandle) -> tauri::Result<()> {
+    let menu = MenuBuilder::new(app).text(HIDE_MASCOT, "Hide until next start").build()?;
+    app.manage(MascotMenu { menu });
+    // This hears every menu's choices, the tray's too.
+    app.on_menu_event(|app, event| {
+        if hides_mascot(event.id.as_ref()) {
+            hide_mascot(app);
+        }
+    });
+    Ok(())
 }
 
 fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
@@ -1018,16 +1140,18 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
         .decorations(false)
         .always_on_top(true)
         .skip_taskbar(true)
-        .resizable(false)
+        // As for the bar: GTK keeps a window that is not resizable at least 200 pixels tall.
+        .resizable(cfg!(target_os = "linux"))
         .shadow(false)
         .focused(false)
         .visible_on_all_workspaces(true)
         // Kept out of screen captures, so the agent never sees the overlay in its screenshots.
         .content_protected(hidden_from_capture())
         .accept_first_mouse(true)
-        .inner_size(MASCOT_SIZE.0, MASCOT_SIZE.1)
+        .inner_size(MASCOT_PX, MASCOT_PX)
         .visible(false)
         .build()?;
+    build_mascot_menu(app)?;
     let ink = ink.as_ref().window();
     above_the_dock(&ink);
     keep_click_through(&ink);
@@ -1188,6 +1312,7 @@ fn follow_compositor(ink: &Window) {
         } else {
             let _ = ink.hide();
         }
+        place_mascot(ink.app_handle());
     });
 }
 
@@ -1257,35 +1382,77 @@ unsafe fn clip_view(view: *mut objc2::runtime::AnyObject) {
 #[cfg(not(target_os = "macos"))]
 fn round_corners(_window: &WebviewWindow) {}
 
-const MASCOT_SIZE: (f64, f64) = (240.0, 180.0);
-const MASCOT_MARGIN: f64 = 16.0;
+/// As `.mascot` in glass.css: the picture and its shadow, no larger, since the window takes clicks everywhere it covers.
+const MASCOT_PX: f64 = 136.0;
 
-/// Shows Beebou in the bottom-right corner of the screen, or hides it.
-fn show_mascot(app: &AppHandle, on: bool) {
-    let Some(mascot) = window(app, MASCOT) else { return };
-    if !on {
-        let _ = mascot.hide();
-        return;
+/// Moves the bar and shows or hides the mascot, each only when its own setting changed.
+fn apply_look(app: &AppHandle, before: &Settings, after: &Settings) {
+    let change = before.look_change(after);
+    if change.moves_bar {
+        place_again(app);
     }
-    if let Some((area, _)) = work_area(&mascot) {
-        let x = area.x + area.w - MASCOT_SIZE.0 - MASCOT_MARGIN;
-        let y = area.y + area.h - MASCOT_SIZE.1 - MASCOT_MARGIN;
-        let _ = mascot.set_position(LogicalPosition::new(x, y));
+    if change.mascot {
+        app.state::<Core>().mascot_away.lock().unwrap().switched();
+        place_mascot(app);
     }
-    let _ = mascot.show();
 }
 
-fn remember_tray_icon(app: &AppHandle, rect: tauri::Rect) {
+fn origin_of_mascot(mascot: &WebviewWindow, core: &Core) -> Option<(f64, f64)> {
+    let (home, _) = work_area(mascot)?;
+    let spot = *core.mascot_spot.lock().unwrap();
+    Some(mascot_origin(spot, home, &work_areas(mascot), MASCOT_PX))
+}
+
+fn move_mascot(mascot: &WebviewWindow, core: &Core) {
+    if let Some((x, y)) = origin_of_mascot(mascot, core) {
+        let _ = mascot.set_position(LogicalPosition::new(x, y));
+    }
+}
+
+/// Shows the mascot in its corner or where it was dragged, or hides it, as its switch, its menu and the desktop ask.
+fn place_mascot(app: &AppHandle) {
+    let Some(mascot) = window(app, MASCOT) else { return };
+    let core = app.state::<Core>();
+    let can_draw = see_through(&mascot.as_ref().window());
+    let away = *core.mascot_away.lock().unwrap();
+    if mascot_shows(core.store.load().show_mascot, can_draw, away) {
+        move_mascot(&mascot, &core);
+        let _ = mascot.show();
+        // Queued after the show, which Linux needs (tao#1409); asked here, a window just shown may still say hidden.
+        let ring = core.marks.lock().unwrap().ring;
+        let_clicks_past(&mascot, ring.agent_clicks());
+    } else {
+        let _ = mascot.hide();
+    }
+}
+
+/// The agent's clicks go through the mascot while it acts; yours land on it the rest of the time.
+fn let_agent_click_past_mascot(app: &AppHandle, ring: Ring) {
+    let Some(mascot) = window(app, MASCOT) else { return };
+    if mascot.is_visible().is_ok_and(|shown| shown) {
+        let_clicks_past(&mascot, ring.agent_clicks());
+    }
+}
+
+fn let_clicks_past(mascot: &WebviewWindow, on: bool) {
+    if let Err(error) = mascot.set_ignore_cursor_events(on) {
+        eprintln!("openSkydive: could not change whether the mascot takes clicks: {error}");
+    }
+    opaque_layer(&mascot.as_ref().window());
+}
+
+/// Where the tray icon is now, read from the system; none where it does not say (Linux).
+fn tray_icon_area(app: &AppHandle) -> Option<Area> {
+    let rect = app.tray_by_id(TRAY)?.rect().ok().flatten()?;
     let scale = window(app, BAR).and_then(|bar| bar.scale_factor().ok()).unwrap_or(1.0);
     let position = rect.position.to_logical::<f64>(scale);
     let size = rect.size.to_logical::<f64>(scale);
-    let icon = Area {
+    Some(Area {
         x: position.x,
         y: position.y,
         w: size.width,
         h: size.height,
-    };
-    *app.state::<Core>().tray_icon.lock().unwrap() = Some(icon);
+    })
 }
 
 /// The menu bar glyph: one colour, drawn as a template so macOS tints it for light and dark menu bars.
@@ -1327,13 +1494,11 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     };
     tray.on_tray_icon_event(|tray, event| {
         if let TrayIconEvent::Click {
-            rect,
             button: MouseButton::Left,
             button_state: MouseButtonState::Up,
             ..
         } = event
         {
-            remember_tray_icon(tray.app_handle(), rect);
             shortcut_fired(tray.app_handle(), "toggle");
         }
     })
@@ -1559,6 +1724,7 @@ fn check_setup_if_asked(context: &tauri::Context) {
     std::process::exit(crate::doctor::check(
         &bridge_dir(resources.ok()),
         &settings.model,
+        settings.address_env(&login_env::lookup),
         asked,
         background,
     ));
@@ -1636,6 +1802,7 @@ pub fn run() {
             let worker = agent.clone();
             std::thread::spawn(move || queue.iter().for_each(|line| worker.send(&line)));
             let spot_file = SpotFile::new(config.join("bar-spot.json"));
+            let mascot_spot_file = SpotFile::new(config.join("mascot-spot.json"));
             let (nudge, nudges) = mpsc::channel::<()>();
             app.manage(crate::voice::Voice::default());
             let store = FileStore::new(config.join("settings.json"));
@@ -1646,6 +1813,7 @@ pub fn run() {
                 escape_on: AtomicBool::new(false),
                 agent_keys: AtomicBool::new(false),
                 hands_esc: AtomicBool::new(false),
+                mascot_away: Mutex::default(),
                 hands: Mutex::new(Hands::new()),
                 store,
                 start_in_background: AtomicBool::new(start_in_background),
@@ -1658,14 +1826,13 @@ pub fn run() {
                 pending_remote: remote::Waiting::default(),
                 bar_inbox: Mutex::new(BarInbox::default()),
                 pending_steps: Mutex::new(HashMap::new()),
-                tray_icon: Mutex::new(None),
                 placed: Mutex::new(None),
-                spot: Mutex::new(spot_file.load().unwrap_or_else(|error| {
-                    eprintln!("openSkydive: ignoring the saved bar spot: {error}");
-                    None
-                })),
+                spot: Mutex::new(saved_spot(&spot_file)),
                 drag_from: Mutex::new(None),
                 spot_file,
+                mascot_spot: Mutex::new(saved_spot(&mascot_spot_file)),
+                mascot_drag_from: Mutex::new(None),
+                mascot_spot_file,
                 update: Mutex::new(None),
                 update_nudge: nudge,
                 mcp_file: std::env::var_os("OPENSKYDIVE_MCP_FILE")
@@ -1680,7 +1847,8 @@ pub fn run() {
             set_remote(&handle, settings.mcp_enabled);
             let watcher = handle.clone();
             std::thread::spawn(move || watch_updates(watcher, nudges));
-            show_mascot(&handle, settings.appearance == Appearance::Mascot);
+            place_mascot(&handle);
+            start_bridge(&handle);
             if !demo_from_env() {
                 // The check starts the helper and may ask the login shell for the key: off the main thread.
                 let checking = handle.clone();
@@ -1718,6 +1886,10 @@ pub fn run() {
             forward_state,
             set_marks,
             mascot_clicked,
+            mascot_menu,
+            begin_mascot_drag,
+            drag_mascot,
+            end_mascot_drag,
             get_settings,
             take_start_in_background,
             save_settings,
@@ -1746,6 +1918,12 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_its_own_menu_choice_hides_the_mascot() {
+        assert!(hides_mascot(HIDE_MASCOT));
+        assert!(!hides_mascot("quit"));
+    }
+
     #[test]
     fn the_page_cannot_say_private_mode_or_turn_cloud_voice_on_in_it() {
         let on = r#"{"dir":"command","type":"set_live_voice","on":true}"#;
@@ -1818,6 +1996,95 @@ mod tests {
         assert_eq!(background(&picked, false, true).as_deref(), Some("1"));
         assert_eq!(background(&picked, true, true).as_deref(), Some("0"));
         assert_eq!(background(&picked, false, false), None);
+    }
+
+    #[test]
+    fn a_bridge_is_started_early_only_with_the_key_its_agent_needs() {
+        use crate::settings::TaskModel;
+        let ready = |settings: &Settings, key: Option<&str>| {
+            let mut invocation = invocation_for(settings, std::path::Path::new("/bridge"), false, false);
+            invocation
+                .env
+                .extend(key.map(|name| (name.to_string(), "test-key".to_string())));
+            has_what_it_needs(settings, &invocation)
+        };
+        let openrouter = Settings::default();
+        assert!(ready(&openrouter, Some("OPENROUTER_API_KEY")));
+        assert!(!ready(&openrouter, None));
+        assert!(!ready(&openrouter, Some("OPENAI_API_KEY")));
+        let local: Settings = serde_json::from_str(r#"{"model":{"provider":"ollama","model":"qwen"}}"#).unwrap();
+        assert!(ready(&local, None));
+        // A server of the person's own needs its address; its key is optional.
+        let custom: Settings = serde_json::from_str(r#"{"model":{"provider":"custom","model":"m"}}"#).unwrap();
+        assert!(ready(&custom, Some("OPENSKYDIVE_API_BASE")));
+        assert!(!ready(&custom, Some("OPENSKYDIVE_API_KEY")));
+        // The Qwen brain replaces the configured provider, and Settings accept it only with its own keys.
+        let brain = Settings {
+            task_model: TaskModel::QwenOmni,
+            ..Settings::default()
+        };
+        assert!(ready(&brain, None));
+    }
+
+    /// A keychain that has one key and stores nothing.
+    struct OneKey(&'static str);
+
+    impl KeyVault for OneKey {
+        fn get(&self, variable: &str) -> Option<String> {
+            (variable == self.0).then(|| "test-key".into())
+        }
+        fn set(&self, _: &str, _: &str) -> Result<(), String> {
+            Err("not in this test".into())
+        }
+    }
+
+    fn address_in_shell(name: &str) -> Option<String> {
+        (name == ADDRESS_VARIABLE).then(|| "http://from-shell/v1".into())
+    }
+
+    #[test]
+    fn the_key_status_names_the_providers_variable_and_what_was_found() {
+        let status = |provider, shell: &dyn Fn(&str) -> Option<String>| {
+            serde_json::to_value(key_status_of(provider, shell, &OneKey("OPENAI_API_KEY"))).unwrap()
+        };
+        let expected = |variable: Option<&str>, found: bool, address_found: bool| {
+            serde_json::json!({ "variable": variable, "found": found, "addressFound": address_found })
+        };
+        assert_eq!(status("openai", &address_in_shell), expected(Some("OPENAI_API_KEY"), true, false));
+        assert_eq!(status("anthropic", &|_| None), expected(Some("ANTHROPIC_API_KEY"), false, false));
+        assert_eq!(status("ollama", &|_| None), expected(None, true, false));
+        assert_eq!(status("custom", &address_in_shell), expected(Some("OPENSKYDIVE_API_KEY"), false, true));
+        assert_eq!(status("custom", &|_| None), expected(Some("OPENSKYDIVE_API_KEY"), false, false));
+    }
+
+    #[test]
+    fn a_model_is_ready_with_its_key_or_the_address_of_a_persons_own_server() {
+        let settings = |json: &str| serde_json::from_str::<Settings>(json).unwrap();
+        let ready = |json, shell: &dyn Fn(&str) -> Option<String>, key| model_is_ready(&settings(json), shell, &OneKey(key));
+        let custom = r#"{"model":{"provider":"custom","model":"m"}}"#;
+        let entered = r#"{"model":{"provider":"custom","model":"m"},"customAddress":"https://my-server/v1"}"#;
+        assert!(ready("{}", &|_| None, "OPENROUTER_API_KEY"));
+        assert!(!ready("{}", &address_in_shell, "OPENAI_API_KEY"));
+        assert!(ready(r#"{"model":{"provider":"ollama","model":"m"}}"#, &|_| None, ""));
+        assert!(!ready(custom, &|_| None, "OPENSKYDIVE_API_KEY"));
+        assert!(ready(custom, &address_in_shell, ""));
+        assert!(ready(entered, &|_| None, ""));
+    }
+
+    #[test]
+    fn setup_opens_without_a_permission_or_a_ready_model_and_never_in_demo() {
+        let needed = |settings: &Settings, granted: bool, key| {
+            setup_is_needed(settings, &|_| None, &OneKey(key), || granted)
+        };
+        let openrouter = Settings::default();
+        assert!(!needed(&openrouter, true, "OPENROUTER_API_KEY"));
+        assert!(needed(&openrouter, false, "OPENROUTER_API_KEY"));
+        assert!(needed(&openrouter, true, ""));
+        let demo = Settings {
+            model: crate::model_ref::ModelRef::demo(),
+            ..Settings::default()
+        };
+        assert!(!needed(&demo, false, ""));
     }
 
     #[test]

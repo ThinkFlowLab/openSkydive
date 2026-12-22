@@ -71,7 +71,10 @@ Run "Leaving out the packages the app never imports"
 # Deletes what nothing the app runs reads: test suites, pip, headers, Tcl/Tk and more (see the script).
 & "$Runtime\python.exe" -B -s "$Root\scripts\prune_runtime.py" $Runtime; Run "Pruning the runtime"
 # Hash-checked bytecode stays valid after copies reset file times, so Python never rewrites it in the app.
-& "$Runtime\python.exe" -m compileall -q -f -j 0 --invalidation-mode unchecked-hash "$Runtime\Lib"
+# One process: with -j 0 the worker processes start by importing standard modules (pickle, _compat_pickle, ...)
+# from this same Lib while compileall replaces their .pyc files, and Windows refuses to replace a file another
+# process has open (PermissionError: [WinError 5]), so builds failed at random.
+& "$Runtime\python.exe" -m compileall -q -f -j 1 --invalidation-mode unchecked-hash "$Runtime\Lib"
 Run "Compiling the runtime's bytecode"
 
 $userPath = $env:PYTHONPATH

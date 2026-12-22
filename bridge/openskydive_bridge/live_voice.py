@@ -96,7 +96,7 @@ from .live_port import (ANSWER, ANSWER_TOOL, ONE_HEARING, INSTRUCTIONS, INSTRUCT
                         STOP, TAKES_TEXT, TOOLS, LiveBackend, LiveEvent)
 from .local_words import Spotter, command_of, has_a_holding_sound, near_a_hold, sounds_like_a_hold
 from .protocol import Event
-from .speech_detect import BLOCK_MS, FloorDetector
+from .speech_detect import BLOCK_BYTES, BLOCK_MS, FloorDetector, _rms
 from .voice_numbers import heard_once, in_digits, needs_checking, numbers_conflict, read_back
 from .voice_overlap import CONTINUATION_MS, Overlap, acknowledgement, faint_audio, possible_ack, unfinished
 
@@ -233,10 +233,12 @@ ANSWERS_OFF = "approving by voice is off"
 # its buttons). Voice never sends the user to the mouse (user's rule).
 ANSWER_AGAIN = "say yes or no: the question is still open"
 # Whole-sentence answers, after fillers; a sentence with both, a question or anything else is no answer.
-YES_ZH = ("没问题", "可以", "确定", "确定删除", "删吧", "删除吧", "删掉吧", "允许", "同意", "确认", "批准", "好的", "好", "行", "是的", "是", "对")  # never "嗯": a backchannel allows nothing
+YES_ZH = ("没问题", "可以", "确定", "确定删除", "删吧", "删除吧", "删掉吧", "允许", "同意", "确认", "批准",
+          "確認", "確定", "允許")
+ACK_ZH = ("好", "行", "是", "对", "對")  # after fillers: "好的" becomes "好"
 NO_ZH = ("不删", "别删", "不可以", "不允许", "不同意", "不要", "不行", "拒绝", "别", "不", "否")
-YES_EN = ("go ahead", "do it", "yes", "yeah", "yep", "ok", "okay", "sure", "allow", "allow it", "approve", "fine",
-          "alright", "all right")
+YES_EN = ("go ahead", "do it", "yes", "allow", "allow it", "approve", "confirm")
+ACK_EN = ("yeah", "yep", "ok", "okay", "sure", "fine", "alright", "all right")
 NO_EN = ("don't", "do not", "no", "nope", "deny", "not", "don't do it", "do not do it")
 _FILLER_ZH = "啊呀的哦噢"  # not 了 ("好了", "行了": enough; "对了": by the way) nor 吧 ("对吧": a question)
 _FILLER_EN = {"please", "it", "that", "just", "then"}
@@ -354,23 +356,23 @@ def answer_shape(words: str) -> dict[str, bool]:
 
 def answer_of(words: str) -> bool | None:
     """The one decision of a spoken answer to the question on screen, from the user's words alone (as ``control_of``
-    decides control intents): True for a whole yes ("可以", "好的", "yes, go ahead"), False for a whole no ("不要",
+    decides control intents): True for a whole yes ("可以", "确认", "yes, go ahead"), False for a whole no ("不要",
     "no"), None for anything else: a question ("可以吗"), a yes and a no, or more words than an answer."""
     text = _normal(words).replace("’", "'").strip()
-    if _asks_something(text) or any(ch.isdigit() for ch in text):
+    if "?" in text or _asks_something(text) or any(ch.isdigit() for ch in text):
         return None
     han = "".join(_SYLLABLE.findall(text))
     if han:
         if _WORD.findall(_SYLLABLE.sub(" ", text)):
             return None  # mixed languages: no answer
         rest = "".join(ch for ch in han if ch not in _FILLER_ZH)
-        return _whole(rest, YES_ZH, NO_ZH, "")
+        return _whole(rest, YES_ZH, NO_ZH, ACK_ZH, "")
     words_ = [w for w in re.findall(r"[a-z']+", text) if w not in _FILLER_EN]
-    return _whole(" ".join(words_), YES_EN, NO_EN, " ")
+    return _whole(" ".join(words_), YES_EN, NO_EN, ACK_EN, " ")
 
 
-def _whole(text: str, yes: tuple[str, ...], no: tuple[str, ...], sep: str) -> bool | None:
-    """True when ``text`` is made only of yes words, False only of no words (longest first), else None."""
+def _whole(text: str, yes: tuple[str, ...], no: tuple[str, ...], ack: tuple[str, ...], sep: str) -> bool | None:
+    """A backchannel can accompany a clear yes ("好的，可以"), never grant permission on its own."""
     def only(of: tuple[str, ...]) -> bool:
         rest = sep + text + sep if sep else text
         for word in sorted(of, key=len, reverse=True):
@@ -378,7 +380,7 @@ def _whole(text: str, yes: tuple[str, ...], no: tuple[str, ...], sep: str) -> bo
         return bool(text) and not rest.strip()
     if only(no):
         return False
-    return True if only(yes) else None
+    return True if only(yes + ack) and not only(ack) else None
 
 
 def cancels_next(words: str) -> bool:
@@ -407,6 +409,10 @@ def _backchannel(said: str) -> bool:
     return acknowledgement(said) or (bool(words) and not _SYLLABLE.search(said) and words in _BACKCHANNEL_EN)
 
 
+def _standalone_prohibition(words: str) -> bool:
+    return re.sub(r"\s+", "", _normal(words)).rstrip(".!。") in ("禁止继续", "禁止繼續")
+
+
 def control_of(words: str, voice_paused: bool) -> str | None:
     """The one decision of a control intent, from the user's words alone (see the contract above): STOP for a whole
     stop sentence ("取消", "cancel the task"); RESUME for a clear request to go on, only while voice
@@ -414,6 +420,9 @@ def control_of(words: str, voice_paused: bool) -> str | None:
     command = command_of(words)
     if command in (STOP, PAUSE):
         return command
+    # A standalone prohibition holds the task until a fresh "继续".
+    if _standalone_prohibition(words):
+        return PAUSE
     if voice_paused and asks_to_go_on(words) and not _asks_something(words):
         return RESUME
     return None
@@ -505,7 +514,9 @@ class _Turn:
     intents: list[str] = field(default_factory=list)
     done: list[str] = field(default_factory=list)  # the intents that did something
     held: bool = False
-    local_words: str = ""  # final spotter result for checking numbers and a cloud resume
+    local_words: str = ""  # final spotter result for checking numbers, approvals and a cloud resume
+    faint: bool = False  # all microphone frames were below the task threshold
+    clear_frames: int | None = None  # counted on the microphone path only
     unfinished_before: bool = False  # speech started over an unresolved turn of this paused task
     spotting: bool = False  # the spotter has this sentence (until it is finished)
     local: bool = False  # the spotter hears it first: the model gets nothing until it is handed over
@@ -1292,10 +1303,11 @@ class LiveVoice:
         self._turns += 1
         self._before = self._turn  # a sentence still waiting for its reply: it decides again if this one is taken back
         self._turn = turn = _Turn(self._turns, task_epoch=self._task_epoch, began=self._clock())
-        if not self._hands.paused():  # a manual resume ended the previous voice pause
+        if not (self._hands.paused() or self._hands.soft_held()):
             self._retry_after = 0
         else:
-            # "不要 ... 继续" can be split in two. Remember what was pending at onset, even if its
+            # A correction may still be under a soft hold when "禁止继续" arrives. "不要 ... 继续"
+            # can also be split in two. Remember what was pending at onset, even if its
             # reply arrives before the second half ends. A disconnected turn may not be queued yet.
             turn.unfinished_before = any(
                 prev is not None and prev.task_epoch == turn.task_epoch and not self._handled(prev)
@@ -1400,6 +1412,16 @@ class LiveVoice:
             return
         if turn.withheld:
             return
+        # Only the last 20 ms of the preroll belongs to the onset. Ignore older noise. A single
+        # loud frame cannot grant permission. The level is a guard against faint speech, not speaker ID.
+        if speech_s is not None and (turn.clear_frames or 0) < 2:
+            if turn.clear_frames is None:
+                turn.clear_frames, turn.faint = 0, True
+            level = _rms(pcm16_16k[-BLOCK_BYTES:]) if pcm16_16k else 0
+            if level >= 655:  # -34 dBFS
+                turn.faint = False
+            if level >= 1305:  # -28 dBFS for approval or resume
+                turn.clear_frames += 1
         was_local = turn.local
         text = ""
         if turn.spotting:
@@ -1564,8 +1586,12 @@ class LiveVoice:
             return None
         # An answer to the question on screen: from the cloud transcript, never this machine's recognizer alone (a
         # yes allows a step); only with the user's switch on, for the question that was open when the sentence began.
-        if source != "local" and self.answers and turn.question and ANSWER not in turn.intents:
+        quiet = turn.clear_frames is not None and turn.clear_frames < 2
+        if may_resume and source != "local" and self.answers and turn.question and ANSWER not in turn.intents:
             allow = answer_of(words)
+            # A local transcript may veto a cloud approval, never grant permission by itself.
+            if allow and (quiet or (turn.local_words.strip() and answer_of(turn.local_words) is not True)):
+                allow = None
             if allow is not None:
                 done, note = await self._answer_question(turn, allow)
                 turn.intents.append(ANSWER)
@@ -1590,6 +1616,10 @@ class LiveVoice:
         command = control_of(words, self._hands.paused() and may_resume and not turn.playback_only)
         if command is None or command in turn.done or command in turn.intents:
             return None
+        if command == PAUSE and _standalone_prohibition(words):
+            # Pausing cannot acknowledge an earlier correction or one lost from a shortened transcript.
+            if turn.unfinished_before or (turn.local_words.strip() and not _standalone_prohibition(turn.local_words)):
+                self._retry_after = max(self._retry_after, turn.n)
         if command in (PAUSE, STOP) and source == "local" and not self._hands.running():
             self._drop_waiting()  # this machine alone never stops: a held start, the transcript may make it a stop
         if command == STOP and source == "local":
@@ -1606,6 +1636,9 @@ class LiveVoice:
             return STOP_HELD
         if command == RESUME and (self._retry_after or turn.unfinished_before):
             done, note = False, UNDELIVERED_ZH if _SYLLABLE.search(words) else UNDELIVERED_EN
+            self._alert(note)
+        elif command == RESUME and quiet:
+            done, note = False, HELD_NOT_CAUGHT
             self._alert(note)
         elif command == RESUME and source != "local" and not _agrees_with_resume(turn.local_words, words):
             # A cloud transcript can lose the "不要" in "不要继续". A tool call cannot settle that conflict.
@@ -1661,6 +1694,7 @@ class LiveVoice:
         if self._turn is turn or (self._turn is None and turn in self._pending):
             self._mark("live_no_reply", turn=turn.n, **_lengths(turn))
             turn.keep_hold = True  # no reply is a failure, not a decision: it never sets the hands going again
+            turn.question = ""  # the partial transcript cannot answer the open card on timeout
             if turn in self._pending:
                 # A reply that never came would leave the queue one off for good: every later reply taken as the
                 # one before it. The connection goes, and with it the queue; the next sentence opens a new one.
@@ -2065,6 +2099,8 @@ class LiveVoice:
                 # waits in the queue until the user goes on (review of the v8.2 fixes).
                 done, note, submit = False, STOPPED_AFTER, False
                 self._alert(f"{STOPPED_AFTER}: \u201c{heard}\u201d")
+            elif name in TAKES_TEXT and turn.faint:
+                done, note, submit = False, NOT_CAUGHT, False
             elif name in TAKES_TEXT and heard and numbers_conflict(*map(in_digits, (turn.local_words, heard, model_text))):
                 done, note, submit = False, NUMBERS_ZH if _SYLLABLE.search(heard) else NUMBERS_EN, False
                 self._alert(note)

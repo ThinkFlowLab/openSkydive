@@ -8,14 +8,17 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::model_ref::ModelRef;
+use crate::providers::{self, ADDRESS_VARIABLE};
 
+/// Where the bar opens: the top of the screen, or under the tray icon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Appearance {
+    /// A file with the old mascot style reads as this; an unknown name would reset the whole file.
     #[default]
+    #[serde(alias = "mascot")]
     Pill,
     Popover,
-    Mascot,
 }
 
 /// Where a task goes once it is sent: the steady pill, or the full panel.
@@ -41,10 +44,13 @@ pub enum TaskModel {
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
     pub model: ModelRef,
+    /// The Custom provider's server; none until one is entered. Kept while another provider is in use.
+    pub custom_address: Option<String>,
     /// Off (`Configured`) until the person picks the Qwen brain here; never in effect in Private mode (`brain`).
     #[serde(deserialize_with = "task_model_or_configured")]
     pub task_model: TaskModel,
     pub appearance: Appearance,
+    pub show_mascot: bool,
     pub default_view: View,
     pub mic_on: bool,
     pub confirm_risky: bool,
@@ -94,6 +100,13 @@ impl FileStore {
     }
 }
 
+/// What a change of settings does to the windows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LookChange {
+    pub moves_bar: bool,
+    pub mascot: bool,
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -101,8 +114,10 @@ impl Default for Settings {
                 provider: "openrouter".into(),
                 model: "anthropic/claude-haiku-5.5".into(),
             },
+            custom_address: None,
             task_model: TaskModel::default(),
             appearance: Appearance::default(),
+            show_mascot: true,
             default_view: View::default(),
             mic_on: true,
             confirm_risky: true,
@@ -127,15 +142,34 @@ impl Settings {
         self.private_mode.then(|| self.private_app.as_deref().unwrap_or(""))
     }
 
+    /// The address the bridge is given for a provider that has none of its own: the one entered in Settings, or else
+    /// the shell's variable.
+    pub fn address_env(&self, shell: &dyn Fn(&str) -> Option<String>) -> Option<(String, String)> {
+        if providers::required_variable(&self.model.provider) != Some(ADDRESS_VARIABLE) {
+            return None;
+        }
+        let address = self.custom_address.clone().or_else(|| shell(ADDRESS_VARIABLE))?;
+        Some((ADDRESS_VARIABLE.into(), address))
+    }
+
     /// Whether the Qwen brain decides the next task: chosen here, and Private mode is off.
     pub fn brain(&self) -> bool {
         self.task_model == TaskModel::QwenOmni && !self.private_mode
+    }
+
+    /// What changes on screen when going to `after`. Only what changed is touched.
+    pub fn look_change(&self, after: &Settings) -> LookChange {
+        LookChange {
+            moves_bar: self.appearance != after.appearance,
+            mascot: self.show_mascot != after.show_mascot,
+        }
     }
 
     /// Whether going to `after` needs a new bridge, which reads these settings only when it starts. A bridge running
     /// a task is replaced once the task ends, so a change applies from the next task.
     pub fn restarts_bridge(&self, after: &Settings) -> bool {
         self.model != after.model
+            || self.custom_address != after.custom_address
             || self.brain() != after.brain()
             || self.confirm_risky != after.confirm_risky
             || self.confirm_all != after.confirm_all
@@ -276,12 +310,82 @@ mod tests {
     fn what_is_saved_is_loaded_back() {
         let (_dir, store) = store();
         let mut settings = Settings {
-            appearance: Appearance::Mascot,
+            appearance: Appearance::Popover,
+            show_mascot: false,
             ..Settings::default()
         };
         settings.shortcuts.insert("pause".into(), "Ctrl+Alt+K".into());
         store.save(&settings).unwrap();
         assert_eq!(store.load(), settings);
+    }
+
+    #[test]
+    fn a_file_with_the_mascot_style_keeps_its_other_settings_and_shows_the_bar_and_the_mascot() {
+        let (_dir, store) = store();
+        store.save(&Settings::default()).unwrap();
+        fs::write(&store.path, r#"{"appearance":"mascot","defaultView":"panel","privateMode":true}"#).unwrap();
+        let loaded = store.load();
+        assert_eq!((loaded.appearance, loaded.show_mascot), (Appearance::Pill, true));
+        assert_eq!((loaded.default_view, loaded.private_mode), (View::Panel, true));
+    }
+
+    #[test]
+    fn a_file_from_before_the_mascot_switch_shows_the_mascot() {
+        let (_dir, store) = store();
+        store.save(&Settings::default()).unwrap();
+        fs::write(&store.path, r#"{"appearance":"popover"}"#).unwrap();
+        let loaded = store.load();
+        assert_eq!((loaded.appearance, loaded.show_mascot), (Appearance::Popover, true));
+    }
+
+    #[test]
+    fn the_bar_and_the_mascot_change_apart_from_each_other() {
+        let before = Settings::default();
+        let moved = Settings { appearance: Appearance::Popover, ..before.clone() };
+        let alone = Settings { show_mascot: false, ..before.clone() };
+        assert_eq!(before.look_change(&before), LookChange { moves_bar: false, mascot: false });
+        assert_eq!(before.look_change(&moved), LookChange { moves_bar: true, mascot: false });
+        assert_eq!(before.look_change(&alone), LookChange { moves_bar: false, mascot: true });
+        assert_eq!(alone.look_change(&before), LookChange { moves_bar: false, mascot: true });
+    }
+
+    fn custom(address: Option<&str>) -> Settings {
+        Settings {
+            model: ModelRef::parse("custom/my-model").unwrap(),
+            custom_address: address.map(String::from),
+            ..Settings::default()
+        }
+    }
+
+    #[test]
+    fn a_custom_address_is_saved_and_a_file_from_before_it_has_none() {
+        let (_dir, store) = store();
+        let settings = custom(Some("https://my-server/v1"));
+        store.save(&settings).unwrap();
+        assert_eq!(store.load(), settings);
+        assert_eq!(serde_json::to_value(&settings).unwrap()["customAddress"], "https://my-server/v1");
+        fs::write(&store.path, r#"{"model":{"provider":"custom","model":"my-model"}}"#).unwrap();
+        assert_eq!(store.load(), custom(None));
+    }
+
+    #[test]
+    fn the_bridge_gets_the_entered_address_before_the_shells_and_only_for_a_custom_server() {
+        let shell = |name: &str| (name == ADDRESS_VARIABLE).then(|| "http://from-shell/v1".to_string());
+        let given = |settings: &Settings, shell: &dyn Fn(&str) -> Option<String>| settings.address_env(shell).map(|(name, value)| {
+            assert_eq!(name, "OPENSKYDIVE_API_BASE");
+            value
+        });
+        assert_eq!(given(&custom(Some("https://entered/v1")), &shell).as_deref(), Some("https://entered/v1"));
+        assert_eq!(given(&custom(None), &shell).as_deref(), Some("http://from-shell/v1"));
+        assert_eq!(given(&custom(None), &|_| None), None);
+        let openrouter = Settings { model: Settings::default().model, ..custom(Some("https://entered/v1")) };
+        assert_eq!(given(&openrouter, &shell), None);
+    }
+
+    #[test]
+    fn a_new_address_needs_a_new_bridge() {
+        assert!(custom(Some("https://one/v1")).restarts_bridge(&custom(Some("https://two/v1"))));
+        assert!(!custom(Some("https://one/v1")).restarts_bridge(&custom(Some("https://one/v1"))));
     }
 
     #[test]
@@ -418,7 +522,7 @@ mod tests {
         assert!(unpicked.restarts_bridge(&picked));
         let unread = [
             Settings {
-                appearance: Appearance::Mascot,
+                show_mascot: false,
                 ..before.clone()
             },
             Settings {

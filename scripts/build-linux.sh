@@ -52,6 +52,7 @@ npx tauri build --bundles deb --config src-tauri/tauri.runtime.conf.json \
 
 out="src-tauri/target/release/bundle"
 deb="$(ls -t "$out"/deb/*.deb | head -n 1)"
+python3 scripts/repack_deb.py "$deb" build/runtime
 
 # Checks the copy of the runtime inside the package, which is what an installed app runs.
 unpacked="$(mktemp -d)"

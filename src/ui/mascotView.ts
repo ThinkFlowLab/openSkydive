@@ -1,5 +1,8 @@
 import type { OverlayState, Phase } from "../core/overlayState";
+import { attachDrag, type DragCommands } from "./barDrag";
+import type { Schedule } from "./barSizer";
 import { el } from "./dom";
+import type { Invoker } from "./shellSync";
 
 export type Pose = "sitting" | "peek" | "left" | "laptop" | "hop" | "happy" | "sleepy";
 
@@ -39,12 +42,21 @@ function headline(state: OverlayState): string {
   }
 }
 
-/** The mascot style: Glide in a corner shows what the agent is doing. Clicking it opens the bar. */
-export function createMascotView(root: HTMLElement, onClick: () => void): (state: OverlayState) => void {
+const MASCOT_DRAG: DragCommands = { begin: "begin_mascot_drag", move: "drag_mascot", end: "end_mascot_drag" };
+
+/** Glide shows by its pose how the task is going. Clicking it opens the bar, dragging moves it, a right click opens its menu. */
+export function createMascotView(root: HTMLElement, shell: Invoker, schedule: Schedule): (state: OverlayState) => void {
   const picture = el("img", { alt: "", draggable: "false" });
   const button = el("button", { type: "button", class: "mascot" }, [picture]);
-  button.addEventListener("click", onClick);
-  const bubble = el("div", { class: "glass bubble", "data-part": "bubble" });
+  const wasDragged = attachDrag(button, shell, MASCOT_DRAG, () => true, schedule);
+  button.addEventListener("click", (event) => {
+    // A click from the keyboard has no detail, and follows no press.
+    if (event.detail === 0 || !wasDragged()) void shell.invoke("mascot_clicked");
+  });
+  button.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+    void shell.invoke("mascot_menu");
+  });
   root.replaceChildren(button);
   let shown: Pose | undefined;
   let crashes = 0;
@@ -59,10 +71,5 @@ export function createMascotView(root: HTMLElement, onClick: () => void): (state
       picture.setAttribute("src", `/mascot/glide-${pose}.svg${replay}`);
     }
     button.setAttribute("aria-label", line === "" ? "openSkydive: ready. Click to open." : `openSkydive: ${line}`);
-    if (line === "" || state.phase === "prompt") bubble.remove();
-    else {
-      bubble.textContent = line;
-      root.prepend(bubble);
-    }
   };
 }

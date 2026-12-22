@@ -38,6 +38,10 @@ overlay's packages into `node_modules`, then opens the overlay with a scripted a
 key and clicks nothing. To run the real agent, start without `--demo` and add a key:
 [Quick start](README.md#quick-start).
 
+The bridge is installed with the extras `dev`, `mcp` and `live`, as continuous integration installs it; the tests
+that use `websockets` need `live`. Existing setups made before `live` was added: run
+`uv pip install --python bridge/.venv -e "bridge[live]"`.
+
 Setup runs again at the next `scripts/start.sh` after a change raises `SETUP_VERSION` in it, such as a new driver
 patch: it applies the patches again and rebuilds the driver's native helper. On macOS you may then have to grant the
 helper Accessibility and Screen Recording again.
@@ -73,7 +77,22 @@ pull request is merged, the checks on a pull request from a fork start after a m
 `scripts/test-live.sh` runs the real agent and model in Dry run. It needs `OPENROUTER_API_KEY`, the macOS
 permissions and a few cents of credit. It is optional; say in the pull request whether you ran it.
 
+## Record clips and change the logo
+
+`scripts/record-overlay.sh` records the demo agent and measures how the bar moves between frames, to catch
+flicker (it needs ffmpeg, uv and Screen Recording permission). To record the README's scripted clips again, run
+`uv run scripts/demo-grid/record.py` (it needs Chrome and ffmpeg).
+
+To change the logo or the menu bar glyph, edit `brand/app-icon.svg` or `brand/tray-template.svg` and run
+`scripts/export-icons.sh`. It renders both with transparent backgrounds and rebuilds `src-tauri/icons`.
+
 ## Where things live
+
+The README says what openSkydive is, how to start it and what a person must know before running it. Settings,
+steps and limits go into a guide in [`docs/`](docs/README.md). A new guide gets a line in that index.
+
+`README.zh-CN.md` is a translation of `README.md`, with the same sections in the same order. Change both in the same pull
+request. The guides are in English only.
 
 | Area | Start here |
 | --- | --- |
@@ -84,7 +103,7 @@ permissions and a few cents of credit. It is optional; say in the pull request w
 | When the agent asks first | `bridge/openskydive_bridge/gate.py`, `confirmation.py` |
 | Pause, resume and stop | `bridge/openskydive_bridge/arbiter.py`, `hands_off.py` |
 | Private mode: which apps the agent may use | `bridge/openskydive_bridge/scope.py` |
-| Models and providers | `bridge/openskydive_bridge/model_config.py` |
+| Models and providers | `bridge/openskydive_bridge/providers.json`, `model_config.py` |
 | The agents | `jiuwen_agent.py` (default), `real_agent.py` (classic, `OPENSKYDIVE_AGENT=classic`), `fake_agent.py` (`--demo` and tests) |
 | The MCP server | `bridge/openskydive_bridge/mcp_server.py` |
 | Keys kept out of text and logs | `bridge/openskydive_bridge/redact.py` |
@@ -103,7 +122,8 @@ permissions and a few cents of credit. It is optional; say in the pull request w
 3. **Keys never appear in text.** Not in logs, errors, events, tests or fixtures. Keys come from the keychain
    or the environment; `redact.py` scrubs what the bridge sends.
 4. **No telemetry.** A new network destination, permission or file on disk is named in the pull request and in
-   the README's [What leaves your computer](README.md#what-leaves-your-computer).
+   [docs/privacy.md](docs/privacy.md). Change the README's
+   [summary](README.md#what-leaves-your-computer) only when it stops being true.
 5. **Pin what you add.** Give a new dependency a version range and say why it is needed. Pin GitHub Actions by
    full commit SHA, as the existing workflows do.
 6. **Change the protocol first.** A new or changed event goes into `protocol/fixtures.jsonl`, which the
@@ -131,22 +151,24 @@ deleting, paying, buying, publishing.
 
 ### Add a model provider
 
-A provider is listed in five places. Change them together:
+1. Add it to `bridge/openskydive_bridge/providers.json`: its id, name, address (`null` only when the person
+   enters it), the variable that holds its key and the page where people get one. Use `null` for the key and its page
+   when it runs locally. Set `suggestedModel` only to a model you ran a desktop task with, and leave it empty
+   otherwise; `exampleModel` is grey text in an empty field. The bridge, the app's core and its windows all read this
+   file: the welcome window and Settings then offer the provider, and `redact.py` scrubs its key.
+2. If it needs more than an OpenAI-compatible client, choose its client in `resolve` in
+   `bridge/openskydive_bridge/model_config.py`.
+3. Add it to [docs/models.md](docs/models.md) and [docs/privacy.md](docs/privacy.md), and to the provider lists in the
+   README.
 
-1. `bridge/openskydive_bridge/model_config.py`, `_PROVIDERS`: its address and the variable that holds its key.
-2. `src-tauri/src/keys.rs`, `key_variable` and `KNOWN`: the same key variable, so the app finds the key in
-   the keychain. A provider that runs locally needs none.
-3. `src-tauri/src/model_ref.rs` and `src/core/modelRef.ts`: the provider's name.
-4. `src/settings/settingsView.ts`: the line under the Model field that lists the providers.
-5. The README's [Models](README.md#models) section.
-
-Tests go in `bridge/tests/test_model_config.py`, `tests/modelRef.test.ts` and the tests in `model_ref.rs`.
+Add its address and key variable to `bridge/tests/test_model_config.py`, and its key variable to the table in the
+tests of `src-tauri/src/keys.rs`.
 
 ### Add an MCP tool
 
 Tools live in `bridge/openskydive_bridge/mcp_server.py`, in the `drive` set (`begin`, `observe`, `act`,
 `finish`) or the `handoff` set (`run_task`, `set_mode`). Add a test to `bridge/tests/test_mcp_server.py` and
-describe the tool in the README's [MCP section](README.md#use-it-from-other-agents-mcp).
+describe the tool in [docs/mcp.md](docs/mcp.md).
 
 ## Pull requests
 

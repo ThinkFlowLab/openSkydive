@@ -4,7 +4,7 @@ import json
 import pytest
 
 from openskydive_bridge.fake_agent import FakeAgent
-from openskydive_bridge.preamble import mode_preamble
+from openskydive_bridge.preamble import with_preamble
 from openskydive_bridge.protocol import Event, parse_command
 from openskydive_bridge.scope import EveryApp, OneApp
 from openskydive_bridge.session import Session
@@ -29,7 +29,7 @@ def command(kind, **fields):
 
 
 def acting(text):
-    return mode_preamble("act") + "\n\n" + text
+    return with_preamble("act", text)
 
 
 def event(kind, **fields):
@@ -331,7 +331,7 @@ async def test_the_model_is_told_how_to_behave_in_a_mode_that_does_not_act(mode)
     await overlay.send("follow_up", task="t1", text="Now email it")
     await overlay.until("done", 2)
     assert [query for query, _ in agent.conversations] == [
-        mode_preamble(mode) + "\n\nExport this report", mode_preamble(mode) + "\n\nNow email it",
+        with_preamble(mode, "Export this report"), with_preamble(mode, "Now email it"),
     ]
 
 
@@ -590,6 +590,27 @@ async def test_a_follow_up_the_bridge_has_no_memory_of_is_told_what_came_before(
     assert query.endswith("\n\nNow email it")
     assert 'Earlier in this task you were asked: "Export this report"' in query
     assert 'It ended with: "Saved Q3-revenue.pdf to Desktop"' in query
+
+
+async def test_a_follow_up_s_script_is_read_from_its_own_words_not_the_earlier_request():
+    agent = Scripted(plays(READ))
+    overlay = Overlay(agent)
+    await overlay.send("follow_up", task="t9", text="Now send it to Mara by email",
+                       previous_request="把这份报告导出成 PDF 并保存到桌面", previous_summary="已保存")
+    await overlay.until("done")
+    (query, _), = agent.conversations
+    assert "not written in Chinese, Japanese or Korean" in query and "written in Chinese:" not in query
+
+
+async def test_a_request_s_script_is_read_from_its_own_words_not_its_app_notes():
+    agent = Scripted(plays(READ))
+    overlay = Overlay(agent)
+    await overlay.send("start", task="t1", text="Reply to Mara in Mail now", mode="act",
+                       notes={"Mail": ["邮件末尾署名：张三敬上，谢谢您的耐心等待"]})
+    await overlay.until("done")
+    (query, _), = agent.conversations
+    assert "张三敬上" in query
+    assert "not written in Chinese, Japanese or Korean" in query and "written in Chinese:" not in query
 
 
 async def test_a_follow_up_in_a_known_conversation_is_not_told_again():

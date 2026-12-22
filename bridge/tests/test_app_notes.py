@@ -43,7 +43,8 @@ async def asked_in(scope, text, **fields):
 async def test_the_notes_of_an_app_named_in_the_request_reach_the_agent():
     query = await asked("Reply to Mara in Mail", notes=MAIL)
     assert "Sign emails with 'Best, Sam'" in query
-    assert query.startswith(acting("")) and query.endswith("Reply to Mara in Mail")
+    assert query.startswith(acting("Reply to Mara in Mail").removesuffix("Reply to Mara in Mail"))
+    assert query.endswith("Reply to Mara in Mail")
 
 
 async def test_the_notes_of_the_app_in_front_reach_the_agent_when_the_request_names_no_app():

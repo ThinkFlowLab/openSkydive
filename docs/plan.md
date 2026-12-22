@@ -96,13 +96,14 @@ acting, amber is your move, green is finished, red is stop or failure.
 - Before sending, deleting, paying or entering a password, it asks and waits.
 - A follow-up after Done continues the same conversation.
 
-**Three appearances**, chosen in Settings, one at a time:
+**Appearance**, chosen in Settings. The bar opens in one of two places, and the mascot is a separate switch, on by
+default:
 
-| Style | What you see |
+| Choice | What you see |
 |---|---|
-| Top pill (default) | Bar and pill at the top centre. Click the pill for the step list. |
-| Menu bar popover | A panel under the menu bar or tray icon, with the step list. |
-| Mascot | Orbit's Beebou bee in a corner with a small bubble. No bar. The pose is the status. |
+| Top of screen (default) | Bar and pill at the top centre. Click the pill for the step list. |
+| Under the menu bar icon | A panel under the menu bar or tray icon, with the step list. |
+| Show mascot (on by default) | Glide the owl in a corner, beside either bar. The pose is the status. |
 
 **Shortcuts.** Global and rebindable; a clash is flagged before saving.
 

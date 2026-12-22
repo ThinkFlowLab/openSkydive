@@ -58,6 +58,7 @@ from .id_ledger import RENUMBERED_SAID, STALE_IDS
 from .gate import needs_confirmation
 from .model_config import MODEL_VARIABLE
 from .openjiuwen_shapes import AgentFailed
+from .request_language import LANGUAGES
 from .voice_numbers import ends_on_a_number, in_digits
 
 _LOG = logging.getLogger(__name__)
@@ -402,10 +403,11 @@ def text_of(parts: list[dict]) -> str:
 def request_of(text: str) -> str:
     """A user message with the agent's mode line, written for a model that writes driver code, put the brain's way."""
     for mode, said in _MODES.items():
-        head = preamble.mode_preamble(mode) + "\n\n"
-        before, found, rest = text.partition(head)  # before it: what a scope says of the apps it shares
-        if found:
-            return before + (f"{said}\n\n{rest}" if said else rest)
+        for language in (None, *LANGUAGES):  # the preamble names the request's language when it can tell
+            head = preamble.mode_preamble(mode, language) + "\n\n"
+            before, found, rest = text.partition(head)  # before it: what a scope says of the apps it shares
+            if found:
+                return before + (f"{said}\n\n{rest}" if said else rest)
     return text
 
 

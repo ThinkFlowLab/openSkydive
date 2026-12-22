@@ -1,4 +1,4 @@
-[← openSkydive](../README.md)
+[← openSkydive](../README.md) · [All guides](README.md)
 
 # The agent (v2, the jiuwen agent)
 
@@ -140,7 +140,7 @@ cd bridge && .venv/bin/python -c "import os; from openskydive_bridge.locate_mode
 ```
 
 The bridge's log says the same line when the agent starts. `OPENSKYDIVE_LOCATE=off` turns it off again;
-`OPENSKYDIVE_LOCATE_PRELOAD=1` loads the model when the agent starts instead of at the first call. Settings,
+`OPENSKYDIVE_LOCATE_PRELOAD=1` loads the model when the first task starts instead of at the first call. Settings,
 what `locate` answers and its known limits: [docs/local-model.md](local-model.md). Licences: the model's
 weights are MIT, built on Qwen2-VL-2B-Instruct (Apache 2.0); the code adapted from GUI-Actor is MIT (see
 [Acknowledgements](../README.md#acknowledgements)).

@@ -1,3 +1,5 @@
+[← openSkydive](../README.md) · [All guides](README.md)
+
 # Benchmarks
 
 The tests in this repository that measure how fast and how well openSkydive works on a real desktop. For each one:

@@ -71,7 +71,8 @@ FRONT_GAP = 0.05
 COVER_GAP = 0.05
 COVER_WAIT = 0.5
 # openSkydive's own windows a click goes through (src-tauri/src/app.rs: the edge ring's strips and the guide ink, both
-# kept click-through): the only windows over the area that do not count. Its bar, questions and mascot take clicks.
+# kept click-through): the only windows over the area that do not count. Its bar and questions take
+# clicks, and its mascot does while the agent rests.
 OVERLAY_TITLES = ("openSkydive ring", "openSkydive ink")
 
 

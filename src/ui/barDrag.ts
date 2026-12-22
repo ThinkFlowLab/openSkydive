@@ -1,7 +1,7 @@
 import type { Schedule } from "./barSizer";
 import type { Invoker } from "./shellSync";
 
-/** How far, in pixels, the pointer must travel before a press on the bar becomes a drag. */
+/** How far, in pixels, the pointer must travel before a press becomes a drag. */
 const THRESHOLD = 3;
 
 /** Parts of the bar that keep their own pointer behaviour: they click, type or select. */
@@ -12,13 +12,21 @@ const ownsPointer = (target: EventTarget | null): boolean => target instanceof E
 /** Assignable to the command's argument record. */
 type Offset = { dx: number; dy: number };
 
-/** One press on the bar, from pointer down to pointer up. */
+/** The core's commands for one draggable window. */
+export interface DragCommands {
+  begin: string;
+  move: string;
+  end: string;
+}
+
+/** One press on the window, from pointer down to pointer up. */
 class Press {
-  private dragging = false;
+  dragging = false;
   private pending: Offset | null = null;
 
   constructor(
     private readonly shell: Invoker,
+    private readonly commands: DragCommands,
     private readonly schedule: Schedule,
     private readonly x: number,
     private readonly y: number,
@@ -30,14 +38,14 @@ class Press {
 
   private readonly flush = (): void => {
     if (this.pending === null) return;
-    void this.shell.invoke("drag_bar", this.pending);
+    void this.shell.invoke(this.commands.move, this.pending);
     this.pending = null;
   };
 
   move(event: PointerEvent): void {
     const offset = this.offset(event);
     if (!this.dragging && Math.hypot(offset.dx, offset.dy) < THRESHOLD) return;
-    if (!this.dragging) void this.shell.invoke("begin_bar_drag");
+    if (!this.dragging) void this.shell.invoke(this.commands.begin);
     this.dragging = true;
     const waiting = this.pending !== null;
     this.pending = offset;
@@ -53,21 +61,22 @@ class Press {
   /** Ends the drag at the last spot sent, for a press whose end position cannot be trusted. */
   abandon(): void {
     this.pending = null;
-    if (this.dragging) void this.shell.invoke("end_bar_drag");
+    if (this.dragging) void this.shell.invoke(this.commands.end);
   }
 }
 
 /**
- * Lets a person drag the bar by any empty part of it. The page reports the pointer's offset from the press;
+ * Lets a person drag a window by `root`. The page reports the pointer's offset from the press;
  * the core snaps, clamps and moves the window, and saves the spot when the drag ends.
+ * Returns whether the latest press became a drag: letting go of one is a click to the browser too.
  */
-export function attachBarDrag(root: HTMLElement, shell: Invoker, movable: () => boolean, schedule: Schedule): void {
+export function attachDrag(root: HTMLElement, shell: Invoker, commands: DragCommands, takes: (event: MouseEvent) => boolean, schedule: Schedule): () => boolean {
   let press: Press | null = null;
-  const takes = (event: MouseEvent): boolean => movable() && !ownsPointer(event.target);
-
+  let latest: Press | null = null;
   root.addEventListener("pointerdown", (event) => {
     if (event.button !== 0 || !takes(event)) return;
-    press = new Press(shell, schedule, event.screenX, event.screenY);
+    press = new Press(shell, commands, schedule, event.screenX, event.screenY);
+    latest = press;
     root.setPointerCapture(event.pointerId);
   });
   const abandon = (): void => {
@@ -86,6 +95,15 @@ export function attachBarDrag(root: HTMLElement, shell: Invoker, movable: () => 
   });
   root.addEventListener("pointercancel", abandon);
   root.addEventListener("lostpointercapture", abandon);
+  return () => latest !== null && latest.dragging;
+}
+
+const BAR_DRAG: DragCommands = { begin: "begin_bar_drag", move: "drag_bar", end: "end_bar_drag" };
+
+/** Lets a person drag the bar by any empty part of it, and double-click it back to its default place. */
+export function attachBarDrag(root: HTMLElement, shell: Invoker, movable: () => boolean, schedule: Schedule): void {
+  const takes = (event: MouseEvent): boolean => movable() && !ownsPointer(event.target);
+  attachDrag(root, shell, BAR_DRAG, takes, schedule);
   root.addEventListener("dblclick", (event) => {
     if (takes(event)) void shell.invoke("reset_bar_spot");
   });
