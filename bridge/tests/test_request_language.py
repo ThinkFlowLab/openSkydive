@@ -13,7 +13,6 @@ from openskydive_bridge.request_language import LATIN, language_of
     ("メモ帳を開いて、明日の会議と書いて", "Japanese"),
     ("메모장을 열고 내일 회의라고 써 줘", "Korean"),
     ("打开 Chrome", "Chinese"),  # a Chinese request naming an app keeps its language
-    ("在 Google Chrome 里打开 report.docx，然后发给 Mara", "Chinese"),
     ("Open Notepad and write: tomorrow meeting at 3 p.m.", LATIN),
     ("Open Notepad now", LATIN),
     ("Ouvre le Bloc-notes et écris : réunion demain à 15 h.", LATIN),  # accents are Latin letters too
@@ -38,6 +37,16 @@ def test_a_script_it_does_not_know_says_nothing(text):
     # Kana beside Han, and not the larger part: Chinese quoting Japanese, or a brand name.
     "把「こんにちは」翻译成中文",
     "打开优の良品网站",
+    # Delta review of #292 (12-22): an English request with longer CJK content to type or name.
+    "Open Notepad and write: 明天下午三点开会",
+    "Type 明天下午三点开会 into Notepad",
+    "Send 报告 to 张伟 and 李娜 via 微信",
+    "Translate 我今天很高兴 to English",
+    "Rename the folder to 東京都渋谷区",
+    "Reply to 김민수 with 감사합니다 내일 뵙겠습니다",
+    "Write こんにちは、ありがとうございます in Notes",
+    # Three Latin words beside CJK cannot be told from text alone: the safe side names nothing.
+    "在 Google Chrome 里打开 report.docx，然后发给 Mara",
 ])
 def test_a_mix_of_scripts_names_no_language(text):
     assert language_of(text) is None
@@ -50,7 +59,7 @@ def test_the_katakana_middle_dot_and_long_mark_are_not_kana():
 
 
 @pytest.mark.parametrize("text", ["OK", "Chrome", "report.docx", "https://example.com/reports/q3?id=7", "Go on",
-                                  "Notepad"])
+                                  "Notepad", "Visual Studio Code", "Microsoft Word Online"])
 def test_a_word_or_two_a_file_name_or_an_address_names_nothing(text):
     """A short follow-up such as "OK" in a Chinese task must not tell the model the task is not Chinese."""
     assert language_of(text) is None
