@@ -16,6 +16,7 @@ from .app_notes import with_app_notes
 from .authorizer import YOU_MOVED, Authorizer
 from .confirmation import Confirmations
 from .early_speech import STARTED
+from .opening import FEWEST_CALLS, look_code
 from .driver import NO_TASK, Driver, Driving
 from .foreground import Foreground, Shower
 from .gate import Gate
@@ -268,12 +269,26 @@ class Session:
         early = command.fields.get("early") is True and expect_more is not None
         if early:
             await self._halt()  # before the agent is told: ending a run clears what it was listening to
-            text = STARTED + text
+            text = FEWEST_CALLS + STARTED + text
         if expect_more is not None:
             expect_more(command.text if early else None)
+        if early:
+            await self._look_first()
         request = with_preamble(self._mode, _with_notes(command, text, self._scope), command.text)
         await self._begin(command.task, self._scope.instructions(request), self._agent, pictures=_shows_pictures(command),
                           save=TextEditSave.requested(self._mode, command.text))
+
+    async def _look_first(self) -> None:
+        """Names the app in front to an agent that looks before it asks a model, when the task may see that app."""
+        look_first = getattr(self._agent, "look_first", None)
+        if look_first is None:
+            return
+        app = await asyncio.to_thread(self._front_app)
+        look_first(app if app is not None and self._scope.refusal(look_code(app)) is None else None)
+
+    def _front_app(self) -> str | None:
+        front = None if self._foreground is None else self._foreground.front()
+        return None if front is None else self._foreground.name(front)
 
     def _steer(self, command: Command) -> bool:
         """A new instruction for the running task (a ``follow_up`` for it), typed or said: whether the agent took it.
@@ -282,7 +297,9 @@ class Session:
         speech = getattr(self._agent, "speech", None)
         whole = speech is not None and speech() is not None  # the sentence that began the task, now complete
         if self._arbiter.signal(new_instruction(instruction)):
-            self._confirmations.withdraw()
+            goes_on = getattr(self._agent, "goes_on", None)
+            if goes_on is None or self._confirmations.waiting or not goes_on():
+                self._confirmations.withdraw()
             self._authorize.outcome = self._outcome(command.text)
             self._authorize.save = TextEditSave.requested(self._mode, command.text)
             if whole:

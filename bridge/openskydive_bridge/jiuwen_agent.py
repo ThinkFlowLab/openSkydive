@@ -28,8 +28,10 @@ import logging
 from typing import Any
 
 from .agent_choice import AGENT_VARIABLE, CHOICE, CLASSIC, DEFAULT_CHOICES, chosen  # noqa: F401 - used by __main__ and tests
-from .early_speech import NOT_YET, NUMBER_NOT_YET, PLANNED_BEFORE, SpokenSoFar, early_start, enters_number, is_final
+from .early_speech import (FINISHED, NOT_YET, NUMBER_NOT_YET, PLANNED_BEFORE, SpokenSoFar, early_start, enters_number,
+                           is_final)
 from .model_config import from_env
+from .opening import Opening, OpeningClient
 from .voice_screen import LatestPicture
 from . import driver_patches, live_brain
 from .confirmation import STEERED_NOTE
@@ -115,12 +117,18 @@ class JiuwenAgent(RealAgent):
         self._steering = Steering()
         self._early_start = early_start(env)
         self._speech: SpokenSoFar | None = None  # the sentence that started this run, until the person has finished
+        self._opening = Opening(lambda: self.speech() is not None)
         self.pictures = LatestPicture()  # the newest picture its model was given: what cloud voice may be shown
 
     def expect_more(self, words: str | None) -> None:
         """The next run starts on these first words of a sentence; ``hear`` adds to them and ``steer`` closes it. None: its
         request is whole."""
         self._speech = SpokenSoFar(words) if self._early_start and words is not None else None
+
+    def look_first(self, app: str | None) -> None:
+        """The next run, which ``expect_more`` announced, reads this app and hears more words before it asks a model."""
+        if self._early_start:
+            self._opening.look_first(app)
 
     def hear(self, words: str) -> None:
         if self._speech is not None:
@@ -133,11 +141,12 @@ class JiuwenAgent(RealAgent):
     def steer(self, text: str) -> bool:
         """A new instruction for the run going on: read at its next model call. False when none is going."""
         speech = self.speech()
+        adds = speech is not None and speech.only_adds(text)  # the step under way goes on: nothing said speaks against it
         if speech is not None and self._steering.live and speech.finish(text):
             self._run_log.mark("speech_finished", text_len=len(text))
             return True  # the listener has it: the model reads it as that call's result
-        taken = self._steering.push(text)
-        if taken:
+        taken = self._steering.push(FINISHED.format(words=text) if adds else text, halts=not adds)
+        if taken and not adds:
             self._run_log.mark("steered", text_len=len(text))
             revoke = self._part("revoke_all", None)
             if revoke is not None:  # repeated clicking agreed to before ends now, not at the loop's next check
@@ -145,7 +154,11 @@ class JiuwenAgent(RealAgent):
         return taken
 
     def steered(self) -> bool:
-        return self._steering.pending()
+        return self._steering.halting()
+
+    def goes_on(self) -> bool:
+        """The words just taken only end the sentence that began the run: the step under way is not stopped for them."""
+        return self._steering.pending() and not self._steering.halting()
 
     def holds(self) -> int:
         return self._part("holds", 0)
@@ -207,6 +220,7 @@ class JiuwenAgent(RealAgent):
         finally:
             self._runs -= 1
             self._speech = None
+            self._opening.over()
             self._task_going = False
             self._steering.ended()  # before clearing up: words sent from here on are not taken, and given back
             self._steering.on_read = lambda: None
@@ -224,6 +238,18 @@ class JiuwenAgent(RealAgent):
         self.ledger.given_plan(outcome.app, outcome.text)  # its report ends with the app's tree, read after its last step
         self._run_log.mark("plan", before=outcome.before, steps=outcome.records, complete=outcome.complete,
                            finished=outcome.finished, refused=outcome.refused, cut=outcome.cut)
+
+    def _given(self, code: str, text: str) -> None:
+        session = self.ledger.session
+
+        def shown() -> None:
+            """The model gets the opening's read with the call that is made now: that call may use its numbers."""
+            if self.ledger.session == session:
+                self.ledger.given(code, text)
+                self.ledger.plan()
+
+        if not self._opening.keeps(code, shown):
+            super()._given(code, text)
 
     def _record_local(self, tool: str, record: dict) -> None:
         self._run_log.mark(tool, **record)
@@ -246,6 +272,8 @@ class JiuwenAgent(RealAgent):
         self._brain = brain if isinstance(brain, live_brain.LiveBrain) else None
         if isinstance(brain, live_brain.LiveBrain):
             brain.mark = lambda event, **fields: self._run_log.mark(event, **fields)  # this run's log, when it runs
+        elif self._early_start:
+            model._client = OpeningClient(model._client, self._opening)
         config = self._config()
         toolkit = ComputerUseToolkit(config, on_event=lambda kind, data: self._on_event(kind, data))
         plain_call = toolkit.call  # run_plan's steps: its own reads already handle an app that restarted
@@ -315,11 +343,16 @@ class JiuwenAgent(RealAgent):
             saw(text)
 
     def _waits(self, risky: bool, title: str, code: str) -> str | None:
-        """Why a step does not run while the person still speaks, if it is one that waits for the whole sentence."""
+        """Why a step planned on part of a sentence does not run yet, if it is one that waits for the whole."""
         if self._speech is not None and self._speech.listened:
             return PLANNED_BEFORE
-        if self.speech() is None:
+        speaking = self.speech() is not None
+        if not speaking and not self._steering.pending():
             return None
+        note = self._waits_for_whole(risky, title, code)
+        return note if speaking or note is None else STEERED_NOTE
+
+    def _waits_for_whole(self, risky: bool, title: str, code: str) -> str | None:
         label = self._part("label_of", lambda code: "")(code)
         if risky or self._part("asks", lambda title, code: False)(title, code) or is_final(title, code, label):
             return NOT_YET
@@ -349,6 +382,8 @@ class JiuwenAgent(RealAgent):
                     (("repeat", repeat), ("preview", preview), ("screen_text", screen_text), ("target", target))
                     if value is not None}
         note = await self._authorize(title, code, **options)
+        if note is not None and self._steering.pending() and _no_or_none(note):
+            return STEERED_NOTE  # the end of the sentence withdrew its question
         # An instruction that came while the call was asked about is read before the call runs. A question it
         # withdrew answers no; the model is told why: a new instruction, not your no. Any other reason stands.
         return STEERED_NOTE if self.steered() and _no_or_none(note) else note

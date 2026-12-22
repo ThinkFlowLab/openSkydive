@@ -180,8 +180,8 @@ def test_which_steps_enter_a_number(title, code, enters):
 
 
 @pytest.mark.parametrize(("env", "on"), [
-    ({}, False), ({"OPENSKYDIVE_EARLY_START": "1"}, True), ({"OPENSKYDIVE_EARLY_START": "0"}, False),
-    ({"OPENSKYDIVE_EARLY_START": "1", "OPENSKYDIVE_BRAIN": "qwen-omni"}, False)])  # that brain has no listen tool
+    ({}, True), ({"OPENSKYDIVE_EARLY_START": "1"}, True), ({"OPENSKYDIVE_EARLY_START": "0"}, False),
+    ({"OPENSKYDIVE_BRAIN": "qwen-omni"}, False)])  # that brain has no listen tool
 def test_when_a_task_may_start_early(env, on):
     assert early_start(env) is on
 
@@ -190,3 +190,21 @@ async def test_a_listener_that_has_its_words_takes_no_more():
     speech = SpokenSoFar("Open Calculator and")
     await speech.more()
     assert speech.finish("Open Calculator, and add 5.") is False
+
+
+@pytest.mark.parametrize(("told", "whole", "adds"), [
+    ("IN THE MAIL WINDOW", "In the mail window, open the Newsletters label, then archive all the newsletters.", True),
+    ("OPEN CALCULATOR AND CALCULATE", "Open Calculator, and calculate 129312 plus 1231, no, 1232.", False),
+    ("OPEN CALCULATOR", "Open Calculator, no, Dictionary.", False),
+    ("DON'T OPEN", "Don't open Calculator.", True),
+    ("ARCHIVE THE NEWSLETTERS", "Archive the newsletters except Garden Notes", False),
+    ("打开计算器", "打开计算器，不，打开词典", False), ("打开计算器", "打开计算器，算了", False),
+    ("打开计算器", "打开计算器，算一加一", True), ("OPEN CALC", "Open Calculator and Notes.", True),
+    ("OPEN NEWSLETTERS", "Open Newsletters, don\u2019t.", False), ("OPEN MAIL", "Open Mail, hold on, the inbox.", False),
+    ("OPEN MAIL", "Open Mail, I meant Notes.", False), ("OPEN MAIL", "Open Mail, make that Notes.", False),
+    ("OPEN MAIL", "Open Mail, oh forget it.", False), ("OPEN MAIL BUT", "Open Mail, no, Notes.", False),
+    ("OFF NADIR MAIL", "Öffne die Mail, nein, den Kalender.", False), ("OPEN THE MALE", "Open the mail and read it.", False),
+    ("", "Open Mail.", False),
+])
+def test_the_rest_of_a_sentence_only_adds_unless_it_takes_something_back(told, whole, adds):
+    assert SpokenSoFar(told).only_adds(whole) is adds

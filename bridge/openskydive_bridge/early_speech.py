@@ -43,8 +43,8 @@ _RETURN = re.compile(r"(?:^|[+_\- ])(?:return|enter)$|^AXConfirm$", re.I)
 
 
 def early_start(env: Mapping[str, str]) -> bool:
-    """Whether a spoken task starts on its first words; off unless the variable says 1. A realtime brain cannot listen on."""
-    return (env.get(EARLY_VARIABLE) or "").strip() == "1" and not live_brain.chosen(env)
+    """Whether a spoken task starts on its first words; unless the variable says 0. A realtime brain cannot listen on."""
+    return (env.get(EARLY_VARIABLE) or "").strip() != "0" and not live_brain.chosen(env)
 
 
 def is_final(title: str, code: str, label: str) -> bool:
@@ -116,6 +116,18 @@ def _length(text: str) -> int:
     return len(_CJK.findall(text)) + len(_CJK.sub(" ", text).split())
 
 
+# What takes back, limits or changes what was said just before it, in the recognizer's two languages.
+_TAKES_BACK = re.compile(r"\b(?:no|nope|not|don'?t|wait|hold|actually|instead|rather|sorry|scratch|cancel|stop|never|nevermind|"
+                         r"forget|correction|change|mean|meant|make|keep|except|but|only|just|leave|without|skip|unless)\b"
+                         r"|[不别錯错改换換停等]|除了|算了|取消|还是|還是", re.I)
+_WORDS = re.compile(rf"{_CJK.pattern}|[^\W_]+(?:'[^\W_]+)*")
+
+
+def _words(text: str) -> list[str]:
+    """The words alone, each Chinese, Japanese or Korean character as one."""
+    return _WORDS.findall(text.casefold().replace("\u2019", "'"))
+
+
 class SpokenSoFar:
     """One sentence that started a task: words are added until ``finish`` closes it."""
 
@@ -139,6 +151,14 @@ class SpokenSoFar:
         self.words, self.open = words, False
         self._changed.set()
         return self._listeners > 0
+
+    def only_adds(self, words: str) -> bool:
+        """Whether the whole sentence goes on from the words the agent was told and takes none of them back. Not when it
+        was heard differently: another language, for one, whose words for "no" are not known here."""
+        told, whole = _words(self._told), _words(words)
+        same = bool(told) and whole[:len(told) - 1] == told[:-1] and " ".join(whole[len(told) - 1:]).startswith(told[-1])
+        rest = whole[len(told):]
+        return same and not any(_TAKES_BACK.search(between.join(rest)) for between in (" ", ""))  # "" for Chinese words
 
     def _wait_s(self) -> float | None:
         """How much longer the listener waits for more words; None: until some come."""

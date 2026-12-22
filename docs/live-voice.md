@@ -304,11 +304,13 @@ desktop agent still uses its own model and sharing settings.
   It uses `gpt-realtime-2.1` on OpenAI's Realtime WebSocket with `gpt-4o-mini-transcribe` (GPT-Live-1.2 itself is
   only on the WebRTC session API, refused on the WebSocket: the preview below). Speech goes up at 24 kHz, upsampled
   here from the 16 kHz sentence.
-- `OPENSKYDIVE_EARLY_START=1` starts a task on the first three words of a sentence, while you still speak (off by default,
-  v2 only, not with the Qwen brain). The agent gets your words as this computer's recognizer hears them. It takes steps
-  that can be corrected. A step that sends, submits, deletes, pays, presses Return or enters digits waits until you have
-  finished. So does any step that would open a question. If the ear decides that the sentence was no request, or voice
-  goes off before you have finished, the task ends. Speech too faint to start a task starts none early either.
+- A task starts on the first three words of a sentence, while you still speak (v2 only, not with the Qwen brain;
+  `OPENSKYDIVE_EARLY_START=0` turns it off). The agent gets your words as this computer's recognizer hears them. It takes
+  steps that can be corrected. A step that sends, submits, deletes, pays, presses Return or enters digits waits until you
+  have finished. So does any step that would open a question. The end of the sentence does not stop the step under way if
+  it only goes on from the words the agent already had. It does stop it when the words were heard differently, or when a
+  word such as "no", "keep" or "except" follows. If the ear decides that the sentence was no request, or voice goes off
+  before you have finished, the task ends. Speech too faint to start a task starts none early either.
 - OpenRouter (`voice_provider` `openrouter`): `OPENROUTER_API_KEY`, the same extra, model, rules and prices as GPT Realtime.
   OpenRouter relays the session (`/api/alpha/realtime`) and refuses to transcribe it, so each sentence also goes to its
   transcription endpoint with `gpt-4o-mini-transcribe`. Every sentence waits for that text at most 3 s after its reply ended;
