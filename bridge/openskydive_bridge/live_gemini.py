@@ -121,6 +121,7 @@ class Sentence:
     gave_up: bool = False  # its words did not come in time: late ones are dropped
     continue_after: bool = False  # the model is to say something after the tool result (``respond``)
     continuation: bool = False  # that reply: it has no words of its own
+    read_out: bool = False  # the reply to ``say``: its end comes even when the user speaks before it begins
     started: bool = False  # something of its reply came (audio, words, a call)
     call_ids: set[str] = field(default_factory=set)
     voiced: bool = False  # the server found speech in it (``ACTIVITY_START``)
@@ -157,6 +158,7 @@ class GeminiLive(TaskRules):
         self.speaking = self.has_audio = self.sent_frame = False
         self._told_progress = self._told_question = ""
         self._voiced = False  # the server found speech in the sentence being said
+        self._cut_read_out = False  # the user spoke before a ``say`` reply began: its end is still to come
         self._checks: set[asyncio.Task] = set()
 
     async def open(self, instructions: str, tools: tuple[dict, ...], on_event: OnEvent) -> None:
@@ -217,6 +219,9 @@ class GeminiLive(TaskRules):
         """One server message. Every reply ends with ``turnComplete``, a cut one too (``interrupted`` comes first)."""
         content = message.get("serverContent") or {}
         turn = self.pending[0] if self.pending else None
+        if (self._cut_read_out and turn is not None and not turn.started and not turn.words
+                and (content.get("interrupted") or content.get("turnComplete"))):
+            self._cut_read_out, turn = not content.get("turnComplete"), None  # the end of what was cut, not of this one
         if turn is not None and (message.get("toolCall") or content.get("modelTurn") or content.get("outputTranscription")
                                  or content.get("turnComplete") or content.get("interrupted")):
             turn.started = True
@@ -355,6 +360,7 @@ class GeminiLive(TaskRules):
             await self._ws.send(json.dumps(message))
 
     async def speech_start(self) -> None:
+        self._cut_read_out = bool(self.pending) and self.pending[-1].read_out and not self.pending[-1].started
         # A reply owed after ``respond`` that has not begun ends unanswered: the new activity's reply is not it.
         while self.pending and self.pending[-1].continuation and not self.pending[-1].started:
             stale = self.pending[-1]
@@ -471,6 +477,14 @@ class GeminiLive(TaskRules):
             turn.continue_after = True
         elif not self.speaking:
             self._expect_continuation()
+
+    async def say(self, text: str) -> None:
+        """A reply the model speaks to this computer's text, not to the user's words: it is played, and can call
+        nothing."""
+        self._expect_continuation()
+        self.pending[-1].read_out = True
+        for said in ({"activityStart": {}}, {"text": text}, {"activityEnd": {}}):
+            await self._send({"realtimeInput": said})
 
     def interrupt_playback(self) -> None:
         """Stop an audible reply at local speech onset, even if the new words stay on this machine: its late audio

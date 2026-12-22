@@ -778,6 +778,15 @@ export function stepLines(state: OverlayState): StepLine[] {
   return lines;
 }
 
+/** What the empty input says while Cloud voice is on or starting. */
+function cloudPlaceholder({ liveVoice, voiceSound }: OverlayState): string {
+  if (!liveVoice.listening)
+    return liveVoice.opening === "gpt-live" ? "Wait for GPT-Live to connect or type" : "Wait for the microphone or type";
+  if (liveVoice.provider === "gpt-live")
+    return liveVoice.connected ? "Talk to GPT-Live. Type to control the desktop." : "Wait for GPT-Live to connect";
+  return voiceSound ? "Speak or type. Speak over a reply to interrupt." : "Speak or type. Replies are muted.";
+}
+
 /** The whole task: the input on top, then the conversation so far, the steps and the answer. */
 class Panel {
   readonly node: HTMLElement;
@@ -788,6 +797,7 @@ class Panel {
   private readonly input: HTMLTextAreaElement;
   private readonly mic: HTMLButtonElement;
   private readonly badge = cloudBadge();
+  private readonly sound: HTMLButtonElement;
   private readonly historyButton: HTMLButtonElement;
   private readonly voiceButton: HTMLButtonElement;
   private readonly voiceDrawer: VoiceDrawer;
@@ -866,10 +876,13 @@ class Panel {
       return button;
     };
     this.historyButton = headButton({ label: "History", intent: { type: "toggleDrawer", drawer: "history" }, key: "history" });
+    this.sound = el("button", { type: "button", class: "btn icon sound", "data-part": "voice-sound" }, [icon("sound"), icon("muted")]);
+    this.sound.addEventListener("click", () => emit({ type: "toggleVoiceSound" }));
     const head = el("div", { class: "panel-head" }, [
       this.dot,
       this.status,
       this.badge,
+      this.sound,
       el("span", { class: "gap" }),
       this.historyButton,
       headButton({ label: "Settings", intent: { type: "openPane", pane: "models" }, key: "settings" }),
@@ -1061,6 +1074,11 @@ class Panel {
   /** Stays in sight whichever drawer is open: where speech goes, and one click to stop it. */
   private updateCloudStatus(state: OverlayState): void {
     updateBadge(this.badge, state);
+    const voiceSound = state.voiceSound ? "Mute spoken replies" : "Turn spoken replies on";
+    setAttr(this.sound, "aria-label", voiceSound);
+    setAttr(this.sound, "title", voiceSound);
+    setAttr(this.sound, "data-muted", String(!state.voiceSound));
+    setShown(this.sound, voiceActive(state));
     const line = cloudLine(state);
     setText(this.cloudNote, line);
     setAttr(this.cloudNote, "data-on", String(state.liveVoice.on));
@@ -1078,10 +1096,7 @@ class Panel {
     this.updateSteering(state);
     const cloud = blocksDictation(state.liveVoice);
     const voice = this.voice.available && !cloud;
-    const listening = state.liveVoice.provider !== "gpt-live" ? "Speak or type. Speak over a reply to interrupt."
-      : state.liveVoice.connected ? "Talk to GPT-Live. Type to control the desktop." : "Wait for GPT-Live to connect";
-    const waiting = state.liveVoice.opening === "gpt-live" ? "Wait for GPT-Live to connect or type" : "Wait for the microphone or type";
-    setAttr(this.input, "placeholder", cloud ? (state.liveVoice.listening ? listening : waiting) : placeholder(state, voice, this.dictates(state)));
+    setAttr(this.input, "placeholder", cloud ? cloudPlaceholder(state) : placeholder(state, voice, this.dictates(state)));
     const typing = takes || steers;
     if (this.input.disabled === typing) this.input.disabled = !typing;
     if (this.run.disabled === typing) this.run.disabled = !typing;
