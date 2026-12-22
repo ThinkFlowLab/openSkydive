@@ -351,3 +351,12 @@ def test_only_the_listing_s_app_lines_go_with_the_request():
     assert "'Calculator' 1 window(s)" in told and "(more apps not shown)" in told
     assert "Newsletters" not in told and "Tree" not in told
     assert with_apps("open Calculator", "Tree: full\n\t34 button Newsletters") == "open Calculator"
+
+
+@pytest.mark.parametrize("brain", ["qwen-omni", "gemini-live", "qwen4-local"])
+def test_a_live_brain_is_given_no_listing_or_first_look(brain):
+    """The live brains make their own first reads (live_brain.py): the bridge lists nothing for them, reads nothing
+    and opens nothing."""
+    from openskydive_bridge.jiuwen_agent import JiuwenAgent
+
+    assert not JiuwenAgent({"OPENSKYDIVE_BRAIN": brain})._gives_apps()

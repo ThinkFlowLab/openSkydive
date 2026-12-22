@@ -520,4 +520,7 @@ def test_the_ear_is_offered_the_fields_only_where_an_open_can_happen():
     assert not offered({}, "linux") and not offered({}, "win32")  # their drivers do not list closed apps this needs
     assert not offered({"OPENSKYDIVE_AGENT": "classic"}, "darwin")  # the classic agent never opens
     assert not offered({"OPENSKYDIVE_BRAIN": "qwen-omni"}, "darwin")  # nor the Qwen brain
+    # Nor the experimental brains: Gemini Live, whose one session is ear and brain, and the local brain.
+    assert not offered({"OPENSKYDIVE_BRAIN": "gemini-live"}, "darwin")
+    assert not offered({"OPENSKYDIVE_BRAIN": "qwen4-local"}, "darwin")
     assert not offered({"OPENSKYDIVE_AGENT": "nonsense"}, "darwin")  # a choice the bridge refuses
