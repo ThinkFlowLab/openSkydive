@@ -27,7 +27,7 @@ class WindowsRuntime(unittest.TestCase):
         self.assertRegex(PS1, r"Bundled\s*=\s*@\(\s*\"websockets\"")
 
     def test_the_build_checks_that_they_load_where_they_are_bundled(self) -> None:
-        self.assertRegex(CHECK, r"VOICE_MODULES\s*=\s*\(\"websockets\", \"sherpa_onnx\", \"numpy\"\)")
+        self.assertRegex(CHECK, r"VOICE_MODULES\s*=\s*\(\"websockets\", \"sherpa_onnx\", \"numpy\", \"certifi\"\)")
         self.assertIn('sys.platform in ("win32", "linux")', CHECK)
 
 

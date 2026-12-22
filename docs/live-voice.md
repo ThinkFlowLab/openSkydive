@@ -40,7 +40,7 @@ on Windows and Linux; on Linux it is newer and less tested (see [Cloud voice on 
    - For another ear, pass its variables the same way (`--env` once per variable).
    - From source, export the key before `scripts/start.sh`.
    - On Windows, set `GEMINI_API_KEY` as a user environment variable, then start openSkydive.
-   - On Linux, start it from a terminal with the key exported: `GEMINI_API_KEY=... openskydive`.
+   - On Linux, you can also start it from a terminal with the key set: `GEMINI_API_KEY=... openskydive`.
 3. Set the desktop task model in **Settings → Models**:
    - pick **OpenRouter** and enter `qwen/qwen4-35b-a3b` (Qwen qwen4-35b-a3b, what we tested) or `anthropic/claude-haiku-5.5`;
    - paste the OpenRouter key in **API key** and choose **Save**;
@@ -223,9 +223,10 @@ answers without a gap can still confuse playback.
 
 1. **Get the two local speech models.** Follow [Cloud voice: the two local speech models](#cloud-voice-the-two-local-speech-models).
    Without them, Cloud voice does not turn on.
-2. **Give the app the key of the ear you will use.** Cloud voice reads its key from the environment the app starts
-   in. Keys you save in **Settings → Models** are for the desktop task model: the voice ear gets one from there only
-   when it is the same provider (Gemini, OpenAI or OpenRouter).
+2. **Give the app the key of the ear you will use.** Pick the ear under **Voice** in the panel. For Gemini,
+   GPT Realtime and OpenRouter, paste the key there and click **Save key**. If the app finds a key in your environment,
+   login shell or keychain, click **Use this key**. When your desktop task model uses the same provider (Gemini, OpenAI
+   or OpenRouter), its key from **Settings → Models** works without that click.
 
    | Ear (the panel's list) | What it needs |
    |---|---|
@@ -237,7 +238,7 @@ answers without a gap can still confuse playback.
    On macOS, an app opened from the Dock or Finder does not see variables you set in a terminal. Start it with them,
    for example `open -n /Applications/openSkydive.app --env GEMINI_API_KEY="$GEMINI_API_KEY"`. From source,
    export the variable before `scripts/start.sh`. On Windows, set it as a user environment variable and start the
-   app again. On Linux, start the app from a terminal with the variable set: `GEMINI_API_KEY=... openskydive`.
+   app again. On Linux, you can also start the app from a terminal with the variable set: `GEMINI_API_KEY=... openskydive`.
 3. **Choose the desktop task model** in **Settings → Models**, as in the [quick start](../README.md#run-your-first-desktop-task).
    It is separate from the ear: the ear hears you, and the desktop task model does the work. Under
    **Desktop task model**, **Your model** (the default) uses the model you entered; **Qwen Omni (realtime)** is an
@@ -543,12 +544,12 @@ experimental; note what you see at each step, and the `RESULT` lines.
    `sudo apt install $(cat scripts/linux-packages.txt)` and
    `uv pip install --python bridge/.venv/bin/python -e "bridge[live,local-words]"`. Check:
    `ldconfig -p | grep -E 'libpulse-simple.so.0|libspeexdsp.so.1'` lists both.
-2. **Models.** Download the two local speech models
-   ([commands](#cloud-voice-the-two-local-speech-models)).
+2. **Models.** Open the panel, pick the ear under **Voice** and click **Download**. Expected: the line counts up to
+   100% (about 135 MB), then the list says "Speech models are on this computer".
 3. **Echo check, no key.** In a checkout, with speakers on at a normal level and the room quiet, run the two tests in
    [Linux echo check](#linux-echo-check). Expected: both pass. Then with headphones: the first must fail with "the
    microphone does not hear the speaker", which shows the test measures the room.
-4. **Start.** `GEMINI_API_KEY=... openskydive` (or the variables of another ear), set the desktop task model in
+4. **Start.** Paste the ear's key under **Voice** and click **Save key**, set the desktop task model in
    **Settings → Models**, open the panel with Ctrl+Shift+Space, choose **Act**, pick the ear and click
    **Cloud voice**. Expected: the switch turns orange after about a second. With a model or the key missing, it says
    which and stays off.

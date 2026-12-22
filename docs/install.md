@@ -88,5 +88,5 @@ sudo apt install $(cat scripts/linux-packages.txt)
 scripts/start.sh
 ```
 
-The window that opens asks only for a model key. The overlay, voice and Guide mode differ a little on Linux:
-see [openSkydive on Linux](linux.md).
+The window that opens asks for a model key and how you want to talk. The overlay, voice and Guide mode differ a
+little on Linux: see [openSkydive on Linux](linux.md).
