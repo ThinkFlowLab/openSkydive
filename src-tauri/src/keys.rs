@@ -1,6 +1,8 @@
 //! Where an API key comes from: the environment, then the login shell, then the system keychain.
 //! Keys are never written to a file of ours.
 
+use crate::providers::{self, PROVIDERS};
+
 pub const SERVICE: &str = "dev.thinkflowlab.openskydive";
 
 pub trait KeyVault: Send + Sync {
@@ -10,25 +12,12 @@ pub trait KeyVault: Send + Sync {
 
 /// The variable that holds each provider's key. Providers that run locally need none.
 pub fn key_variable(provider: &str) -> Option<&'static str> {
-    match provider {
-        "openrouter" => Some("OPENROUTER_API_KEY"),
-        "anthropic" => Some("ANTHROPIC_API_KEY"),
-        "openai" => Some("OPENAI_API_KEY"),
-        "google" => Some("GEMINI_API_KEY"),
-        "deepseek" => Some("DEEPSEEK_API_KEY"),
-        "custom" => Some("OPENSKYDIVE_API_KEY"),
-        _ => None,
-    }
+    providers::find(provider)?.key_variable.as_deref()
 }
 
-const KNOWN: [&str; 6] = [
-    "OPENROUTER_API_KEY",
-    "ANTHROPIC_API_KEY",
-    "OPENAI_API_KEY",
-    "GEMINI_API_KEY",
-    "DEEPSEEK_API_KEY",
-    "OPENSKYDIVE_API_KEY",
-];
+fn is_known(variable: &str) -> bool {
+    PROVIDERS.iter().any(|provider| provider.key_variable.as_deref() == Some(variable))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeySource {
@@ -54,7 +43,7 @@ pub fn find_key(variable: &str, shell: &dyn Fn(&str) -> Option<String>, vault: &
 }
 
 pub fn store_key(vault: &dyn KeyVault, variable: &str, key: &str) -> Result<(), String> {
-    if !KNOWN.contains(&variable) {
+    if !is_known(variable) {
         return Err(format!("{variable} is not a key openSkydive uses"));
     }
     let key = key.trim();
@@ -110,12 +99,32 @@ mod tests {
     }
 
     #[test]
-    fn deepseek_uses_its_own_keychain_entry() {
-        let variable = key_variable("deepseek").unwrap();
-        assert_eq!(variable, "DEEPSEEK_API_KEY");
+    fn each_provider_keeps_its_own_key() {
         let vault = MemoryVault::default();
-        store_key(&vault, variable, "placeholder").unwrap();
-        assert_eq!(find_key(variable, &none, &vault).as_deref(), Some("placeholder"));
+        let variables: Vec<_> = PROVIDERS.iter().filter_map(|provider| key_variable(&provider.id)).collect();
+        for variable in &variables {
+            store_key(&vault, variable, &format!("key for {variable}")).unwrap();
+        }
+        for variable in variables {
+            assert_eq!(find_key(variable, &none, &vault), Some(format!("key for {variable}")));
+        }
+    }
+
+    #[test]
+    fn each_provider_names_its_key_variable() {
+        let expected = [
+            ("openrouter", Some("OPENROUTER_API_KEY")),
+            ("anthropic", Some("ANTHROPIC_API_KEY")),
+            ("openai", Some("OPENAI_API_KEY")),
+            ("google", Some("GEMINI_API_KEY")),
+            ("deepseek", Some("DEEPSEEK_API_KEY")),
+            ("ollama", None),
+            ("lmstudio", None),
+            ("custom", Some("OPENSKYDIVE_API_KEY")),
+        ];
+        for (provider, variable) in expected {
+            assert_eq!(key_variable(provider), variable, "{provider}");
+        }
     }
 
     #[test]

@@ -1,6 +1,7 @@
 // The first-run window: one page per missing permission, one for the key, then how to start.
 // Pages that are already done are left out, and a permission page moves on by itself once
 // the permission is turned on in System Settings.
+import { PROVIDER_LIST } from "../core/providers";
 import { keysLabel, type Platform } from "../core/shortcuts";
 import type { KeyStatus } from "../settings/api";
 import { el } from "../ui/dom";
@@ -66,14 +67,12 @@ const PERMISSION_PAGES: Record<PermissionStep, { title: string; body: string; na
   },
 };
 
-const PROVIDERS: Record<string, { name: string; where: string }> = {
-  OPENROUTER_API_KEY: { name: "OpenRouter", where: "openrouter.ai/keys" },
-  ANTHROPIC_API_KEY: { name: "Anthropic", where: "console.anthropic.com" },
-  OPENAI_API_KEY: { name: "OpenAI", where: "platform.openai.com/api-keys" },
-  GEMINI_API_KEY: { name: "Google", where: "aistudio.google.com/apikey" },
-  DEEPSEEK_API_KEY: { name: "DeepSeek", where: "platform.deepseek.com/api_keys" },
-  OPENSKYDIVE_API_KEY: { name: "API", where: "your provider" },
-};
+/** Whose key goes into this variable and where to get one. */
+function keyOwner(variable: string): { name: string; where: string } {
+  const provider = PROVIDER_LIST.find((listed) => listed.keyVariable === variable);
+  if (provider === undefined || provider.keyPage === null) return { name: "API", where: "your provider" };
+  return { name: provider.name, where: provider.keyPage };
+}
 
 export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, timer: Timer = browserTimer): Promise<void> {
   const platform = api.platform();
@@ -157,7 +156,7 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
 
   function keyPage(): HTMLElement[] {
     const variable = key.variable ?? "";
-    const provider = PROVIDERS[variable] ?? { name: "API", where: "your provider" };
+    const provider = keyOwner(variable);
     const field = el("input", { type: "password", autocomplete: "off", spellcheck: "false", placeholder: `Paste your ${provider.name} key`, "aria-label": `${provider.name} key` });
     const save = button("Save key", "primary", () => void store());
     const error = el("p", { class: "alert", role: "alert" });

@@ -3,9 +3,11 @@
 Keys are never read here: settings name the variable that holds the key.
 """
 
+import json
 import re
 from dataclasses import dataclass, replace
-from typing import Mapping
+from pathlib import Path
+from typing import Mapping, TypedDict
 
 DEFAULT_PROVIDER = "openrouter"
 DEFAULT_MODEL = "anthropic/claude-haiku-5.5"
@@ -47,19 +49,24 @@ _CHECKS_THINKING_FROM = (5, 1)
 # cause if the API refuses a call.
 _CLAUDE_VERSION = re.compile(r"^claude-[a-z]+-(\d+)(?:-(\d{1,2}))?(?:$|[-@\[])")
 
+
+class _Listed(TypedDict):
+    id: str
+    name: str
+    address: str | None
+    keyVariable: str | None
+    keyPage: str | None
+
+
+# The one list of providers. The app's Rust core and its windows read the same file.
+_LISTED: list[_Listed] = json.loads(Path(__file__).with_name("providers.json").read_text(encoding="utf-8"))
 # provider -> (address, variable that holds its key or None when it needs none)
 _PROVIDERS: Mapping[str, tuple[str, str | None]] = {
-    "openrouter": ("https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"),
-    "openai": ("https://api.openai.com/v1", "OPENAI_API_KEY"),
-    "anthropic": ("https://api.anthropic.com", "ANTHROPIC_API_KEY"),
-    "google": ("https://generativelanguage.googleapis.com/v1beta/openai/", "GEMINI_API_KEY"),
-    "deepseek": ("https://api.deepseek.com", "DEEPSEEK_API_KEY"),
-    "ollama": ("http://localhost:11434/v1", None),
-    "lmstudio": ("http://localhost:1234/v1", None),
+    listed["id"]: (listed["address"], listed["keyVariable"]) for listed in _LISTED if listed["address"] is not None
 }
 CUSTOM = "custom"
 # Every variable that may hold a model key the bridge is given.
-KEY_VARIABLES = ("DASHSCOPE_API_KEY", *(key for _, key in _PROVIDERS.values() if key is not None), CUSTOM_KEY_VARIABLE)
+KEY_VARIABLES = ("DASHSCOPE_API_KEY", *(key for listed in _LISTED if (key := listed["keyVariable"]) is not None))
 
 
 class ConfigError(ValueError):
