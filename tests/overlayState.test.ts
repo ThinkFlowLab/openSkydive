@@ -950,6 +950,14 @@ describe("changing course while the task works", () => {
 
 describe("the request cloud voice queued", () => {
   const voiceOn: OverlayInput = { type: "live_voice", voice_provider: "qwen", on: true, connected: true, spent_usd: 0, reason: "" };
+
+  it("keeps why voice ended when the next bridge says that voice is off", () => {
+    const off = { type: "live_voice", on: false, connected: false, spent_usd: 0 } as const;
+    const lost = "Voice stopped with the agent. Turn Cloud voice on again.";
+    const ended = run([voiceOn, { ...off, reason: lost }]);
+    expect(reduce(ended, { ...off, reason: "" }).liveVoice.note).toBe(lost);
+    expect(reduce(reduce(ended, voiceOn), { ...off, reason: "" }).liveVoice.note).toBe("");
+  });
   it("is kept from voice_queue, dropped at count 0, and cleared when cloud voice turns off", () => {
     const on = run([voiceOn]);
     expect(on.voiceNext).toBeNull();

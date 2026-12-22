@@ -178,7 +178,19 @@ fn bridge_invocation(app: &AppHandle) -> Invocation {
 // ponytail: after a settings change during a task, the new bridge starts with the next command, not at the task's end
 fn start_bridge(app: &AppHandle) {
     let app = app.clone();
-    std::thread::spawn(move || app.state::<Core>().agent.start());
+    std::thread::spawn(move || {
+        let core = app.state::<Core>();
+        let settings = core.store.load();
+        core.agent.start(|invocation| has_its_key(&settings, invocation));
+    });
+}
+
+/// Whether the bridge gets the key its agent needs. One started without it would keep failing after the key can be
+/// read, such as once the keychain is unlocked.
+fn has_its_key(settings: &Settings, invocation: &Invocation) -> bool {
+    settings.brain()
+        || key_variable(&settings.model.provider)
+            .is_none_or(|needed| invocation.env.iter().any(|(name, _)| name == needed))
 }
 
 fn window(app: &AppHandle, label: &str) -> Option<WebviewWindow> {
@@ -1828,6 +1840,30 @@ mod tests {
         assert_eq!(background(&picked, false, true).as_deref(), Some("1"));
         assert_eq!(background(&picked, true, true).as_deref(), Some("0"));
         assert_eq!(background(&picked, false, false), None);
+    }
+
+    #[test]
+    fn a_bridge_is_started_early_only_with_the_key_its_agent_needs() {
+        use crate::settings::TaskModel;
+        let ready = |settings: &Settings, key: Option<&str>| {
+            let mut invocation = invocation_for(settings, std::path::Path::new("/bridge"), false, false);
+            invocation
+                .env
+                .extend(key.map(|name| (name.to_string(), "test-key".to_string())));
+            has_its_key(settings, &invocation)
+        };
+        let openrouter = Settings::default();
+        assert!(ready(&openrouter, Some("OPENROUTER_API_KEY")));
+        assert!(!ready(&openrouter, None));
+        assert!(!ready(&openrouter, Some("OPENAI_API_KEY")));
+        let local: Settings = serde_json::from_str(r#"{"model":{"provider":"ollama","model":"qwen"}}"#).unwrap();
+        assert!(ready(&local, None));
+        // The Qwen brain replaces the configured provider, and Settings accept it only with its own keys.
+        let brain = Settings {
+            task_model: TaskModel::QwenOmni,
+            ..Settings::default()
+        };
+        assert!(ready(&brain, None));
     }
 
     #[test]

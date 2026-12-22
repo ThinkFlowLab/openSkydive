@@ -684,10 +684,12 @@ function reduceLiveVoice(state: OverlayState, event: Extract<AgentEvent, { type:
   // A cold bridge announces "off" before it processes the queued request. It can still be cancelled.
   const { opening } = state.liveVoice;
   if (opening && !on && !event.reason) return state;
+  // A new bridge says "off" without a reason; why voice ended stays readable.
+  const note = on || state.liveVoice.on || event.reason ? event.reason : state.liveVoice.note;
   const provider = event.voice_provider ?? opening ?? (on && state.liveVoice.on ? state.liveVoice.provider : undefined);
   const liveVoice = {
     ...(provider ? { provider } : {}), on, listening: on && state.liveVoice.listening,
-    connected: on && event.connected, spentUsd: event.spent_usd, note: event.reason,
+    connected: on && event.connected, spentUsd: event.spent_usd, note,
   };
   return { ...state, micOn: on ? false : state.micOn, liveVoice, voiceNext: on ? state.voiceNext : null };
 }

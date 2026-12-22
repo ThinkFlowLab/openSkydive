@@ -58,7 +58,7 @@ impl Agent {
         }
         self.tracker.lock().unwrap().sent(line);
         let mut running = self.running.lock().unwrap();
-        if let Err(error) = self.ensure_running(&mut running) {
+        if let Err(error) = self.ensure_running(&mut running, &self.invocation) {
             return self.fail(&format!("Couldn't start the agent: {error}"));
         }
         if let Some(started) = running.as_mut() {
@@ -69,18 +69,32 @@ impl Agent {
         }
     }
 
-    /// Starts the bridge if none runs, so that it is ready before the first command. A failure is only logged: the
-    /// next command tries again and reports it.
-    pub fn start(&self) {
-        if let Err(error) = self.ensure_running(&mut self.running.lock().unwrap()) {
+    /// Starts the bridge if none runs and `ready` accepts how, so that it is up before the first command. A failure
+    /// is only logged: the next command tries again and reports it.
+    pub fn start(&self, ready: impl FnOnce(&Invocation) -> bool) {
+        // Finding the key may take seconds, so it is done before the lock that saving the settings waits for.
+        let generation = self.generation.load(Ordering::SeqCst);
+        let invocation = (self.invocation)();
+        if !ready(&invocation) {
+            return;
+        }
+        let mut running = self.running.lock().unwrap();
+        if self.generation.load(Ordering::SeqCst) != generation {
+            return; // started or replaced meanwhile: this invocation may have old settings
+        }
+        if let Err(error) = self.ensure_running(&mut running, || invocation) {
             eprintln!("openSkydive: couldn't start the agent early: {error}");
         }
     }
 
-    fn ensure_running(&self, running: &mut Option<Running>) -> std::io::Result<()> {
+    fn ensure_running(
+        &self,
+        running: &mut Option<Running>,
+        invocation: impl FnOnce() -> Invocation,
+    ) -> std::io::Result<()> {
         if !running.as_ref().is_some_and(|r| r.alive.load(Ordering::SeqCst)) {
             *running = None;
-            *running = Some(self.spawn()?);
+            *running = Some(self.spawn(&invocation())?);
         }
         Ok(())
     }
@@ -126,7 +140,7 @@ impl Agent {
         }
     }
 
-    fn spawn(&self) -> std::io::Result<Running> {
+    fn spawn(&self, invocation: &Invocation) -> std::io::Result<Running> {
         let alive = Arc::new(AtomicBool::new(true));
         let mine = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let current = self.generation.clone();
@@ -174,7 +188,7 @@ impl Agent {
                 hook();
             }
         };
-        let backend = ProcessBackend::spawn(&(self.invocation)(), on_line, on_exit)?;
+        let backend = ProcessBackend::spawn(invocation, on_line, on_exit)?;
         Ok(Running { backend, alive })
     }
 }
@@ -438,10 +452,10 @@ mod tests {
     #[test]
     fn a_bridge_started_early_takes_the_first_command() {
         let (agent, rx) = agent(ECHO);
-        agent.start();
+        agent.start(|_| true);
         let early = rx.recv_timeout(WAIT).unwrap();
         assert!(early.starts_with("pid "), "{early}");
-        agent.start();
+        agent.start(|_| true);
         agent.send(START);
         assert_eq!(rx.recv_timeout(WAIT).unwrap(), START, "a second bridge was started");
     }
@@ -463,7 +477,7 @@ mod tests {
             missing_once,
             Arc::new(move |line| tx.lock().unwrap().send(line).unwrap()),
         );
-        agent.start();
+        agent.start(|_| true);
         assert!(rx.try_recv().is_err());
         agent.send(START);
         assert!(rx.recv_timeout(WAIT).unwrap().starts_with("pid "));
@@ -473,10 +487,10 @@ mod tests {
     #[test]
     fn a_start_after_a_restart_runs_a_new_bridge_before_any_command() {
         let (agent, rx) = agent(ECHO);
-        agent.start();
+        agent.start(|_| true);
         let first = rx.recv_timeout(WAIT).unwrap();
         agent.restart();
-        agent.start();
+        agent.start(|_| true);
         let second = rx.recv_timeout(WAIT).unwrap();
         assert!(second.starts_with("pid ") && second != first, "{first} then {second}");
     }
@@ -488,10 +502,35 @@ mod tests {
         rx.recv_timeout(WAIT).unwrap();
         rx.recv_timeout(WAIT).unwrap();
         agent.restart();
-        agent.start();
+        agent.start(|_| true);
         let pause = r#"{"dir":"command","type":"pause","task":"t1"}"#;
         agent.send(pause);
         assert_eq!(rx.recv_timeout(WAIT).unwrap(), pause, "the running bridge was replaced");
+    }
+
+    #[test]
+    fn an_early_start_that_is_not_ready_leaves_the_start_to_the_first_command() {
+        let (agent, rx) = agent(ECHO);
+        agent.start(|_| false);
+        assert!(agent.running.lock().unwrap().is_none());
+        agent.send(START);
+        assert!(rx.recv_timeout(WAIT).unwrap().starts_with("pid "));
+        assert_eq!(rx.recv_timeout(WAIT).unwrap(), START);
+    }
+
+    #[test]
+    fn settings_saved_while_an_early_start_looks_up_the_key_neither_wait_nor_get_the_old_bridge() {
+        let (agent, _rx) = agent(ECHO);
+        agent.start(|_| {
+            // As save_settings does, on another thread: both take the lock on the running bridge.
+            agent.tell_if_running("{}");
+            agent.restart();
+            true
+        });
+        assert!(
+            agent.running.lock().unwrap().is_none(),
+            "a bridge with the old settings was started"
+        );
     }
 
     #[test]
