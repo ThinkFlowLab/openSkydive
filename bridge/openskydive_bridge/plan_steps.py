@@ -104,13 +104,6 @@ TOOL_DESCRIPTION = (
     "and reports which steps ran. The app keeps working in the background."
 )
 
-# computer_use code the repeat rule refuses (code_loop.clicks_repeatedly), as the prompt shows it: the same key
-# clicked twice, as when a keypad types 11. The rule is told before the first call rather than after a refused one.
-REPEAT_EXAMPLE = "app.element(14).click()\napp.element(14).click()"
-# What it may be written as instead, both of which the rule runs (tests/test_plan_steps.py). Not run_plan: a plan
-# of every key costs the model far more output to write (Mac 12-22: about 5300 output tokens a long task, not 3400).
-REPEAT_INSTEAD = ('app.type_text("11")', 'app.element(14).click()\napp.read(view="tree")\napp.element(14).click()')
-
 PROMPT_SECTION = f"""
 
 ## run_plan: several checked steps in one call
@@ -122,16 +115,6 @@ call per step or the same steps batched in one computer_use code block: run_plan
 a model turn. Where the tree does not show the targets (a page drawn in a canvas), place the steps with
 `at` and check them with `region_change`. Stop the plan where the screen will change in a way you cannot
 predict (a page loads, a menu or dialog opens, a list scrolls).
-
-computer_use code that clicks the same target twice, with nothing between the clicks that reads the app again, is
-not run, so a number with a repeated digit (11 on a keypad) cannot be typed as clicks in one computer_use call:
-
-```python
-{REPEAT_EXAMPLE}
-```
-
-Type such keys where the app takes them from the keyboard (`app.type_text("11")`), or read the app between the two
-clicks (`app.read(view="tree")`).
 
 - `app` is the exact selector you passed to computer.app(...); element numbers are that App's.
 - Each step: `kind` ({", ".join(KINDS)}), `title`, and its place: `element` with `label` (the words
