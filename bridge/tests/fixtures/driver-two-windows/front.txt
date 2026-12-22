@@ -1,0 +1,75 @@
+App: "Google Chrome for Testing".
+Window 1: "Mock Travel" (not expanded); window=1
+Image: windows 0, 2
+Image note (Window 0): Window state (independent samples during capture): onScreen=true; ownerForeground=true.
+Image note (Window 2): Window state (independent samples during capture): onScreen=true; ownerForeground=true.
+Tree: full
+Window 0: (current, reports input); window=0
+AX: collected; Image: collected.
+0 standard window www.google.com – Network error – Google Chrome for Testing, Document: https://www.google.com/, Actions: "AXRaise"
+	3 container
+		4 container
+			Toolbar: 5 toolbar (focusable)
+				6 button (disabled) Back, Value: ""
+				7 button (disabled) Forward, Value: ""
+				8 button Reload, Value: "", Activate: perform_action("AXPress"), Actions: "AXShowMenu"
+				9 container Actions: "AXShowMenu"
+					10 pop-up button Not Secure, Value: "", Actions: "AXShowMenu" | 11 text field (text-input) Address and search bar, Placeholder: Search Google or type a URL, Value: google.com, Actions: "AXPress", "AXShowMenu" | 12 button Bookmark this tab, Value: ""
+					13 container
+				14 button You, Has popup: true, Value: "", Activate: perform_action("AXPress"), Actions: "AXShowMenu"
+				15 pop-up button Chromium, Has popup: true, Value: "", Activate: perform_action("AXPress"), Actions: "AXShowMenu"
+			16 container
+		18 container Infobar Container
+			19 container Infobar
+				Region [left]: 20 container Position: left
+					21 text (focusable) "Chrome for Testing v148.0.7778.96 is only for automated testing. For regular browsing, use a standard version of Chrome that updates automatically.", Actions: "AXShowMenu"
+				23 link Download Chrome, Value: "", Actions: "AXShowMenu" [22 container Position: right]
+			24 container
+		17 container
+		Region: 25 tab group (focusable) Value: ""
+			26 container
+			27 container
+				28 (*) tab (selected) www.google.com – Network error, Actions: "AXShowMenu"
+					29 button Close, Value: ""
+				30 container
+			31 button New tab, Value: "", Actions: "AXShowMenu"
+			32 container
+		33 container
+	34 close button
+	35 full screen button Actions: "AXShowMenu", "AXZoomWindow" ("zoom the window")
+		Help: this button also has an action to zoom the window
+	36 minimise button
+	1 container www.google.com – Network error – Google Chrome for Testing, URL: https://www.google.com/
+	2 container Actions: "AXShowMenu"
+Native notes (original element references):
+	21 text: Selected text: ""
+Application menu:
+37 menu bar
+	38 menu bar item Apple
+	39 menu bar item Google Chrome for Testing
+	40 menu bar item File
+	41 menu bar item Edit
+	42 menu bar item View
+	43 menu bar item History
+	44 menu bar item Bookmarks
+	45 menu bar item Profiles
+	46 menu bar item Tab
+	47 menu bar item Window
+	48 menu bar item Help
+Menus unexpanded: 38–48 (0/1 children). To list commands, use app.read(view="tree", menu_path=[title]) with the displayed menu title.
+Interface source 2: "Window" (modal unknown, parent=0); window=2 (unclassified)
+AX: unavailable; Image: collected.
+tree: observation_incomplete: Accessibility root unavailable in this observation.
+window: observation_incomplete: Window 2: tree content was not included in this observation.
+Image 1.1
+Image: window 964x738 px
+Window references: 0, 2
+Displayed pixels from top-left (x right, y down). Coordinate target=computer.app('instance:00000000-0000-0000-0000-000000000000:18').
+Window 0 bounds (0, 0) to (899, 699).
+Window 2 bounds (10, 10) to (75, 29).
+Bounds can overlap and include transparent pixels.
+Image point for window=0: p = computer.app('instance:00000000-0000-0000-0000-000000000000:18').point((x, y), window=0)
+Image point for window=2: p = computer.app('instance:00000000-0000-0000-0000-000000000000:18').point((x, y), window=2)
+Preview this point: p.preview()
+App click: computer.app('instance:00000000-0000-0000-0000-000000000000:18').click(at=p)
+Global click: computer.click(target=p)

@@ -99,7 +99,9 @@ def _tool(name: str, description: str, properties: dict, required: list[str]) ->
 
 BRAIN_TOOLS: tuple[dict, ...] = (
     _tool("apps", "List the running apps and their windows, with the number to name each by.", {}, []),
-    _tool("look", "Read one app's window: its numbered elements and a picture.", {"app": _APP}, ["app"]),
+    _tool("look", "Read one app's window: its numbered elements and a picture.",
+          {"app": _APP, "window": {"type": "integer", "description": "Another window of the app, by the number a result "
+                                                                     "gives it. Later looks stay on it."}}, ["app"]),
     _tool("open", "Start an app that apps does not list because it is not running, by the name the system knows it "
           "by (Notepad, Calculator, File Explorer). Then call apps: the started app gets its number there.",
           {"app_name": {"type": "string", "description": "The app's name, such as Notepad."}, "title": _TITLE},
@@ -511,6 +513,30 @@ SETTLE = 0.5  # seconds an action is given to show on screen before the window i
 _WINDOW = re.compile(r"^Window (\d+)(?=[:,]|$)", re.M)
 
 
+# An app with several windows: the driver names those it does not show before the one it does (tests/fixtures/
+# driver-two-windows), so the first number in the text is not the picture's.
+_SHOWN = re.compile(r"^Image: [Ww]indows? (\d+)", re.M)
+_NOT_SHOWN = re.compile(r'^Window (\d+): ("(?:[^"\\]|\\.)*") \([^\n]*(?:not expanded|outside read scope)\)', re.M)
+OTHER_WINDOWS = ("This is window {shown} of the app. Its other windows: {others}. To work in one of them, call look with its "
+                 "window number: a click in this picture cannot reach it.")
+
+
+def _shown_window(text: str) -> int | None:
+    head = text[:4000]
+    shown = _SHOWN.search(head) or _WINDOW.search(_NOT_SHOWN.sub("", head))
+    return int(shown.group(1)) if shown else None
+
+
+def _other_windows(text: str) -> str:
+    """What to say of the windows a read names and does not show; empty when there are none."""
+    others = ", ".join(f"{n} {title[:80]}" for n, title in _NOT_SHOWN.findall(text[:4000]))
+    return "\n" + OTHER_WINDOWS.format(shown=_shown_window(text), others=others) if others else ""
+
+
+def _look(window: int | None) -> str:
+    return LOOK if window is None else f"app.read(view=\"both\", window={window}, full=True)"
+
+
 def _read(window: int = 0) -> str:
     return f"app.read(view=\"both\", window={window})"
 
@@ -562,7 +588,7 @@ def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = 
     title = str(args.get("title") or name).strip()[:120]
     if name == "look":
         return {"title": "Look at the window",
-                "code": head + LOOK}
+                "code": head + _look(args.get("window"))}
     if name == "wait":
         seconds = min(max(float(args.get("seconds") or 1), 0.5), 15.0)
         return {"title": "Wait for the app", "code": head + f"import time\ntime.sleep({seconds:g})\n" + _read(window)}
@@ -1034,6 +1060,7 @@ class LiveBrain:
         self._sizes: dict[int, tuple[int, int]] = {}  # app number -> its latest whole picture's size
         self._chinese = False  # whether the request is in Chinese: the brain's own titles follow it
         self._windows: dict[int, int] = {}  # app number -> the window number its latest read named
+        self._chosen: dict[int | None, int] = {}  # app number -> the window the model asked to look at
         self._acting: dict[str, int] = {}  # call id -> the app it acts on
         self._pictures = 0
         self._shown = 0
@@ -1572,10 +1599,19 @@ class LiveBrain:
         args = call["args"]
         if call["name"] == "click":
             args = _as_titled(args, self._trees.get(app, ""))
+        elif call["name"] == "look":
+            args = self._look_args(app, args)
         written = translate(call["name"], args, self._sizes.get(app), read=read, window=self._windows.get(app, 0))
         if self._unlisted and call["name"] == "open":  # it is the look at a running app too: the whole tree
             written["code"] = translate("look", call["args"], None)["code"]
         return in_language(written, self._chinese)
+
+    def _look_args(self, app: int | None, args: dict) -> dict:
+        """A look's arguments, at the window the model chose in this app before when it names none."""
+        window = args.get("window")
+        if isinstance(window, int) and not isinstance(window, bool) and window >= 0:
+            self._chosen[app] = window
+        return {**args, "window": self._chosen.get(app)}
 
     def _plainly(self, call: dict) -> dict:
         """In a scope, the call's code with the app's name, no import and no sleep: it lets nothing else through."""
@@ -1804,9 +1840,7 @@ class LiveBrain:
         name = self._names.get(call_id)
         if name == "apps":
             self._list(text)
-        window = _WINDOW.search(text[:400])
-        if app is not None and window and not text.lstrip().startswith("ComputerUseError"):
-            self._windows[app] = int(window.group(1))
+        self._note_window(name, app, text)
         quiet = call_id in self._quiet
         parent = self._parent.get(call_id)
         if parent is not None:  # one action of a steps call: the call is answered once, at its last action
@@ -1819,19 +1853,29 @@ class LiveBrain:
             self._answered.add(parent)
         elif call_id in self._own:  # no call of the model's to answer: said as the start's reads
             await self._wire.text((RENUMBERED + "\n" if call_id in self._renumbered else "")
-                                  + GIVEN[name].format(app=app) + "\n" + (slim(text) or "(no output)")
+                                  + GIVEN[name].format(app=app) + "\n" + (slim(text) or "(no output)") + _other_windows(text)
                                   + (self._no_list() if name == "apps" else ""))
         elif quiet and went_through(text) and not _TREE_WHOLE.search(text):
             # A whole tree (a driver session's first read) is given to the model, not kept from it: the agent's id
             # ledger counts it as given, and its numbers are the session's.
             await self._wire.output(call_id, GROUP_DONE)
         else:
-            await self._wire.output(call_id, self._app_number(name, app) + (slim(text) or "(no output)"))
+            await self._wire.output(call_id, self._app_number(name, app) + (slim(text) or "(no output)") + _other_windows(text))
         self._keep_tree(app, text)
         if not quiet:  # a quiet one's pictures (the driver's, after the action) are older than the group's last
             for b64 in pictures:
                 await self._picture(b64, app, whole=not _CROP.search(text))
         return app
+
+    def _note_window(self, name: str | None, app: int | None, text: str) -> None:
+        """Which of the app's windows the model sees from here on."""
+        if app is None:
+            return
+        failed, shown = text.lstrip().startswith("ComputerUseError"), _shown_window(text)
+        if failed and name == "look":
+            self._chosen.pop(app, None)  # it may have closed
+        elif shown is not None and not failed:
+            self._windows[app] = shown
 
     def _list(self, text: str) -> None:
         """The list of apps, or that a scope refused it: a call refused for a new instruction or a pause is neither."""

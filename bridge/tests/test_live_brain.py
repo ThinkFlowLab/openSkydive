@@ -3,6 +3,7 @@ import asyncio
 import base64
 import json
 import struct
+from pathlib import Path
 
 import pytest
 from openskydive_bridge.code_loop import clicks_repeatedly
@@ -1612,3 +1613,53 @@ def test_an_answer_may_repeat_the_request_s_numbers_that_the_display_shows_no_mo
     history = [SYSTEM, {"role": "user", "content": "ADD 1231 AND ONE HUNDRED TWENTY NINE THOUSAND THREE HUNDRED TWELVE"}]
     ask(b, history)
     assert ask(b, history + result("c1", "Window 0\nTree: full\n4 text \u200e130\u202f543")).text == answer
+
+
+FRONT, OTHER = ((Path(__file__).parent / "fixtures" / "driver-two-windows" / name).read_text(encoding="utf-8")
+                for name in ("front.txt", "other.txt"))  # one app's two windows, read on a Mac on 2026-12-22
+
+
+def two_windows(*replies):
+    """The brain after its look at an app with two windows, of which the driver shows window 0, and the history so far."""
+    b = gemini([[act(1, "look", app=1)], *replies])
+    history = [SYSTEM, {"role": "user", "content": "Find a train"}]
+    ask(b, history)
+    return b, history + result("c1", FRONT, png(1000, 1000))
+
+
+def test_a_point_goes_into_the_window_that_the_picture_shows():
+    """Live, 2026-12-22: the driver names the other window first, and clicks on one picture went into the other window."""
+    b, history = two_windows([act(2, "click", app=1, title="Click the page", at=[500, 500])])
+    code = ask(b, history).calls[0]["args"]["code"]
+    assert "window=0" in code and "window=1" not in code
+
+
+def test_the_model_is_told_of_the_other_window_and_stays_in_the_one_it_chooses():
+    b, history = two_windows([act(2, "look", app=1, window=1)],
+                             [act(3, "click", app=1, title="Click the page", at=[500, 500])], [act(4, "look", app=1)],
+                             [act(5, "look", app=1, window=0)])
+    chosen = ask(b, history).calls[0]["args"]["code"]
+    told = live_brain.OTHER_WINDOWS.format(shown=0, others='1 "Mock Travel"')
+    assert any(told in s[-1] for s in sent())
+    assert 'app.read(view="both", window=1, full=True)' in chosen
+    history += result("c2", OTHER, png(1000, 1000))
+    assert "window=1" in ask(b, history).calls[0]["args"]["code"]
+    history += result("c3", "Action [dispatched]\n" + OTHER, png(1000, 1000))
+    assert 'app.read(view="both", window=1, full=True)' in ask(b, history).calls[0]["args"]["code"]
+    history += result("c4", OTHER, png(1000, 1000))
+    assert 'app.read(view="both", window=0, full=True)' in ask(b, history).calls[0]["args"]["code"]
+
+
+def test_a_chosen_window_that_is_gone_is_chosen_no_more():
+    b, history = two_windows([act(2, "look", app=1, window=1)], [act(3, "look", app=1)])
+    ask(b, history)
+    history += result("c2", "ComputerUseError: window 1 is not in this app")
+    assert 'app.read(view="both", full=True)' in ask(b, history).calls[0]["args"]["code"]
+
+
+def test_an_app_with_one_window_gets_no_word_about_others():
+    b = gemini([[act(1, "look", app=1)], [act(2, "look", app=1)]])
+    history = [SYSTEM, {"role": "user", "content": "Read"}]
+    ask(b, history)
+    ask(b, history + result("c1", CALCULATOR, png(1000, 1000)))
+    assert not any("Other windows" in s[-1] for s in sent())
