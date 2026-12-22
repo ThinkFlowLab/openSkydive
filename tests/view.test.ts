@@ -2321,8 +2321,13 @@ describe("how a task ended", () => {
     expect(intents).toEqual([{ type: "open" }]);
   });
 
-  it("offers no follow-up to a task the person did not stop, whose words are not kept", () => {
-    show(state([...started, { type: "stopped", task: "t1" }]));
+  it("offers no follow-up where Private mode held the request back: no task ran", () => {
+    show({ ...state([...started, failed]), task: null });
+    expect([...pill().querySelectorAll("button")].map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["Retry", "Expand", "Dismiss"]);
+  });
+
+  it("offers no follow-up to another agent's stopped task, whose words are not kept", () => {
+    show(state([{ type: "ui/open" }, { type: "ui/submit", task: "t1", text: "Export the ledger", at: 0, fromAgent: true }, { type: "ui/stop" }]));
     expect([...pill().querySelectorAll("button")].map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["Dismiss"]);
   });
 

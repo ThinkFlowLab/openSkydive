@@ -246,6 +246,7 @@ describe("dictation through the bar", () => {
     bar.dispose();
     expect(sent).toMatchObject([
       { type: "start", task: "t1", text: "open the calculator" },
+      { type: "set_mode", mode: "act" },
       { type: "follow_up", task: "t1", text: "now multiply twelve by seven" },
     ]);
   });

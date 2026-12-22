@@ -160,6 +160,8 @@ export interface OverlayState {
   request: string;
   /** True when the request continues the previous task's conversation. */
   followUp: boolean;
+  /** Another agent asked for the task (`run_task` or `drive`): its words stay out of the person's next task. */
+  fromAgent: boolean;
   /** The last new instruction typed while this task runs, and those the agent took, in order. */
   steering: Steering | null;
   instructions: Steering[];
@@ -244,7 +246,7 @@ export const LIVE_VOICE_OFF: LiveVoice = { listening: false, on: false, connecte
 export type UiAction =
   | { type: "ui/open" }
   | { type: "ui/close" }
-  | { type: "ui/submit"; task: string; text: string; at: number }
+  | { type: "ui/submit"; task: string; text: string; at: number; fromAgent?: boolean }
   /** A new instruction for the task that runs, typed while it works. */
   | { type: "ui/steer"; text: string }
   | { type: "ui/stop" }
@@ -293,6 +295,7 @@ export function initialState(preferences: Preferences = {}): OverlayState {
     task: null,
     request: "",
     followUp: false,
+    fromAgent: false,
     steering: null,
     instructions: [],
     draft: "",
@@ -349,15 +352,14 @@ const toIdle = (state: OverlayState): OverlayState => ({
 export const STOPPED = "Stopped";
 
 /**
- * A running task that was stopped says so; anything else just closes. The task itself is over, but one the person
- * stopped can be followed up as a new task while the notice shows (`open`). Any other stop keeps nothing: it may be of
- * another agent's request that was refused, which must not reach the person's next task.
+ * A running task that was stopped says so; anything else just closes. The task itself is over, but the person's own can
+ * be followed up as a new task while the notice shows (`open`). Another agent's keeps nothing, whoever stopped it.
  */
-const stopped = (state: OverlayState, byPerson: boolean): OverlayState =>
+const stopped = (state: OverlayState): OverlayState =>
   isRunning(state.phase)
     ? {
         ...toIdle(state), phase: "stopped", message: STOPPED, view: "pill", fresh: true,
-        turns: byPerson ? [...state.turns, { request: adoptedRequest(state), summary: STOPPED }] : [],
+        turns: state.fromAgent ? [] : [...state.turns, { request: adoptedRequest(state), summary: STOPPED }],
       }
     : toIdle(state);
 
@@ -396,7 +398,6 @@ function submit(state: OverlayState, action: Extract<UiAction, { type: "ui/submi
   }
   // After a stop the task is gone but its turns are kept: the follow-up runs as a new task, so nothing the stopped one
   // still says can reach it.
-  const followUp = state.task !== null || state.turns.length > 0;
   const turns = state.task === null ? state.turns : [...state.turns, { request: adoptedRequest(state), summary: state.message }];
   return {
     ...toIdle(state),
@@ -406,7 +407,8 @@ function submit(state: OverlayState, action: Extract<UiAction, { type: "ui/submi
     phase: "thinking",
     task: state.task ?? action.task,
     request: text,
-    followUp,
+    followUp: turns.length > 0,
+    fromAgent: action.fromAgent === true || state.fromAgent,
     turns,
     startedAt: action.at,
     shared: sharing.kind === "app" ? sharing.app : null,
@@ -523,7 +525,7 @@ function open(state: OverlayState): OverlayState {
   if (state.hands !== null) return state;
   const opened = { view: "panel", focused: true, invited: true } as const;
   if (state.phase === "idle") return { ...state, ...opened, phase: "prompt" };
-  // A task the person stopped is over, but what was said stays: the next request follows it up. Closing the prompt forgets it.
+  // A stopped task is over, but what the person said stays: the next request follows it up. Closing the prompt forgets it.
   if (state.phase === "stopped") return { ...toIdle(state), ...opened, phase: "prompt", turns: state.turns };
   // Opened while the task runs, it is to watch or steer: dictation waits for an opening after the end.
   return { ...state, ...opened, invited: takesRequest(state.phase) };
@@ -563,7 +565,7 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
     case "ui/steer":
       return steer(state, action.text);
     case "ui/stop":
-      return stopped(state, true);
+      return stopped(state);
     case "ui/dismiss":
       return toIdle(state);
     case "ui/settle":
@@ -714,7 +716,7 @@ function reduceTaskEvent(
     case "failed":
       return unsent({ ...state, phase: "failed", fresh: true, message: event.reason, detail: event.detail, guide: null, confirm: null });
     case "stopped":
-      return stopped(state, false);
+      return stopped(state);
   }
 }
 

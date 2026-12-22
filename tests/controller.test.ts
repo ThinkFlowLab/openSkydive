@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseEvent, type AgentCommand, type AgentEvent } from "../src/core/protocol";
 import type { OverlayState, Sharing } from "../src/core/overlayState";
+import type { Intent } from "../src/core/intent";
+import { routeRemote } from "../src/core/remoteRouter";
 import type { AgentTransport, EventListener } from "../src/transport/transport";
 import { Controller, NOTICE_MS, VOICE_ALERT_MS } from "../src/ui/controller";
 
@@ -179,6 +181,23 @@ describe("Controller", () => {
       expect(JSON.stringify(next)).not.toContain("ledger");
     });
 
+    it.each(["run_task", "drive"] as const)("keeps another agent's stopped %s out of the person's next task", (type) => {
+      for (const intent of routeRemote({ type, text: "Export the ledger", mode: "act", request: "q1" }, remote.current)) remote.handle(intent);
+      for (const intent of routeRemote({ type: "stop" }, remote.current)) remote.handle(intent);
+      expect(last()).toMatchObject({ phase: "stopped", turns: [] });
+      remote.handle({ type: "open" });
+      remote.handle({ type: "submit", text: "Open my calendar" });
+      expect(transport.sent.at(-1)).toMatchObject({ type: "start", text: "Open my calendar" });
+      expect(JSON.stringify(transport.sent.at(-1))).not.toContain("ledger");
+    });
+
+    it("stays out of the task after next too, once the person followed it up", () => {
+      for (const intent of routeRemote({ type: "run_task", text: "Export the ledger", mode: "act", request: "q1" }, remote.current)) remote.handle(intent);
+      transport.deliver({ type: "done", task: last().task as string, summary: "ok", steps: 1 });
+      for (const intent of [{ type: "open" }, { type: "submit", text: "Mail it" }, { type: "stop" }, { type: "open" }] as Intent[]) remote.handle(intent);
+      expect(last()).toMatchObject({ phase: "prompt", turns: [] });
+    });
+
     it("is never named by the person's own start", () => {
       remote.handle({ type: "open" });
       remote.handle({ type: "submit", text: "Reply to Mara" });
@@ -298,12 +317,21 @@ describe("Controller", () => {
     expect(transport.sent.at(-2)).toEqual({ type: "set_mode", mode: "act" });
   });
 
-  it("sends no mode for a follow-up in the same mode", () => {
+  it("says the mode before every follow-up: a bridge restarted since would run it in Act", () => {
     start();
     transport.deliver({ type: "done", task: "t1", summary: "ok", steps: 1 });
     controller.handle({ type: "open" });
     controller.handle({ type: "submit", text: "Now email it" });
-    expect(transport.sent.map((c) => c.type)).toEqual(["start", "follow_up"]);
+    expect(transport.sent.map((c) => c.type)).toEqual(["start", "set_mode", "follow_up"]);
+  });
+
+  it("keeps Dry run for what follows a stopped dry run", () => {
+    controller.handle({ type: "setMode", mode: "dry" });
+    start();
+    controller.handle({ type: "stop" });
+    controller.handle({ type: "open" });
+    controller.handle({ type: "submit", text: "Try the File menu" });
+    expect(transport.sent.slice(-2)).toMatchObject([{ type: "set_mode", mode: "dry" }, { type: "follow_up", task: "t2" }]);
   });
 
   it("tells the agent what a stopped task was about when it is followed up", () => {
@@ -372,6 +400,7 @@ describe("Controller", () => {
     controller.handle({ type: "submit", text: "Now email it" });
     expect(transport.sent.map((c) => [c.type, "ui" in c ? c.ui : undefined])).toEqual([
       ["start", ["confirm_picture"]],
+      ["set_mode", undefined],
       ["follow_up", ["confirm_picture"]],
     ]);
   });

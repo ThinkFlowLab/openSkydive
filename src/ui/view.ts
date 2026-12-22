@@ -646,13 +646,16 @@ function phaseLine(state: OverlayState): PillLine {
     case "done":
       return { title: firstLine(state.message), meta: "", tag: "", buttons: [FOLLOW_UP, DISMISS] };
     case "failed":
-      return { title: firstLine(state.message), meta: state.detail, tag: "", buttons: [RETRY, FOLLOW_UP, DISMISS] };
+      return { title: firstLine(state.message), meta: state.detail, tag: "", buttons: failedButtons(state) };
     case "stopped":
       return { title: state.message, meta: "", tag: "", buttons: stoppedButtons(state) };
   }
 }
 
-/** Only a task the person stopped keeps its turns, so only that one can be followed up. */
+/** Private mode fails a request before any task starts: there is nothing to follow up. */
+const failedButtons = (state: OverlayState): ButtonSpec[] => [RETRY, state.task === null ? EXPAND : FOLLOW_UP, DISMISS];
+
+/** Another agent's stopped task keeps no turns, so only the person's own can be followed up. */
 const stoppedButtons = (state: OverlayState): ButtonSpec[] => (state.turns.length > 0 ? [FOLLOW_UP, DISMISS] : [DISMISS]);
 
 const ENDED: readonly Phase[] = ["done", "failed", "stopped"];
