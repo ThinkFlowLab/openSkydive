@@ -35,6 +35,8 @@ Each patch's note says what it does in full. In short:
   copy too.
 - `0007-list-installed-apps-by-their-localized-name.patch`: on macOS an app that is not running is listed and found
   by the name the user sees (计算器), not only by its English bundle name (Calculator), which stays an alias.
+- `0008-prestart-a-clean-worker-after-reset.patch`: with `COMPUTER_USE_PRESTART_WORKER=1` (the bridge sets it), a
+  reset starts the next clean worker and its native connection, so the next task's first call does not wait for them.
 
 ## Adding a patch
 
