@@ -39,12 +39,11 @@ function headline(state: OverlayState): string {
   }
 }
 
-/** The mascot style: Glide in a corner shows what the agent is doing. Clicking it opens the bar. */
+/** Glide in a corner shows by its pose how the task is going. Clicking it opens the bar. */
 export function createMascotView(root: HTMLElement, onClick: () => void): (state: OverlayState) => void {
   const picture = el("img", { alt: "", draggable: "false" });
   const button = el("button", { type: "button", class: "mascot" }, [picture]);
   button.addEventListener("click", onClick);
-  const bubble = el("div", { class: "glass bubble", "data-part": "bubble" });
   root.replaceChildren(button);
   let shown: Pose | undefined;
   let crashes = 0;
@@ -59,10 +58,5 @@ export function createMascotView(root: HTMLElement, onClick: () => void): (state
       picture.setAttribute("src", `/mascot/glide-${pose}.svg${replay}`);
     }
     button.setAttribute("aria-label", line === "" ? "openSkydive: ready. Click to open." : `openSkydive: ${line}`);
-    if (line === "" || state.phase === "prompt") bubble.remove();
-    else {
-      bubble.textContent = line;
-      root.prepend(bubble);
-    }
   };
 }

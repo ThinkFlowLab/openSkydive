@@ -80,13 +80,15 @@ Shortcuts → *Show shortcuts on buttons* hides the key caps.
 
 ## Appearance
 
-Settings → Appearance: **Top pill** (default), **Menu bar popover** (opens under the tray icon), or **Mascot**
-(Beebou sits in a corner and shows the work; the bar appears only when it needs you).
+Settings → Appearance has three choices, each independent of the others:
 
-While a task runs you see it one of two ways, in whichever of those places:
-
-- **Pill** (default): one steady line with the current step. It never changes width or jumps.
-- **Panel**: the whole task. Every step with a tick, the full answer, earlier turns, and a box to follow up.
+- **Show mascot** (on by default): Glide the owl sits in the bottom-right corner and shows by its pose how the task is
+  going. Click it to open the bar. While the agent clicks and types, clicks pass through it.
+- **Bar position**: **Top of screen** (default) or **Under the menu bar icon** (**By the tray icon** on Windows). On
+  Linux the bar opens at the top either way.
+- **While a task runs**: what the bar shows, from the next task you send:
+  - **Current step** (default), the pill: one steady line. It never changes width or jumps.
+  - **All steps**, the panel: every step with a tick, the full answer, earlier turns, and a box to follow up.
 
 <table>
   <tr>
@@ -100,7 +102,7 @@ While a task runs you see it one of two ways, in whichever of those places:
 </table>
 
 Press **⌥Space** to open the panel and type there, and again to go back to the pill. To start in the panel
-instead, choose it under "Open tasks as".
+instead, choose **All steps** under "While a task runs".
 
 The box grows with your request. **Enter** runs it and **Shift+Enter** starts a new line.
 

@@ -420,14 +420,13 @@ body {
   position: fixed;
   inset: 0;
   display: flex;
-  align-items: flex-end;
-  justify-content: flex-end;
-  gap: 6px;
 }
 .mascot {
-  width: 120px;
-  height: 120px;
-  padding: 0;
+  box-sizing: border-box;
+  width: 136px;
+  height: 136px;
+  /* Room for the whole shadow: the window cuts off what reaches past it. */
+  padding: 8px;
   border: 0;
   background: transparent;
   flex: none;
@@ -435,18 +434,8 @@ body {
 .mascot img {
   width: 100%;
   height: 100%;
-  filter: drop-shadow(0 8px 14px rgba(8, 10, 30, 0.35));
+  filter: drop-shadow(0 1px 2px rgba(8, 10, 30, 0.35));
   transition: transform 220ms ease;
-}
-.bubble {
-  max-width: 180px;
-  margin-bottom: 84px;
-  padding: 8px 12px;
-  border-radius: 14px;
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1.35;
-  background: rgba(18, 20, 30, 0.72);
 }
 
 /* ---- the settings window -------------------------------------------------- */
@@ -473,6 +462,15 @@ body {
 .field-row input[type="text"] { font: inherit; padding: 6px 9px; border: 1px solid #cfd3da; border-radius: 7px; background: #fff; }
 .field-row input[type="checkbox"], .field-row input[type="radio"] { justify-self: start; }
 .hint { font-size: 12px; color: #6b7080; }
+.segments { display: inline-flex; justify-self: start; border: 1px solid #cfd3da; border-radius: 7px; background: #fff; overflow: hidden; }
+.segments label { position: relative; }
+.segments label + label { border-left: 1px solid #cfd3da; }
+.segments input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; }
+.segments span { display: block; padding: 6px 12px; }
+.segments input:checked + span { background: #1f6feb; color: #fff; }
+@media (forced-colors: active) { .segments input:checked + span { background: Highlight; color: HighlightText; forced-color-adjust: none; } }
+.segments input:focus-visible + span { outline: 2px solid #1f6feb; outline-offset: -4px; }
+.segments input:checked:focus-visible + span { outline-color: #fff; }
 .pane .btn { color: #1c1e24; background: #fff; border-color: #cfd3da; margin-top: 16px; }
 .pane .btn.primary { background: #1f6feb; color: #fff; border-color: transparent; }
 .shortcut-row { grid-template-columns: 220px auto 1fr; }

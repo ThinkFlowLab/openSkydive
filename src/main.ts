@@ -43,12 +43,12 @@ async function startBar(): Promise<void> {
   const startInBackground = tauri ? (await tauriShell.invoke("take_start_in_background")) === true : false;
   const transport = tauri && params.get("fake") !== "1" ? new TauriTransport(tauriShell) : new FakeTransport();
   let appearance = settings?.appearance ?? "pill";
-  // The popover hangs from the tray icon; the other styles can be dragged.
+  // The popover hangs from the tray icon; a bar at the top can be dragged.
   const movable = (): boolean => appearance !== "popover";
   const markMovable = (): void => void (document.documentElement.dataset["movable"] = String(movable()));
   markMovable();
   const keys = await PanelKeys.load(await shortcutSource());
-  const sync = tauri ? createShellSync(tauriShell, () => ({ quiet: appearance === "mascot" })) : () => {};
+  const sync = tauri ? createShellSync(tauriShell) : () => {};
   let controller: Controller | null = null;
   const speech = await speechSourceFor(tauri ? ((await tauriShell.invoke("platform")) as string) : "", tauri ? tauriShell : null, navigator.language);
   let voice: VoiceLink | null = null;

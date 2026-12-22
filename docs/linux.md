@@ -24,8 +24,8 @@ What differs on Linux:
 
 - The overlay can appear in the agent's screenshots. Tauri can't hide a window from screen capture on Linux.
 - Voice works only where WebKitGTK, the Linux webview, has speech recognition. Without it, type the task.
-- The menu bar popover opens at the top of the screen, where the pill is. openSkydive can't tell where the tray
-  icon is, because Tauri reports no tray icon clicks on Linux. The tray menu works.
+- With the bar set to open by the tray icon, it opens at the top of the screen. openSkydive can't tell where the
+  tray icon is, because Tauri does not report its position on Linux. The tray menu works.
 - Guide mode places its rings on the whole X screen. With several monitors or display scaling, a ring can land
   off its target.
 

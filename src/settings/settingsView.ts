@@ -41,15 +41,14 @@ const ACTION_LABELS: Record<Action, string> = {
   settings: "Settings",
 };
 
-const VIEWS: [View, string, string][] = [
-  ["pill", "Pill", "One steady line while it works. Press the open shortcut, or Expand, to see everything."],
-  ["panel", "Panel", "The whole task: every step, the full answer and a box to follow up."],
+const VIEWS: [View, string][] = [
+  ["pill", "Current step"],
+  ["panel", "All steps"],
 ];
 
-const APPEARANCES: [Appearance, string, string][] = [
-  ["pill", "Top pill", "A glass pill at the top centre of the screen. The default."],
-  ["popover", "Menu bar popover", "Opens from the menu bar or tray icon, with a small companion while it works."],
-  ["mascot", "Mascot", "Beebou sits in a corner and shows what the agent is doing. Click it to open the bar."],
+const barPlaces = (platform: Platform): [Appearance, string][] => [
+  ["pill", "Top of screen"],
+  ["popover", platform === "mac" ? "Under the menu bar icon" : "By the tray icon"],
 ];
 
 const isPane = (pane: string): pane is Pane => PANES.some(([id]) => id === pane);
@@ -60,6 +59,21 @@ function field(label: string, control: HTMLElement, hint = ""): HTMLElement {
   const parts: (Node | string)[] = [el("span", { class: "label" }, [label]), control];
   if (hint !== "") parts.push(el("span", { class: "hint" }, [hint]));
   return el("label", { class: "field-row" }, parts);
+}
+
+/** One choice out of a few, side by side in one row. */
+function segments<T extends string>(name: string, label: string, options: [T, string][], chosen: T, pick: (value: T) => void, hint: string): HTMLElement {
+  const buttons = options.map(([value, text]) => {
+    const input = el("input", { type: "radio", name, value });
+    input.checked = value === chosen;
+    input.addEventListener("change", () => input.checked && pick(value));
+    return el("label", {}, [input, el("span", {}, [text])]);
+  });
+  return el("div", { class: "field-row" }, [
+    el("span", { class: "label" }, [label]),
+    el("div", { class: "segments", role: "radiogroup", "aria-label": label, "aria-describedby": `${name}-hint` }, buttons),
+    el("span", { class: "hint", id: `${name}-hint` }, [hint]),
+  ]);
 }
 
 /** The running version, and the newer release with its Download button when there is one. */
@@ -197,7 +211,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     }
   };
 
-  type Switch = "confirmRisky" | "confirmAll" | "pauseOnInput" | "backgroundInput" | "voiceApprovals" | "keepHistory" | "mcpEnabled" | "micOn" | "showShortcutHints" | "checkUpdates";
+  type Switch = "showMascot" | "confirmRisky" | "confirmAll" | "pauseOnInput" | "backgroundInput" | "voiceApprovals" | "keepHistory" | "mcpEnabled" | "micOn" | "showShortcutHints" | "checkUpdates";
   const toggle = (label: string, key: Switch, hint: string, where: HTMLElement) => {
     const input = el("input", { type: "checkbox" });
     input.checked = settings[key];
@@ -359,19 +373,14 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       into.append(el("h3", {}, ["Fast local model"]), localModelLine());
     },
     async appearance(into) {
-      for (const [value, label, hint] of APPEARANCES) {
-        const input = el("input", { type: "radio", name: "appearance", value });
-        input.checked = settings.appearance === value;
-        input.addEventListener("change", () => input.checked && void save({ ...settings, appearance: value }, into));
-        into.append(field(label, input, hint));
-      }
-      into.append(el("h3", {}, ["Open tasks as"]));
-      for (const [value, label, hint] of VIEWS) {
-        const input = el("input", { type: "radio", name: "defaultView", value });
-        input.checked = settings.defaultView === value;
-        input.addEventListener("change", () => input.checked && void save({ ...settings, defaultView: value }, into));
-        into.append(field(label, input, hint));
-      }
+      into.append(
+        toggle("Show mascot", "showMascot", "Glide sits in the corner and shows how the task is going. Click it to open the bar.", into),
+        segments("appearance", "Bar position", barPlaces(api.platform()), settings.appearance,
+          (appearance) => void save({ ...settings, appearance }, into), api.platform() === "linux" ? "On Linux the bar opens at the top of the screen either way." : "Where the bar opens."),
+        segments("defaultView", "While a task runs", VIEWS, settings.defaultView,
+          (defaultView) => void save({ ...settings, defaultView }, into),
+          "Applies to the next task you send. The open shortcut switches a running task to all steps."),
+      );
       const micLabel = "Microphone on when the bar opens";
       into.append(voice ? toggle(micLabel, "micOn", "You can always type instead.", into) : unavailableToggle(micLabel, voiceUnavailable));
       into.append(await startAtLoginRow(into));

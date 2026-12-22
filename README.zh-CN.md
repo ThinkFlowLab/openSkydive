@@ -227,7 +227,7 @@ OpenAI Skydive 的信息来自 OpenAI 的[使用条件说明](https://learn.chat
 - **[Private mode](docs/private-mode.md)。** 智能体只在你选择的一个应用里工作。openSkydive 会在每一步运行前检查它的代码。故意绕过检查的代码仍可能接触到其他应用。
 - **[任意模型](docs/models.md)。** OpenRouter、Anthropic、OpenAI、Google、DeepSeek、Ollama、LM Studio，或任何兼容 OpenAI 接口的服务器。
 - **[MCP 服务器](docs/mcp.md)。** Claude Code、Codex、Cursor 和其他 MCP 客户端可以发起任务，任务会显示在浮层里。
-- **[三种外观](docs/using.md#appearance)。** 屏幕顶部的胶囊条、菜单栏弹窗，或待在角落里的吉祥物 Beebou。
+- **[界面布局](docs/using.md#appearance)。** 操作条可以在屏幕顶部或菜单栏图标下方打开；吉祥物 Glide 默认待在角落里，可以关闭。
 - **本地历史记录。** 完成的任务列在你的电脑上，不含截图。面板里的 **History** 显示每个任务的完整内容，也可以把它的请求放回输入框里修改。
 - **[Windows 直接输入](docs/using.md#windows-direct-input-to-controls-preview)（预览）。** 智能体可以在被其他窗口挡住的受支持控件里点击和打字。
 

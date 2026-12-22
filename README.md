@@ -274,8 +274,8 @@ Details for OpenAI Skydive are from OpenAI's [access guide](https://learn.chatgp
 - **[Any model](docs/models.md).** OpenRouter, Anthropic, OpenAI, Google, DeepSeek, Ollama, LM Studio, or any
   OpenAI-compatible server.
 - **[MCP server](docs/mcp.md).** Claude Code, Codex, Cursor and other MCP clients can start tasks that show in the overlay.
-- **[Three looks](docs/using.md#appearance).** A pill at the top of the screen, a menu bar popover, or Beebou the mascot
-  in a corner.
+- **[Your layout](docs/using.md#appearance).** The bar opens at the top of the screen or under the menu bar icon, and
+  Glide the mascot sits in a corner until you turn it off.
 - **Local history.** Finished tasks are listed on your computer, with no screenshots. **History** in the panel shows
   each one in full and puts its request back in the box to edit.
 - **[Windows direct input](docs/using.md#windows-direct-input-to-controls-preview) (preview).** The agent can click and

@@ -27,8 +27,8 @@ use crate::history::{History, HistoryEntry};
 use crate::key_hold::{self, KeyLine};
 use crate::keys::{self, key_variable, KeyVault, SystemVault};
 use crate::layout::{
-    bar_origin, clamp_size, dragged, nearest_area, needs_move, popover_origin, spot_of, spot_origin, Area, Placement,
-    Spot,
+    bar_origin, clamp_size, corner_origin, dragged, mascot_shows, nearest_area, needs_move, popover_origin, spot_of,
+    spot_origin, Area, Placement, Spot,
 };
 use crate::login_env;
 use crate::login_item;
@@ -59,6 +59,8 @@ struct Core {
     agent_keys: AtomicBool,
     /// Whether an area agreement holds Esc as its stop key.
     hands_esc: AtomicBool,
+    /// The mascot is off the screen while an area agreement holds: it would count as over the area.
+    mascot_aside: AtomicBool,
     /// The area agreement, while the bar lets the agent's clicks through. Used on the main thread only.
     hands: Mutex<Hands>,
     store: FileStore,
@@ -558,7 +560,10 @@ impl hands::Host for HandsHost<'_> {
     // Linux the call has not been tried on a real window.
     fn click_through(&mut self, on: bool) -> Result<(), String> {
         let bar = window(self.0, BAR).ok_or("the bar window is missing")?;
-        bar.set_ignore_cursor_events(on).map_err(|e| e.to_string())
+        bar.set_ignore_cursor_events(on).map_err(|e| e.to_string())?;
+        self.0.state::<Core>().mascot_aside.store(on, Ordering::SeqCst);
+        place_mascot(self.0);
+        Ok(())
     }
 
     fn send(&mut self, line: &str) {
@@ -660,6 +665,7 @@ fn set_marks(app: AppHandle, core: tauri::State<'_, Core>, marks: Marks) {
     drop(held);
     if let Some(next) = change.ring {
         show_ring(&app, next);
+        let_agent_click_past_mascot(&app, next);
     }
     if let Some(wanted) = change.ink {
         if let Some(ink) = app.get_webview_window(INK) {
@@ -705,10 +711,7 @@ fn save_settings(app: AppHandle, core: tauri::State<'_, Core>, settings: Setting
         core.agent.restart();
         start_bridge(&app);
     }
-    if before.appearance != settings.appearance {
-        show_mascot(&app, settings.appearance == Appearance::Mascot);
-        place_again(&app);
-    }
+    apply_look(&app, &before, &settings);
     if before.mcp_enabled != settings.mcp_enabled {
         set_remote(&app, settings.mcp_enabled);
     }
@@ -1068,14 +1071,15 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
         .decorations(false)
         .always_on_top(true)
         .skip_taskbar(true)
-        .resizable(false)
+        // As for the bar: GTK keeps a window that is not resizable at least 200 pixels tall.
+        .resizable(cfg!(target_os = "linux"))
         .shadow(false)
         .focused(false)
         .visible_on_all_workspaces(true)
         // Kept out of screen captures, so the agent never sees the overlay in its screenshots.
         .content_protected(hidden_from_capture())
         .accept_first_mouse(true)
-        .inner_size(MASCOT_SIZE.0, MASCOT_SIZE.1)
+        .inner_size(MASCOT_PX, MASCOT_PX)
         .visible(false)
         .build()?;
     let ink = ink.as_ref().window();
@@ -1238,6 +1242,7 @@ fn follow_compositor(ink: &Window) {
         } else {
             let _ = ink.hide();
         }
+        place_mascot(ink.app_handle());
     });
 }
 
@@ -1307,22 +1312,52 @@ unsafe fn clip_view(view: *mut objc2::runtime::AnyObject) {
 #[cfg(not(target_os = "macos"))]
 fn round_corners(_window: &WebviewWindow) {}
 
-const MASCOT_SIZE: (f64, f64) = (240.0, 180.0);
-const MASCOT_MARGIN: f64 = 16.0;
+/// As `.mascot` in glass.css: the picture and its shadow, no larger, since the window takes clicks everywhere it covers.
+const MASCOT_PX: f64 = 136.0;
 
-/// Shows Beebou in the bottom-right corner of the screen, or hides it.
-fn show_mascot(app: &AppHandle, on: bool) {
+/// Moves the bar and shows or hides the mascot, each only when its own setting changed.
+fn apply_look(app: &AppHandle, before: &Settings, after: &Settings) {
+    let change = before.look_change(after);
+    if change.moves_bar {
+        place_again(app);
+    }
+    if change.mascot {
+        place_mascot(app);
+    }
+}
+
+/// Shows the mascot in the bottom-right corner of the screen, or hides it, as its switch and the desktop ask now.
+fn place_mascot(app: &AppHandle) {
     let Some(mascot) = window(app, MASCOT) else { return };
-    if !on {
+    let core = app.state::<Core>();
+    let can_draw = see_through(&mascot.as_ref().window());
+    if mascot_shows(core.store.load().show_mascot, can_draw, core.mascot_aside.load(Ordering::SeqCst)) {
+        if let Some((area, _)) = work_area(&mascot) {
+            let (x, y) = corner_origin(area, MASCOT_PX);
+            let _ = mascot.set_position(LogicalPosition::new(x, y));
+        }
+        let _ = mascot.show();
+        // Queued after the show, which Linux needs (tao#1409); asked here, a window just shown may still say hidden.
+        let ring = core.marks.lock().unwrap().ring;
+        let_clicks_past(&mascot, ring.agent_clicks());
+    } else {
         let _ = mascot.hide();
-        return;
     }
-    if let Some((area, _)) = work_area(&mascot) {
-        let x = area.x + area.w - MASCOT_SIZE.0 - MASCOT_MARGIN;
-        let y = area.y + area.h - MASCOT_SIZE.1 - MASCOT_MARGIN;
-        let _ = mascot.set_position(LogicalPosition::new(x, y));
+}
+
+/// The agent's clicks go through the mascot while it acts; yours land on it the rest of the time.
+fn let_agent_click_past_mascot(app: &AppHandle, ring: Ring) {
+    let Some(mascot) = window(app, MASCOT) else { return };
+    if mascot.is_visible().is_ok_and(|shown| shown) {
+        let_clicks_past(&mascot, ring.agent_clicks());
     }
-    let _ = mascot.show();
+}
+
+fn let_clicks_past(mascot: &WebviewWindow, on: bool) {
+    if let Err(error) = mascot.set_ignore_cursor_events(on) {
+        eprintln!("openSkydive: could not change whether the mascot takes clicks: {error}");
+    }
+    opaque_layer(&mascot.as_ref().window());
 }
 
 /// Where the tray icon is now, read from the system; none where it does not say (Linux).
@@ -1696,6 +1731,7 @@ pub fn run() {
                 escape_on: AtomicBool::new(false),
                 agent_keys: AtomicBool::new(false),
                 hands_esc: AtomicBool::new(false),
+                mascot_aside: AtomicBool::default(),
                 hands: Mutex::new(Hands::new()),
                 store,
                 start_in_background: AtomicBool::new(start_in_background),
@@ -1729,7 +1765,7 @@ pub fn run() {
             set_remote(&handle, settings.mcp_enabled);
             let watcher = handle.clone();
             std::thread::spawn(move || watch_updates(watcher, nudges));
-            show_mascot(&handle, settings.appearance == Appearance::Mascot);
+            place_mascot(&handle);
             start_bridge(&handle);
             if !demo_from_env() {
                 // The check starts the helper and may ask the login shell for the key: off the main thread.
