@@ -23,6 +23,7 @@ def run(coro):
     ("Write the title", 'computer.app(3).type_text("Return the book, then enter 5")'),
     ("Type the sum", 'app = computer.app("Calculator")\ntext = "129312+1231"\napp.type_text(text)'),
     ("Next field", 'computer.app(3).press_key("Tab")'),
+    ("Press the digits", 'app = computer.app(3)\nfor digit in "129":\n    app.press_key(digit)'),
 ])
 def test_any_step_that_can_be_corrected_runs_while_the_person_speaks(title, code):
     assert not is_final(title, code)
@@ -43,6 +44,10 @@ def test_any_step_that_can_be_corrected_runs_while_the_person_speaks(title, code
     ("Write the message", 'computer.app(3).type_text("hi\\r")'),
     ("Write the message", 'key = "Return"\ncomputer.app(3).press_key(key)'),
     ("Write the message", 'computer.app(3).element(4).perform_action("AXConfirm")'),
+    ("Write the message", 'press = computer.app(3).press_key\npress("Return")'),
+    ("Write the message", 'getattr(computer.app(3), "press_key")("Return")'),
+    ("Write the message", 'computer.app(3).type_text("hi" + chr(10))'),
+    ("Write the message", 'computer.app(3).type_text(f"hi{chr(10)}")'),
 ])
 def test_a_final_step_waits_until_the_person_has_finished(title, code):
     assert is_final(title, code)

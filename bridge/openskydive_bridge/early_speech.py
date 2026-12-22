@@ -16,16 +16,18 @@ from .gate import needs_confirmation
 EARLY_VARIABLE = "OPENSKYDIVE_EARLY_START"
 NEW_WORDS = 3  # this many new words are passed on at once,
 PAUSE_S = 0.6  # and fewer once the person has said nothing more for this long
-_HOW = ("Do the next useful step as soon as you can tell what it is; you can correct it when more words come. If "
-        "nothing useful can be done yet, call listen.")
-SPEAKING = "The person is still speaking. Their words so far: \"{words}\". " + _HOW
+SPEAKING = ("The person is still speaking. Their words so far: \"{words}\". If a useful step is clear by now and not done, "
+            "such as opening the app or page the request needs, do it now. Otherwise call listen.")
 FINISHED = "The person has finished speaking. The whole request: \"{words}\". Do all of it, then answer."
 NOT_YET = ("Not run: the person is still speaking, and a step that sends, submits, deletes, pays or presses Return "
            "waits until they finish. Do another useful step, or call listen.")
-STARTED = ("[STARTED EARLY] The person is still speaking, and these are only their first words. " + _HOW + " Do nothing "
-           "if they are not asking for something on this computer, or if they ask you not to do it. Never finish "
-           "before listen says that the person has finished.\n\n")
+STARTED = ("[STARTED EARLY] The person is still speaking, and you get their words as they come. If they ask you for "
+           "something that needs an app or a page, open it now, even though the sentence is cut off: that is all you "
+           "need to know for the first step. If their words say not to, tell of the past, or are meant for another "
+           "person, do nothing and call listen. For every later step, call listen until its words have come. Answer "
+           "only after listen says that they have finished.\n\n")
 _KEYS = ("press_key", "perform_action")
+_TYPES = (*_KEYS, "type_text")
 _CJK = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
 _RETURN = re.compile(r"(?:^|[+_\- ])(?:return|enter)$|^AXConfirm$", re.I)
 
@@ -46,6 +48,8 @@ def _presses_return(code: str) -> bool:
     except SyntaxError:
         return True
     everywhere = [node for node in nodes if isinstance(node, ast.Constant)]
+    if _hidden_typing(nodes):
+        return True
     for node in nodes:
         if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
             continue
@@ -57,6 +61,21 @@ def _presses_return(code: str) -> bool:
             return True
         if node.func.attr == "type_text" and any("\n" in text or "\r" in text for text in texts):
             return True
+    return False
+
+
+def _hidden_typing(nodes: list[ast.AST]) -> bool:
+    """Whether a typing method is reached or given its text in a way the code does not show."""
+    direct = {id(node.func) for node in nodes if isinstance(node, ast.Call)}
+    for node in nodes:
+        if isinstance(node, ast.Constant) and node.value in _TYPES:
+            return True
+        if isinstance(node, ast.Attribute) and node.attr in _TYPES and id(node) not in direct:
+            return True
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in _TYPES:
+            given = [*node.args, *(keyword.value for keyword in node.keywords)]
+            if any(isinstance(part, ast.Call) for value in given for part in ast.walk(value)):
+                return True
     return False
 
 
