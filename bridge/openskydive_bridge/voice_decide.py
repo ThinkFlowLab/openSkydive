@@ -53,6 +53,7 @@ def hold(text: str) -> bool:
 NO_CALL, NOT_GROUNDED, NO_CARD, CANNOT_RESUME, NOT_PAUSED, NO_TASK = (
     "no_call", "not_grounded", "no_card", "not_voice_paused", "not_paused", "no_task")
 OVER_PLAYBACK = "over_playback"  # begun while the app played audio: no answer, no approval
+QUIET = "quiet"  # too faint to grant anything (#294): a deny, a pause and a stop still work
 LOCAL_DIFFERS = "local_differs"  # this computer heard more, or a question: the cloud transcript does not cover it
 
 
@@ -68,6 +69,7 @@ class State:
     queued: bool = False  # a request waits to start
     over_playback: bool = False  # the sentence began while the app played audio: it may be the app's own echo
     overtaken: bool = False  # the user began another sentence before this one's reply: it may take it back
+    quiet: bool = False  # under 2 clear frames at the microphone (#294): it cannot allow a step or go on
     paused_at_start: bool | None = None  # it was paused when the sentence began (None: as now). An exit needs it:
     # a stop said while the task ran is a pause, though a hold word paused it before the ear's call came (review)
 
@@ -169,6 +171,8 @@ def decide(heard: Heard, state: State) -> tuple[str, str]:
             return (DEFAULT, NO_CARD) if state.running else (NOTHING, NO_CARD)
         if not meant or heard.answer not in ("allow", "deny"):
             return DEFAULT, unmeant
+        if heard.answer == "allow" and state.quiet:
+            return DEFAULT, QUIET
         return ANSWER, ""
     if kind == "resume":
         if state.over_playback:  # no decision over the app's own audio: say it after it ends
@@ -176,6 +180,8 @@ def decide(heard: Heard, state: State) -> tuple[str, str]:
         if state.other_paused:
             return DEFAULT, CANNOT_RESUME
         if state.voice_paused or state.hands_paused:
+            if meant and state.quiet:
+                return DEFAULT, QUIET
             return (RESUME, "") if meant else (DEFAULT, unmeant)
         if state.running:
             return (RELEASE, "") if meant else (DEFAULT, unmeant)

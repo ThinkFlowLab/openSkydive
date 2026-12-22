@@ -394,6 +394,10 @@ desktop agent still uses its own model and sharing settings.
   (speakers and Bluetooth play a little later than the app sends), and for everything else but a pause: said then, a
   new task, a change, "继续" or an exit does nothing, the task stays paused, and the bar asks you to say it again
   (the user's decision, 2026-12-22). A pause ("停") always pauses. Say the answer once it has stopped. An answer to "which one?" also needs more than one syllable.
+- **Faint speech grants nothing** (#294). If the whole sentence is very faint at the microphone, it cannot allow a
+  step, go on, start or change a task; a no, a pause and a stop still work. Voice does not identify speakers: a
+  louder bystander can still be heard. Turn off voice approvals in shared spaces to require a click. A late reply to
+  a sentence you spoke over, or a transcript cut off by a timeout, cannot allow a step either.
 - **Words never meet silence.** With no task running, a sentence the voice model made no call for, or could not
   place, and did not answer aloud, gets "没听清，请再说一遍" (*Didn't catch that request: say it again*) on the bar.
 - **Qwen acts first and says no confirmation.** For anything that operates the computer it calls start_task, steer,

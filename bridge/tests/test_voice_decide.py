@@ -164,3 +164,10 @@ def test_traditional_and_simplified_characters_are_the_same_words(evidence, tran
 def test_a_resume_heard_in_traditional_characters_goes_on():
     assert decide(said("resume", "繼續", evidence="继续"), VOICE_PAUSED)[0] == RESUME
     assert decide(said("resume", "繼續", evidence="继续", local="继续"), VOICE_PAUSED)[0] == RESUME
+
+
+def test_a_quiet_sentence_cannot_allow_or_go_on_but_can_deny():  # #294
+    quiet = State(running=True, card=True, voice_paused=True, quiet=True)
+    assert decide(said("answer", "确认", answer="allow"), quiet)[0] == DEFAULT
+    assert decide(said("answer", "不要", answer="deny"), quiet)[0] == ANSWER
+    assert decide(said("resume", "继续"), State(running=True, voice_paused=True, quiet=True))[0] == DEFAULT
