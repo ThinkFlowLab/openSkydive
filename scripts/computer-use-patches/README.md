@@ -31,6 +31,8 @@ Each patch's note says what it does in full. In short:
 - `0005-pass-the-desktops-application-directories.patch`: the MCP server gets the host's `XDG_DATA_HOME`,
   `XDG_DATA_DIRS`, `XDG_CONFIG_HOME`, `XDG_CONFIG_DIRS` and `XDG_CURRENT_DESKTOP`. Without them, it could not
   list or launch Linux apps found only through them, such as Ubuntu's snap Firefox and Flatpak apps.
+- `0006-list-installed-apps-by-their-localized-name.patch`: on macOS an app that is not running is listed and found
+  by the name the user sees (计算器), not only by its English bundle name (Calculator), which stays an alias.
 
 ## Adding a patch
 
