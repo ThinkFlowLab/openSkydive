@@ -62,7 +62,7 @@
     "keyPage": null,
     "keyOptional": false,
     "suggestedModel": "",
-    "exampleModel": "qwen3-vl",
+    "exampleModel": "qwen3.5:9b",
     "about": "No key needed. Start Ollama and load the model first."
   },
   {
