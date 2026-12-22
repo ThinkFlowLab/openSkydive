@@ -4,7 +4,8 @@
 import { DEMO_MODEL, isDemoModel } from "../core/modelRef";
 import { keysLabel, type Platform } from "../core/shortcuts";
 import { createModelPicker, isReady, whileLocked, type ModelChoice, type ModelPickerApi } from "../settings/modelPicker";
-import { el } from "../ui/dom";
+import { el, setShown, setText } from "../ui/dom";
+import { CLOUD_SOURCES, VoiceChecklist, type CloudSource, type VoiceSetupApi, type VoiceSource } from "../ui/voiceChecklist";
 
 export interface Permissions {
   accessibility: boolean;
@@ -24,6 +25,8 @@ export interface WelcomeApi extends ModelPickerApi {
   choice(): Promise<ModelChoice>;
   /** The keys that open the bar, such as "Alt+Space". */
   openShortcut(): Promise<string>;
+  /** Sets cloud voice up, or null where it does not run. */
+  voice: VoiceSetupApi | null;
   close(): void;
 }
 
@@ -50,7 +53,7 @@ export const STALE_MS = 15000;
 const HELPER = "Jiuwen CUA";
 
 export type PermissionStep = "accessibility" | "screen";
-type Step = PermissionStep | "model" | "ready";
+type Step = PermissionStep | "model" | "voice" | "ready";
 
 const PERMISSION_PAGES: Record<PermissionStep, { title: string; body: string; name: string }> = {
   accessibility: {
@@ -93,6 +96,7 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
           ...(granted.accessibility ? [] : ["accessibility" as const]),
           ...(granted.screen ? [] : ["screen" as const]),
           ...(modelReady ? [] : ["model" as const]),
+          ...voiceStep(api),
           "ready",
         ];
   let index = 0;
@@ -102,6 +106,8 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
     stopPolling();
     stopPolling = () => {};
     index = Math.min(index + 1, steps.length - 1);
+    // Demo has no cloud voice.
+    if (steps[index] === "voice" && isDemoModel(choice.model)) index++;
     render();
   };
 
@@ -199,14 +205,81 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
     ];
   }
 
+  const pages: Record<Step, () => HTMLElement[]> = {
+    accessibility: () => permissionPage("accessibility"),
+    screen: () => permissionPage("screen"),
+    model: modelPage,
+    voice: () => voicePage(api.voice as VoiceSetupApi, platform, next),
+    ready: readyPage,
+  };
+
   function render(): void {
     const step = steps[index] ?? "ready";
-    const body = step === "model" ? modelPage() : step === "ready" ? readyPage() : permissionPage(step);
-    root.replaceChildren(el("main", { class: "welcome" }, [progress(), ...body]));
+    root.replaceChildren(el("main", { class: "welcome" }, [progress(), ...pages[step]()]));
     root.querySelector<HTMLElement>("select")?.focus();
   }
 
   render();
+}
+
+const voiceStep = (api: WelcomeApi): Step[] => (api.voice === null ? [] : ["voice"]);
+
+const VOICES: CloudSource[] = [CLOUD_SOURCES.gemini, CLOUD_SOURCES.openai, CLOUD_SOURCES.qwen];
+
+function voiceOption(value: string, title: string, about: string): { box: HTMLInputElement; node: HTMLElement } {
+  const box = el("input", { type: "radio", name: "voice", value });
+  return { box, node: el("label", { class: "voice-option" }, [box, el("strong", {}, [title]), el("span", { class: "hint" }, [about])]) };
+}
+
+/** How the person talks. Picking cloud voice keeps the choice and turns nothing on. */
+function voicePage(api: VoiceSetupApi, platform: Platform, next: () => void): HTMLElement[] {
+  const where = platform === "mac" ? "Your speech becomes text on this Mac." : "The system's speech recognition may send your audio to its maker.";
+  const dictation = voiceOption("dictation", "Dictation", `${where} Free.`);
+  const cloud = voiceOption("cloud", "Cloud voice (preview)", "Change a task while it runs. The provider bills you.");
+  const list = el("select", { "aria-label": "Voice provider" }, VOICES.map(({ id, label }) => el("option", { value: id }, [label])));
+  const goes = el("p", { class: "hint" });
+  const error = el("p", { class: "alert", role: "alert" });
+  const save = button("Save and continue", "primary", () => void keep());
+  const checklist = new VoiceChecklist(api, () => void (save.disabled = checklist.ready !== true));
+  const details = el("div", { class: "voice-details" }, [list, goes, checklist.node]);
+  const picked = (): CloudSource => VOICES.find(({ id }) => id === list.value) as CloudSource;
+  function draw(): void {
+    setShown(details, cloud.box.checked);
+    setText(goes, `When you turn it on, your speech goes to ${picked().maker}.`);
+    checklist.show(cloud.box.checked ? picked() : null);
+  }
+  async function keep(): Promise<void> {
+    save.disabled = true;
+    error.textContent = "";
+    try {
+      await api.choose(cloud.box.checked ? (picked().id as VoiceSource) : "dictation");
+      next();
+    } catch (failure) {
+      save.disabled = false;
+      error.textContent = failure instanceof Error ? failure.message : String(failure);
+    }
+  }
+  let touched = false;
+  for (const node of [dictation.box, cloud.box, list]) {
+    node.addEventListener("change", () => {
+      touched = true;
+      draw();
+    });
+  }
+  dictation.box.checked = true;
+  draw();
+  void api.chosen().then((kept) => {
+    if (touched || kept === "dictation") return;
+    cloud.box.checked = true;
+    list.value = kept;
+    draw();
+  }, () => {}); // Unread, the page starts on dictation, where the person can pick.
+  return [
+    el("h1", {}, ["Choose how you talk"]),
+    el("p", {}, ["You can change this later under Voice in the bar."]),
+    dictation.node, cloud.node, details, error,
+    actions(save, button("Not now", "", next)),
+  ];
 }
 
 /** What a permission page shows when its switch may be on for another build of the helper. */

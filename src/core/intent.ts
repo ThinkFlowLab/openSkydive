@@ -10,6 +10,8 @@ export type PanelIntent =
   | { type: "typed"; text: string }
   /** Opens Voice or History inside the panel, or closes it. */
   | { type: "toggleDrawer"; drawer: Drawer }
+  /** The speaker button: whether Cloud voice may be heard. */
+  | { type: "toggleVoiceSound" }
   /** Puts a past request back in the box, to edit; it does not run. */
   | { type: "reuse"; text: string }
   /** Runs what a finished dry run planned, in Act mode. */

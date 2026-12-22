@@ -31,8 +31,12 @@ export interface ControllerDeps {
   openPane: (pane: Pane) => void;
   /** Tells the core the overlay did not take up another agent's waiting request, so that agent hears it now. */
   declineRemote?: (request: string) => void;
+  /** Keeps the speaker button's choice for the next start. */
+  saveVoiceSound?: (on: boolean) => void;
   preferences?: Preferences;
 }
+
+const soundField = (state: OverlayState): { voice_sound?: false } => (state.voiceSound ? {} : { voice_sound: false });
 
 /** Joins the three parts: intents and agent events go into the reducer; the result is drawn. */
 export class Controller {
@@ -127,6 +131,8 @@ export class Controller {
     switch (intent.type) {
       case "typed":
         return this.apply({ type: "ui/typed", text: intent.text });
+      case "toggleVoiceSound":
+        return this.toggleVoiceSound();
       case "toggleDrawer":
         return this.apply({ type: "ui/toggleDrawer", drawer: intent.drawer });
       case "reuse":
@@ -240,7 +246,16 @@ export class Controller {
       ...(pictures && screen === true ? { voice_screen: true } : {}),
       ...(pictures && screenIdle === true ? { voice_screen_idle: true } : {}),
       ...(isVoiceEar(provider) && this.state.voiceApprovals ? { voice_answers: true } : {}),
+      ...soundField(this.state),
     });
+  }
+
+  /** Works at any time, also while a task runs. A line to no bridge would start one, so it goes only while voice is on. */
+  private toggleVoiceSound(): void {
+    this.apply({ type: "ui/toggleVoiceSound" });
+    const { voiceSound, liveVoice } = this.state;
+    this.deps.saveVoiceSound?.(voiceSound);
+    if (liveVoice.on || liveVoice.opening) this.deps.transport.send({ type: "voice_sound", on: voiceSound });
   }
 
   /** A task asked for aloud: the same path as typed text, so the same mode, sharing and questions. */

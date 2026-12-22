@@ -1,6 +1,7 @@
 import type { View } from "../core/overlayState";
 import type { ModelRef } from "../core/modelRef";
 import type { Platform } from "../core/shortcuts";
+import type { VoiceSource } from "../ui/voiceChecklist";
 
 /** Where the bar opens: the top of the screen, or under the tray icon. */
 export type Appearance = "pill" | "popover";
@@ -26,6 +27,8 @@ export interface Settings {
   pauseOnInput: boolean;
   /** A spoken yes or no through Qwen cloud voice may answer the question on screen. On by default; can be turned off here. */
   voiceApprovals: boolean;
+  /** How the person talks. A provider here may use its key for voice; cloud voice still starts off. */
+  voiceSource: VoiceSource;
   /** Windows only. Send input directly to supported app controls. */
   backgroundInput: boolean;
   /** The agent sees and acts only in `privateApp`, and nothing is written to History. */

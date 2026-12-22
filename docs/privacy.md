@@ -45,6 +45,14 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   keychain is Keychain on macOS, Credential Manager on Windows and Secret Service on Linux, and the entries are
   under `dev.thinkflowlab.openskydive`. openSkydive can replace a saved key but never deletes one: remove it in the
   keychain itself.
+- **A Cloud voice key** goes to its provider only while Cloud voice is on. The app looks a provider's variables up in your
+  environment, login shell or keychain when **Voice** or the setup window's voice page shows that provider, and when it
+  starts the bridge with that voice saved. It hands them to the bridge after you click **Use this key**, **Save key** or,
+  in setup, **Save and continue**, except in Private mode. Your task model's key also works for the same company's voice.
+  The bridge sees every variable the app itself was started with, whatever you pick.
+- **The speech models for Cloud voice** are downloaded from `github.com` (which redirects to GitHub's file servers) when
+  you click **Download**, and at no other time. The request has no key and nothing about you or your tasks. The files are
+  kept in `~/.cache/openskydive/voice`.
 - **The setup check** (`--doctor`) sends nothing to a model unless you add `--ping`. It then sends the selected provider
   one short fixed request with your key ([setup check](setup-check.md)).
 - **Notes for one app** stay on your computer, in `app-notes.json`. An app's notes go to the model provider with a
@@ -241,6 +249,9 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
     `answer` tool, and the pictures below. The connection stays open while Cloud voice is on: with nothing said, the
     bridge tells it every 60 s that it is still wanted (the rules again; no audio, nothing the model answers), since
     Google closes one idle for 120 s, and replaces it after 50 minutes.
+  - *What Gemini says aloud:* while the panel's speaker button is on (its default), Google also gets the text of what
+    Gemini is to say: a finished task's result, and the question of a step that needs your OK, also with Approve
+    confirmations by voice off. Up to 600 characters each. They can name what is in your apps. Muted, neither is sent.
   - *Where:* GPT Realtime (`voice_provider` `openai`), OpenAI's Realtime API, over one WebSocket to `api.openai.com`
     (`/v1/realtime`), with your `OPENAI_API_KEY` in the Authorization header only, billed to that key. The model is
     `gpt-realtime-2.1` (GPT-Live-1.2 itself is offered only on the preview's WebRTC session API); OpenAI transcribes
@@ -260,7 +271,7 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
     ("停一下", "暂停", "wait") are recognised on your Mac and are not sent; "继续" and "cancel" are sent. When you start
     speaking is told on your Mac by the Silero VAD model (`silero_vad.onnx`), and short commands by a local speech
     model, both read from `~/.cache/openskydive/voice/` (or `OPENSKYDIVE_VAD_MODEL`, `OPENSKYDIVE_VOICE_MODEL`); the
-    bridge does not download them.
+    app downloads them only when you click **Download** (see [Model providers](#model-providers)).
   - *Pictures with a sentence while a task runs* (`voice_screen` on `set_live_voice`, Qwen, Gemini and GPT Realtime, off unless the
     overlay sends it): with each sentence that goes to the model, at most one picture: the newest picture the task's
     own model was given (a window the task may see, or a part of one), scaled down to fit 640x360 and sent as a JPEG

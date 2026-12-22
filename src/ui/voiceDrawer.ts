@@ -3,25 +3,9 @@ import { isRunning, type OverlayState } from "../core/overlayState";
 import type { VoiceProvider } from "../core/protocol";
 import { el, setAttr, setShown, setText } from "./dom";
 import { VOICE_UNAVAILABLE, type VoiceInfo } from "./voice";
+import { CLOUD_SOURCES, keptSource, reasonOf, VoiceChecklist, type CloudSource } from "./voiceChecklist";
 
 export const CLOUD_PRIVATE = "Cloud voice is off in Private mode";
-
-interface CloudSource {
-  id: VoiceProvider;
-  label: string;
-  note: string;
-  /** Who receives the speech. */
-  maker: string;
-  billing: string;
-}
-
-/** In the order the list shows them. */
-const CLOUD_SOURCES: Record<VoiceProvider, CloudSource> = {
-  gemini: { id: "gemini", label: "Gemini", note: "", maker: "Gemini", billing: "Billed to your Gemini key. Speak over a reply to interrupt." },
-  openai: { id: "openai", label: "GPT Realtime", note: "", maker: "OpenAI", billing: "Billed to your OpenAI key. Speak over a reply to interrupt." },
-  qwen: { id: "qwen", label: "Qwen", note: "Voice only", maker: "Qwen", billing: "Billed to your DashScope key. Speak over a reply to interrupt. Silent screen tasks are unavailable." },
-  "gpt-live": { id: "gpt-live", label: "GPT-Live-1.2", note: "Preview", maker: "OpenAI", billing: "Billed by time, up to 60 seconds per session. $0.05/min for audio or $0.07/min with video." },
-};
 
 /** Who receives the speech sent to a cloud provider. */
 export const makerOf = (id: VoiceProvider): string => CLOUD_SOURCES[id].maker;
@@ -77,6 +61,8 @@ export class VoiceDrawer {
   readonly node: HTMLElement;
   /** The cloud provider picked in the list; `null` is dictation. */
   private picked: CloudSource | null = null;
+  /** The person picked in the list, so the kept choice no longer decides what it shows. */
+  private touched = false;
   private last: OverlayState | null = null;
   private readonly sources = new Map<CloudSource | null, HTMLButtonElement>();
   private readonly isPrivate = el("p", { "data-part": "voice-private" }, [CLOUD_PRIVATE]);
@@ -96,6 +82,8 @@ export class VoiceDrawer {
   private readonly cloud = el("div", { class: "cloud-screen", "data-part": "cloud-screen" }, [
     this.heading, this.billing, this.preview, this.task.node, this.idle.node, this.consent.node,
   ]);
+  private readonly checklist: VoiceChecklist | null;
+  private readonly unsaved = el("p", { class: "voice-error", role: "alert", "data-part": "voice-unsaved" });
   private readonly toggle = el("button", { type: "button", class: "btn cloud-switch", "data-part": "cloud-switch" });
 
   constructor(
@@ -105,9 +93,11 @@ export class VoiceDrawer {
     const list = [this.source(null, "Dictation", ""), ...Object.values(CLOUD_SOURCES).map((source) => this.source(source, source.label, source.note))];
     this.consent.box.addEventListener("change", () => this.redraw());
     this.toggle.addEventListener("click", () => this.flip());
+    this.checklist = !voice.setup ? null : new VoiceChecklist(voice.setup, () => this.redraw());
+    if (this.checklist !== null) this.cloud.append(this.checklist.node);
     this.node = el("div", { class: "drawer voice", "data-part": "voice-drawer" }, [
       el("div", { class: "voice-sources", role: "group", "aria-label": "Voice source" }, list),
-      el("div", { class: "voice-about" }, [this.isPrivate, this.local, this.cloud, this.toggle]),
+      el("div", { class: "voice-about" }, [this.isPrivate, this.local, this.cloud, this.unsaved, this.toggle]),
     ]);
   }
 
@@ -118,10 +108,12 @@ export class VoiceDrawer {
 
   update(state: OverlayState): void {
     this.forgetEnded(state);
+    const before = this.last;
     this.last = state;
     setShown(this.node, state.drawer === "voice");
     setText(this.dictation, dictationNote(this.voice));
     this.follow(state);
+    this.noticeOpening(before, state);
     const shared = state.sharing.kind === "all";
     const active = voiceActive(state);
     const fixed = active || !shared || isRunning(state.phase);
@@ -137,6 +129,30 @@ export class VoiceDrawer {
     this.updateToggle(state, fixed, active);
   }
 
+  private noticeOpening(before: OverlayState | null, state: OverlayState): void {
+    if (state.drawer === "voice" && before?.drawer !== "voice") this.checkSetup();
+  }
+
+  /** Looks at the setup only for an open drawer: finding a key may ask the keychain. */
+  private checkSetup(): void {
+    this.checklist?.show(this.picked);
+    void this.voice.setup?.chosen().then((kept) => {
+      if (this.touched || kept === "dictation" || this.picked === CLOUD_SOURCES[kept]) return;
+      if (this.last !== null && voiceActive(this.last)) return;
+      this.pick(CLOUD_SOURCES[kept]);
+      this.redraw();
+    }, () => {}); // Unread, the list stays on dictation, where the person can pick.
+  }
+
+  /** Remembers a pick. A provider whose key is not in use yet is kept by the checklist, once the person says so. */
+  private async keep(source: CloudSource | null): Promise<void> {
+    const setup = this.voice.setup;
+    const kept = source === null ? "dictation" : keptSource(source);
+    if (!setup || kept === null) return;
+    if (source !== null && (await setup.key(kept)).state !== "ready") return;
+    if (this.picked === source) await setup.choose(kept);
+  }
+
   private choices(): Choice[] {
     return [this.task, this.idle, this.consent];
   }
@@ -146,8 +162,10 @@ export class VoiceDrawer {
       el("span", {}, [label]), el("span", { class: "voice-source-note" }, [note]),
     ]);
     button.addEventListener("click", () => {
+      this.touched = true;
       this.pick(source);
       this.redraw();
+      void this.keep(source).catch((error: unknown) => setText(this.unsaved, `Your choice was not saved: ${reasonOf(error)}`));
     });
     this.sources.set(source, button);
     return button;
@@ -156,7 +174,9 @@ export class VoiceDrawer {
   /** Consent is for one provider: another one asks again. */
   private pick(source: CloudSource | null): void {
     this.reset();
+    setText(this.unsaved, "");
     this.picked = source;
+    if (this.last?.drawer === "voice") this.checklist?.show(source);
   }
 
   /** Consent is for one session, also one that failed to start. */
@@ -182,11 +202,19 @@ export class VoiceDrawer {
     this.idle.say(hints.idle);
   }
 
+  /** Whether something the person has to do comes before the switch. The checklist shows unless all is there; never while
+   *  a task runs, whose own clicks could reach it. */
+  private unready(fixed: boolean): boolean {
+    const ready = this.checklist?.ready;
+    if (this.checklist !== null) setShown(this.checklist.node, !fixed && ready !== true);
+    return ready === false || (this.picked?.id === "gpt-live" && !this.consent.box.checked);
+  }
+
   private updateToggle(state: OverlayState, fixed: boolean, active: boolean): void {
-    const needsConsent = this.picked?.id === "gpt-live" && !this.consent.box.checked;
     setShown(this.toggle, this.picked !== null);
     // The person can always stop a session, even when the permissions have just been cleared.
-    this.toggle.disabled = !active && (fixed || needsConsent);
+    const unready = this.unready(fixed);
+    this.toggle.disabled = !active && (fixed || unready);
     setAttr(this.toggle, "aria-pressed", String(state.liveVoice.on));
     const on = state.liveVoice.on ? "Turn off cloud voice" : "Turn on cloud voice";
     setText(this.toggle, state.liveVoice.opening === undefined ? on : "Cancel");

@@ -43,9 +43,9 @@ def test_an_app_whose_pid_cannot_be_read_is_none_as_before(monkeypatch):
 @pytest.mark.skipif(foreground.sys.platform != "darwin", reason="Launch Services is macOS only")
 def test_the_real_front_app_reads_the_same_as_the_three_call_way():
     asn = foreground._lsappinfo("front").strip()
-    pid = foreground._PID.search(foreground._lsappinfo("info", "-only", "pid", asn))
-    bundle = foreground._BUNDLE_ID.search(foreground._lsappinfo("info", "-only", "bundleid", asn))
-    before = None if not pid or (bundle and bundle.group(1) == foreground.OWN_BUNDLE_ID) else int(pid.group(1))
+    pid = foreground._value(foreground._PID.search(foreground._lsappinfo("info", "-only", "pid", asn)))
+    bundle = foreground._value(foreground._BUNDLE_ID.search(foreground._lsappinfo("info", "-only", "bundleid", asn)))
+    before = None if not pid or bundle == foreground.OWN_BUNDLE_ID else int(pid)
     assert MacForeground().front() == before
 
 
@@ -261,3 +261,59 @@ def test_on_wayland_no_x_display_is_opened(monkeypatch):
     opened = []
     monkeypatch.setattr(x11, "Display", lambda *a: opened.append(a))
     assert x11.open_display() is None and opened == []
+
+
+# lsappinfo on macOS 27.0 (26A425) prints a record for -only queries, never "key"="value" lines.
+def _record_27(name: str, asn: str, bundle_id: str, path: str, pid: int | None) -> str:
+    quoted = lambda value: f'"{value}"' if value else "[ NULL ] "
+    pid_line = f"    pid = {pid} " if pid is not None else " "
+    return (f"{quoted(name)} {asn} (in front) \n    bundleID={quoted(bundle_id)}\n    bundle path={quoted(path)}\n"
+            f"    executable path=[ NULL ] \n{pid_line}!cgsConnection !signalled type=[ NULL ]  flavor=[ NULL ]  "
+            "Version=[ NULL ]  Arch=!!none \n")
+
+
+@pytest.mark.parametrize(("pid", "bundle_id"), [(64569, "com.apple.calculator"), (49021, "com.apple.systempreferences")])
+def test_the_front_app_is_read_from_the_macos_27_record(monkeypatch, pid, bundle_id):
+    answers = {("front",): "ASN:0x0-0xcbecbe:\n",
+               ("info", "-only", "pid", "-only", "bundleid", "ASN:0x0-0xcbecbe:"):
+                   _record_27("", "ASN:0x0-0xcbecbe:", bundle_id, "", pid)}
+    monkeypatch.setattr(foreground, "_lsappinfo", lambda *args: answers[args])
+    assert MacForeground().front() == pid
+
+
+def test_openskydives_own_bar_in_front_is_skipped_in_the_macos_27_record(monkeypatch):
+    answers = {("front",): "ASN:0x0-0x1b01b:\n",
+               ("info", "-only", "pid", "-only", "bundleid", "ASN:0x0-0x1b01b:"):
+                   _record_27("", "ASN:0x0-0x1b01b:", foreground.OWN_BUNDLE_ID, "", 5151)}
+    monkeypatch.setattr(foreground, "_lsappinfo", lambda *args: answers[args])
+    assert MacForeground().front() is None
+
+
+def test_a_macos_27_record_without_a_pid_is_none(monkeypatch):
+    answers = {("front",): "ASN:0x0-0xb96b96:\n",
+               ("info", "-only", "pid", "-only", "bundleid", "ASN:0x0-0xb96b96:"):
+                   _record_27("", "ASN:0x0-0xb96b96:", "", "", None)}
+    monkeypatch.setattr(foreground, "_lsappinfo", lambda *args: answers[args])
+    assert MacForeground().front() is None
+
+
+@pytest.mark.parametrize(("name", "path"), [("Calculator", "/System/Applications/Calculator.app"),
+                                            ("System Settings", "/System/Applications/System Settings.app")])
+def test_name_and_bundle_path_are_read_from_the_macos_27_record(monkeypatch, name, path):
+    asn = f'ASN:0x0-0xcbecbe-"{name}":'
+    answers = {("find", "pid=64569"): asn + "\n",
+               ("info", "-only", "name", asn): _record_27(name, "ASN:0x0-0xcbecbe:", "", "", None),
+               ("info", "-only", "bundlepath", asn): _record_27("", "ASN:0x0-0xcbecbe:", "", path, None)}
+    monkeypatch.setattr(foreground, "_lsappinfo", lambda *args: answers[args])
+    opened = []
+    monkeypatch.setattr(foreground.subprocess, "run",
+                        lambda command, **kwargs: opened.append((command, kwargs["capture_output"]))
+                        or foreground.subprocess.CompletedProcess(command, 0))
+    assert MacForeground().name(64569) == name
+    assert MacForeground().bring_back(64569) is True
+    assert opened == [(["/usr/bin/open", "-a", path], True)]  # open's output never reaches the bridge's stdout
+
+
+@pytest.mark.skipif(foreground.sys.platform != "darwin", reason="Launch Services is macOS only")
+def test_the_real_front_app_is_read_on_this_mac():
+    assert MacForeground().front() is not None

@@ -38,9 +38,10 @@ use crate::providers::{required_variable, ADDRESS_VARIABLE};
 use crate::remote::{self, BarInbox, RemoteAction, RemoteHub, Reply};
 use crate::ring::{self, Marks, Ring};
 use crate::running_apps;
-use crate::settings::{Appearance, FileStore, Settings, SettingsStore};
+use crate::settings::{Appearance, FileStore, Settings, SettingsStore, VoiceSource};
 use crate::shortcuts::{self, Platform};
 use crate::update::{self, CheckError, Curl, Os, Update, Version};
+use crate::voice_setup;
 
 const BAR: &str = "bar";
 const INK: &str = "ink";
@@ -178,6 +179,7 @@ fn bridge_invocation(app: &AppHandle) -> Invocation {
     }
     invocation.env.extend(settings.address_env(&login_env::lookup));
     invocation.env.extend(crate::brain::credentials(&settings, &login_env::lookup));
+    invocation.env.extend(voice_setup::credentials(&settings, &login_env::lookup, &SystemVault));
     invocation
 }
 
@@ -895,6 +897,49 @@ async fn brain_status() -> crate::brain::Status {
 fn store_key(app: AppHandle, core: tauri::State<'_, Core>, variable: String, key: String) -> Result<(), String> {
     keys::store_key(&SystemVault, &variable, &key)?;
     core.agent.restart();
+    start_bridge(&app);
+    Ok(())
+}
+
+/// Whether cloud voice can use this provider's key. Async, so a slow login shell never holds up the main thread.
+#[tauri::command]
+async fn voice_key(app: AppHandle, source: VoiceSource) -> voice_setup::VoiceKey {
+    let settings = app.state::<Core>().store.load();
+    voice_setup::key(source, &settings, &login_env::lookup, &SystemVault)
+}
+
+/// Keeps the voice the person picked, and with it the consent to use its key. Cloud voice stays off.
+#[tauri::command]
+fn choose_voice(app: AppHandle, core: tauri::State<'_, Core>, source: VoiceSource) -> Result<(), String> {
+    let settings = Settings { voice_source: source, ..core.store.load() };
+    save_settings(app, core, settings)
+}
+
+/// Which speech models are missing. It starts the bridge's Python, so it runs off the async threads.
+#[tauri::command]
+async fn voice_models(app: AppHandle) -> Result<voice_setup::Models, String> {
+    let dir = bridge_dir(app.path().resource_dir().ok());
+    tauri::async_runtime::spawn_blocking(move || voice_setup::models(&dir))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+/// Fetches the missing speech models, telling every window how far it is. The bridge looks for them once, when it
+/// starts, so it starts again after.
+#[tauri::command]
+async fn download_voice_models(app: AppHandle) -> Result<(), String> {
+    static ONE_AT_A_TIME: tauri::async_runtime::Mutex<()> = tauri::async_runtime::Mutex::const_new(());
+    let _busy = ONE_AT_A_TIME.try_lock().map_err(|_| "The speech models are already downloading.")?;
+    let dir = bridge_dir(app.path().resource_dir().ok());
+    let teller = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        voice_setup::download(&dir, |progress| {
+            let _ = teller.emit("voice-models", progress);
+        })
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+    app.state::<Core>().agent.restart();
     start_bridge(&app);
     Ok(())
 }
@@ -1905,6 +1950,10 @@ pub fn run() {
             key_status,
             brain_status,
             store_key,
+            voice_key,
+            choose_voice,
+            voice_models,
+            download_voice_models,
             open_settings,
             update_status,
             open_update,

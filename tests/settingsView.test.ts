@@ -16,6 +16,7 @@ const DEFAULTS: Settings = {
   confirmAll: false,
   pauseOnInput: true,
   voiceApprovals: true,
+  voiceSource: "dictation",
   backgroundInput: false,
   privateMode: false,
   privateApp: null,

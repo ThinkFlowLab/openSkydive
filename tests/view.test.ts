@@ -2678,3 +2678,31 @@ describe("the History drawer", () => {
     expect([button("History").disabled, button("Voice").disabled]).toEqual([true, true]);
   });
 });
+
+describe("the speaker button", () => {
+  const voiceOn: OverlayInput = { type: "live_voice", voice_provider: "gemini", on: true, connected: true, spent_usd: 0, reason: "" };
+  const button = (): HTMLButtonElement => root.querySelector<HTMLButtonElement>("[data-part=voice-sound]")!;
+
+  it("is there only while Cloud voice is on", () => {
+    show(state([{ type: "ui/open" }]));
+    expect(button().hidden).toBe(true);
+    show(state([{ type: "ui/open" }, voiceOn]));
+    expect(button().hidden).toBe(false);
+    show(state([{ type: "ui/open" }, { type: "ui/openingVoice", provider: "gemini" }]));
+    expect(button().hidden).toBe(false);
+  });
+
+  it("says what a click does, and that replies are muted", () => {
+    const on = state([{ type: "ui/open" }, voiceOn, { type: "voice_listening" }]);
+    show(on);
+    expect(button().getAttribute("aria-label")).toBe("Mute spoken replies");
+    expect(button().dataset["muted"]).toBe("false");
+    expect(root.querySelector<HTMLInputElement>("[data-part=input]")!.placeholder).toContain("Speak over a reply");
+    button().click();
+    expect(intents.at(-1)).toEqual({ type: "toggleVoiceSound" });
+    show(reduce(on, { type: "ui/toggleVoiceSound" }));
+    expect(button().getAttribute("aria-label")).toBe("Turn spoken replies on");
+    expect(button().dataset["muted"]).toBe("true");
+    expect(root.querySelector<HTMLInputElement>("[data-part=input]")!.placeholder).toBe("Speak or type. Replies are muted.");
+  });
+});

@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from openskydive_bridge.failure import is_payload_too_large, reason_for
+from openskydive_bridge.failure import is_context_full, is_payload_too_large, reason_for
 
 CREDITS = (
     "Error code: 402 - This request requires more credits, or fewer max_tokens. You requested up to 65536 "
@@ -143,3 +143,36 @@ def test_a_conversation_longer_than_the_model_window_says_so_and_what_to_do(mess
 def test_a_plain_bad_request_is_not_taken_for_a_full_context():
     assert reason_for(wrapped("Client error '400 Bad Request' for url 'https://openrouter.ai/api/v1/chat'")) == (
         "Client error '400 Bad Request' for url 'https://openrouter.ai/api/v1/chat'")
+
+
+@pytest.mark.parametrize(("message", "full"), [
+    ("prompt is too long: 210000 tokens > 200000 maximum", True),
+    ("Range of input length should be [1, 1000000]", True),
+    ("This endpoint's maximum context length is 131072 tokens. However, you requested about 140,429 tokens", True),
+    ("The input token count (1200000) exceeds the maximum number of tokens allowed (1048576).", True),
+    ("the request exceeds the available context size, try increasing it", True),
+    ("Prompt exceeds max length", True),
+    ("Your request exceeded model token limit: 131072", True),
+    ("This model's maximum prompt length is 131072 but the request contains 537812 tokens.", True),
+    ("prompt is too long (request_id: 5f0c1b2e-77aa-4c1d-a429-0011223344ff)", True),
+    ("tools.0.function.name exceeds max length 64", False),
+    ("max_tokens 9000 exceeds the maximum number of tokens allowed for output (8192)", False),
+    ("Input is too long for requested model.", True),
+    ("messages.3.content.0.tool_use.input exceeds maximum length", False),
+    ("tools.0.input_schema: input.name exceeds max length 64", False),
+    ("Invalid parameter: context_size must be a multiple of 256", False),
+    ("Too many tokens, please wait before trying again.", False),
+    ("Too many tokens per day, please wait before trying again.", False),
+    # Waiting helps with these, and a shorter conversation does not.
+    ("Error code: 429 - This request would exceed your rate limit of 50,000 input tokens per minute", False),
+    ("Error code: 429 - rate limit: too many tokens this minute", False),
+    ("HTTP 413 Payload Too Large: prompt is too long", False),
+    ("Client error '400 Bad Request' for url 'https://openrouter.ai/api/v1/chat'", False),
+])
+def test_only_a_conversation_past_the_model_window_counts_as_full(message, full):
+    assert is_context_full(wrapped(message)) is full
+
+
+@pytest.mark.parametrize("message", ["server error, request id 8d2e-a402-11", "server error, request id req_ab401"])
+def test_a_request_id_that_ends_like_a_status_code_is_not_taken_for_one(message):
+    assert reason_for(wrapped(message)) == message

@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1010 220" font-family="sans-serif" font-size="12" fill="#444">
+<text x="4.0" y="16" font-size="14" font-weight="600">Open Calculator &lt;spoken&gt; · final: done at 9.0 s</text>
+<text x="4.0" y="64">Waiting on</text>
+<rect x="305.0" y="48" width="71.7" height="22" fill="#d4537e"><title>hearing: 0.00 to 1.00 s</title></rect>
+<rect x="376.7" y="48" width="107.5" height="22" fill="#378add"><title>Brain: 1.00 to 2.50 s</title></rect>
+<rect x="484.2" y="48" width="35.8" height="22" fill="#d85a30"><title>Hands: 2.50 to 3.00 s</title></rect>
+<rect x="520.0" y="48" width="107.5" height="22" fill="#378add"><title>Brain: 3.00 to 4.50 s</title></rect>
+<rect x="627.5" y="48" width="107.5" height="22" fill="#d85a30"><title>Hands: 4.50 to 6.00 s</title></rect>
+<rect x="735.0" y="48" width="114.7" height="22" fill="#378add"><title>Brain: 6.00 to 7.60 s</title></rect>
+<rect x="849.7" y="48" width="35.8" height="22" fill="#1d9e75"><title>between steps: 7.60 to 8.10 s</title></rect>
+<rect x="885.5" y="48" width="64.5" height="22" fill="#378add"><title>Brain: 8.10 to 9.00 s</title></rect>
+<text x="4.0" y="94">You</text>
+<rect x="90.0" y="78" width="215.0" height="22" fill="#c9c7c0"><title>the sentence: -3.00 to 0.00 s</title></rect>
+<text x="4.0" y="124">Brain</text>
+<rect x="376.7" y="108" width="107.5" height="22" fill="#378add"><title>call 1: 1.00 to 2.50 s</title></rect>
+<rect x="520.0" y="108" width="107.5" height="22" fill="#378add"><title>call 2: 3.00 to 4.50 s</title></rect>
+<rect x="735.0" y="108" width="114.7" height="22" fill="#378add"><title>call 3: 6.00 to 7.60 s</title></rect>
+<rect x="885.5" y="108" width="64.5" height="22" fill="#378add"><title>call 4: 8.10 to 9.00 s</title></rect>
+<text x="4.0" y="154">Hands</text>
+<rect x="484.2" y="138" width="35.8" height="22" fill="#d85a30"><title>computer_use: 2.50 to 3.00 s</title></rect>
+<rect x="627.5" y="138" width="21.5" height="22" fill="#993c1d"><title>computer_use: 4.50 to 4.80 s</title></rect>
+<rect x="649.0" y="138" width="86.0" height="22" fill="#d85a30"><title>computer_use: 4.80 to 6.00 s</title></rect>
+<text x="161.7" y="182" text-anchor="middle">-2 s</text>
+<text x="233.3" y="182" text-anchor="middle">-1 s</text>
+<text x="305.0" y="182" text-anchor="middle">0 s</text>
+<text x="376.7" y="182" text-anchor="middle">1 s</text>
+<text x="448.3" y="182" text-anchor="middle">2 s</text>
+<text x="520.0" y="182" text-anchor="middle">3 s</text>
+<text x="591.7" y="182" text-anchor="middle">4 s</text>
+<text x="663.3" y="182" text-anchor="middle">5 s</text>
+<text x="735.0" y="182" text-anchor="middle">6 s</text>
+<text x="806.7" y="182" text-anchor="middle">7 s</text>
+<text x="878.3" y="182" text-anchor="middle">8 s</text>
+<text x="950.0" y="182" text-anchor="middle">9 s</text>
+<path d="M305.0 42V168" stroke="#444" stroke-dasharray="3 3"/><text x="308.0" y="40">end of speech</text>
+<path d="M484.2 42V168" stroke="#444" stroke-dasharray="3 3"/><text x="487.2" y="28">first step 2.5 s</text>
+<path d="M950.0 42V168" stroke="#444" stroke-dasharray="3 3"/><text x="953.0" y="40">done</text>
+<rect x="90" y="196" width="10" height="10" fill="#d4537e"/><text x="105.0" y="205">hearing</text>
+<rect x="220" y="196" width="10" height="10" fill="#378add"/><text x="235.0" y="205">brain</text>
+<rect x="350" y="196" width="10" height="10" fill="#d85a30"/><text x="365.0" y="205">hands</text>
+<rect x="480" y="196" width="10" height="10" fill="#1d9e75"/><text x="495.0" y="205">between steps</text>
+</svg>
