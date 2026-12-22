@@ -90,7 +90,9 @@ Settings → Appearance has three choices, each independent of the others:
   Linux the bar opens at the top either way.
 - **While a task runs**: what the bar shows, from the next task you send:
   - **Current step** (default), the pill: one steady line. It never changes width or jumps.
-  - **All steps**, the panel: every step with a tick, the full answer, earlier turns, and a box to follow up.
+  - **All steps**, the panel: every step with a tick, the full answer, earlier turns, and a box to follow up. When the
+    task ends, open the panel or click the mic to say the follow-up. A line under the box says whether dictation is
+    listening.
 
 <table>
   <tr>
@@ -110,4 +112,4 @@ The box grows with your request. **Enter** runs it and **Shift+Enter** starts a 
 
 **History** opens your finished tasks inside the panel. Click one to see its whole request and its result. **Edit and
 run again** puts the request back in the box and turns dictation off, so that it does not replace the request. Turn it
-on again with the microphone button. Cloud voice stays on, and a task you say to it still starts.
+on again with the microphone button: it listens once the box has no text you typed or put back. Cloud voice stays on, and a task you say to it still starts.

@@ -6,6 +6,8 @@ export type Pane = "models" | "privacy";
 
 /** What only the open panel offers. */
 export type PanelIntent =
+  /** The person changed the words in the box to these. */
+  | { type: "typed"; text: string }
   /** Opens Voice or History inside the panel, or closes it. */
   | { type: "toggleDrawer"; drawer: Drawer }
   /** Puts a past request back in the box, to edit; it does not run. */

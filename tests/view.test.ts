@@ -120,9 +120,7 @@ describe("prompt", () => {
   });
 
   it("keeps what was typed when an unrelated update arrives", () => {
-    const input = root.querySelector("textarea") as HTMLTextAreaElement;
-    input.value = "half typed";
-    show(state([{ type: "ui/open" }, { type: "ui/toggleMic" }]));
+    show(state([{ type: "ui/open" }, { type: "ui/typed", text: "half typed" }, { type: "ui/toggleMic" }]));
     expect((root.querySelector("textarea") as HTMLTextAreaElement).value).toBe("half typed");
   });
 });
@@ -263,7 +261,7 @@ describe("the panel", () => {
   it("sends a follow-up typed under the answer", () => {
     show(opened([...started, { type: "done", task: "t1", summary: "Saved", steps: 1 }]));
     const input = root.querySelector("textarea") as HTMLTextAreaElement;
-    expect(input.placeholder).toBe("Follow up");
+    expect(input.placeholder).toBe("Say or type a follow-up");
     input.value = "Now email it";
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     expect(intents).toEqual([{ type: "submit", text: "Now email it" }]);
@@ -607,7 +605,7 @@ describe("when listening stops on its own", () => {
     const voice: { available: boolean; reason: string | null; stopped: string | null } = { available: true, reason: null, stopped: null };
     show = createView(root, () => {}, () => keyLabels(defaultBindings("mac"), "mac"), voice, noHistory);
     show(prompt);
-    expect([button("Microphone").disabled, note().hidden]).toEqual([false, true]);
+    expect([button("Microphone").disabled, note().textContent]).toEqual([false, "Listening with dictation."]);
     expect(button("Microphone").querySelector("kbd")).not.toBeNull();
     Object.assign(voice, { available: false, reason: WHY, stopped: WHY });
     show(prompt);
@@ -636,6 +634,89 @@ describe("when listening stops on its own", () => {
     show = createView(root, () => {}, () => NO_KEY_LABELS, false, noHistory);
     show(prompt);
     expect(note().hidden).toBe(true);
+  });
+});
+
+describe("who is listening", () => {
+  const mac = { available: true, name: "Mac dictation" };
+  const done: OverlayInput[] = [...started, { type: "done", task: "t1", summary: "Saved", steps: 1 }];
+  const note = (): HTMLElement => root.querySelector<HTMLElement>("[data-part=voice-note]") as HTMLElement;
+  const input = (): HTMLTextAreaElement => root.querySelector("textarea") as HTMLTextAreaElement;
+  const pressed = (): string | null => button("Microphone").getAttribute("aria-pressed");
+  const inPanel = (inputs: OverlayInput[]): OverlayState => inputs.reduce(reduce, initialState({ defaultView: "panel" }));
+
+  beforeEach(() => {
+    show = createView(root, (intent) => intents.push(intent), () => keyLabels(defaultBindings("mac"), "mac"), mac, noHistory);
+  });
+
+  it("names dictation while it listens for a task", () => {
+    show(state([{ type: "ui/open" }]));
+    expect([pressed(), note().hidden, note().textContent]).toEqual(["true", false, "Listening with Mac dictation."]);
+  });
+
+  it("asks for a spoken or typed follow-up under the answer", () => {
+    show(state([...done, { type: "ui/open" }]));
+    expect([pressed(), note().textContent]).toEqual(["true", "Listening for a follow-up with Mac dictation."]);
+    expect(input().placeholder).toBe("Say or type a follow-up");
+  });
+
+  it("shows the mic off, and how to talk, in a panel nobody opened; its mic opens it", () => {
+    show(inPanel(done));
+    expect([pressed(), note().textContent]).toEqual(["false", "Not listening. Click the mic or press ⌥Space to talk."]);
+    expect(input().placeholder).toBe("Follow up");
+    button("Microphone").click();
+    expect(intents).toEqual([{ type: "open" }]);
+  });
+
+  it("asks for a click when the panel was open before the task ended", () => {
+    show(state([...started, { type: "ui/open" }, { type: "done", task: "t1", summary: "Saved", steps: 1 }]));
+    expect([pressed(), note().textContent]).toEqual(["false", "Not listening. Click the mic or press ⌘D to talk."]);
+    button("Microphone").click();
+    expect(intents).toEqual([{ type: "open" }]);
+  });
+
+  it("tells of typed text, and says why it does not listen", () => {
+    show(state([{ type: "ui/open" }]));
+    for (const text of ["use the red one", ""]) {
+      input().value = text;
+      input().dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    expect(intents).toEqual([{ type: "typed", text: "use the red one" }, { type: "typed", text: "" }]);
+    show(state([{ type: "ui/open" }, { type: "ui/typed", text: "in colour" }]));
+    expect([pressed(), note().textContent]).toEqual(["false", "Not listening while the box has text you typed."]);
+  });
+
+  it("shows the mic unlit after listening stopped on its own", () => {
+    show = createView(root, () => {}, () => NO_KEY_LABELS, { available: true, stopped: "No microphone was found." }, noHistory);
+    show(state([{ type: "ui/open" }]));
+    expect([pressed(), input().placeholder]).toEqual(["false", "Type what to do"]);
+  });
+
+  it("says the mic is off, and turns it on with a click", () => {
+    show(state([...done, { type: "ui/open" }, { type: "ui/toggleMic" }]));
+    expect([pressed(), note().textContent]).toEqual(["false", "Not listening. The mic is off."]);
+    button("Microphone").click();
+    expect(intents).toEqual([{ type: "toggleMic" }]);
+  });
+
+  it("shows no live mic while a task runs", () => {
+    show(state([...started, { type: "ui/open" }]));
+    const mic = button("Microphone");
+    expect([pressed(), mic.disabled, mic.title, note().hidden]).toEqual(["false", true, "Dictation waits until the task ends", true]);
+  });
+
+  it("leaves the line to Cloud voice while that has the microphone", () => {
+    const open = state([{ type: "ui/open" }]);
+    show({ ...open, liveVoice: { ...open.liveVoice, on: true } });
+    expect(note().hidden).toBe(true);
+  });
+
+  it("goes without the key when none is set", () => {
+    show = createView(root, () => {}, () => NO_KEY_LABELS, { available: true }, noHistory);
+    show(inPanel(done));
+    expect(note().textContent).toBe("Not listening. Click the mic to talk.");
+    show(state([{ type: "ui/open" }]));
+    expect(note().textContent).toBe("Listening with dictation.");
   });
 });
 
@@ -1956,9 +2037,8 @@ describe("changing course while the task works", () => {
   });
 
   it("puts given-back words after what was typed since, so the note that they are back is true", () => {
-    show(state([...working, { type: "ui/steer", text: "Not 30" }]));
-    input().value = "and save it";
-    show(state([...working, { type: "ui/steer", text: "Not 30" }, { type: "steer", task: "t1", state: "not_taken" }]));
+    const since: OverlayInput[] = [...working, { type: "ui/steer", text: "Not 30" }, { type: "ui/typed", text: "and save it" }];
+    show(state([...since, { type: "steer", task: "t1", state: "not_taken" }]));
     expect(input().value).toBe("and save it Not 30");
   });
 
@@ -2525,10 +2605,11 @@ describe("the History drawer", () => {
   });
 
   it("puts a past request back in the box to edit, and runs nothing", async () => {
-    show(state(open));
+    const typing: OverlayInput[] = [...open, { type: "ui/typed", text: "half typed" }];
+    show(state(typing));
     await settle();
-    (root.querySelector("textarea") as HTMLTextAreaElement).value = "half typed";
     rows()[0]?.querySelector<HTMLButtonElement>(".past-reuse")?.click();
+    show(state([...typing, { type: "ui/reuse", text: long }]));
     expect(root.querySelector("textarea")?.value).toBe(long);
     expect(document.activeElement).toBe(root.querySelector("textarea"));
     expect(intents).toEqual([{ type: "reuse", text: long }]);

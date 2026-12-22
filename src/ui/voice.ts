@@ -1,4 +1,4 @@
-import type { OverlayState } from "../core/overlayState";
+import { takesDictation, type OverlayState } from "../core/overlayState";
 
 /** Something that turns speech into text. The bar does not care which engine it is. */
 export interface SpeechSource {
@@ -20,6 +20,8 @@ export interface VoiceStopped {
 /** What the bar shows about voice: whether it works, why not, and why listening stopped on its own. */
 export interface VoiceInfo {
   readonly available: boolean;
+  /** What the bar calls this listener; plain "dictation" without one. */
+  readonly name?: string | undefined;
   readonly reason?: string | null;
   readonly stopped?: string | null;
   /** A spoken task too short to run on its own, kept in the entry: what to do with it. */
@@ -29,9 +31,7 @@ export interface VoiceInfo {
 }
 
 export const VOICE_UNAVAILABLE = "Voice is not available here";
-
-/** GPT-Live is conversation only. Stop local task dictation as soon as the user requests it. */
-export const blocksDictation = (voice: OverlayState["liveVoice"]): boolean => voice.on || voice.opening === "gpt-live";
+const NOT_STARTED = "Dictation did not start. Turn the mic off and on to try again. You can type instead.";
 
 export interface VoiceSink {
   heard(text: string): void;
@@ -60,8 +60,8 @@ export const heldNote = (text: string): string =>
   `Heard \u201c${text}\u201d. That is short for a task: press Run to run it, or say or type more.`;
 
 /**
- * Listens exactly while the prompt is open with the mic on; a finished sentence runs, unless it is too short to be a
- * task: then it stays in the entry, with a note, for the person to run or change.
+ * Listens exactly while the bar takes dictation (`takesDictation`); a finished sentence runs, unless it is too short
+ * to be a task: then it stays in the entry, with a note, for the person to run or change.
  */
 export class VoiceLink {
   private session: symbol | null = null;
@@ -82,7 +82,7 @@ export class VoiceLink {
   }
 
   update(state: OverlayState): void {
-    const wanted = !blocksDictation(state.liveVoice) && this.source.available && state.phase === "prompt" && state.micOn;
+    const wanted = this.source.available && takesDictation(state);
     if (wanted === (this.session !== null)) return;
     // A final result can arrive after stop(), even after cancelling the preview restarted dictation.
     const session = wanted ? Symbol() : null;
@@ -91,7 +91,7 @@ export class VoiceLink {
     if (session !== null) {
       this.source.start(
         (text, final) => { if (this.session === session) this.onText(text, final); },
-        // The session stays set: no new start until the prompt closes or the mic is turned off and on, so a
+        // The session stays set: no new start until the panel closes or the mic is turned off and on, so a
         // passing stop is tried again when the person asks, not in a loop. A lasting one makes the source unavailable.
         (reason) => { if (this.session === session) this.sink.ended?.(reason); },
       );
@@ -189,6 +189,7 @@ export interface VoiceStatus {
  * WKWebView's speech recognition gives no text inside the app, so on macOS this replaces `WebSpeechSource`.
  */
 export class NativeSpeechSource implements SpeechSource, VoiceInfo {
+  readonly name = "Mac dictation";
   readonly onDevice = true;
   private unlisten: (() => void)[] = [];
   private stoppedWhy: string | null = null;
@@ -230,8 +231,13 @@ export class NativeSpeechSource implements SpeechSource, VoiceInfo {
         ended?.(reason);
       }),
     ];
+    const session = this.unlisten;
     this.shell.invoke("voice_start", { locale: this.locale }).catch((error: unknown) => {
       console.warn(`Voice did not start: ${String(error)}`);
+      if (this.unlisten !== session) return;
+      this.stoppedWhy = NOT_STARTED;
+      this.stop();
+      ended?.(NOT_STARTED);
     });
   }
 

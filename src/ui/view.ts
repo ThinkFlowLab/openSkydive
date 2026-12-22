@@ -4,6 +4,8 @@ import { icon, type IconName } from "./icons";
 import { elapsed, stepMeta } from "../core/format";
 import {
   asksWithPicture,
+  awaitsInvite,
+  blocksDictation,
   canAllow,
   canRunForReal,
   partsToSee,
@@ -12,17 +14,19 @@ import {
   HANDS_BUSY,
   isRunning,
   PICTURE_MAX_SIDE,
+  takesDictation,
+  takesRequest,
   takesSteering,
   type OverlayState,
   type Phase,
-  type Steering,
 } from "../core/overlayState";
 import type { Intent } from "../core/intent";
 import { isPreviewDataUrl, type OverlayMode } from "../core/protocol";
+import { micIntent } from "../core/shortcutRouter";
 import { NO_KEY_LABELS, type KeyLabels } from "../core/shortcuts";
 import { MODES, modeInfo } from "./modes";
 import { makerOf, VoiceDrawer, voiceActive } from "./voiceDrawer";
-import { blocksDictation, VOICE_UNAVAILABLE, type VoiceInfo } from "./voice";
+import { VOICE_UNAVAILABLE, type VoiceInfo } from "./voice";
 
 export type { Intent };
 
@@ -700,8 +704,6 @@ class Pill {
 
 // ---- the panel --------------------------------------------------------------------------------
 
-const TAKES_REQUEST: readonly Phase[] = ["prompt", "done", "failed"];
-
 /** What the panel says of the last new instruction typed while the task works. */
 export function steerNote(state: OverlayState): string {
   const { steering } = state;
@@ -721,11 +723,37 @@ export function steerNote(state: OverlayState): string {
   }
 }
 
-function placeholder(state: OverlayState, voice: boolean): string {
+function placeholder(state: OverlayState, voice: boolean, listening: boolean): string {
   if (isRunning(state.phase)) return takesSteering(state) ? "Change course: type and press Enter" : "Working…";
-  if (state.phase !== "prompt") return "Follow up";
+  if (state.phase !== "prompt") return listening ? "Say or type a follow-up" : "Follow up";
   if (!voice) return "Type what to do (voice is not available here)";
-  return state.micOn ? "Say or type what to do" : "Type what to do (mic is off, click the mic to turn it on)";
+  if (!state.micOn) return "Type what to do (mic is off, click the mic to turn it on)";
+  return listening ? "Say or type what to do" : "Type what to do";
+}
+
+/** The key that starts dictation: the mic's own reaches only a panel with the keyboard. */
+function pressToTalk(state: OverlayState, labels: KeyLabels): string {
+  const key = state.focused ? labels.mic : labels.toggle;
+  return key === "" ? "" : ` or press ${key}`;
+}
+
+/** Whether dictation listens now and, when it does not, how to talk; "" while something else has the microphone. */
+function dictationLine(state: OverlayState, voice: VoiceInfo, labels: KeyLabels): string {
+  const { name = "dictation" } = voice;
+  if (!takesRequest(state.phase) || !voice.available || blocksDictation(state.liveVoice)) return "";
+  if (!state.micOn) return "Not listening. The mic is off.";
+  if (state.typed) return "Not listening while the box has text you typed.";
+  if (awaitsInvite(state)) return `Not listening. Click the mic${pressToTalk(state, labels)} to talk.`;
+  return `Listening${state.task === null ? "" : " for a follow-up"} with ${name}.`;
+}
+
+/**
+ * Listening that stopped on its own says why, where the person is looking; so does a spoken task held back because it
+ * is short. Otherwise the line says who listens, and so it does once a click on the mic would start dictation again.
+ */
+function voiceLine(state: OverlayState, voice: VoiceInfo, labels: KeyLabels): string {
+  const line = dictationLine(state, voice, labels);
+  return awaitsInvite(state) && line !== "" ? line : (voice.stopped ?? voice.held ?? line);
 }
 
 interface StepLine {
@@ -774,8 +802,6 @@ class Panel {
   private readonly modeHint: HTMLElement;
   private readonly voiceNote: HTMLElement;
   private readonly steerNote: HTMLElement;
-  /** The instruction last drawn: the input is cleared as it is sent, and given its words back if not taken. */
-  private shownSteering: Steering | null = null;
   private readonly turns: HTMLOListElement;
   private readonly now: HTMLElement;
   private readonly request: HTMLElement;
@@ -824,9 +850,7 @@ class Panel {
   private readonly answer: HTMLElement;
   private readonly detail: HTMLElement;
   private readonly resultButtons: ButtonRow;
-  private shownDraft = "";
   private shownTurns = -1;
-  private phase: Phase = "idle";
 
   constructor(
     emit: Emit,
@@ -853,7 +877,10 @@ class Panel {
     ]);
 
     this.input = el("textarea", { class: "field", rows: "1", "aria-label": "What to do", "data-part": "input", autocomplete: "off", spellcheck: "false" });
-    this.input.addEventListener("input", () => this.fitInput());
+    this.input.addEventListener("input", () => {
+      emit({ type: "typed", text: this.input.value });
+      this.fitInput();
+    });
     this.input.addEventListener("keydown", (event) => {
       // An input method uses Enter to choose its words; WebKit marks that key only by its code.
       const composing = event.isComposing || event.keyCode === 229;
@@ -864,7 +891,7 @@ class Panel {
       if (event.key === "Escape") emit({ type: "close" });
     });
     this.mic = el("button", { type: "button", class: "btn icon mic", "aria-label": "Microphone" }, [icon("mic")]);
-    this.mic.addEventListener("click", () => emit({ type: "toggleMic" }));
+    this.mic.addEventListener("click", () => this.pressMic(emit));
     this.hinted.push([this.mic, "mic"]);
     this.voiceNote = el("p", { class: "voice-note", "data-part": "voice-note", role: "status" });
     this.steerNote = el("p", { class: "voice-note", "data-part": "steer-note", role: "status" });
@@ -872,7 +899,6 @@ class Panel {
     this.voiceButton = el("button", { type: "button", class: "btn voice-button" }, ["Voice", icon("expand")]);
     this.voiceButton.addEventListener("click", () => emit({ type: "toggleDrawer", drawer: "voice" }));
     this.historyDrawer = new HistoryDrawer(readHistory, (text) => {
-      this.setInput(text);
       emit({ type: "reuse", text });
       this.focus();
     });
@@ -979,12 +1005,11 @@ class Panel {
     // A mic that cannot listen carries no key cap.
     for (const [button, key] of this.hinted) setHint(button, button === this.mic && !this.voice.available ? "" : labels[key]);
     this.last = state;
-    this.updateInput(state);
+    this.updateInput(state, labels);
     this.updateCloudStatus(state);
     this.updateDrawers(state);
     this.updateTurns(state);
     this.updateNow(state, labels);
-    this.phase = state.phase;
   }
 
   focus(): void {
@@ -1047,46 +1072,49 @@ class Panel {
     setShown(this.cloudNext, next !== null);
   }
 
-  private updateInput(state: OverlayState): void {
-    const takes = TAKES_REQUEST.includes(state.phase);
+  private updateInput(state: OverlayState, labels: KeyLabels): void {
+    const takes = takesRequest(state.phase);
     const steers = takesSteering(state);
-    // What was typed went out as the request: clear it once the task runs.
-    if (TAKES_REQUEST.includes(this.phase) && !takes) this.setInput("");
     this.updateSteering(state);
     const cloud = blocksDictation(state.liveVoice);
     const voice = this.voice.available && !cloud;
     const listening = state.liveVoice.provider !== "gpt-live" ? "Speak or type. Speak over a reply to interrupt."
       : state.liveVoice.connected ? "Talk to GPT-Live. Type to control the desktop." : "Wait for GPT-Live to connect";
     const waiting = state.liveVoice.opening === "gpt-live" ? "Wait for GPT-Live to connect or type" : "Wait for the microphone or type";
-    setAttr(this.input, "placeholder", cloud ? (state.liveVoice.listening ? listening : waiting) : placeholder(state, voice));
+    setAttr(this.input, "placeholder", cloud ? (state.liveVoice.listening ? listening : waiting) : placeholder(state, voice, this.dictates(state)));
     const typing = takes || steers;
     if (this.input.disabled === typing) this.input.disabled = !typing;
     if (this.run.disabled === typing) this.run.disabled = !typing;
     this.updateModes(state, steers);
-    if (this.mic.disabled === voice) this.mic.disabled = !voice;
-    setAttr(this.mic, "title", cloud ? "Turn off Cloud voice to use local dictation" : voice ? null : (this.voice.reason ?? VOICE_UNAVAILABLE));
-    setAttr(this.mic, "aria-pressed", String(voice && state.micOn));
-    // Listening that stopped on its own says why, where the person is looking; so does a spoken task held back
-    // because it is short.
-    const note = this.voice.stopped ?? this.voice.held ?? null;
-    setText(this.voiceNote, note ?? "");
-    setShown(this.voiceNote, takes && note !== null);
-    if (state.draft !== this.shownDraft) {
-      this.setInput(state.draft);
-      this.shownDraft = state.draft;
-    }
+    this.updateMic(state, cloud);
+    const note = voiceLine(state, this.voice, labels);
+    setText(this.voiceNote, note);
+    setShown(this.voiceNote, takes && note !== "");
+    if (this.input.value !== state.draft) this.setInput(state.draft);
   }
 
-  /** A new instruction typed while the task works: sent from the input, and its words back if it was not taken. */
+  private pressMic(emit: Emit): void {
+    const intent = this.last && micIntent(this.last);
+    if (intent) emit(intent);
+  }
+
+  private dictates(state: OverlayState): boolean {
+    return this.voice.available && !this.voice.stopped && takesDictation(state);
+  }
+
+  /** The mic is lit only while dictation listens. */
+  private updateMic(state: OverlayState, cloud: boolean): void {
+    const voice = this.voice.available && !cloud;
+    const usable = voice && takesRequest(state.phase);
+    if (this.mic.disabled === usable) this.mic.disabled = !usable;
+    const why = cloud ? "Turn off Cloud voice to use local dictation"
+      : !voice ? (this.voice.reason || VOICE_UNAVAILABLE)
+      : usable ? null : "Dictation waits until the task ends";
+    setAttr(this.mic, "title", why);
+    setAttr(this.mic, "aria-pressed", String(this.dictates(state)));
+  }
+
   private updateSteering(state: OverlayState): void {
-    const { steering } = state;
-    if (steering !== this.shownSteering && steering !== null) {
-      if (steering.state === "sending") this.setInput("");
-      const givenBack = steering.state === "not_taken" || steering.state === "ended";
-      // After anything typed since, never in its place: the note says the words are back in the box.
-      if (givenBack) this.setInput(this.input.value === "" ? steering.text : `${this.input.value} ${steering.text}`);
-    }
-    this.shownSteering = steering;
     const note = steerNote(state);
     setText(this.steerNote, note);
     setShown(this.steerNote, note !== "");

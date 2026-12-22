@@ -6,10 +6,10 @@ import {
   isRunning,
   reduce,
   takesSteering,
-  type Chosen,
   type OverlayInput,
   type OverlayState,
   type Preferences,
+  type Chosen,
 } from "../core/overlayState";
 import { OVERLAY_UI, agentMode, isVoiceEar, type AgentCommand, type OverlayMode, type VoiceOffWhy } from "../core/protocol";
 import type { AgentTransport } from "../transport/transport";
@@ -125,6 +125,8 @@ export class Controller {
 
   private handlePanel(intent: PanelIntent): void {
     switch (intent.type) {
+      case "typed":
+        return this.apply({ type: "ui/typed", text: intent.text });
       case "toggleDrawer":
         return this.apply({ type: "ui/toggleDrawer", drawer: intent.drawer });
       case "reuse":
