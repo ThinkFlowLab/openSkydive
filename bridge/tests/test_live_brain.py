@@ -122,7 +122,7 @@ def test_actions_become_computer_use_code_on_one_app_ending_with_a_read():
     click = ask(b, history).calls[0]["args"]
     assert click["title"] == "Tick the first row"
     assert click["code"] == ("app = computer.app(2)\napp.click(at=app.point((100, 250), window=0))\n"
-                             "import time\ntime.sleep(0.5)\napp.read(view=\"both\", window=0)")
+                             "import time\ntime.sleep(0.2)\napp.read(view=\"both\", window=0)")
     history += result("c2", "ok", pic)
     typed = ask(b, history).calls[0]["args"]["code"]
     assert 'app.element(65).type_text("Ada \\"x\\"", replace=True)\napp.element(65).press_key("Return")' in typed
@@ -147,7 +147,7 @@ def test_points_and_reads_name_the_window_the_apps_look_showed():
     history += result("c1", 'Window 1: "Calculator", App: "win32calc"; computer.app(\'application:x\').read(window=1).', pic)
     click = ask(b, history).calls[0]["args"]["code"]
     assert click == ("app = computer.app(2)\napp.click(at=app.point((100, 250), window=1))\n"
-                     "import time\ntime.sleep(0.5)\napp.read(view=\"both\", window=1)")
+                     "import time\ntime.sleep(0.2)\napp.read(view=\"both\", window=1)")
     history += result("c2", "ok", pic)
     ask(b, history)
     history += result("c3", 'Window 0, App: "notepad"; computer.app(\'application:y\').read(window=0).', pic)
