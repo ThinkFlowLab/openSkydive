@@ -98,10 +98,21 @@ async def test_a_timed_out_transcript_fragment_cannot_approve():
     await app.session.close()
 
 
-@pytest.mark.parametrize("said", ["确认", "確認", "可以", "确定", "同意", "允许", "yes", "go ahead"])
+@pytest.mark.parametrize("said", ["确认", "確認", "可以", "确定", "同意", "允许", "yes", "go ahead",
+                                  "好", "好的", "行", "OK", "ok"])
 async def test_a_whole_yes_the_ear_calls_an_allow_answers_the_card(said):
     app = await asking()
     await app.speak(said)
     await app.backend.says(ear("answer", said, answer="allow"), LiveEvent("turn_done"))
     assert [e.fields["allow"] for e in app.of("voice_answer")] == [True]
+    await app.session.close()
+
+
+@pytest.mark.parametrize("said", ["嗯", "可以吗？", "好吗?", "OK?"])
+async def test_a_bare_backchannel_or_a_question_answers_no_card(said):
+    # The ear may still call these allow: a bare "嗯" is an ack, and a question is never a yes.
+    app = await asking()
+    await app.speak(said)
+    await app.backend.says(ear("ack" if said == "嗯" else "answer", said, answer="allow"), LiveEvent("turn_done"))
+    assert not app.of("voice_answer") and app.session._open_question() == ("c1", "")
     await app.session.close()

@@ -96,9 +96,10 @@ INSTRUCTIONS = (
 INSTRUCTIONS_WITH_ANSWERS = INSTRUCTIONS.replace(
     "You cannot answer questions the assistant asks the user, allow steps, or pick between choices: "
     "tell the user to click on the screen for those.",
-    "While the assistant asks the user to allow a step, the user's spoken yes (\"可以\", \"允许\", \"确认\", \"yes\", "
-    "\"go ahead\", or the step's own verb: \"批准粘贴\") or no (\"不要\", \"拒绝\", \"no\") is their answer: call intent "
-    "with kind answer, not resume, change or stop. "
+    "While the assistant asks the user to allow a step, the user's spoken yes (\"好\", \"好的\", \"行\", \"OK\", "
+    "\"可以\", \"允许\", \"确认\", \"yes\", \"go ahead\", or the step's own verb: \"批准粘贴\") or no (\"不要\", "
+    "\"拒绝\", \"no\") is their answer: call intent with kind answer, not resume, change or stop. A bare \"嗯\" is "
+    "kind ack. "
     "You cannot pick between choices: tell the user to click on the screen for those.")
 
 

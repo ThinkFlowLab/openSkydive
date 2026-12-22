@@ -171,11 +171,11 @@ class TaskRules:
                 + ", with their words as evidence." + (
                 " If they say to go on instead (\"继续\", \"continue\"), call intent with kind resume; saying you go on"
                 " does not." if state == "paused" else "") if asked else "") + (
-                " The assistant is asking the user to allow its next step now (a card on the screen). A yes (\"可以\","
-                " \"允许\", \"确认\", \"yes\", \"go ahead\") is kind answer with answer allow; a no (\"不要\", \"拒绝\","
-                " \"no\") is kind answer with answer deny; the evidence is the user's whole answer. It is not a new task,"
-                " a resume or a change. A backchannel alone (\"好\", \"好的\", \"行\", \"嗯\", \"ok\") is kind ack,"
-                " not an answer. Say nothing more than one short word after it." if confirm else "") + (
+                " The assistant is asking the user to allow its next step now (a card on the screen). A yes (\"好\","
+                " \"好的\", \"行\", \"OK\", \"可以\", \"允许\", \"确认\", \"yes\", \"go ahead\") is kind answer with"
+                " answer allow; a no (\"不要\", \"拒绝\", \"no\") is kind answer with answer deny; the evidence is the"
+                " user's whole answer. It is not a new task, a resume or a change. A bare \"嗯\" is kind ack. Say nothing"
+                " more than one short word after it." if confirm else "") + (
                 " The assistant is asking the user to allow its next step now (a card on the screen), and the user"
                 " answers it by clicking. A yes (\"可以\", \"允许\", \"确认\", \"yes\", \"go ahead\") is the user"
                 " agreeing to that card: it is not a stop, pause, resume or change, and not an answer by voice. Its kind"
