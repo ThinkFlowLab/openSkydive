@@ -78,10 +78,12 @@ Its harness is described in [Towards Hyper Agents for Long-Horizon Computer Use]
 macOS says it could not verify openSkydive because the app is not signed with an Apple Developer ID or notarized by
 Apple yet. Before you allow it, check the download against `SHA256SUMS` as described under [Download](#download).
 
-1. In the "openSkydive" Not Opened message, click **Done**. **Move to Trash** deletes the app.
+1. In the "openSkydive" Not Opened message, click **Done**. The highlighted button, **Move to Trash**,
+   removes the app from Applications.
 2. Open **System Settings → Privacy & Security**, scroll down to **Security** and click **Open Anyway** next to
    "openSkydive" was blocked to protect your Mac.
-3. Click **Open Anyway** again, then confirm with your password or Touch ID if macOS asks.
+3. Click **Open Anyway** again (**Open** on some macOS versions), then confirm with your password or Touch ID if macOS
+   asks.
 
 <table>
   <tr>
@@ -96,8 +98,8 @@ Apple yet. Before you allow it, check the download against `SHA256SUMS` as descr
   </tr>
 </table>
 
-If **Open Anyway** is missing from Settings, open openSkydive again and return to that page. macOS may ask again after
-you install a new version.
+Settings shows **Open Anyway** for about an hour after macOS blocks the app. If the button is missing, open openSkydive
+again and return to that page. macOS may ask again after you install a new version.
 
 ### Smart App Control on Windows
 
