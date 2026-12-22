@@ -45,6 +45,7 @@ import re
 import struct
 import time
 from dataclasses import dataclass
+from pathlib import PurePath
 from typing import Any, Callable, Mapping
 
 from . import code_loop, live_gemini, live_qwen, preamble
@@ -55,6 +56,7 @@ from .early_speech import FINISHED, SPEAKING, STARTED
 from .element_labels import ElementLabels
 from .id_ledger import RENUMBERED_SAID, STALE_IDS
 from .gate import needs_confirmation
+from .model_config import MODEL_VARIABLE
 from .openjiuwen_shapes import AgentFailed
 
 _LOG = logging.getLogger(__name__)
@@ -62,6 +64,7 @@ _LOG = logging.getLogger(__name__)
 BRAIN_VARIABLE = "OPENSKYDIVE_BRAIN"
 QWEN_OMNI = "qwen-omni"
 GEMINI_LIVE = "gemini-live"
+QWEN4_LOCAL = "qwen4-local"
 KEY_VARIABLE = "DASHSCOPE_API_KEY"
 CAP_VARIABLE = "OPENSKYDIVE_BRAIN_CAP_USD"
 LOG_VARIABLE = "OPENSKYDIVE_BRAIN_LOG"  # QA: one JSON line per model call (no text, no pictures, no key)
@@ -1869,9 +1872,21 @@ def _shared_session(env: Mapping[str, str], shared: MakeWire | None) -> MakeWire
     return shared
 
 
+def _local_wires(env: Mapping[str, str], shared: MakeWire | None) -> MakeWire:
+    from .chat_wire import ChatWire  # httpx comes with the agent, and an install without it runs the other brains
+
+    wire = ChatWire(env)  # made now: an address that is not this computer's is refused before the model is asked
+    return lambda: wire
+
+
+def _local_name(env: Mapping[str, str]) -> str:
+    return PurePath(env.get(MODEL_VARIABLE) or "").name or QWEN4_LOCAL
+
+
 # Every brain that OPENSKYDIVE_BRAIN can name.
 BRAINS = {QWEN_OMNI: Brain(lambda env: live_qwen.MODEL, _qwen_wires),
-          GEMINI_LIVE: Brain(lambda env: live_gemini.DEFAULT_MODEL, _shared_session)}
+          GEMINI_LIVE: Brain(lambda env: live_gemini.DEFAULT_MODEL, _shared_session),
+          QWEN4_LOCAL: Brain(_local_name, _local_wires)}
 
 
 def wires(env: Mapping[str, str], shared: MakeWire | None) -> MakeWire:

@@ -744,6 +744,10 @@ in Settings → Updates → *Check for updates*.
   from a turn about the screen. The actions stop at `OPENSKYDIVE_BRAIN_CAP_USD`, and the voice has the hourly limit
   described below. With `OPENSKYDIVE_EARLY_START=1`, up to 35 seconds of the sentence you are saying are kept in memory
   and sent a second time when it ends.
+- **Local Qwen4 with a short prompt** (experimental) is off by default, and there is no switch for it in the app: a
+  bridge is started with `OPENSKYDIVE_BRAIN=qwen4-local`. It sends the request, window text and screenshots to the
+  model server at `OPENSKYDIVE_API_BASE`, and only an address on this computer is accepted. Cloud voice, when it is on,
+  still sends what you say to its provider.
 - **Cloud voice** is off by default. Only you can start it from the panel before a task. Closing the overlay or
   choosing Private mode stops it. The microphone and both picture permissions require separate choices.
 - **GPT-Live-1.2 preview** (macOS, `scripts/start.sh --gpt-live`). The bridge uses `OPENAI_API_KEY` to open a

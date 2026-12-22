@@ -398,15 +398,8 @@ async def test_a_reply_that_takes_too_long_is_a_timeout_and_the_request_ends(ser
 
 # ---- in the brain's seat -----------------------------------------------------------------------------------------
 
-class SeatWire(ChatWire):
-    """Takes the reply call of a LiveBrain that still names a price region first."""
-
-    async def reply(self, *args: object) -> live_brain.Reply:
-        return await super().reply(float(str(args[-1])))
-
-
 def seated(server: Model, start: bool = False) -> live_brain.LiveBrain:
-    return live_brain.LiveBrain(ENV, wire=lambda: SeatWire(env(server.base)), start=start)
+    return live_brain.LiveBrain(ENV, wire=lambda: ChatWire(env(server.base)), start=start)
 
 
 async def test_a_task_of_several_steps_with_a_picture_and_a_steering_message(server):

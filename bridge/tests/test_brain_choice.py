@@ -3,10 +3,14 @@ and each run tells the panel which model it asks."""
 
 import asyncio
 
+import pytest
+
 from openskydive_bridge import __main__ as bridge_main
 from openskydive_bridge import session as session_module
-from openskydive_bridge import live_gemini, live_qwen
+from openskydive_bridge import live_brain, live_gemini, live_qwen
+from openskydive_bridge.chat_wire import ChatWire
 from openskydive_bridge.fake_agent import DEMO_SCRIPT, FakeAgent
+from openskydive_bridge.model_config import ConfigError
 from openskydive_bridge.session import Session
 from openskydive_bridge.scope import EveryApp
 
@@ -129,3 +133,22 @@ def test_the_brain_ignores_a_cap_that_is_not_a_finite_amount_zero_or_more():
     for bad in ["-1", "nan", "NaN", "inf", "-inf", "lots", ""]:
         assert cap(bad) == live_brain.DEFAULT_CAP_USD, bad
     assert live_brain.spend_cap({}) == live_brain.DEFAULT_CAP_USD
+
+
+# ---- qwen4-local: a model server on this computer ----
+LOCAL = {"OPENSKYDIVE_BRAIN": "qwen4-local", "OPENSKYDIVE_API_BASE": "http://127.0.0.1:18094/v1",
+         "OPENSKYDIVE_MODEL": "/models/qwen4"}
+
+
+def test_local_qwen4_needs_no_cloud_settings_and_is_named_by_its_folder(monkeypatch):
+    _clean(monkeypatch)
+    assert bridge_main._task_model(_args(), LOCAL) == ("qwen4", True)
+    wire = live_brain.wires(LOCAL, None)()
+    assert isinstance(wire, ChatWire) and wire.model == "/models/qwen4"
+    assert live_brain.LiveBrain(LOCAL, live_brain.wires(LOCAL, None)).model == "/models/qwen4"
+
+
+def test_local_qwen4_refuses_a_server_elsewhere_and_a_missing_model():
+    for env in ({**LOCAL, "OPENSKYDIVE_API_BASE": "https://openrouter.ai/api/v1"}, {**LOCAL, "OPENSKYDIVE_MODEL": ""}):
+        with pytest.raises(ConfigError):
+            live_brain.wires(env, None)
