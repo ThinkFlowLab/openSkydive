@@ -10,7 +10,9 @@ from .element_labels import MAX_TEXT, result_text
 
 _BOX = re.compile(r'\b(\d{1,8}) \[([ xX✓])\] checkbox ([^,|\n]{1,100})')
 _POPUP = re.compile(r'\bpop up button ([^,|\n]{1,100}), Value: ([^,|\n]{1,100})')
-_FIELD = re.compile(r'\btext field (?:\([^\n)]{1,100}\) )?([^,|\n]{1,80}), Value: ([^|\n]{0,500}?)(?=, Actions:|$)', re.M)
+_CHANGE_CHOICE = r'\s*(?:改为|改成|切换到|设为)\s*'
+_FIELD = re.compile(r'\btext field (?:\([^\n)]{1,100}\) )?([^,|\n]{1,80}), Value: ([^|\n]{0,500}?)'
+                    r'(?=, (?:Selected text|Actions):|$)', re.M)
 _EDIT = re.compile(r'替换|改为|改成|修改|编辑|填写|填入|输入|写入|勾选|选中|取消选择|(?:方式|选项|下拉框)(?:切换到|设为)'
                    r'|\b(?:edit|replace|fill|type|check|uncheck)\b', re.I)
 _ACTIONS = {
@@ -77,8 +79,7 @@ class TaskOutcome:
             self.literal = re.search(r'(?:改为|改成|替换为)(?:纯)?英文\s+([A-Za-z]+(?: [A-Za-z]+)*)(?=[（，。]|$)', request)
         self.require_field = bool(self.literal and re.search(
             r'(?:栏|字段|输入框|备注)(?:的?(?:原有?|旧)?(?:内容|值|文字))?(?:全部)?\s*$', request[:self.literal.start()]))
-        self.require_choice = bool(self.require_box and re.search(
-            r'(?:方式|选项|下拉框)(?:改为|改成|切换到|设为)', request))
+        self.require_choice = re.search(r'(?:方式|选项|下拉框)' + _CHANGE_CHOICE, instruction)
         self.saw_choice = False
         self.active = (bool(self.restricted) or self.save_requested or self.wants_check or self.literal is not None
                        or bool(re.search("计算器|切换到|改成|改为|设为", request)))
@@ -106,11 +107,8 @@ class TaskOutcome:
             self.saw_field = self.saw_box = self.saw_choice = False
         if len(text) > MAX_TEXT:
             return
-        if self.calc:
-            # An app read can put the first window heading right after Tree. Keep its body with
-            # the calculator header, but never combine display values from separate windows.
-            text = re.sub(r'(?m)^(App: "(?:计算器|Calculator)"\.\nTree: (?:full|diff)\n)Window \d+:.*; window=\d+\n',
-                          r'\1', text)
+        # Keep the first member window with its tree. Later windows still start separate parts.
+        text = re.sub(r'(?m)^(Tree: (?:full|diff)\n)Window \d+:.*; window=\d+\n', r'\1', text)
         refreshed = set()
         for part in re.split(r'(?m)(?=^(?:Window \d+[:,]|App: ))', text):
             if "Tree:" not in part:
@@ -138,6 +136,11 @@ class TaskOutcome:
                         self.saw_field = True
                         self._owners[name] = app
                         self.targets[name] = self.literal[1] == value
+                        # A label such as 联系方式 can name a text field. Only that same edit counts.
+                        if (self.require_choice
+                                and self.require_choice.start() < self.literal.start() < self.require_choice.end()
+                                and self.request[:self.literal.start()].rstrip().endswith(name.strip())):
+                            self.saw_choice = True
             if self.calc and re.search(r'App: "(?:计算器|Calculator)"', part):
                 self.digits.update(_DIGIT.findall(part))
                 self.equals.update(_EQUALS.findall(part))
@@ -157,11 +160,13 @@ class TaskOutcome:
             for name, value in _POPUP.findall(part):
                 if not name.strip() or name.strip() not in self.request:
                     continue
-                match = re.search(re.escape(name.strip()) + r'(?:改为|改成|切换到|设为)([^，。！？,\s]+)', self.request)
-                if match:
+                match = re.search(re.escape(name.strip()) + _CHANGE_CHOICE
+                                  + r'(?:“([^”\n]+)”|"([^"\n]+)"|([^“"，。！？,\s]+))', self.request)
+                # A choice mentioned inside the text to enter is not a second edit.
+                if match and not (self.literal and self.literal.start(1) <= match.start() < self.literal.end(1)):
                     self.saw_choice = True
                     self._owners[name] = app
-                    self.targets[name] = match[1] == value.strip()
+                    self.targets[name] = (match[1] or match[2] or match[3]) == value.strip()
 
     def _desired(self, label: str) -> bool | None:
         if re.search(r'(?:不要|别|是否)勾选', self.request):
