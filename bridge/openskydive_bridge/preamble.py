@@ -17,7 +17,7 @@ _DRY = (
     "This is a dry run. Look at the screen first. Calls that click or type will not run; "
     "they are recorded as the plan. Plan the whole task, one computer_use call per step with a short "
     "imperative title, and after each one continue to the next step. "
-    "Finish with a one-line summary of what you would do."
+    "Explain what you would do, listing every planned action in your final answer. Do not stop after the first step or ask to continue."
 )
 # The gate reads step titles to decide when to ask the user, so ask for titles it can read.
 _TITLES = (
@@ -32,7 +32,16 @@ _BACKGROUND = (
     "Keep allow_foreground=False on reads. If the control cannot be operated in the background, "
     "stop and tell the user which step needs their help."
 )
-_ACT = _TITLES + (
+_VERIFY = (
+    "Read the full tree before input. Use element IDs from that read, never line numbers. "
+    "If lookup fails, refresh the tree and retry by current ID. Never repeat uncertain input blindly. "
+    "Read each requested value back with app.read(view='tree', full=True) before claiming success. "
+    "Check every goal, including both calculator expression and result. If not verified, say what remains. "
+    "For checkboxes isolate the control before the next |. [ ] means off and [x] means on. "
+    "On macOS only when a checkbox needs changing, use app.element(id).perform_action('AXPress') "
+    "once, then read again. Do not save or submit merely because you edited text. "
+)
+_ACT = _TITLES + _VERIFY + (
     # The gate asks before any step that takes over the mouse and keyboard (gate.takes_over_input).
     "Use App and Element calls, such as app.element(...).click() or app.type_text(...), wherever they work: "
     "they act on one app in the background. Input through computer itself, such as computer.click or "
@@ -61,7 +70,7 @@ def mode_preamble(mode: str) -> str:
     if mode not in _PREAMBLES:
         raise ValueError(f"Unknown mode: {mode}")
     if mode == "act" and background_input():
-        return _TITLES + _BACKGROUND + _RESTART + _LANGUAGE
+        return _TITLES + _VERIFY + _BACKGROUND + _RESTART + _LANGUAGE
     return _PREAMBLES[mode]
 
 

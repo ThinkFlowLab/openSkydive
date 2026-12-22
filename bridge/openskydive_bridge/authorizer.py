@@ -33,6 +33,7 @@ from .gate import (
 )
 from .element_labels import ElementLabels, result_text
 from .hands_off import OWN_SLACK, HandsOff
+from .task_outcome import TaskOutcome
 from .textedit_save import TextEditSave
 from .redact import Redactor
 from .run import Run
@@ -400,6 +401,7 @@ class Authorizer:
         self._takeover_until = float("-inf")  # the end of the tail after the last takeover step (TAKEOVER_TAIL_S)
         self._step_repeats = False  # that step is a click of repeated clicking the user agreed to
         self._missed = False  # a step used global input that the gate did not see
+        self.outcome: TaskOutcome | None = None
         self.save: TextEditSave | None = None
         self._labels = ElementLabels()  # what the trees this run read show on each element
         self._drags: set[str] = set()  # names of drags begun through computer in a step that took over
@@ -466,6 +468,8 @@ class Authorizer:
                 case Decision.REFUSE:
                     return NOT_RUN[self._gate.mode]
             return None
+        if self.outcome and (why := self.outcome.refusal(code, self._labels.of(code))):
+            return why
         if self.save and (why := self.save.refusal(code)):
             return why
         bridge_only = bridge_only_note(code) if repeat is None else None
@@ -565,6 +569,8 @@ class Authorizer:
     def saw(self, result) -> None:
         """Observe both the toolkit's results and run_plan's separate verification reads."""
         self._labels.saw(result)
+        if self.outcome:
+            self.outcome.saw(result)
         if self.save is not None:
             self.save.saw(result)
 

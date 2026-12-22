@@ -26,6 +26,7 @@ from . import live_openai, voice_screen
 from .live_voice import PRIVATE_REFUSAL, LiveVoice, VoiceHands
 from .scope import OneApp, Scope
 from .hands_off import HandsOff
+from .task_outcome import TaskOutcome
 from .textedit_save import TextEditSave
 from .run import CALL_ENDED, Run, sends_input
 
@@ -250,6 +251,7 @@ class Session:
         instruction = self._scope.instructions(_with_notes(command, command.text, self._scope))
         if self._arbiter.signal(new_instruction(instruction)):
             self._confirmations.withdraw()
+            self._authorize.outcome = TaskOutcome(command.text) if self._mode == "act" else None
             self._authorize.save = TextEditSave.requested(self._mode, command.text)
             self._run.say("steer", state="taken")
             return True
@@ -657,6 +659,8 @@ class Session:
             await self._halt()
             self.live.forget()
             return
+        if self._mode == "act" and asked_for:
+            authorize.outcome = TaskOutcome(asked_for)
         authorize.save = save
         if save is not None:
             request = save.guidance + "\n\n" + request
@@ -719,6 +723,9 @@ class Session:
         else:
             ended_before = run.ended  # a failure the mapper already reported (a tool error): no answer, not finished
             if authorize.save and (reason := authorize.save.failure()):
+                run.incomplete(reason)
+                return
+            if not run.ended and authorize.outcome and (reason := authorize.outcome.failure()):
                 run.incomplete(reason)
                 return
             run.done(summary)

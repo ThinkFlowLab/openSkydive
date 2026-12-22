@@ -1,0 +1,77 @@
+"""Replay observed accessibility states without using a desktop."""
+import asyncio
+
+import pytest
+
+from .test_session import Overlay, Scripted
+
+FORM = 'Window 0, App: "Form".\nTree: full\n'
+ROW = 'Row 1: C1 9 [ ] checkbox 加急 | (column unknown) 10 pop up button 配送方式, Value: 快递'
+CALC = 'Window 0, App: "计算器".\nTree: full\n'
+CHECK = "如果加急已选中就保持不变，否则选中它。"
+ADD = "用计算器计算 37 加 48，按等号。"
+
+
+async def replay(request, *trees, code=None, mode="act"):
+    blocked = []
+
+    async def script(emit, authorize):
+        for tree in trees:
+            emit("tool_result", {"name": "computer_use", "result": {"content": [{"text": tree}]}})
+        if code:
+            blocked.append(await authorize("Edit", code))
+        return "已完成"
+
+    overlay = Overlay(Scripted(script))
+    await overlay.send("start", task="t", text=request, mode=mode)
+    await asyncio.wait_for(overlay.session._worker, 2)
+    await overlay.session.close()
+    return overlay.events[-1].type, blocked
+
+
+@pytest.mark.parametrize("request_text,trees", [
+    (CHECK, [FORM + ROW]),
+    ("勾选加急，并将配送方式改成快递。", [FORM + ROW]),
+    (ADD, [CALC + "4 text 12+56\n6 text 68"]),
+    (ADD, [CALC + "4 text 37+48\n6 text 84"]),
+    ("用计算器把当前显示的数字乘以 3", [CALC + "4 text 68", CALC + "4 text 3×3\n6 text 9"]),
+])
+async def test_contradiction_beats_summary(request_text, trees):
+    assert (await replay(request_text, *trees))[0] == "failed"
+
+
+async def test_latest_state_and_read_only():
+    assert (await replay(CHECK, FORM + ROW, FORM + ROW.replace("[ ]", "[x]")))[0] == "done"
+    assert (await replay("只读加急是否勾选", FORM + ROW))[0] == "done"
+    assert (await replay(ADD, CALC + "4 text 37+48\n6 text 85"))[0] == "done"
+    assert (await replay(ADD, CALC + "4 text 11", mode="dry"))[0] == "done"
+
+
+async def test_edit_does_not_authorize_saving():
+    code = "save_button = app.element(12)\nsave_button.click()"
+    _, denied = await replay("把备注替换为巴黎", FORM + "12 button 保存", code=code)
+    assert denied[0] and "save" in denied[0].lower()
+
+
+async def test_other_labels_and_partial_updates():
+    row = ROW.replace("加急", "提醒").replace("快递", "站点")
+    request = "请勾选提醒，并将配送方式改成自提"
+    assert (await replay(request, FORM + row.replace("[ ]", "[x]")))[0] == "failed"
+    assert (await replay("取消勾选提醒", FORM + row))[0] == "done"
+    assert (await replay("提醒已选中则保持原样，否则勾选它", FORM + row))[0] == "failed"
+
+
+async def test_edit_observed_value_and_save_boundary():
+    form = FORM + "Row 1: C1 8 text field (text-input) 城市, Value: 纽约, Actions: AXConfirm | C2 12 button 保存"
+    assert (await replay("城市改为“伦敦”", form))[0] == "failed"
+    assert (await replay("城市改为“纽约”", form))[0] == "done"
+    code = "app.element(12).click()"
+    assert (await replay("修改城市，不要保存", form, code=code))[1][0]
+    assert (await replay("修改城市并保存", form, code=code))[1] == [None]
+
+
+async def test_mac_checkbox_recovery_goes_through_authorization(monkeypatch):
+    import sys
+    monkeypatch.setattr(sys, "platform", "darwin")
+    _, blocked = await replay(CHECK, FORM + ROW, code="app.element(9).click()")
+    assert "AXPress" in blocked[0]
