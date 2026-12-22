@@ -10,10 +10,9 @@ from .element_labels import MAX_TEXT, result_text
 
 _BOX = re.compile(r'\b(\d{1,8}) \[([ xX✓])\] checkbox ([^,|\n]{1,100})')
 _POPUP = re.compile(r'\bpop up button ([^,|\n]{1,100}), Value: ([^,|\n]{1,100})')
-_CHANGE_CHOICE = r'\s*(?:改为|改成|切换到|设为)\s*'
 _FIELD = re.compile(r'\btext field (?:\([^\n)]{1,100}\) )?([^,|\n]{1,80}), Value: ([^|\n]{0,500}?)'
                     r'(?=, (?:Selected text|Actions):|$)', re.M)
-_EDIT = re.compile(r'替换|改为|改成|修改|编辑|填写|填入|输入|写入|勾选|选中|取消选择|(?:方式|选项|下拉框)(?:切换到|设为)'
+_EDIT = re.compile(r'替换|改为|改成|换成|填成|填为|修改|编辑|填写|填入|输入|写入|勾选|选中|取消选择|(?:方式|选项|下拉框)(?:切换到|设为)'
                    r'|\b(?:edit|replace|fill|type|check|uncheck)\b', re.I)
 _ACTIONS = {
     "save": r'保存|另存为|存储|\bsave\b',
@@ -28,7 +27,7 @@ _CLICK = r'\s*(?:点击?|按下|click)?\s*[“"]?'
 _NEGATIVE = (r"(?:不(?:要|用|能|必|需要|允许)?|别|禁止|勿|不要再|do not|don['’]t|without|never)"
              + r'(?:' + _CLICK + _VERB + r'[”"]?\s*(?:、|或者|或|以及|和|与|and|or)){0,3}' + _CLICK)
 _SAVE_KEY = re.compile(r'(?:cmd|command|ctrl|control)\+(?:shift\+)?s\b', re.I)
-_ENTERED_TEXT = re.compile(r'(改成|改为|替换为|输入|填写|填入|写入|type|fill)\s*[“"][^”"\n]*[”"]', re.I)
+_ENTERED_TEXT = re.compile(r'(改成|改为|替换为|换成|填成|填为|填写为|输入|填写|填入|写入|type|fill)\s*[“"][^”"\n]*[”"]', re.I)
 
 
 def _actions(label: str, saving: bool) -> set[str]:
@@ -49,6 +48,57 @@ _GROUP = re.compile(r'(?<![\d.,\u00a0\u202f])\d{1,3}([,\u00a0\u202f])\d{3}(?:\1\
 _OP = {"加": "+", "减": "-", "乘以": "×", "*": "×"}
 
 
+# Don't split quoted text (which can itself look like an instruction) or a number like 1,000.
+_BOUNDARY = re.compile(r'[“"][^”"\n]*[”"]|[。；;！？!?\n]|(?<!\d)[,，]|[,，](?!\d)'
+                       r'|(?:并且?|然后|后再?|再)(?=把|将|取消|勾选|选中|点击|保存|提交|发送)')
+_SET = re.compile(r'(?:把|将)?\s*([“"][^”"\n]{1,100}[”"](?:栏|字段|输入框)?|[^“”"\n]{1,100}?)'
+                  r'(?:里?的(?:原有?|旧)?(?:内容|值|文字))?(?:全部)?\s*'
+                  r'(替换为|改为|改成|换成|填写为|填成|填为|填入|切换到|设为)\s*'
+                  r'(?:[“"]([^”"\n]{1,400})[”"]|(?:纯)?英文\s+([A-Za-z ]+)(?:（[^）]*）)?|([^“”"\n]{1,400}))')
+_CHECK = re.compile(r'(取消\s*)?(勾选|选中|选择)\s*(.{1,400}?)(?:复选框)?')
+_IF_UNCHECKED = re.compile(r'(?:如果|若)?(.{1,100}?)(?:已选中|已勾选|若未选中|如果没选)')
+
+
+def _clauses(request: str):
+    start = 0
+    for match in _BOUNDARY.finditer(request):
+        if match[0][0] not in '“"':
+            yield request[start:match.start()].strip()
+            start = match.end()
+    yield request[start:].strip()
+
+
+def _form_goals(request: str) -> tuple[dict[str, str], dict[str, bool], set[str]]:
+    """Collect named edits before looking at the screen, including controls that may be missing."""
+    edits, checks, required = {}, {}, set()
+    for clause in _clauses(request):
+        clause = re.sub(r'^(?:并且?|然后|再|先|接着)?(?:请)?(?:帮我)?(?:在表单[里中])?\s*', '', clause)
+        if clause.startswith(('不要', '别', '勿', '禁止', '是否', '只读', '查看', '检查')):
+            continue
+        if box := _CHECK.fullmatch(clause):
+            for item in re.split(r'(?<=[”"])\s*(?:和|以及|与|、)\s*(?=[“"])', box[3]):
+                name = item.strip(' “”"')
+                checks[name] = not box[1]
+                # Selecting files or text isn't necessarily a checkbox operation.
+                if box[2] == '勾选':
+                    required.add('box:' + name)
+        elif edit := _SET.fullmatch(clause):
+            name = re.sub(r'[“”"]', '', edit[1].strip())
+            value = edit[3] or (edit[4] or edit[5]).strip()
+            edits[name] = value
+            if (name.endswith(('栏', '字段', '输入框', '备注', '方式', '选项', '下拉框'))
+                    or edit[2].startswith('填') or edit[1].startswith(('“', '"'))):
+                required.add('edit:' + name)
+        elif (condition := _IF_UNCHECKED.match(clause)) and re.search(
+                r'(?:否则|若未选中|如果没选)[，, ]*(?:请)?(?:选中|勾选)', request):
+            name = condition[1].strip(' “”"')
+            checks[name] = True
+            required.add('box:' + name)
+    if required:
+        required.update('edit:' + name for name in edits)
+    return edits, checks, required
+
+
 class TaskOutcome:
     def __init__(self, request: str, shared_app: str | None = None):
         self.shared_app = shared_app
@@ -64,25 +114,15 @@ class TaskOutcome:
                                   for name in ("save", "overwrite"))
         if self.save_requested and "overwrite" not in denied:
             self.restricted.discard("overwrite")
-        self.targets: dict[str, bool] = {}
+        self.edits, self.checks, required = _form_goals(request)
+        self.targets: dict[str, bool] = dict.fromkeys(required, False)
         self._owners: dict[str, str] = {}
         self.boxes: dict[str, str] = {}
         self.actions: dict[str, set[str]] = {}
         self.blocked_action = ""
         self.overwrite = False
-        self.wants_check = bool(re.search(r'勾选|选中|取消选择', request))
-        self.require_box = bool(re.search(r'^(?:请)?(?:取消\s*)?勾选|否则选中它', request))
-        self.saw_box = False
-        self.saw_field = False
-        self.literal = re.search(r'(?:替换为|改为|改成|填写为)\s*[“"]([^”"\n]{1,400})[”"]', request)
-        if not self.literal:
-            self.literal = re.search(r'(?:改为|改成|替换为)(?:纯)?英文\s+([A-Za-z]+(?: [A-Za-z]+)*)(?=[（，。]|$)', request)
-        self.require_field = bool(self.literal and re.search(
-            r'(?:栏|字段|输入框|备注)(?:的?(?:原有?|旧)?(?:内容|值|文字))?(?:全部)?\s*$', request[:self.literal.start()]))
-        self.require_choice = re.search(r'(?:方式|选项|下拉框)' + _CHANGE_CHOICE, instruction)
-        self.saw_choice = False
-        self.active = (bool(self.restricted) or self.save_requested or self.wants_check or self.literal is not None
-                       or bool(re.search("计算器|切换到|改成|改为|设为", request)))
+        self.active = bool(self.restricted or self.save_requested or self.edits or self.checks
+                           or "计算器" in request)
         calculations = _CALC.findall(request) if "计算器" in request else []
         self.calc = calculations[0] if len(calculations) == 1 else None
         self.digits: dict[str, str] = {}
@@ -94,7 +134,7 @@ class TaskOutcome:
         self.chinese = bool(re.search(r'[一-龥]', request))
 
     def needs_readback(self) -> bool:
-        return bool(self.targets or self.require_field or self.require_box or self.require_choice)
+        return bool(self.targets or self.edits)
 
     def saw(self, result, *, final: bool = False) -> None:
         if not self.active:
@@ -104,7 +144,6 @@ class TaskOutcome:
         # An empty final read must not certify a state seen before the last action.
         if final:
             self.targets = dict.fromkeys(self.targets, False)
-            self.saw_field = self.saw_box = self.saw_choice = False
         if len(text) > MAX_TEXT:
             return
         # Keep the first member window with its tree. Later windows still start separate parts.
@@ -130,17 +169,19 @@ class TaskOutcome:
                 for number, name in _BUTTON.findall(part):
                     if number and (effects := _actions(name, self.save_requested)):
                         self.actions[number] = effects
-            if self.literal:
-                for name, value in _FIELD.findall(part):
-                    if name.strip() and name.strip() in self.request[:self.literal.start()]:
-                        self.saw_field = True
-                        self._owners[name] = app
-                        self.targets[name] = self.literal[1] == value
-                        # A label such as 联系方式 can name a text field. Only that same edit counts.
-                        if (self.require_choice
-                                and self.require_choice.start() < self.literal.start() < self.require_choice.end()
-                                and self.request[:self.literal.start()].rstrip().endswith(name.strip())):
-                            self.saw_choice = True
+            if self.edits:
+                values = {name.strip(): value for name, value in _FIELD.findall(part)}
+                values.update((name.strip(), value.strip()) for name, value in _POPUP.findall(part))
+                # Generic changes (e.g. volume or font size) alone don't establish a form.
+                if self.edits.keys() & values.keys():
+                    for name in self.edits:
+                        self.targets.setdefault("edit:" + name, False)
+                for name, expected in self.edits.items():
+                    # "城市栏" can refer to "城市", but prefer an exact control named "城市栏".
+                    label = name if name in values else re.sub(r'(?:栏|字段|输入框)$', '', name)
+                    if label in values:
+                        self._owners["edit:" + name] = app
+                        self.targets["edit:" + name] = values[label] == expected
             if self.calc and re.search(r'App: "(?:计算器|Calculator)"', part):
                 self.digits.update(_DIGIT.findall(part))
                 self.equals.update(_EQUALS.findall(part))
@@ -149,36 +190,11 @@ class TaskOutcome:
                 self._calculator(part)
             for number, mark, name in _BOX.findall(part):
                 label = name.strip()
-                if not label or label not in self.request:
-                    continue
-                want = self._desired(label)
+                want = self.checks.get(label)
                 if want is not None:
-                    self._owners[label] = app
-                    self.targets[label] = (mark != " ") == want
-                    self.saw_box = True
+                    self._owners["box:" + label] = app
+                    self.targets["box:" + label] = (mark != " ") == want
                     self.boxes[number] = label
-            for name, value in _POPUP.findall(part):
-                if not name.strip() or name.strip() not in self.request:
-                    continue
-                match = re.search(re.escape(name.strip()) + _CHANGE_CHOICE
-                                  + r'(?:“([^”\n]+)”|"([^"\n]+)"|([^“"，。！？,\s]+))', self.request)
-                # A choice mentioned inside the text to enter is not a second edit.
-                if match and not (self.literal and self.literal.start(1) <= match.start() < self.literal.end(1)):
-                    self.saw_choice = True
-                    self._owners[name] = app
-                    self.targets[name] = (match[1] or match[2] or match[3]) == value.strip()
-
-    def _desired(self, label: str) -> bool | None:
-        if re.search(r'(?:不要|别|是否)勾选', self.request):
-            return None
-        name = re.escape(label)
-        if re.search(r'取消\s*(?:勾选|选中|选择)\s*[“"]?' + name, self.request):
-            return False
-        if re.search(r'(?:勾选|选中)\s*[“"]?' + name, self.request):
-            return True
-        if re.search(name + r'[^。！？]{0,48}(?:否则|若未选中|如果没选)[，, ]*(?:请)?(?:选中|勾选)', self.request):
-            return True
-        return None
 
     def _calculator(self, part: str) -> None:
         values = [_GROUP.sub(lambda m: m[0].replace(m[1], ""), value)
@@ -295,7 +311,7 @@ class TaskOutcome:
                 continue
             press = (call.func.attr == "perform_action" and call.args
                      and isinstance(call.args[0], ast.Constant) and call.args[0].value == "AXPress")
-            if (press or call.func.attr == "click") and self.targets.get(label):
+            if (press or call.func.attr == "click") and self.targets.get("box:" + label):
                 return "Not run: the checkbox already has the requested state. Do not toggle it again."
             if call.func.attr == "click":
                 return ('Not run: read the checkbox again. Only if its state differs from the request, '
@@ -309,12 +325,6 @@ class TaskOutcome:
                     f"An unrequested {self.blocked_action} was blocked. Check the edited text.")
         if self.calc and not self.targets.get("calculation"):
             return "未能核实计算器中的算式和结果。"
-        if self.require_box and not self.saw_box:
-            return "未能核实复选框状态。"
-        if self.require_field and not self.saw_field:
-            return "未能核实编辑后的字段值。"
-        if self.require_choice and not self.saw_choice:
-            return "未能核实下拉选项。"
         if not all(self.targets.values()):
             return "未能核实所有字段和选项都已按要求设置。"
         return None

@@ -18,7 +18,7 @@ function bar(preferences: Preferences = {}) {
   let hears: ((text: string, final: boolean) => void) | null = null;
   let tasks = 0;
   let stopped: string | null = null;
-  const show = createView(root, (intent) => controller.handle(intent), () => NO_KEY_LABELS, { available: true, get stopped() { return stopped; } });
+  const show = createView(root, (intent) => controller.handle(intent), () => NO_KEY_LABELS, { available: true, get stopped() { return stopped; } }, async () => []);
   const voice = new VoiceLink(
     { available: true, start: (onText) => { hears = onText; stopped = null; }, stop: () => { hears = null; } },
     { heard: (text) => controller.hear(text), submit: (text) => controller.handle({ type: "submit", text }) },
@@ -31,7 +31,7 @@ function bar(preferences: Preferences = {}) {
     openPane: () => {},
     preferences,
   });
-  const box = (): HTMLInputElement => root.querySelector<HTMLInputElement>("[data-part=input]")!;
+  const box = (): HTMLTextAreaElement => root.querySelector<HTMLTextAreaElement>("[data-part=input]")!;
   const press = (key: string): void => void box().dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
   const type = (text: string): void => {
     box().value = text;
@@ -164,10 +164,10 @@ it("keeps a task Cloud voice left in the box when the panel closes under an answ
   toggle();
   agent(cloud(true));
   agent({ type: "voice_request", text: "open\nnotes", heard: "open notes", submit: false });
-  expect(box().value).toBe("open notes");
+  expect(box().value).toBe("open\nnotes");
   toggle();
   toggle();
-  expect(box().value).toBe("open notes");
+  expect(box().value).toBe("open\nnotes");
 });
 
 it("says how to talk after a task, though dictation stopped on its own before it", () => {
@@ -185,11 +185,11 @@ it("says how to talk after a task, though dictation stopped on its own before it
 it("empties the box of a change given back in two lines once it is sent", () => {
   const { agent, box, controller, sent, toggle } = running();
   toggle();
-  controller.handle({ type: "submit", text: "in\n red" });
+  controller.handle({ type: "submit", text: "in\r\n red" });
   agent({ type: "steer", task: "t1", state: "not_taken" });
-  expect(box().value).toBe("in red");
+  expect(box().value).toBe("in\n red");
   box().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-  expect([box().value, sent.at(-1)]).toEqual(["", expect.objectContaining({ text: "in red" })]);
+  expect([box().value, sent.at(-1)]).toEqual(["", expect.objectContaining({ text: "in\n red" })]);
 });
 
 it("listens while the box has only spaces", () => {
@@ -204,4 +204,14 @@ it("keeps the words in the box from the other windows", () => {
   toggle();
   type("my password is");
   expect(JSON.stringify(forwardedState(controller.current))).not.toContain("my password is");
+});
+
+it("keeps a past request put back in the box through a closed bar, and does not dictate over it", () => {
+  const { box, click, controller, listening, toggle } = bar();
+  toggle();
+  controller.handle({ type: "reuse", text: "Rename\r\nthe files" });
+  toggle();
+  toggle();
+  click("Microphone");
+  expect([box().value, controller.current.micOn, listening()]).toEqual(["Rename\nthe files", true, false]);
 });

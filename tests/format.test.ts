@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { elapsed, historyMeta, stepMeta } from "../src/core/format";
+import { elapsed, historyMeta, historyWhen, stepMeta } from "../src/core/format";
 
 describe("elapsed", () => {
   it.each([
@@ -34,5 +34,19 @@ describe("historyMeta", () => {
     [1, null, "1 step"],
   ])("shows %i steps and %s ms as %s", (steps, durationMs, text) => {
     expect(historyMeta(steps, durationMs)).toBe(text);
+  });
+});
+
+describe("historyWhen", () => {
+  const now = new Date(2026, 9, 14, 0, 30).getTime();
+  const at = (month: number, day: number, year = 2026): string => historyWhen(new Date(year, month, day, 23, 5).getTime(), now);
+
+  it("shows the time today, then the day, then the date", () => {
+    expect(historyWhen(new Date(2026, 9, 14, 0, 5).getTime(), now)).toMatch(/05/);
+    expect(at(9, 13)).toBe("Yesterday");
+    expect(at(9, 12)).toBe("Monday");
+    expect(at(9, 8)).toBe("Thursday");
+    expect(at(9, 7)).toBe("Oct 7");
+    expect(at(11, 31, 2025)).toBe("Dec 31, 2025");
   });
 });

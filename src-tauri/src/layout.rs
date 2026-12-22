@@ -28,7 +28,7 @@ pub fn popover_origin(icon: Area, work_area: Area, width: f64, height: f64) -> (
     let x = centred.min(work_area.x + work_area.w - width).max(work_area.x);
     let icon_at_top = icon.y + icon.h / 2.0 < work_area.y + work_area.h / 2.0;
     let y = if icon_at_top {
-        icon.y + icon.h + POPOVER_GAP
+        (icon.y + icon.h + POPOVER_GAP).max(work_area.y)
     } else {
         icon.y - height - POPOVER_GAP
     };
@@ -225,6 +225,17 @@ mod tests {
             h: 24.0,
         };
         assert_eq!(popover_origin(corner, SCREEN, 400.0, 100.0).0, 1040.0);
+    }
+
+    #[test]
+    fn a_popover_stays_on_screen_when_the_menu_bar_has_slid_away() {
+        let slid_up = Area {
+            x: 700.0,
+            y: -49.0,
+            w: 24.0,
+            h: 24.0,
+        };
+        assert_eq!(popover_origin(slid_up, SCREEN, 400.0, 100.0).1, SCREEN.y);
     }
 
     #[test]

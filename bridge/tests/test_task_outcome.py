@@ -103,12 +103,100 @@ async def test_full_reread_cannot_reuse_a_disappeared_target():
     assert (await replay(CHECK, checked, "Tree: delta\n1 text unrelated"))[0] == "done"
 
 
+@pytest.mark.parametrize("command", [
+    "将城市改为“青岛”，把工号栏填写为“00125”。",
+    "将工号栏填写为“00125”，再将城市改成“青岛”。",
+    "把城市换成青岛，并把工号填成 00125。",
+    "把城市改成青岛并将工号填成00125。",
+])
+async def test_every_requested_field_needs_its_own_final_value(command):
+    city = "3 text field 城市, Value: 青岛, Actions: AXConfirm"
+    badge = "5 text field 工号, Value: 00125, Actions: AXConfirm"
+    both = FORM + city + "\n" + badge
+    assert (await replay(command, both))[0] == "done"
+    for incomplete in (FORM + city, FORM + badge, both.replace("00125", "125"), both.replace("青岛", "青海")):
+        assert (await replay(command, incomplete))[0] == "failed"
+
+
+@pytest.mark.parametrize("command", ["把工号填成 00125。", "将工号栏填写为00125。", "工号改成00125"])
+async def test_unquoted_field_preserves_leading_zeroes(command):
+    actual = FORM + "5 text field 工号, Value: 00125, Actions: AXConfirm"
+    assert (await replay(command, actual))[0] == "done"
+    assert (await replay(command, actual.replace("00125", "125")))[0] == "failed"
+
+
+async def test_unquoted_choice_and_quoted_edit_contents():
+    assert (await replay("把配送方式换成快递。", FORM + ROW))[0] == "done"
+    assert (await replay("把配送方式换成自提。", FORM + ROW))[0] == "failed"
+    value = "勾选加急，并将配送方式改为自提"
+    form = FORM + f"8 text field 说明, Value: {value}, Actions: AXConfirm\n" + ROW
+    assert (await replay(f"请把说明改为“{value}”。", form))[0] == "done"
+
+
+@pytest.mark.parametrize("command", ["勾选“短信通知”。", "请帮我勾选短信通知。"])
+async def test_checkbox_requires_the_whole_name(command):
+    short = "3 [x] checkbox 短信"
+    exact = "4 [x] checkbox 短信通知"
+    assert (await replay(command, FORM + short))[0] == "failed"
+    assert (await replay(command, FORM + short.replace("[x]", "[ ]") + "\n" + exact))[0] == "done"
+
+
+async def test_all_named_boxes_must_be_present_and_match_independently():
+    command = "请勾选“通知”，并取消勾选“提醒”。"
+    first = FORM + "3 [x] checkbox 通知"
+    both = first + "\n4 [ ] checkbox 提醒"
+    assert (await replay(command, first))[0] == "failed"
+    assert (await replay(command, both))[0] == "done"
+    assert (await replay(command, both.replace("[ ]", "[x]")))[0] == "failed"
+
+
+@pytest.mark.parametrize("command", ["请在表单中勾选“短信通知”复选框。", "如果短信通知已选中就保持不变，否则选中它。"])
+async def test_exact_box_name_with_context(command):
+    assert (await replay(command, FORM + "3 [x] checkbox 短信"))[0] == "failed"
+    assert (await replay(command, FORM + "3 [x] checkbox 短信通知"))[0] == "done"
+
+
+async def test_checked_list_is_not_one_label():
+    command = "勾选“短信”和“邮件”。"
+    first = FORM + "3 [x] checkbox 短信"
+    assert (await replay(command, first))[0] == "failed"
+    assert (await replay(command, first + "\n4 [x] checkbox 邮件"))[0] == "done"
+
+
+@pytest.mark.parametrize("command", ["将阈值填成1,000", "把“阈值”改为“1,000”后保存"])
+async def test_do_not_truncate_field_names_or_values(command):
+    field = FORM + "5 text field 阈值, Value: 1,000, Actions: AXConfirm"
+    assert (await replay(command, field))[0] == "done"
+    assert (await replay(command, field.replace("1,000", "1")))[0] == "failed"
+    assert (await replay(command, FORM + "1 text Menu"))[0] == "failed"
+
+
 async def test_unrelated_windows_and_non_form_requests():
     assert (await replay("取消选择所有文件", FORM + "1 text Menu"))[0] == "done"
     assert (await replay("把文件名从“备注.txt”改为“周报.txt”", FORM + "1 text Menu"))[0] == "done"
     assert (await replay(ADD, CALC + "4 text 37+48\n6 text 85", FORM + "1 text Menu"))[0] == "done"
     checked = FORM + ROW.replace("[ ]", "[x]")
     assert (await replay(CHECK, checked, CALC + "4 text 42"))[0] == "done"
+
+
+@pytest.mark.parametrize("command", ["把音量设为50", "把文件名改为“2026”", "把字号改为12，并将行距设为2"])
+async def test_numeric_changes_alone_do_not_make_a_form(command):
+    assert (await replay(command, FORM + "1 slider 音量, Value: 50"))[0] == "done"
+
+
+@pytest.mark.parametrize("command", ["将“工号”栏改成“00125”。", '把"工号"输入框的内容替换为00125。'])
+async def test_quoted_control_name_with_a_field_suffix(command):
+    actual = FORM + "5 text field 工号, Value: 00125, Actions: AXConfirm"
+    assert (await replay(command, actual))[0] == "done"
+    assert (await replay(command, actual.replace("00125", "125")))[0] == "failed"
+    assert (await replay(command, FORM + "1 text Menu"))[0] == "failed"
+
+
+async def test_a_matching_control_establishes_a_form_for_plain_edits():
+    command = "把城市改成青岛，并将地区改为市南。"
+    first = FORM + "5 text field 城市, Value: 青岛, Actions: AXConfirm"
+    assert (await replay(command, first))[0] == "failed"
+    assert (await replay(command, first + "\n6 text field 地区, Value: 市南, Actions: AXConfirm"))[0] == "done"
 
 
 async def test_edit_does_not_authorize_saving():

@@ -37,7 +37,7 @@ def main() -> None:
         page.get_by_text("Choosing PDF").wait_for()
         shoot(page, page.locator(".glass").first, "pill.png")
         page.get_by_role("button", name="Expand").click()
-        page.get_by_text("Saved Q3-revenue.pdf to Desktop").first.wait_for()
+        page.get_by_text("Saved Q3-revenue.pdf to Desktop").first.hover()
         page.wait_for_timeout(400)
         shoot(page, page.locator('[data-part="panel"]'), "panel.png")
         browser.close()

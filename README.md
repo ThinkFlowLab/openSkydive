@@ -261,7 +261,7 @@ Details for OpenAI Skydive are from OpenAI's [access guide](https://learn.chatgp
 - **Voice or text.** Speak while the bar is open, or type. A finished sentence starts the task. With the opt-in
   [Cloud voice](docs/live-voice.md) (macOS and Windows, experimental), you can talk over a running task to change it.
 - **[Four modes](docs/using.md#modes).** Act does the task with the app in front. Background does it without bringing
-  the app to the front. Dry run shows each step and clicks nothing. Guide shows you each step to do yourself.
+  the app to the front. Dry run shows each step and clicks nothing, then offers to run it for real. Guide shows you each step to do yourself.
 - **Asks before risky steps.** Before sending, deleting or paying, the agent tries to ask and waits for you. It misses
   some. For a hard guarantee, turn on *Ask before every click or keystroke*.
   [How sure is "asks first"?](docs/using.md#how-sure-is-asks-first)
@@ -276,7 +276,8 @@ Details for OpenAI Skydive are from OpenAI's [access guide](https://learn.chatgp
 - **[MCP server](docs/mcp.md).** Claude Code, Codex, Cursor and other MCP clients can start tasks that show in the overlay.
 - **[Three looks](docs/using.md#appearance).** A pill at the top of the screen, a menu bar popover, or Beebou the mascot
   in a corner.
-- **Local history.** Finished tasks are listed on your computer, with no screenshots.
+- **Local history.** Finished tasks are listed on your computer, with no screenshots. **History** in the panel shows
+  each one in full and puts its request back in the box to edit.
 - **[Windows direct input](docs/using.md#windows-direct-input-to-controls-preview) (preview).** The agent can click and
   type in supported controls behind other windows.
 
