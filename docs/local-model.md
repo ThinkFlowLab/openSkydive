@@ -24,7 +24,7 @@ is missing to the runtime that came with the app, not to a checkout's `bridge/.v
 
 | Installed app | Runtime | Steps |
 | --- | --- | --- |
-| macOS, Apple silicon (the DMG) | inside the app, with the MLX backend | only [step 2](#2-download-the-files-about-45-gb-at-the-pinned-revision) |
+| macOS 26.2 or later, Apple silicon (the DMG) | inside the app, with the MLX backend | only [step 2](#2-download-the-files-about-45-gb-at-the-pinned-revision) |
 | Windows (`build-exe.ps1`'s installer, installed for the current user) | `%LOCALAPPDATA%\openSkydive\bridge\runtime\python.exe` | PyTorch as below, then step 2 |
 | Linux (`build-linux.sh`'s `.deb`) | `/usr/lib/openSkydive/bridge/runtime/bin/python3` | PyTorch as below (installed and found without a GPU; not run with an NVIDIA card), then step 2 |
 
@@ -98,7 +98,8 @@ torch. A CUDA build of torch on Linux or Windows is several GB more (not measure
 **The macOS app for Apple silicon** (`scripts/build-dmg.sh`, the DMG on the Releases page) includes the MLX
 backend in its runtime, and the screen stream helper that `watch_and_click`'s area mode reads frames from
 (below). It does not include the model's files: download them as in step 2, and the installed app finds
-them in the same place. The other installers (`--universal`, `build-linux.sh`, `build-exe.ps1`) bundle no
+them in the same place. The bundled backend (MLX) is built for macOS
+26.2 or later and has not been run on an older version. The other installers (`--universal`, `build-linux.sh`, `build-exe.ps1`) bundle no
 backend, so they do not offer `locate` until one is added to their runtime: see
 [With the installed app](#with-the-installed-app).
 
