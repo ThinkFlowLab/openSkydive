@@ -48,7 +48,7 @@ the latest release. For changes still on `main`, [run from source](#run-from-sou
 
 | System | First launch |
 | --- | --- |
-| macOS 14 or later, Apple silicon | Drag openSkydive to Applications and open it. The app is not signed with an Apple Developer ID yet, so macOS blocks it once: choose **Open Anyway** in System Settings → Privacy & Security. |
+| macOS 14 or later, Apple silicon | Drag openSkydive to Applications and open it. macOS blocks the first launch because the app is not signed with an Apple Developer ID yet. [Allow it in System Settings](#first-launch-on-macos). |
 | Windows x64 | SmartScreen warns because the installer is unsigned. Choose **More info → Run anyway**. If Windows blocks openSkydive and shows no **Run anyway**, see [Smart App Control](#smart-app-control-on-windows). |
 | Linux x64 | `sudo apt install ./openSkydive-Linux.deb`. It needs an X11 session and a system whose python3 is 3.11 to 3.14, such as Ubuntu 24.04 or 26.04 or Debian 12 or 13. [More on Linux](docs/linux.md) |
 
@@ -72,6 +72,32 @@ The agent is openSkydive's own (v2), built on openJiuwen's `DeepAgent` and the n
 and screenshots, then clicks and types through those drivers. You pick the model.
 Its harness is described in [Towards Hyper Agents for Long-Horizon Computer Use](https://arxiv.org/abs/2611.36988)
 (Yu et al., 2026).
+
+### First launch on macOS
+
+macOS says it could not verify openSkydive because the app is not signed with an Apple Developer ID or notarized by
+Apple yet. Before you allow it, check the download against `SHA256SUMS` as described under [Download](#download).
+
+1. In the "openSkydive" Not Opened message, click **Done**. **Move to Trash** deletes the app.
+2. Open **System Settings → Privacy & Security**, scroll down to **Security** and click **Open Anyway** next to
+   "openSkydive" was blocked to protect your Mac.
+3. Click **Open Anyway** again, then confirm with your password or Touch ID if macOS asks.
+
+<table>
+  <tr>
+    <th>1. Click Done</th>
+    <th>2. Click Open Anyway in Settings</th>
+    <th>3. Click Open Anyway again</th>
+  </tr>
+  <tr>
+    <td valign="top"><img src="assets/install/macos-1-not-opened.png" width="200" alt="The macOS message 'openSkydive Not Opened', with the buttons Move to Trash and Done."></td>
+    <td valign="top"><img src="assets/install/macos-2-open-anyway.png" width="370" alt="The Security section of Privacy & Security in System Settings, with an Open Anyway button next to 'openSkydive was blocked to protect your Mac'."></td>
+    <td valign="top"><img src="assets/install/macos-3-confirm.png" width="200" alt="The macOS message 'Open openSkydive?', with the buttons Move to Trash, Open Anyway and Done."></td>
+  </tr>
+</table>
+
+If **Open Anyway** is missing from Settings, open openSkydive again and return to that page. macOS may ask again after
+you install a new version.
 
 ### Smart App Control on Windows
 
