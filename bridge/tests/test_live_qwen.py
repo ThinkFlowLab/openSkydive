@@ -715,7 +715,7 @@ async def test_the_ears_resume_with_the_users_words_goes_on():
         await q.receive(dict(type="conversation.item.input_audio_transcription.completed", item_id="a", transcript=words))
         assert app.session._arbiter.paused  # the words alone go on with nothing
         await q.receive(dict(type="response.function_call_arguments.done", response_id="r", name="intent", call_id="c",
-                             arguments='{"kind": "resume", "evidence": "继续吧"}'))
+                             arguments='{"kind": "resume", "evidence": "好了，继续吧，接着把表格填完"}'))
         await q.receive(dict(type="response.done", response=dict(id="r")))
         outputs = [m["item"]["output"] for m in q.ws.sent if m["type"] == "conversation.item.create"
                    and m["item"]["type"] == "function_call_output"]

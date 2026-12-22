@@ -93,6 +93,14 @@ def grounded(evidence: str, transcript: str) -> bool:
     return bool(quoted) and quoted in _plain(transcript)
 
 
+def whole(evidence: str, transcript: str) -> bool:
+    """Whether the quoted words are the whole sentence (ignoring case, spaces and punctuation) and it asks nothing:
+    what an answer to a card, a resume and an exit rest on (the user's decision, 2026-12-22, "改成整句检查"). Part of
+    a sentence is no answer: "不可以" quoted as "可以", "先不要继续" as "继续"."""
+    quoted = _plain(evidence)
+    return bool(quoted) and quoted == _plain(transcript) and not any(q in transcript for q in "?？")
+
+
 def decide(heard: Heard, state: State) -> tuple[str, str]:
     """(action, reason): the one table. The reason is a fixed code, "" when it does what was asked."""
     kind = heard.kind
@@ -103,13 +111,14 @@ def decide(heard: Heard, state: State) -> tuple[str, str]:
             return RELEASE, ""
         return (DEFAULT, NO_CALL) if state.running else (NOTHING, NO_CALL)
     proven = said and grounded(heard.evidence, heard.transcript)
+    meant = said and whole(heard.evidence, heard.transcript)  # an answer, a resume, an exit
     if kind == "pause":
         return (PAUSE, "") if state.running else (NOTHING, NO_TASK)
     if kind == "stop":  # a pause; the task ends only on an exit said while it is paused
         if not state.running:
             return NOTHING, NO_TASK
         was_paused = paused if state.paused_at_start is None else state.paused_at_start
-        return (EXIT, "") if paused and was_paused and proven else (PAUSE, "")
+        return (EXIT, "") if paused and was_paused and meant else (PAUSE, "")
     if kind in ("request", "change"):
         if not proven:
             return (DEFAULT, NOT_GROUNDED) if state.running else (NOTHING, NOT_GROUNDED)
@@ -123,16 +132,16 @@ def decide(heard: Heard, state: State) -> tuple[str, str]:
             return (DEFAULT, OVER_PLAYBACK) if state.running else (NOTHING, OVER_PLAYBACK)
         if not state.card:
             return (DEFAULT, NO_CARD) if state.running else (NOTHING, NO_CARD)
-        if not proven or heard.answer not in ("allow", "deny"):
+        if not meant or heard.answer not in ("allow", "deny"):
             return DEFAULT, NOT_GROUNDED
         return ANSWER, ""
     if kind == "resume":
         if state.other_paused:
             return DEFAULT, CANNOT_RESUME
         if state.voice_paused or state.hands_paused:
-            return (RESUME, "") if proven else (DEFAULT, NOT_GROUNDED)
+            return (RESUME, "") if meant else (DEFAULT, NOT_GROUNDED)
         if state.running:
-            return (RELEASE, "") if proven else (DEFAULT, NOT_GROUNDED)
+            return (RELEASE, "") if meant else (DEFAULT, NOT_GROUNDED)
         return NOTHING, NOT_PAUSED
     if kind == "cancel_queued":
         return (CANCEL_QUEUED, "") if state.queued and proven else (NOTHING, "nothing_queued")

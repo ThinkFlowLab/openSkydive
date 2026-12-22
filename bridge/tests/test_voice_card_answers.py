@@ -15,8 +15,8 @@ def answer(allow, evidence, kind="answer"):
 
 
 @pytest.mark.parametrize("said, evidence, allow", [
-    ("批准粘贴", "批准粘贴", True), ("同意粘贴", "同意粘贴", True), ("嗯，可以", "可以", True),
-    ("跳过", "跳过", False), ("No, don't send it.", "don't send it", False)])
+    ("批准粘贴", "批准粘贴", True), ("同意粘贴", "同意粘贴", True), ("嗯，可以", "嗯，可以", True), ("可以。", "可以", True),
+    ("跳过", "跳过", False), ("No, don't send it.", "No, don't send it", False)])
 async def test_the_ears_answer_with_the_users_words_answers_the_card(said, evidence, allow):
     app = await asking()
     await app.speak(said)

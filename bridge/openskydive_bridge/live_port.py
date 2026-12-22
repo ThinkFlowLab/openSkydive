@@ -40,7 +40,8 @@ INTENT_TOOL: dict = {
         "kind: request (a new desktop task), change (to the running task), answer (to the question on screen: "
         "answer allow or deny), stop (end or cancel the task), pause, resume (go on after a pause), cancel_queued "
         "(drop the request waiting to start), question (asks you something), chat, ack (a backchannel such as "
-        "\"嗯\", \"ok\"), unclear. evidence: the user's own words this rests on, quoted exactly as said. complete: "
+        "\"嗯\", \"ok\"), unclear. evidence: the user's own words this rests on, quoted exactly as said; for answer, resume and stop, the "
+        "whole sentence. complete: "
         "false when the user stopped mid-sentence. needs_which: true when it does not name the thing it acts on, "
         "only points at it (\"click it\", \"open it\", \"press that button\", \"点那个\")."),
     "parameters": {"type": "object", "properties": {

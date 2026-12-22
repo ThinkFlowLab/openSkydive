@@ -1723,7 +1723,7 @@ async def test_a_spoken_go_on_resumes_a_voice_pause_only_by_the_ears_intent():
     await app.backend.says(LiveEvent("said", text="好嘞，我这就继续"), LiveEvent("turn_done"))
     assert app.session._arbiter.holder == "voice"
     app = await _paused_by_voice("好了，继续吧")
-    await app.backend.says(LiveEvent("call", call_id="c1", name="intent", args={"kind": "resume", "evidence": "继续吧"}),
+    await app.backend.says(LiveEvent("call", call_id="c1", name="intent", args={"kind": "resume", "evidence": "好了，继续吧"}),
                            LiveEvent("turn_done"))
     assert not app.session._arbiter.paused
     assert app.of("voice_intent")[-1].fields["intent"] == "resume" and app.of("voice_intent")[-1].fields["done"]

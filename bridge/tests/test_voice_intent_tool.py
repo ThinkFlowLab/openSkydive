@@ -94,7 +94,7 @@ async def test_an_exit_said_while_paused_ends_the_task():
     await app.speak("等一下")
     await app.backend.says(intent("pause", "等一下"), LiveEvent("turn_done"))
     await app.speak("退出吧")
-    await app.backend.says(intent("stop", "退出"), LiveEvent("turn_done"))
+    await app.backend.says(intent("stop", "退出吧"), LiveEvent("turn_done"))  # the whole sentence (12-22)
     for _ in range(50):
         if not app.session._running():
             break
@@ -111,7 +111,8 @@ async def test_a_stop_by_the_tool_before_it_is_a_pause_too():
     await app.session.close()
 
 
-@pytest.mark.parametrize("evidence, goes_on", [("你继续做吧", True), ("continue", False)])
+@pytest.mark.parametrize("evidence, goes_on", [("好了，没问题了，你继续做吧", True), ("你继续做吧", False),
+                                               ("continue", False)])  # the whole sentence only (12-22)
 async def test_going_on_needs_the_users_words(evidence, goes_on):
     app = await _running_app()
     await app.speak("等一下")

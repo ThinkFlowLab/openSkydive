@@ -32,7 +32,8 @@ def test_grounded_is_whether_the_quoted_words_were_said(evidence, transcript, ok
     (said("stop", "不做了"), IDLE, NOTHING),
     (said("pause", "等一下"), RUNNING, PAUSE),
     # going on: by the ear, with the user's words, only from a voice pause
-    (said("resume", "好了，没问题了，你继续做吧", evidence="你继续做吧"), VOICE_PAUSED, RESUME),
+    (said("resume", "好了，没问题了，你继续做吧"), VOICE_PAUSED, RESUME),
+    (said("resume", "好了，没问题了，你继续做吧", evidence="你继续做吧"), VOICE_PAUSED, DEFAULT),  # a part: no (B2)
     (said("resume", "继续", evidence="go on"), VOICE_PAUSED, DEFAULT),
     (said("resume", "继续"), HANDS_PAUSED, DEFAULT),
     (said("resume", "继续"), RUNNING, RELEASE),
@@ -46,7 +47,7 @@ def test_grounded_is_whether_the_quoted_words_were_said(evidence, transcript, ok
     (said("request", "打开计算器"), RUNNING, QUEUE),
     # answers: by the ear, with the user's words, for the question on screen
     (said("answer", "批准粘贴", answer="allow"), CARD, ANSWER),
-    (said("answer", "嗯，可以", answer="allow", evidence="可以"), CARD, ANSWER),
+    (said("answer", "嗯，可以", answer="allow"), CARD, ANSWER),
     (said("answer", "跳过", answer="deny"), CARD, ANSWER),
     (said("answer", "批准粘贴", answer="allow", evidence="可以"), CARD, DEFAULT),
     (said("answer", "批准粘贴", answer=None), CARD, DEFAULT),
@@ -94,3 +95,28 @@ def test_a_hands_pause_goes_on_by_the_ears_resume_with_the_users_words():
 def test_an_answer_begun_over_the_apps_own_audio_answers_nothing():
     card = State(running=True, card=True, over_playback=True)
     assert decide(said("answer", "好", answer="allow"), card) == (DEFAULT, "over_playback")
+
+
+
+# The user's decision (2026-12-22, "改成整句检查"): an answer, a resume and an exit rest on the whole sentence, and
+# never on a question. Part of a sentence is no answer ("不可以" quoted as "可以").
+@pytest.mark.parametrize("words, evidence, ok", [
+    ("可以。", "可以", True), ("批准粘贴", "批准粘贴", True),
+    ("不可以", "可以", False), ("可以吗？", "可以吗", False), ("好像不太对", "好", False),
+    ("这个是干什么的", "的", False),
+])
+def test_a_card_answer_is_the_whole_sentence_and_no_question(words, evidence, ok):
+    action = decide(said("answer", words, answer="allow", evidence=evidence), CARD)[0]
+    assert (action == ANSWER) is ok
+
+
+@pytest.mark.parametrize("words, evidence, ok", [
+    ("继续", "继续", True), ("继续。", "继续", True), ("先不要继续", "继续", False), ("可以继续吗？", "可以继续吗", False),
+])
+def test_a_resume_is_the_whole_sentence_and_no_question(words, evidence, ok):
+    assert (decide(said("resume", words, evidence=evidence), VOICE_PAUSED)[0] == RESUME) is ok
+
+
+def test_an_exit_is_the_whole_sentence():
+    assert decide(said("stop", "不做了"), VOICE_PAUSED)[0] == EXIT
+    assert decide(said("stop", "先别说不做了", evidence="不做了"), VOICE_PAUSED)[0] == PAUSE
