@@ -306,6 +306,20 @@ describe("Controller", () => {
     expect(transport.sent.map((c) => c.type)).toEqual(["start", "follow_up"]);
   });
 
+  it("tells the agent what a stopped task was about when it is followed up", () => {
+    start();
+    controller.handle({ type: "stop" });
+    controller.handle({ type: "open" });
+    controller.handle({ type: "submit", text: "Try the File menu" });
+    expect(transport.sent.at(-1)).toMatchObject({
+      type: "follow_up", task: "t2", text: "Try the File menu", previous_request: "Export this report", previous_summary: "Stopped",
+    });
+    controller.handle({ type: "stop" });
+    controller.handle({ type: "open" });
+    controller.handle({ type: "submit", text: "Leave it open" });
+    expect(transport.sent.at(-1)).toMatchObject({ type: "follow_up", task: "t3", previous_request: "Try the File menu" });
+  });
+
   it("stops the task, says so for a few seconds, then goes idle", () => {
     start();
     controller.handle({ type: "stop" });

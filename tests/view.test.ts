@@ -2315,12 +2315,28 @@ describe("how a task ended", () => {
     expect(intents).toEqual([{ type: "retry" }]);
   });
 
-  it("says Stopped in a neutral pill with only Dismiss", () => {
+  it("offers a follow-up by name after a failure", () => {
+    show(state([...started, failed]));
+    button("Follow up").click();
+    expect(intents).toEqual([{ type: "open" }]);
+  });
+
+  it("offers no follow-up to a task the person did not stop, whose words are not kept", () => {
+    show(state([...started, { type: "stopped", task: "t1" }]));
+    expect([...pill().querySelectorAll("button")].map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["Dismiss"]);
+  });
+
+  it("asks for a follow-up in the prompt opened after a stop", () => {
+    show(state([...started, { type: "ui/stop" }, { type: "ui/open" }]));
+    expect(root.querySelector("textarea")?.placeholder).toMatch(/follow.up/i);
+  });
+
+  it("says Stopped in a neutral pill with Follow up and Dismiss", () => {
     show(state([...started, { type: "ui/stop" }]));
     expect(pill().dataset).toMatchObject({ outcome: "stopped", fresh: "true" });
     expect(text("[data-part=title]")).toBe("Stopped");
     expect(root.querySelector(".dot")?.getAttribute("data-tone")).toBe("grey");
-    expect([...pill().querySelectorAll("button")].map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["Dismiss"]);
+    expect([...pill().querySelectorAll("button")].map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["Follow up", "Dismiss"]);
   });
 
   it("marks the panel's result the same way when the panel is open", () => {

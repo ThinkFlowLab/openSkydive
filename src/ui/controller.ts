@@ -39,6 +39,13 @@ export interface ControllerDeps {
 const soundField = (state: OverlayState): { voice_sound?: false } => (state.voiceSound ? {} : { voice_sound: false });
 
 /** Joins the three parts: intents and agent events go into the reducer; the result is drawn. */
+/** What a follow-up tells the agent about the task before it: the last turn kept. */
+function recap(state: OverlayState): { previous_request: string; previous_summary: string } {
+  const turn = state.turns.at(-1);
+  if (turn === undefined) throw new Error("A follow-up needs an earlier turn");
+  return { previous_request: turn.request, previous_summary: turn.summary };
+}
+
 export class Controller {
   private state: OverlayState;
   /** The mode the agent was last given; a follow-up in another mode must say so first. */
@@ -210,8 +217,7 @@ export class Controller {
               type: "follow_up",
               task,
               text: request,
-              previous_request: adoptedRequest(before),
-              previous_summary: before.message,
+              ...recap(this.state),
               ui: [...OVERLAY_UI],
               ...more,
             }

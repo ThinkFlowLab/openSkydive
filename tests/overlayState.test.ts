@@ -478,9 +478,21 @@ describe("stopping", () => {
     expect(reduce(done, { type: "ui/stop" }).phase).toBe("idle");
   });
 
-  it("starts afresh when opened from a stopped task's notice", () => {
+  it("follows up a stopped task opened from its notice, as a new task that the old one cannot reach", () => {
     const opened = reduce(reduce(submitted(), { type: "ui/stop" }), { type: "ui/open" });
-    expect(opened).toMatchObject({ phase: "prompt", view: "panel", focused: true, task: null, request: "" });
+    const turns = [{ request: "Export this report", summary: "Stopped" }];
+    expect(opened).toMatchObject({ phase: "prompt", view: "panel", focused: true, task: null, request: "", turns });
+    const next = reduce(opened, { type: "ui/submit", task: "t2", text: "Try the File menu", at: 1 });
+    expect(next).toMatchObject({ phase: "thinking", task: "t2", request: "Try the File menu", followUp: true, turns });
+    expect(reduce(next, { type: "stopped", task: "t1" })).toBe(next);
+  });
+
+  it("forgets a stopped task once its notice goes, is dismissed, or its prompt is closed", () => {
+    const stopped = reduce(submitted(), { type: "ui/stop" });
+    for (const end of [[{ type: "ui/settle" }], [{ type: "ui/dismiss" }], [{ type: "ui/open" }, { type: "ui/close" }]] as OverlayInput[][]) {
+      const state = run([...end, { type: "ui/open" }, { type: "ui/submit", task: "t2", text: "Sort it", at: 1 }], stopped);
+      expect(state).toMatchObject({ task: "t2", followUp: false, turns: [] });
+    }
   });
 
   it("ignores late events from a stopped task", () => {

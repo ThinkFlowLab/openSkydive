@@ -348,9 +348,18 @@ const toIdle = (state: OverlayState): OverlayState => ({
 /** What the bar says when a task was stopped. */
 export const STOPPED = "Stopped";
 
-/** A running task that was stopped says so; anything else just closes. */
-const stopped = (state: OverlayState): OverlayState =>
-  isRunning(state.phase) ? { ...toIdle(state), phase: "stopped", message: STOPPED, view: "pill", fresh: true } : toIdle(state);
+/**
+ * A running task that was stopped says so; anything else just closes. The task itself is over, but one the person
+ * stopped can be followed up as a new task while the notice shows (`open`). Any other stop keeps nothing: it may be of
+ * another agent's request that was refused, which must not reach the person's next task.
+ */
+const stopped = (state: OverlayState, byPerson: boolean): OverlayState =>
+  isRunning(state.phase)
+    ? {
+        ...toIdle(state), phase: "stopped", message: STOPPED, view: "pill", fresh: true,
+        turns: byPerson ? [...state.turns, { request: adoptedRequest(state), summary: STOPPED }] : [],
+      }
+    : toIdle(state);
 
 /** Where a request can be typed: the prompt, or under the answer of a finished task. */
 const TAKES_REQUEST: readonly Phase[] = ["prompt", "done", "failed"];
@@ -385,8 +394,10 @@ function submit(state: OverlayState, action: Extract<UiAction, { type: "ui/submi
     const detail = "Private mode is on. Choose the app in Settings → Privacy and safety.";
     return { ...toIdle(state), phase: "failed", request: text, message: PICK_APP, detail };
   }
-  const followUp = state.task !== null;
-  const turns = followUp ? [...state.turns, { request: adoptedRequest(state), summary: state.message }] : [];
+  // After a stop the task is gone but its turns are kept: the follow-up runs as a new task, so nothing the stopped one
+  // still says can reach it.
+  const followUp = state.task !== null || state.turns.length > 0;
+  const turns = state.task === null ? state.turns : [...state.turns, { request: adoptedRequest(state), summary: state.message }];
   return {
     ...toIdle(state),
     // The microphone session survives a typed task and follow-ups. Its first frame is reported only once.
@@ -512,8 +523,8 @@ function open(state: OverlayState): OverlayState {
   if (state.hands !== null) return state;
   const opened = { view: "panel", focused: true, invited: true } as const;
   if (state.phase === "idle") return { ...state, ...opened, phase: "prompt" };
-  // The notice of a stopped task is not a task to follow up: opening starts afresh.
-  if (state.phase === "stopped") return { ...toIdle(state), ...opened, phase: "prompt" };
+  // A task the person stopped is over, but what was said stays: the next request follows it up. Closing the prompt forgets it.
+  if (state.phase === "stopped") return { ...toIdle(state), ...opened, phase: "prompt", turns: state.turns };
   // Opened while the task runs, it is to watch or steer: dictation waits for an opening after the end.
   return { ...state, ...opened, invited: takesRequest(state.phase) };
 }
@@ -552,7 +563,7 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
     case "ui/steer":
       return steer(state, action.text);
     case "ui/stop":
-      return stopped(state);
+      return stopped(state, true);
     case "ui/dismiss":
       return toIdle(state);
     case "ui/settle":
@@ -703,7 +714,7 @@ function reduceTaskEvent(
     case "failed":
       return unsent({ ...state, phase: "failed", fresh: true, message: event.reason, detail: event.detail, guide: null, confirm: null });
     case "stopped":
-      return stopped(state);
+      return stopped(state, false);
   }
 }
 
