@@ -40,7 +40,7 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   `DASHSCOPE_REGION` as for Cloud voice). Each screenshot rides on 0.2 s of silence, because the realtime API takes
   pictures only with audio; no microphone audio is sent by the brain. Every action still runs through the jiuwen
   agent's computer-use tool and asks first as any model's would. Spending stops at `OPENSKYDIVE_BRAIN_CAP_USD`
-  (0.5 dollar by default) per bridge run.
+  (3 dollars by default) per bridge run.
 - **One Gemini Live session for the voice and the actions** (experimental) is off by default. There is no switch for it
   in the app: a bridge is started with `OPENSKYDIVE_BRAIN=gemini-live` and `GEMINI_API_KEY`, and Private mode never uses
   it. The session that Cloud voice opens with Google then also chooses the desktop actions. For each action Google gets

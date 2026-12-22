@@ -26,7 +26,7 @@ The model then opens an app by its name, the brain numbers the names, and the co
 When a task may start while the person still speaks (``early_speech``), the model gets the agent's ``listen`` too.
 
 Spend: the price of every reply, as the wire gives it, counts against ``OPENSKYDIVE_BRAIN_CAP_USD`` for the life
-of the bridge (default 0.5 dollar); past it the brain refuses to ask, and the task fails with that reason.
+of the bridge (default 3 dollars); past it the brain refuses to ask, and the task fails with that reason.
 
 What leaves the computer: the request and what the actions return (window trees, screenshots), with ``qwen-omni`` to
 the selected Alibaba Cloud Model Studio workspace, with ``gemini-live`` to Google's Gemini Live API. Off unless the variable is set.
@@ -71,7 +71,7 @@ KEY_VARIABLE = "DASHSCOPE_API_KEY"
 CAP_VARIABLE = "OPENSKYDIVE_BRAIN_CAP_USD"
 LOG_VARIABLE = "OPENSKYDIVE_BRAIN_LOG"  # QA: one JSON line per model call (no text, no pictures, no key)
 TRACE_VARIABLE = "OPENSKYDIVE_BRAIN_TRACE"  # QA on a test machine only: calls' arguments and results' text
-DEFAULT_CAP_USD = 0.5
+DEFAULT_CAP_USD = 3.0
 REPLY_SECONDS = 120.0
 NUDGES = 2  # a reply that neither acts nor finishes is asked again this many times
 SILENCE = bytes(6400)  # 0.2 s of 16 kHz 16-bit mono: what a picture rides on
