@@ -2,7 +2,8 @@ import type { View } from "../core/overlayState";
 import type { ModelRef } from "../core/modelRef";
 import type { Platform } from "../core/shortcuts";
 
-export type Appearance = "pill" | "popover" | "mascot";
+/** Where the bar opens: the top of the screen, or under the tray icon. */
+export type Appearance = "pill" | "popover";
 
 /** The model that decides desktop tasks: the configured `model`, or the Qwen Omni realtime brain in its seat. */
 export type TaskModel = "configured" | "qwen-omni";
@@ -15,6 +16,7 @@ export interface Settings {
   /** Off ("configured") until picked here; the core refuses it in Private mode and without DashScope variables. */
   taskModel: TaskModel;
   appearance: Appearance;
+  showMascot: boolean;
   /** Where a task goes once it is sent: the steady pill, or the full panel. */
   defaultView: View;
   micOn: boolean;

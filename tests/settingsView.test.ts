@@ -9,6 +9,7 @@ const DEFAULTS: Settings = {
   customAddress: null,
   taskModel: "configured",
   appearance: "pill",
+  showMascot: true,
   defaultView: "pill",
   micOn: true,
   confirmRisky: true,
@@ -502,24 +503,38 @@ describe("desktop task model", () => {
 });
 
 describe("appearance", () => {
-  it("offers the three styles with the top pill chosen", async () => {
+  it("opens the bar at the top of the screen, with the mascot beside it", async () => {
     await open("appearance");
-    expect(byLabel<HTMLInputElement>("Top pill").checked).toBe(true);
-    expect(byLabel<HTMLInputElement>("Menu bar popover").checked).toBe(false);
-    expect(byLabel<HTMLInputElement>("Mascot").checked).toBe(false);
+    expect(byLabel<HTMLInputElement>("Show mascot").checked).toBe(true);
+    expect(byLabel<HTMLInputElement>("Top of screen").checked).toBe(true);
+    expect(byLabel<HTMLInputElement>("Under the menu bar icon").checked).toBe(false);
   });
 
-  it("saves the chosen style at once", async () => {
+  it("turns the mascot off and leaves the bar where it is", async () => {
     await open("appearance");
-    change(byLabel("Mascot"), true);
+    change(byLabel("Show mascot"), false);
     await flush();
-    expect(api.saved.at(-1)?.appearance).toBe("mascot");
+    expect(api.saved.at(-1)).toMatchObject({ showMascot: false, appearance: "pill" });
   });
 
-  it("opens tasks in the pill unless you choose the panel", async () => {
+  it("moves the bar and leaves the mascot on", async () => {
     await open("appearance");
-    expect(byLabel<HTMLInputElement>("Pill").checked).toBe(true);
-    change(byLabel("Panel"), true);
+    change(byLabel("Under the menu bar icon"), true);
+    await flush();
+    expect(api.saved.at(-1)).toMatchObject({ showMascot: true, appearance: "popover" });
+  });
+
+  it("says on Linux that the bar opens at the top either way", async () => {
+    api.os = "linux";
+    await open("appearance");
+    expect(text()).toContain("On Linux the bar opens at the top of the screen either way.");
+  });
+
+  it("shows the current step unless you choose all steps, and says when that applies", async () => {
+    await open("appearance");
+    expect(byLabel<HTMLInputElement>("Current step").checked).toBe(true);
+    expect(text()).toContain("Applies to the next task you send.");
+    change(byLabel("All steps"), true);
     await flush();
     expect(api.saved.at(-1)?.defaultView).toBe("panel");
   });
@@ -644,7 +659,7 @@ describe("start at login", () => {
     expect(box().disabled).toBe(true);
     expect(box().checked).toBe(false);
     expect(text()).toContain("The system cannot find the path specified. (os error 3)");
-    expect(byLabel<HTMLInputElement>("Top pill").checked).toBe(true);
+    expect(byLabel<HTMLInputElement>("Top of screen").checked).toBe(true);
     expect(byLabel<HTMLInputElement>("Microphone on when the bar opens").checked).toBe(true);
   });
 

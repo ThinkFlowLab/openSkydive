@@ -231,7 +231,8 @@ func windowBounds(_ id: CGWindowID) -> (CGRect, UInt64) {
 
 /// Which windows do not count as over the area: openSkydive's own click-through overlays, that is a window of the
 /// app whose bundle id is `bundle` whose title is one of `passes` (the edge ring, the guide ink). A click goes through
-/// them. openSkydive's other windows (its bar, its questions, the mascot) take clicks, so they count like any other.
+/// them. openSkydive's other windows count like any other: its bar and questions take clicks, and its mascot does while
+/// the agent rests.
 final class OwnOverlays {
     let bundle: String?
     let passes: Set<String>

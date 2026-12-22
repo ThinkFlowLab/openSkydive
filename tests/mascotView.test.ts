@@ -58,14 +58,9 @@ describe("createMascotView", () => {
     expect(root.querySelector("button")?.getAttribute("aria-label")).toBe("openSkydive: ready. Click to open.");
   });
 
-  it("shows the current step in a bubble while working", () => {
+  it("shows only its pose, and leaves the words to the bar", () => {
     show(state(working));
-    expect(root.querySelector("[data-part=bubble]")?.textContent).toBe("Clicking Export");
-  });
-
-  it("has no bubble while idle", () => {
-    show(initialState());
-    expect(root.querySelector("[data-part=bubble]")).toBeNull();
+    expect(root.textContent).toBe("");
   });
 
   it("opens the bar when clicked", () => {
