@@ -60,10 +60,12 @@ openSkydive 基于 openJiuwen 的 DeepAgent 和 [computer-use](https://github.co
 | OpenRouter，默认配置 | `anthropic/claude-haiku-5.5` | 使用 OpenRouter 密钥，对应 `OPENROUTER_API_KEY`。 |
 | OpenAI | `YOUR_MODEL_ID` | 将 `YOUR_MODEL_ID` 换成账号可用的模型 ID，确认页面显示 `OPENAI_API_KEY`。 |
 | DeepSeek | `deepseek-flash` | 使用 DeepSeek 密钥，对应 `DEEPSEEK_API_KEY`。 |
-| Ollama | `qwen3-vl` | 启动本地服务并准备好模型，换成本机实际模型名。 |
+| Ollama | `qwen3.5:9b` | 启动本地服务并准备好模型，换成本机实际模型名。 |
 | LM Studio | `模型ID` | 在 LM Studio 加载模型、启动本地服务器，填入服务显示的模型 ID。 |
 
 看到对应密钥 **is set** 即可直接保存。否则请先在 **API key** 输入框粘贴该服务商的密钥，点 **Save** 时会一并存入系统钥匙串。同名环境变量优先。云端服务可能按用量收费。
+
+桌面任务也可以用本地模型完成。我们在 Mac Studio（M5 Max，36 GB）上用 Ollama 测试了 Qwen3.5 9B：计算器任务 4 次全部完成，网页表单任务 4 次中有 2 次在 130 秒内完成。请把 Ollama 的上下文设为 32k 或更大，并尽量给它简短的任务。LM Studio、Windows、Linux 和 NVIDIA 显卡尚未测试。设置步骤和限制见[在本地模型上运行](README.md#run-the-agent-on-a-local-model)。
 
 桌面任务需要模型能调用工具，理解截图还需要视觉能力。其他选项包括 Anthropic、Google 和自定义兼容接口，详见[模型配置](README.md#models)。
 

@@ -527,7 +527,7 @@ Shortcuts → *Show shortcuts on buttons* hides the key caps.
 
 Pick a provider in **Settings → Models**, enter a model ID, paste the key if it needs one and choose **Save**. Choose a model that supports tool calls and, for screenshots, vision. The
 default is OpenRouter with `anthropic/claude-haiku-5.5`. For Ollama or LM Studio, enter a model you have loaded, such
-as `qwen3-vl`.
+as `qwen3.5:9b` in Ollama; see [what we tested](#run-the-agent-on-a-local-model).
 
 **Save** stores a pasted key in the system keychain. A matching environment variable takes priority.
 For a standalone Python bridge, set `OPENSKYDIVE_PROVIDER` and `OPENSKYDIVE_MODEL`.
@@ -549,6 +549,44 @@ replaces the value of each variable above (8 characters or longer), and anything
 or more characters, with a digit, after `Bearer`, after `sk-`, or after a name such as `key`, `apikey`, `api_key`,
 `x-api-key` or `access_token` followed by `=` or `:`. It also replaces the password in a
 `user:password@` URL. openJiuwen writes no log files of its own; its log lines go to the bridge's log.
+
+### Run the agent on a local model
+
+openSkydive can send its requests to a model served by Ollama or LM Studio on your computer. The model must
+accept images and call tools. On 2026-12-22 we tested Qwen3.5 9B (`ollama/qwen3.5:9b`, about 7 GB to download)
+with Ollama 0.40.25 and a 32k context on a Mac Studio (M5 Max, 36 GB). The Calculator and form runs used Private
+mode, which limits the agent to one app:
+
+| Task | Finished | Time |
+| --- | --- | --- |
+| Describe Calculator's buttons, in Dry run | 1 of 1 | 35 s |
+| Compute 12 × 7 in Calculator | 4 of 4 | 23 to 74 s |
+| Fill in and submit a web form | 2 of 4 within 130 s | 54 s and 118 s |
+
+To set it up, quit Ollama if it is running, start it with a larger context, and download the model from a second
+terminal:
+
+```bash
+OLLAMA_CONTEXT_LENGTH=32768 ollama serve
+```
+
+```bash
+ollama pull qwen3.5:9b
+```
+
+Then enter `ollama/qwen3.5:9b` in **Settings → Models**.
+
+Limits of local models:
+
+- **Keep tasks short.** In the form task, one run left the form unfinished and another kept clicking after the
+  form was complete.
+- **Set the context to 32k or more.** The agent's first request is about 14,000 tokens, and the form task reached
+  50,000. Ollama's [default](https://docs.ollama.com/context-length) is 4k on a GPU with less than 24 GB. Change it
+  in Ollama, as above.
+- **Memory use grows during a task.** Ollama reported 9 GB after the first task and 26 GB after the form task.
+- **Answers can come in another language.** 3 of 7 answers to English requests were in German or Chinese.
+- **Not tested:** LM Studio, Windows, Linux and NVIDIA GPUs. Qwen2.5-VL 7B and MiniCPM-o 2.6
+  [did not call tools](https://github.com/ThinkFlowLab/openSkydive/issues/281) for a user on Windows.
 
 ### The agent, and the local model (opt-in)
 
@@ -880,7 +918,8 @@ your own computer with no key. See [Models](#models).
 
 ### Can it run with a local model?
 
-Yes. Pick Ollama or LM Studio in Settings → Models, and model calls stay on your computer. Voice is separate:
+Yes. Pick Ollama or LM Studio in Settings → Models, and model calls stay on your computer. See
+[what we tested and the limits](#run-the-agent-on-a-local-model). Voice is separate:
 on macOS it stays on your Mac; on Windows the speech recognition may send your audio to Microsoft. Type the task
 to keep it local. See
 [What leaves your computer](#what-leaves-your-computer).
