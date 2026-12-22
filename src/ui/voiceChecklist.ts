@@ -29,7 +29,10 @@ export interface VoiceSetupApi {
   /** Keeps the key in the system keychain. It is never written to a file. */
   storeKey(variable: string, key: string): Promise<void>;
   models(): Promise<VoiceModels>;
-  download(progress: (done: number, total: number) => void): Promise<void>;
+  /** Fetches the missing models, and ends once they are there. */
+  download(): Promise<void>;
+  /** Hears how far a download is, whichever window started it, and `null` when it ends. */
+  watchDownload(heard: (at: { done: number; total: number } | null) => void): void;
 }
 
 export interface CloudSource {
@@ -78,17 +81,30 @@ export class VoiceChecklist {
   private models: Checked<VoiceModels> = null;
   /** How much of the download is done, from 0 to 100, or null when none goes on. */
   private percent: number | null = null;
+  /** Why the download started here failed. */
+  private downloadError = "";
 
-  constructor(private readonly api: VoiceSetupApi, private readonly changed: () => void) {}
+  constructor(
+    private readonly api: VoiceSetupApi,
+    private readonly changed: () => void,
+    private readonly chose: (source: VoiceSource) => void,
+  ) {
+    api.watchDownload((at) => {
+      if (at !== null) return this.drawDownload(Math.floor((at.done * 100) / at.total));
+      this.percent = null;
+      void this.checkModels();
+    });
+  }
 
   /** Checks again for this provider; `null`, or the preview, needs nothing from here. */
   show(source: CloudSource | null): void {
     this.source = source !== null && keptSource(source) !== null ? source : null;
     this.key = null;
+    this.downloadError = "";
     this.drawKey("");
     if (this.source === null) return;
     void this.checkKey();
-    if (this.percent === null) void this.checkModels("");
+    if (this.percent === null) void this.checkModels();
   }
 
   /** `false` once one thing is known to be missing, `null` while a check is out or failed. */
@@ -112,9 +128,10 @@ export class VoiceChecklist {
     this.drawKey("");
   }
 
-  private async checkModels(error: string): Promise<void> {
+  private async checkModels(): Promise<void> {
     this.models = await this.api.models().then((is) => ({ is }), (failure: unknown) => ({ failed: reasonOf(failure) }));
-    this.drawModels(error);
+    if (known(this.models)?.missingBytes === 0) this.downloadError = "";
+    this.drawModels();
   }
 
   private drawTitle(): void {
@@ -139,7 +156,7 @@ export class VoiceChecklist {
     if (state === "ready") return [`${keyName} key added`];
     if (state === "found") {
       return [`Found ${variables.join(", ")} on this computer. Your ${keyName} account is billed for its use.`,
-        action("Use this key", () => void this.change(() => this.api.choose(id as VoiceSource)))];
+        action("Use this key", () => void this.change(() => this.choose(id as VoiceSource)))];
     }
     const provider = PROVIDER_LIST.find(({ keyVariable }) => keyVariable === variables[0]);
     if (provider === undefined) return [`Set ${variables.join(", ")} in your shell, then start openSkydive again.`];
@@ -153,13 +170,18 @@ export class VoiceChecklist {
       if (key === "") return input.focus();
       void this.change(async () => {
         await this.api.storeKey(variable, key);
-        await this.api.choose(source);
+        await this.choose(source);
       });
     };
     input.addEventListener("keydown", (event) => {
       if (event.key === "Enter") save();
     });
     return [`Needs your ${keyName} key.${page === null ? "" : ` Get one at ${page}.`} It is kept in the system keychain.`, input, action("Save key", save)];
+  }
+
+  private async choose(source: VoiceSource): Promise<void> {
+    await this.api.choose(source);
+    this.chose(source);
   }
 
   /** Makes one change to the key, its buttons off meanwhile, and shows what is true after. */
@@ -175,8 +197,8 @@ export class VoiceChecklist {
     if (this.source === asked) await this.checkKey();
   }
 
-  private drawModels(error: string): void {
-    this.modelsItem.replaceChildren(...this.modelsParts(), ...alert(error));
+  private drawModels(): void {
+    this.modelsItem.replaceChildren(...this.modelsParts(), ...alert(this.downloadError));
     this.drawTitle();
   }
 
@@ -193,14 +215,20 @@ export class VoiceChecklist {
   }
 
   private async download(): Promise<void> {
-    const at = (percent: number): void => {
-      this.percent = percent;
-      this.drawModels("");
-    };
-    at(0);
-    const error = await this.api.download((done, total) => at(Math.floor((done * 100) / total))).then(() => "", reasonOf);
-    this.percent = null;
-    await this.checkModels(error);
+    this.drawDownload(0);
+    try {
+      await this.api.download();
+    } catch (error) {
+      this.percent = null;
+      this.downloadError = reasonOf(error);
+      this.drawModels();
+    }
+  }
+
+  private drawDownload(percent: number): void {
+    this.percent = percent;
+    this.downloadError = "";
+    this.drawModels();
   }
 }
 

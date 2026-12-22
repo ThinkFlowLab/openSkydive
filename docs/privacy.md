@@ -52,7 +52,7 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   The bridge sees every variable the app itself was started with, whatever you pick.
 - **The speech models for Cloud voice** are downloaded from `github.com` (which redirects to GitHub's file servers) when
   you click **Download**, and at no other time. The request has no key and nothing about you or your tasks. The files are
-  kept in `~/.cache/openskydive/voice`.
+  kept in `~/.cache/openskydive/voice`, with an empty `download.lock` that keeps two downloads apart.
 - **The setup check** (`--doctor`) sends nothing to a model unless you add `--ping`. It then sends the selected provider
   one short fixed request with your key ([setup check](setup-check.md)).
 - **Notes for one app** stay on your computer, in `app-notes.json`. An app's notes go to the model provider with a

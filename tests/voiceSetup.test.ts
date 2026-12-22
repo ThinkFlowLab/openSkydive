@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { initialState, reduce, type OverlayInput, type OverlayState } from "../src/core/overlayState";
 import type { Intent } from "../src/core/intent";
 import { VoiceDrawer } from "../src/ui/voiceDrawer";
-import { CLOUD_SOURCES, VoiceChecklist } from "../src/ui/voiceChecklist";
+import { CLOUD_SOURCES, type VoiceSource, VoiceChecklist } from "../src/ui/voiceChecklist";
 import { button, FakeVoiceSetup, settle, text } from "./fakeVoiceSetup";
 
 let api: FakeVoiceSetup;
@@ -16,7 +16,7 @@ describe("the checklist", () => {
   let changes: number;
   beforeEach(async () => {
     changes = 0;
-    list = new VoiceChecklist(api, () => void changes++);
+    list = new VoiceChecklist(api, () => void changes++, () => {});
     document.body.append(list.node);
     list.show(CLOUD_SOURCES.gemini);
     await settle();
@@ -46,6 +46,41 @@ describe("the checklist", () => {
     expect(text("[data-part=voice-models]")).toBe("Speech models are on this computer");
     expect([list.ready, changes > 0]).toEqual([true, true]);
     expect(text("strong")).toBe("Cloud voice is ready");
+  });
+
+  it("follows a download that another window started, and checks again when it ends", async () => {
+    api.progress(40, 100);
+    expect(text("[data-part=voice-models]")).toContain("40%");
+    list.show(CLOUD_SOURCES.openai);
+    await settle();
+    expect(text("[data-part=voice-models]")).toContain("40%");
+    api.finish();
+    await settle();
+    expect(text("[data-part=voice-models]")).toBe("Speech models are on this computer");
+    expect(api.downloads).toBe(0);
+  });
+
+  it("says that a download runs already, then shows how far it is", async () => {
+    api.download = async () => Promise.reject(new Error("The speech models are already downloading."));
+    button("Download").click();
+    await settle();
+    expect(text("[data-part=voice-models]")).toContain("already downloading");
+    api.progress(41, 100);
+    expect(text("[data-part=voice-models]")).toBe("Downloading the speech models: 41%");
+  });
+
+  it("drops the word of another window's download once the models are there, and on opening again", async () => {
+    api.download = async () => Promise.reject(new Error("The speech models are already downloading."));
+    button("Download").click();
+    await settle();
+    list.show(CLOUD_SOURCES.gemini);
+    await settle();
+    expect(text("[data-part=voice-models]")).not.toContain("already downloading");
+    button("Download").click();
+    await settle();
+    api.finish();
+    await settle();
+    expect(text("[data-part=voice-models]")).toBe("Speech models are on this computer");
   });
 
   it("says why a download failed and offers it again", async () => {
@@ -209,7 +244,7 @@ describe("the Voice drawer", () => {
   });
 
   it("stays on Dictation when that was picked before the kept voice was read", async () => {
-    let answer: (kept: "gemini") => void = () => {};
+    let answer: (kept: VoiceSource) => void = () => {};
     api.chosen = () => new Promise((done) => (answer = done));
     drawer.update(opened);
     source("local").click();
@@ -218,7 +253,7 @@ describe("the Voice drawer", () => {
     expect(source("local").getAttribute("aria-pressed")).toBe("true");
     drawer.update({ ...opened, drawer: null });
     drawer.update(opened);
-    answer("gemini");
+    answer(api.source);
     await settle();
     expect(source("local").getAttribute("aria-pressed")).toBe("true");
   });
@@ -321,6 +356,41 @@ describe("the Voice drawer", () => {
     for (const next of [{ ...opened, drawer: null }, opened]) drawer.update(next);
     await settle();
     expect(source("openai").getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("changes to a voice saved in setup after a pick made here, and to Dictation", async () => {
+    api.keys["openai"] = { state: "ready", variables: ["OPENAI_API_KEY"], demo: false };
+    drawer.update(opened);
+    await settle();
+    source("openai").click();
+    await settle();
+    expect(api.source).toBe("openai");
+    const reopen = async (): Promise<void> => {
+      for (const next of [{ ...opened, drawer: null }, opened]) drawer.update(next);
+      await settle();
+    };
+    await reopen();
+    expect(source("openai").getAttribute("aria-pressed")).toBe("true");
+    api.source = "gemini";
+    await reopen();
+    expect(source("gemini").getAttribute("aria-pressed")).toBe("true");
+    api.source = "dictation";
+    await reopen();
+    expect(source("local").getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("keeps a pick whose key is still missing when it opens again", async () => {
+    drawer.update(opened);
+    await settle();
+    source("gemini").click();
+    await settle();
+    button("Use this key").click();
+    await settle();
+    source("qwen").click();
+    await settle();
+    for (const next of [{ ...opened, drawer: null }, opened]) drawer.update(next);
+    await settle();
+    expect(source("qwen").getAttribute("aria-pressed")).toBe("true");
   });
 
   it("offers nothing to click while a task runs", async () => {
