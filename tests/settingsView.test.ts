@@ -833,11 +833,12 @@ describe("privacy and safety", () => {
     expect(root.textContent).not.toContain("Work in the background");
   });
 
-  it("approves confirmations by voice unless turned off, and says mishearing is not guarded against", async () => {
+  it("explains voice confirmation, mishearing and speaker limitations before opt-out", async () => {
     await open("privacy");
     const voice = byLabel<HTMLInputElement>("Approve confirmations by voice");
     expect(voice.checked).toBe(true);
-    expect(root.textContent).toContain("Mishearing is not guarded against yet");
+    expect(root.textContent).toContain("“Okay” and “好的” leave the question open");
+    expect(root.textContent).toContain("Voice can mishear you and cannot identify speakers");
     change(voice, false);
     await flush();
     expect(api.saved.at(-1)).toMatchObject({ voiceApprovals: false });

@@ -49,7 +49,7 @@ the latest release. For changes still on `main`, [run from source](#run-from-sou
 | System | First launch |
 | --- | --- |
 | macOS 14 or later, Apple silicon | Drag openSkydive to Applications and open it. The app is not signed with an Apple Developer ID yet, so macOS blocks it once: choose **Open Anyway** in System Settings → Privacy & Security. |
-| Windows x64 | SmartScreen warns because the installer is unsigned. Choose **More info → Run anyway**. |
+| Windows x64 | SmartScreen warns because the installer is unsigned. Choose **More info → Run anyway**. If Windows blocks openSkydive and shows no **Run anyway**, see [Smart App Control](#smart-app-control-on-windows). |
 | Linux x64 | `sudo apt install ./openSkydive-Linux.deb`. It needs an X11 session and a system whose python3 is 3.11 to 3.14, such as Ubuntu 24.04 or 26.04 or Debian 12 or 13. [More on Linux](docs/linux.md) |
 
 Check a download against the latest release's
@@ -72,6 +72,17 @@ The agent is openSkydive's own (v2), built on openJiuwen's `DeepAgent` and the n
 and screenshots, then clicks and types through those drivers. You pick the model.
 Its harness is described in [Towards Hyper Agents for Long-Horizon Computer Use](https://arxiv.org/abs/2611.36988)
 (Yu et al., 2026).
+
+### Smart App Control on Windows
+
+Smart App Control is a Windows 11 feature, separate from SmartScreen. It may block openSkydive because the app is not
+signed yet. It has no **Run anyway** button and no exception for a single app.
+
+- **Keep it on** if you are unsure. openSkydive may stay blocked on this PC until a signed release is available.
+- **Turning it off** removes its protection for every app on the PC. The setting is in **Settings → Windows Security →
+  App & browser control → Smart App Control**. First check the installer against `SHA256SUMS` as described under
+  [Download](#download), and read [Microsoft's FAQ](https://support.microsoft.com/en-us/windows/smart-app-control-frequently-asked-questions-285ea03d-fa88-4d56-882e-6698afdb7003).
+  Turning it on again may require resetting Windows.
 
 ## openSkydive vs. traditional computer-use agents
 
@@ -234,7 +245,8 @@ scripts\build-exe.ps1 -Install
 If you already run the bridge from a source checkout, run `scripts\setup-agent.ps1` again after this driver
 upgrade to rebuild the Windows helper.
 `Set-ExecutionPolicy -Scope Process Bypass -Force` lets this PowerShell window run the script. SmartScreen warns
-on first run because the installer is unsigned. Choose More info → Run anyway.
+on first run because the installer is unsigned. Choose More info → Run anyway. [Smart App Control](#smart-app-control-on-windows)
+may also block an app you build yourself, because it is unsigned.
 
 #### Linux
 
@@ -311,6 +323,8 @@ on Windows.
    - paste the OpenRouter key in **API key**, choose **Save key**, then **Save**;
    - leave **Desktop task model** on **Your model**.
 4. Check that **Settings → Privacy and safety → Approve confirmations by voice** is on (the default).
+   Say “confirm”, “yes” or “确认” to approve a step, or “no” or “不要” to decline. “Okay” and “好的” leave
+   the card open. In a shared space, turn voice approvals off to require a click. Voice cannot identify speakers.
 5. Open the panel (⌥Space, or Ctrl+Shift+Space on Windows) and choose **Act** (⌘1 / Ctrl+1).
 6. Choose the ear in the list next to **Cloud voice** (**Gemini**, **GPT Realtime** or **Qwen · voice**). Below it
    are two optional boxes, both off by default:
@@ -770,8 +784,9 @@ in Settings → Updates → *Check for updates*.
     With **Settings → Privacy → Approve confirmations by voice** on (on by default; turn it off to answer only by clicking), while a question is on screen
     Qwen is also told that one is open and gets one more tool, `answer`; with `voice_screen` on it also gets the
     question's words (written from what is on your screen) as a status line before a sentence. Your spoken yes or
-    no then answers that question through the overlay, as its buttons do. Nothing is stored. Mishearing is not
-    guarded against yet: a misheard "可以" allows the step.
+    no then answers that question through the overlay, as its buttons do. Nothing is stored. A conflicting local
+    transcript blocks approval. A misheard approval can still allow a step if both transcripts agree or only the
+    cloud transcript is available.
   - *Where:* By default, Google's Gemini Live API, over one WebSocket to `generativelanguage.googleapis.com`, with your
     `GEMINI_API_KEY` in the request header only. It is billed to that key. Only `gemini-4-live`, whose prices the
     bridge knows, is used. Gemini gets what Qwen gets: the task state (idle, running, paused, a question on screen)

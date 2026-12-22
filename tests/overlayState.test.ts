@@ -950,6 +950,24 @@ describe("changing course while the task works", () => {
 
 describe("the request cloud voice queued", () => {
   const voiceOn: OverlayInput = { type: "live_voice", voice_provider: "qwen", on: true, connected: true, spent_usd: 0, reason: "" };
+
+  it("keeps why voice ended when the next bridge says that voice is off", () => {
+    const off = { type: "live_voice", on: false, connected: false, spent_usd: 0 } as const;
+    const lost = "Voice stopped with the agent. Turn Cloud voice on again.";
+    const ended = run([voiceOn, { ...off, reason: lost }]);
+    expect(reduce(ended, { ...off, reason: "" }).liveVoice.note).toBe(lost);
+    expect(reduce(ended, { ...off, reason: "Not available." }).liveVoice.note).toBe("Not available.");
+    expect(reduce(ended, voiceOn).liveVoice.note).toBe("");
+    const noted = run([voiceOn, { type: "voice_intent", intent: "cancel_next", text: "", heard: "never mind", done: true, note: "" }]);
+    expect(reduce(noted, { ...off, reason: "" }).liveVoice.note).toBe("");
+    expect(reduce(noted, { ...off, connected: true, reason: "" }).liveVoice.connected).toBe(false);
+  });
+  it.each(["GPT-Live needs OPENAI_API_KEY.", "Voice input stopped. Try again."])("drops \"%s\" when the next bridge says that voice is off", (reason) => {
+    const off = { type: "live_voice", on: false, connected: false, spent_usd: 0 } as const;
+    for (const before of [[], [voiceOn]]) {
+      expect(reduce(run([...before, { ...off, reason }]), { ...off, reason: "" }).liveVoice.note).toBe("");
+    }
+  });
   it("is kept from voice_queue, dropped at count 0, and cleared when cloud voice turns off", () => {
     const on = run([voiceOn]);
     expect(on.voiceNext).toBeNull();

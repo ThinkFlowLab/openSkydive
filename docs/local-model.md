@@ -174,6 +174,8 @@ It must print `63c798ba4fe73c9a92c4d15fa58ca9739774d83bfcd7911d5d2c58310fbd9146`
 
 ## 4. Check that it is on
 
+Restart openSkydive first: the agent looks for the model when it is built, which happens when the app opens.
+
 Settings → Models says, under "Fast local model", whether `locate` and `watch_and_click` are on and, if not,
 why not. `openskydive --doctor` prints the same line (`local_model`; see [Check your setup](setup-check.md)).
 Both run the checks below without loading the model, and both take a few seconds (Settings keeps the answer
@@ -199,7 +201,7 @@ bridge's log says it when the agent starts.
 | `OPENSKYDIVE_LOCATE=off` | Never offer `locate`, nor `watch_and_click`. |
 | `OPENSKYDIVE_LOCATE_BACKEND=mlx\|torch` | Use this backend (default: MLX where it can run, else PyTorch). |
 | `OPENSKYDIVE_LOCATE_WEIGHTS=<folder>` | Read the files from this folder instead of the cache. They must be the pinned ones. |
-| `OPENSKYDIVE_LOCATE_PRELOAD=1` | Load the model in the background when the agent starts. Off by default: the model then loads at the first `locate` call, which takes several seconds. |
+| `OPENSKYDIVE_LOCATE_PRELOAD=1` | Load the model in the background when the first task starts. The agent is then also built at that task, not when the app opens. Off by default: the model then loads at the first `locate` call, which takes several seconds. |
 | `OPENSKYDIVE_MODEL_TIMING=1` | For measuring only (MLX): each look's time is split into the wait for the model's thread and its stages (`model_parts` in the run log: `queue`, `prep`, `vision`, `language`, `head`). It forces MLX's work at each stage, so a look may take a little longer. Off by default: nothing is timed or forced. |
 | `OPENSKYDIVE_LOCATE_DEVICE=cuda\|cuda:N\|mps\|cpu` | PyTorch only. Default: CUDA, then MPS, the first that is there; the CPU only when named (`cpu`), since a frame takes seconds there. A named device that is not there makes `locate` unavailable. |
 | `OPENSKYDIVE_LOCATE_DTYPE=float32\|float16\|bfloat16` | PyTorch only. Default: bfloat16 on CUDA cards that support it, else float16; float16 on MPS; float32 on the CPU. |

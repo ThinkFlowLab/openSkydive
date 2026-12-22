@@ -26,6 +26,8 @@ from . import live_openai, voice_screen
 from .live_voice import PRIVATE_REFUSAL, LiveVoice, VoiceHands
 from .scope import OneApp, Scope
 from .hands_off import HandsOff
+from .task_outcome import TaskOutcome
+from .textedit_save import TextEditSave
 from .run import CALL_ENDED, Run, sends_input
 
 BRAIN_PRIVATE = "Private mode is on, so the Qwen brain stopped. Run the task again: your own model runs it."
@@ -231,6 +233,13 @@ class Session:
         if self._driver is not None:
             await self._driver.close()
 
+    def _outcome(self, text: str) -> TaskOutcome | None:
+        # These checks parse macOS accessibility roles and Calculator's two-line display.
+        if self._mode != "act" or sys.platform != "darwin":
+            return None
+        app = self._scope.name if isinstance(self._scope, OneApp) else None
+        return TaskOutcome(text, app)
+
     def _take_mode(self, command: Command) -> None:
         self._mode = command.mode
         self._background = command.fields.get("background") is True
@@ -239,7 +248,9 @@ class Session:
         self._take_mode(command)
         self._conversations[command.task] = uuid4().hex
         self._asked_for = command.text  # as typed or said: once done, a sentence said while it ran may follow it
-        await self._begin(command.task, self._scope.instructions(with_preamble(self._mode, _with_notes(command, command.text, self._scope))), self._agent, pictures=_shows_pictures(command))
+        request = with_preamble(self._mode, _with_notes(command, command.text, self._scope))
+        await self._begin(command.task, self._scope.instructions(request), self._agent, pictures=_shows_pictures(command),
+                          save=TextEditSave.requested(self._mode, command.text))
 
     def _steer(self, command: Command) -> bool:
         """A new instruction for the running task (a ``follow_up`` for it), typed or said: whether the agent took it.
@@ -247,6 +258,8 @@ class Session:
         instruction = self._scope.instructions(_with_notes(command, command.text, self._scope))
         if self._arbiter.signal(new_instruction(instruction)):
             self._confirmations.withdraw()
+            self._authorize.outcome = self._outcome(command.text)
+            self._authorize.save = TextEditSave.requested(self._mode, command.text)
             self._run.say("steer", state="taken")
             return True
         self._run.say("steer", state="not_taken")
@@ -273,7 +286,9 @@ class Session:
             self._conversations[command.task] = uuid4().hex
             text = _with_recap(command, text)
         self._asked_for = command.text
-        await self._begin(command.task, self._scope.instructions(with_preamble(self._mode, _with_notes(command, text, self._scope))), self._agent, pictures=_shows_pictures(command))
+        request = with_preamble(self._mode, _with_notes(command, text, self._scope))
+        await self._begin(command.task, self._scope.instructions(request), self._agent, pictures=_shows_pictures(command),
+                          save=TextEditSave.requested(self._mode, command.text))
 
     def _voice_steer_sent(self, command: Command, taken: bool) -> None:
         """The app sent a change on: if it is the one voice handed it, voice hears whether the agent took it."""
@@ -611,7 +626,8 @@ class Session:
     def _running(self) -> bool:
         return self._run is not None and not self._run.ended
 
-    async def _begin(self, task: str, request: str, agent: AgentPort, *, pictures: bool = False) -> None:
+    async def _begin(self, task: str, request: str, agent: AgentPort, *, pictures: bool = False,
+                     save: TextEditSave | None = None) -> None:
         """``pictures``: the overlay that sent the task shows a question's picture (it said so in ``ui``)."""
         await self._halt()
         asked_for, self._asked_for, self._last_request = ("" if isinstance(agent, Driver) else self._asked_for), "", ""
@@ -650,6 +666,13 @@ class Session:
             await self._halt()
             self.live.forget()
             return
+        if self._mode == "act" and asked_for:
+            authorize.outcome = self._outcome(asked_for)
+            if authorize.outcome:
+                request = authorize.outcome.calculation_hint() + request
+        authorize.save = save
+        if save is not None:
+            request = save.guidance + "\n\n" + request
         run.say("thinking")
         if self._task_model is not None and self._driver is None:
             model, brain = self._task_model
@@ -708,6 +731,12 @@ class Session:
             run.failed(error)
         else:
             ended_before = run.ended  # a failure the mapper already reported (a tool error): no answer, not finished
+            if authorize.save and (reason := authorize.save.failure()):
+                run.incomplete(reason)
+                return
+            if not run.ended and authorize.outcome and (reason := authorize.outcome.failure()):
+                run.incomplete(reason)
+                return
             run.done(summary)
             if not stopped and not ended_before and run.ended and self._run is run:
                 self._last_request = asked_for  # ended by itself, with its answer
