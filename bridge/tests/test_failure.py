@@ -159,7 +159,7 @@ def test_a_wrong_address_keeps_the_general_advice():
 
 @pytest.mark.parametrize("body", [None, "Not Found", [], [{"error": {"code": 404}}], {"error": {"message": "  "}}])
 def test_a_not_found_without_an_explanation_keeps_the_general_reason(body):
-    assert reason_for(refused("404 Not Found", body)) == reason_for(wrapped(f"404 Not Found: {GOOGLE_URL}"))
+    assert reason_for(refused("404 Not Found", body)).endswith("Check both in Settings → Models.")
 
 
 @pytest.mark.parametrize("said", [
@@ -167,6 +167,11 @@ def test_a_not_found_without_an_explanation_keeps_the_general_reason(body):
 def test_words_in_the_body_do_not_decide_what_failed(said):
     error = refused("400 Bad Request", google_body(said))
     assert reason_for(error) == said and not is_context_full(error)
+
+
+def test_only_a_refused_model_gets_the_providers_explanation_added():
+    error = refused("401 Unauthorized", google_body("Request had invalid credentials."))
+    assert reason_for(error) == reason_for(wrapped("401 Unauthorized"))
 
 
 def test_a_text_that_has_the_explanation_is_kept_whole():
