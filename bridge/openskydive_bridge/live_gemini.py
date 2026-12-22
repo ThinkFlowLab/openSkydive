@@ -26,6 +26,7 @@ import json
 import logging
 import os
 import socket
+import time
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Mapping
@@ -50,6 +51,10 @@ COMPRESS_AT, COMPRESS_TO = 8000, 5000
 # A call that came before its sentence's transcript waits this long after the reply ended for it (it came 30-250 ms
 # after the sentence's end in 30 of 30 measured sentences, always before the call).
 WORDS_WAIT_S = 1.5
+# An answer, a resume or a stop goes once the reply ended and no piece of the transcript came for this long: Gemini
+# gives no last-piece marker, and its pieces may come after turnComplete (delta review S-C, 2026-12-22). Measured
+# live the same day (9 of 9): the transcript came in one piece 0.3-0.5 s before the call, so this rarely waits.
+WORDS_SETTLE_S = 0.3
 CONTINUATION_WAIT_S = 4.0  # the question after ``respond`` came about 0.7 s after the tool result (measured)
 KEEP_ALIVE_S = 60.0
 # A sentence with no ACTIVITY_START this long after all of it was sent got none: the server found no speech in it
@@ -125,6 +130,7 @@ class Sentence:
     audio_started: bool = False
     held: LiveEvent | None = None  # its one call, waiting for the transcript
     ended: bool = False  # the reply ended while the call waited for the transcript
+    words_at: float = 0.0  # when the last piece of its transcript came (time.monotonic)
     gave_up: bool = False  # its words did not come in time: late ones are dropped
     continue_after: bool = False  # the model is to say something after the tool result (``respond``)
     continuation: bool = False  # that reply: it has no words of its own
@@ -160,6 +166,7 @@ class GeminiLive(TaskRules):
         self._on_event: OnEvent | None = None
         self.pending: deque[Sentence] = deque()
         self._waiting: asyncio.Task | None = None
+        self._settling: asyncio.Task | None = None
         self._continuing: asyncio.Task | None = None
         self._configured = None
         self.speaking = self.has_audio = self.sent_frame = False
@@ -271,6 +278,9 @@ class GeminiLive(TaskRules):
             if turn.held is not None and not turn.heard and not turn.interrupted:
                 turn.ended = True  # the call waits a little longer for the words that decide it
                 self._waiting = asyncio.create_task(self._give_up_on_words(turn))
+            elif turn.held is not None and _decisive(turn.held) and not turn.interrupted and self._unsettled(turn):
+                turn.ended = True  # more of its words may still come: it goes once they stop
+                self._settle(turn)
             else:
                 await self._end(turn)
         if "goAway" in message:
@@ -288,6 +298,7 @@ class GeminiLive(TaskRules):
             return
         target.words.append(text)
         target.heard = True
+        target.words_at = time.monotonic()
         if target is self.pending[0]:
             await self._pass_on(target)
 
@@ -296,7 +307,9 @@ class GeminiLive(TaskRules):
         while turn.told < len(turn.words):
             turn.told += 1
             await self._emit(LiveEvent("heard", text=turn.words[turn.told - 1]))
-        if turn.heard and turn.held is not None and (turn.ended or not _decisive(turn.held)):
+        if turn.heard and turn.held is not None and _decisive(turn.held) and turn.ended and self._unsettled(turn):
+            self._settle(turn)
+        elif turn.heard and turn.held is not None and (turn.ended or not _decisive(turn.held)):
             await self._release(turn)
             if turn.ended:
                 await self._end(turn)
@@ -322,6 +335,22 @@ class GeminiLive(TaskRules):
         if call is None:
             return
         await self._emit(call)  # spoken over or not: LiveVoice decides (``live_voice._call``)
+
+    @staticmethod
+    def _unsettled(turn: Sentence) -> float:
+        """How much longer to wait for more of the sentence's words before a decisive call goes (0: none)."""
+        return max(0.0, WORDS_SETTLE_S - (time.monotonic() - turn.words_at)) if turn.heard else 0.0
+
+    def _settle(self, turn: Sentence) -> None:
+        if self._settling is not None:
+            self._settling.cancel()
+        self._settling = asyncio.create_task(self._after_settling(turn))
+
+    async def _after_settling(self, turn: Sentence) -> None:
+        while (left := self._unsettled(turn)) > 0:
+            await asyncio.sleep(left)
+        if self.pending and self.pending[0] is turn and turn.held is not None:
+            await self._pass_on(turn)
 
     async def _give_up_on_words(self, turn: Sentence) -> None:
         await asyncio.sleep(WORDS_WAIT_S)

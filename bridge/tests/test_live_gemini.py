@@ -29,6 +29,13 @@ class Sink:
         return [e.kind for e in self.events if e.kind not in ("progress", "usage")]
 
 
+@pytest.fixture(autouse=True)
+def words_settle_at_once(monkeypatch):
+    """Most tests here send their events back to back: the wait for more of a sentence's words is 0 unless a test
+    sets it (live it is WORDS_SETTLE_S)."""
+    monkeypatch.setattr(live_gemini, "WORDS_SETTLE_S", 0.0)
+
+
 def backend(running=None, paused=None):
     g = GeminiLive({"GEMINI_API_KEY": "k"})
     g._instructions, g._tools = INSTRUCTIONS, TOOLS
@@ -388,3 +395,33 @@ async def test_a_pause_goes_at_its_first_words():
     await g.receive(call("intent", {"kind": "pause", "evidence": "停"}))
     await g.receive(WORDS("停"))
     assert sink.kinds() == ["heard", "call"]
+
+
+@pytest.mark.parametrize("kind", ["answer", "resume", "stop"])
+async def test_a_decisive_call_after_the_reply_ended_waits_for_the_transcript_to_settle(kind, monkeypatch):
+    # Delta review S-C (2026-12-22): toolCall, turnComplete, then the transcript in pieces; the call went at "可以".
+    monkeypatch.setattr(live_gemini, "WORDS_SETTLE_S", 0.05)
+    g, sink = backend()
+    await say(g)
+    await g.receive(call("intent", {"kind": kind, "answer": "allow", "evidence": "可以"}))
+    await g.receive(DONE)
+    await g.receive(WORDS("可以"))
+    assert "call" not in sink.kinds()
+    await asyncio.sleep(0.02)
+    await g.receive(WORDS("等一下再说吗？"))
+    assert "call" not in sink.kinds()
+    await asyncio.sleep(0.1)
+    assert sink.kinds() == ["heard", "heard", "call", "turn_done"]
+
+
+async def test_words_that_settled_before_the_reply_ended_let_the_call_go_at_its_end(monkeypatch):
+    # Measured live, 2026-12-22 (Gemini, 9 of 9): the transcript came in one piece 0.3-0.5 s before toolCall, and
+    # turnComplete came at once after the call, with no tool response yet.
+    monkeypatch.setattr(live_gemini, "WORDS_SETTLE_S", 0.05)
+    g, sink = backend()
+    await say(g)
+    await g.receive(WORDS("继续"))
+    await asyncio.sleep(0.08)
+    await g.receive(call("intent", {"kind": "resume", "evidence": "继续"}))
+    await g.receive(DONE)
+    assert sink.kinds() == ["heard", "call", "turn_done"]
