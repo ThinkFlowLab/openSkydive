@@ -1400,10 +1400,11 @@ class LiveVoice:
                     turn.spoken = True
                     # A backchannel ("嗯嗯") leaves the task as it was before the user spoke (GPU box, 2026-12-21: it
                     # was left paused); one with a holding sound in it may be a misheard "停" and keeps it held.
-                    # A local response can finish before the previous change gets its cloud reply.
+                    # Keep an unanswered change held. A backchannel over an audible reply is still harmless.
                     previous = self._before
                     if (soft and previous is not None and previous.held and previous.task_epoch == self._task_epoch
-                            and previous in self._pending and not self._handled(previous)):
+                            and previous in self._pending and not self._handled(previous)
+                            and not (turn.overlapped and previous.reply_bytes and acknowledgement(said))):
                         self._owed_pause = previous
                     turn.keep_hold = has_a_holding_sound(said)
                     turn.handled = True
