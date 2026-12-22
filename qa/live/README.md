@@ -64,8 +64,8 @@ Nine sentences ([`spoken_tasks.py`](spoken_tasks.py)), said by macOS `say` and s
 `--bridge-root` runs another checkout's bridge with the same sentences, to compare two commits. It needs
 `GEMINI_API_KEY` for cloud voice, the brain's key (`OPENROUTER_API_KEY` by default), the local speech models
 ([docs/live-voice.md](../../docs/live-voice.md)) and the driver's permissions. The sentences and what the agent reads
-of the test apps go to those two services, as in the app. Quit Calculator and Dictionary first: a run starts with them
-closed and closes them at its end.
+of the test apps go to those two services, as in the app. Quit Calculator, Dictionary and Google Chrome for Testing
+first: a run starts with them closed and closes them at its end.
 
 [`locked_bridge.py`](locked_bridge.py) lets the agent use only Calculator and Dictionary, or for a page Google Chrome for
 Testing. Each run writes its events, a [profile](../../docs/benchmarks.md#run-profiles) and a line in `runs.jsonl`;

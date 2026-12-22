@@ -32,15 +32,19 @@ from trains_page import TrainsPage
 HERE = Path(__file__).resolve().parent
 READY_S, LIMIT_S = 60.0, 100.0
 STOP_S, CLOSE_S = 20.0, 5.0  # how long a stopped task and a closed app may take to end
+LATE_S = 3.0  # how long after a task's end a change said while it ran may still come
+ASKED = "asked"  # this runner's own event: the overlay's part sent a request
 VOICE_PAUSES = ("Holding…", "Paused by voice")  # the person speaking, not somebody's hands (arbiter.py)
 UI = ["confirm_picture"]  # as the overlay (src/core/protocol.ts, OVERLAY_UI)
 BROWSER = "Google Chrome for Testing"
 
 
-def overlay_reply(ev: dict, task: str, running: bool) -> dict | None:
+def overlay_reply(ev: dict, task: str, events: list[dict]) -> dict | None:
     """What the overlay sends back for a voice event; a question is answered no, since no sentence needs one."""
     match ev:
-        case {"type": "voice_request", "submit": True, "text": str(text)} if text.strip() and not running:
+        case {"type": "voice_request", "submit": True, "text": str(text)} if text.strip() and not running(events):
+            if asked(events):
+                return {"type": "follow_up", "task": task, "text": text.strip(), "ui": UI}
             return {"type": "start", "task": task, "text": text.strip(), "mode": "act", "ui": UI}
         case {"type": "voice_steer", "task": str(steered), "text": str(text)}:
             return {"type": "follow_up", "task": steered, "text": text, "steer": True, "ui": UI}
@@ -49,15 +53,28 @@ def overlay_reply(ev: dict, task: str, running: bool) -> dict | None:
     return None
 
 
+def asked(events: list[dict]) -> bool:
+    return any(e["ev"].get("type") == ASKED for e in events)
+
+
 def ending(events: list[dict]) -> str:
-    return next((e["ev"]["type"] for e in reversed(events) if e["ev"].get("type") in (*ENDINGS, "timeout")), "none")
+    """How the last request ended; none while it runs, or when there was none."""
+    last = next((e["ev"]["type"] for e in reversed(events) if e["ev"].get("type") in (*ENDINGS, "timeout", ASKED)), ASKED)
+    return "none" if last == ASKED else last
 
 
-def over(task: Sentence, events: list[dict], since_s: float) -> bool:
-    """Whether the run is finished, ``since_s`` seconds after the end of the sentence."""
+def running(events: list[dict]) -> bool:
+    return asked(events) and ending(events) == "none"
+
+
+def over(task: Sentence, events: list[dict], said: float, now: float) -> bool:
+    """Whether the run is finished; ``said`` is when the sentence ended."""
     if task.quiet:
-        return since_s >= QUIET_S
-    return ending(events) != "none" or since_s >= LIMIT_S
+        return now - said >= QUIET_S
+    if ending(events) == "none":
+        return now - said >= LIMIT_S
+    ended = max(e["t"] for e in events if e["ev"].get("type") in ENDINGS)
+    return now - max(said, ended) >= LATE_S
 
 
 def touched(events: list[dict]) -> str:
@@ -114,34 +131,36 @@ class VoiceBridge:
         self.stderr.close()
 
 
-def listen(bridge: VoiceBridge, task: Sentence, tag: str, pcm: bytes) -> tuple[list[dict], float, float]:
-    """The run's events, and when the sentence began and ended."""
+def listen(bridge: VoiceBridge, task: Sentence, tag: str, pcm: bytes, events: list[dict]) -> tuple[float, float]:
+    """Adds the run's events to ``events``; returns when the sentence began and ended."""
     said: list[tuple[float, float]] = []
     speaking = threading.Thread(target=lambda: said.append(speak(pcm, bridge.send, time.time, time.sleep)))
-    events: list[dict] = []
     speaking.start()
-    while not said or not over(task, events, time.time() - said[0][1]):
+    while not said or not over(task, events, said[0][1], time.time()):
         if (got := bridge.take(0.05)) is None:
             continue
         at, ev = got
         if not belongs(ev, tag):
             continue
-        if (reply := overlay_reply(ev, tag, bool(run_profile.starts(events)))) is not None:
-            bridge.send(reply)
+        reply = overlay_reply(ev, tag, events)
         events.append({"t": at, "ev": {k: v for k, v in ev.items() if k not in ("preview", "pcm")}})
+        if reply is not None:
+            bridge.send(reply)
+            if ev["type"] == "voice_request":
+                events.append({"t": time.time(), "ev": {"type": ASKED}})
         if touched(events):
             break
     speaking.join()
     if ending(events) == "none" and not task.quiet:
         events.append({"t": time.time(), "ev": {"type": "timeout"}})
     stop(bridge, tag, events)
-    return events, *said[0]
+    return said[0]
 
 
 def stop(bridge: VoiceBridge, tag: str, events: list[dict]) -> None:
     """Ends a task that has not ended, and waits for it: the next run needs the bridge to itself."""
     bridge.send({"type": "stop", "task": tag})
-    if not run_profile.starts(events) or ending(events) in ENDINGS:
+    if not asked(events) or ending(events) in ENDINGS:
         return
     until = time.time() + STOP_S
     while time.time() < until:
@@ -207,20 +226,23 @@ def look(task: Sentence, page: DryPage | None, events: list[dict]) -> Seen:
     opened = tuple(app for app in (CALCULATOR, DICTIONARY) if pids(app))
     display = (calc_display(calc_tree()) or "") if task.result and CALCULATOR in opened else ""
     return Seen(opened=opened, display=display, page=dict(page.state) if page else {},
-                started=bool(run_profile.starts(events)), ending=ending(events))
+                started=asked(events), ending=ending(events))
 
 
 def run_once(bridge: VoiceBridge, name: str, n: int, pcm: bytes, page: DryPage | None, out: Path) -> dict:
     task, logs = SENTENCES[name], out / "logs" / name
     known, base = set(logs.glob("*.jsonl")), out / f"{name}-{n}"
     with closed_apps((CALCULATOR, DICTIONARY)):
-        events, began, ended = listen(bridge, task, f"{name}-{n}", pcm)
-        told = [e for e in events if e["ev"].get("type") not in ("voice_audio", "voice_level")]
-        base.with_suffix(".events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in told), encoding="utf-8")
+        events: list[dict] = []
+        try:
+            began, ended = listen(bridge, task, f"{name}-{n}", pcm, events)
+        finally:
+            told = [e for e in events if e["ev"].get("type") not in ("voice_audio", "voice_level")]
+            base.with_suffix(".events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in told), encoding="utf-8")
         seen = look(task, page, events)
     verdict, why_invalid = judge(task, seen), touched(events)
     finish = [e for e in told if e["ev"].get("type") in ENDINGS]
-    upto = told[:told.index(finish[-1]) + 1] if finish else told
+    upto = told[:told.index(finish[-1]) + 1] if ending(told) in ENDINGS else told
     run = run_profile.profile(name, upto, run_profile.read_logs(logs, known), ended, ended - began)
     base.with_suffix(".profile.svg").write_text(run_profile.svg(run), encoding="utf-8")
     return {"task": name, "run": n, "valid": not why_invalid, "invalid_because": why_invalid, **verdict.model_dump(),

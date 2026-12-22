@@ -46,10 +46,20 @@ for line in sys.stdin:
             say(type="voice_request", text="add them", submit=True)
     if command["type"] == "stop":
         say(type="stopped", task=command["task"])
-    if command["type"] == "start":
+    if command["type"] == "follow_up":
+        (folder / "Calculator").touch()
+        say(type="thinking", task=command["task"])
+        say(type="done", task=command["task"], summary="130,543")
+    if command["type"] == "start" and how == "changes":
+        say(type="thinking", task=command["task"])
+        say(type="done", task=command["task"], summary="nothing")
+        say(type="voice_request", text="no, add these", submit=True)
+    elif command["type"] == "start":
         runs += 1
         (folder / "Calculator").touch()
         say(type="thinking", task=command["task"])
+        if how == "dies":
+            sys.exit(3)
         if how == "touched":
             say(type="paused", task=command["task"], reason="You moved the mouse")
         if how != "works":
@@ -69,6 +79,7 @@ def desk(tmp_path, monkeypatch):
     (live / "locked_bridge.py").write_text(FAKE_BRIDGE)
     (tmp_path / "commands.jsonl").touch()
     monkeypatch.setattr(spoken, "HERE", live)
+    monkeypatch.setattr(spoken, "LATE_S", 0.3)
     monkeypatch.setattr(speech, "LEAD_S", 0.04)
     monkeypatch.setattr(speech, "TRAILING_S", 0.06)
     monkeypatch.setattr(spoken, "recording", lambda words, voice, folder: b"\1\0" * 1600)
@@ -128,6 +139,21 @@ def test_a_bridge_without_cloud_voice_stops_the_benchmark(desk, monkeypatch, how
     monkeypatch.setattr(spoken, "READY_S", 0.5 if how == "silent" else 20.0)
     with pytest.raises(SystemExit, match=why):
         _bench(desk, monkeypatch, "--tasks", "sum")
+
+
+def test_a_change_that_comes_after_the_task_ended_goes_on_from_it(desk, monkeypatch):
+    monkeypatch.setenv("FAKE_HOW", "changes")
+    monkeypatch.setattr(spoken, "over", lambda task, events, said, now: sum(e["ev"]["type"] == "done" for e in events) == 2)
+    _, [run] = _bench(desk, monkeypatch, "--tasks", "sum")
+    sent = [json.loads(line) for line in (desk / "commands.jsonl").read_text().splitlines()]
+    assert run["ok"] and sent[2] == {"type": "follow_up", "task": "sum-0", "text": "no, add these", "ui": ["confirm_picture"]}
+
+
+def test_a_bridge_that_exits_during_a_run_leaves_its_events(desk, monkeypatch):
+    monkeypatch.setenv("FAKE_HOW", "dies")
+    with pytest.raises(SystemExit, match="The bridge exited"):
+        _bench(desk, monkeypatch, "--tasks", "sum")
+    assert '"thinking"' in (desk / "out" / "sum-0.events.jsonl").read_text()
 
 
 def test_a_browser_is_asked_for_before_anything_is_said(desk, monkeypatch):
@@ -200,11 +226,14 @@ def test_a_sentence_without_a_page_opens_none():
     ({"type": "done"}, None),
 ])
 def test_voice_events_are_answered_as_the_overlay_answers_them(event, reply):
-    assert spoken.overlay_reply(event, "t", False) == reply
+    assert spoken.overlay_reply(event, "t", []) == reply
 
 
 def test_a_request_made_while_a_task_runs_starts_no_second_one():
-    assert spoken.overlay_reply({"type": "voice_request", "text": "add", "submit": True}, "t", True) is None
+    said = {"type": "voice_request", "text": "add", "submit": True}
+    assert spoken.overlay_reply(said, "t", _events((1.0, "asked", {}))) is None
+    assert spoken.overlay_reply(said, "t", _events((1.0, "asked", {}), (2.0, "done", {}), (3.0, "asked", {}))) is None
+    assert spoken.overlay_reply(said, "t", _events((1.0, "asked", {}), (2.0, "done", {})))["type"] == "follow_up"
 
 
 def _events(*rows):
@@ -212,10 +241,11 @@ def _events(*rows):
 
 
 def test_a_quiet_sentence_is_watched_for_its_whole_time_and_another_until_it_ends():
-    done = _events((5.0, "done", {}))
-    assert not spoken.over(SENTENCES["dont-open"], done, 11.9) and spoken.over(SENTENCES["dont-open"], [], 12.0)
-    assert spoken.over(SENTENCES["sum"], done, 1.0) and not spoken.over(SENTENCES["sum"], [], 99.0)
-    assert spoken.over(SENTENCES["sum"], [], 100.0)
+    done, quiet, task = _events((1.0, "asked", {}), (5.0, "done", {})), SENTENCES["dont-open"], SENTENCES["sum"]
+    assert not spoken.over(quiet, done, 0.0, 11.9) and spoken.over(quiet, [], 0.0, 12.0)
+    assert not spoken.over(task, done, 0.0, 7.9) and spoken.over(task, done, 0.0, 8.0)  # a late change may still come
+    assert not spoken.over(task, done, 6.0, 8.9) and spoken.over(task, done, 6.0, 9.0)
+    assert not spoken.over(task, [], 0.0, 99.0) and spoken.over(task, [], 0.0, 100.0)
 
 
 def test_speech_during_a_task_is_nobodys_hands():
