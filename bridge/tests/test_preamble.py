@@ -47,11 +47,12 @@ def test_an_unknown_mode_is_an_error():
 
 
 def test_the_preamble_goes_before_the_request():
-    assert with_preamble("guide", "Export this report") == mode_preamble("guide") + "\n\nExport this report"
+    assert with_preamble("guide", "Export this report") == mode_preamble("guide", "Latin") + "\n\nExport this report"
 
 
 def test_a_request_to_act_gets_the_title_rule_first():
-    assert with_preamble("act", "Export this report") == mode_preamble("act") + "\n\nExport this report"
+    assert with_preamble("act", "Export this report") == mode_preamble("act", "Latin") + "\n\nExport this report"
+    assert mode_preamble("act", "Latin").startswith("Give each computer_use call a short imperative title")
 
 
 @pytest.mark.parametrize("mode", ["act", "dry", "guide"])

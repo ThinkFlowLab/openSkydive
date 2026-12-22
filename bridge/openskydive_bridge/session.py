@@ -248,7 +248,7 @@ class Session:
         self._take_mode(command)
         self._conversations[command.task] = uuid4().hex
         self._asked_for = command.text  # as typed or said: once done, a sentence said while it ran may follow it
-        request = with_preamble(self._mode, _with_notes(command, command.text, self._scope))
+        request = with_preamble(self._mode, _with_notes(command, command.text, self._scope), command.text)
         await self._begin(command.task, self._scope.instructions(request), self._agent, pictures=_shows_pictures(command),
                           save=TextEditSave.requested(self._mode, command.text))
 
@@ -286,7 +286,7 @@ class Session:
             self._conversations[command.task] = uuid4().hex
             text = _with_recap(command, text)
         self._asked_for = command.text
-        request = with_preamble(self._mode, _with_notes(command, text, self._scope))
+        request = with_preamble(self._mode, _with_notes(command, text, self._scope), command.text)
         await self._begin(command.task, self._scope.instructions(request), self._agent, pictures=_shows_pictures(command),
                           save=TextEditSave.requested(self._mode, command.text))
 
