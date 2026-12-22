@@ -44,8 +44,9 @@ def _within(text: str, name: str) -> bool:
     return re.search(rf"(?<![A-Za-z0-9]){re.escape(name)}(?![A-Za-z0-9])", text) is not None
 
 
-_SENTENCE_START = re.compile(r"(?:^|[.!?。！？:：]\s*|\n\s*(?:[-*•]\s+)?)$")  # also a line's or a bullet's start
-_GOES_ON = re.compile(r"\s+(?:[a-z]|I\b)")  # "Signal me when …", "Things I need …": a word, not an app's name
+# A sentence's, a line's, a bullet's or a quotation's start ("“Find the report,” she said", "(Find the file first)").
+_SENTENCE_START = re.compile(r"(?:^|[.!?。！？:：]\s*|\n\s*(?:[-*•]\s+)?)[\"“‘'(（「]?$")
+_GOES_ON = re.compile(r"\s+(?:[a-z0-9]|I\b)")  # "Signal me when …", "Things I need …", "Pages 3-5 …": a word
 
 
 def _names(request: str, name: str) -> bool:

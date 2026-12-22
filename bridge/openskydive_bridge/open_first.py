@@ -74,6 +74,22 @@ def enabled(env) -> bool:
     return (env.get(SWITCH) or "").strip() != "0"
 
 
+def offered(env, platform: str | None = None) -> bool:
+    """Whether the ear is given start_task's two extra fields: with the switch on, on macOS (the only system whose
+    driver lists closed apps with the identity this needs, and the only one it was tried on), with the default agent
+    and not the Qwen brain (neither opens). Elsewhere the ear's tools stay as they were."""
+    import sys
+
+    from . import agent_choice, live_brain
+
+    if not enabled(env) or (platform or sys.platform) != "darwin":
+        return False
+    try:
+        return agent_choice.chosen(env) and not live_brain.chosen(env)
+    except ValueError:  # a misspelt choice: the agent refuses to start, and nothing opens
+        return False
+
+
 CARRY_S = 300.0  # a follow-up after this long is a new start: the open is not carried to it
 CARRIED_NOTE = ("(Earlier in this conversation openSkydive opened {app} and read its window before the model's first "
                 "call; opening it was the whole request, and that task ended. The window may have changed since, and "

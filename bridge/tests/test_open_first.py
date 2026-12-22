@@ -236,6 +236,10 @@ async def test_the_ear_offers_the_fields_and_its_answer_is_kept_for_the_words_on
 
     from .test_live_voice import App, call
 
+    offered = open_first.offered
+    monkeypatch.setattr(open_first, "offered", lambda env: offered(env, "darwin"))  # as on a Mac
+    monkeypatch.delenv("OPENSKYDIVE_AGENT", raising=False)
+    monkeypatch.delenv("OPENSKYDIVE_BRAIN", raising=False)
     for on in (False, True):
         hints = Hints()
         monkeypatch.setattr(open_first, "HINTS", hints)
@@ -463,7 +467,10 @@ async def test_private_mode_opens_no_app_outside_the_shared_one_with_the_default
     assert sent == [act("打开计算器，算 12*7")] and agent.given is None  # the brain, as today
 
 
-async def test_with_the_default_on_an_open_is_asked_about_as_the_model_s_own_call_and_a_no_opens_nothing():
+async def test_with_the_default_on_an_open_goes_through_the_gate_and_any_refusal_of_the_run_opens_nothing():
+    """The open is judged by the real gate as the model's own call; a refusal the run's authorizer gives (a no, a
+    pause or a stop as Authorizer reports them) opens nothing. That the arbiter refuses while paused or stopped is
+    Authorizer's own (test_authorizer.py), unchanged here."""
     from openskydive_bridge.scope import EveryApp
 
     toolkit, sent, asked, hints = Toolkit(), [], [], Hints()
@@ -493,3 +500,13 @@ async def test_with_the_default_on_today_s_path_runs_when_the_ear_names_no_app_t
         assert all(not title.startswith("Open ") for title, _ in asked)  # nothing opened
         if ear == "Notes":  # running: the first look reads it, as with the switch off
             assert asked == [("Read Notes", look_code("Notes"))]
+
+
+def test_the_ear_is_offered_the_fields_only_where_an_open_can_happen():
+    from openskydive_bridge.open_first import offered
+
+    assert offered({}, "darwin") and not offered({SWITCH: "0"}, "darwin")
+    assert not offered({}, "linux") and not offered({}, "win32")  # their drivers do not list closed apps this needs
+    assert not offered({"OPENSKYDIVE_AGENT": "classic"}, "darwin")  # the classic agent never opens
+    assert not offered({"OPENSKYDIVE_BRAIN": "qwen-omni"}, "darwin")  # nor the Qwen brain
+    assert not offered({"OPENSKYDIVE_AGENT": "nonsense"}, "darwin")  # a choice the bridge refuses

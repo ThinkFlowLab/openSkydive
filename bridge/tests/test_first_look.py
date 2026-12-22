@@ -236,11 +236,14 @@ async def test_the_first_look_rail_puts_the_look_after_the_request_once():
 @pytest.mark.parametrize("request_", ["Find the cheapest flight to Paris", "Signal me when the download finishes",
                                       "Numbers in column B look wrong", "Time to tidy up the desktop",
                                       "Done. Signal me later", "Please do this:\nNumbers in column B look wrong",
-                                      "To do:\n- Signal me at noon", "Things I need to do today: buy milk"])
+                                      "To do:\n- Signal me at noon", "Things I need to do today: buy milk",
+                                      "Pages 3-5 of the PDF need a summary", "“Find the report,” she said",
+                                      "(Find the file first)"])
 def test_a_word_that_is_also_an_app_s_name_or_its_first_word_reads_no_app(request_):
     """A capitalised word starting a sentence, a line or a bullet is a word: no window of an app the request did not
     mean is read and sent to the model."""
-    apps = [("Find My", 1, ()), ("Signal", 1, ()), ("Numbers", 1, ()), ("Time Machine", 1, ()), ("Things", 1, ())]
+    apps = [("Find My", 1, ()), ("Signal", 1, ()), ("Numbers", 1, ()), ("Time Machine", 1, ()), ("Things", 1, ()),
+            ("Pages", 1, ())]
     assert choose_app(apps, request_) is None
 
 

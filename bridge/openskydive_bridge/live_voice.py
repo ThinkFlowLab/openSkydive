@@ -1708,7 +1708,7 @@ class LiveVoice:
         answers = self.answers and bind_question is not None  # only a backend that is told of the question
         if answers:
             bind_question(self._hands.question)
-        tools = open_first.with_open_fields((INTENT_TOOL,)) if open_first.enabled(os.environ) else (INTENT_TOOL,)
+        tools = open_first.with_open_fields((INTENT_TOOL,)) if open_first.offered(os.environ) else (INTENT_TOOL,)
         await backend.open(INSTRUCTIONS_WITH_ANSWERS if answers else INSTRUCTIONS, tools,
                            lambda event, source=backend: self._on_event(source, event))
         if self._on_epoch != epoch:  # turned off while it connected: it goes, told nothing
@@ -2109,7 +2109,7 @@ class LiveVoice:
         elif name == START_TASK and done and note == WAITS_FOR_NEXT:
             pass  # ``_turn_done`` of the newer sentence starts it, or not
         elif name == START_TASK and done:
-            if submit and words == heard and open_first.enabled(os.environ):
+            if submit and words == heard and open_first.offered(os.environ):
                 # The ear's app to open, for these words only: a request joined or carried from others gets none.
                 open_first.HINTS.remember(words, event.args.get("open_app"), event.args.get("only_open"))
             self._request(words, heard, submit, by=(turn, said))
