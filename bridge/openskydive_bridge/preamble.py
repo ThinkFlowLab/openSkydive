@@ -4,7 +4,7 @@ import sys
 
 from .driver_options import background_input
 from .protocol import MODES
-from .request_language import language_of
+from .request_language import LATIN, language_of
 from .restart import PROMPT as RESTART_PROMPT
 
 _GUIDE = (
@@ -70,18 +70,21 @@ _PREAMBLES = {"act": _TITLES + _INPUT + _RESTART + _LANGUAGE, "dry": _DRY + _RES
 assert set(_PREAMBLES) == set(MODES)
 
 
-# The same rule with the language named: told only "the same language as the request", qwen4-35b-a3b wrote the
-# titles and answer of an English request in Chinese, in Act and Background alike (Windows report 12-22, finding 3;
-# GPU box 12-22: the first title in Chinese 9 of 12 times, 0 of 16 with the language named). request_language.py
-# names it only where the request's text leaves no doubt.
+# The same rule with what the request's script says: told only "the same language as the request", qwen4-35b-a3b
+# wrote the titles and answer of an English request in Chinese, in Act and Background alike (Windows report 12-22,
+# finding 3). request_language.py reads the script alone: Chinese, Japanese or Korean are named; a request in the
+# Latin alphabet is said not to be in any of them, and keeps its own language, whichever that is (GPU box 12-22,
+# qwen4-35b-a3b: an English request's first title in Chinese 6 of 10 as before, 0 of 10 so; Spanish or German typed
+# without accents then got English titles 2 to 4 of 10).
 _NAMED_LANGUAGE = (
     " The request below is written in {language}: write every title and reply in {language}, "
     "even where your other instructions use another language."
 )
+_LATIN_SCRIPT = " The request below is not written in Chinese, Japanese or Korean." + _LANGUAGE
 
 
 def mode_preamble(mode: str, language: str | None = None) -> str:
-    """The instruction that goes before a request in this mode; ``language``, the request's when known, is named."""
+    """The instruction that goes before a request in this mode; ``language`` (request_language.language_of) is said."""
     if mode not in _PREAMBLES:
         raise ValueError(f"Unknown mode: {mode}")
     if mode == "act" and background_input():
@@ -92,7 +95,8 @@ def mode_preamble(mode: str, language: str | None = None) -> str:
         text = _PREAMBLES[mode]
     if language is None:
         return text
-    return text.removesuffix(_LANGUAGE) + _NAMED_LANGUAGE.format(language=language)
+    named = _LATIN_SCRIPT if language == LATIN else _NAMED_LANGUAGE.format(language=language)
+    return text.removesuffix(_LANGUAGE) + named
 
 
 def with_preamble(mode: str, text: str, request: str | None = None) -> str:

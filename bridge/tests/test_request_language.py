@@ -1,44 +1,40 @@
-"""The request's language, named in the preamble: a model told only "the same language as the request below" wrote
-the titles and the answer of English requests in Chinese (Windows report 12-22, finding 3; GPU box 12-22: qwen4-35b-a3b,
-the first title in Chinese 9 of 12 times; with the language named, 0 of 16)."""
+"""What the request's script says about its language, in the preamble: a model told only "the same language as the
+request below" wrote the titles and answer of English requests in Chinese (Windows report 12-22, finding 3)."""
 
 import pytest
 
 from openskydive_bridge.preamble import mode_preamble, with_preamble
-from openskydive_bridge.request_language import language_of
+from openskydive_bridge.request_language import LATIN, language_of
 
 
 @pytest.mark.parametrize("text, language", [
-    ("Open Notepad and write: tomorrow meeting at 3 p.m.", "English"),
-    ("In the text editor window showing notes.txt, change the eggs from 12 to 6, then save the file.", "English"),
-    ("Compute 12 times 7 in Calculator.", "English"),
     ("在 Google Chrome 里打开的工单收件箱中，把所有未读工单勾选上，然后点“归档”。", "Chinese"),
     ("打开记事本，写上明天下午三点开会", "Chinese"),
     ("メモ帳を開いて、明日の会議と書いて", "Japanese"),
     ("메모장을 열고 내일 회의라고 써 줘", "Korean"),
+    ("Open Notepad and write: tomorrow meeting at 3 p.m.", LATIN),
+    ("Notepad", LATIN),
+    ("Ouvre le Bloc-notes et écris : réunion demain à 15 h.", LATIN),  # accents are Latin letters too
+    ("Abre el Bloc de notas y escribe reunion manana", LATIN),
+    ("Öffne den Editor und schreib: Besprechung morgen", LATIN),
 ])
-def test_a_request_s_language_is_read_from_its_own_text(text, language):
+def test_a_request_s_script_is_read_from_its_own_text(text, language):
     assert language_of(text) == language
 
 
-@pytest.mark.parametrize("text", [
-    "Ouvre le Bloc-notes et écris : réunion demain à 15 h.",  # Latin letters, not English: not named
-    "Abre el Bloc de notas y escribe: reunión mañana",
-    "Notepad",  # one word: no telling
-    "",
-    "12 * 7",
-])
-def test_a_language_it_cannot_tell_is_not_named(text):
+@pytest.mark.parametrize("text", ["Открой блокнот", "افتح المفكرة", "Open блокнот", "", "12 * 7"])
+def test_a_script_it_does_not_know_says_nothing(text):
     assert language_of(text) is None
 
 
-def test_an_english_request_is_told_to_answer_in_english():
+def test_a_latin_request_is_told_it_is_not_chinese_japanese_or_korean():
     text = with_preamble("act", "Open Notepad and write: tomorrow meeting at 3 p.m.")
     before, _, request = text.rpartition("\n\n")
     assert request == "Open Notepad and write: tomorrow meeting at 3 p.m."
-    assert before.endswith("The request below is written in English: write every title and reply in English, "
-                           "even where your other instructions use another language.")
-    assert "same language as the request" not in before
+    assert before.endswith("The request below is not written in Chinese, Japanese or Korean. Write every title and "
+                           "reply in the same language as the request below, even where your other instructions use "
+                           "another language.")
+    assert "English" not in before.rpartition("Korean.")[2]  # no language is guessed from the letters
 
 
 def test_a_chinese_request_is_told_to_answer_in_chinese():
@@ -46,22 +42,22 @@ def test_a_chinese_request_is_told_to_answer_in_chinese():
 
 
 def test_the_language_is_the_request_s_not_its_notes():
-    """The app's notes go with the request and may be in another language: the language is read from the request."""
+    """The app's notes go with the request and may be in another script: the script is read from the request."""
     text = with_preamble("act", "Notes for Notepad: 用中文写日期\n\nOpen Notepad and write the date",
                          request="Open Notepad and write the date")
-    assert "written in English" in text
+    assert "not written in Chinese, Japanese or Korean" in text and "written in Chinese:" not in text
 
 
 @pytest.mark.parametrize("mode", ["act", "dry", "guide"])
-def test_a_request_in_a_language_it_cannot_tell_keeps_the_same_language_rule(mode):
-    text = with_preamble(mode, "Ouvre le Bloc-notes et écris la date")
-    assert text == mode_preamble(mode) + "\n\nOuvre le Bloc-notes et écris la date"
+def test_a_request_in_a_script_it_does_not_know_keeps_the_same_language_rule(mode):
+    text = with_preamble(mode, "Открой блокнот")
+    assert text == mode_preamble(mode) + "\n\nОткрой блокнот"
     assert "same language as the request" in text
 
 
 @pytest.mark.parametrize("mode", ["act", "dry", "guide"])
-@pytest.mark.parametrize("request_text", ["Compute 12 times 7 in Calculator.", "打开记事本，写上明天开会", "Ouvre le Bloc-notes"])
-def test_the_live_brain_still_takes_the_preamble_off_whatever_language_it_names(mode, request_text):
+@pytest.mark.parametrize("request_text", ["Compute 12 times 7 in Calculator.", "打开记事本，写上明天开会", "Открой блокнот"])
+def test_the_live_brain_still_takes_the_preamble_off_whatever_it_says(mode, request_text):
     from openskydive_bridge.live_brain import request_of
     assert request_of(with_preamble(mode, request_text)).endswith(request_text)
     assert "write every title and reply" not in request_of(with_preamble(mode, request_text))
