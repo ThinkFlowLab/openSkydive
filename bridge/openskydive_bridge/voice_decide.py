@@ -187,6 +187,8 @@ def decide(heard: Heard, state: State) -> tuple[str, str]:
             return (RELEASE, "") if meant else (DEFAULT, unmeant)
         return NOTHING, NOT_PAUSED
     if kind == "cancel_queued":
+        if state.over_playback:  # it drops nothing over the app's own audio (the user's rule; delta review S-B)
+            return (DEFAULT, OVER_PLAYBACK) if state.running else (NOTHING, OVER_PLAYBACK)
         return (CANCEL_QUEUED, "") if state.queued and proven else (NOTHING, "nothing_queued")
     if kind == "ack":  # the user's words, as for anything that lets a task go on (review: a change taken for an ack)
         if proven:

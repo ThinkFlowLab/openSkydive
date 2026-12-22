@@ -53,3 +53,21 @@ async def test_a_change_said_over_the_apps_audio_changes_nothing_and_a_stop_word
         assert app.session._arbiter.holder == "voice"
     finally:
         await app.session.close()
+
+
+def test_dropping_the_queued_request_over_the_apps_own_audio_drops_nothing():  # delta review S-B
+    assert decide(said("cancel_queued", "那个不要了"), State(running=True, queued=True, over_playback=True))[0] == DEFAULT
+
+
+async def test_dropping_the_queued_request_over_the_apps_audio_keeps_it_and_asks_to_say_it_again():
+    app = App()
+    try:
+        await app.voice_on()
+        await app.start()
+        app.live._queued.append("打开备忘录")
+        app.live._overlap.until = app.live._clock() + 5
+        await app.speak("那个不要了")
+        await app.backend.says(ear("cancel_queued", "那个不要了"), LiveEvent("turn_done"))
+        assert list(app.live._queued) == ["打开备忘录"] and app.of("voice_alert")
+    finally:
+        await app.session.close()

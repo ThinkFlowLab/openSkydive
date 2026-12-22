@@ -2049,7 +2049,11 @@ class LiveVoice:
         else:  # the default: a running task stays paused at the end of the sentence, and the bar says why
             turn.intents.append(kind)
             # A go-on not done is said why on the bar; anything else is the pause the end of the sentence says.
-            note = (VOICE_CANNOT_RESUME if reason == vd.CANNOT_RESUME else NOT_CAUGHT if kind == RESUME else "")
+            note = (VOICE_CANNOT_RESUME if reason == vd.CANNOT_RESUME
+                    else (SAY_AGAIN_ZH if _SYLLABLE.search(heard) else SAY_AGAIN) if reason == vd.OVER_PLAYBACK
+                    else NOT_CAUGHT if kind == RESUME else "")
+            if reason == vd.OVER_PLAYBACK:
+                self._alert(note)  # it only cut the app's audio: say it again once that has stopped
             self._mark("live_intent", intent=kind[:20], turn=turn.n, done=False, text_len=0, heard_len=len(heard),
                        why=reason)
             if note:
