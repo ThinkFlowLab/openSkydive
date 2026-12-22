@@ -3,9 +3,12 @@
 import hashlib
 import io
 import json
+import os
+import sys
 import tarfile
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from types import SimpleNamespace
 
 import pytest
 
@@ -82,7 +85,7 @@ def test_a_cut_long_or_changed_file_is_refused_and_leaves_nothing_behind(site, n
     with pytest.raises(voice_models.Refused, match="not the expected file"):
         voice_models.download(site.open, lambda done, total: None)
     assert (model_dir() if name == "ASR" else silero_path()) is None
-    assert not [path for path in voice_models.folder().iterdir() if path.name not in (MODEL_DIR, "silero_vad.onnx")]
+    assert not [path for path in voice_models.folder().iterdir() if path.name not in ("download.lock", MODEL_DIR, "silero_vad.onnx")]
 
 
 def test_a_file_that_goes_on_past_its_size_is_refused(site, monkeypatch):
@@ -127,6 +130,55 @@ def test_a_download_replaces_a_half_unpacked_model(site):
     (half / "encoder.onnx").write_bytes(b"half")
     voice_models.download(site.open, lambda done, total: None)
     assert (model_dir() / "encoder.onnx").read_bytes() == b"weights"
+
+
+def test_a_download_removes_what_a_killed_one_left_and_nothing_else(site):
+    left = voice_models.folder() / f"{voice_models.WORK}abc"
+    left.mkdir(parents=True)
+    (left / "download").write_bytes(b"cut")
+    mine = voice_models.folder() / "mine"
+    mine.mkdir()
+    voice_models.download(site.open, lambda done, total: None)
+    assert sorted(path.name for path in voice_models.folder().iterdir()) == [
+        "download.lock", "mine", MODEL_DIR, "silero_vad.onnx"]
+
+
+def test_a_second_app_leaves_a_running_download_alone(site):
+    def second(done: int, total: int) -> None:
+        with pytest.raises(voice_models.Refused, match="already downloading"):
+            voice_models.download(site.open, lambda done, total: None)
+
+    voice_models.download(site.open, second)
+    assert (model_dir() / "encoder.onnx").read_bytes() == b"weights"
+
+
+def test_on_windows_the_first_byte_is_locked_and_let_go(site, monkeypatch):
+    asked = []
+    windows = SimpleNamespace(LK_NBLCK="lock", LK_UNLCK="unlock",
+                              locking=lambda fd, mode, size: asked.append((mode, os.lseek(fd, 0, os.SEEK_CUR), size)))
+    monkeypatch.setitem(sys.modules, "msvcrt", windows)
+    voice_models.folder().mkdir(parents=True)
+    (voice_models.folder() / "download.lock").write_bytes(b"xx")
+    monkeypatch.setattr(voice_models, "sys", SimpleNamespace(platform="win32"))
+    with voice_models.only_one():
+        assert asked == [("lock", 0, 1)]
+    assert asked == [("lock", 0, 1), ("unlock", 0, 1)]
+
+
+def test_a_leftover_that_cannot_be_removed_does_not_stop_a_download(site):
+    voice_models.folder().mkdir(parents=True)
+    (voice_models.folder() / f"{voice_models.WORK}file").write_bytes(b"")
+    voice_models.download(site.open, lambda done, total: None)
+    assert (model_dir() / "encoder.onnx").read_bytes() == b"weights"
+
+
+def test_a_disk_that_cannot_lock_is_not_called_a_running_download(site, monkeypatch, capsys):
+    def no_locks(file):
+        raise OSError("locks are not supported")
+
+    monkeypatch.setattr(voice_models, "_hold", no_locks)
+    assert voice_models.main(["--download"], site.open) == 1
+    assert lines(capsys)[-1] == {"error": "locks are not supported"}
 
 
 def test_a_folder_of_the_persons_own_without_the_model_is_named_and_never_filled(site, monkeypatch, tmp_path):

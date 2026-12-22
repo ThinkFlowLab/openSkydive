@@ -14,9 +14,10 @@ import ssl
 import sys
 import tarfile
 import tempfile
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import BinaryIO, Callable
+from typing import BinaryIO, Callable, Iterator
 from urllib.request import urlopen
 
 import certifi  # comes with the agent; the bundled Python has no certificates of its own
@@ -44,6 +45,7 @@ VAD = Download(f"{RELEASE}silero_vad.onnx", 643_854,
 PACKAGES = ("sherpa_onnx", "numpy", "websockets")
 CHUNK = 1 << 16
 TIMEOUT_S = 30
+WORK = "fetching-"  # how the folders of a download under way are named
 
 
 class Refused(Exception):
@@ -100,15 +102,49 @@ def put(model: Download, fetched: Path, work: Path) -> None:
     os.replace(work / MODEL_DIR, target)
 
 
+def _hold(file: BinaryIO) -> Callable[[], None]:
+    """Locks the file without waiting, and returns what lets go of it. The system also does when the process ends."""
+    if sys.platform == "win32":
+        import msvcrt
+
+        file.seek(0)
+        msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+        return lambda: msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 1)
+    import fcntl
+
+    fcntl.flock(file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    return lambda: fcntl.flock(file.fileno(), fcntl.LOCK_UN)
+
+
+@contextmanager
+def only_one() -> Iterator[None]:
+    """One download at a time on this computer, whichever app runs it."""
+    with open(folder() / "download.lock", "a+b") as file:
+        try:
+            release = _hold(file)
+        except (BlockingIOError, PermissionError):  # macOS and Linux, Windows
+            raise Refused("The speech models are already downloading.") from None
+        try:
+            yield
+        finally:
+            release()
+
+
 def download(open_: Open, progress: Progress) -> None:
     blocked = problem()
     if blocked:
         raise Refused(blocked)
-    models, before = missing(), 0
-    total = sum(model.size for model in models)
     folder().mkdir(parents=True, exist_ok=True)
+    with only_one():
+        for left in folder().glob(f"{WORK}*"):  # by a download that was killed
+            shutil.rmtree(left, ignore_errors=True)
+        fetch_all(missing(), open_, progress)
+
+
+def fetch_all(models: list[Download], open_: Open, progress: Progress) -> None:
+    before, total = 0, sum(model.size for model in models)
     for model in models:
-        with tempfile.TemporaryDirectory(dir=folder()) as work:
+        with tempfile.TemporaryDirectory(prefix=WORK, dir=folder()) as work:
             fetched = Path(work) / "download"
             fetch(model, open_, fetched, lambda done, start=before: progress(start + done, total))
             put(model, fetched, Path(work))

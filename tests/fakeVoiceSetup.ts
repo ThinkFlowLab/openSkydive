@@ -14,7 +14,7 @@ export class FakeVoiceSetup implements VoiceSetupApi {
   downloads = 0;
   broken = false;
   refuse: string | null = null;
-  progress: (done: number, total: number) => void = () => {};
+  private readonly watchers: ((at: { done: number; total: number } | null) => void)[] = [];
   private ended: { ok: () => void; bad: (error: Error) => void } | null = null;
   private held: Promise<void> | null = null;
 
@@ -41,16 +41,22 @@ export class FakeVoiceSetup implements VoiceSetupApi {
     if (this.broken) throw new Error("the runtime did not answer");
     return this.missing;
   };
-  download = (progress: (done: number, total: number) => void): Promise<void> => {
+  watchDownload = (heard: (at: { done: number; total: number } | null) => void): void => void this.watchers.push(heard);
+  download = (): Promise<void> => {
     this.downloads++;
-    this.progress = progress;
     return new Promise((ok, bad) => (this.ended = { ok, bad }));
   };
+  /** Every window hears a download, whichever started it. */
+  progress(done: number, total: number): void {
+    for (const heard of this.watchers) heard({ done, total });
+  }
   finish(): void {
     this.missing = { missingBytes: 0, problem: null };
+    for (const heard of this.watchers) heard(null);
     this.ended?.ok();
   }
   fail(why: string): void {
+    for (const heard of this.watchers) heard(null);
     this.ended?.bad(new Error(why));
   }
   /** Holds the next key answer until the returned function runs. */
