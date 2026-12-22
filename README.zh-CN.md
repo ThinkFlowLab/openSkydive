@@ -59,6 +59,7 @@ openSkydive 基于 openJiuwen 的 DeepAgent 和 [computer-use](https://github.co
 | --- | --- | --- |
 | OpenRouter，默认配置 | `openrouter/anthropic/claude-haiku-5.5` | 使用 OpenRouter 密钥，对应 `OPENROUTER_API_KEY`。 |
 | 直接使用 OpenAI | `openai/YOUR_MODEL_ID` | 将 `YOUR_MODEL_ID` 换成账号可用的模型 ID，确认页面显示 `OPENAI_API_KEY`。 |
+| 直接使用 DeepSeek | `deepseek/deepseek-chat` | 使用 DeepSeek 密钥，对应 `DEEPSEEK_API_KEY`。 |
 | Ollama | `ollama/qwen3-vl` | 启动本地服务并准备好模型，将斜杠后的名称换成本机实际模型名。 |
 | LM Studio | `lmstudio/模型ID` | 在 LM Studio 加载模型、启动本地服务器，填入服务显示的模型 ID。 |
 

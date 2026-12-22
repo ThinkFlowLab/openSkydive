@@ -88,7 +88,7 @@ permissions and a few cents of credit. It is optional; say in the pull request w
 | When the agent asks first | `bridge/openskydive_bridge/gate.py`, `confirmation.py` |
 | Pause, resume and stop | `bridge/openskydive_bridge/arbiter.py`, `hands_off.py` |
 | Private mode: which apps the agent may use | `bridge/openskydive_bridge/scope.py` |
-| Models and providers | `bridge/openskydive_bridge/model_config.py` |
+| Models and providers | `bridge/openskydive_bridge/providers.json`, `model_config.py` |
 | The agents | `jiuwen_agent.py` (default), `real_agent.py` (classic, `OPENSKYDIVE_AGENT=classic`), `fake_agent.py` (`--demo` and tests) |
 | The MCP server | `bridge/openskydive_bridge/mcp_server.py` |
 | Keys kept out of text and logs | `bridge/openskydive_bridge/redact.py` |
@@ -135,16 +135,16 @@ deleting, paying, buying, publishing.
 
 ### Add a model provider
 
-A provider is listed in five places. Change them together:
+1. Add it to `bridge/openskydive_bridge/providers.json`: its id, name, address, the variable that holds its key and the
+   page where people get one. Use `null` for the key and its page when it runs locally. The bridge, the app's core
+   and its windows all read this file, and `redact.py` scrubs every key variable in it.
+2. If it needs more than an OpenAI-compatible client, choose its client in `resolve` in
+   `bridge/openskydive_bridge/model_config.py`.
+3. Add it to the README's [Models](README.md#models) and
+   [What leaves your computer](README.md#what-leaves-your-computer) sections.
 
-1. `bridge/openskydive_bridge/model_config.py`, `_PROVIDERS`: its address and the variable that holds its key.
-2. `src-tauri/src/keys.rs`, `key_variable` and `KNOWN`: the same key variable, so the app finds the key in
-   the keychain. A provider that runs locally needs none.
-3. `src-tauri/src/model_ref.rs` and `src/core/modelRef.ts`: the provider's name.
-4. `src/settings/settingsView.ts`: the line under the Model field that lists the providers.
-5. The README's [Models](README.md#models) section.
-
-Tests go in `bridge/tests/test_model_config.py`, `tests/modelRef.test.ts` and the tests in `model_ref.rs`.
+Add its address and key variable to `bridge/tests/test_model_config.py`, and its key variable to the table in the
+tests of `src-tauri/src/keys.rs`.
 
 ### Add an MCP tool
 

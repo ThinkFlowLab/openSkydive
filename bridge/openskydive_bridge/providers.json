@@ -1,0 +1,58 @@
+[
+  {
+    "id": "openrouter",
+    "name": "OpenRouter",
+    "address": "https://openrouter.ai/api/v1",
+    "keyVariable": "OPENROUTER_API_KEY",
+    "keyPage": "openrouter.ai/keys"
+  },
+  {
+    "id": "anthropic",
+    "name": "Anthropic",
+    "address": "https://api.anthropic.com",
+    "keyVariable": "ANTHROPIC_API_KEY",
+    "keyPage": "console.anthropic.com"
+  },
+  {
+    "id": "openai",
+    "name": "OpenAI",
+    "address": "https://api.openai.com/v1",
+    "keyVariable": "OPENAI_API_KEY",
+    "keyPage": "platform.openai.com/api-keys"
+  },
+  {
+    "id": "google",
+    "name": "Google",
+    "address": "https://generativelanguage.googleapis.com/v1beta/openai/",
+    "keyVariable": "GEMINI_API_KEY",
+    "keyPage": "aistudio.google.com/apikey"
+  },
+  {
+    "id": "deepseek",
+    "name": "DeepSeek",
+    "address": "https://api.deepseek.com",
+    "keyVariable": "DEEPSEEK_API_KEY",
+    "keyPage": "platform.deepseek.com/api_keys"
+  },
+  {
+    "id": "ollama",
+    "name": "Ollama",
+    "address": "http://localhost:11434/v1",
+    "keyVariable": null,
+    "keyPage": null
+  },
+  {
+    "id": "lmstudio",
+    "name": "LM Studio",
+    "address": "http://localhost:1234/v1",
+    "keyVariable": null,
+    "keyPage": null
+  },
+  {
+    "id": "custom",
+    "name": "Custom server",
+    "address": null,
+    "keyVariable": "OPENSKYDIVE_API_KEY",
+    "keyPage": null
+  }
+]

@@ -3,16 +3,9 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-pub const PROVIDERS: [&str; 8] = [
-    "openrouter",
-    "anthropic",
-    "openai",
-    "google",
-    "ollama",
-    "lmstudio",
-    "custom",
-    "demo",
-];
+use crate::providers;
+
+const DEMO: &str = "demo";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelRef {
@@ -34,7 +27,7 @@ impl ModelRef {
         if provider.is_empty() || model.is_empty() {
             return Err(ModelRefError::Incomplete);
         }
-        if !PROVIDERS.contains(&provider) {
+        if provider != DEMO && providers::find(provider).is_none() {
             return Err(ModelRefError::UnknownProvider(provider.to_string()));
         }
         Ok(Self {
@@ -48,13 +41,13 @@ impl ModelRef {
     /// The scripted Demo: no model runs, nothing is sent over the network, and nothing is clicked.
     pub fn demo() -> Self {
         Self {
-            provider: "demo".into(),
+            provider: DEMO.into(),
             model: "scripted".into(),
         }
     }
 
     pub fn is_demo(&self) -> bool {
-        self.provider == "demo"
+        self.provider == DEMO
     }
 
     /// The variables that tell the bridge which model to use.
@@ -86,6 +79,14 @@ mod tests {
     #[test]
     fn trims_surrounding_spaces() {
         assert_eq!(ModelRef::parse("  ollama/llama3 ").unwrap().model, "llama3");
+    }
+
+    #[test]
+    fn accepts_every_listed_provider() {
+        for provider in providers::PROVIDERS.iter() {
+            let parsed = ModelRef::parse(&format!("{}/some-model", provider.id)).unwrap();
+            assert_eq!((parsed.provider.as_str(), parsed.model.as_str()), (provider.id.as_str(), "some-model"));
+        }
     }
 
     #[test]

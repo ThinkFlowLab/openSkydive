@@ -9,6 +9,13 @@ describe("parseModelRef", () => {
     });
   });
 
+  it("accepts a DeepSeek model without a custom endpoint", () => {
+    expect(parseModelRef("deepseek/deepseek-chat")).toEqual({
+      ok: true,
+      value: { provider: "deepseek", model: "deepseek-chat" },
+    });
+  });
+
   it("accepts every known provider", () => {
     for (const provider of PROVIDERS) {
       expect(parseModelRef(`${provider}/some-model`).ok).toBe(true);
