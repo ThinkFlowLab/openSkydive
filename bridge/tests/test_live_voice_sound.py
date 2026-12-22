@@ -178,7 +178,10 @@ async def test_muted_an_unclear_request_is_asked_on_screen_and_the_task_stays_he
     await app.voice_on(voice_sound=False)
     await app.start()
     await app.speak("点那个按钮")
-    await app.backend.says(call("steer", text="点那个按钮"), LiveEvent("turn_done"))
+    # The ear says the change does not name its thing (RFC v2: ``needs_which``, no word patterns).
+    await app.backend.says(LiveEvent("call", call_id="c1", name="intent",
+                                     args={"kind": "change", "evidence": "点那个按钮", "needs_which": True}),
+                           LiveEvent("turn_done"))
     assert agent.steered == [] and app.session._arbiter.paused and app.live._turn is None
     assert app.of("voice_alert") and not any(s[0] == "respond" for s in app.backend.sent)
     await app.session.close()
@@ -234,3 +237,22 @@ async def test_a_key_in_a_result_does_not_reach_the_voice(monkeypatch):
     ("Type 明天下午三点开会 into Notepad", "the user speaks")])
 def test_it_speaks_the_language_of_the_request(request_text, spoken):
     assert spoken in _language(request_text)
+
+
+# A result said aloud is the app's own voice, as the ear's replies are (2026-12-22): its echo is told by what it says
+# (``voice_decide.echoes``) and only cuts it; the user's own words over it are theirs.
+def ear(kind, evidence):
+    return LiveEvent("call", call_id="c2", name="intent", args={"kind": kind, "evidence": evidence})
+
+
+@pytest.mark.parametrize("result, words, theirs", [("任务完成，三加五等于八。", "三加五等于八", False),
+                                                  ("任务完成，三加五等于八。", "打开计算器", True),
+                                                  ("任务完成。", "三加五等于八", True)])
+async def test_the_echo_of_a_spoken_result_is_dropped_and_the_user_s_words_over_it_are_kept(result, words, theirs):
+    app = await finished()
+    await app.backend.says(LiveEvent("said", text=result), PCM)
+    app.live._overlap.until = app.live._clock() + 3  # the result is still being played
+    await app.speak(words)
+    await app.backend.says(LiveEvent("turn_done"), ear("request", words), LiveEvent("turn_done"))
+    assert [e.fields["text"] for e in app.of("voice_request")] == ([words] if theirs else [])
+    await app.session.close()
