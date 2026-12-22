@@ -382,12 +382,14 @@ class JiuwenAgent(RealAgent):
                     (("repeat", repeat), ("preview", preview), ("screen_text", screen_text), ("target", target))
                     if value is not None}
         note = await self._authorize(title, code, **options)
-        if note is not None and self._steering.pending() and _no_or_none(note):
-            return STEERED_NOTE  # the end of the sentence withdrew its question
-        # An instruction that came while the call was asked about is read before the call runs. A question it
-        # withdrew answers no; the model is told why: a new instruction, not your no. Any other reason stands.
-        return STEERED_NOTE if self.steered() and _no_or_none(note) else note
+        return self._superseded(note)
 
+    def _superseded(self, note: str | None) -> str | None:
+        """An instruction that came while the call was asked about is read before the call runs. A question it withdrew
+        answers no; the model is told why: new words, not your no. Any other reason stands. The mere end of the sentence
+        lets a call run that needed no question."""
+        came = self.steered() or (note is not None and self._steering.pending())
+        return STEERED_NOTE if came and _no_or_none(note) else note
 
     async def _looked(self, title: str, code: str) -> str | None:
         """The bridge's answer for a look of its own (run_plan's pictures for region_change).
@@ -404,7 +406,7 @@ class JiuwenAgent(RealAgent):
             return STEERED_NOTE
         may_look = self._part("may_look", None)
         note = await may_look(code) if may_look is not None else await self._authorize(title, code)
-        return STEERED_NOTE if self.steered() and _no_or_none(note) else note
+        return self._superseded(note)
 
 
 def _no_or_none(note: str | None) -> bool:
