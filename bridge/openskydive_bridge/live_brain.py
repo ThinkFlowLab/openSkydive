@@ -1,7 +1,8 @@
-"""The multimodal brain: Qwen Omni realtime decides, the jiuwen agent's computer-use tool acts.
+"""The multimodal brain: a live model decides, the jiuwen agent's computer-use tool acts.
 
-``OPENSKYDIVE_BRAIN=qwen-omni`` puts ``qwen3.8-omni-flash-realtime`` in the jiuwen agent's model seat. The model
-is not given the agent's tools or its long prompt, written for a chat model that writes driver code. It gets a
+``OPENSKYDIVE_BRAIN`` puts a live model in the jiuwen agent's model seat, each behind a ``brain_port.BrainWire``
+(``BRAINS``): ``qwen-omni`` is ``qwen3.8-omni-flash-realtime`` on a connection of its own (``QwenWire``); ``gemini-live``
+is the Gemini Live session that is the voice too, given to the agent by whoever opens it. The model is not given the agent's tools or its long prompt, written for a chat model that writes driver code. It gets a
 short prompt and a few actions of its own, made for a model that looks at pictures and points well:
 
 * ``apps``, ``look`` - list the running apps; read one app's window (its numbered elements and a picture);
@@ -17,14 +18,18 @@ latest picture, and ends by reading the window again, so every result the model 
 One realtime connection is kept for a task, and only what is new since the last call goes in: the request as a
 user message, then each result as the output of the action that asked for it, its picture right after (the
 realtime API takes a picture only alongside audio, so each picture rides on 0.2 s of silence). A history that no
-longer extends what was sent, a context past ``REOPEN_AT`` tokens or ``PICTURES_AT`` pictures (the server queues
-at most 8 audio turns) opens a new connection from a record of the task.
+longer extends what was sent, a context past the wire's ``reopen_at`` tokens or ``pictures_at`` pictures opens a new
+connection from a record of the task.
 
-Spend: every reply's usage is priced (``live_qwen.price``) against ``OPENSKYDIVE_BRAIN_CAP_USD`` for the life
+A scope may refuse the list of apps and let only ``computer.app("<name>")`` through, with no import (``scope.OneApp``).
+The model then opens an app by its name, the brain numbers the names, and the code it writes names them (``_plainly``).
+When a task may start while the person still speaks (``early_speech``), the model gets the agent's ``listen`` too.
+
+Spend: the price of every reply, as the wire gives it, counts against ``OPENSKYDIVE_BRAIN_CAP_USD`` for the life
 of the bridge (default 0.5 dollar); past it the brain refuses to ask, and the task fails with that reason.
 
-What leaves the computer: the request and what the actions return (window trees, screenshots), here to the
-selected Alibaba Cloud Model Studio workspace. Off unless the variable is set.
+What leaves the computer: the request and what the actions return (window trees, screenshots), with ``qwen-omni`` to
+the selected Alibaba Cloud Model Studio workspace, with ``gemini-live`` to Google's Gemini Live API. Off unless the variable is set.
 """
 
 from __future__ import annotations
@@ -39,18 +44,24 @@ import os
 import re
 import struct
 import time
+from dataclasses import dataclass
 from typing import Any, Callable, Mapping
 
-from . import code_loop, live_qwen, preamble
-from .brain_port import Reply
+from . import code_loop, live_gemini, live_qwen, preamble
+from .authorizer import INTERRUPTED
+from .brain_port import BrainWire, Reply
+from .confirmation import STEERED_NOTE
+from .early_speech import FINISHED, SPEAKING, STARTED
 from .element_labels import ElementLabels
 from .id_ledger import RENUMBERED_SAID, STALE_IDS
 from .gate import needs_confirmation
+from .openjiuwen_shapes import AgentFailed
 
 _LOG = logging.getLogger(__name__)
 
 BRAIN_VARIABLE = "OPENSKYDIVE_BRAIN"
 QWEN_OMNI = "qwen-omni"
+GEMINI_LIVE = "gemini-live"
 KEY_VARIABLE = "DASHSCOPE_API_KEY"
 CAP_VARIABLE = "OPENSKYDIVE_BRAIN_CAP_USD"
 LOG_VARIABLE = "OPENSKYDIVE_BRAIN_LOG"  # QA: one JSON line per model call (no text, no pictures, no key)
@@ -58,11 +69,10 @@ TRACE_VARIABLE = "OPENSKYDIVE_BRAIN_TRACE"  # QA on a test machine only: calls' 
 DEFAULT_CAP_USD = 0.5
 REPLY_SECONDS = 120.0
 NUDGES = 2  # a reply that neither acts nor finishes is asked again this many times
-REOPEN_AT = 24000  # input tokens of the last reply past which the next call starts a new connection from a record
-PICTURES_AT = 6  # pictures per connection: each rides on its own audio turn, and the server queues at most 8
 SILENCE = bytes(6400)  # 0.2 s of 16 kHz 16-bit mono: what a picture rides on
 COMPUTER_USE = "computer_use"
 FINISH = "finish"
+LISTEN = "listen"  # the agent's own tool (jiuwen_tools.ListenTool), offered to the model when the agent has it
 STEERING = "[STEERING] "
 STEPS = "steps"
 STEP_ACTIONS = ("click", "type", "key", "drag", "scroll")
@@ -170,6 +180,24 @@ BRAIN_PROMPT = (
     "in another language (\"Submit the form\", \"Delete 旧草稿\"). The user may be asked to confirm such "
     "steps; that is expected. Where the request speaks of computer_use calls, it means your actions. Write "
     "titles and the answer in the request's language.")
+# Added to the prompt when the agent offers listen: a task may start on the first words of a sentence.
+EARLY_PROMPT = (
+    "\nWhile the user still speaks:\n"
+    "9. A request marked [STARTED EARLY] is only the first words of a sentence, and it may be meant for somebody else in "
+    "the room (\"Mum, I will call you back\"). Your default is to do nothing and call listen, which returns when more "
+    "words come. Take a step only if the words so far already ask this computer for it; a person's name or a word such "
+    "as call, send or buy is no reason to open anything. In doubt, call listen.\n"
+    "10. After a step, call listen again: it may be in the same reply, last. A step that is refused because the user still "
+    "speaks can be done once they have finished: until then, listen on. Never call finish before they have finished. A "
+    "[STEERING] message that does not say they are still speaking is their whole request.\n"
+    "11. Then do the whole request. If it was not meant for this computer, call finish and do nothing.")
+LISTEN_FIRST = "Not run: it came with listen. Decide it from what listen returns."
+LISTEN_AGAIN = "Not run: look at the result of the action before it, then call listen again."
+# A scope that shares only some apps refuses the list, and the request says which apps those are.
+NO_LIST = ("There is no list of apps in this task: only the apps that the request names as shared can be used. Do not "
+           "call apps. To use an app, call open with its name exactly as the request writes it: that starts it, or reads "
+           "it if it is running, and gives you its number for the other actions.")
+APP_NUMBER = "This is app {app} ({name})."
 ENDS = ("Not finished yet, one question first: is the task about a list or a page, and has a picture shown its end "
         "(its last row, with nothing cut off below)? If not, scroll down and look, and act on what appears. If it has, "
         "or the task is not about a list, call finish again.")
@@ -297,14 +325,20 @@ def spend_cap(env: Mapping[str, str]) -> float:
     return cap if math.isfinite(cap) and cap >= 0 else DEFAULT_CAP_USD
 
 
-def chosen(env: Mapping[str, str]) -> bool:
-    """Whether the agent's model is the brain. Any other non-empty value is refused, not ignored."""
+def chosen(env: Mapping[str, str]) -> str | None:
+    """Which brain is the agent's model (a key of ``BRAINS``), or None for the configured model. Any other value is
+    refused, not ignored."""
     value = (env.get(BRAIN_VARIABLE) or "").strip().lower()
-    if not value:
-        return False
-    if value == QWEN_OMNI:
-        return True
-    raise ValueError(f"{BRAIN_VARIABLE}={value!r} is not a brain: set it to {QWEN_OMNI!r} or leave it unset")
+    if not value or value in BRAINS:
+        return value or None
+    raise ValueError(f"{BRAIN_VARIABLE}={value!r} is not a brain: set it to "
+                     f"{' or '.join(map(repr, BRAINS))}, or leave it unset")
+
+
+def model_name(env: Mapping[str, str]) -> str | None:
+    """The chosen brain's model, or None for the configured model."""
+    brain = chosen(env)
+    return BRAINS[brain].model(env) if brain else None
 
 
 # ---- messages -> parts -------------------------------------------------------------------------------------------
@@ -344,9 +378,9 @@ def request_of(text: str) -> str:
     """A user message with the agent's mode line, written for a model that writes driver code, put the brain's way."""
     for mode, said in _MODES.items():
         head = preamble.mode_preamble(mode) + "\n\n"
-        if text.startswith(head):
-            rest = text[len(head):]
-            return f"{said}\n\n{rest}" if said else rest
+        before, found, rest = text.partition(head)  # before it: what a scope says of the apps it shares
+        if found:
+            return before + (f"{said}\n\n{rest}" if said else rest)
     return text
 
 
@@ -408,13 +442,18 @@ def fingerprint(message: dict) -> str:
     return hashlib.sha256(json.dumps(shape, sort_keys=True, default=str).encode()).hexdigest()
 
 
-def tool_names(tools: list[dict] | None) -> tuple[str, ...]:
+def declared(tools: list[dict] | None) -> tuple[dict, ...]:
+    """The agent's tools as {"name", "description", "parameters"}."""
     out = []
     for tool in tools or []:
         fn = tool.get("function") if isinstance(tool, dict) and "function" in tool else tool
         if isinstance(fn, dict) and fn.get("name"):
-            out.append(fn["name"])
+            out.append(fn)
     return tuple(out)
+
+
+def tool_names(tools: list[dict] | None) -> tuple[str, ...]:
+    return tuple(fn["name"] for fn in declared(tools))
 
 
 # ---- actions -> computer_use calls -------------------------------------------------------------------------------
@@ -592,9 +631,16 @@ def _parts(acts: list[str], calls: list[dict]) -> list[list[dict]]:
 
 
 POINTER_GAP = 0.25  # seconds between pointer actions run as one call
+_TIME_LINE = re.compile(r"(?m)^(?:import time|time\.sleep\(([\d.]+)\))\n")  # whole lines: typed text is one quoted line
 _POINT_PX = re.compile(r"app\.point\(\((-?\d+), (-?\d+)\)")
 _POINTER = re.compile(r"^app\.(?:click\((?:ClickOption\(count=2\), )?at=|drag\(|scroll\()")
 _PLAIN_KEY = re.compile(r"^(?:[A-Za-z0-9]|[-+*/=.,%()]|BackSpace|Backspace|Delete|space|Space)$")
+
+
+def _needs_time(call: dict) -> bool:
+    """Whether the action needs time after the one before it: pointer input, or a wait."""
+    act = _HEAD.sub("", call["args"]["code"])
+    return _POINTER.match(act) is not None or act.startswith("import time")
 
 
 def ends_group(name: str, args: dict) -> bool:
@@ -696,10 +742,17 @@ class SpendCapped(RuntimeError):
 
 
 class QwenWire:
-    """One realtime session used for text-and-picture turns: no voice in, text out."""
+    """One realtime session used for text-and-picture turns: no voice in, text out. It can be opened again once closed."""
 
-    def __init__(self, env: Mapping[str, str], url: str):
-        self._env, self._url = env, url
+    model = live_qwen.MODEL
+    reopen_at = 24000
+    pictures_at = 6  # each picture rides on its own audio turn, and the server queues at most 8
+
+    def __init__(self, env: Mapping[str, str]):
+        self._region = (env.get("DASHSCOPE_REGION") or "cn-beijing").strip()
+        if self._region not in live_qwen.PRICES:
+            raise ValueError("Set DASHSCOPE_REGION to a priced region")
+        self._env, self._url = env, live_qwen.address(env)
         self.ws: Any = None
 
     async def _send(self, kind: str, **fields: Any) -> None:
@@ -737,7 +790,7 @@ class QwenWire:
         await self._send("input_image_buffer.append", image=b64)
         await self._send("input_audio_buffer.commit")
 
-    async def reply(self, region: str, timeout: float) -> Reply:
+    async def reply(self, timeout: float) -> Reply:
         await self._send("response.create")
         reply, said = Reply(), []
         async with asyncio.timeout(timeout):
@@ -758,7 +811,7 @@ class QwenWire:
                 elif kind == "response.done":
                     usage = (event.get("response") or {}).get("usage") or {}
                     if "input_tokens" in usage and "output_tokens" in usage:
-                        reply.usd = live_qwen.price(usage, region)
+                        reply.usd = live_qwen.price(usage, self._region)
                         reply.input_tokens = int(usage["input_tokens"])
                     break
         reply.text = "".join(said).strip()
@@ -778,23 +831,72 @@ def _picture_message(message: dict) -> bool:
     return message.get("role") == "user" and bool(pictures_of(parts)) and text_of(parts).startswith("Image loaded")
 
 
+def _listen_calls(messages: list[dict]) -> set[str]:
+    """The ids of the agent's listen calls: of all tool results, only theirs are the person's words."""
+    return {call.get("id") for m in messages for call in m.get("tool_calls") or []
+            if (call.get("function") or {}).get("name") == LISTEN}
+
+
+def _person_said(message: dict, listens: set[str]) -> str | None:
+    """The words of a message that comes from the person (a request, a change, a listen call's result), else None."""
+    role = message.get("role")
+    if (role == "user" and not _picture_message(message)) or (role == "tool" and message.get("tool_call_id") in listens):
+        return request_of(text_of(parts_of(message.get("content"))))
+    return None
+
+
+def _told(template: str) -> re.Pattern:
+    """Finds what the agent was told with this template, and the words in it."""
+    return re.compile(re.escape(template).replace(re.escape("{words}"), "(.*)"), re.S)
+
+
+_STILL_SPEAKING, _HAS_FINISHED = _told(SPEAKING), _told(FINISHED)
+
+
+def still_speaking(text: str) -> bool:
+    """Whether what the agent was told says that the person's sentence is not over."""
+    return STARTED in text or _STILL_SPEAKING.search(text) is not None
+
+
+def finished_request(text: str) -> str | None:
+    """The whole request, in what the agent was told when the sentence was over, else None."""
+    told = _HAS_FINISHED.search(text)
+    return told.group(1) if told else None
+
+
+def _goal(goal: str, text: str) -> str:
+    """The task after these words of the person: a sentence that started it early is the goal once it is whole."""
+    whole = finished_request(text)
+    if whole is not None:
+        return whole
+    if not text.startswith(STEERING):
+        return goal if goal and still_speaking(text) else text or goal
+    return text.removeprefix(STEERING) if STARTED in goal and not still_speaking(text) else goal
+
+
+def _with_goal(message: dict, text: str, goal: str) -> dict:
+    """A change to the task with the request that it changes beside it."""
+    if not goal or not text.startswith(STEERING):
+        return message
+    content = message.get("content")
+    note = f"\nOriginal task (later changes take precedence): {goal}"
+    amended = [*content, {"type": "text", "text": note}] if isinstance(content, list) else text + note
+    return {**message, "content": amended}
+
+
 def _task_messages(messages: list[dict]) -> list[dict]:
     """Keep the original request beside a mid-task change, including when reopening from history."""
     goal = ""
     rest = []
+    listens = _listen_calls(messages)
     for m in messages:
         if m.get("role") == "system":
             continue
-        if m.get("role") == "user" and not _picture_message(m):
-            content = m.get("content")
-            text = request_of(text_of(parts_of(content)))
-            if text.startswith(STEERING):
-                if goal:
-                    note = f"\nOriginal task (later changes take precedence): {goal}"
-                    amended = [*content, {"type": "text", "text": note}] if isinstance(content, list) else text + note
-                    m = {**m, "content": amended}
-            elif text:
-                goal = text
+        text = _person_said(m, listens)
+        if text is not None:
+            if STARTED not in goal:  # else it goes on with the sentence that is the goal, and changes nothing
+                m = _with_goal(m, text, goal)
+            goal = _goal(goal, text)
         rest.append(m)
     return rest
 
@@ -807,7 +909,6 @@ def recap(messages: list[dict], names: dict[str, str], actions: Mapping[str, dic
     picture: list[str] = []
     results = [i for i, m in enumerate(messages) if m.get("role") == "tool"]
     last_result = results[-1] if results else -1
-    first_user = next((i for i, m in enumerate(messages) if m.get("role") == "user"), -1)
     for i, m in enumerate(messages):
         role = m.get("role")
         parts = parts_of(m.get("content"))
@@ -822,10 +923,11 @@ def recap(messages: list[dict], names: dict[str, str], actions: Mapping[str, dic
             if text:
                 lines.append(f"[you said] {text[:600]}")
         elif role == "tool":
-            lines.append(f"[result] {slim(text) if i == last_result else slim(text)[:300]}")
+            whole = i == last_result or names.get(m.get("tool_call_id")) == LISTEN
+            lines.append(f"[result] {slim(text) if whole else slim(text)[:300]}")
         elif role == "user" and not _picture_message(m):
             text = request_of(text)
-            lines.append(f"[user] {text[:6000] if i == first_user else text[:300]}")
+            lines.append(f"[user] {text[:6000]}")
         if pictures_of(parts) and i >= last_result and not _CROP.search(text):
             picture = pictures_of(parts)[-1:]
     if memo:
@@ -847,18 +949,18 @@ def _closed(error: BaseException) -> bool:
 class LiveBrain:
     """One realtime connection used as the agent's model; ``ask`` is a chat-completions call's equivalent."""
 
-    def __init__(self, env: Mapping[str, str] = os.environ,
-                 wire: Callable[[], Any] | None = None, clock: Callable[[], float] = time.monotonic,
-                 start: bool = True):
+    def __init__(self, env: Mapping[str, str], wire: Callable[[], BrainWire],
+                 clock: Callable[[], float] = time.monotonic, start: bool = True):
         self._env = env
         self._start = start  # list the apps and look at the one with a window before the first model call
-        self._region = (env.get("DASHSCOPE_REGION") or "cn-beijing").strip()
-        if self._region not in live_qwen.PRICES:
-            raise ValueError("Set DASHSCOPE_REGION to a priced region")
-        url = live_qwen.address(env)
-        self._wire_factory = wire or (lambda: QwenWire(env, url))
+        self._wire_factory = wire
+        self.model = model_name(env) or ""  # the wire's own name for it once one is open
         self._clock = clock
-        self._wire: Any = None
+        self._wire: BrainWire | None = None
+        self._listens: tuple[dict, ...] = ()  # the agent's listen tool, when it offers one
+        self._unlisted = False  # a scope refused the list of apps: they are named, not numbered by the driver
+        self._shared: list[str] = []  # the apps named so far; an app's number is its place here, from 1
+        self._waits: dict[str, float] = {}  # call id -> seconds the brain waits before it hands the call out
         self._signature: tuple | None = None
         self._sent: list[str] = []
         self._pending: dict[str, str] = {}  # call id -> the model's action name, not answered yet on this connection
@@ -936,8 +1038,8 @@ class LiveBrain:
         await self.close()
         wire = self._wire_factory()
         started = self._clock()
-        await wire.open(BRAIN_PROMPT, BRAIN_TOOLS)
-        self._wire, self._signature = wire, signature
+        await wire.open(BRAIN_PROMPT + (EARLY_PROMPT if self._listens else ""), BRAIN_TOOLS + self._listens)
+        self._wire, self._signature, self.model = wire, signature, wire.model
         self._sent, self._pending, self._said, self._clean, self._context, self._pictures = [], {}, [], True, 0, 0
         self._note({"opened_ms": int((self._clock() - started) * 1000)})
 
@@ -1006,7 +1108,7 @@ class LiveBrain:
         if self.plan is not None:
             self.plan()
         try:
-            reply = await self._wire.reply(self._region, REPLY_SECONDS)
+            reply = await self._wire.reply(REPLY_SECONDS)
         except Exception as error:
             self._note({"error": f"{type(error).__name__}: {str(error)[:200]}"})
             raise
@@ -1025,6 +1127,7 @@ class LiveBrain:
         if COMPUTER_USE not in tool_names(tools):
             raise RuntimeError("the brain needs the agent's computer_use tool")
         rest = _task_messages(messages)
+        self._listens = tuple(fn for fn in declared(tools) if fn["name"] == LISTEN)
         request = next((m for m in rest if m.get("role") == "user" and not _picture_message(m)), None)
         if request is not None:
             self._chinese = bool(_CJK.search(text_of(parts_of(request.get("content")))))
@@ -1037,10 +1140,11 @@ class LiveBrain:
             return Reply(calls=[renewed])
         handed = self._hand_out(rest, prints, signature)
         if handed is not None:
+            await self._wait_for(handed)
             self.handed += 1
             self._note({"handed": self.handed, "action": self._names.get(handed["id"])})
             return Reply(calls=[handed])
-        grown = self._wire is not None and (self._context > REOPEN_AT or self._pictures >= PICTURES_AT)
+        grown = self._grown()
         fresh = (self._wire is None or not self._clean or signature != self._signature
                  or prints[:len(self._sent)] != self._sent or grown)
         if grown:
@@ -1079,6 +1183,15 @@ class LiveBrain:
                     "said_chars": len(reply.text), "spent": round(self.spent, 6), "context": self._context})
         return reply
 
+    def _grown(self) -> bool:
+        return self._wire is not None and (self._context > self._wire.reopen_at
+                                           or self._pictures >= self._wire.pictures_at)
+
+    async def _wait_for(self, call: dict) -> None:
+        seconds = self._waits.pop(call["id"], None)
+        if seconds is not None:
+            await asyncio.sleep(seconds)
+
     def _reset_seen(self, rest: list[dict]) -> dict | None:
         """A result the model has not seen says the driver session changed (the agent's RENUMBERED_SAID) or refused
         old numbers (STALE_IDS): the stored trees are of the old session, and after an action of the model's, the rest
@@ -1109,8 +1222,9 @@ class LiveBrain:
         self._queue, self._handed = [], None
         if app is None:
             return None
-        own = [self._own_call("apps", {}), self._own_call("look", {"app": app})]
-        self._renumbered.add(own[1]["id"])
+        listed = [] if self._unlisted else [self._own_call("apps", {})]
+        own = [*listed, self._own_call("look", {"app": app})]
+        self._renumbered.add(own[-1]["id"])
         self._banned.clear()
         self._queue, self._handed = own[1:], own[0]["id"]
         return own[0]
@@ -1125,8 +1239,7 @@ class LiveBrain:
         if self._queue:
             said = text_of(parts_of(last.get("content"))) if last is not None else ""
             if (last is not None and last.get("tool_call_id") == self._handed and not steered
-                    and (went_through(said) or (self._handed in self._own and not said.lstrip()[:200].startswith(
-                        ("ComputerUseError", "Not run", "Stopped", "Error"))))):
+                    and self._may_go_on(said)):
                 call = self._queue.pop(0)
                 self._handed = call["id"]
                 return call
@@ -1148,6 +1261,13 @@ class LiveBrain:
                 return self._own_call("look", {"app": windowed[0]})
         return None
 
+    def _may_go_on(self, said: str) -> bool:
+        """Whether the queue goes on after this result: its action was sent, or a read the brain made, or one that
+        only listen follows, did not fail."""
+        reads = self._handed in self._own or self._queue[0]["name"] == LISTEN
+        return went_through(said) or (reads and not said.lstrip()[:200].startswith(
+            ("ComputerUseError", "Not run", "Stopped", "Error")))
+
     def _own_call(self, name: str, args: dict) -> dict:
         call_id = f"osk_{name}_{len(self._own)}"
         self._own.add(call_id)
@@ -1156,7 +1276,8 @@ class LiveBrain:
         if "app" in args:
             self._acting[call_id] = args["app"]
             self._app_now = args["app"]
-        return {"id": call_id, "name": COMPUTER_USE, "args": in_language(translate(name, args, None), self._chinese)}
+        return self._plainly({"id": call_id, "name": COMPUTER_USE,
+                              "args": in_language(translate(name, args, None), self._chinese)})
 
     async def _open_with(self, signature: tuple, users: list[dict], prints: list[str]) -> None:
         self._clean = False
@@ -1177,28 +1298,24 @@ class LiveBrain:
             reply = await self._reply()
         last_kind, same = None, 0
         for _ in range(ROUNDS_MOST):
-            finish = [c for c in reply.calls if c["name"] == FINISH]
-            acting = self._expand([c for c in reply.calls if c["name"] != FINISH])
+            acting, finish, listen = self._sorted(reply.calls)
+            if listen is not None and not acting:
+                self._queue, self._handed = [], listen["id"]
+                return Reply(calls=self._listen(reply.calls, listen, now=True), usd=reply.usd)
             if finish and not acting and not self._asked_end and self.calls > 0 and self._scrolled_any:
                 # A list was scrolled and no picture has shown its end yet: asked once.
                 self._asked_end = True
-                for c in reply.calls:
-                    await self._wire.output(c["id"], ENDS if c is finish[0] else "Not run.")
-                reply = await self._reply()
+                reply = await self._sent_back(reply, finish[0], ENDS)
                 continue
             if finish and not acting and not self._offed and self.calls > 0 and ADMITS.search(
                     str(finish[0]["args"].get("answer") or "")):
                 self._offed = True
-                for c in reply.calls:
-                    await self._wire.output(c["id"], OFF if c is finish[0] else "Not run.")
-                reply = await self._reply()
+                reply = await self._sent_back(reply, finish[0], OFF)
                 continue
             if finish and not acting and self._check and not self._checked and self.calls > 0 \
                     and not self._asked_end and not self._offed:
                 self._checked = True
-                for c in reply.calls:
-                    await self._wire.output(c["id"], CHECK if c is finish[0] else "Not run.")
-                reply = await self._reply()
+                reply = await self._sent_back(reply, finish[0], CHECK)
                 continue
             if finish and not acting:
                 # The task's end: the agent gets the answer in words. The call is answered at the next instruction.
@@ -1266,9 +1383,7 @@ class LiveBrain:
                     continue
                 try:
                     calls.append({"id": c["id"], "name": COMPUTER_USE,
-                                  "args": in_language(translate(c["name"], c["args"], self._sizes.get(app),
-                                                                read=i == len(group) - 1,
-                                                                window=self._windows.get(app, 0)), self._chinese)})
+                                  "args": self._translated(c, app, read=i == len(group) - 1)})
                 except Refused as why:
                     refusals.append((c, str(why)))
                 self._note_point(c, app, calls[-1]["args"]["code"] if calls and calls[-1]["id"] == c["id"] else None)
@@ -1277,10 +1392,8 @@ class LiveBrain:
                 for c in acting + finish:
                     if c in group:
                         continue
-                    self._pending[c["id"]] = self._names[c["id"]] = c["name"]
-                    self._args[c["id"]] = c["args"]
-                    self._unrun[c["id"]] = FINISH_LATER if c["name"] == FINISH else ASK_LATER if c is held else AFTER_CHANGE.format(
-                        title=str(cut["args"].get("title") or cut["name"])[:80])
+                    self._hold(c, FINISH_LATER if c["name"] == FINISH else ASK_LATER if c is held else AFTER_CHANGE.format(
+                        title=str(cut["args"].get("title") or cut["name"])[:80]))
                 for c in group:
                     self._pending[c["id"]] = self._names[c["id"]] = c["name"]
                     self._args[c["id"]] = c["args"]
@@ -1306,10 +1419,11 @@ class LiveBrain:
                 if last_app is not None and group[-1]["name"] not in ("look", "apps", "wait"):
                     self._sequence[last_app] = sequence
                 self._quiet.update(c["id"] for c in calls[:-1])
-                calls = self._fuse(group, calls)
+                calls = self._fuse(group, calls) + self._listen(reply.calls, listen, now=len(group) == len(acting))
                 if last_app is not None:
                     self._app_now = last_app
                 self._queue, self._handed = calls[1:], calls[0]["id"]
+                await self._wait_for(calls[0])
                 if len(calls) > 1:
                     self._note({"group": len(calls), "dropped": len(acting) + len(finish) - len(group)})
                 return Reply(calls=calls[:1], usd=reply.usd)
@@ -1328,6 +1442,77 @@ class LiveBrain:
         # A failure, not an answer: as an answer the task ended as done, with no Retry (seen on a Mac).
         raise GaveUp(GAVE_UP)
 
+    async def _sent_back(self, reply: Reply, finish: dict, why: str) -> Reply:
+        """The model's next reply after its finish was not taken, with why."""
+        for c in reply.calls:
+            await self._wire.output(c["id"], why if c is finish else "Not run.")
+        return await self._reply()
+
+    def _sorted(self, calls: list[dict]) -> tuple[list[dict], list[dict], dict | None]:
+        """A reply's actions, its finish calls and its listen call. With a listen, only the actions before it count: what
+        comes after it, and a finish, are decided once more words came."""
+        listen = next((c for c in calls if c["name"] == LISTEN), None) if self._listens else None
+        if listen is not None:
+            calls = [c for c in calls[:calls.index(listen)] if c["name"] != FINISH]
+        acting = self._numbered(self._expand([c for c in calls if c["name"] != FINISH]))
+        return acting, [c for c in calls if c["name"] == FINISH], listen
+
+    def _listen(self, calls: list[dict], listen: dict | None, now: bool) -> list[dict]:
+        """The agent's own listen call for the model's, when it may follow the reply's actions."""
+        if listen is None:
+            return []
+        at = calls.index(listen)
+        for c in [c for c in calls[:at] if c["name"] == FINISH] + calls[at + 1:]:
+            self._hold(c, LISTEN_FIRST)
+        if not now:
+            self._hold(listen, LISTEN_AGAIN)
+            return []
+        self._pending[listen["id"]] = self._names[listen["id"]] = LISTEN
+        self._args[listen["id"]] = {}
+        return [{"id": listen["id"], "name": LISTEN, "args": {}}]
+
+    def _hold(self, call: dict, why: str) -> None:
+        """A call of the model's that is not run: it is told why when it is next asked."""
+        self._pending[call["id"]] = self._names[call["id"]] = call["name"]
+        self._args[call["id"]] = call["args"]
+        self._unrun[call["id"]] = why
+
+    def _numbered(self, calls: list[dict]) -> list[dict]:
+        """With no list of apps: each app that a call gives by name (always in open) gets a number of the brain's."""
+        for c in calls if self._unlisted else ():
+            name = str(c["args"].get("app_name" if c["name"] == "open" else "app") or "").strip()
+            if name and not name.isdigit():
+                if name not in self._shared:
+                    self._shared.append(name)
+                c["args"]["app"] = self._shared.index(name) + 1
+        return calls
+
+    def _shared_name(self, app: int | None) -> str | None:
+        return dict(enumerate(self._shared, 1)).get(app)
+
+    def _translated(self, call: dict, app: int | None, read: bool) -> dict:
+        if self._unlisted and self._shared_name(app) is None:
+            raise Refused(NO_LIST)
+        written = translate(call["name"], call["args"], self._sizes.get(app), read=read, window=self._windows.get(app, 0))
+        if self._unlisted and call["name"] == "open":  # it is the look at a running app too: the whole tree
+            written["code"] = translate("look", call["args"], None)["code"]
+        return in_language(written, self._chinese)
+
+    def _plainly(self, call: dict) -> dict:
+        """In a scope, the call's code with the app's name, no import and no sleep: it lets nothing else through."""
+        if not self._unlisted:
+            return call
+        code = call["args"]["code"]
+        if self._names.get(call["id"]) == "wait":
+            self._waits[call["id"]] = float(_TIME_LINE.findall(code)[1])  # the brain waits, then the code reads
+        # ponytail: a read right after an action has only the driver's own read of it as settling time.
+        code = _HEAD.sub(self._named_head, _TIME_LINE.sub("", code))
+        return {**call, "args": {**call["args"], "code": code}}
+
+    def _named_head(self, head: re.Match) -> str:
+        name = self._shared_name(int(head.group(1)))
+        return head.group(0) if name is None else f"app = computer.app({_quote(name)})\n"
+
     def _asks(self, call: dict) -> bool:
         """Whether the gate may ask the user about this action on its own (its title, its code, or the label of the
         element it names, as the Authorizer judges them), or its title starts with a word that sends or submits."""
@@ -1343,7 +1528,8 @@ class LiveBrain:
             bool(words) and words[0].lower().strip(".,:;\"'") in RISKY_WORDS)
 
     def _fuse(self, group: list[dict], calls: list[dict]) -> list[dict]:
-        return self._reads_between(self._fused_calls(group, calls))
+        timed = self._unlisted and any(_needs_time(c) for c in calls[1:])
+        return [self._plainly(c) for c in self._reads_between(calls if timed else self._fused_calls(group, calls))]
 
     def _reads_between(self, calls: list[dict]) -> list[dict]:
         """Every call of a group but the last that acts on an app ends with a read of it, on every path (a group on
@@ -1447,7 +1633,7 @@ class LiveBrain:
             history, users = new[:i], new[i:]
             if history:
                 record, picture = recap(history, self._names, self._args, self._memo)
-                await self._wire.text(record)
+                await self._wire.text(record + self._no_list())
                 last_app = next((self._acting.get(m.get("tool_call_id")) for m in reversed(history)
                                  if m.get("role") == "tool"), None)
                 last = next((text_of(parts_of(m.get("content"))) for m in reversed(history) if m.get("role") == "tool"),
@@ -1537,9 +1723,7 @@ class LiveBrain:
         app = self._acting.get(call_id)
         name = self._names.get(call_id)
         if name == "apps":
-            self._windowed = {int(n) for n, _, w in _APP_LINE.findall(text) if int(w) > 0}
-            self._running = {int(n): (name, re.findall(r"'([^'\n]*)'", titles))
-                             for n, name, titles in _RUNNING_LINE.findall(text)}
+            self._list(text)
         window = _WINDOW.search(text[:400])
         if app is not None and window and not text.lstrip().startswith("ComputerUseError"):
             self._windows[app] = int(window.group(1))
@@ -1555,18 +1739,40 @@ class LiveBrain:
             self._answered.add(parent)
         elif call_id in self._own:  # no call of the model's to answer: said as the start's reads
             await self._wire.text((RENUMBERED + "\n" if call_id in self._renumbered else "")
-                                  + GIVEN[name].format(app=app) + "\n" + (slim(text) or "(no output)"))
+                                  + GIVEN[name].format(app=app) + "\n" + (slim(text) or "(no output)")
+                                  + (self._no_list() if name == "apps" else ""))
         elif quiet and went_through(text) and not _TREE_WHOLE.search(text):
             # A whole tree (a driver session's first read) is given to the model, not kept from it: the agent's id
             # ledger counts it as given, and its numbers are the session's.
             await self._wire.output(call_id, GROUP_DONE)
         else:
-            await self._wire.output(call_id, slim(text) or "(no output)")
+            await self._wire.output(call_id, self._app_number(name, app) + (slim(text) or "(no output)"))
         self._keep_tree(app, text)
         if not quiet:  # a quiet one's pictures (the driver's, after the action) are older than the group's last
             for b64 in pictures:
                 await self._picture(b64, app, whole=not _CROP.search(text))
         return app
+
+    def _list(self, text: str) -> None:
+        """The list of apps, or that a scope refused it: a call refused for a new instruction or a pause is neither."""
+        said = text.lstrip()
+        if said.startswith("Not run"):
+            self._unlisted = not said.startswith((STEERED_NOTE, INTERRUPTED))
+            return
+        self._windowed = {int(n) for n, _, w in _APP_LINE.findall(text) if int(w) > 0}
+        self._running = {int(n): (name, re.findall(r"'([^'\n]*)'", titles))
+                         for n, name, titles in _RUNNING_LINE.findall(text)}
+
+    def _app_number(self, name: str | None, app: int | None) -> str:
+        """What the result of an open says first where the brain numbers the apps."""
+        shared = self._shared_name(app) if name == "open" else None
+        return "" if shared is None else APP_NUMBER.format(app=app, name=shared) + "\n"
+
+    def _no_list(self) -> str:
+        """What the model is told where the list of apps is refused, with the numbers given so far."""
+        if not self._unlisted:
+            return ""
+        return "\n".join(["", NO_LIST, *(APP_NUMBER.format(app=i, name=n) for i, n in enumerate(self._shared, 1))])
 
     def _keep_tree(self, app: int | None, text: str) -> None:
         """Keep a whole tree the model read, for a new connection (``_stored_tree``); a reset clears them
@@ -1639,14 +1845,51 @@ class LiveBrain:
 
 # ---- the openJiuwen side -----------------------------------------------------------------------------------------
 
-def model(env: Mapping[str, str]):
+NO_SESSION = ("There is no Gemini Live session for this task. Turn on Cloud voice with Gemini (it needs a Gemini API "
+              f"key), or unset {BRAIN_VARIABLE} to use the model from Settings.")
+MakeWire = Callable[[], BrainWire]
+
+
+@dataclass(frozen=True)
+class Brain:
+    model: Callable[[Mapping[str, str]], str]  # its model's name, for the panel's label
+    # How its connection is made; given the maker of the session that the voice shares, None where nobody opens one.
+    wires: Callable[[Mapping[str, str], MakeWire | None], MakeWire]
+
+
+def _qwen_wires(env: Mapping[str, str], shared: MakeWire | None) -> MakeWire:
+    wire = QwenWire(env)  # made now: a region without a price is refused before the model is asked
+    return lambda: wire
+
+
+def _shared_session(env: Mapping[str, str], shared: MakeWire | None) -> MakeWire:
+    if shared is None:
+        raise AgentFailed(NO_SESSION)
+    return shared
+
+
+# Every brain that OPENSKYDIVE_BRAIN can name.
+BRAINS = {QWEN_OMNI: Brain(lambda env: live_qwen.MODEL, _qwen_wires),
+          GEMINI_LIVE: Brain(lambda env: live_gemini.DEFAULT_MODEL, _shared_session)}
+
+
+def wires(env: Mapping[str, str], shared: MakeWire | None) -> MakeWire:
+    """What makes the chosen brain's connection."""
+    brain = chosen(env)
+    if brain is None:
+        raise ValueError(f"{BRAIN_VARIABLE} names no brain")
+    return BRAINS[brain].wires(env, shared)
+
+
+def model(env: Mapping[str, str], shared: MakeWire | None):
     """An openJiuwen ``Model`` whose client is the brain (the agent calls ``invoke`` or ``stream``)."""
     from openjiuwen.core.foundation.llm import Model, ModelClientConfig, ModelRequestConfig
 
+    brain = LiveBrain(env, wires(env, shared))
     shell = Model(model_client_config=ModelClientConfig(client_provider="OpenAI", api_base="http://127.0.0.1:9/v1",
                                                         api_key="not-needed"),
-                  model_config=ModelRequestConfig(model=live_qwen.MODEL))
-    shell._client = BrainClient(LiveBrain(env))
+                  model_config=ModelRequestConfig(model=brain.model))
+    shell._client = BrainClient(brain)
     return shell
 
 
@@ -1678,7 +1921,7 @@ class BrainClient:
         calls = [ToolCall(id=c["id"], type="function", name=c["name"],
                           arguments=json.dumps(c["args"], ensure_ascii=False), index=i)
                  for i, c in enumerate(reply.calls)] or None
-        usage = UsageMetadata(model_name=live_qwen.MODEL, total_cost=round(self.brain.spent - before, 6),
+        usage = UsageMetadata(model_name=self.brain.model, total_cost=round(self.brain.spent - before, 6),
                               total_latency=reply.ms / 1000)
         kind = AssistantMessageChunk if chunk else AssistantMessage
         return kind(content="" if calls else reply.text, tool_calls=calls, usage_metadata=usage,

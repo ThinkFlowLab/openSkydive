@@ -5,7 +5,7 @@ import asyncio
 
 from openskydive_bridge import __main__ as bridge_main
 from openskydive_bridge import session as session_module
-from openskydive_bridge import live_qwen
+from openskydive_bridge import live_gemini, live_qwen
 from openskydive_bridge.fake_agent import DEMO_SCRIPT, FakeAgent
 from openskydive_bridge.session import Session
 from openskydive_bridge.scope import EveryApp
@@ -41,6 +41,7 @@ def test_the_label_names_the_brain_only_when_the_jiuwen_agent_runs_it(monkeypatc
     assert bridge_main._task_model(args, {"OPENSKYDIVE_PROVIDER": "ollama", "OPENSKYDIVE_MODEL": "qwen3-vl"}) == (
         "ollama/qwen3-vl", False)
     assert bridge_main._task_model(args, BRAIN) == (live_qwen.MODEL, True)
+    assert bridge_main._task_model(args, {"OPENSKYDIVE_BRAIN": "gemini-live"}) == (live_gemini.DEFAULT_MODEL, True)
     # The classic agent has no brain seat: it runs the configured model, and the label says so.
     assert bridge_main._task_model(args, {**BRAIN, "OPENSKYDIVE_AGENT": "classic"})[1] is False
     # A misspelt choice runs no model (each task fails with why): no label.

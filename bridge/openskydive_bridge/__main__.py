@@ -82,15 +82,15 @@ def _agent_env(args):
 
 
 def _task_model(args, env) -> "tuple[str, bool] | None":
-    """The model each task asks, for the panel's label: the Qwen brain, or the configured provider/model. None for the
+    """The model each task asks, for the panel's label: the live brain's, or the configured provider/model. None for the
     demo, which asks no model, and for an agent choice that runs none."""
     if args.fake:
         return None
-    from . import agent_choice, live_brain, live_qwen, model_config
+    from . import agent_choice, live_brain, model_config
 
     try:
-        if agent_choice.chosen(env) and live_brain.chosen(env):
-            return live_qwen.MODEL, True
+        if agent_choice.chosen(env) and (brain_model := live_brain.model_name(env)) is not None:
+            return brain_model, True
     except ValueError:
         return None
     provider = (env.get(model_config.PROVIDER_VARIABLE) or "").strip() or model_config.DEFAULT_PROVIDER

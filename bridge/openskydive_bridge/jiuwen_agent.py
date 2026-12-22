@@ -106,8 +106,10 @@ def area_possible(env, system: str | None = None) -> bool:
 class JiuwenAgent(RealAgent):
     """The default agent's port, model, configuration and authorize rail, around a loop assembled here."""
 
-    def __init__(self, env):
+    def __init__(self, env, shared_wire: live_brain.MakeWire | None = None):
+        """``shared_wire`` makes the brain's side of a live session that the voice shares (``gemini-live``)."""
         super().__init__(env)
+        self._shared_wire = shared_wire
         self._plans = PlanState()
         self._log_folder = folder(env)
         self._run_log = RunLog.off()
@@ -227,7 +229,7 @@ class JiuwenAgent(RealAgent):
         self._run_log.mark(tool, **record)
 
     def _build(self):
-        # The Qwen brain replaces the configured provider, including its credential requirements.
+        # A live brain replaces the configured provider, including its credential requirements.
         settings = None if live_brain.chosen(self._env) else from_env(self._env)
         try:
             send_openjiuwen_logs_to_root()
@@ -239,7 +241,7 @@ class JiuwenAgent(RealAgent):
         except ModuleNotFoundError as error:
             raise AgentFailed(NOT_INSTALLED) from error
         driver_patches.require()
-        model = live_brain.model(self._env) if settings is None else self._model(settings)
+        model = live_brain.model(self._env, self._shared_wire) if settings is None else self._model(settings)
         brain = getattr(getattr(model, "_client", None), "brain", None)
         self._brain = brain if isinstance(brain, live_brain.LiveBrain) else None
         if isinstance(brain, live_brain.LiveBrain):

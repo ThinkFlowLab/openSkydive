@@ -160,7 +160,7 @@ class CalculatorModel(FakeWire):
         super().__init__([])
         self.driver, self.n = driver, 0
 
-    async def reply(self, region, timeout):
+    async def reply(self, timeout):
         self.sent.append(("reply",))
         self.n += 1
         given = [s[-1] for s in self.sent if s[0] in ("text", "output")]

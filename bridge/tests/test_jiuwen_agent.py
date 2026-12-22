@@ -76,7 +76,7 @@ async def test_qwen_desktop_task_needs_only_dashscope(needs_computer_use, monkey
     from .test_live_brain import ENV, FakeWire, act
 
     wire = FakeWire([[act(1, "finish", answer="Ready")]])
-    monkeypatch.setattr(live_brain, "QwenWire", lambda env, url: wire)
+    monkeypatch.setattr(live_brain, "QwenWire", lambda env: wire)
     agent = JiuwenAgent({**ENV, "OPENSKYDIVE_RUN_LOGS": "off", "OPENSKYDIVE_LOCATE": "off"})
     try:
         agent._agent = agent._build()
