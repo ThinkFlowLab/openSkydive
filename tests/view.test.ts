@@ -1,9 +1,11 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { HANDS_BUSY, initialState, reduce, type OverlayInput, type OverlayState } from "../src/core/overlayState";
 import { defaultBindings, keyLabels, NO_KEY_LABELS, type KeyLabels } from "../src/core/shortcuts";
 import { routeKey, routeShortcut } from "../src/core/shortcutRouter";
 import type { HistoryItem } from "../src/settings/api";
-import { createView, LOOK_AGAIN_MS, PAGE_SEEING, SEEN_AFTER_MS, type Intent, type Seeing } from "../src/ui/view";
+import { createView, LOOK_AGAIN_MS, PAGE_SEEING, SEEN_AFTER_MS, SPEAKING_HOLD, VOICE_PAUSE, type Intent, type Seeing } from "../src/ui/view";
 
 let root: HTMLElement;
 let intents: Intent[];
@@ -2396,6 +2398,36 @@ describe("what cloud voice does now", () => {
     expect(title()).toBe(`“${fits}”`);
     show(state([...working, paused("Holding…"), activity("hearing")]));
     expect(title()).toBe("Holding…");
+  });
+
+  it("keeps the words in sight when they start the task before the sentence ends", () => {
+    for (const steps of [[], [{ type: "step", task: "t1", n: 1, title: "Opening it", dry: false } as OverlayInput]]) {
+      const early: OverlayInput[] = [...started, ...voice, ...steps, { type: "ui/close" }];
+      show(state([...early, activity("hearing", "open the calculator and")]));
+      expect(title()).toBe("“open the calculator and”");
+      expect(root.querySelector("[data-part=pill]")?.getAttribute("aria-live")).toBe("off");
+      show(state([...early, activity("thinking")]));
+      expect(title()).toBe(steps.length === 0 ? "Thinking" : "Opening it");
+      expect(root.querySelector("[data-part=pill]")?.hasAttribute("aria-live")).toBe(false);
+    }
+  });
+
+  it("says a step is under way when it has no title, and keeps an empty one empty", () => {
+    const now = state(working);
+    show({ ...now, step: null });
+    expect(title()).toBe("Working");
+    show(state([...working, { type: "step", task: "t1", n: 2, title: "", dry: false }]));
+    expect(title()).toBe("");
+  });
+
+  it("promises nothing about a pause until the sentence is decided", () => {
+    show(state([...working, paused("Paused by voice"), activity("thinking")]));
+    expect(title()).toBe("Paused by voice");
+  });
+
+  it("knows the reasons the bridge gives for its own holds", () => {
+    const fixtures = readFileSync(resolve(__dirname, "../protocol/fixtures.jsonl"), "utf8");
+    for (const reason of [SPEAKING_HOLD, VOICE_PAUSE]) expect(fixtures).toContain(`"reason":"${reason}"`);
   });
 
   it("says how to go on from a pause by voice, and only what works", () => {

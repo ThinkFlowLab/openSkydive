@@ -759,17 +759,29 @@ class LiveVoice:
             self._hands.pause()
             await self.turn_off("Voice input stopped. Try again.")
 
+    def _undecided(self, last: "_Turn | None") -> bool:
+        """Whether a sentence said in this task still waits to be decided: a "continue" alone does not go on then."""
+        return any(said is not None and said.task_epoch == self._task_epoch and not self._handled(said)
+                   for said in (*self._pending, last))
+
+    def _resumes(self, turn: "_Turn | None") -> bool:
+        """Whether a spoken "continue" would let the paused task go on: what ``_ear_decides`` refuses is not offered."""
+        if not self._hands.paused() or self._retry_after:
+            return False
+        return not (turn.unfinished_before if turn is not None and not turn.spoken else self._undecided(turn))
+
     def _show_activity(self) -> None:
         """Tells the bar what voice does now, when that changed: the user's words so far while they speak, and whether
         a spoken "continue" would let a paused task go on."""
         turn = self._turn
-        if turn is not None and not turn.spoken:
+        saying = turn is not None and not turn.spoken
+        if saying and not turn.withheld:
             state, text = "hearing", turn.partial[-HEARING_SHOWN:]
         elif self._clock() < self._overlap.until:
             state, text = "speaking", ""
         else:
-            state, text = ("listening" if turn is None else "thinking"), ""
-        now = (state, text, self._hands.paused() and not self._retry_after)
+            state, text = ("listening" if turn is None or saying else "thinking"), ""
+        now = (state, text, self._resumes(turn))
         if self.on and now != self._activity:
             self._activity = now
             self._emit(Event("voice_activity", {"state": state, "text": text, "resumes": now[2]}))
@@ -1197,9 +1209,7 @@ class LiveVoice:
         else:
             # Begun over an earlier sentence of this task still undecided ("不要" … "继续" split in two, or a change
             # still waiting): this one alone cannot resume the task (#289).
-            turn.unfinished_before = any(
-                prev is not None and prev.task_epoch == turn.task_epoch and not self._handled(prev)
-                for prev in (*self._pending, self._before))
+            turn.unfinished_before = self._undecided(self._before)
         turn.held = h.soft_hold()  # first, before anything is connected or sent
         asked = self._hands.question() if self.answers else None
         turn.question = asked[0] if asked else ""

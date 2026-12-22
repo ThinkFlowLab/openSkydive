@@ -604,19 +604,27 @@ function updateBadge(badge: HTMLElement, { liveVoice, phase }: OverlayState, sho
 // ---- the pill ---------------------------------------------------------------------------------
 
 // The reasons of the bridge's own voice holds, word for word (arbiter.py).
-const SPEAKING_HOLD = "Holding…";
-const VOICE_PAUSE = "Paused by voice";
+export const SPEAKING_HOLD = "Holding…";
+export const VOICE_PAUSE = "Paused by voice";
 
 const WORDS_SHOWN = 32; // the newest characters of a sentence being said: what fits beside the buttons
 
 const newestWords = (text: string): string => (text.length > WORDS_SHOWN ? `…${text.slice(-WORDS_SHOWN).trimStart()}` : text);
 
+/** The sentence being said so far; "" when none is, or no word was heard yet. */
+const wordsSaid = ({ liveVoice: { activity } }: OverlayState): string => (activity?.state === "hearing" ? activity.text : "");
+
+/** A line about the work gives way to the words being said: a task may start on a sentence's first words. */
+const orWordsSaid = (state: OverlayState, title: string): string =>
+  wordsSaid(state) === "" ? title : `“${newestWords(wordsSaid(state))}”`;
+
 /** Why the task is paused. A hold by voice shows the words being heard, and then how to go on. */
-function pausedLine({ message, liveVoice: { activity } }: OverlayState): string {
-  if (activity === undefined || (message !== SPEAKING_HOLD && message !== VOICE_PAUSE)) return message;
-  if (activity.state === "hearing" && activity.text !== "") return `“${newestWords(activity.text)}”`;
-  if (message === SPEAKING_HOLD) return message;
-  return activity.resumes ? "Paused. Say “continue” or press Resume" : "Paused. Repeat your change, or Resume";
+function pausedLine(state: OverlayState): string {
+  const { message, liveVoice: { activity } } = state;
+  if (message === SPEAKING_HOLD) return orWordsSaid(state, message);
+  // Until the sentence is decided, neither way to go on is certain.
+  if (message !== VOICE_PAUSE || activity === undefined || activity.state === "thinking") return message;
+  return orWordsSaid(state, activity.resumes ? "Paused. Say “continue” or press Resume" : "Paused. Repeat your change, or Resume");
 }
 
 interface PillLine {
@@ -658,10 +666,10 @@ function phaseLine(state: OverlayState): PillLine {
     case "idle":
     case "prompt":
     case "thinking":
-      return { title: "Thinking", meta: "", tag: "", buttons: [EXPAND, STOP] };
+      return { title: orWordsSaid(state, "Thinking"), meta: "", tag: "", buttons: [EXPAND, STOP] };
     case "working":
       return {
-        title: state.step?.title ?? "Working",
+        title: orWordsSaid(state, state.step?.title ?? "Working"),
         meta,
         tag: state.step?.dry === true ? "Dry run" : "",
         buttons: [EXPAND, PAUSE, STOP],
@@ -728,6 +736,8 @@ class Pill {
   update(state: OverlayState, labels: KeyLabels): void {
     const line = withSharing(pillLine(state), state);
     updateBadge(this.cloud, state, true);
+    // Words change several times a second: a screen reader hears the badge, not every word back.
+    setAttr(this.node, "aria-live", wordsSaid(state) === "" ? null : "off");
     setAttr(this.dot, "data-tone", TONES[state.phase]);
     markOutcome(this.node, state);
     setText(this.title, line.title);

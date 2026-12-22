@@ -2,11 +2,13 @@
 
 import asyncio
 
+from openskydive_bridge.arbiter import voice_pause, voice_soft_hold
 from openskydive_bridge.live_port import LiveEvent
 from openskydive_bridge.speech_detect import SpeechDetector
 
 from .test_live_voice import App
 from .test_local_words import FakeSpotter
+from .test_protocol import EVENTS
 
 LOUD, QUIET = b"\xff\x3f" * 320, b"\0" * 640
 SPEECH_ENDS = 26  # blocks of quiet: 500 ms, and one more
@@ -91,3 +93,34 @@ async def test_it_says_whether_continue_would_resume_a_pause():
     await hears(app, QUIET)
     assert app.of("voice_activity")[-1].fields["resumes"] is False
     await app.session.close()
+
+
+async def test_it_does_not_offer_continue_while_an_earlier_sentence_is_undecided():
+    app = await listening("wait")
+    await app.start()
+    await hears(app, *[LOUD] * 5)
+    assert app.session._arbiter.holder == "voice"
+    app.live._spotter.partial = app.live._spotter.final = "wait let me think about that other table for now"
+    await hears(app, *[LOUD] * 5, *[QUIET] * SPEECH_ENDS)
+    last = app.of("voice_activity")[-1].fields
+    assert (last["state"], last["resumes"]) == ("thinking", False)
+    app.live._spotter.partial = app.live._spotter.final = "continue"
+    await hears(app, *[LOUD] * 5)
+    last = app.of("voice_activity")[-1].fields
+    assert (last["state"], last["resumes"]) == ("hearing", False)  # begun over it: this one alone does not resume
+    await app.session.close()
+
+
+async def test_a_sentence_that_goes_nowhere_is_not_shown_as_heard():
+    app = await listening("open the calculator")
+    await hears(app, *[LOUD] * 5)
+    assert activity(app)[-1] == ("hearing", "open the calculator")
+    app.live._spotter.fails = True
+    await hears(app, LOUD)
+    assert activity(app)[-1] == ("listening", "")
+    await app.session.close()
+
+
+def test_the_reasons_the_bar_knows_are_the_arbiters():
+    said = {event["reason"] for event in EVENTS if event["type"] == "paused"}
+    assert {voice_soft_hold().reason, voice_pause().reason} <= said
