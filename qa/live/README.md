@@ -166,8 +166,9 @@ bridge/.venv/bin/python qa/live/bridge_task.py --task form --agent jiuwen --time
   --browser "/PATH/TO/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing" --out /tmp/local-form
 ```
 
-Each run's result is a line in `runs.jsonl` in the `--out` folder. The Dry run in that section is the app's own: choose
-**Dry run** and ask for Calculator's buttons.
+Each run's result is a line in `runs.jsonl` in the `--out` folder. The Dry run in that section went through the bridge
+from a script that is not in this repository. To repeat it, choose **Dry run** in the app and ask for Calculator's
+buttons.
 
 ## Output
 

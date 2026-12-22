@@ -336,13 +336,13 @@ import bridge_task  # noqa: E402
 from unittest import mock  # noqa: E402
 
 
-def recorded_agent(*agent):
+def recorded_agent(*agent, bridge=mock.DEFAULT):
     """The agent bridge_task.py writes in runs.jsonl for these arguments, or "refused" (no bridge starts)."""
     done = dict.fromkeys(("run", "wall_s", "ending", "ok", "valid", "paused", "asked"))
     with tempfile.TemporaryDirectory() as td, open(os.devnull, "w") as quiet, \
             contextlib.redirect_stdout(quiet), contextlib.redirect_stderr(quiet), \
             mock.patch.object(sys, "argv", ["bridge_task.py", "--task", "calc", *agent, "--runs", "0", "--out", td]), \
-            mock.patch.object(bridge_task, "Bridge"), mock.patch.object(bridge_task.time, "sleep"), \
+            mock.patch.object(bridge_task, "Bridge", bridge), mock.patch.object(bridge_task.time, "sleep"), \
             mock.patch.object(bridge_task, "run_once", return_value=done):
         try:
             bridge_task.main()
@@ -375,6 +375,18 @@ checks["bridge_task: --private-app keeps the agent to that app; without it the b
     bridge_command(private_app="Calculator") == ["-m", "openskydive_bridge", "--private-app", "Calculator"]
     and bridge_command() == ["-m", "openskydive_bridge"])
 _browser = "/x/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
+
+
+def started_with(*options):
+    """The app main() limits the bridge to and the browser it opens, for these options (no bridge starts)."""
+    with mock.patch.object(bridge_task, "Bridge") as bridge, mock.patch.object(bridge_task, "use_browser") as browser:
+        recorded_agent("--agent", "jiuwen", *options, bridge=bridge)
+        return bridge.call_args.args[-1], [call.args[0] for call in browser.call_args_list]
+
+
+checks["bridge_task: main() passes --private-app and --browser on, and neither when not given"] = (
+    started_with("--private-app", "Calculator", "--browser", _browser) == ("Calculator", [_browser])
+    and started_with() == (None, []))
 checks["bridge_task: --browser opens the form in that browser and names it in the task"] = (
     form_in(_browser)[0] == _browser and "in the Google Chrome for Testing window" in form_in(_browser)[1])
 with tempfile.TemporaryDirectory() as td:

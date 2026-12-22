@@ -554,7 +554,7 @@ or more characters, with a digit, after `Bearer`, after `sk-`, or after a name s
 
 openSkydive can send its requests to a model served by Ollama or LM Studio on your computer. The model must
 accept images and call tools. On 2026-12-22 we tested Qwen3.5 9B (`ollama/qwen3.5:9b`, about 7 GB to download)
-with Ollama 0.40.25 and a 32k context on a Mac Studio (M5 Max, 36 GB). The Calculator and form runs used Private
+with Ollama 0.40.25 on a Mac Studio (M5 Max, 36 GB). The Calculator and form runs used Private
 mode, which limits the agent to one app:
 
 | Task | Finished | Time |
@@ -563,27 +563,31 @@ mode, which limits the agent to one app:
 | Compute 12 × 7 in Calculator | 4 of 4 | 23 to 74 s |
 | Fill in and submit a web form | 2 of 4 within 130 s | 54 s and 118 s |
 
-To set it up, quit Ollama if it is running, start it with a larger context, and download the model from a second
-terminal:
+To set it up, install [Ollama](https://ollama.com/download) and set its context length to 64k. In the Ollama app,
+use the slider in its settings; this is the way on Windows. Without the app, on macOS or Linux, quit Ollama if it is
+running and start it with:
 
 ```bash
-OLLAMA_CONTEXT_LENGTH=32768 ollama serve
+OLLAMA_CONTEXT_LENGTH=64000 ollama serve
 ```
+
+Download the model, in a second terminal:
 
 ```bash
 ollama pull qwen3.5:9b
 ```
 
-In the Ollama app you can set the context with the slider in its settings instead of the first command. Then enter
-`ollama/qwen3.5:9b` in **Settings → Models**.
+Then enter `ollama/qwen3.5:9b` in **Settings → Models**.
 
 Limits of local models:
 
 - **Keep tasks short.** In the form task, one run left the form unfinished and another kept clicking after the
   form was complete.
-- **Set the context to 32k or more.** The agent's first request is about 14,000 tokens, and the form task reached
-  50,000. Ollama's [default](https://docs.ollama.com/context-length) is 4k on a GPU with less than 24 GB, and
-  its documentation recommends at least 64,000 tokens for agents. We have not tested 64k.
+- **Set the context to 64k if it fits.** The agent's first request is about 14,000 tokens, and the form task reached
+  50,000. Ollama's [default](https://docs.ollama.com/context-length) is 4k on a GPU with less than 24 GB, and its
+  documentation recommends at least 64,000 tokens for agents. Our test set 32k, but Ollama did not apply that limit
+  to this model on the Mac. A 32k setting may fail on other systems, where Ollama can drop the oldest messages of a
+  longer request. We have not tested the 64k setting.
 - **Memory use grows during a task.** Ollama reported 9 GB after the first task and 26 GB after the form task.
 - **Answers can come in another language.** 3 of 7 answers to English requests were in German or Chinese.
 - **Not tested:** LM Studio, Windows, Linux and NVIDIA GPUs. Qwen2.5-VL 7B and MiniCPM-o 2.6
