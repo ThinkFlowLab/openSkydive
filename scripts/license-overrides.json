@@ -8,5 +8,46 @@
     "openjiuwen-computeruse 0.0.1": "Apache-2.0",
     "tiktoken 0.14.0": "MIT",
     "tokenizers 0.23.3": "Apache-2.0"
+  },
+  "embedded": {
+    "python": {
+      "OpenCC 1.4.2": [
+        {
+          "name": "marisa-trie",
+          "version": "0.3.1",
+          "license": "BSD-2-Clause",
+          "copyright": "Copyright (c) 2010-2025, Susumu Yata",
+          "source": "https://github.com/s-yata/marisa-trie"
+        },
+        {
+          "name": "darts-clone",
+          "version": "0.32h",
+          "license": "BSD-2-Clause",
+          "copyright": "Copyright (c) 2008-2014, Susumu Yata",
+          "source": "https://github.com/s-yata/darts-clone"
+        },
+        {
+          "name": "RapidJSON",
+          "version": "1.1.0",
+          "license": "MIT",
+          "copyright": "Copyright (C) 2015 THL A29 Limited, a Tencent company, and Milo Yip",
+          "source": "https://github.com/Tencent/rapidjson"
+        },
+        {
+          "name": "pybind11",
+          "version": "2.13.1",
+          "license": "BSD-3-Clause",
+          "copyright": "Copyright (c) 2016 Wenzel Jakob",
+          "source": "https://github.com/pybind/pybind11"
+        },
+        {
+          "name": "TCLAP",
+          "version": "1.2.5",
+          "license": "MIT",
+          "copyright": "Copyright (c) 2003 Michael E. Smoot, Copyright (c) 2004 Daniel Aarno, Copyright (c) 2017 Google Inc.",
+          "source": "https://sourceforge.net/projects/tclap/"
+        }
+      ]
+    }
   }
 }
