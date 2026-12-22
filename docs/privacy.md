@@ -29,7 +29,8 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   of a sentence while you still say it, from its first three words on, when no task runs. This includes words meant for
   somebody else in the room: whether they were a request is decided only at the end of the sentence. On macOS the bridge
   also reads the window in front at once and names that app to the model. The window's text goes to the model only after
-  the sentence proved to be a request. The model can ask to read an app before then, as in any task.
+  the sentence proved to be a request. The model can ask to read an app before then, as in any task. An answer that takes
+  over three seconds is asked for a second time, from the same provider, and both requests are paid for.
 - **A custom server** receives the same model requests, and `OPENSKYDIVE_API_KEY` if it is set, at the address you enter.
   The address is kept in `settings.json` on your computer.
 - **The Qwen brain** is off by default. Only **Settings → Models → Desktop task model → Qwen Omni (realtime)** turns
@@ -53,7 +54,9 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   picture switches of Cloud voice do not limit these screenshots. A typed task opens the session too, without microphone
   audio. Only your own speech can start, change, stop or approve a task: the bridge refuses these calls when they come
   from a turn about the screen. The actions stop at `OPENSKYDIVE_BRAIN_CAP_USD`, and the voice has the hourly limit
-  described below. With `OPENSKYDIVE_EARLY_START=1`, up to 35 seconds of the sentence you are saying are kept in memory.
+  described below. Early start works here too: Google gets the names of the running apps with your
+  first words, and the text and picture of the window in front only after the sentence proved to be a request. Up to 35
+  seconds of the sentence you are saying are kept in memory.
   When it ends, Google gets the text that your computer's recognizer heard. The audio is sent a second time only when
   that recognizer heard nothing, or when the sentence has an amount, an account or a number of three or more digits. If
   Google returns no transcript of such a sentence, the task pauses, reads the number back and waits for your yes.
@@ -61,11 +64,6 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   bridge is started with `OPENSKYDIVE_BRAIN=qwen4-local`. It sends the request, window text and screenshots to the
   model server at `OPENSKYDIVE_API_BASE`, and only an address on this computer is accepted. Cloud voice, when it is on,
   still sends what you say to its provider.
-- **Starting while you speak** (experimental) is off by default. There is no switch for it in the app: a bridge is started
-  with `OPENSKYDIVE_EARLY_START=1`. A task then starts on the first words of a spoken request, and openSkydive reads the
-  window in front, or none if the task may not see that app. The window's text goes to the model provider with the task,
-  and with one Gemini Live session its picture too. Speech that starts no task reads nothing. Cloud voice is off in
-  Private mode, so no window is read this way there.
 - **Your keys** stay in the system keychain (or your environment) and go only to the provider they belong to. The
   keychain is Keychain on macOS, Credential Manager on Windows and Secret Service on Linux, and the entries are
   under `dev.thinkflowlab.openskydive`. openSkydive can replace a saved key but never deletes one: remove it in the

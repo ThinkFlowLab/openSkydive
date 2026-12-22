@@ -1045,6 +1045,10 @@ def _titled_element(title: str, given: object, tree: str) -> str | None:
         # A number that the title contradicts: "Select all ..." on the box of one row.
         if given is None or (" " in words and str(given) != number):
             return number
+    return _lettered_key(title, given, tree)
+
+
+def _lettered_key(title: str, given: object, tree: str) -> str | None:
     name = _TITLE_NAME.match(title)
     if name is None or (given is not None and len(name[1]) > 1):
         return None
@@ -1298,6 +1302,13 @@ class LiveBrain:
         except (OSError, ValueError):
             pass
 
+    def _note_missed(self, app: int, seen: str) -> None:
+        """A click at a point that left the picture as it was. One by number reaches its control even where the picture
+        does not show it."""
+        if app in self._clicked or app in self._acted_on:
+            self._missed = app in self._clicked and self._looks.get(app) == seen
+            self._acted_on.discard(app)
+
     async def _picture(self, b64: str, app: int | None, whole: bool) -> None:
         await self._wire.picture(within_limit(cheaper(b64, self._picture_max)))
         self._pictures += 1
@@ -1308,10 +1319,7 @@ class LiveBrain:
         if whole and size and app is not None:
             self._sizes[app] = size
             seen = hashlib.sha256(b64.encode()).hexdigest()
-            if app in self._clicked or app in self._acted_on:
-                # A click by number reaches its control even where the picture does not show it.
-                self._missed = app in self._clicked and self._looks.get(app) == seen
-                self._acted_on.discard(app)
+            self._note_missed(app, seen)
             sequence = self._sequence.pop(app, None)
             again = sequence is not None and seen in self._outcomes.get(sequence, set())
             if sequence is not None:
@@ -1456,8 +1464,9 @@ class LiveBrain:
         redrawn = _RETIRED.search(said) is not None
         if not redrawn and RENUMBERED_SAID not in said and not said.lstrip().startswith(STALE_IDS):
             return None
-        if self._reacted >= REACT_MOST:
-            return None  # the model hears it and decides: no relooks in a loop
+        return self._look_after(last, said, redrawn) if self._reacted < REACT_MOST else None  # else the model decides
+
+    def _look_after(self, last: str, said: str, redrawn: bool) -> dict | None:
         self._reacted += 1
         app = self._acting.get(last, self._app_now)
         return self._look_redrawn(app, last, said) if redrawn and app is not None else self._after_reset(app)

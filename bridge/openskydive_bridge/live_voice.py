@@ -2120,15 +2120,7 @@ class LiveVoice:
                 self._alert(SAY_AGAIN)
             await self._answer(event, f"ignored: {why}")
             return
-        await self._decide_check(turn, " ".join(turn.heard), "transcript")
-        if turn.confirmed:
-            await self._answer(event, "already done")
-            return
-        if name in CONTROL:
-            await self._model_control(turn, event)
-            return
-        if name == ANSWER:
-            await self._model_answer(turn, event)
+        if await self._settled(turn, name, event):
             return
         heard = " ".join(turn.heard).strip()
         model_text = str(event.args.get("text") or "").strip() if name in TAKES_TEXT else ""
@@ -2266,6 +2258,19 @@ class LiveVoice:
     def _answers_check(self, turn: _Turn) -> bool:
         """Whether this sentence is the first with words after a number was read back, in the same task."""
         return self._unchecked is not None and turn.n > self._unchecked[0] and turn.task_epoch == self._unchecked[1]
+
+    async def _settled(self, turn: _Turn, name: str, event: LiveEvent) -> bool:
+        """Whether the call needs nothing more: the sentence was a yes to a number, a control or an answer."""
+        await self._decide_check(turn, " ".join(turn.heard), "transcript")
+        if turn.confirmed:
+            await self._answer(event, "already done")
+        elif name in CONTROL:
+            await self._model_control(turn, event)
+        elif name == ANSWER:
+            await self._model_answer(turn, event)
+        else:
+            return False
+        return True
 
     def _not_for_now(self, turn: _Turn, words: str) -> bool:
         return not words or turn.task_epoch != self._task_epoch or turn.withheld
