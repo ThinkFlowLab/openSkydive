@@ -90,8 +90,11 @@ class Run:
         self._end("done", summary=summary, steps=self._mapper.steps)
 
     def failed(self, error: BaseException) -> None:
+        self.incomplete(reason_for(error))
+
+    def incomplete(self, reason: str) -> None:
         detail = MAY_HAVE_CHANGED if self._acted else NOTHING_CHANGED
-        self._end("failed", reason=reason_for(error), detail=detail)
+        self._end("failed", reason=reason, detail=detail)
 
     def stopped(self) -> None:
         self._end("stopped")

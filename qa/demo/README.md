@@ -126,7 +126,9 @@ Use an isolated Ubuntu 24.04 account with no running Calculator. Match the `demo
 `.github/workflows/tests.yml` for packages, fonts and the Chrome for Testing 160.0.8195.19 binary.
 In particular, keep Noto, Cantarell and Ubuntu fonts installed. Use `DEMO_BROWSER` to point to
 that binary. Only where the Chrome sandbox is unavailable, use `DEMO_BROWSER_NO_SANDBOX=1`
-inside a disposable container. Run `scripts/setup-agent.sh` and `scripts/build-screen-stream.sh`
+inside a disposable container. For replay, use a fresh bridge environment and match the
+recorded model request format by running
+`UV_CONSTRAINT="$PWD/qa/demo/replay-constraints.txt" scripts/setup-agent.sh` and `scripts/build-screen-stream.sh`
 in the checkout to test. No key is required for replay.
 
 The checked-in recordings were made on Ubuntu 24.04 ARM64 and verified on GitHub Actions

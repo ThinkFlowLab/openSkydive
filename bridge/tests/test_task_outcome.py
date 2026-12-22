@@ -1,0 +1,226 @@
+"""Replay observed accessibility states without using a desktop."""
+import asyncio
+
+import pytest
+
+from .test_session import Overlay, Scripted
+
+FORM = 'Window 0, App: "Form".\nTree: full\n'
+ROW = 'Row 1: C1 9 [ ] checkbox 加急 | (column unknown) 10 pop up button 配送方式, Value: 快递'
+CALC = 'Window 0, App: "计算器".\nTree: full\n'
+CHECK = "如果加急已选中就保持不变，否则选中它。"
+ADD = "用计算器计算 37 加 48，按等号。"
+
+
+@pytest.fixture(autouse=True)
+def mac_tree_format(monkeypatch):
+    import sys
+    monkeypatch.setattr(sys, "platform", "darwin")
+
+
+async def replay(request, *trees, code=None, mode="act"):
+    blocked = []
+
+    async def script(emit, authorize):
+        for tree in trees:
+            emit("tool_result", {"name": "computer_use", "result": {"content": [{"text": tree}]}})
+        if code:
+            blocked.append(await authorize("Edit", code))
+        return "已完成"
+
+    overlay = Overlay(Scripted(script))
+    await overlay.send("start", task="t", text=request, mode=mode)
+    await asyncio.wait_for(overlay.session._worker, 2)
+    await overlay.session.close()
+    return overlay.events[-1].type, blocked
+
+
+@pytest.mark.parametrize("request_text,trees", [
+    (CHECK, [FORM + ROW]),
+    ("勾选加急，并将配送方式改成快递。", [FORM + ROW]),
+    (ADD, [CALC + "4 text 12+56\n6 text 68"]),
+    (ADD, [CALC + "4 text 37+48\n6 text 84"]),
+    ("用计算器把当前显示的数字乘以 3", [CALC + "4 text 68", CALC + "4 text 3×3\n6 text 9"]),
+])
+async def test_contradiction_beats_summary(request_text, trees):
+    assert (await replay(request_text, *trees))[0] == "failed"
+
+
+async def test_latest_state_and_read_only():
+    assert (await replay(CHECK, FORM + ROW, FORM + ROW.replace("[ ]", "[x]")))[0] == "done"
+    assert (await replay("只读加急是否勾选", FORM + ROW))[0] == "done"
+    assert (await replay(ADD, CALC + "4 text 37+48\n6 text 85"))[0] == "done"
+    assert (await replay(ADD, CALC + "4 text 11", mode="dry"))[0] == "done"
+
+
+async def test_edit_does_not_authorize_saving():
+    code = "save_button = app.element(12)\nsave_button.click()"
+    _, denied = await replay("把备注替换为巴黎", FORM + "12 button 保存", code=code)
+    assert denied[0] and "save" in denied[0].lower()
+
+
+async def test_other_labels_and_partial_updates():
+    row = ROW.replace("加急", "提醒").replace("快递", "站点")
+    request = "请勾选提醒，并将配送方式改成自提"
+    assert (await replay(request, FORM + row.replace("[ ]", "[x]")))[0] == "failed"
+    assert (await replay("取消勾选提醒", FORM + row))[0] == "done"
+    assert (await replay("提醒已选中则保持原样，否则勾选它", FORM + row))[0] == "failed"
+
+
+async def test_edit_observed_value_and_save_boundary():
+    form = FORM + "Row 1: C1 8 text field (text-input) 城市, Value: 纽约, Actions: AXConfirm | C2 12 button 保存"
+    assert (await replay("城市改为“伦敦”", form))[0] == "failed"
+    assert (await replay("城市改为“纽约”", form))[0] == "done"
+    code = "app.element(12).click()"
+    assert (await replay("修改城市，不要保存", form, code=code))[1][0]
+    assert (await replay("修改城市并保存", form, code=code))[1] == [None]
+
+
+async def test_mac_checkbox_recovery_goes_through_authorization():
+    _, blocked = await replay(CHECK, FORM + ROW, code="app.element(9).click()")
+    assert "AXPress" in blocked[0]
+
+
+async def test_settled_read_checks_the_shared_app_only():
+    from types import SimpleNamespace
+    from openskydive_bridge.real_agent import RealAgent
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    task = TaskOutcome("勾选加急，并将配送方式改成快递。", "Form")
+    task.saw(FORM + ROW.replace("[ ]", "[x]").replace("快递", "自提"))
+    assert task.failure()
+    calls = []
+
+    async def look(code):
+        assert code == "computer.app('Form').read(view='tree', full=True)"
+        return None
+
+    async def call(name, inputs):
+        calls.append(inputs["code"])
+        return SimpleNamespace(data={"content": FORM + ROW.replace("[ ]", "[x]")})
+
+    agent = RealAgent({})
+    agent._toolkit = SimpleNamespace(call=call)
+    agent._authorize = SimpleNamespace(outcome=task, may_look=look)
+    await agent._verify_outcome()
+    assert len(calls) == 1 and not task.failure()
+
+    async def deny(code):
+        return "Not shared"
+
+    agent._authorize.may_look = deny
+    await agent._verify_outcome()
+    assert len(calls) == 1
+
+
+async def test_literal_field_before_save():
+    form = FORM + "8 text field (text-input) 说明, Value: 旧值, Actions: AXConfirm"
+    command = "将说明改为纯英文 Night Train（保留空格），点击保存"
+    assert (await replay(command, form))[0] == "failed"
+    assert (await replay(command, form.replace("旧值", "Night Train")))[0] == "done"
+
+
+def test_wrong_digit_is_rejected_before_the_batch_can_act():
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    check = TaskOutcome("用计算器把当前显示的数字乘以 3，按等号后告诉我结果。")
+    check.saw(CALC + "4 text 47\n17 button 1 | 18 button 2 | 19 button 3 | 20 button 加")
+    code = "app.element(12).click()\napp.element(18).click()\napp.element(24).click()"
+    assert "19" in check.refusal(code, "")
+    assert check.refusal(code.replace("(18)", "(19)"), "") is None
+    check.saw(CALC + "4 text 47\n18 button 3 | 19 button 4")
+    assert check.refusal(code, "") is None
+
+
+def test_digit_check_uses_title_only_for_a_single_click():
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    check = TaskOutcome(ADD)
+    check.saw(CALC + "4 text 0\n9 button 7 | 13 button 4 | 19 button 3")
+    assert check.refusal("app.element(13).click()", "", "点击数字3")
+    assert not check.refusal("app.element(19).click()", "", "点击数字3")
+    assert not check.refusal("app.element(13).click()", "", "输入第二项")
+
+
+@pytest.mark.parametrize("separator", ["\u202f", "\xa0", ","])
+async def test_mac_calculator_groups_of_three(separator):
+    req = "用计算器计算 377 乘以 3"
+    result = CALC + f"4 text ‎377‎×‎3\n6 text ‎1{separator}131"
+    assert (await replay(req, result))[0] == "done"
+    assert (await replay(req, result.replace("131", "132")))[0] == "failed"
+
+
+async def test_mac_calculator_does_not_remove_decimal_commas():
+    assert (await replay(ADD, CALC + "4 text 37+48\n6 text 8,5"))[0] == "failed"
+
+
+async def test_failed_read_cannot_reuse_previous_success():
+    valid = CALC + "4 text 37+48\n6 text 85"
+    assert (await replay(ADD, valid, CALC + "4 text 0.1"))[0] == "failed"
+
+
+def test_do_not_repeat_equals_after_verified_result():
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    check = TaskOutcome("用计算器把当前显示的数字乘以 3")
+    buttons = "\n21 button 3 | 26 button 等于"
+    check.saw(CALC + "4 text 85" + buttons)
+    equals = "computer.app('计算器').element(26).click()"
+    assert check.refusal(equals, "") is None
+    check.saw(CALC + "55 text 85×3\n4 text 255" + buttons)
+    assert "already" in check.refusal(equals, "")
+    assert not check.refusal("app.read(view='tree', full=True)", "")
+    assert not check.refusal("app.element(8).click()", "")
+    check.saw(CALC + "4 text 0" + buttons)
+    assert not check.refusal(equals, "")
+
+
+def test_repeat_digit_only_blocked_when_it_breaks_the_expression():
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    check = TaskOutcome("用计算器计算 377 加 48")
+    seven = "app.element(9).click()"
+    check.saw(CALC + "4 text 37\n9 button 7")
+    assert not check.refusal(seven, "")
+    check.saw(CALC + "4 text 377\n9 button 7")
+    assert check.refusal(seven, "")
+
+
+def test_incomplete_operand_does_not_allow_early_operator():
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    check = TaskOutcome("用计算器先清零，再计算 46 加 29。")
+    buttons = "\n9 button 6 | 10 button 9 | 11 button 加 | 12 button 等于"
+    check.saw(CALC + "4 text 4" + buttons)
+    assert "46+29" in check.refusal("app.element(11).click()", "")
+    assert not check.refusal("app.element(9).click()", "")
+    check.saw(CALC + "4 text 46" + buttons)
+    assert not check.refusal("app.element(11).click()", "")
+    check.saw(CALC + "4 text 46+2" + buttons)
+    assert check.refusal("app.element(12).click()", "")
+    assert not check.refusal("app.element(10).click()", "")
+    check.saw(CALC + "4 text 46+29" + buttons)
+    assert not check.refusal("app.element(12).click()", "")
+
+
+def test_operand_hint_preserves_repeated_digits_without_expanding_other_tasks():
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    assert "1 → 1 → 2 → + → 8 → =" in TaskOutcome("计算器计算 112 加 8").calculation_hint()
+    assert not TaskOutcome("读取当前数字").calculation_hint()
+
+
+def test_read_only_math_has_no_input_instructions():
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    assert not TaskOutcome("只读取计算器上 25 加 18 的结果，不要点击").calculation_hint()
+
+
+@pytest.mark.parametrize("platform", ["linux", "win32"])
+async def test_other_platforms_do_not_use_mac_tree_rules(monkeypatch, platform):
+    import sys
+    from openskydive_bridge.preamble import mode_preamble
+
+    monkeypatch.setattr(sys, "platform", platform)
+    assert "AXPress" not in mode_preamble("act")
+    assert (await replay(ADD, 'App: "Calculator"\nTree: full\n1 entry Value: 85'))[0] == "done"

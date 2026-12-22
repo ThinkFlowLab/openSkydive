@@ -474,7 +474,8 @@ jobs:
             git init -q cu
             git -C cu fetch -q --depth=1 "$repo" "$ref"
             git -C cu checkout -q "$ref"
-            scripts/setup-agent.sh /tmp/demo/cu
+            # Match the model request format used by the recorded demos.
+            UV_CONSTRAINT="$PWD/qa/demo/replay-constraints.txt" scripts/setup-agent.sh /tmp/demo/cu
             scripts/build-screen-stream.sh
             bridge/.venv/bin/python qa/demo/selftest_cassette.py
             export DEMO_BROWSER=/tmp/chrome-linux64/chrome DEMO_BROWSER_NO_SANDBOX=1
