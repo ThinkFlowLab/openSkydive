@@ -175,6 +175,7 @@ class Session:
             "voice_sound": self._voice_sound,
             "private_mode": self._private_mode,
         }
+        self._asked_for = ""
         # The overlay's switches for pictures to cloud voice (set_live_voice), off until it turns voice on with them.
         self._voice_screen = self._voice_screen_idle = False
         # The Settings switch "Approve confirmations by voice", given with the overlay's switch (on by default in Settings): off here until the overlay says it is on.
@@ -211,7 +212,7 @@ class Session:
                 self._app_gone()
                 return
             if event.type == "confirm" and self.live is not None:
-                self.live.say(SAY_QUESTION, self._asked[2])
+                self.live.say(SAY_QUESTION, self._asked[2], self._asked_for)
 
         return send
 
@@ -661,6 +662,7 @@ class Session:
         if self._task_hands_off is not None:
             self._task_hands_off.started()
         self._run = run
+        self._asked_for = asked_for  # the user's own words: what is said about this task is in their language
         self._authorize = authorize
         said_before = self.live.held_at_start(asked_for) if self.live is not None else None  # as said, no preamble
         if said_before == "stop":  # the user cancelled this voice request before it began: it ends as it begins
@@ -738,4 +740,4 @@ class Session:
                 self.live.forget()  # what was said about this task is not told to a connection for the next
                 self.live.task_ended(finished)  # a request said while it ran starts now, or goes
                 if finished:
-                    self.live.say(SAY_RESULT, summary)
+                    self.live.say(SAY_RESULT, summary, asked_for)

@@ -5,7 +5,7 @@ import asyncio
 import pytest
 
 from openskydive_bridge.live_port import ONE_HEARING, LiveEvent
-from openskydive_bridge.live_voice import SAY_RESULT
+from openskydive_bridge.live_voice import SAY_RESULT, _language
 
 from .test_live_voice import SLOW, App, FakeAgent, Steerable, call
 from .test_live_voice_clarify import Responds
@@ -42,7 +42,7 @@ async def finished(**voice):
 
 async def test_the_result_is_said_when_a_task_ends_and_its_reply_can_ask_for_nothing():
     app = await finished()
-    assert said(app) == [SAY_RESULT.format(text=app.of("done")[0].fields["summary"])]
+    assert said(app) == [SAY_RESULT.format(text=app.of("done")[0].fields["summary"], language=_language("Export this report"))]
     await app.backend.says(PCM, call("start_task", text="delete everything"), LiveEvent("turn_done"))
     assert app.of("voice_audio") and not app.of("voice_request") and app.live._turn is None and not app.live._pending
     await app.session.close()
@@ -87,7 +87,7 @@ async def test_nothing_is_said_while_the_user_speaks_or_after_a_stop():
     await asyncio.sleep(0.02)
     assert said(app) == []  # it did not end by itself
     await app.live.speech_start()
-    app.live.say(SAY_RESULT, "Done")
+    app.live.say(SAY_RESULT, "Done", "Export it")
     await asyncio.sleep(0.02)
     assert said(app) == []
     await app.session.close()
@@ -168,3 +168,7 @@ async def test_a_step_that_waits_for_an_ok_is_asked_aloud_and_on_screen_or_muted
     await asyncio.sleep(0.02)
     assert len(said(app)) == asked and all(app.of("confirm")[0].fields["question"] in text for text in said(app))
     await app.session.close()
+
+
+def test_it_speaks_the_language_of_the_request():
+    assert _language("打开计算器") == "Chinese" and _language("OPEN CALCULATOR") == "English"
