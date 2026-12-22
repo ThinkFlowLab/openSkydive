@@ -171,3 +171,24 @@ async def test_a_hold_word_after_a_cut_off_request_is_not_joined_to_it():
     await v82(app, clock, [ear("unclear", "等一下")], rest="等一下")
     assert not any("等一下" in e.fields["text"] for e in app.of("voice_request"))
     await app.session.close()
+
+
+ECHO = "好的正在打开"
+
+
+@pytest.mark.parametrize("second", [[], [ear("unclear", ECHO)], [ear("request", ECHO)], [ear("change", ECHO)]])
+async def test_speech_begun_over_the_apps_own_audio_joins_no_request(second):
+    # Delta review S-A (2026-12-22): the app's own echo within 1.5 s of a request cut off was joined to it
+    # ("打开计算器帮我算一下好的正在打开"), for a request, unclear and no call. The user's rule: it only cuts the audio.
+    app = App()
+    clock = app.live._clock = _Clock()
+    await app.voice_on()
+    await start(app, clock, 66.99)
+    await end(app, clock, 69.89, FIRST)
+    app.live._overlap.until = 70.4  # the ear's voice played until just before the next sentence began
+    await start(app, clock, 70.58)
+    await app.backend.says(cut(), LiveEvent("turn_done"))
+    await end(app, clock, 71.2, ECHO)
+    await app.backend.says(*second, LiveEvent("turn_done"))
+    assert all(ECHO not in e.fields["text"] for e in app.of("voice_request")), [e.fields for e in app.of("voice_request")]
+    await app.session.close()

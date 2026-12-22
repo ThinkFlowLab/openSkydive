@@ -2192,9 +2192,9 @@ class LiveVoice:
         whose request the ear heard cut off (``complete`` false) and is still in flight: "deferred" (it waits for this
         sentence), "starting" (sent to the app, not begun) or "running" (it began, and is the task now). None
         otherwise: a whole request said right after another is a request of its own."""
-        if (turn.after is None or turn.after[0] not in self._incomplete or turn.joined
+        if (turn.after is None or turn.after[0] not in self._incomplete or turn.joined or turn.over_playback
                 or turn.task_epoch != self._task_epoch and not self._hands.running()):
-            return None
+            return None  # begun over the app's own audio: it may be its echo, and only cuts it (delta review S-A)
         n = turn.after[0]
         if any(d[0] == n and d[1] == self._task_epoch for d in self._deferred):
             return "deferred"
