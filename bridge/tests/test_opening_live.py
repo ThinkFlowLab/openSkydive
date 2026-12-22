@@ -681,3 +681,36 @@ async def test_a_late_answer_is_asked_for_again_only_where_another_host_may_be_s
     client = OpeningClient(Slow(), under_way(lambda: False), lambda: None, lambda answer: None, twice=twice)
     await client.invoke([UserMessage(content="Open it")])
     assert len(asked) == requests
+
+
+def test_an_answer_is_not_corrected_with_numbers_of_a_window_that_is_kept_back():
+    b, history, _ = opened([act(1, "open", app_name="Calc", title="Open Calc")], [act(2, "finish", answer="It is 123456.")],
+                           [act(3, "listen")], [act(4, "listen")])
+    history += result(hear(b, history).calls[0]["id"], RENUMBERED_SAID + "\nWindow 0\nTree: full\n1 button x")
+    kept = TREE + "\n\t35 text Balance 987654"
+    for _ in range(4):
+        reply = hear(b, history)
+        if not reply.calls or reply.calls[0]["name"] == "listen":
+            break
+        call = reply.calls[0]
+        history += result(call["id"], LISTED if "list_apps" in call["args"]["code"] else kept)
+    assert "987654" not in told()
+
+
+def test_words_heard_by_the_brain_s_own_listen_stay_in_a_later_record():
+    b, history, _ = opened([act(1, "listen")], [act(2, "finish", answer="Done")])
+    listen = history[-1]["tool_call_id"]
+    b._own_given.discard(listen)
+    b.run_over()
+    assert listen not in b._kept_ids | b._untitled
+
+
+def test_a_second_tick_beside_watch_and_click_is_answered():
+    tick = {"app": 1, "title": "Select all", "element": 39}
+    b = gemini([[act(1, "watch_and_click", app=1, target="the lit cell"), act(2, "click", **tick), act(3, "click", **tick)]])
+    b._keep_tree(1, INBOX)
+    b._running = {1: ("Mail", [])}
+    tools = [{"type": "function", "function": {"name": "computer_use", "parameters": {}}}, {"type": "function", "function": WATCH_TOOL}]
+    asked = b.ask([SYSTEM, {"role": "user", "content": preamble_act() + "Play"}], tools)
+    assert [call["name"] for call in asyncio.run(asked).calls] == ["watch_and_click"]
+    assert {"c2", "c3"} <= set(b._unrun)

@@ -551,17 +551,17 @@ class _Turn:
     one_hearing: bool = False  # its words are this machine's recognizer's alone: no cloud transcript came
     checking: bool = False  # a long number in it was heard once: it was read back, and waits for a yes (``_confirm``)
     confirmed: bool = False  # it was that yes: the model's call for it does nothing more
-    @property
-    def settled(self) -> bool:
-        """The task that its first words started goes on: it got the whole sentence, or waits for a yes to a number."""
-        return self.handed or self.checking
-
     picture: asyncio.Task | None = None  # the picture taken at speech onset (``VoiceHands.picture``)
     said_chars: int = 0  # the length of the reply's own transcript: logged, never its words
     reply_bytes: int = 0  # the reply's audio, played or not: logged as seconds
     picture_of_task: bool = False  # it was taken under the task's switch (else the no-task one): sent only under it
     framed: bool = False  # its picture went to the model (at most one a sentence)
     question: str = ""  # the id of the question on screen when it began (``VoiceHands.question``): the only one it answers
+
+    @property
+    def settled(self) -> bool:
+        """The task that its first words started goes on: it got the whole sentence, or waits for a yes to a number."""
+        return self.handed or self.checking
 
 
 class Ledger:
@@ -1489,7 +1489,7 @@ class LiveVoice:
 
     def _request_waits(self) -> bool:
         """Whether a request waits to start, or for the user's yes to a number in it."""
-        return bool(self._queued or self._deferred) or self._unchecked is not None
+        return bool(self._queued or self._deferred) or (self._unchecked is not None and self._unchecked[1] == self._task_epoch)
 
     def _late_start(self) -> bool:
         """Whether a start that was given up may still come (``_hold_start``)."""

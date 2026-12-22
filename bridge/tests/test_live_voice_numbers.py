@@ -222,3 +222,16 @@ async def test_the_answer_to_a_number_read_back_starts_no_task_of_its_own(answer
     await asyncio.sleep(0.05)
     assert passed_on in app.of("voice_request")[-1].fields["text"] and app.session._running()
     await app.session.close()
+
+
+async def test_a_number_question_of_an_earlier_task_does_not_hold_back_an_early_start():
+    app = EarlyApp(FakeSpotter(""), backend=Responds)
+    await app.voice_on()
+    await app.say("pay 1500")
+    await app.finish("pay 1500")
+    await app.backend.says(LiveEvent("heard", text="pay 1500", reason=ONE_HEARING), call("start_task", text="pay 1500"),
+                           LiveEvent("turn_done"), LiveEvent("turn_done"))
+    assert app.live._request_waits()
+    await app.send("start", task="typed", text="Open Notes", mode="act")  # typed instead of an answer
+    assert not app.live._request_waits()
+    await app.session.close()

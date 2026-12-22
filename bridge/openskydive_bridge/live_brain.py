@@ -1664,7 +1664,7 @@ class LiveBrain:
                 return Reply(text=str(finish[0]["args"].get("answer") or reply.text).strip(), usd=reply.usd)
             if acting and acting[0]["name"] == WATCH:
                 try:
-                    return Reply(calls=[self._watch(acting[0], [*acting[1:], *finish, *([listen] if listen else [])])], usd=reply.usd)
+                    return Reply(calls=[self._watch(acting[0], [*acting[1:], *twice, *finish, *([listen] if listen else [])])], usd=reply.usd)
                 except Refused as why:
                     reply = await self._sent_back(reply, acting[0], str(why))
                     continue
@@ -2173,7 +2173,8 @@ class LiveBrain:
         """One action's result for the model: its call's output (or a line of its steps call's, or the start's words),
         then its pictures unless a later action of its group reads. Returns the app its pictures belong to."""
         self._pending.pop(call_id)
-        self._last_result = text
+        if not self._is_kept(call_id):  # what a final answer is held against is quoted to the model
+            self._last_result = text
         self._labels.saw(text)
         if text.lstrip().startswith("ComputerUseError") and call_id in self._args:
             self._failed[_action_key({"name": self._names.get(call_id), "args": self._args[call_id]})] = \
@@ -2226,8 +2227,9 @@ class LiveBrain:
         """The agent's run ended. What was kept back stays so, and so does what the model was not yet told of: the next
         run in this conversation is about other words."""
         self._kept = None
-        for call_id in self._own - self._own_given:
-            (self._untitled if self._names.get(call_id) == "apps" else self._kept_ids).add(call_id)
+        untold = self._own - self._own_given
+        self._untitled |= {call_id for call_id in untold if self._names.get(call_id) == "apps"}
+        self._kept_ids |= {call_id for call_id in untold if self._names.get(call_id) == "look"}
 
     def _keeps_back(self, call_id: str) -> bool:
         """Whether this look of the brain's own shows an app that only it has read, while the person still speaks."""
@@ -2289,8 +2291,8 @@ class LiveBrain:
         call_id = message.get("tool_call_id")
         if kept:
             return {**message, "content": KEPT_BACK.format(app=self._acting.get(call_id))}
-        if call_id in self._untitled:
-            return {**message, "content": _TITLES.sub(r"\1", text_of(parts_of(message.get("content"))))}
+        if call_id in self._own and self._names.get(call_id) == "apps":
+            return {**message, "content": self._listed(str(call_id), text_of(parts_of(message.get("content"))))}
         return message
 
     def _note_window(self, name: str | None, app: int | None, text: str) -> None:
