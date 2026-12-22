@@ -6,6 +6,7 @@ controls and an instruction to act on. Both are the agent's own calls: the look 
 
 import asyncio
 import json
+import re
 import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -29,6 +30,10 @@ FEWEST_CALLS = """
 - Do not read a window only to confirm a step whose result already shows it.
 """
 LISTEN = "listen"
+LATE_S = 3.0  # an answer that has not come by then is asked for a second time, and the first to come is taken: half of
+# v2 cloud's come within 1 s, nine of ten within 2 s, and a few never do
+_UNCONFIRMED = re.compile(r"^OUTCOME: unconfirmed\b.*$", re.M)  # openJiuwen's advice to read the window after every click
+SENT = "Sent. What changed is listed below. Do not repeat it only to see whether it landed."
 TITLE = "Look at the window"
 
 
@@ -96,7 +101,7 @@ class OpeningClient:
             return opening
 
         async def ask(said: Any) -> Any:
-            return await self._client.invoke(said, **kwargs)
+            return await _first_of_two(lambda: self._client.invoke(said, **kwargs))
         reply = await self._ask(ask, messages)
         self._answered(getattr(reply, "response_id", None) or "")
         return reply
@@ -111,8 +116,11 @@ class OpeningClient:
                 yield part
             return
 
-        async def ask(said: Any) -> list:
+        async def parts(said: Any) -> list:
             return [part async for part in self._client.stream(said, **kwargs)]
+
+        async def ask(said: Any) -> list:
+            return await _first_of_two(lambda: parts(said))
         for part in await self._ask(ask, messages):
             yield part
 
@@ -123,7 +131,10 @@ class OpeningClient:
                 return await ahead[1]
             ahead[1].cancel()
         speech = self._speech()
-        if speech is None or not isinstance(messages, list):
+        if not isinstance(messages, list):
+            return await ask(messages)
+        messages = _shorter(messages)
+        if speech is None:
             return await ask(messages)
         first, over = asyncio.ensure_future(ask(messages)), asyncio.ensure_future(speech.over())
         try:
@@ -143,6 +154,45 @@ class OpeningClient:
         ahead, self._ahead = self._ahead, None
         if ahead is not None:
             ahead[1].cancel()
+
+
+async def _first_of_two(ask: Callable[[], Awaitable[Any]]) -> Any:
+    """The answer, or that of a second request made when the first is late, whichever comes first."""
+    asked = [asyncio.ensure_future(ask())]
+    try:
+        done, _ = await asyncio.wait(asked, timeout=LATE_S)
+        if not done:
+            asked.append(asyncio.ensure_future(ask()))
+        waiting = set(asked)
+        while True:
+            done, waiting = await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
+            good = next((one for one in done if one.exception() is None), None)
+            if good is not None or not waiting:
+                return (good or done.pop()).result()
+    finally:
+        for one in asked:
+            one.cancel()
+
+
+def _shorter(messages: list) -> list:
+    """The messages with only the newest of the answers that did nothing but listen: each repeats the words before it, and
+    a model that reads itself listening again and again goes on so. A click's result says plainly what it lists."""
+    listens = [i for i, message in enumerate(messages) if _listens_only(message)]
+    old = {call.id for i in listens[:-1] for call in messages[i].tool_calls}
+    kept = [message for i, message in enumerate(messages)
+            if i not in listens[:-1] and getattr(message, "tool_call_id", None) not in old]
+    return [_plain_result(message) for message in kept]
+
+
+def _listens_only(message: Any) -> bool:
+    return getattr(message, "role", "") == "assistant" and [c.name for c in getattr(message, "tool_calls", None) or []] == [LISTEN]
+
+
+def _plain_result(message: Any) -> Any:
+    content = getattr(message, "content", None)
+    if getattr(message, "role", "") != "tool" or not isinstance(content, str) or not _UNCONFIRMED.search(content):
+        return message
+    return message.model_copy(update={"content": _UNCONFIRMED.sub(SENT, content)})
 
 
 def _listened(words: str) -> list:

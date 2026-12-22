@@ -496,3 +496,44 @@ def test_press_says_which_name_it_did_not_find():
     b._keep_tree(1, INBOX)
     hear(b, [SYSTEM, {"role": "user", "content": preamble_act() + "Star it"}])
     assert any('2 controls in the list have exactly the name "Star"' in str(v) for v in sent())
+
+
+def test_only_the_newest_listen_is_sent_and_a_clicks_result_is_said_plainly():
+    from openjiuwen.core.foundation.llm.schema.message import ToolMessage, UserMessage
+
+    from openskydive_bridge.opening import SENT, _listened, _shorter
+
+    first, last = _listened("A"), _listened("A B")
+    click = ToolMessage(content="OUTCOME: unconfirmed - read the surface.\n\nAction [dispatched]: #1", tool_call_id="c")
+    kept = _shorter([UserMessage(content="Go"), *first, click, *last])
+    assert [m.role for m in kept] == ["user", "tool", "assistant", "tool"] and kept[-1] is last[1]
+    assert kept[1].content == f"{SENT}\n\nAction [dispatched]: #1" and "OUTCOME" in click.content
+
+
+async def test_a_late_answer_is_asked_for_twice_and_the_first_to_come_is_taken(monkeypatch):
+    from openskydive_bridge import opening
+
+    monkeypatch.setattr(opening, "LATE_S", 0.02)
+    asked = []
+
+    async def ask():
+        asked.append(1)
+        if len(asked) == 1:
+            await asyncio.sleep(60)
+        return len(asked)
+
+    assert await asyncio.wait_for(opening._first_of_two(ask), 1) == 2
+
+
+async def test_an_answer_in_time_is_asked_for_once_and_an_error_is_raised():
+    from openskydive_bridge.opening import _first_of_two
+
+    asked = []
+
+    async def fails():
+        asked.append(1)
+        raise ValueError("no")
+
+    with pytest.raises(ValueError):
+        await _first_of_two(fails)
+    assert len(asked) == 1
