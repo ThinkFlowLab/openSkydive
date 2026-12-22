@@ -563,9 +563,11 @@ async def test_nothing_starts_early_while_a_request_runs_starts_or_waits():
 class SlowApp(EarlyApp):
     """An overlay that takes a moment to start what voice asks for."""
 
+    wait = 0.15
+
     async def send(self, kind, **fields):
         if kind == "start":
-            await asyncio.sleep(0.15)
+            await asyncio.sleep(self.wait)
         await super().send(kind, **fields)
 
 
@@ -695,3 +697,52 @@ def test_a_step_that_would_ask_for_another_reason_waits_too():
     assert authorize.asks(*step) and not authorize.asks("Read it", "app.read()")
     authorize._missed, authorize.outcome = False, type("Overwrites", (), {"overwrite": True})()
     assert authorize.asks(*step)
+
+
+# ---- a slow overlay, with early start on for everyone ---------------------------------------------
+async def test_a_request_after_words_for_somebody_else_starts_also_when_the_overlay_is_slow():
+    app = await slow_app()
+    await app.say("Mum I will call you")
+    await app.finish("Mum I will call you")
+    await app.say("Open Mail")
+    await app.finish("Open Mail")
+    await app.backend.says(LiveEvent("heard", text="Mum, I will call you."), LiveEvent("turn_done"))
+    await app.backend.says(LiveEvent("heard", text="Open Mail."), call("start_task", text="Open Mail."), LiveEvent("turn_done"))
+    await asyncio.gather(*app.tasks)
+    assert app.of("voice_request")[-1].fields["text"] == "Open Mail." and app.session._running()
+    assert not app.live._queued
+    await app.session.close()
+
+
+async def test_a_task_that_the_overlay_never_starts_holds_a_request_back_only_for_a_moment(monkeypatch):
+    from openskydive_bridge import live_voice
+
+    monkeypatch.setattr(live_voice, "EARLY_WAIT_S", 0.1)
+    app = await slow_app()
+    app.wait = 0.4
+    await app.say("Open Calculator and add")
+    await app.finish("Open Calculator and add 5")
+    await app.backend.says(LiveEvent("heard", text="Open Calculator and add 5."), call("start_task", text="x"),
+                           LiveEvent("turn_done"))
+    assert app.of("voice_request")[-1].fields == {"text": "Open Calculator and add 5.", "heard": "Open Calculator and add 5.",
+                                                  "submit": True}
+    await asyncio.gather(*app.tasks)
+    assert app.session._running() and app.session._run.asked_for == "Open Calculator and add 5."
+    await app.session.close()
+
+
+async def test_a_sentence_that_the_task_did_not_take_is_said_to_be_over_and_not_paused():
+    app = await early_app()
+    await app.say("Open Calculator and add 5")
+    await app.finish("Open Calculator and add 5")
+
+    async def refused(text):
+        return False
+
+    app.live._hands.steer = refused
+    await app.backend.says(LiveEvent("heard", text="Open Calculator and add 5."), call("start_task", text="x"),
+                           LiveEvent("turn_done"))
+    await asyncio.sleep(0.02)
+    said = str([e.fields for e in app.of("voice_alert")])
+    assert not app.session._running() and SAY_AGAIN in said and "Resume" not in said
+    await app.session.close()

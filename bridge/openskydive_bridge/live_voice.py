@@ -162,6 +162,7 @@ NOT_STARTED = "not started: the task before it did not finish"
 # sentence ends, unless that sentence pauses or stops (v8.1, 2026-12-21).
 WAITS_FOR_NEXT = "waits for what you are saying now"
 EARLY_WORDS, EARLY_HAN_CHARS = 3, 4  # how much of a sentence starts its task early (``enough_to_start``)
+EARLY_WAIT_S = 2.0  # the most that a sentence waits for the task its first words asked for (``_begun``)
 START_WAIT_S = 10.0  # a request sent to start that has not begun after this is taken as not started
 STOPPED_AFTER = "not started: you said stop after it"
 CANCEL_NEXT = "cancel_next"  # an intent shown in the panel, decided from the words like the control intents
@@ -719,6 +720,7 @@ class LiveVoice:
         self._deferred: list[tuple[int, int, str, str]] = []
         # When a request was last sent to start, until that task begins (``forget``): another one waits behind it.
         self._started_at: float | None = None
+        self._early_turn: _Turn | None = None  # the last sentence whose first words started a task
         # The queue waits behind a request that has not begun (not behind a running task): only then may
         # ``_start_queue_head`` start it; once a task begins (``forget``) the queue is that task's, for ``task_ended``.
         self._behind_start = False
@@ -1234,9 +1236,8 @@ class LiveVoice:
             self._emit(Event("voice_cut"))
         self._lines.clear()
         self._task_epoch += 1
-        for turn in (self._turn, *self._pending):
-            if turn is not None and turn.early and self._starting():
-                turn.task_epoch = self._task_epoch  # the task that begins now is this sentence's
+        if self._early_turn is not None and self._early_turn.early and self._starting():
+            self._keep_said(self._early_turn, self._task_epoch - 1)
         self._retry_after = 0
         self._owed_pause = None
         self._started_at = None  # a task began (or ended): no request is on its way any more
@@ -1484,7 +1485,7 @@ class LiveVoice:
             if turn.task_epoch == self._task_epoch and self._hands.running():
                 self._hands.hear(words)
         elif self._may_start_early() and enough_to_start(words):
-            turn.early = True
+            turn.early, self._early_turn = True, turn
             self._mark("live_early_start", turn=turn.n, words_len=len(words))
             self._request(words, words, True, early=True)
 
@@ -1493,33 +1494,41 @@ class LiveVoice:
         started = turn is not None and turn.early and turn.task_epoch == self._task_epoch and self._hands.running()
         return STEER if started and name == START_TASK and not dropped else name
 
-    async def _begun(self) -> None:
-        """Waits until the task that the answered sentence's first words asked for has begun, or counts as not started."""
-        while self._pending and self._pending[0].early and self._starting():
+    async def _begun(self, turn: _Turn) -> None:
+        """Waits a moment until the task that the sentence's first words asked for has begun. One that has not is given up:
+        it ends as it begins (``held_at_start``), and the sentence is a request like any other."""
+        until = self._clock() + EARLY_WAIT_S
+        while turn.early and self._starting():
+            if not self.on or self._clock() >= until:
+                turn.early = False
+                self._hold_start = (self._started_words, self._clock(), STOP)
+                self._started_at = None
+                return
             await asyncio.sleep(0.02)
 
     async def _drop_early(self, turn: _Turn | None) -> None:
         """Ends the task that a sentence's first words started, unless the task got the whole sentence: it was no request
         after all, or its reply is lost, and nobody would tell the task that the sentence is over."""
-        if turn is None or not turn.early or turn.handed or turn.task_epoch != self._task_epoch:
+        if turn is None or not turn.early or turn.handed:
+            return
+        await self._begun(turn)
+        if turn.task_epoch != self._task_epoch:
             return
         turn.early = False
         self._mark("live_early_dropped", turn=turn.n)
-        if self._starting():
-            self._hold_start = (self._started_words, self._clock(), STOP)  # it ends as it begins (``held_at_start``)
-        elif self._hands.running():
+        if self._hands.running():
             await self._hands.stop()
-            self._keep_after_drop(turn)
+            self._keep_said(turn, turn.task_epoch)
         if self.on and not turn.heard:
             self._alert(SAY_AGAIN)
 
-    def _keep_after_drop(self, dropped: _Turn) -> None:
-        """The task that ended was never one of the user's: what they said during it is not said to a task that is over."""
-        ended = dropped.task_epoch
-        for turn in (dropped, self._turn, *self._pending):
-            if turn is not None and turn.task_epoch == ended:
-                turn.task_epoch = self._task_epoch
-        if self._vague is not None and self._vague[1] == ended:
+    def _keep_said(self, turn: _Turn, before: int) -> None:
+        """A task began on the turn's first words, or ended with that sentence. What the user said around it was not said
+        to another task: it counts for the epoch that begins now."""
+        for said in (turn, self._turn, *self._pending):
+            if said is not None and said.task_epoch == before:
+                said.task_epoch = self._task_epoch
+        if self._vague is not None and self._vague[1] == before:
             self._vague = (self._vague[0], self._task_epoch, self._vague[2])
 
     async def _would_pass_cap(self) -> bool:
@@ -2056,7 +2065,8 @@ class LiveVoice:
         # The reply in progress is the oldest unanswered sentence's. It may make one call: anything after that call's
         # tool result is the model answering itself, not the user. A reply to a sentence the user has since spoken over
         # may still hold the hands (stop, pause), never steer, resume or start.
-        await self._begun()
+        for turn in list(self._pending)[:1]:
+            await self._begun(turn)
         turn = self._pending[0] if self.on and self._pending else None
         name = event.name
         why = (DROPPED_NOT_SPOKEN if turn is None else "unknown call" if name not in INTENTS
@@ -2348,7 +2358,11 @@ class LiveVoice:
         self._mark("live_turn_done", turn=turn.n, intents=turn.intents, **_lengths(turn))
 
     def _undelivered(self, said: "_Turn", ended: "_Turn") -> None:
-        """The task was paused because ``said`` delivered nothing: the panel and the bar say so, with its words."""
+        """The task was paused because ``said`` delivered nothing: the panel and the bar say so, with its words. A task
+        that began with this sentence ends with it (``_drop_early``)."""
+        if said.early:
+            self._alert(SAY_AGAIN)
+            return
         heard = " ".join(said.heard).strip()
         if STEER in said.intents or not _asks_something(heard):
             self._retry_after = max(self._retry_after, said.n)
