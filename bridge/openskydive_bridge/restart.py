@@ -73,9 +73,13 @@ def with_apps(query: str, listing: str | None) -> str:
     return f"{APPS_NOTE}{listing}\n\n{query}" if listing else query
 
 
-def _listing_text(result: Any) -> str:
+def _listing_text(result: Any, cap: bool = True) -> str:
     parts = [getattr(part, "text", None) for part in (getattr(result, "content", None) or [])]
     text = "\n".join(part for part in parts if isinstance(part, str)).strip()
+    return _capped(text) if cap else text
+
+
+def _capped(text: str) -> str:
     if len(text) <= LISTING_CAP:
         return text
     return text[:LISTING_CAP].rsplit("\n", 1)[0] + "\n(more apps not shown)"
@@ -108,19 +112,30 @@ class Refresher:
         self._mark = mark
         self._clock = clock
         self._listed = False
+        self.closed_apps: list = []  # the closed apps of the last opening(closed=True), for open_first.py
 
     def started(self) -> None:
         """A new task: list the apps again before its first computer_use call."""
         self._listed = False
 
-    async def opening(self) -> str | None:
+    async def opening(self, closed: bool = False) -> str | None:
         """At a task's start: list the apps, if the run lets it, for the model to be given with the request; the
         task's first call then lists nothing more. None when nothing was listed (Private mode, a failure, a
-        timeout or an empty listing)."""
+        timeout or an empty listing).
+
+        ``closed``: list the closed apps too, in the same call, for open_first.py; they are kept in ``closed_apps``
+        and not given to the model."""
+        from .open_first import split_listing, with_closed
+
         self._listed = True
-        result = await self._listing("before_task", shared=True, code=OPENING_LIST)
-        text = _listing_text(result) if result is not None and not getattr(result, "isError", False) else ""
-        return text or None
+        self.closed_apps = []
+        result = await self._listing("before_task", shared=True, code=with_closed(OPENING_LIST) if closed else OPENING_LIST)
+        if result is None or getattr(result, "isError", False):
+            return None
+        if not closed:
+            return _listing_text(result) or None
+        shown, self.closed_apps = split_listing(_listing_text(result, cap=False))
+        return _capped(shown or "") or None
 
     async def before_call(self) -> None:
         """Before a computer_use call is asked about: the task's first lists the apps."""

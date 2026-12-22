@@ -733,6 +733,7 @@ class Session:
             pictures=pictures,
             # Guiding or a dry run acts on no app; Background mode acts on it where it is.
             show=self._show if self._mode == "act" and not self._background else None,
+            acts_on_apps=self._mode == "act",
         )
         if self._task_hands_off is not None:
             self._task_hands_off.started()

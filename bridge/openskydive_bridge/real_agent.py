@@ -27,6 +27,7 @@ from .model_config import (
 from . import driver_patches
 from .openjiuwen_shapes import AgentFailed, Call, answer_text, as_sent, read_call
 from .first_look import choose_app, exchange, look_code, running_apps
+from . import open_first
 from .restart import Refresher, with_apps
 from .screenshot_budget import ScreenshotBudget
 
@@ -72,6 +73,14 @@ class RealAgent:
         self._offers_plan = False  # whether the model has run_plan (the default agent's rail says so)
         self._offers_look = False  # whether a run starts with the bridge's first look (an agent with a rail to give it)
         self._look: tuple[dict, dict] | None = None
+        self._hints = open_first.HINTS  # the ear's app to open for a spoken request (open_first.py)
+        self._opened_only: str | None = None  # the app opened when that was the whole request: no model call
+        # That open, as the model's call and reply, kept for the conversation's next run (a follow-up): the brain
+        # then knows what was done in the turn it did not see.
+        # Only what was done, not the window it read: its element numbers are not current by then. Not after
+        # open_first.CARRY_S (review of 73797e7a).
+        self._carried: tuple[str, float, tuple[dict, dict]] | None = None
+        self._clock = time.monotonic
         self._worker = Worker()  # the driver's worker: reset on a pause or a stop between calls (code_loop.py)
         self._task_going = False  # a task of several runs (JiuwenAgent's follow-ups) clears the worker at its end
         # The driver session is the ledger's: counted up at each reset of the worker (a pause, a stop and a call cut at
@@ -93,16 +102,28 @@ class RealAgent:
                 self._refresher.started()
             # Code a call left running (a thread, another program) ends at a pause or a stop between calls too.
             watching = asyncio.ensure_future(reset_when_held(authorize, self._worker))
-            self._look = None
+            self._look, self._opened_only = None, None
             try:
                 if self._refresher is not None and self._gives_apps():
+                    hint = self._hints.take(self._asked_for()) if open_first.enabled(self._env) else None
+                    if not (self._offers_look and getattr(authorize, "acts_on_apps", False) is True):
+                        hint = None  # opens only in a run that acts on apps (Act mode), as the session says
                     # Under the watch above: the listing waits in may_look while the run is paused.
-                    listing = await self._refresher.opening()
+                    listing = await (self._refresher.opening(closed=True) if hint else self._refresher.opening())
                     self.ledger.know_apps(running_apps(listing) if listing else [])
                     if self._offers_look:
-                        self._look = await self._take_first_look(listing)
+                        self._look = await self._take_first_look(listing, hint)
                     query = with_apps(query, listing)
-                result = await agent.invoke({"query": query, "conversation_id": conversation_id})
+                carried, self._carried = self._carried, None
+                if (self._look is None and carried is not None and carried[0] == conversation_id
+                        and self._clock() - carried[1] <= open_first.CARRY_S):
+                    self._look = carried[2]
+                if self._opened_only is not None:  # opening it was the whole request, and it opened
+                    result = {"output": open_first.only_answer(self._opened_only, self._asked_for())}
+                    self._carried = (conversation_id, self._clock(), open_first.carried(self._opened_only))
+                    self._look = None
+                else:
+                    result = await agent.invoke({"query": query, "conversation_id": conversation_id})
                 await self._verify_outcome()
             except asyncio.CancelledError:  # a stop, which may have come before the watch above saw it
                 self._worker.clear_soon()
@@ -136,21 +157,31 @@ class RealAgent:
         if self._authorize.outcome is outcome:
             outcome.saw(_content(result), final=True)
 
-    async def _take_first_look(self, listing: str | None) -> tuple[dict, dict] | None:
+    def _asked_for(self) -> str | None:
+        """The user's own words, which the session gives on the run's authorizer: the request itself starts with a
+        preamble naming its language (#292) and may start with hints (#291), so the words are not cut out of it."""
+        return (getattr(self._authorize, "asked_for", "") or "").strip() or None
+
+    async def _take_first_look(self, listing: str | None,
+                               hint: "open_first.Hint | None" = None) -> tuple[dict, dict] | None:
         """The bridge's read of the one running app the request names (first_look.py), as the model's own call and
         that call's reply, or None. Checked and run as the model's own computer_use call would be, so the overlay shows
-        it, the run's limits, pause and stop apply, and its element numbers count as the model's."""
-        # The user's own words, which the session gives on the run's authorizer: the request itself starts with a
-        # preamble naming its language (#292) and may start with hints (#291), so the words are not cut out of it.
-        request = (getattr(self._authorize, "asked_for", "") or "").strip() or None
+        it, the run's limits, pause and stop apply, and its element numbers count as the model's.
+
+        With a hint from the ear (open_first.py) naming a closed app the request names, the same read opens it first;
+        the reply then says openSkydive made the call. When opening was the whole request and it opened, nothing is
+        given: the run ends with no model call (``_opened_only``)."""
+        request = self._asked_for()
         apps = running_apps(listing) if listing else []
-        app = choose_app(apps, request) if request else None
+        opening = (open_first.choose_open(hint.app, request, apps, getattr(self._refresher, "closed_apps", []))
+                   if hint is not None and request else None)
+        app = opening or (choose_app(apps, request) if request else None)
         if app is None or self._toolkit is None:
             # Why there was none, in counts only: the apps with a window, and whether the request could be read.
             self._mark("first_look", ok=None, windowed=sum(1 for _, windows, _ in apps if windows > 0),
                        request=request is not None)
             return None
-        code, title = look_code(app), f"Read {app}"
+        code, title = look_code(app), f"{'Open' if opening else 'Read'} {app}"
         started = time.monotonic()
         call = await screen({"title": title, "code": code}, self._look_authorize(), self._offers_watch,
                             self._offers_plan)
@@ -158,9 +189,14 @@ class RealAgent:
             self._mark("first_look", ok=False, refused=True)
             return None
         output = await self._toolkit.call(GATED_TOOL, dict(call.arguments))
-        self._mark("first_look", ok=bool(getattr(output, "success", False)),
-                   ms=round((time.monotonic() - started) * 1000, 1), chars=len(_content(output)))
+        ok = bool(getattr(output, "success", False))
+        self._mark("first_look", ok=ok, ms=round((time.monotonic() - started) * 1000, 1), chars=len(_content(output)),
+                   **({"opened": True, "only": hint.only} if opening else {}))
         content = _content(output)
+        if opening and content.strip():
+            content += open_first.OPENED_NOTE.format(app=app)
+        if opening and ok and hint.only:
+            self._opened_only = app  # the run ends with no model call; the exchange is kept for a follow-up
         # Given even when the read failed: the model sees the failure and the toolkit's notes, as for its own read.
         # A reply with nothing in it is not given: some providers refuse an empty tool result.
         return exchange(call.code, call.title, content) if content.strip() else None

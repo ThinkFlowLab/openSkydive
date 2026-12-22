@@ -84,6 +84,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Awaitable, Callable
 
+from . import open_first
 from .live_port import (ANSWER, INSTRUCTIONS, INSTRUCTIONS_WITH_ANSWERS, INTENT, INTENT_TOOL, INTENTS, ONE_HEARING, PAUSE, RESUME,
                         START_TASK, STEER, STOP, TAKES_TEXT, LiveBackend, LiveEvent, SetupRefused,
                         as_legacy)
@@ -1707,8 +1708,8 @@ class LiveVoice:
         answers = self.answers and bind_question is not None  # only a backend that is told of the question
         if answers:
             bind_question(self._hands.question)
-        await backend.open(INSTRUCTIONS_WITH_ANSWERS if answers else INSTRUCTIONS,
-                           (INTENT_TOOL,),
+        tools = open_first.with_open_fields((INTENT_TOOL,)) if open_first.enabled(os.environ) else (INTENT_TOOL,)
+        await backend.open(INSTRUCTIONS_WITH_ANSWERS if answers else INSTRUCTIONS, tools,
                            lambda event, source=backend: self._on_event(source, event))
         if self._on_epoch != epoch:  # turned off while it connected: it goes, told nothing
             await self._quietly_close(backend)
@@ -1924,6 +1925,10 @@ class LiveVoice:
                 if event.args.get("complete") is False:
                     self._incomplete = {n for n in self._incomplete if n >= turn.n - 2} | {turn.n}
             legacy = as_legacy(event.args)
+            if legacy is not None and legacy[0] == START_TASK:
+                # The ear's app to open (open_first.py), kept for the request path, which remembers it for its words.
+                legacy = legacy[0], {**legacy[1], **{key: event.args[key] for key in open_first.FIELDS
+                                                     if key in event.args}}
             event = replace(event, name=legacy[0] if legacy else INTENT, args=legacy[1] if legacy else dict(event.args),
                             tool=INTENT)
         # The reply in progress is the oldest unanswered sentence's. It may make one call: anything after that call's
@@ -2104,6 +2109,9 @@ class LiveVoice:
         elif name == START_TASK and done and note == WAITS_FOR_NEXT:
             pass  # ``_turn_done`` of the newer sentence starts it, or not
         elif name == START_TASK and done:
+            if submit and words == heard and open_first.enabled(os.environ):
+                # The ear's app to open, for these words only: a request joined or carried from others gets none.
+                open_first.HINTS.remember(words, event.args.get("open_app"), event.args.get("only_open"))
             self._request(words, heard, submit, by=(turn, said))
         if question is not None:
             await self._answer(event, instruction.format(question=question, name=name), speak=self.sound)

@@ -377,11 +377,15 @@ class Authorizer:
         pictures: bool = False,
         scrub: Callable[[str], str] | None = None,
         show: Shower | None = None,
+        acts_on_apps: bool = False,
     ):
         """``pictures``: the overlay that asks shows a question's picture, and allows nothing without it.
         ``scrub``: what every line sent goes through (by default the bridge's own, ``sent_scrub``).
         ``hands_only_taking_over``: your mouse and keyboard pause only a step that takes them over (Background mode)."""
         self.pictures = pictures
+        # The session's word that this run acts on the user's apps (Act mode): only then may the bridge open an app
+        # before the model's first call (open_first.py). A dry run or a guide does nothing to an app itself.
+        self.acts_on_apps = acts_on_apps
         self.scrub = scrub if scrub is not None else sent_scrub()
         self._run = run
         self._gate = gate
