@@ -139,12 +139,16 @@ class JiuwenAgent(RealAgent):
         """The sentence the person is still saying, or None once it is over."""
         return self._speech if self._speech is not None and self._speech.open else None
 
+    def _speech_ending(self) -> SpokenSoFar | None:
+        """The sentence that the person has just finished, when the next instruction is the whole of it."""
+        speech = self.speech()
+        return speech if speech is not None and speech.ended is not None else None
+
     def steer(self, text: str) -> bool:
         """A new instruction for the run going on: read at its next model call. False when none is going."""
-        speech = self.speech()
-        ended = speech is not None and speech.ended is not None
-        adds = ended and speech.only_adds(speech.ended)  # the step under way goes on: nothing said speaks against it
-        if ended and self._steering.live and speech.finish(text):
+        speech = self._speech_ending()
+        adds = speech is not None and speech.only_adds(speech.ended)  # the step under way goes on: nothing speaks against it
+        if speech is not None and self._steering.live and speech.finish(text):
             self._run_log.mark("speech_finished", text_len=len(text))
             return True  # the listener has it: the model reads it as that call's result
         taken = self._steering.push(FINISHED.format(words=text) if adds else text, halts=not adds)

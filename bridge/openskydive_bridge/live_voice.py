@@ -1506,6 +1506,10 @@ class LiveVoice:
                 return
             await asyncio.sleep(0.02)
 
+    async def _answered_begun(self) -> None:
+        if self._pending:
+            await self._begun(self._pending[0])
+
     async def _drop_early(self, turn: _Turn | None) -> None:
         """Ends the task that a sentence's first words started, unless the task got the whole sentence: it was no request
         after all, or its reply is lost, and nobody would tell the task that the sentence is over."""
@@ -2065,8 +2069,7 @@ class LiveVoice:
         # The reply in progress is the oldest unanswered sentence's. It may make one call: anything after that call's
         # tool result is the model answering itself, not the user. A reply to a sentence the user has since spoken over
         # may still hold the hands (stop, pause), never steer, resume or start.
-        for turn in list(self._pending)[:1]:
-            await self._begun(turn)
+        await self._answered_begun()
         turn = self._pending[0] if self.on and self._pending else None
         name = event.name
         why = (DROPPED_NOT_SPOKEN if turn is None else "unknown call" if name not in INTENTS
