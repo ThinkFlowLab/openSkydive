@@ -49,6 +49,7 @@ pub enum VoiceSource {
     Dictation,
     Gemini,
     OpenAi,
+    OpenRouter,
     Qwen,
 }
 

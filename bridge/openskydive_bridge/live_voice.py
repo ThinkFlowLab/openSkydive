@@ -1966,7 +1966,7 @@ class LiveVoice:
                         # the end of the sentence said over it, whatever that one says (review of the P0 fix).
                         self._owed_pause = answered
             case "usage":
-                await self._billed(event.usd)
+                await self._usage(event)
             case "going_away" | "closed":
                 self._mark("live_" + event.kind, reason=event.reason[:120])
                 await self._close()
@@ -2302,6 +2302,12 @@ class LiveVoice:
         does nothing), or held for a misheard "停" or a failed recognition (``keep_hold``, ``withheld``)."""
         return turn.keep_hold or turn.withheld or bool({PAUSE, STOP} & set(turn.intents)) or command_of(" ".join(turn.heard)) in (PAUSE, STOP) \
             or control_of(" ".join(turn.heard), False) in (PAUSE, STOP)
+
+    async def _usage(self, event: LiveEvent) -> None:
+        reported = self._reported
+        await self._billed(event.usd)
+        if event.tokens.get("transcription"):  # late words' cost alone: the reply's is still owed
+            self._reported = reported
 
     async def _billed(self, usd: float) -> None:
         self._reported = True

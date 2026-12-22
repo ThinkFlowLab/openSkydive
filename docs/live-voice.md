@@ -16,6 +16,8 @@ on Windows.
 - **A key for the ear**, the cloud model that hears you. Choose one:
   - **Gemini** (what we tested): `GEMINI_API_KEY`.
   - **GPT Realtime**: `OPENAI_API_KEY`.
+  - **OpenRouter** (the same GPT Realtime model, not tested with a real key yet): `OPENROUTER_API_KEY`, the key the
+    default desktop task model uses.
   - **Qwen**: `DASHSCOPE_API_KEY`, `DASHSCOPE_REGION` and `DASHSCOPE_WORKSPACE_ID`.
 - **A key for the desktop task model**, the model that does the work: `OPENROUTER_API_KEY`.
 - **The two local speech models**: see [Cloud voice: the two local speech models](#cloud-voice-the-two-local-speech-models).
@@ -27,7 +29,7 @@ on Windows.
 1. Install the app ([Download](../README.md#download)), or run from source ([Run from source](install.md#run-from-source)).
    - From source, add the voice packages once:
      `uv pip install --python bridge/.venv/bin/python -e "bridge[live,local-words]"`.
-2. Give the app the ear's key. For **Gemini** and **GPT Realtime**, pick the ear under **Voice** in the panel, then
+2. Give the app the ear's key. For **Gemini**, **GPT Realtime** and **OpenRouter**, pick the ear under **Voice** in the panel, then
    click **Use this key** if it was found in your shell or keychain, or paste it and click **Save key**. For **Qwen**,
    set its three variables in your shell profile and click **Use this key**. You can also start the app with the key in
    its environment, and then click **Use this key**:
@@ -44,7 +46,7 @@ on Windows.
    Say “confirm”, “yes” or “确认” to approve a step, or “no” or “不要” to decline. “Okay” and “好的” leave
    the card open. In a shared space, turn voice approvals off to require a click. Voice cannot identify speakers.
 5. Open the panel (⌥Space, or Ctrl+Shift+Space on Windows) and choose **Act** (⌘1 / Ctrl+1).
-6. Click **Voice** and choose the ear in the list (**Gemini**, **GPT Realtime** or **Qwen**). Beside it are two
+6. Click **Voice** and choose the ear in the list (**Gemini**, **GPT Realtime**, **OpenRouter** or **Qwen**). Beside it are two
    optional boxes, both off by default:
    - **Show the task's window**: while a task runs, each sentence you say goes to the ear with one small picture of
      the task's window, so you can ask about what it is doing.
@@ -211,7 +213,7 @@ it detects a 120 ms quiet interval or a gap in media timestamps. It can hold the
 in memory during the local pause. A gap is an estimate. A long pause in the previous answer or two
 answers without a gap can still confuse playback.
 
-## Gemini, Qwen and GPT Realtime
+## Gemini, Qwen, GPT Realtime and OpenRouter
 
 ### From nothing to talking over a task
 
@@ -219,12 +221,13 @@ answers without a gap can still confuse playback.
    Without them, Cloud voice does not turn on.
 2. **Give the app the key of the ear you will use.** Cloud voice reads its key from the environment the app starts
    in. Keys you save in **Settings → Models** are for the desktop task model: the voice ear gets one from there only
-   when it is the same provider (Gemini or OpenAI).
+   when it is the same provider (Gemini, OpenAI or OpenRouter).
 
    | Ear (the panel's list) | What it needs |
    |---|---|
    | **Gemini** (the default) | `GEMINI_API_KEY` ([Google AI Studio](https://aistudio.google.com/apikey)) |
    | **GPT Realtime** | `OPENAI_API_KEY` |
+   | **OpenRouter** | `OPENROUTER_API_KEY` ([OpenRouter](https://openrouter.ai/keys)) |
    | **Qwen · voice** | `DASHSCOPE_API_KEY`, `DASHSCOPE_REGION` and `DASHSCOPE_WORKSPACE_ID` (Alibaba Cloud Model Studio) |
 
    On macOS, an app opened from the Dock or Finder does not see variables you set in a terminal. Start it with them,
@@ -294,6 +297,12 @@ desktop agent still uses its own model and sharing settings.
   It uses `gpt-realtime-2.1` on OpenAI's Realtime WebSocket with `gpt-4o-mini-transcribe` (GPT-Live-1.2 itself is
   only on the WebRTC session API, refused on the WebSocket: the preview below). Speech goes up at 24 kHz, upsampled
   here from the 16 kHz sentence.
+- OpenRouter (`voice_provider` `openrouter`): `OPENROUTER_API_KEY`, the same extra, model, rules and prices as GPT Realtime.
+  OpenRouter relays the session (`/api/alpha/realtime`) and refuses to transcribe it, so each sentence also goes to its
+  transcription endpoint with `gpt-4o-mini-transcribe`. Every sentence waits for that text at most 3 s after its reply ended;
+  without it a call is refused and the bar asks you to say it again. OpenRouter calls Realtime an alpha that can
+  change without notice. It needs a key with Realtime access, and it reserves $0.50 of your balance while a session is
+  open. None of this has been tested with a real key.
 - `OPENSKYDIVE_LIVE_MODEL` picks the model; the default is `gemini-4-live`, and the only one with known prices: another
   model is refused, since its spend could not be held to the cap.
 - Required in the app, for short commands on this machine: the `local-words` extra (`sherpa-onnx`, `numpy`) and the X-ASR
@@ -313,7 +322,7 @@ desktop agent still uses its own model and sharing settings.
 | Resume | lets go of a pause made by voice (if your mouse or keyboard was used while voice held the task, the pause is yours: the panel says so, and only Resume ends it), and only when what you said has a word for "go on" (继续, 接着, continue, go on…); never of the pause button, a pause your hands made, a stop or an open question; no grace for input around it |
 | Steer | a follow-up to the running task using the transcript after checking for conflicting numbers; the bridge hands it to the overlay (`voice_steer`), which sends it exactly as words typed while the task runs (`follow_up` with `"steer": true`): one at a time, a question held back meanwhile and withdrawn (answered no) once it is taken, kept with the task's changes for history and Retry. The hands stay held until the overlay has sent it and the agent took it; if the overlay does not send it within 3 s (another change is on its way, your hands have the desk), it was not taken, and the panel and the model are told so |
 | Start a task | your words (the transcript, never the model's text) go to the overlay, which submits them at once exactly as typed text; said while a task runs, they wait and start when it ends by itself (`voice_queue`) |
-| Answer a question, allow a step | **only with Settings → Privacy → Approve confirmations by voice on** (on by default, can be turned off; Qwen, Gemini and GPT Realtime; read when you turn Cloud voice on). While a question is on screen the model gets an `answer` tool and is told a yes ("可以", "允许", "确认", "yes", "go ahead") or no ("不要", "拒绝", "no") is the answer. It answers only the question that was on screen when you began speaking and is still open; the bridge hands it to the overlay (`voice_answer`), which answers it exactly as its buttons would, with their checks (the question's picture shown and seen, no new instruction on its way), or not at all; if the overlay does not answer within 2 s it was not done. Speaking while that question is open takes no "listening" hold (the run already waits at the question, and a hold would void the answer). The answer is decided by your words, not by the model's `answer` call (`answer_of`, as `control_of` decides pause, resume and stop): an explicit yes (可以, 确认, yes, go ahead) or a whole no (不要, 不行, no); "嗯", a question (可以吗？) or a sentence with more in it answers nothing, and the question stays open, listening, for your next sentence (or its buttons). Otherwise **no**: click on the screen |
+| Answer a question, allow a step | **only with Settings → Privacy → Approve confirmations by voice on** (on by default, can be turned off; Qwen, Gemini, GPT Realtime and OpenRouter; read when you turn Cloud voice on). While a question is on screen the model gets an `answer` tool and is told a yes ("可以", "允许", "确认", "yes", "go ahead") or no ("不要", "拒绝", "no") is the answer. It answers only the question that was on screen when you began speaking and is still open; the bridge hands it to the overlay (`voice_answer`), which answers it exactly as its buttons would, with their checks (the question's picture shown and seen, no new instruction on its way), or not at all; if the overlay does not answer within 2 s it was not done. Speaking while that question is open takes no "listening" hold (the run already waits at the question, and a hold would void the answer). The answer is decided by your words, not by the model's `answer` call (`answer_of`, as `control_of` decides pause, resume and stop): an explicit yes (可以, 确认, yes, go ahead) or a whole no (不要, 不行, no); "嗯", a question (可以吗？) or a sentence with more in it answers nothing, and the question stays open, listening, for your next sentence (or its buttons). Otherwise **no**: click on the screen |
 | Pick a choice | **no**: there is no tool for it. Click on the screen |
 
 - **Only your voice asks.** The screen is untrusted. A tool call is taken only in the model's reply to a
@@ -331,7 +340,7 @@ desktop agent still uses its own model and sharing settings.
   (`live_reconnect`, `live_renew`). Gemini's stays open the same way: told every 60 s (Google closes a connection idle
   for 120 s, measured 2026-12-21; a `contextUpdate` with the current rules, which the model does not answer, keeps it),
   renewed after 50 minutes (Google sends `goAway` near the hour). GPT Realtime's too: the current rules again every 120 s
-  (OpenAI's idle limit is not documented and not measured), renewed after 50 minutes (a session ends at 60). Audio still goes only while you speak: an open connection carries no silence. If the line is so slow that this computer falls a second behind your voice, the sentence being said is dropped (none of it reaches the model), the task is held and the bar says "Slow network"; voice stays on and the next sentence is heard (`live_input_behind`). A connection that fails while a sentence
+  (OpenAI's idle limit is not documented and not measured), renewed after 50 minutes (a session ends at 60). OpenRouter's is told the same way and renewed after 25 minutes (a session ends at 30, or after 5 with nothing sent). Audio still goes only while you speak: an open connection carries no silence. If the line is so slow that this computer falls a second behind your voice, the sentence being said is dropped (none of it reaches the model), the task is held and the bar says "Slow network"; voice stays on and the next sentence is heard (`live_input_behind`). A connection that fails while a sentence
   is sent (its start, its audio or its end) is closed; the sentence goes on here, unsent, and ends when you stop,
   as one with no reply, so a holding word in it still keeps the task paused. A reply to anything said before a task began never acts on it.
 - **"Go on" means go on.** A spoken resume needs a word for it (继续, continue, go on…), English ones as whole words
@@ -385,8 +394,8 @@ desktop agent still uses its own model and sharing settings.
   cloud transcript and tool arguments. A conflict blocks the request and asks you to repeat it. Matching readings
   can still be wrong. Check the values on screen before confirming. Known limits:
   if the transcript lost the end of a sentence, the part that was heard runs (GPT-Live sends transcripts
-  in pieces, so a call can come before the rest of the sentence; Qwen, Gemini and GPT Realtime hold the call until its
-  transcript, Gemini and GPT Realtime at most 1.5 s after the reply ended); and
+  in pieces, so a call can come before the rest of the sentence; Qwen, Gemini, GPT Realtime and OpenRouter hold the
+  call until its transcript, Gemini and GPT Realtime at most 1.5 s after the reply ended, OpenRouter 3 s); and
   whether a sentence is a task is the model's call alone: text on a shown screen could make it call one for a
   question, which then runs as a task in your words (clicks still ask first).
 - **A sentence said as a task ends is not lost.** Said while a task ran, and the task ended by itself with its answer

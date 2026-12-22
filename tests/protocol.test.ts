@@ -19,7 +19,7 @@ describe("parseEvent", () => {
     expect(new Set(events.map((e) => e.json.type))).toEqual(new Set(EVENT_TYPES));
   });
 
-  it.each(["gemini", "qwen", "openai", "gpt-live"])("keeps the active %s voice provider from the bridge", (provider) => {
+  it.each(["gemini", "qwen", "openai", "openrouter", "gpt-live"])("keeps the active %s voice provider from the bridge", (provider) => {
     const status = { type: "live_voice", on: true, connected: true, spent_usd: 0.07, reason: "", voice_provider: provider };
     expect(parseEvent(JSON.stringify({ dir: "event", ...status }))).toEqual(status);
   });

@@ -224,7 +224,7 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
 
 const voiceStep = (api: WelcomeApi): Step[] => (api.voice === null ? [] : ["voice"]);
 
-const VOICES: CloudSource[] = [CLOUD_SOURCES.gemini, CLOUD_SOURCES.openai, CLOUD_SOURCES.qwen];
+const VOICES: CloudSource[] = [CLOUD_SOURCES.gemini, CLOUD_SOURCES.openai, CLOUD_SOURCES.openrouter, CLOUD_SOURCES.qwen];
 
 function voiceOption(value: string, title: string, about: string): { box: HTMLInputElement; node: HTMLElement } {
   const box = el("input", { type: "radio", name: "voice", value });

@@ -18,10 +18,10 @@ export type OverlayMode = "act" | "background" | "dry" | "guide";
 /** The mode fields a start, drive or set_mode carries for the overlay's mode. */
 export const agentMode = (mode: OverlayMode): { mode: Mode; background?: true } =>
   mode === "background" ? { mode: "act", background: true } : { mode };
-const VOICE_PROVIDERS = ["gemini", "qwen", "openai", "gpt-live"] as const;
+const VOICE_PROVIDERS = ["gemini", "qwen", "openai", "openrouter", "gpt-live"] as const;
 export type VoiceProvider = (typeof VOICE_PROVIDERS)[number];
 /** The full voice ears: start, steer, pause and stop by voice, voice approvals and pictures. Not the GPT-Live preview. */
-export const VOICE_EARS = ["gemini", "qwen", "openai"] as const;
+export const VOICE_EARS = ["gemini", "qwen", "openai", "openrouter"] as const;
 export type VoiceEar = (typeof VOICE_EARS)[number];
 export const isVoiceEar = (provider: unknown): provider is VoiceEar => VOICE_EARS.includes(provider as VoiceEar);
 
@@ -159,7 +159,7 @@ export type AgentCommand =
       voice_screen?: boolean;
       /** Share the entire screen while no task runs. */
       voice_screen_idle?: boolean;
-      /** "Approve confirmations by voice" is on in Settings (Qwen, Gemini and GPT Realtime). */
+      /** "Approve confirmations by voice" is on in Settings (every ear in `VOICE_EARS`). */
       voice_answers?: boolean;
       /** The speaker button is off; without it the sound is on. */
       voice_sound?: false;

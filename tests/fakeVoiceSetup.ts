@@ -6,6 +6,7 @@ export class FakeVoiceSetup implements VoiceSetupApi {
   keys: Record<string, VoiceKey> = {
     gemini: { state: "found", variables: ["GEMINI_API_KEY"], demo: false },
     openai: { state: "found", variables: ["OPENAI_API_KEY"], demo: false },
+    openrouter: { state: "ready", variables: ["OPENROUTER_API_KEY"], demo: false },
     qwen: { state: "missing", variables: ["DASHSCOPE_REGION", "DASHSCOPE_WORKSPACE_ID"], demo: false },
   };
   missing: VoiceModels = { missingBytes: 135_013_862, problem: null };

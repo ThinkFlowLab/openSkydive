@@ -1382,6 +1382,9 @@ async def test_a_reply_with_no_usage_report_is_billed_as_the_most_it_may_cost():
     await app.speak("and this one")
     await app.backend.says(LiveEvent("usage", usd=0.004), LiveEvent("turn_done"))
     assert app.live.spent_usd == pytest.approx(UNREPORTED_REPLY_USD + 0.004)
+    await app.speak("and that")  # the words of an earlier sentence, billed late, say nothing of this reply's cost
+    await app.backend.says(LiveEvent("usage", usd=0.001, tokens={"transcription": True}), LiveEvent("turn_done"))
+    assert app.live.spent_usd == pytest.approx(2 * UNREPORTED_REPLY_USD + 0.005)
 
 
 async def test_a_reply_that_never_comes_closes_the_connection_so_the_next_replies_stay_in_order():

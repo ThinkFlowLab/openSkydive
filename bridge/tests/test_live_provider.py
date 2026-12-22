@@ -125,3 +125,18 @@ async def test_preview_cannot_start_during_a_task_or_take_step_text(configured):
     await session.handle(Command("private_mode", {"on": False}))
     assert not session.live.on and not hands.may_show() and not hands.screen_enabled()
     await session.close()
+
+
+async def test_openrouter_is_a_full_voice_with_its_own_key(configured):
+    configured["OPENROUTER_API_KEY"] = "configured"
+    session, _ = new_session()
+    await enable(session, voice_provider="openrouter", voice_screen=True, voice_answers=True)
+    assert session.live.on and type(session.live.providers["openrouter"]()).__name__ == "OpenRouterRealtime"
+    assert "openrouter" in session.live.keep_open and session._voice_screen and session._voice_answers
+
+
+async def test_a_blank_openrouter_key_is_no_voice(configured):
+    configured["OPENROUTER_API_KEY"] = " "
+    session, events = new_session()
+    await enable(session, voice_provider="openrouter")
+    assert not session.live.on and "openrouter" in events[-1].fields["reason"]
