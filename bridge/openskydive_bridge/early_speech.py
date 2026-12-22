@@ -122,6 +122,7 @@ class SpokenSoFar:
     def __init__(self, words: str) -> None:
         self.words = words
         self.open = True
+        self.ended = False  # the person has finished it: the next instruction is the whole sentence
         self._told = _plain(words)
         self._heard_at = time.monotonic()
         self._changed = asyncio.Event()

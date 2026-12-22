@@ -275,12 +275,21 @@ class Session:
         await self._begin(command.task, self._scope.instructions(request), self._agent, pictures=_shows_pictures(command),
                           save=TextEditSave.requested(self._mode, command.text))
 
+    def _ends_sentence(self, command: Command) -> bool:
+        """Whether this is the whole of the sentence that began the task, from voice; the agent's sentence is then marked
+        so. What the user types meanwhile is a change like any other."""
+        speech = getattr(self._agent, "speech", lambda: None)()
+        said = any(task == command.task and text == command.text.strip() for task, text, _ in self._voice_steers)
+        if speech is None or not said:
+            return False
+        speech.ended = True
+        return True
+
     def _steer(self, command: Command) -> bool:
         """A new instruction for the running task (a ``follow_up`` for it), typed or said: whether the agent took it.
         A question open now is withdrawn, answered no; the app hears ``steer`` taken or not_taken."""
         instruction = self._scope.instructions(_with_notes(command, command.text, self._scope))
-        speech = getattr(self._agent, "speech", None)
-        whole = speech is not None and speech() is not None  # the sentence that began the task, now complete
+        whole = self._ends_sentence(command)
         if self._arbiter.signal(new_instruction(instruction)):
             self._confirmations.withdraw()
             self._authorize.outcome = self._outcome(command.text)

@@ -118,8 +118,8 @@ class JiuwenAgent(RealAgent):
         self.pictures = LatestPicture()  # the newest picture its model was given: what cloud voice may be shown
 
     def expect_more(self, words: str | None) -> None:
-        """The next run starts on these first words of a sentence; ``hear`` adds to them and ``steer`` closes it. None: its
-        request is whole."""
+        """The next run starts on these first words of a sentence; ``hear`` adds to them. Once it is
+        ``ended``, the next ``steer`` is the whole of it. None: the run's request is whole."""
         self._speech = SpokenSoFar(words) if self._early_start and words is not None else None
 
     def hear(self, words: str) -> None:
@@ -133,7 +133,7 @@ class JiuwenAgent(RealAgent):
     def steer(self, text: str) -> bool:
         """A new instruction for the run going on: read at its next model call. False when none is going."""
         speech = self.speech()
-        if speech is not None and self._steering.live and speech.finish(text):
+        if speech is not None and speech.ended and self._steering.live and speech.finish(text):
             self._run_log.mark("speech_finished", text_len=len(text))
             return True  # the listener has it: the model reads it as that call's result
         taken = self._steering.push(text)
