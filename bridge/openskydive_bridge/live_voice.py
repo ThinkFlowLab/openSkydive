@@ -383,6 +383,10 @@ def _backchannel(said: str) -> bool:
     return acknowledgement(said) or (bool(words) and not _SYLLABLE.search(said) and words in _BACKCHANNEL_EN)
 
 
+def _standalone_prohibition(words: str) -> bool:
+    return re.sub(r"\s+", "", _normal(words)).rstrip(".!。") in ("禁止继续", "禁止繼續")
+
+
 def control_of(words: str, voice_paused: bool) -> str | None:
     """The one decision of a control intent, from the user's words alone (see the contract above): STOP for a whole
     stop sentence ("取消", "cancel the task"); RESUME for a clear request to go on, only while voice
@@ -390,6 +394,9 @@ def control_of(words: str, voice_paused: bool) -> str | None:
     command = command_of(words)
     if command in (STOP, PAUSE):
         return command
+    # A standalone prohibition holds the task until a fresh "继续".
+    if _standalone_prohibition(words):
+        return PAUSE
     if voice_paused and asks_to_go_on(words) and not _asks_something(words):
         return RESUME
     return None
@@ -1224,10 +1231,11 @@ class LiveVoice:
         self._turns += 1
         self._before = self._turn  # a sentence still waiting for its reply: it decides again if this one is taken back
         self._turn = turn = _Turn(self._turns, task_epoch=self._task_epoch, began=self._clock())
-        if not self._hands.paused():  # a manual resume ended the previous voice pause
+        if not (self._hands.paused() or self._hands.soft_held()):
             self._retry_after = 0
         else:
-            # "不要 ... 继续" can be split in two. Remember what was pending at onset, even if its
+            # A correction may still be under a soft hold when "禁止继续" arrives. "不要 ... 继续"
+            # can also be split in two. Remember what was pending at onset, even if its
             # reply arrives before the second half ends. A disconnected turn may not be queued yet.
             turn.unfinished_before = any(
                 prev is not None and prev.task_epoch == turn.task_epoch and not self._handled(prev)
@@ -1502,6 +1510,10 @@ class LiveVoice:
         command = control_of(words, self._hands.paused() and may_resume and not turn.playback_only)
         if command is None or command in turn.done or command in turn.intents:
             return None
+        if command == PAUSE and _standalone_prohibition(words):
+            # Pausing cannot acknowledge an earlier correction or one lost from a shortened transcript.
+            if turn.unfinished_before or (turn.local_words.strip() and not _standalone_prohibition(turn.local_words)):
+                self._retry_after = max(self._retry_after, turn.n)
         if command in (PAUSE, STOP) and source == "local" and not self._hands.running():
             self._drop_waiting()  # this machine alone never stops: a held start, the transcript may make it a stop
         if command == STOP and source == "local":
