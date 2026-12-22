@@ -62,7 +62,7 @@ def test_a_task_starts_early_only_on_words_that_are_no_command_and_no_filler(tex
     assert enough_to_start(text) is is_enough
 
 
-def test_the_listener_gets_three_new_words_at_once_and_then_the_whole_sentence():
+def test_the_listener_gets_five_new_words_at_once_and_then_the_whole_sentence():
     async def go():
         speech = SpokenSoFar("Open Calculator and")
         waiting = asyncio.create_task(speech.more())
@@ -70,7 +70,7 @@ def test_the_listener_gets_three_new_words_at_once_and_then_the_whole_sentence()
             speech.hear(words)
             await asyncio.sleep(0.02)
         early = waiting.done()
-        speech.hear("Open Calculator and calculate one hundred")
+        speech.hear("Open Calculator and calculate one hundred plus two")
         first = await asyncio.wait_for(waiting, 0.1)
         last = asyncio.create_task(speech.more())
         await asyncio.sleep(0)
@@ -79,7 +79,7 @@ def test_the_listener_gets_three_new_words_at_once_and_then_the_whole_sentence()
 
     early, first, last, taken, still_open = run(go())
     assert not early
-    assert first == SPEAKING.format(words="Open Calculator and calculate one hundred")
+    assert first == SPEAKING.format(words="Open Calculator and calculate one hundred plus two")
     assert last == FINISHED.format(words="Open Calculator, and calculate 100.")
     assert taken and not still_open
 
@@ -111,7 +111,7 @@ def test_chinese_is_counted_in_characters():
     async def go():
         speech = SpokenSoFar("打开计算器")
         waiting = asyncio.create_task(speech.more())
-        speech.hear("打开计算器然后计算")
+        speech.hear("打开计算器然后计算一")
         return await asyncio.wait_for(waiting, 0.1)
 
     assert "然后计算" in run(go())
@@ -120,6 +120,7 @@ def test_chinese_is_counted_in_characters():
 def test_the_same_words_again_do_not_wake_the_listener():
     async def go():
         speech = SpokenSoFar("Open Calculator and")
+        await speech.more()  # the pause after the first words
         waiting = asyncio.create_task(speech.more())
         speech.hear("Open Calculator and")
         speech.hear("  open calculator AND ")
@@ -147,3 +148,15 @@ def test_nothing_is_heard_after_the_end():
         return speech.words
 
     assert run(go()) == "a b c d"
+
+
+async def test_a_pause_after_the_first_words_alone_is_worth_a_decision_once():
+    speech = SpokenSoFar("OPEN CALCULATOR AND")
+    began = asyncio.get_running_loop().time()
+    assert await asyncio.wait_for(speech.more(), PAUSE_S + 0.5) == SPEAKING.format(words="OPEN CALCULATOR AND")
+    assert asyncio.get_running_loop().time() - began >= PAUSE_S - 0.05
+    waiting = asyncio.create_task(speech.more())
+    await asyncio.sleep(PAUSE_S + 0.1)
+    assert not waiting.done()  # told once: now it takes new words
+    speech.finish("OPEN CALCULATOR AND DICTIONARY")
+    assert await waiting == FINISHED.format(words="OPEN CALCULATOR AND DICTIONARY")

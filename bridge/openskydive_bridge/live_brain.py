@@ -266,7 +266,8 @@ FINISH_LATER = "Not run: finish after you have seen the picture your actions ret
 FUSED_FAILED = "Stopped: see the result of the last action of this group, and check the picture before redoing any."
 GROUP_DONE = "Done; the picture after the last action of this reply shows the result."
 GIVEN = {"apps": "The running apps (listed for you):",
-         "look": "A look at app {app} (read for you), its picture below:"}
+         "look": "A look at app {app} (read for you), its picture below:",
+         "listen": "What the person has said by now (heard for you):"}
 # Actions in one computer_use call at most: the driver stops a call after 15 s and resets its worker, and a touch of
 # the mouse or keyboard pauses the task only between calls, so a call stays short (a few seconds).
 FUSE_MOST = 4
@@ -937,13 +938,37 @@ def _long_numbers(text: str) -> list[str]:
 _TITLE_NAME = re.compile(r"(?:\S+ |[\u4e00-\u9fff]+(?=[^\u4e00-\u9fff\s]))(?:button )?(.+)$", re.I)  # "Type 1", "键入1"
 
 
+# A calculator's operator keys by what a title calls them, as macOS names the controls.
+_OPERATORS = {"+": "Add", "plus": "Add", "add": "Add", "-": "Subtract", "−": "Subtract", "minus": "Subtract",
+              "subtract": "Subtract", "*": "Multiply", "×": "Multiply", "times": "Multiply", "multiply": "Multiply",
+              "/": "Divide", "÷": "Divide", "divide": "Divide", "=": "Equals", "equals": "Equals", "equal": "Equals"}
+
+
+def _control(tree: str, name: str) -> list[str]:
+    """The numbers of the tree's controls with this name."""
+    return re.findall(rf"(?:^|[|:]|^[+~\t ]+) ?(\d+) (?:button )?{re.escape(name)}(?= *(?:\||,|\(|$))", tree, re.I | re.M)
+
+
+def _operator(title: str, tree: str) -> str | None:
+    """The control of the operator key that a title of one or two words names, on a keypad with an Equals key."""
+    words = title.lower().split()
+    named = {_OPERATORS[w] for w in words if w in _OPERATORS}
+    if len(words) > 2 or len(named) != 1 or not _control(tree, "Equals"):
+        return None
+    found = _control(tree, named.pop())
+    return found[0] if len(found) == 1 else None
+
+
 def _as_titled(args: dict, tree: str) -> dict:
     """A click's arguments aimed at the one listed control that its title names: a click by a point, and one on a key of
     one letter. Gemini names the right key far more often than it finds its number or its place."""
-    name = _TITLE_NAME.match(str(args.get("title") or "").strip())
+    title = str(args.get("title") or "").strip()
+    if (operator := _operator(title, tree)) is not None:
+        return {**{k: v for k, v in args.items() if k != "at"}, "element": int(operator)}
+    name = _TITLE_NAME.match(title)
     if name is None or (args.get("element") is not None and len(name[1]) > 1):
         return args
-    found = re.findall(rf"(?:^|[|:]|^[+~\t ]+) ?(\d+) (?:button )?{re.escape(name[1])}(?= *(?:\||,|\(|$))", tree, re.I | re.M)
+    found = _control(tree, name[1])
     return {**{k: v for k, v in args.items() if k != "at"}, "element": int(found[0])} if len(found) == 1 else args
 
 
@@ -1050,6 +1075,7 @@ class LiveBrain:
         self._listens: tuple[dict, ...] = ()  # the agent's listen tool, when it offers one
         self._unlisted = False  # a scope refused the list of apps: they are named, not numbered by the driver
         self._shared: list[str] = []  # the apps named so far; an app's number is its place here, from 1
+        self.front: Callable[[], str | None] = lambda: None  # the app in front as the task starts, if it may be seen
         self._waits: dict[str, float] = {}  # call id -> seconds the brain waits before it hands the call out
         self._signature: tuple | None = None
         self._sent: list[str] = []
@@ -1341,17 +1367,43 @@ class LiveBrain:
             return None
         if not self._start:
             return None
-        if not self._started and rest and all(m.get("role") == "user" for m in rest):
+        another = prints[:len(self._sent)] != self._sent  # another task than the one asked about last
+        if (another or not self._started) and rest and all(m.get("role") == "user" for m in rest):
             self._started = True
             self._opening = asyncio.ensure_future(self._open_with(signature, rest, prints))
             return self._own_call("apps", {})
         if last is not None and not steered and self._names.get(last.get("tool_call_id")) == "apps" \
                 and last.get("tool_call_id") in self._own and len(new) == 2:
-            text = text_of(parts_of(last.get("content")))
-            windowed = sorted({int(n) for n, _, w in _APP_LINE.findall(text) if int(w) > 0})
-            if len(windowed) == 1:
-                return self._own_call("look", {"app": windowed[0]})
+            app = self._first_app(text_of(parts_of(last.get("content"))))
+            # In a sentence that started the task early, more words come before the model is asked.
+            hears = bool(self._listens) and any(still_speaking(text_of(parts_of(m.get("content")))) for m in rest)
+            own = [*([self._own_call("look", {"app": app})] if app is not None else []),
+                   *([self._own_listen()] if hears else [])]
+            if own:
+                self._queue, self._handed = own[1:], own[0]["id"]
+                return own[0]
         return None
+
+    def _first_app(self, listing: str) -> int | None:
+        """The app to look at first: the one in front, else the only one with a window."""
+        front = self.front()
+        if listing.lstrip().startswith("Not run"):
+            if front is None:
+                return None
+            self._unlisted = True
+            if front not in self._shared:  # the numbers given in an earlier task stay
+                self._shared.append(front)
+            return self._shared.index(front) + 1
+        named = [int(n) for n, name, _ in _RUNNING_LINE.findall(listing) if name == front]
+        windowed = named or sorted({int(n) for n, _, w in _APP_LINE.findall(listing) if int(w) > 0})
+        return windowed[0] if len(windowed) == 1 else None
+
+    def _own_listen(self) -> dict:
+        call_id = f"osk_{LISTEN}_{len(self._own)}"
+        self._own.add(call_id)
+        self._pending[call_id] = self._names[call_id] = LISTEN
+        self._args[call_id] = {}
+        return {"id": call_id, "name": LISTEN, "args": {}}
 
     def _may_go_on(self, said: str) -> bool:
         """Whether the queue goes on after this result: its action was sent, or a read the brain made, or one that

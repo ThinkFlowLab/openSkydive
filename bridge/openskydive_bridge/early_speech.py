@@ -14,7 +14,7 @@ from typing import Mapping
 from .gate import needs_confirmation
 
 EARLY_VARIABLE = "OPENSKYDIVE_EARLY_START"
-NEW_WORDS = 3  # this many new words are passed on at once,
+NEW_WORDS = 5  # this many new words are passed on at once,
 PAUSE_S = 0.6  # and fewer once the person has said nothing more for this long
 SPEAKING = ("The person is still speaking. Their words so far: \"{words}\". If a useful step is clear by now and not done, "
             "such as opening the app or page the request needs, do it now. Otherwise call listen.")
@@ -98,6 +98,7 @@ class SpokenSoFar:
         self._heard_at = time.monotonic()
         self._changed = asyncio.Event()
         self._listeners = 0
+        self._first = True  # nobody has listened yet: a pause after the first words alone is worth a decision too
 
     def hear(self, words: str) -> None:
         if self.open and _plain(words) != _plain(self.words):
@@ -113,7 +114,7 @@ class SpokenSoFar:
     def _wait_s(self) -> float | None:
         """How much longer the listener waits for more words; None: until some come."""
         words = _plain(self.words)
-        if words == self._told:
+        if words == self._told and not self._first:
             return None
         if _length(words) - _length(self._told) >= NEW_WORDS:
             return 0.0
@@ -131,5 +132,5 @@ class SpokenSoFar:
                     break
         finally:
             self._listeners -= 1
-        self._told = _plain(self.words)
+        self._told, self._first = _plain(self.words), False
         return (SPEAKING if self.open else FINISHED).format(words=self.words)

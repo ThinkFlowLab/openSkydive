@@ -1,0 +1,226 @@
+"""What the app does before a spoken task's first model call: a look at the window in front, then more of the words."""
+
+import asyncio
+
+import pytest
+
+from openskydive_bridge.early_speech import SPEAKING, STARTED
+
+from .jiuwen_stand_ins import Connection, ScriptedModel, text_reply, tool_reply
+from .test_early_start import agent_with, needs_computer_use  # noqa: F401 - a fixture
+from .test_jiuwen_agent import _allow, _messages, _until
+from .test_live_brain import SYSTEM, FakeWire, act, gemini, png, preamble_act, result, sent
+from .test_live_brain_early import LISTEN_TOOL, hear, listened
+from .test_live_voice import App, Steerable
+
+TREE = 'App: "Mail".\nTree: full\n0 window Mail\n\t34 button Newsletters'
+CLICK = ("computer_use", {"title": "Open Newsletters", "code": 'app = computer.app("Mail")\napp.element(34).click()'})
+TYPED = "Open Newsletters"
+
+
+# ---- v2 cloud: the agent's own model client ------------------------------------------------------
+def run_code(connection):
+    return [inputs["code"] for name, inputs in connection.calls if name == "computer_use" and "list_apps" not in inputs["code"]]
+
+
+async def test_the_first_model_call_has_the_window_and_more_words(needs_computer_use):  # noqa: F811
+    connection = Connection(lambda name, inputs: TREE)
+    agent, model = agent_with([tool_reply(CLICK), text_reply("Done.")], connection)
+    agent.expect_more("In the mail")
+    agent.look_first("Mail")
+    run = asyncio.create_task(agent.run(STARTED + "In the mail", "o1", lambda kind, data: None, _allow))
+    try:
+        await _until(lambda: run_code(connection))
+        await asyncio.sleep(0.1)
+        assert model.requests == []  # the app waits for words, not the model
+        assert agent.steer("In the mail window, open Newsletters.")
+        assert await asyncio.wait_for(run, 5) == "Done."
+    finally:
+        run.cancel()
+        await agent.close()
+        model.close()
+    first = _messages(model.requests[0])
+    assert run_code(connection)[0] == 'app = computer.app("Mail")\napp.read(view="tree", full=True)'
+    assert any(m["role"] == "tool" and "34 button Newsletters" in str(m["content"]) for m in first)
+    assert "has finished speaking" in str(first[-1]["content"]) and "open Newsletters." in str(first[-1]["content"])
+    assert len(model.requests) == 2 and run_code(connection)[1] == CLICK[1]["code"]  # its numbers were the model's to use
+
+
+async def test_the_look_is_asked_about_and_a_refused_one_leaves_the_task_going(needs_computer_use):  # noqa: F811
+    connection = Connection(lambda name, inputs: TREE)
+    agent, model = agent_with([text_reply("Done.")], connection)
+    agent.expect_more("In the mail")
+    agent.look_first("Mail")
+    asked = []
+
+    async def refuse(title, code):
+        asked.append(code)
+        return "Not run: this app is not shared."
+
+    run = asyncio.create_task(agent.run(STARTED + "In the mail", "o2", lambda kind, data: None, refuse))
+    try:
+        await _until(lambda: asked)
+        await asyncio.sleep(0.05)
+        agent.steer("In the mail window, open Newsletters.")
+        assert await asyncio.wait_for(run, 5) == "Done."
+    finally:
+        run.cancel()
+        await agent.close()
+        model.close()
+    assert run_code(connection) == []
+
+
+async def test_a_typed_task_and_the_next_task_have_no_opening(needs_computer_use):  # noqa: F811
+    connection = Connection(lambda name, inputs: TREE)
+    agent, model = agent_with([text_reply("One."), text_reply("Two.")], connection)
+    try:
+        assert await agent.run(TYPED, "o3", lambda kind, data: None, _allow) == "One."
+        agent.look_first("Mail")
+        agent.expect_more("In the mail")
+        run = asyncio.create_task(agent.run(STARTED + "In the mail", "o4", lambda kind, data: None, _allow))
+        await _until(lambda: run_code(connection))
+        run.cancel()
+        await asyncio.gather(run, return_exceptions=True)
+        connection.calls.clear()
+        assert await agent.run(TYPED, "o5", lambda kind, data: None, _allow) == "Two."
+    finally:
+        await agent.close()
+        model.close()
+    assert run_code(connection) == [] and len(model.requests) == 2
+
+
+# ---- v2 one session: the brain hands the same opening out itself ---------------------------------
+def started(words):
+    return [SYSTEM, {"role": "user", "content": preamble_act() + STARTED + words}]
+
+
+REFUSED_LIST = "Not run: this test shares only Mail."
+LISTED = "[app=1 'Notes' (running) · 1 window 'Notes']\n[app=2 'Mail' (running) · 1 window 'Mock Mail']"
+
+
+@pytest.mark.parametrize(("listing", "handle"), [(REFUSED_LIST, 'computer.app("Mail")'), (LISTED, "computer.app(2)")])
+def test_the_brain_looks_at_the_front_app_and_listens_with_no_model_call(listing, handle):
+    b = gemini([[act(1, "click", app=1 if listing == REFUSED_LIST else 2, element=34, title="Open Newsletters")]], start=True)
+    b.front = lambda: "Mail"
+    history = started("IN THE MAIL")
+    apps = hear(b, history).calls[0]
+    history += result(apps["id"], listing)
+    look = hear(b, history).calls[0]
+    assert look["name"] == "computer_use" and handle in look["args"]["code"] and "full=True" in look["args"]["code"]
+    pic = png(10, 10)
+    history += result(look["id"], TREE, pic)
+    listen = hear(b, history).calls
+    assert [c["name"] for c in listen] == ["listen"] and b.calls == 0
+    history += listened(listen[0]["id"], SPEAKING.format(words="IN THE MAIL WINDOW OPEN NEWSLETTERS"))
+    click = hear(b, history).calls[0]
+    assert b.calls == 1 and "element(34)" in click["args"]["code"] and handle in click["args"]["code"]
+    texts = [s[1] for s in sent() if s[0] == "text"]
+    assert any("34 button Newsletters" in t for t in texts) and any("OPEN NEWSLETTERS" in t for t in texts)
+    assert ("picture", pic) in sent()
+
+
+def test_every_task_has_its_opening_not_only_the_first():
+    b = gemini([[act(1, "finish", answer="Archived")], [act(2, "finish", answer="Sorted")]], start=True)
+    b.front = lambda: "Mail"
+    for words, call_id in (("IN THE MAIL", "c1"), ("SORT THE MAIL", "c2")):
+        history = started(words)
+        names = []
+        while (reply := hear(b, history)).calls:
+            names.append(reply.calls[0]["args"].get("title", "listen"))
+            said = {"List the running apps": REFUSED_LIST, "Look at the window": TREE}
+            history += (listened(reply.calls[0]["id"], SPEAKING.format(words=words + " NOW")) if names[-1] == "listen"
+                        else result(reply.calls[0]["id"], said[names[-1]]))
+        assert names == ["List the running apps", "Look at the window", "listen"], call_id
+    assert b.calls == 2
+
+
+def test_the_brain_only_listens_when_no_app_may_be_looked_at():
+    b = gemini([[act(1, "listen")]], start=True)
+    history = started("OPEN CALCULATOR AND")
+    apps = hear(b, history).calls[0]
+    history += result(apps["id"], REFUSED_LIST)
+    assert [c["name"] for c in hear(b, history).calls] == ["listen"] and b.calls == 0
+
+
+def test_the_brain_does_not_listen_for_a_typed_request():
+    b = gemini([[act(1, "finish", answer="Done")]], start=True)
+    history = [SYSTEM, {"role": "user", "content": preamble_act() + "Open Newsletters"}]
+    apps = hear(b, history).calls[0]
+    history += result(apps["id"], REFUSED_LIST)
+    assert hear(b, history).text == "Done" and b.calls == 1
+
+
+# ---- the session: which app is in front ----------------------------------------------------------
+class Front:
+    def __init__(self, name):
+        self._name = name
+
+    def front(self):
+        return 7 if self._name else None
+
+    def name(self, app):
+        return self._name
+
+    def bring_back(self, app):
+        return True
+
+
+class Looking(Steerable):
+    def __init__(self):
+        super().__init__([("Reading", "app.read()")] * 3, step_delay=1.0)
+        self.looked = []
+
+    def look_first(self, app):
+        self.looked.append(app)
+
+    def expect_more(self, words):
+        pass
+
+    def hear(self, words):
+        pass
+
+
+@pytest.mark.parametrize(("front", "shared", "expected"), [
+    ("Mail", None, ["Mail"]), ("Notes", "Mail", [None]), (None, None, [None]), ('Bad"name', None, ['Bad"name'])])
+async def test_an_early_start_names_the_app_in_front_when_the_task_may_see_it(front, shared, expected):
+    from openskydive_bridge.protocol import Command
+    from openskydive_bridge.scope import EveryApp, OneApp
+
+    agent = Looking()
+    session = App(agent=agent).session
+    session._foreground = Front(front)
+    session._scope = EveryApp() if shared is None else OneApp(shared)
+    await session._start(Command("start", {"task": "t1", "text": "In the mail", "mode": "act", "early": True}))
+    assert agent.looked == expected
+    await session._halt()
+
+
+async def test_a_typed_start_looks_at_nothing():
+    from openskydive_bridge.protocol import Command
+
+    agent = Looking()
+    app = App(agent=agent)
+    app.session._foreground = Front("Mail")
+    await app.session._start(Command("start", {"task": "t1", "text": "Open Newsletters", "mode": "act"}))
+    assert agent.looked == []
+    await app.session._halt()
+
+
+# ---- a calculator's operator keys, by name --------------------------------------------------------
+KEYPAD = "10 button 1\n11 button Add\n12 button Subtract\n13 button Equals"
+
+
+@pytest.mark.parametrize(("title", "element"), [("Plus Operation", 11), ("Press +", 11), ("Click minus", 12), ("Equals Operation", 13)])
+def test_an_operator_key_is_the_control_its_title_names(title, element):
+    from openskydive_bridge.live_brain import _as_titled
+
+    assert _as_titled({"title": title, "at": [600, 550]}, KEYPAD) == {"title": title, "element": element}
+    assert _as_titled({"title": title, "element": 10}, KEYPAD)["element"] == element
+
+
+def test_words_like_add_mean_nothing_special_outside_a_calculator():
+    from openskydive_bridge.live_brain import _as_titled
+
+    args = {"title": "Add the second row", "element": 4}
+    assert _as_titled(args, "4 checkbox Row 2\n11 button Add") == args
+    assert _as_titled(args, KEYPAD) == args  # a sentence, not a key

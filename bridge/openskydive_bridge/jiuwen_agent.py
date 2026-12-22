@@ -30,6 +30,7 @@ from typing import Any
 from .agent_choice import AGENT_VARIABLE, CHOICE, CLASSIC, DEFAULT_CHOICES, chosen  # noqa: F401 - used by __main__ and tests
 from .early_speech import NOT_YET, SpokenSoFar, early_start, is_final
 from .model_config import from_env
+from .opening import Opening, OpeningClient
 from .voice_screen import LatestPicture
 from . import driver_patches, live_brain
 from .confirmation import STEERED_NOTE
@@ -117,11 +118,17 @@ class JiuwenAgent(RealAgent):
         self._steering = Steering()
         self._early_start = early_start(env)
         self._speech: SpokenSoFar | None = None  # the sentence that started this run, until the person has finished
+        self._opening = Opening(lambda: self.speech() is not None)
         self.pictures = LatestPicture()  # the newest picture its model was given: what cloud voice may be shown
 
     def expect_more(self, words: str) -> None:
         """The next run starts on these first words of a sentence; ``hear`` adds to them and ``steer`` closes it."""
         self._speech = SpokenSoFar(words) if self._early_start else None
+
+    def look_first(self, app: str | None) -> None:
+        """The next run, which ``expect_more`` announced, looks at this app and hears more words before it asks a model."""
+        if self._early_start:
+            self._opening.look_first(app)
 
     def hear(self, words: str) -> None:
         if self._speech is not None:
@@ -208,6 +215,7 @@ class JiuwenAgent(RealAgent):
         finally:
             self._runs -= 1
             self._speech = None
+            self._opening.over()
             self._task_going = False
             self._steering.ended()  # before clearing up: words sent from here on are not taken, and given back
             self._steering.on_read = lambda: None
@@ -247,6 +255,9 @@ class JiuwenAgent(RealAgent):
         self._brain = brain if isinstance(brain, live_brain.LiveBrain) else None
         if isinstance(brain, live_brain.LiveBrain):
             brain.mark = lambda event, **fields: self._run_log.mark(event, **fields)  # this run's log, when it runs
+            brain.front = lambda: self._opening.app  # it hands its first reads out itself, with its numbers for the apps
+        elif self._early_start:
+            model._client = OpeningClient(model._client, self._opening)
         config = self._config()
         toolkit = ComputerUseToolkit(config, on_event=lambda kind, data: self._on_event(kind, data))
         plain_call = toolkit.call  # run_plan's steps: its own reads already handle an app that restarted
