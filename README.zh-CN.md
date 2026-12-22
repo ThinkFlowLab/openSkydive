@@ -33,10 +33,10 @@ openSkydive 基于 openJiuwen 的 DeepAgent 和 [computer-use](https://github.co
 
 ### Windows 智能应用控制
 
-智能应用控制（Smart App Control）是 Windows 11 的一项功能，与 SmartScreen 不同。openSkydive 目前还没有代码签名，因此可能被它拦截。它不提供“仍要运行”按钮，也不能只为某一个应用设置例外。重新安装 openSkydive 或以管理员身份运行都无法解决。
+智能应用控制（Smart App Control）是 Windows 11 的一项功能，与 SmartScreen 不同。openSkydive 目前还没有代码签名，因此可能被它拦截。它不提供“仍要运行”按钮，也不能只为某一个应用设置例外。
 
 - **不确定时，请保持开启。** 在签名版本发布之前，openSkydive 在这台电脑上可能一直无法运行。
-- **关闭后，这台电脑上的所有应用都会失去这项保护。** 设置位于“设置 → Windows 安全中心 → 应用和浏览器控制 → 智能应用控制”。关闭之前，请先按上文用 SHA256SUMS 核对安装包，并阅读[微软的常见问题](https://support.microsoft.com/en-us/windows/smart-app-control-frequently-asked-questions-285ea03d-fa88-4d56-882e-6698afdb7003)：重新开启时可能需要重置 Windows。
+- **关闭后，这台电脑上的所有应用都会失去这项保护。** 设置位于“设置 → Windows 安全中心 → 应用和浏览器控制 → 智能应用控制”。关闭之前，请先按上文用 SHA256SUMS 核对安装包，并阅读[微软的常见问题](https://support.microsoft.com/zh-cn/windows/smart-app-control-frequently-asked-questions-285ea03d-fa88-4d56-882e-6698afdb7003)：重新开启时可能需要重置 Windows。
 
 ## 免密钥体验
 

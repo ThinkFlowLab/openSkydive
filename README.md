@@ -76,8 +76,7 @@ Its harness is described in [Towards Hyper Agents for Long-Horizon Computer Use]
 ### Smart App Control on Windows
 
 Smart App Control is a Windows 11 feature, separate from SmartScreen. It may block openSkydive because the app is not
-signed yet. It has no **Run anyway** button and no exception for a single app. Reinstalling openSkydive or running it as
-administrator does not help.
+signed yet. It has no **Run anyway** button and no exception for a single app.
 
 - **Keep it on** if you are unsure. openSkydive may stay blocked on this PC until a signed release is available.
 - **Turning it off** removes its protection for every app on the PC. The setting is in **Settings → Windows Security →
