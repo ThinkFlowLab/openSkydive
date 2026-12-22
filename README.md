@@ -414,7 +414,8 @@ from [CITATION.cff](CITATION.cff).
 
 ```bibtex
 @software{yuan2026openskydive,
-  author  = {Yuan, Kai and Wang, Hongxing and Chang, Zherui},
+  author  = {Yuan, Kai and Wang, Hongxing and Chang, Zherui and
+             Tsvirka, Zakhar and Singh, Shashank and Sirata, Aleh},
   title   = {{openSkydive}: An Open-Source Desktop Overlay for Computer-Use Agents},
   year    = {2026},
   version = {0.2.1},
