@@ -47,7 +47,7 @@ async function startBar(): Promise<void> {
   const keys = await PanelKeys.load(await shortcutSource());
   const sync = tauri ? createShellSync(tauriShell, () => ({ quiet: appearance === "mascot" })) : () => {};
   let controller: Controller | null = null;
-  const speech = await speechSourceFor(tauri ? ((await tauriShell.invoke("platform")) as string) : "", tauri ? tauriShell : null, navigator.language);
+  const speech = await speechSourceFor(tauri ? ((await tauriShell.invoke("platform")) as string) : "", tauri ? tauriShell : null, settings?.speechLanguage || navigator.language);
   let voice: VoiceLink | null = null;
   const show = createView(
     root,

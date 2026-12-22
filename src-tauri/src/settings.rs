@@ -47,6 +47,8 @@ pub struct Settings {
     pub appearance: Appearance,
     pub default_view: View,
     pub mic_on: bool,
+    /// The language speech recognition listens for, like `de-DE`; empty uses the system's language.
+    pub speech_language: String,
     pub confirm_risky: bool,
     /// Ask before every step that clicks or types, not only the ones that look risky.
     pub confirm_all: bool,
@@ -105,6 +107,7 @@ impl Default for Settings {
             appearance: Appearance::default(),
             default_view: View::default(),
             mic_on: true,
+            speech_language: String::new(),
             confirm_risky: true,
             confirm_all: false,
             pause_on_input: true,
@@ -343,6 +346,34 @@ mod tests {
         store.save(&off).unwrap();
         assert!(!store.load().voice_approvals);
         assert_eq!(serde_json::to_value(&off).unwrap()["voiceApprovals"], false);
+    }
+
+    #[test]
+    fn speech_language_is_empty_by_default_and_stored_in_camel_case() {
+        let settings = Settings::default();
+        assert_eq!(settings.speech_language, "");
+        let json = serde_json::to_value(&settings).unwrap();
+        assert_eq!(json["speechLanguage"], "");
+    }
+
+    #[test]
+    fn the_speech_language_is_saved_and_loaded_back() {
+        let (_dir, store) = store();
+        let settings = Settings {
+            speech_language: "de-DE".into(),
+            ..Settings::default()
+        };
+        store.save(&settings).unwrap();
+        assert_eq!(store.load(), settings);
+    }
+
+    #[test]
+    fn a_file_from_before_the_speech_language_loads_empty_for_the_systems_language() {
+        let (_dir, store) = store();
+        store.save(&Settings::default()).unwrap();
+        fs::write(&store.path, r#"{"micOn": true}"#).unwrap();
+        // Empty: the system's language.
+        assert_eq!(store.load().speech_language, "");
     }
 
     #[test]
