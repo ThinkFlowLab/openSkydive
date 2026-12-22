@@ -39,10 +39,10 @@ import os
 import re
 import struct
 import time
-from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping
 
 from . import code_loop, live_qwen, preamble
+from .brain_port import Reply
 from .element_labels import ElementLabels
 from .id_ledger import RENUMBERED_SAID, STALE_IDS
 from .gate import needs_confirmation
@@ -676,15 +676,6 @@ def within_limit(b64: str) -> str:
 
 
 # ---- the wire ----------------------------------------------------------------------------------------------------
-
-@dataclass
-class Reply:
-    text: str = ""
-    calls: list[dict] = field(default_factory=list)  # {"id", "name", "args"}
-    usd: float = 0.0
-    ms: int = 0
-    input_tokens: int = 0
-
 
 # A reply wholly refused goes back to the model in the same turn. The model gives up after the same refusal
 # REFUSED_MOST times in a row, or after ROUNDS_MOST replies in one turn of any kind (each finish question is
