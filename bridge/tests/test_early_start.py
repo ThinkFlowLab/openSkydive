@@ -714,7 +714,8 @@ async def test_a_request_after_words_for_somebody_else_starts_also_when_the_over
     await app.session.close()
 
 
-async def test_a_task_that_the_overlay_never_starts_holds_a_request_back_only_for_a_moment(monkeypatch):
+async def test_a_task_that_starts_too_late_ends_as_it_begins_and_the_person_is_asked_again(monkeypatch):
+    """The overlay takes no second request while the first is on its way: one sent then would be lost without a word."""
     from openskydive_bridge import live_voice
 
     monkeypatch.setattr(live_voice, "EARLY_WAIT_S", 0.1)
@@ -724,10 +725,42 @@ async def test_a_task_that_the_overlay_never_starts_holds_a_request_back_only_fo
     await app.finish("Open Calculator and add 5")
     await app.backend.says(LiveEvent("heard", text="Open Calculator and add 5."), call("start_task", text="x"),
                            LiveEvent("turn_done"))
-    assert app.of("voice_request")[-1].fields == {"text": "Open Calculator and add 5.", "heard": "Open Calculator and add 5.",
-                                                  "submit": True}
+    assert len(app.of("voice_request")) == 1
+    said = app.of("voice_intent")[-1].fields
+    assert said["done"] is False and "Say it again" in said["note"]
     await asyncio.gather(*app.tasks)
-    assert app.session._running() and app.session._run.asked_for == "Open Calculator and add 5."
+    await asyncio.sleep(0.02)
+    assert not app.session._running()
+    await app.session.close()
+
+
+@pytest.mark.parametrize("answer", ["steer", "stop", "pause"])
+async def test_the_reply_to_an_older_sentence_is_not_the_end_of_the_one_being_said(answer):
+    app = await early_app()
+    await app.say("Open Mail")
+    await app.finish("Open Mail")
+    await app.backend.says(LiveEvent("heard", text="Open Mail please."))
+    await app.say("and add five and six")
+    assert app.session._running()
+    await app.backend.says(call(answer, text="Open Mail please."), LiveEvent("turn_done"))
+    await asyncio.sleep(0.02)
+    agent = app.session._agent
+    assert agent.steered == [] and agent.open and app.session._running() and not app.session._arbiter.paused
+    await app.session.close()
+
+
+async def test_a_long_answer_to_which_one_goes_on_with_the_request_too():
+    app = await early_app()
+    await app.say("点那个按钮")
+    await app.finish("点那个按钮")
+    await app.backend.says(LiveEvent("heard", text="点那个按钮"), call("start_task", text="点那个按钮"), LiveEvent("turn_done"),
+                           LiveEvent("turn_done"))
+    await asyncio.sleep(0.02)
+    await app.say("红色的保存按钮")  # enough to start early itself
+    await app.finish("红色的保存按钮")
+    await app.backend.says(LiveEvent("heard", text="红色的保存按钮"), call("start_task", text="红色的保存按钮"), LiveEvent("turn_done"))
+    await asyncio.sleep(0.02)
+    assert app.session._agent.steered[-1].endswith("点那个按钮，红色的保存按钮")
     await app.session.close()
 
 

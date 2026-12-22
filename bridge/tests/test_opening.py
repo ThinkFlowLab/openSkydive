@@ -369,6 +369,29 @@ async def test_after_a_look_that_was_refused_the_models_own_read_counts(needs_co
     assert run_code(connection) == [look_code("Mail"), CLICK[1]["code"]]
 
 
+async def test_a_look_that_failed_is_not_shown_as_a_window(needs_computer_use):  # noqa: F811
+    connection = Connection(lambda name, inputs: "ComputerUseError: app not found")
+    agent, model = agent_with([text_reply("Done.")], connection)
+    run = early_run(agent, "In the mail")
+    try:
+        await _until(lambda: run_code(connection))
+        await asyncio.sleep(0.05)
+        ends(agent, "In the mail window, open Newsletters.")
+        assert await asyncio.wait_for(run, 5) == "Done."
+    finally:
+        run.cancel()
+        await agent.close()
+        model.close()
+    request = str(_messages(model.requests[0])[-1]["content"])
+    assert UNREAD.format(app="Mail") in request and "ComputerUseError" not in request
+
+
+@pytest.mark.parametrize("note", [HELD, UNREAD])
+def test_a_note_about_a_window_says_how_to_read_all_of_it(note):
+    """The driver gives a window's later reads as what changed, also when the model never saw the first."""
+    assert "full=True" in note
+
+
 async def test_app_notes_do_not_make_the_end_of_a_sentence_a_correction(needs_computer_use):  # noqa: F811
     agent, model = agent_with([], Connection())
     try:

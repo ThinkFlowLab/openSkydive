@@ -162,6 +162,7 @@ NOT_STARTED = "not started: the task before it did not finish"
 # sentence ends, unless that sentence pauses or stops (v8.1, 2026-12-21).
 WAITS_FOR_NEXT = "waits for what you are saying now"
 EARLY_WORDS, EARLY_HAN_CHARS = 3, 4  # how much of a sentence starts its task early (``enough_to_start``)
+NO_EPOCH = -1  # a sentence that belongs to no task any more: its reply is refused
 EARLY_WAIT_S = 2.0  # the most that a sentence waits for the task its first words asked for (``_begun``)
 START_WAIT_S = 10.0  # a request sent to start that has not begun after this is taken as not started
 STOPPED_AFTER = "not started: you said stop after it"
@@ -1496,11 +1497,12 @@ class LiveVoice:
 
     async def _begun(self, turn: _Turn) -> None:
         """Waits a moment until the task that the sentence's first words asked for has begun. One that has not is given up:
-        it ends as it begins (``held_at_start``), and the sentence is a request like any other."""
+        it ends as it begins (``held_at_start``), and the sentence is said to be lost: the overlay takes no second request
+        while the first is on its way."""
         until = self._clock() + EARLY_WAIT_S
         while turn.early and self._starting():
             if not self.on or self._clock() >= until:
-                turn.early = False
+                turn.early, turn.task_epoch = False, NO_EPOCH
                 self._hold_start = (self._started_words, self._clock(), STOP)
                 self._started_at = None
                 return
@@ -1527,12 +1529,12 @@ class LiveVoice:
             self._alert(SAY_AGAIN)
 
     def _keep_said(self, turn: _Turn, before: int) -> None:
-        """A task began on the turn's first words, or ended with that sentence. What the user said around it was not said
-        to another task: it counts for the epoch that begins now."""
+        """A task began on the turn's first words, or ended with that sentence. The sentence and what the user said after it
+        count for the epoch that begins now. An older sentence stays where it was: its reply is not about this task."""
         for said in (turn, self._turn, *self._pending):
-            if said is not None and said.task_epoch == before:
+            if said is not None and said.task_epoch == before and said.n >= turn.n:
                 said.task_epoch = self._task_epoch
-        if self._vague is not None and self._vague[1] == before:
+        if self._vague is not None and self._vague[1] == before:  # the turn may be the answer to "which one?"
             self._vague = (self._vague[0], self._task_epoch, self._vague[2])
 
     async def _would_pass_cap(self) -> bool:
