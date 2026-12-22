@@ -787,7 +787,7 @@ def test_an_archive_after_picking_rows_before_any_scroll_is_sent_back_once():
     ask(b, history)
     history += result("c1", "w", pic)
     ask(b, history)
-    history += result("c2~1~g", DONE, pic)
+    history += result("c2~1~g", DONE + "\n1 scroll area", pic)
     assert ask(b, history).calls[0]["id"] == "c4"
     assert ("output", "c3", live_brain.NOT_SCROLLED) in sent()
 

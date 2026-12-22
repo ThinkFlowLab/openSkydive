@@ -27,13 +27,14 @@ class Steering:
         self._queue: asyncio.Queue | None = None  # the current invoke's queue
         self._waiting: list[str] = []
         self._unread = 0  # instructions pushed that no model call has had yet
+        self._halts = False  # one of them stops the step planned before it
         self.on_read: Callable[[], None] = lambda: None
 
     def started(self) -> None:
-        self._live, self._queue, self._waiting, self._unread = True, None, [], 0
+        self._live, self._queue, self._waiting, self._unread, self._halts = True, None, [], 0, False
 
     def ended(self) -> None:
-        self._live, self._queue, self._waiting, self._unread = False, None, [], 0
+        self._live, self._queue, self._waiting, self._unread, self._halts = False, None, [], 0, False
 
     def bind(self, queue: asyncio.Queue | None) -> None:
         """The invoke's queue. Instructions that came before it (while the run started, or between
@@ -52,8 +53,8 @@ class Steering:
             item = queue.get_nowait()
             self._waiting.append(getattr(item, "content", item))
 
-    def push(self, text: str) -> bool:
-        """Hand the run a new instruction; False when no run is going."""
+    def push(self, text: str, halts: bool) -> bool:
+        """Hand the run a new instruction; False when no run is going. ``halts``: no step planned before it runs."""
         if not self._live:
             return False
         if self._queue is not None:
@@ -61,6 +62,7 @@ class Steering:
         else:
             self._waiting.append(text)
         self._unread += 1
+        self._halts |= halts
         return True
 
     @property
@@ -74,12 +76,16 @@ class Steering:
         The framework takes the steering queue before its model call, and what an invoke left over becomes the
         next invoke's query (``take``): either way, by the next model call it is no longer pending."""
         if self._unread and not self.pending():
-            self._unread = 0
+            self._unread, self._halts = 0, False
             self.on_read()
 
     def pending(self) -> bool:
         """An instruction the model has not read yet."""
         return bool(self._waiting) or (self._queue is not None and not self._queue.empty())
+
+    def halting(self) -> bool:
+        """An unread instruction that stops the step planned before it."""
+        return self._halts and self.pending()
 
     def take(self) -> list[str]:
         """The instructions left after an invoke, oldest first. With none left, the run takes no more from here on

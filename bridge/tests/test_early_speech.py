@@ -160,3 +160,15 @@ async def test_a_pause_after_the_first_words_alone_is_worth_a_decision_once():
     assert not waiting.done()  # told once: now it takes new words
     speech.finish("OPEN CALCULATOR AND DICTIONARY")
     assert await waiting == FINISHED.format(words="OPEN CALCULATOR AND DICTIONARY")
+
+
+@pytest.mark.parametrize(("told", "whole", "adds"), [
+    ("IN THE MAIL WINDOW", "In the mail window, open the Newsletters label, then archive all the newsletters.", True),
+    ("OPEN CALCULATOR AND CALCULATE", "Open Calculator, and calculate 129312 plus 1231, no, 1232.", False),
+    ("OPEN CALCULATOR", "Open Calculator, no, Dictionary.", False),
+    ("DON'T OPEN", "Don't open Calculator.", True),
+    ("ARCHIVE THE NEWSLETTERS", "Archive the newsletters except Garden Notes", False),
+    ("打开计算器", "打开计算器，不，打开词典", False),
+])
+def test_the_rest_of_a_sentence_only_adds_unless_it_takes_something_back(told, whole, adds):
+    assert SpokenSoFar(told).only_adds(whole) is adds

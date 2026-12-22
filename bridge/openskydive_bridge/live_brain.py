@@ -1371,7 +1371,9 @@ class LiveBrain:
         new = rest[len(self._sent):]
         results = [m for m in new if m.get("role") == "tool"]
         last = results[-1] if results else None
-        steered = any(m.get("role") == "user" and not _picture_message(m) for m in new)
+        # The end of the sentence that started the task takes back nothing: the steps planned before it go on.
+        steered = any(m.get("role") == "user" and not _picture_message(m)
+                      and finished_request(text_of(parts_of(m.get("content")))) is None for m in new)
         if self._queue:
             said = text_of(parts_of(last.get("content"))) if last is not None else ""
             if (last is not None and last.get("tool_call_id") == self._handed and not steered
@@ -1507,7 +1509,7 @@ class LiveBrain:
             for i, c in enumerate(group):
                 app = self._app_of(c)
                 if (c["name"] in ACTIONS and not self._ever_scrolled and self._picked >= 2 and not self._bulk_warned
-                        and BULK.search(str(c["args"].get("title") or ""))):
+                        and "scroll" in self._last_result.lower() and BULK.search(str(c["args"].get("title") or ""))):
                     self._bulk_warned = True
                     refusals.append((c, NOT_SCROLLED))
                     continue

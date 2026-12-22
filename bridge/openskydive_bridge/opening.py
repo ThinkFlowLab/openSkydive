@@ -9,6 +9,17 @@ import uuid
 from collections.abc import Callable
 from typing import Any
 
+# Behind the driver's own rules, which ask for a read before and after a step.
+FEWEST_CALLS = """
+
+## As few calls as possible
+
+- The result of a click already lists the controls that changed, with their numbers. Use those numbers. Read the window
+  again only when the control you need is not in it.
+- When the controls of your next steps are in view, do these steps in one computer_use call, such as Select all and then
+  Archive. A step that sends, submits, deletes or pays stays in a call of its own.
+- Do not read a window only to confirm a step whose result already shows it.
+"""
 LISTEN = "listen"
 TITLE = "Look at the window"
 

@@ -133,7 +133,7 @@ async def test_the_brain_alone_is_set_up_with_only_its_own_tools_and_room_for_a_
         assert [(t["name"], t["behavior"]) for t in tools] == [("open", "NON_BLOCKING"), ("click", "NON_BLOCKING")]
         assert HANDS[0] in setup["systemInstruction"]["parts"][0]["text"]
         window = setup["contextWindowCompression"]
-        assert (window["triggerTokens"], window["slidingWindow"]["targetTokens"]) == (32000, 16000)
+        assert (window["triggerTokens"], window["slidingWindow"]["targetTokens"]) == (110_000, 60_000)
         assert brain.reopen_at < window["triggerTokens"] and brain.model == "gemini-4-live"
         assert "mediaResolution" not in setup["generationConfig"]
         await brain.close()

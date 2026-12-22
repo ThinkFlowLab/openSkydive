@@ -282,8 +282,11 @@ class Session:
         """A new instruction for the running task (a ``follow_up`` for it), typed or said: whether the agent took it.
         A question open now is withdrawn, answered no; the app hears ``steer`` taken or not_taken."""
         instruction = self._scope.instructions(_with_notes(command, command.text, self._scope))
+        only_adds = getattr(self._agent, "only_adds", None)
+        adds = only_adds is not None and only_adds(command.text)
         if self._arbiter.signal(new_instruction(instruction)):
-            self._confirmations.withdraw()
+            if not adds:
+                self._confirmations.withdraw()
             self._authorize.outcome = self._outcome(command.text)
             self._authorize.save = TextEditSave.requested(self._mode, command.text)
             self._run.say("steer", state="taken")

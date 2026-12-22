@@ -22,9 +22,8 @@ Each reply the server owes belongs to the side that asked for it, kept in order 
 With ``OPENSKYDIVE_EARLY_START`` the brain may ask during a sentence that began its task: the activity ends there as the
 brain's, and the voice is told the whole sentence at its end (``SessionVoice._replay``).
 
-Context: compressed past 32,000 tokens back to 16,000. The brain starts again from a record past 24,000, which leaves
-8,000 for one step's window text and pictures. A reply bills the whole context: at 24,000 text tokens $0.018, at
-32,000 tokens of only audio $0.096.
+Context: compressed past 110,000 tokens back to 60,000. The brain starts again from a record past 100,000: a new start costs
+about a second and the window's controls. A reply bills the whole context: at 24,000 text tokens $0.018, at 100,000 $0.075.
 """
 
 from __future__ import annotations
@@ -51,8 +50,9 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-COMPRESS_AT, COMPRESS_TO = 32000, 16000
-REOPEN_AT = 24000
+# The model reads 131,072 tokens. Its own count has about 3,000 for each picture and 6,000 that no part of it names.
+COMPRESS_AT, COMPRESS_TO = 110_000, 60_000
+REOPEN_AT = 100_000
 PICTURES_AT = 20
 KEPT_BYTES = 35 * 32000  # LiveVoice ends a sentence at 30 s; 5 s more for what it held before handing over
 PIECE_BYTES = 32000

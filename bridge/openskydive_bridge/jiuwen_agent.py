@@ -28,9 +28,9 @@ import logging
 from typing import Any
 
 from .agent_choice import AGENT_VARIABLE, CHOICE, CLASSIC, DEFAULT_CHOICES, chosen  # noqa: F401 - used by __main__ and tests
-from .early_speech import NOT_YET, SpokenSoFar, early_start, is_final
+from .early_speech import FINISHED, NOT_YET, SpokenSoFar, early_start, is_final
 from .model_config import from_env
-from .opening import Opening, OpeningClient
+from .opening import FEWEST_CALLS, Opening, OpeningClient
 from .voice_screen import LatestPicture
 from . import driver_patches, live_brain
 from .confirmation import STEERED_NOTE
@@ -119,6 +119,7 @@ class JiuwenAgent(RealAgent):
         self._early_start = early_start(env)
         self._speech: SpokenSoFar | None = None  # the sentence that started this run, until the person has finished
         self._opening = Opening(lambda: self.speech() is not None)
+        self._only_adds = False
         self.pictures = LatestPicture()  # the newest picture its model was given: what cloud voice may be shown
 
     def expect_more(self, words: str) -> None:
@@ -140,20 +141,28 @@ class JiuwenAgent(RealAgent):
 
     def steer(self, text: str) -> bool:
         """A new instruction for the run going on: read at its next model call. False when none is going."""
+        adds, self._only_adds = self._only_adds, False
         speech = self.speech()
         if speech is not None and self._steering.live and speech.finish(text):
             self._run_log.mark("speech_finished", text_len=len(text))
             return True  # the listener has it: the model reads it as that call's result
-        taken = self._steering.push(text)
-        if taken:
+        taken = self._steering.push(FINISHED.format(words=text) if adds else text, halts=not adds)
+        if taken and not adds:
             self._run_log.mark("steered", text_len=len(text))
             revoke = self._part("revoke_all", None)
             if revoke is not None:  # repeated clicking agreed to before ends now, not at the loop's next check
                 revoke()
         return taken
 
+    def only_adds(self, words: str) -> bool:
+        """Whether the instruction that ``steer`` gets next is only the end of the sentence that started the run. The
+        step under way then goes on, and the model reads the whole sentence at its next call."""
+        speech = self.speech()
+        self._only_adds = speech is not None and speech.only_adds(words)
+        return self._only_adds
+
     def steered(self) -> bool:
-        return self._steering.pending()
+        return self._steering.halting()
 
     def holds(self) -> int:
         return self._part("holds", 0)
@@ -292,7 +301,7 @@ class JiuwenAgent(RealAgent):
             "tools": [*toolkit.tools,
                       RunPlanTool(lambda: desktop, self._plans, self._record_plan, lambda: self, lambda: frames),
                       *local, *([ListenTool(self.speech)] if self._early_start else [])],
-            "system_prompt": toolkit.system_prompt + PROMPT_SECTION + local_prompt,
+            "system_prompt": toolkit.system_prompt + PROMPT_SECTION + local_prompt + (FEWEST_CALLS if self._early_start else ""),
             "rails": self._rails(toolkit),
             "max_iterations": config.max_iterations,
             "context_engine_config": ContextEngineConfig(context_window_tokens=config.context_window),

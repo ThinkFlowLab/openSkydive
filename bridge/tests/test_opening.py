@@ -258,3 +258,61 @@ def test_a_model_that_keeps_naming_the_old_number_ends_and_does_not_loop():
             looks, clicks = looks + ("full=True" in code), clicks + ("element(249)" in code)
             history += result(call["id"], "Window 0\nTree: full\n249 checkbox x" if "full=True" in code else EXPIRED)
     assert (looks, clicks) == (1, 1)
+
+
+# ---- the end of the sentence, while a step runs ---------------------------------------------------
+PRESS = ("computer_use", {"title": "Open Newsletters", "code": 'computer.app("Mail").press_key("Down")'})
+SELECT = ("computer_use", {"title": "Select all", "code": 'computer.app("Mail").press_key("cmd+a")'})
+
+
+@pytest.mark.parametrize(("whole", "runs"), [("In the mail window, open Newsletters and select all.", True),
+                                             ("In the mail window, open Newsletters, no, Inbox.", False)])
+async def test_the_step_under_way_goes_on_when_the_sentence_only_ends(needs_computer_use, whole, runs):  # noqa: F811
+    connection = Connection(lambda name, inputs: TREE)
+    agent, model = agent_with([tool_reply(PRESS, SELECT), text_reply("Done.")], connection)
+    agent.expect_more("In the mail window, open Newsletters")
+
+    async def ends_at_the_second_step(title, code):
+        if title == "Open Newsletters":
+            assert agent.only_adds(whole) is runs
+            assert agent.steer(whole)
+        return None
+
+    try:
+        assert await agent.run(STARTED + "In the mail window, open Newsletters", "s1", lambda kind, data: None,
+                               ends_at_the_second_step) == "Done."
+    finally:
+        await agent.close()
+        model.close()
+    assert len(run_code(connection)) == (2 if runs else 0)
+    told = str(_messages(model.requests[1]))
+    assert whole in told and ("has finished speaking" in told) is runs
+
+
+def test_a_group_goes_on_when_only_the_end_of_the_sentence_came():
+    from openskydive_bridge.early_speech import FINISHED
+
+    b = gemini([[act(1, "steps", app=1, actions=[{"do": "click", "element": n, "title": f"Tick {n}"} for n in range(1, 7)])],
+                [act(2, "finish", answer="Ticked")]])
+    history = started("TICK ALL")
+    first = hear(b, history).calls[0]
+    history += result(first["id"], "Action [dispatched]: #1 Window 0 / Element 1 / click.")
+    history.append({"role": "user", "content": "[STEERING] " + FINISHED.format(words="Tick all six rows")})
+    second = hear(b, history).calls[0]
+    assert b.calls == 1 and "element(5)" in second["args"]["code"]
+
+
+def test_archive_waits_for_a_scroll_only_where_the_window_scrolls():
+    ticks = [{"do": "click", "element": n, "title": f"Tick {n}"} for n in (1, 2)]
+    for tree, runs in (("Tree: full\n1 checkbox a\n2 checkbox b", True), ("Tree: full\n1 scroll area\n2 checkbox b", False)):
+        b = gemini([[act(1, "steps", app=1, actions=ticks)], [act(2, "click", app=1, element=9, title="Archive selected")],
+                    [act(3, "scroll", app=1, direction="down", title="Scroll")]])
+        history = [SYSTEM, {"role": "user", "content": preamble_act() + "Archive both"}]
+        history += result(hear(b, history).calls[0]["id"], "Action [dispatched]: #1\n" + tree)
+        assert ("element(9)" in hear(b, history).calls[0]["args"]["code"]) is runs
+
+
+def test_a_task_of_usual_length_stays_on_one_connection():
+    from openskydive_bridge.one_session import SessionBrain
+
+    assert SessionBrain.reopen_at >= 90_000  # a recorded mail task reached 45,000
