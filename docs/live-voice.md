@@ -221,9 +221,10 @@ answers without a gap can still confuse playback.
 
 1. **Get the two local speech models.** Follow [Cloud voice: the two local speech models](#cloud-voice-the-two-local-speech-models).
    Without them, Cloud voice does not turn on.
-2. **Give the app the key of the ear you will use.** Cloud voice reads its key from the environment the app starts
-   in. Keys you save in **Settings → Models** are for the desktop task model: the voice ear gets one from there only
-   when it is the same provider (Gemini or OpenAI).
+2. **Give the app the key of the ear you will use.** Pick the ear under **Voice** in the panel. For Gemini and
+   GPT Realtime, paste the key there and click **Save key**. If the app finds a key in your environment, login shell or
+   keychain, click **Use this key**. When your desktop task model uses the same provider (Gemini or OpenAI), its key
+   from **Settings → Models** works without that click.
 
    | Ear (the panel's list) | What it needs |
    |---|---|

@@ -15,10 +15,11 @@ sudo apt install $(cat scripts/linux-packages.txt)
 scripts/start.sh
 ```
 
-The window that opens asks only for a model key. Linux has no permissions for it to request. The key goes to
-the Secret Service keyring (GNOME Keyring or KWallet). The agent reads apps through AT-SPI, the Linux
-accessibility bus. That part runs on the system Python, `/usr/bin/python3`. Set `COMPUTER_USE_PYTHON` to use
-another one. The agent's authors test on Debian 13 and report that listing apps can time out on Debian 12.
+The window that opens asks for a model key and how you want to talk. [Cloud voice](#cloud-voice) is one choice and
+needs its own key and speech models. Linux has no permissions for the window to request. Keys go to the Secret
+Service keyring (GNOME Keyring or KWallet). The agent reads apps through AT-SPI, the Linux accessibility bus.
+That part runs on the system Python, `/usr/bin/python3`. Set `COMPUTER_USE_PYTHON` to use another one. The agent's
+authors test on Debian 13 and report that listing apps can time out on Debian 12.
 
 What differs on Linux:
 
