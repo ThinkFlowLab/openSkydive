@@ -195,7 +195,7 @@ class Sentence:
     voiced: bool = False  # the server found speech in it (``ACTIVITY_START``)
     words_here: str = ""  # what this computer heard of it, for when no transcript comes (``one_session``)
     unheard: bool = False  # it never did: nothing of it will come, and it ends with no reply
-    aloud: bool = False  # nobody's sentence: the model reads something out (``say``)
+    aloud: bool = False  # only said, and no task waits for it: the brain's next turn may cut it
     asked_again: bool = False  # the model was asked about it a second time (``one_session``)
 
 
@@ -419,7 +419,7 @@ class GeminiLive(TaskRules):
     def _owe(self, sentence: Sentence) -> None:
         self.pending.append(sentence)
 
-    def _expect_continuation(self) -> None:
+    def _expect_continuation(self) -> Sentence:
         """The reply the model owes after ``respond``. It is not sure to come: if nothing of it has come when the user
         speaks again, or within CONTINUATION_WAIT_S, it ends unanswered, so the next sentence's reply is not taken
         for it."""
@@ -428,6 +428,7 @@ class GeminiLive(TaskRules):
         if self._continuing is not None:
             self._continuing.cancel()
         self._continuing = asyncio.create_task(self._end_unanswered(turn, CONTINUATION_WAIT_S))
+        return turn
 
     async def _end_unanswered(self, turn: Sentence, after: float) -> None:
         await asyncio.sleep(after)

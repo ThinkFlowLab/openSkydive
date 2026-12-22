@@ -126,6 +126,73 @@ async def test_a_question_whose_first_words_began_a_task_takes_it_back_and_is_an
     await app.session.close()
 
 
+async def test_an_answer_longer_than_the_wait_for_a_reply_is_heard_to_its_end():
+    app = App(backend=Responds, reply_timeout_s=0.2)
+    await app.voice_on()
+    await app.speak(PARIS)
+    backend = app.backend
+    await backend.says(ear("question", PARIS), LiveEvent("turn_done"))
+    for _ in range(8):
+        await asyncio.sleep(0.05)
+        await backend.says(PCM)
+    assert len(app.of("voice_audio")) == 8 and app.live._backend is backend
+    await until(lambda: app.live._turn is None)  # its end never comes: the wait counts from the last of it
+    await app.session.close()
+
+
+async def test_the_echo_of_an_answer_starts_no_task_and_the_user_s_own_words_after_it_do():
+    app = EarlyApp(FakeSpotter(""), backend=Responds)
+    await app.voice_on()
+    await app.live.speech_start()
+    await app.live.audio(b"\1" * 640)
+    await app.finish(PARIS)
+    await app.backend.says(LiveEvent("heard", text=PARIS), ear("question", PARIS), LiveEvent("turn_done"),
+                           LiveEvent("said", text="The capital of France is Paris."),
+                           LiveEvent("audio", data=b"\1\7" * 48000), LiveEvent("turn_done"))
+    await app.say("The capital of France is")
+    assert app.live._turn.near_playback and not app.of("voice_request") and not app.session._running()
+    await app.say("The capital of France is wrong so open the browser")
+    assert app.session._running()
+    await app.session.close()
+
+
+async def test_a_question_said_while_a_request_is_starting_is_not_answered():
+    app = App(backend=Responds)
+    await app.voice_on()
+    await app.speak("open the calculator")
+    await app.backend.says(ear("request", "open the calculator"), LiveEvent("turn_done"))
+    assert app.live._starting()
+    await app.speak(PARIS)
+    await app.backend.says(ear("question", PARIS), LiveEvent("turn_done"))
+    assert asked(app) == []
+    await app.session.close()
+
+
+async def test_with_one_session_a_typed_task_does_not_wait_for_the_answer_to_end():
+    never = asyncio.Event()
+    voice = [[Call("intent", {"kind": "question", "evidence": PARIS, "complete": True})], [Say("Paris"), never]]
+    async with gemini(Model([Call("listen")], voice=voice)) as server:
+        session = early_session(server)
+        app = EarlyApp(FakeSpotter(""))
+        app.live._factory = session.voice
+        await app.voice_on()
+        await app.live._connect()
+        await app.live.speech_start()
+        await app.live.audio(speech(PARIS))
+        app.live._spotter.final = PARIS
+        if app.live._turn.local:
+            await app.live._hand_over(app.live._turn)
+        await app.live.speech_end()
+        await until(lambda: app.of("voice_audio"))
+        await app.send("start", task="typed", text="Open Calculator", mode="act")
+        brain = await hands_on(session)
+        await brain.text("task")
+        assert (await brain.reply(3)).calls
+        await until(lambda: app.live._turn is None and not app.live._pending)
+        assert app.live.on and not server.wrong
+        await app.session.close()
+
+
 async def test_with_one_session_for_voice_and_actions_the_question_is_answered_too():
     """The user's case, 2026-12-23: "All right, what's the capital of Paris?" ended the task and nothing was heard."""
     words = "All right, what's the capital of Paris?"

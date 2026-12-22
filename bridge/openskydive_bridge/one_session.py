@@ -611,14 +611,15 @@ class SessionVoice(GeminiLive):
 
     async def say(self, text: str) -> None:
         self._to_ask = text
-        self._expect_continuation()
-        self.pending[-1].aloud = True
+        self._expect_continuation().aloud = True
 
-    def _expect_continuation(self) -> None:
-        super()._expect_continuation()
+    def _expect_continuation(self) -> Sentence:
+        turn = super()._expect_continuation()
+        turn.aloud = self.idle()  # with no task to hold, one that starts now need not wait for its end
         asking = asyncio.create_task(self._ask_question(self.pending[0]))
         self._checks.add(asking)
         asking.add_done_callback(self._checks.discard)
+        return turn
 
     async def _ask_question(self, turn: Sentence) -> None:
         link = self._linked()
