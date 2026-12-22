@@ -41,11 +41,12 @@ Rules for the turn-based providers:
   "click it") is not passed on: the model is asked to say a short question aloud instead (``CLARIFY``), and a running
   task stays paused: the user's answer goes to the task as any change, and the task goes on only when they say
   continue (or press Resume), as after any voice pause.
-* **The model can say no yes.** Its tools are stop, pause, resume, steer and start_task (``live_port``).
-  It cannot answer a question, allow a step or pick a choice; the checks before each step are untouched.
-  The one exception is the user's own: with "Approve confirmations by voice" on in Settings (``answers``, Qwen only),
-  a spoken yes or no to the question on screen is an ``answer``. Only for the question that was on screen when the
-  sentence began and is still open, in reply to that sentence; voice only hands it to the overlay
+* **The model can say no yes.** Its one tool is ``intent`` (``live_port``): what kind of thing the user said, with
+  the user's words it rests on; ``voice_decide`` decides what that does. It cannot allow a step or pick a choice;
+  the checks before each step are untouched. The one exception is the user's own: with "Approve confirmations by
+  voice" on in Settings (``answers``), the user's whole sentence, no question, is an answer to the question on screen.
+  Only for the question that was on screen when the sentence began and is still open, never from speech begun over
+  the app's own audio; voice only hands it to the overlay
   (``VoiceHands.answer``), which answers it exactly as its button would, with the button's checks (its picture on
   screen, no new instruction on its way). The gate asks as before; only who answers changes.
 * **A spoken task is a typed task.** It goes to the app as a ``voice_request`` and the app submits it
@@ -112,9 +113,6 @@ RECONNECT_MAX_S = 30.0  # a connection that keeps failing or dropping is retried
 STEADY_S = 10.0  # a connection that lived this long dropped by chance: it is reopened at once
 KEEP_TICK_S = 0.5
 SUMMARY_LINES = 8
-# The shortest transcript taken as a task or an instruction. An instruction names an action and what it acts
-# on: in Chinese that is at least four characters ("打开设置", "换成第二个"); in English three words ("open the
-# settings"). On 2026-12-18 a synthetic "停一下" was heard as "轻一点" 3 times in 4 and became a steer or a task:
 CONTROL = (PAUSE, RESUME, STOP)
 # Your hands or the pause button paused the task (also while voice held it): only Resume, the user's own release,
 # lets it go (hands_off; the panel says which pause it is).
@@ -1743,8 +1741,8 @@ class LiveVoice:
 
     async def _call(self, event: LiveEvent) -> None:
         if event.name == INTENT:
-            # The ear's one tool (RFC v2): its kind, and the user's words it rests on, kept on the sentence; handled as
-            # the tool before it for now (step 2). A kind that asks for nothing is noted, and the sentence ends by rule.
+            # The ear's one tool (RFC v2): its kind, and the user's words it rests on, kept on the sentence. A kind with
+            # words to run goes the request and change path; the rest the one table decides (``_ear_decides``).
             turn = self._pending[0] if self.on and self._pending else None
             if turn is not None and turn.intent is None:
                 turn.intent = dict(event.args)
@@ -2224,7 +2222,7 @@ class LiveVoice:
         self._emit(Event("voice_intent", {"intent": STEER, "text": words, "heard": words, "done": done, "note": note}))
         if not done and self._hands.running() and not self._hands.paused():
             self._hands.pause()
-            self._say_state("paused")
+            self._say_state("Paused: the rest of your request did not reach the task.")
         return done
 
     async def _rest_at_start(self, words: str) -> None:
