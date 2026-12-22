@@ -553,7 +553,7 @@ or more characters, with a digit, after `Bearer`, after `sk-`, or after a name s
 ### Run the agent on a local model
 
 openSkydive can send its requests to a model served by Ollama or LM Studio on your computer. The model must
-accept images and call tools. On 2026-12-22 we tested Qwen3.5 9B (`ollama/qwen3.5:9b`, about 7 GB to download)
+accept images and call tools. On 2026-12-22 we tested Qwen3.5 9B (`qwen3.5:9b`, about 7 GB to download)
 with Ollama 0.40.25 on a Mac Studio (M5 Max, 36 GB). The Calculator and form runs used Private
 mode, which limits the agent to one app:
 
@@ -577,7 +577,7 @@ Download the model, in a second terminal:
 ollama pull qwen3.5:9b
 ```
 
-Then enter `ollama/qwen3.5:9b` in **Settings → Models**.
+Then pick **Ollama** in **Settings → Models**, enter `qwen3.5:9b` and choose **Save**.
 
 Limits of local models:
 
