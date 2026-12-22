@@ -11,6 +11,9 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   agent works in. In [Private mode](private-mode.md), only steps that pass the check run. Those steps read
   screenshots and accessibility text from the one app you share. Code written to get past the check is not covered; see
   [what Private mode does not guarantee](private-mode.md#what-private-mode-does-not-guarantee). With Ollama or LM Studio, model calls stay on your computer.
+  Outside Private mode, a task's first request also carries the names of the apps running then (each with its other
+  names and its number of open windows, not their window titles), and, when the request names one running app, that
+  app's accessibility text, read before the model asks for it.
   Only the provider you select gets these requests, at the address below, with the key from the variable named beside it:
 
   | Provider | Address | Key |
