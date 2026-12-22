@@ -295,11 +295,13 @@ desktop agent still uses its own model and sharing settings.
   The key is read only when a connection opens, goes only into the request header, and is scrubbed from
   everything the bridge sends or logs.
 - The `live` extra: `pip install -e "bridge[live]"` (`websockets`).
-- Gemini speaks when it asks you something back (which one you meant, or, with one session for the voice and the actions, whether it heard a number right), when a step needs
-  your OK, and when a task ends with a result. GPT Realtime speaks only to ask which one you meant. To
-  small talk, and next to their calls, they say nothing you hear; the run log keeps only how long that was.
+- Gemini speaks when you ask it a question and no task runs, when it asks you something back (which one you meant, or, with one session for the voice and the actions, whether it heard a number right), when a step needs
+  your OK, and when a task ends with a result. GPT Realtime speaks only to answer a question and to ask which one you meant. To
+  small talk, and next to their calls, they say nothing you hear; the run log keeps only how long that was. The answer
+  comes from what the model knows: it does not look at your screen, and it can start nothing. Whether you asked it or somebody else in
+  the room is the model's judgement. A question said while a task runs pauses the task, as before, and is not answered.
 - **The speaker button** by the panel's status mutes spoken replies at once, also during a reply. Cloud voice still hears you.
-  Everything it would say is on screen. With one session, a number that was heard only once is then shown as "Heard: 1500" and the task goes
+  Everything it would say is on screen, except the answer to a question, which is not asked for while muted. With one session, a number that was heard only once is then shown as "Heard: 1500" and the task goes
   on without a question. A step that needs your OK still asks on screen. The button keeps its setting.
 - GPT Realtime (`voice_provider` `openai`): `OPENAI_API_KEY` in the bridge's environment, the same `live` extra.
   It uses `gpt-realtime-2.1` on OpenAI's Realtime WebSocket with `gpt-4o-mini-transcribe` (GPT-Live-1.2 itself is
