@@ -7,6 +7,8 @@ from computer_use_agent.history import (compact_observations, compact_screenshot
 from computer_use_agent.rails import ComputerUseRail
 from openjiuwen.core.single_agent.rail.base import AgentRail
 
+from .early_speech import PLANNED_BEFORE
+from .jiuwen_tools import skip
 from .failure import is_context_full
 from .plan_runner import APP_NOW
 from .plan_steps import TOOL as RUN_PLAN
@@ -229,3 +231,26 @@ class SteeringRail(AgentRail):
 
     async def after_invoke(self, ctx):
         self._steering.unbind()
+
+
+class EarlyRail(AgentRail):
+    """While the person still speaks: an answer does not end the task, the model gets the rest of their words. A call
+    written after ``listen`` in the same reply was planned without the words that it returned, and is not run."""
+
+    def __init__(self, speech):
+        super().__init__()
+        self._speech = speech  # () -> the sentence that began this run, or None
+
+    async def after_model_call(self, ctx):
+        speech = self._speech()
+        if speech is None or ctx.exception is not None:  # it is also told of a call that failed, which gave no answer
+            return
+        speech.listened = False
+        if speech.open and not getattr(getattr(ctx.inputs, "response", None), "tool_calls", None):
+            ctx.push_steering(await speech.more())
+            ctx.request_model_continue()
+
+    async def before_tool_call(self, ctx):
+        speech = self._speech()
+        if speech is not None and speech.listened:
+            skip(ctx, PLANNED_BEFORE)

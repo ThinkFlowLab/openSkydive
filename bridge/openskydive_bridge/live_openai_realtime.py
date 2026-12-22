@@ -25,7 +25,7 @@ import socket
 from collections import deque
 from dataclasses import dataclass, field
 
-from .live_port import LiveEvent
+from .live_port import LiveEvent, SetupRefused
 from .live_voice import UNREPORTED_REPLY_USD
 from .live_qwen import NOT_SENT_LOW_BYTES, PROGRESS_NOTE, QUESTION_NOTE, WAITS_FOR_WORDS, WRITE_LIMIT, TaskRules
 
@@ -224,12 +224,13 @@ class OpenAIRealtime(TaskRules):
                     if event.get("type") == "session.updated":
                         break
                     if event.get("type") == "error" and not self._harmless(event):
-                        raise ConnectionError("setup rejected")
+                        refused = (event.get("error") or {}).get("type") == "invalid_request_error"
+                        raise (SetupRefused if refused else ConnectionError)("setup rejected")
             self.emit = on_event
             self.reader = asyncio.create_task(self._read())
         except Exception as error:  # noqa: BLE001 - the message may carry the request: only its kind goes on
             await self.close()
-            raise ConnectionError(type(error).__name__) from None
+            raise (SetupRefused if isinstance(error, SetupRefused) else ConnectionError)(type(error).__name__) from None
 
     async def context(self, summary):
         if summary:

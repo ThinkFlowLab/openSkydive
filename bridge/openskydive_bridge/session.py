@@ -15,6 +15,8 @@ from .arbiter import (VOICE, VOICE_HOLDS, VOICE_SOFT, Arbiter, new_instruction, 
 from .app_notes import with_app_notes
 from .authorizer import YOU_MOVED, Authorizer
 from .confirmation import Confirmations
+from .early_speech import STARTED
+from .opening import FEWEST_CALLS, look_code
 from .driver import NO_TASK, Driver, Driving
 from .foreground import Foreground, Shower
 from .gate import Gate
@@ -31,6 +33,7 @@ from .task_outcome import TaskOutcome
 from .textedit_save import TextEditSave
 from .run import CALL_ENDED, Run, sends_input
 
+FRONT_WITHIN_S = 0.3  # the most that a task waits for the name of the app in front
 BRAIN_PRIVATE = "Private mode is on, so the Qwen brain stopped. Run the task again: your own model runs it."
 
 log = logging.getLogger(__name__)
@@ -97,10 +100,6 @@ DEVICE_FAILED = ("Cloud voice stopped. Allow Microphone in System Settings → P
 # Windows asks desktop apps no question: the switch for all of them in Settings decides.
 DEVICE_FAILED_WINDOWS = ("Cloud voice stopped. Turn on \"Let desktop apps access your microphone\" in Settings → Privacy & "
                          "security → Microphone, check audio devices, then turn Cloud voice on again.")
-# Linux asks apps outside a sandbox no question: the sound server refusing the client is the nearest to a denial.
-DEVICE_FAILED_LINUX = ("Cloud voice stopped. The sound server refused the microphone: check that openSkydive runs in your "
-                       "desktop session and that the microphone is allowed in Settings → Privacy → Microphone, check "
-                       "audio devices, then turn Cloud voice on again.")
 PLATFORM = sys.platform
 
 
@@ -109,9 +108,7 @@ def device_failure(reason: object, denied: object) -> str:
     (or a core too old to say why), else the core's reason (echo cancellation that would not start, a device that
     went away), which the permission text used to hide."""
     if denied is True or not isinstance(reason, str) or not reason.strip():
-        if PLATFORM == "win32":
-            return DEVICE_FAILED_WINDOWS
-        return DEVICE_FAILED_LINUX if PLATFORM.startswith("linux") else DEVICE_FAILED
+        return DEVICE_FAILED_WINDOWS if PLATFORM == "win32" else DEVICE_FAILED
     text = " ".join(reason.split())[:240].rstrip(" .")
     return f"Cloud voice stopped: {text}. Check audio devices, then turn Cloud voice on again."
 
@@ -265,19 +262,63 @@ class Session:
     async def _start(self, command: Command) -> None:
         self._take_mode(command)
         self._conversations[command.task] = uuid4().hex
+        await self._ask(command, command.text)
+
+    async def _ask(self, command: Command, text: str) -> None:
+        """Runs a request; ``text``: its words, with what came before them when the agent has no memory of it."""
         self._asked_for = command.text  # as typed or said: once done, a sentence said while it ran may follow it
-        request = with_preamble(self._mode, _with_notes(command, command.text, self._scope), command.text, language=_language_name(command))
+        expect_more = getattr(self._agent, "expect_more", None)
+        early = command.fields.get("early") is True and expect_more is not None
+        if early:
+            await self._halt()  # before the agent is told: ending a run clears what it was listening to
+            text = FEWEST_CALLS + STARTED + text
+        if expect_more is not None:
+            expect_more(command.text if early else None)
+        if early:
+            await self._look_first()
+        request = with_preamble(self._mode, _with_notes(command, text, self._scope), command.text,
+                                language=_language_name(command))
         await self._begin(command.task, self._scope.instructions(request), self._agent, pictures=_shows_pictures(command),
                           save=TextEditSave.requested(self._mode, command.text))
+
+    async def _look_first(self) -> None:
+        """Names the app in front to an agent that looks before it asks a model, when the task may see that app."""
+        look_first = getattr(self._agent, "look_first", None)
+        if look_first is None:
+            return
+        try:
+            app = await asyncio.wait_for(asyncio.to_thread(self._front_app), FRONT_WITHIN_S)
+        except TimeoutError:
+            app = None  # the task goes on without: a stop or a pause waits behind this
+        look_first(app if app is not None and self._scope.refusal(look_code(app)) is None else None)
+
+    def _front_app(self) -> str | None:
+        front = None if self._foreground is None else self._foreground.front()
+        return None if front is None else self._foreground.name(front)
+
+    def _ends_sentence(self, command: Command) -> bool:
+        """Whether this is the whole of the sentence that began the task, from voice; the agent's sentence is then marked
+        so. What the user types meanwhile is a change like any other."""
+        speech = getattr(self._agent, "speech", lambda: None)()
+        said = any(task == command.task and text == command.text.strip() for task, text, _ in self._voice_steers)
+        if speech is None or not said:
+            return False
+        speech.ended = command.text
+        return True
 
     def _steer(self, command: Command) -> bool:
         """A new instruction for the running task (a ``follow_up`` for it), typed or said: whether the agent took it.
         A question open now is withdrawn, answered no; the app hears ``steer`` taken or not_taken."""
         instruction = self._scope.instructions(_with_notes(command, command.text, self._scope))
+        whole = self._ends_sentence(command)
         if self._arbiter.signal(new_instruction(instruction)):
-            self._confirmations.withdraw()
+            goes_on = getattr(self._agent, "goes_on", None)
+            if goes_on is None or self._confirmations.waiting or not goes_on():
+                self._confirmations.withdraw()
             self._authorize.outcome = self._outcome(command.text)
             self._authorize.save = TextEditSave.requested(self._mode, command.text)
+            if whole:
+                self._run.asked_for = self._asked_for = command.text
             self._run.say("steer", state="taken")
             return True
         self._run.say("steer", state="not_taken")
@@ -303,10 +344,7 @@ class Session:
             # has no memory of it, so the app says what came before.
             self._conversations[command.task] = uuid4().hex
             text = _with_recap(command, text)
-        self._asked_for = command.text
-        request = with_preamble(self._mode, _with_notes(command, text, self._scope), command.text, language=_language_name(command))
-        await self._begin(command.task, self._scope.instructions(request), self._agent, pictures=_shows_pictures(command),
-                          save=TextEditSave.requested(self._mode, command.text))
+        await self._ask(command, text)
 
     def _voice_steer_sent(self, command: Command, taken: bool) -> None:
         """The app sent a change on: if it is the one voice handed it, voice hears whether the agent took it."""
@@ -554,6 +592,7 @@ class Session:
             answer=answer,
             asking=lambda: self._running() and self._confirmations.waiting,
             soft_held=lambda: self._running() and self._arbiter.holder == VOICE_SOFT,
+            hear=getattr(self._agent, "hear", None),
         )
 
     def _open_question(self) -> tuple[str, str] | None:
@@ -685,6 +724,7 @@ class Session:
         if self._task_hands_off is not None:
             self._task_hands_off.started()
         self._run = run
+        run.asked_for = asked_for
         self._asked_for = asked_for  # the user's own words: what is said about this task is in their language
         self._authorize = authorize
         said_before = self.live.held_at_start(asked_for) if self.live is not None else None  # as said, no preamble
@@ -707,8 +747,7 @@ class Session:
             return  # saying so found the app gone: no worker, no model call
         if said_before == "pause":  # the user said 停 to it before it began: it begins held ("继续" lets it go); after
             self._voice_hands().pause()  # "thinking", so the panel shows the pause (review), before the first step
-        self._worker = asyncio.create_task(self._drive(agent, run, request, self._conversations[task], authorize,
-                                                        asked_for))
+        self._worker = asyncio.create_task(self._drive(agent, run, request, self._conversations[task], authorize))
 
     def _resumed(self) -> None:
         if self._hands_off is not None:
@@ -732,7 +771,7 @@ class Session:
                     self.live.task_ended(False)
 
     async def _drive(
-        self, agent: AgentPort, run: Run, query: str, conversation_id: str, authorize: Authorizer, asked_for: str = ""
+        self, agent: AgentPort, run: Run, query: str, conversation_id: str, authorize: Authorizer
     ) -> None:
         worker = asyncio.current_task()
 
@@ -766,7 +805,7 @@ class Session:
                 return
             run.done(summary)
             if not stopped and not ended_before and run.ended and self._run is run:
-                self._last_request = asked_for  # ended by itself, with its answer
+                self._last_request = run.asked_for  # ended by itself, with its answer
                 finished, result = True, summary
         finally:
             authorize.ended(stopped)
@@ -775,4 +814,4 @@ class Session:
             if self.live is not None:
                 self.live.forget()  # what was said about this task is not told to a connection for the next
                 self.live.task_ended(finished)  # a request said while it ran starts now, or goes
-                self.live.say(SAY_RESULT, result, asked_for)
+                self.live.say(SAY_RESULT, result, run.asked_for)

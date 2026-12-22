@@ -12,7 +12,7 @@ import pytest
 from openskydive_bridge import live_gemini, live_voice
 from openskydive_bridge.arbiter import user_input
 from openskydive_bridge.fake_agent import FakeAgent
-from openskydive_bridge.live_port import INTENTS, TOOLS, LiveEvent
+from openskydive_bridge.live_port import INTENTS, TOOLS, LiveEvent, SetupRefused
 from openskydive_bridge.live_voice import CAPPED, DROPPED_NOT_SPOKEN, PRIVATE_REFUSAL, LiveVoice
 from openskydive_bridge.protocol import Event, parse_command
 from openskydive_bridge.redact import Redactor
@@ -1505,20 +1505,6 @@ async def test_a_denied_microphone_on_windows_points_to_windows_settings(monkeyp
     await app.session.close()
 
 
-async def test_a_device_failure_on_linux_names_the_sound_server_not_system_settings(monkeypatch):
-    monkeypatch.setattr("openskydive_bridge.session.PLATFORM", "linux")
-    app = App()
-    await app.voice_on()
-    await app.send("voice_device_failed", reason="The sound server refused openSkydive the microphone.", denied=True)
-    said = app.of("live_voice")[-1].fields["reason"]
-    assert "sound server refused the microphone" in said and "System Settings" not in said
-    await app.voice_on()
-    await app.send("voice_device_failed",
-                   reason="Cloud voice on Linux needs libspeexdsp.so.1 (the libspeexdsp1 package on Debian and Ubuntu), which was not found.")
-    assert "libspeexdsp1" in app.of("live_voice")[-1].fields["reason"]
-    await app.session.close()
-
-
 async def test_native_queue_overflow_holds_the_task_and_drops_buffered_audio_but_keeps_voice_on():
     # Was: voice turned off. A slow uplink fills the queue (2026-12-21), so that took voice away mid-sentence; now the
     # same audio goes and the task is held, but the next sentence is still heard.
@@ -2637,7 +2623,7 @@ class RefusingHint(HintedBackend):
 
     async def open(self, instructions, tools, on_event):
         if self.language is not None:
-            raise ConnectionError("setup rejected")
+            raise SetupRefused("setup rejected")
         await super().open(instructions, tools, on_event)
 
 
@@ -2652,6 +2638,35 @@ async def test_a_refused_language_hint_connects_once_more_without_it_and_says_so
     assert app.backend.on_event is not None and app.live.on
     assert [e.fields["text"] for e in app.of("voice_alert")] == [LANGUAGE_REFUSED]
     assert not [e for e in app.of("live_voice") if e.fields.get("reason")]
+    await app.session.close()
+
+
+@pytest.mark.parametrize("error", [ConnectionError("TimeoutError"), TimeoutError(), OSError("no network")])
+async def test_a_lost_network_is_not_taken_for_a_refused_language(error):
+    class Unreachable(HintedBackend):
+        async def open(self, instructions, tools, on_event):
+            raise error
+
+    app = App(backend=Unreachable)
+    await app.voice_on(language="ja")
+    await app.speak("続けて")
+    assert len(app.backends) == 1 and not app.of("voice_alert")
+    assert app.live.language.name == "Japanese"  # kept for the next connection
+    assert app.of("live_voice")[-1].fields["reason"] == "Could not reach the cloud voice model"
+    await app.session.close()
+
+
+async def test_a_setup_refused_without_the_language_too_is_not_blamed_on_it():
+    class RefusesAll(HintedBackend):
+        async def open(self, instructions, tools, on_event):
+            raise SetupRefused("setup rejected")
+
+    app = App(backend=RefusesAll)
+    await app.voice_on(language="ja")
+    await app.speak("続けて")
+    assert [b.language and b.language.name for b in app.backends] == ["Japanese", None]
+    assert not app.of("voice_alert") and app.live.language.name == "Japanese"
+    assert app.of("live_voice")[-1].fields["reason"] == "Could not reach the cloud voice model"
     await app.session.close()
 
 

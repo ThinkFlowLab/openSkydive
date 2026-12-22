@@ -30,7 +30,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Mapping
 
-from .live_port import LiveEvent, OnEvent
+from .live_port import LiveEvent, OnEvent, SetupRefused
 from .live_qwen import (AUDIO_SENT_BYTES_PER_S, NOT_SENT_LOW_BYTES, PROGRESS_NOTE, QUESTION_NOTE, WAITS_FOR_WORDS,
                         WRITE_LIMIT, TaskRules)
 
@@ -39,6 +39,7 @@ log = logging.getLogger(__name__)
 KEY_VARIABLE = "GEMINI_API_KEY"
 MODEL_VARIABLE = "OPENSKYDIVE_LIVE_MODEL"
 DEFAULT_MODEL = "gemini-4-live"
+INVALID_SETUP = 1007  # how the server closes on a setup with a value it does not take, such as an unknown language code
 URL = ("wss://generativelanguage.googleapis.com/ws/"
        "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent")
 # Paid list prices per 1M tokens for gemini-4-live (ai.google.dev pricing, read 2026-12-15); thoughts as text out.
@@ -190,7 +191,11 @@ class GeminiLive(TaskRules):
         told, offered = self._rules(self._configured)
         await self._ws.send(json.dumps(setup_message(self.model, told, tuple(offered), self.language)))
         while True:  # the setup's answer comes before anything else
-            message = json.loads(await asyncio.wait_for(self._ws.recv(), 15))
+            try:
+                message = json.loads(await asyncio.wait_for(self._ws.recv(), 15))
+            except websockets.ConnectionClosed as error:
+                refused = error.rcvd is not None and error.rcvd.code == INVALID_SETUP
+                raise (SetupRefused if refused else ConnectionError)(type(error).__name__) from None
             if "setupComplete" in message:
                 break
         self._on_event = on_event

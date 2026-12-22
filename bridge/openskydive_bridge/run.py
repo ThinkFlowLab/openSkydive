@@ -37,6 +37,7 @@ class Run:
         self.last_step: tuple[int, str] | None = None  # the newest step shown: its number and title (cloud voice's progress)
         self._last_spot: tuple[float, float] | None = None
         self.ended = False
+        self.asked_for = ""  # the user's own words; "" for a task another agent drives
 
     def say(self, kind: str, **fields: Any) -> None:
         if not self.ended:

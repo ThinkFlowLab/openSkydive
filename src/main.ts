@@ -39,8 +39,8 @@ const shortcutSource = (): Promise<ShortcutSource> =>
 const readHistory = async (): Promise<HistoryItem[]> =>
   inTauri() ? ((await tauriShell.invoke("list_history")) as HistoryItem[]) : fakeHistory(Date.now());
 
-/** The browser preview (no platform) has no audio device for cloud voice. */
-const voiceSetupOn = (platform: string): VoiceSetupApi | null => (platform === "" ? null : tauriVoiceSetup);
+/** Cloud voice has no audio device on Linux yet (until it is checked on real hardware), nor in the browser preview. */
+const voiceSetupOn = (platform: string): VoiceSetupApi | null => (["", "linux"].includes(platform) ? null : tauriVoiceSetup);
 
 async function startBar(): Promise<void> {
   const tauri = inTauri();

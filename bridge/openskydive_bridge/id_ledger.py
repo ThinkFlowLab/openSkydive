@@ -39,6 +39,11 @@ _FAILED = ("ComputerUseError", "Not run", "Stopped", "Error")
 _LISTED = re.compile(r"app=(\d+) '([^'\n]*)'")  # an apps list's line: the session's number of an app, and its name
 
 
+def shows_window(text: str) -> bool:
+    """Whether a read's result has the whole tree of a window."""
+    return _TREE_WHOLE.search(text) is not None and _ERROR_LINE.search(text) is None
+
+
 def names_elements(code: str) -> bool:
     """Whether the code names an element by its number (``app.element(44)``)."""
     return bool(_ELEMENT_NUMBER.search(code))
@@ -122,7 +127,7 @@ class IdLedger:
         if "list_apps" in code:
             for number, name in _LISTED.findall(text):
                 self._names[("n", int(number))] = ("s", name.strip().lower())
-        if not _READ.search(code) or not _TREE_WHOLE.search(text) or _ERROR_LINE.search(text):
+        if not _READ.search(code) or not shows_window(text):
             return  # only a whole tree the model was given makes the numbers it shows the model's
         apps = apps_of(code)
         header = app_of(text)

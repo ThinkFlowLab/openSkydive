@@ -11,6 +11,7 @@ from openjiuwen.core.foundation.tool import Tool, ToolCard
 from openjiuwen.core.foundation.tool.schema import ToolOutput
 from openjiuwen.core.single_agent.rail.base import AgentRail, ToolCallInputs
 
+from .early_speech import LISTEN, SpokenSoFar
 from .plan_runner import Desktop, Outcome, PlanRun, PlanState, Unwatched, Watch
 from .plan_steps import TOOL, TOOL_DESCRIPTION, TOOL_SCHEMA
 from .window_frames import FrameSource
@@ -53,6 +54,38 @@ class RunPlanTool(Tool):
         return output.data["content"]
 
 
+class ListenTool(Tool):
+    """Returns once the person who is still speaking has said more, or has finished."""
+
+    def __init__(self, speech: Callable[[], SpokenSoFar | None]):
+        super().__init__(ToolCard(
+            id="openskydive.listen", name=LISTEN, idempotent=False,
+            description="While the person is still speaking: wait for more of their words. Returns their words so far, "
+                        "or the whole request once they have finished.",
+            input_params={"type": "object", "properties": {}, "required": []},
+            properties={"resilience": {"timeout_s": None}}))  # as long as the person speaks
+        self._speech = speech
+
+    async def invoke(self, inputs, **kwargs):
+        speech = self._speech()
+        said = "The person is not speaking. Go on with the request." if speech is None else await speech.more()
+        return ToolOutput(success=True, data={"content": said})
+
+    async def stream(self, inputs, **kwargs):
+        yield await self.invoke(inputs, **kwargs)
+
+    def render_for_llm(self, output):
+        return output.data["content"]
+
+
+def skip(ctx, note: str) -> None:
+    """Rejects a call by the shared rail contract, as real_agent's authorize rail does: the model gets the note."""
+    inputs = ctx.inputs
+    ctx.extra["_skip_tool"] = True
+    inputs.tool_result = {"error": note}
+    inputs.tool_msg = ToolMessage(content=note, tool_call_id=str(getattr(inputs.tool_call, "id", "") or ""))
+
+
 class PlanRail(AgentRail):
     """After a plan that stopped early, the reply's later calls are not run; after one that finished, nothing is.
 
@@ -76,10 +109,7 @@ class PlanRail(AgentRail):
         note = self._state.blocked()
         if note is None or not isinstance(inputs, ToolCallInputs):
             return
-        # The shared rail contract for rejecting a call, as real_agent's authorize rail uses it.
-        ctx.extra["_skip_tool"] = True
-        inputs.tool_result = {"error": note}
-        inputs.tool_msg = ToolMessage(content=note, tool_call_id=str(getattr(inputs.tool_call, "id", "") or ""))
+        skip(ctx, note)
 
     async def after_tool_call(self, ctx):
         if self._state.finished is not None and not ctx.has_force_finish_request:

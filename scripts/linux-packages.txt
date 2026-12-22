@@ -19,5 +19,3 @@ libx11-6
 libxi6
 libxss1
 libxkbcommon0
-libpulse0
-libspeexdsp1

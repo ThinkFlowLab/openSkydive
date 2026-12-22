@@ -277,7 +277,7 @@ class RealAgent:
         if not isinstance(outcome, Cut):
             note = self._worker.cleared_note()
             if not plan_step and session == self.session and isinstance(code, str):
-                self.ledger.given(code, _content(outcome))
+                self._given(code, _content(outcome))
             if told:
                 note = RENUMBERED_SAID if note is None else f"{note} {RENUMBERED_SAID}"
             return _with_note(outcome, note)
@@ -285,6 +285,10 @@ class RealAgent:
 
         note = f"{outcome.note} {RENUMBERED_SAID}" if told else outcome.note
         return ToolOutput(success=False, data={"content": note}, error=note)
+
+    def _given(self, code: str, text: str) -> None:
+        """A result that the model is given at its next call."""
+        self.ledger.given(code, text)
 
     @property
     def session(self) -> int:
