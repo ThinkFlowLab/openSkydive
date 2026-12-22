@@ -225,21 +225,15 @@ def test_page(task: Sentence, browser: Path | None) -> Iterator[DryPage | None]:
 def without_dropped(events: list[dict]) -> list[dict]:
     """The events without the requests that began on a sentence's first words and were stopped before the whole of it was
     passed on: the voice model decided that they were no requests."""
-    kept: list[dict] = []
-    early: list[dict] | None = None  # the events since a request that began early and has not been passed on
-    for event in events:
-        match event["ev"]:
-            case {"type": "asked", "early": True}:
-                kept += early or []
-                early = [event]
-            case {"type": "stopped"} if early is not None:
-                early = None
-            case {"type": "voice_steer"} if early is not None:
-                kept += [*early, event]
-                early = None
-            case _:
-                (kept if early is None else early).append(event)
-    return kept + (early or [])
+    kinds = [str(e["ev"].get("type")) for e in events]
+    dropped: set[int] = set()
+    for start, event in enumerate(events):
+        if kinds[start] != ASKED or not event["ev"].get("early"):
+            continue
+        end = next((n for n in range(start + 1, len(events)) if kinds[n] in ("stopped", "voice_steer", ASKED)), None)
+        if end is not None and kinds[end] == "stopped":
+            dropped.update(range(start, end + 1))
+    return [event for n, event in enumerate(events) if n not in dropped]
 
 
 def passed_on(events: list[dict]) -> tuple[str, ...]:
