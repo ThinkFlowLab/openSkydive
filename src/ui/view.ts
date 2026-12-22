@@ -533,18 +533,23 @@ const answerButtons = (state: OverlayState): ButtonSpec[] =>
 
 // ---- task model ----------------------------------------------------------------------------------
 
-export const BRAIN_LABEL = "Qwen Omni · realtime";
+/** The realtime models that Settings offers, by how their names begin. */
+const BRAIN_LABELS: [string, string][] = [
+  ["gemini-", "Streaming · Gemini Live"],
+  ["qwen3.8-omni", "Qwen Omni · realtime"],
+];
 
 /**
- * The small label of the model a task asks, so the person can tell the Qwen brain from their configured model: the
- * model's own name (the part after its maker), with the whole provider/model on hover. Empty until the bridge says.
+ * The small label of the model a task asks, so the person can tell a realtime model from their configured one: the
+ * mode's name, or the model's own (the part after its maker), with the whole name on hover. Empty until the bridge says.
  */
 export function taskModelLabel(state: Pick<OverlayState, "taskModel">): { text: string; title: string } {
   const chosen = state.taskModel;
   if (chosen === null) return { text: "", title: "" };
-  if (chosen.brain) return { text: BRAIN_LABEL, title: `${chosen.model}: the Qwen brain you picked in Settings` };
   const name = chosen.model.split("/").pop() ?? chosen.model;
-  return { text: name, title: chosen.model };
+  if (!chosen.brain) return { text: name, title: chosen.model };
+  const label = BRAIN_LABELS.find(([start]) => name.startsWith(start))?.[1] ?? name;
+  return { text: label, title: `${chosen.model}: a realtime model decides each step` };
 }
 
 // ---- cloud voice -------------------------------------------------------------------------------

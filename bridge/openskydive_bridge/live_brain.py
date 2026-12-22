@@ -2414,8 +2414,7 @@ class LiveBrain:
 
 # ---- the openJiuwen side -----------------------------------------------------------------------------------------
 
-NO_SESSION = ("There is no Gemini Live session for this task. Turn on Cloud voice with Gemini (it needs a Gemini API "
-              f"key), or unset {BRAIN_VARIABLE} to use the model from Settings.")
+NO_SESSION = "Streaming needs a Gemini API key. Add it in Settings → Models, or pick another mode there."
 MakeWire = Callable[[], BrainWire]
 
 

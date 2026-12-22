@@ -1,7 +1,7 @@
 //! Tauri wiring: windows, tray, global shortcuts and the commands the web views call.
 //! Decisions live in the tested modules; this file only connects them to the OS.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
@@ -178,7 +178,7 @@ fn bridge_invocation(app: &AppHandle) -> Invocation {
         }
     }
     invocation.env.extend(settings.address_env(&login_env::lookup));
-    invocation.env.extend(crate::brain::credentials(&settings, &login_env::lookup));
+    invocation.env.extend(crate::brain::credentials(&settings, &key_lookup(&login_env::lookup, &SystemVault)));
     invocation.env.extend(voice_setup::credentials(&settings, &login_env::lookup, &SystemVault));
     invocation
 }
@@ -197,9 +197,20 @@ fn start_bridge(app: &AppHandle) {
 /// Whether the bridge gets the key, or the server's address, its agent needs. One started without it would keep
 /// failing after the key can be read, such as once the keychain is unlocked.
 fn has_what_it_needs(settings: &Settings, invocation: &Invocation) -> bool {
-    settings.brain()
-        || required_variable(&settings.model.provider)
-            .is_none_or(|needed| invocation.env.iter().any(|(name, _)| name == needed))
+    let given = |needed: &str| invocation.env.iter().any(|(name, _)| name == needed);
+    match settings.brain() {
+        _ if settings.model.is_demo() => true,
+        Some(brain) => brain.needs().iter().all(|needed| given(needed)),
+        None => required_variable(&settings.model.provider).is_none_or(given),
+    }
+}
+
+/// Finds a variable as a model's key is found: the environment, the login shell, then the keychain.
+fn key_lookup<'a>(
+    shell: &'a dyn Fn(&str) -> Option<String>,
+    vault: &'a dyn KeyVault,
+) -> impl Fn(&str) -> Option<String> + 'a {
+    move |name| keys::find_key(name, shell, vault)
 }
 
 fn window(app: &AppHandle, label: &str) -> Option<WebviewWindow> {
@@ -749,7 +760,7 @@ fn save_settings(app: AppHandle, core: tauri::State<'_, Core>, settings: Setting
         return Err(format!("{} is used by {}", clash.keys, clash.actions.join(" and ")));
     }
     let before = core.store.load();
-    crate::brain::check(&before, &settings, &login_env::lookup)?;
+    crate::brain::check(&before, &settings, cfg!(target_os = "linux"), &key_lookup(&login_env::lookup, &SystemVault))?;
     core.store.save(&settings).map_err(|e| e.to_string())?;
     if before.private_mode != settings.private_mode {
         core.agent.duplex.stop();
@@ -886,11 +897,11 @@ fn key_status_of(provider: &str, shell: &dyn Fn(&str) -> Option<String>, vault: 
     }
 }
 
-/// Whether the Qwen brain can be picked, and its spending cap, for Settings. Names only, never a value. Async, so a
-/// slow login shell never holds up the main thread; its answers are kept for `save_settings`'s own check.
+/// Whether each brain can be picked, and its spending cap, for Settings. Names only, never a value. Async, so a slow
+/// login shell never holds up the main thread; its answers are kept for `save_settings`'s own check.
 #[tauri::command]
-async fn brain_status() -> crate::brain::Status {
-    crate::brain::status(&login_env::lookup)
+async fn brain_status() -> BTreeMap<&'static str, crate::brain::Status> {
+    crate::brain::statuses(cfg!(target_os = "linux"), &key_lookup(&login_env::lookup, &SystemVault))
 }
 
 #[tauri::command]
@@ -2068,12 +2079,23 @@ mod tests {
         let custom: Settings = serde_json::from_str(r#"{"model":{"provider":"custom","model":"m"}}"#).unwrap();
         assert!(ready(&custom, Some("OPENSKYDIVE_API_BASE")));
         assert!(!ready(&custom, Some("OPENSKYDIVE_API_KEY")));
-        // The Qwen brain replaces the configured provider, and Settings accept it only with its own keys.
-        let brain = Settings {
-            task_model: TaskModel::QwenOmni,
-            ..Settings::default()
-        };
-        assert!(ready(&brain, None));
+        // A brain replaces the configured provider: its own key counts, and the configured model's does not.
+        let streaming = Settings { task_model: TaskModel::GeminiLive, ..Settings::default() };
+        assert!(ready(&streaming, Some("GEMINI_API_KEY")));
+        assert!(!ready(&streaming, Some("OPENROUTER_API_KEY")));
+        assert!(!ready(&Settings { task_model: TaskModel::QwenOmni, ..Settings::default() }, Some("DASHSCOPE_API_KEY")));
+        assert!(ready(&Settings { model: crate::model_ref::ModelRef::demo(), ..streaming }, None));
+    }
+
+    #[test]
+    fn a_gemini_key_kept_in_the_keychain_is_enough_for_streaming() {
+        use crate::settings::TaskModel;
+        let streaming = Settings { task_model: TaskModel::GeminiLive, ..Settings::default() };
+        let vault = OneKey("GEMINI_API_KEY");
+        let lookup = key_lookup(&|_| None, &vault);
+        assert_eq!(crate::brain::check(&Settings::default(), &streaming, false, &lookup), Ok(()));
+        let given = crate::brain::credentials(&streaming, &lookup);
+        assert!(given.contains(&("GEMINI_API_KEY".into(), "test-key".into())), "{given:?}");
     }
 
     /// A keychain that has one key and stores nothing.
@@ -2153,6 +2175,9 @@ mod tests {
         let picked = Settings { task_model: TaskModel::QwenOmni, ..Settings::default() };
         assert_eq!(brain(&picked), ["qwen-omni"]);
         assert_eq!(brain(&Settings { private_mode: true, ..picked }), [""]);
+        let streaming = Settings { task_model: TaskModel::GeminiLive, ..Settings::default() };
+        assert_eq!(brain(&streaming), ["gemini-live"]);
+        assert_eq!(brain(&Settings { private_mode: true, ..streaming }), [""]);
     }
 
     #[test]

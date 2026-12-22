@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::brain::Brain;
 use crate::model_ref::ModelRef;
 use crate::providers::{self, ADDRESS_VARIABLE};
 
@@ -30,7 +31,7 @@ pub enum View {
     Panel,
 }
 
-/// The model that decides desktop tasks: the configured `model`, or the Qwen Omni realtime brain in its seat.
+/// What decides desktop tasks: the configured `model`, or a realtime brain in its seat.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum TaskModel {
     #[default]
@@ -38,6 +39,19 @@ pub enum TaskModel {
     Configured,
     #[serde(rename = "qwen-omni")]
     QwenOmni,
+    /// "Streaming" in Settings.
+    #[serde(rename = "gemini-live")]
+    GeminiLive,
+}
+
+impl TaskModel {
+    pub fn brain(self) -> Option<Brain> {
+        match self {
+            TaskModel::Configured => None,
+            TaskModel::QwenOmni => Some(Brain::QwenOmni),
+            TaskModel::GeminiLive => Some(Brain::GeminiLive),
+        }
+    }
 }
 
 /// How the person talks: dictation, or cloud voice through one provider. Picking a provider is also the consent to
@@ -59,7 +73,7 @@ pub struct Settings {
     pub model: ModelRef,
     /// The Custom provider's server; none until one is entered. Kept while another provider is in use.
     pub custom_address: Option<String>,
-    /// Off (`Configured`) until the person picks the Qwen brain here; never in effect in Private mode (`brain`).
+    /// Off (`Configured`) until the person picks a brain here; never in effect in Private mode (`brain`).
     #[serde(deserialize_with = "known_or_default")]
     pub task_model: TaskModel,
     pub appearance: Appearance,
@@ -172,9 +186,9 @@ impl Settings {
         Some((ADDRESS_VARIABLE.into(), address))
     }
 
-    /// Whether the Qwen brain decides the next task: chosen here, and Private mode is off.
-    pub fn brain(&self) -> bool {
-        self.task_model == TaskModel::QwenOmni && !self.private_mode
+    /// The brain that decides the next task: the one chosen here, and none in Private mode.
+    pub fn brain(&self) -> Option<Brain> {
+        self.task_model.brain().filter(|_| !self.private_mode)
     }
 
     /// What changes on screen when going to `after`. Only what changed is touched.
@@ -574,24 +588,44 @@ mod tests {
     fn the_brain_is_off_by_default_and_never_in_private_mode() {
         let before = Settings::default();
         assert_eq!(before.task_model, TaskModel::Configured);
-        assert!(!before.brain());
+        assert_eq!(before.brain(), None);
         let chosen = Settings {
             task_model: TaskModel::QwenOmni,
             ..before.clone()
         };
-        assert!(chosen.brain());
+        assert_eq!(chosen.brain(), Some(Brain::QwenOmni));
         assert!(before.restarts_bridge(&chosen));
         let private = Settings {
             private_mode: true,
             ..chosen.clone()
         };
-        assert!(!private.brain());
+        assert_eq!(private.brain(), None);
         // Already in Private mode: picking the brain changes nothing the bridge reads.
         let private_before = Settings {
             private_mode: true,
             ..before.clone()
         };
         assert!(!private_before.restarts_bridge(&private));
+    }
+
+    #[test]
+    fn every_switch_between_modes_needs_a_new_bridge() {
+        let with = |task_model| Settings { task_model, ..Settings::default() };
+        let modes = [TaskModel::Configured, TaskModel::QwenOmni, TaskModel::GeminiLive];
+        for from in modes {
+            for to in modes {
+                assert_eq!(with(from).restarts_bridge(&with(to)), from != to, "{from:?} to {to:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn streaming_is_saved_under_the_bridges_own_name_and_loaded_back() {
+        let (_dir, store) = store();
+        let chosen = Settings { task_model: TaskModel::GeminiLive, ..Settings::default() };
+        store.save(&chosen).unwrap();
+        assert_eq!(serde_json::to_value(&chosen).unwrap()["taskModel"], Brain::GeminiLive.id());
+        assert_eq!(store.load(), chosen);
     }
 
     #[test]

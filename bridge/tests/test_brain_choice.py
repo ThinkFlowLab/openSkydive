@@ -28,10 +28,11 @@ def _clean(monkeypatch):
         monkeypatch.delenv(name, raising=False)
 
 
-def test_private_mode_drops_the_brain_from_the_agents_environment(monkeypatch):
+@pytest.mark.parametrize("brain", ["qwen-omni", "gemini-live"])
+def test_private_mode_drops_the_brain_from_the_agents_environment(monkeypatch, brain):
     _clean(monkeypatch)
-    monkeypatch.setenv("OPENSKYDIVE_BRAIN", "qwen-omni")
-    assert bridge_main._agent_env(_args())["OPENSKYDIVE_BRAIN"] == "qwen-omni"
+    monkeypatch.setenv("OPENSKYDIVE_BRAIN", brain)
+    assert bridge_main._agent_env(_args())["OPENSKYDIVE_BRAIN"] == brain
     for private in (_args("--private-app", "Mail"), _args("--private-app", "")):
         env = bridge_main._agent_env(private)
         assert "OPENSKYDIVE_BRAIN" not in env

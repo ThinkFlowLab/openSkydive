@@ -91,7 +91,7 @@ def _agent(args, session):
 
 
 def _agent_env(args):
-    """The agent's environment. Private mode never runs the Qwen brain, whatever the environment says: the app
+    """The agent's environment. Private mode never runs a realtime brain, whatever the environment says: the app
     leaves it out there, and the bridge drops it here as well, so the configured model runs."""
     if args.private_app is None or BRAIN_VARIABLE not in os.environ:
         return os.environ

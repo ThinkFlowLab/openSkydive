@@ -36,9 +36,9 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   a second time. These requests go to the same provider and are paid for like any other.
 - **A custom server** receives the same model requests, and `OPENSKYDIVE_API_KEY` if it is set, at the address you enter.
   The address is kept in `settings.json` on your computer.
-- **The Qwen brain** is off by default. Only **Settings → Models → Desktop task model → Qwen Omni (realtime)** turns
+- **The Qwen brain** is off by default. Only **Settings → Models → How tasks run → Another realtime model → Qwen Omni (realtime)** turns
   it on in the app, never another agent, a shortcut or something said; it cannot be picked without the DashScope
-  variables below, and it is never used in Private mode, where your configured model runs. A change applies from the
+  variables below, and it is never used in Private mode, where your configured model runs, or in Demo. A change applies from the
   next task, and the panel shows which model a task uses. The app then hands `DASHSCOPE_API_KEY`,
   `DASHSCOPE_REGION` and `DASHSCOPE_WORKSPACE_ID` from your environment or login shell to the bridge it starts; they
   are not written to any file. A bridge run on its own (QA) is turned on by `OPENSKYDIVE_BRAIN=qwen-omni` instead.
@@ -50,10 +50,13 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   pictures only with audio; no microphone audio is sent by the brain. Every action still runs through the jiuwen
   agent's computer-use tool and asks first as any model's would. Spending stops at `OPENSKYDIVE_BRAIN_CAP_USD`
   (3 dollars by default) per bridge run.
-- **One Gemini Live session for the voice and the actions** (experimental) is off by default. There is no switch for it
-  in the app: a bridge is started with `OPENSKYDIVE_BRAIN=gemini-live` and `GEMINI_API_KEY`, and Private mode never uses
-  it. The session that Cloud voice opens with Google then also chooses the desktop actions. For each action Google gets
-  the request, the window tree of the task's app as text and a screenshot of that window, beside your speech. The two
+- **Streaming: one Gemini Live session for the voice and the actions** (experimental) is off by default. Only
+  **Settings → Models → How tasks run → Streaming** turns it on in the app, never another agent, a shortcut or something
+  said. It cannot be picked without a Gemini API key or on Linux, and it is never used in Private mode or Demo. While it is picked,
+  the app hands `GEMINI_API_KEY` from your environment, login shell or keychain to the bridge it starts, for typed tasks
+  too and whichever voice you use. A key you paste there is kept in the system keychain. A bridge run on its own (QA) is
+  turned on by `OPENSKYDIVE_BRAIN=gemini-live` instead. The session that Cloud voice opens with Google then also chooses
+  the desktop actions. For each action Google gets the request, the window tree of the task's app as text and a screenshot of that window, beside your speech. The two
   picture switches of Cloud voice do not limit these screenshots. A typed task opens the session too, without microphone
   audio. Only your own speech can start, change, stop or approve a task: the bridge refuses these calls when they come
   from a turn about the screen. The actions stop at `OPENSKYDIVE_BRAIN_CAP_USD`, and the voice has the hourly limit
@@ -71,7 +74,7 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   keychain is Keychain on macOS, Credential Manager on Windows and Secret Service on Linux, and the entries are
   under `dev.thinkflowlab.openskydive`. openSkydive can replace a saved key but never deletes one: remove it in the
   keychain itself.
-- **A Cloud voice key** goes to its provider only while Cloud voice is on. The app looks a provider's variables up in your
+- **A Cloud voice key** goes to its provider only while Cloud voice is on (with Streaming, the Gemini key also goes to Google for each task). The app looks a provider's variables up in your
   environment, login shell or keychain when **Voice** or the setup window's voice page shows that provider, and when it
   starts the bridge with that voice saved. It hands them to the bridge after you click **Use this key**, **Save key** or,
   in setup, **Save and continue**, except in Private mode. Your task model's key also works for the same company's voice.

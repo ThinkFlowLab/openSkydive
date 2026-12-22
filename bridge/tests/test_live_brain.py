@@ -1379,7 +1379,7 @@ def test_the_qwen_wire_prices_a_reply_by_its_region():
 def test_the_gemini_brain_uses_the_session_it_is_given_and_says_what_to_do_without_one():
     session = object()
     assert live_brain.wires(GEMINI, lambda: session)() is session
-    with pytest.raises(AgentFailed, match="Turn on Cloud voice with Gemini"):
+    with pytest.raises(AgentFailed, match="Streaming needs a Gemini API key. Add it in Settings"):
         live_brain.wires(GEMINI, None)
 
 

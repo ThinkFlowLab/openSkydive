@@ -41,7 +41,7 @@ on Windows.
 3. Set the desktop task model in **Settings → Models**:
    - pick **OpenRouter** and enter `qwen/qwen4-35b-a3b` (Qwen qwen4-35b-a3b, what we tested) or `anthropic/claude-haiku-5.5`;
    - paste the OpenRouter key in **API key** and choose **Save**;
-   - leave **Desktop task model** on **Your model**.
+   - leave **How tasks run** on **Cloud model** (**Your model** for a local or custom server).
 4. Check that **Settings → Privacy and safety → Approve confirmations by voice** is on (the default).
    Say “confirm”, “yes” or “确认” to approve a step, or “no” or “不要” to decline. “Okay” and “好的” leave
    the card open. In a shared space, turn voice approvals off to require a click. Voice cannot identify speakers.
@@ -237,8 +237,11 @@ answers without a gap can still confuse playback.
    app again.
 3. **Choose the desktop task model** in **Settings → Models**, as in the [quick start](../README.md#run-your-first-desktop-task).
    It is separate from the ear: the ear hears you, and the desktop task model does the work. Under
-   **Desktop task model**, **Your model** (the default) uses the model you entered; **Qwen Omni (realtime)** is an
-   opt-in alternative that needs the DashScope variables above.
+   **How tasks run**, **Cloud model** (the default; **Your model** for a local or custom server) uses the model you
+   entered. **Streaming** (experimental) uses one Gemini Live session to hear you and to act: it is faster, but it may
+   get steps wrong, or say that a step is done when it is not. It is not available on Linux yet. It needs a Gemini API key, and shares one session with your voice only when the ear is **Gemini**.
+   **Qwen Omni (realtime)**, under **Another realtime model**, needs the DashScope variables above. A change applies
+   from the next task, and turns Cloud voice off: turn it on again in the panel.
 4. **Choose the mode** in the panel: **Act** (⌘1 / Ctrl+1) or **Background** (⌘2 / Ctrl+2). In Act, the app a task
    works in comes to the front, and touching the mouse or keyboard pauses the task. In Background, the app stays
    where it is and your mouse and keyboard don't pause it, except during a step that takes them over (asked

@@ -221,9 +221,9 @@ export interface OverlayState {
 }
 
 export interface TaskModel {
-  /** The configured provider/model, or the Qwen Omni realtime model's name. */
+  /** The configured provider/model, or the realtime model's name. */
   model: string;
-  /** True when it is the Qwen brain picked in Settings. */
+  /** True when it is a realtime model picked in Settings. */
   brain: boolean;
 }
 

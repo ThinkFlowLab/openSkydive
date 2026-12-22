@@ -243,7 +243,7 @@ async def test_the_gemini_brain_without_a_session_fails_the_task_with_what_to_do
 
     agent = JiuwenAgent({"OPENSKYDIVE_BRAIN": "gemini-live", "OPENSKYDIVE_RUN_LOGS": "off"})
     try:
-        with pytest.raises(AgentFailed, match="Turn on Cloud voice with Gemini"):
+        with pytest.raises(AgentFailed, match="Streaming needs a Gemini API key. Add it in Settings"):
             await agent.run("Open Calculator", "g3", lambda kind, data: None, _allow)
     finally:
         await agent.close()
