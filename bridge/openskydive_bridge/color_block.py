@@ -15,6 +15,7 @@ a few thousand pixel reads.
 """
 
 from collections import deque
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 from PIL import ImageStat
@@ -51,6 +52,10 @@ class Block:
     @property
     def size(self) -> tuple[int, int]:
         return self.box[2] - self.box[0], self.box[3] - self.box[1]
+
+    @property
+    def middle(self) -> tuple[int, int]:
+        return (self.box[0] + self.box[2]) // 2, (self.box[1] + self.box[3]) // 2
 
     def describe(self) -> str:
         width, height = self.size
@@ -176,8 +181,20 @@ def changed(image, kept: Block) -> bool:
 
 
 def find(image, area: Box, kept: Block, lines) -> Block | None:
-    """A block of the agreed kind anywhere in the area (``matches`` at points no farther apart than half its
-    shorter side, so every such block holds one), or None. Points already in a block looked at are skipped."""
+    """A block of the agreed kind anywhere in the area, or None."""
+    return next(_each(image, area, kept, lines), None)
+
+
+def only(image, area: Box, kept: Block, lines) -> Block | None:
+    """The block of the agreed kind in the area when there is exactly one, else None."""
+    found = _each(image, area, kept, lines)
+    first = next(found, None)
+    return first if first is not None and next(found, None) is None else None
+
+
+def _each(image, area: Box, kept: Block, lines) -> Iterator[Block]:
+    """The blocks of the agreed kind in the area (``matches`` at points no farther apart than half its shorter side, so
+    every such block holds one). Points already in a block looked at are skipped."""
     step = max(1, min(kept.size) // 2)
     pixels = image.load()
     looked: list[Box] = []
@@ -189,8 +206,9 @@ def find(image, area: Box, kept: Block, lines) -> Block | None:
                 continue
             block = matches(image, x, y, area, kept, lines)
             if not isinstance(block, str):
-                return block
+                looked.append(block.box)
+                yield block
+                continue
             grown = grow(image, x, y, _reach(kept, x, y, area))
             if not isinstance(grown, str):
                 looked.append(grown.box)
-    return None

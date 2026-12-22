@@ -45,7 +45,27 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   `DASHSCOPE_REGION` as for Cloud voice). Each screenshot rides on 0.2 s of silence, because the realtime API takes
   pictures only with audio; no microphone audio is sent by the brain. Every action still runs through the jiuwen
   agent's computer-use tool and asks first as any model's would. Spending stops at `OPENSKYDIVE_BRAIN_CAP_USD`
-  (0.5 dollar by default) per bridge run.
+  (3 dollars by default) per bridge run.
+- **One Gemini Live session for the voice and the actions** (experimental) is off by default. There is no switch for it
+  in the app: a bridge is started with `OPENSKYDIVE_BRAIN=gemini-live` and `GEMINI_API_KEY`, and Private mode never uses
+  it. The session that Cloud voice opens with Google then also chooses the desktop actions. For each action Google gets
+  the request, the window tree of the task's app as text and a screenshot of that window, beside your speech. The two
+  picture switches of Cloud voice do not limit these screenshots. A typed task opens the session too, without microphone
+  audio. Only your own speech can start, change, stop or approve a task: the bridge refuses these calls when they come
+  from a turn about the screen. The actions stop at `OPENSKYDIVE_BRAIN_CAP_USD`, and the voice has the hourly limit
+  described below. With `OPENSKYDIVE_EARLY_START=1`, up to 35 seconds of the sentence you are saying are kept in memory.
+  When it ends, Google gets the text that your computer's recognizer heard. The audio is sent a second time only when
+  that recognizer heard nothing, or when the sentence has an amount, an account or a number of three or more digits. If
+  Google returns no transcript of such a sentence, the task pauses, reads the number back and waits for your yes.
+- **Local Qwen4 with a short prompt** (experimental) is off by default, and there is no switch for it in the app: a
+  bridge is started with `OPENSKYDIVE_BRAIN=qwen4-local`. It sends the request, window text and screenshots to the
+  model server at `OPENSKYDIVE_API_BASE`, and only an address on this computer is accepted. Cloud voice, when it is on,
+  still sends what you say to its provider.
+- **Starting while you speak** (experimental) is off by default. There is no switch for it in the app: a bridge is started
+  with `OPENSKYDIVE_EARLY_START=1`. A task then starts on the first words of a spoken request, and openSkydive reads the
+  window in front, or none if the task may not see that app. The window's text goes to the model provider with the task,
+  and with one Gemini Live session its picture too. Speech that starts no task reads nothing. Cloud voice is off in
+  Private mode, so no window is read this way there.
 - **Your keys** stay in the system keychain (or your environment) and go only to the provider they belong to. The
   keychain is Keychain on macOS, Credential Manager on Windows and Secret Service on Linux, and the entries are
   under `dev.thinkflowlab.openskydive`. openSkydive can replace a saved key but never deletes one: remove it in the
@@ -210,6 +230,9 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
 
 - **Cloud voice** is off by default. Only you can start it from the panel before a task. Closing the overlay or
   choosing Private mode stops it. The microphone and both picture permissions require separate choices.
+  With Gemini and the speaker button on, a task's result and the question before a step that needs your OK, up to 600
+  characters each, also go to Google, which speaks them. They can contain text from your apps. Muted, neither is sent
+  for speech. The button's setting is kept in the overlay window's local storage.
 - **GPT-Live-1.2 preview** (macOS, `scripts/start.sh --gpt-live`). The bridge uses `OPENAI_API_KEY` to open a
   session at `https://api.openai.com/v1/live/sessions`. WebRTC negotiation includes local network candidates.
   Once connected, OpenAI receives continuous microphone audio, including silence, background speech and short

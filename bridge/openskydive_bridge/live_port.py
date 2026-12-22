@@ -24,6 +24,7 @@ from typing import Any, Awaitable, Callable, Protocol
 STOP, PAUSE, RESUME, STEER, START_TASK, ANSWER = "stop", "pause", "resume", "steer", "start_task", "answer"
 INTENTS = (STOP, PAUSE, RESUME, STEER, START_TASK, ANSWER)
 TAKES_TEXT = (STEER, START_TASK)
+ONE_HEARING = "one_hearing"  # the ``reason`` of ``heard`` words that only this computer's recognizer heard
 
 _TEXT = {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}
 _WHY = {"type": "object", "properties": {"why": {"type": "string"}}}
@@ -67,7 +68,7 @@ INSTRUCTIONS_WITH_ANSWERS = INSTRUCTIONS.replace(
 class LiveEvent:
     """One thing the backend heard from the model.
 
-    kind: ``heard`` (text: a transcript of the user's speech), ``said`` (text: what the model said),
+    kind: ``heard`` (text: a transcript of the user's speech; reason: ``ONE_HEARING`` or empty), ``said`` (text: what the model said),
     ``audio`` (data: PCM it spoke), ``call`` (call_id, name, args), ``turn_done`` (the model finished
     a reply), ``usage`` (usd: the cost of the reply just billed, tokens: its token counts),
     ``going_away`` (the server will close soon), ``closed`` (reason), ``progress`` (text: ``hearing`` while the
@@ -103,6 +104,7 @@ class LiveBackend(Protocol):
       (the provider's name in ``LiveVoice.keep_open``), with something the model does not answer.
     * ``async say(text)``: has the model speak an instruction of this computer's, in a reply that can call nothing
       (``LiveVoice.say``). Without it, results and questions are only shown.
+    * ``told_here(words)``: what this machine's recognizer heard of the sentence, just before ``speech_end``.
     * ``renew_after_s``: a kept-open connection is replaced, between sentences, after this long.
 
     Whatever the provider, a full input queue never turns voice off (``LiveVoice._fell_behind``)."""

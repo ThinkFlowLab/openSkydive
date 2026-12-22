@@ -28,7 +28,7 @@ def configured(monkeypatch, tmp_path):
 
 def new_session(scope=EveryApp()):
     events = []
-    build = bridge_main._live_voice(SimpleNamespace(fake=False))
+    build = bridge_main._live_voice(SimpleNamespace(fake=False), None)
     return Session(FakeAgent([]), events.append, scope=scope, live_voice=build), events
 
 
@@ -109,7 +109,7 @@ async def test_preview_still_requires_local_speech_detection(configured, monkeyp
 
 
 async def test_preview_stays_off_in_demo_and_private_mode(configured):
-    assert bridge_main._live_voice(SimpleNamespace(fake=True)) is None
+    assert bridge_main._live_voice(SimpleNamespace(fake=True), None) is None
     session, events = new_session(OneApp("Mail"))
     await enable(session, voice_provider="gpt-live", voice_continuous=True)
     assert not session.live.on and "Private mode" in events[-1].fields["reason"]

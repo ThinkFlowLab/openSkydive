@@ -28,11 +28,14 @@ import os
 import socket
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Any, Mapping
+from typing import TYPE_CHECKING, Any, Callable, Mapping
 
 from .live_port import LiveEvent, OnEvent
 from .live_qwen import (AUDIO_SENT_BYTES_PER_S, NOT_SENT_LOW_BYTES, PROGRESS_NOTE, QUESTION_NOTE, WAITS_FOR_WORDS,
                         WRITE_LIMIT, TaskRules)
+
+if TYPE_CHECKING:
+    from websockets.asyncio.client import ClientConnection
 
 log = logging.getLogger(__name__)
 
@@ -104,7 +107,55 @@ def cost_usd(usage: Mapping[str, Any]) -> float:
 
 def declarations(tools) -> list[dict]:
     return [{"functionDeclarations": [
-        {"name": t["name"], "description": t["description"], "parametersJsonSchema": t["parameters"]} for t in tools]}]
+        {"name": t["name"], "description": t["description"], "parametersJsonSchema": t["parameters"],
+         **({"behavior": t["behavior"]} if "behavior" in t else {})} for t in tools]}]
+
+
+def model_of(env: Mapping[str, str]) -> str:
+    return (env.get(MODEL_VARIABLE) or "").strip() or DEFAULT_MODEL
+
+
+def _keep_unsent_here(ws: ClientConnection) -> None:
+    """As Qwen's: unsent speech waits in this process, where ``send_backlog_s`` sees it, and sends never block."""
+    sock = ws.transport.get_extra_info("socket") if getattr(ws, "transport", None) else None
+    option = getattr(socket, "TCP_NOTSENT_LOWAT", None)
+    if sock is not None and option is not None:
+        try:
+            sock.setsockopt(socket.IPPROTO_TCP, option, NOT_SENT_LOW_BYTES)
+        except OSError:
+            pass
+
+
+async def _dial(env: Mapping[str, str], url: str, model: str) -> ClientConnection:
+    key = (env.get(KEY_VARIABLE) or "").strip()
+    if not key:
+        raise RuntimeError("no key")
+    if model not in PRICED_MODELS:
+        raise RuntimeError("no prices for this model: its spend could not be held to the cap")
+    try:
+        import websockets  # the "live" extra; only cloud voice needs it
+    except ImportError:
+        raise RuntimeError("the live extra (websockets) is not installed") from None
+    try:
+        ws = await websockets.connect(url, additional_headers={"x-goog-api-key": key},
+                                      max_size=None, open_timeout=15, write_limit=WRITE_LIMIT)
+    except Exception as error:  # noqa: BLE001 - the message may carry the request: only its kind goes on
+        raise ConnectionError(type(error).__name__) from None
+    _keep_unsent_here(ws)
+    return ws
+
+
+async def connect(env: Mapping[str, str], url: str, model: str, setup: Callable[[], dict]) -> ClientConnection:
+    """An open socket whose setup the server took; ``setup`` is read once it is connected."""
+    ws = await _dial(env, url, model)
+    try:
+        await ws.send(json.dumps(setup()))
+        while "setupComplete" not in json.loads(await asyncio.wait_for(ws.recv(), 15)):
+            pass  # the setup's answer comes before anything else
+    except BaseException:
+        await ws.close()
+        raise
+    return ws
 
 
 @dataclass
@@ -125,7 +176,10 @@ class Sentence:
     started: bool = False  # something of its reply came (audio, words, a call)
     call_ids: set[str] = field(default_factory=set)
     voiced: bool = False  # the server found speech in it (``ACTIVITY_START``)
+    words_here: str = ""  # what this computer heard of it, for when no transcript comes (``one_session``)
     unheard: bool = False  # it never did: nothing of it will come, and it ends with no reply
+    aloud: bool = False  # nobody's sentence: the model reads something out (``say``)
+    asked_again: bool = False  # the model was asked about it a second time (``one_session``)
 
 
 class GeminiLive(TaskRules):
@@ -147,7 +201,7 @@ class GeminiLive(TaskRules):
     def __init__(self, env: Mapping[str, str] = os.environ, url: str = URL):
         self._env = env
         self._url = url
-        self.model = (env.get(MODEL_VARIABLE) or "").strip() or DEFAULT_MODEL
+        self.model = model_of(env)
         self._ws = None
         self._reader: asyncio.Task | None = None
         self._on_event: OnEvent | None = None
@@ -162,42 +216,23 @@ class GeminiLive(TaskRules):
         self._checks: set[asyncio.Task] = set()
 
     async def open(self, instructions: str, tools: tuple[dict, ...], on_event: OnEvent) -> None:
-        key = (self._env.get(KEY_VARIABLE) or "").strip()
-        if not key:
-            raise RuntimeError("no key")
-        if self.model not in PRICED_MODELS:
-            raise RuntimeError("no prices for this model: its spend could not be held to the cap")
-        try:
-            import websockets  # the "live" extra; only cloud voice needs it
-        except ImportError:
-            raise RuntimeError("the live extra (websockets) is not installed") from None
         self._instructions, self._tools = instructions, tuple(tools)
-        try:
-            self._ws = await websockets.connect(self._url, additional_headers={"x-goog-api-key": key},
-                                                max_size=None, open_timeout=15, write_limit=WRITE_LIMIT)
-        except Exception as error:  # noqa: BLE001 - the message may carry the request: only its kind goes on
-            raise ConnectionError(type(error).__name__) from None
-        # As Qwen's: unsent speech waits in this process, where ``send_backlog_s`` sees it, and sends never block.
-        sock = self._ws.transport.get_extra_info("socket") if getattr(self._ws, "transport", None) else None
-        option = getattr(socket, "TCP_NOTSENT_LOWAT", None)
-        if sock is not None and option is not None:
-            try:
-                sock.setsockopt(socket.IPPROTO_TCP, option, NOT_SENT_LOW_BYTES)
-            except OSError:
-                pass
-        self._configured = self._state()
-        told, offered = self._rules(self._configured)
-        await self._ws.send(json.dumps(setup_message(self.model, told, tuple(offered))))
-        while True:  # the setup's answer comes before anything else
-            message = json.loads(await asyncio.wait_for(self._ws.recv(), 15))
-            if "setupComplete" in message:
-                break
+        self._ws = await connect(self._env, self._url, self.model, self._setup)
         self._on_event = on_event
         self._reader = asyncio.create_task(self._read())
 
+    def _setup(self) -> dict:
+        self._configured = self._state()
+        told, offered = self._rules(self._configured)
+        return setup_message(self.model, told, tuple(offered))
+
     async def context(self, summary: str) -> None:
         if summary:
-            await self._send(context_message(summary))
+            await self._tell(context_message(summary))
+
+    async def _tell(self, message: dict) -> None:
+        """Something the model is told and does not answer."""
+        await self._send(message)
 
     async def _read(self) -> None:
         reason = "ended"
@@ -340,12 +375,15 @@ class GeminiLive(TaskRules):
         if turn.continue_after and not turn.interrupted and not self.speaking and self._on_event is not None:
             self._expect_continuation()
 
+    def _owe(self, sentence: Sentence) -> None:
+        self.pending.append(sentence)
+
     def _expect_continuation(self) -> None:
         """The reply the model owes after ``respond``. It is not sure to come: if nothing of it has come when the user
         speaks again, or within CONTINUATION_WAIT_S, it ends unanswered, so the next sentence's reply is not taken
         for it."""
         turn = Sentence(heard=True, continuation=True)
-        self.pending.append(turn)
+        self._owe(turn)
         if self._continuing is not None:
             self._continuing.cancel()
         self._continuing = asyncio.create_task(self._end_unanswered(turn, CONTINUATION_WAIT_S))
@@ -399,7 +437,7 @@ class GeminiLive(TaskRules):
             raise ValueError("Gemini requires speech")
         self.has_audio = False
         sentence = Sentence(voiced=self._voiced)
-        self.pending.append(sentence)
+        self._owe(sentence)
         await self._send({"realtimeInput": {"activityEnd": {}}})
         if not sentence.voiced:
             check = asyncio.create_task(self._check_heard(sentence))
@@ -424,11 +462,9 @@ class GeminiLive(TaskRules):
             await self._end(sentence)
 
     async def note(self, text: str) -> None:
-        await self._send({"clientContent": {"turns": [{"role": "user", "parts": [{"text": text}]}], "turnComplete": False}})
+        await self._tell({"clientContent": {"turns": [{"role": "user", "parts": [{"text": text}]}], "turnComplete": False}})
 
     async def _refresh_state(self) -> None:
-        if self._running is None:
-            return
         state = self._state()
         if state != self._configured:
             await self._send(self._update(state))

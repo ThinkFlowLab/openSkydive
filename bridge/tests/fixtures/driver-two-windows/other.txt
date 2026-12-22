@@ -1,0 +1,36 @@
+Window 1, App: "Google Chrome for Testing" (window scope); computer.app('instance:00000000-0000-0000-0000-000000000000:18').read(window=1).
+Reported input window: 0
+Window 0: "www.google.com – Network error – Google Chrome for Testing" (outside read scope); window=0
+Interface source 2: "Window" (modal unknown, parent=0, outside read scope); window=2 (unclassified)
+Image: Window 1
+Image note (Window 1): Window state (independent samples during capture): onScreen=true; ownerForeground=true.
+Tree: full
+AX: collected; Image: collected.
+69 standard window Mock Travel, Document: http://127.0.0.1/travel.html, Actions: "AXRaise"
+	72 container
+		73 container
+		75 container Infobar Container
+			76 container Infobar
+				Region [left]: 77 container Position: left
+					78 text (focusable) "Chrome for Testing v148.0.7778.96 is only for automated testing. For regular browsing, use a standard version of Chrome that updates automatically.", Actions: "AXShowMenu"
+				80 link Download Chrome, Value: "", Actions: "AXShowMenu" [79 container Position: right]
+			81 container
+		74 container
+		82 container
+	83 close button
+	84 full screen button Actions: "AXShowMenu", "AXZoomWindow" ("zoom the window")
+		Help: this button also has an action to zoom the window
+	85 minimise button
+	86 text Mock Travel, Labels for: 69
+	70 container Mock Travel, URL: http://127.0.0.1/travel.html
+	71 container Actions: "AXShowMenu"
+Native notes (original element references):
+	78 text: Selected text: ""
+Image 3.1
+Image: window 964x738 px
+Window reference: 1
+Displayed pixels from top-left (x right, y down). Coordinate target=computer.app('instance:00000000-0000-0000-0000-000000000000:18') (window=1).
+Image point for window=1: p = computer.app('instance:00000000-0000-0000-0000-000000000000:18').point((x, y), window=1)
+Preview this point: p.preview()
+App click: computer.app('instance:00000000-0000-0000-0000-000000000000:18').click(at=p)
+Global click: computer.click(target=p)

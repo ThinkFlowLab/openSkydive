@@ -33,7 +33,7 @@ from .textedit_save import TextEditSave
 from .run import CALL_ENDED, Run, sends_input
 
 FRONT_WITHIN_S = 0.3  # the most that a task waits for the name of the app in front
-BRAIN_PRIVATE = "Private mode is on, so the Qwen brain stopped. Run the task again: your own model runs it."
+BRAIN_PRIVATE = "Private mode is on, so the realtime model stopped. Run the task again: your own model runs it."
 
 log = logging.getLogger(__name__)
 
@@ -185,6 +185,7 @@ class Session:
             "voice_sound": self._voice_sound,
             "private_mode": self._private_mode,
         }
+        self._asked_for = ""
         # The overlay's switches for pictures to cloud voice (set_live_voice), off until it turns voice on with them.
         self._voice_screen = self._voice_screen_idle = False
         # The Settings switch "Approve confirmations by voice", given with the overlay's switch (on by default in Settings): off here until the overlay says it is on.

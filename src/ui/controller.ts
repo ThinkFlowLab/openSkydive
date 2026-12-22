@@ -100,6 +100,8 @@ export class Controller {
         return this.sendForTask((task) => ({ type: "resume", task }));
       case "toggleMic":
         return this.apply({ type: "ui/toggleMic" });
+      case "toggleVoiceSound":
+        return this.toggleVoiceSound();
       case "toggleLiveVoice":
         return this.toggleLiveVoice(intent);
       case "cancelVoiceQueue":

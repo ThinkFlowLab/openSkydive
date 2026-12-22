@@ -92,14 +92,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Awaitable, Callable
 
-from .live_port import (ANSWER, ANSWER_TOOL, INSTRUCTIONS, INSTRUCTIONS_WITH_ANSWERS, INTENTS, PAUSE, RESUME, START_TASK, STEER,
+from .live_port import (ANSWER, ANSWER_TOOL, ONE_HEARING, INSTRUCTIONS, INSTRUCTIONS_WITH_ANSWERS, INTENTS, PAUSE, RESUME, START_TASK, STEER,
                         STOP, TAKES_TEXT, TOOLS, LiveBackend, LiveEvent)
 from .local_words import Spotter, command_of, has_a_holding_sound, near_a_hold, sounds_like_a_hold
 from .protocol import Event
 from .redact import Redactor
 from .request_language import LATIN, language_of
 from .speech_detect import BLOCK_BYTES, BLOCK_MS, FloorDetector, _rms
-from .voice_numbers import numbers_conflict
+from .voice_numbers import heard_once, in_digits, needs_checking, numbers_conflict, read_back
 from .voice_overlap import CONTINUATION_MS, Overlap, acknowledgement, faint_audio, possible_ack, unfinished
 
 log = logging.getLogger(__name__)
@@ -213,6 +213,10 @@ UNDELIVERED_ZH = "没听清，任务已暂停，请再说一遍"
 UNDELIVERED_EN = "Didn't catch that: paused. Repeat the instruction or press Resume."
 NUMBERS_ZH = "数字不一致，未执行。请重新说出完整指令。"
 NUMBERS_EN = "The numbers don't match. Nothing was sent. Repeat the full instruction."
+# A long number that only this machine's recognizer heard: said back, and nothing goes on without the user's yes.
+CHECK_NUMBERS = ("not done: a number in it was heard only once, and it waits for the user's yes. Ask the user aloud, in "
+                 "one short sentence: {question} Call no tool for a yes or a no. If they correct it, call {name} with "
+                 "their words.")
 # What the voice says on its own, with the sound on. The text comes from the task: it is quoted, and the reply to it can
 # call nothing (``LiveVoice.say``).
 SAY_RESULT = ("The task is over. Tell the user its result aloud in {language}: one short sentence of at most 15 words, only "
@@ -542,6 +546,10 @@ class _Turn:
     asked: bool = False  # it was too vague (``which_one``): a running task stays held
     early: bool = False  # its first words started the task: the rest of it belongs to that task
     handed: bool = False  # the whole sentence is on its way to the task it started, or arrived
+    one_hearing: bool = False  # its words are this machine's recognizer's alone: no cloud transcript came
+    checking: bool = False  # a long number in it was heard once: it was read back, and waits for a yes (``_confirm``)
+    confirmed: bool = False  # it was that yes: the model's call for it does nothing more
+    early: bool = False  # its first words started the task: the rest of it belongs to that task
     picture: asyncio.Task | None = None  # the picture taken at speech onset (``VoiceHands.picture``)
     said_chars: int = 0  # the length of the reply's own transcript: logged, never its words
     reply_bytes: int = 0  # the reply's audio, played or not: logged as seconds
@@ -714,6 +722,7 @@ class LiveVoice:
         # The last sentence too vague to act on (``which_one``): (turn, task, words). The very next sentence's task or
         # change is passed on with it, both the user's words: "点那个按钮" + "红色那个" → "点那个按钮，红色那个".
         self._vague: tuple[int, int, str] | None = None
+        self._unchecked: tuple[int, int, str, str] | None = None  # sentence, task epoch, intent and words read back
         self._queued: list[str] = []  # new requests said while a task ran, in the user's words: run when it ends
         # Requests that wait for the sentence said after them (``WAITS_FOR_NEXT``): (their turn, task epoch, words, heard).
         self._deferred: list[tuple[int, int, str, str]] = []
@@ -1174,12 +1183,6 @@ class LiveVoice:
         if self.on and self.sound and text and getattr(self._backend, "say", None) is not None:
             self._saying = asyncio.create_task(self._say(instruction.format(text=text, language=_language(request))))
 
-    def _ask_which(self, turn: _Turn, question: str) -> None:
-        """Asked aloud, in a reply of its own; muted, on the bar."""
-        turn.asking = self.sound
-        if not self.sound:
-            self._alert(question)
-
     async def _say(self, text: str) -> None:
         if self._turn is not None or self._pending or await self._would_pass_cap() or self._backend is None:
             return
@@ -1501,7 +1504,7 @@ class LiveVoice:
     async def _drop_early(self, turn: _Turn | None) -> None:
         """Ends the task that a sentence's first words started, unless the task got the whole sentence: it was no request
         after all, or its reply is lost, and nobody would tell the task that the sentence is over."""
-        if turn is None or not turn.early or turn.handed or turn.task_epoch != self._task_epoch:
+        if turn is None or not turn.early or turn.handed or turn.checking or turn.task_epoch != self._task_epoch:
             return
         turn.early = False
         self._mark("live_early_dropped", turn=turn.n)
@@ -1553,7 +1556,7 @@ class LiveVoice:
                 # 2026-12-21: a "嗯" handed over held the task until its reply; "继续" was no resume of a soft hold).
                 soft = (turn.local and not turn.question and not self._hands.asking() and self._hands.soft_held()
                         and (acknowledgement(said) or command_of(said) == RESUME))
-                if soft or turn.overlapped and turn.local and acknowledgement(said):
+                if soft or turn.overlapped and turn.local and acknowledgement(said) and not self._answers_check(turn):
                     # Never submit the audio or picture, grant a tool call or resume a task.
                     self._overlap.checking = False
                     if turn.picture is not None:
@@ -1607,6 +1610,9 @@ class LiveVoice:
             # Owed a reply before it is asked for: a reply may come before speech_end returns. A failure closes the
             # connection, and with it the queue: the turn ends below, as one that got no reply.
             self._pending.append(turn)
+            told_here = getattr(self._backend, "told_here", None)
+            if told_here is not None:
+                told_here(turn.local_words)
             await self._send(self._backend.speech_end)
         if self._waiting is not None and self._waiting is not asyncio.current_task():
             self._waiting.cancel()
@@ -1620,6 +1626,10 @@ class LiveVoice:
         # A failed recognition never sets the hands going (nor stops them on half a sentence); a sentence spoken over
         # (``may_resume``) may still hold, never let go.
         if not words or turn.task_epoch != self._task_epoch or turn.withheld:
+            return None
+        if self._answers_check(turn) and answer_of(words):
+            if source != "local":  # one recognizer alone does not confirm what one recognizer heard
+                await self._confirm(turn, words)
             return None
         # An answer to the question on screen: from the cloud transcript, never this machine's recognizer alone (a
         # yes allows a step); only with the user's switch on, for the question that was open when the sentence began.
@@ -1989,6 +1999,7 @@ class LiveVoice:
                     if self._pending[0] is not self._turn:
                         if event.text.strip():
                             self._pending[0].heard.append(event.text.strip())
+                            self._pending[0].one_hearing = event.reason == ONE_HEARING
                         return
                 # What the user says now is the sentence being spoken; once it ended, a transcript is the oldest
                 # unanswered sentence's: a late one never joins the next sentence.
@@ -1999,6 +2010,7 @@ class LiveVoice:
                 turn = speaking or (self._pending[0] if self._pending else self._turn)
                 if turn is not None and event.text.strip():
                     turn.heard.append(event.text.strip())
+                    turn.one_hearing = event.reason == ONE_HEARING
                     # A whole transcript (Qwen's comes once, after the sentence): it may decide a control intent now.
                     if (getattr(source, "transcribes_committed_audio_only", False) and turn is self._turn
                             and turn.spoken):
@@ -2100,6 +2112,10 @@ class LiveVoice:
                 self._alert(SAY_AGAIN)
             await self._answer(event, f"ignored: {why}")
             return
+        await self._decide_check(turn)
+        if turn.confirmed:
+            await self._answer(event, "already done")
+            return
         if name in CONTROL:
             await self._model_control(turn, event)
             return
@@ -2109,12 +2125,17 @@ class LiveVoice:
         heard = " ".join(turn.heard).strip()
         model_text = str(event.args.get("text") or "").strip() if name in TAKES_TEXT else ""
         question = which_one(heard) if name in TAKES_TEXT else None
-        words = heard
-        if question is not None:  # nothing is passed on: the user is asked which one, and a running task stays held
+        words, instruction = heard, CLARIFY
+        corrects = self._unchecked if name in TAKES_TEXT and heard and self._answers_check(turn) else None
+        if corrects is not None:  # it goes with the request whose number it corrects
+            name, words, question = corrects[2], joined(corrects[3], heard), None
+        if name in TAKES_TEXT and turn.one_hearing and needs_checking(heard) and not self._stop_after(turn):
+            if self._check_number(turn, name, words, heard):
+                question, instruction = read_back(in_digits(heard)), CHECK_NUMBERS
+        elif question is not None:
+            self._ask_which(turn, heard, question)
+        if question is not None:  # nothing is passed on until the user answers, and a running task stays held
             done, note, submit = False, question, False
-            turn.asked = turn.keep_hold = True
-            self._ask_which(turn, question)
-            self._vague = (turn.n, turn.task_epoch, heard)
         else:
             vague, self._vague = self._vague, None
             if name in TAKES_TEXT and vague is not None and vague[:2] == (turn.n - 1, turn.task_epoch) and heard:
@@ -2131,7 +2152,7 @@ class LiveVoice:
                 self._alert(f"{STOPPED_AFTER}: \u201c{heard}\u201d")
             elif name in TAKES_TEXT and turn.faint:
                 done, note, submit = False, NOT_CAUGHT, False
-            elif name in TAKES_TEXT and heard and numbers_conflict(turn.local_words, heard, model_text):
+            elif name in TAKES_TEXT and heard and numbers_conflict(*map(in_digits, (turn.local_words, heard, model_text))):
                 done, note, submit = False, NUMBERS_ZH if _SYLLABLE.search(heard) else NUMBERS_EN, False
                 self._alert(note)
                 if self._hands.running():
@@ -2143,6 +2164,8 @@ class LiveVoice:
                 turn.handed = done
                 if name == STEER and done and turn.n > self._retry_after:
                     self._retry_after = 0
+                    if corrects is not None:
+                        self._hands.resume()
             if name == START_TASK and done and note == "" and any(d[0] < turn.n for d in self._deferred):
                 done, note, submit = True, QUEUED, False  # an earlier sentence's request waits: in the order said
             if name == START_TASK and done and note != QUEUED and turn is not self._turn:
@@ -2159,7 +2182,7 @@ class LiveVoice:
         if done:
             turn.done.append(name)
         self._mark("live_intent", intent=name, turn=turn.n, done=done, text_len=len(model_text), heard_len=len(heard),
-                   **({} if done and note in ("", QUEUED, WAITS_FOR_NEXT) else {"why": why_not(note, said if question is None else heard)}),
+                   **({} if done and note in ("", QUEUED, WAITS_FOR_NEXT) else {"why": "read_back" if turn.checking else why_not(note, said if question is None else heard)}),
                    **({"clarify": True} if question is not None else {}), **({"joined": True} if words != heard else {}),
                    **({"carried": event.name} if carried else {}))
         self._emit(Event("voice_intent", {"intent": name, "text": words if name in TAKES_TEXT else "", "heard": heard,
@@ -2177,7 +2200,7 @@ class LiveVoice:
         elif name == START_TASK and done:
             self._request(words, heard, submit, by=(turn, said))
         if question is not None:
-            await self._answer(event, CLARIFY.format(question=question), speak=self.sound)
+            await self._answer(event, instruction.format(question=question, name=name), speak=self.sound)
             return
         if note == QUEUED:
             await self._answer(event, QUEUED)
@@ -2185,6 +2208,55 @@ class LiveVoice:
         if name in TAKES_TEXT and not done and note == NOT_CAUGHT and not heard:
             self._alert(SAY_AGAIN)  # a request with no words heard: never only a note in the panel (v8.1 test)
         await self._answer(event, "started" if done and submit else f"not done: {note}" if not done else "shown to the user")
+
+    def _check_number(self, turn: _Turn, name: str, words: str, heard: str) -> bool:
+        """A long number that was heard once: whether it is asked about. Muted, it is shown and the request goes on."""
+        if not self.sound:
+            self._alert(heard_once(in_digits(heard)))
+            return False
+        turn.asking = turn.asked = turn.keep_hold = turn.checking = True
+        self._unchecked = (turn.n, turn.task_epoch, name, words)
+        self._alert(read_back(in_digits(heard)))
+        if self._hands.running():
+            self._hands.pause()  # a sentence that began its task holds nothing by itself
+            self._retry_after = turn.n  # "continue" is no yes
+        return True
+
+    def _ask_which(self, turn: _Turn, heard: str, question: str) -> None:
+        turn.asked = turn.keep_hold = True
+        turn.asking = self.sound
+        if not self.sound:
+            self._alert(question)
+        self._vague = (turn.n, turn.task_epoch, heard)
+
+    def _answers_check(self, turn: _Turn) -> bool:
+        """Whether this sentence is the first with words after a number was read back, in the same task."""
+        return self._unchecked is not None and turn.n > self._unchecked[0] and turn.task_epoch == self._unchecked[1]
+
+    async def _decide_check(self, turn: _Turn) -> None:
+        heard = " ".join(turn.heard)
+        if self._answers_check(turn) and answer_of(heard):
+            await self._confirm(turn, heard)
+
+    async def _confirm(self, turn: _Turn, heard: str) -> None:
+        """The user's yes to a number read back: what they had asked goes on, in the words that were read back."""
+        assert self._unchecked is not None
+        (_, _, name, words), self._unchecked = self._unchecked, None
+        turn.confirmed = True
+        done, note, submit = await self._apply(name, "", words, words)
+        turn.intents.append(name)
+        if done:
+            turn.done.append(name)
+        self._mark("live_number_confirmed", turn=turn.n, intent=name, done=done)
+        self._emit(Event("voice_intent", {"intent": name, "text": words, "heard": heard, "done": done, "note": note}))
+        if name == STEER and done:
+            self._retry_after = 0
+            self._hands.resume()
+        elif note == QUEUED:
+            self._queued.append(words)
+            self._say_queue()
+        elif done:
+            self._request(words, heard, submit)
 
     async def _model_answer(self, turn: _Turn, event: LiveEvent) -> None:
         """A model's answer call: decided by the user's words (``answer_of``, through ``_decide``), never by its
@@ -2304,6 +2376,8 @@ class LiveVoice:
             self._lines.append(" ".join(turn.heard))
         if self._vague is not None and turn.n > self._vague[0]:
             self._vague = None  # only the sentence right after the question answers it
+        if self._unchecked is not None and turn.n > self._unchecked[0] and turn.heard:
+            self._unchecked = None
         if not turn.asked and turn.heard and not turn.intents and which_one(" ".join(turn.heard)):
             # vague, and the model asked on its own or said nothing: held all the same
             turn.asked = turn.keep_hold = True
