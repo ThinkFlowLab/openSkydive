@@ -11,7 +11,9 @@ What: with COMPUTER_USE_PRESTART_WORKER=1 set by the host, computer_use_reset st
 Default behaviour changed: no, unless the host sets COMPUTER_USE_PRESTART_WORKER=1 (openSkydive's bridge does).
   With it on, the native helper stays open between tasks, and a missing permission's system prompt can come at the
   reset instead of at the next task's first call.
-Systems: the MCP session and worker (interface_adapter/mcp), on all three. Applied on all three.
+Systems: the MCP session and worker (interface_adapter/mcp), on all three. Applied on all three; the bridge turns it
+  on on macOS and Linux only. On Windows the prestarted worker's native driver would start before the session's
+  input guard is set (it is set around each call), so it starts without COMPUTER_USE_WINDOWS_INPUT_GUARD.
 Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
 Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0007)
 Upstream: TODO (made from computer-use commit 5d1b2e3, which is written against the unpatched driver)

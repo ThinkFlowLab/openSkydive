@@ -44,3 +44,9 @@ def test_both_agents_launch_the_driver_with_the_switch_on(agent, monkeypatch):
     cls = getattr(real_agent if agent == "RealAgent" else jiuwen_agent, agent)
     assert cls({})._config().mcp_config().env.get(PRESTART) == "1"
     assert cls({PRESTART: "0"})._config().mcp_config().env.get(PRESTART) is None
+
+
+def test_not_on_windows_where_the_worker_would_start_before_the_input_guard():
+    config = Config()
+    assert with_prestart(config, {}, platform="win32") is config
+    assert with_prestart(config, {}, platform="linux").mcp.env[PRESTART] == "1"

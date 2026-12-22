@@ -6,6 +6,7 @@ wiring: every decision lives in a module that is tested without it.
 
 import asyncio
 import logging
+import sys
 import time
 from typing import Any, Callable, Mapping
 
@@ -449,13 +450,17 @@ def _close_failed(closing: asyncio.Future) -> None:
 PRESTART = "COMPUTER_USE_PRESTART_WORKER"  # the driver's switch (patch 0008): a clean worker after each reset
 
 
-def with_prestart(config, env):
+def with_prestart(config, env, platform: str = sys.platform):
     """``config`` (computer-use's ``AgentConfig``) with the driver told to start the next clean worker, and its native
     connection, right after each reset (scripts/computer-use-patches/0008). Every task ends with a reset, so the next
     task's first call no longer waits for a worker to start: on the Mac the first step after a reset took about 235 ms
     instead of 515 ms (2026-12-22, 4 alternating sets of 4). The prestarted worker runs no code until a call comes.
-    A value set where the bridge starts wins, as the driver's other COMPUTER_USE_ settings do."""
-    if PRESTART in env:
+    A value set where the bridge starts wins, as the driver's other COMPUTER_USE_ settings do.
+
+    Not on Windows: there the prestarted worker's native driver would start before the session's input guard is
+    set (it is set around each call), so a held drag cut by a pause or a stop would rest on the worker's own
+    clean-up alone."""
+    if PRESTART in env or platform == "win32":
         return config
     import dataclasses
 
