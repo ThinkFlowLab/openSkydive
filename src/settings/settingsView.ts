@@ -1,13 +1,16 @@
 import { historyMeta } from "../core/format";
-import { DEMO_MODEL, formatModelRef, isDemoModel, parseModelRef } from "../core/modelRef";
+import { DEMO_MODEL, formatModelRef, isDemoModel } from "../core/modelRef";
 import { ACTIONS, findClashes, isGlobal, keysLabel, keysOf, type Action, type Bindings, type Platform } from "../core/shortcuts";
 import { el } from "../ui/dom";
 import { VOICE_UNAVAILABLE } from "../ui/voice";
 import type { View } from "../core/overlayState";
-import type { Appearance, BrainStatus, HistoryItem, KeyStatus, Settings, SettingsApi, TaskModel, UpdateStatus } from "./api";
+import type { Appearance, BrainStatus, HistoryItem, Settings, SettingsApi, TaskModel, UpdateStatus } from "./api";
+import { createModelPicker, whileLocked } from "./modelPicker";
 import { notesPane } from "./notesPane";
 
 export interface SettingsView {
+  /** Settings another window saved: later changes here are made on top of them. */
+  update(next: Settings): void;
   show(pane: string): Promise<void>;
 }
 
@@ -38,15 +41,14 @@ const ACTION_LABELS: Record<Action, string> = {
   settings: "Settings",
 };
 
-const VIEWS: [View, string, string][] = [
-  ["pill", "Pill", "One steady line while it works. Press the open shortcut, or Expand, to see everything."],
-  ["panel", "Panel", "The whole task: every step, the full answer and a box to follow up."],
+const VIEWS: [View, string][] = [
+  ["pill", "Current step"],
+  ["panel", "All steps"],
 ];
 
-const APPEARANCES: [Appearance, string, string][] = [
-  ["pill", "Top pill", "A glass pill at the top centre of the screen. The default."],
-  ["popover", "Menu bar popover", "Opens from the menu bar or tray icon, with a small companion while it works."],
-  ["mascot", "Mascot", "Beebou sits in a corner and shows what the agent is doing. Click it to open the bar."],
+const barPlaces = (platform: Platform): [Appearance, string][] => [
+  ["pill", "Top of screen"],
+  ["popover", platform === "mac" ? "Under the menu bar icon" : "By the tray icon"],
 ];
 
 const isPane = (pane: string): pane is Pane => PANES.some(([id]) => id === pane);
@@ -59,11 +61,18 @@ function field(label: string, control: HTMLElement, hint = ""): HTMLElement {
   return el("label", { class: "field-row" }, parts);
 }
 
-function keyLine(status: KeyStatus): HTMLElement {
-  if (status.variable === null) return el("p", { class: "ok" }, ["This provider needs no key."]);
-  if (status.found) return el("p", { class: "ok" }, [`${status.variable} is set.`]);
-  return el("p", { class: "warn" }, [
-    `${status.variable} is not set. Paste the key below and choose Save key, or set it in your shell profile and restart openSkydive.`,
+/** One choice out of a few, side by side in one row. */
+function segments<T extends string>(name: string, label: string, options: [T, string][], chosen: T, pick: (value: T) => void, hint: string): HTMLElement {
+  const buttons = options.map(([value, text]) => {
+    const input = el("input", { type: "radio", name, value });
+    input.checked = value === chosen;
+    input.addEventListener("change", () => input.checked && pick(value));
+    return el("label", {}, [input, el("span", {}, [text])]);
+  });
+  return el("div", { class: "field-row" }, [
+    el("span", { class: "label" }, [label]),
+    el("div", { class: "segments", role: "radiogroup", "aria-label": label, "aria-describedby": `${name}-hint` }, buttons),
+    el("span", { class: "hint", id: `${name}-hint` }, [hint]),
   ]);
 }
 
@@ -184,8 +193,14 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
   const nav = el("nav", { "aria-label": "Settings" });
   root.replaceChildren(el("div", { class: "settings" }, [nav, body]));
 
+  /** Removes the page's own message: the model form keeps its own. */
+  const clearAlert = (page: HTMLElement): void => page.querySelector(":scope > [role=alert]")?.remove();
+
+  /** Shows on the open Models page whether Demo is on. */
+  let syncDemo = (): void => {};
+
   const save = async (next: Settings, where: HTMLElement): Promise<boolean> => {
-    where.querySelector("[role=alert]")?.remove();
+    clearAlert(where);
     try {
       await api.save(next);
       settings = next;
@@ -196,7 +211,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     }
   };
 
-  type Switch = "confirmRisky" | "confirmAll" | "pauseOnInput" | "backgroundInput" | "voiceApprovals" | "keepHistory" | "mcpEnabled" | "micOn" | "showShortcutHints" | "checkUpdates";
+  type Switch = "showMascot" | "confirmRisky" | "confirmAll" | "pauseOnInput" | "backgroundInput" | "voiceApprovals" | "keepHistory" | "mcpEnabled" | "micOn" | "showShortcutHints" | "checkUpdates";
   const toggle = (label: string, key: Switch, hint: string, where: HTMLElement) => {
     const input = el("input", { type: "checkbox" });
     input.checked = settings[key];
@@ -211,26 +226,6 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     return field(label, input, why);
   };
   const voiceUnavailable = voiceWhy ?? `${VOICE_UNAVAILABLE}.`;
-
-  const keyEntry = (variable: string, statusLine: HTMLElement): HTMLElement[] => {
-    const key = el("input", { type: "password", autocomplete: "off", spellcheck: "false" });
-    const store = el("button", { type: "button", class: "btn" }, ["Save key"]);
-    store.addEventListener("click", async () => {
-      const value = key.value.trim();
-      if (value === "") return;
-      store.disabled = true;
-      try {
-        await api.storeKey(variable, value);
-        key.value = "";
-        statusLine.replaceChildren(keyLine(await api.keyStatus()));
-      } catch {
-        statusLine.replaceChildren(alert(`Could not confirm that ${variable} was saved. Check your system keychain and try again.`));
-      } finally {
-        store.disabled = false;
-      }
-    });
-    return [field("API key", key, `Stored in the system keychain as ${variable}. A variable set in your shell wins.`), store];
-  };
 
   /** Filled in when the check answers, a few seconds later; the pane is usable meanwhile. */
   const localModelLine = (): HTMLElement => {
@@ -333,79 +328,59 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
 
   const panes: Record<Pane, (into: HTMLElement) => Promise<void>> = {
     async models(into) {
-      const input = el("input", { type: "text", spellcheck: "false" });
-      input.value = formatModelRef(settings.model);
-      const submit = el("button", { type: "button", class: "btn primary" }, ["Save"]);
-      const demo = el("button", { type: "button", class: "btn" });
-      const credentials = el("div");
-      const hint = el("p", { class: "hint" }, ["Save the model to check its API key."]);
-      const syncControls = () => {
-        const parsed = parseModelRef(input.value);
-        const changed = !parsed.ok || parsed.value.provider !== settings.model.provider;
-        credentials.hidden = changed || input.disabled;
-        hint.hidden = !changed || input.disabled;
-        demo.disabled = input.disabled || isDemoModel(settings.model);
-        demo.textContent = isDemoModel(settings.model) ? "Demo is on" : "Use Demo";
+      const demoOn = el("p", { class: "ok" }, ["Demo is on. Save a model to turn it off."]);
+      const demo = el("button", { type: "button", class: "btn" }, ["Use Demo"]);
+      syncDemo = () => {
+        demoOn.hidden = !isDemoModel(settings.model);
+        demo.disabled = isDemoModel(settings.model);
       };
-      const refreshKey = async () => {
-        // The core resolves the key from the persisted model. Discard the old save handler with its field.
-        credentials.replaceChildren();
-        try {
-          const status = await api.keyStatus();
-          const line = el("div", {}, [keyLine(status)]);
-          credentials.append(line);
-          if (status.variable !== null) credentials.append(...keyEntry(status.variable, line));
-        } catch {
-          credentials.append(alert("Could not check the API key. Reopen Models to retry."));
-        }
-      };
-      const saveModel = async (model: Settings["model"]) => {
-        input.disabled = submit.disabled = true;
-        syncControls();
-        if (await save({ ...settings, model }, into)) await refreshKey();
-        input.value = formatModelRef(settings.model);
-        input.disabled = submit.disabled = false;
-        syncControls();
-      };
-      input.addEventListener("input", syncControls);
-      submit.addEventListener("click", () => {
-        const parsed = parseModelRef(input.value);
-        into.querySelector("[role=alert]")?.remove();
-        if (!parsed.ok) into.append(alert(parsed.error));
-        else void saveModel(parsed.value);
+      const saved = el("p", { class: "ok", role: "status" });
+      const picker = createModelPicker(
+        {
+          keyStatus: (provider) => api.keyStatus(provider),
+          storeKey: (variable, key) => api.storeKey(variable, key),
+          saveModel: async (change) => {
+            const next = { ...settings, ...change };
+            await api.save(next);
+            settings = next;
+            syncDemo();
+            clearAlert(into);
+          },
+        },
+        {
+          inUse: settings,
+          saveLabel: "Save",
+          actions: [demo],
+          saved: ({ model }) => {
+            saved.textContent = `Saved ${formatModelRef(model)}. It applies from the next task.`;
+          },
+        },
+      );
+      picker.addEventListener("input", () => (saved.textContent = ""));
+      demo.addEventListener("click", async () => {
+        if (await whileLocked(demo, () => save({ ...settings, model: DEMO_MODEL }, into))) await show("models");
       });
-      demo.addEventListener("click", () => void saveModel(DEMO_MODEL));
-      syncControls();
-      await refreshKey();
+      syncDemo();
       into.append(
-        field("Model", input, "provider/model, for example openrouter/anthropic/claude-haiku-5.5 or ollama/qwen3-vl"),
-        el("p", { class: "hint" }, ["Providers: openrouter, anthropic, openai, google, ollama, lmstudio, custom, demo."]),
-        submit,
-        hint,
-        credentials,
-        el("h3", {}, ["Demo"]),
+        demoOn,
+        picker,
+        saved,
         el("p", { class: "hint" }, [
           "Demo plays a scripted task so you can see openSkydive work with no key. No model runs, nothing is sent over the network, and nothing is clicked or typed.",
         ]),
-        demo,
       );
       into.append(...(await taskModelRows(into)));
       into.append(el("h3", {}, ["Fast local model"]), localModelLine());
     },
     async appearance(into) {
-      for (const [value, label, hint] of APPEARANCES) {
-        const input = el("input", { type: "radio", name: "appearance", value });
-        input.checked = settings.appearance === value;
-        input.addEventListener("change", () => input.checked && void save({ ...settings, appearance: value }, into));
-        into.append(field(label, input, hint));
-      }
-      into.append(el("h3", {}, ["Open tasks as"]));
-      for (const [value, label, hint] of VIEWS) {
-        const input = el("input", { type: "radio", name: "defaultView", value });
-        input.checked = settings.defaultView === value;
-        input.addEventListener("change", () => input.checked && void save({ ...settings, defaultView: value }, into));
-        into.append(field(label, input, hint));
-      }
+      into.append(
+        toggle("Show mascot", "showMascot", "Glide shows how the task is going. Click it to open the bar, drag it anywhere, or right-click it to hide it until the next start. Turn this off and on to bring it back sooner.", into),
+        segments("appearance", "Bar position", barPlaces(api.platform()), settings.appearance,
+          (appearance) => void save({ ...settings, appearance }, into), api.platform() === "linux" ? "On Linux the bar opens at the top of the screen either way." : "Where the bar opens."),
+        segments("defaultView", "While a task runs", VIEWS, settings.defaultView,
+          (defaultView) => void save({ ...settings, defaultView }, into),
+          "Applies to the next task you send. The open shortcut switches a running task to all steps."),
+      );
       const micLabel = "Microphone on when the bar opens";
       into.append(voice ? toggle(micLabel, "micOn", "You can always type instead.", into) : unavailableToggle(micLabel, voiceUnavailable));
       into.append(await startAtLoginRow(into));
@@ -464,8 +439,8 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         toggle(
           "Approve confirmations by voice",
           "voiceApprovals",
-          "With cloud voice on (Qwen or Gemini), saying yes (“可以”, “确定”, “删除吧”, “go ahead”) or no (“不要”) answers the question on screen, " +
-            "like its buttons. Mishearing is not guarded against yet. Turn off to answer only by clicking. Applies the next time you turn cloud voice on.",
+          "With cloud voice on, say “yes” or “确认” to approve a step, or “no” or “不要” to decline. “Okay” and “好的” leave the question open. " +
+            "Voice can mishear you and cannot identify speakers. Turn off to answer only by clicking. Applies the next time you turn cloud voice on.",
           into,
         ),
       );
@@ -550,5 +525,10 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
   };
 
   await render();
-  return { show };
+  const update = (next: Settings): void => {
+    settings = next;
+    syncDemo();
+  };
+
+  return { show, update };
 }

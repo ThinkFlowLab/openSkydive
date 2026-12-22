@@ -31,6 +31,8 @@ Each patch's note says what it does in full. In short:
 - `0005-pass-the-desktops-application-directories.patch`: the MCP server gets the host's `XDG_DATA_HOME`,
   `XDG_DATA_DIRS`, `XDG_CONFIG_HOME`, `XDG_CONFIG_DIRS` and `XDG_CURRENT_DESKTOP`. Without them, it could not
   list or launch Linux apps found only through them, such as Ubuntu's snap Firefox and Flatpak apps.
+- `0006-use-pillow-13.patch`: the driver uses Pillow 13, for its security fixes, on Linux in the desktop driver's own
+  copy too.
 
 ## Adding a patch
 

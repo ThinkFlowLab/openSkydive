@@ -168,11 +168,11 @@ class TaskRules:
                 " If they say to go on instead (\"继续\", \"continue\"), call resume; saying you go on does not."
                 if state == "paused" else "") if asked else "") + (
                 " The assistant is asking the user to allow its next step now (a card on the screen). A yes (\"可以\","
-                " \"允许\", \"好\", \"yes\", \"go ahead\") is answer with allow true; a no (\"不要\", \"拒绝\", \"no\") is"
+                " \"允许\", \"确认\", \"yes\", \"go ahead\") is answer with allow true; a no (\"不要\", \"拒绝\", \"no\") is"
                 " answer with allow false. It is not a new task, a resume or a change. Say nothing more than one short"
                 " word after it." if confirm else "") + (
                 " The assistant is asking the user to allow its next step now (a card on the screen), and the user"
-                " answers it by clicking. A yes (\"可以\", \"允许\", \"好\", \"yes\", \"go ahead\") is the user"
+                " answers it by clicking. A yes (\"可以\", \"允许\", \"确认\", \"yes\", \"go ahead\") is the user"
                 " agreeing to that card: it is not a stop, pause, resume or change. Call no tool for it; say in one short"
                 " sentence to click Allow on the screen." if card else "")
         return instructions, list(tools)

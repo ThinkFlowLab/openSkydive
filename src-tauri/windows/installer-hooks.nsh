@@ -7,7 +7,7 @@
 ; runs the uninstaller without /UPDATE, so EBWebView goes then too; the app keeps nothing in web storage, so only the
 ; webview's cache is lost.
 ;
-; What stays, as the README and docs/local-model.md say: the run logs in %APPDATA%\<bundle id>, the PyTorch a person
+; What stays, as docs/privacy.md and docs/local-model.md say: the run logs in %APPDATA%\<bundle id>, the PyTorch a person
 ; added to the app's bridge folder, and the local model's files in the Hugging Face cache.
 !macro NSIS_HOOK_POSTUNINSTALL
   ${If} $UpdateMode <> 1

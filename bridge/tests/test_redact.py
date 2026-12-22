@@ -16,6 +16,15 @@ KEY = "or-v1-3f9c2a7be41d90"
 ENV = {"OPENROUTER_API_KEY": KEY}
 
 
+@pytest.mark.parametrize("variable", [
+    "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "DEEPSEEK_API_KEY",
+    "OPENSKYDIVE_API_KEY", "DASHSCOPE_API_KEY",
+])
+def test_each_providers_key_is_scrubbed_even_without_a_bearer_prefix(variable):
+    redactor = Redactor.from_env({variable: KEY})
+    assert redactor.scrub(f"request failed: {KEY}") == f"request failed: {REDACTED}"
+
+
 class FrameworkError(Exception):
     """Stands for openJiuwen's wrapper, whose own text says nothing useful."""
 

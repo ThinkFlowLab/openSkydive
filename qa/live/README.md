@@ -152,6 +152,24 @@ A run in which the bridge reports `paused` (it saw mouse or keyboard input) is s
 not as a failure. Model calls go through `rec_proxy.py`, a local recording proxy to api.anthropic.com that logs
 timing and token usage, never request bodies or headers.
 
+## With a local model
+
+`bridge_task.py` alone needs no cloud key: it takes the provider and the model from the environment. Start Ollama with
+the model first ([setup](../../docs/models.md#run-the-agent-on-a-local-model)). These two commands repeat the Calculator and
+form runs in that section. They click and type; `--private-app` keeps the agent to the one app, and `--browser` opens
+the form away from your own Chrome windows.
+
+```sh
+export OPENSKYDIVE_PROVIDER=ollama OPENSKYDIVE_MODEL=qwen3.5:9b OPENSKYDIVE_AGENT=jiuwen OPENSKYDIVE_LOCATE=off COMPUTER_USE_POINTER=0
+bridge/.venv/bin/python qa/live/bridge_task.py --task calc --agent jiuwen --timeout 240 --private-app Calculator --out /tmp/local-calc
+bridge/.venv/bin/python qa/live/bridge_task.py --task form --agent jiuwen --timeout 130 --private-app "Google Chrome for Testing" \
+  --browser "/PATH/TO/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing" --out /tmp/local-form
+```
+
+Each run's result is a line in `runs.jsonl` in the `--out` folder. The Dry run in that section went through the bridge
+from a script that is not in this repository. To repeat it, choose **Dry run** in the app and ask for Calculator's
+buttons.
+
 ## Output
 
 `qa/live/results/<UTC stamp>/` (git-ignored): `meta.json` (preflight, commit binding, options, skipped parts),

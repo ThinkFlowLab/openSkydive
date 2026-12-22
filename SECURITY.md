@@ -21,8 +21,8 @@ unless you would rather not be named.
 
 - The agent acts without asking where it should ask first, or goes on after Esc Esc, a pause or a "No".
 - In Private mode, the agent sees or acts in an app other than the one you shared.
-- A key, or text you typed, reaches a log, an event, an error, a model or a place on disk the README does not
-  name in [What leaves your computer](README.md#what-leaves-your-computer).
+- A key, or text you typed, reaches a log, an event, an error, a model or a place on disk that
+  [docs/privacy.md](docs/privacy.md) does not name.
 - Another program or user can start tasks through the MCP socket or the bridge without your consent.
 - Text on screen, in an app or in a model's answer makes the agent run code or commands it should refuse.
 - The installers or the update check fetch or run something other than what they should.
