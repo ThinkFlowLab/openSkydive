@@ -25,6 +25,11 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   | Custom server | the address you enter | `OPENSKYDIVE_API_KEY`, optional |
 
   OpenRouter passes a request on to a company that runs the model you chose.
+- **Early start** (on by default with Cloud voice; `OPENSKYDIVE_EARLY_START=0` turns it off) sends your task model the words
+  of a sentence while you still say it, from its first three words on, when no task runs. This includes words meant for
+  somebody else in the room: whether they were a request is decided only at the end of the sentence. On macOS the bridge
+  also reads the window in front at once and names that app to the model. The window's text goes to the model only after
+  the sentence proved to be a request. The model can ask to read an app before then, as in any task.
 - **A custom server** receives the same model requests, and `OPENSKYDIVE_API_KEY` if it is set, at the address you enter.
   The address is kept in `settings.json` on your computer.
 - **The Qwen brain** is off by default. Only **Settings → Models → Desktop task model → Qwen Omni (realtime)** turns
@@ -216,16 +221,14 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   ledger described below, even if you stop early. The preview ends after 60 seconds including connection time.
   See [setup and the optional synthetic test](live-voice.md#gpt-live-12-preview).
 - **Gemini, Qwen, GPT Realtime and OpenRouter** require both local models described below, so when you start speaking is never
-  told by loudness alone, and a short holding word (停, 等一下, wait, pause…) is acted on here and never sent, also on a
-  slow connection or when the local recognizer fails. Other short commands (继续, 取消, continue, cancel) go to the
+  told by loudness alone, and a short holding word (停, 等一下, wait, pause…) is acted on here and not sent, also on a
+  slow connection or when the local recognizer fails. Said while the task is already paused by you, it is sent like any
+  sentence, because it may mean the end of the task. Other short commands (继续, 取消, continue, cancel) go to the
   model like any sentence, with the hands held. While it is on, the panel and the pill say so in orange with what it
   has cost. Closing the overlay turns it off. On macOS this uses microphone permission; on Windows it
-  needs "Let desktop apps access your microphone" on in Settings → Privacy & security → Microphone; on Linux it uses
-  the default microphone and speaker of the sound server (PipeWire or PulseAudio), with no prompt. Local dictation
+  needs "Let desktop apps access your microphone" on in Settings → Privacy & security → Microphone. Local dictation
   stops during Cloud voice. On macOS an AVAudioEngine with voice processing enabled records and plays replies
-  together; on Windows the system's Voice Capture DSP records with echo cancellation while WASAPI plays replies; on
-  Linux libpulse-simple records and plays through the sound server, and Speex's echo canceller (libspeexdsp) removes
-  the replies from the microphone inside the app. Both Linux libraries are loaded only while Cloud voice is on.
+  together; on Windows the system's Voice Capture DSP records with echo cancellation while WASAPI plays replies.
   Speech detected locally cuts off playback and holds the task. By default this voice stream sends no desktop
   pictures; the two picture switches below are off unless you tick them before turning voice on.
   A desktop task still uses its own configured model and sharing rules.
@@ -279,7 +282,7 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
     sentence), and nothing between sentences. Short status lines (a task is running, paused) and the answers to the model's own calls.
     When a connection opens again, the task's state and the text of what you said earlier while it was on (made on
     your Mac; the server keeps no session; forgotten when the task ends or Cloud voice goes off). Holding words
-    ("停一下", "暂停", "wait") are recognised on your Mac and are not sent; "继续" and "cancel" are sent. When you start
+    ("停一下", "暂停", "wait") are recognised on your Mac and are not sent, unless you had already paused the task; "继续" and "cancel" are sent. When you start
     speaking is told on your Mac by the Silero VAD model (`silero_vad.onnx`), and short commands by a local speech
     model, both read from `~/.cache/openskydive/voice/` (or `OPENSKYDIVE_VAD_MODEL`, `OPENSKYDIVE_VOICE_MODEL`); the
     app downloads them only when you click **Download** (see [Model providers](#model-providers)).

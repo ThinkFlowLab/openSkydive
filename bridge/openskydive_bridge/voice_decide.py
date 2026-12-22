@@ -19,6 +19,8 @@ import unicodedata
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
+from .voice_numbers import in_digits
+
 # What a sentence does: the actions ``LiveVoice`` carries out.
 PAUSE, EXIT, RESUME, STEER, REQUEST, QUEUE, ANSWER = "pause", "exit", "resume", "steer", "request", "queue", "answer"
 CANCEL_QUEUED, RELEASE, ASK_WHICH, DEFAULT, NOTHING = "cancel_queued", "release", "ask_which", "default", "nothing"
@@ -95,9 +97,11 @@ def _plain(text: str) -> str:
 
 def grounded(evidence: str, transcript: str) -> bool:
     """Whether the words the ear says it rests on were said: in the transcript, ignoring case, spaces and
-    punctuation. Nothing to rest on is not grounded."""
-    quoted = _plain(evidence)
-    return bool(quoted) and quoted in _plain(transcript)
+    punctuation, and whether a number is spelled out. Nothing to rest on is not grounded."""
+    quoted = _plain(in_digits(evidence))
+    # A quote that begins or ends in a number has all of it: "200" is not in "2000".
+    whole_numbers = rf"{r'(?<!\d)' if quoted[:1].isdigit() else ''}{re.escape(quoted)}{r'(?!\d)' if quoted[-1:].isdigit() else ''}"
+    return bool(quoted) and re.search(whole_numbers, _plain(in_digits(transcript))) is not None
 
 
 @functools.cache
@@ -121,8 +125,8 @@ def whole(evidence: str, transcript: str) -> bool:
     """Whether the quoted words are the whole sentence (ignoring case, spaces and punctuation) and it asks nothing:
     what an answer to a card, a resume and an exit rest on (the user's decision, 2026-12-22, "改成整句检查"). Part of
     a sentence is no answer: "不可以" quoted as "可以", "先不要继续" as "继续"."""
-    quoted = _same_script(evidence)
-    return bool(quoted) and quoted == _same_script(transcript) and not _asks(transcript)
+    quoted = _same_script(in_digits(evidence))
+    return bool(quoted) and quoted == _same_script(in_digits(transcript)) and not _asks(transcript)
 
 
 def _near_part(heard: str, said: str) -> tuple[int, int]:

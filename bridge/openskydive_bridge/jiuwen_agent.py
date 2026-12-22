@@ -28,7 +28,10 @@ import logging
 from typing import Any
 
 from .agent_choice import AGENT_VARIABLE, CHOICE, CLASSIC, DEFAULT_CHOICES, chosen  # noqa: F401 - used by __main__ and tests
+from .early_speech import (FINISHED, NOT_YET, NUMBER_NOT_YET, PLANNED_BEFORE, SpokenSoFar, early_start, enters_number,
+                           is_final)
 from .model_config import from_env
+from .opening import Opening, OpeningClient
 from .voice_screen import LatestPicture
 from . import driver_patches, live_brain
 from .confirmation import STEERED_NOTE
@@ -55,7 +58,7 @@ _LOG = logging.getLogger(__name__)
 # a fallback here. Only an authorize that is not the Authorizer may lack them, and then gets the fallback given
 # with the part: between runs it is real_agent's ``_refuse``, and tests use stand-in functions that carry some.
 AUTHORIZER_PARTS = ("revoke", "revoke_all", "user_moved", "hands_busy", "hands_free", "holds", "saw", "may_look",
-                    "admitted")
+                    "admitted", "label_of", "asks")
 
 
 POINTER = "COMPUTER_USE_POINTER"  # the driver's switch for its agent cursor (SHOW-02), read once when it starts
@@ -112,12 +115,44 @@ class JiuwenAgent(RealAgent):
         self._log_folder = folder(env)
         self._run_log = RunLog.off()
         self._steering = Steering()
+        self._early_start = early_start(env)
+        self._speech: SpokenSoFar | None = None  # the sentence that started this run, until the person has finished
+        self._opening = Opening(lambda: self.speech() is not None)
         self.pictures = LatestPicture()  # the newest picture its model was given: what cloud voice may be shown
+
+    def expect_more(self, words: str | None) -> None:
+        """The next run starts on these first words of a sentence; ``hear`` adds to them. Once it is
+        ``ended``, the next ``steer`` is the whole of it. None: the run's request is whole."""
+        self._speech = SpokenSoFar(words) if self._early_start and words is not None else None
+        self._opening.over()  # one that never ran must not open this run
+
+    def look_first(self, app: str | None) -> None:
+        """The next run, which ``expect_more`` announced, reads this app and hears more words before it asks a model."""
+        if self._early_start:
+            self._opening.look_first(app)
+
+    def hear(self, words: str) -> None:
+        if self._speech is not None:
+            self._speech.hear(words)
+
+    def speech(self) -> SpokenSoFar | None:
+        """The sentence the person is still saying, or None once it is over."""
+        return self._speech if self._speech is not None and self._speech.open else None
+
+    def _speech_ending(self) -> SpokenSoFar | None:
+        """The sentence that the person has just finished, when the next instruction is the whole of it."""
+        speech = self.speech()
+        return speech if speech is not None and speech.ended is not None else None
 
     def steer(self, text: str) -> bool:
         """A new instruction for the run going on: read at its next model call. False when none is going."""
-        taken = self._steering.push(text)
-        if taken:
+        speech = self._speech_ending()
+        adds = speech is not None and speech.only_adds(speech.ended)  # the step under way goes on: nothing speaks against it
+        if speech is not None and self._steering.live and speech.finish(text):
+            self._run_log.mark("speech_finished", text_len=len(text))
+            return True  # the listener has it: the model reads it as that call's result
+        taken = self._steering.push(FINISHED.format(words=text) if adds else text, halts=not adds)
+        if taken and not adds:
             self._run_log.mark("steered", text_len=len(text))
             revoke = self._part("revoke_all", None)
             if revoke is not None:  # repeated clicking agreed to before ends now, not at the loop's next check
@@ -125,7 +160,11 @@ class JiuwenAgent(RealAgent):
         return taken
 
     def steered(self) -> bool:
-        return self._steering.pending()
+        return self._steering.halting()
+
+    def goes_on(self) -> bool:
+        """The words just taken only end the sentence that began the run: the step under way is not stopped for them."""
+        return self._steering.pending() and not self._steering.halting()
 
     def holds(self) -> int:
         return self._part("holds", 0)
@@ -186,6 +225,8 @@ class JiuwenAgent(RealAgent):
             raise
         finally:
             self._runs -= 1
+            self._speech = None
+            self._opening.over()
             self._task_going = False
             self._steering.ended()  # before clearing up: words sent from here on are not taken, and given back
             self._steering.on_read = lambda: None
@@ -203,6 +244,18 @@ class JiuwenAgent(RealAgent):
         self.ledger.given_plan(outcome.app, outcome.text)  # its report ends with the app's tree, read after its last step
         self._run_log.mark("plan", before=outcome.before, steps=outcome.records, complete=outcome.complete,
                            finished=outcome.finished, refused=outcome.refused, cut=outcome.cut)
+
+    def _given(self, code: str, text: str) -> None:
+        session = self.ledger.session
+
+        def shown() -> None:
+            """The model gets the opening's read with the call that is made now: that call may use its numbers."""
+            if self.ledger.session == session:
+                self.ledger.given(code, text)
+                self.ledger.plan()
+
+        if not self._opening.keeps(code, text, shown):
+            super()._given(code, text)
 
     def _record_local(self, tool: str, record: dict) -> None:
         self._run_log.mark(tool, **record)
@@ -225,6 +278,8 @@ class JiuwenAgent(RealAgent):
         self._brain = brain if isinstance(brain, live_brain.LiveBrain) else None
         if isinstance(brain, live_brain.LiveBrain):
             brain.mark = lambda event, **fields: self._run_log.mark(event, **fields)  # this run's log, when it runs
+        elif self._early_start:
+            model._client = OpeningClient(model._client, self._opening)
         config = self._config()
         toolkit = ComputerUseToolkit(config, on_event=lambda kind, data: self._on_event(kind, data))
         plain_call = toolkit.call  # run_plan's steps: its own reads already handle an app that restarted
@@ -236,7 +291,7 @@ class JiuwenAgent(RealAgent):
         card = AgentCard(name=NAME, description=DESCRIPTION)
         deep = DeepAgent(card)
         from .jiuwen_local_tools import local_tools
-        from .jiuwen_tools import RunPlanTool
+        from .jiuwen_tools import ListenTool, RunPlanTool
 
         desktop = ToolkitDesktop(toolkit, self._gated, self.holds, self.steered, call=bounded_call, saw=self._saw)
         call = lambda name, arguments: toolkit.connection.call(name, arguments)  # noqa: E731
@@ -258,7 +313,7 @@ class JiuwenAgent(RealAgent):
             "card": card,
             "tools": [*toolkit.tools,
                       RunPlanTool(lambda: desktop, self._plans, self._record_plan, lambda: self, lambda: frames),
-                      *local],
+                      *local, *([ListenTool(self.speech)] if self._early_start else [])],
             "system_prompt": toolkit.system_prompt + PROMPT_SECTION + local_prompt,
             "rails": self._rails(toolkit),
             "max_iterations": config.max_iterations,
@@ -278,11 +333,12 @@ class JiuwenAgent(RealAgent):
         return Assembled(deep, toolkit, lambda: self._run_log)
 
     def _rails(self, toolkit) -> list:
-        from .jiuwen_rails import HintRail, HoldRail, PictureRail, PlanningRail, SteeringRail, TimingRail
+        from .jiuwen_rails import EarlyRail, HintRail, HoldRail, PictureRail, PlanningRail, SteeringRail, TimingRail
         from .jiuwen_tools import PlanRail
         from .real_agent import _list_apps_rail
 
-        return [HoldRail(lambda: self._part("admitted", None)), PlanningRail(self.ledger, getattr(self, "_brain", None)), SteeringRail(self._steering), PlanRail(self._plans), _list_apps_rail(lambda: self._refresher),
+        return [HoldRail(lambda: self._part("admitted", None)), PlanningRail(self.ledger, getattr(self, "_brain", None)), SteeringRail(self._steering), PlanRail(self._plans),
+                *([EarlyRail(lambda: self._speech)] if self._early_start else []), _list_apps_rail(lambda: self._refresher),
                 _authorize_rail(self._gated, lambda: self._offers_watch, offers_plan=True), HintRail(toolkit),
                 PictureRail(self.pictures), TimingRail(lambda: self._run_log)]
 
@@ -291,6 +347,22 @@ class JiuwenAgent(RealAgent):
         saw = self._part("saw", None)
         if saw is not None:
             saw(text)
+
+    def _waits(self, risky: bool, title: str, code: str) -> str | None:
+        """Why a step planned on part of a sentence does not run yet, if it is one that waits for the whole."""
+        if self._speech is not None and self._speech.listened:
+            return PLANNED_BEFORE
+        speaking = self.speech() is not None
+        if not speaking and not self._steering.pending():
+            return None
+        note = self._waits_for_whole(risky, title, code)
+        return note if speaking or note is None else STEERED_NOTE
+
+    def _waits_for_whole(self, risky: bool, title: str, code: str) -> str | None:
+        label = self._part("label_of", lambda code: "")(code)
+        if risky or self._part("asks", lambda title, code: False)(title, code) or is_final(title, code, label):
+            return NOT_YET
+        return NUMBER_NOT_YET if enters_number(title, code, label) else None
 
     async def _gated(self, title: str, code: str, *, risky: bool = False, always_ask: bool = False,
                      repeat: object | None = None, probe: bool = False, preview: str | None = None,
@@ -308,16 +380,22 @@ class JiuwenAgent(RealAgent):
             return blocked
         if self.steered():
             return STEERED_NOTE
+        if waits := self._waits(risky or always_ask, title, code):
+            return waits
         options: dict = {name: True for name, value in
                          (("risky", risky), ("always_ask", always_ask), ("probe", probe)) if value}
         options |= {name: value for name, value in
                     (("repeat", repeat), ("preview", preview), ("screen_text", screen_text), ("target", target))
                     if value is not None}
         note = await self._authorize(title, code, **options)
-        # An instruction that came while the call was asked about is read before the call runs. A question it
-        # withdrew answers no; the model is told why: a new instruction, not your no. Any other reason stands.
-        return STEERED_NOTE if self.steered() and _no_or_none(note) else note
+        return self._superseded(note)
 
+    def _superseded(self, note: str | None) -> str | None:
+        """An instruction that came while the call was asked about is read before the call runs. A question it withdrew
+        answers no; the model is told why: new words, not your no. Any other reason stands. The mere end of the sentence
+        lets a call run that needed no question."""
+        came = self.steered() or (note is not None and self._steering.pending())
+        return STEERED_NOTE if came and _no_or_none(note) else note
 
     async def _looked(self, title: str, code: str) -> str | None:
         """The bridge's answer for a look of its own (run_plan's pictures for region_change).
@@ -334,7 +412,7 @@ class JiuwenAgent(RealAgent):
             return STEERED_NOTE
         may_look = self._part("may_look", None)
         note = await may_look(code) if may_look is not None else await self._authorize(title, code)
-        return STEERED_NOTE if self.steered() and _no_or_none(note) else note
+        return self._superseded(note)
 
 
 def _no_or_none(note: str | None) -> bool:

@@ -93,9 +93,10 @@ export type AgentEvent =
   | { type: "voice_intent"; intent: string; text: string; heard: string; done: boolean; note: string }
   /**
    * A task the user asked for aloud, in their words: `submit` runs it exactly as if typed (cloud voice always sets it);
-   * otherwise it waits in the input box for the person to press Run.
+   * otherwise it waits in the input box for the person to press Run. `early`: these are the first words of a sentence
+   * still being said, and the bridge passes the rest to the task.
    */
-  | { type: "voice_request"; text: string; heard: string; submit: boolean }
+  | { type: "voice_request"; text: string; heard: string; submit: boolean; early?: true }
   /**
    * A change to the running task said aloud, in the user's words: the app sends it on exactly as typed words, a
    * `follow_up` with `steer`, so it waits its turn, withdraws a question and is kept with the task's changes.
@@ -125,7 +126,7 @@ export const OVERLAY_UI: UiFeature[] = ["confirm_picture"];
 
 /** `remote` on a start or drive: the id of the other agent's request it takes up. The core takes it off. */
 export type AgentCommand =
-  | { type: "start"; task: string; text: string; mode: Mode; background?: boolean; ui: UiFeature[]; remote?: string }
+  | { type: "start"; task: string; text: string; mode: Mode; background?: boolean; ui: UiFeature[]; remote?: string; early?: true }
   | { type: "drive"; task: string; text: string; mode: Mode; background?: boolean; remote?: string }
   | {
       type: "follow_up";
@@ -136,6 +137,8 @@ export type AgentCommand =
       previous_summary?: string;
       /** Typed while the task ran: a new instruction for that run, which the bridge never starts a run for. */
       steer?: true;
+      /** As on `start`: the first words of a sentence still being said. */
+      early?: true;
       ui: UiFeature[];
     }
   | { type: "stop"; task: string }
@@ -259,6 +262,11 @@ export function isTarget(value: unknown): value is string {
   return typeof value === "string" && chars(value) <= TARGET_MAX_CHARS;
 }
 
+/** Only a voice request that is a sentence still being said has it; anything but `true` is left out. */
+function keepEarly(event: Record<string, unknown>, json: Record<string, unknown>): void {
+  if (event["type"] === "voice_request" && json["early"] === true) event["early"] = true;
+}
+
 /** Reads one line from the bridge. Anything that is not a well-formed event is `null`. */
 export function parseEvent(line: string): AgentEvent | null {
   const json = parseJson(line);
@@ -287,6 +295,7 @@ export function parseEvent(line: string): AgentEvent | null {
     if (isScreenText(json["screen_text"])) event["screen_text"] = [...json["screen_text"]];
     if (isTarget(json["target"])) event["target"] = json["target"];
   }
+  keepEarly(event, json);
   if (event["type"] === "steer" && !STEER_STATES.includes(event["state"] as SteerState)) return null;
   if (event["type"] === "live_voice" && VOICE_PROVIDERS.includes(json["voice_provider"] as VoiceProvider)) {
     event["voice_provider"] = json["voice_provider"];

@@ -59,7 +59,7 @@ uv pip install -q --python "$Runtime\python.exe" --break-system-packages `
   opentelemetry-exporter-otlp-proto-common
 Run "Installing computer-use into the runtime"
 # Windows never bundles the local model's MLX backend, so the packages only it needs go too, except those the extras
-# above bundle (left-out-unless-mlx.txt also serves the Intel Mac runtime, which has no Cloud voice).
+# above bundle (left-out-unless-mlx.txt also serves the Linux and Intel Mac runtimes, which have no Cloud voice).
 $Bundled = @("websockets")
 $unlessMlx = Join-Path $Build "left-out-unless-mlx.txt"
 Get-Content "$PSScriptRoot\left-out-unless-mlx.txt" |

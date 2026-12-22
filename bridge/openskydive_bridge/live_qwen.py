@@ -164,7 +164,8 @@ class TaskRules:
                 " Current task state: "
             ) + state + (
                 ". The user paused the task: when they say to go on (\"继续\", \"continue\"), call intent with kind"
-                " resume, with their words as evidence."
+                " resume, with their words as evidence. When they say to stop, cancel or end it (\"取消\", \"stop\","
+                " \"stop the task\"), call intent with kind stop: the task is paused already."
                 if state == "paused" else "") + (
                 " You just asked the user which thing they meant. If they now name it, even in a few words (\"红色那个\","
                 " \"the blue one\"), call intent with kind " + ("change" if running else "request")
@@ -173,7 +174,7 @@ class TaskRules:
                 " does not." if state == "paused" else "") if asked else "") + (
                 " The assistant is asking the user to allow its next step now (a card on the screen). A yes (\"好\","
                 " \"好的\", \"行\", \"OK\", \"可以\", \"允许\", \"确认\", \"yes\", \"go ahead\") is kind answer with"
-                " answer allow; a no (\"不要\", \"拒绝\", \"no\") is kind answer with answer deny; the evidence is the"
+                " answer allow; a no (\"不要\", \"拒绝\", \"跳过\", \"no\", \"skip\") is kind answer with answer deny; the evidence is the"
                 " user's whole answer. It is not a new task, a resume or a change. A bare \"嗯\" is kind ack. Say nothing"
                 " more than one short word after it." if confirm else "") + (
                 " The assistant is asking the user to allow its next step now (a card on the screen), and the user"

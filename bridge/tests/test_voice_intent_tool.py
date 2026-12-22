@@ -11,7 +11,7 @@ from openskydive_bridge.live_port import INTENT, INTENT_TOOL, KINDS, LEGACY_INTE
 
 from .test_live_voice import SLOW, App, LiveEvent, Steerable, call
 
-FIXTURE = json.loads((Path(__file__).parents[2] / "protocol" / "voice_intent_tool.json").read_text())
+FIXTURE = json.loads((Path(__file__).parents[2] / "protocol" / "voice_intent_tool.json").read_text(encoding="utf-8"))
 
 
 def intent(kind, evidence, **more):

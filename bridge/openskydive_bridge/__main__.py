@@ -13,6 +13,7 @@ from .foreground import app_shower, desktop_foreground
 from .hands_off import HandsOff, desktop_idle
 from .locate_model import preload_asked
 from .pointer import screen_size
+from .early_speech import early_start
 from .protocol import Event, StepAnswer, encode_event, encode_reply
 from .redact import Redactor, scrub_stderr
 from .scope import EveryApp, OneApp, Scope
@@ -159,7 +160,7 @@ def _live_voice(args):
         ledger = Ledger(mcp_file(os.environ, sys.platform, Path.home()).parent / "live-voice-spend.jsonl")
         live = LiveVoice(lambda: providers["gemini"](), hands, emit, mark, ledger=ledger,
                          spotter=default_spotter, detector_factory=lambda: speech_detect.default_detector(),
-                         require_local=True)
+                         require_local=True, early_start=early_start(os.environ))
         live.providers = providers.copy()
         live.keep_open = frozenset({"qwen", "gemini", "openai", "openrouter"})  # while voice is on, the connection stays open, idle or not
         if openai:

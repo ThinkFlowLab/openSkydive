@@ -98,7 +98,7 @@ INSTRUCTIONS_WITH_ANSWERS = INSTRUCTIONS.replace(
     "tell the user to click on the screen for those.",
     "While the assistant asks the user to allow a step, the user's spoken yes (\"好\", \"好的\", \"行\", \"OK\", "
     "\"可以\", \"允许\", \"确认\", \"yes\", \"go ahead\", or the step's own verb: \"批准粘贴\") or no (\"不要\", "
-    "\"拒绝\", \"no\") is their answer: call intent with kind answer, not resume, change or stop. A bare \"嗯\" is "
+    "\"拒绝\", \"跳过\", \"no\", \"skip\") is their answer: call intent with kind answer, not resume, change or stop. A bare \"嗯\" is "
     "kind ack. "
     "You cannot pick between choices: tell the user to click on the screen for those.")
 

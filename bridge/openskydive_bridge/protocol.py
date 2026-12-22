@@ -55,6 +55,8 @@ _OPTIONAL: Mapping[str, Callable[[object], bool]] = {
     "ui": lambda value: isinstance(value, list) and all(isinstance(item, str) for item in value),
     # A follow_up typed while the task ran: a new instruction for that run, never a new run.
     "steer": lambda value: isinstance(value, bool),
+    # start or follow_up for a voice_request marked early: the text is a sentence's first words, and the rest follows.
+    "early": lambda value: isinstance(value, bool),
     # start, drive and set_mode in the overlay's Background mode: Act, with the task's app left where it is.
     "background": lambda value: isinstance(value, bool),
     # voice_device_failed: the core's own words for why the microphone or speaker stopped, and whether it was the
