@@ -23,6 +23,7 @@ fn needs(source: VoiceSource) -> &'static [&'static str] {
         VoiceSource::Dictation => &[],
         VoiceSource::Gemini => &["GEMINI_API_KEY"],
         VoiceSource::OpenAi => &["OPENAI_API_KEY"],
+        VoiceSource::OpenRouter => &["OPENROUTER_API_KEY"],
         VoiceSource::Qwen => &crate::brain::NEEDS,
     }
 }

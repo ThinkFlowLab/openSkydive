@@ -3,7 +3,7 @@ import { isRunning, type OverlayState } from "../core/overlayState";
 import type { VoiceProvider } from "../core/protocol";
 import { el, setAttr, setShown, setText } from "./dom";
 import { VOICE_UNAVAILABLE, type VoiceInfo } from "./voice";
-import { CLOUD_SOURCES, keptSource, reasonOf, VoiceChecklist, type CloudSource } from "./voiceChecklist";
+import { CLOUD_SOURCES, keptSource, reasonOf, VoiceChecklist, type CloudSource, type VoiceSource } from "./voiceChecklist";
 
 export const CLOUD_PRIVATE = "Cloud voice is off in Private mode";
 
@@ -61,8 +61,10 @@ export class VoiceDrawer {
   readonly node: HTMLElement;
   /** The cloud provider picked in the list; `null` is dictation. */
   private picked: CloudSource | null = null;
-  /** The person picked in the list, so the kept choice no longer decides what it shows. */
-  private touched = false;
+  /** How often the person picked in the list: an answer asked for before a pick does not undo it. */
+  private picks = 0;
+  /** The kept choice as last read or saved here. A different one was saved in setup, and the list changes to it. */
+  private saved: VoiceSource | null = null;
   private last: OverlayState | null = null;
   private readonly sources = new Map<CloudSource | null, HTMLButtonElement>();
   private readonly isPrivate = el("p", { "data-part": "voice-private" }, [CLOUD_PRIVATE]);
@@ -93,7 +95,7 @@ export class VoiceDrawer {
     const list = [this.source(null, "Dictation", ""), ...Object.values(CLOUD_SOURCES).map((source) => this.source(source, source.label, source.note))];
     this.consent.box.addEventListener("change", () => this.redraw());
     this.toggle.addEventListener("click", () => this.flip());
-    this.checklist = !voice.setup ? null : new VoiceChecklist(voice.setup, () => this.redraw());
+    this.checklist = !voice.setup ? null : new VoiceChecklist(voice.setup, () => this.redraw(), (source) => void (this.saved = source));
     if (this.checklist !== null) this.cloud.append(this.checklist.node);
     this.node = el("div", { class: "drawer voice", "data-part": "voice-drawer" }, [
       el("div", { class: "voice-sources", role: "group", "aria-label": "Voice source" }, list),
@@ -136,12 +138,19 @@ export class VoiceDrawer {
   /** Looks at the setup only for an open drawer: finding a key may ask the keychain. */
   private checkSetup(): void {
     this.checklist?.show(this.picked);
+    const picks = this.picks;
     void this.voice.setup?.chosen().then((kept) => {
-      if (this.touched || kept === "dictation" || this.picked === CLOUD_SOURCES[kept]) return;
-      if (this.last !== null && voiceActive(this.last)) return;
-      this.pick(CLOUD_SOURCES[kept]);
-      this.redraw();
+      if (this.picks === picks && kept !== this.saved && !(this.last !== null && voiceActive(this.last))) this.showSaved(kept);
     }, () => {}); // Unread, the list stays on dictation, where the person can pick.
+  }
+
+  private showSaved(kept: VoiceSource): void {
+    const pickedFirst = this.saved === null && this.picks > 0;
+    this.saved = kept;
+    const source = kept === "dictation" ? null : CLOUD_SOURCES[kept];
+    if (pickedFirst || this.picked === source) return;
+    this.pick(source);
+    this.redraw();
   }
 
   /** Remembers a pick. A provider whose key is not in use yet is kept by the checklist, once the person says so. */
@@ -150,7 +159,9 @@ export class VoiceDrawer {
     const kept = source === null ? "dictation" : keptSource(source);
     if (!setup || kept === null) return;
     if (source !== null && (await setup.key(kept)).state !== "ready") return;
-    if (this.picked === source) await setup.choose(kept);
+    if (this.picked !== source) return;
+    await setup.choose(kept);
+    this.saved = kept;
   }
 
   private choices(): Choice[] {
@@ -162,7 +173,7 @@ export class VoiceDrawer {
       el("span", {}, [label]), el("span", { class: "voice-source-note" }, [note]),
     ]);
     button.addEventListener("click", () => {
-      this.touched = true;
+      this.picks++;
       this.pick(source);
       this.redraw();
       void this.keep(source).catch((error: unknown) => setText(this.unsaved, `Your choice was not saved: ${reasonOf(error)}`));

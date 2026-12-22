@@ -340,8 +340,8 @@ Its harness is described in [Towards Hyper Agents for Long-Horizon Computer Use]
   in. With Ollama or LM Studio, model calls stay on your computer.
 - **Voice** is turned into text on your Mac on macOS. On Windows, the speech recognition may send your audio to
   Microsoft.
-- **Cloud voice** is off by default. It sends your speech to the provider you choose: Google, OpenAI or Alibaba
-  Cloud. Google also gets a task's result and its approval questions, to read them aloud, unless you mute it.
+- **Cloud voice** is off by default. It sends your speech to the provider you choose: Google, OpenAI,
+  OpenRouter (which passes it on to OpenAI) or Alibaba Cloud. Google also gets a task's result and its approval questions, to read them aloud, unless you mute it.
   Pictures of your screen go with it only if you turn that on. The GPT-Live preview, which you start from a
   checkout, sends the microphone's sound all the time it is connected.
 - **Other agents through MCP** are off by default. They get step titles, questions and results, which can name what

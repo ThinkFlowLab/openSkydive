@@ -44,6 +44,7 @@ fn only_the_picked_voices_variables_reach_the_bridge() {
     assert!(given(&picked(VoiceSource::Dictation)).is_empty());
     assert_eq!(given(&picked(VoiceSource::Gemini)), ["GEMINI_API_KEY"]);
     assert_eq!(given(&picked(VoiceSource::OpenAi)), ["OPENAI_API_KEY"]);
+    assert_eq!(given(&picked(VoiceSource::OpenRouter)), ["OPENROUTER_API_KEY"]);
     assert_eq!(given(&picked(VoiceSource::Qwen)), brain::NEEDS);
     assert!(given(&Settings { private_mode: true, ..picked(VoiceSource::Gemini) }).is_empty());
 }

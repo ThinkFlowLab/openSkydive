@@ -2082,7 +2082,7 @@ describe("cloud voice picture switches", () => {
   it("offers GPT-Live as a full voice ear next to the GPT-Live-1.2 preview, and names OpenAI as the destination", () => {
     show(state([{ type: "ui/open" }]));
     expect([...root.querySelectorAll("[data-source]")].map((s) => s.textContent)).toEqual([
-      "Dictation", "Gemini", "GPT Realtime", "QwenVoice only", "GPT-Live-1.2Preview",
+      "Dictation", "Gemini", "GPT Realtime", "OpenRouterGPT Realtime", "QwenVoice only", "GPT-Live-1.2Preview",
     ]);
     expect(source("local").getAttribute("aria-pressed")).toBe("true");
     provider("openai");
@@ -2093,6 +2093,20 @@ describe("cloud voice picture switches", () => {
     show(state([{ type: "ui/open" }, { type: "live_voice", voice_provider: "openai", on: true, connected: true, spent_usd: 0.0031, reason: "" }, { type: "voice_listening" }]));
     const note = root.querySelector("[data-part=cloud-note]") as HTMLElement;
     expect(note.textContent).toContain("Speech goes to OpenAI, billed to your OpenAI key");
+  });
+
+  it("names both companies that get the speech with OpenRouter, and whose key pays", () => {
+    show(state([{ type: "ui/open" }]));
+    provider("openrouter");
+    expect(panel().textContent).toContain("Speech goes to OpenRouter and OpenAI");
+    cloud().click();
+    expect(intents.at(-1)).toEqual({ type: "toggleLiveVoice", provider: "openrouter", screen: false, screenIdle: false });
+    show(state([{ type: "ui/open" }, { type: "live_voice", voice_provider: "openrouter", on: true, connected: true, spent_usd: 0, reason: "" }, { type: "voice_listening" }]));
+    expect(root.querySelector("[data-part=cloud-note]")?.textContent).toContain("Speech goes to OpenRouter and OpenAI, billed to your OpenRouter key, $0.00 so far.");
+    expect(root.querySelector("[data-part=cloud-note]")?.textContent).not.toContain("so far. ");
+    const on = { type: "live_voice", voice_provider: "openrouter", on: true, connected: true, spent_usd: 0 } as const;
+    show(state([{ type: "ui/open" }, { ...on, reason: "" }, { type: "voice_listening" }, { ...on, reason: "Slow network" }]));
+    expect(root.querySelector("[data-part=cloud-note]")?.textContent).toContain("so far. Slow network");
   });
 
   it("keeps GPT-Live off without explicit consent and describes what OpenAI receives and bills", () => {

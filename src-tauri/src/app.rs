@@ -924,21 +924,22 @@ async fn voice_models(app: AppHandle) -> Result<voice_setup::Models, String> {
         .map_err(|error| error.to_string())?
 }
 
-/// Fetches the missing speech models, telling every window how far it is. The bridge looks for them once, when it
-/// starts, so it starts again after.
+/// Fetches the missing speech models, telling every window how far it is, and `null` when it ends. The bridge looks for
+/// them once, when it starts, so it starts again after.
 #[tauri::command]
 async fn download_voice_models(app: AppHandle) -> Result<(), String> {
     static ONE_AT_A_TIME: tauri::async_runtime::Mutex<()> = tauri::async_runtime::Mutex::const_new(());
     let _busy = ONE_AT_A_TIME.try_lock().map_err(|_| "The speech models are already downloading.")?;
     let dir = bridge_dir(app.path().resource_dir().ok());
     let teller = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let ended = tauri::async_runtime::spawn_blocking(move || {
         voice_setup::download(&dir, |progress| {
             let _ = teller.emit("voice-models", progress);
         })
     })
-    .await
-    .map_err(|error| error.to_string())??;
+    .await;
+    let _ = app.emit("voice-models", ());
+    ended.map_err(|error| error.to_string())??;
     app.state::<Core>().agent.restart();
     start_bridge(&app);
     Ok(())

@@ -224,7 +224,7 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
 
 const voiceStep = (api: WelcomeApi): Step[] => (api.voice === null ? [] : ["voice"]);
 
-const VOICES: CloudSource[] = [CLOUD_SOURCES.gemini, CLOUD_SOURCES.openai, CLOUD_SOURCES.qwen];
+const VOICES: CloudSource[] = [CLOUD_SOURCES.gemini, CLOUD_SOURCES.openai, CLOUD_SOURCES.openrouter, CLOUD_SOURCES.qwen];
 
 function voiceOption(value: string, title: string, about: string): { box: HTMLInputElement; node: HTMLElement } {
   const box = el("input", { type: "radio", name: "voice", value });
@@ -240,7 +240,7 @@ function voicePage(api: VoiceSetupApi, platform: Platform, next: () => void): HT
   const goes = el("p", { class: "hint" });
   const error = el("p", { class: "alert", role: "alert" });
   const save = button("Save and continue", "primary", () => void keep());
-  const checklist = new VoiceChecklist(api, () => void (save.disabled = checklist.ready !== true));
+  const checklist = new VoiceChecklist(api, () => void (save.disabled = checklist.ready !== true), () => {});
   const details = el("div", { class: "voice-details" }, [list, goes, checklist.node]);
   const picked = (): CloudSource => VOICES.find(({ id }) => id === list.value) as CloudSource;
   function draw(): void {

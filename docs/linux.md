@@ -33,7 +33,7 @@ What differs on Linux:
 ## Cloud voice
 
 > **Experimental (preview).** [Cloud voice](live-voice.md), full-duplex voice you can talk over while a task runs,
-> works on Linux as on macOS and Windows: the same ears (Gemini, GPT Realtime, Qwen), the same two local speech
+> works on Linux as on macOS and Windows: the same ears (Gemini, GPT Realtime, OpenRouter, Qwen), the same two local speech
 > models and the same rules for pausing, changing and stopping a task. The Linux audio device is newer and has been
 > checked on a sound server without audio hardware only; see [what has been checked](#what-has-been-checked).
 
