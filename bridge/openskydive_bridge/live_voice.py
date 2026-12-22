@@ -107,6 +107,9 @@ REPLY_TIMEOUT_S = 8.0  # a held turn with no reply by then lets the hands go, an
 # here: on a slow line a 15 s sentence reached DashScope 2-8 s late (2026-12-21), and every reply then came within 1 s.
 # Until that word, the turn waits while the sentence is still on its way, but never longer than this in all.
 REPLY_CAP_S = 30.0
+# How long after the estimated end of the app's own audio speech may still be its echo: the estimate is from when the
+# audio arrived, and the speakers' buffer, a Bluetooth link and the speech detector's onset all come after it.
+ECHO_TAIL_S = 1.0
 SLOW_SEND_S = 2.0  # speech this far behind on its way to the model: the line is slow, and the bar says so
 SLOW_NETWORK = "Slow network: your words are still on their way."
 RECONNECT_MAX_S = 30.0  # a connection that keeps failing or dropping is retried at most this far apart
@@ -1113,7 +1116,7 @@ class LiveVoice:
         self._turn = turn = _Turn(self._turns, task_epoch=self._task_epoch, began=self._clock())
         # The app's own audio may come back through the microphone (laptop speakers, Windows test, 2026-12-22: "好。",
         # "体を"). Such a sentence may cut the playback, but it is no answer and no approval (the user's rule).
-        turn.over_playback = turn.began < self._overlap.until
+        turn.over_playback = self._overlap.until > 0 and turn.began < self._overlap.until + ECHO_TAIL_S
         last = self._last_end
         if last is not None and last[0] == turn.n - 1 and turn.began - last[1] <= JOIN_GAP_S:
             turn.after = last
@@ -1838,10 +1841,14 @@ class LiveVoice:
         else:
             vague, self._vague = self._vague, None
             answers = name in TAKES_TEXT and vague is not None and vague[:2] == (turn.n - 1, turn.task_epoch) and heard
-            if answers and (turn.over_playback or vd.syllables(heard) < 2):
-                # Said over the question, or too short to name a thing ("好", an echo): no answer. The question still
-                # waits for a whole sentence said after it (Windows test, 2026-12-22, finding 5).
-                self._vague = (turn.n, turn.task_epoch, vague[2])
+            if turn.over_playback or (answers and vd.syllables(heard) < 2):
+                # Said over the app's own audio (or within ECHO_TAIL_S of its end): it may cut it, but it starts no
+                # task and changes none (the user's decision, 2026-12-22); a running task stays held, and the bar
+                # and the ear's reply ask to say it again. Or too short to answer "which one?" ("好", an echo). A
+                # question still waits for a whole sentence said after it (Windows test, finding 5).
+                if answers:
+                    self._vague = (turn.n, turn.task_epoch, vague[2])
+                turn.keep_hold = True
                 note = SAY_AGAIN_ZH if _SYLLABLE.search(heard) else SAY_AGAIN
                 self._alert(note)
                 turn.intents.append(name)

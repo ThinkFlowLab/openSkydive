@@ -124,3 +124,11 @@ def test_an_exit_a_later_sentence_overtook_only_holds():
 def test_an_exit_is_the_whole_sentence():
     assert decide(said("stop", "不做了"), VOICE_PAUSED)[0] == EXIT
     assert decide(said("stop", "先别说不做了", evidence="不做了"), VOICE_PAUSED)[0] == PAUSE
+
+
+# Re-review B-1 (2026-12-22): within the app's own audio, a resume and an exit are no decision either; a pause is.
+def test_a_resume_or_an_exit_begun_over_the_apps_own_audio_decides_nothing():
+    over = State(running=True, voice_paused=True, over_playback=True)
+    assert decide(said("resume", "继续"), over)[0] == DEFAULT
+    assert decide(said("stop", "退出"), over)[0] == PAUSE
+    assert decide(said("pause", "停"), State(running=True, over_playback=True))[0] == PAUSE

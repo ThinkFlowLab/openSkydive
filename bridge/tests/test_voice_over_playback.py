@@ -71,3 +71,32 @@ async def test_a_yes_said_while_the_app_plays_audio_approves_nothing():
         assert app.session._open_question() is not None
     finally:
         await app.session.close()
+
+
+# Re-review B-1 (2026-12-22): the playback clock is estimated from when audio arrives; speakers, Bluetooth and the
+# speech detector put the echo's start after it. Speech just after it is still the app's own audio.
+@pytest.mark.parametrize("after", [0.01, 0.5, 0.9])
+async def test_speech_just_after_the_estimated_end_of_playback_is_still_over_it(after):
+    app = App()
+    try:
+        await asked_which(app)
+        await app.backend.says(LiveEvent("turn_done"))
+        app.live._overlap.until = app.live._clock() - after
+        await app.speak("好的")
+        await app.backend.says(ear("request", "好的"), LiveEvent("turn_done"))
+        assert not app.of("voice_request")
+    finally:
+        await app.session.close()
+
+
+async def test_a_yes_just_after_the_app_spoke_approves_nothing():
+    app = await asking()
+    try:
+        app.live._overlap.until = app.live._clock() - 0.5
+        await app.speak("好的")
+        await app.backend.says(LiveEvent("call", call_id="c1", name="intent",
+                                         args={"kind": "answer", "answer": "allow", "evidence": "好的"}),
+                               LiveEvent("turn_done"))
+        assert not app.of("voice_answer")
+    finally:
+        await app.session.close()

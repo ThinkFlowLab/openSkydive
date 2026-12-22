@@ -120,8 +120,12 @@ def decide(heard: Heard, state: State) -> tuple[str, str]:
             return NOTHING, NO_TASK
         was_paused = paused if state.paused_at_start is None else state.paused_at_start
         # Overtaken, it only holds: the newer sentence may take it back ("等等，别退出"; review S4).
-        return (EXIT, "") if paused and was_paused and meant and not state.overtaken else (PAUSE, "")
+        # Over the app's own audio it is no decision either (the user's rule, 2026-12-22): it holds.
+        return ((EXIT, "") if paused and was_paused and meant and not state.overtaken and not state.over_playback
+                else (PAUSE, ""))
     if kind in ("request", "change"):
+        if state.over_playback:  # over the app's own audio it only cuts it (the user's decision, 2026-12-22)
+            return (DEFAULT, OVER_PLAYBACK) if state.running else (NOTHING, OVER_PLAYBACK)
         if not proven:
             return (DEFAULT, NOT_GROUNDED) if state.running else (NOTHING, NOT_GROUNDED)
         if heard.needs_which:
@@ -138,6 +142,8 @@ def decide(heard: Heard, state: State) -> tuple[str, str]:
             return DEFAULT, NOT_GROUNDED
         return ANSWER, ""
     if kind == "resume":
+        if state.over_playback:  # no decision over the app's own audio: say it after it ends
+            return DEFAULT, OVER_PLAYBACK
         if state.other_paused:
             return DEFAULT, CANNOT_RESUME
         if state.voice_paused or state.hands_paused:

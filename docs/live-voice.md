@@ -390,8 +390,10 @@ desktop agent still uses its own model and sharing settings.
   was.
 - **Nothing said over the app's own voice answers or approves.** Speech that begins while the app is playing the voice
   model's audio may cut it, but it answers no question and no card: with laptop speakers the app can hear itself (a
-  Windows test, 2026-12-22: echo heard as "好。" joined a vague request and started it). Say the answer once it has
-  stopped. An answer to "which one?" also needs more than one syllable.
+  Windows test, 2026-12-22: echo heard as "好。" joined a vague request and started it). The same holds for 1 s after it seems to end
+  (speakers and Bluetooth play a little later than the app sends), and for everything else but a pause: said then, a
+  new task, a change, "继续" or an exit does nothing, the task stays paused, and the bar asks you to say it again
+  (the user's decision, 2026-12-22). A pause ("停") always pauses. Say the answer once it has stopped. An answer to "which one?" also needs more than one syllable.
 - **Words never meet silence.** With no task running, a sentence the voice model made no call for, or could not
   place, and did not answer aloud, gets "没听清，请再说一遍" (*Didn't catch that request: say it again*) on the bar.
 - **Qwen acts first and says no confirmation.** For anything that operates the computer it calls start_task, steer,
