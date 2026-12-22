@@ -16,6 +16,7 @@ from .driver_options import background_input
 from .id_ledger import RENUMBERED_SAID, STALE_IDS, IdLedger, plan_app
 from .model_config import (
     ANTHROPIC_CLIENT,
+    OPENROUTER_PROFILE,
     DROP_OUTDATED_THINKING,
     THINKING_BINDING_BETA,
     ModelSettings,
@@ -41,6 +42,12 @@ UNREADABLE = "Not run: the arguments were not one JSON object with a code string
 CHECK_FAILED = "Not run: openSkydive could not check this step. Write it another way, or finish."
 
 _LOG = logging.getLogger(__name__)
+
+
+def warms_cache(settings: ModelSettings) -> bool:
+    """Whether this model's requests carry prompt-cache marks (OpenRouter's cached makers, Anthropic's own API), so
+    that warming the cache (prompt_cache.py) has something to warm; elsewhere it would only cost a whole prompt."""
+    return settings.endpoint_profile == OPENROUTER_PROFILE or settings.client_provider == ANTHROPIC_CLIENT
 
 
 # Said with the read the bridge makes after a reset (``look_again``).
@@ -396,7 +403,8 @@ class RealAgent:
         )
         install_stream_retry(model)
         self._screenshots.install(model)
-        self._cache.install(model)
+        if warms_cache(settings):
+            self._cache.install(model)
         return model
 
 

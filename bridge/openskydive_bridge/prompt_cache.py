@@ -55,7 +55,8 @@ class CacheKeeper:
 
     def _seen(self, messages, kwargs) -> None:
         self._last = self._clock()
-        if messages and _role(messages[0]) == "system":
+        # A task's request: one with the tools (a compaction call has another system message and none).
+        if messages and _role(messages[0]) == "system" and kwargs.get("tools"):
             self._head = (messages[0], kwargs.get("tools"))
 
     def prime(self) -> asyncio.Task | None:

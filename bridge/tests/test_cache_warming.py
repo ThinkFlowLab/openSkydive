@@ -106,3 +106,25 @@ async def test_the_agent_warms_only_between_tasks():
     agent._runs = 1  # a task runs: its calls keep the cache warm
     agent.prime()
     assert agent._cache.asked == 1
+
+
+async def test_only_task_requests_are_remembered():
+    """A compaction call has another system message and no tools: warming it would warm the wrong head."""
+    clock = Clock()
+    keeper = CacheKeeper(clock=clock)
+    model, sent = model_and_requests(keeper)
+    await task_call(model)
+    await model.invoke([SystemMessage(content="Summarise."), UserMessage(content="history")])
+    clock.now += PRIME_AFTER_S + 1
+    await keeper.prime()
+    assert sent[-1]["messages"][0] == sent[0]["messages"][0]
+
+
+def test_the_cache_is_warmed_only_where_requests_carry_cache_marks():
+    from openskydive_bridge.real_agent import warms_cache
+
+    assert warms_cache(from_env({"OPENROUTER_API_KEY": "k", "OPENSKYDIVE_MODEL": "anthropic/claude-haiku-5.5"}))
+    assert not warms_cache(from_env({"OPENROUTER_API_KEY": "k", "OPENSKYDIVE_MODEL": "openai/gpt-5.5"}))
+    assert warms_cache(from_env({"ANTHROPIC_API_KEY": "k", "OPENSKYDIVE_PROVIDER": "anthropic",
+                                 "OPENSKYDIVE_MODEL": "claude-haiku-5-5"}))
+    assert not warms_cache(from_env({"OPENSKYDIVE_PROVIDER": "ollama", "OPENSKYDIVE_MODEL": "qwen3-vl"}))
