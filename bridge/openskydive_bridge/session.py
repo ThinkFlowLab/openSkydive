@@ -127,6 +127,7 @@ class Session:
         *,
         scope: Scope,
         foreground: Foreground | None = None,
+        front_title: Callable[[], str | None] | None = None,
         show: Shower | None = None,
         hands_timeout: float = HANDS_TIMEOUT,
         on_app_gone: Callable[[], None] = lambda: None,
@@ -152,6 +153,7 @@ class Session:
         self._screen = screen
         self._driving = driving
         self._foreground = foreground
+        self._front_title = front_title  # the front window's title, where ``foreground`` cannot name its app (Windows)
         self._show = show  # brings the app a task acts on forward in Act mode; None in the demo
         self._driver: Driver | None = None
         self._mode = DEFAULT_MODE
@@ -291,6 +293,13 @@ class Session:
         """Names the app in front to an agent that looks before it asks a model, when the task may see that app."""
         look_first = getattr(self._agent, "look_first", None)
         if look_first is None:
+            return
+        if self._foreground is None and self._front_title is not None:
+            try:
+                title = await asyncio.wait_for(asyncio.to_thread(self._front_title), FRONT_WITHIN_S)
+            except TimeoutError:
+                title = None
+            look_first(None, title)
             return
         try:
             app = await asyncio.wait_for(asyncio.to_thread(self._front_app), FRONT_WITHIN_S)

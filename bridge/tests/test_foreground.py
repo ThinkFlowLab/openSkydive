@@ -317,3 +317,55 @@ def test_name_and_bundle_path_are_read_from_the_macos_27_record(monkeypatch, nam
 @pytest.mark.skipif(foreground.sys.platform != "darwin", reason="Launch Services is macOS only")
 def test_the_real_front_app_is_read_on_this_mac():
     assert MacForeground().front() is not None
+
+
+class TitleUser32(User32):
+    def __init__(self, title, **options):
+        super().__init__(**options)
+        self.title = title
+
+    def GetWindowTextW(self, window, text, size):  # noqa: N802
+        text.value = self.title
+
+
+class Program:
+    """kernel32's calls that name a process's program file."""
+
+    def __init__(self, path):
+        self.path = path
+
+    def OpenProcess(self, access, inherit, pid):  # noqa: N802
+        return 1
+
+    def QueryFullProcessImageNameW(self, process, flags, path, size):  # noqa: N802
+        path.value = self.path
+        return True
+
+    def CloseHandle(self, process):  # noqa: N802
+        pass
+
+
+@pytest.mark.parametrize(("title", "path", "options", "expected"), [
+    ("Gmail - Google Chrome", "C:\\Chrome\\chrome.exe", {}, "Gmail - Google Chrome"),
+    ("openSkydive", "C:\\openSkydive\\openskydive.exe", {}, None),  # its own bar, as on macOS
+    ("", "C:\\x.exe", {}, None), ("A", "C:\\x.exe", {"window": 0}, None), ("A", "C:\\x.exe", {"fails": OSError(5)}, None)])
+def test_on_windows_the_front_window_is_read_by_its_title(title, path, options, expected):
+    from openskydive_bridge.foreground import WindowsFrontTitle
+
+    assert WindowsFrontTitle(TitleUser32(title, **options), Program(path))() == expected
+
+
+@pytest.mark.parametrize("missing", ["_user32", "_kernel32"])
+def test_no_title_is_read_where_a_windows_library_is_missing(monkeypatch, missing):
+    from openskydive_bridge import foreground
+
+    monkeypatch.setattr(foreground, "_user32", object)
+    monkeypatch.setattr(foreground, "_kernel32", object)
+    monkeypatch.setattr(foreground, missing, lambda: None)
+    assert foreground.front_title_reader("win32") is None
+
+
+def test_only_windows_reads_the_front_window_by_title():
+    from openskydive_bridge.foreground import front_title_reader
+
+    assert front_title_reader("darwin") is None and front_title_reader("linux") is None

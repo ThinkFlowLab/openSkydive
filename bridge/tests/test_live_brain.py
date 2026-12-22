@@ -171,6 +171,46 @@ def test_an_app_that_is_not_running_is_started_by_its_name():
     assert "open" in live_brain.NOT_RUNNING
 
 
+LOOK_4 = "app = computer.app(4)\napp.read(view=\"both\", full=True)"
+
+
+@pytest.mark.parametrize("window", [0, 1, 3])
+def test_a_look_at_a_window_number_no_result_gave_is_made_without_it(window):
+    # Windows, 2026-12-22: the model counted an app's windows itself, before any read of it. The driver refused all eight
+    # looks ("window reference is unknown or belongs to an expired session") and the task failed.
+    b = brain([[act(1, "look", app=4, window=window)]])
+    assert ask(b, [SYSTEM, {"role": "user", "content": "x"}]).calls[0]["args"]["code"] == LOOK_4
+
+
+def test_a_window_number_is_an_apps_own_and_ends_with_the_driver_session():
+    b = brain([[act(1, "look", app=4)], [act(2, "look", app=4, window=2)], [act(3, "look", app=5, window=2)],
+               [act(4, "look", app=4, window=2)], [act(5, "look", app=4)]])
+    history = [SYSTEM, {"role": "user", "content": "x"}]
+    ask(b, history)
+    history += result("c1", 'Window 2: "Inbox" (not expanded); window=2\nWindow 1: "Mail", App: "Mail"\nImage: Window 1')
+    assert "window=2, full=True" in ask(b, history).calls[0]["args"]["code"]
+    history += result("c2", 'Window 2: "Inbox", App: "Mail"\nImage: Window 2')
+    assert "window=" not in ask(b, history).calls[0]["args"]["code"]  # another app's number
+    history += result("c3", f'Window 5: "Notes", App: "Notes"\n{live_brain.RENUMBERED_SAID}')
+    calls = [ask(b, history).calls[0]]
+    while calls[-1]["id"].startswith("osk_"):  # the apps and a look, which the brain makes after a reset
+        history += result(calls[-1]["id"], "[app=4 'Mail' (running) · 1 window 'Mail']")
+        calls.append(ask(b, history).calls[0])
+    assert calls[-1]["args"]["code"] == LOOK_4  # the old session's number is gone, chosen or not
+
+
+def test_the_start_looks_at_the_front_window_by_its_title_where_its_app_has_no_name():
+    listing = ("[app=0 'openskydive' (running) · 7 windows 'openSkydive', 'openSkydive ring',\n"
+               " app=2 'Google Chrome' (running) · 1 window 'Gmail - Google Chrome',\n"
+               " app=5 'Microsoft Edge' (running) · 1 window 'New tab - Microsoft\\u200b Edge']")
+    for title, app in (("Gmail - Google Chrome", 2), ("New tab - Microsoft\u200b Edge", 5)):
+        b = brain([], start=True)
+        b.front_title = lambda title=title: title
+        history = [SYSTEM, {"role": "user", "content": "x"}]
+        history += result(ask(b, history).calls[0]["id"], listing)
+        assert ask(b, history).calls[0]["args"]["code"] == f"app = computer.app({app})\napp.read(view=\"both\", full=True)"
+
+
 def test_open_is_refused_for_an_app_already_running_with_a_window():
     # A second copy is what NOT_RUNNING guards against: naming a running app can start one (gnome-calculator).
     listing = ("[app=0 'portal' (running) · 0 windows,\n app=1 'gnome-calculator' (running) · 1 window 'Calculator',\n"

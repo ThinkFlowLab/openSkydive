@@ -9,7 +9,7 @@ from typing import Mapping
 from .agent_port import AgentPort
 from .driver import Desktop, Driving
 from .fake_agent import DEMO_SCRIPT, DemoDesktop, FakeAgent
-from .foreground import app_shower, desktop_foreground
+from .foreground import app_shower, desktop_foreground, front_title_reader
 from .hands_off import HandsOff, desktop_idle
 from .locate_model import preload_asked
 from .pointer import screen_size
@@ -232,6 +232,7 @@ async def _run(args, redactor: Redactor) -> None:
         driving=Driving(desktop, answer),
         scope=_scope(args),
         foreground=None if args.fake else desktop_foreground(),
+        front_title=None if args.fake else front_title_reader(),
         show=_show(args),
         on_app_gone=lambda: end_within(CLOSE_SECONDS),
         live_voice=live_voice,

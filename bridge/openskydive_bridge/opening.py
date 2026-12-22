@@ -96,13 +96,16 @@ class Opening:
             self._look.closed = True  # what was kept back stays so: the next run is another sentence's
         self.early = False  # this run started on a sentence's first words
         self.app: str | None = None  # in front as the run started, when it may see it
+        self.title: str | None = None  # the front window's title, where its app's name cannot be read
         self._due = False
         self._look = None
 
-    def look_first(self, app: str | None) -> None:
-        """The next run starts on a sentence's first words, with this app in front (None: none it may see)."""
+    def look_first(self, app: str | None, title: str | None = None) -> None:
+        """The next run starts on a sentence's first words, with this app in front (None: none it may see). ``title``: the
+        front window's, where the app's name cannot be read; it is only compared with the list of apps the run may see."""
         self.over()
         self.early, self.app, self._due = True, app, True
+        self.title = title
 
     def take(self) -> list[tuple[str, str, dict]]:
         """The calls to make before the first model call, once: each one's id, tool and arguments."""

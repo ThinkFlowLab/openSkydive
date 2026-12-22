@@ -550,8 +550,17 @@ _WINDOW = re.compile(r"^Window (\d+)(?=[:,]|$)", re.M)
 # driver-two-windows), so the first number in the text is not the picture's.
 _SHOWN = re.compile(r"^Image: [Ww]indows? (\d+)", re.M)
 _NOT_SHOWN = re.compile(r'^Window (\d+): ("(?:[^"\\]|\\.)*") \([^\n]*(?:not expanded|outside read scope)\)', re.M)
+# Every window number a result gives, however it words it ("Window 1: ...", "window=1", "Image: windows 0, 2").
+_ANY_WINDOW = re.compile(r"\b[Ww]indows?(?: |=)(\d+(?:, \d+)*)")
 OTHER_WINDOWS = ("This is window {shown} of the app. Its other windows: {others}. To work in one of them, call look with its "
                  "window number: a click in this picture cannot reach it.")
+
+
+def _titled(listing: str, title: str | None) -> list[int]:
+    """The running apps with a window of this title, as the list writes it: an invisible character as its code."""
+    if title is None:
+        return []
+    return [int(n) for n, _, titles in _RUNNING_LINE.findall(listing) if repr(title)[1:-1] in re.findall(r"'([^'\n]*)'", titles)]
 
 
 def _shown_window(text: str) -> int | None:
@@ -1191,6 +1200,7 @@ class LiveBrain:
         self._unlisted = False  # a scope refused the list of apps: they are named, not numbered by the driver
         self._shared: list[str] = []  # the apps named so far; an app's number is its place here, from 1
         self.front: Callable[[], str | None] = lambda: None  # the app in front as the task starts, if it may be seen
+        self.front_title: Callable[[], str | None] = lambda: None  # its window's title, where only that can be read
         self._waits: dict[str, float] = {}  # call id -> seconds the brain waits before it hands the call out
         self._signature: tuple | None = None
         self._sent: list[str] = []
@@ -1202,6 +1212,7 @@ class LiveBrain:
         self._chinese = False  # whether the request is in Chinese: the brain's own titles follow it
         self._windows: dict[int, int] = {}  # app number -> the window number its latest read named
         self._chosen: dict[int | None, int] = {}  # app number -> the window the model asked to look at
+        self._numbers: dict[int, set[int]] = {}  # app number -> the window numbers its results gave in this driver session
         self._acting: dict[str, int] = {}  # call id -> the app it acts on
         self._pictures = 0
         self._shown = 0
@@ -1479,8 +1490,8 @@ class LiveBrain:
 
     def _forget_renumbered(self, texts: Iterable[str]) -> None:
         if any(RENUMBERED_SAID in text for text in texts):
-            self._trees.clear()
-            self._newest.clear()
+            for kept in (self._trees, self._newest, self._windows, self._chosen, self._numbers):
+                kept.clear()
 
     def _look_redrawn(self, app: int, last: str, said: str) -> dict:
         """The app drew a control anew: the calls planned with its old number are dropped, and the app is looked at."""
@@ -1605,6 +1616,7 @@ class LiveBrain:
                 self._shared.append(front)
             return self._shared.index(front) + 1
         named = [int(n) for n, name, _ in _RUNNING_LINE.findall(listing) if name == front]
+        named = named or _titled(listing, self.front_title())
         windowed = named or sorted({int(n) for n, _, w in _APP_LINE.findall(listing) if int(w) > 0})
         return windowed[0] if len(windowed) == 1 else None
 
@@ -1932,9 +1944,13 @@ class LiveBrain:
         return next((given for given in titled if given != args), args)
 
     def _look_args(self, app: int | None, args: dict) -> dict:
-        """A look's arguments, at the window the model chose in this app before when it names none."""
+        """A look's arguments, at the window the model chose in this app before when it names none.
+
+        The driver knows a window's number only once a read of the app gave it, and numbers windows across all apps. A
+        number that no result of this app gave is the model's guess: the look is made without it, and its result names
+        the app's windows (seen on Windows: eight such looks in a row were refused, and the task failed)."""
         window = args.get("window")
-        if isinstance(window, int) and not isinstance(window, bool) and window >= 0:
+        if isinstance(window, int) and not isinstance(window, bool) and window in self._numbers.get(app, ()):
             self._chosen[app] = window
         return {**args, "window": self._chosen.get(app)}
 
@@ -2305,6 +2321,9 @@ class LiveBrain:
         if app is None:
             return
         failed, shown = text.lstrip().startswith("ComputerUseError"), _shown_window(text)
+        if not failed:
+            self._numbers.setdefault(app, set()).update(
+                int(n) for found in _ANY_WINDOW.findall(text) for n in found.split(", "))
         if failed and name == "look":
             self._chosen.pop(app, None)  # it may have closed
         elif shown is not None and not failed:

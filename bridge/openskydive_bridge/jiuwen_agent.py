@@ -129,10 +129,10 @@ class JiuwenAgent(RealAgent):
         self._speech = SpokenSoFar(words) if self._early_start and words is not None else None
         self._opening.over()  # one that never ran must not open this run
 
-    def look_first(self, app: str | None) -> None:
+    def look_first(self, app: str | None, title: str | None = None) -> None:
         """The next run, which ``expect_more`` announced, reads this app and hears more words before it asks a model."""
         if self._early_start:
-            self._opening.look_first(app)
+            self._opening.look_first(app, title)
 
     def hear(self, words: str) -> None:
         if self._speech is not None:
@@ -284,6 +284,7 @@ class JiuwenAgent(RealAgent):
             brain.mark = lambda event, **fields: self._run_log.mark(event, **fields)  # this run's log, when it runs
             self._model_run_over = brain.run_over
             brain.front = lambda: self._opening.app  # it hands its first reads out itself, with its numbers for the apps
+            brain.front_title = lambda: self._opening.title
         elif self._early_start:
             assert settings is not None  # only a live brain has none
             client = OpeningClient(model._client, self._opening, self.speech,

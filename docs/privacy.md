@@ -28,8 +28,8 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   the companies to try first (PrimeIntellect, Inworld, DeepInfra). `OPENSKYDIVE_HOSTS` names others, or `default` none.
 - **Early start** (on by default with Cloud voice; `OPENSKYDIVE_EARLY_START=0` turns it off) sends your task model the words
   of a sentence while you still say it, from its first three words on, when no task runs. This includes words meant for
-  somebody else in the room: whether they were a request is decided only at the end of the sentence. On macOS the bridge
-  also reads the window in front at once and names that app to the model. The window's text goes to the model only after
+  somebody else in the room: whether they were a request is decided only at the end of the sentence. On macOS, and on
+  Windows with a realtime task model, the bridge also reads the window in front at once and names that app to the model. The window's text goes to the model only after
   the sentence proved to be a request. The model can ask to read an app before then, as in any task. When the
   sentence is over while the model still answers, it is asked again at once with the whole sentence. After a click that
   changed nothing, a "done" is asked about once more. With OpenRouter, an answer that takes over three seconds is asked for
