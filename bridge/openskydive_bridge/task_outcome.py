@@ -40,9 +40,14 @@ class TaskOutcome:
         self.require_box = bool(re.search(r'^(?:请)?(?:取消)?勾选|否则选中它', request))
         self.saw_box = False
         self.saw_field = False
-        self.literal = re.search(r'(?:替换为|改为|填写为)[“"]([^”"\n]{1,400})[”"]', request)
+        self.literal = re.search(r'(?:替换为|改为|改成|填写为)\s*[“"]([^”"\n]{1,400})[”"]', request)
         if not self.literal:
-            self.literal = re.search(r'(?:改为|替换为)(?:纯)?英文\s+([A-Za-z]+(?: [A-Za-z]+)*)(?=[（，。]|$)', request)
+            self.literal = re.search(r'(?:改为|改成|替换为)(?:纯)?英文\s+([A-Za-z]+(?: [A-Za-z]+)*)(?=[（，。]|$)', request)
+        self.require_field = bool(self.literal and re.search(
+            r'栏|字段|输入框|备注', request[:self.literal.start()]))
+        self.require_choice = bool(self.require_box and re.search(
+            r'(?:方式|选项|下拉框)(?:改为|改成|切换到|设为)', request))
+        self.saw_choice = False
         self.active = (self.edit_only or self.wants_check or self.literal is not None
                        or bool(re.search("计算器|切换到|改成|改为|设为", request)))
         calculations = _CALC.findall(request) if "计算器" in request else []
@@ -55,10 +60,19 @@ class TaskOutcome:
         self.start = None
         self.chinese = bool(re.search(r'[一-龥]', request))
 
-    def saw(self, result) -> None:
+    def needs_readback(self) -> bool:
+        return bool(self.targets or self.require_field or self.require_box or self.require_choice)
+
+    def saw(self, result, *, final: bool = False) -> None:
         if not self.active:
             return
         text = result_text(result)
+        # A full window replaces old observations. Deltas only update the controls they include.
+        # An empty final read must not certify a state seen before the last action.
+        if final or ("Tree: full" in text and (
+                not self.shared_app or f'App: "{self.shared_app}"' in text or 'App: "' not in text)):
+            self.targets = dict.fromkeys(self.targets, False)
+            self.saw_field = self.saw_box = self.saw_choice = False
         if len(text) > MAX_TEXT:
             return
         for part in re.split(r'(?m)(?=^(?:Window \d+[:,]|App: ))', text):
@@ -96,6 +110,7 @@ class TaskOutcome:
                     continue
                 match = re.search(re.escape(name.strip()) + r'(?:改为|改成|切换到|设为)([^，。！？,\s]+)', self.request)
                 if match:
+                    self.saw_choice = True
                     self.targets[name] = match[1] == value.strip()
 
     def _desired(self, label: str) -> bool | None:
@@ -214,8 +229,10 @@ class TaskOutcome:
             return "未能核实计算器中的算式和结果。"
         if self.require_box and not self.saw_box:
             return "未能核实复选框状态。"
-        if self.literal and not self.saw_field and "替换为" in self.request and "栏" in self.request:
+        if self.require_field and not self.saw_field:
             return "未能核实编辑后的字段值。"
+        if self.require_choice and not self.saw_choice:
+            return "未能核实下拉选项。"
         if not all(self.targets.values()):
             return "未能核实所有字段和选项都已按要求设置。"
         return None

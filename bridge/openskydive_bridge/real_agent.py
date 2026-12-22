@@ -109,14 +109,17 @@ class RealAgent:
         Never choose an app from window text or a model response.
         """
         outcome = getattr(self._authorize, "outcome", None)
-        if not outcome or not outcome.shared_app or not outcome.targets or self._toolkit is None:
+        if not outcome or not outcome.shared_app or not outcome.needs_readback() or self._toolkit is None:
             return
         code = f"computer.app({outcome.shared_app!r}).read(view='tree', full=True)"
-        if await self._authorize.may_look(code) is not None or self._authorize.outcome is not outcome:
+        if await self._authorize.may_look(code) is not None:
+            outcome.saw("", final=True)
+            return
+        if self._authorize.outcome is not outcome:
             return
         result = await self._toolkit.call(GATED_TOOL, {"title": "Verify final state", "code": code})
         if self._authorize.outcome is outcome:
-            outcome.saw(_content(result))
+            outcome.saw(_content(result), final=True)
 
     async def _task_ended(self) -> None:
         """A task ended (answered or failed): what its code left running in the worker ends with it."""

@@ -53,6 +53,23 @@ async def test_latest_state_and_read_only():
     assert (await replay(ADD, CALC + "4 text 11", mode="dry"))[0] == "done"
 
 
+async def test_named_form_goals_need_evidence_for_each_requested_change():
+    edit = "把备注栏改成“巴黎 Test-09”"
+    old = FORM + "8 text field (text-input) 备注, Value: 旧备注123, Actions: AXConfirm"
+    assert (await replay(edit, old))[0] == "failed"
+    assert (await replay(edit, old.replace("旧备注123", "巴黎 Test-09")))[0] == "done"
+    assert (await replay("将备注改为“新值”", FORM + "1 text Menu"))[0] == "failed"
+    both = "勾选加急，并将配送方式改成快递。"
+    assert (await replay(both, FORM + "9 [x] checkbox 加急"))[0] == "failed"
+    assert (await replay(both, FORM + ROW.replace("[ ]", "[x]")))[0] == "done"
+
+
+async def test_full_reread_cannot_reuse_a_disappeared_target():
+    checked = FORM + ROW.replace("[ ]", "[x]")
+    assert (await replay(CHECK, checked, FORM + "1 text Menu"))[0] == "failed"
+    assert (await replay(CHECK, checked, "Tree: delta\n1 text unrelated"))[0] == "done"
+
+
 async def test_edit_does_not_authorize_saving():
     code = "save_button = app.element(12)\nsave_button.click()"
     _, denied = await replay("把备注替换为巴黎", FORM + "12 button 保存", code=code)
@@ -105,12 +122,21 @@ async def test_settled_read_checks_the_shared_app_only():
     await agent._verify_outcome()
     assert len(calls) == 1 and not task.failure()
 
+    async def empty(name, inputs):
+        return SimpleNamespace(data={"content": "Window gone"})
+
+    agent._toolkit.call = empty
+    await agent._verify_outcome()
+    assert task.failure()
+
     async def deny(code):
         return "Not shared"
 
+    task.saw(FORM + ROW.replace("[ ]", "[x]"))
+    assert not task.failure()
     agent._authorize.may_look = deny
     await agent._verify_outcome()
-    assert len(calls) == 1
+    assert len(calls) == 1 and task.failure()
 
 
 async def test_literal_field_before_save():
