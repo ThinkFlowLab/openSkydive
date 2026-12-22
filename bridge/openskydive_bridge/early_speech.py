@@ -111,7 +111,7 @@ class SpokenSoFar:
         self.open = True
         self._told = _plain(words)
         self._heard_at = time.monotonic()
-        self._changed = asyncio.Event()
+        self._changed, self._over = asyncio.Event(), asyncio.Event()
         self._listeners = 0
         self._first = True  # nobody has listened yet: a pause after the first words alone is worth a decision too
 
@@ -124,7 +124,13 @@ class SpokenSoFar:
         """The whole sentence; whether a listener takes it. If none does, the caller has to pass it on."""
         self.words, self.open = words, False
         self._changed.set()
+        self._over.set()
         return self._listeners > 0
+
+    async def over(self) -> str:
+        """The whole sentence, once the person has finished it."""
+        await self._over.wait()
+        return self.words
 
     def only_adds(self, words: str) -> bool:
         """Whether the whole sentence takes back nothing the agent was told of it."""

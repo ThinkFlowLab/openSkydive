@@ -81,6 +81,7 @@ LISTEN = "listen"  # the agent's own tool (jiuwen_tools.ListenTool), offered to 
 STEERING = "[STEERING] "
 STEPS, PRESS = "steps", "press"
 STEPS_MOST = 40
+WATCH = "watch_and_click"
 STEP_ACTIONS = ("click", "type", "key", "drag", "scroll")
 RESULT_KEEP = 12000  # characters of one result's text the model is given; the rest is cut with a note
 
@@ -226,6 +227,9 @@ ENDS = ("Not finished yet, one question first: is the task about a list or a pag
 # A final answer that itself says the result is off: sent back once, to be fixed before the task ends.
 ADMITS = re.compile(r"\b(?:but|however|instead|wrong|incorrect|mistake|error|failed|unable|could not|cannot)\b|"
                     r"但|却|错|未能|无法|不正确", re.I)
+MISSED = ("Not finished: your last click changed nothing in the picture, so what it was for is not done. Look at the app, do it "
+          "again with an element number, and finish only when the picture shows it. If the task was done before that click, "
+          "call finish again.")
 OFF = ("Not finished: your answer says the result is not what the task asked. Fix it now (clear or undo, then do the "
        "wrong or missing steps again) and finish with what the last picture then shows. If it cannot be done, call "
        "finish again and say why.")
@@ -275,7 +279,9 @@ AFTER_CHANGE = ("Not run: it came after an action that changes what the picture 
 FINISH_LATER = "Not run: finish after you have seen the picture your actions return."
 FUSED_FAILED = "Stopped: see the result of the last action of this group, and check the picture before redoing any."
 GROUP_DONE = "Done; the picture after the last action of this reply shows the result."
-GIVEN = {"apps": "The running apps (listed for you):",
+GIVEN = {"click": "That control's number was gone, so nothing was clicked. It was found again by its name and clicked once "
+                  "(done for you):",
+         "apps": "The running apps (listed for you):",
          "look": "A look at app {app} (read for you), its picture below:",
          "listen": "What the person has said by now (heard for you):"}
 # Actions in one computer_use call at most: the driver stops a call after 15 s and resets its worker, and a touch of
@@ -292,6 +298,7 @@ RESET_DROPPED = ("Not run: the driver was reset after this action was planned (a
                  "whole look follows; decide from it.")
 REACT_MOST = 2  # relooks in a row the brain makes for a reset, before an action of the model's goes through
 # A page that draws a control anew (a list after each tick) retires the number it had, and the driver refuses that number.
+_SENT = re.compile(r"^Action \[dispatched\]", re.M)
 _RETIRED = re.compile(r"^ComputerUseError: [^\n]*(?:element reference expired|the original reference was retired|"
                       r"element reference was not observed)", re.M)
 REDRAWN = ("The app drew that control anew, so its number is gone. This look is new: find the control in it, check what is "
@@ -1119,6 +1126,22 @@ def _closed(error: BaseException) -> bool:
     return any(k.__name__.startswith("ConnectionClosed") for k in type(error).__mro__)
 
 
+NO_REGION = "Not run: region takes [x0, y0, x1, y1], each from 0 to 1000, in the latest picture of the app."
+WATCH_FIRST = "Not run: watch_and_click runs on its own. Look at the app once it has ended, then decide."
+
+
+def _watch_tool(offered: dict) -> dict:
+    """The agent's watch_and_click as this brain's model is given it: apps by number, places on the 0-1000 grid."""
+    asked = offered.get("parameters") or {}
+    fields = {**(asked.get("properties") or {}), "app": _APP}
+    if "region" in fields:
+        fields["region"] = {**fields["region"], "description": (
+            "Only for a target with no text that shows somewhere new each time (a game's lit cell): [x0, y0, x1, y1] on the "
+            "0-1000 grid of the latest picture, the whole part where it can show, edges included.")}
+    return {"name": WATCH, "description": f"{offered.get('description', '')} Look at the app when it has ended.",
+            "parameters": {"type": "object", "properties": fields, "required": ["app", "target"]}}
+
+
 class LiveBrain:
     """One realtime connection used as the agent's model; ``ask`` is a chat-completions call's equivalent."""
 
@@ -1131,6 +1154,8 @@ class LiveBrain:
         self._clock = clock
         self._wire: BrainWire | None = None
         self._listens: tuple[dict, ...] = ()  # the agent's listen tool, when it offers one
+        self._watches: tuple[dict, ...] = ()  # its watch_and_click, likewise, with this brain's numbers and grid
+        self._acted_on: set[int] = set()  # apps whose latest group clicked, not answered with a picture yet
         self._unlisted = False  # a scope refused the list of apps: they are named, not numbered by the driver
         self._shared: list[str] = []  # the apps named so far; an app's number is its place here, from 1
         self.front: Callable[[], str | None] = lambda: None  # the app in front as the task starts, if it may be seen
@@ -1172,6 +1197,8 @@ class LiveBrain:
         self._opening: asyncio.Task | None = None  # the connection opening while the first reads run
         self._scrolled_any = False  # a scroll in this task whose end no unmoved picture has shown yet
         self._ever_scrolled = False
+        self._missed = False  # the latest click left the picture as it was
+        self._again: dict | None = None  # a click whose control was drawn anew, to be made once more by its name
         self._picked = 0  # clicks run so far (rows picked in a list, among others)
         self._bulk_warned = False
         self._failed: dict[str, str] = {}  # an action that failed (as the model wrote it) -> its error, until a picture
@@ -1214,7 +1241,7 @@ class LiveBrain:
         await self.close()
         wire = self._wire_factory()
         started = self._clock()
-        await wire.open(BRAIN_PROMPT + (EARLY_PROMPT if self._listens else ""), BRAIN_TOOLS + self._listens)
+        await wire.open(BRAIN_PROMPT + (EARLY_PROMPT if self._listens else ""), BRAIN_TOOLS + self._listens + self._watches)
         self._wire, self._signature, self.model = wire, signature, wire.model
         self._sent, self._pending, self._said, self._clean, self._context, self._pictures = [], {}, [], True, 0, 0
         self._note({"opened_ms": int((self._clock() - started) * 1000)})
@@ -1244,6 +1271,10 @@ class LiveBrain:
         if whole and size and app is not None:
             self._sizes[app] = size
             seen = hashlib.sha256(b64.encode()).hexdigest()
+            if app in self._clicked or app in self._acted_on:
+                # A click by number reaches its control even where the picture does not show it.
+                self._missed = app in self._clicked and self._looks.get(app) == seen
+                self._acted_on.discard(app)
             sequence = self._sequence.pop(app, None)
             again = sequence is not None and seen in self._outcomes.get(sequence, set())
             if sequence is not None:
@@ -1305,6 +1336,7 @@ class LiveBrain:
         rest = _task_messages(messages)
         self._request = _all_said(messages)
         self._listens = tuple(fn for fn in declared(tools) if fn["name"] == LISTEN)
+        self._watches = tuple(_watch_tool(fn) for fn in declared(tools) if fn["name"] == WATCH)
         request = next((m for m in rest if m.get("role") == "user" and not _picture_message(m)), None)
         if request is not None:
             self._chinese = bool(_CJK.search(text_of(parts_of(request.get("content")))))
@@ -1393,11 +1425,41 @@ class LiveBrain:
         if redrawn and app is not None:
             for call in self._queue:
                 self._unrun.update(dict.fromkeys(self._members.get(call["id"], [call["id"]]), DROPPED))
+            self._again = self._retired_click(last, said)
             look = self._own_call("look", {"app": app})
             self._redrawn.add(look["id"])
             self._queue, self._handed = [], look["id"]
             return look
         return self._after_reset(app)
+
+    def _retired_click(self, last: str, said: str) -> dict | None:
+        """The click that found its element's number gone, by the element's name: the ones sent before it in the same call
+        are counted off. None when it was no click by number, has no name, or is one the gate asks about."""
+        members, sent = self._members.get(last, [last]), len(_SENT.findall(said))
+        if sent >= len(members) or self._names.get(members[sent]) != "click":
+            return None
+        args = self._args.get(members[sent], {})
+        number, app = args.get("element"), args.get("app")
+        if not isinstance(number, int) or self._asks({"name": "click", "args": args}):
+            return None
+        label = next((name for n, name in _CONTROL_LINE.findall(self._trees.get(app, "")) if int(n) == number), "").strip()
+        return {**args, "name": label} if label else None
+
+    def _click_again(self, last: dict | None) -> dict | None:
+        """That click once more, when the look made since shows one control of its name."""
+        again, self._again = self._again, None
+        if again is None or last is None or last.get("tool_call_id") not in self._redrawn:
+            return None
+        app, tree = self._app_of({"args": again}), text_of(parts_of(last.get("content")))
+        found = [n for n, name in _CONTROL_LINE.findall(tree) if name.strip() == again["name"]]
+        if app is None or len(found) != 1 or not _TREE_WHOLE.search(tree):
+            return None
+        self._labels.saw(tree)
+        args = {"app": app, "title": again.get("title"), "element": int(found[0])}
+        if self._asks({"name": "click", "args": args}):
+            return None
+        self._acted_on.add(app)
+        return self._own_call("click", args)
 
     def _after_reset(self, app: int | None) -> dict | None:
         """The driver session changed: no call of the reply planned before it runs (their numbers name other elements
@@ -1435,6 +1497,9 @@ class LiveBrain:
                 self._unrun[call["id"]] = DROPPED
             self._queue, self._handed = [], None
             return None
+        if (again := None if steered else self._click_again(last)) is not None:
+            self._handed = again["id"]
+            return again
         if not self._start:
             return None
         another = prints[:len(self._sent)] != self._sent  # another task than the one asked about last
@@ -1491,7 +1556,7 @@ class LiveBrain:
             self._acting[call_id] = args["app"]
             self._app_now = args["app"]
         return self._plainly({"id": call_id, "name": COMPUTER_USE,
-                              "args": in_language(translate(name, args, None), self._chinese)})
+                              "args": in_language(translate(name, args, None, window=self._windows.get(args.get("app"), 0)), self._chinese)})
 
     async def _open_with(self, signature: tuple, users: list[dict], prints: list[str]) -> None:
         self._clean = False
@@ -1525,12 +1590,18 @@ class LiveBrain:
                     await self._wire.output(c["id"], "Not run.")
                 self._pending[finish[0]["id"]] = FINISH
                 return Reply(text=str(finish[0]["args"].get("answer") or reply.text).strip(), usd=reply.usd)
+            if acting and acting[0]["name"] == WATCH:
+                try:
+                    return Reply(calls=[self._watch(acting[0], [*acting[1:], *finish, *([listen] if listen else [])])], usd=reply.usd)
+                except Refused as why:
+                    reply = await self._sent_back(reply, acting[0], str(why))
+                    continue
             # A group: the actions in order, up to the first that may change the picture; finish waits for it.
             # A step the gate may ask about runs on its own, aimed at the newest picture: first in a group, or not yet.
             group: list[dict] = []
             held: dict | None = None
             for c in acting:
-                asks = self._asks(c)
+                asks = self._asks(c) or c["name"] == WATCH
                 if group and asks:
                     held = c
                     break
@@ -1607,6 +1678,7 @@ class LiveBrain:
                             self._scrolled_any = self._ever_scrolled = True
                         elif c["name"] == "click":
                             self._picked += 1
+                            self._acted_on.add(app)
                             at = c["args"].get("at")
                             if at is not None and not isinstance(c["args"].get("element"), int):
                                 if app not in self._clicked:
@@ -1650,6 +1722,7 @@ class LiveBrain:
             return None
         reasons = ((ENDS, self._scrolled_any),  # no picture has shown the list's end yet
                    (OFF, ADMITS.search(answer)),
+                   (MISSED, self._missed),
                    (CHECK, self._check and not self._objected))
         for why, applies in reasons:
             if applies and why not in self._objected:
@@ -1695,6 +1768,24 @@ class LiveBrain:
         self._pending[listen["id"]] = self._names[listen["id"]] = LISTEN
         self._args[listen["id"]] = {}
         return [{"id": listen["id"], "name": LISTEN, "args": {}}]
+
+    def _watch(self, call: dict, others: list[dict]) -> dict:
+        """The agent's own watch_and_click for the model's: the app by its name, the region in the picture's pixels."""
+        app = self._app_of(call)
+        name = self._shared_name(app) if self._unlisted else self._running.get(app, (None,))[0]
+        if name is None:
+            raise Refused(NOT_RUNNING.format(app=app))
+        args = {**call["args"], "app": name}
+        if (region := args.get("region")) is not None:
+            if not isinstance(region, list) or len(region) != 4:
+                raise Refused(NO_REGION)
+            args["region"] = [*_pixel(region[:2], self._sizes.get(app)), *_pixel(region[2:], self._sizes.get(app))]
+        for other in others:
+            self._hold(other, WATCH_FIRST)
+        self._pending[call["id"]] = self._names[call["id"]] = WATCH
+        self._args[call["id"]], self._acting[call["id"]], self._app_now = call["args"], app, app
+        self._queue, self._handed = [], call["id"]
+        return {"id": call["id"], "name": WATCH, "args": args}
 
     def _hold(self, call: dict, why: str) -> None:
         """A call of the model's that is not run: it is told why when it is next asked."""

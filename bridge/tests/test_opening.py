@@ -374,3 +374,110 @@ def test_a_click_goes_to_the_control_its_title_names(args, element):
     from openskydive_bridge.live_brain import _as_titled
 
     assert _as_titled(args, INBOX).get("element") == element
+
+
+# ---- a click that changed nothing, a control drawn anew, watch_and_click in one session ------------------------------
+def test_done_right_after_a_click_that_changed_nothing_is_sent_back_once():
+    from openskydive_bridge.live_brain import MISSED
+
+    same = png(100, 100)
+    b = gemini([[act(1, "look", app=1)], [act(2, "click", app=1, title="Tap here", at=[500, 500])],
+                [act(3, "finish", answer="Archived")], [act(4, "finish", answer="It was done before")]])
+    history = [SYSTEM, {"role": "user", "content": preamble_act() + "Archive it"}]
+    history += result(hear(b, history).calls[0]["id"], "Tree: full\n1 button Other", same)
+    history += result(hear(b, history).calls[0]["id"], "Action [dispatched]: #1 Window 0 / click.\nTree: unchanged", same)
+    assert hear(b, history).text == "It was done before"
+    assert ("output", "c3", MISSED) in sent()
+
+
+def test_a_box_drawn_anew_is_found_by_its_name_and_ticked_once_with_no_model_call():
+    rows = "Tree: full\n{} [ ] Tick box Select Garden Notes, Minimum: 0\n{} [ ] Tick box Select City News, Minimum: 0"
+    b = gemini([[act(1, "steps", app=1, actions=[{"do": "click", "element": n, "title": "Tick"} for n in (5, 6)])],
+                [act(2, "finish", answer="Ticked")]])
+    b._keep_tree(1, rows.format(5, 6))
+    history = [SYSTEM, {"role": "user", "content": preamble_act() + "Tick both"}]
+    first = hear(b, history).calls[0]
+    history += result(first["id"], "Action [dispatched]: #1 Window 0 / Element 5 / click.\n"
+                                   "ComputerUseError: click: the original reference was retired")
+    look = hear(b, history).calls[0]
+    history += result(look["id"], rows.format(15, 16))
+    again = hear(b, history).calls[0]
+    assert "element(16).click()" in again["args"]["code"] and "element(15)" not in again["args"]["code"] and b.calls == 1
+
+
+WATCH_TOOL = {"name": "watch_and_click", "description": "Click again and again.", "parameters": {"type": "object", "properties": {
+    "app": {"type": "string"}, "target": {"type": "string"}, "region": {"type": "array"}}, "required": ["app", "target"]}}
+
+
+def test_one_session_is_given_watch_and_click_and_hands_it_on_with_the_name_and_pixels():
+    import asyncio as aio
+
+    b = gemini([[act(1, "look", app=2)], [act(2, "watch_and_click", app=2, target="the lit cell", region=[0, 100, 1000, 900])],
+                [act(3, "finish", answer="Played")]])
+    b._running = {2: ("Grid Game", [])}
+    tools = [{"type": "function", "function": {"name": "computer_use", "parameters": {}}},
+             {"type": "function", "function": WATCH_TOOL}]
+    history = [SYSTEM, {"role": "user", "content": preamble_act() + "Play"}]
+    history += result(aio.run(b.ask(history, tools)).calls[0]["id"], "Tree: full\n0 window Grid Game", png(1001, 501))
+    call = aio.run(b.ask(history, tools)).calls[0]
+    assert call["name"] == "watch_and_click"
+    assert call["args"] == {"app": "Grid Game", "target": "the lit cell", "region": [0, 50, 1000, 450]}
+    given = next(t for t in FakeWire.opened[-1].tools if t["name"] == "watch_and_click")
+    assert given["parameters"]["properties"]["app"]["type"] == "integer" and "0-1000" in str(given["parameters"])
+
+
+async def test_the_whole_sentence_is_asked_with_while_an_answer_that_only_listens_is_still_coming():
+    from openjiuwen.core.foundation.llm.schema.message import AssistantMessage, ToolMessage, UserMessage
+
+    from openskydive_bridge.early_speech import FINISHED, SpokenSoFar
+    from openskydive_bridge.opening import Opening, OpeningClient, _listened
+
+    speech, slow, asked = SpokenSoFar("OPEN THE"), asyncio.Event(), []
+
+    class Client:
+        async def invoke(self, messages, **kwargs):
+            asked.append(messages)
+            if len(asked) == 1:
+                await slow.wait()
+                return _listened("x")[0]
+            return AssistantMessage(content="ahead")
+
+    client = OpeningClient(Client(), Opening(lambda: True), lambda: speech if speech.open else None, lambda answer: None)
+    messages = [UserMessage(content="OPEN THE")]
+    first = asyncio.create_task(client.invoke(messages))
+    await asyncio.sleep(0)
+    speech.finish("Open the label.")
+    await _until(lambda: len(asked) == 2)
+    slow.set()
+    listened = await first
+    told = ToolMessage(content=FINISHED.format(words="Open the label."), tool_call_id=listened.tool_calls[0].id)
+    assert (await client.invoke([*messages, listened, told])).content == "ahead" and len(asked) == 2
+
+
+async def test_an_answer_that_acted_is_not_followed_by_the_one_asked_ahead():
+    from openjiuwen.core.foundation.llm.schema.message import AssistantMessage, ToolMessage, UserMessage
+    from openjiuwen.core.foundation.llm.schema.tool_call import ToolCall
+
+    from openskydive_bridge.early_speech import SpokenSoFar
+    from openskydive_bridge.opening import Opening, OpeningClient
+
+    speech, slow, asked = SpokenSoFar("OPEN THE"), asyncio.Event(), []
+    click = AssistantMessage(content="", tool_calls=[ToolCall(id="a", type="function", name="computer_use", arguments="{}", index=0)])
+
+    class Client:
+        async def invoke(self, messages, **kwargs):
+            asked.append(messages)
+            if len(asked) == 1:
+                await slow.wait()
+                return click
+            return AssistantMessage(content=f"answer {len(asked)}")
+
+    client = OpeningClient(Client(), Opening(lambda: True), lambda: speech if speech.open else None, lambda answer: None)
+    first = asyncio.create_task(client.invoke([UserMessage(content="OPEN THE")]))
+    await asyncio.sleep(0)
+    speech.finish("Open the label.")
+    await _until(lambda: len(asked) == 2)
+    slow.set()
+    acted = await first
+    after = [UserMessage(content="OPEN THE"), acted, ToolMessage(content="clicked", tool_call_id="a")]
+    assert (await client.invoke(after)).content == "answer 3"

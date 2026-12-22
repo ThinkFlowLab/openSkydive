@@ -29,6 +29,11 @@ def png(w, h):
     return base64.b64encode(raw + b"\x00" * 32).decode()
 
 
+def earlier(pic):
+    """The window before a click changed it: a picture of the same size with other content."""
+    return base64.b64encode(base64.b64decode(pic) + b"\x01").decode()
+
+
 def act(i, name, **args):
     return {"id": f"c{i}", "name": name, "args": args}
 
@@ -601,7 +606,7 @@ def test_several_actions_in_one_reply_run_as_one_call_with_their_titles_and_one_
                [act(5, "finish", answer="12")]])
     history = [SYSTEM, {"role": "user", "content": "Type 12"}]
     ask(b, history)
-    history += result("c1", "w", pic)
+    history += result("c1", "w", earlier(pic))
     calls = ask(b, history).calls
     assert calls == [{"id": "c2~g", "name": "computer_use", "args": {
         "title": "Press 1; Press 2; Press =",
@@ -741,7 +746,7 @@ def test_a_steps_call_is_one_call_answered_once_with_a_line_per_action():
                [act(3, "finish", answer="12")]])
     history = [SYSTEM, {"role": "user", "content": "Type 12"}]
     ask(b, history)
-    history += result("c1", "w", pic)
+    history += result("c1", "w", earlier(pic))
     call = ask(b, history).calls[0]
     assert call["id"] == "c2~1~g" and call["args"]["title"] == "Press 1; Press 2; Press ="
     history += result(call["id"], DONE, pic)
@@ -749,7 +754,7 @@ def test_a_steps_call_is_one_call_answered_once_with_a_line_per_action():
     outs = [x for x in sent() if x[0] == "output"]
     assert outs == [("output", "c1", "w"), ("output", "c2", "1. Press 1: done.\n2. Press 2: done.\n3. Press =: "
                                             + live_brain.slim(DONE))]
-    assert sent().count(("picture", pic)) == 2
+    assert [v[1] for v in sent() if v[0] == "picture"] == [earlier(pic), pic]
 
 
 def test_a_steps_call_stops_at_enter_and_at_a_failure_and_says_which_did_not_run():
@@ -1285,7 +1290,7 @@ def test_a_point_actions_numbers_go_to_the_run_log():
     b.mark = lambda event, **fields: marks.append((event, fields))
     history = [SYSTEM, {"role": "user", "content": "7"}]
     ask(b, history)
-    history += result("c1", "Window 0", pic)
+    history += result("c1", "Window 0", earlier(pic))
     ask(b, history)
     history += result("c2", DONE, pic)
     assert ask(b, history).text == "no"

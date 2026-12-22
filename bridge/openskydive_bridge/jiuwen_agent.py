@@ -266,7 +266,8 @@ class JiuwenAgent(RealAgent):
             brain.mark = lambda event, **fields: self._run_log.mark(event, **fields)  # this run's log, when it runs
             brain.front = lambda: self._opening.app  # it hands its first reads out itself, with its numbers for the apps
         elif self._early_start:
-            model._client = OpeningClient(model._client, self._opening)
+            model._client = OpeningClient(model._client, self._opening, self.speech,
+                                          lambda answer: self._run_log.mark("model_answered", id=answer))
         config = self._config()
         toolkit = ComputerUseToolkit(config, on_event=lambda kind, data: self._on_event(kind, data))
         plain_call = toolkit.call  # run_plan's steps: its own reads already handle an app that restarted
