@@ -537,3 +537,9 @@ async def test_an_answer_in_time_is_asked_for_once_and_an_error_is_raised():
     with pytest.raises(ValueError):
         await _first_of_two(fails)
     assert len(asked) == 1
+
+
+def test_press_finds_a_name_that_the_list_quotes():
+    b = gemini([[act(1, "press", app=1, names=["Select Newsletter: winter routes"])], [act(2, "finish", answer="Done")]])
+    b._keep_tree(1, 'Tree: full\n\t190 [ ] Tick box "Select Newsletter: winter routes", Minimum: 0\n\t191 button "Archive Newsletter: winter routes", Value: ""')
+    assert "element(190)" in hear(b, [SYSTEM, {"role": "user", "content": preamble_act() + "Tick it"}]).calls[0]["args"]["code"]

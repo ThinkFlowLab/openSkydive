@@ -183,7 +183,8 @@ BRAIN_PROMPT = (
     "what the picture shows (bold text, a dot, a colour, a number) and act only on those that match. A screen may "
     "have none; then scroll on.\n"
     "6. A toggle (a checkbox, a star) changes on every click: before clicking it again, check the picture. When one "
-    "control picks exactly the items the task needs, such as Select all, use it, not each item, and click what comes after it in the same press call.\n"
+    "control picks exactly the items the task needs, such as Select all, click it and never the rows one by one: each ticked row draws the list anew. Click what "
+    "comes after it in the same press call.\n"
     "7. A [STEERING] message updates the task. Apply changes in order, keeping all requirements the user "
     "did not change. If the user changes a colour, for example, still draw and save if requested. "
     "Continue from the latest result and picture without repeating completed steps.\n"
@@ -980,7 +981,7 @@ def _control(tree: str, name: str) -> list[str]:
 def _pressable(tree: str, name: str) -> list[str]:
     """The numbers of the tree's buttons, boxes, links and tabs with this name, whatever state they are in."""
     kind = r"(?:button|tick box|check ?box|radio button|link|tab|menu item|switch|toggle)"
-    return re.findall(rf"(?:^|\|)[+~\t ]*(\d+) (?:\[[^\]]*\] )?{kind} (?:\([^)\n]*\) )*{re.escape(name)}(?= *(?:\||,|\(|$))",
+    return re.findall(rf"(?:^|\|)[+~\t ]*(\d+) (?:\[[^\]]*\] )?{kind} (?:\([^)\n]*\) )*\"?{re.escape(name)}\"?(?= *(?:\||,|\(|$))",
                       tree, re.I | re.M)
 
 
@@ -995,7 +996,7 @@ def _operator(title: str, tree: str) -> str | None:
 
 
 _CONTROL_LINE = re.compile(r"(?:^|\|)[+~\t ]*(\d+) (?:\[[^\]]*\] )?(?:button|tick box|check ?box|radio button|link|tab|menu item|switch|toggle) "
-                           r"(?:\([^)\n]*\) )*([^,|(\n]+)", re.I | re.M)
+                           r"(?:\([^)\n]*\) )*\"?([^,|(\n\"]+)", re.I | re.M)
 _VERB = re.compile(r"^(?:open|click|press|tap|tick|select|choose|go to|switch to)(?: on)? (?:the )?", re.I)
 # What a title may say after a control's name and still mean that control, not one row's: "Archive selected emails".
 _STILL_IT = re.compile(r"^(?: (?:the )?(?:label|button|checkbox|checkboxes|tick box|folder|tab|link|box|control)$"
