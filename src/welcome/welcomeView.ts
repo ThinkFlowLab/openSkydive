@@ -27,6 +27,8 @@ export interface WelcomeApi extends ModelPickerApi {
   openShortcut(): Promise<string>;
   /** Sets cloud voice up, or null where it does not run. */
   voice: VoiceSetupApi | null;
+  /** Whether speech can be typed for the person without cloud voice. */
+  dictation: boolean;
   close(): void;
 }
 
@@ -209,7 +211,7 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
     accessibility: () => permissionPage("accessibility"),
     screen: () => permissionPage("screen"),
     model: modelPage,
-    voice: () => voicePage(api.voice as VoiceSetupApi, platform, next),
+    voice: () => voicePage(api.voice as VoiceSetupApi, withoutCloud(api), next),
     ready: readyPage,
   };
 
@@ -231,10 +233,16 @@ function voiceOption(value: string, title: string, about: string): { box: HTMLIn
   return { box, node: el("label", { class: "voice-option" }, [box, el("strong", {}, [title]), el("span", { class: "hint" }, [about])]) };
 }
 
+/** The choice that keeps cloud voice off: its name, and what happens to what the person says. */
+function withoutCloud(api: WelcomeApi): [title: string, about: string] {
+  if (!api.dictation) return ["Typing", "This computer has no dictation. Free."];
+  const where = api.platform() === "mac" ? "Your speech becomes text on this Mac." : "The system's speech recognition may send your audio to its maker.";
+  return ["Dictation", `${where} Free.`];
+}
+
 /** How the person talks. Picking cloud voice keeps the choice and turns nothing on. */
-function voicePage(api: VoiceSetupApi, platform: Platform, next: () => void): HTMLElement[] {
-  const where = platform === "mac" ? "Your speech becomes text on this Mac." : "The system's speech recognition may send your audio to its maker.";
-  const dictation = voiceOption("dictation", "Dictation", `${where} Free.`);
+function voicePage(api: VoiceSetupApi, free: [title: string, about: string], next: () => void): HTMLElement[] {
+  const dictation = voiceOption("dictation", ...free);
   const cloud = voiceOption("cloud", "Cloud voice (preview)", "Change a task while it runs. The provider bills you.");
   const list = el("select", { "aria-label": "Voice provider" }, VOICES.map(({ id, label }) => el("option", { value: id }, [label])));
   const goes = el("p", { class: "hint" });

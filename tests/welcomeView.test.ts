@@ -12,6 +12,7 @@ const ALL: Permissions = { accessibility: true, screen: true };
 
 class FakeApi implements WelcomeApi {
   voice: FakeVoiceSetup | null = null;
+  dictation = true;
   granted: Permissions = { ...NONE };
   inUse: ModelRef = { provider: "openrouter", model: "anthropic/claude-haiku-5.5" };
   keyFound = false;
@@ -373,6 +374,16 @@ describe("the voice step", () => {
     await start();
     expect(title()).toBe("Choose how you talk");
     expect([voice.asked, chosen()]).toEqual([[], "dictation"]);
+    await click("Save and continue");
+    expect([voice.source, title()]).toEqual(["dictation", "You're set"]);
+  });
+
+  it("offers typing where the computer has no dictation, and keeps cloud voice off", async () => {
+    api.dictation = false;
+    await start();
+    expect(chosen()).toBe("dictation");
+    expect(root.textContent).toContain("TypingThis computer has no dictation. Free.");
+    expect(root.textContent).not.toContain("speech recognition");
     await click("Save and continue");
     expect([voice.source, title()]).toEqual(["dictation", "You're set"]);
   });

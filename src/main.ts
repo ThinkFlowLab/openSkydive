@@ -21,7 +21,7 @@ import { createBarSizer } from "./ui/barSizer";
 import { createShellSync } from "./ui/shellSync";
 import { PanelKeys, previewShortcuts, shellShortcuts, type ShortcutSource } from "./ui/panelKeys";
 import { createView } from "./ui/view";
-import { speechSourceFor, VoiceLink } from "./ui/voice";
+import { speechSourceFor, VoiceLink, WebSpeechSource } from "./ui/voice";
 import type { VoiceSetupApi } from "./ui/voiceChecklist";
 import { loadVoiceSound, saveVoiceSound } from "./ui/voiceSound";
 
@@ -39,8 +39,8 @@ const shortcutSource = (): Promise<ShortcutSource> =>
 const readHistory = async (): Promise<HistoryItem[]> =>
   inTauri() ? ((await tauriShell.invoke("list_history")) as HistoryItem[]) : fakeHistory(Date.now());
 
-/** Cloud voice has no audio device on Linux, nor in the browser preview (no platform). */
-const voiceSetupOn = (platform: string): VoiceSetupApi | null => (["", "linux"].includes(platform) ? null : tauriVoiceSetup);
+/** The browser preview (no platform) has no audio device for cloud voice. */
+const voiceSetupOn = (platform: string): VoiceSetupApi | null => (platform === "" ? null : tauriVoiceSetup);
 
 async function startBar(): Promise<void> {
   const tauri = inTauri();
@@ -213,6 +213,7 @@ async function startWelcome(): Promise<void> {
     },
     openShortcut: async () => ((await tauriShell.invoke("get_bindings")) as Record<string, string>)["toggle"] ?? "Alt+Space",
     voice: voiceSetupOn(platform),
+    dictation: platform === "mac" || new WebSpeechSource().available,
     close: () => void tauriShell.invoke("close_welcome"),
   });
 }
