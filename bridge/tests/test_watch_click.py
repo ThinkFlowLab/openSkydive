@@ -371,7 +371,7 @@ def driver_reply(scene, code):
     width, height = scene.found["source"]
     header = b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + struct.pack(">II", width, height)
     elements = tuple(SimpleNamespace(label=label, rect=tuple(rect)) for label, *rect in scene.found["elements"])
-    observation = SimpleNamespace(screenshot=header, visual=SimpleNamespace(elements=elements, detail=""))
+    observation = SimpleNamespace(source_screenshot=header, visual=SimpleNamespace(elements=elements, detail=""))
     computer = SimpleNamespace(app=lambda selector: SimpleNamespace(read=lambda **options: observation))
     out = io.StringIO()
     with contextlib.redirect_stdout(out):

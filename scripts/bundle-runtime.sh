@@ -10,7 +10,7 @@ export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
 # The computer-use commit openSkydive is tested with, and its repository: scripts/computer-use.ref.
 cu_value() { sed -n "s/^$1=//p" "$ROOT/scripts/computer-use.ref"; }
 CU_REPO="$(cu_value repo)"
-CU_REF="$(cu_value ref)"
+CU_REF="$(python3 "$ROOT/scripts/computer_use_patches.py" ref)"
 BUILD="$ROOT/build"
 CU_DIR="$BUILD/computer-use"
 RUNTIME="$BUILD/runtime"
@@ -50,7 +50,7 @@ mlx=0
 extras=(--extra mcp)
 if [ "$(uname)" = "Darwin" ] && [ "$(uname -m)" = "arm64" ]; then
   mlx=1
-  extras+=(--extra local-mlx)
+  extras+=(--extra local-mlx --extra live --extra local-words)
 fi
 uv pip install -q --python "$RUNTIME/bin/python3" --break-system-packages \
   -r "$ROOT/bridge/pyproject.toml" "${extras[@]}" "$wheel[agent]" opentelemetry-exporter-otlp-proto-common

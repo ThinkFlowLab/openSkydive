@@ -11,6 +11,20 @@ const submitted = (mode: "act" | "dry" | "guide" = "act"): OverlayState =>
     { type: "ui/submit", task: "t1", text: "Export this report", at: 1_000 },
   ]);
 
+describe("the model a task uses", () => {
+  it("is unknown until the bridge says, then kept for the task and forgotten once it is over", () => {
+    expect(submitted().taskModel).toBeNull();
+    const said = reduce(submitted(), { type: "task_model", task: "t1", model: "qwen3.8-omni-flash-realtime", brain: true });
+    expect(said.taskModel).toEqual({ model: "qwen3.8-omni-flash-realtime", brain: true });
+    expect(reduce(said, { type: "stopped", task: "t1" }).taskModel).toBeNull();
+  });
+
+  it("ignores another task's model", () => {
+    const other = reduce(submitted(), { type: "task_model", task: "t9", model: "x/y", brain: false });
+    expect(other.taskModel).toBeNull();
+  });
+});
+
 describe("opening and closing the bar", () => {
   it("starts idle with the mic on and Act mode", () => {
     expect(initialState()).toMatchObject({ phase: "idle", micOn: true, mode: "act", task: null });
@@ -122,6 +136,21 @@ describe("pause, confirm and undo", () => {
     const agents = reduce(working(), { type: "paused", task: "t1", reason: "Waiting", resumable: false });
     expect(ours.resumable).toBe(true);
     expect(agents.resumable).toBe(false);
+  });
+
+  it("keeps the hold on screen while the call under way finishes, then resumes to where the agent got", () => {
+    const held = run(
+      [
+        { type: "paused", task: "t1", reason: "Holding…", resumable: true },
+        { type: "thinking", task: "t1" },
+        { type: "step", task: "t1", n: 2, title: "Typing 56", dry: false },
+      ],
+      working(),
+    );
+    expect(held).toMatchObject({ phase: "paused", message: "Holding…", resumeTo: "working", step: { n: 2 } });
+    expect(reduce(held, { type: "resumed", task: "t1" }).phase).toBe("working");
+    const thinking = run([{ type: "paused", task: "t1", reason: "Holding…", resumable: true }, { type: "thinking", task: "t1" }], working());
+    expect(thinking).toMatchObject({ phase: "paused", resumeTo: "thinking" });
   });
 
   it("resumes to the phase it was in", () => {
@@ -437,14 +466,27 @@ describe("guide mode", () => {
 });
 
 describe("stopping", () => {
-  it("returns to idle and forgets the task", () => {
-    expect(reduce(submitted(), { type: "ui/stop" })).toMatchObject({ phase: "idle", task: null });
+  it("says it stopped, forgets the task, and goes idle once it settles", () => {
+    const stopped = reduce(submitted(), { type: "ui/stop" });
+    expect(stopped).toMatchObject({ phase: "stopped", message: "Stopped", fresh: true, task: null, view: "pill", focused: false });
+    expect(reduce(stopped, { type: "ui/settle" })).toMatchObject({ phase: "idle", task: null });
+    expect(reduce(stopped, { type: "ui/dismiss" }).phase).toBe("idle");
+  });
+
+  it("closes at once when there is nothing running to stop", () => {
+    const done = reduce(submitted(), { type: "done", task: "t1", summary: "ok", steps: 1 });
+    expect(reduce(done, { type: "ui/stop" }).phase).toBe("idle");
+  });
+
+  it("starts afresh when opened from a stopped task's notice", () => {
+    const opened = reduce(reduce(submitted(), { type: "ui/stop" }), { type: "ui/open" });
+    expect(opened).toMatchObject({ phase: "prompt", view: "panel", focused: true, task: null, request: "" });
   });
 
   it("ignores late events from a stopped task", () => {
     const stopped = reduce(submitted(), { type: "ui/stop" });
     const state = reduce(stopped, { type: "step", task: "t1", n: 3, title: "Saving", dry: false });
-    expect(state.phase).toBe("idle");
+    expect(state.phase).toBe("stopped");
   });
 
   it("ignores events from a different task", () => {
@@ -452,8 +494,17 @@ describe("stopping", () => {
     expect(state.phase).toBe("thinking");
   });
 
-  it("treats a stopped event from the agent as idle", () => {
-    expect(reduce(submitted(), { type: "stopped", task: "t1" }).phase).toBe("idle");
+  it("says so when the agent reports the task stopped", () => {
+    expect(reduce(submitted(), { type: "stopped", task: "t1" })).toMatchObject({ phase: "stopped", fresh: true });
+  });
+
+  it("shows a finished or failed task fresh until it settles, then keeps it", () => {
+    const done = reduce(submitted(), { type: "done", task: "t1", summary: "Sent the report", steps: 1 });
+    expect(done).toMatchObject({ phase: "done", fresh: true });
+    expect(reduce(done, { type: "ui/settle" })).toMatchObject({ phase: "done", fresh: false, message: "Sent the report" });
+    const failed = reduce(submitted(), { type: "failed", task: "t1", reason: "No network", detail: "" });
+    expect(reduce(failed, { type: "ui/settle" })).toMatchObject({ phase: "failed", fresh: false, message: "No network" });
+    expect(reduce(submitted(), { type: "ui/settle" }).phase).toBe("thinking");
   });
 
   it("dismisses a finished task back to idle", () => {
@@ -587,8 +638,15 @@ describe("private mode", () => {
 
   it("starts from the stored settings, or from its own defaults when there are none", () => {
     const stored = { micOn: false, defaultView: "panel", privateMode: true, privateApp: "Mail" } as const;
-    expect(preferencesIn(stored)).toEqual({ micOn: false, defaultView: "panel", sharing: mail });
+    expect(preferencesIn(stored)).toEqual({ micOn: false, defaultView: "panel", sharing: mail, voiceApprovals: true });
     expect(preferencesIn(null)).toEqual({});
+  });
+
+  it("starts in Background mode once for a person who had Settings' old background switch on", () => {
+    const stored = { micOn: true, defaultView: "pill", privateMode: false, privateApp: null } as const;
+    expect(preferencesIn(stored, true)).toMatchObject({ mode: "background" });
+    expect(preferencesIn(stored, false)).not.toHaveProperty("mode");
+    expect(preferencesIn(null, true)).toEqual({ mode: "background" });
   });
 
   it("reads the setting: off shares every app, on with no pick shares none yet", () => {
@@ -887,5 +945,46 @@ describe("changing course while the task works", () => {
     const next = reduce(state, { type: "ui/submit", task: "t2", text: "Now email it", at: 2_000 });
     expect(next.turns).toEqual([{ request: adoptedRequest(state), summary: "Timed out" }]);
     expect(adoptedRequest(submitted())).toBe("Export this report");
+  });
+});
+
+describe("the request cloud voice queued", () => {
+  const voiceOn: OverlayInput = { type: "live_voice", voice_provider: "qwen", on: true, connected: true, spent_usd: 0, reason: "" };
+  it("is kept from voice_queue, dropped at count 0, and cleared when cloud voice turns off", () => {
+    const on = run([voiceOn]);
+    expect(on.voiceNext).toBeNull();
+    const queued = reduce(on, { type: "voice_queue", text: "open notes", count: 2 });
+    expect(queued.voiceNext).toEqual({ text: "open notes", count: 2 });
+    expect(reduce(queued, { type: "voice_queue", text: "", count: 0 }).voiceNext).toBeNull();
+    expect(reduce(queued, { type: "live_voice", on: false, connected: false, spent_usd: 0, reason: "off" }).voiceNext).toBeNull();
+  });
+
+  it("says a cancelled next request in the note", () => {
+    const next = reduce(run([voiceOn]), { type: "voice_intent", intent: "cancel_next", text: "", heard: "never mind that", done: true, note: "" });
+    expect(next.liveVoice.note).toBe('Heard "never mind that": next request cancelled');
+  });
+});
+
+describe("the voice alert", () => {
+  const voiceOn: OverlayInput = { type: "live_voice", voice_provider: "qwen", on: true, connected: true, spent_usd: 0, reason: "" };
+  const alert: OverlayInput = { type: "voice_alert", text: "Didn't get that request: say it again" };
+  const started: OverlayInput[] = [{ type: "ui/open" }, { type: "ui/submit", task: "t1", text: "Export this report", at: 0 }];
+
+  it("is kept through later voice events until its own expiry clears it", () => {
+    const shown = run([...started, voiceOn, alert]);
+    expect(shown.voiceAlert).toBe("Didn't get that request: say it again");
+    const later = run([{ type: "voice_listening" }, voiceOn, { type: "step", task: "t1", n: 1, title: "Typing", dry: false }], shown);
+    expect(later.voiceAlert).toBe("Didn't get that request: say it again");
+    expect(reduce(later, { type: "ui/voiceAlertExpired", text: "Didn't get that request: say it again" }).voiceAlert).toBe("");
+  });
+
+  it("is not cleared by an older alert's expiry", () => {
+    const newer = run([...started, voiceOn, alert, { type: "voice_alert", text: "Didn't get that change: say it again" }]);
+    expect(reduce(newer, { type: "ui/voiceAlertExpired", text: "Didn't get that request: say it again" }).voiceAlert)
+      .toBe("Didn't get that change: say it again");
+  });
+
+  it("is ignored while cloud voice is off", () => {
+    expect(run([...started, alert]).voiceAlert).toBe("");
   });
 });

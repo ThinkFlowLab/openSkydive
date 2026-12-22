@@ -9,6 +9,7 @@ use crate::backend::{AgentBackend, Invocation, ProcessBackend};
 use crate::tracker::TaskTracker;
 
 pub type Sink = Arc<dyn Fn(String) + Send + Sync>;
+const VOICE_LOST: &str = r#"{"dir":"event","type":"live_voice","on":false,"connected":false,"spent_usd":0.0,"reason":"Voice stopped with the agent. Turn Cloud voice on again."}"#;
 pub type ExitHook = Arc<dyn Fn() + Send + Sync>;
 
 struct Running {
@@ -20,7 +21,8 @@ pub struct Agent {
     invocation: Box<dyn Fn() -> Invocation + Send + Sync>,
     sink: Sink,
     tracker: Arc<Mutex<TaskTracker>>,
-    running: Mutex<Option<Running>>,
+    running: Arc<Mutex<Option<Running>>>,
+    pub(crate) duplex: Arc<crate::voice::duplex::Duplex>,
     /// Which bridge process is the current one; lines and exits from a replaced one are ignored.
     generation: Arc<AtomicU64>,
     /// Set when the bridge must be replaced once the task it is running is over.
@@ -35,7 +37,8 @@ impl Agent {
             invocation: Box::new(invocation),
             sink,
             tracker: Arc::new(Mutex::new(TaskTracker::default())),
-            running: Mutex::new(None),
+            running: Arc::default(),
+            duplex: Arc::default(),
             generation: Arc::new(AtomicU64::new(0)),
             stale: AtomicBool::new(false),
             exit_hook: Arc::new(Mutex::new(None)),
@@ -49,7 +52,9 @@ impl Agent {
 
     pub fn send(&self, line: &str) {
         if !self.is_busy() && self.stale.swap(false, Ordering::SeqCst) {
-            self.replace();
+            let opening = serde_json::from_str::<serde_json::Value>(line)
+                .is_ok_and(|v| v["type"] == "set_live_voice" && v["on"] == true);
+            self.replace(opening);
         }
         self.tracker.lock().unwrap().sent(line);
         let mut running = self.running.lock().unwrap();
@@ -68,6 +73,15 @@ impl Agent {
         }
     }
 
+    /// Gives a line to the bridge that runs now, if one does; starts none. For news the core alone has, such as
+    /// Private mode being chosen while a task keeps the old bridge.
+    pub fn tell_if_running(&self, line: &str) {
+        let mut running = self.running.lock().unwrap();
+        if let Some(started) = running.as_mut().filter(|r| r.alive.load(Ordering::SeqCst)) {
+            let _ = started.backend.send(line);
+        }
+    }
+
     /// True while a task the bridge was given has not ended.
     pub fn is_busy(&self) -> bool {
         self.tracker.lock().unwrap().is_busy()
@@ -79,13 +93,18 @@ impl Agent {
         if self.is_busy() {
             self.stale.store(true, Ordering::SeqCst);
         } else {
-            self.replace();
+            self.replace(false);
         }
     }
 
-    fn replace(&self) {
-        self.stale.store(false, Ordering::SeqCst);
+    fn replace(&self, opening: bool) {
         self.generation.fetch_add(1, Ordering::SeqCst);
+        // Keep a pending click for the new process. Never re-arm a request revoked by close or Private.
+        let lost = if opening { self.duplex.stop_device() } else { self.duplex.stop() };
+        if lost {
+            (self.sink)(VOICE_LOST.to_owned());
+        }
+        self.stale.store(false, Ordering::SeqCst);
         *self.running.lock().unwrap() = None;
     }
 
@@ -100,8 +119,24 @@ impl Agent {
         let mine = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let current = self.generation.clone();
         let (sink, tracker) = (self.sink.clone(), self.tracker.clone());
+        let running = Arc::downgrade(&self.running);
+        let generation = current.clone();
+        let write: crate::voice::duplex::SendLine = Arc::new(move |line| {
+            if let Some(running) = running.upgrade() {
+                let mut slot = running.lock().unwrap();
+                if generation.load(Ordering::Acquire) == mine {
+                    if let Some(child) = slot.as_mut().filter(|r| r.alive.load(Ordering::Acquire)) {
+                        let _ = child.backend.send(line);
+                    }
+                }
+            }
+        });
+        let duplex = self.duplex.clone();
         let on_line = move |line: String| {
             if current.load(Ordering::SeqCst) == mine {
+                if duplex.receive(&line, write.clone()) {
+                    return;
+                }
                 tracker.lock().unwrap().received(&line);
                 sink(line);
             }
@@ -109,10 +144,14 @@ impl Agent {
         let (sink, tracker, flag) = (self.sink.clone(), self.tracker.clone(), alive.clone());
         let current = self.generation.clone();
         let hook = self.exit_hook.clone();
+        let duplex = self.duplex.clone();
         let on_exit = move || {
             flag.store(false, Ordering::SeqCst);
             if current.load(Ordering::SeqCst) != mine {
                 return;
+            }
+            if duplex.stop() {
+                sink(VOICE_LOST.to_owned());
             }
             let failure = tracker.lock().unwrap().failure("The agent stopped unexpectedly");
             if let Some(event) = failure {
@@ -259,6 +298,17 @@ mod tests {
         let (agent, rx) = agent("read line; echo \"$line\"; sleep 5");
         agent.send(START);
         assert_eq!(rx.recv_timeout(WAIT).unwrap(), START);
+    }
+
+    #[test]
+    fn replacing_a_stale_bridge_keeps_only_the_new_request_for_the_microphone() {
+        let (agent, rx) = agent(r#"read line; echo '{"dir":"event","type":"voice_ready"}'; read line; echo "$line"; sleep 1"#);
+        agent.stale.store(true, Ordering::SeqCst);
+        agent.duplex.request();
+        agent.send(r#"{"dir":"command","type":"set_live_voice","on":true}"#);
+        // No real device in tests: the new request got as far as the permission check.
+        let line = rx.recv_timeout(WAIT).unwrap();
+        assert!(line.contains("voice_device_failed"), "{line}");
     }
 
     #[test]

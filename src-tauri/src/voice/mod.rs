@@ -6,8 +6,11 @@
 //! heard so far and, at the end of a sentence, the final text; `voice-ended` says why listening stopped.
 
 pub mod frames;
+pub(crate) mod duplex;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(any(windows, test))]
+mod windows;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -97,6 +100,15 @@ impl Status {
         Self { available: false, reason: Some(reason.into()) }
     }
 }
+
+/// The microphone permission is off: the only device failure whose text points to System Settings.
+#[cfg(not(windows))]
+pub(crate) const DENIED_MIC: &str =
+    "The microphone is off for openSkydive. Turn it on in System Settings → Privacy & Security → Microphone, or type instead.";
+/// Windows asks no question for desktop apps: the privacy switch alone decides, and the capture is refused.
+#[cfg(windows)]
+pub(crate) const DENIED_MIC: &str =
+    "The microphone is off for desktop apps. Turn on \"Let desktop apps access your microphone\" in Settings → Privacy & security → Microphone, or type instead.";
 
 /// How long without new words ends a sentence when the recogniser has not said it is final.
 pub const QUIET: Duration = Duration::from_millis(1500);

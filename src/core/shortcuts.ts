@@ -5,6 +5,7 @@ export const ACTIONS = [
   "modeAct",
   "modeDry",
   "modeGuide",
+  "modeBackground",
   "allow",
   "skip",
   "rerun",
@@ -29,8 +30,9 @@ const MAC: Bindings = {
   pause: "Cmd+P",
   mic: "Cmd+D",
   modeAct: "Cmd+1",
-  modeDry: "Cmd+2",
-  modeGuide: "Cmd+3",
+  modeBackground: "Cmd+2",
+  modeDry: "Cmd+3",
+  modeGuide: "Cmd+4",
   allow: "Cmd+Enter",
   skip: "Cmd+Backspace",
   rerun: "Cmd+R",
@@ -44,8 +46,9 @@ const PC: Bindings = {
   pause: "Ctrl+P",
   mic: "Ctrl+D",
   modeAct: "Ctrl+1",
-  modeDry: "Ctrl+2",
-  modeGuide: "Ctrl+3",
+  modeBackground: "Ctrl+2",
+  modeDry: "Ctrl+3",
+  modeGuide: "Ctrl+4",
   allow: "Ctrl+Enter",
   skip: "Ctrl+Backspace",
   rerun: "Ctrl+R",
@@ -72,6 +75,7 @@ export const sameKeys = (a: string, b: string): boolean => normalize(a) === norm
 export function findClashes(bindings: Bindings): Clash[] {
   const byKeys = new Map<string, Clash>();
   for (const action of ACTIONS) {
+    if (bindings[action] === "") continue; // not set: its default was taken by another action
     const id = normalize(bindings[action]);
     const clash = byKeys.get(id) ?? { keys: bindings[action], actions: [] };
     clash.actions.push(action);

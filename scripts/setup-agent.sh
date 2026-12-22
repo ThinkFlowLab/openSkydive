@@ -11,7 +11,7 @@ CU_DIR="${1:-$HOME/.openskydive/computer-use}"
 case "$CU_DIR" in /*) ;; *) CU_DIR="$PWD/$CU_DIR" ;; esac  # the same folder after cd bridge below
 cu_value() { sed -n "s/^$1=//p" "$ROOT/scripts/computer-use.ref"; }
 CU_REPO="$(cu_value repo)"
-CU_REF="$(cu_value ref)"
+CU_REF="$(python3 "$ROOT/scripts/computer_use_patches.py" ref)"
 # Applies scripts/computer-use-patches and tells the user's own changes from the patches' (see the script).
 patches() { python3 "$ROOT/scripts/computer_use_patches.py" "$@"; }
 

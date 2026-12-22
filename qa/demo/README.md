@@ -72,29 +72,6 @@ success rate, time median and worst, cloud calls, questions, and the item's own 
 are listed with the page's reason. A run succeeds when the page says ok and the agent ended as the item
 expects (`done`; `export-fail` also accepts `failed`). A run paused by user input is invalid.
 
-## The five live demos
-
-`inbox`, `calc`, `form`, `export` and `whiteboard`, at the normal level, are the live check that a code change
-still works: CONTRIBUTING.md makes them [required before code is merged](../../CONTRIBUTING.md#the-five-live-demos-required-before-code-is-merged),
-and says who runs them and on which head. They are the everyday tasks of the v2 demo video, recorded this way on
-Linux at 6832531.
-
-```sh
-git fetch origin pull/<N>/head          # the reviewed head of pull request N
-python3 qa/demo/run_demo.py --agents jiuwen+local --items inbox,calc,form,export,whiteboard --runs 0 --seeds 1 \
-  --model anthropic/claude-haiku-5.5 --src jiuwen+local=<reviewed head>
-```
-
-- Preconditions: those of [On the desktop](#on-the-desktop) below, and `OPENROUTER_API_KEY` in the environment.
-  Without the local model, use `--agents jiuwen` (and `--src jiuwen=...`) and say so.
-- Each task passes when its row in `summary.md` is ok: the page's own verdict (or qa/live's oracle for `calc` and
-  `form`) and the agent ending `done`. A run voided by user input does not count; run it again.
-- Questions the bridge asks (`form` asks before it submits) are answered `allow` by the runner (`--confirm allow`),
-  in the person's place, as in the video.
-- Recorded on Linux at 6832531 with Haiku 5.5, seed 1: inbox 87.6 s, 16 calls, US$0.017; calc 19.3 s, 5 calls,
-  US$0.003; form 22.9 s, 7 calls, US$0.004; export 20.8 s, 7 calls, US$0.004; whiteboard 26.8 s, 6 calls, US$0.007.
-  About US$0.03 and five minutes in all, with the window set-up.
-
 ## The local model's floor and canary (`local_floor.py`)
 
 After a run with `jiuwen+local` on `grid` (the blue-box run), `whack` or `counter` (#182), once per platform before a
@@ -136,6 +113,71 @@ python3 qa/demo/selftest_platform.py   # the Windows/Linux layer and the key rel
 ```
 
 Node 22 or later and Google Chrome (headless, a throwaway profile; `DEMO_CHROME` overrides the path).
+
+## Replay on Linux X11
+
+Use an isolated Ubuntu 24.04 account with no running Calculator. Match the `demo-replay` job in
+`.github/workflows/tests.yml` for packages, fonts and the Chrome for Testing 160.0.8195.19 binary.
+In particular, keep Noto, Cantarell and Ubuntu fonts installed. Use `DEMO_BROWSER` to point to
+that binary. Only where the Chrome sandbox is unavailable, use `DEMO_BROWSER_NO_SANDBOX=1`
+inside a disposable container. Run `scripts/setup-agent.sh` and `scripts/build-screen-stream.sh`
+in the checkout to test. No key is required for replay.
+
+The checked-in recordings were made on Ubuntu 24.04 ARM64 and verified on GitHub Actions
+Linux x64. Use the same Chrome build for your architecture. Match the fonts, window sizes,
+desktop menu and application order across hosts. A matching browser version alone was
+insufficient. Compare the first differing request before deciding to record again.
+
+CI pins the Ubuntu image by digest and caches uv packages, Cargo registry files and the
+driver's Rust build directory. A cache miss rebuilds these from the pinned driver checkout.
+Each run reapplies the driver patches and checks every recorded request and confirmation count.
+
+```sh
+bridge/.venv/bin/python qa/demo/selftest_cassette.py
+for item in calc form whiteboard export inbox; do
+  xvfb-run -a -s "-screen 0 1920x1080x24 +extension Composite" dbus-run-session -- sh -ec "
+    openbox &
+    sleep 1
+    bridge/.venv/bin/python qa/demo/run_cassettes.py --item $item" || exit 1
+done
+```
+
+For one item use `for item in calc; do`. Each item has a separate X server, D-Bus session and
+desktop menu with Calculator installed. The driver also sees running apps. Before launching
+Chrome the worker starts the GTK portal over D-Bus. It waits for the driver to see the portal,
+then one Chrome window with the expected title in two consecutive app lists. An unexpected
+window or registration order stops the test before the agent starts. Form uses loopback
+port 18437 and the demo server uses 18438. Export spaces replies two seconds apart to approximate
+the 13.3 seconds the seven recorded calls added to the instant replay. The page timer is unchanged.
+
+The worker runs this checkout's jiuwen
+agent without local models, one cold run per item, seed 2 for export and 12 for the other items. It uses the demo pages' scores,
+the form server's state and Calculator's accessible display (84). Replay sends model requests
+to loopback only. It tests how the product acts on recorded replies. It cannot assess how a
+live model would react to a different picture.
+
+Each JSONL row holds one SHA-256 request fingerprint, the reply body and an SSE flag.
+Provider signatures, service IDs and usage are stripped. The first row also stores the confirmation count.
+The fingerprint covers the model, tools and schemas, tool choice, streaming flag, system
+prompt and ordered messages. Message IDs, tool call IDs and message timestamps are omitted.
+UTC timestamps ending in Z and temporary /tmp/qa-demo-*/ directory names in messages are
+normalized, as are the 32 random hex digits in Linux driver application selectors in tool results
+and image captions. A recorded browser selector uses a placeholder. Replay resolves it only
+when the driver's window headers identify a single Chrome for Testing instance. The caller's
+tool name, code, target and arguments still matter. Inline images contribute their position
+and pixel dimensions only. A changed
+fingerprint or an extra or missing call fails the run with “大模型看到的内容变了，需要用真模型重录”.
+Check the change before recording again.
+
+### Refresh a cassette
+
+Use the same browser build, fonts, Linux environment and Xvfb command on an isolated machine
+outside CI. Only use synthetic demo data. With explicit spending approval, supply
+`OPENROUTER_API_KEY` through the local environment or use the loopback relay below for a remote
+machine. Append `--record-cassettes` after `--item $item` in the loop. Limit the loop to the
+items to refresh. Recording calls the default model and incurs charges.
+Review the replies for private data, paths, credentials and usernames before committing
+`qa/demo/cassettes/*.jsonl`. Replay again without the recording flag or credentials.
 
 ## On the desktop
 

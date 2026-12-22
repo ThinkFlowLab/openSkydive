@@ -7,7 +7,7 @@ import sys
 
 from .driver import Desktop, Driving
 from .fake_agent import DEMO_SCRIPT, DemoDesktop, FakeAgent
-from .foreground import desktop_foreground
+from .foreground import app_shower, desktop_foreground
 from .hands_off import HandsOff, desktop_idle
 from .pointer import screen_size
 from .protocol import Event, StepAnswer, encode_event, encode_reply
@@ -63,10 +63,38 @@ def _agent(args):
         print(f"openSkydive bridge: {error}", file=sys.stderr, flush=True)
         return Refused(str(error))
     if jiuwen:
-        return JiuwenAgent(os.environ)
+        return JiuwenAgent(_agent_env(args))
     from .real_agent import RealAgent
 
     return RealAgent(os.environ)
+
+
+BRAIN_VARIABLE = "OPENSKYDIVE_BRAIN"
+
+
+def _agent_env(args):
+    """The agent's environment. Private mode never runs the Qwen brain, whatever the environment says: the app
+    leaves it out there, and the bridge drops it here as well, so the configured model runs."""
+    if args.private_app is None or BRAIN_VARIABLE not in os.environ:
+        return os.environ
+    return {name: value for name, value in os.environ.items() if name != BRAIN_VARIABLE}
+
+
+def _task_model(args, env) -> "tuple[str, bool] | None":
+    """The model each task asks, for the panel's label: the Qwen brain, or the configured provider/model. None for the
+    demo, which asks no model, and for an agent choice that runs none."""
+    if args.fake:
+        return None
+    from . import agent_choice, live_brain, live_qwen, model_config
+
+    try:
+        if agent_choice.chosen(env) and live_brain.chosen(env):
+            return live_qwen.MODEL, True
+    except ValueError:
+        return None
+    provider = (env.get(model_config.PROVIDER_VARIABLE) or "").strip() or model_config.DEFAULT_PROVIDER
+    model = (env.get(model_config.MODEL_VARIABLE) or "").strip() or model_config.DEFAULT_MODEL
+    return f"{provider}/{model}", False
 
 
 def _desktop(args) -> Desktop:
@@ -77,11 +105,72 @@ def _desktop(args) -> Desktop:
     return ComputerUseDesktop()
 
 
+def _live_voice(args):
+    """Cloud voice, built when the user turns it on: None without a configured provider (the switch then says so), and the
+    demo never has it. The key stays in the environment; only the backend reads it, per connection."""
+    from . import live_gemini, live_openai_realtime, live_qwen, realtime_backend
+
+    if args.fake:
+        return None
+    providers = {}
+    if live_gemini.available(os.environ):
+        providers["gemini"] = lambda: live_gemini.GeminiLive(os.environ)
+    if os.environ.get("DASHSCOPE_API_KEY"):
+        try:
+            live_qwen.endpoint(os.environ)
+        except ValueError:
+            pass
+        else:
+            providers["qwen"] = lambda: realtime_backend.create_backend(os.environ, provider="qwen")
+    if live_openai_realtime.available(os.environ):
+        providers["openai"] = lambda: realtime_backend.create_backend(os.environ, provider="openai")
+    openai = bool(os.environ.get("OPENAI_API_KEY", "").strip())
+    if not providers and not openai:
+        return None
+    from pathlib import Path
+
+    from .app_link import mcp_file
+    from .live_voice import Ledger, LiveVoice
+    from .local_words import default_spotter
+    from . import speech_detect
+    from .run_log import RunLog, folder
+
+    def build(hands, emit):
+        log: list[RunLog] = []
+
+        def mark(event, **fields):  # no run log file until cloud voice does something: off is inert
+            if not log:
+                log.append(RunLog.start(folder(os.environ)))
+            log[0].mark(event, **fields)
+
+        ledger = Ledger(mcp_file(os.environ, sys.platform, Path.home()).parent / "live-voice-spend.jsonl")
+        live = LiveVoice(lambda: providers["gemini"](), hands, emit, mark, ledger=ledger,
+                         spotter=default_spotter, detector_factory=lambda: speech_detect.default_detector(),
+                         require_local=True)
+        live.providers = providers.copy()
+        live.keep_open = frozenset({"qwen", "gemini", "openai"})  # while voice is on, the connection stays open, idle or not
+        if openai:
+            # Negotiate a video track only if at least one picture permission was granted for this session.
+            live.providers["gpt-live"] = lambda: realtime_backend.create_backend(
+                os.environ, provider="gpt-live", video=hands.screen_enabled())
+        return live
+
+    return build
+
+
 def _hands_off(args) -> HandsOff | None:
     """Pause when you use the mouse or keyboard; on unless the app says otherwise, off for the demo."""
     if args.fake or os.environ.get(PAUSE_VARIABLE, "1").strip() == "0":
         return None
     return HandsOff(desktop_idle())
+
+
+def _show(args):
+    """Bring the app a task acts on forward, so you see the agent work; never in the demo. Each task's mode decides
+    whether it is used: Act shows the app, the overlay's Background mode leaves it where it is (``Session``)."""
+    if args.fake:
+        return None
+    return app_shower()
 
 
 async def _run(args, redactor: Redactor) -> None:
@@ -95,6 +184,7 @@ async def _run(args, redactor: Redactor) -> None:
 
     agent = _agent(args)
     desktop = _desktop(args)
+    live_voice = _live_voice(args)
     session = Session(
         agent,
         write,
@@ -105,8 +195,14 @@ async def _run(args, redactor: Redactor) -> None:
         driving=Driving(desktop, answer),
         scope=_scope(args),
         foreground=None if args.fake else desktop_foreground(),
+        show=_show(args),
         on_app_gone=lambda: end_within(CLOSE_SECONDS),
+        live_voice=live_voice,
+        task_model=_task_model(args, _agent_env(args)),
     )
+    if live_voice is not None:
+        # A new bridge starts with cloud voice off: the overlay's switch shows what this one says, not the last one.
+        write(Event("live_voice", {"on": False, "connected": False, "spent_usd": 0.0, "reason": ""}))
     try:
         await serve(stdin_reader(), session, on_input_end=lambda: end_within(CLOSE_SECONDS))
     finally:

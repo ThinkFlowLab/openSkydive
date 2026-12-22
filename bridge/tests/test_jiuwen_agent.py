@@ -71,10 +71,36 @@ def needs_computer_use():
     pytest.importorskip("mcp")
 
 
+async def test_qwen_desktop_task_needs_only_dashscope(needs_computer_use, monkeypatch):
+    from openskydive_bridge import live_brain
+    from .test_live_brain import ENV, FakeWire, act
+
+    wire = FakeWire([[act(1, "finish", answer="Ready")]])
+    monkeypatch.setattr(live_brain, "QwenWire", lambda env, url: wire)
+    agent = JiuwenAgent({**ENV, "OPENSKYDIVE_RUN_LOGS": "off", "OPENSKYDIVE_LOCATE": "off"})
+    try:
+        agent._agent = agent._build()
+        agent._agent.toolkit.connection = Connection()
+        answer = await agent.run("Say Ready", "qwen-only", lambda kind, data: None, _allow)
+        assert answer == "Ready"
+        assert wire.instructions == live_brain.BRAIN_PROMPT
+    finally:
+        await agent.close()
+
+
+def test_default_desktop_model_still_requires_its_key():
+    from openskydive_bridge.model_config import MissingKey
+
+    with pytest.raises(MissingKey, match="OPENROUTER_API_KEY"):
+        JiuwenAgent({})._build()
+
+
 def _agent(model: ScriptedModel, connection: Connection) -> JiuwenAgent:
     agent = JiuwenAgent(model.env)
     agent._agent = agent._build()
     agent._agent.toolkit.connection = connection
+    # The scripted model's element numbers stand for a tree it read in this driver session (real_agent.STALE_IDS).
+    agent.ledger.given('computer.app("Calculator").read(full=True)', "Tree: full")
     return agent
 
 
@@ -236,6 +262,131 @@ async def test_a_run_after_a_stop_still_works(needs_computer_use):
         model.close()
 
 
+# ---- no model call while the run is held ---------------------------------------------------------
+
+from openskydive_bridge.arbiter import (  # noqa: E402
+    Arbiter, pause_button, resume_button, stop, voice_soft_hold,
+)
+
+
+class Held:
+    """As the bridge's Authorizer here: every step let through, the run held and let go by a real Arbiter."""
+
+    def __init__(self):
+        self.arbiter = Arbiter()
+        self.arbiter.begin(lambda kind, **fields: None)
+
+    async def __call__(self, title: str, code: str, **kwargs) -> str | None:
+        return None
+
+    async def held(self) -> str:
+        return await self.arbiter.held()
+
+    async def admitted(self) -> None:
+        await self.arbiter.admit()
+
+    @property
+    def holds(self) -> int:
+        return self.arbiter.epoch
+
+
+async def _until(condition, limit: float = 5.0) -> None:
+    ends = time.monotonic() + limit
+    while not condition():
+        assert time.monotonic() < ends, "timed out"
+        await asyncio.sleep(0.02)
+
+
+def _held_during_a_call(answer_after: str) -> tuple[ScriptedModel, Connection]:
+    """A model that reads the window, then answers; the read takes a second, so a hold lands while it runs."""
+    model = ScriptedModel([
+        tool_reply(("computer_use", {"title": "Read Notepad", "code": "app = computer.app('Notepad')\napp.read()"})),
+        text_reply(answer_after),
+    ])
+    return model, Connection(delay=1.0)
+
+
+async def test_a_pause_during_a_call_asks_the_model_nothing_until_resume(needs_computer_use):
+    """Windows, 2026-12-21 (w-default-pause-1): the pause cut the call, the model was asked at once with the
+    pause note as its reply, answered with no tool call, and the task ended done while paused."""
+    model, connection = _held_during_a_call("Typed it.")
+    agent, hold = _agent(model, connection), Held()
+    run = asyncio.create_task(agent.run("Type it", "h1", lambda kind, data: None, hold))
+    try:
+        await _until(lambda: connection.calls)
+        hold.arbiter.signal(pause_button("Paused"))
+        await asyncio.sleep(1.5)  # long past the cut call: a model call now would be made while paused
+        assert len(model.requests) == 1 and not run.done()
+        hold.arbiter.signal(resume_button())
+        assert await asyncio.wait_for(run, 5) == "Typed it."
+    finally:
+        run.cancel()
+        await agent.close()
+        model.close()
+    assert len(model.requests) == 2
+    tool = [m for m in _messages(model.requests[1]) if m["role"] == "tool"][-1]
+    assert "the user paused the task" in tool["content"]
+
+
+async def test_a_stop_during_a_call_asks_the_model_nothing_more(needs_computer_use):
+    model, connection = _held_during_a_call("Stopped.")
+    agent, hold = _agent(model, connection), Held()
+    run = asyncio.create_task(agent.run("Type it", "h2", lambda kind, data: None, hold))
+    try:
+        await _until(lambda: connection.calls)
+        hold.arbiter.signal(stop())
+        await asyncio.sleep(1.5)
+        assert len(model.requests) == 1 and not run.done()
+        started = time.monotonic()  # the session then cancels the run (Session._drive)
+        run.cancel()
+        await asyncio.gather(run, return_exceptions=True)
+        assert time.monotonic() - started < STOP_WITHIN
+    finally:
+        run.cancel()
+        await agent.close()
+        model.close()
+    assert len(model.requests) == 1
+
+
+async def test_while_the_user_speaks_no_model_call_starts(needs_computer_use):
+    """The hold kept while the user speaks (voice_soft_hold): the next model call waits until it is let go."""
+    model, connection = _held_during_a_call("Typed it.")
+    agent, hold = _agent(model, connection), Held()
+    run = asyncio.create_task(agent.run("Type it", "h3", lambda kind, data: None, hold))
+    try:
+        await _until(lambda: connection.calls)
+        hold.arbiter.signal(voice_soft_hold())
+        await asyncio.sleep(1.5)
+        assert len(model.requests) == 1 and not run.done()
+        assert hold.arbiter.let_go_of_speaking()
+        assert await asyncio.wait_for(run, 5) == "Typed it."
+    finally:
+        run.cancel()
+        await agent.close()
+        model.close()
+    assert len(model.requests) == 2
+
+
+async def test_a_new_instruction_during_a_pause_is_read_by_the_first_model_call_after_it(needs_computer_use):
+    model, connection = _held_during_a_call("Using 9 now.")
+    agent, hold = _agent(model, connection), Held()
+    run = asyncio.create_task(agent.run("Type 8", "h4", lambda kind, data: None, hold))
+    try:
+        await _until(lambda: connection.calls)
+        hold.arbiter.signal(pause_button("Paused"))
+        await asyncio.sleep(1.5)
+        assert agent.steer("Use 9 instead")
+        hold.arbiter.signal(resume_button())
+        assert await asyncio.wait_for(run, 5) == "Using 9 now."
+    finally:
+        run.cancel()
+        await agent.close()
+        model.close()
+    assert len(model.requests) == 2
+    steering = [m for m in _messages(model.requests[1]) if m["role"] == "user"][-1]
+    assert "Use 9 instead" in steering["content"]
+
+
 # ---- run_plan inside the agent ------------------------------------------------------------------
 
 from openskydive_bridge.run import sends_input  # noqa: E402
@@ -298,6 +449,7 @@ async def test_a_plan_that_proves_the_task_done_ends_it_without_another_model_ca
         model.close()
     assert answer == "Calculator shows 78."
     assert len(model.requests) == 1
+    assert agent.ledger._planned is not None  # the PlanningRail took what the reply was planned on (id_ledger)
     assert _acts(connection) == ['computer.app("Calculator").element(9).click()',
                                  'computer.app("Calculator").element(10).click()']
     # Every step and every read was put to the bridge first; the steps reached it as computer_use calls.
@@ -568,22 +720,6 @@ async def test_run_plan_is_not_cut_by_the_frameworks_tool_timeout(needs_computer
 
     card = RunPlanTool(lambda: None, PlanState()).card
     assert card.properties["resilience"]["timeout_s"] is None
-
-
-async def test_run_plan_offers_looks_only_with_the_local_eye(needs_computer_use):
-    from openskydive_bridge.jiuwen_tools import RunPlanTool
-    from openskydive_bridge.plan_runner import PlanState
-
-    plain = RunPlanTool(lambda: None, PlanState()).card.input_params
-    with_eye = RunPlanTool(lambda: None, PlanState(), eye=object()).card.input_params
-    assert "looks" not in str(plain) and "looks" in str(with_eye)
-
-
-def test_the_local_eye_is_off_unless_turned_on(tmp_path):
-    from openskydive_bridge.jiuwen_agent import local_eye
-
-    assert local_eye({"HF_HUB_CACHE": str(tmp_path)}) is None
-    assert local_eye({"HF_HUB_CACHE": str(tmp_path), "OPENSKYDIVE_EYE": "on"}) is None  # no files here
 
 
 async def test_a_run_plan_that_breaks_skips_the_rest_of_the_reply(needs_computer_use):
@@ -964,10 +1100,11 @@ def test_the_agents_gate_takes_every_option_the_authorizer_takes():
     assert options(JiuwenAgent._gated) == options(Authorizer.__call__)  # noqa: SLF001
 
 
-async def test_once_the_run_has_read_its_last_instruction_it_takes_no_more(monkeypatch):
+@pytest.mark.parametrize("brain, change", [("", "make it 20 instead"), ("qwen-omni", "[STEERING] make it 20 instead")])
+async def test_once_the_run_has_read_its_last_instruction_it_takes_no_more(monkeypatch, brain, change):
     """After its last turn, the run clears the worker before it answers: words sent meanwhile are not taken (the
     app gives them back) instead of being said to be taken and then lost."""
-    agent = JiuwenAgent({})
+    agent = JiuwenAgent({"OPENSKYDIVE_BRAIN": brain, "OPENSKYDIVE_RUN_LOGS": "off"})
     agent._agent = object()  # built
     turns, late = [], []
 
@@ -983,5 +1120,5 @@ async def test_once_the_run_has_read_its_last_instruction_it_takes_no_more(monke
     monkeypatch.setattr(RealAgent, "run", turn)
     monkeypatch.setattr(agent._worker, "clear", clears)
     await agent.run("make it 30", "c1", lambda kind, data: None, None)
-    assert turns == ["make it 30", "make it 20 instead"]
+    assert turns == ["make it 30", change]
     assert late == [False]

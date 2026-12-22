@@ -15,7 +15,8 @@ checked on the app's tree (``plan_runner``). A new instruction while the task ru
 goes to openJiuwen's steering queue and is read at the next model call, in the same run
 (``steering``); a plan stops at its next step for it. Within a turn the conversation is only appended to; earlier
 replies are compacted at most once per turn, before its first model call, when nothing signed in
-that turn can be affected.
+that turn can be affected. After HTTP 413 the model client can omit older screenshots from outgoing
+requests without changing this history (screenshot_budget.py).
 
 Nothing here can run without the computer-use library, so it is kept to wiring; the decisions
 are in rails that are tested with stand-ins.
@@ -27,11 +28,12 @@ from typing import Any
 
 from .agent_choice import AGENT_VARIABLE, CHOICE, CLASSIC, DEFAULT_CHOICES, chosen  # noqa: F401 - used by __main__ and tests
 from .model_config import from_env
-from . import driver_patches
+from .voice_screen import LatestPicture
+from . import driver_patches, live_brain
 from .confirmation import STEERED_NOTE
 from .openjiuwen_shapes import AgentFailed
 from .plan_runner import HELD, Held, PlanState, Reply
-from .plan_steps import LOOKS_SECTION, PROMPT_SECTION
+from .plan_steps import PROMPT_SECTION
 from .real_agent import NOT_INSTALLED, RealAgent, _authorize_rail, send_openjiuwen_logs_to_root
 from .run_log import RunLog, folder
 from .steering import Steering
@@ -51,7 +53,8 @@ _LOG = logging.getLogger(__name__)
 # directly from it; test_jiuwen_agent checks that it does, so a renamed part fails a test rather than turning into
 # a fallback here. Only an authorize that is not the Authorizer may lack them, and then gets the fallback given
 # with the part: between runs it is real_agent's ``_refuse``, and tests use stand-in functions that carry some.
-AUTHORIZER_PARTS = ("revoke", "revoke_all", "user_moved", "hands_busy", "hands_free", "holds", "saw", "may_look")
+AUTHORIZER_PARTS = ("revoke", "revoke_all", "user_moved", "hands_busy", "hands_free", "holds", "saw", "may_look",
+                    "admitted")
 
 
 POINTER = "COMPUTER_USE_POINTER"  # the driver's switch for its agent cursor (SHOW-02), read once when it starts
@@ -99,18 +102,6 @@ def area_possible(env, system: str | None = None) -> bool:
     return not isinstance(choose(env), Unavailable)
 
 
-def local_eye(env):
-    """The local eye for run_plan's looks checks (eye_model), or None where it is off or cannot run here."""
-    from .eye_model import Unavailable, choose, preload
-
-    eye = choose(env)
-    if isinstance(eye, Unavailable):
-        _LOG.info("run_plan's looks check is not offered: %s", eye.reason)
-        return None
-    preload(env, eye)
-    return eye
-
-
 class JiuwenAgent(RealAgent):
     """The default agent's port, model, configuration and authorize rail, around a loop assembled here."""
 
@@ -120,6 +111,7 @@ class JiuwenAgent(RealAgent):
         self._log_folder = folder(env)
         self._run_log = RunLog.off()
         self._steering = Steering()
+        self.pictures = LatestPicture()  # the newest picture its model was given: what cloud voice may be shown
 
     def steer(self, text: str) -> bool:
         """A new instruction for the run going on: read at its next model call. False when none is going."""
@@ -176,7 +168,11 @@ class JiuwenAgent(RealAgent):
             answer = await super().run(query, conversation_id, on_event, authorize)
             # Instructions that came after the last model call: the next turn of the same run.
             while left := self._steering.take():
-                answer = await super().run("\n\n".join(left), conversation_id, on_event, authorize)
+                update = "\n\n".join(left)
+                if live_brain.chosen(self._env):
+                    # Match the marker openJiuwen adds when it reads the queue inside a turn.
+                    update = live_brain.STEERING + update
+                answer = await super().run(update, conversation_id, on_event, authorize)
             result = "answered"
             self._task_going = False
             await self._worker.clear()  # the task ended: what its code left running ends with it
@@ -203,6 +199,7 @@ class JiuwenAgent(RealAgent):
         return with_driver_env(super()._config(), driver_env(self._env, area_possible(self._env)))
 
     def _record_plan(self, outcome) -> None:
+        self.ledger.given_plan(outcome.app, outcome.text)  # its report ends with the app's tree, read after its last step
         self._run_log.mark("plan", before=outcome.before, steps=outcome.records, complete=outcome.complete,
                            finished=outcome.finished, refused=outcome.refused, cut=outcome.cut)
 
@@ -210,7 +207,8 @@ class JiuwenAgent(RealAgent):
         self._run_log.mark(tool, **record)
 
     def _build(self):
-        settings = from_env(self._env)
+        # The Qwen brain replaces the configured provider, including its credential requirements.
+        settings = None if live_brain.chosen(self._env) else from_env(self._env)
         try:
             send_openjiuwen_logs_to_root()
             from computer_use_agent.toolkit import ComputerUseToolkit
@@ -221,7 +219,11 @@ class JiuwenAgent(RealAgent):
         except ModuleNotFoundError as error:
             raise AgentFailed(NOT_INSTALLED) from error
         driver_patches.require()
-        model = self._model(settings)
+        model = live_brain.model(self._env) if settings is None else self._model(settings)
+        brain = getattr(getattr(model, "_client", None), "brain", None)
+        self._brain = brain if isinstance(brain, live_brain.LiveBrain) else None
+        if isinstance(brain, live_brain.LiveBrain):
+            brain.mark = lambda event, **fields: self._run_log.mark(event, **fields)  # this run's log, when it runs
         config = self._config()
         toolkit = ComputerUseToolkit(config, on_event=lambda kind, data: self._on_event(kind, data))
         plain_call = toolkit.call  # run_plan's steps: its own reads already handle an app that restarted
@@ -251,14 +253,12 @@ class JiuwenAgent(RealAgent):
             look=self._looked, **self._agreement_hooks())
         self._offers_watch = any(getattr(getattr(tool, "card", None), "name", None) == "watch_and_click"
                                  for tool in local)
-        eye = local_eye(self._env)
         options = {
             "card": card,
             "tools": [*toolkit.tools,
-                      RunPlanTool(lambda: desktop, self._plans, self._record_plan, lambda: self, lambda: frames,
-                                  eye=eye),
+                      RunPlanTool(lambda: desktop, self._plans, self._record_plan, lambda: self, lambda: frames),
                       *local],
-            "system_prompt": toolkit.system_prompt + PROMPT_SECTION + (LOOKS_SECTION if eye else "") + local_prompt,
+            "system_prompt": toolkit.system_prompt + PROMPT_SECTION + local_prompt,
             "rails": self._rails(toolkit),
             "max_iterations": config.max_iterations,
             "context_engine_config": ContextEngineConfig(context_window_tokens=config.context_window),
@@ -277,13 +277,13 @@ class JiuwenAgent(RealAgent):
         return Assembled(deep, toolkit, lambda: self._run_log)
 
     def _rails(self, toolkit) -> list:
-        from .jiuwen_rails import HintRail, SteeringRail, TimingRail
+        from .jiuwen_rails import HintRail, HoldRail, PictureRail, PlanningRail, SteeringRail, TimingRail
         from .jiuwen_tools import PlanRail
         from .real_agent import _list_apps_rail
 
-        return [SteeringRail(self._steering), PlanRail(self._plans), _list_apps_rail(lambda: self._refresher),
-                _authorize_rail(self._gated, lambda: self._offers_watch), HintRail(toolkit),
-                TimingRail(lambda: self._run_log)]
+        return [HoldRail(lambda: self._part("admitted", None)), PlanningRail(self.ledger, getattr(self, "_brain", None)), SteeringRail(self._steering), PlanRail(self._plans), _list_apps_rail(lambda: self._refresher),
+                _authorize_rail(self._gated, lambda: self._offers_watch, offers_plan=True), HintRail(toolkit),
+                PictureRail(self.pictures), TimingRail(lambda: self._run_log)]
 
     def _saw(self, text: str) -> None:
         """run_plan's own read: the Authorizer keeps its tree's labels, as it does a call's (gate.risky_element)."""

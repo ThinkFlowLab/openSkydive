@@ -2,13 +2,14 @@
 
 use std::collections::BTreeMap;
 
-pub const ACTIONS: [&str; 11] = [
+pub const ACTIONS: [&str; 12] = [
     "toggle",
     "pause",
     "mic",
     "modeAct",
     "modeDry",
     "modeGuide",
+    "modeBackground",
     "allow",
     "skip",
     "rerun",
@@ -53,13 +54,15 @@ pub struct Clash {
 pub type Bindings = BTreeMap<String, String>;
 
 /// Each action's key after the platform's modifier. `src/core/shortcuts.ts` keeps a copy for the browser preview.
-const PANEL_KEYS: [(&str, &str, &str); 10] = [
+const PANEL_KEYS: [(&str, &str, &str); 11] = [
     // (action, Mac key, Windows and Linux key)
     ("pause", "P", "P"),
     ("mic", "D", "D"),
+    // In the order of the panel's mode buttons.
     ("modeAct", "1", "1"),
-    ("modeDry", "2", "2"),
-    ("modeGuide", "3", "3"),
+    ("modeBackground", "2", "2"),
+    ("modeDry", "3", "3"),
+    ("modeGuide", "4", "4"),
     ("allow", "Enter", "Enter"),
     ("skip", "Backspace", "Backspace"),
     ("rerun", "R", "R"),
@@ -90,7 +93,13 @@ pub fn global_bindings(bindings: &Bindings) -> Bindings {
         .collect()
 }
 
-/// The defaults with a person's changes on top. Changes for unknown actions are dropped.
+/// Defaults added or moved after people could set their own keys (Background took ⌘/Ctrl+2; Dry run and Guide moved
+/// to 3 and 4). One of them whose keys a person already gave to another action gives way.
+const NEWER_DEFAULTS: [&str; 3] = ["modeBackground", "modeDry", "modeGuide"];
+
+/// The defaults with a person's changes on top. Changes for unknown actions are dropped. A newer default whose keys
+/// the person gave to another action is left unset (""), so it never blocks saving their settings; Settings shows
+/// it as not set. Any other clash stays, and saving refuses it.
 pub fn resolve(platform: Platform, changed: &BTreeMap<String, String>) -> Bindings {
     let mut bindings = defaults(platform);
     for (action, keys) in changed {
@@ -98,7 +107,28 @@ pub fn resolve(platform: Platform, changed: &BTreeMap<String, String>) -> Bindin
             *slot = keys.clone();
         }
     }
+    for action in taken_defaults(platform, changed) {
+        bindings.insert(action, String::new());
+    }
     bindings
+}
+
+/// The newer defaults (NEWER_DEFAULTS) left as they are whose keys the person gave to another action.
+pub fn taken_defaults(platform: Platform, changed: &BTreeMap<String, String>) -> Vec<String> {
+    let taken: Vec<String> = changed
+        .iter()
+        .filter(|(action, _)| ACTIONS.contains(&action.as_str()))
+        .map(|(_, keys)| normalize(keys))
+        .collect();
+    defaults(platform)
+        .into_iter()
+        .filter(|(action, keys)| {
+            NEWER_DEFAULTS.contains(&action.as_str())
+                && !changed.contains_key(action)
+                && taken.contains(&normalize(keys))
+        })
+        .map(|(action, _)| action)
+        .collect()
 }
 
 fn normalize(keys: &str) -> String {
@@ -112,7 +142,7 @@ fn normalize(keys: &str) -> String {
 /// Every set of keys that more than one action is bound to.
 pub fn find_clashes(bindings: &Bindings) -> Vec<Clash> {
     let mut by_keys: BTreeMap<String, Clash> = BTreeMap::new();
-    for (action, keys) in bindings {
+    for (action, keys) in bindings.iter().filter(|(_, keys)| !keys.is_empty()) {
         let clash = by_keys.entry(normalize(keys)).or_insert_with(|| Clash {
             keys: keys.clone(),
             actions: vec![],
@@ -163,6 +193,20 @@ mod tests {
     }
 
     #[test]
+    fn mode_keys_follow_the_order_of_the_mode_buttons() {
+        for (platform, modifier) in [
+            (Platform::Mac, "Cmd"),
+            (Platform::Windows, "Ctrl"),
+            (Platform::Linux, "Ctrl"),
+        ] {
+            let bindings = defaults(platform);
+            for (n, mode) in ["modeAct", "modeBackground", "modeDry", "modeGuide"].iter().enumerate() {
+                assert_eq!(bindings[*mode], format!("{modifier}+{}", n + 1), "{mode}");
+            }
+        }
+    }
+
+    #[test]
     fn every_action_has_a_default_and_none_clash() {
         for platform in [Platform::Mac, Platform::Windows, Platform::Linux] {
             let bindings = defaults(platform);
@@ -175,6 +219,26 @@ mod tests {
     fn only_the_open_shortcut_is_global() {
         let global: Vec<_> = global_bindings(&defaults(Platform::Mac)).into_keys().collect();
         assert_eq!(global, ["toggle"]);
+    }
+
+    #[test]
+    fn a_new_default_another_action_was_given_is_left_unset_and_saving_is_not_blocked() {
+        // Review, 2026-12-21: a person who bound ⌘4 before Guide had a default kept it; Guide's new ⌘4 gave way.
+        let changed = BTreeMap::from([("history".to_string(), "Cmd+4".to_string())]);
+        let bindings = resolve(Platform::Mac, &changed);
+        assert_eq!(bindings["history"], "Cmd+4");
+        assert_eq!(bindings["modeGuide"], "");
+        assert_eq!(taken_defaults(Platform::Mac, &changed), vec!["modeGuide".to_string()]);
+        assert!(find_clashes(&bindings).is_empty());
+    }
+
+    #[test]
+    fn two_changed_shortcuts_on_the_same_keys_still_clash() {
+        let changed = BTreeMap::from([
+            ("history".to_string(), "Cmd+9".to_string()),
+            ("rerun".to_string(), "Cmd+9".to_string()),
+        ]);
+        assert_eq!(find_clashes(&resolve(Platform::Mac, &changed)).len(), 1);
     }
 
     #[test]

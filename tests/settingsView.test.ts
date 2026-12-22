@@ -1,16 +1,19 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { defaultBindings } from "../src/core/shortcuts";
-import type { AppNotes, HistoryItem, LocalModelStatus, Settings, SettingsApi, UpdateStatus } from "../src/settings/api";
+import { defaultBindings, type Platform } from "../src/core/shortcuts";
+import type { AppNotes, BrainStatus, HistoryItem, LocalModelStatus, Settings, SettingsApi, UpdateStatus } from "../src/settings/api";
 import { createSettingsView, type SettingsView } from "../src/settings/settingsView";
 
 const DEFAULTS: Settings = {
   model: { provider: "openrouter", model: "anthropic/claude-haiku-5.5" },
+  taskModel: "configured",
   appearance: "pill",
   defaultView: "pill",
   micOn: true,
   confirmRisky: true,
   confirmAll: false,
   pauseOnInput: true,
+  voiceApprovals: true,
+  backgroundInput: false,
   privateMode: false,
   privateApp: null,
   keepHistory: true,
@@ -37,8 +40,9 @@ class FakeApi implements SettingsApi {
   async bindings() {
     return { ...defaultBindings("mac"), ...this.settings.shortcuts };
   }
+  os: Platform = "mac";
   platform() {
-    return "mac" as const;
+    return this.os;
   }
   async history() {
     return this.entries;
@@ -53,7 +57,14 @@ class FakeApi implements SettingsApi {
   }
   async keyStatus() {
     if (this.settings.model.provider === "demo") return { variable: null, found: true, demo: true };
+    if (this.settings.model.provider === "ollama") return { variable: null, found: true };
+    if (this.settings.model.provider === "openai") return { variable: "OPENAI_API_KEY", found: this.keyFound };
     return { variable: "OPENROUTER_API_KEY", found: this.keyFound };
+  }
+  brain: BrainStatus | Error = { available: true, missing: [], capUsd: 0.5 };
+  async brainStatus() {
+    if (this.brain instanceof Error) throw this.brain;
+    return this.brain;
   }
   update: UpdateStatus = { current: "0.1.0", available: null };
   opened = 0;
@@ -167,6 +178,17 @@ describe("navigation", () => {
     button("History").click();
     await flush();
     expect(root.querySelector("h1")?.textContent).toBe("History");
+  });
+
+  it("lists the Background mode shortcut with the other modes", async () => {
+    await open("shortcuts");
+    expect(text()).toContain("Background mode");
+  });
+
+  it("shows a mode whose default key another shortcut took as not set", async () => {
+    api.bindings = async () => ({ ...defaultBindings("mac"), history: "Cmd+4", modeGuide: "" });
+    await open("shortcuts");
+    expect(root.querySelector<HTMLButtonElement>('[data-action="modeGuide"]')?.textContent).toBe("Not set (its key is taken)");
   });
 
   it("can be told to show a pane", async () => {
@@ -289,7 +311,154 @@ describe("models", () => {
   });
 });
 
+describe("desktop task model", () => {
+  const radio = (value: string): HTMLInputElement =>
+    root.querySelector(`[data-part=task-model-${value}] input`) as HTMLInputElement;
+  const hint = (value: string): string => root.querySelector(`[data-part=task-model-${value}] .hint`)?.textContent ?? "";
+
+  it("is your model by default and offers Qwen Omni with what it sends and its cap", async () => {
+    await open("models");
+    expect(radio("configured").checked).toBe(true);
+    expect(radio("qwen-omni").checked).toBe(false);
+    expect(radio("qwen-omni").disabled).toBe(false);
+    expect(hint("qwen-omni")).toContain("screenshots of the apps it works in");
+    expect(hint("qwen-omni")).toContain("Alibaba Cloud Model Studio");
+    expect(hint("qwen-omni")).toContain("$0.50");
+    expect(text()).toContain("A change applies from the next task.");
+  });
+
+  it("saves the pick, and picking your model again turns it off", async () => {
+    await open("models");
+    change(radio("qwen-omni"), true);
+    await flush();
+    expect(api.saved.at(-1)?.taskModel).toBe("qwen-omni");
+    change(radio("configured"), true);
+    await flush();
+    expect(api.saved.at(-1)?.taskModel).toBe("configured");
+  });
+
+  it("is greyed out without the DashScope variables and names them", async () => {
+    api.brain = { available: false, missing: ["DASHSCOPE_REGION", "DASHSCOPE_WORKSPACE_ID"], capUsd: 0.5 };
+    await open("models");
+    expect(radio("qwen-omni").disabled).toBe(true);
+    expect(hint("qwen-omni")).toBe("Needs DASHSCOPE_REGION, DASHSCOPE_WORKSPACE_ID set in your shell.");
+  });
+
+  it("is greyed out in Private mode, where your model runs even if Qwen was picked before", async () => {
+    api.settings = { ...api.settings, privateMode: true, taskModel: "qwen-omni" };
+    await open("models");
+    expect(radio("qwen-omni").disabled).toBe(true);
+    expect(radio("qwen-omni").checked).toBe(false);
+    expect(radio("configured").checked).toBe(true);
+    expect(hint("qwen-omni")).toContain("Off in Private mode");
+  });
+
+  it("says when the core refuses the pick", async () => {
+    api.rejectWith = "Qwen Omni is off in Private mode.";
+    await open("models");
+    change(radio("qwen-omni"), true);
+    await flush();
+    expect(root.querySelector("[role=alert]")?.textContent).toBe("Qwen Omni is off in Private mode.");
+    // Nothing was saved, so the radio goes back to the model still in effect.
+    expect(radio("qwen-omni").checked).toBe(false);
+    expect(radio("configured").checked).toBe(true);
+  });
+
+  it("is greyed out when the check fails, and says so", async () => {
+    api.brain = new Error("no answer");
+    await open("models");
+    expect(radio("qwen-omni").disabled).toBe(true);
+    expect(text()).toContain("Qwen Omni: not checked (no answer)");
+  });
+});
+
 describe("api key", () => {
+  it("hides the previous provider's key form during a switch and drops any unsaved key", async () => {
+    await open("models");
+    change(byLabel("API key"), "unsaved");
+    const input = byLabel<HTMLInputElement>("Model");
+    input.value = "openai/test-model";
+    input.dispatchEvent(new Event("input"));
+    expect(button("Save key").closest("[hidden]")).not.toBeNull();
+    button("Save").click();
+    expect(input.disabled).toBe(true);
+    expect(button("Save key").closest("[hidden]")).not.toBeNull();
+    await flush();
+    expect(byLabel<HTMLInputElement>("API key").value).toBe("");
+    expect(button("Save key").closest("[hidden]")).toBeNull();
+    expect(api.storedKeys).toEqual([]);
+  });
+
+  it("offers a retry without displaying the rejected key", async () => {
+    api.storeKey = async (_, value) => { throw new Error(value); };
+    await open("models");
+    change(byLabel("API key"), "do-not-echo");
+    button("Save key").click();
+    await flush();
+    expect(root.querySelector("[role=alert]")?.textContent).toContain("OPENROUTER_API_KEY");
+    expect(text()).not.toContain("do-not-echo");
+    expect(button("Save key").disabled).toBe(false);
+  });
+
+  it("never restores the old key form when the new provider lookup fails", async () => {
+    await open("models");
+    api.keyStatus = async () => { throw new Error("unavailable"); };
+    change(byLabel("Model"), "openai/test-model");
+    button("Save").click();
+    await flush();
+    expect(text()).toContain("Could not check the API key");
+    expect(text()).not.toContain("OPENROUTER_API_KEY");
+    expect(root.querySelector('input[type="password"]')).toBeNull();
+    expect(byLabel<HTMLInputElement>("Model").disabled).toBe(false);
+  });
+
+  it("saves a new key only under the newly selected provider", async () => {
+    api.keyFound = false;
+    await open("models");
+    change(byLabel("Model"), "openai/test-model");
+    button("Save").click();
+    await flush();
+    change(byLabel("API key"), "test-key");
+    button("Save key").click();
+    await flush();
+    expect(api.storedKeys).toEqual([["OPENAI_API_KEY", "test-key"]]);
+    expect(text()).not.toContain("OPENROUTER_API_KEY");
+    expect(text()).toContain("OPENAI_API_KEY is set");
+  });
+
+  it("finds an existing key when leaving Demo without asking for it again", async () => {
+    api.settings.model = { provider: "demo", model: "scripted" };
+    await open("models");
+    change(byLabel("Model"), "openai/test-model");
+    button("Save").click();
+    await flush();
+    expect(text()).toContain("OPENAI_API_KEY is set");
+    expect(text()).not.toContain("Demo is on");
+    expect(button("Use Demo").disabled).toBe(false);
+    expect(api.storedKeys).toEqual([]);
+  });
+
+  it("removes the previous provider's key field for a local model", async () => {
+    await open("models");
+    change(byLabel("Model"), "ollama/qwen3-vl");
+    button("Save").click();
+    await flush();
+    expect(text()).toContain("needs no key");
+    expect(root.querySelector('input[type="password"]')).toBeNull();
+  });
+
+  it("keeps the saved provider and its key field together if the model save fails", async () => {
+    await open("models");
+    api.rejectWith = "Could not save model";
+    change(byLabel("Model"), "openai/test-model");
+    button("Save").click();
+    await flush();
+    expect(text()).toContain("Could not save model");
+    expect(byLabel<HTMLInputElement>("Model").value).toBe("openrouter/anthropic/claude-haiku-5.5");
+    expect(text()).toContain("OPENROUTER_API_KEY is set");
+    expect(api.storedKeys).toEqual([]);
+  });
+
   it("stores a pasted key in the keychain under the provider's variable", async () => {
     api.keyFound = false;
     await open("models");
@@ -651,10 +820,45 @@ describe("privacy and safety", () => {
   it("pauses for your own mouse and keyboard unless turned off", async () => {
     await open("privacy");
     const pause = byLabel<HTMLInputElement>("Pause when I use the mouse or keyboard");
+    expect(pause.closest("label")?.textContent).toContain("Act mode only");
     expect(pause.checked).toBe(true);
     change(pause, false);
     await flush();
     expect(api.saved.at(-1)).toMatchObject({ pauseOnInput: false });
+  });
+
+  it("has no background switch: Background is a mode in the overlay", async () => {
+    await open("privacy");
+    expect(() => byLabel("Work in the background")).toThrow();
+    expect(root.textContent).not.toContain("Work in the background");
+  });
+
+  it("approves confirmations by voice unless turned off, and says mishearing is not guarded against", async () => {
+    await open("privacy");
+    const voice = byLabel<HTMLInputElement>("Approve confirmations by voice");
+    expect(voice.checked).toBe(true);
+    expect(root.textContent).toContain("Mishearing is not guarded against yet");
+    change(voice, false);
+    await flush();
+    expect(api.saved.at(-1)).toMatchObject({ voiceApprovals: false });
+  });
+
+  it("lets Windows users opt into background input independently of pausing for their own input", async () => {
+    api.os = "windows";
+    await open("privacy");
+    const box = byLabel<HTMLInputElement>("Send input directly to controls (Windows)");
+    expect(box.checked).toBe(false);
+    change(box, true);
+    await flush();
+    expect(api.saved.at(-1)).toEqual({ ...DEFAULTS, backgroundInput: true });
+    await view.show("privacy");
+    expect(byLabel<HTMLInputElement>("Send input directly to controls (Windows)").checked).toBe(true);
+  });
+
+  it.each(["mac", "linux"] as const)("hides background input on %s", async (platform) => {
+    api.os = platform;
+    await open("privacy");
+    expect(text()).not.toContain("Send input directly to controls (Windows)");
   });
 
   it("says that spotting risky steps is best effort", async () => {

@@ -15,7 +15,7 @@ from uuid import uuid4
 
 from .arbiter import Arbiter, user_input
 from .confirmation import STEERED_NOTE, TAKE_OVER_ALLOW, Confirmations, allow_label, question_for, take_over_question
-from .foreground import Foreground
+from .foreground import Foreground, Shower
 from .gate import (
     Decision,
     Gate,
@@ -31,10 +31,15 @@ from .gate import (
     takes_over_input,
     used_global_input,
 )
-from .element_labels import ElementLabels
-from .hands_off import HandsOff
+from .element_labels import ElementLabels, result_text
+from .hands_off import OWN_SLACK, HandsOff
 from .redact import Redactor
 from .run import Run
+
+# Background mode: how long after a takeover step your mouse and keyboard still pause the task. While the step runs,
+# HandsOff counts all input as the agent's own (up to OWN_SLACK past its end), so input of yours during the step is
+# seen only as it goes on after it: this second past the slack is when (review, 2026-12-21).
+TAKEOVER_TAIL_S = OWN_SLACK + 1.0
 
 # One thread for the reads of the front app a step left (``Authorizer.step_ended``): they stay in order.
 _READS = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="front-app")
@@ -52,6 +57,48 @@ SETTLE = 0.3
 SETTLE_LIMIT = 2.0
 BRING_LIMIT = 1.0
 
+# The apps an app list (``computer.list_apps()``) shows: ``app=3 'Notes' (running) · 1 window 'Shopping'``, a name,
+# how many windows, and the titles of some.
+_QUOTED = r"'(?:[^'\\\n]|\\.)*'|\"(?:[^\"\\\n]|\\.)*\""
+_LISTED = re.compile(
+    rf"\bapp=(\d+) ({_QUOTED})(?: \(running\))?(?: · (\d+) windows?((?: (?:{_QUOTED}))(?:, (?:{_QUOTED}))*)?)?"
+)
+_TITLE = re.compile(_QUOTED)
+
+
+def _bound_app(code: str) -> int | str | None:
+    """The app the code binds first, read as Python as the scope reads it (never from a comment or a string):
+    ``computer.app(3)`` is 3, ``computer.app("Notes")`` is "Notes"; None if it binds none or cannot be read."""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return None
+    calls = []
+    for node in ast.walk(tree):
+        match node:
+            case ast.Call(func=ast.Attribute(value=ast.Name(id="computer"), attr="app"), args=[ast.Constant(value=v)]) \
+                    if type(v) in (int, str):
+                calls.append((node.lineno, node.col_offset, v))
+    return min(calls)[2] if calls else None
+
+
+def _lists_apps(code: str) -> bool:
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return False
+    return any(isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+               and node.func.attr == "list_apps" for node in ast.walk(tree))
+
+
+def _unquoted(text: str) -> str | None:
+    try:
+        value = ast.literal_eval(text)
+    except (ValueError, SyntaxError):
+        return None
+    return value if isinstance(value, str) else None
+
+
 NOT_RUN = {
     "act": "Not run: the user chose Skip. Do something else, or finish.",
     "dry": "Not run: this is a dry run. The step was added to the plan shown to the user.",
@@ -59,8 +106,13 @@ NOT_RUN = {
 }
 
 
+# The person answers the ask-first card with a click on it, which closes any context menu open in the app: the item
+# would then be pressed on a menu gone (v8.1 test 12-21: Notes' "删除", asked about twice, the note left).
+MENU_CLOSES = ("Not run: this is an item of a context menu, and a context menu closes when the user answers the "
+               "ask-first card. Use the menu bar or a keyboard shortcut for this step.")
 REPEAT_ENDED = ("Not run: the repeated clicking the user agreed to has ended (a pause, a stop, a new "
                 "instruction, its limits, or a click it does not cover); it is not asked about again here.")
+INTERRUPTED = "Not run: the task was interrupted before this step started. Check the screen again before acting."
 
 # Driver options openSkydive's own loops pass, through the driver patches (scripts/computer-use-patches): a click
 # with no read after it (observe="none"), a read that does not wait for the last input to paint (settle="none").
@@ -298,6 +350,14 @@ class Authorizer:
       front must be that app; if another is there, it is brought forward first, else they do not run.
     - Global input the gate did not see, found afterwards in a step's receipt, makes every later
       input step count as taking over.
+
+    Showing the app the task acts on (``show``; off in the overlay's Background mode, where the agent works without it):
+
+    - Just before a step that binds an app runs (``computer.app(...)``, after the gate, any question and your hands),
+      that app is brought forward, so you can see the agent work: on the task's first app, and again each time
+      it moves to another app, or goes on after a pause. Only an app the gate let the step use is shown, so in
+      Private mode only the shared app. Your app is read first, to be brought back at the edges as above.
+    - Nothing is sent to bring it forward that hands_off could count as your input: no key, no click.
     """
 
     def __init__(
@@ -310,27 +370,33 @@ class Authorizer:
         on_refused: Callable[[str, str], None],
         on_allowed: Callable[[str, str], None] = lambda title, code: None,
         hands_off: HandsOff | None = None,
+        hands_only_taking_over: bool = False,
         foreground: Foreground | None = None,
         pictures: bool = False,
         scrub: Callable[[str], str] | None = None,
+        show: Shower | None = None,
     ):
         """``pictures``: the overlay that asks shows a question's picture, and allows nothing without it.
-        ``scrub``: what every line sent goes through (by default the bridge's own, ``sent_scrub``)."""
+        ``scrub``: what every line sent goes through (by default the bridge's own, ``sent_scrub``).
+        ``hands_only_taking_over``: your mouse and keyboard pause only a step that takes them over (Background mode)."""
         self.pictures = pictures
         self.scrub = scrub if scrub is not None else sent_scrub()
         self._run = run
         self._gate = gate
         self._confirmations = confirmations
         self._arbiter = arbiter
+        self._admission = (arbiter.epoch, confirmations.withdrawals)
         self._on_refused = on_refused
         self._on_allowed = on_allowed
         self._hands_off = hands_off
+        self._hands_only_taking_over = hands_only_taking_over
         self._foreground = foreground
         self._user_app: int | None = None  # in front before the first step that took over
         self._agent_app: int | None = None  # in front when the last step that took over ended
         self._aimed = False  # a global click or drag of the agent's has said where keys go
         self._keys_go_to: int | None = None  # in front when that click or drag ended (macOS)
         self._step: str | None = None  # the code of the step that took over and is running
+        self._takeover_until = float("-inf")  # the end of the tail after the last takeover step (TAKEOVER_TAIL_S)
         self._step_repeats = False  # that step is a click of repeated clicking the user agreed to
         self._missed = False  # a step used global input that the gate did not see
         self._labels = ElementLabels()  # what the trees this run read show on each element
@@ -342,6 +408,11 @@ class Authorizer:
         # Where the step that just ended left the front app, still being read (see ``step_ended``): the read, the
         # step's code, and whether it used global input.
         self._noting: tuple[concurrent.futures.Future, str, bool] | None = None
+        self._show = show
+        # The apps the last app list showed, by number: name, window titles, and how many windows (None: not said).
+        self._listed: dict[int, tuple[str, tuple[str, ...], int | None]] = {}
+        self._listing = False  # the step last allowed lists the apps: its result is read for them
+        self._shown: str | None = None  # the app last brought forward, its name with case ignored
 
     async def __call__(
         self,
@@ -425,15 +496,26 @@ class Authorizer:
         if keys and not aimed_here and not self._aimed:
             return self._keys_not_run(self._front())
         asked = decision is Decision.CONFIRM
+        if asked and self._labels.in_menu(code):
+            return MENU_CLOSES  # answering the card closes the menu: the item would be pressed on a menu gone
+        # A pause while the question is open invalidates the action, even if a
+        # yes and a quick resume both arrive before the waiting task wakes.
+        asked_at = self.holds
         if asked and not await self._ask(title, taking_over, keys and not aimed_here, shown):
             return NOT_RUN[self._gate.mode]
         await self._arbiter.admit()
-        if is_input(code):
+        if asked and asked_at != self.holds:
+            return STEERED_NOTE if self._confirmations.withdrawals != withdrawn else INTERRUPTED
+        if is_input(code) and (taking_over or continuing or not self._hands_only_taking_over):
             await self._hands_off_first()
         if self._confirmations.withdrawals != withdrawn:
             return STEERED_NOTE  # a new instruction came while it waited (a pause, your hands): it never runs
         if agreed and not (self._agreed(repeat) and repeat.covers(code)):
             return REPEAT_ENDED  # paused, stopped or revoked while it waited: the agreement does not outlast that
+        # Handing back focus and Esc can both yield to the microphone. Even a quick
+        # pause/resume invalidates the target we just checked.
+        self._admission = (self.holds, withdrawn)
+        await self._show_app(code)  # a pause or new instruction while it is brought forward: before_dispatch stops it
         if keys and not aimed_here and not await self._in_front(self._keys_go_to, settle=asked):
             return self._keys_not_run(self._front(), moved=True)
         # A click, scroll or drag at a point lands on whatever is there: after a question, the bar may have
@@ -443,10 +525,13 @@ class Authorizer:
                 return self._pointer_not_run(self._front())
         if presses_keys(code):
             await self._run.keys.hold()
+        if note := self.before_dispatch():
+            return note
         self._step = code if taking_over or continuing else None
         self._step_repeats = agreed
         self._drags |= drags_held(code) if taking_over else set()
         self._on_allowed(title, code)
+        self._listing = _lists_apps(code)
         if repeat is not None:
             if always_ask:
                 self._repeats[id(repeat)] = (repeat, self.holds)
@@ -454,9 +539,102 @@ class Authorizer:
                 repeat.used += 1
         return None
 
+    @property
+    def taking_over_now(self) -> bool:
+        """Whether a step that took over the mouse and keyboard runs, or ended within TAKEOVER_TAIL_S."""
+        return self._step is not None or time.monotonic() < self._takeover_until
+
+    def before_dispatch(self, *, cancelled: bool = False) -> str | None:
+        """Check the current step again after the last wait, immediately before sending it."""
+        epoch, withdrawn = self._admission
+        steered = withdrawn != self._confirmations.withdrawals
+        if not cancelled and not steered and self._arbiter.free and self.holds == epoch:
+            return None
+        # No tool result will arrive to return Esc for a step we never dispatched.
+        self._run.keys.release()
+        self._step = None
+        self._drags.clear()
+        if self._give_back_after_step:
+            self.give_back()
+        return STEERED_NOTE if steered else INTERRUPTED
+
     def saw(self, result) -> None:
         """A read the bridge made for run_plan, which no tool_result reports: its tree's labels count too."""
         self._labels.saw(result)
+
+    def _list(self, result: Any) -> None:
+        """Note the apps the app list in this result shows, by number. The first line for a number counts: text
+        further on (a window title, say) cannot rename it."""
+        listed: dict[int, tuple[str, tuple[str, ...], int | None]] = {}
+        for number, name, count, titles in _LISTED.findall(result_text(result)):
+            name = _unquoted(name)
+            if name and int(number) not in listed:
+                shown = tuple(t for t in (_unquoted(q) for q in _TITLE.findall(titles)) if t)
+                listed[int(number)] = (name, shown, int(count) if count else None)
+        if listed:
+            self._listed = listed
+
+    def _app_of(self, code: str) -> tuple[str, tuple[str, ...]] | None:
+        """The app the code binds first and its window titles: by number, as the last app list showed it; or by name.
+        None for an app with no window to show, or one the gate's scope would not let a look reach (Private mode)."""
+        bound = _bound_app(code)
+        if isinstance(bound, int):
+            listed = self._listed.get(bound)
+            if listed is None or listed[2] == 0:
+                return None
+            name, titles = listed[0], listed[1]
+        elif isinstance(bound, str) and bound.strip():
+            name, titles = bound, ()
+        else:
+            return None
+        if self._gate.check("", f"computer.app({name!r}).read()") is not Decision.ALLOW:
+            return None  # in Private mode, by its name only the shared app
+        return name, titles
+
+    async def _show_app(self, code: str) -> None:
+        """Bring the app this step binds forward, unless it is the one last brought forward (see the class).
+
+        Paused or stopped while it is brought forward, your app is brought back at once: the step itself is then
+        stopped by ``before_dispatch``."""
+        if self._show is None:
+            return
+        app = self._app_of(code)
+        if app is None or app[0].casefold() == self._shown:
+            return
+        held, user_unread = self.holds, self._user_app is None
+
+        def bring() -> tuple[int | None, bool, int | None]:
+            user = self._front() if user_unread else None  # your app, before the agent brought any forward
+            shown = self._show(*app)
+            return user, shown, self._front() if shown else None
+
+        try:
+            user, shown, left = await asyncio.to_thread(bring)
+        except Exception:  # noqa: BLE001 - showing is a courtesy: a failure never stops the step
+            log.warning("Bringing the task's app forward failed", exc_info=True)
+            user, shown, left = None, False, None
+        if user_unread and self._user_app is None:
+            self._user_app = user
+        steered = self._confirmations.withdrawals != self._admission[1]
+        if self.holds != held or not self._arbiter.free or steered:
+            # The step will not run. Your app comes back as at a Pause: not when your hands paused it (you are at
+            # the desk, in the app you chose), and only if the app in front is still the one just brought there.
+            if shown and self._arbiter.holder != "user_input":
+                await asyncio.to_thread(self._take_back, left)
+            return
+        if shown:
+            self._shown = app[0].casefold()
+        else:
+            log.info("Could not bring the task's app forward (it may not be running yet)")
+
+    def _take_back(self, left: int | None) -> None:
+        app = self._user_app
+        if app is None or left is None or self._foreground is None or app == left or self._front() != left:
+            return
+        try:
+            self._foreground.bring_back(app)
+        except (OSError, ValueError):
+            log.info("Could not bring your app back to the front")
 
     async def may_look(self, code: str) -> str | None:
         """Whether a look the bridge makes on its own, not the model's call, may run; None once it may.
@@ -519,8 +697,12 @@ class Authorizer:
     def step_ended(self, kind: str, data: Mapping[str, Any]) -> None:
         """A step is over: read where it left the front app, and note global input nobody asked about."""
         code, self._step = self._step, None
+        if code is not None:
+            self._takeover_until = time.monotonic() + TAKEOVER_TAIL_S
         if kind == "tool_result":
             self._labels.saw(data.get("result"))
+            if self._listing:
+                self._list(data.get("result"))
         if kind == "tool_cancelled" and code is not None:
             self._may_still_send = True
             return
@@ -580,6 +762,7 @@ class Authorizer:
 
     def paused(self, by_your_input: bool) -> None:
         """The task is paused. On Pause, bring your app back now, or when a step that took over ends."""
+        self._shown = None  # going on, the agent's app is shown again
         if by_your_input:
             return
         if self._step is not None:
@@ -625,6 +808,8 @@ class Authorizer:
             return False
         if settle:
             await self._settled()
+            if self.before_dispatch():
+                return False
         if self._front() == app:
             return True
         try:

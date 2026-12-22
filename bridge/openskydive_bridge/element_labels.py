@@ -45,6 +45,21 @@ _MARK = re.compile(r"^[+~]?( ?)(\t*)[ \t]*")
 _HEADING = re.compile(r"^[A-Za-z][A-Za-z ]*(?: \[([^\]\n]*)\])?: (?=\d+ )")
 _HEADING_ALONE = re.compile(r"^[A-Za-z][A-Za-z ]*(?: \[([^\]\n]*)\])?:\s*$")
 _SEGMENT = re.compile(r"^(\d+) (\S.*)$")
+# The driver's headings of a read's parts, at a line's start (computer-use 8f79c0b, presentation/headers.py): a menu
+# or popup that belongs to a window ("Menu for window=0: ..."), and the other parts that end one.
+_HOSTED_MENU = re.compile(r"^(?:Menu|Popup) for window=\d+:")
+_PART = re.compile(r"^(?:Window \d+[:,; ]|(?:Menu|Popup|Content) (?:for window=\d+|source \d+):|Application content source "
+                   r"|Interface source |Application content$|App: )")
+# A read's header starts it (headers.interface_header): one result may hold several reads.
+_HEADER_START = re.compile(r"^(?:App: |Window \d+[^\n]*, App: )")
+_MENU_ITEM = re.compile(r"(?:^|\s)menu item\b")  # the role the driver gives an item of a menu (semantics.py)
+# A member the header only lists (headers.interface_header: not in scope or not expanded): no body follows it, and
+# with one window in scope the window's body comes after such lines, under no heading of its own (Opus, a12cf31b).
+# A member out of scope but expanded ("App-level supplement") is listed in the header too, and heads its own body
+# after it: only in the header, before the read's first tree, is its line a listing.
+_LISTED_ONLY = re.compile(r"\((?:[^()\n]*, )?(?:outside read scope|not expanded)[,)]")
+_SUPPLEMENT = re.compile(r"\((?:[^()\n]*, )?App-level supplement[,)]")
+_TREE_LINE = re.compile(r"^Tree: ")
 
 
 class _Labels:
@@ -131,6 +146,9 @@ class ElementLabels:
     def __init__(self):
         self._words: OrderedDict[int, list[str]] = OrderedDict()  # ordinary labels, latest first
         self._risky: OrderedDict[int, list[str]] = OrderedDict()  # labels the gate asks about
+        # Numbers last seen as items of a menu or popup that belongs to a window (a context menu): it closes when the
+        # person answers a question about one of them, so such an item is not asked about (authorizer.MENU_CLOSES).
+        self._menu: OrderedDict[int, None] = OrderedDict()
 
     def saw(self, result: Any) -> None:
         """A call's or a read's result: the words of each element in the tree it holds, if any."""
@@ -149,6 +167,12 @@ class ElementLabels:
                 self._risky[number] = (earlier + [w for w in labels.risky if w not in earlier])[:RISKY_PER_ELEMENT]
             elif number in self._risky:
                 self._risky.move_to_end(number)  # seen again: let go no sooner than the ordinary table would
+        for number, in_menu in _menu_items(text).items():
+            self._menu.pop(number, None)
+            if in_menu:
+                self._menu[number] = None
+        while len(self._menu) > MAX_ELEMENTS:
+            self._menu.popitem(last=False)
         while len(self._words) > MAX_ELEMENTS:
             self._words.popitem(last=False)  # the numbers not seen for longest
         while len(self._risky) > MAX_RISKY:
@@ -159,6 +183,41 @@ class ElementLabels:
         numbers = [int(n) for n in dict.fromkeys(_ELEMENT.findall(code))]
         lines = [w for n in numbers for w in self._risky.get(n, []) + self._words.get(n, [])]
         return "\n".join(lines)
+
+
+    def in_menu(self, code: str) -> bool:
+        """Whether this code names an element last seen as an item of a menu or popup that belongs to a window."""
+        return any(int(n) in self._menu for n in _ELEMENT.findall(code))
+
+
+def _menu_items(tree: str) -> dict[int, bool]:
+    """Each element number of a tree, and whether it is under a menu or popup heading that belongs to a window."""
+    found: dict[int, bool] = {}
+    part: list[str] = []
+    hosted, in_header = False, True
+
+    def close():
+        for number, labels in _tree_labels("\n".join(part)).items():
+            found[number] = hosted and any(_MENU_ITEM.search(words) for words in labels.all())
+
+    for line in tree.splitlines():
+        if _TREE_LINE.match(line):
+            in_header = False
+        elif _HEADER_START.match(line):
+            in_header = True
+        listed = _LISTED_ONLY.search(line) or (in_header and _SUPPLEMENT.search(line))
+        if _PART.match(line) and not listed:
+            close()
+            part, hosted = [], bool(_HOSTED_MENU.match(line))
+        else:
+            part.append(line)
+    close()
+    return found
+
+
+def result_text(result: Any) -> str:
+    """The text of a call's or a read's result, as ``saw`` reads it (an image block's data is not text)."""
+    return _text(result)
 
 
 def _text(result: Any) -> str:

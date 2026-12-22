@@ -7,7 +7,7 @@ import threading
 import time
 from pathlib import Path
 
-FIXTURES = (Path(__file__).parents[2] / "protocol" / "fixtures.jsonl").read_text().splitlines()
+FIXTURES = (Path(__file__).parents[2] / "protocol" / "fixtures.jsonl").read_text(encoding="utf-8").splitlines()
 START = next(line for line in FIXTURES if '"type":"start"' in line)
 
 

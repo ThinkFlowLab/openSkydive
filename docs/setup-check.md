@@ -1,4 +1,4 @@
-[← openSkydive](../README.md)
+[← openSkydive](../README.md) · [简体中文 · 检查安装状态](../README.zh-CN.md#检查安装状态)
 
 # Check your setup
 
@@ -7,6 +7,10 @@ of fixes. It checks the macOS permissions for the agent's helper (Accessibility 
 Linux desktop session (X11 or Wayland), the model chosen in Settings → Models, whether that model's key is in
 the keychain or the environment, and whether the agent runtime loads. It prints the names of keys and where it
 found them, never the keys. It exits with 0 when the agent has everything it needs, and with 1 otherwise.
+
+If the check reports a missing key, compare the provider in **Settings → Models** with the variable in
+the report. For example, an OpenAI key works with `openai/YOUR_MODEL_ID`. The default `openrouter/`
+provider looks for a separate OpenRouter key. [Check which key the app uses](../README.md#check-your-setup).
 
 It also says whether the fast local model (`locate`, `watch_and_click`) is on, and if not, why not and where
 [docs/local-model.md](local-model.md#with-the-installed-app) says how to turn it on. The model is optional, so

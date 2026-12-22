@@ -1,26 +1,34 @@
 """Carries out the app's commands against one agent, one task at a time."""
 
 import asyncio
+import base64
+import binascii
 import inspect
 import logging
+import sys
 from typing import Callable
 from uuid import uuid4
 
 from .agent_port import AgentPort
-from .arbiter import Arbiter, new_instruction, pause_button, resume_button, stop, user_input
+from .arbiter import (VOICE, VOICE_HOLDS, VOICE_SOFT, Arbiter, new_instruction, pause_button, resume_button, stop, user_input, voice_pause,
+                      voice_resume, voice_soft_hold)
 from .app_notes import with_app_notes
 from .authorizer import YOU_MOVED, Authorizer
 from .confirmation import Confirmations
 from .driver import NO_TASK, Driver, Driving
-from .foreground import Foreground
+from .foreground import Foreground, Shower
 from .gate import Gate
 from .preamble import with_preamble
 from .hands import READY_TIMEOUT as HANDS_TIMEOUT
 from .keys import READY_TIMEOUT
 from .protocol import Command, Event, StepAnswer
-from .scope import Scope
+from . import live_openai, voice_screen
+from .live_voice import PRIVATE_REFUSAL, LiveVoice, VoiceHands
+from .scope import OneApp, Scope
 from .hands_off import HandsOff
 from .run import CALL_ENDED, Run, sends_input
+
+BRAIN_PRIVATE = "Private mode is on, so the Qwen brain stopped. Run the task again: your own model runs it."
 
 log = logging.getLogger(__name__)
 
@@ -30,6 +38,15 @@ DEFAULT_MODE = "act"
 RECAP = 'Earlier in this task you were asked: "{request}". It ended with: "{summary}". Carry on from there.'
 PAUSED_BY_USER = "Paused"
 DRIVING_OFF = "This bridge cannot be driven by another agent"
+NO_LIVE_VOICE = "Cloud voice needs a configured provider outside Demo mode."
+RUNNING_REFUSAL = "Cloud voice is turned on before a task, not while one runs"
+# The voices under the one voice rule (``live_voice``): they start, steer, hold and answer. GPT-Live-1.2 ("gpt-live")
+# is the conversation preview and is none of them.
+EARS = ("qwen", "gemini", "openai")
+# The pause your hands made while voice held the task (you spoke, or said 停): yours, so voice cannot let it go.
+YOU_MOVED_WHILE_VOICE = "Paused: you used the mouse or keyboard while voice held the task. Press Resume"
+VOICE_STEER_WAIT_S = 3.0  # how long a spoken change waits for the app to send it on
+VOICE_ANSWER_WAIT_S = 2.0  # how long a spoken answer waits for the overlay to answer the question with it
 
 
 def _with_recap(command: Command, text: str) -> str:
@@ -65,6 +82,24 @@ def _shown_when_refused(mode: str, run: Run) -> Callable[[str, str], None]:
     return lambda title, code: None
 
 
+
+DEVICE_FAILED = ("Cloud voice stopped. Allow Microphone in System Settings → Privacy & Security, check audio devices, "
+                 "then turn Cloud voice on again.")
+# Windows asks desktop apps no question: the switch for all of them in Settings decides.
+DEVICE_FAILED_WINDOWS = ("Cloud voice stopped. Turn on \"Let desktop apps access your microphone\" in Settings → Privacy & "
+                         "security → Microphone, check audio devices, then turn Cloud voice on again.")
+PLATFORM = sys.platform
+
+
+def device_failure(reason: object, denied: object) -> str:
+    """What the panel says when the core's microphone or speaker stopped: the permission text only for a denial
+    (or a core too old to say why), else the core's reason (echo cancellation that would not start, a device that
+    went away), which the permission text used to hide."""
+    if denied is True or not isinstance(reason, str) or not reason.strip():
+        return DEVICE_FAILED_WINDOWS if PLATFORM == "win32" else DEVICE_FAILED
+    text = " ".join(reason.split())[:240].rstrip(" .")
+    return f"Cloud voice stopped: {text}. Check audio devices, then turn Cloud voice on again."
+
 class Session:
     def __init__(
         self,
@@ -80,13 +115,19 @@ class Session:
         *,
         scope: Scope,
         foreground: Foreground | None = None,
+        show: Shower | None = None,
         hands_timeout: float = HANDS_TIMEOUT,
         on_app_gone: Callable[[], None] = lambda: None,
+        live_voice: Callable[[VoiceHands, Callable[[Event], None]], LiveVoice] | None = None,
+        task_model: tuple[str, bool] | None = None,
     ):
         self._agent = agent
+        self._task_model = task_model
+        self._brain_stopped = False  # Private mode came on while this bridge's agent is the Qwen brain
         self._scope = scope
         self._app_is_gone = False
         self._on_app_gone = on_app_gone
+        self._asked: tuple[str, str, str] | None = None  # the last question asked: (task, id, words)
         self._emit = self._to_the_app(emit)
         self._confirm = confirm
         self._confirm_all = confirm_all
@@ -97,8 +138,16 @@ class Session:
         self._screen = screen
         self._driving = driving
         self._foreground = foreground
+        self._show = show  # brings the app a task acts on forward in Act mode; None in the demo
         self._driver: Driver | None = None
         self._mode = DEFAULT_MODE
+        # The overlay's Background mode: Act in every way (gate, questions), except that the app a task acts on is not
+        # brought forward and your mouse and keyboard never pause it: you go on using the computer while it works. Steps
+        # that take over the real mouse and keyboard still ask first (the gate). Sent with start, drive and set_mode;
+        # absent means Act.
+        self._background = False
+        # The current task's pause on your input (``hands_off``); in Background it counts only during a takeover step.
+        self._task_hands_off: HandsOff | None = None
         self._conversations: dict[str, str] = {}
         self._confirmations = Confirmations()
         self._arbiter = Arbiter(confirming=lambda: self._confirmations.waiting)
@@ -118,7 +167,23 @@ class Session:
             "drive": self._drive_task,
             "step": self._step,
             "finish": self._finish,
+            "set_live_voice": self._set_live_voice,
+            "voice_pcm": self._voice_pcm,
+            "voice_device_failed": self._device_failed,
+            "voice_queue_cancel": self._voice_queue_cancel,
+            "private_mode": self._private_mode,
         }
+        # The overlay's switches for pictures to cloud voice (set_live_voice), off until it turns voice on with them.
+        self._voice_screen = self._voice_screen_idle = False
+        # The Settings switch "Approve confirmations by voice", given with the overlay's switch (on by default in Settings): off here until the overlay says it is on.
+        self._voice_answers = False
+        self._private = False  # Private mode chosen since this bridge started (its scope is still the one it started with)
+        # The words of the last task, typed or said, once it ended by itself with its answer: a sentence said while it
+        # ran may follow it (live_voice). "" after a stop, a failure, a driven task or a task that never began.
+        self._last_request = ""
+        self._asked_for = ""  # the words of the task being begun
+        self._voice_steers: list[tuple[str, str, asyncio.Future]] = []  # spoken changes handed to the app, not yet sent
+        self.live: LiveVoice | None = live_voice(self._voice_hands(), emit) if live_voice is not None else None
 
     async def handle(self, command: Command) -> None:
         await self._commands[command.type](command)
@@ -134,6 +199,8 @@ class Session:
         def send(event: Event) -> None:
             if self._app_is_gone:
                 return
+            if event.type == "confirm":  # the question on screen now, which voice may be told of (``_open_question``)
+                self._asked = (event.fields.get("task", ""), event.fields.get("id", ""), event.fields.get("question", ""))
             try:
                 emit(event)
             except OSError as error:
@@ -159,11 +226,31 @@ class Session:
             await self._halt()
         except OSError as error:
             log.info("Stopped the task; the app could not be told (%s)", type(error).__name__)
+        if self.live is not None:
+            await self.live.turn_off(why="bridge_closing")
+        if self._driver is not None:
+            await self._driver.close()
+
+    def _take_mode(self, command: Command) -> None:
+        self._mode = command.mode
+        self._background = command.fields.get("background") is True
 
     async def _start(self, command: Command) -> None:
-        self._mode = command.mode
+        self._take_mode(command)
         self._conversations[command.task] = uuid4().hex
+        self._asked_for = command.text  # as typed or said: once done, a sentence said while it ran may follow it
         await self._begin(command.task, self._scope.instructions(with_preamble(self._mode, _with_notes(command, command.text, self._scope))), self._agent, pictures=_shows_pictures(command))
+
+    def _steer(self, command: Command) -> bool:
+        """A new instruction for the running task (a ``follow_up`` for it), typed or said: whether the agent took it.
+        A question open now is withdrawn, answered no; the app hears ``steer`` taken or not_taken."""
+        instruction = self._scope.instructions(_with_notes(command, command.text, self._scope))
+        if self._arbiter.signal(new_instruction(instruction)):
+            self._confirmations.withdraw()
+            self._run.say("steer", state="taken")
+            return True
+        self._run.say("steer", state="not_taken")
+        return False
 
     async def _follow_up(self, command: Command) -> None:
         # The task is still running. An agent that takes instructions mid-run carries on with this one at
@@ -173,15 +260,11 @@ class Session:
         # it was: the app says so, and nothing is started over. Words the app typed while the task ran
         # ("steer") are never a new run, also when the run has ended meanwhile.
         if self._running() and self._run.task == command.task:
-            instruction = self._scope.instructions(_with_notes(command, command.text, self._scope))
-            if self._arbiter.signal(new_instruction(instruction)):
-                self._confirmations.withdraw()
-                self._run.say("steer", state="taken")
-            else:
-                self._run.say("steer", state="not_taken")
+            self._voice_steer_sent(command, self._steer(command))
             return
         if command.fields.get("steer") is True:
             self._emit(Event("steer", {"task": command.task, "state": "not_taken"}))
+            self._voice_steer_sent(command, False)
             return
         text = command.text
         if command.task not in self._conversations:
@@ -189,14 +272,24 @@ class Session:
             # has no memory of it, so the app says what came before.
             self._conversations[command.task] = uuid4().hex
             text = _with_recap(command, text)
+        self._asked_for = command.text
         await self._begin(command.task, self._scope.instructions(with_preamble(self._mode, _with_notes(command, text, self._scope))), self._agent, pictures=_shows_pictures(command))
+
+    def _voice_steer_sent(self, command: Command, taken: bool) -> None:
+        """The app sent a change on: if it is the one voice handed it, voice hears whether the agent took it."""
+        if command.fields.get("steer") is not True:
+            return
+        for task, text, answer in self._voice_steers:
+            if task == command.task and text == command.text.strip() and not answer.done():
+                answer.set_result(taken)
+                return
 
     async def _drive_task(self, command: Command) -> None:
         """Start a task whose steps come from another agent, one step command at a time."""
         if self._driving is None:
             self._emit(Event("failed", {"task": command.task, "reason": DRIVING_OFF, "detail": "nothing changed"}))
             return
-        self._mode = command.mode
+        self._take_mode(command)
         self._conversations[command.task] = uuid4().hex
         await self._begin(command.task, command.text, Driver(self._driving))
 
@@ -206,7 +299,7 @@ class Session:
             if self._driving is not None:
                 self._driving.answer(StepAnswer(command.id, "no_task", note=NO_TASK))
             return
-        driver.step(command.id, command.title, command.code)
+        driver.step(command.id, command.title, command.code, holds=self._arbiter.epoch)
 
     async def _finish(self, command: Command) -> None:
         driver = self._driver_of(command.task)
@@ -241,8 +334,242 @@ class Session:
             self._hands_off.started()
         self._confirmations.answer(command.id, command.allow)
 
+    async def _voice_pcm(self, command: Command) -> None:
+        if self.live is None or not self.live.on or self._private or isinstance(self._scope, OneApp):
+            return
+        if len(command.pcm) != 856:  # exactly 320 mono PCM16 samples
+            return
+        try:
+            frame = base64.b64decode(command.pcm, validate=True)
+        except (ValueError, binascii.Error):
+            return
+        if len(frame) == 640:
+            self.live.feed(frame)
+
+    async def _voice_queue_cancel(self, command: Command) -> None:
+        if self.live is not None:
+            self.live.cancel_queue()
+
+    async def _device_failed(self, command: Command) -> None:
+        if self.live is not None and self.live.on:
+            await self.live.turn_off(device_failure(command.fields.get("reason"), command.fields.get("denied")))
+
+    async def _private_mode(self, command: Command) -> None:
+        """The app's core says Private mode was chosen or left while this bridge runs: cloud voice goes off at once,
+        and so does the Qwen brain. Its run ends now with why, and this bridge asks it nothing more (the core starts
+        another bridge, without the brain, for the next task)."""
+        self._private = command.on
+        if command.on and self.live is not None and self.live.on:
+            await self.live.turn_off(PRIVATE_REFUSAL)
+        if command.on and self._task_model is not None and self._task_model[1]:
+            self._brain_stopped = True
+            if self._running() and self._driver is None:
+                self._run.failed(RuntimeError(BRAIN_PRIVATE))
+                await self._halt()
+
+    def _voice_refusal(self, command: Command) -> str:
+        if not self._every_app_shown():
+            return PRIVATE_REFUSAL
+        if self._running():
+            return RUNNING_REFUSAL
+        provider = command.fields.get("voice_provider", "gemini")
+        if provider == "gpt-live":
+            if command.fields.get("voice_continuous") is not True:
+                return "GPT-Live needs your permission to stream the microphone continuously."
+            if self.live is None or provider not in self.live.providers:
+                return "GPT-Live needs OPENAI_API_KEY outside Demo mode."
+            if not live_openai.installed():
+                return "For the GPT-Live preview, start with scripts/start.sh --gpt-live (bridge[gpt-live])."
+        elif "voice_continuous" in command.fields:
+            return "Continuous microphone streaming requires an explicit GPT-Live selection."
+        if self.live is None:
+            return NO_LIVE_VOICE
+        return self.live.select_provider(provider) or self.live.missing_local()
+
+    async def _set_live_voice(self, command: Command) -> None:
+        """Cloud voice on or off. Only the overlay's own switch sends this: no remote action, MCP tool or
+        voice intent can make the line, and Private mode refuses it."""
+        if not command.on:
+            self._voice_screen = self._voice_screen_idle = self._voice_answers = False
+            if self.live is not None:
+                self.live.answers = False
+                await self.live.turn_off(why=str(command.fields.get("why") or "overlay"))
+            else:
+                self._emit(Event("live_voice", {"on": False, "connected": False, "spent_usd": 0.0, "reason": ""}))
+            return
+        if self.live is not None and self.live.on:
+            return  # duplicate requests cannot switch providers or hide an active microphone
+        refusal = self._voice_refusal(command)
+        if refusal:
+            self._emit(Event("live_voice", {"on": False, "connected": False, "spent_usd": 0.0, "reason": refusal}))
+            return
+        pictures = self.live.provider in (*EARS, "gpt-live")
+        self._voice_screen = pictures and command.fields.get("voice_screen") is True
+        self._voice_screen_idle = pictures and command.fields.get("voice_screen_idle") is True
+        # Only the voices under the same rule (EARS) are told of the question and given the answer tool.
+        self._voice_answers = self.live.provider in EARS and command.fields.get("voice_answers") is True
+        self.live.answers = self._voice_answers
+        self.live.turn_on()
+
+    def _voice_hands(self) -> VoiceHands:
+        """What cloud voice may do: the pause button's pause and resume, a stop, a follow-up to the running task."""
+
+        def pause() -> bool:
+            changed = self._arbiter.signal(voice_pause(), running=self._running())  # takes over the speaking hold
+            if changed and self._authorize is not None:
+                self._authorize.paused(by_your_input=False)
+            return changed
+
+        def resume() -> bool:
+            changed = self._arbiter.signal(voice_resume(), running=self._running())
+            if changed and self._authorize is not None:
+                self._authorize.resumed()
+            return changed
+
+        async def steer(text: str) -> bool:
+            # The same path as an instruction typed while the task runs: the app sends it on as a follow_up with
+            # "steer", so its own state has it (one at a time, a question held back meanwhile, kept with the task).
+            # Taken only once that follow_up came and the agent took it; meanwhile the speaking hold stays, so the
+            # agent does not go on with the old plan. The app may not send it (another change is on its way, your
+            # hands have the desk): after VOICE_STEER_WAIT_S it was not taken, and voice says so.
+            if not self._running():
+                return False
+            waiting = (self._run.task, text.strip(), asyncio.get_running_loop().create_future())
+            self._voice_steers.append(waiting)
+            self._emit(Event("voice_steer", {"task": waiting[0], "text": text}))
+            try:
+                return await asyncio.wait_for(asyncio.shield(waiting[2]), VOICE_STEER_WAIT_S)
+            except TimeoutError:
+                return False
+            finally:
+                self._voice_steers.remove(waiting)
+
+        def release_soft_hold() -> bool:
+            if self._arbiter.holder != VOICE_SOFT:
+                return False
+            # Hands on the desk in Act mode: they hold it now. Not while a question is open (your hands answer it), and
+            # not in Guide or Dry run, where your hands do the work.
+            hands_on = self._hands_pause() and self._task_hands_off.user_active()
+            if hands_on and self._arbiter.signal(user_input(YOU_MOVED_WHILE_VOICE)):
+                if self._authorize is not None:
+                    self._authorize.paused(by_your_input=True)
+                return False
+            return self._arbiter.let_go_of_speaking()
+
+        def soft_hold() -> bool:
+            # While voice may answer the question on screen, the run already waits at it and does nothing. Speaking then
+            # takes no hold: a hold while a question is open voids its answer (Authorizer), so a spoken yes would never
+            # run. A spoken pause, stop or change still does what it does; with the switch off, nothing changes.
+            if self._open_question() is not None:
+                return False
+            # A sentence that starts while the last one still holds keeps that hold: it is this sentence's to let go.
+            return self._arbiter.signal(voice_soft_hold(), running=self._running()) or self._arbiter.holder == VOICE_SOFT
+
+        def status() -> str:
+            if not self._running():
+                return "no task is running"
+            return "a task is paused" if self._arbiter.paused else "a task is running"
+
+        async def answer(request_id: str, allow: bool) -> bool:
+            # The same path as the card's buttons: the overlay gets the answer and sends it as its button would, with
+            # the button's checks (the question's picture on screen, no new instruction on its way), or not at all.
+            # Answered so only once that answer came for this question; after VOICE_ANSWER_WAIT_S it was not.
+            if self._open_question() is None or self._asked is None or self._asked[1] != request_id:
+                return False
+            waiting = self._confirmations.pending(request_id)
+            if waiting is None:
+                return False
+            self._emit(Event("voice_answer", {"task": self._run.task, "id": request_id, "allow": allow}))
+            try:
+                return await asyncio.wait_for(asyncio.shield(waiting), VOICE_ANSWER_WAIT_S) is allow
+            except TimeoutError:
+                return False
+
+        def progress() -> str:
+            # Step titles are written from the screen: they go only with the task's picture switch (voice_screen).
+            if not self._voice_screen or self.live.provider not in EARS:
+                return ""
+            step = self._run.last_step if self._running() else None
+            if step is None:
+                return "no step yet" if self._running() else ""
+            n, title = step
+            return f"{n} step{'s' if n != 1 else ''} so far; the last one: {title}"
+
+        return VoiceHands(
+            running=self._running, status=status, pause=pause, resume=resume, stop=self._halt, steer=steer,
+            last_request=lambda: self._last_request,
+            soft_hold=soft_hold,
+            release_soft_hold=release_soft_hold,
+            # The screen goes only when the user turned it on with voice, for a task that runs and is not paused,
+            # never while one app is shared (Private mode). Not while the task is paused either (the hold while the
+            # user speaks is no pause: they may ask about it).
+            may_show=self._may_show_task,
+            paused=lambda: self._running() and self._arbiter.holder == VOICE,
+            # With no task: only with its own switch, and never in Private mode or while one app is shared.
+            may_show_idle=self._may_show_idle,
+            screen_enabled=self._screen_enabled,
+            picture=self._voice_picture,
+            progress=progress,
+            question=self._open_question,
+            answer=answer,
+            asking=lambda: self._running() and self._confirmations.waiting,
+            soft_held=lambda: self._running() and self._arbiter.holder == VOICE_SOFT,
+        )
+
+    def _open_question(self) -> tuple[str, str] | None:
+        """The question on screen now, as (id, words), for voice to answer: only with the user's switch for it, for the
+        running task, while it is open, and never while one app is shared (Private mode). Its words are written from
+        the screen, so they go to the model only with the task's picture switch (as its progress does)."""
+        asked = self._asked
+        if (not self._voice_answers or asked is None or not self._running() or self._run.task != asked[0]
+                or self._confirmations.pending(asked[1]) is None or not self._every_app_shown()):
+            return None
+        return asked[1], asked[2] if self._voice_screen else ""
+
+    def _every_app_shown(self) -> bool:
+        return not self._private and not isinstance(self._scope, OneApp)
+
+    def _screen_enabled(self) -> bool:
+        """A preview may negotiate video only for a current, explicitly shared voice session."""
+        return (self.live is not None and self.live.on and self._every_app_shown()
+                and (self._voice_screen or self._voice_screen_idle))
+
+    def _may_show_task(self) -> bool:
+        return (self._voice_screen and self._running() and self._arbiter.holder in (None, VOICE_SOFT)
+                and self._screen_enabled())
+
+    def _may_show_idle(self) -> bool:
+        return self._voice_screen_idle and not self._running() and self._screen_enabled()
+
+    async def _voice_picture(self) -> bytes | None:
+        """The picture for a sentence (``voice_screen``): while a task runs, the newest one its model was given (of the
+        window it may see; no new capture); while none runs, one read of the screen through the driver. None when
+        neither may go now or there is none."""
+        if self._may_show_task():
+            pictures = getattr(self._agent, "pictures", None)
+            return pictures.take() if pictures is not None else None
+        if not self._may_show_idle():
+            return None
+        desktop = getattr(self._driving, "desktop", None)
+        if desktop is None:
+            return None
+        # A read not back in time is left to finish, never cancelled: a call cancelled here would leave the driver's
+        # worker running it (real_desktop.reset), in the way of a task that starts next.
+        reading = asyncio.ensure_future(desktop.call(voice_screen.IDLE_TITLE, voice_screen.IDLE_CODE))
+        done, _ = await asyncio.wait({reading}, timeout=voice_screen.IDLE_TIMEOUT_S)
+        if not done:
+            reading.add_done_callback(lambda task: task.cancelled() or task.exception())
+            log.info("No picture for cloud voice: the screen read was not back in time")
+            return None
+        if reading.exception() is not None:
+            log.info("No picture for cloud voice: %s", type(reading.exception()).__name__)
+            return None
+        result = reading.result()
+        # A task may have started, or Private mode been chosen, while the screen was read: then it does not go.
+        return voice_screen.picture_of_result(result) if self._may_show_idle() else None
+
     async def _set_mode(self, command: Command) -> None:
-        self._mode = command.mode
+        self._take_mode(command)
 
     async def _keys_ready(self, command: Command) -> None:
         if self._running() and self._run.task == command.task:
@@ -266,10 +593,20 @@ class Session:
         while not run.ended:
             await asyncio.sleep(self._watch_every)
             self._hands_off.observe()  # busy or not: input that follows on from a start is traced through
-            free = self._arbiter.free and not self._confirmations.waiting and not run.ended
-            if free and self._hands_off.user_active():
-                if self._arbiter.signal(user_input(YOU_MOVED)) and self._authorize is not None:
+            # Input while voice holds the task (the user speaking, or a spoken pause) turns that hold into your hands'
+            # pause, so nothing voice does can let the task go on under them.
+            free = (self._arbiter.free or self._arbiter.holder in VOICE_HOLDS) and not self._confirmations.waiting and not run.ended
+            if free and self._hands_pause() and self._hands_off.user_active():
+                why = YOU_MOVED_WHILE_VOICE if self._arbiter.holder in VOICE_HOLDS else YOU_MOVED
+                if self._arbiter.signal(user_input(why)) and self._authorize is not None:
                     self._authorize.paused(by_your_input=True)
+
+    def _hands_pause(self) -> bool:
+        """Whether your mouse and keyboard pause the task now: always in Act; in Background only while a step that
+        took them over runs (your decision, 2026-12-21); never in Guide or Dry run, where your hands do the work."""
+        if self._mode != "act" or self._task_hands_off is None:
+            return False
+        return not self._background or (self._authorize is not None and self._authorize.taking_over_now)
 
     def _running(self) -> bool:
         return self._run is not None and not self._run.ended
@@ -277,10 +614,17 @@ class Session:
     async def _begin(self, task: str, request: str, agent: AgentPort, *, pictures: bool = False) -> None:
         """``pictures``: the overlay that sent the task shows a question's picture (it said so in ``ui``)."""
         await self._halt()
+        asked_for, self._asked_for, self._last_request = ("" if isinstance(agent, Driver) else self._asked_for), "", ""
+        if self.live is not None:
+            self.live.forget()  # a reply to words said before this task never acts on it, also if the last one never ran
         if self._app_is_gone:
             return  # nobody would see the run: it does not begin
+        if self._brain_stopped and not isinstance(agent, Driver):
+            self._emit(Event("failed", {"task": task, "reason": BRAIN_PRIVATE, "detail": "nothing changed"}))
+            return
         self._driver = agent if isinstance(agent, Driver) else None
         run = Run(task, self._emit, self._keys_timeout, screen=self._screen, hands_timeout=self._hands_timeout)
+        self._task_hands_off = self._hands_off
         self._arbiter.begin(run.say, on_resume=self._resumed, steer=getattr(agent, "steer", None))
         authorize = Authorizer(
             run,
@@ -289,18 +633,33 @@ class Session:
             self._arbiter,
             on_refused=_shown_when_refused(self._mode, run),
             on_allowed=run.pointed if self._mode == "guide" else lambda title, code: None,
-            hands_off=self._hands_off,
+            hands_off=self._task_hands_off,
+            # Background mode: your mouse and keyboard pause only a step that takes them over (asked first).
+            hands_only_taking_over=self._background,
             foreground=self._foreground,
             pictures=pictures,
+            # Guiding or a dry run acts on no app; Background mode acts on it where it is.
+            show=self._show if self._mode == "act" and not self._background else None,
         )
-        if self._hands_off is not None:
-            self._hands_off.started()
+        if self._task_hands_off is not None:
+            self._task_hands_off.started()
         self._run = run
         self._authorize = authorize
+        said_before = self.live.held_at_start(asked_for) if self.live is not None else None  # as said, no preamble
+        if said_before == "stop":  # the user cancelled this voice request before it began: it ends as it begins
+            await self._halt()
+            self.live.forget()
+            return
         run.say("thinking")
+        if self._task_model is not None and self._driver is None:
+            model, brain = self._task_model
+            run.say("task_model", model=model, brain=brain)  # the panel's label: which model this run asks
         if self._app_is_gone:
             return  # saying so found the app gone: no worker, no model call
-        self._worker = asyncio.create_task(self._drive(agent, run, request, self._conversations[task], authorize))
+        if said_before == "pause":  # the user said 停 to it before it began: it begins held ("继续" lets it go); after
+            self._voice_hands().pause()  # "thinking", so the panel shows the pause (review), before the first step
+        self._worker = asyncio.create_task(self._drive(agent, run, request, self._conversations[task], authorize,
+                                                        asked_for))
 
     def _resumed(self) -> None:
         if self._hands_off is not None:
@@ -320,9 +679,11 @@ class Session:
             if worker is not None:
                 worker.cancel()
                 await asyncio.gather(worker, return_exceptions=True)
+                if self.live is not None:  # also when the worker was cancelled before it began: nothing queued starts
+                    self.live.task_ended(False)
 
     async def _drive(
-        self, agent: AgentPort, run: Run, query: str, conversation_id: str, authorize: Authorizer
+        self, agent: AgentPort, run: Run, query: str, conversation_id: str, authorize: Authorizer, asked_for: str = ""
     ) -> None:
         worker = asyncio.current_task()
 
@@ -335,8 +696,8 @@ class Session:
             if was_live and run.ended:
                 worker.cancel()
 
-        watcher = asyncio.create_task(self._watch(run)) if self._hands_off and self._mode == "act" else None
-        stopped = False
+        watcher = asyncio.create_task(self._watch(run)) if self._task_hands_off and self._mode == "act" else None
+        stopped = finished = False
         try:
             summary = await agent.run(query, conversation_id, heard, authorize)
         except asyncio.CancelledError:
@@ -346,8 +707,15 @@ class Session:
             log.error("Agent failed: %s", type(error).__name__)
             run.failed(error)
         else:
+            ended_before = run.ended  # a failure the mapper already reported (a tool error): no answer, not finished
             run.done(summary)
+            if not stopped and not ended_before and run.ended and self._run is run:
+                self._last_request = asked_for  # ended by itself, with its answer
+                finished = True
         finally:
             authorize.ended(stopped)
             if watcher is not None:
                 watcher.cancel()
+            if self.live is not None:
+                self.live.forget()  # what was said about this task is not told to a connection for the next
+                self.live.task_ended(finished)  # a request said while it ran starts now, or goes

@@ -10,7 +10,7 @@ from openskydive_bridge.scope import EveryApp, OneApp
 from .test_session import SEND, Overlay, acting
 
 MAIL = {"Mail": ["Sign emails with 'Best, Sam'"]}
-FIXTURES = (Path(__file__).parents[2] / "protocol" / "fixtures.jsonl").read_text().splitlines()
+FIXTURES = (Path(__file__).parents[2] / "protocol" / "fixtures.jsonl").read_text(encoding="utf-8").splitlines()
 
 
 class Listening:

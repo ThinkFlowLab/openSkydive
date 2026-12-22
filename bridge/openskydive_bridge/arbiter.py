@@ -17,6 +17,10 @@ Rules, as the bridge had them before the arbiter (each has a test in test_sessio
 * A new run starts unpaused.
 * A pause also cancels the computer_use call under way (``held``, code_loop.limited), not only the
   step after it; a stop cancels the whole run, that call included.
+* The hold kept while the user speaks (``VOICE_SOFT``) is soft: no new step is admitted, but it is not a hold for
+  ``held`` (the call under way finishes, within its own limit, and the driver's worker is not reset) and it does not
+  count in ``epoch`` (what was read before it stays good). It becomes a full pause the moment any other pause takes
+  its place: a spoken pause or stop, your hands, the button (user's decision, 2026-12-21: a "嗯" cost 4 to 10 s).
 * A new instruction for the running task (steer) goes to the agent if it can take one mid-run;
   it changes no hold. If the agent cannot, the run goes on as it was and the caller says so.
 """
@@ -66,6 +70,24 @@ def user_input(reason: str) -> Signal:
     return Signal("user_input", Action.PAUSE, USER_INPUT_PRIORITY, reason)
 
 
+VOICE_SOFT = "voice_soft"  # held while the user speaks, let go when the reply asks for no pause
+VOICE = "voice"  # a pause the user asked for aloud
+VOICE_HOLDS = (VOICE_SOFT, VOICE)  # the only holds voice may clear
+
+
+def voice_soft_hold() -> Signal:
+    return Signal(VOICE_SOFT, Action.PAUSE, BUTTON_PRIORITY, "Holding…")  # no next step; the one under way finishes
+
+
+def voice_pause() -> Signal:
+    return Signal(VOICE, Action.PAUSE, BUTTON_PRIORITY, "Paused by voice")
+
+
+def voice_resume() -> Signal:
+    # Clears only a hold voice made: never one from the pause button, your hands, a stop or a question.
+    return Signal(VOICE, Action.RESUME, BUTTON_PRIORITY)
+
+
 def stop() -> Signal:
     return Signal("stop", Action.STOP, STOP_PRIORITY)
 
@@ -79,7 +101,7 @@ class Arbiter:
         self._confirming = confirming  # whether a question to you is open now
         self._free = asyncio.Event()
         self._free.set()
-        self._held = asyncio.Event()  # set while something holds the run: the opposite of _free
+        self._held = asyncio.Event()  # set while something fully holds the run (not the soft hold of speaking)
         self._hold: Signal | None = None
         self._stopped = False
         self._say: Callable[..., None] = lambda kind, **fields: None
@@ -104,6 +126,11 @@ class Arbiter:
         return self._hold is not None
 
     @property
+    def holder(self) -> str | None:
+        """The source of the hold in force, or None."""
+        return None if self._hold is None else self._hold.source
+
+    @property
     def free(self) -> bool:
         """Whether a step would be let through now."""
         return self._hold is None and not self._stopped
@@ -118,14 +145,30 @@ class Arbiter:
                 self.epoch += 1
                 return True
             case Action.PAUSE:
-                if not running or self._stopped or self._hold is not None:
+                if not running or self._stopped:
                     return False
                 if signal.source == "user_input" and self._confirming():
                     return False
+                if self._hold is not None:
+                    # Only voice's holds give way. The hold kept while the user speaks yields to any other pause (your
+                    # hands, the button, a spoken pause); a spoken pause yields to your hands and the button. That one
+                    # then holds, and nothing voice does lets it go.
+                    if self._hold.source == VOICE_SOFT:
+                        gives_way = signal.source != VOICE_SOFT
+                    else:
+                        gives_way = self._hold.source == VOICE and signal.source not in VOICE_HOLDS
+                    if not gives_way:
+                        return False
+                    self._hold = signal
+                    self._held.set()  # a soft hold becoming a full pause: the call under way is cut now
+                    self.epoch += 1
+                    self._say("paused", reason=signal.reason, resumable=True)
+                    return True
                 self._hold = signal
                 self._free.clear()
-                self._held.set()
-                self.epoch += 1
+                if signal.source != VOICE_SOFT:  # soft: no next step, but the call under way goes on (see above)
+                    self._held.set()
+                    self.epoch += 1
                 self._say("paused", reason=signal.reason, resumable=True)
                 return True
             case Action.STEER:
@@ -135,13 +178,27 @@ class Arbiter:
             case Action.RESUME:
                 if not running or self._stopped or self._hold is None or signal.priority < self._hold.priority:
                     return False
+                if signal.source == VOICE and self._hold.source not in VOICE_HOLDS:
+                    return False
                 self._say("resumed")
-                self._on_resume()
+                if signal.source != VOICE:  # a spoken resume gives no grace: input around it is still yours
+                    self._on_resume()
                 self._hold = None
                 self._free.set()
                 self._held.clear()
                 return True
         return False
+
+    def let_go_of_speaking(self) -> bool:
+        """End the hold kept while the user spoke, and only that one. Not a resume: nothing hands the desk back as
+        if Resume had been pressed (no grace for input around it)."""
+        if self._stopped or self._hold is None or self._hold.source != VOICE_SOFT:
+            return False
+        self._say("resumed")
+        self._hold = None
+        self._free.set()
+        self._held.clear()
+        return True
 
     async def admit(self) -> None:
         """Wait until nothing holds the run, also if it was held again before this waiter woke."""

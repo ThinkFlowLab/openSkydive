@@ -11,6 +11,8 @@ from typing import Any, Callable, Mapping
 from .agent_port import Authorize, OnEvent
 from .code_check import KNOWN, check
 from .code_loop import Cut, Worker, limited, reset_when_held
+from .driver_options import background_input
+from .id_ledger import RENUMBERED_SAID, STALE_IDS, IdLedger, plan_app
 from .model_config import (
     ANTHROPIC_CLIENT,
     DROP_OUTDATED_THINKING,
@@ -22,6 +24,7 @@ from .model_config import (
 from . import driver_patches
 from .openjiuwen_shapes import AgentFailed, Call, answer_text, as_sent, read_call
 from .restart import Refresher
+from .screenshot_budget import ScreenshotBudget
 
 GATED_TOOL = "computer_use"
 RESET_TOOL = "computer_use_reset"  # the driver's own tool: kills the worker running code
@@ -48,8 +51,13 @@ async def _refuse(title: str, code: str, **options: Any) -> str | None:
 class RealAgent:
     """Builds the agent on first use and keeps it for the life of the bridge."""
 
+    # The texts of the id ledger (id_ledger.py), which every brain's calls go through here.
+    STALE_IDS = STALE_IDS
+    RENUMBERED_SAID = RENUMBERED_SAID
+
     def __init__(self, env: Mapping[str, str]):
         self._env = env
+        self._screenshots = ScreenshotBudget()
         self._agent = None
         self._building: asyncio.Future | None = None  # the build under way in a worker thread, if any
         self._on_event: OnEvent = _ignore
@@ -59,11 +67,20 @@ class RealAgent:
         self._offers_watch = False  # whether the model has watch_and_click (code_loop's notes point to it)
         self._worker = Worker()  # the driver's worker: reset on a pause or a stop between calls (code_loop.py)
         self._task_going = False  # a task of several runs (JiuwenAgent's follow-ups) clears the worker at its end
+        # The driver session is the ledger's: counted up at each reset of the worker (a pause, a stop and a call cut at
+        # its limit all reset it through ``Worker.reset``), after which the driver numbers the elements anew. A driver
+        # connection replaced or restarted, or one that resets by itself after a cancelled call, counts too
+        # (``_driver_renewed``).
+        self.ledger = IdLedger()  # which element numbers the model may use, per driver session (id_ledger.py)
+        self._toolkit = None
+        self._driver: int | None = None  # the identity of the driver connection's session, as last seen
+        self._self_reset = False  # whether the connection was last seen about to reset its worker by itself
 
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
         self._runs += 1
         try:
             agent = await self._built()
+            self._screenshots.begin(conversation_id)
             self._on_event, self._authorize = on_event, authorize
             if self._refresher is not None:
                 self._refresher.started()
@@ -126,7 +143,8 @@ class RealAgent:
         # which makes it the only tool the authorize rail has to guard.
         # The agent's own wait for an idle desktop stays off: typing the task counts as input
         # to it, and nothing outside can end that wait. openSkydive pauses instead (hands_off.py).
-        return AgentConfig(pause_on_user_input=False, routing=RoutingConfig(enabled=False))
+        return AgentConfig(pause_on_user_input=False, routing=RoutingConfig(enabled=False),
+                           allow_global_input=not background_input(self._env))
 
     async def close(self) -> None:
         building = self._building
@@ -181,8 +199,33 @@ class RealAgent:
                                     authorize, mark)
         refreshed = self._refresher.call
         # The driver kills the worker running a call that was cut or stopped (code_loop.py): read at each reset.
-        self._worker.set_reset(lambda: toolkit.connection.call(RESET_TOOL, {}))
+        self._toolkit = toolkit
+        self._worker.set_reset(self._new_session(lambda: toolkit.connection.call(RESET_TOOL, {})))
         toolkit.call = lambda name, inputs: self._limited_call(refreshed, name, inputs)
+
+    def _new_session(self, reset: Callable[[], Any]) -> Callable[[], Any]:
+        """``reset``, counting a new driver session first: once asked for, the old numbers are not trusted, even if
+        the driver does not confirm the reset."""
+        def renew() -> Any:
+            self.session += 1
+            return reset()
+        return renew
+
+    def _driver_renewed(self) -> None:
+        """Count a new driver session for what does not go through ``Worker.reset``: the toolkit's connection replaced,
+        or its MCP session restarted, or the connection about to reset the worker by itself before this call (it does
+        after a cancelled call: computer_use_agent/connection.py ``_needs_reset``). Each counted once."""
+        connection = getattr(self._toolkit, "connection", None)
+        session = getattr(connection, "session", None)
+        if session is not None:
+            driver = hash((id(connection), id(session)))
+            if self._driver is not None and driver != self._driver:
+                self.session += 1
+            self._driver = driver
+        self_reset = getattr(connection, "_needs_reset", False) is True
+        if self_reset and not self._self_reset:
+            self.session += 1
+        self._self_reset = self_reset
 
     async def _limited_call(self, call, name: str, inputs: Any, plan_step: bool = False) -> Any:
         """The model's computer_use call, through ``call``: cancelled at code_loop's limit or when the run is paused
@@ -191,19 +234,55 @@ class RealAgent:
         if name != GATED_TOOL:
             return await call(name, inputs)
         code = inputs.get("code") if isinstance(inputs, dict) else None
-        outcome = await limited(lambda: self._worker.running(lambda: call(name, inputs)),
+        self._driver_renewed()
+        if not plan_step and isinstance(code, str) and self.ledger.stale(code):
+            # Numbers of an earlier session, or of an app the model had no read of in this one when it planned the
+            # call (a read in this same code included): run_plan's steps are checked by the plan (plan_runner).
+            from openjiuwen.core.foundation.tool.schema import ToolOutput
+
+            return ToolOutput(success=False, data={"content": STALE_IDS}, error=STALE_IDS)
+        session = self.session
+        check_step = getattr(self._authorize, "before_dispatch", None)
+        outcome = await limited(lambda: call(name, inputs),
                                 code if isinstance(code, str) else "", getattr(self._authorize, "held", None),
-                                offers_watch=self._offers_watch, reset=self._worker.resets,
-                                plan_step=plan_step)
+                                offers_watch=self._offers_watch, plan_step=plan_step,
+                                worker=self._worker, before_dispatch=check_step)
+        # The first result the model gets after a new driver session says so, whatever made it (a reset of the worker,
+        # a connection replaced): a brain that hands out a reply's actions one by one stops its queue there.
+        told = not plan_step and self.ledger.notice()
         if not isinstance(outcome, Cut):
-            return _with_note(outcome, self._worker.cleared_note())
+            note = self._worker.cleared_note()
+            if not plan_step and session == self.session and isinstance(code, str):
+                self.ledger.given(code, _content(outcome))
+            if told:
+                note = RENUMBERED_SAID if note is None else f"{note} {RENUMBERED_SAID}"
+            return _with_note(outcome, note)
         from openjiuwen.core.foundation.tool.schema import ToolOutput
 
-        return ToolOutput(success=False, data={"content": outcome.note}, error=outcome.note)
+        note = f"{outcome.note} {RENUMBERED_SAID}" if told else outcome.note
+        return ToolOutput(success=False, data={"content": note}, error=note)
+
+    @property
+    def session(self) -> int:
+        """The driver session: counted up at each reset of the worker, and when the connection is replaced."""
+        return self.ledger.session
+
+    @session.setter
+    def session(self, value: int) -> None:
+        while self.ledger.session < value:
+            self.ledger.renew()
+
+    def ids_current(self, app: object = None) -> bool:
+        """Whether the model planned on a read of this app (or of any, when None) in the driver session now
+        (run_plan's ``Watch``)."""
+        self._driver_renewed()
+        return self.ledger.current(plan_app(app))
 
     def _model(self, settings: ModelSettings):
         from computer_use_agent.resilience import install_stream_retry
         from openjiuwen.core.foundation.llm import Model, ModelClientConfig, ModelRequestConfig
+
+        from . import gemini_client  # noqa: F401 - registers GEMINI_CLIENT with openJiuwen before the model is made
 
         key = self._env[settings.api_key_env] if settings.api_key_env else KEYLESS
         headers, thinking = None, {}
@@ -219,6 +298,7 @@ class RealAgent:
             model_config=ModelRequestConfig(model=settings.model, max_tokens=settings.max_tokens, **thinking),
         )
         install_stream_retry(model)
+        self._screenshots.install(model)
         return model
 
 
@@ -235,6 +315,12 @@ def send_openjiuwen_logs_to_root() -> None:
     configure_log_config(OPENJIUWEN_LOGS)
 
 
+def _content(output: Any) -> str:
+    data = getattr(output, "data", None)
+    content = data.get("content") if isinstance(data, dict) else None
+    return content if isinstance(content, str) else ""
+
+
 def _with_note(output: Any, note: str | None) -> Any:
     """The tool's output with ``note`` before its text (the toolkit's ToolOutput: data["content"])."""
     data = getattr(output, "data", None)
@@ -243,7 +329,7 @@ def _with_note(output: Any, note: str | None) -> Any:
     return output
 
 
-async def screen(arguments: object, authorize: Authorize, offers_watch: bool = False) -> Call | str:
+async def screen(arguments: object, authorize: Authorize, offers_watch: bool = False, offers_plan: bool = False) -> Call | str:
     """The call to run, as it was checked, or the note the model is told in its place.
 
     Code that code_check.py refuses (an own tool called in the code, what computer_use code may not use, clicks in a
@@ -252,7 +338,7 @@ async def screen(arguments: object, authorize: Authorize, offers_watch: bool = F
         call = read_call(arguments)
         if call is None:
             return UNREADABLE
-        note = check(call.code, offers_watch, KNOWN)
+        note = check(call.code, offers_watch, KNOWN, offers_plan)
         if note is not None:
             return note
         note = await authorize(call.title, call.code)
@@ -278,9 +364,9 @@ def _list_apps_rail(refresher):
     return ListAppsRail()
 
 
-def _authorize_rail(authorize: Authorize, offers_watch: Callable[[], bool] = lambda: False):
+def _authorize_rail(authorize: Authorize, offers_watch: Callable[[], bool] = lambda: False, offers_plan: bool = False):
     """A rail that asks before each computer_use call and skips a refused one; ``offers_watch`` says whether
-    the model has watch_and_click, read at each call."""
+    the model has watch_and_click, read at each call, ``offers_plan`` whether it has run_plan (the default agent)."""
     from openjiuwen.core.foundation.llm import ToolMessage
     from openjiuwen.core.single_agent.rail.base import AgentRail, ToolCallInputs
 
@@ -289,7 +375,7 @@ def _authorize_rail(authorize: Authorize, offers_watch: Callable[[], bool] = lam
             inputs = ctx.inputs
             if not isinstance(inputs, ToolCallInputs) or inputs.tool_name != GATED_TOOL:
                 return
-            outcome = await screen(inputs.tool_args, authorize, offers_watch())
+            outcome = await screen(inputs.tool_args, authorize, offers_watch(), offers_plan)
             if isinstance(outcome, Call):
                 # openJiuwen runs these in place of the arguments it was sent, which it would repair if broken.
                 inputs.tool_args = as_sent(outcome, inputs.tool_args)

@@ -23,15 +23,29 @@ A new instruction while a task runs (a follow-up typed or said in the bar) is re
 in the same run: the step in progress ends first (at most 15 s for a step that sends input), the steps the model
 had planned after it do not run, and a plan stops at its next step.
 
-The model sees earlier screenshots and text trimmed once, before the first model call of each instruction, so the
-prompt cache holds within one instruction and the conversation grows: on the qa/demo tasks (139 runs, Haiku 5.5)
-by about 2,400 tokens a model call (median; at most 5,400). One instruction makes at most 40 model calls, so it
+The agent trims earlier screenshots and text before the first model call of each instruction. This usually
+preserves the cached prompt during that instruction. On the qa/demo tasks (139 runs, Haiku 5.5), the conversation
+grew by about 2,400 tokens per model call (median, at most 5,400). One instruction makes at most 40 model calls, so it
 ends at about 110,000 to 230,000 tokens: inside the 1,000,000-token window of Haiku 5.5 and Sonnet 5.5, but a
 model with a window of 128,000 tokens or so can reach it. The agent does not summarise the conversation: the task
 then fails, and the app says that the conversation grew longer than the model can read and to start a new task or
 choose a model with a larger window.
 
 How it compares with v1 on the same tasks, on macOS, Windows and Linux: [Benchmarks](benchmarks.md#results-at-a-glance).
+
+## Desktop screenshots and HTTP 413
+
+Both agents keep every screenshot until the endpoint returns HTTP 413. Once the encoded tool screenshots
+exceed 768 KiB, the agent tries JPEG on that capture and subsequent ones. Appending another screen leaves
+the earlier pictures unchanged for prompt caching. JPEG keeps pixel dimensions but can reduce fine detail.
+The original tool results stay intact.
+
+If the endpoint rejects a request with HTTP 413 before any output, the agent keeps only the latest
+capture and targets 192 KiB for its images. It retries the model call once if this saves space.
+The desktop action runs only once. Later requests in that conversation use the smaller format.
+
+These targets cover screenshots only. A detailed capture, tool descriptions or lengthy text can still
+exceed the endpoint's limit. If the error persists, start a new task or check the endpoint's request size limit.
 
 ## The classic agent (v1)
 
@@ -69,7 +83,9 @@ keys held in the bridge's environment replaced.
 
 It keeps a run log on this computer, one JSONL file per run, the latest 20, in `runs` beside the file the app
 writes for the bridge (or in the folder `OPENSKYDIVE_RUN_LOGS` names; `off` turns it off). It holds timings
-and step kinds, not your task, window titles, trees or code; typed text only by its length.
+and step kinds, not your task, window titles, trees or code; typed text only by its length. From a
+checkout, `uv run scripts/run-times.py` prints where the latest runs spent their time (preparing, the
+model, the driver and each plan step), per run and as medians.
 
 The agent lists the running apps once before a task's first step, and again when an app quit or restarted
 since it was last read, so a read finds the app's new process. The list is not sent to the model.

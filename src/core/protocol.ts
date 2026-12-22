@@ -4,7 +4,26 @@
  * example of every message; each language has a contract test against it.
  */
 
+/** What the overlay turned cloud voice off for: its switch, the overlay closing, Private mode, or going away. */
+export type VoiceOffWhy = "switch" | "overlay_closed" | "private" | "closing";
+
+/** The agent's mode, as the bridge takes it. */
 export type Mode = "act" | "dry" | "guide";
+/**
+ * The overlay's mode picker. Background is Act in every way (the same gate, questions and pause on your input), except
+ * that the app a task acts on is not brought to the front: on the wire it is `mode: "act"` with `background: true`.
+ */
+export type OverlayMode = "act" | "background" | "dry" | "guide";
+
+/** The mode fields a start, drive or set_mode carries for the overlay's mode. */
+export const agentMode = (mode: OverlayMode): { mode: Mode; background?: true } =>
+  mode === "background" ? { mode: "act", background: true } : { mode };
+const VOICE_PROVIDERS = ["gemini", "qwen", "openai", "gpt-live"] as const;
+export type VoiceProvider = (typeof VOICE_PROVIDERS)[number];
+/** The full voice ears: start, steer, pause and stop by voice, voice approvals and pictures. Not the GPT-Live preview. */
+export const VOICE_EARS = ["gemini", "qwen", "openai"] as const;
+export type VoiceEar = (typeof VOICE_EARS)[number];
+export const isVoiceEar = (provider: unknown): provider is VoiceEar => VOICE_EARS.includes(provider as VoiceEar);
 
 export type AgentEvent =
   | { type: "heard"; task: string; text: string; final: boolean }
@@ -60,7 +79,41 @@ export type AgentEvent =
    * before its next step, and any question then open was withdrawn, answered no; `read` once the agent has it;
    * `not_taken` when this agent cannot change course mid-task, and the task goes on as it was.
    */
-  | { type: "steer"; task: string; state: SteerState };
+  | { type: "steer"; task: string; state: SteerState }
+  /**
+   * The model this run of the task asks: `brain` when it is the Qwen Omni realtime brain the person chose in Settings,
+   * otherwise the configured provider/model. Sent once as each run begins; the panel shows it as a small label.
+   */
+  | { type: "task_model"; task: string; model: string; brain: boolean }
+  /**
+   * GPT-Live reports a budget reservation in spent_usd. Other providers report usage so far.
+   */
+  | { type: "live_voice"; voice_provider?: VoiceProvider; on: boolean; connected: boolean; spent_usd: number; reason: string }
+  /** What cloud voice heard and did: the intent, the words it passed on (the user's) and the transcript of the user. */
+  | { type: "voice_intent"; intent: string; text: string; heard: string; done: boolean; note: string }
+  /**
+   * A task the user asked for aloud, in their words: `submit` runs it exactly as if typed (cloud voice always sets it);
+   * otherwise it waits in the input box for the person to press Run.
+   */
+  | { type: "voice_request"; text: string; heard: string; submit: boolean }
+  /**
+   * A change to the running task said aloud, in the user's words: the app sends it on exactly as typed words, a
+   * `follow_up` with `steer`, so it waits its turn, withdraws a question and is kept with the task's changes.
+   */
+  | { type: "voice_audio"; pcm: string }
+  | { type: "voice_cut" }
+  | { type: "voice_ready" }
+  | { type: "voice_listening" }
+  | { type: "voice_steer"; task: string; text: string }
+  /**
+   * The person's spoken yes (`allow`) or no to the open question `id`, with "Approve confirmations by voice" on: the
+   * overlay answers it exactly as the question's buttons would, with their checks, or not at all.
+   */
+  | { type: "voice_answer"; task: string; id: string; allow: boolean }
+  /** A request said while a task ran, waiting to start when it ends by itself: the next one, and how many wait ("" and 0: none). */
+  | { type: "voice_queue"; text: string; count: number }
+  /** Voice could not pass on something the person said; the bar shows it for a few seconds. */
+  | { type: "voice_alert"; text: string };
 
 export type HandsState = "busy" | "free";
 export type SteerState = "taken" | "read" | "not_taken";
@@ -72,8 +125,8 @@ export const OVERLAY_UI: UiFeature[] = ["confirm_picture"];
 
 /** `remote` on a start or drive: the id of the other agent's request it takes up. The core takes it off. */
 export type AgentCommand =
-  | { type: "start"; task: string; text: string; mode: Mode; ui: UiFeature[]; remote?: string }
-  | { type: "drive"; task: string; text: string; mode: Mode; remote?: string }
+  | { type: "start"; task: string; text: string; mode: Mode; background?: boolean; ui: UiFeature[]; remote?: string }
+  | { type: "drive"; task: string; text: string; mode: Mode; background?: boolean; remote?: string }
   | {
       type: "follow_up";
       task: string;
@@ -89,10 +142,27 @@ export type AgentCommand =
   | { type: "pause"; task: string }
   | { type: "resume"; task: string }
   | { type: "answer"; task: string; id: string; allow: boolean }
-  | { type: "set_mode"; mode: Mode }
+  | { type: "set_mode"; mode: Mode; background?: boolean }
   | { type: "keys_ready"; task: string }
   /** The core's answer to a `hands` busy: ok once the bar lets clicks through and Esc stops the task. */
-  | { type: "hands_ready"; task: string; agreement: string; ok: boolean };
+  | { type: "hands_ready"; task: string; agreement: string; ok: boolean }
+  /** Cloud voice on or off: only the panel's switch sends it. Off says why, for the bridge's run log. */
+  | { type: "set_live_voice"; on: false; why: VoiceOffWhy }
+  /** Drops the request cloud voice queued to start when the task ends. */
+  | { type: "voice_queue_cancel" }
+  | ({
+      type: "set_live_voice";
+      on: true;
+      /** Share the task's window while it runs. Both picture permissions default to off. */
+      voice_screen?: boolean;
+      /** Share the entire screen while no task runs. */
+      voice_screen_idle?: boolean;
+      /** "Approve confirmations by voice" is on in Settings (Qwen, Gemini and GPT Realtime). */
+      voice_answers?: boolean;
+    } & (
+      | { voice_provider?: VoiceEar; voice_continuous?: never }
+      | { voice_provider: "gpt-live"; voice_continuous: true }
+    ));
 
 type FieldKind = "string" | "number" | "boolean";
 type EventType = AgentEvent["type"];
@@ -123,6 +193,18 @@ const EVENT_FIELDS: Record<EventType, Record<string, FieldKind>> = {
   failed: { task: "string", reason: "string", detail: "string" },
   stopped: { task: "string" },
   steer: { task: "string", state: "string" },
+  task_model: { task: "string", model: "string", brain: "boolean" },
+  live_voice: { on: "boolean", connected: "boolean", spent_usd: "number", reason: "string" },
+  voice_intent: { intent: "string", text: "string", heard: "string", done: "boolean", note: "string" },
+  voice_request: { text: "string", heard: "string", submit: "boolean" },
+  voice_audio: { pcm: "string" },
+  voice_cut: {},
+  voice_ready: {},
+  voice_listening: {},
+  voice_steer: { task: "string", text: "string" },
+  voice_answer: { task: "string", id: "string", allow: "boolean" },
+  voice_queue: { text: "string", count: "number" },
+  voice_alert: { text: "string" },
 };
 
 export const EVENT_TYPES = Object.keys(EVENT_FIELDS) as EventType[];
@@ -202,6 +284,9 @@ export function parseEvent(line: string): AgentEvent | null {
     if (isTarget(json["target"])) event["target"] = json["target"];
   }
   if (event["type"] === "steer" && !STEER_STATES.includes(event["state"] as SteerState)) return null;
+  if (event["type"] === "live_voice" && VOICE_PROVIDERS.includes(json["voice_provider"] as VoiceProvider)) {
+    event["voice_provider"] = json["voice_provider"];
+  }
   return event as AgentEvent;
 }
 

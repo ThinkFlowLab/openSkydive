@@ -27,6 +27,13 @@ describe("defaultBindings", () => {
     expect(defaultBindings("windows").pause).toBe("Ctrl+P");
   });
 
+  it("numbers the mode keys in the order of the mode buttons: Act, Background, Dry run, Guide", () => {
+    expect(defaultBindings("mac")).toMatchObject({ modeAct: "Cmd+1", modeBackground: "Cmd+2", modeDry: "Cmd+3", modeGuide: "Cmd+4" });
+    for (const platform of ["windows", "linux"] as const) {
+      expect(defaultBindings(platform)).toMatchObject({ modeAct: "Ctrl+1", modeBackground: "Ctrl+2", modeDry: "Ctrl+3", modeGuide: "Ctrl+4" });
+    }
+  });
+
   it("uses each platform's history key", () => {
     expect(defaultBindings("mac").history).toBe("Cmd+Y");
     expect(defaultBindings("windows").history).toBe("Ctrl+H");
@@ -54,6 +61,11 @@ describe("findClashes", () => {
   it("reports two actions bound to the same keys", () => {
     const bindings = { ...defaultBindings("mac"), mic: "Cmd+P" };
     expect(findClashes(bindings)).toEqual([{ keys: "Cmd+P", actions: ["pause", "mic"] }]);
+  });
+
+  it("skips an action left unset because another action took its default keys", () => {
+    const bindings = { ...defaultBindings("mac"), history: "Cmd+4", modeGuide: "" };
+    expect(findClashes(bindings)).toEqual([]);
   });
 
   it("treats modifier order and letter case as the same keys", () => {

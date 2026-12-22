@@ -95,6 +95,23 @@ body {
 .dot[data-tone="amber"] { background: var(--amber); color: var(--amber); }
 .dot[data-tone="green"] { background: var(--green); color: var(--green); }
 .dot[data-tone="red"] { background: var(--red); color: var(--red); }
+.dot[data-tone="grey"] { background: rgba(255, 255, 255, 0.55); color: rgba(255, 255, 255, 0.35); }
+
+/* How a task ended, in colour only. Done is green for the first seconds and then settles; a failure stays red until it
+   is dismissed or retried; stopped stays neutral. */
+.pill, .result { transition: background-color 400ms ease, box-shadow 400ms ease; }
+.pill[data-outcome="done"][data-fresh="true"],
+.result[data-outcome="done"][data-fresh="true"] {
+  background-color: rgba(52, 168, 96, 0.55);
+  box-shadow: inset 0 0 0 1px var(--green);
+}
+.pill[data-outcome="done"][data-fresh="true"] .title { font-weight: 650; font-size: 15px; }
+.pill[data-outcome="failed"],
+.result[data-outcome="failed"] {
+  background-color: rgba(196, 64, 56, 0.45);
+  box-shadow: inset 0 0 0 1px var(--red);
+}
+.result[data-outcome] { border-radius: 10px; padding: 8px 10px; }
 
 .title {
   flex: 1;
@@ -207,6 +224,7 @@ body {
 .now-head { display: flex; align-items: center; gap: 10px; min-height: 32px; }
 .request { flex: 1; min-width: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
 .elapsed { font-size: 12px; color: var(--meta); font-variant-numeric: tabular-nums; }
+.model-tag { max-width: 14em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .steps {
   list-style: none;
@@ -285,6 +303,8 @@ body {
 /* Text on the left, "Show the rest" at the right end: never where Allow, the first answer button, appears below. */
 .scroll-hint { align-self: stretch; display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--amber); }
 .scroll-hint-text { flex: 1; min-width: 0; }
+/* Read by screen readers only: the scroll hint's words, kept in place so the same words are not said twice. */
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 .scroll-hint .show-rest { flex: none; margin-left: auto; height: 28px; padding: 0 10px; font-size: 12px; }
 .scroll-hint .show-rest:disabled { opacity: 0.45; cursor: default; }
 .detail { font-size: 13px; color: var(--meta); }
@@ -294,6 +314,7 @@ body {
 
 .field {
   flex: 1;
+  min-width: 0;
   height: 40px;
   font: inherit;
   font-size: 17px;
@@ -413,7 +434,8 @@ body {
   user-select: text;
   -webkit-user-select: text;
 }
-[data-view="settings"] { color: #1c1e24; }
+/* The root scrolls: with the shared `html { overflow: hidden }` the body grows with its content and never scrolls. */
+[data-view="settings"] { color: #1c1e24; overflow-y: auto; }
 .settings { display: grid; grid-template-columns: 200px 1fr; min-height: 100vh; }
 .settings nav { background: #eceef2; padding: 20px 10px; display: flex; flex-direction: column; gap: 2px; }
 .settings .brand { display: flex; align-items: center; gap: 9px; padding: 0 12px 16px; font-size: 14px; font-weight: 650; letter-spacing: -0.01em; }
@@ -479,3 +501,28 @@ body {
 .welcome .key-row input { flex: 1; font: inherit; font-size: 13px; padding: 7px 10px; border: 1px solid #cfd3da; border-radius: 7px; background: #fff; }
 .welcome kbd { font: inherit; font-weight: 600; padding: 1px 6px; border: 1px solid #cfd3da; border-bottom-width: 2px; border-radius: 5px; background: #fff; }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+/* Cloud voice: loud on purpose while speech and the screen leave the machine. */
+.cloud-switch[aria-pressed="true"] { color: #fff; background: #c2410c; border-color: #fb923c; }
+.cloud-note { margin: 0; font-size: 13px; color: var(--meta); }
+.cloud-next { display: flex; align-items: center; gap: 6px; }
+.cloud-next[hidden] { display: none; }
+.cloud-next-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.cloud-next-cancel { flex: none; border: 0; background: none; color: inherit; cursor: pointer; font-size: 14px; line-height: 1; }
+.cloud-screen { display: flex; flex-direction: column; gap: 4px; margin: 2px 0 6px; font-size: 13px; }
+.cloud-screen[hidden] { display: none; }
+/* Keep questions and answers scrollable below the longer GPT-Live disclosure. */
+.panel:has(.cloud-screen:not([hidden]) .cloud-preview:not([hidden])) {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(var(--body-max, 560px) + 180px);
+}
+.cloud-preview { line-height: 1.4; padding: 8px; border-radius: 8px; background: rgba(0, 0, 0, 0.18); }
+.cloud-rates { color: var(--meta); margin-top: 3px; }
+.cloud-consent { display: flex; align-items: flex-start; gap: 6px; margin-top: 6px; cursor: pointer; }
+.cloud-consent input { flex: none; margin: 3px 0 0; }
+.cloud-screen-option { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; cursor: pointer; }
+.cloud-screen-hint { flex-basis: 100%; padding-left: 20px; font-size: 12px; color: var(--meta); }
+/* The always-on notice is information, not an error: the orange badge already says cloud voice is on. */
+.cloud-note[data-on="true"] { color: var(--meta); font-size: 12px; }
+.cloud-badge { flex: none; font-size: 12px; font-weight: 700; color: #fff; background: #c2410c; border-radius: 999px; padding: 2px 8px; }

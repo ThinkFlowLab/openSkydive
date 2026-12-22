@@ -4,7 +4,7 @@ import { ACTIONS, findClashes, isGlobal, keysLabel, keysOf, type Action, type Bi
 import { el } from "../ui/dom";
 import { VOICE_UNAVAILABLE } from "../ui/voice";
 import type { View } from "../core/overlayState";
-import type { Appearance, HistoryItem, KeyStatus, Settings, SettingsApi, UpdateStatus } from "./api";
+import type { Appearance, BrainStatus, HistoryItem, KeyStatus, Settings, SettingsApi, TaskModel, UpdateStatus } from "./api";
 import { notesPane } from "./notesPane";
 
 export interface SettingsView {
@@ -30,6 +30,7 @@ const ACTION_LABELS: Record<Action, string> = {
   modeAct: "Act mode",
   modeDry: "Dry run mode",
   modeGuide: "Guide mode",
+  modeBackground: "Background mode",
   allow: "Allow a confirmation",
   skip: "Skip a confirmation",
   rerun: "Run again",
@@ -62,7 +63,7 @@ function keyLine(status: KeyStatus): HTMLElement {
   if (status.variable === null) return el("p", { class: "ok" }, ["This provider needs no key."]);
   if (status.found) return el("p", { class: "ok" }, [`${status.variable} is set.`]);
   return el("p", { class: "warn" }, [
-    `${status.variable} is not set. Add it to your shell profile (export ${status.variable}=…) and restart openSkydive.`,
+    `${status.variable} is not set. Paste the key below and choose Save key, or set it in your shell profile and restart openSkydive.`,
   ]);
 }
 
@@ -78,6 +79,9 @@ function updateLine(status: UpdateStatus, download: () => Promise<void>): HTMLEl
   line.append(el("p", { class: "ok" }, [`Update available: ${status.available.version}`]), button);
   return line;
 }
+
+/** An action whose default keys you gave to another action: it has none until you set some. */
+const NOT_SET = "Not set (its key is taken)";
 
 /** Why these keys cannot be bound to the action, or `null` when they can. */
 function refusal(action: Action, keys: string, bindings: Bindings, platform: Platform): string | null {
@@ -192,7 +196,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     }
   };
 
-  type Switch = "confirmRisky" | "confirmAll" | "pauseOnInput" | "keepHistory" | "mcpEnabled" | "micOn" | "showShortcutHints" | "checkUpdates";
+  type Switch = "confirmRisky" | "confirmAll" | "pauseOnInput" | "backgroundInput" | "voiceApprovals" | "keepHistory" | "mcpEnabled" | "micOn" | "showShortcutHints" | "checkUpdates";
   const toggle = (label: string, key: Switch, hint: string, where: HTMLElement) => {
     const input = el("input", { type: "checkbox" });
     input.checked = settings[key];
@@ -214,9 +218,16 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     store.addEventListener("click", async () => {
       const value = key.value.trim();
       if (value === "") return;
-      await api.storeKey(variable, value);
-      key.value = "";
-      statusLine.replaceChildren(keyLine(await api.keyStatus()));
+      store.disabled = true;
+      try {
+        await api.storeKey(variable, value);
+        key.value = "";
+        statusLine.replaceChildren(keyLine(await api.keyStatus()));
+      } catch {
+        statusLine.replaceChildren(alert(`Could not confirm that ${variable} was saved. Check your system keychain and try again.`));
+      } finally {
+        store.disabled = false;
+      }
     });
     return [field("API key", key, `Stored in the system keychain as ${variable}. A variable set in your shell wins.`), store];
   };
@@ -275,37 +286,110 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     return row;
   };
 
+  /**
+   * Which model decides desktop tasks. The Qwen brain is greyed out in Private mode and without its DashScope
+   * variables; the core refuses it there too. A change applies from the next task: a running task keeps its model.
+   */
+  const taskModelRows = async (into: HTMLElement): Promise<HTMLElement[]> => {
+    let brain: BrainStatus;
+    try {
+      brain = await api.brainStatus();
+    } catch (error) {
+      brain = { available: false, missing: [], capUsd: 0 };
+      into.append(alert(`Qwen Omni: not checked (${messageOf(error)})`));
+    }
+    const cap = `$${brain.capUsd.toFixed(2)}`;
+    const needs = brain.missing.length > 0 ? brain.missing.join(", ") : "the DashScope variables";
+    const why = settings.privateMode
+      ? "Off in Private mode: your model above runs every task."
+      : brain.available
+        ? `Sends your request, the window text and screenshots of the apps it works in to your Alibaba Cloud Model Studio workspace, billed to your DashScope key. Stops spending at ${cap} until the agent restarts.`
+        : `Needs ${needs} set in your shell.`;
+    const options: [TaskModel, string, string, boolean][] = [
+      ["configured", "Your model", "The model above decides each step.", true],
+      ["qwen-omni", "Qwen Omni (realtime)", why, brain.available && !settings.privateMode],
+    ];
+    const rows = options.map(([value, label, hint, enabled]) => {
+      const input = el("input", { type: "radio", name: "taskModel", value });
+      input.checked = (settings.privateMode ? "configured" : settings.taskModel) === value;
+      input.disabled = !enabled;
+      input.addEventListener("change", async () => {
+        if (!input.checked || (await save({ ...settings, taskModel: value }, into))) return;
+        // Refused by the core: show the model that is still in effect, not an unsaved pick.
+        for (const other of into.querySelectorAll<HTMLInputElement>("input[name=taskModel]")) {
+          other.checked = other.value === (settings.privateMode ? "configured" : settings.taskModel);
+        }
+      });
+      const row = field(label, input, hint);
+      row.setAttribute("data-part", `task-model-${value}`);
+      return row;
+    });
+    return [
+      el("h3", {}, ["Desktop task model"]),
+      ...rows,
+      el("p", { class: "hint" }, ["A change applies from the next task. The panel shows which model a task uses."]),
+    ];
+  };
+
   const panes: Record<Pane, (into: HTMLElement) => Promise<void>> = {
     async models(into) {
       const input = el("input", { type: "text", spellcheck: "false" });
       input.value = formatModelRef(settings.model);
       const submit = el("button", { type: "button", class: "btn primary" }, ["Save"]);
+      const demo = el("button", { type: "button", class: "btn" });
+      const credentials = el("div");
+      const hint = el("p", { class: "hint" }, ["Save the model to check its API key."]);
+      const syncControls = () => {
+        const parsed = parseModelRef(input.value);
+        const changed = !parsed.ok || parsed.value.provider !== settings.model.provider;
+        credentials.hidden = changed || input.disabled;
+        hint.hidden = !changed || input.disabled;
+        demo.disabled = input.disabled || isDemoModel(settings.model);
+        demo.textContent = isDemoModel(settings.model) ? "Demo is on" : "Use Demo";
+      };
+      const refreshKey = async () => {
+        // The core resolves the key from the persisted model. Discard the old save handler with its field.
+        credentials.replaceChildren();
+        try {
+          const status = await api.keyStatus();
+          const line = el("div", {}, [keyLine(status)]);
+          credentials.append(line);
+          if (status.variable !== null) credentials.append(...keyEntry(status.variable, line));
+        } catch {
+          credentials.append(alert("Could not check the API key. Reopen Models to retry."));
+        }
+      };
+      const saveModel = async (model: Settings["model"]) => {
+        input.disabled = submit.disabled = true;
+        syncControls();
+        if (await save({ ...settings, model }, into)) await refreshKey();
+        input.value = formatModelRef(settings.model);
+        input.disabled = submit.disabled = false;
+        syncControls();
+      };
+      input.addEventListener("input", syncControls);
       submit.addEventListener("click", () => {
         const parsed = parseModelRef(input.value);
         into.querySelector("[role=alert]")?.remove();
         if (!parsed.ok) into.append(alert(parsed.error));
-        else void save({ ...settings, model: parsed.value }, into);
+        else void saveModel(parsed.value);
       });
-      const status = await api.keyStatus();
-      const statusLine = el("div", {}, [keyLine(status)]);
-      const demoOn = isDemoModel(settings.model);
-      const demo = el("button", { type: "button", class: "btn" }, [demoOn ? "Demo is on" : "Use Demo"]);
-      demo.disabled = demoOn;
-      demo.addEventListener("click", async () => {
-        if (await save({ ...settings, model: DEMO_MODEL }, into)) await show("models");
-      });
+      demo.addEventListener("click", () => void saveModel(DEMO_MODEL));
+      syncControls();
+      await refreshKey();
       into.append(
         field("Model", input, "provider/model, for example openrouter/anthropic/claude-haiku-5.5 or ollama/qwen3-vl"),
         el("p", { class: "hint" }, ["Providers: openrouter, anthropic, openai, google, ollama, lmstudio, custom, demo."]),
         submit,
-        statusLine,
+        hint,
+        credentials,
         el("h3", {}, ["Demo"]),
         el("p", { class: "hint" }, [
           "Demo plays a scripted task so you can see openSkydive work with no key. No model runs, nothing is sent over the network, and nothing is clicked or typed.",
         ]),
         demo,
       );
-      if (status.variable !== null) into.append(...keyEntry(status.variable, statusLine));
+      into.append(...(await taskModelRows(into)));
       into.append(el("h3", {}, ["Fast local model"]), localModelLine());
     },
     async appearance(into) {
@@ -345,7 +429,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       const row = (action: Action): HTMLElement =>
         shortcutRow(
           action,
-          keysLabel(bindings[action], platform),
+          bindings[action] === "" ? NOT_SET : keysLabel(bindings[action], platform),
           action in settings.shortcuts,
           action === "mic" && !voice ? voiceUnavailable : null,
           record,
@@ -373,9 +457,29 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         toggle(
           "Pause when I use the mouse or keyboard",
           "pauseOnInput",
-          "If you touch the mouse or keyboard just before the agent clicks or types, it pauses. Resume carries on.",
+          "Act mode only: if you touch the mouse or keyboard just before the agent clicks or types, it pauses. Resume carries on. " +
+            "In Background mode they pause it only during a step that takes over the mouse and keyboard.",
           into,
         ),
+        toggle(
+          "Approve confirmations by voice",
+          "voiceApprovals",
+          "With cloud voice on (Qwen or Gemini), saying yes (“可以”, “确定”, “删除吧”, “go ahead”) or no (“不要”) answers the question on screen, " +
+            "like its buttons. Mishearing is not guarded against yet. Turn off to answer only by clicking. Applies the next time you turn cloud voice on.",
+          into,
+        ),
+      );
+      if (api.platform() === "windows") {
+        into.append(
+          toggle(
+            "Send input directly to controls (Windows)",
+            "backgroundInput",
+            "Click and type in supported windows without using global input. Apps may still come forward. Your pause setting above still applies in Act mode.",
+            into,
+          ),
+        );
+      }
+      into.append(
         ...privateModeRows({
           settings,
           running: () => api.runningApps(),

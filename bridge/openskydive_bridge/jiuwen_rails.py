@@ -47,6 +47,20 @@ class HintRail(AgentRail):
             self.compacted_turns += 1
 
 
+class PlanningRail(AgentRail):
+    """Each model call starts what its reply's calls are planned on (id_ledger.IdLedger.plan): the reads given to the
+    model so far, in the driver session then. openJiuwen runs a reply's calls after it, in order."""
+
+    def __init__(self, ledger, brain=None):
+        super().__init__()
+        from .id_ledger import planning
+
+        self._plan = planning(ledger, brain)  # a realtime brain behind the model plans at its own model calls
+
+    async def before_model_call(self, ctx):
+        self._plan()
+
+
 class TimingRail(AgentRail):
     """Each model call and tool call of a run, timed into the run log; names and times only, no content.
 
@@ -84,6 +98,60 @@ class TimingRail(AgentRail):
         name = getattr(ctx.inputs, "tool_name", "") or ""
         log.mark("tool_call", name=name, ms=log.ms_since(self._tool_started),
                  skipped=bool(ctx.extra.get("_skip_tool")))
+
+
+class PictureRail(AgentRail):
+    """Before each model call, keeps the newest picture in what the model is given (``voice_screen.LatestPicture``):
+    what cloud voice may be shown with a sentence while the task runs. It reads the messages and changes nothing."""
+
+    priority = 1
+
+    def __init__(self, latest):
+        super().__init__()
+        self._latest = latest
+
+    async def before_invoke(self, ctx):
+        self._latest.forget()
+
+    async def before_model_call(self, ctx):
+        if ctx.context is None:
+            return
+        from openjiuwen.core.foundation.llm.model_clients.base_model_client import BaseModelClient
+
+        self._latest.seen(BaseModelClient._convert_messages_to_dict(list(ctx.context.get_messages())))
+
+    async def after_invoke(self, ctx):
+        self._latest.forget()
+
+
+class HoldRail(AgentRail):
+    """No model call starts while the run is held: paused, stopped, or kept while the user speaks.
+
+    A pause that cuts a call under way gives the model that call's reply as a note ("Stopped: the user paused the
+    task ..."). Asked then, the model may answer with no tool call, and that answer ends the task while it is paused:
+    Resume then has nothing to go on with (Windows, 2026-12-21). So the model is asked only once nothing holds the
+    run (``Authorizer.admitted``). The wait is after each tool call as well as before each model call: openJiuwen
+    reads the steering queue at the top of an iteration, before ``before_model_call``, so an instruction given
+    during a pause reaches the first model call after it only if the wait ends before that read. A stop never lets
+    go here: the session cancels the run.
+    """
+
+    priority = 1000  # before the other rails: nothing they do for a model call should happen while it waits
+
+    def __init__(self, admitted):
+        super().__init__()
+        self._admitted = admitted  # () -> the run's wait until nothing holds it, or None where nothing can
+
+    async def _wait(self) -> None:
+        admitted = self._admitted()
+        if admitted is not None:
+            await admitted()
+
+    async def after_tool_call(self, ctx):
+        await self._wait()
+
+    async def before_model_call(self, ctx):
+        await self._wait()
 
 
 class SteeringRail(AgentRail):

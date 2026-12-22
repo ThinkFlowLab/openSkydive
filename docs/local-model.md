@@ -39,8 +39,22 @@ This is the command that was run on 2026-12-18 on Windows Server 2025 with an NV
 from main `85cf2ce` with `/S`. The app's folder grew from 441 MB to 4.7 GB. With the model's files downloaded as in
 step 2, the installed app offered `locate` and `watch_and_click`, and the model loaded in 20.6 s. `cu128` is the
 CUDA 12.8 build. For another card or driver, take the index URL from pytorch.org and keep `torch` and
-`torchvision` from the same one. Uninstalling the app removes its folder, and these packages with it. Whether an
-update of the app keeps them has not been checked.
+`torchvision` from the same one.
+
+Uninstalling the app leaves these packages behind (about 4.3 GB): the uninstaller deletes only the files it put
+there, and they are in the app's `bridge` folder. Checked on 2026-12-19 on the same machine. After uninstalling,
+remove them in PowerShell with
+
+```powershell
+Remove-Item -Recurse -Force "$env:LOCALAPPDATA\openSkydive\bridge"
+```
+
+The empty `%LOCALAPPDATA%\openSkydive` folder stays after that; delete it too if you like. An app installed
+elsewhere with `/D=` has its `bridge` folder there instead.
+
+Installing the app again over them with `/S` kept them on the same day. Not run, read from Tauri's installer: the
+in-app update runs no uninstaller and keeps them; in the installer's window, upgrading with "Uninstall before
+installing" leaves them too. The model's files from step 2 stay as well, in the Hugging Face cache.
 
 **Linux, with an NVIDIA card.** By analogy with Windows:
 
@@ -592,92 +606,3 @@ reason is not tried again until the bridge restarts. The load time is written to
 - **Window titles**: a title that contains `onScreen=false` or `Coordinate mapping: stale` makes the picture
   wrongly unusable (cautious: never wrongly usable).
 - **`watch_and_click`**: its own limits are in [its section](#known-limits-of-watch_and_click).
-
-## The eye (optional)
-
-A second local model, GUI-Owl-1.5-2B-Instruct (mPLUG), can check `run_plan` steps without a model turn. It is
-off unless `OPENSKYDIVE_EYE=on`. The hand (GUI-Actor-2B, above) is unchanged: it still finds targets for
-`locate` and `watch_and_click`; the eye only answers yes or no about a part of the window.
-
-With the eye on, a `run_plan` step may expect `looks`: a `state` and a `box` around a row, card or button. Right
-after the step, the bridge reads a fresh picture of the window (asked about like every read), cuts out the box
-and asks the eye. Only three questions are asked, the three it was measured to answer right (GB10, December
-2026), in Chinese, as measured:
-
-| `state` | Question | Measured |
-| --- | --- | --- |
-| `ticked` / `not_ticked` | Is the checkbox in this row ticked? | 1200 of 1200 rows |
-| `pending` / `not_pending` | Is this item still pending? | 51 of 51 cards (asked as "this expense item"; the bridge leaves "expense" out) |
-| `pressed` / `not_pressed` | Is this button selected now? | 60 of 60 buttons (asked in English it answers "no" to every button, so it is never asked in English) |
-
-Unread, whether anything is left on the screen, whether a save, submit or download worked, what a drag or a
-drawing did, and which toolbar icon is selected were measured too, at 40 to 68 %: the model checks those
-itself.
-
-Just before the click (after the bridge's yes) the eye looks once too: a box that already shows the wanted state
-is not clicked, since the click may undo it; the plan stops there. A step passes only when the eye saw the other
-state before the click and the wanted one after it: when it could not tell before (not ready, unsure, no
-picture), the click still runs, as region_change's step does not, but its check after cannot pass and the
-model looks. A window whose picture changed size between the two looks cannot pass either: the same box may
-now hold another row. `looks` goes only with a click placed by `at`, and the box must hold that point (`x0 <= x
-< x1`, `y0 <= y < y1`, all rounded to whole pixels, as the box is cut out and the click lands): the driver's tree gives no element's place, so a box could not
-be held to an element.
-
-When the eye sees the wanted state after the click the plan goes on to the next step, which is asked about like any step (the
-gate, Private mode, pause, your hands on the mouse, Esc). When it sees the other state the plan stops there.
-When it cannot tell (still loading, unsure, out of memory, no picture taken after the step) the plan stops and
-the model is told the step ran and to look once: the task goes on one step at a time, as without the eye.
-An eye that cannot run is told to the model only as that; why (which file, where) is in the bridge's log, since
-it can name local folders.
-
-### Turning it on (in a checkout)
-
-1. The same PyTorch packages as the hand's PyTorch backend (step 1 above, `local-torch`), and a GPU: CUDA, or
-   Apple's MPS (not measured yet). It never runs on the CPU.
-2. Download the files (about 4.3 GB), at the pinned revision:
-
-   ```bash
-   hf download mPLUG/GUI-Owl-1.5-2B-Instruct "model.safetensors" "config.json" "generation_config.json" "preprocessor_config.json" "video_preprocessor_config.json" "chat_template.json" "tokenizer.json" "tokenizer_config.json" "vocab.json" "merges.txt" --revision 528ceaec795bbfbe6103bd79e03db849feadfb24
-   ```
-
-3. Start the bridge with `OPENSKYDIVE_EYE=on`. Without the files, the bridge's log says "run_plan's looks check
-   is not offered: …" with what is missing, and `run_plan` is as before.
-
-| What | Where | Size |
-| --- | --- | --- |
-| The 10 files above, revision `528ceaec` | `~/.cache/huggingface/hub/models--mPLUG--GUI-Owl-1.5-2B-Instruct/snapshots/528ceaec…/`, or any folder named by `OPENSKYDIVE_EYE_WEIGHTS` | about 4.3 GB, almost all `model.safetensors` |
-| Links to them and the record of their hashes | `~/.cache/openskydive/eye/` | a few KB |
-
-The bridge never downloads them. Before the eye loads, each file is checked by size and SHA-256, as the hand's
-files are. The weights are under the MIT licence (the model card's metadata); the model is fine-tuned from
-Qwen3-VL-2B (Apache License 2.0). You download them yourself; openSkydive does not redistribute them, and no
-code of GUI-Owl is in openSkydive.
-
-### Settings
-
-| Variable | Effect |
-| --- | --- |
-| `OPENSKYDIVE_EYE=on` | Offer `looks` in `run_plan`. Off by default. |
-| `OPENSKYDIVE_EYE_WEIGHTS=<folder>` | Read the files from this folder instead of the cache. They must be the pinned ones. |
-| `OPENSKYDIVE_EYE_PRELOAD=1` | Load the eye in the background when the agent starts. Without it, it loads at the first `looks` check (25 to 30 s on the GB10); until then those checks cannot tell and the plan goes back to the model. |
-| `OPENSKYDIVE_EYE_IDLE=<seconds>` | Let the eye go after this long without a question (default 600), so the memory goes back to the hand alone. |
-
-The device follows `OPENSKYDIVE_LOCATE_DEVICE`; the precision `OPENSKYDIVE_LOCATE_DTYPE`.
-
-### Memory and speed (GB10, December 2026)
-
-- Hand alone 4.5 GB; hand and eye 8.75 GB; back to 4.5 GB once the eye is let go.
-- One answer: 44 ms (70 ms for the larger `pending` cards); a `looks` step makes two, with two window pictures.
-- With the eye loaded but not asked, the hand's look takes as long as alone (67 ms). Asked while the hand clicks,
-  the eye slows it to 116 ms; the eye is asked only in a `run_plan` check, and the agent's tools run one at a
-  time, so that does not happen.
-- Not yet measured on a real desktop run, on Apple's MPS or on Windows.
-- Preloading keeps no memory free for the hand: on a card with little room, a hand that loads after the eye may
-  be told "not now, only N GB free".
-
-### What the eye's answers can and cannot do
-
-Text on the screen, such as a row that reads "已勾选", may sway the eye's answer. At worst that lets a plan go on
-to its next step when it should have stopped, a step the model wrote and the bridge still asks about like any
-other; an answer never clicks, types or skips a question. An eye that does not answer within 3 s twice in a row
-is taken as failed until the bridge restarts, so no more questions queue behind a stuck pass.

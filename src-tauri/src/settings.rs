@@ -27,10 +27,23 @@ pub enum View {
     Panel,
 }
 
+/// The model that decides desktop tasks: the configured `model`, or the Qwen Omni realtime brain in its seat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum TaskModel {
+    #[default]
+    #[serde(rename = "configured")]
+    Configured,
+    #[serde(rename = "qwen-omni")]
+    QwenOmni,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
     pub model: ModelRef,
+    /// Off (`Configured`) until the person picks the Qwen brain here; never in effect in Private mode (`brain`).
+    #[serde(deserialize_with = "task_model_or_configured")]
+    pub task_model: TaskModel,
     pub appearance: Appearance,
     pub default_view: View,
     pub mic_on: bool,
@@ -39,6 +52,12 @@ pub struct Settings {
     pub confirm_all: bool,
     /// Pause before a click or keystroke when you have just used the mouse or keyboard.
     pub pause_on_input: bool,
+    /// A spoken yes or no through Qwen cloud voice may answer the question on screen, as its buttons do. On by default
+    /// (and in files from before it), so voice does not send the person to the mouse; it can be turned off. The overlay
+    /// reads it, and gives it to the bridge when cloud voice is turned on.
+    pub voice_approvals: bool,
+    /// Windows only. Send input directly to supported app controls.
+    pub background_input: bool,
     /// Private mode: the agent sees and uses only `private_app`, and nothing is written to History.
     pub private_mode: bool,
     /// The app Private mode shares, as computer-use names it; none until the person picks one.
@@ -51,6 +70,13 @@ pub struct Settings {
     pub show_shortcut_hints: bool,
     /// Ask GitHub once a day whether a newer release exists.
     pub check_updates: bool,
+}
+
+/// A task model this version does not know (a file from a newer one) reads as `Configured`, and the rest of the
+/// file is kept: it never resets the other settings, Private mode among them.
+fn task_model_or_configured<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<TaskModel, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
 pub trait SettingsStore: Send + Sync {
@@ -75,12 +101,15 @@ impl Default for Settings {
                 provider: "openrouter".into(),
                 model: "anthropic/claude-haiku-5.5".into(),
             },
+            task_model: TaskModel::default(),
             appearance: Appearance::default(),
             default_view: View::default(),
             mic_on: true,
             confirm_risky: true,
             confirm_all: false,
             pause_on_input: true,
+            voice_approvals: true,
+            background_input: false,
             private_mode: false,
             private_app: None,
             keep_history: true,
@@ -98,13 +127,44 @@ impl Settings {
         self.private_mode.then(|| self.private_app.as_deref().unwrap_or(""))
     }
 
-    /// Whether going to `after` needs a new bridge, which reads these settings only when it starts.
+    /// Whether the Qwen brain decides the next task: chosen here, and Private mode is off.
+    pub fn brain(&self) -> bool {
+        self.task_model == TaskModel::QwenOmni && !self.private_mode
+    }
+
+    /// Whether going to `after` needs a new bridge, which reads these settings only when it starts. A bridge running
+    /// a task is replaced once the task ends, so a change applies from the next task.
     pub fn restarts_bridge(&self, after: &Settings) -> bool {
         self.model != after.model
+            || self.brain() != after.brain()
             || self.confirm_risky != after.confirm_risky
             || self.confirm_all != after.confirm_all
             || self.pause_on_input != after.pause_on_input
+            || (cfg!(windows) && self.background_input != after.background_input)
             || self.shared_app() != after.shared_app()
+    }
+}
+
+/// The key of the old "Work in the background" switch, now the overlay's Background mode (chosen per task).
+const OLD_WORK_IN_BACKGROUND: &str = "workInBackground";
+
+impl FileStore {
+    /// Whether the file still has the old "Work in the background" switch on. The key is taken out of the file, which
+    /// is otherwise kept as written, so this is true once: the overlay then starts in Background mode, as the person
+    /// had chosen, and from the next start in Act, as for everyone. A missing or unreadable file, or one without the
+    /// key, is left as it is.
+    pub fn take_work_in_background(&self) -> bool {
+        let Ok(text) = fs::read_to_string(&self.path) else { return false };
+        let Ok(serde_json::Value::Object(mut fields)) = serde_json::from_str::<serde_json::Value>(&text) else {
+            return false;
+        };
+        let Some(old) = fields.remove(OLD_WORK_IN_BACKGROUND) else { return false };
+        if let Ok(rewritten) = serde_json::to_string_pretty(&serde_json::Value::Object(fields)) {
+            if let Err(error) = fs::write(&self.path, rewritten) {
+                eprintln!("openSkydive: could not take the old background switch out of the settings: {error}");
+            }
+        }
+        old == serde_json::Value::Bool(true)
     }
 }
 
@@ -151,6 +211,49 @@ mod tests {
         assert!(!settings.confirm_all);
         assert_eq!(settings.default_view, View::Pill);
         assert!(settings.pause_on_input);
+    }
+
+    #[test]
+    fn working_in_the_background_is_no_setting_any_more() {
+        // It is the overlay's Background mode, chosen per task.
+        assert!(serde_json::to_value(Settings::default()).unwrap().get("workInBackground").is_none());
+    }
+
+    #[test]
+    fn a_file_with_the_old_background_switch_on_still_loads_and_starts_the_overlay_in_background_once() {
+        let (_dir, store) = store();
+        store.save(&Settings::default()).unwrap();
+        fs::write(&store.path, r#"{"appearance":"popover","workInBackground":true,"fromNewerVersion":1}"#).unwrap();
+        assert_eq!(store.load().appearance, Appearance::Popover);
+        assert!(store.take_work_in_background(), "the overlay starts in Background this once");
+        assert!(!store.take_work_in_background(), "and from then on in Act, as for everyone");
+        let kept: serde_json::Value = serde_json::from_str(&fs::read_to_string(&store.path).unwrap()).unwrap();
+        assert_eq!(kept, serde_json::json!({"appearance":"popover","fromNewerVersion":1}));
+        assert_eq!(store.load().appearance, Appearance::Popover);
+    }
+
+    #[test]
+    fn a_file_with_the_old_background_switch_off_starts_in_act_and_loses_the_key() {
+        let (_dir, store) = store();
+        store.save(&Settings::default()).unwrap();
+        fs::write(&store.path, r#"{"appearance":"popover","workInBackground":false}"#).unwrap();
+        assert!(!store.take_work_in_background());
+        let kept: serde_json::Value = serde_json::from_str(&fs::read_to_string(&store.path).unwrap()).unwrap();
+        assert_eq!(kept, serde_json::json!({"appearance":"popover"}));
+    }
+
+    #[test]
+    fn a_missing_newer_or_unreadable_file_is_left_alone_by_the_background_migration() {
+        let (_dir, store) = store();
+        assert!(!store.take_work_in_background());
+        assert!(!store.path.exists(), "no file is written where there was none");
+        store.save(&Settings::default()).unwrap();
+        let written = fs::read_to_string(&store.path).unwrap();
+        assert!(!store.take_work_in_background());
+        assert_eq!(fs::read_to_string(&store.path).unwrap(), written, "a file without the key is not rewritten");
+        fs::write(&store.path, "{not json").unwrap();
+        assert!(!store.take_work_in_background());
+        assert_eq!(fs::read_to_string(&store.path).unwrap(), "{not json");
     }
 
     #[test]
@@ -224,6 +327,22 @@ mod tests {
         store.save(&off).unwrap();
         assert!(!store.load().check_updates);
         assert_eq!(serde_json::to_value(&off).unwrap()["checkUpdates"], false);
+    }
+
+    #[test]
+    fn approving_by_voice_is_on_by_default_and_in_files_from_before_it_and_stays_off_once_turned_off() {
+        assert!(Settings::default().voice_approvals);
+        let (_dir, store) = store();
+        store.save(&Settings::default()).unwrap();
+        fs::write(&store.path, r#"{"micOn": false}"#).unwrap();
+        assert!(store.load().voice_approvals);
+        let off = Settings {
+            voice_approvals: false,
+            ..Settings::default()
+        };
+        store.save(&off).unwrap();
+        assert!(!store.load().voice_approvals);
+        assert_eq!(serde_json::to_value(&off).unwrap()["voiceApprovals"], false);
     }
 
     #[test]
@@ -306,10 +425,69 @@ mod tests {
                 private_app: Some("Mail".into()),
                 ..before.clone()
             },
+            // The overlay reads it, and gives it to the bridge when cloud voice is turned on.
+            Settings {
+                voice_approvals: false,
+                ..before.clone()
+            },
         ];
         for after in &unread {
             assert!(!before.restarts_bridge(after), "{after:?}");
         }
+    }
+
+    #[test]
+    fn background_input_defaults_off_and_restarts_only_the_windows_bridge() {
+        let older: Settings = serde_json::from_str(r#"{"privateMode":true}"#).unwrap();
+        assert_eq!(serde_json::to_value(&older).unwrap()["backgroundInput"], false);
+        let picked: Settings = serde_json::from_str(r#"{"privateMode":true,"backgroundInput":true}"#).unwrap();
+        assert_eq!(serde_json::to_value(&picked).unwrap()["backgroundInput"], true);
+        assert_eq!(older.restarts_bridge(&picked), cfg!(windows));
+        assert_eq!(picked.restarts_bridge(&older), cfg!(windows));
+    }
+
+    #[test]
+    fn the_brain_is_off_by_default_and_never_in_private_mode() {
+        let before = Settings::default();
+        assert_eq!(before.task_model, TaskModel::Configured);
+        assert!(!before.brain());
+        let chosen = Settings {
+            task_model: TaskModel::QwenOmni,
+            ..before.clone()
+        };
+        assert!(chosen.brain());
+        assert!(before.restarts_bridge(&chosen));
+        let private = Settings {
+            private_mode: true,
+            ..chosen.clone()
+        };
+        assert!(!private.brain());
+        // Already in Private mode: picking the brain changes nothing the bridge reads.
+        let private_before = Settings {
+            private_mode: true,
+            ..before.clone()
+        };
+        assert!(!private_before.restarts_bridge(&private));
+    }
+
+    #[test]
+    fn the_task_model_is_stored_by_name_and_an_older_file_keeps_the_configured_model() {
+        let (_dir, store) = store();
+        let chosen = Settings {
+            task_model: TaskModel::QwenOmni,
+            ..Settings::default()
+        };
+        store.save(&chosen).unwrap();
+        let text = fs::read_to_string(&store.path).unwrap();
+        assert!(text.contains(r#""taskModel": "qwen-omni""#), "{text}");
+        assert_eq!(store.load(), chosen);
+        fs::write(&store.path, r#"{"micOn": false}"#).unwrap();
+        assert_eq!(store.load().task_model, TaskModel::Configured);
+        // A value from a newer version is the configured model, and the rest of the file is kept.
+        fs::write(&store.path, r#"{"privateMode": true, "taskModel": "some-later-brain"}"#).unwrap();
+        let later = store.load();
+        assert_eq!(later.task_model, TaskModel::Configured);
+        assert!(later.private_mode);
     }
 
     #[test]

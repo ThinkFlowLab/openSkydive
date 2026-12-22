@@ -14,14 +14,15 @@ from .openjiuwen_shapes import AgentFailed
 
 # Each patch the bridge relies on: a file of the driver's MCP package that only it adds, and the lowest REVISION
 # written in that file that the bridge can rely on (an older patch passed a check for the file alone, review 12-18).
-REQUIRED = {"0003-end-what-a-call-leaves-running.patch": ("leftover.py", 6)}
+# Revision 7 knows the Windows driver's own exit watcher. Earlier cleanup can reset a healthy driver.
+REQUIRED = {"0003-end-what-a-call-leaves-running.patch": ("leftover.py", 7)}
 _REVISION = re.compile(r"^REVISION = (\d+)$", re.MULTILINE)
 
 _find = importlib.util.find_spec  # where the driver's package is, without importing it (tests stand in for it)
 
 UNPATCHED = ("The computer-use driver installed here lacks openSkydive's patch {names}, or has an older version of "
-             "it: without it, what computer_use code leaves running is not ended. Run scripts/setup-agent.sh, or "
-             "restart openSkydive with scripts/start.sh, which runs it.")
+             "it. The driver needs compatible worker cleanup. Run scripts\\setup-agent.ps1 on Windows, "
+             "or scripts/setup-agent.sh on macOS and Linux.")
 
 
 def missing() -> list[str]:

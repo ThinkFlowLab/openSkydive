@@ -8,7 +8,7 @@ from openskydive_bridge.redact import Redactor
 
 FIXTURES = [
     json.loads(line)
-    for line in (Path(__file__).parents[2] / "protocol" / "fixtures.jsonl").read_text().splitlines()
+    for line in (Path(__file__).parents[2] / "protocol" / "fixtures.jsonl").read_text(encoding="utf-8").splitlines()
     if line.strip()
 ]
 COMMANDS = [f for f in FIXTURES if f["dir"] == "command"]
@@ -55,3 +55,22 @@ def test_start_requires_text_and_a_known_mode():
 def test_start_carries_its_fields():
     command = protocol.parse_command('{"dir":"command","type":"start","task":"t1","text":"Export","mode":"dry"}')
     assert (command.task, command.text, command.mode) == ("t1", "Export", "dry")
+
+
+@pytest.mark.parametrize("kind", ["start", "drive", "set_mode"])
+def test_background_is_a_boolean_on_the_commands_that_carry_a_mode(kind):
+    command = dict(dir="command", type=kind, task="t1", text="x", mode="act")
+    assert protocol.parse_command(json.dumps({**command, "background": True})).fields["background"] is True
+    assert protocol.parse_command(json.dumps({**command, "background": "yes"})) is None
+
+
+@pytest.mark.parametrize("consent", [1, "true", None, []])
+def test_continuous_voice_consent_must_be_boolean(consent):
+    command = dict(dir="command", type="set_live_voice", on=True, voice_provider="gpt-live", voice_continuous=consent)
+    assert protocol.parse_command(json.dumps(command)) is None
+
+
+def test_voice_off_says_why_in_one_of_the_known_words():
+    line = '{"dir":"command","type":"set_live_voice","on":false,"why":"%s"}'
+    assert protocol.parse_command(line % "overlay_closed").fields["why"] == "overlay_closed"
+    assert protocol.parse_command(line % "because I said so") is None

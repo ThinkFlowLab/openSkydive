@@ -60,6 +60,9 @@ struct Core {
     /// The area agreement, while the bar lets the agent's clicks through. Used on the main thread only.
     hands: Mutex<Hands>,
     store: FileStore,
+    /// Settings had the old "Work in the background" switch on: the overlay's first start takes it, and starts in
+    /// Background mode once (`FileStore::take_work_in_background`).
+    start_in_background: AtomicBool,
     history: History,
     notes: NotesFile,
     focus: Mutex<SystemFocus>,
@@ -117,6 +120,16 @@ fn demo_from_env() -> bool {
     std::env::var("OPENSKYDIVE_FAKE").is_ok_and(|v| v == "1")
 }
 
+fn background_input(settings: &Settings, env_fake: bool) -> bool {
+    settings.background_input && !env_fake && !settings.model.is_demo()
+}
+
+/// Give the task and the tool availability probe the same policy, including an explicit off value.
+pub(crate) fn background_input_env(windows: bool, enabled: bool) -> Option<(String, String)> {
+    let value = if enabled { "1" } else { "0" };
+    windows.then(|| ("OPENSKYDIVE_BACKGROUND_INPUT".into(), value.into()))
+}
+
 /// How to start the bridge for `settings`, before any key is added. Choosing the Demo model
 /// starts the scripted agent (`--fake`), as `scripts/start.sh --demo` does: no model, no
 /// network and no clicks, so no key is looked up for it.
@@ -135,6 +148,10 @@ fn invocation_for(settings: &Settings, dir: &std::path::Path, env_fake: bool, wi
     }
     let pause = if settings.pause_on_input { "1" } else { "0" };
     invocation.env.push(("OPENSKYDIVE_PAUSE_ON_INPUT".into(), pause.into()));
+    invocation
+        .env
+        .extend(background_input_env(windows, background_input(settings, env_fake)));
+    invocation.env.push(crate::brain::choice_env(settings));
     invocation.env.push(("PYTHONUNBUFFERED".into(), "1".into()));
     invocation
 }
@@ -143,11 +160,17 @@ fn bridge_invocation(app: &AppHandle) -> Invocation {
     let settings = app.state::<Core>().store.load();
     let dir = bridge_dir(app.path().resource_dir().ok());
     let mut invocation = invocation_for(&settings, &dir, demo_from_env(), cfg!(windows));
-    if let Some(name) = key_variable(&settings.model.provider) {
+    let task_key = key_variable(&settings.model.provider);
+    // A separate voice provider only needs a Keychain lookup on an explicit preview launch.
+    let preview = std::env::var("OPENSKYDIVE_GPT_LIVE").as_deref() == Ok("1")
+        && !invocation.args.iter().any(|arg| arg == "--fake")
+        && task_key != Some("OPENAI_API_KEY");
+    for name in task_key.into_iter().chain(preview.then_some("OPENAI_API_KEY")) {
         if let Some(value) = keys::find_key(name, &login_env::lookup, &SystemVault) {
             invocation.env.push((name.into(), value));
         }
     }
+    invocation.env.extend(crate::brain::credentials(&settings, &login_env::lookup));
     invocation
 }
 
@@ -199,6 +222,21 @@ fn send_command(app: AppHandle, core: tauri::State<'_, Core>, line: String) {
     // started by the overlay while that agent's request waits, and gets no agreement. It is that agent's task only
     // when the overlay's start names the waiting request's id, and the person's when it names none. A start that
     // names a request no longer waited for is neither: it is not made, and the overlay hears so.
+    if !voice_line_allowed(&line, core.store.load().private_mode) {
+        eprintln!("openSkydive: dropped a cloud voice line from the overlay's page");
+        return;
+    }
+    if line.contains("set_live_voice") {
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) {
+            if value["type"] == "set_live_voice" {
+                if value["on"] == true {
+                    core.agent.duplex.request();
+                } else {
+                    core.agent.duplex.stop();
+                }
+            }
+        }
+    }
     let (line, asked) = remote::without_request(line);
     let reply = match remote::asker(&line, asked.as_deref(), &core.pending_remote, Instant::now()) {
         remote::Asker::Person => None,
@@ -232,6 +270,20 @@ fn send_command(app: AppHandle, core: tauri::State<'_, Core>, line: String) {
 fn remote_declined(core: tauri::State<'_, Core>, request: String) {
     if let Some(reply) = core.pending_remote.take(&request, Instant::now()) {
         reply.send(&remote::rejected(remote::NOT_TAKEN));
+    }
+}
+
+/// Whether a line from the overlay's page may go to the bridge as far as cloud voice goes: Private mode is the core's
+/// to tell (`private_mode`, never from the page), and cloud voice cannot be turned on while it is chosen.
+fn voice_line_allowed(line: &str, private_mode: bool) -> bool {
+    use serde_json::Value;
+    let Ok(Value::Object(command)) = serde_json::from_str::<Value>(line) else {
+        return false; // never accept multiple commands packed into one line
+    };
+    match command.get("type").and_then(Value::as_str) {
+        Some("private_mode" | "voice_pcm" | "voice_device_failed") => false,
+        Some("set_live_voice") => !private_mode || command.get("on") == Some(&Value::Bool(false)),
+        _ => true,
     }
 }
 
@@ -605,6 +657,13 @@ fn get_settings(core: tauri::State<'_, Core>) -> Settings {
     core.store.load()
 }
 
+/// Whether the overlay starts in Background mode: true once, for a person who had Settings' old "Work in the
+/// background" switch on; from then on the overlay starts in Act.
+#[tauri::command]
+fn take_start_in_background(core: tauri::State<'_, Core>) -> bool {
+    core.start_in_background.swap(false, Ordering::SeqCst)
+}
+
 #[tauri::command]
 fn save_settings(app: AppHandle, core: tauri::State<'_, Core>, settings: Settings) -> Result<(), String> {
     let clashes = shortcuts::find_clashes(&shortcuts::resolve(Platform::current(), &settings.shortcuts));
@@ -612,7 +671,14 @@ fn save_settings(app: AppHandle, core: tauri::State<'_, Core>, settings: Setting
         return Err(format!("{} is used by {}", clash.keys, clash.actions.join(" and ")));
     }
     let before = core.store.load();
+    crate::brain::check(&before, &settings, &login_env::lookup)?;
     core.store.save(&settings).map_err(|e| e.to_string())?;
+    if before.private_mode != settings.private_mode {
+        core.agent.duplex.stop();
+        // A running task keeps its bridge until it ends: that bridge is told now, and turns cloud voice off.
+        let line = serde_json::json!({ "dir": "command", "type": "private_mode", "on": settings.private_mode });
+        core.agent.tell_if_running(&line.to_string());
+    }
     if before.restarts_bridge(&settings) {
         core.agent.restart();
     }
@@ -729,6 +795,13 @@ async fn key_status(app: AppHandle) -> serde_json::Value {
     serde_json::json!({ "variable": variable, "found": found, "demo": model.is_demo() })
 }
 
+/// Whether the Qwen brain can be picked, and its spending cap, for Settings. Names only, never a value. Async, so a
+/// slow login shell never holds up the main thread; its answers are kept for `save_settings`'s own check.
+#[tauri::command]
+async fn brain_status() -> crate::brain::Status {
+    crate::brain::status(&login_env::lookup)
+}
+
 #[tauri::command]
 fn store_key(core: tauri::State<'_, Core>, variable: String, key: String) -> Result<(), String> {
     keys::store_key(&SystemVault, &variable, &key)?;
@@ -742,8 +815,20 @@ const LOCAL_MODEL_FRESH: std::time::Duration = std::time::Duration::from_secs(60
 
 /// The last answer and when it came. Held across the check, so calls that arrive meanwhile wait for its answer
 /// instead of starting their own.
-static LOCAL_MODEL_LAST: tauri::async_runtime::Mutex<Option<(std::time::Instant, serde_json::Value)>> =
+static LOCAL_MODEL_LAST: tauri::async_runtime::Mutex<Option<LocalModelAnswer>> =
     tauri::async_runtime::Mutex::const_new(None);
+
+struct LocalModelAnswer {
+    when: std::time::Instant,
+    background: bool,
+    answer: serde_json::Value,
+}
+
+impl LocalModelAnswer {
+    fn fresh_for(&self, background: bool) -> bool {
+        self.background == background && self.when.elapsed() < LOCAL_MODEL_FRESH
+    }
+}
 
 /// Whether the fast local model is on, or why not, for Settings: the `--doctor` check's line, from the bridge's
 /// own checks. Answered to this window only: MCP clients never get it. The probe starts the bridge's Python and
@@ -751,22 +836,25 @@ static LOCAL_MODEL_LAST: tauri::async_runtime::Mutex<Option<(std::time::Instant,
 #[tauri::command]
 async fn local_model_status(app: AppHandle) -> serde_json::Value {
     let mut last = LOCAL_MODEL_LAST.lock().await;
-    if let Some((when, answer)) = last.as_ref() {
-        if when.elapsed() < LOCAL_MODEL_FRESH {
-            return answer.clone();
-        }
+    let settings = app.state::<Core>().store.load();
+    let background = cfg!(windows) && background_input(&settings, demo_from_env());
+    if let Some(found) = last.as_ref().filter(|found| found.fresh_for(background)) {
+        return found.answer.clone();
     }
     let dir = bridge_dir(app.path().resource_dir().ok());
-    let model = app.state::<Core>().store.load().model;
     let line = tauri::async_runtime::spawn_blocking(move || {
-        let probe = crate::doctor::probe(&dir, &model, None, false);
+        let probe = crate::doctor::probe(&dir, &settings.model, None, false, background);
         crate::doctor::local_model_line(&probe, dir.join(".venv").is_dir())
     })
     .await;
     match line {
         Ok(line) => {
             let answer = serde_json::json!({ "status": line.status.name(), "text": line.text, "fix": line.fix });
-            *last = Some((std::time::Instant::now(), answer.clone()));
+            *last = Some(LocalModelAnswer {
+                when: std::time::Instant::now(),
+                background,
+                answer: answer.clone(),
+            });
             answer
         }
         Err(error) => {
@@ -1467,7 +1555,13 @@ fn check_setup_if_asked(context: &tauri::Context) {
     let (config, _) = crate::dev_home::folders(home.as_deref(), platform.clone(), platform);
     let settings = FileStore::new(config.join("settings.json")).load();
     let resources = tauri::utils::platform::resource_dir(context.package_info(), &tauri::Env::default());
-    std::process::exit(crate::doctor::check(&bridge_dir(resources.ok()), &settings.model, asked));
+    let background = background_input(&settings, demo_from_env());
+    std::process::exit(crate::doctor::check(
+        &bridge_dir(resources.ok()),
+        &settings.model,
+        asked,
+        background,
+    ));
 }
 
 pub fn run() {
@@ -1500,6 +1594,13 @@ pub fn run() {
             let handle = app.handle().clone();
             let sink_handle = handle.clone();
             let sink = Arc::new(move |line: String| {
+                if line.contains("live_voice") {
+                    if let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) {
+                        if value["type"] == "live_voice" && value["on"] == true {
+                            sink_handle.state::<crate::voice::Voice>().stop();
+                        }
+                    }
+                }
                 if handle_key_line(&sink_handle, &line) {
                     return;
                 }
@@ -1537,6 +1638,8 @@ pub fn run() {
             let spot_file = SpotFile::new(config.join("bar-spot.json"));
             let (nudge, nudges) = mpsc::channel::<()>();
             app.manage(crate::voice::Voice::default());
+            let store = FileStore::new(config.join("settings.json"));
+            let start_in_background = store.take_work_in_background();
             app.manage(Core {
                 agent,
                 commands: Mutex::new(commands),
@@ -1544,7 +1647,8 @@ pub fn run() {
                 agent_keys: AtomicBool::new(false),
                 hands_esc: AtomicBool::new(false),
                 hands: Mutex::new(Hands::new()),
-                store: FileStore::new(config.join("settings.json")),
+                store,
+                start_in_background: AtomicBool::new(start_in_background),
                 history: History::new(data.join("history.jsonl")),
                 notes: NotesFile::new(data.join("app-notes.json")),
                 focus: Mutex::new(system_focus()),
@@ -1615,6 +1719,7 @@ pub fn run() {
             set_marks,
             mascot_clicked,
             get_settings,
+            take_start_in_background,
             save_settings,
             get_bindings,
             platform,
@@ -1626,6 +1731,7 @@ pub fn run() {
             remove_app_note,
             set_never_send_notes,
             key_status,
+            brain_status,
             store_key,
             open_settings,
             update_status,
@@ -1640,6 +1746,22 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_page_cannot_say_private_mode_or_turn_cloud_voice_on_in_it() {
+        let on = r#"{"dir":"command","type":"set_live_voice","on":true}"#;
+        let off = r#"{"dir":"command","type":"set_live_voice","on":false}"#;
+        let private = r#"{"dir":"command","type":"private_mode","on":false}"#;
+        assert!(super::voice_line_allowed(on, false) && super::voice_line_allowed(off, true));
+        assert!(!super::voice_line_allowed(on, true));
+        for kind in ["voice_pcm", "voice_device_failed"] {
+            let frame = serde_json::json!({"type":kind,"dir":"command"}).to_string();
+            assert!(!super::voice_line_allowed(&frame, false));
+            assert!(!super::voice_line_allowed(&format!("{off}\n{frame}"), false));
+        }
+        assert!(!super::voice_line_allowed(private, false) && !super::voice_line_allowed("private_mode{", false));
+        assert!(super::voice_line_allowed(r#"{"type":"pause"}"#, true));
+    }
+
     use super::*;
 
     /// The highest alpha among the four corner pixels, and whether any pixel is fully drawn.
@@ -1662,6 +1784,58 @@ mod tests {
             .env
             .contains(&("OPENSKYDIVE_PROVIDER".to_string(), "demo".to_string())));
         assert_eq!(key_variable(&settings.model.provider), None);
+    }
+
+    #[test]
+    fn the_bridge_is_not_told_at_launch_whether_to_work_in_the_background() {
+        // Each task says so with its mode (the overlay's Background mode), not the bridge's environment.
+        let invocation = invocation_for(&Settings::default(), std::path::Path::new("/bridge"), false, false);
+        assert!(!invocation.env.iter().any(|(name, _)| name == "OPENSKYDIVE_WORK_IN_BACKGROUND"));
+    }
+
+    #[test]
+    fn changing_background_input_invalidates_the_local_tool_status() {
+        let old = LocalModelAnswer {
+            when: std::time::Instant::now(),
+            background: false,
+            answer: serde_json::Value::Null,
+        };
+        assert!(old.fresh_for(false));
+        assert!(!old.fresh_for(true));
+    }
+
+    #[test]
+    fn background_input_is_opt_in_for_real_windows_tasks_only() {
+        let background = |settings: &Settings, fake, windows| {
+            invocation_for(settings, std::path::Path::new("/bridge"), fake, windows)
+                .env
+                .into_iter()
+                .find(|(name, _)| name == "OPENSKYDIVE_BACKGROUND_INPUT")
+                .map(|(_, value)| value)
+        };
+        let picked: Settings = serde_json::from_str(r#"{"backgroundInput":true}"#).unwrap();
+        assert_eq!(background(&Settings::default(), false, true).as_deref(), Some("0"));
+        assert_eq!(background(&picked, false, true).as_deref(), Some("1"));
+        assert_eq!(background(&picked, true, true).as_deref(), Some("0"));
+        assert_eq!(background(&picked, false, false), None);
+    }
+
+    #[test]
+    fn the_bridge_runs_the_brain_only_when_settings_pick_it_outside_private_mode() {
+        use crate::settings::TaskModel;
+        let brain = |settings: &Settings| {
+            invocation_for(settings, std::path::Path::new("/bridge"), false, false)
+                .env
+                .into_iter()
+                .filter(|(name, _)| name == "OPENSKYDIVE_BRAIN")
+                .map(|(_, value)| value)
+                .collect::<Vec<_>>()
+        };
+        // Always set, so a value the app was started with never turns it on.
+        assert_eq!(brain(&Settings::default()), [""]);
+        let picked = Settings { task_model: TaskModel::QwenOmni, ..Settings::default() };
+        assert_eq!(brain(&picked), ["qwen-omni"]);
+        assert_eq!(brain(&Settings { private_mode: true, ..picked }), [""]);
     }
 
     #[test]

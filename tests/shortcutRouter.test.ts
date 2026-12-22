@@ -55,6 +55,7 @@ describe("routeShortcut", () => {
     ["modeAct", "act"],
     ["modeDry", "dry"],
     ["modeGuide", "guide"],
+    ["modeBackground", "background"],
   ] as const)("%s selects %s mode", (action, mode) => {
     expect(routeShortcut(action, initialState())).toEqual({ type: "setMode", mode });
   });
