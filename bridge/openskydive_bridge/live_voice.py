@@ -1494,6 +1494,9 @@ class LiveVoice:
             # Owed a reply before it is asked for: a reply may come before speech_end returns. A failure closes the
             # connection, and with it the queue: the turn ends below, as one that got no reply.
             self._pending.append(turn)
+            told_here = getattr(self._backend, "told_here", None)
+            if told_here is not None:
+                told_here(turn.local_words)
             await self._send(self._backend.speech_end)
         if self._waiting is not None and self._waiting is not asyncio.current_task():
             self._waiting.cancel()

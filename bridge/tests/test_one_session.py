@@ -9,7 +9,7 @@ import pytest
 
 from openskydive_bridge import live_brain, live_gemini, one_session
 from openskydive_bridge.live_port import ANSWER_TOOL, INSTRUCTIONS, INTENTS, TOOLS
-from openskydive_bridge.one_session import MARK, REPLAY_NOTE, ConnectionClosed, OneSession
+from openskydive_bridge.one_session import MARK, REPLAY_NOTE, REPLAY_WORDS, ConnectionClosed, OneSession
 
 from .fake_gemini_live import NOISE, Call, Say, gemini, speech
 from .test_early_start import early_app
@@ -493,6 +493,33 @@ async def test_the_brain_asks_during_the_sentence_and_the_voice_still_gets_all_o
         assert server.last.cuts == 0 and not any(server.last.open_calls_at_start) and not server.wrong
 
 
+async def test_the_whole_sentence_goes_as_the_words_this_computer_heard_when_it_has_them():
+    """Live, 2026-12-22: said again as audio, 2 of 4 sentences came back with no transcript and lost their task."""
+    async with gemini(Model([Say("a")])) as server:
+        session = early_session(server)
+        ear, brain = await Ear(session).open(), await hands_on(session)
+        await ear.say(FIRST, end=False)
+        await ask(brain)
+        await ear.side.audio(speech(REST))
+        await ear.side.frame(b"one")
+        ear.side.told_here(WHOLE)
+        await ear.side.speech_end()
+        await until(lambda: ear.of("turn_done"))
+        whole = server.last.turns[1]
+        assert whole.heard == "" and whole.texts == [REPLAY_WORDS.format(words=WHOLE)] and len(whole.pictures) == 1
+        assert ear.heard == [WHOLE] and ear.kinds() == ["heard", "turn_done"]
+
+
+async def test_words_heard_here_are_not_used_for_a_sentence_that_was_not_split_or_for_the_next_one():
+    async with gemini(Model([])) as server:
+        ear = await Ear(early_session(server)).open()
+        await ear.say(FIRST, end=False)
+        ear.side.told_here("words of this computer")
+        await ear.side.speech_end()
+        await until(lambda: ear.of("turn_done"))
+        assert ear.heard == [FIRST] and not server.last.turns[0].texts
+
+
 async def test_a_picture_offered_after_the_split_goes_with_the_whole_sentence_once():
     async with gemini(Model([Say("a")])) as server:
         session = early_session(server)
@@ -907,5 +934,6 @@ async def test_a_task_begun_on_the_first_words_gets_the_whole_sentence_from_live
         await app.live.speech_end()
         await until(lambda: app.session._agent.steered)
         assert app.session._agent.steered[-1].endswith(WHOLE) and app.session._running()
-        assert [t.heard for t in server.last.turns] == [FIRST + " add 5 and", WHOLE] and not server.wrong
+        assert [t.heard for t in server.last.turns] == [FIRST + " add 5 and", ""] and not server.wrong
+        assert server.last.turns[1].texts == [REPLAY_WORDS.format(words=WHOLE)]
         await app.session.close()

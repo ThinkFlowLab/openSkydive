@@ -101,6 +101,7 @@ class LiveBackend(Protocol):
       says "Slow network", and the reply wait goes on while any is left.
     * ``keep_alive_s`` and ``async keep_alive()``: called that often between sentences on a connection kept open
       (the provider's name in ``LiveVoice.keep_open``), with something the model does not answer.
+    * ``told_here(words)``: what this machine's recognizer heard of the sentence, just before ``speech_end``.
     * ``renew_after_s``: a kept-open connection is replaced, between sentences, after this long.
 
     Whatever the provider, a full input queue never turns voice off (``LiveVoice._fell_behind``)."""

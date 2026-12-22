@@ -12,7 +12,7 @@ Each reply the server owes belongs to the side that asked for it, kept in order 
 * speech cuts the brain's reply. Nothing of it runs, and it is asked for again after the voice reply.
 
 With ``OPENSKYDIVE_EARLY_START`` the brain may ask during a sentence that began its task: the activity ends there as the
-brain's, and the whole sentence is said again to the voice at its end (``SessionVoice._replay``).
+brain's, and the voice is told the whole sentence at its end (``SessionVoice._replay``).
 
 Context: compressed past 32,000 tokens back to 16,000. The brain starts again from a record past 24,000, which leaves
 8,000 for one step's window text and pictures. A reply bills the whole context: at 24,000 text tokens $0.018, at
@@ -63,6 +63,9 @@ UNASKED = "Not run: no reply was asked for."
 PASSED_ON = f"Not run from here. Passed on as the person's request ({{result}}). The {MARK} turns for it follow."
 REPLAY_NOTE = ("[THE PERSON HAS FINISHED] This turn is their whole sentence, from its start. If it is a request to you, "
                "call the fitting voice tool now, also when a task already began on its first words.")
+REPLAY_WORDS = ("[THE PERSON HAS FINISHED] The person has said this whole sentence aloud, as this computer heard it: "
+                "\"{words}\". If it is a request to you, call the fitting voice tool now, also when a task already began on "
+                "its first words.")
 QUESTION = "[FOR THE VOICE] "
 JOINT = """You do two jobs in this session. Each turn is for one of them.
 
@@ -280,6 +283,7 @@ class SessionVoice(GeminiLive):
         self._later: deque[dict] = deque(maxlen=NOTES_KEPT)
         self._called: dict[str, str] = {}  # a desktop call passed on as a request: its id -> the tool's name
         self._to_ask = ""
+        self._words_here = ""  # the sentence being said, as this computer's recognizer heard it
 
     # --- the connection ---
     async def open(self, instructions: str, tools: tuple[dict, ...], on_event: OnEvent) -> None:
@@ -338,7 +342,7 @@ class SessionVoice(GeminiLive):
         async with link.writing:
             idle = self._running is None or not self._running()
             self._kept = bytearray() if self._session.early and (idle or self._session.task_is_new()) else None
-            self.split, self._kept_frame = False, b""
+            self.split, self._kept_frame, self._words_here = False, b"", ""
             link.cut_brain()
             while self._later:
                 await self._send(self._later.popleft())
@@ -367,6 +371,9 @@ class SessionVoice(GeminiLive):
             else:
                 await super().frame(jpeg)
 
+    def told_here(self, words: str) -> None:
+        self._words_here = words.strip()
+
     async def speech_end(self) -> None:
         link = self._linked()
         if not self.has_audio:
@@ -379,18 +386,27 @@ class SessionVoice(GeminiLive):
                 # Its first words' transcript comes before that reply: it is over with it
                 await self._session.wait(lambda: not link.brain_asked(), REPLAY_WAIT_S)
             async with link.writing:
+                words = self._words_here if self.split else ""
                 if self.split:
                     await self._replay(link)
                 await super().speech_end()
+            if words:
+                await self._words(words)  # the server gives no transcript of a sentence that went as text
         finally:
             self.ending = False
             self._session.moved()
 
     async def _replay(self, link: _Link) -> None:
-        """The whole sentence again as the person's own turn, up to its end. A text variant goes here."""
+        """The whole sentence as the person's own turn, up to its end: as the words this computer heard, or as its
+        audio again when it heard none."""
         link.cut_brain()
         self.split = self.sent_frame = False
         await self._send(_realtime(activityStart={}))
+        if self._words_here:
+            self.has_audio = self._voiced = True
+            await super().frame(self._kept_frame)
+            await self._send(_realtime(text=REPLAY_WORDS.format(words=self._words_here)))
+            return
         kept = bytes(self._kept or b"")
         for start in range(0, len(kept), PIECE_BYTES):
             await super().audio(kept[start:start + PIECE_BYTES])
