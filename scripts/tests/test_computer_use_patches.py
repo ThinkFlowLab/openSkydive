@@ -15,7 +15,7 @@ SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
 import computer_use_patches as cup  # noqa: E402
 
-REFS = dict(line.split("=", 1) for line in (SCRIPTS / "computer-use.ref").read_text().splitlines()
+REFS = dict(line.split("=", 1) for line in (SCRIPTS / "computer-use.ref").read_text(encoding="utf-8").splitlines()
             if line and not line.startswith("#"))
 # Set by the tests workflow's driver-patches job to a checkout of the pinned commit.
 PINNED = os.environ.get("OPENSKYDIVE_CU_CHECKOUT")
@@ -42,7 +42,7 @@ class TheRealPatches(unittest.TestCase):
 
     def test_each_patch_says_what_it_is_for_and_when_it_goes(self):
         for patch in cup.patches():
-            note = patch.read_text().split("diff --git", 1)[0]
+            note = patch.read_text(encoding="utf-8").split("diff --git", 1)[0]
             with self.subTest(patch.name):
                 for field in ("What:", "Default behaviour changed:", "Driver commit:", "Upstream:", "Remove when:"):
                     self.assertIn(field, note)

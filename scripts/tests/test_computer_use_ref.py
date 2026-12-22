@@ -15,7 +15,7 @@ USERS = ("setup-agent.sh", "setup-agent.ps1", "bundle-runtime.sh", "bundle-runti
 
 
 def ref_values(path: Path = REF_FILE) -> dict[str, str]:
-    return dict(line.split("=", 1) for line in path.read_text().splitlines() if line and not line.startswith("#"))
+    return dict(line.split("=", 1) for line in path.read_text(encoding="utf-8").splitlines() if line and not line.startswith("#"))
 
 
 def git(*args: str, cwd: Path) -> str:
@@ -35,7 +35,7 @@ class OneDefinition(unittest.TestCase):
 
     def test_no_script_carries_its_own_commit_or_repository(self):
         for name in USERS:
-            text = (SCRIPTS / name).read_text()
+            text = (SCRIPTS / name).read_text(encoding="utf-8")
             with self.subTest(name):
                 self.assertIn("computer-use.ref", text)
                 self.assertIn("computer_use_patches.py", text)

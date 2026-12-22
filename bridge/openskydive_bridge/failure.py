@@ -47,6 +47,12 @@ _KNOWN = (
         re.compile(r"\b404\b.{0,40}(model|endpoint)|no endpoints found|model.{0,20}not (found|exist)", re.I),
         "That model isn't available. Pick another in Settings → Models.",
     ),
+    # The provider's own words can be lost on the way, which leaves the status and the address of the model call: Google
+    # answers so for a model it does not offer to this key (issue 336), and a custom server for a wrong address.
+    (
+        re.compile(r"\b404 not found\b.{0,20}https?://\S+/(chat/completions|messages|responses)\b", re.I),
+        "The provider doesn't offer that model, or its address is wrong (404). Check both in Settings → Models.",
+    ),
     # A model that checks thinking blocks, without that setting: its name was not recognised.
     (
         re.compile(r"signature.{0,40}thinking.{0,80}bound to a different conversation", re.I | re.S),
