@@ -536,8 +536,7 @@ def _quote(text: Any) -> str:
 
 SCROLL_PAGES = 0.5  # a driver page is about the whole view: half keeps rows of the last picture in the next
 SCROLL_MOST = 0.6  # more skips rows no picture showed (a 1-page scroll did, in a 40-row list)
-SETTLE = 0.2  # seconds an action is given to show on screen before the window is read again, beside the driver's own wait
-RELABEL = 0.5  # the same before a read that a second click on one element depends on: its label may be another by then
+SETTLE = 0.5  # seconds an action is given to show on screen before the window is read again
 # The window a read names: the driver numbers windows across its session (on Windows the one window of the third app
 # can be Window 1), so points and reads name the number the app's latest look showed, 0 before any look.
 # Only the read's header line ("Window 1: "Calculator", App: ...", "Window 0, App: ..."), not a hint such as "Window 2
@@ -579,7 +578,7 @@ def _after(window: int = 0) -> str:
 
 def _between(window: int = 0) -> str:
     """The read between two clicks of a group: the labels are fresh, and no picture is taken that nobody sees."""
-    return f"import time\ntime.sleep({RELABEL})\napp.read(view=\"tree\", window={window})"
+    return f"import time\ntime.sleep({SETTLE})\napp.read(view=\"tree\", window={window})"
 
 
 READ = _read()
