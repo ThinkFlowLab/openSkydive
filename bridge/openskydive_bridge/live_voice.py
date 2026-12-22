@@ -341,6 +341,7 @@ class _Turn:
     question: str = ""  # the id of the question on screen when it began (``VoiceHands.question``): the only one it answers
     paused_at_start: bool = False  # the task was paused when it began: only then can a stop in it end the task
     over_playback: bool = False  # it began while the app played audio: it may cut it, but it answers nothing
+    hands_paused_at_start: bool = False  # your hands had paused the task before it began: only then may it go on
 
 
 class Ledger:
@@ -1118,7 +1119,8 @@ class LiveVoice:
         if last is not None and last[0] == turn.n - 1 and turn.began - last[1] <= JOIN_GAP_S:
             turn.after = last
         h = self._hands
-        turn.paused_at_start = h.running() and (h.paused() or h.paused_by_hands() or h.paused_by_other())  # before its hold
+        turn.hands_paused_at_start = h.running() and h.paused_by_hands()
+        turn.paused_at_start = h.running() and (h.paused() or turn.hands_paused_at_start or h.paused_by_other())
         if not (h.paused() or h.soft_held()):
             self._retry_after = 0
         else:
@@ -1966,8 +1968,10 @@ class LiveVoice:
     def _state(self, turn: _Turn) -> vd.State:
         h = self._hands
         asked = h.question()
-        return vd.State(running=h.running(), voice_paused=h.paused(), other_paused=h.paused_by_other(),
-                        hands_paused=h.paused_by_hands(),
+        return vd.State(running=h.running(), voice_paused=h.paused(),
+                        # A hands pause the sentence began after is yours, as the pause button's (review S1).
+                        other_paused=h.paused_by_other() or (h.paused_by_hands() and not turn.hands_paused_at_start),
+                        hands_paused=h.paused_by_hands() and turn.hands_paused_at_start,
                         card=bool(turn.question) and asked is not None and asked[0] == turn.question,
                         queued=bool(self._queued), paused_at_start=turn.paused_at_start,
                         over_playback=turn.over_playback)

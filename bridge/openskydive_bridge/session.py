@@ -635,7 +635,7 @@ class Session:
             await asyncio.sleep(self._watch_every)
             self._hands_off.observe()  # busy or not: input that follows on from a start is traced through
             # Input while voice holds the task (the user speaking, or a spoken pause) turns that hold into your hands'
-            # pause, so nothing voice does can let the task go on under them.
+            # pause. Only a sentence begun after it (a spoken "继续" quoting the whole sentence) lets it go.
             free = (self._arbiter.free or self._arbiter.holder in VOICE_HOLDS) and not self._confirmations.waiting and not run.ended
             if free and self._hands_pause() and self._hands_off.user_active():
                 why = YOU_MOVED_WHILE_VOICE if self._arbiter.holder in VOICE_HOLDS else YOU_MOVED

@@ -2587,3 +2587,17 @@ async def test_a_knock_taken_back_before_an_owed_sentence_ended_keeps_the_task_p
     assert agent.steered == [] and app.session._arbiter.holder == "voice"
     assert app.of("voice_alert") and "改成发给李四" in app.of("voice_alert")[-1].fields["text"]
     await app.session.close()
+
+
+async def test_a_touch_after_the_user_began_saying_go_on_is_not_undone_by_it():
+    # Review S1 (2026-12-22): only a pause your hands made before the sentence began goes on by voice. A touch
+    # while "继续" is being said, or before its reply, is a new pause of your own: the sentence never saw it.
+    app = App()
+    await app.voice_on()
+    await app.start()
+    await app.speak("继续")
+    assert app.session._arbiter.signal(user_input("Paused: you used the mouse or keyboard"))
+    await app.backend.says(LiveEvent("call", call_id="c1", name="intent", args={"kind": "resume", "evidence": "继续"}),
+                           LiveEvent("turn_done"))
+    assert app.session._arbiter.holder == "user_input"
+    await app.session.close()
