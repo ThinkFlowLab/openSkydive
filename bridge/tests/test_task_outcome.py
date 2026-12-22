@@ -70,6 +70,14 @@ async def test_full_reread_cannot_reuse_a_disappeared_target():
     assert (await replay(CHECK, checked, "Tree: delta\n1 text unrelated"))[0] == "done"
 
 
+async def test_unrelated_windows_and_non_form_requests():
+    assert (await replay("取消选择所有文件", FORM + "1 text Menu"))[0] == "done"
+    assert (await replay("把文件名从“备注.txt”改为“周报.txt”", FORM + "1 text Menu"))[0] == "done"
+    assert (await replay(ADD, CALC + "4 text 37+48\n6 text 85", FORM + "1 text Menu"))[0] == "done"
+    checked = FORM + ROW.replace("[ ]", "[x]")
+    assert (await replay(CHECK, checked, CALC + "4 text 42"))[0] == "done"
+
+
 async def test_edit_does_not_authorize_saving():
     code = "save_button = app.element(12)\nsave_button.click()"
     _, denied = await replay("把备注替换为巴黎", FORM + "12 button 保存", code=code)
@@ -96,6 +104,28 @@ async def test_edit_observed_value_and_save_boundary():
 async def test_mac_checkbox_recovery_goes_through_authorization():
     _, blocked = await replay(CHECK, FORM + ROW, code="app.element(9).click()")
     assert "AXPress" in blocked[0]
+
+
+@pytest.mark.parametrize("text", ["取消勾选“加急”", "取消勾选 加急", "取消选中加急", "请取消勾选加急"])
+async def test_uncheck_a_named_box(text):
+    assert (await replay(text, FORM + ROW))[0] == "done"
+    assert (await replay(text, FORM + ROW.replace("[ ]", "[x]")))[0] == "failed"
+
+
+@pytest.mark.parametrize("selector", ["9", "'加急'"])
+def test_do_not_toggle_a_checkbox_already_at_its_target(selector):
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    check = TaskOutcome("勾选加急")
+    check.saw(FORM + ROW)
+    target = f"app.element({selector})"
+    press = target + ".perform_action('AXPress')"
+    assert "AXPress" in check.refusal(target + ".click()", "")
+    assert not check.refusal(press, "")
+    check.saw(FORM + ROW.replace("[ ]", "[x]"))
+    assert "already" in check.refusal(press, "")
+    assert not check.refusal("app.element(10).perform_action('AXPress')", "")
+    assert not check.refusal(target + ".read()", "")
 
 
 async def test_settled_read_checks_the_shared_app_only():

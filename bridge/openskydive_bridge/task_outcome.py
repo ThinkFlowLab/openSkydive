@@ -33,18 +33,19 @@ class TaskOutcome:
             not re.search(r'保存|存储|\bsave\b', request, re.I)
             or re.search(r'不要保存|别保存|do not save', request, re.I)))
         self.targets: dict[str, bool] = {}
+        self._owners: dict[str, str] = {}
         self.boxes: dict[str, str] = {}
         self.save_ids = set()
         self.blocked_save = False
         self.wants_check = bool(re.search(r'勾选|选中|取消选择', request))
-        self.require_box = bool(re.search(r'^(?:请)?(?:取消)?勾选|否则选中它', request))
+        self.require_box = bool(re.search(r'^(?:请)?(?:取消\s*)?勾选|否则选中它', request))
         self.saw_box = False
         self.saw_field = False
         self.literal = re.search(r'(?:替换为|改为|改成|填写为)\s*[“"]([^”"\n]{1,400})[”"]', request)
         if not self.literal:
             self.literal = re.search(r'(?:改为|改成|替换为)(?:纯)?英文\s+([A-Za-z]+(?: [A-Za-z]+)*)(?=[（，。]|$)', request)
         self.require_field = bool(self.literal and re.search(
-            r'栏|字段|输入框|备注', request[:self.literal.start()]))
+            r'(?:栏|字段|输入框|备注)(?:的?(?:原有?|旧)?(?:内容|值|文字))?(?:全部)?\s*$', request[:self.literal.start()]))
         self.require_choice = bool(self.require_box and re.search(
             r'(?:方式|选项|下拉框)(?:改为|改成|切换到|设为)', request))
         self.saw_choice = False
@@ -69,16 +70,23 @@ class TaskOutcome:
         text = result_text(result)
         # A full window replaces old observations. Deltas only update the controls they include.
         # An empty final read must not certify a state seen before the last action.
-        if final or ("Tree: full" in text and (
-                not self.shared_app or f'App: "{self.shared_app}"' in text or 'App: "' not in text)):
+        if final:
             self.targets = dict.fromkeys(self.targets, False)
             self.saw_field = self.saw_box = self.saw_choice = False
         if len(text) > MAX_TEXT:
             return
+        refreshed = set()
         for part in re.split(r'(?m)(?=^(?:Window \d+[:,]|App: ))', text):
             if "Tree:" not in part:
                 continue
+            header = re.search(r'App: "([^"\n]+)"', part.split("Tree:", 1)[0])
+            app = header[1] if header else self.shared_app or ""
             if "Tree: full" in part:
+                if app not in refreshed:
+                    refreshed.add(app)
+                    for target, owner in self._owners.items():
+                        if owner == app:
+                            self.targets[target] = False
                 self.digits.clear()
                 self.equals.clear()
                 self.operators.clear()
@@ -90,11 +98,13 @@ class TaskOutcome:
                 for name, value in _FIELD.findall(part):
                     if name.strip() and name.strip() in self.request[:self.literal.start()]:
                         self.saw_field = True
+                        self._owners[name] = app
                         self.targets[name] = self.literal[1] == value
             if self.calc and re.search(r'App: "(?:计算器|Calculator)"', part):
                 self.digits.update(_DIGIT.findall(part))
                 self.equals.update(_EQUALS.findall(part))
                 self.operators.update(_OPERATOR.findall(part))
+                self._owners["calculation"] = app
                 self._calculator(part)
             for number, mark, name in _BOX.findall(part):
                 label = name.strip()
@@ -102,6 +112,7 @@ class TaskOutcome:
                     continue
                 want = self._desired(label)
                 if want is not None:
+                    self._owners[label] = app
                     self.targets[label] = (mark != " ") == want
                     self.saw_box = True
                     self.boxes[number] = label
@@ -111,14 +122,15 @@ class TaskOutcome:
                 match = re.search(re.escape(name.strip()) + r'(?:改为|改成|切换到|设为)([^，。！？,\s]+)', self.request)
                 if match:
                     self.saw_choice = True
+                    self._owners[name] = app
                     self.targets[name] = match[1] == value.strip()
 
     def _desired(self, label: str) -> bool | None:
         if re.search(r'(?:不要|别|是否)勾选', self.request):
             return None
-        if '取消勾选' + label in self.request:
-            return False
         name = re.escape(label)
+        if re.search(r'取消\s*(?:勾选|选中|选择)\s*[“"]?' + name, self.request):
+            return False
         if re.search(r'(?:勾选|选中)\s*[“"]?' + name, self.request):
             return True
         if re.search(name + r'[^。！？]{0,48}(?:否则|若未选中|如果没选)[，, ]*(?:请)?(?:选中|勾选)', self.request):
@@ -213,10 +225,19 @@ class TaskOutcome:
                 self.blocked_save = True
                 return "Not run: only edit the requested field. Do not save. Read the field again to verify."
             target = call.func.value
-            if (sys.platform == "darwin" and call.func.attr == "click" and isinstance(target, ast.Call)
+            if not (sys.platform == "darwin" and self.boxes and isinstance(target, ast.Call)
                     and isinstance(target.func, ast.Attribute) and target.func.attr == "element"
-                    and target.args and isinstance(target.args[0], ast.Constant)
-                    and str(target.args[0].value) in self.boxes):
+                    and target.args and isinstance(target.args[0], ast.Constant)):
+                continue
+            selector = target.args[0].value
+            label = self.boxes.get(str(selector)) if isinstance(selector, int) else selector
+            if label not in self.boxes.values():
+                continue
+            press = (call.func.attr == "perform_action" and call.args
+                     and isinstance(call.args[0], ast.Constant) and call.args[0].value == "AXPress")
+            if (press or call.func.attr == "click") and self.targets.get(label):
+                return "Not run: the checkbox already has the requested state. Do not toggle it again."
+            if call.func.attr == "click":
                 return ('Not run: read the checkbox again. Only if its state differs from the request, '
                         'use .perform_action("AXPress") on that checkbox, then read the full tree to verify.')
         return None
