@@ -29,6 +29,7 @@ export interface VoiceInfo {
 }
 
 export const VOICE_UNAVAILABLE = "Voice is not available here";
+const NOT_STARTED = "Dictation did not start. Turn the mic off and on to try again. You can type instead.";
 
 /** GPT-Live is conversation only. Stop local task dictation as soon as the user requests it. */
 export const blocksDictation = (voice: OverlayState["liveVoice"]): boolean => voice.on || voice.opening === "gpt-live";
@@ -230,8 +231,13 @@ export class NativeSpeechSource implements SpeechSource, VoiceInfo {
         ended?.(reason);
       }),
     ];
+    const session = this.unlisten;
     this.shell.invoke("voice_start", { locale: this.locale }).catch((error: unknown) => {
       console.warn(`Voice did not start: ${String(error)}`);
+      if (this.unlisten !== session) return;
+      this.stoppedWhy = NOT_STARTED;
+      this.stop();
+      ended?.(NOT_STARTED);
     });
   }
 

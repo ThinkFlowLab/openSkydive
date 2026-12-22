@@ -51,6 +51,13 @@ describe("routeShortcut", () => {
     expect(routeShortcut("mic", initialState())).toEqual({ type: "toggleMic" });
   });
 
+  it("starts dictation with the mic key when a task ended in an open panel, then turns the mic off", () => {
+    const over = reduce(reduce(working, { type: "ui/open" }), { type: "done", task: "t1", summary: "Saved", steps: 1 });
+    expect(routeShortcut("mic", over)).toEqual({ type: "open" });
+    expect(routeShortcut("mic", reduce(over, { type: "ui/open" }))).toEqual({ type: "toggleMic" });
+    expect(routeShortcut("mic", reduce(over, { type: "ui/toggleMic" }))).toEqual({ type: "toggleMic" });
+  });
+
   it.each([
     ["modeAct", "act"],
     ["modeDry", "dry"],

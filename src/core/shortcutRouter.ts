@@ -1,5 +1,5 @@
 import type { Intent } from "./intent";
-import { canAllow, isRunning, type OverlayState } from "./overlayState";
+import { awaitsInvite, canAllow, isRunning, type OverlayState } from "./overlayState";
 import { ACTIONS, isGlobal, sameKeys, type Bindings } from "./shortcuts";
 
 /** How much of the keyboard the overlay claims: more shortcuts are live the more is going on. */
@@ -9,6 +9,9 @@ export function activityOf(state: OverlayState): Activity {
   if (state.phase === "idle") return "idle";
   return isRunning(state.phase) ? "running" : "prompt";
 }
+
+/** What the mic and its key do: start dictation that waits for the person, else turn the mic on or off. */
+export const micIntent = (state: OverlayState): Intent => ({ type: awaitsInvite(state) ? "open" : "toggleMic" });
 
 /** Turns a global shortcut into what it means right now, or `null` when it means nothing. */
 export function routeShortcut(action: string, state: OverlayState): Intent | null {
@@ -21,7 +24,7 @@ export function routeShortcut(action: string, state: OverlayState): Intent | nul
       if (state.phase !== "paused") return { type: "pause" };
       return state.resumable ? { type: "resume" } : null;
     case "mic":
-      return { type: "toggleMic" };
+      return micIntent(state);
     case "modeAct":
       return { type: "setMode", mode: "act" };
     case "modeDry":

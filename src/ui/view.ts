@@ -3,6 +3,7 @@ import { icon, type IconName } from "./icons";
 import { elapsed, stepMeta } from "../core/format";
 import {
   asksWithPicture,
+  awaitsInvite,
   canAllow,
   partsToSee,
   type AskPart,
@@ -19,6 +20,7 @@ import {
 } from "../core/overlayState";
 import type { Intent } from "../core/intent";
 import { isPreviewDataUrl, isVoiceEar, type OverlayMode } from "../core/protocol";
+import { micIntent } from "../core/shortcutRouter";
 import { NO_KEY_LABELS, type KeyLabels } from "../core/shortcuts";
 import { blocksDictation, VOICE_UNAVAILABLE, type VoiceInfo } from "./voice";
 
@@ -731,19 +733,27 @@ export function steerNote(state: OverlayState): string {
   }
 }
 
-function placeholder(state: OverlayState, voice: boolean): string {
+function placeholder(state: OverlayState, voice: boolean, listening: boolean): string {
   if (isRunning(state.phase)) return takesSteering(state) ? "Change course: type and press Enter" : "Working…";
-  if (state.phase !== "prompt") return voice && takesDictation(state) ? "Say or type a follow-up" : "Follow up";
+  if (state.phase !== "prompt") return listening ? "Say or type a follow-up" : "Follow up";
   if (!voice) return "Type what to do (voice is not available here)";
-  return state.micOn ? "Say or type what to do" : "Type what to do (mic is off, click the mic to turn it on)";
+  if (!state.micOn) return "Type what to do (mic is off, click the mic to turn it on)";
+  return listening ? "Say or type what to do" : "Type what to do";
+}
+
+/** The key that starts dictation: the mic's own reaches only a panel with the keyboard. */
+function pressToTalk(state: OverlayState, labels: KeyLabels): string {
+  const key = state.focused ? labels.mic : labels.toggle;
+  return key === "" ? "" : ` or press ${key}`;
 }
 
 /** Whether dictation listens now and, when it does not, how to talk; "" while something else has the microphone. */
-function dictationLine(state: OverlayState, voice: VoiceInfo, toggleKey: string): string {
+function dictationLine(state: OverlayState, voice: VoiceInfo, labels: KeyLabels): string {
   const { name = "dictation" } = voice;
   if (!takesRequest(state.phase) || !voice.available || blocksDictation(state.liveVoice)) return "";
   if (!state.micOn) return "Not listening. The mic is off.";
-  if (!takesDictation(state)) return `Not listening. Click the mic${toggleKey === "" ? "" : ` or press ${toggleKey}`} to talk.`;
+  if (state.typed) return "Not listening while the box has text you typed.";
+  if (awaitsInvite(state)) return `Not listening. Click the mic${pressToTalk(state, labels)} to talk.`;
   return `Listening${state.task === null ? "" : " for a follow-up"} with ${name}.`;
 }
 
@@ -871,12 +881,13 @@ class Panel {
     ]);
 
     this.input = el("input", { type: "text", class: "field", "data-part": "input", autocomplete: "off", spellcheck: "false" });
+    this.input.addEventListener("input", () => emit({ type: "typed", typed: this.input.value !== "" }));
     this.input.addEventListener("keydown", (event) => {
       if (event.key === "Enter") emit({ type: "submit", text: this.input.value });
       if (event.key === "Escape") emit({ type: "close" });
     });
     this.mic = el("button", { type: "button", class: "btn icon mic", "aria-label": "Microphone" }, [icon("mic")]);
-    this.mic.addEventListener("click", () => emit(this.micIntent()));
+    this.mic.addEventListener("click", () => this.pressMic(emit));
     this.hinted.push([this.mic, "mic"]);
     this.voiceNote = el("p", { class: "voice-note", "data-part": "voice-note", role: "status" });
     this.steerNote = el("p", { class: "voice-note", "data-part": "steer-note", role: "status" });
@@ -1093,7 +1104,7 @@ class Panel {
     const listening = state.liveVoice.provider !== "gpt-live" ? "Speak or type. Speak over a reply to interrupt."
       : state.liveVoice.connected ? "Talk to GPT-Live. Type to control the desktop." : "Wait for GPT-Live to connect";
     const waiting = state.liveVoice.opening === "gpt-live" ? "Wait for GPT-Live to connect or type" : "Wait for the microphone or type";
-    setAttr(this.input, "placeholder", cloud ? (state.liveVoice.listening ? listening : waiting) : placeholder(state, voice));
+    setAttr(this.input, "placeholder", cloud ? (state.liveVoice.listening ? listening : waiting) : placeholder(state, voice, this.dictates(state)));
     const typing = takes || steers;
     if (this.input.disabled === typing) this.input.disabled = !typing;
     if (this.run.disabled === typing) this.run.disabled = !typing;
@@ -1102,7 +1113,7 @@ class Panel {
     this.updateCloudVoice(state);
     // Listening that stopped on its own says why, where the person is looking; so does a spoken task held back
     // because it is short. Otherwise the line says who listens.
-    const note = this.voice.stopped ?? this.voice.held ?? dictationLine(state, this.voice, labels.toggle);
+    const note = this.voice.stopped ?? this.voice.held ?? dictationLine(state, this.voice, labels);
     setText(this.voiceNote, note);
     setShown(this.voiceNote, takes && note !== "");
     for (const [mode, button] of this.modes) setAttr(button, "aria-pressed", String(mode === state.mode));
@@ -1114,10 +1125,12 @@ class Panel {
     }
   }
 
-  /** In a panel nobody opened, a mic that is on but unlit opens the panel: that starts dictation. */
-  private micIntent(): Intent {
-    const unopened = this.last !== null && this.last.micOn && !this.last.focused;
-    return { type: unopened ? "open" : "toggleMic" };
+  private pressMic(emit: Emit): void {
+    if (this.last !== null) emit(micIntent(this.last));
+  }
+
+  private dictates(state: OverlayState): boolean {
+    return this.voice.available && !this.voice.stopped && !blocksDictation(state.liveVoice) && takesDictation(state);
   }
 
   /** The mic is lit only while dictation listens. */
@@ -1129,7 +1142,7 @@ class Panel {
       : !voice ? (this.voice.reason || VOICE_UNAVAILABLE)
       : usable ? null : "Dictation waits until the task ends";
     setAttr(this.mic, "title", why);
-    setAttr(this.mic, "aria-pressed", String(voice && takesDictation(state)));
+    setAttr(this.mic, "aria-pressed", String(this.dictates(state)));
   }
 
   /** A new instruction typed while the task works: sent from the input, and its words back if it was not taken. */

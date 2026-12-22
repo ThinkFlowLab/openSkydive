@@ -8,6 +8,7 @@ import {
   type OverlayInput,
   type OverlayState,
   type Preferences,
+  type Chosen,
 } from "../core/overlayState";
 import { OVERLAY_UI, agentMode, isVoiceEar, type AgentCommand, type OverlayMode, type VoiceOffWhy } from "../core/protocol";
 import type { AgentTransport } from "../transport/transport";
@@ -108,12 +109,10 @@ export class Controller {
         return this.apply({ type: "ui/partSeen", id: intent.id, part: intent.part });
       case "guideNext":
         return this.apply({ type: "ui/guideNext" });
+      case "typed":
+        return this.apply({ type: "ui/typed", typed: intent.typed });
       case "setPreferences":
-        this.apply({ type: "ui/setPreferences", chosen: intent.chosen });
-        // Private mode: the core tells the bridge that runs now itself (`private_mode`); this asks too, when voice shows
-        // on. Not always: a line to no bridge would start one.
-        if (intent.chosen.sharing.kind !== "all") this.closeVoice("private");
-        return;
+        return this.setPreferences(intent.chosen);
       case "dismiss":
         return this.apply({ type: "ui/dismiss" });
       case "retry":
@@ -121,6 +120,13 @@ export class Controller {
       case "openPane":
         return this.deps.openPane(intent.pane);
     }
+  }
+
+  private setPreferences(chosen: Chosen): void {
+    this.apply({ type: "ui/setPreferences", chosen });
+    // Private mode: the core tells the bridge that runs now itself (`private_mode`); this asks too, when voice shows
+    // on. Not always: a line to no bridge would start one.
+    if (chosen.sharing.kind !== "all") this.closeVoice("private");
   }
 
   /** Words heard so far, shown in the bar before they are run. */

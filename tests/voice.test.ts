@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { initialState, reduce, type OverlayInput, type OverlayState } from "../src/core/overlayState";
 import type { AgentCommand, AgentEvent } from "../src/core/protocol";
 import { Controller } from "../src/ui/controller";
-import { tooShortToRun, VoiceLink, type SpeechSource } from "../src/ui/voice";
+import { NativeSpeechSource, tooShortToRun, VoiceLink, type SpeechSource, type VoiceShell } from "../src/ui/voice";
 
 class FakeSpeech implements SpeechSource {
   listening = false;
@@ -166,6 +166,26 @@ describe("VoiceLink", () => {
     expect(source.listening).toBe(false);
   });
 
+  it("waits for the person to open the panel or click the mic after the end, though the panel was open before it", () => {
+    const { source, voice } = link();
+    const over = state([...running, { type: "ui/open" }, ended.done]);
+    voice.update(over);
+    expect([over.focused, source.listening]).toEqual([true, false]);
+    voice.update(reduce(over, { type: "ui/open" }));
+    expect(source.listening).toBe(true);
+  });
+
+  it.each([[prompt], [state([...running, ended.done, { type: "ui/open" }])]])("leaves text the person typed alone, and listens once the box is empty", (open) => {
+    const { source, voice } = link();
+    voice.update(open);
+    const typing = reduce(open, { type: "ui/typed", typed: true });
+    voice.update(typing);
+    expect(source.listening).toBe(false);
+    expect(reduce(typing, { type: "heard", task: "", text: "so anyway", final: false }).draft).toBe("");
+    voice.update(reduce(typing, { type: "ui/typed", typed: false }));
+    expect(source.listening).toBe(true);
+  });
+
   it("does not listen while a task runs, with the panel open", () => {
     const { source, voice } = link();
     voice.update(state([...running, { type: "ui/open" }]));
@@ -280,8 +300,24 @@ class FakeShell {
 }
 
 describe("NativeSpeechSource", () => {
+  it("says so when the app cannot start listening, unless it was stopped meanwhile", async () => {
+    const refusing: VoiceShell = { invoke: async (command) => { if (command === "voice_start") throw new Error("no"); }, listen: () => () => {} };
+    const source = new NativeSpeechSource(refusing, { available: true, reason: null }, "en-US");
+    const ended: string[] = [];
+    source.start(() => {}, (reason) => ended.push(reason));
+    source.stop();
+    await new Promise((done) => setTimeout(done, 0));
+    expect([ended, source.stopped]).toEqual([[], null]);
+    source.start(() => {}, (reason) => ended.push(reason));
+    await new Promise((done) => setTimeout(done, 0));
+    expect(ended).toEqual(["Dictation did not start. Turn the mic off and on to try again. You can type instead."]);
+    expect([source.stopped, source.available]).toEqual([ended[0], true]);
+    source.start(() => {});
+    await new Promise((done) => setTimeout(done, 0));
+    expect(source.stopped).toBe(ended[0]);
+  });
+
   it("asks the app to listen in the bar's language and passes on what it hears", async () => {
-    const { NativeSpeechSource } = await import("../src/ui/voice");
     const shell = new FakeShell();
     const source = new NativeSpeechSource(shell, { available: true, reason: null }, "zh-CN");
     const seen: [string, boolean][] = [];
@@ -293,7 +329,6 @@ describe("NativeSpeechSource", () => {
   });
 
   it("stops the app listening and hears nothing after", async () => {
-    const { NativeSpeechSource } = await import("../src/ui/voice");
     const shell = new FakeShell();
     const source = new NativeSpeechSource(shell, { available: true, reason: null }, "en-US");
     const seen: string[] = [];
@@ -307,7 +342,6 @@ describe("NativeSpeechSource", () => {
   });
 
   it("after a lasting stop, turns voice off, says why and tells the bar", async () => {
-    const { NativeSpeechSource } = await import("../src/ui/voice");
     const shell = new FakeShell();
     const source = new NativeSpeechSource(shell, { available: true, reason: null }, "zh-CN");
     const ended: string[] = [];
@@ -324,7 +358,6 @@ describe("NativeSpeechSource", () => {
   });
 
   it("after a passing stop, keeps the mic, says why, and tries again only when asked", async () => {
-    const { NativeSpeechSource } = await import("../src/ui/voice");
     const shell = new FakeShell();
     const source = new NativeSpeechSource(shell, { available: true, reason: null }, "en-US");
     const ended: string[] = [];
@@ -350,7 +383,6 @@ describe("NativeSpeechSource", () => {
   });
 
   it("takes a stop without a known kind as lasting", async () => {
-    const { NativeSpeechSource } = await import("../src/ui/voice");
     const shell = new FakeShell();
     const source = new NativeSpeechSource(shell, { available: true, reason: null }, "en-US");
     source.start(() => {});
@@ -359,7 +391,6 @@ describe("NativeSpeechSource", () => {
   });
 
   it("finishes a spoken sentence into the task entry through VoiceLink", async () => {
-    const { NativeSpeechSource } = await import("../src/ui/voice");
     const shell = new FakeShell();
     const { voice, submitted } = link(new NativeSpeechSource(shell, { available: true, reason: null }, "en-US") as never);
     voice.update(prompt);

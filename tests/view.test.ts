@@ -660,6 +660,30 @@ describe("who is listening", () => {
     expect(intents).toEqual([{ type: "open" }]);
   });
 
+  it("asks for a click when the panel was open before the task ended", () => {
+    show(state([...started, { type: "ui/open" }, { type: "done", task: "t1", summary: "Saved", steps: 1 }]));
+    expect([pressed(), note().textContent]).toEqual(["false", "Not listening. Click the mic or press ⌘D to talk."]);
+    button("Microphone").click();
+    expect(intents).toEqual([{ type: "open" }]);
+  });
+
+  it("tells of typed text, and says why it does not listen", () => {
+    show(state([{ type: "ui/open" }]));
+    for (const text of ["use the red one", ""]) {
+      input().value = text;
+      input().dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    expect(intents).toEqual([{ type: "typed", typed: true }, { type: "typed", typed: false }]);
+    show(state([{ type: "ui/open" }, { type: "ui/typed", typed: true }]));
+    expect([pressed(), note().textContent]).toEqual(["false", "Not listening while the box has text you typed."]);
+  });
+
+  it("shows the mic unlit after listening stopped on its own", () => {
+    show = createView(root, () => {}, () => NO_KEY_LABELS, { available: true, stopped: "No microphone was found." });
+    show(state([{ type: "ui/open" }]));
+    expect([pressed(), input().placeholder]).toEqual(["false", "Type what to do"]);
+  });
+
   it("says the mic is off, and turns it on with a click", () => {
     show(state([...done, { type: "ui/open" }, { type: "ui/toggleMic" }]));
     expect([pressed(), note().textContent]).toEqual(["false", "Not listening. The mic is off."]);

@@ -78,9 +78,10 @@ async function startBar(): Promise<void> {
     ended: redraw,
   });
   const render = (state: OverlayState): void => {
+    // First, so the panel says what dictation does now.
+    voice.update(state);
     show(state);
     sync(state);
-    voice.update(state);
   };
   controller = new Controller({
     transport,
