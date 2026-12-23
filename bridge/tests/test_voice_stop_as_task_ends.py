@@ -62,6 +62,18 @@ async def test_a_stop_said_as_a_task_ends_holds_the_next_one(heard, kind):
     await app.session.close()
 
 
+@pytest.mark.parametrize("kind", ["pause", "stop", "cancel_queued"])
+async def test_a_stop_beside_an_ack_in_one_sentence_holds_the_next_one_too(kind):
+    words = "好的，那个先别做了"
+    app = await speaking(words)
+    await app.live.speech_end()
+    await app.backend.says(ear("ack", "好的"), ear(kind, "那个先别做了"), DONE)
+    assert requests(app) == [NEXT] and "下一个任务先暂停" in alerts(app)[-1]
+    await begins(app)
+    assert app.session._arbiter.holder == "voice"
+    await app.session.close()
+
+
 async def test_a_stop_keeps_what_is_queued_behind_the_next_one():
     app = await speaking("停")
     app.live._queued.append("最后打开日历")
