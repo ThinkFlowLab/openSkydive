@@ -2672,9 +2672,12 @@ class LiveVoice:
     def _settle_number(self, turn: _Turn) -> None:
         """A sentence said after a number was read back has ended, and did not confirm it. After a yes in doubt the
         question stays open and the bar asks for it again; any other words, a stop, or a pause by your hands ends it."""
-        if not self._answers_check(turn) or turn.task_epoch != self._task_epoch:
+        if not self._answers_check(turn):
             return
         heard = " ".join(turn.heard).strip()
+        if turn.task_epoch != self._task_epoch:
+            self._end_with_the_task(turn, heard)
+            return
         if not self._held_by(turn):
             if self._echo(turn) or not (heard or self._stopped(turn)):
                 return  # the app's own words, or a noise
@@ -2682,6 +2685,13 @@ class LiveVoice:
                 self._tell_yes_refused(turn, heard, self._yes_doubt(turn, heard))
                 return
         self._drop_number(turn, heard)
+
+    def _end_with_the_task(self, turn: _Turn, heard: str) -> None:
+        """The task that the number was for has ended. The bar tells a person who said yes that nothing was sent."""
+        asked, self._unchecked = self._unchecked, None
+        if asked is not None and is_yes(heard) and not self._echo(turn):
+            self._mark("live_number_dropped", turn=turn.n)
+            self._tell_not_sent(asked[3])
 
     def _drop_number(self, turn: _Turn, heard: str) -> None:
         """The question is over. The bar says what was not sent when another request or change went on without it. A task
