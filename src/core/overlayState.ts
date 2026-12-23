@@ -1,4 +1,4 @@
-import { isPreviewDataUrl, isScreenText, isTarget, type AgentEvent, type OverlayMode, type SteerState, type KeptEar, type VoiceProvider, type VoiceState } from "./protocol";
+import { isPreviewDataUrl, isScreenText, isTarget, type AgentEvent, type Mode, type OverlayMode, type SteerState, type KeptEar, type VoiceProvider, type VoiceState } from "./protocol";
 import type { Settings } from "../settings/api";
 import { heardWords, inSentenceCase } from "./format";
 
@@ -347,6 +347,7 @@ export type UiAction =
   /** The person pressed a button that lets the agent go on. */
   | { type: "ui/goOn" }
   | { type: "ui/setMode"; mode: OverlayMode }
+  | { type: "ui/agentSetsMode"; mode: Mode }
   | { type: "ui/toggleDrawer"; drawer: Drawer }
   /** A past request put in the box as a new one, never as a follow-up of the task on screen. */
   | { type: "ui/reuse"; text: string }
@@ -482,6 +483,27 @@ const endedUnfinished = (state: OverlayState, event: Extract<AgentEvent, { type:
 /** The mode the task on the bar runs in. */
 export const taskMode = (state: OverlayState): OverlayMode =>
   state.agentsMode === undefined ? state.mode : state.agentsMode;
+
+/** Whether a task in this mode clicks and types. Dry run and Guide only read and show. */
+const CLICKS: Readonly<Record<OverlayMode, boolean>> = { act: true, background: true, dry: false, guide: false };
+export const clicks = (mode: OverlayMode): boolean => CLICKS[mode];
+
+export const MODE_BUSY = "a task is on the bar, and the mode stays as it is until it ends. Try again then.";
+export const MODE_LOOSER =
+  "it is one that clicks nothing, and only the user can change that to act. For a task of your own, name its mode in run_task or begin.";
+
+/** Why another agent may not set this mode now, in words for that agent. It may never make the person's mode one that clicks. */
+export function modeRefusal(state: OverlayState, asked: Mode): string | null {
+  if (isRunning(state.phase)) return MODE_BUSY;
+  return clicks(asked) && !clicks(state.mode) ? MODE_LOOSER : null;
+}
+
+const picksMode = (state: OverlayState, mode: OverlayMode): OverlayState =>
+  isRunning(state.phase) ? state : { ...state, mode, agentsMode: undefined };
+
+/** An agent's "act" leaves a mode that clicks as it is, so Background stays Background. The mode of its own ended task stays too: Retry goes by it. */
+const agentSetsMode = (state: OverlayState, asked: Mode): OverlayState =>
+  clicks(asked) || modeRefusal(state, asked) !== null ? state : { ...state, mode: asked };
 
 /** Where a request can be typed: the prompt, or under the answer of a finished task. */
 const TAKES_REQUEST: readonly Phase[] = ["prompt", "done", "failed"];
@@ -799,7 +821,9 @@ function reduceUi(state: OverlayState, action: Exclude<UiAction, MicAction | Gui
     case "ui/voiceNotConnected":
       return { ...state, liveVoice: { ...LIVE_VOICE_OFF, note: VOICE_NOT_CONNECTED } };
     case "ui/setMode":
-      return isRunning(state.phase) ? state : { ...state, mode: action.mode, agentsMode: undefined };
+      return picksMode(state, action.mode);
+    case "ui/agentSetsMode":
+      return agentSetsMode(state, action.mode);
     case "ui/toggleDrawer":
       return { ...state, drawer: state.drawer === action.drawer ? null : action.drawer };
     case "ui/reuse":

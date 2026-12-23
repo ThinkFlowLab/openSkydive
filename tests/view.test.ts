@@ -779,7 +779,7 @@ describe("who is listening", () => {
     expect(note().textContent).toBe("Not listening while the task runs.");
   });
 
-  it("says on the pill and in the panel why the helper restarts, with cloud voice off", () => {
+  it("says on the pill and in the panel why the helper ended, with cloud voice off", () => {
     const reason = "The last task did not end, so openSkydive ended its helper";
     const pill = state([...started, { type: "helper_ended", reason } as OverlayInput]);
     show(pill);

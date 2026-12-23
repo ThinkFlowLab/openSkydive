@@ -195,8 +195,10 @@ def _runs(pid: int) -> bool:
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="on Windows the driver runs in a job that ends with the bridge")
-def test_a_driver_that_reads_no_input_ends_with_the_bridge_and_the_app_it_opened_stays():
-    bridge = subprocess.Popen([sys.executable, "-c", LEAVES], stdout=subprocess.PIPE, text=True, start_new_session=True)
+@pytest.mark.parametrize("locale", ["C", "zh_CN.UTF-8"])  # ps writes the start of a process in the user's language
+def test_a_driver_that_reads_no_input_ends_with_the_bridge_and_the_app_it_opened_stays(locale):
+    bridge = subprocess.Popen([sys.executable, "-c", LEAVES], stdout=subprocess.PIPE, text=True, start_new_session=True,
+                              env={**os.environ, "LC_ALL": locale})
     app, *own = (int(pid) for pid in bridge.communicate(timeout=15)[0].split())
     with suppress(ProcessLookupError, PermissionError):
         os.killpg(bridge.pid, signal.SIGKILL)  # as the app does once the bridge has ended (kill_tree)
