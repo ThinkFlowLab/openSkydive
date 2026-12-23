@@ -12,9 +12,12 @@
 | Guide | The agent shows you each step to do yourself. |
 
 Choose the mode in the panel before you run a task; a task started by voice uses the mode chosen there. The app starts
-in the mode you last picked. A mode another agent sets, or **Run it for real**, lasts until the app closes. Background
-replaces the earlier *Work in the background* switch in Settings: if you had it on and have picked no mode since, the
-panel starts in Background.
+in the mode you last picked. A task another agent asks for runs in the mode that agent names, and the panel shows that
+mode while it runs. Your own mode is back when it ends. While the bar has the keyboard and its box is open or has
+words in it, another agent's task is turned down. Retry of an agent's Dry run or Guide keeps that mode; any other uses
+yours. A mode another agent sets for you with `set_mode`, or **Run it for real**, lasts until the app closes.
+Background replaces the earlier *Work in the background* switch in Settings: if you had it on and have picked no mode
+since, the panel starts in Background.
 
 The screen's edge glows blue while the agent works, and amber when it needs you.
 

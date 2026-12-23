@@ -153,7 +153,7 @@ async function startBar(): Promise<void> {
     // Other agents' requests wait in the app until this listens (a bar never shown may not have run yet, on Linux).
     void Promise.all([
       listenJson<RemoteRequest>("remote", (request) => {
-        for (const intent of routeRemote(request, active.current)) active.handle(intent);
+        for (const intent of routeRemote(request, active.current, document.hasFocus())) active.handle(intent);
       }),
       listenJson<LiveTask>("live-task", (task) => active.pickUp(task)),
     ])

@@ -19,6 +19,7 @@ import {
   takesDictation,
   takesRequest,
   takesSteering,
+  taskMode,
   type LiveVoice,
   type OverlayState,
   type Phase,
@@ -1303,11 +1304,13 @@ class Panel {
   }
 
   private updateModes(state: OverlayState, steers: boolean): void {
+    // While a task runs, the mode it runs in; after that, the one the person's next request runs in.
+    const shown = isRunning(state.phase) ? taskMode(state) : state.mode;
     for (const [mode, button] of this.modes) {
-      setAttr(button, "aria-pressed", String(mode === state.mode));
+      setAttr(button, "aria-pressed", String(mode === shown));
       button.disabled = isRunning(state.phase);
     }
-    const { hint, run } = modeInfo(state.mode);
+    const { hint, run } = modeInfo(shown);
     setText(this.modeHint, hint);
     setText(this.run, steers ? "Change" : run);
   }

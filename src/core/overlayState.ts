@@ -174,7 +174,10 @@ export type Drawer = "voice" | "history";
 
 export interface OverlayState {
   phase: Phase;
+  /** The person's mode: what their next task runs in. */
   mode: OverlayMode;
+  /** The mode another agent asked for, while the bar shows the task it runs in; none for the person's own. */
+  agentsMode: OverlayMode | undefined;
   micOn: boolean;
   /** The Settings switch "Microphone on when the bar opens". Off, a click on the mic counts until the bar closes or a task starts. */
   micAtOpen: boolean;
@@ -306,7 +309,7 @@ type AskAction =
 export type UiAction =
   | { type: "ui/open" }
   | { type: "ui/close" }
-  | { type: "ui/submit"; task: string; text: string; at: number; fromAgent?: boolean }
+  | { type: "ui/submit"; task: string; text: string; at: number; fromAgent?: boolean; agentsMode?: OverlayMode | undefined }
   /** A task that ran before this page was loaded; `mode` is absent for a follow-up, which has none of its own. */
   | { type: "ui/pickUp"; task: string; text: string; at: number; fromAgent: boolean; mode?: OverlayMode }
   /** A new instruction for the task that runs, typed while it works. */
@@ -354,6 +357,7 @@ export function initialState(preferences: Preferences = {}): OverlayState {
   return {
     phase: "idle",
     mode: "act",
+    agentsMode: undefined,
     micOn: true,
     voiceApprovals: true,
     voiceSound: true,
@@ -444,6 +448,10 @@ const withdrawn = (state: OverlayState): OverlayState =>
 const endedUnfinished = (state: OverlayState, event: Extract<AgentEvent, { type: "stopped" }>): OverlayState =>
   event.withdrawn ? withdrawn(state) : stopped(state);
 
+/** The mode the task on the bar runs in. */
+export const taskMode = (state: OverlayState): OverlayMode =>
+  state.agentsMode === undefined ? state.mode : state.agentsMode;
+
 /** Where a request can be typed: the prompt, or under the answer of a finished task. */
 const TAKES_REQUEST: readonly Phase[] = ["prompt", "done", "failed"];
 export const takesRequest = (phase: Phase): boolean => TAKES_REQUEST.includes(phase);
@@ -475,7 +483,7 @@ function submit(state: OverlayState, action: Extract<UiAction, { type: "ui/submi
   const { sharing } = state;
   if (sharing.kind === "unpicked") {
     const detail = "Private mode is on. Choose the app in Settings → Privacy and safety.";
-    return { ...toIdle(state), phase: "failed", request: text, message: PICK_APP, detail };
+    return { ...toIdle(state), phase: "failed", request: text, message: PICK_APP, detail, agentsMode: action.agentsMode };
   }
   // After a stop the task is gone but its turns are kept: the follow-up runs as a new task, so nothing the stopped one
   // still says can reach it.
@@ -490,6 +498,7 @@ function submit(state: OverlayState, action: Extract<UiAction, { type: "ui/submi
     request: text,
     followUp: turns.length > 0,
     fromAgent: action.fromAgent === true || state.fromAgent,
+    agentsMode: action.agentsMode,
     turns,
     startedAt: action.at,
     shared: sharing.kind === "app" ? sharing.app : null,
@@ -500,7 +509,8 @@ function submit(state: OverlayState, action: Extract<UiAction, { type: "ui/submi
 function pickUp(state: OverlayState, { task, text, at, fromAgent, mode = state.mode }: Extract<UiAction, { type: "ui/pickUp" }>): OverlayState {
   if (state.task !== null) return state;
   const shared = state.sharing.kind === "app" ? state.sharing.app : null;
-  return { ...toIdle(state), phase: "thinking", mode, task, request: text, startedAt: at, fromAgent, shared };
+  const modes = fromAgent ? { agentsMode: mode } : { mode };
+  return { ...toIdle(state), phase: "thinking", ...modes, task, request: text, startedAt: at, fromAgent, shared };
 }
 
 /** A guide the agent has finished explaining, its pointers still on screen while the person goes through them. */
@@ -726,7 +736,7 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
     case "ui/voiceNotConnected":
       return { ...state, liveVoice: { ...LIVE_VOICE_OFF, note: VOICE_NOT_CONNECTED } };
     case "ui/setMode":
-      return isRunning(state.phase) ? state : { ...state, mode: action.mode };
+      return isRunning(state.phase) ? state : { ...state, mode: action.mode, agentsMode: undefined };
     case "ui/toggleDrawer":
       return { ...state, drawer: state.drawer === action.drawer ? null : action.drawer };
     case "ui/reuse":

@@ -44,6 +44,22 @@ describe("idle", () => {
   });
 });
 
+describe("the mode row during another agent's task", () => {
+  it("shows the mode that runs, and then the person's own again", () => {
+    const theirs = state([
+      { type: "ui/open" },
+      { type: "ui/setMode", mode: "dry" },
+      { type: "ui/submit", task: "t1", text: "Export the ledger", at: 0, fromAgent: true, agentsMode: "act" },
+      { type: "ui/open" },
+    ]);
+    const isPressed = (name: string): string | null => button(name).getAttribute("aria-pressed");
+    show(theirs);
+    expect([isPressed("Act"), isPressed("Dry run"), button("Act").disabled]).toEqual(["true", "false", true]);
+    show(reduce(theirs, { type: "done", task: "t1", summary: "ok", steps: 0 }));
+    expect([isPressed("Act"), isPressed("Dry run"), button("Act").disabled]).toEqual(["false", "true", false]);
+  });
+});
+
 describe("prompt", () => {
   beforeEach(() => show(state([{ type: "ui/open" }])));
 
