@@ -91,17 +91,6 @@ async def test_without_the_patch_nothing_is_marked(kind, monkeypatch):
     assert desk.marks == [("x = 1", None)]
 
 
-async def test_the_opening_s_own_read_held_from_the_model_is_not_marked(monkeypatch, patched):
-    from .test_call_target_check import agent_with_rail
-
-    desk = Marks()
-    agent, _ = agent_with_rail("jiuwen", desk, monkeypatch)
-    agent._opening.look_first("Notes")
-    ((_, _, arguments),) = [call for call in agent._opening.take() if call[1] == "computer_use"]
-    await agent._toolkit.call("computer_use", arguments)
-    assert desk.marks == [(arguments["code"], None)]
-
-
 # ---- the bridge's own reads ----------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -181,7 +170,7 @@ async def test_run_plan_s_judged_look_is_marked_on_the_driver_and_its_other_look
 # ---- reads whose text the model may not get: a live brain's own looks, the outcome's readback ----------------------
 
 def live_brain_agent(monkeypatch, *replies):
-    """The jiuwen agent with a live brain in an early task, the person still speaking (test_opening_live)."""
+    """The jiuwen agent with a live brain that makes the start's reads itself."""
     import asyncio
 
     from .test_live_brain import gemini
@@ -189,7 +178,6 @@ def live_brain_agent(monkeypatch, *replies):
     desk = Marks()
     agent = agent_of("jiuwen", desk, monkeypatch)
     b = gemini([*replies], start=True)
-    b.front = lambda: "Mail"
     agent._brain = b
 
     def run(call):
@@ -200,45 +188,38 @@ def live_brain_agent(monkeypatch, *replies):
     return b, desk, run
 
 
-def test_a_live_brain_s_own_look_kept_back_while_the_person_speaks_is_not_marked(monkeypatch, patched):
-    from openskydive_bridge.early_speech import SPEAKING
+def test_a_live_brain_s_own_look_that_the_model_never_gets_is_not_marked(monkeypatch, patched):
     from openskydive_bridge.live_brain import KEPT_BACK
 
-    from .test_live_brain import act, png, result
-    from .test_live_brain_early import hear, listened
-    from .test_opening_live import LISTED, TREE, started, told
+    from .test_live_brain import act, ask, png, preamble_act, result
+    from .test_live_brain_controls import LISTED, TREE, started, told
 
-    b, desk, run = live_brain_agent(monkeypatch, [act(1, "listen")])
-    history = started("IN THE MAIL")
-    apps = hear(b, history).calls[0]
+    b, desk, run = live_brain_agent(monkeypatch, [act(1, "finish", answer="Four")])
+    history = started("In the Mail window open the first label")
+    apps = ask(b, history).calls[0]
     assert run(apps) == [None]
     history += result(apps["id"], LISTED)
-    look = hear(b, history).calls[0]
+    look = ask(b, history).calls[0]
     assert run(look) == [None]  # the driver must not take this tree as what the model saw
     history += result(look["id"], TREE, png(10, 10))
-    listen = hear(b, history).calls[0]
-    assert listen["name"] == "listen"
-    history += listened(listen["id"], SPEAKING.format(words="IN THE MAIL WINDOW OPEN THE"))
-    assert hear(b, history).calls[0]["name"] == "listen"
+    b.run_over()  # stopped there
+    history.append({"role": "user", "content": preamble_act() + "What is two plus two?"})
+    assert ask(b, history).text == "Four"
     assert KEPT_BACK.format(app=2) in told() and "Newsletters" not in told()  # the model never got that tree
 
 
 def test_a_live_brain_s_own_look_is_not_marked_and_the_model_s_own_look_is(monkeypatch, patched):
-    from openskydive_bridge.early_speech import FINISHED
-
-    from .test_live_brain import act, png, result
-    from .test_live_brain_early import hear, listened
-    from .test_opening_live import LISTED, TREE, started
+    from .test_live_brain import act, ask, png, result
+    from .test_live_brain_controls import LISTED, TREE, started
 
     b, desk, run = live_brain_agent(monkeypatch, [act(1, "look", app=2)], [act(2, "finish", answer="Done")])
-    history = started("IN THE MAIL")
-    apps = hear(b, history).calls[0]
+    history = started("In the Mail window open Newsletters")
+    apps = ask(b, history).calls[0]
     history += result(apps["id"], LISTED)
-    look = hear(b, history).calls[0]
+    look = ask(b, history).calls[0]
+    assert run(look) == [None]
     history += result(look["id"], TREE, png(10, 10))
-    listen = hear(b, history).calls[0]
-    history += listened(listen["id"], FINISHED.format(words="IN THE MAIL WINDOW OPEN NEWSLETTERS"))
-    model_look = hear(b, history).calls[0]
+    model_look = ask(b, history).calls[0]
     assert model_look["id"] not in b._own and "read(" in model_look["args"]["code"]
     assert run(model_look) == ["model"]
 

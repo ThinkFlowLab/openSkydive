@@ -7,10 +7,9 @@ from openskydive_bridge.one_session import MARK, OneSession, SessionBrain, Sessi
 
 from .fake_gemini_live import Call, gemini, speech
 from .jiuwen_stand_ins import Connection
-from .test_early_start import early_app
 from .test_jiuwen_agent import needs_computer_use  # noqa: F401 - a fixture
-from .test_live_brain_early import desk
 from .test_one_session import KEY, until
+from .voice_stand_ins import voice_app
 
 FIRST, WHOLE = "Open Calculator, and", "Open Calculator, and add 5 and 6."
 
@@ -51,8 +50,21 @@ def test_every_other_choice_leaves_the_voice_on_a_connection_of_its_own(monkeypa
     assert bridge_main._one_session(_args("--fake")) is None
 
 
+def desk():
+    """A driver whose Calculator runs once it was opened."""
+    opened = []
+
+    def answer(name, inputs):
+        if "list_apps" in inputs["code"]:
+            return "[app=1 'Calculator' (running) · 1 window 'Calculator']" if opened else "[app=0 'Dock' (running) · 0 windows]"
+        opened.append(inputs["title"])
+        return 'Window 0: "Calculator", App: "Calculator"\nTree: full\n3 button 5'
+
+    return answer
+
+
 class Hands:
-    """The model: opens Calculator on the first words, listens, and adds once it was told the whole sentence."""
+    """The model: takes the sentence as a request, opens Calculator and adds."""
 
     def __init__(self):
         self.asked = []
@@ -65,23 +77,21 @@ class Hands:
         self.asked.append(turn)
         if len(self.asked) == 1:
             return [Call("open", {"app_name": "Calculator", "title": "Open Calculator"})]
-        if not any(WHOLE in t.text for t in self.asked):
-            return [Call("listen")]
         return [self.rest.pop(0)]
 
 
-async def test_one_session_hears_the_sentence_opens_the_app_early_and_does_the_rest(needs_computer_use):  # noqa: F811
+async def test_one_session_hears_the_sentence_and_does_the_task(needs_computer_use):  # noqa: F811
     from openskydive_bridge.jiuwen_agent import JiuwenAgent
 
     model, connection = Hands(), Connection(desk())
     async with gemini(model) as server:
-        env = {"OPENSKYDIVE_BRAIN": "gemini-live", "OPENSKYDIVE_EARLY_START": "1", "OPENSKYDIVE_RUN_LOGS": "off",
-               "OPENSKYDIVE_LOCATE": "off", "GEMINI_API_KEY": KEY}
+        env = {"OPENSKYDIVE_BRAIN": "gemini-live", "OPENSKYDIVE_RUN_LOGS": "off", "OPENSKYDIVE_LOCATE": "off",
+               "GEMINI_API_KEY": KEY}
         session = OneSession(env, server.url)
         agent = JiuwenAgent(env, session.brain)
         agent._agent = agent._build()
         agent._agent.toolkit.connection = connection
-        app = await early_app(agent)
+        app = await voice_app(agent)
         app.live._factory = session.voice
         await app.live._connect()
 
@@ -92,15 +102,14 @@ async def test_one_session_hears_the_sentence_opens_the_app_early_and_does_the_r
             await app.live.speech_start()
             app.live._spotter.partial = FIRST
             await app.live.audio(speech(FIRST))
-            await until(lambda: ran("Open Calculator"), 10)
-            assert not ran("Type the sum") and app.session._running()
             await app.live.audio(speech(" add 5 and 6."))
+            assert not app.of("voice_request") and not app.session._running()  # the sentence is not over
             app.live._spotter.final = WHOLE
             await app.live.speech_end()
             await until(lambda: app.of("done") or app.of("failed"), 10)
             assert not app.of("failed") and app.of("done")[0].fields["summary"] == "It is 11."
-            assert ran("Type the sum") and not server.wrong
-            assert len(app.of("voice_request")) == 1  # the replayed sentence started no second task
+            assert ran("Open Calculator") and ran("Type the sum") and not server.wrong
+            assert len(app.of("voice_request")) == 1
         finally:
             await app.session.close()
             await agent.close()

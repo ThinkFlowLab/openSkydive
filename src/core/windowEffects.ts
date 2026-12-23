@@ -26,33 +26,16 @@ function outcomeOf(prev: OverlayState, next: OverlayState): HistoryRecord["outco
   if (!isRunning(prev.phase)) return null;
   if (next.phase === "done" || next.phase === "failed") return next.phase;
   if (next.phase === "stopped" || next.phase === "idle") return "stopped";
-  const withdrawn = next.phase === "prompt" || backInGuide(prev, next);
-  return withdrawn && prev.steps.length > 0 ? "stopped" : null; // it had done something
+  return null;
 }
 
-/** The guide set aside for a sentence's first words shows again: they were no request. */
-const backInGuide = (prev: OverlayState, next: OverlayState): boolean =>
-  prev.guideLeft !== null && next.guides === prev.guideLeft.guides;
-
-// The running state holds the elapsed time: stopping a task forgets it in the next state.
-function entry(ran: OverlayState, outcome: HistoryRecord["outcome"], summary: string): WindowEffect[] {
-  if (ran.task === null) return [];
-  const durationMs = Math.max(0, Math.round(ran.elapsedMs));
-  return [{ type: "record", entry: { task: ran.task, request: adoptedRequest(ran), mode: taskMode(ran), outcome, summary, steps: ran.steps.length, durationMs } }];
-}
-
-/** The guide set aside before, once it is clear that it does not come back. */
-const guideOver = (prev: OverlayState, next: OverlayState): OverlayState | null =>
-  next.guideLeft === null && !backInGuide(prev, next) ? prev.guideLeft : null;
-
-/** One entry for each task that ended; none yet for a guide that is only set aside. */
 function record(prev: OverlayState, next: OverlayState): WindowEffect[] {
-  const guide = guideOver(prev, next);
-  const outcome = prev.guideLeft === null && next.guideLeft !== null ? null : outcomeOf(prev, next);
-  return [
-    ...(guide === null ? [] : entry(guide, "done", guide.message)),
-    ...(outcome === null ? [] : entry(prev, outcome, outcome === "stopped" ? "" : next.message)),
-  ];
+  const outcome = outcomeOf(prev, next);
+  if (outcome === null || prev.task === null) return [];
+  const summary = outcome === "stopped" ? "" : next.message;
+  // The running state holds the elapsed time: stopping a task forgets it in the next state.
+  const entry = { task: prev.task, request: adoptedRequest(prev), mode: taskMode(prev), outcome, summary, steps: prev.steps.length, durationMs: Math.max(0, Math.round(prev.elapsedMs)) };
+  return [{ type: "record", entry }];
 }
 
 /** Phases where the bar may hold the keyboard; leaving them for the agent's work hands it back. */

@@ -195,23 +195,14 @@ def _below_1000(words: str | None) -> int:
     return total
 
 
-_NUMBER_LAST = re.compile(rf"\b(?:{_ANY})(?: AND)?(?=$|\")")
-
-
-def ends_on_a_number(text: str) -> bool:
-    """Whether the recognizer's words, here or inside quotes, stop at a number that may still go on."""
-    return _NUMBER_LAST.search(text) is not None
-
-
-def in_digits(text: str, more_to_come: bool = False) -> str:
+def in_digits(text: str) -> str:
     """The recognizer's numbers (all capitals) of a hundred or more in digits. What may be no number, or two, stays in
-    words, and so does the last one while ``more_to_come``."""
+    words."""
     def digits(run: re.Match) -> str:
         after = text[run.end():]
         number = _SPOKEN.fullmatch(run[0])
         open_end = run[0].endswith(_SCALES) and _AND_MORE.match(after)
-        coming = more_to_come and not after.startswith(" ")
-        if number is None or not any(w in run[0] for w in _SCALES) or open_end or coming \
+        if number is None or not any(w in run[0] for w in _SCALES) or open_end \
                 or _ENDS_OPEN.match(after) or text[:run.start()].endswith(tuple(f"{w} AND " for w in _SCALES)):
             return run[0]
         return str(_below_1000(number["millions"]) * 1_000_000 + _below_1000(number["thousands"]) * 1000

@@ -7,10 +7,10 @@ import pytest
 from openskydive_bridge.live_port import ONE_HEARING, LiveEvent
 from openskydive_bridge.voice_numbers import heard_once, is_yes, needs_checking, read_back
 
-from .test_early_start import EarlyApp
 from .test_live_voice import SLOW, App, Steerable, call, ear
 from .test_live_voice_clarify import Responds
 from .test_local_words import FakeSpotter
+from .voice_stand_ins import VoiceApp
 
 PAY = "transfer 1500 to Anna"
 
@@ -208,7 +208,7 @@ async def test_a_yes_in_the_next_task_confirms_nothing_of_the_last():
     ("yes go ahead please", [], "pay 1500"),
     ("no 1900 to anna", [call("start_task", text="no 1900 to anna")], "pay 1500")])
 async def test_the_answer_to_a_number_read_back_starts_no_task_of_its_own(answer, calls, passed_on):
-    app = EarlyApp(FakeSpotter(""), backend=Responds)
+    app = VoiceApp(FakeSpotter(""), backend=Responds)
     await app.voice_on()
     await app.say("pay 1500")
     await app.finish("pay 1500")
@@ -221,19 +221,6 @@ async def test_the_answer_to_a_number_read_back_starts_no_task_of_its_own(answer
     await app.backend.says(LiveEvent("heard", text=answer), *calls, LiveEvent("turn_done"))
     await asyncio.sleep(0.05)
     assert passed_on in app.of("voice_request")[-1].fields["text"] and app.session._running()
-    await app.session.close()
-
-
-async def test_a_number_question_of_an_earlier_task_does_not_hold_back_an_early_start():
-    app = EarlyApp(FakeSpotter(""), backend=Responds)
-    await app.voice_on()
-    await app.say("pay 1500")
-    await app.finish("pay 1500")
-    await app.backend.says(LiveEvent("heard", text="pay 1500", reason=ONE_HEARING), call("start_task", text="pay 1500"),
-                           LiveEvent("turn_done"), LiveEvent("turn_done"))
-    assert app.live._request_waits()
-    await app.send("start", task="typed", text="Open Notes", mode="act")  # typed instead of an answer
-    assert not app.live._request_waits()
     await app.session.close()
 
 
