@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from openskydive_bridge.element_labels import ElementLabels
+from openskydive_bridge.element_labels import ElementLabels, same_element, tree_labels
 from openskydive_bridge.gate import needs_confirmation
 from openskydive_bridge.plan_runner import PlanRun, Reply
 from openskydive_bridge.plan_steps import (
@@ -161,6 +161,31 @@ def test_only_the_driver_s_own_reference_to_an_entry_is_left_out_of_the_words(li
     assert count_shown("12", HEAD + line) == shown
 
 
+VISUAL = "\tVisual records: text | button | Content 3\n\t\t9 Rush |   10 Paid | 11 text Now\n\t\t12 Slow | 13 Delete account | 14 link Send\n"
+TABLE = ("\t8 table\n\t\tRecords: Rows [row] | Price [text (clickable), Width: 5] | Send\n\t\t\t9 Bob |   10 Paid | 11 cell Now\n"
+         "\t\t\tVisible rows:\n\t\t\t\t12 Eve | 13 Late | 14 cell Then\n")
+
+
+@pytest.mark.parametrize(("shown", "number", "labels"), [
+    (VISUAL, 9, ["Rush", "text Rush"]), (VISUAL, 10, ["Paid", "button Paid"]), (VISUAL, 13, ["button Delete account", "Delete account"]),
+    (TABLE, 9, ["Bob", "row Bob"]), (TABLE, 10, ["Paid", "text (clickable) Paid"]), (TABLE, 11, ["cell Now"]),
+    (TABLE, 13, ["Late", "text (clickable) Late"]),
+    (VISUAL + "\t\t\t15 Below\n", 15, ["Below"]),  # not a cell: deeper than the rows
+    (VISUAL + "\t16 After\n", 16, ["After"]),
+    (VISUAL + "\t\t17 A | 18 text B | 19 text C | 20 Beyond\n", 20, ["Beyond"]),
+    ("\tRecords: Item | Price\n\t\tRow 1: 9 cell Rush | 10 cell Paid\n", 10, ["cell Paid"]),
+])
+def test_a_cell_written_without_its_role_takes_its_column_s(shown, number, labels):
+    assert tree_labels(HEAD + shown)[number] == labels
+
+
+@pytest.mark.parametrize(("now", "same"), [
+    ("button Paid", True), ("button (disabled) Paid", True), ("button Not Paid", False), ("button Paid twice", False), ("link Paid", False),
+])
+def test_a_cell_is_the_same_element_only_with_its_column_s_role_and_its_name(now, same):
+    assert same_element(tree_labels(HEAD + VISUAL)[10], [now]) is same
+
+
 def test_members_written_without_their_shared_role_take_it():
     """inline.rs write_grid: the numbers and the role, then the grid's cells at the same indent."""
     shown = HEAD + "\tElements 5–6, 10 [container (clickable)]\n\t5 Open | 6 Keep\n\t10 Delete account | 7 text Delete\n"
@@ -188,7 +213,8 @@ def test_a_set_of_numbers_is_read_up_to_a_bound():
     assert len(elements_on("Elements [button Delete]: 1–999999999")) == 5_000
 
 
-@pytest.mark.parametrize("start", ["\t5 button ", "\tRow 1: C1 5 text ", "\tRow 1: ", "\tRow 1, ", "\tElements [", "\tItem [element 5]: ", "", "\t"])
+@pytest.mark.parametrize("start", ["\t5 button ", "\tRow 1: C1 5 text ", "\tRow 1: ", "\tRow 1, ", "\tElements [", "\tItem [element 5]: ", "", "\t",
+                                   "\tVisual records: a", "\tRecords: Rows [", "\tVisual records: text | text\n\t\t5 "])
 @pytest.mark.parametrize("pasted", [" ", '"', '"\\', "[", "a [", "]: 1", "]: ", " = ", "= 5", " | ", "| 5 ", "1 ", "1, ", "–", "Row 1, ", "a "])
 def test_a_long_text_is_read_once(start, pasted):
     line = start + (pasted * 50_000)[:50_000]

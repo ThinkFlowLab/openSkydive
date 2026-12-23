@@ -30,10 +30,11 @@ must stay free to pause or stop. Nothing here makes a step run that would otherw
 import re
 from collections import OrderedDict
 from collections.abc import Iterator
+from itertools import chain
 from typing import Any
 
 from .gate import risky_element
-from .tree_lines import HEADING, elements_on, shared_roles
+from .tree_lines import HEADING, Columns, columns_of, elements_on, shared_roles
 
 _ELEMENT = re.compile(r"\.element\(\s*(\d+)\s*\)")
 MAX_TEXT = 2_000_000  # a result larger than this is not read for labels
@@ -106,6 +107,7 @@ def _tree_labels(tree: str) -> dict[int, _Labels]:
     found: dict[int, _Labels] = {}
     headings: list[tuple[int, str]] = []  # (indent, role) of the headings on lines of their own around here
     shared: dict[int, str] = {}
+    records: list[tuple[int, Columns]] = []  # (indent, columns) of the last heading of records
     for line in tree.splitlines():
         mark = _MARK.match(line)
         indent, line = len(mark.group(2)), line[mark.end():]
@@ -117,9 +119,13 @@ def _tree_labels(tree: str) -> dict[int, _Labels]:
         if alone:
             headings.append((indent, (alone.group(1) or "").strip()))
             continue
+        columns = columns_of(line)
+        if columns is not None:
+            records = [(indent, columns)]
+            continue
         shared.update(shared_roles(line))
         above = next((r for _, r in reversed(headings) if r), "")
-        for number, words in _labels_on(line, above, shared):
+        for number, words in chain(_labels_on(line, above, shared), _cells_on(line, indent, records)):
             found.setdefault(number, _Labels()).add(words[:MAX_LABEL])
     return found
 
@@ -134,6 +140,14 @@ def _labels_on(line: str, above: str, shared: dict[int, str]) -> Iterator[tuple[
             yield element.number, f"{role} {element.words}"
         if not given:  # a heading may name a place instead of a role: "Region [top]"
             yield element.number, element.words
+
+
+def _cells_on(line: str, indent: int, records: list[tuple[int, Columns]]) -> Iterator[tuple[int, str]]:
+    """Each cell on a line with the role that the heading of its column gives it."""
+    for above, columns in records:
+        for element in elements_on(line):
+            if role := columns.role(line, element, indent - above):
+                yield element.number, f"{role} {element.words}"
 
 
 def tree_labels(tree: str) -> dict[int, list[str]]:

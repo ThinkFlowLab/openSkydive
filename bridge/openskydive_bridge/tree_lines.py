@@ -32,6 +32,10 @@ _ALIKE = re.compile(r"[+~]?[ \t]*Elements \[(.+)\]: ([\d–, ]*\d)")
 _SHARED_ROLE = re.compile(r"[+~]?[ \t]*Elements ([\d–, ]*\d) \[(.+)\]")
 
 
+_RECORDS = re.compile(r"(Visual records|Visible records|Records): (\S.*)")
+_COLUMN_ROLE = re.compile(r" \[([^\[\],]*)(?:,[^\[\]]*)?\]$")
+
+
 @dataclass(frozen=True, slots=True)
 class Element:
     number: int
@@ -50,6 +54,32 @@ def elements_on(line: str) -> list[Element]:
         return [Element(int(item[1]), line[item.end():], None), *_in_parts(line, item.end(), _PART)]
     row = _ROW.match(line)
     return _in_parts(line, (row or _START.match(line)).end(), _CELL if row else _PART)
+
+
+@dataclass(frozen=True, slots=True)
+class Columns:
+    """The roles a heading gives the cells of the rows under it, which are then written without one ("10 Paid")."""
+
+    roles: list[str]  # empty for a column whose cells have their own
+    depths: range  # how much deeper than the heading its rows are
+
+    def role(self, line: str, element: Element, deeper: int) -> str:
+        if element.at is None or deeper not in self.depths:
+            return ""
+        column = line.count(" | ", 0, element.at)
+        return self.roles[column] if column < len(self.roles) else ""
+
+
+def columns_of(line: str) -> Columns | None:
+    """What a heading of records says: ``Visual records: text | Actions``, ``Records: Rows [row] | Price [text]``."""
+    heading = _RECORDS.fullmatch(line.rstrip())
+    if heading is None:
+        return None
+    columns = heading[2].split(" | ")
+    if heading[1] == "Visual records":
+        return Columns(columns, range(1, 2))
+    roles = (_COLUMN_ROLE.search(column) for column in columns)
+    return Columns([role[1] if role else "" for role in roles], range(1, 3))
 
 
 def shared_roles(line: str) -> dict[int, str]:
