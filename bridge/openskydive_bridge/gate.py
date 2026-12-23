@@ -234,6 +234,11 @@ def risky_words(text: str) -> bool:
                                or _PASSWORD_HINDI.search(text))
 
 
+def risky_cjk_words(text: str) -> set[str]:
+    """The Chinese, Japanese and Korean words in the text that name something hard to take back."""
+    return set(_RISKY_CJK.findall(text))
+
+
 _PRESS_KEY = re.compile(r"\.press_key\s*\(")
 
 # The computer-use SDK sends desktop-wide input (it moves your pointer, types into the app in

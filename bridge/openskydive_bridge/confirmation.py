@@ -1,7 +1,10 @@
 """Asking the user before a risky step, and matching answers to questions."""
 
 import asyncio
+import re
 from itertools import count
+
+from .gate import risky_cjk_words
 
 PLAIN_QUESTION = "Continue?"
 PLAIN_ALLOW = "Allow"
@@ -25,6 +28,35 @@ _INSTRUCTIONS = {
     "transferring": "Transfer",
     "confirming": "Confirm",
 }
+
+
+# Chinese, Japanese and Korean titles have no first word that is their verb: Chinese often starts with it, the others
+# end with it. These name steps that are not risky; gate.py has the risky words.
+_CJK = re.compile("[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
+_KANA_OR_HANGUL = re.compile("[\u3040-\u30ff\uac00-\ud7af]")
+_FIRST = ("点击", "點擊", "单击", "双击", "打开", "打開", "关闭", "關閉", "输入", "輸入", "填写", "填寫", "选择", "選擇",
+          "保存", "儲存", "复制", "複製", "粘贴", "移动", "上传", "下载", "安装", "确认", "切换", "搜索", "新建", "创建",
+          "添加", "清空", "取消", "登录", "回复", "转发", "分享", "导出")
+_LAST = ("クリック", "入力", "選択", "保存", "コピー", "追加", "変更", "確認", "開く", "閉じる", "押す",
+         "클릭", "입력", "선택", "저장", "복사", "추가", "변경", "확인", "열기", "닫기", "누르기")
+_PLEASE = re.compile("^(?:请|請)")
+# After these a Chinese verb is part of a name: "发送按钮" is the Send button, "发送失败的邮件" a message.
+_NAMES = "(?!按[钮鈕]|键|的|页|頁|栏|框|记录|列表|历史|方式|金额|状态|设置|失败|成功|完成|[后後前时時中])"
+_ENDINGS = "(?:する|します|して(?:ください)?|하기|합니다|하세요|해 ?주세요)?$"
+
+
+def _cjk_verb(title: str) -> str:
+    """The one verb of a Chinese, Japanese or Korean title, or "" when it is not plain or a second risky word is there."""
+    text = _PLEASE.sub("", title.rstrip("。．.!！?？… "))
+    risky = risky_cjk_words(text)
+    if _KANA_OR_HANGUL.search(text):
+        found = re.search(f"({'|'.join((*risky, *_LAST))}){_ENDINGS}", text)
+    else:
+        verbs = "|".join((*risky, *_FIRST))
+        # "把…发送给…" and "将…删除": the verb comes after its object.
+        found = re.match(f"({verbs}){_NAMES}|[把将將].+?(?<![已未待])({verbs})(?:[给給到至]|$)", text)
+    verb = next(filter(None, found.groups()), "") if found else ""
+    return verb if risky <= {verb} else ""
 
 
 def _verb_and_rest(title: str) -> tuple[str, str]:
@@ -52,8 +84,10 @@ def take_over_question(title: str, keys_into: str | None = None) -> str:
 
 
 def allow_label(title: str) -> str:
-    """The word on the button that lets the step run: its verb."""
+    """The word on the button that lets the step run: its verb, or a plain one when a title has none to tell apart."""
     verb, _ = _verb_and_rest(title)
+    if _CJK.search(verb):
+        return _cjk_verb(title.strip()) or PLAIN_ALLOW
     return verb.capitalize() if verb else PLAIN_ALLOW
 
 

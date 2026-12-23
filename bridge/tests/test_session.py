@@ -800,6 +800,15 @@ async def test_answering_a_question_in_the_bar_does_not_count_as_moving():
     assert hands.starts == starts + 1
 
 
+async def test_a_chinese_step_asks_with_its_whole_title_and_a_button_named_by_its_verb():
+    title = "发送邮件给财务部并附上第三季度报告"
+    overlay = Overlay(FakeAgent([(title, "app.element(3).click()")]))
+    await overlay.start()
+    await overlay.until("confirm")
+    asked = overlay.of("confirm")[0].fields
+    assert (asked["question"], asked["allow"]) == (f"{title}?", "发送")
+
+
 async def test_guide_mode_circles_the_spot_to_click():
     from openskydive_bridge.run import Run
 

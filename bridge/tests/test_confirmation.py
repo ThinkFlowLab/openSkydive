@@ -79,6 +79,38 @@ def test_an_ing_word_that_is_not_in_the_table_is_left_alone():
 
 
 @pytest.mark.parametrize(
+    ("title", "label"),
+    [("发送邮件给财务部并附上第三季度报告", "发送"), ("请删除草稿箱里的旧邮件。", "删除"), ("提交表单", "提交"), ("刪除舊郵件", "刪除"),
+     ("发送 Q3 报告给 Anna", "发送"), ("输入“30”到金额栏", "输入"), ("打开微信", "打开"), ("支付", "支付"), ("提出问题", "提出"),
+     ("把第三季度的销售报告和所有附件一起发送给财务部的全体同事", "发送"), ("将草稿箱里的旧邮件删除", "删除"),
+     ("メールを経理部に送信する", "送信"), ("下書きを削除してください。", "削除"), ("保存ボタンをクリックします", "クリック"), ("設定を開く", "開く"),
+     ("재무팀에 이메일 보내기", "보내기"), ("임시 저장함의 메일을 삭제합니다", "삭제"), ("저장 버튼 클릭", "클릭")],
+)
+def test_a_title_without_spaces_between_words_is_allowed_by_its_verb(title, label):
+    assert allow_label(title) == label
+
+
+@pytest.mark.parametrize(
+    "title",
+    ["点击“发送”按钮", "打开邮件并发送", "删除草稿并发送邮件", "取消发送", "打开付款页面",  # a second action, or what a control is called
+     "发送按钮变灰", "发送失败的邮件", "付款页面加载", "已发送文件夹", "将草稿箱里已发送的邮件删除", "把草稿未发送", "把已发送的邮件移到归档", "给王五发送邮件", "在 Excel 中输入 30",
+     "发送给王五后把原件删除", "发送后关闭窗口", "付款方式选择", "财务部的第三季度报告",
+     "送信ボタンを押す", "送信を取り消す", "下書きを削除してメールを送信する", "購入手続きの画面", "전송 취소", "초안을 삭제하고 메일 보내기", "재무팀에 보고"],
+)
+def test_a_title_whose_one_verb_is_not_plain_is_allowed_by_a_plain_word(title):
+    assert allow_label(title) == "Allow"
+
+
+@pytest.mark.parametrize("title", ["把第三季度的销售报告和所有附件一起发送给财务部的全体同事并且抄送给上海和北京两个分公司的负责人", "メールを経理部に送信する"])
+def test_the_question_beside_the_button_keeps_the_whole_title(title):
+    assert question_for(title) == f"{title}?" and title in question_for(title) and len(allow_label(title)) <= 5
+
+
+def test_a_title_that_starts_in_english_keeps_its_first_word():
+    assert (allow_label("Open 微信"), allow_label("Sending 报告 to Anna")) == ("Open", "Send")
+
+
+@pytest.mark.parametrize(
     ("title", "question"),
     [("Click Save", "Take over your mouse and keyboard to click Save?"),
      ("Sending the reply.", "Take over your mouse and keyboard to send the reply?"),
