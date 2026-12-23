@@ -9,6 +9,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -154,7 +155,7 @@ def test_windows_reads_a_pipe_by_peeking_and_a_console_or_file_with_a_thread(tmp
 
     program = (
         "import sys; from openskydive_bridge import stdio; "
-        "print(stdio.stdin_reader() is stdio._thread_read_line)"
+        "print(stdio._line_source() == sys.stdin.readline)"
     )
     piped = subprocess.run([sys.executable, "-c", program], input=b"", capture_output=True, timeout=30)
     assert piped.stdout.decode().strip() == "False"
@@ -164,3 +165,49 @@ def test_windows_reads_a_pipe_by_peeking_and_a_console_or_file_with_a_thread(tmp
         from_file = subprocess.run([sys.executable, "-c", program], stdin=file, capture_output=True, timeout=30)
     assert from_file.stdout.decode().strip() == "True"
     assert stdio._WindowsPipeLines.POLL_SECONDS <= 0.05
+
+
+# The bridge's loop around a session whose stop lasts 8 s and then lets go. The timer ends the process in any case.
+STUCK_STOP = """
+import asyncio, os, sys, threading, time
+from openskydive_bridge.server import end_within, serve
+from openskydive_bridge.stdio import stdin_reader
+
+threading.Timer(15, os._exit, (9,)).start()
+
+class Session:
+    async def handle(self, command):
+        print("handling", flush=True)
+        if sys.argv[1] == "waits":
+            await asyncio.sleep(8)
+        else:
+            time.sleep(8)
+
+    async def close(self):
+        pass
+
+async def main():
+    ended = lambda: end_within(0.5)
+    await serve(stdin_reader(ended), Session(), on_input_end=ended)
+
+asyncio.run(main())
+"""
+
+
+@pytest.mark.parametrize("how", ["waits", "blocks the loop"])
+def test_the_bridge_ends_with_its_input_while_a_stop_does_not_return(how):
+    child = subprocess.Popen(
+        [sys.executable, "-c", STUCK_STOP, how],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
+    try:
+        child.stdin.write(b'{"dir":"command","type":"stop","task":"t1"}\n')
+        child.stdin.flush()
+        assert _read_line_within(child, seconds=30) == "handling"
+        child.stdin.close()
+        started = time.monotonic()
+        assert child.wait(timeout=20) == 1  # ended by end_within
+        assert time.monotonic() - started < 5
+    finally:
+        child.kill()
+        child.wait(timeout=30)

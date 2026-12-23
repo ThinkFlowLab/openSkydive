@@ -5,6 +5,9 @@ import codecs
 import io
 import os
 import sys
+import threading
+import time
+from contextlib import suppress
 from typing import Awaitable, Callable, TextIO
 
 
@@ -21,30 +24,85 @@ def claim_stdout() -> TextIO:
     return events
 
 
-def stdin_reader() -> Callable[[], Awaitable[str]]:
+def stdin_reader(on_end: Callable[[], object] = lambda: None) -> Callable[[], Awaitable[str]]:
     """Return the coroutine that reads the next command line from stdin; ``""`` is the end of input.
 
+    A thread reads all the time and calls ``on_end`` itself at the end of input, so that it is noticed also while a
+    command does not return or the event loop is blocked.
+
     Commands are UTF-8, as the app writes them, whatever code page or locale this process started with.
+    """
+    loop, lines, next_line = asyncio.get_running_loop(), asyncio.Queue(), _line_source()
+
+    def hand(item: str | Exception) -> None:
+        with suppress(RuntimeError):  # the loop is closed: nobody reads any more
+            loop.call_soon_threadsafe(lines.put_nowait, item)
+
+    def pump() -> None:
+        end: str | Exception = ""
+        try:
+            while line := next_line():
+                hand(line)
+        except Exception as error:  # noqa: BLE001 - raised where the lines are read
+            end = error
+        on_end()
+        hand(end)
+
+    async def read_line() -> str:
+        item = await lines.get()
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    threading.Thread(target=pump, name="stdin", daemon=True).start()
+    return read_line
+
+
+def _line_source() -> Callable[[], str]:
+    """What waits for the next line of stdin.
 
     On Windows a thread blocked in ``ReadFile`` on the stdin pipe stalls every other call that asks about that
     handle. Loading a DLL that brings its own C runtime does ask (the runtime checks each standard handle while it
     starts), so the first ``import numpy`` in any thread hung until the app sent another line, and the first task
     sat at Thinking. There the pipe is polled with ``PeekNamedPipe`` and read only when bytes are waiting, so no
-    read is ever left pending. Elsewhere, and when stdin is not a pipe, a thread reads lines as before.
+    read is ever left pending. A Windows console or file is read by ``sys.stdin``.
     """
     sys.stdin.reconfigure(encoding="utf-8", errors="strict")
-    if sys.platform == "win32":
-        lines = _WindowsPipeLines.open(sys.stdin)
-        if lines is not None:
-            return lines.read_line
-    return _thread_read_line
+    if sys.platform != "win32":
+        # Not sys.stdin: Python aborts when it exits while a thread waits in there.
+        return _Lines(sys.stdin.fileno(), _utf8()).read_line
+    piped = _WindowsPipeLines.open(sys.stdin)
+    return sys.stdin.readline if piped is None else piped.read_line
 
 
-async def _thread_read_line() -> str:
-    return await asyncio.to_thread(sys.stdin.readline)
+def _utf8() -> codecs.IncrementalDecoder:
+    return codecs.getincrementaldecoder("utf-8")("strict")
 
 
-class _WindowsPipeLines:
+class _Lines:
+    """Lines of a file descriptor, each returned with its end; ``""`` once it has ended."""
+
+    def __init__(self, fd: int, decoder) -> None:
+        self._fd = fd
+        self._decoder = decoder
+        self._text = ""
+
+    def read_line(self) -> str:
+        while "\n" not in self._text:
+            data = self._read()
+            self._text += self._decoder.decode(data, final=not data)
+            if not data:
+                line, self._text = self._text, ""
+                return line
+        line, end, self._text = self._text.partition("\n")
+        return line + end
+
+    def _read(self) -> bytes:
+        """Wait for bytes; none is the end."""
+        return os.read(self._fd, 65536)
+
+
+class _WindowsPipeLines(_Lines):
     """Lines from a Windows pipe, read without ever blocking in ``ReadFile``."""
 
     POLL_SECONDS = 0.01  # at most this much later than a blocking read; a stop is two key presses apart anyway
@@ -52,12 +110,9 @@ class _WindowsPipeLines:
     _ERROR_BROKEN_PIPE = 109
 
     def __init__(self, fd: int, handle: int, kernel32, decoder) -> None:
-        self._fd = fd
+        super().__init__(fd, decoder)
         self._handle = handle
         self._kernel32 = kernel32
-        self._decoder = decoder
-        self._text = ""
-        self._ended = False
 
     @classmethod
     def open(cls, stream: TextIO) -> "_WindowsPipeLines | None":
@@ -81,33 +136,12 @@ class _WindowsPipeLines:
         if kernel32.GetFileType(handle) != cls._FILE_TYPE_PIPE:
             return None
         # Commands are UTF-8, as the app writes them; universal newlines as sys.stdin.readline.
-        decoder = io.IncrementalNewlineDecoder(
-            codecs.getincrementaldecoder("utf-8")("strict"), translate=True,
-        )
-        return cls(fd, handle, kernel32, decoder)
+        return cls(fd, handle, kernel32, io.IncrementalNewlineDecoder(_utf8(), translate=True))
 
-    async def read_line(self) -> str:
-        while True:
-            end = self._text.find("\n")
-            if end >= 0:
-                line, self._text = self._text[: end + 1], self._text[end + 1:]
-                return line
-            if self._ended:
-                line, self._text = self._text, ""
-                return line
-            waiting = self._waiting()
-            if waiting is None:
-                self._text += self._decoder.decode(b"", final=True)
-                self._ended = True
-            elif waiting:
-                data = os.read(self._fd, waiting)  # returns at once: the bytes are already there
-                if data:
-                    self._text += self._decoder.decode(data)
-                else:
-                    self._text += self._decoder.decode(b"", final=True)
-                    self._ended = True
-            else:
-                await asyncio.sleep(self.POLL_SECONDS)
+    def _read(self) -> bytes:
+        while (waiting := self._waiting()) == 0:
+            time.sleep(self.POLL_SECONDS)
+        return b"" if waiting is None else os.read(self._fd, waiting)  # at once: the bytes are already there
 
     def _waiting(self) -> int | None:
         """Bytes waiting in the pipe, or None once the writer has closed it."""
