@@ -1,5 +1,7 @@
 """A yes or no under 0.6 s, said while the voice reads the card aloud. Synthetic PCM and a scripted voice, no external
 services."""
+import asyncio
+
 import pytest
 
 from openskydive_bridge import live_voice
@@ -51,7 +53,7 @@ async def after_reading(app, *events):
 async def handed_over(app):
     task = app.live._answering
     if task is not None:
-        await task
+        await asyncio.wait_for(task, 1)  # as soon as the reading is made, not at the end of the longest wait
 
 
 @pytest.mark.parametrize("words, allow", [("yes", True), ("可以的", True), ("no", False), ("跳过", False), ("不要", False)])
