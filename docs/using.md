@@ -40,10 +40,25 @@ notes change no confirmation. *Never send notes* keeps them stored and sends non
 
 ### How sure is "asks first"?
 
-openSkydive judges whether a step is risky only from the words the agent uses to describe it. This catches most
-risky steps and misses some. For a hard guarantee, turn on Settings → Privacy and safety → *Ask before every
-click or keystroke*. With it on, every step that changes anything waits for you. On macOS, a save, submit or send that an edit
-request does not name asks as well, also with *Ask before sending, deleting or paying* off.
+For most apps, openSkydive judges whether a step is risky only from the words the agent uses to describe it. This
+catches most risky steps and misses some. For a hard guarantee, turn on Settings → Privacy and safety → *Ask before
+every click or keystroke*. With it on, every step that changes anything waits for you. On macOS, a save, submit or send
+that an edit request does not name asks as well, also with *Ask before sending, deleting or paying* off.
+
+Input to an app that runs what it is given as a command does not depend on those words, and has no switch. openSkydive
+asks before each step that types, pastes, drops something or presses a button there: in terminals (an editor counts
+while its terminal pane is open), Script Editor and Automator on macOS, and the Run dialog and PowerShell ISE on
+Windows. The question shows the whole typed command, and **Allow** stays greyed out until all of it was on screen. For text from
+the clipboard, a dropped file or a Run button, it says that it cannot show what would run. When openSkydive cannot tell
+which app the input goes to, or whether that app runs commands, it asks too. It does not ask again for the Enter right
+after a typed command that you allowed, in the same place, nor for the later clicks of repeated clicking that you agreed to. It also asks
+when one step both does something that may open a developer tool's terminal pane, such as a shortcut or a click on a
+button, and then types.
+
+On Windows and Linux, File Explorer, search boxes and launchers ask only about what is typed or pasted into them, so
+renaming a file by typing asks too. Not covered: Spotlight, a terminal inside a web page or a remote desktop,
+an app that runs code typed into its own window without a terminal (such as IDLE, RStudio or a database tool), and
+opening a script file by double-clicking it.
 
 For your first try, open an app with nothing sensitive in it. Before you allow a step that sends, pays or deletes, check
 the target and the content yourself.

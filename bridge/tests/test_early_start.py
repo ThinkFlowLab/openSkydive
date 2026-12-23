@@ -378,9 +378,9 @@ async def test_which_steps_wait_for_the_end_of_the_sentence(risky, step, note):
     from openskydive_bridge.jiuwen_agent import JiuwenAgent
 
     agent = JiuwenAgent({"OPENSKYDIVE_EARLY_START": "1"})
-    assert agent._waits(risky, *step) is None  # nobody is speaking
+    assert await agent._waits(risky, *step) is None  # nobody is speaking
     agent.expect_more("Open the mail")
-    assert agent._waits(risky, *step) == note
+    assert await agent._waits(risky, *step) == note
 
 
 async def test_the_listen_tool_answers_when_nobody_speaks(needs_computer_use):
@@ -524,13 +524,13 @@ async def test_a_step_planned_after_listen_in_the_same_reply_is_planned_again(ne
     ("34 button Send", True, False, NOT_YET), ("34 button Send", False, False, NOT_YET),
     ("34 button Next", True, False, None), ("34 button Next", True, True, NOT_YET),
     ("34 button 7", True, False, NUMBER_NOT_YET)])
-def test_a_step_waits_for_what_its_button_says_and_for_any_question(tree, confirm, confirm_all, note):
+async def test_a_step_waits_for_what_its_button_says_and_for_any_question(tree, confirm, confirm_all, note):
     from openskydive_bridge.jiuwen_agent import JiuwenAgent
 
     agent = JiuwenAgent({"OPENSKYDIVE_EARLY_START": "1"})
     agent._authorize = authorizer_that_saw(tree, confirm, confirm_all)
     agent.expect_more("Open the mail")
-    assert agent._waits(False, "Press the button", "app = computer.app(1)\napp.element(34).click()") == note
+    assert await agent._waits(False, "Press the button", "app = computer.app(1)\napp.element(34).click()") == note
 
 
 def authorizer_that_saw(tree, confirm, confirm_all):
@@ -742,14 +742,14 @@ async def test_the_person_is_told_when_the_words_of_an_early_task_were_lost():
     await app.session.close()
 
 
-def test_a_step_that_would_ask_for_another_reason_waits_too():
+async def test_a_step_that_would_ask_for_another_reason_waits_too():
     authorize = authorizer_that_saw("34 button Next", True, False)
     step = ("Press it", "app.element(34).click()")
-    assert not authorize.asks(*step)
+    assert not await authorize.asks(*step)
     authorize._missed = True  # an earlier step used the mouse in a way the gate did not see
-    assert authorize.asks(*step) and not authorize.asks("Read it", "app.read()")
+    assert await authorize.asks(*step) and not await authorize.asks("Read it", "app.read()")
     authorize._missed, authorize.outcome = False, type("Overwrites", (), {"asking": ["overwrite"]})()
-    assert authorize.asks(*step)
+    assert await authorize.asks(*step)
 
 
 # ---- a slow overlay, with early start on ---------------------------------------------

@@ -358,7 +358,8 @@ Details for OpenAI Skydive are from OpenAI's [access guide](https://learn.chatgp
 - **[Four modes](docs/using.md#modes).** Act does the task with the app in front. Background does it without bringing
   the app to the front. Dry run shows each step and clicks nothing, then offers to run it for real. Guide shows you each step to do yourself.
 - **Asks before risky steps.** Before sending, deleting or paying, the agent tries to ask and waits for you. It misses
-  some. For a hard guarantee, turn on *Ask before every click or keystroke*.
+  some. For a hard guarantee, turn on *Ask before every click or keystroke*. Input to a terminal or a similar app is
+  always asked about, except a terminal in a web page or a remote desktop, and a script opened by double-clicking it.
   [How sure is "asks first"?](docs/using.md#how-sure-is-asks-first)
 - **Stop and pause.** Esc Esc stops the task. In Act mode, touching the mouse or keyboard pauses it, unless you turn
   that off. While the agent is clicking or typing, a brief touch may not count. If you keep going, it pauses when that

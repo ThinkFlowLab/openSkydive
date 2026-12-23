@@ -1069,6 +1069,44 @@ describe("a question's picture", () => {
     expect(buttons()).toEqual(["Skip"]);
   });
 
+  describe("a command to be read whole", () => {
+    const command: OverlayInput = {
+      type: "confirm", task: "t1", id: "c1", question: `Run in Terminal: "${"ls ".repeat(400)}; rm x"?`, allow: "Run", whole: true,
+    };
+
+    const run = (): HTMLButtonElement | undefined =>
+      [...root.querySelectorAll<HTMLButtonElement>("[data-part=ask-foot] .actions button")].find((b) => b.textContent === "Run");
+
+    it("offers Run only once all of a long command was scrolled through", () => {
+      live([...working, command]);
+      sight.place({ body: [0, 300], actions: [240, 300], question: [10, 900] });
+      sight.look();
+      sight.dwell();
+      expect(root.querySelector("[data-part=question]")?.textContent).toContain('; rm x"?');
+      expect(buttons()).toContain("Skip");
+      expect(run()?.disabled).toBe(true);
+      expect(root.querySelector("[data-part=ask-foot]")?.textContent).toContain("Show the rest");
+      const at = (scrolled: number): void => {
+        sight.place({ question: [10 - scrolled, 900 - scrolled] });
+        sight.scroll();
+        sight.dwell();
+      };
+      at(710); // a jump to its end: what is between was not in view
+      expect(run()?.disabled).toBe(true);
+      at(470);
+      expect(run()?.disabled).toBe(true);
+      at(230);
+      expect(run()?.disabled).toBe(false);
+    });
+
+    it("offers no Run in the pill", () => {
+      const { handle } = live([...working, command]);
+      handle({ type: "ui/close" });
+      expect(buttons()).not.toContain("Run");
+      expect(root.textContent).toContain("Open the panel to review");
+    });
+  });
+
   describe("below the fold", () => {
     const SCREEN = ["Invoices", "Row 3 · Paid"];
     /** A scroll area 300 px tall whose bottom 40 px the question's buttons cover; `by` is how far it is scrolled. */
@@ -1489,8 +1527,8 @@ describe("a question's picture", () => {
       const view = tall();
       showRest()?.focus();
       // The rest comes into view and waits there, so the hint goes; it leaves before its time, so the hint is back.
-      view.body.scrollTop = 260;
-      sight.place({ body: [0, 300], actions: [240, 300], question: [-250, -140], picture: [-130, 170], screenText: [180, 240] });
+      view.body.scrollTop = 230;
+      sight.place({ body: [0, 300], actions: [270, 300], question: [-220, -110], picture: [-100, 200], screenText: [210, 270] });
       sight.scroll();
       expect(hint()).toBeNull();
       expect(document.activeElement).toBe(root.querySelector("[data-part=question]"));
@@ -1568,8 +1606,8 @@ describe("a question's picture", () => {
       const view = tall();
       expect(said()).toEqual([expect.stringContaining(HINT)]);
       // The rest comes into view and waits there, so the hint goes; it leaves before its time, so the hint is back.
-      view.body.scrollTop = 260;
-      sight.place({ body: [0, 300], actions: [240, 300], question: [-250, -140], picture: [-130, 170], screenText: [180, 240] });
+      view.body.scrollTop = 230;
+      sight.place({ body: [0, 300], actions: [270, 300], question: [-220, -110], picture: [-100, 200], screenText: [210, 270] });
       sight.scroll();
       expect(hint()).toBeNull();
       view.body.scrollTop = 0;
@@ -1790,6 +1828,47 @@ describe("a question's picture", () => {
       expect(seen(view)).toEqual(["question"]);
       sight.wait(1);
       expect(seen(view)).toEqual(["picture", "question"]);
+    });
+
+    it("does not count a part taller than the panel whose middle was jumped over", () => {
+      const view = live([...working, takeOver()]);
+      load(images()[0], 480, 600);
+      const showRest = (): HTMLButtonElement | null => root.querySelector<HTMLButtonElement>("[data-part=show-rest]");
+      const parts: Record<string, [number, number]> = { question: [10, 1200], picture: [1210, 1300], screenText: [1310, 1350] };
+      const lay = area(1420);
+      lay(parts);
+      sight.look();
+      sight.dwell();
+      body().scrollTop = 1120; // straight to the end of it
+      lay(parts);
+      sight.dwell();
+      expect(seen(view)).toEqual(["picture", "screenText"]);
+      expect(buttons()).toEqual(["Skip"]);
+      expect(hint()?.textContent).toContain("Scroll up");
+      for (let i = 0; i < 10 && showRest() !== null; i += 1) {
+        showRest()?.click();
+        lay(parts);
+        sight.dwell();
+      }
+      expect(seen(view)).toEqual(["picture", "question", "screenText"]);
+      expect(buttons()).toEqual(["Take over", "Skip"]);
+    });
+
+    it("starts a part again when it is laid out at another height", () => {
+      const view = live([...working, takeOver()]);
+      load(images()[0], 480, 600);
+      const lay = area(900);
+      lay({ question: [10, 400], picture: [410, 420], screenText: [430, 440] });
+      sight.look();
+      sight.dwell(); // its first 230 px
+      body().scrollTop = 230;
+      const narrow: Record<string, [number, number]> = { question: [10, 460], picture: [470, 480], screenText: [490, 500] };
+      lay(narrow); // the panel became narrower: other lines are in those 230 px now
+      sight.dwell();
+      body().scrollTop = 300;
+      lay(narrow);
+      sight.dwell();
+      expect(seen(view)).toEqual(["picture", "screenText"]);
     });
 
     it("says nothing about scrolling while every part not yet seen is in view and only waiting", () => {

@@ -478,6 +478,10 @@ class RealAgent:
                                     offers_watch=self._offers_watch, plan_step=plan_step,
                                     worker=self._worker, before_dispatch=check_step)
         finally:
+            ran = getattr(self._authorize, "code_ran", None)
+            if ran is not None and isinstance(code, str):
+                ran(code, outcome is not None and not isinstance(outcome, Cut)
+                    and getattr(outcome, "success", False) is True)
             if not plan_step and session == self.session and isinstance(code, str):
                 # The names this call left in the worker, for the element check of later calls (app_bindings). A call
                 # that failed, was cut or never answered may have stopped anywhere.
