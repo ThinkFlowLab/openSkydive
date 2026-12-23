@@ -2,6 +2,7 @@ import {
   adoptedRequest,
   canAllow,
   canRunForReal,
+  guideFinished,
   initialState,
   isRunning,
   reduce,
@@ -26,6 +27,7 @@ const TICK_MS = 1000;
 export const NOTICE_MS = 4000;
 /** How long the pill shows what voice could not pass on. */
 export const VOICE_ALERT_MS = 4000;
+const AFTER_GUIDE = "Your next request is in the box: press Run after this guide";
 /** How long a voice that started with the bar may take to connect before dictation gets the microphone back. */
 export const VOICE_CONNECT_MS = 10_000;
 
@@ -94,6 +96,8 @@ export class Controller {
   private connectTimer: ReturnType<typeof setTimeout> | null = null;
   /** The bar was opened again before the bridge said the last voice is off: the voice starts once it is. */
   private reopened = false;
+  /** The finished guide over which a sentence's first words began a task: it shows again if they were no request. */
+  private guideLeft: OverlayState | null = null;
   /** When the task shown last ended, while the bar still shows it fresh. */
   private endedAt: number | null = null;
   /** What the core said about the settings, until the person dismisses the card or sends a request from it. */
@@ -114,6 +118,7 @@ export class Controller {
       if (event.type === "voice_steer") this.spokenSteer(event.task, event.text);
       if (event.type === "voice_answer") this.spokenAnswer(event.task, event.id, event.allow);
       if (event.type === "live_voice") this.followVoice(event);
+      if (event.type === "stopped" && event.withdrawn) this.backToGuide();
     });
     this.ticker = setInterval(() => this.tick(), TICK_MS);
     deps.render(this.state);
@@ -452,11 +457,39 @@ export class Controller {
 
   /** A task asked for aloud: the same path as typed text, so the same mode, sharing and questions. */
   private spoken(text: string, submit: boolean, early?: true): void {
-    if (this.closingVoice || !this.state.liveVoice.on || this.state.sharing.kind !== "all") return;
-    if (isRunning(this.state.phase) || text.trim() === "") return;
+    const words = text.trim();
+    if (this.closingVoice || !this.state.liveVoice.on || this.state.sharing.kind !== "all" || words === "") return;
+    if (guideFinished(this.state)) return this.spokenOverGuide(words, submit, early);
+    if (!isRunning(this.state.phase)) this.takeSpoken(words, submit, early);
+  }
+
+  private takeSpoken(words: string, submit: boolean, early?: true): void {
+    this.guideLeft = null;
     this.apply({ type: "ui/open" });
-    if (submit) this.submit(text.trim(), false, undefined, early ? { early } : {});
-    else this.apply({ type: "ui/draft", text: text.trim() });
+    if (submit) this.submit(words, false, undefined, early ? { early } : {});
+    else this.apply({ type: "ui/draft", text: words });
+  }
+
+  /** The bridge is done with a guide while the person still goes through its pointers. */
+  private spokenOverGuide(words: string, submit: boolean, early?: true): void {
+    const guide = this.state;
+    // It waited for the guide to be explained: starting now would take away pointers the person has not followed yet.
+    if (guide.voiceNext?.text.trim() === words) return this.keepForAfterGuide(words);
+    this.apply({ type: "ui/endGuide" });
+    this.takeSpoken(words, submit, early);
+    if (early) this.guideLeft = guide;
+  }
+
+  private keepForAfterGuide(words: string): void {
+    this.apply({ type: "ui/afterGuide", text: words });
+    this.apply({ type: "voice_alert", text: AFTER_GUIDE });
+    this.expireVoiceAlert(AFTER_GUIDE);
+  }
+
+  private backToGuide(): void {
+    const { guideLeft } = this;
+    this.guideLeft = null;
+    if (guideLeft !== null && this.state.phase === "prompt") this.apply({ type: "ui/backToGuide", guide: guideLeft });
   }
 
   /** A change said aloud while the task runs: the same path as typed words, so one at a time, kept with the task. */

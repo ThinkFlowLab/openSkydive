@@ -131,6 +131,8 @@ Every change to cloud voice is checked against this rule.
   ("Next: …"), and it starts by itself, as a typed task in your words, when the current task ends with its answer.
   The ear's cancel_queued ("那个不要了", "算了", "never mind") and the cancel button beside it drop it; a failure drops it
   too. A pause or a stop keeps it.
+- **What you say while a finished guide is on screen:** a new request ends the guide and starts. A request that was queued
+  while the guide was prepared goes into the box; press **Run** once you are through the pointers.
 - **Anything else unclear takes one default.** A sentence the ear made no call for, one whose quoted words you did not
   say, a question, chat: a running task stays paused and the bar says so ("没听清，任务已暂停，请再说一遍"). Only the ear's
   ack ("嗯", "好的") or the ear's word of no speech lets it go on. A vague change ("点它", the ear's `needs_which`) is

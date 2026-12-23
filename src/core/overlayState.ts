@@ -278,6 +278,15 @@ type KeptChoice =
   | { type: "ui/unsaved"; reason: string }
   | { type: "ui/settingsUnread"; detail: string };
 
+type GuideAction =
+  | { type: "ui/guideNext" }
+  /** Something new was asked aloud over a finished guide: its pointers go. */
+  | { type: "ui/endGuide" }
+  /** What began over a finished guide was no request: the guide shows again as it was. */
+  | { type: "ui/backToGuide"; guide: OverlayState }
+  /** A request to run once the person is through the guide on screen. */
+  | { type: "ui/afterGuide"; text: string };
+
 export type UiAction =
   | { type: "ui/open" }
   | { type: "ui/close" }
@@ -307,7 +316,7 @@ export type UiAction =
   | { type: "ui/pictureFailed"; id: string }
   /** A part of the question has been wholly within the panel's visible scroll area. */
   | { type: "ui/partSeen"; id: string; part: AskPart }
-  | { type: "ui/guideNext" }
+  | GuideAction
   | { type: "ui/setPreferences"; chosen: Chosen }
   | { type: "ui/tick"; at: number }
   /** The seconds after a task ended are over: the bar settles, and a stopped task's notice goes away. */
@@ -478,7 +487,7 @@ function pickUp(state: OverlayState, { task, text, at, fromAgent, mode = state.m
 }
 
 /** A guide the agent has finished explaining, its pointers still on screen while the person goes through them. */
-const guideFinished = (state: OverlayState): boolean => state.phase === "guiding" && state.message !== "";
+export const guideFinished = (state: OverlayState): boolean => state.phase === "guiding" && state.message !== "";
 
 /**
  * Whether a new instruction can be typed now: the agent still works on the task and the bar is not letting clicks
@@ -561,8 +570,35 @@ function nextGuide(state: OverlayState): OverlayState {
   const guideIndex = state.guideIndex + 1;
   const guide = state.guides[guideIndex];
   if (guide !== undefined) return { ...state, guideIndex, guide };
-  if (!guideComplete(state)) return state;
-  return { ...state, phase: "done", fresh: true, guide: null, guides: [], guideIndex: 0, message: state.message || "Guide finished" };
+  return guideComplete(state) ? endGuide(state) : state;
+}
+
+const GUIDE_FINISHED = "Guide finished";
+
+const endGuide = (state: OverlayState): OverlayState =>
+  ({ ...state, phase: "done", fresh: true, guide: null, guides: [], guideIndex: 0, message: state.message || GUIDE_FINISHED });
+
+/** The guide's own part of the state; settings, voice and the box stay as they are now. */
+function backToGuide(state: OverlayState, before: OverlayState): OverlayState {
+  const { phase, task, request, followUp, fromAgent, steering, instructions, step, steps, guide, guides, guideIndex } = before;
+  const { message, startedAt, elapsedMs, view, focused, turns, shared, taskModel } = before;
+  return {
+    ...state, phase, task, request, followUp, fromAgent, steering, instructions, step, steps, guide, guides, guideIndex,
+    message, startedAt, elapsedMs, view, focused, turns, shared, taskModel,
+  };
+}
+
+function reduceGuide(state: OverlayState, action: GuideAction): OverlayState {
+  switch (action.type) {
+    case "ui/guideNext":
+      return nextGuide(state);
+    case "ui/endGuide":
+      return endGuide(state);
+    case "ui/backToGuide":
+      return backToGuide(state, action.guide);
+    case "ui/afterGuide":
+      return { ...state, ...giveBack(state, action.text) };
+  }
 }
 
 function addGuide(state: OverlayState, mark: GuideMark): OverlayState {
@@ -571,7 +607,7 @@ function addGuide(state: OverlayState, mark: GuideMark): OverlayState {
 }
 
 function finish(state: OverlayState, summary: string): OverlayState {
-  if (state.phase === "guiding") return { ...state, message: summary };
+  if (state.phase === "guiding") return { ...state, message: summary || GUIDE_FINISHED };
   return { ...state, phase: "done", fresh: true, message: summary, detail: "", guide: null, confirm: null };
 }
 
@@ -647,6 +683,8 @@ function reduceKeptChoice(state: OverlayState, action: KeptChoice): OverlayState
 
 type Work = Extract<UiAction, { type: "ui/submit" | "ui/pickUp" | "ui/steer" }>;
 const isWork = (action: Work | KeptChoice): action is Work => ["ui/submit", "ui/pickUp", "ui/steer"].includes(action.type);
+const isGuideAction = (action: UiAction): action is GuideAction =>
+  ["ui/guideNext", "ui/endGuide", "ui/backToGuide", "ui/afterGuide"].includes(action.type);
 
 /** What gives the bar a task, or the task new words. */
 function reduceWork(state: OverlayState, action: Work): OverlayState {
@@ -660,7 +698,7 @@ function reduceWork(state: OverlayState, action: Work): OverlayState {
   }
 }
 
-function reduceUi(state: OverlayState, action: UiAction): OverlayState {
+function reduceUi(state: OverlayState, action: Exclude<UiAction, GuideAction>): OverlayState {
   switch (action.type) {
     case "ui/open":
       return open(state);
@@ -700,8 +738,6 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
       return pictureDrawn(state, action.id, action.type === "ui/pictureShown" ? "shown" : "missing");
     case "ui/partSeen":
       return partSeen(state, action.id, action.part);
-    case "ui/guideNext":
-      return nextGuide(state);
     case "ui/voiceAlertExpired":
       return state.voiceAlert === action.text && action.text !== "" ? { ...state, voiceAlert: "" } : state;
     case "ui/tick":
@@ -874,7 +910,7 @@ function reduceActivity(state: OverlayState, { state: now, text, resumes }: Extr
 
 /** The whole behaviour of the overlay: what it shows after each thing that happens. */
 export function reduce(state: OverlayState, input: OverlayInput): OverlayState {
-  if (isUiAction(input)) return settle(reduceUi(state, input));
+  if (isUiAction(input)) return settle(isGuideAction(input) ? reduceGuide(state, input) : reduceUi(state, input));
   if (input.type === "live_voice") return reduceLiveVoice(state, input);
   if (input.type === "voice_queue") {
     const voiceNext = input.count > 0 && input.text !== "" ? { text: input.text, count: input.count } : null;
