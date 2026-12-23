@@ -29,6 +29,7 @@ import socket
 import time
 from collections import deque
 from dataclasses import dataclass, field
+from itertools import takewhile
 from typing import TYPE_CHECKING, Any, Callable, Mapping
 
 from .live_port import LiveEvent, OnEvent, SetupRefused
@@ -277,8 +278,7 @@ class GeminiLive(TaskRules):
         """One server message. Every reply that began ends with ``turnComplete``, a cut one too (``interrupted`` comes
         first). Of one that had not begun nothing comes (``_skip_replaced``)."""
         content = message.get("serverContent") or {}
-        if not content.get("interrupted") and (message.get("toolCall") or REPLY_CONTENT & content.keys()):
-            await self._skip_replaced()
+        await self._skip_replaced(message, content)
         turn = self.pending[0] if self.pending else None
         if (self._cut_read_out and turn is not None and not turn.started and not turn.words
                 and (content.get("interrupted") or content.get("turnComplete"))):
@@ -333,12 +333,15 @@ class GeminiLive(TaskRules):
         if "goAway" in message:
             await self._emit(LiveEvent("going_away", reason=str((message.get("goAway") or {}).get("timeLeft") or "")))
 
-    async def _skip_replaced(self) -> None:
+    async def _skip_replaced(self, message: Mapping[str, Any], content: Mapping[str, Any]) -> None:
         """A sentence that a newer one replaced before its reply began gets no reply and no end (live, 2026-12-22). The
         server cuts at the newer one's start and says that it hears speech in it only after that: from then on a reply
         is not the older sentence's."""
-        while self.pending and not self.pending[0].started and any(later.voiced for later in list(self.pending)[1:]):
-            replaced = self.pending[0]
+        if content.get("interrupted") or not (message.get("toolCall") or REPLY_CONTENT & content.keys()):
+            return
+        owed = list(self.pending)
+        voiced = max((at for at, sentence in enumerate(owed) if sentence.voiced), default=0)
+        for replaced in takewhile(lambda sentence: not sentence.started, owed[:voiced]):
             await self._pass_on(replaced)  # the words of one that was spoken over wait here, and the user is told them
             await self._end(replaced)
 
