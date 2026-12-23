@@ -119,12 +119,25 @@ async def test_words_that_the_cloud_lost_keep_the_task_paused(local, cloud, kind
         await app.session.close()
 
 
+async def test_a_change_does_not_settle_what_is_lost_of_its_own_sentence():
+    app = await app_with(paused=True)
+    try:
+        app.live._spotter = FakeSpotter("改成发给李四吧")
+        await spoken(app)
+        app.live._unsettled.append(app.live._pending[0])
+        await app.backend.says(LiveEvent("heard", text="改成发给李四吧"), ear("change", "改成发给李四吧"), LiveEvent("turn_done"))
+        await asyncio.sleep(0.02)
+        assert not await goes_on(app)
+    finally:
+        await app.session.close()
+
+
 @pytest.mark.parametrize("here, cloud, more", [
     ("改成八乘七", "改成8乘7", False), ("MAKE IT TWO THOUSAND", "Make it 2,000.", False), ("导出 P D F", "导出PDF", False),
     ("改成两千三百", "改成2300", False), ("改成三百五十", "改成350", False),
     ("禁止继续改成五百", "禁止继续", True), ("CHANGE IT TO TWENTY FIVE", "Change it to", True), ("改成五百", "改成", True),
     ("改成五百", "改成800", True), ("不要继续", "继续", True), ("", "继续", False), ("继续", "", True), ("嗯", "", False),
-    ("把八改成九再发出去", "把8改成9", True),
+    ("把八改成九再发出去", "把8改成9", True), ("把八乘七改成五百吧", "把8乘7改成500", False), ("改成七", "改成9", False),
 ])
 def test_only_words_or_numbers_that_the_cloud_lacks_count_as_more_heard_here(here, cloud, more):
     assert vd.more_said(here, cloud) is more
