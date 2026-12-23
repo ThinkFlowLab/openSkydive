@@ -57,7 +57,8 @@ on Windows.
 
    The pictures go to the ear's provider. With neither box ticked, the ear hears you but sees nothing; Cloud voice
    works either way.
-7. Click **Turn on cloud voice** (Gemini, once set up, turns on by itself the next time you open the bar, with the boxes you ticked). Allow the microphone if asked, and wait a second while the local models load. While a
+7. Click **Turn on cloud voice** (Gemini, once set up, turns on by itself the next time you open the bar, with the boxes you ticked). Allow the microphone if asked, and wait until the bar says
+   **Listening**: a second or two the first time, while the local models load. While a
    model or the key is missing, the panel lists it with a button that gets it, and this button stays off.
 8. Say a task, then talk while it works: change it, pause it ("停", "wait"), go on ("继续"), or stop it ("取消").
    A stop always pauses first; to end the task, say so again while it is paused, or use the panel's button. When
@@ -301,7 +302,7 @@ the spreadsheet” and then “Change it to the second row.” Check the panel f
 Click **Turn off** or close the overlay to stop listening. Private mode disables it.
 
 The same AVAudioEngine captures and plays speech with system echo cancellation enabled. Local dictation
-gives up the microphone while this switch is on. The native process sends 20 ms frames of 16 kHz mono PCM
+gives up the microphone when Cloud voice is on, which the bridge says once the local models are loaded. The native process sends 20 ms frames of 16 kHz mono PCM
 to the bridge. It plays 24 kHz mono replies and discards queued audio on interruption. Audio stays out of
 webviews, MCP and history. The live voice stream has no capture of its own and no stream of the screen. Two
 switches on `set_live_voice`, both off unless the overlay sends them, let one small picture (JPEG, fit to 640x360 for the
@@ -489,6 +490,20 @@ desktop agent still uses its own model and sharing settings.
   does not identify speakers: a louder bystander can still be heard, and on Windows gain control also raises quiet
   speech nearby. Turn off voice approvals in shared spaces to require a click. A late reply to a sentence you spoke
   over, or a transcript cut off by a timeout, cannot allow a step either.
+- **A sentence does not run when the microphone changed hands in it.** Dictation has the microphone first. Cloud voice
+  asks for it once dictation has heard 1.8 seconds of quiet, which is longer than a pause inside a sentence. A sound before
+  Cloud voice is on calls it back, and dictation finishes the sentence. The task that this sentence starts then gets
+  Cloud voice, if it was on its way, to change or stop it aloud. Quiet is judged by loudness against the room: a fan
+  counts as quiet, talk and music do not. After 10 seconds without such quiet, or where dictation cannot tell what it hears,
+  Cloud voice comes on anyway and first waits for the 1.8 seconds itself. It never takes the microphone while dictation has
+  words of a sentence that goes on, however long that is.
+  A sentence that Cloud voice hears before that quiet, or before half a second of it otherwise, may lack its start. It
+  stays on this computer, and so does what follows within 1.5 seconds. The bar says "没听到开头，请再说一遍" (*The start of
+  that was missed: say it again*). Said again, it runs; within 1.5 seconds it may be refused once more. A holding word still pauses. The bar says
+  **Listening** when a sentence would be taken. When Cloud voice ends by itself and dictation takes over, the first
+  sentence waits in the box: press Run if it is all there, or say it again.
+  One gap stays: between the two microphones nobody listens. Words said wholly inside it are lost. Cloud voice asks for
+  1.8 seconds of quiet when the gap was longer than half a second, but it cannot notice a "don't" lost in a shorter one.
 - **Words never meet silence.** With no task running, a sentence the voice model made no call for, or could not
   place, and did not answer aloud, gets "没听清，请再说一遍" (*Didn't catch that request: say it again*) on the bar.
 - **Qwen acts first and says no confirmation.** For anything that operates the computer it calls start_task, steer,
@@ -502,7 +517,8 @@ desktop agent still uses its own model and sharing settings.
   choosing Private mode turns it off: the app's core tells a bridge that runs a task (`private_mode`), which turns
   voice off at once and refuses it until Private mode is left. The overlay's page can neither send `private_mode` nor turn
   voice on in Private mode. Its events never reach remote (MCP) clients. When the overlay closes (nothing of it on
-  screen), it asks voice off: voice never listens unseen. This is decided (2026-12-19), not a stopgap: while the
+  screen), it asks voice off: voice never listens unseen. If the bar's page is loaded again with no
+  task running, the app's core turns voice off and stops dictation. With a task running, voice stays on and the bar shows it. This is decided (2026-12-19), not a stopgap: while the
   overlay is closed there is no microphone and no cloud connection to see or forget about, and nothing is billed.
   To speak again, open the panel: a voice you left on starts by itself unless a task runs.
 - **Cost.** The cap is checked before each sentence and each second of it, against this hour's spend and twice the
