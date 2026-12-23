@@ -55,8 +55,8 @@ export class PanelKeys {
 
   /** Answers a key pressed while the panel has the keyboard. A key that means nothing now reaches the page. */
   press(event: KeyPress & ComposingKey & Pick<KeyboardEvent, "preventDefault">, target: KeyTarget): void {
-    const keys = forInputMethod(event) ? null : keysOf(event);
-    const intent = keys === null ? null : routeKey(keys, this.bindings, target.current);
+    const pressed = forInputMethod(event) ? null : keysOf(event);
+    const intent = pressed === null ? null : routeKey(pressed, this.bindings, this.source.platform, target.current);
     if (intent === null) return;
     event.preventDefault();
     target.handle(intent);

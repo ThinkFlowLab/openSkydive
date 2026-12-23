@@ -736,7 +736,7 @@ class Session:
     async def _begin(self, task: str, request: str, agent: AgentPort, *, pictures: bool = False,
                      save: TextEditSave | None = None) -> None:
         """``pictures``: the overlay that sent the task shows a question's picture (it said so in ``ui``)."""
-        await self._halt()
+        await self._make_way()
         asked_for, self._asked_for, self._last_request = ("" if isinstance(agent, Driver) else self._asked_for), "", ""
         if self.live is not None:
             self.live.forget()  # a reply to words said before this task never acts on it, also if the last one never ran
@@ -808,6 +808,13 @@ class Session:
         if self._hands_off is not None:
             self._hands_off.started()
 
+    async def _make_way(self) -> None:
+        """``_halt`` for the task that begins. A run that ended by itself has told voice so: what is queued waits behind
+        the new task."""
+        if self._worker is not None and self._worker.done():
+            self._worker = None
+        await self._halt()
+
     async def _halt(self) -> None:
         """End the current run, if any, and wait until its agent has let go.
 
@@ -822,6 +829,7 @@ class Session:
     async def _end_at_start(self, say_ended: Callable[[Run], None]) -> None:
         await self._end_run(say_ended)
         self.live.forget()
+        self.live.task_ended(False)
 
     async def _end_run(self, say_ended: Callable[[Run], None]) -> None:
         worker, self._worker = self._worker, None
