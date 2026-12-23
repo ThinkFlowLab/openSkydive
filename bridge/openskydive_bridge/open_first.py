@@ -10,14 +10,16 @@ reading Calculator, which opens it. With the switch on:
 * When that task starts, the bridge lists the closed apps with the running ones, in the same driver call
   (``with_closed``; on Linux and Windows only the closed app of the ear's exact name, with the installed
   ones whose longer name holds it); only the running ones go to the model, as before. The ear's name must be one
-  closed app's name or another name of it, and the request's words must name that app as it is written, and no app of
-  a longer name (``choose_open``): a name the ear made up or translated opens nothing.
+  closed app's name or another name of it, and the request's words must have that name, in any case ("打开
+  calculator": the ear writes the words too), and no app's longer name (``choose_open``): a name the ear made up or
+  translated opens nothing.
 * The bridge then opens and reads it with the code the model would write (reading a closed app opens it), through
   the model's own path (``RealAgent._take_first_look``): code_check, the run's Authorizer (Private mode, app sharing,
   the gate), pause and stop. The model gets it as its first call with a note saying openSkydive made it.
 * When the ear said that opening is the whole request and the open succeeded, the task ends there with no model call.
 
-A running app is read as before (first_look.py), never opened again. Typed tasks get no hint and open nothing.
+A running app is read as before (first_look.py), never opened again; the one the ear names is read when the words have
+its name in another case too (``running_named``). Typed tasks get no hint and open nothing.
 """
 
 from __future__ import annotations
@@ -206,6 +208,24 @@ def _resolve(said: str, apps) -> str | None:
     return exact.pop() if len(exact) == 1 else None
 
 
+def _names_a_longer(request: str, app: str, names, apps) -> bool:
+    """Whether the words have, in any case, another app's name that holds one of this app's names and more."""
+    others = [n for name, _, rest in apps if name != app for n in (name, *rest)]
+    return any(_names(request, n, any_case=True) for n in others
+               if any(m.lower() in n.lower() and m.lower() != n.lower() for m in names))
+
+
+def running_named(said: str, request: str, running, closed) -> str | None:
+    """The running app with a window that the ear names, when it is the only app of that name and the words have the
+    name in any case; or None. Read, never opened."""
+    apps = [(name, windows, tuple(rest[0]) if rest else ()) for name, windows, *rest in [*running, *closed]]
+    app = _resolve(said or "", apps)
+    names = next(((name, *others) for name, windows, others in apps if name == app and windows > 0), ())
+    if any(n.strip().lower().startswith(OWN_APP) for n in names) or _names_a_longer(request, app, names, apps):
+        return None
+    return app if any(_names(request, n, any_case=True) for n in names) else None
+
+
 def choose_open(said: str, request: str, running, closed) -> str | None:
     """The closed app to open, as the listing names it, or None."""
     return open_or_why(said, request, running, closed)[0]
@@ -226,10 +246,8 @@ def open_or_why(said: str, request: str, running, closed) -> tuple[str | None, s
         return None, "running"  # a running app has one of its names: it may be that app, and is read, not opened again
     if any(n.strip().lower().startswith(OWN_APP) for n in names):
         return None, "own_app"
-    if not any(_names(request, n) for n in names):
+    if not any(_names(request, n, any_case=True) for n in names):
         return None, "not_in_words"  # the words do not name it: a name the ear made up or translated opens nothing
-    longer = [n for name, _, rest in apps if name != app for n in (name, *rest)
-              if any(m.lower() in n.lower() and m.lower() != n.lower() for m in names) and _names(request, n)]
-    if longer:
+    if _names_a_longer(request, app, names, apps):
         return None, "longer_name"  # the words name another app whose name holds this one's (科学计算器, not 计算器)
     return app, "chosen"

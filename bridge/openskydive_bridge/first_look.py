@@ -48,12 +48,13 @@ _SENTENCE_START = re.compile(r"(?:^|[.!?。！？:：]\s*|\n\s*(?:[-*•]\s+)?)[
 _GOES_ON = re.compile(r"\s+(?:[a-z0-9]|I\b)")  # "Signal me when …", "Things I need …", "Pages 3-5 …": a word
 
 
-def _names(request: str, name: str) -> bool:
+def _names(request: str, name: str, any_case: bool = False) -> bool:
     """Whether the request has the name as it is written (case too: "notes" is a word, "Notes" the app), with no
     Latin letter or digit right next to it. A Latin name that starts a sentence counts only when the sentence does not
     go on with a lower-case word: "Numbers in column B look wrong" is about numbers, "Numbers: add a row" names the
-    app."""
-    for found in re.finditer(rf"(?<![A-Za-z0-9]){re.escape(name)}(?![A-Za-z0-9])", request):
+    app. ``any_case`` is for a name the ear says is an app to use (open_first.py): the case then tells nothing."""
+    for found in re.finditer(rf"(?<![A-Za-z0-9]){re.escape(name)}(?![A-Za-z0-9])", request,
+                             re.IGNORECASE if any_case else 0):
         latin = name[:1].isascii() and name[:1].isalpha()
         if latin and _SENTENCE_START.search(request[:found.start()]) and _GOES_ON.match(request, found.end()):
             continue

@@ -10,7 +10,8 @@ import pytest
 from openskydive_bridge import live_port
 from openskydive_bridge.first_look import look_code
 from openskydive_bridge.open_first import (CLOSED_MARK, ONLY_OPEN, OPEN_APP, OPENED_NOTE, SWITCH, Hints, choose_open,
-                                           enabled, only_answer, open_or_why, split_listing, with_open_fields)
+                                           enabled, only_answer, open_or_why, running_named, split_listing,
+                                           with_open_fields)
 from openskydive_bridge.preamble import with_preamble
 from openskydive_bridge.restart import with_apps
 
@@ -97,7 +98,7 @@ def test_the_app_the_ear_names_is_opened_only_when_closed_named_in_the_words_and
     running = [("Notes", 1, ()), ("Terminal", 1, ())]
     _, closed = split_listing(f"x\n{CLOSED_MARK}\n{CLOSED}")
     assert choose_open("计算器", "打开计算器，算 12*7", running, closed) == "计算器"
-    assert choose_open("Calculator", "open calculator", running, closed) is None  # the words must name it as written
+    assert choose_open("Calculator", "open calculator", running, closed) == "计算器"  # nor the words': the ear writes them
     assert choose_open("Calculator", "Calculatorを開いて", running, closed) == "计算器"  # by another of its names
     assert choose_open("calculator", "open Calculator", running, closed) == "计算器"  # the ear's case does not matter
     assert choose_open("科学计算器", "打开科学计算器", running, closed) == "科学计算器"  # the longer name it says
@@ -668,3 +669,46 @@ def test_an_open_that_is_not_made_has_its_reason():
                                ("计算器", "算一下", "not_in_words"), ("计算器", "打开科学计算器", "longer_name"),
                                ("openSkydive", "open openSkydive", "own_app"), ("计算器", "打开计算器", "chosen")):
         assert open_or_why(said, request, running, closed)[1] == why
+
+
+def test_the_words_may_have_the_name_in_another_case_only_for_the_one_app_the_ear_names():
+    """The ear wrote "打开 calculator" for "Calculator" 4 times of 4 (Linux, 12-23)."""
+    closed = [("Calculator", 0, ()), ("Notes", 0, ())]
+    assert open_or_why("Calculator", "打开 calculator 算一下 12 乘以 7。", [], closed) == ("Calculator", "chosen")
+    # The ear names no app to open: "notes" is a word, closed or running.
+    assert open_or_why("", "把 notes 发给他", [], closed) == (None, "unknown")
+    assert running_named("", "把 notes 发给他", [("Notes", 1, ())], []) is None
+    # Two apps whose names differ in case only: the name does not say which.
+    twins = [("Notes", 0, ()), ("notes", 0, ())]
+    assert open_or_why("notes", "open notes", [], twins) == (None, "unknown")
+    assert running_named("notes", "open notes", [("Notes", 1, ())], twins[1:]) is None
+    # The name is the start of another app's, which is the one the words name, in any case.
+    chrome, testing = ("Google Chrome", 0, ()), ("Google Chrome for Testing", 0, ())
+    words = "open google chrome for testing"
+    assert open_or_why("Google Chrome", words, [], [chrome, testing]) == (None, "longer_name")
+    assert running_named("Google Chrome", words, [("Google Chrome", 1, ())], [testing]) is None
+    assert open_or_why("Google Chrome", "open google chrome", [], [chrome, testing]) == ("Google Chrome", "chosen")
+    # A name inside a longer word, or one the words do not have, is still none.
+    assert open_or_why("Notes", "open keynotes", [], closed) == (None, "not_in_words")
+    assert open_or_why("Notes", "open the calculator", [], closed) == (None, "not_in_words")
+
+
+def test_a_running_app_the_ear_names_is_read_when_it_has_a_window():
+    running = [("gnome-calculator", 1, ("Calculator",)), ("Mail", 0, ()), ("openSkydive", 1, ())]
+    assert running_named("Calculator", "用 calculator 算 12*7", running, []) == "gnome-calculator"
+    assert running_named("Calculator", "算 12*7", running, []) is None  # the words do not name it
+    assert running_named("Mail", "open mail", running, []) is None  # no window to read
+    assert running_named("openSkydive", "open openskydive", running, []) is None  # never itself
+
+
+async def test_a_running_app_named_in_another_case_is_read_only_when_the_ear_names_it():
+    driver = {"running": "'Calculator' 1 window(s)\n'Notes' 1 window(s)", "closed": ""}
+    for ear, words, read in (("Calculator", "打开 calculator 算 12*7", "Calculator"), (None, "把 notes 发给他", None),
+                             ("Calculator", "把 Notes 里的数用 calculator 算一下", "Notes")):  # as written comes first
+        toolkit, asked, hints = Toolkit(**driver), [], Hints()
+        if ear:
+            hints.remember(words, ear, True)
+        sent = []
+        agent = agent_with(toolkit, sent, hints=hints)
+        await agent.run(act(words), "c", lambda kind, data: None, authorizing(asked, words=words))
+        assert asked == ([(f"Read {read}", look_code(read))] if read else []) and sent  # read, not opened

@@ -165,7 +165,7 @@ Every change to cloud voice is checked against this rule.
   words.
 - **A spoken request in Act mode may open the app it names before the agent's first model call.** The ear's
   `intent` for a request can also name an app to open and say whether opening it is the whole request. The bridge
-  opens it only when your words name that app by its whole name and it is closed; then it opens and reads it through the same checks as the agent's own calls
+  opens it only when your words have that app's whole name (in upper or lower case) and it is closed; then it opens and reads it through the same checks as the agent's own calls
   (asking first, pause and stop, Private mode, which refuses any app but the shared one). "Open Calculator" alone then
   ends with "Opened Calculator." and no model call; a follow-up is told what was done. With no app named, a name two
   apps share, or an app already running, the task goes to the agent as before.
@@ -176,7 +176,8 @@ Every change to cloud voice is checked against this rule.
   cannot be told. On Windows by its exact name among the installed apps, when no process has its file,
   folder or package. An app with no window whose launcher starts a program of another name elsewhere can be missed, and
   is then opened again. The same lookup gives an app that Windows lists by its program (win32calc) the name of its
-  launch entry (Calculator), when the program is surely that entry's, so that the running app is read. Linux and Windows
+  launch entry (Calculator), when the program is surely that entry's, so that the running app is read. A running app
+  whose name your words have only in another case ("open calculator") is read when the ear names it, and only then. Linux and Windows
   need the driver patch 0011; without it the ear is not asked for an app. The run log's `first_look` line says what was
   chosen or why nothing was, in counts and fixed words, without names. Set
   `OPENSKYDIVE_OPEN_FIRST=0` where the bridge starts to turn it off.
