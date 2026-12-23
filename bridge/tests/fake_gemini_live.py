@@ -64,6 +64,7 @@ Script = Callable[[Turn], list[Step]]
 class FakeGemini:
     def __init__(self, script: Script, blocking: bool = False, words_delay: float = 0.0) -> None:
         self.script, self.blocking, self.words_delay = script, blocking, words_delay
+        self.at_words = False
         self.transcribe: Callable[[str], str] = lambda words: words  # "": no transcript comes
         self.url = ""
         self.usage: dict = USAGE
@@ -110,6 +111,7 @@ class Session:
         self.reading = asyncio.Event()  # cleared: what the client sends is still on its way
         self.reading.set()
         self._activity: Turn | None = None
+        self._told: Turn | None = None
         self._found_speech = False
         self._calls: dict[str, Call] = {}
         self._repeat: list[Step] = []  # calls cut off by speech: the model makes them again
@@ -168,7 +170,8 @@ class Session:
             self.fake.wrong.append(f"{list(what)} outside an activity")
         elif "activityEnd" in what:
             turn, self._activity = self._activity, None
-            await self._ended(turn)
+            if turn is not self._told:
+                await self._ended(turn)
         elif "audio" in what:
             self._activity.audio += base64.b64decode(what["audio"]["data"])
             if self._activity.heard and not self._found_speech:
@@ -177,6 +180,9 @@ class Session:
         elif "text" in what:
             self._activity.texts.append(what["text"])
             self._activity.order.append("text")
+            if self.fake.at_words and not self._activity.heard:
+                self._told = self._activity
+                await self._ended(self._told)
         elif "video" in what:
             self._activity.pictures.append(what["video"])
             self._activity.order.append("picture")

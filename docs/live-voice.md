@@ -266,8 +266,10 @@ answers without a gap can still confuse playback.
 3. **Choose the desktop task model** in **Settings → Models**, as in the [quick start](../README.md#run-your-first-desktop-task).
    It is separate from the ear: the ear hears you, and the desktop task model does the work. Under
    **How tasks run**, **Cloud model** (the default; **Your model** for a local or custom server) uses the model you
-   entered. **Streaming** (experimental) uses one Gemini Live session to hear you and to act: it is faster, but it may
-   get steps wrong, or say that a step is done when it is not. On Windows, setup offers it too. It is not available on Linux yet. It needs a Gemini API key, and shares one session with your voice only when the ear is **Gemini**.
+   entered. **Streaming** (experimental) uses one Gemini Live session to hear you and to act. It may
+   get steps wrong, or say that a step is done when it is not. Each step that sends a picture waits until the server has it
+   and 1.2 seconds more: Gemini answers from the pictures it has taken in by then, and without the wait it saw the screen as
+   it was one step earlier. On Windows, setup offers it too. It is not available on Linux yet. It needs a Gemini API key, and shares one session with your voice only when the ear is **Gemini**.
    [Agent architecture](architecture.md) compares the two.
    **Qwen Omni (realtime)**, under **Another realtime model**, needs the DashScope variables above. A change applies
    from the next task, and turns Cloud voice off: turn it on again in the panel, or close and open the bar.

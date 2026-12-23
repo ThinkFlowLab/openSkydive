@@ -1117,11 +1117,23 @@ async def test_a_task_closed_while_the_picture_is_taken_in_leaves_no_activity_op
         await ear.side.close()
 
 
+def once_more(turn):
+    if not turn.text.startswith(MARK):
+        return [Say("ok")]
+    return [Say("after")] if one_session.AGAIN in turn.text else [asyncio.Event()]
+
+
+def the_voice_and_the_brain_each_got_theirs(server, ear, reply, words):
+    assert ear.heard == [words] and ear.kinds().count("turn_done") == 1
+    assert reply.text == "after" and not reply.calls and not server.wrong
+    assert [t.heard for t in server.last.turns] == ["", words, ""]
+
+
 async def test_a_person_who_speaks_is_not_kept_waiting_by_a_picture(monkeypatch):
     monkeypatch.setattr(one_session, "PICTURE_SEEN_S", 1.2)
-    async with gemini(Model([Say("a")], [Say("b")], [Say("c")])) as server:
+    async with gemini(once_more) as server:
         session = session_on(server)
-        ear, brain = await Ear(session).open(), await hands_on(session)
+        ear, brain = await Ear(session, lambda: True).open(), await hands_on(session)
         await brain.picture("/9j/AAAA")
         await brain.text("What now?")
         asked = asyncio.create_task(brain.reply(5))
@@ -1129,35 +1141,36 @@ async def test_a_person_who_speaks_is_not_kept_waiting_by_a_picture(monkeypatch)
         began = asyncio.get_running_loop().time()
         await ear.say(FIRST)
         assert asyncio.get_running_loop().time() - began < 0.5
-        await asked
-        assert not server.wrong
+        the_voice_and_the_brain_each_got_theirs(server, ear, await asked, FIRST)
 
 
 async def test_no_sound_is_lost_while_a_picture_is_taken_in(monkeypatch):
     monkeypatch.setattr(one_session, "PICTURE_SEEN_S", 1.2)
-    async with gemini(Model([Say("a")], [Say("b")], [Say("c")])) as server:
+    async with gemini(once_more) as server:
         session = session_on(server)
-        ear, brain = await Ear(session).open(), await hands_on(session)
+        ear, brain = await Ear(session, lambda: True).open(), await hands_on(session)
         await brain.picture("/9j/AAAA")
         await brain.text("What now?")
         asked = asyncio.create_task(brain.reply(5))
         frames: asyncio.Queue = asyncio.Queue(maxsize=50)
+        pieces = [speech(f"{n:02d} ") + b"\0" * 634 for n in range(70)]
 
         async def pump():
-            await frames.get()
             await ear.side.speech_start()
             while (piece := await frames.get()) is not None:
                 await ear.side.audio(piece)
 
+        await asyncio.sleep(0.05)
         pumping = asyncio.create_task(pump())
-        for at in range(70):
-            frames.put_nowait(speech(" go") if at == 1 else b"\0" * 640)
+        for piece in pieces:
+            frames.put_nowait(piece)
             await asyncio.sleep(0.02)
         await frames.put(None)
         await pumping
         await ear.side.speech_end()
-        await asked
-        assert not server.wrong
+        reply = await asked
+        assert next(t.audio for t in server.last.turns if t.heard) == b"".join(pieces)
+        the_voice_and_the_brain_each_got_theirs(server, ear, reply, "".join(f"{n:02d} " for n in range(70)))
 
 
 async def _gap(monkeypatch, brain, link, during=None):
@@ -1179,14 +1192,15 @@ async def _gap(monkeypatch, brain, link, during=None):
 
 async def test_who_speaks_while_the_pictures_are_still_being_sent_is_not_kept_waiting(monkeypatch):
     monkeypatch.setattr(one_session, "PICTURE_SEEN_S", 1.0)
-    async with gemini(Model([Say("a")], [Say("b")], [Say("c")])) as server:
+    async with gemini(once_more) as server:
         session = session_on(server)
-        ear, brain = await Ear(session).open(), await hands_on(session)
+        ear, brain = await Ear(session, lambda: True).open(), await hands_on(session)
         at, asked = await _gap(monkeypatch, brain, session.link, during=lambda: asyncio.sleep(0.1))
         await asyncio.sleep(0.05)
         await ear.say(FIRST)
-        await asked
-        assert at["text"] - at["video"] < 0.5 and not server.wrong
+        await until(lambda: "text" in at)
+        assert at["text"] - at["video"] < 0.5
+        the_voice_and_the_brain_each_got_theirs(server, ear, await asked, FIRST)
 
 
 async def test_the_wait_counts_from_when_the_server_has_the_picture(monkeypatch):
@@ -1240,3 +1254,25 @@ async def test_nothing_else_is_written_between_a_picture_and_its_words(monkeypat
         await ear.side.keep_alive()
         assert "video" in at and "text" not in at and written == []
         await asked
+
+
+async def test_a_server_that_answers_at_the_words_has_the_picture_by_then(monkeypatch):
+    monkeypatch.setattr(one_session, "PICTURE_SEEN_S", 0.2)
+    seen = []
+    model = Model([Say("one")], [Say("two")])
+
+    def answer(turn):
+        seen.append((list(turn.order), [p["data"] for p in turn.pictures]))
+        return model(turn)
+
+    async with gemini(answer) as server:
+        server.at_words = True
+        brain = await hands_on(session_on(server))
+        for picture, said in (("/9j/AAAA", "one"), ("/9j/BBBB", "two")):
+            await brain.picture(picture)
+            await brain.text("What now?")
+            assert (await brain.reply(3)).text == said
+        await settle()
+        assert seen == [(["picture", "text"], ["/9j/AAAA"]), (["picture", "text"], ["/9j/BBBB"])]
+        assert len(server.last.turns) == 2 and not server.wrong
+        await brain.close()

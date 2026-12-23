@@ -60,7 +60,8 @@ computer.
 
 **Cons**
 
-- It was slower on five of seven tasks. A typical model call took 0.85 s, against 0.53 s.
+- It was slower on five of seven tasks, in runs before End-to-end began to wait after each picture (see below). A typical
+  model call took 0.85 s, against 0.53 s.
 - A spoken number that you correct can be refused. For "1231, no, 1232" the voice model quoted only a part of the sentence,
   and the bridge's number check refused all three runs.
   [#341](https://github.com/ThinkFlowLab/openSkydive/pull/341) accepts more of these quotes. An early version of it got two
@@ -97,8 +98,8 @@ own connection.
 **Pros**
 
 - It was faster on five of seven tasks. The mail task took 3.1 s against 4.8 s, and the form 3.1 s against 9.8 s
-  (medians of the correct runs). The app adds a 0.5 s wait after each action that these runs did not have, so we expect a
-  smaller lead there.
+  (medians of the correct runs). These runs had neither of the app's waits: 0.5 s after each action, and 1.2 s after
+  each picture (see Cons). We have not measured the two against each other with both waits, so this lead may be gone.
 - One key and one provider cover the voice and the actions.
 - The model sees a new screenshot after every action, or after a group of actions that it sends together.
 
@@ -106,6 +107,8 @@ own connection.
 
 - It can say that a task is done when it is not. It did so in three of its four wrong runs. Cascaded did so in one of
   its four.
+- Each step that sends a picture waits until the server has it and 1.2 s more. Gemini Live answers from the pictures it has
+  taken in by then: without the wait it chose each action from the screen as it was one step earlier.
 - It runs only on Gemini Live. It is not available on Linux and is off in Private mode.
 - A reply is billed for the whole conversation so far: about $0.018 at 24,000 text tokens and $0.075 at 100,000. The
   bridge shortens the conversation past 110,000 tokens, and actions stop at $3 until the agent restarts.
@@ -126,8 +129,8 @@ End-to-end saves its time in the model calls. The likely reason for its longer r
 comes with its results.
 
 These runs started a task before the sentence was over (early start), which the app no longer does. The end-to-end runs also left out the 0.5 s
-that the app waits after each action. We expect the app to be slower than these runs, with a smaller lead for
-end-to-end. Every run, the models and the other limits are in
+that the app waits after each action, and the wait of 1.2 s after each picture, which came later. We expect the app to be
+slower than these runs, with a smaller lead for end-to-end or none. Every run, the models and the other limits are in
 [Benchmarks](benchmarks.md#spoken-round-22-december-2026).
 
 ## Option F: everything on the Mac (research)
