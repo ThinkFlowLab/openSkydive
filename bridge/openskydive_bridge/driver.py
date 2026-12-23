@@ -7,7 +7,7 @@ from typing import Any, Callable, Mapping, Protocol
 
 from .agent_port import Authorize, OnEvent
 from .code_check import KNOWN, check
-from .code_loop import Cut, Worker, kept_may_send, limited, reset_when_held, share_kept_names
+from .code_loop import Cut, Worker, begin_run, kept_may_send, limited, reset_when_held
 from .protocol import Outcome, StepAnswer
 
 TOOL = "computer_use"
@@ -75,7 +75,7 @@ class Driver:
 
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
         self.driving.worker.set_reset(getattr(self.driving.desktop, "reset", None))
-        share_kept_names(authorize, self.driving.worker)
+        begin_run(authorize, self.driving.worker)
         # Code a step left running (a thread, another program) ends at a pause or a stop between steps too.
         watching = asyncio.ensure_future(reset_when_held(authorize, self.driving.worker))
         try:
