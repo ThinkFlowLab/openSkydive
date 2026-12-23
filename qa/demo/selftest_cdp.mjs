@@ -57,7 +57,7 @@ test("a copy that never becomes the page's own is returned as it is", async () =
 });
 
 // The form page on its real server, whose answers to /state are held back by `late` seconds.
-async function formPage(t, late) {
+async function formPage(t, late, query = "") {
   const code = `
 import sys, time
 from form_page import DryPage
@@ -80,7 +80,7 @@ sys.stdin.read()
     server.once("exit", (c) => fail(new Error("the form page's server exited " + c)));
   });
   process.env.DEMO_CHROME = REAL;
-  const page = await (await import("./cdp.mjs?form")).openPage(url);
+  const page = await (await import("./cdp.mjs?form")).openPage(url + query);
   t.after(() => page.close());
   return page;
 }
@@ -118,3 +118,18 @@ for (const late of [0, 0.3]) {
     assert.deepEqual(run.server, { name: "Ada", fruit: "Banana", starred: true, submitted: true });
   });
 }
+
+// The variant late_reads.py counts on: the result comes the given time later, not before it and not by a poll.
+test("the form page with ?late=400 shows an operation 400 ms after it", { timeout: 80_000 }, async (t) => {
+  const page = await formPage(t, 0, "?late=400");
+  const run = JSON.parse(await page.eval(`(async () => {
+    const status = document.getElementById("status"), before = status.textContent, began = performance.now();
+    document.querySelector("[data-fruit=Banana]").click();
+    const now = status.textContent;
+    while (status.textContent === before && performance.now() - began < 5000) await new Promise((r) => setTimeout(r, 5));
+    return JSON.stringify({before, now, then: status.textContent, ms: performance.now() - began});
+  })()`));
+  assert.equal(run.now, run.before);
+  assert.equal(run.then, "name: -   fruit: Banana   starred: no   submitted: no");
+  assert.ok(run.ms >= 395, `shown after ${run.ms} ms`);
+});

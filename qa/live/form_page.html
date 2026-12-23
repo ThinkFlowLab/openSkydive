@@ -42,11 +42,16 @@
 // State lives on the local server (form_page.py), which the suite reads to judge the run;
 // the page polls it. Real clicks on the page post the same operations, and the page shows each one at once, as an
 // app does: an agent reads right after it acts, and a page that waits for its next poll shows it the state before.
+// ?late=200 holds each result back by 200 ms, as a slow app would. qa/demo/late_reads.py counts the reads that come
+// too early on it. The tasks and the recorded demo open the page without it.
+const LATE = Number(new URLSearchParams(location.search).get("late")) || 0;
 let state = {}, posted = 0, answered = 0;
 const post = async (op) => {
   posted++;
+  const sent = fetch("/act", {method: "POST", body: JSON.stringify(op)}).catch(() => {});
+  if (LATE) await new Promise(r => setTimeout(r, LATE));
   show(applied(state, op));
-  try { await fetch("/act", {method: "POST", body: JSON.stringify(op)}); } catch (e) {}
+  await sent;
   answered++;
 };
 // What DryPage.apply (form_page.py) makes of the state; the poll puts right what differs.
