@@ -61,7 +61,7 @@ from .plan_steps import app_handle
 from .point_check import check_code, new_mark, parse
 from .screen_text import Recognizer, filled
 from .same_control import Control, buttons_corner, control, differs, quoted, seen, touches
-from .frame_source import FrameSource, Refused, missing
+from .frame_source import FrameSource, Refused, close_source, missing, open_source
 from . import shell_ui
 from .region_guard import grid, outside
 from .watch_area import (COVER_SEND_MAX, FIRST_FRAME_WAIT, GRACE, OPEN_AGAIN, AreaClicker, _no_paths, _pasted, _tries,
@@ -424,7 +424,7 @@ class WatchAndClick:
             return await self._agreed(app, target, x, y, view, window, asked, allowed, seconds, most, record, source)
         finally:
             if source is not None:
-                _close(source)
+                close_source(source)
 
     async def _agreed(self, app, target, x, y, view, window, asked, allowed, seconds, most, record,
                       source) -> Clicked:
@@ -572,7 +572,7 @@ class WatchAndClick:
         why = ""
         for attempt in range(2):
             try:
-                opened = await self._run(self._frames, view.frame.caption, window[1], part, area)
+                opened = await open_source(self._run, self._frames, view.frame.caption, window[1], part, area)
             except Exception as error:  # noqa: BLE001 - no source: it does not run
                 opened = f"the frame source could not open ({type(error).__name__})"
             if isinstance(opened, Refused):
@@ -581,17 +581,26 @@ class WatchAndClick:
             if isinstance(opened, str):
                 why = opened
             else:
-                try:
-                    shot = await self._run(opened.next, -1, FIRST_FRAME_WAIT)
-                    why = ("no frame came" if shot is None else shot if isinstance(shot, str)
-                           else outside(reference, grid(_pasted(backdrop, shot.image), view.content), area) or "")
-                except Exception as error:  # noqa: BLE001 - a source that fails is not used
-                    why = f"it failed ({type(error).__name__})"
+                why = await self._first_frame(opened, reference, backdrop, view.content, area)
                 if not why:
                     record["frames"] = "cover check"
                     return opened
-                _close(opened)
             record["frames_first" if attempt == 0 else "frames"] = why
+        return why
+
+    async def _first_frame(self, opened: FrameSource, reference, backdrop, content, area) -> str:
+        """Why the source's first frame does not agree with the driver's picture, or "". A source that is not used is
+        closed, whatever happened (a stop while the frame is awaited included)."""
+        why = "it was not checked"
+        try:
+            shot = await self._run(opened.next, -1, FIRST_FRAME_WAIT)
+            why = ("no frame came" if shot is None else shot if isinstance(shot, str)
+                   else outside(reference, grid(_pasted(backdrop, shot.image), content), area) or "")
+        except Exception as error:  # noqa: BLE001 - a source that fails is not used
+            why = f"it failed ({type(error).__name__})"
+        finally:
+            if why:
+                close_source(opened)
         return why
 
     async def _cover_ok(self, source: FrameSource, cycle: dict) -> tuple[str, str] | None:
@@ -711,13 +720,6 @@ _WHY = {
 
 OWN_OVER = ("if that is openSkydive's own bar or question, move it off the control; if it is the mascot, ask the person to "
             "turn it off in Settings, Appearance; or use the area mode (region), where they step aside")
-
-
-def _close(source: FrameSource) -> None:
-    try:
-        source.close()
-    except Exception:  # noqa: BLE001 - the helper ends with its own exit
-        pass
 
 
 def _given_limit(arguments: object, ended: str) -> str | None:
