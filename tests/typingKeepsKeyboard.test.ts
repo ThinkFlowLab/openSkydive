@@ -290,6 +290,20 @@ describe("the keyboard goes back", () => {
   });
 });
 
+it.each(["pill", "panel"] as const)("a follow-up tried again on the %s gives the keyboard back, also with words in the box", (view) => {
+  overlay(view);
+  watching();
+  say({ type: "done", task: "t1", summary: "Found it", steps: 1 });
+  controller.handle({ type: "submit", text: "now delete it" });
+  controller.handle({ type: "open" });
+  type("and the copy");
+  say({ type: "failed", task: "t1", reason: "Timed out", detail: "" });
+  expect(moves(() => controller.handle({ type: "retry" })).at(-1)).toBe("return_focus");
+  expect(sent.at(-1)).toMatchObject({ type: "follow_up", task: "t1", text: "now delete it" });
+  expect(moves(() => controller.handle({ type: "open" }))).toEqual(["take_focus"]);
+  expect(box().value).toBe("and the copy");
+});
+
 it("another agent's task leaves the keyboard to the app the person is in, also with words in the box", () => {
   overlay("panel");
   controller.handle({ type: "open" });
