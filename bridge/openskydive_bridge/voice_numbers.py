@@ -11,13 +11,14 @@ _ONES = "0-9零〇一幺二两三四五六七八九"
 _ANY_DIGIT = _ONES + "十百千万"
 # A hyphen right after a number joins the two or subtracts ("99-42", "3-5", "2026-12-23", "138-0013"): it is no sign.
 # After anything else, a space too, it is one ("改成-500", "5 -3", "5+-3").
-_NUMBER = re.compile(rf"(?:负|(?<![{_ANY_DIGIT}])-)?(?:[0-9]{{1,3}}(?:,[0-9]{{3}})+|[{_ANY_DIGIT}]+)(?:[.点][{_ONES}]+)?")
+_NUMBER = re.compile(rf"(?:负|(?<![{_ANY_DIGIT}])-)?(?:[0-9]{{1,3}}(?:,[0-9]{{3}})+|[{_ANY_DIGIT}]+)"
+                     rf"(?:[.点][{_ONES}]+)?")
 # "零下五度" is -5. In "归零下一步" the 一 stands alone with no degrees after it: no temperature.
 _BELOW_ZERO = re.compile(rf"零下(?=(?!一)[{_ANY_DIGIT}]|一[{_ANY_DIGIT}.点度°摄华])")
 # All that a hyphen between two numbers may stand for in the other hearing, after a unit or not: a minus, a "to", the
 # parts of a date, a dash or a pause. Any other words between them ("加", "块再加", "改成") are a difference.
-_AS_HYPHEN = re.compile(r"\s*(?:元|块钱?|美元|欧元|人民币|度|dollars?|degrees?)?\s*"
-                        r"(?:再?减[去掉]?|到|至|年|月|杠|[-−–~]|minus|to|through|dash)?\s*")
+_AS_HYPHEN = re.compile(r" ?(?:元|块钱?|美元|欧元|人民币|度|dollars?|degrees?)? ?"
+                        r"(?:再?减[去掉]?|到|至|年|月|杠|[-−–~]|minus|to|through|dash)? ?")
 _ONE_MINUS = str.maketrans("負−", "负-")
 _LARGE_EN = re.compile(r"\b(?:hundred|thousand|million|billion)\b")  # a recognizer may write a number out
 _DIGITS = str.maketrans("零〇一幺二两三四五六七八九点负", "0011223456789.-")
@@ -67,8 +68,8 @@ def _values(text: str) -> list[_Value]:
             whole = raw.lstrip("-").partition(".")[0]
             if len(whole) <= 16 and not whole.isdigit():  # keep unit parsing bounded
                 raw = raw.replace(whole, str(_whole(whole)), 1)
-        values.append(_Value(kind, raw, between == "-", bool(values) and _AS_HYPHEN.fullmatch(between) is not None,
-                             match[0].startswith("负")))
+        as_hyphen = bool(values) and _AS_HYPHEN.fullmatch(" ".join(between.split())) is not None
+        values.append(_Value(kind, raw, between == "-", as_hyphen, match[0].startswith("负")))
     return values
 
 
@@ -271,7 +272,9 @@ def find_quote_conflict(quote: str, transcript: str) -> Conflict | None:
         return Conflict("count", len(whole), (len(said), len(whole)))
     # A quote may begin at any number, so report the place where most of it agrees.
     found = [_first_conflict(said, whole[i:i + len(said)]) for i in range(len(whole) - len(said) + 1)]
-    return None if None in found else max(found, key=lambda conflict: conflict.at)._replace(counts=(len(said), len(whole)))
+    if None in found:
+        return None
+    return max(found, key=lambda conflict: conflict.at)._replace(counts=(len(said), len(whole)))
 
 
 def quote_differs(quote: str, transcript: str) -> bool:

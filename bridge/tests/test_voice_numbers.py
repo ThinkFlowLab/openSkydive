@@ -2,8 +2,14 @@
 
 import pytest
 
-from openskydive_bridge.voice_numbers import (find_conflict, find_quote_conflict, heard_once, numbers_conflict,
-                                               quote_differs, read_back)
+from openskydive_bridge.voice_numbers import (
+    find_conflict,
+    find_quote_conflict,
+    heard_once,
+    numbers_conflict,
+    quote_differs,
+    read_back,
+)
 
 
 @pytest.mark.parametrize("texts", [
@@ -95,7 +101,8 @@ def test_a_real_difference_still_conflicts(texts):
 
 @pytest.mark.parametrize(("quote", "transcript"), [
     ("99减42", HEARD_THERE), ("99-42", HEARD_THERE.replace("-", "减")), ("99 - 42", HEARD_THERE),
-    ("算一下，12乘以7", "算一下12乘以7"), ("算一下12乘以7", "算一下，12乘以7"), ("帮我算一下：99-42", "帮我算一下99减42"),
+    ("算一下，12乘以7", "算一下12乘以7"), ("算一下12乘以7", "算一下，12乘以7"),
+    ("帮我算一下：99-42", "帮我算一下99减42"),
     ("设为零下五", "设为零下五度"), ("归零下一步", "归0，下一步")])
 def test_a_quote_may_write_a_minus_or_a_comma_another_way(quote, transcript):
     assert not quote_differs(quote, transcript)
