@@ -253,6 +253,8 @@ async def test_a_yes_whose_whole_transcript_has_come_counts_before_the_reply():
     await speak_without_a_reply(app)
     await app.backend.says(LiveEvent("heard", text="yes"))
     assert [e.fields["text"] for e in app.of("voice_request")] == [PAY]
+    await app.backend.says(ear("request", "yes"), LiveEvent("turn_done"))  # the reply to it asks for nothing more
+    assert [e.fields["text"] for e in app.of("voice_request")] == [PAY] and not app.of("voice_queue")
     await app.session.close()
 
 
