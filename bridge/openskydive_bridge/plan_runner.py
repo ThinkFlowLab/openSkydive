@@ -103,10 +103,6 @@ POLL = 0.15
 # After a yes that took longer than this (a question was open), a step's element is read again before it runs.
 RECHECK_AFTER = 0.2
 SHOWN_TREE = 8000  # characters of the tree given back with a plan that did not finish
-# Whether the element a step pressed is read alone again before the next step (_pressed_still). Whether that read is
-# cheap on a large web page on Windows is being measured (12-23); if it is not, it is turned off there, and the look at
-# the plan's end, which is never off, still finds such a press.
-LOOK_BEFORE_NEXT = True
 
 
 @dataclass(frozen=True)
@@ -638,7 +634,7 @@ class PlanRun:
         """Before a step: the element the step before it pressed, read alone, is still the one confirmed before
         that press. Changed, and not as that step said it would, no later step runs: the press may have landed on
         the element as it is now. Words not read (gone, refused, failed) are no finding: the end looks again."""
-        if not LOOK_BEFORE_NEXT or not self._pressed or self._pressed[-1][0] != number - 1 or self._renumbered(app):
+        if not self._pressed or self._pressed[-1][0] != number - 1 or self._renumbered(app):
             return
         pressed = self._pressed[-1]
         try:

@@ -707,13 +707,22 @@ async def test_a_press_that_may_have_landed_on_something_risky_pauses_the_task_w
     stand_in._record_plan(outcome)  # an authorize without the part: nothing to pause, nothing breaks
 
 
-async def test_with_the_look_before_the_next_step_off_the_end_still_finds_the_press(monkeypatch):
-    from openskydive_bridge import plan_runner
-
-    monkeypatch.setattr(plan_runner, "LOOK_BEFORE_NEXT", False)
+async def test_with_no_answer_to_the_look_before_the_next_step_the_end_still_finds_the_press():
     desktop = Changing("at_click", FOXTROT)
+    read, asked = desktop.read, []
+
+    async def unanswered(code):
+        if code == element_read(EIGHT):
+            asked.append(code)
+            if len(asked) == 2:  # the confirmation before the press is answered; the look before step 3 is not
+                raise TimeoutError
+        return await read(code)
+
+    desktop.read = unanswered
     outcome = await run(desktop)(plan(press(9, "7", "7"), press(EIGHT, "8"), press(9, "7")))
-    assert desktop.looks == [element_read(9), element_read(EIGHT), element_read(9)]  # no read between the steps
+    # step 1's element confirmed and looked at again, step 2's confirmed (its look not answered), step 3's confirmed
+    assert desktop.looks == [element_read(9), element_read(9), element_read(EIGHT), element_read(9)]
+    assert asked == [element_read(EIGHT), element_read(EIGHT)]
     assert [c[0] for c in desktop.clicked] == [9, EIGHT, 9]  # so step 3 ran
     assert "which step 2 pressed" in outcome.text and "Foxtrot" in outcome.text, outcome.text
     assert not outcome.complete and not outcome.finished
