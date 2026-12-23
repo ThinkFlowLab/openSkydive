@@ -1,5 +1,6 @@
 import type { Intent } from "./intent";
 import { awaitsInvite, canAllow, isRunning, picturesOf, takesDictation, takesRequest, talksThrough, voiceActive, type OverlayState } from "./overlayState";
+import type { VoiceProvider } from "./protocol";
 import { actionFor, type Bindings, type Platform, type PressedKeys } from "./shortcuts";
 
 /** How much of the keyboard the overlay claims: more shortcuts are live the more is going on. */
@@ -10,6 +11,13 @@ export function activityOf(state: OverlayState): Activity {
   return isRunning(state.phase) ? "running" : "prompt";
 }
 
+/** Starts the picked cloud voice. GPT-Live asks first. */
+function startIntent(state: OverlayState, source: VoiceProvider): Intent {
+  if (source === "gpt-live") return { type: "askGptLive", asking: !state.asksGptLive };
+  const { task, idle } = picturesOf(state, source);
+  return { type: "toggleLiveVoice", provider: source, screen: task, screenIdle: idle };
+}
+
 /** What the mic and its key do: stop what listens, or start the voice picked in Settings. `null` while it is greyed out. */
 export function micIntent(state: OverlayState): Intent | null {
   if (voiceActive(state)) return { type: "toggleLiveVoice" };
@@ -17,10 +25,7 @@ export function micIntent(state: OverlayState): Intent | null {
   const { source, ready } = talksThrough(state);
   if (source === "dictation") return { type: awaitsInvite(state) ? "open" : "toggleMic" };
   if (takesDictation(state)) return { type: "toggleMic" };
-  if (!ready || !takesRequest(state.phase)) return null;
-  if (source === "gpt-live") return { type: "askGptLive", asking: !state.asksGptLive };
-  const { task, idle } = picturesOf(state, source);
-  return { type: "toggleLiveVoice", provider: source, screen: task, screenIdle: idle };
+  return ready && takesRequest(state.phase) ? startIntent(state, source) : null;
 }
 
 /** Turns a global shortcut into what it means right now, or `null` when it means nothing. */
