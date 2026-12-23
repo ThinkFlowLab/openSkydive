@@ -92,13 +92,19 @@ def _ends(name: str, others: tuple[str, ...]) -> list[str]:
 
 
 def choose_app(apps: list[tuple], request: str) -> str | None:
-    """The one running app with a window that the request names, as the listing names it, or None (none, or several).
+    """The one running app with a window that the request names, as the listing names it, or None (none, or several)."""
+    named = named_apps(apps, request)
+    return named[0] if len(named) == 1 else None
+
+
+def named_apps(apps: list[tuple], request: str) -> list[str]:
+    """The running apps with a window that the request names, as the listing names them.
 
     ``apps`` are (name, open windows[, other names]). A request names an app by any of its names, as the name is
     written: by the whole name, or by a start of it that ends at a word's end ("Safari" for "Safari浏览器", "Google
     Chrome" for "Google Chrome for Testing"), or by an end its program is called by too ("Edge" for "Microsoft Edge",
     ``_ends``). An app named whole comes before one named by a part; among apps named whole, the one with the longest
-    name ("Google Chrome for Testing" over "Google Chrome"); among apps named by a part, only one may be.
+    name ("Google Chrome for Testing" over "Google Chrome").
     """
     windowed = {}
     for name, windows, *rest in apps:
@@ -111,11 +117,9 @@ def choose_app(apps: list[tuple], request: str) -> str | None:
     whole = [name for name, said in whole.items()
              if not any(other != name and said != longer and _within(longer, said) for other, longer in whole.items())]
     if whole:
-        return whole[0] if len(whole) == 1 else None
-    partly = [name for name, names in windowed.items()
-              if any(_names(request, part)
-                     for each in names for part in (*_starts(each), *_ends(each, names)))]
-    return partly[0] if len(partly) == 1 else None
+        return whole
+    return [name for name, names in windowed.items()
+            if any(_names(request, part) for each in names for part in (*_starts(each), *_ends(each, names)))]
 
 
 def look_code(app: str) -> str:

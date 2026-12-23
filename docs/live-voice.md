@@ -175,7 +175,10 @@ Every change to cloud voice is checked against this rule.
   app started by a script, Snap or Flatpak is never opened this way, and nothing is opened while a window's program
   cannot be told. On Windows by its exact name among the installed apps, when no process has its file,
   folder or package. An app with no window whose launcher starts a program of another name elsewhere can be missed, and
-  is then opened again. Linux and Windows need the driver patch 0011; without it the ear is not asked for an app. Set
+  is then opened again. The same lookup gives an app that Windows lists by its program (win32calc) the name of its
+  launch entry (Calculator), when the program is surely that entry's, so that the running app is read. Linux and Windows
+  need the driver patch 0011; without it the ear is not asked for an app. The run log's `first_look` line says what was
+  chosen or why nothing was, in counts and fixed words, without names. Set
   `OPENSKYDIVE_OPEN_FIRST=0` where the bridge starts to turn it off.
 
 ## GPT-Live-1.2 preview

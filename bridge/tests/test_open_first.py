@@ -593,3 +593,68 @@ async def test_the_ear_s_name_reaches_the_listing(monkeypatch, platform):
     assert codes == [with_closed(OPENING_LIST, "记事本", platform)] * 2  # what was judged is what was run
     assert ("closed='记事本'" in codes[0]) == (platform != "darwin")
     assert refresher.closed_apps == [("记事本", 0, ())]
+
+
+async def test_a_running_app_listed_by_its_program_is_read_by_its_start_menu_name_never_opened():
+    """Windows lists the classic Calculator as win32calc; patch 0011 puts its launch entry's name beside it."""
+    toolkit, asked, hints = Toolkit(running="'win32calc' 1 window(s), also '计算器'", closed=""), [], Hints()
+    hints.remember("打开计算器，算 12*7", "计算器", True)
+    agent = agent_with(toolkit, [], hints=hints)
+    await agent.run(act("打开计算器，算 12*7"), "c", lambda kind, data: None,
+                    authorizing(asked, words="打开计算器，算 12*7"))
+    assert asked == [("Read win32calc", look_code("win32calc"))] and agent.given is not None
+
+
+# The run log says why no app was chosen: counts and fixed words, never a name or the user's words.
+
+
+async def _first_look_mark(words, ear=None, *, acts=True, **driver):
+    toolkit, marks, hints = Toolkit(**driver), [], Hints()
+    if ear:
+        hints.remember(words, ear, False)
+    agent = agent_with(toolkit, [], hints=hints)
+    agent._mark = lambda event, **fields: marks.append((event, fields))
+    await agent.run(act(words), "c", lambda kind, data: None, authorizing([], acts=acts, words=words))
+    (mark,) = [fields for event, fields in marks if event == "first_look"]
+    assert isinstance(mark.pop("list_ms"), float)
+    return mark
+
+
+@pytest.mark.parametrize("words, ear, driver, said", [
+    ("算 12*7", None, {}, {"why": "none_named", "named": 0, "hint": "none", "closed": 0}),
+    ("打开记时本", "记时本", {}, {"why": "none_named", "named": 0, "hint": "given", "open": "unknown"}),
+    ("算 12*7", "计算器", {}, {"why": "none_named", "named": 0, "hint": "given", "open": "not_in_words"}),
+    ("Copy from Notes into Mail", None, {"running": "'Notes' 1 window(s)\n'Mail' 1 window(s)"},
+     {"why": "several_named", "named": 2, "windowed": 2, "hint": "none"}),
+    ("In Notes, add a line", None, {"running": "'Notes' 0 window(s)"}, {"why": "no_window", "windowed": 0}),
+    ("In Notes, add a line", None, {"running": ""}, {"why": "not_listed", "windowed": 0}),
+])
+async def test_the_log_says_why_no_app_was_chosen(words, ear, driver, said):
+    mark = await _first_look_mark(words, ear, **driver)
+    assert mark["ok"] is None and mark["request"] is True
+    assert {key: mark.get(key) for key in said} == said
+    names = ("Notes", "Mail", "计算", "记时本", "12*7")
+    assert not any(name in str(mark) for name in names)
+
+
+async def test_the_log_says_a_hint_was_left_out_where_the_run_opens_nothing():
+    mark = await _first_look_mark("打开计算器", "计算器", acts=False)
+    assert mark["hint"] == "not_used" and mark["why"] == "none_named"
+
+
+async def test_the_log_of_a_look_that_was_made_has_the_same_counts():
+    mark = await _first_look_mark("打开计算器", "计算器")
+    assert mark["ok"] is True and mark["opened"] is True and mark["hint"] == "given" and mark["open"] == "chosen"
+    assert "why" not in mark and mark["ms"] >= 0
+    mark = await _first_look_mark("In Notes, add a line", "Notes")
+    assert mark["ok"] is True and mark["named"] == 1 and mark["open"] == "running" and "opened" not in mark
+
+
+def test_an_open_that_is_not_made_has_its_reason():
+    from openskydive_bridge.open_first import open_or_why
+
+    running, closed = [("Notes", 1, ())], [("计算器", 0, ()), ("科学计算器", 0, ()), ("openSkydive", 0, ())]
+    for said, request, why in (("Notes", "open Notes", "running"), ("微信", "打开微信", "unknown"),
+                               ("计算器", "算一下", "not_in_words"), ("计算器", "打开科学计算器", "longer_name"),
+                               ("openSkydive", "open openSkydive", "own_app"), ("计算器", "打开计算器", "chosen")):
+        assert open_or_why(said, request, running, closed)[1] == why

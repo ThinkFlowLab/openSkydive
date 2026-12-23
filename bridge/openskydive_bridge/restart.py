@@ -158,6 +158,7 @@ class Refresher:
         self._clock = clock
         self._listed = False
         self.closed_apps: list = []  # the closed apps of the last opening(closed=...), for open_first.py
+        self.listing_ms: float | None = None  # how long the last opening's listing took, for the run log
 
     def started(self) -> None:
         """A new task: list the apps again before its first computer_use call."""
@@ -174,8 +175,10 @@ class Refresher:
 
         self._listed = True
         self.closed_apps = []
+        started = self._clock()
         code = with_closed(OPENING_LIST, closed) if closed else OPENING_LIST
         result = await self._listing("before_task", shared=True, code=code)
+        self.listing_ms = round((self._clock() - started) * 1000, 1)
         if result is None or getattr(result, "isError", False):
             return None
         if not closed:

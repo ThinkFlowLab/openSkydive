@@ -30,7 +30,7 @@ from .model_config import (
 )
 from . import driver_patches
 from .openjiuwen_shapes import AgentFailed, Call, answer_text, as_sent, read_call
-from .first_look import choose_app, exchange, look_code, running_apps
+from .first_look import exchange, look_code, named_apps, running_apps
 from . import open_first
 from .restart import Refresher, with_apps
 from .screenshot_budget import ScreenshotBudget
@@ -120,13 +120,15 @@ class RealAgent:
             try:
                 if self._refresher is not None and self._gives_apps():
                     hint = self._hints.take(self._asked_for()) if open_first.enabled(self._env) else None
+                    named = "none" if hint is None else "given"
                     if not (self._offers_look and getattr(authorize, "acts_on_apps", False) is True):
-                        hint = None  # opens only in a run that acts on apps (Act mode), as the session says
+                        # Opens only in a run that acts on apps (Act mode), as the session says.
+                        hint, named = None, "none" if hint is None else "not_used"
                     # Under the watch above: the listing waits in may_look while the run is paused.
                     listing = await (self._refresher.opening(closed=hint.app) if hint else self._refresher.opening())
                     self.ledger.know_apps(running_apps(listing) if listing else [])
                     if self._offers_look:
-                        self._look = await self._take_first_look(listing, hint)
+                        self._look = await self._take_first_look(listing, hint, named)
                     query = with_apps(query, listing)
                 carried, self._carried = self._carried, None
                 if (self._look is None and carried is not None and carried[0] == conversation_id
@@ -181,30 +183,42 @@ class RealAgent:
         return (getattr(self._authorize, "asked_for", "") or "").strip() or None
 
     async def _take_first_look(self, listing: str | None,
-                               hint: "open_first.Hint | None" = None) -> tuple[dict, dict] | None:
+                               hint: "open_first.Hint | None" = None,
+                               hinted: str = "none") -> tuple[dict, dict] | None:
         """The bridge's read of the one running app the request names (first_look.py), as the model's own call and
         that call's reply, or None. Checked and run as the model's own computer_use call would be, so the overlay shows
         it, the run's limits, pause and stop apply, and its element numbers count as the model's.
 
         With a hint from the ear (open_first.py) naming a closed app the request names, the same read opens it first;
         the reply then says openSkydive made the call. When opening was the whole request and it opened, nothing is
-        given: the run ends with no model call (``_opened_only``)."""
+        given: the run ends with no model call (``_opened_only``).
+
+        The run log's ``first_look`` line says what was chosen from, in counts and fixed words only, never a name or
+        the user's words: ``hint`` (``hinted``: the ear named an app to open or not, or this run does not use it),
+        ``windowed`` and ``named`` (the running apps with a window, and those the request names), ``closed`` and
+        ``open`` (with a hint: the closed apps listed, and what open_first.open_or_why said), ``list_ms`` (the
+        listing, the closed app's lookup included) and, for a read that was made, ``ms`` (the open included)."""
         request = self._asked_for()
         apps = running_apps(listing) if listing else []
-        opening = (open_first.choose_open(hint.app, request, apps, getattr(self._refresher, "closed_apps", []))
-                   if hint is not None and request else None)
-        app = opening or (choose_app(apps, request) if request else None)
+        closed = getattr(self._refresher, "closed_apps", [])
+        opening, verdict = (open_first.open_or_why(hint.app, request, apps, closed)
+                            if hint is not None and request else (None, "not_asked"))
+        named = named_apps(apps, request) if request else []
+        app = opening or (named[0] if len(named) == 1 else None)
+        windowed = sum(1 for _, windows, _ in apps if windows > 0)
+        seen = {"hint": hinted, "windowed": windowed, "named": len(named), "closed": len(closed), "open": verdict,
+                "list_ms": getattr(self._refresher, "listing_ms", None)}
         if app is None or self._toolkit is None:
-            # Why there was none, in counts only: the apps with a window, and whether the request could be read.
-            self._mark("first_look", ok=None, windowed=sum(1 for _, windows, _ in apps if windows > 0),
-                       request=request is not None)
+            why = ("no_words" if request is None else "no_toolkit" if app is not None else "not_listed" if not apps
+                   else "several_named" if named else "none_named" if windowed else "no_window")
+            self._mark("first_look", ok=None, why=why, request=request is not None, **seen)
             return None
         code, title = look_code(app), f"{'Open' if opening else 'Read'} {app}"
         started = time.monotonic()
         call = await screen({"title": title, "code": code}, self._look_authorize(), self._offers_watch,
                             self._offers_plan)
         if not isinstance(call, Call):
-            self._mark("first_look", ok=False, refused=True)
+            self._mark("first_look", ok=False, refused=True, **seen)
             return None
         # An open that is the whole request is given to no model when it works (``_opened_only``): its read may not
         # become what the driver compares an element with (patch 0009). One that fails is given unmarked.
@@ -215,7 +229,7 @@ class RealAgent:
             _FOR_THE_BRIDGE.reset(token)
         ok = bool(getattr(output, "success", False))
         self._mark("first_look", ok=ok, ms=round((time.monotonic() - started) * 1000, 1), chars=len(_content(output)),
-                   **({"opened": True, "only": hint.only} if opening else {}))
+                   **({"opened": True, "only": hint.only} if opening else {}), **seen)
         content = _content(output)
         if opening and content.strip():
             content += open_first.OPENED_NOTE.format(app=app)

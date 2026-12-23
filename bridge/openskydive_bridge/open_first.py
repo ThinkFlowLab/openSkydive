@@ -206,21 +206,28 @@ def _resolve(said: str, apps) -> str | None:
 
 def choose_open(said: str, request: str, running, closed) -> str | None:
     """The closed app to open, as the listing names it, or None."""
+    return open_or_why(said, request, running, closed)[0]
+
+
+def open_or_why(said: str, request: str, running, closed) -> tuple[str | None, str]:
+    """(The closed app to open or None, why: a fixed word for the run log, which never has a name)."""
     apps = [(name, 0, tuple(rest[0]) if rest else ()) for name, _, *rest in [*running, *closed]]
     app = _resolve(said or "", apps)
-    if app is None or app not in {name for name, *_ in closed}:
-        return None  # unknown, several, or running (read as today)
+    if app is None:
+        return None, "unknown"  # no app of that name was listed, or several were
+    if app not in {name for name, *_ in closed}:
+        return None, "running"  # read as today
     others = next(rest for name, _, rest in apps if name == app)
     names = (app, *others)
     lowered = {n.lower() for n in names}
     if any(n.lower() in lowered for name, _, *rest in running for n in (name, *(rest[0] if rest else ()))):
-        return None  # a running app has one of its names: it may be that app, and is read, not opened again
+        return None, "running"  # a running app has one of its names: it may be that app, and is read, not opened again
     if any(n.strip().lower().startswith(OWN_APP) for n in names):
-        return None
+        return None, "own_app"
     if not any(_names(request, n) for n in names):
-        return None  # the words do not name it: a name the ear made up or translated opens nothing
+        return None, "not_in_words"  # the words do not name it: a name the ear made up or translated opens nothing
     longer = [n for name, _, rest in apps if name != app for n in (name, *rest)
               if any(m.lower() in n.lower() and m.lower() != n.lower() for m in names) and _names(request, n)]
     if longer:
-        return None  # the words name another app whose name holds this one's (科学计算器, not 计算器)
-    return app
+        return None, "longer_name"  # the words name another app whose name holds this one's (科学计算器, not 计算器)
+    return app, "chosen"
