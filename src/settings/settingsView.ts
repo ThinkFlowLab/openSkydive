@@ -1,10 +1,11 @@
 import { historyMeta, inSentenceCase } from "../core/format";
-import { DEMO_MODEL, formatModelRef, isDemoModel } from "../core/modelRef";
+import { DEMO_MODEL, formatModelRef, isDemoModel, type ModelRef } from "../core/modelRef";
 import { ACTIONS, findClashes, isGlobal, keysLabel, keysOf, type Action, type Bindings, type Platform } from "../core/shortcuts";
 import { el } from "../ui/dom";
 import { VOICE_UNAVAILABLE } from "../ui/voice";
 import type { View } from "../core/overlayState";
 import type { Appearance, HistoryItem, Language, Settings, SettingsApi, UpdateStatus } from "./api";
+import { taskModelInUse, tasksInUse } from "./inUse";
 import { createModelPicker, whileLocked } from "./modelPicker";
 import { notesPane } from "./notesPane";
 import { StoredSettings, type Change, type Draw } from "./storedSettings";
@@ -149,6 +150,36 @@ function segments<K extends "appearance" | "defaultView">(name: K, label: string
   ]);
 }
 
+/** What saving a model did: nothing for the next task while a realtime model runs the tasks. Empty once another model was saved elsewhere. */
+function savedLine(model: ModelRef, now: Settings): string {
+  const name = formatModelRef(model);
+  if (name !== formatModelRef(now.model)) return "";
+  if (taskModelInUse(now) === "configured") return `Saved ${name}. It applies from the next task.`;
+  return `Saved ${name}. It is not in use yet. ${tasksInUse(now)} To use the saved model, pick “${configuredName(model)}” above.`;
+}
+
+interface SavedNote {
+  node: HTMLElement;
+  say: (model: ModelRef, now: Settings) => void;
+  clear: () => void;
+}
+
+/** What the last save of the model form did, kept true while the page is open: the person may pick what runs the tasks after it. */
+function savedNote(follow: Saving["follow"]): SavedNote {
+  const node = el("p", { class: "ok", role: "status" });
+  let lineFor = (_now: Settings): string => "";
+  const clear = (): void => {
+    lineFor = () => "";
+    node.textContent = "";
+  };
+  const say = (model: ModelRef, now: Settings): void => {
+    lineFor = (then) => savedLine(model, then);
+    node.textContent = lineFor(now);
+  };
+  follow((now) => (node.textContent = lineFor(now)));
+  return { node, say, clear };
+}
+
 /** What the last check says: that this is the latest version, that there is a newer one, or why it is not known. */
 function checkResult({ available, lastCheck }: UpdateStatus): HTMLElement[] {
   const lines: HTMLElement[] = [];
@@ -204,7 +235,10 @@ function refusal(action: Action, keys: string, bindings: Bindings, platform: Pla
   return `${keysLabel(clash.keys, platform)} is used by ${clash.actions.map((a) => ACTION_LABELS[a]).join(" and ")}`;
 }
 
-/** A button that shows an action's keys; click it, then press new keys. Esc cancels. */
+/** Tab alone moves on to the next control, so it is not recorded. */
+const isLeaving = (keys: string): boolean => keys === "Tab" || keys === "Shift+Tab";
+
+/** A button that shows an action's keys; click it, then press new keys. Esc or leaving it cancels. */
 function keyRecorder(action: Action, shown: string, pressed: (keys: string) => void): HTMLButtonElement {
   const button = el("button", { type: "button", class: "btn key-recorder", "data-action": action }, [shown]);
   let recording = false;
@@ -212,12 +246,17 @@ function keyRecorder(action: Action, shown: string, pressed: (keys: string) => v
     recording = listening;
     button.textContent = text;
   };
-  button.addEventListener("click", () => showKeys("Press keys…", true));
+  button.addEventListener("click", () => {
+    showKeys("Press keys…", true);
+    button.focus(); // WebKit on a Mac gives a clicked button no focus, and the keys go elsewhere.
+  });
+  button.addEventListener("blur", () => recording && showKeys(shown, false));
   button.addEventListener("keydown", (event) => {
     const keys = recording ? keysOf(event) : null;
     if (keys === null) return;
-    event.preventDefault();
     showKeys(shown, false);
+    if (isLeaving(keys)) return;
+    event.preventDefault();
     if (keys !== "Escape") pressed(keys);
   });
   return button;
@@ -409,6 +448,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       const demo = el("button", { type: "button", class: "btn" }, ["Use Demo"]);
       const modes: TaskModes = await createTaskModes({
         api,
+        dictates: voice,
         settings: () => stored.now,
         pick: (taskModel) => save(() => ({ taskModel }), modes.node),
       });
@@ -420,7 +460,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         demoOn.hidden = !isDemoModel(model);
         demo.disabled = isDemoModel(model);
       });
-      const saved = el("p", { class: "ok", role: "status" });
+      const saved = savedNote(follow);
       const picker = createModelPicker(
         {
           keyStatus: (provider) => api.keyStatus(provider),
@@ -437,13 +477,11 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           inUse: stored.now,
           saveLabel: "Save",
           actions: [demo],
-          saved: ({ model }) => {
-            saved.textContent = `Saved ${formatModelRef(model)}. It applies from the next task.`;
-          },
+          saved: ({ model }) => saved.say(model, stored.now),
           refused: (reason) => refusals.sayForForm(reason, picker),
         },
       );
-      picker.addEventListener("input", () => (saved.textContent = ""));
+      picker.addEventListener("input", saved.clear);
       demo.addEventListener("click", async () => {
         if (await whileLocked(demo, () => save(() => ({ model: DEMO_MODEL }), picker))) await show("models");
       });
@@ -452,7 +490,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         heading,
         demoOn,
         picker,
-        saved,
+        saved.node,
         el("p", { class: "hint" }, [
           "Demo plays a scripted task so you can see openSkydive work with no key. No model runs, nothing is sent over the network, and nothing is clicked or typed.",
         ]),
