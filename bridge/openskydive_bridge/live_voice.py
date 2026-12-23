@@ -1972,9 +1972,12 @@ class LiveVoice:
             case "going_away" | "closed":
                 self._mark("live_" + event.kind, reason=event.reason[:120])
                 await self._close()
-                self._say_state(event.text)
-                if event.text:
-                    self._alert(event.text)
+                self._say_closed(event.text)
+
+    def _say_closed(self, why: str) -> None:
+        self._say_state(why)
+        if why:
+            self._alert(why)
 
     async def _call(self, event: LiveEvent) -> None:
         if event.name == INTENT:

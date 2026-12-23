@@ -164,6 +164,7 @@ async def test_frame_cleared_after_send_and_never_leaks_to_next_turn():
     await backend.audio(b"\x01\x00" * 320)
     await backend.frame(FAKE_JPEG)
     await backend.speech_end()
+    assert not backend.accepts_frame()  # the sentence is over
     # Second turn has NO frame() call: the previous turn's screenshot must already be cleared.
     await backend.speech_start()
     await backend.audio(b"\x02\x00" * 320)
@@ -171,7 +172,9 @@ async def test_frame_cleared_after_send_and_never_leaks_to_next_turn():
     await asyncio.wait_for(done.wait(), timeout=5.0)
     await backend.close()
 
+    assert not backend.accepts_frame()
     assert len(captured) == 2
+    assert captured[0]["body"]["temperature"] == 0
     assert isinstance(captured[0]["body"]["messages"][-1]["content"], list)
     assert captured[0]["body"]["messages"][-1]["content"][1]["type"] == "image_url"
     assert captured[1]["body"]["messages"][-1]["content"] == "第二句话不要发旧图"
@@ -670,6 +673,25 @@ async def test_nothing_is_done_before_it_opens_or_after_it_closes():
     await backend.close()
     await use()
     assert asr.chunks == []
+
+
+async def test_no_picture_goes_while_nothing_says_it_may():
+    captured: list[dict] = []
+    done = asyncio.Event()
+
+    async def on_event(event: LiveEvent) -> None:
+        if event.kind == "turn_done":
+            done.set()
+
+    backend = AsrChatLive({API_BASE_VARIABLE: "http://127.0.0.1:8000/v1"}, asr_factory=lambda: ScriptedAsr(["look"]),
+                          transport=_mock_transport([], captured))
+    await backend.open(INSTRUCTIONS, (INTENT_TOOL,), on_event)
+    await backend.speech_start()
+    await backend.frame(FAKE_JPEG)
+    await backend.speech_end()
+    await asyncio.wait_for(done.wait(), 5)
+    await backend.close()
+    assert captured[0]["body"]["messages"][-1]["content"] == "look"
 
 
 @pytest.mark.parametrize("model,folders", [("model-a", 1), (None, 0)])
