@@ -216,6 +216,9 @@ async def test_the_system_prompt_and_tools_are_computer_uses(needs_computer_use)
     assert system.startswith(system_prompt(routing=False)[:200])
     assert [t["function"]["name"] for t in request["tools"]] == ["computer_use", "computer_use_reset", "run_plan"]
     assert "## run_plan" in system
+    assert "Do not print a prefix of obs.text" in system
+    assert r'print("\n".join(line for line in obs.text.splitlines() if "download" in line.casefold()))' in system
+    assert "follow the driver's pagination hints" in system
 
 
 async def test_an_agent_built_off_the_event_loop_runs_on_it(needs_computer_use):

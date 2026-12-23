@@ -52,6 +52,16 @@ DRIVER_TIMEOUT = 120.0
 
 _LOG = logging.getLogger(__name__)
 
+TREE_GUIDANCE = r"""
+
+A tree read already displays the observation. Do not print a prefix of obs.text or reread an unchanged
+window just to widen a slice. To find a label in a saved, still current tree, search all its lines, e.g.
+```python
+print("\n".join(line for line in obs.text.splitlines() if "download" in line.casefold()))
+```
+Check the context of ambiguous matches. For omitted content, follow the driver's pagination hints.
+"""
+
 
 # What this agent reads off the run's authorize besides calling it. The bridge's Authorizer has every one, read
 # directly from it; test_jiuwen_agent checks that it does, so a renamed part fails a test rather than turning into
@@ -364,7 +374,7 @@ class JiuwenAgent(RealAgent):
             "tools": [*toolkit.tools,
                       RunPlanTool(lambda: desktop, self._plans, self._record_plan, lambda: self, lambda: frames),
                       *local, *([ListenTool(self.speech)] if self._early_start else [])],
-            "system_prompt": toolkit.system_prompt + PROMPT_SECTION + local_prompt,
+            "system_prompt": toolkit.system_prompt + TREE_GUIDANCE + PROMPT_SECTION + local_prompt,
             "rails": self._rails(toolkit),
             "max_iterations": config.max_iterations,
             "context_engine_config": ContextEngineConfig(context_window_tokens=config.context_window),
