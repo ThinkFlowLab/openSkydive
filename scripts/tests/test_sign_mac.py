@@ -109,7 +109,7 @@ class OneCertificate(unittest.TestCase):
         sha1 = run("bash", SCRIPTS / "throwaway-mac-certificate.sh", certificate, MAC_CERT_PASSWORD="test").strip()
         release = {**os.environ, "MAC_CERT_PASSWORD": "test",
                    "MAC_CERT_P12": base64.b64encode(certificate.read_bytes()).decode()}
-        command = ["bash", str(SCRIPTS / "sign-mac-release.sh"), str(self.folder / "no.dmg"), str(self.folder / "out.dmg")]
+        command = ["bash", str(SCRIPTS / "sign-mac-release.sh"), str(self.folder / "no.dmg"), str(self.folder)]
         other = subprocess.run(command, capture_output=True, text=True, env={**release, "MAC_CERT_SHA1": "0" * 40})
         self.assertNotEqual(other.returncode, 0)
         self.assertIn(f"another certificate ({sha1})", other.stderr)

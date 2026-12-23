@@ -328,6 +328,26 @@ async def test_the_apps_echo_or_a_faint_sentence_is_no_lost_change(not_the_users
         await app.session.close()
 
 
+@pytest.mark.parametrize(("local", "heard", "quote", "numbers"), [
+    ("改成九十九减四十二", "改成99-42", "改成99-42", None),
+    ("改成九十九减四十二", "改成99-24", "改成99-24", {"check": "hearings", "why": "digits", "at": 1, "counts": (2, 2)}),
+    ("改成九十九减四十二点五", "改成99-42.5", "改成99-425", {"check": "quote", "why": "digits", "at": 1, "counts": (2, 2)}),
+])
+async def test_a_hyphen_heard_as_minus_goes_on_and_a_wrong_number_is_logged_without_it(local, heard, quote, numbers):
+    async def takes(words):
+        return True
+    app = await paused_app()
+    app.live._hands.steer = takes
+    try:
+        await sentence(app, local, LiveEvent("heard", text=heard), ear("change", quote))
+        intent = [f for e, f in app.marks if e == "live_intent"][-1]
+        assert intent["done"] is (numbers is None)
+        assert intent.get("numbers") == numbers and intent.get("why") == (None if numbers is None else "numbers_conflict")
+        assert not any(said in str(intent) for said in ("99", "42", "24"))
+    finally:
+        await app.session.close()
+
+
 @pytest.mark.parametrize("why", ["not taken", "numbers"])
 async def test_a_lost_change_is_told_once(why):
     app = await paused_app()

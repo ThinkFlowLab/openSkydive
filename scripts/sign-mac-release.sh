@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Signs the app in a built disk image with the release certificate and makes the disk image again.
+# Signs the app in a built disk image with the release certificate. Writes the disk image again, and the archive an
+# installed app updates itself with, as openSkydive-macOS.dmg and openSkydive-macOS.app.tar.gz.
 # Stops when the certificate is not the one MAC_CERT_SHA1 names: with another one every Mac user loses the permissions.
-# Usage: MAC_CERT_P12=<base64> MAC_CERT_PASSWORD=... MAC_CERT_SHA1=... scripts/sign-mac-release.sh <built.dmg> <signed.dmg>
+# Usage: MAC_CERT_P12=<base64> MAC_CERT_PASSWORD=... MAC_CERT_SHA1=... scripts/sign-mac-release.sh <built.dmg> <out folder>
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 built="$1"
-signed="$2"
+out="$2"
 : "${MAC_CERT_P12:?is not set: the certificate, base64 (docs/building.md)}"
 : "${MAC_CERT_SHA1:?is not set: the SHA-1 of the certificate every release is signed with (docs/building.md)}"
 work="$(mktemp -d)"
@@ -31,4 +32,6 @@ hdiutil detach -quiet "$work/image"
 
 export MAC_SIGN_IDENTITY MAC_SIGN_KEYCHAIN="$keychain"
 "$ROOT/scripts/sign-mac.sh" "$work/openSkydive.app"
-"$ROOT/scripts/make-dmg.sh" "$work/openSkydive.app" "$signed"
+"$ROOT/scripts/make-dmg.sh" "$work/openSkydive.app" "$out/openSkydive-macOS.dmg"
+# Without COPYFILE_DISABLE tar adds ._ files, which the app's signature does not cover.
+COPYFILE_DISABLE=1 tar -czf "$out/openSkydive-macOS.app.tar.gz" -C "$work" openSkydive.app
