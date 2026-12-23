@@ -36,13 +36,13 @@ def test_private_mode_drops_the_brain_from_the_agents_environment(monkeypatch, b
     for private in (_args("--private-app", "Mail"), _args("--private-app", "")):
         env = bridge_main._agent_env(private)
         assert "OPENSKYDIVE_BRAIN" not in env
-        assert bridge_main._task_model(private, env) == ("openrouter/anthropic/claude-haiku-5.5", False)
+        assert bridge_main._task_model(private, env) == ("openrouter/qwen/qwen4-35b-a3b", False)
 
 
 def test_the_label_names_the_brain_only_when_the_jiuwen_agent_runs_it(monkeypatch):
     _clean(monkeypatch)
     args = _args()
-    assert bridge_main._task_model(args, {}) == ("openrouter/anthropic/claude-haiku-5.5", False)
+    assert bridge_main._task_model(args, {}) == ("openrouter/qwen/qwen4-35b-a3b", False)
     assert bridge_main._task_model(args, {"OPENSKYDIVE_PROVIDER": "ollama", "OPENSKYDIVE_MODEL": "qwen3-vl"}) == (
         "ollama/qwen3-vl", False)
     assert bridge_main._task_model(args, BRAIN) == (live_qwen.MODEL, True)

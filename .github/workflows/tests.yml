@@ -1,5 +1,6 @@
 # The checks scripts/test.sh runs, one job per suite, plus the overlay suite on macOS and Windows.
-# The main ruleset requires actionlint, overlay, core and bridge.
+# The main ruleset requires actionlint, overlay, core and bridge; a skipped job counts as passed.
+# A pull request runs the jobs that read a file it changes. A push to main and a manual run take every job.
 name: tests
 
 on:
@@ -17,8 +18,23 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Which jobs a pull request can skip, from the files it changes (scripts/ci_jobs.py). If this job fails, all of them run.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      skip: ${{ steps.jobs.outputs.skip }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: jobs
+        run: python3 scripts/ci_jobs.py | tee -a "$GITHUB_OUTPUT"
+
   actionlint:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: changes
+    if: ${{ !cancelled() && !contains(needs.changes.outputs.skip, '"actionlint"') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -32,7 +48,8 @@ jobs:
           ./actionlint -shellcheck= .github/workflows/*.yml
 
   overlay:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: changes
+    if: ${{ !cancelled() && !contains(needs.changes.outputs.skip, '"overlay"') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -46,7 +63,8 @@ jobs:
       - run: npx vitest run
 
   overlay-macos:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: changes
+    if: ${{ !cancelled() && !contains(needs.changes.outputs.skip, '"overlay-macos"') }}
     runs-on: macos-latest
     timeout-minutes: 10
     steps:
@@ -62,7 +80,8 @@ jobs:
       - run: qa/overlay-webkit/run.sh "$RUNNER_TEMP/overlay-webkit" --no-window
 
   overlay-windows:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: changes
+    if: ${{ !cancelled() && !contains(needs.changes.outputs.skip, '"overlay-windows"') }}
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
@@ -76,7 +95,8 @@ jobs:
       - run: npx vitest run
 
   core:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: changes
+    if: ${{ !cancelled() && !contains(needs.changes.outputs.skip, '"core"') }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -104,7 +124,8 @@ jobs:
   # The core's tests on Windows. Tests that need a Unix shell are marked #[cfg(unix)]; the rest run here, among them
   # the bar coming back when the bridge exits (hands.rs), which had failed on Windows. Not in the required set yet.
   core-windows:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: changes
+    if: ${{ !cancelled() && !contains(needs.changes.outputs.skip, '"core-windows"') }}
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -122,7 +143,8 @@ jobs:
         working-directory: src-tauri
 
   bridge:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: changes
+    if: ${{ !cancelled() && !contains(needs.changes.outputs.skip, '"bridge"') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
@@ -140,14 +162,16 @@ jobs:
 
   # The jiuwen agent's own build against the newest openjiuwen release: bridge-jiuwen.yml, which also runs daily.
   bridge-jiuwen:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: changes
+    if: ${{ !cancelled() && !contains(needs.changes.outputs.skip, '"bridge-jiuwen"') }}
     uses: ./.github/workflows/bridge-jiuwen.yml
 
   # The screen stream on macOS: the helper (Swift) is built and tests/test_screen_stream.py runs against it, with
   # the codesign, ditto and libproc tests that skip on Ubuntu. Only that file and test_forced_end.py run here: the
   # rest of the suite needs X11 or the driver. Tests that need Screen Recording or switch apps skip themselves.
   bridge-macos:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: changes
+    if: ${{ !cancelled() && !contains(needs.changes.outputs.skip, '"bridge-macos"') }}
     runs-on: macos-latest
     timeout-minutes: 10
     defaults:
@@ -169,7 +193,8 @@ jobs:
   # with openbox (the window manager some of them need: framed windows, _NET_ACTIVE_WINDOW), and xterm and xdotool.
   # The bridge job above has no helper built, so there these files skip.
   bridge-linux-stream:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: changes
+    if: ${{ !cancelled() && !contains(needs.changes.outputs.skip, '"bridge-linux-stream"') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
@@ -195,18 +220,14 @@ jobs:
   # On Linux the bar's page runs only once its window is first shown: a task another agent begins through the MCP link
   # on a freshly started app must still start (qa/linux-remote-start/check.py). Demo mode, no model, no key.
   linux-remote-start:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: changes
+    if: ${{ !cancelled() && !contains(needs.changes.outputs.skip, '"linux-remote-start"') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
-      - id: paths
-        run: |
-          python3 qa/demo/selftest_replay_paths.py
-          python3 qa/demo/replay_paths.py >> "$GITHUB_OUTPUT"
       - name: Linux build packages, Xvfb, openbox
         run: |
           sudo apt-get update -qq
@@ -238,7 +259,6 @@ jobs:
             'openbox & sleep 1; bridge/.venv/bin/python qa/linux-remote-start/check.py \
               --app src-tauri/target/debug/openskydive --out "$RUNNER_TEMP/linux-remote-start"'
       - name: One Escape keeps working, a pair stops the task
-        if: steps.paths.outputs.skip != 'true'
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/escape-test"
@@ -247,9 +267,7 @@ jobs:
               --app src-tauri/target/debug/openskydive --out "$RUNNER_TEMP/escape-test"' \
             2>&1 | tee "$RUNNER_TEMP/escape-test/check.log"
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        if: steps.paths.outputs.skip != 'true'
       - name: Real typing, payment consent and input takeover on a private X display
-        if: steps.paths.outputs.skip != 'true'
         run: |
           sudo apt-get install -y -qq xauth libxtst6 gir1.2-gtk-3.0
           scripts/setup-agent.sh "$RUNNER_TEMP/computer-use"
@@ -268,7 +286,8 @@ jobs:
   # Chrome (the runner's /usr/bin/google-chrome), the runner's units and configuration switches with a full fake run,
   # and the Windows/Linux layer. No desktop, no model, no key. Not in the required set yet.
   qa-demo:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: changes
+    if: ${{ !cancelled() && !contains(needs.changes.outputs.skip, '"qa-demo"') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -288,7 +307,8 @@ jobs:
   # through the MCP link shows the edge ring as four 6 px strips that take no click and go away when it ends, and the
   # app writes no panic (qa/linux-smoke/smoke.py). No model, no key. Not in the required set yet.
   ui-linux-smoke:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: changes
+    if: ${{ !cancelled() && !contains(needs.changes.outputs.skip, '"ui-linux-smoke"') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -341,7 +361,8 @@ jobs:
   # One real bridge round trip of Chinese text and a Chinese user folder, with Python on the system code page.
   # The rest of the suite assumes macOS or Linux.
   bridge-windows:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: changes
+    if: ${{ !cancelled() && !contains(needs.changes.outputs.skip, '"bridge-windows"') }}
     runs-on: windows-latest
     timeout-minutes: 10
     defaults:
@@ -360,7 +381,8 @@ jobs:
   # Every patch in scripts/computer-use-patches applies to the commit scripts/computer-use.ref pins, and a second run
   # finds it applied. On Windows also build and exercise the patched driver, without live desktop input.
   driver-patches:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: changes
+    if: ${{ !cancelled() && !contains(needs.changes.outputs.skip, '"driver-patches"') }}
     strategy:
       fail-fast: false
       matrix:
@@ -411,26 +433,9 @@ jobs:
             tests/regression/test_windows_worker_input.py \
             tests/regression/compatibility/test_worker_job_strays.py
 
-  demo-paths:
-    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
-    runs-on: ubuntu-latest
-    outputs:
-      skip: ${{ steps.paths.outputs.skip }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - run: python3 qa/demo/selftest_replay_paths.py
-      - id: paths
-        run: python3 qa/demo/replay_paths.py >> "$GITHUB_OUTPUT"
-
   demo-replay:
-    needs: demo-paths
-    if: >-
-      always() && !cancelled() &&
-      (github.event_name != 'pull_request' ||
-       (!github.event.pull_request.draft && needs.demo-paths.outputs.skip != 'true'))
+    needs: changes
+    if: ${{ !cancelled() && !contains(needs.changes.outputs.skip, '"demo-replay"') }}
     runs-on: ubuntu-latest
     container: ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18
     timeout-minutes: 15

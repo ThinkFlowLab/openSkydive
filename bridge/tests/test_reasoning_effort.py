@@ -7,7 +7,7 @@ from openskydive_bridge.model_config import from_env, reasoning_request, routing
 
 
 def test_nothing_is_asked_unless_an_effort_is_set():
-    settings = from_env({"OPENROUTER_API_KEY": "k"})
+    settings = from_env({"OPENROUTER_API_KEY": "k", "OPENSKYDIVE_MODEL": "anthropic/claude-haiku-5.5"})
     assert reasoning_request(settings, {}) == {}
     assert reasoning_request(settings, {"OPENSKYDIVE_REASONING": ""}) == {}
     assert reasoning_request(settings, {"OPENSKYDIVE_REASONING": "default"}) == {}
@@ -58,14 +58,14 @@ async def test_the_effort_is_in_the_request_the_model_gets():
 
 
 def test_hosts_are_named_only_to_openrouter_and_only_when_set():
-    settings = from_env({"OPENROUTER_API_KEY": "k"})
+    settings = from_env({"OPENROUTER_API_KEY": "k", "OPENSKYDIVE_MODEL": "anthropic/claude-haiku-5.5"})
     assert routing_request(settings, {}) == routing_request(settings, {"OPENSKYDIVE_HOSTS": " , "}) == {}
     direct = from_env({"OPENSKYDIVE_PROVIDER": "anthropic", "ANTHROPIC_API_KEY": "k", "OPENSKYDIVE_MODEL": "claude-haiku-5-5"})
     assert routing_request(direct, {"OPENSKYDIVE_HOSTS": "Morph"}) == {}
 
 
-def test_v2_cloud_s_model_is_asked_for_its_fast_settings_with_nothing_set():
-    settings = from_env({"OPENROUTER_API_KEY": "k", "OPENSKYDIVE_MODEL": "qwen/qwen4-35b-a3b"})
+def test_the_default_model_is_asked_for_its_fast_settings_with_nothing_set():
+    settings = from_env({"OPENROUTER_API_KEY": "k"})
     assert reasoning_request(settings, {}) == {"reasoning": {"effort": "minimal"}}
     assert routing_request(settings, {}) == {"extra_body": {"provider": {"order": ["PrimeIntellect", "Inworld", "DeepInfra"]}}}
     own = {"OPENSKYDIVE_REASONING": "default", "OPENSKYDIVE_HOSTS": "default"}

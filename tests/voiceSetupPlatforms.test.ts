@@ -5,18 +5,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const MODEL = { provider: "openrouter", model: "anthropic/claude-haiku-5.5" };
 
 /** The app's commands as the windows call them, on this platform. */
-function app(platform: string, asked: string[]): void {
-  mockIPC((command) => {
+function app(platform: string, asked: string[], answer: (command: string, args: unknown) => unknown = () => undefined): void {
+  mockIPC((command, args) => {
     asked.push(command);
+    const own = answer(command, args);
+    if (own !== undefined) return own;
     switch (command) {
       case "platform": return platform;
-      case "get_settings": return { model: MODEL, customAddress: null, voiceSource: "gemini", appearance: "pill" };
+      case "get_settings": return { model: MODEL, customAddress: null, voiceSource: "gemini", appearance: "pill", micOn: true };
       case "key_status": return { variable: "OPENROUTER_API_KEY", found: true, addressFound: false };
       case "permission_status": return { accessibility: true, screen: true };
       case "get_bindings": return { toggle: "Alt+Space" };
       case "voice_status": return { available: true, reason: null };
       case "voice_key": return { state: "missing", variables: ["GEMINI_API_KEY"], demo: false };
       case "voice_models": return { missingBytes: 135_013_862, problem: null };
+      case "voice_in_use": return "gemini";
+      case "voice_on_open": return "gemini";
       default: return null;
     }
   }, { shouldMockEvents: true });
@@ -69,6 +73,15 @@ describe.each(["windows", "mac"])("on %s", (platform) => {
     await expect.poll(page).toContain("Needs local speech models, 135 MB");
     expect(button("Download")).toBeDefined();
   });
+
+  it("turns on the voice that starts with the bar when it opens", async () => {
+    vi.stubGlobal("ResizeObserver", class { observe(): void {} });
+    await open("bar");
+    await expect.poll(() => asked).toContain("bar_listening");
+    expect(asked).not.toContain("voice_on_open");
+    await emit("shortcut", "toggle");
+    await expect.poll(page).toContain("Starting cloud voice with Gemini");
+  });
 });
 
 describe("on linux, where Cloud voice has no audio device yet", () => {
@@ -84,6 +97,19 @@ describe("on linux, where Cloud voice has no audio device yet", () => {
     expect(asked).not.toContain("voice_models");
   });
 
+  it("saves no Cloud voice choice, since none starts there", async () => {
+    vi.stubGlobal("ResizeObserver", class { observe(): void {} });
+    await open("bar");
+    await expect.poll(() => asked).toContain("bar_listening");
+    await emit("shortcut", "toggle");
+    await expect.poll(() => button("Voice")).toBeDefined();
+    button("Voice")?.click();
+    document.querySelector<HTMLButtonElement>("[data-source=qwen]")?.click();
+    document.querySelector<HTMLButtonElement>("[data-part=cloud-switch]")?.click();
+    await expect.poll(() => asked).toContain("send_command");
+    expect(asked).not.toContain("keep_voice_on");
+  });
+
   it("offers no Cloud voice setup in the bar's Voice list", async () => {
     vi.stubGlobal("ResizeObserver", class { observe(): void {} });
     await open("bar");
@@ -94,6 +120,7 @@ describe("on linux, where Cloud voice has no audio device yet", () => {
     expect(page()).not.toContain("Needs your Gemini key");
     expect(page()).not.toContain("Needs local speech models");
     expect(asked).not.toContain("voice_models");
+    expect(asked).not.toContain("voice_on_open");
   });
 });
 
@@ -111,6 +138,7 @@ it.each([
       case "get_bindings": return { toggle: "Ctrl+Shift+Space" };
       case "voice_key": return { state: "ready", variables: ["GEMINI_API_KEY"], demo: false };
       case "voice_models": return { missingBytes: 0, problem: null };
+      case "voice_in_use": return "gemini";
       case "save_settings": return void saves.push((args as { settings: (typeof saves)[number] }).settings);
       default: return null;
     }
@@ -134,4 +162,50 @@ it.each(["windows"])("offers dictation in setup on %s where the web view has spe
   await skipModel();
   await expect.poll(page).toContain("DictationThe system's speech recognition may send your audio to its maker.");
   expect(page()).not.toContain("Typing");
+});
+
+it.each(["windows", "mac"])("on %s, starts the voice left on with its ticked pictures, and saves the next change", async (platform) => {
+  vi.stubGlobal("ResizeObserver", class { observe(): void {} });
+  const calls: { command: string; args: unknown }[] = [];
+  app(platform, [], (command, args) => {
+    calls.push({ command, args });
+    switch (command) {
+      case "get_settings": return { model: MODEL, micOn: true, defaultView: "pill", privateMode: false, privateApp: null, appearance: "pill",
+        voiceSource: "qwen", voiceOn: true, voicePictures: { qwen: { task: true, idle: true } } };
+      case "voice_in_use": case "voice_on_open": return "qwen";
+      case "voice_key": return { state: "ready", variables: [], demo: false };
+      case "voice_models": return { missingBytes: 0, problem: null };
+      default: return undefined;
+    }
+  });
+  const args = (command: string): unknown[] => calls.filter((call) => call.command === command).map((call) => call.args);
+  const lines = (): unknown[] => args("send_command").map((sent) => JSON.parse((sent as { line: string }).line));
+  await open("bar");
+  await expect.poll(() => args("bar_listening").length).toBe(1);
+  expect(lines()).toEqual([]);
+  await emit("shortcut", "toggle");
+  await expect.poll(lines).toEqual([
+    { dir: "command", type: "set_live_voice", on: true, voice_provider: "qwen", voice_screen: true, voice_screen_idle: true, voice_answers: true },
+  ]);
+  button("Cancel")?.click();
+  await expect.poll(() => args("keep_voice_on")).toEqual([{ source: null }]);
+  button("Voice")?.click();
+  (document.querySelector("[data-part=cloud-screen-idle]") as HTMLInputElement).click();
+  await expect.poll(() => args("keep_voice_pictures")).toEqual([{ source: "qwen", pictures: { task: true, idle: false } }]);
+});
+
+it.each(["windows", "mac"])("on %s, opens in the mode picked before a restart, and saves the next one", async (platform) => {
+  vi.stubGlobal("ResizeObserver", class { observe(): void {} });
+  const saved: unknown[] = [];
+  const asked: string[] = [];
+  app(platform, asked, (command, args) => {
+    if (command === "keep_mode") saved.push(args);
+    return command === "get_settings" ? { model: MODEL, micOn: false, defaultView: "pill", privateMode: false, privateApp: null, mode: "dry" } : undefined;
+  });
+  await open("bar");
+  await expect.poll(() => asked).toContain("bar_listening");
+  await emit("shortcut", "toggle");
+  await expect.poll(() => button("Dry run")?.getAttribute("aria-pressed")).toBe("true");
+  button("Guide")?.click();
+  await expect.poll(() => saved).toEqual([{ mode: "guide" }]);
 });

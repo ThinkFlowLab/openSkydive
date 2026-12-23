@@ -176,6 +176,14 @@ def _asks(text: str) -> bool:
     return any(q in unicodedata.normalize("NFKC", text) for q in "?؟¿")
 
 
+def _meant(heard: Heard, agrees: bool) -> bool:
+    """Whether the ear's quote is the whole sentence. With no transcript, a resume alone may rest on this computer's
+    hearing of the same whole sentence: two hearings agree (the user's decision, 2026-12-23)."""
+    if heard.transcript.strip():
+        return agrees and whole(heard.evidence, heard.transcript)
+    return heard.kind == "resume" and whole(heard.evidence, heard.local)
+
+
 def decide(heard: Heard, state: State) -> tuple[str, str]:
     """(action, reason): the one table. The reason is a fixed code, "" when it does what was asked."""
     kind = heard.kind
@@ -190,7 +198,7 @@ def decide(heard: Heard, state: State) -> tuple[str, str]:
     # within it: "不可以" heard here, "可以" in the cloud, is no answer (#289, re-review S-2). Less ("CONTINU") is fine.
     agrees = not heard.local.strip() or (_same_script(heard.local) in _same_script(heard.transcript)
                                          and not _asks(heard.local))
-    meant = said and whole(heard.evidence, heard.transcript) and agrees
+    meant = _meant(heard, agrees)
     unmeant = NOT_GROUNDED if agrees else LOCAL_DIFFERS
     if kind == "pause":
         return (PAUSE, "") if state.running else (NOTHING, NO_TASK)

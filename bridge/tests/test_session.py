@@ -2303,3 +2303,22 @@ async def test_automatic_or_a_language_this_bridge_does_not_know_keeps_the_same_
     await overlay.send("follow_up", task="t1", text="Now email it", language="tlh")
     await overlay.until("done", 2)
     assert [query for query, _ in agent.conversations] == [acting("Export this report"), acting("Now email it")]
+
+
+async def test_the_run_is_given_the_user_s_own_words_apart_from_what_the_session_puts_around_them():
+    """The first look (first_look.py) names the app from the user's own words. The request the agent gets starts with
+    the mode's preamble, which names the request's language (#292), and in Act mode may start with a calculation hint
+    (#291): the words cannot be cut out of it reliably, so the session gives them on the run's authorizer."""
+    for text in ("打开计算器算 12 乘 7", "Open Calculator and compute twelve times seven"):
+        seen = []
+
+        async def run(on_event, authorize):
+            seen.append(authorize.asked_for)
+            return "done"
+
+        agent = Scripted(run)
+        overlay = Overlay(agent)
+        await overlay.send("start", task="t1", text=text, mode="act")
+        await overlay.until("done")
+        (query, _), = agent.conversations
+        assert seen == [text] and query != text and query.endswith(text)

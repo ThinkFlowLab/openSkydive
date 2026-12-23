@@ -6,6 +6,8 @@ wiring: every decision lives in a module that is tested without it.
 
 import asyncio
 import logging
+import sys
+import time
 from typing import Any, Callable, Mapping
 
 from .agent_port import Authorize, OnEvent
@@ -25,7 +27,9 @@ from .model_config import (
 )
 from . import driver_patches
 from .openjiuwen_shapes import AgentFailed, Call, answer_text, as_sent, read_call
-from .restart import Refresher
+from .first_look import choose_app, exchange, look_code, running_apps
+from . import open_first
+from .restart import Refresher, with_apps
 from .screenshot_budget import ScreenshotBudget
 
 GATED_TOOL = "computer_use"
@@ -67,6 +71,17 @@ class RealAgent:
         self._refresher: Refresher | None = None
         self._runs = 0  # runs going on, waiting for the build included: a close put off to the build's end skips
         self._offers_watch = False  # whether the model has watch_and_click (code_loop's notes point to it)
+        self._offers_plan = False  # whether the model has run_plan (the default agent's rail says so)
+        self._offers_look = False  # whether a run starts with the bridge's first look (an agent with a rail to give it)
+        self._look: tuple[dict, dict] | None = None
+        self._hints = open_first.HINTS  # the ear's app to open for a spoken request (open_first.py)
+        self._opened_only: str | None = None  # the app opened when that was the whole request: no model call
+        # That open, as the model's call and reply, kept for the conversation's next run (a follow-up): the brain
+        # then knows what was done in the turn it did not see.
+        # Only what was done, not the window it read: its element numbers are not current by then. Not after
+        # open_first.CARRY_S (review of 73797e7a).
+        self._carried: tuple[str, float, tuple[dict, dict]] | None = None
+        self._clock = time.monotonic
         self._worker = Worker()  # the driver's worker: reset on a pause or a stop between calls (code_loop.py)
         self._task_going = False  # a task of several runs (JiuwenAgent's follow-ups) clears the worker at its end
         # The driver session is the ledger's: counted up at each reset of the worker (a pause, a stop and a call cut at
@@ -88,8 +103,29 @@ class RealAgent:
                 self._refresher.started()
             # Code a call left running (a thread, another program) ends at a pause or a stop between calls too.
             watching = asyncio.ensure_future(reset_when_held(authorize, self._worker))
+            self._look, self._opened_only = None, None
             try:
-                result = await agent.invoke({"query": query, "conversation_id": conversation_id})
+                if self._refresher is not None and self._gives_apps():
+                    hint = self._hints.take(self._asked_for()) if open_first.enabled(self._env) else None
+                    if not (self._offers_look and getattr(authorize, "acts_on_apps", False) is True):
+                        hint = None  # opens only in a run that acts on apps (Act mode), as the session says
+                    # Under the watch above: the listing waits in may_look while the run is paused.
+                    listing = await (self._refresher.opening(closed=True) if hint else self._refresher.opening())
+                    self.ledger.know_apps(running_apps(listing) if listing else [])
+                    if self._offers_look:
+                        self._look = await self._take_first_look(listing, hint)
+                    query = with_apps(query, listing)
+                carried, self._carried = self._carried, None
+                if (self._look is None and carried is not None and carried[0] == conversation_id
+                        and not self._started_early()
+                        and self._clock() - carried[1] <= open_first.CARRY_S):
+                    self._look = carried[2]
+                if self._opened_only is not None:  # opening it was the whole request, and it opened
+                    result = {"output": open_first.only_answer(self._opened_only, self._asked_for())}
+                    self._carried = (conversation_id, self._clock(), open_first.carried(self._opened_only))
+                    self._look = None
+                else:
+                    result = await agent.invoke({"query": query, "conversation_id": conversation_id})
                 await self._verify_outcome()
             except asyncio.CancelledError:  # a stop, which may have come before the watch above saw it
                 self._worker.clear_soon()
@@ -122,6 +158,72 @@ class RealAgent:
         result = await self._toolkit.call(GATED_TOOL, {"title": "Verify final state", "code": code})
         if self._authorize.outcome is outcome:
             outcome.saw(_content(result), final=True)
+
+    def _asked_for(self) -> str | None:
+        """The user's own words, which the session gives on the run's authorizer: the request itself starts with a
+        preamble naming its language (#292) and may start with hints (#291), so the words are not cut out of it."""
+        return (getattr(self._authorize, "asked_for", "") or "").strip() or None
+
+    async def _take_first_look(self, listing: str | None,
+                               hint: "open_first.Hint | None" = None) -> tuple[dict, dict] | None:
+        """The bridge's read of the one running app the request names (first_look.py), as the model's own call and
+        that call's reply, or None. Checked and run as the model's own computer_use call would be, so the overlay shows
+        it, the run's limits, pause and stop apply, and its element numbers count as the model's.
+
+        With a hint from the ear (open_first.py) naming a closed app the request names, the same read opens it first;
+        the reply then says openSkydive made the call. When opening was the whole request and it opened, nothing is
+        given: the run ends with no model call (``_opened_only``)."""
+        request = self._asked_for()
+        apps = running_apps(listing) if listing else []
+        opening = (open_first.choose_open(hint.app, request, apps, getattr(self._refresher, "closed_apps", []))
+                   if hint is not None and request else None)
+        app = opening or (choose_app(apps, request) if request else None)
+        if app is None or self._toolkit is None:
+            # Why there was none, in counts only: the apps with a window, and whether the request could be read.
+            self._mark("first_look", ok=None, windowed=sum(1 for _, windows, _ in apps if windows > 0),
+                       request=request is not None)
+            return None
+        code, title = look_code(app), f"{'Open' if opening else 'Read'} {app}"
+        started = time.monotonic()
+        call = await screen({"title": title, "code": code}, self._look_authorize(), self._offers_watch,
+                            self._offers_plan)
+        if not isinstance(call, Call):
+            self._mark("first_look", ok=False, refused=True)
+            return None
+        output = await self._toolkit.call(GATED_TOOL, dict(call.arguments))
+        ok = bool(getattr(output, "success", False))
+        self._mark("first_look", ok=ok, ms=round((time.monotonic() - started) * 1000, 1), chars=len(_content(output)),
+                   **({"opened": True, "only": hint.only} if opening else {}))
+        content = _content(output)
+        if opening and content.strip():
+            content += open_first.OPENED_NOTE.format(app=app)
+        if opening and ok and hint.only:
+            self._opened_only = app  # the run ends with no model call; the exchange is kept for a follow-up
+        # Given even when the read failed: the model sees the failure and the toolkit's notes, as for its own read.
+        # A reply with nothing in it is not given: some providers refuse an empty tool result.
+        return exchange(call.code, call.title, content) if content.strip() else None
+
+    def took_first_look(self) -> tuple[dict, dict] | None:
+        """The first look not yet given to the model, once (the agent's first-look rail gives it)."""
+        look, self._look = self._look, None
+        return look
+
+    def _look_authorize(self) -> Authorize:
+        """What asks about the first look: the run's authorize, as the model's computer_use calls are asked here."""
+        return lambda title, code: self._authorize(title, code)
+
+    def _mark(self, event: str, **fields) -> None:
+        """A line in the run log, where the agent keeps one (JiuwenAgent)."""
+
+    def _gives_apps(self) -> bool:
+        """Whether this run's request is given the apps listed at its start (restart.py): every run of this agent but
+        one that started early."""
+        return not self._started_early()
+
+    def _started_early(self) -> bool:
+        """Whether this run started on a sentence's first words, which may be meant for somebody else: until the
+        sentence ends as a request, the model is given nothing the bridge read or did for it (JiuwenAgent)."""
+        return False
 
     async def _task_ended(self) -> None:
         """A task ended (answered or failed): what its code left running in the worker ends with it."""
@@ -161,6 +263,17 @@ class RealAgent:
         # The error is taken here too: a run stopped during the build no longer waits for it.
         if not building.cancelled() and building.exception() is None:
             self._agent = building.result()
+            self._connect_driver()
+
+    def _connect_driver(self) -> None:
+        """Start the driver connection now that the agent is built (``warm``, when the bridge starts), instead of at the
+        first task's first call: on the Mac that task listed the apps in 0.70 s against 0.46 s for later ones, the
+        difference being the driver's server starting (run logs, 2026-12-22). Starting it reads nothing and acts on
+        nothing: it starts the driver's local server and asks it for its tools. A failure is left to the first call,
+        which meets it again and tells the model as before."""
+        start = getattr(getattr(self._toolkit, "connection", None), "start", None)
+        if callable(start):
+            asyncio.ensure_future(start()).add_done_callback(_connect_failed)
 
     def _config(self):
         from computer_use_agent import AgentConfig, RoutingConfig
@@ -169,8 +282,9 @@ class RealAgent:
         # which makes it the only tool the authorize rail has to guard.
         # The agent's own wait for an idle desktop stays off: typing the task counts as input
         # to it, and nothing outside can end that wait. openSkydive pauses instead (hands_off.py).
-        return AgentConfig(pause_on_user_input=False, routing=RoutingConfig(enabled=False),
-                           allow_global_input=not background_input(self._env))
+        config = AgentConfig(pause_on_user_input=False, routing=RoutingConfig(enabled=False),
+                             allow_global_input=not background_input(self._env))
+        return with_prestart(config, self._env)
 
     async def close(self) -> None:
         building = self._building
@@ -338,6 +452,34 @@ def _close_failed(closing: asyncio.Future) -> None:
     """A close nobody awaits: its error is logged, not left for asyncio to report as never retrieved."""
     if not closing.cancelled() and closing.exception() is not None:
         _LOG.warning("Closing the agent after its build failed: %s", type(closing.exception()).__name__)
+
+
+PRESTART = "COMPUTER_USE_PRESTART_WORKER"  # the driver's switch (patch 0008): a clean worker after each reset
+
+
+def with_prestart(config, env, platform: str = sys.platform):
+    """``config`` (computer-use's ``AgentConfig``) with the driver told to start the next clean worker, and its native
+    connection, right after each reset (scripts/computer-use-patches/0008). Every task ends with a reset, so the next
+    task's first call no longer waits for a worker to start: on the Mac the first step after a reset took about 235 ms
+    instead of 515 ms (2026-12-22, 4 alternating sets of 4). The prestarted worker runs no code until a call comes.
+    A value set where the bridge starts wins, as the driver's other COMPUTER_USE_ settings do.
+
+    Not on Windows: there the prestarted worker's native driver would start before the session's input guard is
+    set (it is set around each call), so a held drag cut by a pause or a stop would rest on the worker's own
+    clean-up alone."""
+    if PRESTART in env or platform == "win32":
+        return config
+    import dataclasses
+
+    mcp = config.mcp_config()
+    return dataclasses.replace(config, mcp=dataclasses.replace(mcp, env={**mcp.env, PRESTART: "1"}))
+
+
+def _connect_failed(starting: asyncio.Future) -> None:
+    """A connection started early that did not start: the task's first call meets it again. Its type only is logged:
+    an error's words can carry a path."""
+    if not starting.cancelled() and starting.exception() is not None:
+        _LOG.info("Starting the driver connection early failed: %s", type(starting.exception()).__name__)
 
 
 def send_openjiuwen_logs_to_root() -> None:

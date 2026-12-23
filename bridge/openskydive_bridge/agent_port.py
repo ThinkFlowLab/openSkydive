@@ -35,5 +35,6 @@ class AgentPort(Protocol):
 # An agent that can may report ``steer_read`` through ``on_event`` once its model has the instruction.
 # It may also have ``clear()``: awaited at a stop, with or without a task going, to reset what runs the agent's
 # code (the default agent: the driver's worker, code_loop.Worker).
+# It may also have ``hold_changed(event, by)``: told of each "paused" and "resumed" of its run, and what did it.
 # It may also have ``warm()``: called once when the bridge starts, to get ready before the first task without
 # looking at the screen, acting or asking a model.

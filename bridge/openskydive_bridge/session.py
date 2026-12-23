@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from .agent_port import AgentPort
 from .arbiter import (VOICE, VOICE_HOLDS, VOICE_SOFT, Arbiter, new_instruction, pause_button, resume_button, stop, user_input, voice_pause,
-                      voice_resume, voice_soft_hold)
+                      voice_resume, voice_resume_after_hands, voice_soft_hold)
 from .app_notes import with_app_notes
 from .authorizer import YOU_MOVED, Authorizer
 from .confirmation import Confirmations
@@ -40,6 +40,8 @@ log = logging.getLogger(__name__)
 
 WATCH_EVERY = 0.25  # how often to look for your mouse and keyboard while the agent works
 
+# The Linux driver may bring an app forward and use the real mouse and keyboard for its input, and its receipt does not say so.
+APP_INPUT_TAKES_OVER = sys.platform.startswith("linux")
 DEFAULT_MODE = "act"
 RECAP = 'Earlier in this task you were asked: "{request}". It ended with: "{summary}". Carry on from there.'
 PAUSED_BY_USER = "Paused"
@@ -481,7 +483,7 @@ class Session:
         return self.live.select_provider(provider) or self.live.missing_local()
 
     async def _set_live_voice(self, command: Command) -> None:
-        """Cloud voice on or off. Only the overlay's own switch sends this: no remote action, MCP tool or
+        """Cloud voice on or off. Only the overlay sends this, for its switch or as the person opens the bar: no remote action, MCP tool or
         voice intent can make the line, and Private mode refuses it."""
         if not command.on:
             self._voice_screen = self._voice_screen_idle = self._voice_answers = False
@@ -521,7 +523,7 @@ class Session:
             if self._arbiter.holder == "user_input":
                 # Your hands' pause, gone on by your spoken words (the user's decision, 2026-12-21): as strong as
                 # Resume, with the touch that paused it forgiven and no grace after it (``resumed_by_voice``).
-                changed = self._arbiter.signal(resume_button(), running=self._running())
+                changed = self._arbiter.signal(voice_resume_after_hands(), running=self._running())
                 if changed and self._hands_off is not None:
                     self._hands_off.resumed_by_voice()
             else:
@@ -738,7 +740,8 @@ class Session:
         self._driver = agent if isinstance(agent, Driver) else None
         run = Run(task, self._emit, self._keys_timeout, screen=self._screen, hands_timeout=self._hands_timeout)
         self._task_hands_off = self._hands_off
-        self._arbiter.begin(run.say, on_resume=self._resumed, steer=getattr(agent, "steer", None))
+        self._arbiter.begin(run.say, on_resume=self._resumed, steer=getattr(agent, "steer", None),
+                            on_change=getattr(agent, "hold_changed", lambda event, by: None))
         authorize = Authorizer(
             run,
             Gate(self._mode, self._scope, self._confirm, self._confirm_all),
@@ -749,10 +752,12 @@ class Session:
             hands_off=self._task_hands_off,
             # Background mode: your mouse and keyboard pause only a step that takes them over (asked first).
             hands_only_taking_over=self._background,
+            app_input_takes_over=APP_INPUT_TAKES_OVER,
             foreground=self._foreground,
             pictures=pictures,
             # Guiding or a dry run acts on no app; Background mode acts on it where it is.
             show=self._show if self._mode == "act" and not self._background else None,
+            acts_on_apps=self._mode == "act",
             bar=self._bar,
         )
         if self._task_hands_off is not None:
@@ -761,6 +766,7 @@ class Session:
         run.asked_for = asked_for
         self._asked_for = asked_for  # the user's own words: what is said about this task is in their language
         self._authorize = authorize
+        authorize.asked_for = asked_for  # the words alone: the request below may gain a preamble and hints
         said_before = self.live.held_at_start(asked_for) if self.live is not None else None  # as said, no preamble
         if said_before in ENDS_AT_START:  # cancelled by the user, or given up by voice, before it began
             await self._end_at_start(ENDS_AT_START[said_before])

@@ -172,6 +172,8 @@ describe("the Voice drawer", () => {
   let intents: Intent[];
   const state = (inputs: OverlayInput[]): OverlayState => inputs.reduce(reduce, initialState());
   const opened = state([{ type: "ui/open" }, { type: "ui/toggleDrawer", drawer: "voice" }]);
+  const pictures = { gemini: { task: false, idle: true } };
+  const withPictures: OverlayState = { ...opened, voicePictures: pictures };
   const checklist = (): HTMLElement => document.querySelector("[data-part=voice-checklist]") as HTMLElement;
   const source = (id: string): HTMLButtonElement => document.querySelector(`[data-source=${id}]`) as HTMLButtonElement;
   beforeEach(() => {
@@ -331,11 +333,12 @@ describe("the Voice drawer", () => {
   });
 
   it("keeps the ticked pictures of a running session when it opens again on the kept voice", async () => {
+    const opened = withPictures;
     api.source = "gemini";
     drawer.update(opened);
     await settle();
     const idle = document.querySelector("[data-part=cloud-screen-idle]") as HTMLInputElement;
-    idle.checked = true;
+    expect(idle.checked).toBe(true);
     const talking = { ...opened, liveVoice: { ...opened.liveVoice, on: true, provider: "gemini" as const } };
     for (const next of [talking, { ...talking, drawer: null }, talking]) drawer.update(next);
     await settle();
@@ -343,13 +346,13 @@ describe("the Voice drawer", () => {
   });
 
   it("opens on a voice that setup saved since, but never changes a running session's", async () => {
+    const opened = withPictures;
     api.source = "gemini";
     drawer.update(opened);
     await settle();
     api.source = "openai";
     const talking = { ...opened, liveVoice: { ...opened.liveVoice, on: true, provider: "gemini" as const } };
     const idle = document.querySelector("[data-part=cloud-screen-idle]") as HTMLInputElement;
-    idle.checked = true;
     for (const next of [talking, { ...talking, drawer: null }, talking]) drawer.update(next);
     await settle();
     expect([source("gemini").getAttribute("aria-pressed"), idle.checked]).toEqual(["true", true]);

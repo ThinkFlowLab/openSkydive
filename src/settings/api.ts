@@ -1,5 +1,6 @@
-import type { View } from "../core/overlayState";
+import type { OverlayState, View } from "../core/overlayState";
 import type { ModelRef } from "../core/modelRef";
+import type { OverlayMode } from "../core/protocol";
 import type { Platform } from "../core/shortcuts";
 import type { VoiceSource } from "../ui/voiceChecklist";
 
@@ -26,6 +27,8 @@ export interface Settings {
   showMascot: boolean;
   /** Where a task goes once it is sent: the steady pill, or the full panel. */
   defaultView: View;
+  /** The mode the person last picked in the overlay, which starts in it. */
+  mode: OverlayMode;
   micOn: boolean;
   confirmRisky: boolean;
   confirmAll: boolean;
@@ -33,8 +36,12 @@ export interface Settings {
   pauseOnInput: boolean;
   /** A spoken yes or no through Qwen cloud voice may answer the question on screen. On by default; can be turned off here. */
   voiceApprovals: boolean;
-  /** How the person talks. A provider here may use its key for voice; cloud voice still starts off. */
-  voiceSource: VoiceSource;
+  /** The voice the person picked, which may use its key; null until they pick one, and then their keys decide. */
+  voiceSource: VoiceSource | null;
+  /** Where the person left cloud voice's switch; null until they click it. The core resets it with another voice. */
+  voiceOn: boolean | null;
+  /** The picture boxes ticked for each provider. The core forgets them in Private mode. */
+  voicePictures: OverlayState["voicePictures"];
   /** Sent with each request and with cloud voice turned on; local speech recognition listens for it. */
   language: Language;
   /** Windows only. Send input directly to supported app controls. */

@@ -10,7 +10,7 @@ import tempfile
 import threading
 from pathlib import Path
 
-from openskydive_bridge.model_config import DEFAULT_MODEL, KEY_VARIABLES
+from openskydive_bridge.model_config import KEY_VARIABLES
 
 import model_proxy
 import run_demo
@@ -20,6 +20,8 @@ from cassette import Tape, replay_handler
 
 ITEMS = ("calc", "form", "inbox", "export", "whiteboard")
 FOLDER = Path(__file__).resolve().parent / "cassettes"
+# Part of every recorded request's fingerprint: changing it means recording all cassettes again.
+RECORDED_MODEL = "anthropic/claude-haiku-5.5"
 
 
 def run(item, record):
@@ -27,13 +29,13 @@ def run(item, record):
     with tempfile.TemporaryDirectory() as out:
         # Export runs on a real timer. The recorded seven calls took about 13 s longer
         # than instant replies. Restore that cadence without touching the page clock.
-        handler = (model_proxy.handler(DEFAULT_MODEL, "anthropic", Path(out) / "proxy.jsonl", tape=tape)
+        handler = (model_proxy.handler(RECORDED_MODEL, "anthropic", Path(out) / "proxy.jsonl", tape=tape)
                    if record else replay_handler(tape, delay=2 if item == "export" else 0))
         with model_proxy.S(("127.0.0.1", 0), handler) as proxy:
             worker = threading.Thread(target=proxy.serve_forever, daemon=True)
             worker.start()
             try:
-                env = run_demo.agent_env("jiuwen", DEFAULT_MODEL, proxy.server_port, run_demo.REPO)
+                env = run_demo.agent_env("jiuwen", RECORDED_MODEL, proxy.server_port, run_demo.REPO)
                 # Give GIO a dedicated desktop menu on both machines. Running windows
                 # still come from AT-SPI and the driver reports its entire app list.
                 data = Path(out) / "share"

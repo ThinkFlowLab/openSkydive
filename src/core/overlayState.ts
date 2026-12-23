@@ -1,5 +1,6 @@
-import { isPreviewDataUrl, isScreenText, isTarget, type AgentEvent, type OverlayMode, type SteerState, type VoiceProvider, type VoiceState } from "./protocol";
+import { isPreviewDataUrl, isScreenText, isTarget, type AgentEvent, type OverlayMode, type SteerState, type VoiceEar, type VoiceProvider, type VoiceState } from "./protocol";
 import type { Settings } from "../settings/api";
+import { heardWords, inSentenceCase } from "./format";
 
 export type Phase =
   | "idle"
@@ -56,27 +57,35 @@ export interface Turn {
 /** What the agent may see: every app, the one app Private mode shares, or nothing until one is picked. */
 export type Sharing = { kind: "all" } | { kind: "app"; app: string } | { kind: "unpicked" };
 
+/** Which pictures go to a cloud voice with each sentence: the task's window, and the screen while no task runs. */
+export interface VoicePictures {
+  task: boolean;
+  idle: boolean;
+}
+
+type VoiceSettings = Partial<Pick<Settings, "voiceApprovals" | "voicePictures">>;
+
 /** What the overlay starts with: the stored settings, or its own defaults in the browser preview, which has none. */
 export function preferencesIn(
-  settings: (Pick<Settings, "micOn" | "defaultView" | "privateMode" | "privateApp"> & Partial<Pick<Settings, "voiceApprovals">>) | null,
-  /** Settings had the old "Work in the background" switch on: the overlay starts in Background mode, this once. */
-  startInBackground = false,
+  settings: (Pick<Settings, "micOn" | "defaultView" | "privateMode" | "privateApp"> & VoiceSettings & Partial<Pick<Settings, "mode">>) | null,
 ): Preferences {
-  const mode: Preferences = startInBackground ? { mode: "background" } : {};
-  return settings === null ? mode : { micOn: settings.micOn, ...chosenIn(settings), ...mode };
+  if (settings === null) return {};
+  const { micOn, mode = "act" } = settings;
+  return { micOn, mode, ...chosenIn(settings) };
 }
 
 /** The overlay's part of the settings, which can change while it is open. */
-export type Chosen = Pick<OverlayState, "defaultView" | "sharing"> & Partial<Pick<OverlayState, "voiceApprovals">>;
+export type Chosen = Pick<OverlayState, "defaultView" | "sharing"> & Partial<Pick<OverlayState, "voiceApprovals" | "voicePictures">>;
 
-export function chosenIn(settings: Pick<Settings, "defaultView" | "privateMode" | "privateApp"> & Partial<Pick<Settings, "voiceApprovals">>): Chosen {
-  const { defaultView, privateMode, privateApp } = settings;
+export function chosenIn(settings: Pick<Settings, "defaultView" | "privateMode" | "privateApp"> & VoiceSettings): Chosen {
+  const { defaultView, privateMode, privateApp, voicePictures = {} } = settings;
   const voiceApprovals = settings.voiceApprovals !== false; // on unless turned off (settings from before it: on)
-  if (!privateMode) return { defaultView, sharing: { kind: "all" }, voiceApprovals };
+  if (!privateMode) return { defaultView, sharing: { kind: "all" }, voiceApprovals, voicePictures };
   return {
     defaultView,
     sharing: privateApp === null || privateApp === "" ? { kind: "unpicked" } : { kind: "app", app: privateApp },
     voiceApprovals,
+    voicePictures,
   };
 }
 
@@ -154,12 +163,18 @@ export interface OverlayState {
   voiceApprovals: boolean;
   /** The speaker button: whether Cloud voice may be heard. */
   voiceSound: boolean;
+  /** The picture boxes ticked for each provider. */
+  voicePictures: Partial<Record<VoiceEar, VoicePictures>>;
+  /** Why the last choice about the mode or cloud voice could not be saved; "" when it was. */
+  unsaved: string;
   /** The task whose events are accepted. `null` means none is live. */
   task: string | null;
   /** What the person asked for. */
   request: string;
   /** True when the request continues the previous task's conversation. */
   followUp: boolean;
+  /** Another agent asked for the task (`run_task` or `drive`): its words stay out of the person's next task. */
+  fromAgent: boolean;
   /** The last new instruction typed while this task runs, and those the agent took, in order. */
   steering: Steering | null;
   instructions: Steering[];
@@ -185,6 +200,8 @@ export interface OverlayState {
   defaultView: View;
   /** True while the bar holds the keyboard: the prompt, or a panel opened by the person. */
   focused: boolean;
+  /** Cloud voice turned the mic off, not the person: opening the closed bar turns it on again. */
+  micTaken: boolean;
   /** The person opened the bar, or clicked its mic, since it last began to take requests: dictation may listen. */
   invited: boolean;
   /** The person typed the draft or was given it back: it outlives a closed bar, and dictation must not replace it. */
@@ -250,17 +267,25 @@ export interface LiveVoice {
 
 export const LIVE_VOICE_OFF: LiveVoice = { listening: false, on: false, connected: false, spentUsd: 0, note: "" };
 
+/** What the person chose about cloud voice, which outlives a session, and whether a choice was saved. */
+type VoiceChoice =
+  | { type: "ui/toggleVoiceSound" }
+  | { type: "ui/keepPictures"; provider: VoiceEar; pictures: VoicePictures }
+  | { type: "ui/unsaved"; reason: string };
+
 export type UiAction =
   | { type: "ui/open" }
   | { type: "ui/close" }
-  | { type: "ui/submit"; task: string; text: string; at: number }
+  | { type: "ui/submit"; task: string; text: string; at: number; fromAgent?: boolean }
   /** A new instruction for the task that runs, typed while it works. */
   | { type: "ui/steer"; text: string }
   | { type: "ui/stop" }
   | { type: "ui/dismiss" }
   | { type: "ui/toggleMic" }
-  | { type: "ui/toggleVoiceSound" }
+  | VoiceChoice
   | { type: "ui/openingVoice"; provider: VoiceProvider | null }
+  /** The voice that started with the bar was given up: it did not connect. */
+  | { type: "ui/voiceNotConnected" }
   /** Text put in the input box for the person to run: a spoken task that cloud voice did not run by itself. */
   | { type: "ui/draft"; text: string }
   /** The person changed the words in the box to these. */
@@ -289,7 +314,7 @@ const RUNNING: readonly Phase[] = ["thinking", "working", "guiding", "paused", "
 
 export const isRunning = (phase: Phase): boolean => RUNNING.includes(phase);
 
-export type Preferences = Partial<Pick<OverlayState, "micOn" | "mode" | "defaultView" | "sharing" | "voiceApprovals" | "voiceSound">>;
+export type Preferences = Partial<Pick<OverlayState, "micOn" | "mode" | "defaultView" | "sharing" | "voiceApprovals" | "voiceSound" | "voicePictures">>;
 
 export function initialState(preferences: Preferences = {}): OverlayState {
   const defaultView = preferences.defaultView ?? "pill";
@@ -299,9 +324,12 @@ export function initialState(preferences: Preferences = {}): OverlayState {
     micOn: true,
     voiceApprovals: true,
     voiceSound: true,
+    voicePictures: {},
+    unsaved: "",
     task: null,
     request: "",
     followUp: false,
+    fromAgent: false,
     steering: null,
     instructions: [],
     draft: "",
@@ -330,6 +358,7 @@ export function initialState(preferences: Preferences = {}): OverlayState {
     view: defaultView,
     defaultView,
     focused: false,
+    micTaken: false,
     invited: false,
     typed: false,
     heard: "",
@@ -347,7 +376,9 @@ const toIdle = (state: OverlayState): OverlayState => ({
     sharing: state.sharing,
     voiceApprovals: state.voiceApprovals,
     voiceSound: state.voiceSound,
+    voicePictures: state.voicePictures,
   }),
+  micTaken: state.micTaken,
   liveVoice: { ...state.liveVoice, listening: false },
   voiceAlert: state.voiceAlert,
   voiceNext: state.voiceNext,
@@ -359,10 +390,16 @@ export const STOPPED = "Stopped";
 /** Cloud voice never listens behind a closed bar, so it goes off with the task (`Controller.closeVoice`). */
 export const STOPPED_WITH_VOICE = "Stopped. Cloud voice is off";
 
-/** A running task that was stopped says so; anything else just closes. */
+/**
+ * A running task that was stopped says so; anything else just closes. The task itself is over, but the person's own can
+ * be followed up as a new task while the notice shows (`open`). Another agent's keeps nothing, whoever stopped it.
+ */
 const stopped = (state: OverlayState): OverlayState =>
   isRunning(state.phase)
-    ? { ...toIdle(state), phase: "stopped", message: state.liveVoice.on ? STOPPED_WITH_VOICE : STOPPED, view: "pill", fresh: true }
+    ? {
+        ...toIdle(state), phase: "stopped", message: state.liveVoice.on ? STOPPED_WITH_VOICE : STOPPED, view: "pill", fresh: true,
+        turns: state.fromAgent ? [] : [...state.turns, { request: adoptedRequest(state), summary: STOPPED }],
+      }
     : toIdle(state);
 
 /** Voice took back a task it had begun itself: the panel stays open and the microphone on, the keyboard where it was. */
@@ -405,8 +442,9 @@ function submit(state: OverlayState, action: Extract<UiAction, { type: "ui/submi
     const detail = "Private mode is on. Choose the app in Settings → Privacy and safety.";
     return { ...toIdle(state), phase: "failed", request: text, message: PICK_APP, detail };
   }
-  const followUp = state.task !== null;
-  const turns = followUp ? [...state.turns, { request: adoptedRequest(state), summary: state.message }] : [];
+  // After a stop the task is gone but its turns are kept: the follow-up runs as a new task, so nothing the stopped one
+  // still says can reach it.
+  const turns = state.task === null ? state.turns : [...state.turns, { request: adoptedRequest(state), summary: state.message }];
   return {
     ...toIdle(state),
     // The microphone session survives a typed task and follow-ups. Its first frame is reported only once.
@@ -415,7 +453,8 @@ function submit(state: OverlayState, action: Extract<UiAction, { type: "ui/submi
     phase: "thinking",
     task: state.task ?? action.task,
     request: text,
-    followUp,
+    followUp: turns.length > 0,
+    fromAgent: action.fromAgent === true || state.fromAgent,
     turns,
     startedAt: action.at,
     shared: sharing.kind === "app" ? sharing.app : null,
@@ -524,16 +563,21 @@ function reuse(state: OverlayState, text: string): OverlayState {
   if (isRunning(state.phase)) return state;
   // The microphone is off: a sentence heard would replace the request and run.
   const box = { draft: boxed(text), typed: true };
-  return { ...toIdle(state), ...box, liveVoice: state.liveVoice, micOn: false, phase: "prompt", view: "panel", focused: true };
+  return { ...toIdle(state), ...box, liveVoice: state.liveVoice, micOn: false, micTaken: false, phase: "prompt", view: "panel", focused: true };
 }
 
 function open(state: OverlayState): OverlayState {
   // While the bar lets clicks through, nothing the person could not click may open over the area.
   if (state.hands !== null) return state;
   const opened = { view: "panel", focused: true, invited: true } as const;
-  if (state.phase === "idle") return { ...state, ...opened, phase: "prompt" };
-  // The notice of a stopped task is not a task to follow up: opening starts afresh.
-  if (state.phase === "stopped") return { ...toIdle(state), ...opened, phase: "prompt" };
+  const mic = { micOn: state.micOn || state.micTaken, micTaken: false };
+  if (state.phase === "idle") {
+    const { liveVoice } = state;
+    const note = liveVoice.note === VOICE_NOT_CONNECTED ? "" : liveVoice.note;
+    return { ...state, ...opened, ...mic, phase: "prompt", liveVoice: { ...liveVoice, note } };
+  }
+  // A stopped task is over, but what the person said stays: the next request follows it up. Closing the prompt forgets it.
+  if (state.phase === "stopped") return { ...toIdle(state), ...opened, ...mic, phase: "prompt", turns: state.turns };
   // Opened while the task runs, it is to watch or steer: dictation waits for an opening after the end.
   return { ...state, ...opened, invited: takesRequest(state.phase) };
 }
@@ -549,6 +593,20 @@ function close(state: OverlayState): OverlayState {
 function settled(state: OverlayState): OverlayState {
   if (state.phase === "stopped") return toIdle(state);
   return state.fresh ? { ...state, fresh: false } : state;
+}
+
+const openingVoice = (state: OverlayState, opening: VoiceProvider | null): OverlayState =>
+  ({ ...state, liveVoice: opening ? { ...LIVE_VOICE_OFF, opening } : LIVE_VOICE_OFF, voiceNext: null });
+
+function reduceVoiceChoice(state: OverlayState, action: VoiceChoice): OverlayState {
+  switch (action.type) {
+    case "ui/toggleVoiceSound":
+      return { ...state, voiceSound: !state.voiceSound };
+    case "ui/keepPictures":
+      return { ...state, voicePictures: { ...state.voicePictures, [action.provider]: action.pictures } };
+    case "ui/unsaved":
+      return { ...state, unsaved: action.reason };
+  }
 }
 
 function reduceUi(state: OverlayState, action: UiAction): OverlayState {
@@ -579,11 +637,11 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
       return settled(state);
     case "ui/toggleMic":
       // Turned on where a request is taken, the click is also the wish to talk.
-      return { ...state, micOn: !state.micOn, invited: takesRequest(state.phase) && state.view === "panel" };
-    case "ui/toggleVoiceSound":
-      return { ...state, voiceSound: !state.voiceSound };
+      return { ...state, micOn: !state.micOn, micTaken: false, invited: takesRequest(state.phase) && state.view === "panel" };
     case "ui/openingVoice":
-      return { ...state, liveVoice: action.provider ? { ...LIVE_VOICE_OFF, opening: action.provider } : LIVE_VOICE_OFF, voiceNext: null };
+      return openingVoice(state, action.provider);
+    case "ui/voiceNotConnected":
+      return { ...state, liveVoice: { ...LIVE_VOICE_OFF, note: VOICE_NOT_CONNECTED } };
     case "ui/setMode":
       return isRunning(state.phase) ? state : { ...state, mode: action.mode };
     case "ui/toggleDrawer":
@@ -606,6 +664,8 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
       return isRunning(state.phase) && state.startedAt !== null
         ? { ...state, elapsedMs: Math.max(0, action.at - state.startedAt) }
         : state;
+    default:
+      return reduceVoiceChoice(state, action);
   }
 }
 
@@ -801,14 +861,18 @@ function closeStaleConfirm(before: ConfirmRequest | null, state: OverlayState): 
 
 // What the app says when the agent goes away with voice on: VOICE_LOST in src-tauri/src/agent.rs, word for word.
 const VOICE_LOST = "Voice stopped with the agent. Turn Cloud voice on again.";
+/** What the bar says when the voice that started with it did not connect. */
+const VOICE_NOT_CONNECTED = "Cloud voice could not connect, so it is off.";
 
 /** The bridge started after voice was lost says "off" without a reason: the loss stays readable. */
 function voiceNote(before: LiveVoice, event: Extract<AgentEvent, { type: "live_voice" }>): string {
-  return !event.on && !event.reason && before.note === VOICE_LOST ? before.note : event.reason;
+  return !event.on && !event.reason && [VOICE_LOST, VOICE_NOT_CONNECTED].includes(before.note) ? before.note : event.reason;
 }
 
 /** What voice was doing stays while it is on; the next session starts without it. */
 const keptActivity = (on: boolean, { activity }: LiveVoice): Pick<LiveVoice, "activity"> => (on && activity ? { activity } : {});
+
+const withMicTaken = (state: OverlayState): OverlayState => ({ ...state, micOn: false, micTaken: state.micTaken || state.micOn });
 
 function reduceLiveVoice(state: OverlayState, event: Extract<AgentEvent, { type: "live_voice" }>): OverlayState {
   // What the bridge says, even in Private mode: a line that says on while Private is chosen must show it is on.
@@ -821,14 +885,14 @@ function reduceLiveVoice(state: OverlayState, event: Extract<AgentEvent, { type:
     ...(provider ? { provider } : {}), ...keptActivity(on, state.liveVoice), on, listening: on && state.liveVoice.listening,
     connected: on && event.connected, spentUsd: event.spent_usd, note: voiceNote(state.liveVoice, event),
   };
-  return { ...state, micOn: on ? false : state.micOn, liveVoice, voiceNext: on ? state.voiceNext : null };
+  return { ...(on ? withMicTaken(state) : state), liveVoice, voiceNext: on ? state.voiceNext : null };
 }
 
 /** What was heard and done, as the bar shows it: the user's words, then what voice did with them. */
 function intentNote(event: Extract<AgentEvent, { type: "voice_intent" }>): string {
-  const heard = event.heard === "" ? "" : `Heard "${event.heard}": `;
+  const heard = event.heard === "" ? "" : `Heard "${heardWords(event.heard)}": `;
   if (event.intent === "cancel_next") return `${heard}next request cancelled`;
   const what =
-    event.intent === "answer" && event.done ? event.note || event.intent : event.text === "" ? event.intent : `${event.intent} "${event.text}"`;
+    event.intent === "answer" && event.done ? event.note || event.intent : event.text === "" ? event.intent : `${event.intent} "${inSentenceCase(event.text)}"`;
   return `${heard}${what}${event.done ? "" : ` (not done: ${event.note})`}`;
 }

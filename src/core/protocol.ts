@@ -4,8 +4,8 @@
  * example of every message; each language has a contract test against it.
  */
 
-/** What the overlay turned cloud voice off for: its switch, the overlay closing, Private mode, or going away. */
-export type VoiceOffWhy = "switch" | "overlay_closed" | "private" | "closing";
+/** What the overlay turned cloud voice off for: its switch, the overlay closing, Private mode, going away, or no connection. */
+export type VoiceOffWhy = "switch" | "overlay_closed" | "private" | "closing" | "not_connected";
 
 /** The agent's mode, as the bridge takes it. */
 export type Mode = "act" | "dry" | "guide";

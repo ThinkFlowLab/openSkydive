@@ -1,5 +1,5 @@
-import type { AskPart, Chosen, Drawer } from "./overlayState";
-import type { OverlayMode, VoiceProvider } from "./protocol";
+import type { AskPart, Chosen, Drawer, VoicePictures } from "./overlayState";
+import type { OverlayMode, VoiceEar, VoiceProvider } from "./protocol";
 
 /** The Settings panes the overlay opens. */
 export type Pane = "models" | "privacy";
@@ -12,6 +12,8 @@ export type PanelIntent =
   | { type: "toggleDrawer"; drawer: Drawer }
   /** The speaker button: whether Cloud voice may be heard. */
   | { type: "toggleVoiceSound" }
+  /** The picture boxes for one provider, as the person just ticked them. */
+  | { type: "keepPictures"; provider: VoiceEar; pictures: VoicePictures }
   /** Puts a past request back in the box, to edit; it does not run. */
   | { type: "reuse"; text: string }
   /** Runs what a finished dry run planned, in Act mode. */
@@ -19,7 +21,8 @@ export type PanelIntent =
 
 /** What a person asked the overlay to do, by click or by key. */
 export type Intent =
-  | { type: "open" }
+  /** `remote`: another agent's request opens the bar, which turns no cloud voice on. */
+  | { type: "open"; remote?: true }
   | { type: "close" }
   /** `remote`: the waiting request of another agent this starts, which only it may name. */
   | { type: "submit"; text: string; remote?: string }
@@ -37,7 +40,8 @@ export type Intent =
   | { type: "toggleLiveVoice"; provider?: VoiceProvider; continuous?: boolean; screen?: boolean; screenIdle?: boolean }
   /** Drops the request cloud voice has queued to start when the task ends. */
   | { type: "cancelVoiceQueue" }
-  | { type: "setMode"; mode: OverlayMode }
+  /** `remote`: for another agent's request, which leaves the mode kept for the person as it is. */
+  | { type: "setMode"; mode: OverlayMode; remote?: true }
   | { type: "answer"; allow: boolean }
   /** The panel drew the open question's picture (`shown`), or could not. */
   | { type: "picture"; id: string; shown: boolean }

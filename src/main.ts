@@ -2,16 +2,17 @@
 import { chosenIn, initialState, preferencesIn, type OverlayState } from "./core/overlayState";
 import { routeRemote, type RemoteRequest } from "./core/remoteRouter";
 import { routeShortcut } from "./core/shortcutRouter";
+import type { OverlayMode, VoiceProvider } from "./core/protocol";
 import type { Platform } from "./core/shortcuts";
 import { createSettingsView } from "./settings/settingsView";
 import type { HistoryItem, Settings } from "./settings/api";
 import { tauriSettingsApi } from "./settings/tauriSettingsApi";
 import { fakeHistory } from "./transport/fakeHistory";
 import { FakeTransport } from "./transport/fakeTransport";
-import { tauriVoiceSetup } from "./transport/tauriVoiceSetup";
+import { tauriVoiceKeeper, tauriVoiceSetup } from "./transport/tauriVoiceSetup";
 import { inTauri, listenJson, tauriShell } from "./transport/tauriShell";
 import { TauriTransport } from "./transport/tauriTransport";
-import { Controller } from "./ui/controller";
+import { Controller, type VoiceKeeper } from "./ui/controller";
 import { createInkView } from "./ui/inkView";
 import { createMascotView } from "./ui/mascotView";
 import { createWelcomeView, type Permissions, type StreamingApi } from "./welcome/welcomeView";
@@ -42,11 +43,18 @@ const readHistory = async (): Promise<HistoryItem[]> =>
 /** Cloud voice has no audio device on Linux yet (until it is checked on real hardware), nor in the browser preview. */
 const voiceSetupOn = (platform: string): VoiceSetupApi | null => (["", "linux"].includes(platform) ? null : tauriVoiceSetup);
 
+const voiceOnOpen = async (platform: string): Promise<VoiceProvider | null> =>
+  voiceSetupOn(platform) === null ? null : ((await tauriShell.invoke("voice_on_open")) as VoiceProvider | null);
+
+/** Saves cloud voice as it is left, where it can be set up. */
+const voiceKeeperOn = (platform: string): VoiceKeeper | undefined => (voiceSetupOn(platform) === null ? undefined : tauriVoiceKeeper);
+
+const keepMode = async (mode: OverlayMode): Promise<void> => void (await tauriShell.invoke("keep_mode", { mode }));
+const modeKeeperOn = (tauri: boolean): typeof keepMode | undefined => (tauri ? keepMode : undefined);
+
 async function startBar(): Promise<void> {
   const tauri = inTauri();
   const settings = tauri ? await tauriShell.invoke("get_settings") as Settings : null;
-  // True once, for a person who had Settings' old "Work in the background" switch on (src-tauri/src/settings.rs).
-  const startInBackground = tauri ? (await tauriShell.invoke("take_start_in_background")) === true : false;
   const transport = tauri && params.get("fake") !== "1" ? new TauriTransport(tauriShell) : new FakeTransport();
   let appearance = settings?.appearance ?? "pill";
   // The popover hangs from the tray icon; a bar at the top can be dragged.
@@ -108,7 +116,10 @@ async function startBar(): Promise<void> {
     newTaskId,
     openPane: (pane) => void tauriShell.invoke("open_settings", { pane }),
     declineRemote: (request) => void tauriShell.invoke("remote_declined", { request }),
-    preferences: { ...preferencesIn(settings, startInBackground), voiceSound: loadVoiceSound(localStorage) },
+    voiceOnOpen: () => voiceOnOpen(platform),
+    keepVoice: voiceKeeperOn(platform),
+    preferences: { ...preferencesIn(settings), voiceSound: loadVoiceSound(localStorage) },
+    keepMode: modeKeeperOn(tauri),
     saveVoiceSound: (on) => saveVoiceSound(localStorage, on),
   });
   const active = controller;
@@ -148,6 +159,8 @@ async function startBar(): Promise<void> {
     // A long answer may use most of the screen before the panel scrolls.
     const bodyMax = Math.max(320, Math.round(screen.availHeight - 300));
     document.documentElement.style.setProperty("--body-max", `${bodyMax}px`);
+    // On a narrow screen the pill's words give way, never its Stop button.
+    document.documentElement.style.setProperty("--bar-max", `${screen.availWidth}px`);
     // One path sizes the window: the root's own box, at most once a frame, only when it changed.
     const measure = createBarSizer(
       (width, height) => void tauriShell.invoke("place_bar", { width, height }),

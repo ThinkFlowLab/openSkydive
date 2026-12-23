@@ -4,8 +4,10 @@
 
 ## Try full-duplex voice (experimental)
 
-> **Experimental (preview).** Full-duplex Cloud voice is off by default, and its behaviour and settings may
-> change. It will become the default in a later release.
+> **Experimental (preview).** Its behaviour and settings may change. With a Gemini key given to the app and the two
+> speech models downloaded, Gemini is the default voice and listens when you open the bar. Otherwise the bar uses
+> dictation, and Cloud voice is off until you turn it on. To keep dictation, pick **Dictation** under **Voice**
+> ([when it starts](privacy.md#cloud-voice)).
 
 With Cloud voice on, you talk to the agent while it works. You can change the task, queue the next one, pause
 it, or answer its questions, without the mouse. This section repeats the test we ran on macOS. It works the same
@@ -55,7 +57,7 @@ on Windows.
 
    The pictures go to the ear's provider. With neither box ticked, the ear hears you but sees nothing; Cloud voice
    works either way.
-7. Click **Turn on cloud voice**. Allow the microphone if asked, and wait a second while the local models load. While a
+7. Click **Turn on cloud voice** (Gemini, once set up, turns on by itself the next time you open the bar, with the boxes you ticked). Allow the microphone if asked, and wait a second while the local models load. While a
    model or the key is missing, the panel lists it with a button that gets it, and this button stays off.
 8. Say a task, then talk while it works: change it, pause it ("停", "wait"), go on ("继续"), or stop it ("取消").
    A stop always pauses first; to end the task, say so again while it is paused, or use the panel's button. When
@@ -123,7 +125,8 @@ Every change to cloud voice is checked against this rule.
   with your words quoted, and only from a pause voice made. With Approve confirmations by voice on, "批准粘贴", "同意粘贴",
   "嗯，可以" answer the card yes and "跳过" no: the ear's answer, quoting your whole sentence, which is not a question. A
   part of it is no answer ("可以" quoted out of "不可以"), nor is a question ("可以吗？"), for the card that was open
-  when you began. This machine's words alone do neither.
+  when you began. This machine's words alone do neither. When no cloud transcript comes, going on (never an answer) needs
+  this machine to have heard the same whole sentence that the ear quotes.
 - **What you say while a task runs:** a change goes to the task; a new request is queued: the panel shows it
   ("Next: …"), and it starts by itself, as a typed task in your words, when the current task ends with its answer.
   The ear's cancel_queued ("那个不要了", "算了", "never mind") and the cancel button beside it drop it; a failure drops it
@@ -138,6 +141,15 @@ Every change to cloud voice is checked against this rule.
 - **The rest of a request joins it.** A sentence begun within 1.5 s of the end of a request the ear heard cut off
   (`complete: false`), while that request waits, is starting or has just begun, goes with it as one request in your
   words.
+- **On macOS, a spoken request in Act mode may open the app it names before the agent's first model call.** The ear's
+  `intent` for a request can also name an app to open and say whether opening it is the whole request. The bridge
+  opens it only when your words name that app by its whole name, it is closed, it is known by its system identity,
+  and no window app runs without one; then it opens and reads it through the same checks as the agent's own calls
+  (asking first, pause and stop, Private mode, which refuses any app but the shared one). "Open Calculator" alone then
+  ends with "Opened Calculator." and no model call; a follow-up is told what was done. With no app named, a name two
+  apps share, or an app already running, the task goes to the agent as before. A task that started on your first
+  words (early start) opens nothing this way. The classic agent and the live brains never open, and on Windows and
+  Linux the ear is not asked for an app. Set `OPENSKYDIVE_OPEN_FIRST=0` where the bridge starts to turn it off.
 
 ## GPT-Live-1.2 preview
 
@@ -236,7 +248,7 @@ answers without a gap can still confuse playback.
    entered. **Streaming** (experimental) uses one Gemini Live session to hear you and to act: it is faster, but it may
    get steps wrong, or say that a step is done when it is not. On Windows, setup offers it too. It is not available on Linux yet. It needs a Gemini API key, and shares one session with your voice only when the ear is **Gemini**.
    **Qwen Omni (realtime)**, under **Another realtime model**, needs the DashScope variables above. A change applies
-   from the next task, and turns Cloud voice off: turn it on again in the panel.
+   from the next task, and turns Cloud voice off: turn it on again in the panel, or close and open the bar.
 4. **Choose the mode** in the panel: **Act** (⌘1 / Ctrl+1) or **Background** (⌘2 / Ctrl+2). In Act, the app a task
    works in comes to the front, and touching the mouse or keyboard pauses the task: say "继续" or press ⌘P. In Background, the app stays
    where it is and your mouse and keyboard don't pause it, except during a step that takes them over (asked
@@ -267,7 +279,9 @@ answers without a gap can still confuse playback.
    A short "嗯" or a cough never pauses it. If this computer heard more than the cloud transcript has ("不要继续"
    heard as "继续"), the task stays paused too.
 8. **Turn it off** with **Turn off** beside the cloud voice line, or close the panel: Cloud voice never listens while the panel is closed.
-   Private mode turns it off.
+   A voice you left on starts again when you open the panel, also after a restart of the app, with the picture boxes you
+   ticked for it. **Turn off** keeps it off until you turn it on or pick another voice. Private mode turns it off and
+   clears the boxes. Another agent's request never starts it.
 
 ### How it works
 
@@ -295,11 +309,13 @@ desktop agent still uses its own model and sharing settings.
   The key is read only when a connection opens, goes only into the request header, and is scrubbed from
   everything the bridge sends or logs.
 - The `live` extra: `pip install -e "bridge[live]"` (`websockets`).
-- Gemini speaks when it asks you something back (which one you meant, or, with one session for the voice and the actions, whether it heard a number right), when a step needs
-  your OK, and when a task ends with a result. GPT Realtime speaks only to ask which one you meant. To
-  small talk, and next to their calls, they say nothing you hear; the run log keeps only how long that was.
+- Gemini speaks when you ask it a question and no task runs, when it asks you something back (which one you meant, or, with one session for the voice and the actions, whether it heard a number right), when a step needs
+  your OK, and when a task ends with a result. GPT Realtime speaks only to answer a question and to ask which one you meant. To
+  small talk, and next to their calls, they say nothing you hear; the run log keeps only how long that was. The answer
+  comes from what the model knows: it does not look at your screen, and it can start nothing. Whether you asked it or somebody else in
+  the room is the model's judgement. A question said while a task runs pauses the task, as before, and is not answered.
 - **The speaker button** by the panel's status mutes spoken replies at once, also during a reply. Cloud voice still hears you.
-  Everything it would say is on screen. With one session, a number that was heard only once is then shown as "Heard: 1500" and the task goes
+  Everything it would say is on screen, except the answer to a question, which is not asked for while muted. With one session, a number that was heard only once is then shown as "Heard: 1500" and the task goes
   on without a question. A step that needs your OK still asks on screen. The button keeps its setting.
 - GPT Realtime (`voice_provider` `openai`): `OPENAI_API_KEY` in the bridge's environment, the same `live` extra.
   It uses `gpt-realtime-2.1` on OpenAI's Realtime WebSocket with `gpt-4o-mini-transcribe` (GPT-Live-1.2 itself is
@@ -442,9 +458,11 @@ desktop agent still uses its own model and sharing settings.
   as words the app did not say, by both the ear and the spotter, is taken as speech; the ear's other checks (a whole
   sentence for a yes, the words it quotes) still apply. An answer to "which one?" also needs more than one syllable.
 - **Faint speech grants nothing** (#294). If the whole sentence is very faint at the microphone, it cannot allow a
-  step, go on, start or change a task; a no, a pause and a stop still work. Voice does not identify speakers: a
-  louder bystander can still be heard. Turn off voice approvals in shared spaces to require a click. A late reply to
-  a sentence you spoke over, or a transcript cut off by a timeout, cannot allow a step either.
+  step, go on, start or change a task; a no, a pause and a stop still work. For a request or a change, the bar says
+  that it was too quiet, and the run log has the sentence's loudest level (`level_db`; it must reach -34 dBFS). Voice
+  does not identify speakers: a louder bystander can still be heard, and on Windows gain control also raises quiet
+  speech nearby. Turn off voice approvals in shared spaces to require a click. A late reply to a sentence you spoke
+  over, or a transcript cut off by a timeout, cannot allow a step either.
 - **Words never meet silence.** With no task running, a sentence the voice model made no call for, or could not
   place, and did not answer aloud, gets "没听清，请再说一遍" (*Didn't catch that request: say it again*) on the bar.
 - **Qwen acts first and says no confirmation.** For anything that operates the computer it calls start_task, steer,
@@ -453,13 +471,14 @@ desktop agent still uses its own model and sharing settings.
 - **Hands and voice.** Mouse or keyboard input during a spoken pause turns it into your hands' pause, which "继续"
   or Resume ends. In Guide and Dry
   run, where your hands do the work, and while a question is open, the end of a sentence just lets go.
-- **On only by your click, before a task.** The switch cannot be turned on while a task runs or in Private mode;
+- **On only by you, before a task:** with the switch, or by opening the panel
+  ([when it starts](privacy.md#cloud-voice)). The switch cannot be turned on while a task runs or in Private mode;
   choosing Private mode turns it off: the app's core tells a bridge that runs a task (`private_mode`), which turns
   voice off at once and refuses it until Private mode is left. The overlay's page can neither send `private_mode` nor turn
   voice on in Private mode. Its events never reach remote (MCP) clients. When the overlay closes (nothing of it on
   screen), it asks voice off: voice never listens unseen. This is decided (2026-12-19), not a stopgap: while the
   overlay is closed there is no microphone and no cloud connection to see or forget about, and nothing is billed.
-  To speak to a task again, open the panel and turn the switch on.
+  To speak again, open the panel: a voice you left on starts by itself unless a task runs.
 - **Cost.** The cap is checked before each sentence and each second of it, against this hour's spend and twice the
   last reply's cost; a sentence ends after 30 s. Spend is kept in `live-voice-spend.jsonl` next to the app's MCP
   file, appended under a lock (shared by every bridge), timed by the monotonic clock within a boot; old lines are
@@ -477,10 +496,15 @@ the next one starts from a summary kept on this machine. Measured on 2026-12-18:
 ## Known limits
 
 - **Windows echo cancellation is checked on real laptops only by people.** The microphone goes through the system's
-  Voice Capture DSP (system mode, single-channel echo cancellation), with the default communications speaker as its
-  reference; replies play there through WASAPI. CI and the test VM have no audio hardware: they compile it and run it
-  with `OPENSKYDIVE_VOICE_WAV` (a recording in place of the microphone, development only).
+  Voice Capture DSP (system mode, single-channel echo cancellation, automatic gain control), with the
+  default communications speaker as its reference; replies play there through WASAPI. CI and the test VM have no
+  audio hardware: they compile it and run it with `OPENSKYDIVE_VOICE_WAV` (a recording in place
+  of the microphone, development only).
 
+- **The cloud model may name an app you did not ask to open.** With synthesized voices, 4 of 68 sentences that
+  asked for no app opened one (such as "别打开计算器", heard as "计算器"), and 2 of those 4 ended as "Opened …"
+  without the agent seeing the request. It only opens a closed app; it types and clicks nothing. Not measured with
+  people's voices. `OPENSKYDIVE_OPEN_FIRST=0` turns it off.
 - **Short commands by the cloud model are misheard.** On 2026-12-18 a synthetic "停一下" was heard as "轻一点" 3 times
   in 4. With the local model, short commands no longer go to it; the local recognizer misses some single words too
   (it writes nothing for a lone "停" from some synthetic voices), and then the hands stay held. Tested on synthetic

@@ -478,9 +478,21 @@ describe("stopping", () => {
     expect(reduce(done, { type: "ui/stop" }).phase).toBe("idle");
   });
 
-  it("starts afresh when opened from a stopped task's notice", () => {
+  it("follows up a stopped task opened from its notice, as a new task that the old one cannot reach", () => {
     const opened = reduce(reduce(submitted(), { type: "ui/stop" }), { type: "ui/open" });
-    expect(opened).toMatchObject({ phase: "prompt", view: "panel", focused: true, task: null, request: "" });
+    const turns = [{ request: "Export this report", summary: "Stopped" }];
+    expect(opened).toMatchObject({ phase: "prompt", view: "panel", focused: true, task: null, request: "", turns });
+    const next = reduce(opened, { type: "ui/submit", task: "t2", text: "Try the File menu", at: 1 });
+    expect(next).toMatchObject({ phase: "thinking", task: "t2", request: "Try the File menu", followUp: true, turns });
+    expect(reduce(next, { type: "stopped", task: "t1" })).toBe(next);
+  });
+
+  it("forgets a stopped task once its notice goes, is dismissed, or its prompt is closed", () => {
+    const stopped = reduce(submitted(), { type: "ui/stop" });
+    for (const end of [[{ type: "ui/settle" }], [{ type: "ui/dismiss" }], [{ type: "ui/open" }, { type: "ui/close" }]] as OverlayInput[][]) {
+      const state = run([...end, { type: "ui/open" }, { type: "ui/submit", task: "t2", text: "Sort it", at: 1 }], stopped);
+      expect(state).toMatchObject({ task: "t2", followUp: false, turns: [] });
+    }
   });
 
   it("ignores late events from a stopped task", () => {
@@ -638,15 +650,13 @@ describe("private mode", () => {
 
   it("starts from the stored settings, or from its own defaults when there are none", () => {
     const stored = { micOn: false, defaultView: "panel", privateMode: true, privateApp: "Mail" } as const;
-    expect(preferencesIn(stored)).toEqual({ micOn: false, defaultView: "panel", sharing: mail, voiceApprovals: true });
+    expect(preferencesIn(stored)).toEqual({ micOn: false, mode: "act", defaultView: "panel", sharing: mail, voiceApprovals: true, voicePictures: {} });
     expect(preferencesIn(null)).toEqual({});
   });
 
-  it("starts in Background mode once for a person who had Settings' old background switch on", () => {
-    const stored = { micOn: true, defaultView: "pill", privateMode: false, privateApp: null } as const;
-    expect(preferencesIn(stored, true)).toMatchObject({ mode: "background" });
-    expect(preferencesIn(stored, false)).not.toHaveProperty("mode");
-    expect(preferencesIn(null, true)).toEqual({ mode: "background" });
+  it("starts in the mode the person last picked", () => {
+    const stored = { micOn: true, defaultView: "pill", privateMode: false, privateApp: null, mode: "dry" } as const;
+    expect(initialState(preferencesIn(stored)).mode).toBe("dry");
   });
 
   it("reads the setting: off shares every app, on with no pick shares none yet", () => {
@@ -1160,4 +1170,21 @@ describe("a past request put back in the box", () => {
     const running = run([{ type: "ui/open" }, { type: "ui/submit", task: "t1", text: "One", at: 0 }]);
     expect(reduce(running, { type: "ui/reuse", text: "Two" })).toBe(running);
   });
+});
+
+describe("what voice heard and did, as a note", () => {
+  const note = (over: object): string => {
+    const event = { type: "voice_intent", intent: "steer", text: "", heard: "", done: true, note: "", ...over } as OverlayInput;
+    return reduce(initialState(), event).liveVoice.note;
+  };
+
+  it.each([
+    [{ text: "OPEN MY NOTES", heard: "OPEN MY NOTES" }, 'Heard "Open my notes": steer "Open my notes"'],
+    [{ text: "Open it", heard: "", done: false, note: "busy" }, 'steer "Open it" (not done: busy)'],
+    [{ intent: "resume" }, "resume"],
+    [{ intent: "answer", note: "allowed" }, "allowed"],
+    [{ intent: "answer" }, "answer"],
+    [{ intent: "answer", done: false, note: "say yes or no" }, "answer (not done: say yes or no)"],
+    [{ intent: "resume", note: "allowed" }, "resume"],
+  ])("%j", (over, said) => expect(note(over)).toBe(said));
 });

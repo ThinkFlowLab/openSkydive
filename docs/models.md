@@ -4,7 +4,7 @@
 
 Pick a provider in **Settings → Models**, enter a model ID, paste the key if it needs one and choose **Save**. The
 setup window offers the same providers. Choose a model that supports tool calls and, for screenshots, vision. The
-default is OpenRouter with `anthropic/claude-haiku-5.5`. For Ollama or LM Studio, enter a model you have loaded, such
+default is OpenRouter with `qwen/qwen4-35b-a3b`. For Ollama or LM Studio, enter a model you have loaded, such
 as `qwen3.5:9b` in Ollama; see [what we tested](#run-the-agent-on-a-local-model).
 
 | Setup | Settings → Models |

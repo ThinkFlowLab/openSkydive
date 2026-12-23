@@ -23,6 +23,8 @@ authors test on Debian 13 and report that listing apps can time out on Debian 12
 
 What differs on Linux:
 
+- In Background mode, openSkydive asks before every step that clicks or types. The Linux driver may bring the app to the
+  front and use the real mouse and keyboard for such a step, and does not say so beforehand.
 - The overlay can appear in the agent's screenshots. Tauri can't hide a window from screen capture on Linux.
 - Voice works only where WebKitGTK, the Linux webview, has speech recognition. Without it, type the task.
 - With the bar set to open by the tray icon, it opens at the top of the screen. openSkydive can't tell where the

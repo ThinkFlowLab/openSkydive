@@ -84,15 +84,15 @@ OVERTAKEN = "Not run: something else came first. Decide from what this turn says
 REFUSED = "Refused: this tool is only for what the person says aloud, and they did not ask for it."
 UNASKED = "Not run: no reply was asked for."
 PASSED_ON = f"Not run from here. Passed on as the person's request ({{result}}). The {MARK} turns for it follow."
-REPLAY_NOTE = ("[THE PERSON HAS FINISHED] This turn is their whole sentence, from its start. If it is a request to you, "
+REPLAY_NOTE = ("[THE PERSON HAS FINISHED] This turn is their whole sentence, from its start. If it is a request or a question to you, "
                "call the fitting voice tool now, also when a task already began on its first words.")
 REPLAY_WORDS = ("[THE PERSON HAS FINISHED] The person has said this whole sentence aloud, as this computer heard it: "
-                "\"{words}\". If it is a request to you, call the fitting voice tool now, also when a task already began on "
-                "its first words.")
+                "\"{words}\". If it is a request or a question to you, call the fitting voice tool now, also when a task already "
+                "began on its first words.")
 NO_REQUEST = "Not run: this tool is for task turns only. The person's last words started nothing."
 NO_MORE_WORDS = "Not run: the person has finished, and no more words come."
 ASK_AGAIN = ("[THE PERSON HAS FINISHED] They said: \"{words}\". You called listen, but nothing more of it will come. Was that a "
-             "request to you, the assistant of this computer? If it is, call the fitting voice tool now. If it is said to "
+             "request or a question to you, the assistant of this computer? If it is, call the fitting voice tool now. If it is said to "
              "somebody else in the room, such as a person called by name, or says not to do something, do not call any "
              "tool and say nothing.")
 DOES_NOTHING = (LISTEN, FINISH)  # in a reply to the person these ask for nothing to be done
@@ -611,14 +611,15 @@ class SessionVoice(GeminiLive):
 
     async def say(self, text: str) -> None:
         self._to_ask = text
-        self._expect_continuation()
-        self.pending[-1].aloud = True
+        self._expect_continuation().aloud = True
 
-    def _expect_continuation(self) -> None:
-        super()._expect_continuation()
+    def _expect_continuation(self) -> Sentence:
+        turn = super()._expect_continuation()
+        turn.aloud = self.idle()  # with no task to hold, one that starts now need not wait for its end
         asking = asyncio.create_task(self._ask_question(self.pending[0]))
         self._checks.add(asking)
         asking.add_done_callback(self._checks.discard)
+        return turn
 
     async def _ask_question(self, turn: Sentence) -> None:
         link = self._linked()

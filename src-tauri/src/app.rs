@@ -38,7 +38,7 @@ use crate::providers::{required_variable, ADDRESS_VARIABLE, PROVIDERS};
 use crate::remote::{self, BarInbox, RemoteAction, RemoteHub, Reply};
 use crate::ring::{self, Marks, Ring};
 use crate::running_apps;
-use crate::settings::{Appearance, FileStore, Settings, SettingsStore, VoiceSource};
+use crate::settings::{Appearance, FileStore, OverlayMode, Settings, SettingsStore, VoicePictures, VoiceSource};
 use crate::shortcuts::{self, Platform};
 use crate::update::{self, CheckError, Curl, Os, Update, Version};
 use crate::voice_setup;
@@ -65,9 +65,6 @@ struct Core {
     /// The area agreement, while the bar lets the agent's clicks through. Used on the main thread only.
     hands: Mutex<Hands>,
     store: FileStore,
-    /// Settings had the old "Work in the background" switch on: the overlay's first start takes it, and starts in
-    /// Background mode once (`FileStore::take_work_in_background`).
-    start_in_background: AtomicBool,
     history: History,
     notes: NotesFile,
     focus: Mutex<SystemFocus>,
@@ -753,22 +750,20 @@ fn get_settings(core: tauri::State<'_, Core>) -> Settings {
     core.store.load()
 }
 
-/// Whether the overlay starts in Background mode: true once, for a person who had Settings' old "Work in the
-/// background" switch on; from then on the overlay starts in Act.
-#[tauri::command]
-fn take_start_in_background(core: tauri::State<'_, Core>) -> bool {
-    core.start_in_background.swap(false, Ordering::SeqCst)
-}
-
 #[tauri::command]
 fn save_settings(app: AppHandle, core: tauri::State<'_, Core>, settings: Settings) -> Result<(), String> {
+    let settings = settings.from_window(&core.store.load());
+    keep_settings(app, core, settings)
+}
+
+/// Saves the settings and puts what changed into effect.
+fn keep_settings(app: AppHandle, core: tauri::State<'_, Core>, settings: Settings) -> Result<(), String> {
     let clashes = shortcuts::find_clashes(&shortcuts::resolve(Platform::current(), &settings.shortcuts));
     if let Some(clash) = clashes.first() {
         return Err(format!("{} is used by {}", clash.keys, clash.actions.join(" and ")));
     }
     let before = core.store.load();
-    // A window that read the settings before setup was shown must not bring it back.
-    let settings = Settings { setup_seen: settings.setup_seen || before.setup_seen, ..settings };
+    let settings = settings.with_voice_consent_since(&before);
     crate::brain::check(&before, &settings, cfg!(target_os = "linux"), &key_lookup(&login_env::lookup, &SystemVault))?;
     core.store.save(&settings).map_err(|e| e.to_string())?;
     if before.private_mode != settings.private_mode {
@@ -951,11 +946,56 @@ async fn voice_key(app: AppHandle, source: VoiceSource) -> voice_setup::VoiceKey
     voice_setup::key(source, &settings, &login_env::lookup, &SystemVault)
 }
 
-/// Keeps the voice the person picked, and with it the consent to use its key. Cloud voice stays off.
+/// The voice the person talks with: the one they picked, or the one their keys decide.
+#[tauri::command]
+async fn voice_in_use(app: AppHandle) -> VoiceSource {
+    voice_setup::in_use(&app.state::<Core>().store.load(), &login_env::lookup, &SystemVault)
+}
+
+/// The cloud voice to turn on as the person opens the bar, if any. It may start the bridge's Python (`voice_models`).
+#[tauri::command]
+async fn voice_on_open(app: AppHandle) -> Result<Option<VoiceSource>, String> {
+    let dir = bridge_dir(app.path().resource_dir().ok());
+    tauri::async_runtime::spawn_blocking(move || {
+        let settings = || app.state::<Core>().store.load();
+        voice_setup::on_open(settings, &login_env::lookup, &SystemVault, || voice_setup::models(&dir))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// Keeps the voice the person picked, and with it the consent to use its key.
 #[tauri::command]
 fn choose_voice(app: AppHandle, core: tauri::State<'_, Core>, source: VoiceSource) -> Result<(), String> {
-    let settings = Settings { voice_source: source, ..core.store.load() };
-    save_settings(app, core, settings)
+    let settings = Settings { voice_source: Some(source), ..core.store.load() };
+    keep_settings(app, core, settings)
+}
+
+/// Keeps where the person left cloud voice's switch, for the next time they open the bar: on with `source`, or off.
+#[tauri::command]
+fn keep_voice_on(app: AppHandle, core: tauri::State<'_, Core>, source: Option<VoiceSource>) -> Result<(), String> {
+    let settings = core.store.load().with_voice_on(source)?;
+    keep_settings(app, core, settings)
+}
+
+/// Keeps the mode the person picked in the overlay, for the next start.
+#[tauri::command]
+fn keep_mode(app: AppHandle, core: tauri::State<'_, Core>, mode: OverlayMode) -> Result<(), String> {
+    let settings = Settings { mode, ..core.store.load() };
+    keep_settings(app, core, settings)
+}
+
+/// Keeps the picture boxes ticked for one provider.
+#[tauri::command]
+fn keep_voice_pictures(
+    app: AppHandle,
+    core: tauri::State<'_, Core>,
+    source: VoiceSource,
+    pictures: VoicePictures,
+) -> Result<(), String> {
+    let mut settings = core.store.load();
+    settings.voice_pictures.insert(source, pictures);
+    keep_settings(app, core, settings)
 }
 
 /// Which speech models are missing. It starts the bridge's Python, so it runs off the async threads.
@@ -1909,7 +1949,7 @@ pub fn run() {
             let (nudge, nudges) = mpsc::channel::<()>();
             app.manage(crate::voice::Voice::default());
             let store = FileStore::new(config.join("settings.json"));
-            let start_in_background = store.take_work_in_background();
+            store.move_work_in_background();
             app.manage(Core {
                 agent,
                 commands: Mutex::new(commands),
@@ -1919,7 +1959,6 @@ pub fn run() {
                 mascot_away: Mutex::default(),
                 hands: Mutex::new(Hands::new()),
                 store,
-                start_in_background: AtomicBool::new(start_in_background),
                 history: History::new(data.join("history.jsonl")),
                 notes: NotesFile::new(data.join("app-notes.json")),
                 focus: Mutex::new(system_focus()),
@@ -1994,7 +2033,7 @@ pub fn run() {
             drag_mascot,
             end_mascot_drag,
             get_settings,
-            take_start_in_background,
+            keep_mode,
             save_settings,
             get_bindings,
             platform,
@@ -2011,6 +2050,10 @@ pub fn run() {
             store_key,
             voice_key,
             choose_voice,
+            voice_in_use,
+            voice_on_open,
+            keep_voice_on,
+            keep_voice_pictures,
             voice_models,
             download_voice_models,
             open_settings,

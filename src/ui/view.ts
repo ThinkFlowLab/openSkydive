@@ -1,7 +1,7 @@
 import { el, setAttr, setShown, setText } from "./dom";
 import { HistoryDrawer, type ReadHistory } from "./historyDrawer";
 import { icon, type IconName } from "./icons";
-import { elapsed, stepMeta } from "../core/format";
+import { elapsed, heardWords, inSentenceCase, stepMeta } from "../core/format";
 import {
   asksWithPicture,
   awaitsInvite,
@@ -556,6 +556,8 @@ export function taskModelLabel(state: Pick<OverlayState, "taskModel">): { text: 
 // ---- cloud voice -------------------------------------------------------------------------------
 
 export const CLOUD_ON = "Cloud voice on";
+const NOT_LISTENING = "Not listening";
+const NOT_LISTENING_WHY = "Voice is not listening while this task runs. Expand the bar to type a change.";
 
 /** What voice could not pass on, first on the open panel's line; the pill has it as its title. */
 const lostWords = (state: OverlayState): string => state.voiceAlert && `${state.voiceAlert}. `;
@@ -604,6 +606,18 @@ function updateBadge(badge: HTMLElement, { liveVoice, phase }: OverlayState, sho
   setShown(badge, phase !== "stopped" && (liveVoice.on || liveVoice.opening === "gpt-live"));
 }
 
+/** Where the pill has room for it: never beside a pause reason, a question or the click-through notice. */
+const saysNotListening = (state: OverlayState): boolean =>
+  (state.phase === "thinking" || state.phase === "working") && state.hands === null && state.handsNotice === "" && !voiceActive(state);
+
+function updatePillBadge(badge: HTMLElement, state: OverlayState): void {
+  if (!saysNotListening(state)) return updateBadge(badge, state, true);
+  setAttr(badge, "title", NOT_LISTENING_WHY);
+  setAttr(badge, "data-voice", "off");
+  setText(badge, NOT_LISTENING);
+  setShown(badge, true);
+}
+
 // ---- the pill ---------------------------------------------------------------------------------
 
 // The reasons of the bridge's own voice holds, word for word (arbiter.py).
@@ -615,11 +629,19 @@ const WORDS_SHOWN = 32; // the newest characters of a sentence being said: what 
 const newestWords = (text: string): string => (text.length > WORDS_SHOWN ? `…${text.slice(-WORDS_SHOWN).trimStart()}` : text);
 
 /** The sentence being said so far; "" when none is, or no word was heard yet. */
-const wordsSaid = ({ liveVoice: { activity } }: OverlayState): string => (activity?.state === "hearing" ? activity.text : "");
+const wordsSaid = ({ liveVoice: { activity } }: OverlayState): string => (activity?.state === "hearing" ? heardWords(activity.text) : "");
 
 /** A line about the work gives way to the words being said: a task may start on a sentence's first words. */
 const orWordsSaid = (state: OverlayState, title: string): string =>
   wordsSaid(state) === "" ? title : `“${newestWords(wordsSaid(state))}”`;
+
+/** What the agent was last asked, on one line: the newest change, unless it was given back, else the request. */
+function lastAsked({ request, steering, instructions }: OverlayState): string {
+  const change = steering?.state === "not_taken" ? instructions.at(-1) : steering;
+  return inSentenceCase(change?.text ?? request).replace(/\s+/g, " ").trim();
+}
+
+const thinkingLine = (state: OverlayState): string => ["Thinking", lastAsked(state)].filter(Boolean).join(": ");
 
 /** Why the task is paused. A hold by voice shows the words being heard, and then how to go on. */
 function pausedLine(state: OverlayState): string {
@@ -669,7 +691,7 @@ function phaseLine(state: OverlayState): PillLine {
     case "idle":
     case "prompt":
     case "thinking":
-      return { title: orWordsSaid(state, "Thinking"), meta: "", tag: "", buttons: [EXPAND, STOP] };
+      return { title: orWordsSaid(state, thinkingLine(state)), meta: "", tag: "", buttons: [EXPAND, STOP] };
     case "working":
       return {
         title: orWordsSaid(state, state.step?.title ?? "Working"),
@@ -680,7 +702,7 @@ function phaseLine(state: OverlayState): PillLine {
     case "guiding":
       return { title: state.guide?.title ?? "", meta: guideMeta(state), tag: "", buttons: [guideButton(state), STOP] };
     case "paused":
-      return { title: pausedLine(state), meta: "", tag: "", buttons: state.resumable ? [RESUME, STOP] : [EXPAND, STOP] };
+      return { title: pausedLine(state), meta: "", tag: "", buttons: state.resumable ? [EXPAND, RESUME, STOP] : [EXPAND, STOP] };
     case "confirm":
       // A question with a picture is answered in the panel only: the pill can show neither it nor its allow.
       if (asksWithPicture(state)) return { title: OPEN_TO_REVIEW, meta: "", tag: "", buttons: [EXPAND, SKIP] };
@@ -690,11 +712,17 @@ function phaseLine(state: OverlayState): PillLine {
     case "done":
       return { title: firstLine(state.message), meta: "", tag: "", buttons: [FOLLOW_UP, DISMISS] };
     case "failed":
-      return { title: firstLine(state.message), meta: state.detail, tag: "", buttons: [RETRY, EXPAND, DISMISS] };
+      return { title: firstLine(state.message), meta: state.detail, tag: "", buttons: failedButtons(state) };
     case "stopped":
-      return { title: state.message, meta: "", tag: "", buttons: [DISMISS] };
+      return { title: state.message, meta: "", tag: "", buttons: stoppedButtons(state) };
   }
 }
+
+/** Private mode fails a request before any task starts: there is nothing to follow up. */
+const failedButtons = (state: OverlayState): ButtonSpec[] => [RETRY, state.task === null ? EXPAND : FOLLOW_UP, DISMISS];
+
+/** Another agent's stopped task keeps no turns, so only the person's own can be followed up. */
+const stoppedButtons = (state: OverlayState): ButtonSpec[] => (state.turns.length > 0 ? [FOLLOW_UP, DISMISS] : [DISMISS]);
 
 const ENDED: readonly Phase[] = ["done", "failed", "stopped"];
 
@@ -738,7 +766,7 @@ class Pill {
   /** The pill never has the keyboard, so it shows only the keys that work from any app. */
   update(state: OverlayState, labels: KeyLabels): void {
     const line = withSharing(pillLine(state), state);
-    updateBadge(this.cloud, state, true);
+    updatePillBadge(this.cloud, state);
     // Words change several times a second: a screen reader hears the badge, not every word back.
     setAttr(this.node, "aria-live", wordsSaid(state) === "" ? null : "off");
     setAttr(this.dot, "data-tone", TONES[state.phase]);
@@ -774,7 +802,7 @@ export function steerNote(state: OverlayState): string {
 
 function placeholder(state: OverlayState, voice: boolean, listening: boolean): string {
   if (isRunning(state.phase)) return takesSteering(state) ? "Change course: type and press Enter" : "Working…";
-  if (state.phase !== "prompt") return listening ? "Say or type a follow-up" : "Follow up";
+  if (state.phase !== "prompt" || state.turns.length > 0) return listening ? "Say or type a follow-up" : "Follow up";
   if (!voice) return "Type what to do (voice is not available here)";
   if (!state.micOn) return "Type what to do (mic is off, click the mic to turn it on)";
   return listening ? "Say or type what to do" : "Type what to do";
@@ -819,7 +847,7 @@ export function stepLines(state: OverlayState): StepLine[] {
   const lines: StepLine[] = [];
   const read = state.instructions.filter((given) => given.after !== null);
   const instructionsAfter = (count: number): void => {
-    for (const given of read) if (given.after === count) lines.push({ title: `New instruction: ${given.text}`, dry: false, step: null });
+    for (const given of read) if (given.after === count) lines.push({ title: `New instruction: ${inSentenceCase(given.text)}`, dry: false, step: null });
   };
   instructionsAfter(0);
   state.steps.forEach((step, i) => {
@@ -835,7 +863,7 @@ function cloudPlaceholder({ liveVoice, voiceSound }: OverlayState): string {
     return liveVoice.opening === "gpt-live" ? "Wait for GPT-Live to connect or type" : "Wait for the microphone or type";
   if (liveVoice.provider === "gpt-live")
     return liveVoice.connected ? "Talk to GPT-Live. Type to control the desktop." : "Wait for GPT-Live to connect";
-  if (liveVoice.activity?.state === "hearing" && liveVoice.activity.text !== "") return liveVoice.activity.text;
+  if (liveVoice.activity?.state === "hearing" && liveVoice.activity.text !== "") return heardWords(liveVoice.activity.text);
   return voiceSound ? "Speak or type. Speak over a reply to interrupt." : "Speak or type. Replies are muted.";
 }
 
@@ -1131,14 +1159,15 @@ class Panel {
     setAttr(this.sound, "title", voiceSound);
     setAttr(this.sound, "data-muted", String(!state.voiceSound));
     setShown(this.sound, voiceActive(state));
-    const line = cloudLine(state);
+    const unsaved = state.unsaved && `Your choice was not saved: ${state.unsaved}`;
+    const line = [cloudLine(state), unsaved].filter((part) => part !== "").join(" ");
     setText(this.cloudNote, line);
     setAttr(this.cloudNote, "data-on", String(state.liveVoice.on));
     setText(this.cloudOff, state.liveVoice.opening === undefined ? "Turn off" : "Cancel");
     setShown(this.cloudOff, voiceActive(state));
     setShown(this.cloudStatus, line !== "");
     const next = state.liveVoice.on ? state.voiceNext : null;
-    setText(this.cloudNextText, next === null ? "" : `Next: ${next.text}${next.count > 1 ? ` (+${next.count - 1})` : ""}`);
+    setText(this.cloudNextText, next === null ? "" : `Next: ${inSentenceCase(next.text)}${next.count > 1 ? ` (+${next.count - 1})` : ""}`);
     setShown(this.cloudNext, next !== null);
   }
 
@@ -1204,7 +1233,7 @@ class Panel {
           });
           this.more[i] = more;
           return el("li", {}, [
-            el("span", { class: "turn-request", "data-part": "turn-request" }, [turn.request]),
+            el("span", { class: "turn-request", "data-part": "turn-request" }, [inSentenceCase(turn.request)]),
             el("span", { class: "turn-summary" }, [turn.summary]),
           ]);
         }),
@@ -1257,7 +1286,7 @@ class Panel {
     setShown(this.now, shown);
     if (!shown) return;
     const running = isRunning(state.phase);
-    setText(this.request, state.request);
+    setText(this.request, inSentenceCase(state.request));
     setText(this.elapsed, elapsed(state.elapsedMs));
     const sharing = sharingLabel(state);
     setText(this.sharing, sharing);

@@ -12,6 +12,8 @@ let intents: Intent[];
 let show: (state: OverlayState) => void;
 
 const MIC_OFF = "Type what to do (mic is off, click the mic to turn it on)";
+new Date(0).toLocaleString(); // The first call loads the locale's data: on a slow Windows runner that is longer than a test may take.
+
 const state = (inputs: OverlayInput[]): OverlayState => inputs.reduce(reduce, initialState());
 const started: OverlayInput[] = [
   { type: "ui/open" },
@@ -128,9 +130,9 @@ describe("prompt", () => {
 });
 
 describe("running", () => {
-  it("shows Thinking with a way to stop", () => {
+  it("shows what it was asked while it thinks, with a way to stop", () => {
     show(state(started));
-    expect(text("[data-part=title]")).toBe("Thinking");
+    expect(text("[data-part=title]")).toBe("Thinking: Export this report");
     button("Stop").click();
     expect(intents).toEqual([{ type: "stop" }]);
   });
@@ -351,6 +353,18 @@ describe("your move", () => {
     button("Resume").click();
     button("Stop").click();
     expect(intents).toEqual([{ type: "resume" }, { type: "stop" }]);
+  });
+
+  it.each(["mac", "windows", "linux"] as const)("opens from its Expand button while paused, on %s", (platform) => {
+    const keys = keyLabels(defaultBindings(platform), platform);
+    createView(root, (intent) => intents.push(intent), () => keys, true, noHistory)(
+      state([...working, { type: "paused", task: "t1", reason: "Paused", resumable: true }]),
+    );
+    const names = [...root.querySelectorAll("[data-part=pill] button")].map((b) => b.getAttribute("aria-label") ?? b.firstChild?.textContent);
+    expect(names).toEqual(["Expand", "Resume", "Stop"]);
+    expect(root.querySelector("[aria-label=Expand] kbd")?.textContent).toBe(keys.toggle);
+    button("Expand").click();
+    expect(intents).toEqual([{ type: "open" }]);
   });
 
   it("offers only Stop while the agent waits for you to let go of the mouse, since Resume could not end that wait", () => {
@@ -2046,7 +2060,7 @@ describe("changing course while the task works", () => {
       ]),
     );
     expect(rows()).toEqual(["Typing 30", "New instruction: Not 30, make it 20", "Typing 20"]);
-    expect(root.querySelector("[data-part=steps] li[data-kind=instruction]")).not.toBeNull();
+    expect(root.querySelector("[data-part=steps] li[data-kind=instruction]")?.hasAttribute("data-dry")).toBe(false);
     expect(note()).toBe("The agent has your change.");
   });
 
@@ -2317,6 +2331,8 @@ describe("the request cloud voice queued", () => {
     expect(root.querySelector("[data-part=cloud-next]")?.hasAttribute("hidden")).toBe(true);
     show(reduce(on, { type: "voice_queue", text: "<b>open notes</b>", count: 3 }));
     expect(text("[data-part=cloud-next]")).toContain("Next: <b>open notes</b> (+2)");
+    show(reduce(on, { type: "voice_queue", text: "OPEN MY NOTES", count: 1 }));
+    expect(text("[data-part=cloud-next]")).toMatch(/^Next: Open my notes(?! \()/);
     expect(root.querySelector("[data-part=cloud-next] b")).toBeNull();
     (root.querySelector("[aria-label='Cancel next request']") as HTMLElement).click();
     expect(intents.at(-1)).toEqual({ type: "cancelVoiceQueue" });
@@ -2349,12 +2365,33 @@ describe("how a task ended", () => {
     expect(intents).toEqual([{ type: "retry" }]);
   });
 
-  it("says Stopped in a neutral pill with only Dismiss", () => {
+  it("offers a follow-up by name after a failure", () => {
+    show(state([...started, failed]));
+    button("Follow up").click();
+    expect(intents).toEqual([{ type: "open" }]);
+  });
+
+  it("offers no follow-up where Private mode held the request back: no task ran", () => {
+    show({ ...state([...started, failed]), task: null });
+    expect([...pill().querySelectorAll("button")].map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["Retry", "Expand", "Dismiss"]);
+  });
+
+  it("offers no follow-up to another agent's stopped task, whose words are not kept", () => {
+    show(state([{ type: "ui/open" }, { type: "ui/submit", task: "t1", text: "Export the ledger", at: 0, fromAgent: true }, { type: "ui/stop" }]));
+    expect([...pill().querySelectorAll("button")].map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["Dismiss"]);
+  });
+
+  it("asks for a follow-up in the prompt opened after a stop", () => {
+    show(state([...started, { type: "ui/stop" }, { type: "ui/open" }]));
+    expect(root.querySelector("textarea")?.placeholder).toMatch(/follow.up/i);
+  });
+
+  it("says Stopped in a neutral pill with Follow up and Dismiss", () => {
     show(state([...started, { type: "ui/stop" }]));
     expect(pill().dataset).toMatchObject({ outcome: "stopped", fresh: "true" });
     expect(text("[data-part=title]")).toBe("Stopped");
     expect(root.querySelector(".dot")?.getAttribute("data-tone")).toBe("grey");
-    expect([...pill().querySelectorAll("button")].map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["Dismiss"]);
+    expect([...pill().querySelectorAll("button")].map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["Follow up", "Dismiss"]);
   });
 
   it("marks the panel's result the same way when the panel is open", () => {
@@ -2396,6 +2433,65 @@ describe("what cloud voice does now", () => {
     expect(root.querySelector("textarea")?.placeholder).toBe("Speak or type. Speak over a reply to interrupt.");
   });
 
+  it("shows the recognizer's capitals as a sentence, in the box, on the bar and in the panel", () => {
+    show(state([...open, activity("hearing", "OPEN THE CALCULATOR")]));
+    expect(root.querySelector("textarea")?.placeholder).toBe("Open the calculator");
+    show(state([...working, paused("Holding…"), activity("hearing", "NO THE OTHER ONE")]));
+    expect(title()).toBe("“No the other one”");
+    show(state([{ type: "ui/open" }, { type: "ui/submit", task: "t1", text: "GO TO MY CALENDAR", at: 0 }, { type: "thinking", task: "t1" }, { type: "ui/open" }]));
+    expect(text("[data-part=request]")).toBe("Go to my calendar");
+  });
+
+  it("shows the last change said or typed while it thinks, unless the agent refused it", () => {
+    const changed: OverlayInput[] = [...started, { type: "ui/steer", text: "Actually open\nthe calculator" }, { type: "ui/close" }];
+    show(state(changed));
+    expect(title()).toBe("Thinking: Actually open the calculator");
+    show(state([...changed, { type: "steer", task: "t1", state: "not_taken" }]));
+    expect(title()).toBe("Thinking: Export this report");
+    show(state([
+      ...changed, { type: "steer", task: "t1", state: "taken" },
+      { type: "ui/steer", text: "Close it" }, { type: "steer", task: "t1", state: "not_taken" },
+    ]));
+    expect(title()).toBe("Thinking: Actually open the calculator");
+    show({ ...state(started), request: "OPEN THE CALCULATOR" });
+    expect(title()).toBe("Thinking: Open the calculator");
+    show({ ...state(started), request: "" });
+    expect(title()).toBe("Thinking");
+  });
+
+  it("says on the pill that nothing listens while a task runs without cloud voice", () => {
+    const step: OverlayInput = { type: "step", task: "t1", n: 1, title: "Typing", dry: false };
+    for (const inputs of [started, [...started, step]]) {
+      show(state(inputs));
+      expect(badge()).toBe("Not listening");
+      expect(part("cloud-badge").hidden).toBe(false);
+      expect(part("cloud-badge").title).toBe("Voice is not listening while this task runs. Expand the bar to type a change.");
+      expect(part("cloud-badge").dataset["voice"]).toBe("off");
+    }
+  });
+
+  it("does not say so once cloud voice listens or starts, or the task is over", () => {
+    show(state([...working, activity("listening")]));
+    expect(badge()).toBe("Listening");
+    expect(part("cloud-badge").dataset["voice"]).toBe("listening");
+    for (const next of [{ type: "ui/openingVoice", provider: "gemini" }, { type: "done", task: "t1", summary: "Done" }] as OverlayInput[]) {
+      show(state([...started, next]));
+      expect(part("cloud-badge").hidden).toBe(true);
+    }
+  });
+
+  it("leaves the room to a pause reason, a question and the click-through notice", () => {
+    for (const next of [
+      paused("You are using the window the agent needs"),
+      { type: "confirm", task: "t1", id: "c1", question: "Send it?", allow: "Send" },
+      { type: "hands", task: "t1", state: "busy", agreement: "a1", until_ms: 1 },
+      { type: "hands", task: "t1", state: "free", agreement: "a1", notice: "The bar may not take clicks" },
+    ] as OverlayInput[]) {
+      show(state([...started, next]));
+      expect(part("cloud-badge").hidden).toBe(true);
+    }
+  });
+
   it("shows the words over a held task, and keeps Resume and Stop", () => {
     show(state([...working, paused("Holding…"), activity("hearing", "no, the other one")]));
     expect(title()).toBe("“no, the other one”");
@@ -2420,7 +2516,7 @@ describe("what cloud voice does now", () => {
       expect(title()).toBe("“open the calculator and”");
       expect(root.querySelector("[data-part=pill]")?.getAttribute("aria-live")).toBe("off");
       show(state([...early, activity("thinking")]));
-      expect(title()).toBe(steps.length === 0 ? "Thinking" : "Opening it");
+      expect(title()).toBe(steps.length === 0 ? "Thinking: Export this report" : "Opening it");
       expect(root.querySelector("[data-part=pill]")?.hasAttribute("aria-live")).toBe(false);
     }
   });
@@ -2644,10 +2740,11 @@ describe("the Voice drawer", () => {
     expect(text("[data-part=voice-local] p")).toBe(words);
   });
 
-  it("asks again about the screen after every session, also one that failed to start", () => {
-    for (const during of [voiceOn, { type: "ui/openingVoice", provider: "gemini" } as OverlayInput]) {
+  it("asks again for the GPT-Live preview after every session, also one that failed to start", () => {
+    const talking = { ...voiceOn, voice_provider: "gpt-live" } as OverlayInput;
+    for (const during of [talking, { type: "ui/openingVoice", provider: "gpt-live" } as OverlayInput]) {
       show(state(open));
-      (root.querySelector("[data-source=gemini]") as HTMLButtonElement).click();
+      (root.querySelector("[data-source=gpt-live]") as HTMLButtonElement).click();
       part("cloud-screen-idle").click();
       show(state([...open, during]));
       expect((part("cloud-screen-idle") as HTMLInputElement).checked).toBe(true);
@@ -2662,7 +2759,7 @@ describe("the Voice drawer", () => {
     expect(part("cloud-switch").hidden).toBe(true);
     (root.querySelector("[data-source=qwen]") as HTMLButtonElement).click();
     expect(part("voice-local").hidden).toBe(true);
-    expect(text("[data-part=voice-billing]")).toBe("Billed to your DashScope key. Speak over a reply to interrupt. Silent screen tasks are unavailable.");
+    expect(text("[data-part=voice-billing]")).toBe("Left on, it listens whenever you open the bar. Billed to your DashScope key. Speak over a reply to interrupt. Silent screen tasks are unavailable.");
     expect(text("[data-part=cloud-switch]")).toBe("Turn on cloud voice");
   });
 
@@ -2686,6 +2783,12 @@ describe("the Voice drawer", () => {
     expect(intents).toEqual([{ type: "toggleLiveVoice" }]);
   });
 
+  it("says when a choice could not be saved, also with the drawer closed", () => {
+    show({ ...state([{ type: "ui/open" }]), unsaved: "The disk is full" });
+    expect(part("voice-drawer").hidden).toBe(true);
+    expect([part("cloud-status").hidden, text("[data-part=cloud-note]")]).toEqual([false, "Your choice was not saved: The disk is full"]);
+  });
+
   it("shows why cloud voice went off, without a button to turn it off again", () => {
     show(state([{ type: "ui/open" }, voiceOn, { ...voiceOn, on: false, connected: false, reason: "No key" }]));
     expect(text("[data-part=cloud-note]")).toBe("No key");
@@ -2703,7 +2806,8 @@ describe("the Voice drawer", () => {
     expect(text("[data-part=cloud-switch]")).toBe("Turn off cloud voice");
     show(state(open));
     part("cloud-screen-task").click();
-    show(state([...open, voiceOn]));
+    const { provider, pictures } = intents.at(-1) as Extract<Intent, { type: "keepPictures" }>;
+    show(state([...open, { type: "ui/keepPictures", provider, pictures }, voiceOn]));
     expect((part("cloud-screen-task") as HTMLInputElement).checked).toBe(true);
   });
 
@@ -2733,6 +2837,16 @@ describe("the History drawer", () => {
   beforeEach(() => {
     read = vi.fn(async () => [entry({}), entry({ request: "Fill in the form", outcome: "stopped", summary: "", mode: "dry", steps: 1, durationMs: null })]);
     show = createView(root, (intent) => intents.push(intent), () => NO_KEY_LABELS, true, read);
+  });
+
+  it("shows a spoken request as a sentence, and puts that in the box to run again", async () => {
+    read.mockResolvedValue([entry({ request: "GO TO MY CALENDAR" })]);
+    show(state(open));
+    await settle();
+    expect(root.querySelector(".past-request")?.textContent).toBe("Go to my calendar");
+    head(0).click();
+    (root.querySelector(".past-reuse") as HTMLElement).click();
+    expect(JSON.stringify(intents.at(-1))).toContain("Go to my calendar");
   });
 
   it("reads the finished tasks each time it opens, not while it stays open", async () => {

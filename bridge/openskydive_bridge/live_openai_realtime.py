@@ -300,7 +300,7 @@ class OpenAIRealtime(TaskRules):
                     await self._call(target, event)  # a pause or stop still holds (``_call``)
                 return
             if kind == "response.output_audio.delta":
-                # Only a reply the user is owed (``respond``: a question back, in a reply of its own) is played, as
+                # Only a reply the user is owed (``respond``: a question back or an answer, in a reply of its own) is played, as
                 # Gemini's: speech to small talk and next to calls never is (the user's decision, 2026-12-21).
                 if target.continuation:
                     target.audio_started = True

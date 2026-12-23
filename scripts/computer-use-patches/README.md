@@ -33,6 +33,11 @@ Each patch's note says what it does in full. In short:
   list or launch Linux apps found only through them, such as Ubuntu's snap Firefox and Flatpak apps.
 - `0006-use-pillow-13.patch`: the driver uses Pillow 13, for its security fixes, on Linux in the desktop driver's own
   copy too.
+- `0007-list-installed-apps-by-their-localized-name.patch`: on macOS an app that is not running is listed and found
+  by the name the user sees (计算器), not only by its English bundle name (Calculator), which stays an alias.
+- `0008-prestart-a-clean-worker-after-reset.patch`: with `COMPUTER_USE_PRESTART_WORKER=1` (the bridge sets it on
+  macOS and Linux), a reset starts the next clean worker and its native connection, so the next task's first call
+  does not wait for them. Not on Windows: that worker's native driver would start without the session's input guard.
 
 ## Adding a patch
 

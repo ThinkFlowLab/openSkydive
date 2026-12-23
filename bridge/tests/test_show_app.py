@@ -20,6 +20,14 @@ APPS = ("app=0 'Notes' (running) · 1 window 'Shopping'\n"
         "app=2 'Calculator'")
 
 
+@pytest.fixture
+def app_input_leaves_your_hands(monkeypatch):
+    """As on macOS and Windows, wherever the tests run: the driver acts on an app without the real mouse and keyboard."""
+    from openskydive_bridge import session
+
+    monkeypatch.setattr(session, "APP_INPUT_TAKES_OVER", False)
+
+
 class Shown:
     def __init__(self, answer=True):
         self.calls, self.answer = [], answer
@@ -443,6 +451,7 @@ async def test_background_mode_asks_first_as_act_does():
     await overlay.session.close()
 
 
+@pytest.mark.usefixtures("app_input_leaves_your_hands")
 async def test_background_mode_never_pauses_for_your_mouse_or_keyboard():
     """In Background you go on using the computer: your hands do not pause the task, before a step or while it thinks."""
     from .test_session import CLICK, READ, Hands, Overlay
@@ -456,6 +465,7 @@ async def test_background_mode_never_pauses_for_your_mouse_or_keyboard():
     assert overlay.of("paused") == [] and len(overlay.of("step")) == 2
 
 
+@pytest.mark.usefixtures("app_input_leaves_your_hands")
 async def test_act_mode_still_pauses_for_your_mouse_or_keyboard_after_a_background_task():
     from .test_session import CLICK, Hands, Overlay
 
@@ -528,6 +538,7 @@ async def test_in_background_mode_your_hands_pause_a_step_that_takes_over_while_
     await overlay.session.close()
 
 
+@pytest.mark.usefixtures("app_input_leaves_your_hands")
 async def test_in_background_mode_your_hands_do_not_pause_the_steps_after_a_takeover(monkeypatch):
     from openskydive_bridge import authorizer
 
@@ -600,6 +611,7 @@ async def test_with_a_real_hands_off_your_input_through_a_takeover_step_pauses_t
     await overlay.session.close()
 
 
+@pytest.mark.usefixtures("app_input_leaves_your_hands")
 async def test_with_a_real_hands_off_background_steps_long_after_a_takeover_do_not_pause(monkeypatch):
     from openskydive_bridge import authorizer
 
@@ -674,3 +686,36 @@ async def test_paused_after_you_moved_to_a_third_app_your_focus_is_left_alone():
     release.set()
     assert await step is not None
     assert front.brought == []
+
+
+@pytest.mark.parametrize("background", [True, False])
+@pytest.mark.parametrize("shared", [True, False])
+@pytest.mark.parametrize("act", ["app.click(at=(75, 386), window=0)", "app.element(3).click()", "app.element(3).type_text('Ada')"])
+async def test_in_background_mode_app_input_asks_where_the_driver_may_use_the_real_mouse_and_keyboard_for_it(
+        monkeypatch, background, shared, act):
+    """On Linux the driver brings the app forward for typing and for some clicks, and its receipt does not say so."""
+    from .test_session import Overlay
+
+    from openskydive_bridge import session
+    from openskydive_bridge.fake_agent import FakeAgent
+
+    monkeypatch.setattr(session, "APP_INPUT_TAKES_OVER", shared)
+    look = ("Look", 'app = computer.app("Notes")\napp.read()')
+    overlay = Overlay(FakeAgent([look, ("Fill in the note", f'app = computer.app("Notes")\n{act}')]), show=Shown())
+    await overlay.start(background=background)
+    if background and shared:
+        await overlay.until("confirm")
+        assert overlay.of("confirm")[0].fields["allow"] == "Take over"
+        await overlay.send("answer", task="t1", id="c1", allow=False)
+    await overlay.until("done")
+    assert len(overlay.of("confirm")) == (background and shared)
+    await overlay.session.close()
+
+
+async def test_an_app_bound_by_name_is_shown_with_the_windows_the_app_list_gave():
+    """Windows finds a window by its title where its program is not named as the driver names the app."""
+    show = Shown()
+    authorize = authorizer_for(show)
+    await listed(authorize)
+    assert await authorize("Read", 'app = computer.app("textedit")\napp.read()') is None
+    assert show.calls == [("textedit", ("Untitled", "Bob's letter"))]
