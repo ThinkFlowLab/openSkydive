@@ -458,6 +458,20 @@ def test_a_press_takes_the_control_the_model_was_shown_over_one_of_the_same_name
     assert "app.element(900).click()" in ask(b, history).calls[0]["args"]["code"]
 
 
+def test_a_name_in_two_parts_the_model_read_is_refused_as_not_the_only_one():
+    b = brain([[act(1, "look", app=1)], [act(2, "look", app=1, part=2)], [act(3, "press", app=1, names=["Reply"])],
+               [act(4, "wait", app=1, seconds=1)]])
+    history = [SYSTEM, {"role": "user", "content": "Reply"}]
+    tree = long_page().replace("0 window Page", "0 window Page\n\t900 button Reply") + "\n\t901 button Reply"
+    ask(b, history)
+    history += result("c1", tree, png(10, 10))
+    ask(b, history)
+    history += result("c2", tree, png(10, 10))
+    code = ask(b, history).calls[0]["args"].get("code", "")
+    assert "element(900)" not in code and "element(901)" not in code
+    assert any("2 controls" in str(entry) for entry in sent())
+
+
 @pytest.mark.parametrize("part", ["2", 2.0])
 def test_a_part_may_be_written_as_text_or_a_decimal(part):
     assert live_brain.slim(long_page(), part) == live_brain.slim(long_page(), 2) != live_brain.slim(long_page())

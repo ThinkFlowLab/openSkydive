@@ -1221,9 +1221,10 @@ class LiveBrain:
         # record and the last picture, with no numbered tree unless the record's last read had one.
         self._trees: dict[int, str] = {}
         self._newest: dict[int, str] = {}  # app -> what its latest read listed, whole or only what changed
-        # The same two as the model was given them: of a long one, only the part it read.
+        # The same two as the model was given them: of a long one, only the parts it read.
         self._trees_given: dict[int, str] = {}
         self._newest_given: dict[int, str] = {}
+        self._parts: dict[int, object] = {}  # app -> the part of its latest whole tree that was read last
         self._sequence: dict[int, tuple] = {}  # app -> its latest group's actions (as written), not pictured yet
         self._outcomes: dict[tuple, set[str]] = {}  # a group's actions -> hashes of the pictures they gave
         self._banned: set[tuple] = set()  # groups that gave the same picture twice, until the next look
@@ -1441,7 +1442,8 @@ class LiveBrain:
 
     def _forget_renumbered(self, texts: Iterable[str]) -> None:
         if any(RENUMBERED_SAID in text for text in texts):
-            for kept in (self._trees, self._newest, self._trees_given, self._newest_given, self._windows, self._chosen, self._numbers):
+            for kept in (self._trees, self._newest, self._trees_given, self._newest_given, self._parts, self._windows,
+                         self._chosen, self._numbers):
                 kept.clear()
 
     def _look_redrawn(self, app: int, last: str, said: str) -> dict:
@@ -2025,7 +2027,8 @@ class LiveBrain:
                 last_app = self._acting.get(last_id)
                 last = next((text_of(parts_of(m.get("content"))) for m in reversed(history) if m.get("role") == "tool"),
                             "")
-                stored = self._stored_tree(last_app, last, self._args.get(last_id, {}).get("part"))  # the record's last result in full, but no whole tree
+                # The record's last result is in it in full, but may show no whole tree.
+                stored = self._stored_tree(last_app, last, self._args.get(last_id, {}).get("part"))
                 if stored is not None:
                     await self._wire.text(stored)
                 for b64 in picture:
@@ -2244,7 +2247,9 @@ class LiveBrain:
         if "Tree:" in text:
             self._newest[app], self._newest_given[app] = _slimmed(text), slim(text, part)
         if _TREE_WHOLE.search(text):
-            self._trees[app], self._trees_given[app] = _slimmed(text), slim(text, part)
+            if part is not None and app in self._trees_given:  # one more part: a name in two of them is in the list twice
+                self._newest_given[app] = self._trees_given[app] + "\n" + self._newest_given[app]
+            self._trees[app], self._trees_given[app], self._parts[app] = _slimmed(text), self._newest_given[app], part
             self._kept_trees.discard(app)
 
     def _found(self, app: int | None, find: Callable[[str], Any]) -> Any:
@@ -2264,7 +2269,7 @@ class LiveBrain:
             return None
         if app in self._kept_trees:
             return None
-        return STORED_TREE.format(app=app) + "\n" + self._trees_given[app]
+        return STORED_TREE.format(app=app) + "\n" + slim(self._trees[app], self._parts[app])
 
     @staticmethod
     def _prior_result(new: list[dict], picture: dict) -> str | None:
