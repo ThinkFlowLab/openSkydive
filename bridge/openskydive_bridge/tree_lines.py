@@ -35,8 +35,8 @@ _ROLE = (
     r"scroll area|web area|disclosure triangle|"
     r"按钮|\S{1,4}按钮|链接|复选框|安全文本栏|搜索栏|(?:静态)?文本\S{0,3}|标题|菜单项?|图像|行|单元格|列表|表格|滑块|标签页?)(?![A-Za-z])"
 )
-_INSIDE = re.compile(rf"(?: {{2,}}(?:Entry: )?| ; |; | > | = | \[|: )(?P<number>\d+) (?=(?P<role>{_ROLE})|\S)")
-_TEXT_PART = re.compile(r", (?P<number>\d+) (?=\S)")  # "Text parts [static text]: 5 "a", 6 "b""
+_INSIDE = re.compile(rf"(?: {{2,}}(?:Entry: )?| ; |; | > | = | \[|: )(?P<number>\d+)(?= (?:(?P<role>{_ROLE})|\S))")
+_TEXT_PART = re.compile(r", (?P<number>\d+)(?= \S)")  # "Text parts [static text]: 5 "a", 6 "b""
 _LISTS_TEXT = re.compile(r"[+~]?[ \t]*(?:Text parts|Empty values) \[")
 _QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"')
 _RANGE = re.compile(r"(\d+)(?:–(\d+))?")
@@ -107,10 +107,10 @@ def _starts(line: str, masked: str, start: int, end: int, first: re.Pattern[str]
         yield _Start(lead.start(1), lead.end(), start, masked[lead.start(1)] != "_", False)
         start = lead.end() - 1  # the space after the number may begin the next separator
     for m in _INSIDE.finditer(masked, start, end):
-        yield _Start(m.start("number"), m.end(), m.start(), m["role"] is not None, m[0].startswith(" ["))
+        yield _Start(m.start("number"), m.end() + 1, m.start(), m["role"] is not None, m[0].startswith(" ["))
     if _LISTS_TEXT.match(line):
         for m in _TEXT_PART.finditer(masked, start, end):
-            yield _Start(m.start("number"), m.end(), m.start(), True, False)
+            yield _Start(m.start("number"), m.end() + 1, m.start(), True, False)
 
 
 def _closed(text: str, start: int, end: int) -> int:

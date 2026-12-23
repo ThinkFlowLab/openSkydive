@@ -15,7 +15,7 @@ from openskydive_bridge.plan_steps import (
     tree_elements,
     words_of,
 )
-from openskydive_bridge.tree_lines import elements_on
+from openskydive_bridge.tree_lines import elements_on, shared_roles
 
 from .test_session import Overlay, Scripted
 
@@ -37,6 +37,7 @@ FORMS = {
     "logical row": "\tRow 3: 9 cell Rush | 10 @",  # geometric.rs write_records
     "sparse logical row, first": "\tRow 1: Column 1 = 10 @ | Column 3 = 9 cell Rush",
     "sparse logical row, later": "\tRow 1: Column 1 = 9 cell Rush | Column 3 = 10 @",
+    "cell under a quoted column": '\tRow 1: "Price, net" = 10 @',
     "cell on its own line": "\tRow 1, Column 2 = 10 @",  # reading.rs
     "cell under a named column": "\tRow 1, Price [cell], total = 10 @",
     "cell with no column": "\t9 text Rush ; 10 @ |  | ",  # geometric.rs floating_row
@@ -47,6 +48,7 @@ FORMS = {
     "the record itself": "\tItem [element 10]: @",
     "inside another control": "\t9 container Bob (clickable) [10 @]",  # geometric.rs write_bound_sources
     "chain": "\t8 container > 9 cell Rush > 10 @",  # line_layout.rs chain_text
+    "chain of bare containers": "\t7 > 8 (expanded) > 9 > 10 @",
     "single-column table row": "\t3 / 4 | 8 Bob | 9 | 7 text Rush; 10 @",  # line_layout.rs single_table_row
     "table row of several columns": "\t4 | 8 (3) | 9 > 7 text Rush ; 10 @ | 11 Now",  # line_layout.rs multi_table_row
     "alike controls": "\tElements [@]: 3, 8–11",  # line_layout.rs group_identical_leaves
@@ -87,6 +89,7 @@ def test_run_plan_can_press_it_by_its_number_and_label_only(form):
     shown = tree(form, "button Open")
     click = {"kind": "click", "expect": {"kind": "screen_change"}}
     assert not plan(shown, label="button Open", **click).cut
+    assert element_label(shown, 10) == "button Open"
     with pytest.raises(InvalidStep, match="element 10 is 'button Open' in the tree"):
         plan(shown, label="button Close", **click)
 
@@ -110,6 +113,10 @@ def test_members_written_without_their_shared_role_take_it():
     """inline.rs write_grid: the numbers and the role, then the grid's cells at the same indent."""
     shown = HEAD + "\tElements 5–6, 10 [container (clickable)]\n\t5 Open | 6 Keep\n\t10 Delete account | 7 text Delete\n"
     assert asks(shown) and not asks(shown, "app.element(5).click()") and not asks(shown, "app.element(7).click()")
+
+
+def test_a_number_in_the_shared_role_is_not_a_member():
+    assert shared_roles("\tElements 5–6, 10 [heading level 2 (clickable)]").keys() == {5, 6, 10}
 
 
 def test_text_parts_are_elements_of_their_own():
