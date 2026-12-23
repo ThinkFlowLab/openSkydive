@@ -1,4 +1,4 @@
-import { isPreviewDataUrl, isScreenText, isTarget, type AgentEvent, type OverlayMode, type SteerState, type VoiceEar, type VoiceProvider, type VoiceState } from "./protocol";
+import { isPreviewDataUrl, isScreenText, isTarget, type AgentEvent, type OverlayMode, type SteerState, type KeptEar, type VoiceProvider, type VoiceState } from "./protocol";
 import type { Settings } from "../settings/api";
 import { heardWords, inSentenceCase } from "./format";
 
@@ -90,6 +90,7 @@ export function chosenIn(settings: Pick<Settings, "defaultView" | "privateMode" 
 }
 
 export const PICK_APP = "Pick the app to share";
+export const SETTINGS_UNREAD = "Your settings could not be read";
 
 /**
  * Where a question's picture is: `none` for a question sent without one; `pending` until the panel has drawn it;
@@ -164,7 +165,7 @@ export interface OverlayState {
   /** The speaker button: whether Cloud voice may be heard. */
   voiceSound: boolean;
   /** The picture boxes ticked for each provider. */
-  voicePictures: Partial<Record<VoiceEar, VoicePictures>>;
+  voicePictures: Partial<Record<KeptEar, VoicePictures>>;
   /** Why the last choice about the mode or cloud voice could not be saved; "" when it was. */
   unsaved: string;
   /** The task whose events are accepted. `null` means none is live. */
@@ -267,11 +268,12 @@ export interface LiveVoice {
 
 export const LIVE_VOICE_OFF: LiveVoice = { listening: false, on: false, connected: false, spentUsd: 0, note: "" };
 
-/** What the person chose about cloud voice, which outlives a session, and whether a choice was saved. */
-type VoiceChoice =
+/** What the person chose about cloud voice, which outlives a session, and whether choices could be saved or read. */
+type KeptChoice =
   | { type: "ui/toggleVoiceSound" }
-  | { type: "ui/keepPictures"; provider: VoiceEar; pictures: VoicePictures }
-  | { type: "ui/unsaved"; reason: string };
+  | { type: "ui/keepPictures"; provider: KeptEar; pictures: VoicePictures }
+  | { type: "ui/unsaved"; reason: string }
+  | { type: "ui/settingsUnread"; detail: string };
 
 export type UiAction =
   | { type: "ui/open" }
@@ -282,7 +284,7 @@ export type UiAction =
   | { type: "ui/stop" }
   | { type: "ui/dismiss" }
   | { type: "ui/toggleMic" }
-  | VoiceChoice
+  | KeptChoice
   | { type: "ui/openingVoice"; provider: VoiceProvider | null }
   /** The voice that started with the bar was given up: it did not connect. */
   | { type: "ui/voiceNotConnected" }
@@ -595,10 +597,16 @@ function settled(state: OverlayState): OverlayState {
   return state.fresh ? { ...state, fresh: false } : state;
 }
 
+/** Stays until it is dismissed. The controller holds it back while a task has the bar. */
+const settingsUnread = (state: OverlayState, detail: string): OverlayState => {
+  const { focused, invited, turns } = state;
+  return { ...toIdle(state), phase: "failed", message: SETTINGS_UNREAD, detail, view: "panel", focused, invited, turns };
+};
+
 const openingVoice = (state: OverlayState, opening: VoiceProvider | null): OverlayState =>
   ({ ...state, liveVoice: opening ? { ...LIVE_VOICE_OFF, opening } : LIVE_VOICE_OFF, voiceNext: null });
 
-function reduceVoiceChoice(state: OverlayState, action: VoiceChoice): OverlayState {
+function reduceKeptChoice(state: OverlayState, action: KeptChoice): OverlayState {
   switch (action.type) {
     case "ui/toggleVoiceSound":
       return { ...state, voiceSound: !state.voiceSound };
@@ -606,6 +614,8 @@ function reduceVoiceChoice(state: OverlayState, action: VoiceChoice): OverlaySta
       return { ...state, voicePictures: { ...state.voicePictures, [action.provider]: action.pictures } };
     case "ui/unsaved":
       return { ...state, unsaved: action.reason };
+    case "ui/settingsUnread":
+      return settingsUnread(state, action.detail);
   }
 }
 
@@ -665,7 +675,7 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
         ? { ...state, elapsedMs: Math.max(0, action.at - state.startedAt) }
         : state;
     default:
-      return reduceVoiceChoice(state, action);
+      return reduceKeptChoice(state, action);
   }
 }
 

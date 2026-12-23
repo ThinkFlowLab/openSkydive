@@ -27,7 +27,7 @@ describe("windowEffects", () => {
 
   it("keeps a record of a withdrawn task that had already done something", () => {
     const effects = windowEffects(working, after(working, [{ type: "stopped", task: "t1", withdrawn: true }]));
-    expect(effects).toContainEqual({ type: "record", entry: expect.objectContaining({ outcome: "stopped", steps: 1 }) });
+    expect(effects).toContainEqual({ type: "record", entry: expect.objectContaining({ task: "t1", outcome: "stopped", steps: 1 }) });
   });
 
   it("keeps no record of a task that was withdrawn before it did anything, and takes no keyboard", () => {
@@ -76,7 +76,7 @@ describe("windowEffects", () => {
   it("records a finished task with what was asked and how it ended", () => {
     expect(windowEffects(working, done)).toContainEqual({
       type: "record",
-      entry: { request: "Export this report", mode: "act", outcome: "done", summary: "Saved it", steps: 1, durationMs: 0 },
+      entry: { task: "t1", request: "Export this report", mode: "act", outcome: "done", summary: "Saved it", steps: 1, durationMs: 0 },
     });
   });
 
@@ -84,7 +84,7 @@ describe("windowEffects", () => {
     const failed = after(working, [{ type: "failed", task: "t1", reason: "Couldn't find it", detail: "" }]);
     expect(windowEffects(working, failed)).toContainEqual({
       type: "record",
-      entry: { request: "Export this report", mode: "act", outcome: "failed", summary: "Couldn't find it", steps: 1, durationMs: 0 },
+      entry: { task: "t1", request: "Export this report", mode: "act", outcome: "failed", summary: "Couldn't find it", steps: 1, durationMs: 0 },
     });
   });
 
@@ -98,6 +98,7 @@ describe("windowEffects", () => {
     expect(windowEffects(changed, ended)).toContainEqual({
       type: "record",
       entry: {
+        task: "t1",
         request: "Export this report\n\nChanged while it ran: PDF, not Word",
         mode: "act", outcome: "done", summary: "Saved it", steps: 1, durationMs: 0,
       },
@@ -108,7 +109,7 @@ describe("windowEffects", () => {
     const stopped = after(working, [{ type: "ui/stop" }]);
     expect(windowEffects(working, stopped)).toContainEqual({
       type: "record",
-      entry: { request: "Export this report", mode: "act", outcome: "stopped", summary: "", steps: 1, durationMs: 0 },
+      entry: { task: "t1", request: "Export this report", mode: "act", outcome: "stopped", summary: "", steps: 1, durationMs: 0 },
     });
   });
 
@@ -117,12 +118,12 @@ describe("windowEffects", () => {
     const finished = after(timed, [{ type: "done", task: "t1", summary: "Saved it", steps: 3 }]);
     expect(windowEffects(timed, finished)).toContainEqual({
       type: "record",
-      entry: { request: "Export this report", mode: "act", outcome: "done", summary: "Saved it", steps: 1, durationMs: 12_000 },
+      entry: { task: "t1", request: "Export this report", mode: "act", outcome: "done", summary: "Saved it", steps: 1, durationMs: 12_000 },
     });
     // Stopping forgets the elapsed time, so the record must come from the running state.
     expect(windowEffects(timed, after(timed, [{ type: "ui/stop" }]))).toContainEqual({
       type: "record",
-      entry: { request: "Export this report", mode: "act", outcome: "stopped", summary: "", steps: 1, durationMs: 12_000 },
+      entry: { task: "t1", request: "Export this report", mode: "act", outcome: "stopped", summary: "", steps: 1, durationMs: 12_000 },
     });
   });
 

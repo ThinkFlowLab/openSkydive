@@ -18,7 +18,7 @@ ENV = {"OPENROUTER_API_KEY": KEY}
 
 @pytest.mark.parametrize("variable", [
     "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "DEEPSEEK_API_KEY",
-    "OPENSKYDIVE_API_KEY", "DASHSCOPE_API_KEY",
+    "OPENSKYDIVE_API_KEY", "DASHSCOPE_API_KEY", "OPENSKYDIVE_LIVE_CHAT_API_KEY",
 ])
 def test_each_providers_key_is_scrubbed_even_without_a_bearer_prefix(variable):
     redactor = Redactor.from_env({variable: KEY})

@@ -86,6 +86,7 @@ class CiJobsTest(unittest.TestCase):
             "protocol/fixtures.jsonl": OVERLAY | CORE | BRIDGE,
             "qa/demo/run_demo.py": {"qa-demo", "demo-replay"},
             "qa/replay/duplex_native.rs": CORE | {"bridge"},
+            "qa/replay/duplex_controller.mjs": OVERLAY | {"bridge"},
             "scripts/run-times.py": {"core"},
             "scripts/sign-mac.sh": {"core", "bridge-macos"},
             "scripts/computer-use.ref": {"core", "bridge-jiuwen", "driver-patches", "linux-remote-start", "demo-replay"},

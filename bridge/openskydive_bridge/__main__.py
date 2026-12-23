@@ -142,6 +142,11 @@ def _voices(session):
         providers["openai"] = lambda: realtime_backend.create_backend(os.environ, provider="openai")
     if os.environ.get("OPENROUTER_API_KEY", "").strip():
         providers["openrouter"] = lambda: realtime_backend.create_backend(os.environ, provider="openrouter")
+    if os.environ.get("OPENSKYDIVE_LIVE_BACKEND") == "asr-chat":
+        from . import live_asr_chat  # needs httpx, which the other voices do without
+
+        if live_asr_chat.available(os.environ):
+            providers["asr-chat"] = lambda: realtime_backend.create_backend(os.environ, provider="asr-chat")
     return providers
 
 

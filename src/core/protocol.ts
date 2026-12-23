@@ -18,12 +18,15 @@ export type OverlayMode = "act" | "background" | "dry" | "guide";
 /** The mode fields a start, drive or set_mode carries for the overlay's mode. */
 export const agentMode = (mode: OverlayMode): { mode: Mode; background?: true } =>
   mode === "background" ? { mode: "act", background: true } : { mode };
-const VOICE_PROVIDERS = ["gemini", "qwen", "openai", "openrouter", "gpt-live"] as const;
+const VOICE_PROVIDERS = ["gemini", "qwen", "openai", "openrouter", "gpt-live", "asr-chat"] as const;
 export type VoiceProvider = (typeof VOICE_PROVIDERS)[number];
 /** The full voice ears: start, steer, pause and stop by voice, voice approvals and pictures. Not the GPT-Live preview. */
-export const VOICE_EARS = ["gemini", "qwen", "openai", "openrouter"] as const;
+export const VOICE_EARS = ["gemini", "qwen", "openai", "openrouter", "asr-chat"] as const;
 export type VoiceEar = (typeof VOICE_EARS)[number];
 export const isVoiceEar = (provider: unknown): provider is VoiceEar => VOICE_EARS.includes(provider as VoiceEar);
+/** The ears whose switch and pictures are saved; `asr-chat` is set up by environment variables and starts by hand. */
+export type KeptEar = Exclude<VoiceEar, "asr-chat">;
+export const isKeptEar = (provider: unknown): provider is KeptEar => isVoiceEar(provider) && provider !== "asr-chat";
 
 export type AgentEvent =
   | { type: "heard"; task: string; text: string; final: boolean }
@@ -173,7 +176,7 @@ export type AgentCommand =
       voice_screen?: boolean;
       /** Share the entire screen while no task runs. */
       voice_screen_idle?: boolean;
-      /** "Approve confirmations by voice" is on in Settings (every ear in `VOICE_EARS`). */
+      /** "Approve confirmations by voice" is on in Settings. The bridge heeds it for every ear but `asr-chat`. */
       voice_answers?: boolean;
       /** The speaker button is off; without it the sound is on. */
       voice_sound?: false;
