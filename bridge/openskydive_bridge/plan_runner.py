@@ -232,6 +232,8 @@ class PlanRun:
     async def __call__(self, arguments: object) -> Outcome:
         try:
             plan = await self._plan(arguments)
+            if isinstance(plan, Outcome):
+                return plan
         except InvalidStep as error:
             return Outcome(f"Not run: {error}. Nothing was done.", before=self._before,
                            refused=refusal_kind(str(error)))
@@ -265,8 +267,11 @@ class PlanRun:
         outcome.app = plan.app
         return outcome
 
-    async def _plan(self, arguments: object) -> Plan:
+    async def _plan(self, arguments: object) -> Plan | Outcome:
         plan = read_plan(arguments, None)
+        current = getattr(self._watch, "ids_current", None)
+        stale = current is not None and any(s.element is not None for s in plan.steps) and not current(plan.app)
+        session = getattr(self._watch, "session", None)
         # One read before any step: the window's state, and the tree element numbers are checked against.
         started = self._clock()
         self._tree = await self._read(plan.app)
@@ -289,6 +294,14 @@ class PlanRun:
                 f"no window of {plan.app} is on screen: it is minimized, hidden or on another desktop space, "
                 "where the app's tree and background input are not to be trusted. Bringing it back changes what "
                 "the user has in front; do that with computer_use if the task needs it")
+        # A reset before this read already invalidated the plan. Return the new numbers even if the
+        # old ones no longer exist. A reset during the read still needs the checks in _boundary.
+        if (stale and session is not None and session == self._watch.session
+                and self._watch.holds() == self._holds and not self._watch.steered()):
+            first = plan.steps[0]
+            text = await self._report(plan.app, [f"1. {first.title} -> {RENUMBERED}"], "Nothing was done.")
+            record = {"kind": first.kind, "expect": first.expect.kind, "result": "renumbered"}
+            return Outcome(text, app=plan.app, before=self._before, records=[record])
         return read_plan(arguments, self._tree)
 
     async def _on_screen(self, app: Selector) -> str:

@@ -27,8 +27,9 @@ STALE_IDS = ("Not run: this code names an element number, and no read of its app
              "given to you before you wrote it. The driver's worker was reset since (a pause, a stop or a call cut at "
              "its limit), or the app was not read yet, so the numbers you have may name other elements. Read the window "
              "with app.read(full=True) and use only the numbers of that read.")
-RENUMBERED_SAID = ("Element numbers from before the reset now name other elements: read the window with "
-                   "app.read(full=True) and use only its numbers.")
+RENUMBERED_SAID = ("Discard all element numbers from before the reset. If this result includes the target window's "
+                   "new full tree, use its numbers directly. Otherwise read it with app.read(full=True). "
+                   "Plan only the remaining steps from the current state.")
 
 _ELEMENT_NUMBER = re.compile(r"\.element\(\s*\d+\s*[,)]")
 _APP = re.compile(r"computer\.app\(\s*(?:(\d+)|\"([^\"\n]*)\"|'([^'\n]*)')")
