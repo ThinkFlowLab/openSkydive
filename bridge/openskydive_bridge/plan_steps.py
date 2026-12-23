@@ -148,7 +148,8 @@ predict (a page loads, a menu or dialog opens, a list scrolls).
   are asked about without the mark.
 - When the last step's `tree_text` check proves the task is complete, always set `done: true` and a
   `summary`: once the check holds the task ends there, with no further call. Leave `done` out only
-  when something is left to do after the plan.
+  when something is left to do after the plan. A check whose text the plan typed or pressed itself (a
+  sum shown back) does not end the task: you get the app to look at instead.
 - `app` may be the app_id of one of two running apps with the same name, as digits. An app_id holds only
   in the task that listed it: in a new task, or after the driver was reset, list the windows again.
 - A step that failed with `target process exited or changed` did not run: the app quit or restarted,
@@ -335,6 +336,13 @@ def _element(tree: str, number: int) -> tuple[str, str]:
     return "", ""
 
 
+def caption_fields(tree: str) -> dict[int, int]:
+    """macOS can put a numbered caption and its identically named input on one row."""
+    pairs = re.finditer(r"(?m)^[ \t]*(\d{1,8}) ([^|\n]{1,100}?) +\| (\d{1,8}) text field "
+                        r"(?:\([^\n)]*\) )?\2(?=,|$)", tree)
+    return {int(m[1]): int(m[3]) for m in pairs}
+
+
 def element_line(tree: str, number: int) -> str:
     return _element(tree, number)[0]
 
@@ -354,10 +362,13 @@ def words_of(tree: str) -> str:
     return _REFERENCE.sub("", without_ids)
 
 
-def count_shown(text: str, tree: str) -> int:
+def count_shown(text: str, tree: str, entered: tuple[list[str], list[str]] | None = None) -> int:
     """How often the tree's words show this text, as a whole token where it starts or ends with a letter
-    or a digit: "5" is not in "59"."""
+    or a digit: "5" is not in "59". With ``entered`` (typed texts, runs of pressed keys), only outside
+    what those put on screen."""
     text, words = visible(text), visible(words_of(tree))
+    if entered is not None:
+        words = _hide_input(words, *entered)
     if not text:
         return 0
     head = r"(?<![0-9A-Za-z])" if text[0].isascii() and text[0].isalnum() else ""
@@ -404,6 +415,73 @@ def seen_instead(expected: str, tree: str) -> str | None:
 def visible(text: str) -> str:
     """The text without the direction marks the driver writes around values."""
     return _INVISIBLE.sub("", text)
+
+
+# ---- whether a check shows the plan's own input (done-not-input.md) ------------------------------------
+#
+# A check that finds what the plan itself put on screen (text it typed, the keys it pressed) proves that the
+# input landed, not that the task is done: GNOME Calculator showed "134÷12" while a plan for 144 ÷ 12 checked
+# "12" and ended the task (desktop 12-22). Such a check still holds as a check; it only cannot end the task.
+
+_HIDDEN = "\x00"  # stands in for a character of the plan's input: no letter, no digit, so it bounds a token
+
+
+def _pressed(step) -> str:
+    """The one character a key or button puts in, or "": the last word of a click's label ("button 7" is 7),
+    a key's text when it is one character."""
+    if step.kind in ("click", "double_click") and step.label:
+        words = visible(step.label).split()
+        return words[-1] if words and len(words[-1]) == 1 else ""
+    if step.kind == "key" and step.text:
+        text = visible(step.text).strip()
+        return text if len(text) == 1 else ""
+    return ""
+
+
+def entered(steps) -> tuple[list[str], list[str]]:
+    """What the steps entered themselves: each type step's text, and each run of one-character keys and
+    buttons pressed one after another, as one string (1, 3, 4, ÷, 1, 2, = is "134÷12=")."""
+    typed: list[str] = []
+    runs: list[str] = []
+    run = ""
+    for step in steps:
+        char = _pressed(step)
+        if char:
+            run += char
+            continue
+        if run:
+            runs.append(run)
+            run = ""
+        if step.kind == "type" and step.text and visible(step.text).strip():
+            typed.append(visible(step.text).strip())
+    if run:
+        runs.append(run)
+    return typed, runs
+
+
+def _hide_input(words: str, typed: list[str], runs: list[str]) -> str:
+    """The tree's words with what the plan entered blotted out, whole entries only: each typed text, and each
+    run of pressed keys, also without a last "=" (a display shows "134÷12" after 1, 3, 4, ÷, 1, 2, =). A part
+    of an entry is not hidden: "00" of 100+200 in the result 300 is the app's."""
+    whole = {text for text in typed} | {run for run in runs} | {run[:-1] for run in runs if run.endswith("=")}
+    for text in sorted((text for text in whole if len(text) >= 2), key=len, reverse=True):
+        words = words.replace(text, _HIDDEN * len(text))
+    return words
+
+
+def check_is_input(text: str, steps, before: str | None, after: str) -> bool:
+    """Whether a tree_text check could have found only what the steps entered themselves, so that it does not
+    prove the task done: its text, with or without its first word (a role such as "text"), is part of a typed
+    text or of a run of pressed keys; or, with those entries (whole) blotted out of both trees, the text no
+    longer shows more often after the steps than before them."""
+    typed, runs = entered(steps)
+    value = visible(text).strip().strip("\"'").strip()
+    parts = value.split(None, 1)
+    for candidate in {value, parts[1].strip("\"'") if len(parts) == 2 else ""}:
+        if candidate and any(candidate in source for source in (*typed, *runs)):
+            return True
+    hidden_after = count_shown(text, after, (typed, runs))
+    return hidden_after <= (0 if before is None else count_shown(text, before, (typed, runs)))
 
 
 def _segments(tree: str):
@@ -661,6 +739,13 @@ def labels_match(label: str, shown: str, number: str | None = None) -> bool:
     want, have = _name(label, number), _name(shown)
     if not want or not have:
         return True
+    # The tree quotes some button names, e.g. button "+". Compare the whole
+    # name before the substring rules so "+" cannot match a quoted "++".
+    def unquote(name):
+        return re.sub(r'^((?:button|按钮) )"([^"]+)"$', r'\1\2', name)
+
+    if unquote(want) == unquote(have):
+        return True
     if _within(want, have) or _within(have, want):
         return True
     if " " in want and " " in have and want.split(" ", 1)[1] == have.split(" ", 1)[1]:
@@ -705,6 +790,8 @@ def read_step(data: object, tree: str | None) -> Step:
         raise InvalidStep(f"kind must be one of {list(KINDS)}")
     title = _text(data, "title") or kind
     element = data.get("element")
+    if isinstance(element, str) and re.fullmatch(r"0|[1-9][0-9]{0,7}", element):
+        element = int(element)
     if element is not None and (isinstance(element, bool) or not isinstance(element, int) or element < 0):
         raise InvalidStep("element must be a whole number from the tree")
     # Typed text is typed as given, spaces included; a key name is read as written around them.
@@ -751,6 +838,9 @@ def read_step(data: object, tree: str | None) -> Step:
         raise InvalidStep(f"wait takes no element and needs seconds in (0, {MAX_WAIT:g}]")
     if element is not None:
         _check_element(element, label, tree)
+        if kind == "type" and tree is not None:
+            if (field := caption_fields(tree).get(element)) is not None:
+                raise InvalidStep(f"type needs the text field (element {field}), not its caption")
     if kind in ("click", "double_click") and tree is not None and is_toggle(tree, element) and expect.kind != "tree_text":
         raise InvalidStep("a click on a checkbox, switch or radio button flips it each time: check it with tree_text "
                           "showing its new state")
@@ -760,8 +850,11 @@ def read_step(data: object, tree: str | None) -> Step:
 
 
 def _expect(data: object) -> Expect:
+    if isinstance(data, str):
+        data = {"kind": data}
     if not isinstance(data, dict) or data.get("kind") not in EXPECT_KINDS:
-        raise InvalidStep(f"expect.kind must be one of {list(EXPECT_KINDS)}")
+        raise InvalidStep(f"expect.kind must be one of {list(EXPECT_KINDS)}"
+                          ' (example: "expect":{"kind":"tree_text","text":"text 42"})')
     text = data.get("text")
     if data["kind"] == "tree_text":
         if not isinstance(text, str) or not text.strip():
@@ -935,6 +1028,24 @@ def step_code(app: Selector, step: Step) -> str | None:
             where = "" if step.element is not None else f", {_at(step)}"
             return f"{target}.scroll({json.dumps(step.direction)}{where}, pages={step.pages:g})"
     return None
+
+
+def element_read_code(app: Selector, element: int) -> str:
+    """A read of one element as the app shows it now: its own line (role, name, states, attributes), whole.
+
+    The driver binds a number to the element it was first given for and reads that element live; the reply is
+    "Element N:", "Tree: full" and the element's line, every time (computer-use 8f79c0b on Linux, 12-22: about
+    25 ms, where a read of the whole window took 0.4-0.6 s).
+    """
+    return f"{app_handle(app)}.element({element}).read()"
+
+
+_ELEMENT_READ_CODE = re.compile(r"\s*computer\.app\([^\n]*\)\.element\(\d+\)\.read\(\)\s*")
+
+
+def is_element_read(code: str) -> bool:
+    """Whether this code is a read of one element, as ``element_read_code`` writes it."""
+    return bool(_ELEMENT_READ_CODE.fullmatch(code))
 
 
 def read_code(app: Selector) -> str:
