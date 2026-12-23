@@ -15,7 +15,8 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   names and its number of open windows, not their window titles), and, when the request names one app, that app's
   accessibility text, read before the model asks for it. On macOS, with Cloud voice, a closed app a spoken request
   names may be opened for that read (`OPENSKYDIVE_OPEN_FIRST=0` turns this off).
-  Only the provider you select gets these requests, at the address below, with the key from the variable named beside it:
+  Only the provider you select gets these requests, at the address below, with the key from the variable named beside it.
+  With `OPENSKYDIVE_GATEWAY_URL` set ([models](models.md)), a provider with a key is reached at that address instead:
 
   | Provider | Address | Key |
   | --- | --- | --- |
@@ -95,8 +96,8 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
 - **The speech models for Cloud voice** are downloaded from `github.com` (which redirects to GitHub's file servers) when
   you click **Download**, and at no other time. The request has no key and nothing about you or your tasks. The files are
   kept in `~/.cache/openskydive/voice`, with an empty `download.lock` that keeps two downloads apart.
-- **The setup check** (`--doctor`) sends nothing to a model unless you add `--ping`. It then sends the selected provider
-  one short fixed request with your key ([setup check](setup-check.md)).
+- **The setup check** (`--doctor`) sends nothing to a model unless you add `--ping`. It then sends the selected provider,
+  or the gateway set for it, one short fixed request with your key ([setup check](setup-check.md)).
 - **Notes for one app** stay on your computer, in `app-notes.json`. An app's notes go to the model provider with a
   request that names the app or, on macOS, when that app was in front as you last opened the bar. In Private mode the shared app's notes go
   with every request, and no other notes are sent. **Settings → Notes for one app → Never send notes**

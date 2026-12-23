@@ -1,0 +1,113 @@
+import json
+import os
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+import pytest
+
+from openskydive_bridge import doctor
+from openskydive_bridge.model_config import from_env
+from openskydive_bridge.real_agent import RealAgent
+
+
+PROXIES = ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "no_proxy")
+
+
+@pytest.fixture(autouse=True)
+def without_proxies(monkeypatch):
+    for name in PROXIES:
+        monkeypatch.setenv(name, "")
+        monkeypatch.delenv(name)
+
+
+def settings_env(provider, model, **more):
+    listed = json.loads((Path(doctor.__file__).parent / "providers.json").read_text(encoding="utf-8"))
+    key = next(item["keyVariable"] for item in listed if item["id"] == provider)
+    return {"OPENSKYDIVE_PROVIDER": provider, "OPENSKYDIVE_MODEL": model, key: "sk-secret", **more}
+
+
+def client_of(env):
+    pytest.importorskip("computer_use_agent")
+    return RealAgent(env)._model(from_env(env))._client
+
+
+@pytest.mark.parametrize("provider, model", [
+    ("openrouter", "qwen/qwen4-35b-a3b"), ("openrouter", "deepseek/deepseek-v4-pro"),
+    ("openrouter", "moonshotai/kimi-k3"), ("openrouter", "meta/muse-ember-1.1"), ("deepseek", "deepseek-v4-pro"),
+    ("openai", "gpt-5.5"), ("google", "gemini-3-pro")])
+@pytest.mark.parametrize("effort", [None, "none", "minimal", "high"])
+def test_a_gateway_is_sent_what_the_provider_would_be(provider, model, effort):
+    env = settings_env(provider, model, **({"OPENSKYDIVE_REASONING": effort} if effort else {}))
+    asked = dict(messages=[{"role": "system", "content": "Be brief."}, {"role": "user", "content": "Hello"}],
+                 tools=None, temperature=None, top_p=None, model=None, stop=None, max_tokens=None, stream=True)
+    plain, through = (client_of(e)._build_request_params(**asked)
+                      for e in (env, {**env, "OPENSKYDIVE_GATEWAY_URL": "https://gateway.example/v1"}))
+    assert through == plain
+
+
+class Server(HTTPServer):
+    def __init__(self, status, headers=None):
+        self.seen, self.status, self.headers = [], status, headers or {}
+        super().__init__(("127.0.0.1", 0), Answer)
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+
+    @property
+    def url(self):
+        return f"http://127.0.0.1:{self.server_address[1]}"
+
+
+class Answer(BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
+        self.server.seen.append((self.path, dict(self.headers)))
+        self.send_response(self.server.status)
+        for name, value in self.server.headers.items():
+            self.send_header(name, value)
+        body = json.dumps({"choices": [{"message": {"content": "OK"}}]}).encode()
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    do_GET = do_POST
+
+    def log_message(self, *_):
+        pass
+
+
+def test_a_gateway_on_this_computer_is_reached_past_a_proxy(monkeypatch):
+    url_utils = pytest.importorskip("openjiuwen.core.common.security.url_utils")
+    proxy, gateway = Server(200), Server(200)
+    for name in ("http_proxy", "HTTPS_PROXY"):
+        monkeypatch.setenv(name, proxy.url)
+    monkeypatch.setenv("NO_PROXY", "kept.example")
+    env = settings_env("openai", "m", OPENSKYDIVE_GATEWAY_URL=gateway.url + "/v1")
+    assert doctor._ping(from_env(env), env, doctor.send_request).ok
+    assert len(gateway.seen) == 1 and proxy.seen == []
+    client_of(env)
+    find = url_utils.UrlUtils.get_global_proxy_url
+    assert find(gateway.url + "/v1") is None and find("https://api.openai.com/v1") == proxy.url
+    assert os.environ["NO_PROXY"].startswith("kept.example,")
+
+
+def test_without_a_gateway_the_proxies_stay_as_they_are(monkeypatch):
+    monkeypatch.setenv("NO_PROXY", "kept.example")
+    client_of(settings_env("openai", "m"))
+    client_of(settings_env("openai", "m", OPENSKYDIVE_GATEWAY_URL="https://gateway.example/v1"))
+    assert os.environ["NO_PROXY"] == "kept.example" and "no_proxy" not in os.environ
+
+
+@pytest.mark.parametrize("provider", ["openai", "anthropic"])
+def test_a_ping_does_not_follow_the_gateway_elsewhere(provider):
+    other = Server(200)
+    gateway = Server(302, {"Location": other.url + "/taken"})
+    env = settings_env(provider, "m", OPENSKYDIVE_GATEWAY_URL=gateway.url)
+    assert not doctor._ping(from_env(env), env, doctor.send_request).ok
+    assert len(gateway.seen) == 1 and other.seen == []
+
+
+def test_the_anthropic_client_follows_no_redirect_of_a_gateway():
+    env = settings_env("anthropic", "claude-haiku-5-5")
+    plain = client_of(env)._build_async_anthropic_client()
+    through = client_of({**env, "OPENSKYDIVE_GATEWAY_URL": "https://gateway.example"})._build_async_anthropic_client()
+    assert plain._client.follow_redirects is True and through._client.follow_redirects is False

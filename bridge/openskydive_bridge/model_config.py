@@ -5,6 +5,7 @@ Keys are never read here: settings name the variable that holds the key.
 
 import ipaddress
 import json
+import os
 import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -31,6 +32,7 @@ OPENROUTER_PROFILE = "openrouter"
 # The model makers whose models openJiuwen marks there (its OPENROUTER_EXPLICIT_PROMPT_CACHING_PROVIDERS). Other
 # models get no profile: openJiuwen would only log a warning on every call that it adds no marks for them.
 _OPENROUTER_CACHED_MAKERS = frozenset({"anthropic", "qwen"})
+_DIALECTS = {"openrouter": OPENROUTER_PROFILE, "deepseek": "deepseek"}
 # Provider google is reached through gemini_client.GeminiOpenAIClient, openJiuwen's OpenAI client that sends each
 # tool call's thought signature back: Gemini 3 and 4 refuse the next call without it (issue 240).
 GEMINI_CLIENT = "GeminiOpenAI"
@@ -98,6 +100,8 @@ class ModelSettings:
     client_provider: str = CLIENT_PROVIDER
     max_tokens: int = MAX_OUTPUT_TOKENS
     endpoint_profile: str | None = None
+    through_gateway: bool = field(default=False, compare=False)
+    marks_caching: bool = field(default=True, compare=False)
     # The provider chosen (a key of _PROVIDERS, or CUSTOM), for what only it understands (reasoning_request); not
     # read from the address, which a relay may change. Not part of what two settings are compared by.
     provider: str = field(default="", compare=False)
@@ -166,17 +170,33 @@ def _resolve(provider: str, model: str, env: Mapping[str, str]) -> ModelSettings
     if name not in _PROVIDERS:
         raise UnknownProvider(provider)
     api_base, key_env = _PROVIDERS[name]
-    if key_env is not None:
-        api_base = gateway(env) or api_base
-        if not _is_set(env, key_env):
-            raise MissingKey(key_env, f"Set {key_env} to use the {name} provider.")
+    address = gateway(env) if key_env is not None else None
+    if key_env is not None and not _is_set(env, key_env):
+        raise MissingKey(key_env, f"Set {key_env} to use the {name} provider.")
+    settings = ModelSettings(api_base=api_base, api_key_env=key_env, model=model)
     if name == "anthropic":
-        return ModelSettings(api_base=api_base, api_key_env=key_env, model=model, client_provider=ANTHROPIC_CLIENT)
-    if name == "google":
-        return ModelSettings(api_base=api_base, api_key_env=key_env, model=model, client_provider=GEMINI_CLIENT)
-    if name == "openrouter" and _openrouter_caches(model):
-        return ModelSettings(api_base=api_base, api_key_env=key_env, model=model, endpoint_profile=OPENROUTER_PROFILE)
-    return ModelSettings(api_base=api_base, api_key_env=key_env, model=model)
+        settings = replace(settings, client_provider=ANTHROPIC_CLIENT)
+    elif name == "google":
+        settings = replace(settings, client_provider=GEMINI_CLIENT)
+    elif name == "openrouter" and _openrouter_caches(model):
+        settings = replace(settings, endpoint_profile=OPENROUTER_PROFILE)
+    if address is None:
+        return settings
+    return replace(settings, api_base=address, through_gateway=True,
+                   endpoint_profile=settings.endpoint_profile or _DIALECTS.get(name),
+                   marks_caching=settings.endpoint_profile is not None)
+
+
+def on_this_computer(address: str) -> bool:
+    return _loopback(urlsplit(address).hostname or "")
+
+
+def past_proxies(address: str) -> None:
+    host = urlsplit(address).hostname or ""
+    for name in ("NO_PROXY", "no_proxy"):
+        listed = [item for item in os.environ.get(name, "").split(",") if item.strip()]
+        if host not in listed:
+            os.environ[name] = ",".join([*listed, host])
 
 
 def from_env(env: Mapping[str, str]) -> ModelSettings:

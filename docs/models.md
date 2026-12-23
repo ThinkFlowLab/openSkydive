@@ -29,6 +29,8 @@ To reach the chosen provider through a gateway of yours, set `OPENSKYDIVE_GATEWA
 provider's requests, its key included, then go to that address instead of the provider's own. It must be `https://`, or
 `http://` on this computer. The address serves whichever provider with a key is chosen: when you choose another, change it
 or unset it, or that provider's key goes there too. Ollama, LM Studio and Custom server keep their own address.
+Cloud voice, Streaming and the local Qwen brain do not use the gateway: they go to their own addresses, with the same key
+where the provider is the same.
 
 | Provider | Key |
 | --- | --- |

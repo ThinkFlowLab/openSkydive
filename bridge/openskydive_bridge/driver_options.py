@@ -19,6 +19,9 @@ import sys
 from pathlib import Path
 from typing import Mapping
 
+from . import driver_patches
+from .openjiuwen_shapes import AgentFailed
+
 _LOG = logging.getLogger(__name__)
 
 UNPATCHED = ("The computer-use driver installed here does not have openSkydive's patches "
@@ -55,7 +58,14 @@ def takes_options(source: Path | None) -> bool:
     if source is None:
         return False
     try:
-        tree = ast.parse(source.read_text(encoding="utf-8"))
+        return _both(source.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
+def _both(text: str) -> bool:
+    try:
+        tree = ast.parse(text)
     except (OSError, SyntaxError, ValueError, UnicodeDecodeError):
         return False
     return _takes(tree, "Computer", "click", "observe") and _takes(tree, "App", "read", "settle")
@@ -65,8 +75,9 @@ def takes_options(source: Path | None) -> bool:
 def supported() -> bool:
     """Whether the installed driver takes ``click(observe=)`` and ``read(settle=)``; logged once when it does not."""
     try:
-        found = takes_options(_source())
-    except (ImportError, ValueError):
+        elsewhere = driver_patches.driver_source()
+        found = takes_options(_source()) if elsewhere is None else _both(elsewhere)
+    except (ImportError, ValueError, AgentFailed):
         found = False
     if not found:
         _LOG.warning(UNPATCHED)

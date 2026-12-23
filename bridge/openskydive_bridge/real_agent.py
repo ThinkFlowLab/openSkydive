@@ -27,6 +27,8 @@ from .model_config import (
     reasoning_request,
     routing_request,
     from_env,
+    on_this_computer,
+    past_proxies,
 )
 from . import driver_patches
 from .openjiuwen_shapes import AgentFailed, Call, answer_text, as_sent, read_call
@@ -531,6 +533,10 @@ class RealAgent:
         headers, thinking = None, {}
         # Only when set: the other providers' config stays as it was, whatever fields this openJiuwen accepts.
         profile = {"endpoint_profile": settings.endpoint_profile} if settings.endpoint_profile else {}
+        if not settings.marks_caching:
+            profile["openrouter_enable_explicit_prompt_caching"] = False
+        if settings.through_gateway and on_this_computer(settings.api_base):
+            past_proxies(settings.api_base)
         if settings.client_provider == ANTHROPIC_CLIENT and checks_thinking_history(settings.model):
             headers, thinking = {"anthropic-beta": THINKING_BINDING_BETA}, {"thinking": DROP_OUTDATED_THINKING}
         model = Model(
@@ -542,9 +548,22 @@ class RealAgent:
                                             **reasoning_request(settings, self._env),
                                             **routing_request(settings, self._env)),
         )
+        if settings.through_gateway and settings.client_provider == ANTHROPIC_CLIENT:
+            _follow_no_redirect(model._client)
         install_stream_retry(model)
         self._screenshots.install(model)
         return model
+
+
+def _follow_no_redirect(client) -> None:
+    build = client._build_async_anthropic_client
+
+    def built(*args, **kwargs):
+        made = build(*args, **kwargs)
+        made._client.follow_redirects = False
+        return made
+
+    client._build_async_anthropic_client = built
 
 
 def _close_failed(closing: asyncio.Future) -> None:
