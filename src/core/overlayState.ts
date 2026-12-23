@@ -158,6 +158,8 @@ export interface OverlayState {
   phase: Phase;
   mode: OverlayMode;
   micOn: boolean;
+  /** The Settings switch "Microphone on when the bar opens". Off, a click on the mic counts until the bar closes or a task starts. */
+  micAtOpen: boolean;
   /**
    * The Settings switch "Approve confirmations by voice": a spoken yes or no through Qwen cloud voice may answer the
    * open question, as its buttons do (`Controller`). On unless the person turned it off.
@@ -363,6 +365,7 @@ export function initialState(preferences: Preferences = {}): OverlayState {
     view: defaultView,
     defaultView,
     focused: false,
+    micAtOpen: preferences.micOn ?? true,
     micTaken: false,
     invited: false,
     typed: false,
@@ -383,6 +386,7 @@ const toIdle = (state: OverlayState): OverlayState => ({
     voiceSound: state.voiceSound,
     voicePictures: state.voicePictures,
   }),
+  micAtOpen: state.micAtOpen,
   micTaken: state.micTaken,
   liveVoice: { ...state.liveVoice, listening: false },
   voiceAlert: state.voiceAlert,
@@ -617,13 +621,15 @@ const openingVoice = (state: OverlayState, opening: VoiceProvider | null): Overl
   ({ ...state, liveVoice: opening ? { ...LIVE_VOICE_OFF, opening } : LIVE_VOICE_OFF, voiceNext: null });
 
 /** The Settings switch for the microphone. Turned on, it never begins to listen by itself: the person opens or clicks. */
-const setMic = (state: OverlayState, micOn: boolean): OverlayState => ({ ...state, micOn, micTaken: false, invited: state.invited && state.micOn });
+const setMic = (state: OverlayState, micOn: boolean): OverlayState =>
+  ({ ...state, micOn, micAtOpen: micOn, micTaken: false, invited: state.invited && state.micOn });
 
-function setPreferences(state: OverlayState, { micOn, ...chosen }: Chosen): OverlayState {
+/** `micOn` counts only when it changed: any other saved setting leaves the mic as the person set it in the panel. */
+function setPreferences(state: OverlayState, { micOn = state.micAtOpen, ...chosen }: Chosen): OverlayState {
   // Cloud voice stays as the bridge says it is: the controller asks it off for Private mode, and the line and badge
   // go off when the bridge says it is off, never before.
   const liveVoice = chosen.sharing.kind === "all" ? state.liveVoice : { ...state.liveVoice, listening: false, note: "" };
-  return { ...(micOn === undefined ? state : setMic(state, micOn)), ...chosen, liveVoice };
+  return { ...(micOn === state.micAtOpen ? state : setMic(state, micOn)), ...chosen, liveVoice };
 }
 
 function reduceKeptChoice(state: OverlayState, action: KeptChoice): OverlayState {
@@ -851,8 +857,11 @@ function closeDrawer(state: OverlayState): OverlayState {
   return state.drawer === null || (panel && state.phase !== "confirm") ? state : { ...state, drawer: null };
 }
 
+const letGoOfMic = (state: OverlayState): OverlayState =>
+  state.micAtOpen || state.invited ? state : { ...state, micOn: false, micTaken: false };
+
 /** What must hold after every change of phase or view. */
-const settle = (state: OverlayState): OverlayState => closeDrawer(letGoOfPicture(state));
+const settle = (state: OverlayState): OverlayState => closeDrawer(letGoOfPicture(letGoOfMic(state)));
 
 function reduceListening(state: OverlayState): OverlayState {
   if (!state.liveVoice.on || state.sharing.kind !== "all" || state.phase === "idle") return state;

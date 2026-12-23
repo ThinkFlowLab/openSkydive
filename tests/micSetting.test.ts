@@ -186,3 +186,61 @@ it("Private mode chosen with it asks the voice off once", async () => {
   bar.handle({ type: "setPreferences", chosen: chosenIn({ ...STORED, micOn: false, privateMode: true }) });
   expect(switchedOff()).toEqual(["private"]);
 });
+
+it("off and on again before the bridge answers the voice's start, its late answers start no dictation", async () => {
+  startWith(true);
+  await opens();
+  settings({ micOn: false });
+  settings({ micOn: true });
+  cloud(true);
+  cloud(false);
+  expect(listens()).toEqual([false, 1]);
+});
+
+it("off and then a click on the mic, the late answers leave the dictation the person asked for", async () => {
+  startWith(true);
+  await opens();
+  settings({ micOn: false });
+  bar.handle({ type: "toggleMic" });
+  cloud(true);
+  cloud(false);
+  expect(listens()).toEqual([true, 1]);
+});
+
+const closes: [string, () => void][] = [
+  ["the bar closes", close],
+  ["the person's sentence ran, and its panel opens", () => {
+    bar.handle({ type: "submit", text: "export the sheet" });
+    deliver({ type: "done", task: "t1", summary: "Exported", steps: 1 });
+  }],
+  ["the bar closes with a Cloud voice turned on by hand", () => {
+    bar.handle({ type: "toggleLiveVoice", provider: "openai" });
+    cloud(true);
+    close();
+    cloud(false);
+    sent = [];
+  }],
+];
+it.each(closes)("with the switch off, a click on the mic counts for that opening only: %s", async (_, ends) => {
+  startWith(false);
+  await opens();
+  bar.handle({ type: "toggleMic" });
+  expect(listens()).toEqual([true, 0]);
+  ends();
+  await opens();
+  expect(listens()).toEqual([false, 0]);
+  bar.handle({ type: "toggleMic" });
+  expect(listens()).toEqual([true, 0]);
+});
+
+it("with the switch off, the shortcut starts no Cloud voice over dictation begun by a click", async () => {
+  startWith(false);
+  bar.handle({ type: "setPreferences", chosen: chosenIn({ ...STORED, micOn: false, defaultView: "panel" }) });
+  await opens();
+  bar.handle({ type: "submit", text: "export the sheet" });
+  deliver({ type: "done", task: "t1", summary: "Exported", steps: 1 });
+  bar.handle({ type: "toggleMic" });
+  bar.toggle();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(listens()).toEqual([true, 0]);
+});

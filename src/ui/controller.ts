@@ -102,12 +102,8 @@ export class Controller {
   private readonly ticker: ReturnType<typeof setInterval>;
   private voiceAlertTimer: ReturnType<typeof setTimeout> | null = null;
 
-  /** The microphone's switch as Settings last had it; the panel's mic changes the state only. */
-  private micSetting: boolean;
-
   constructor(private readonly deps: ControllerDeps) {
     this.state = initialState(deps.preferences ?? {});
-    this.micSetting = this.state.micOn;
     this.unsubscribe = deps.transport.onEvent((event) => {
       if (this.closingVoice && event.type.startsWith("voice_")) return;
       // The GPT-Live preview is for conversation only, including when a typed task is running.
@@ -313,10 +309,10 @@ export class Controller {
     this.voiceEnded();
   }
 
-  /** Whether cloud voice may take over from dictation: it listens, and nothing was said to it yet. */
+  /** Whether cloud voice may take over from dictation: the bar starts it, it listens, and nothing was said to it yet. */
   private awaitsVoice(): boolean {
     const { liveVoice, sharing, draft } = this.state;
-    return !this.voiceDeclined && takesDictation(this.state) && liveVoice.opening === undefined && sharing.kind === "all" && draft === "";
+    return this.state.micAtOpen && !this.voiceDeclined && takesDictation(this.state) && liveVoice.opening === undefined && sharing.kind === "all" && draft === "";
   }
 
   /** Turns on the voice that starts with the bar, if there is one and dictation still waits for the first word. */
@@ -506,15 +502,16 @@ export class Controller {
     this.submit(request, false, undefined, {}, fromAgent);
   }
 
-  /** `micOn` counts only when it changed: any other saved setting leaves the mic as the person set it in the panel. */
-  private setPreferences({ micOn = this.micSetting, ...chosen }: Chosen): void {
-    const changed = micOn !== this.micSetting;
-    this.micSetting = micOn;
-    this.apply({ type: "ui/setPreferences", chosen: changed ? { ...chosen, micOn } : chosen });
+  private setPreferences(chosen: Chosen): void {
+    const { micAtOpen: before } = this.state;
+    this.apply({ type: "ui/setPreferences", chosen });
+    const { micAtOpen } = this.state;
+    // The switch ended the bar's voice: late answers about it give an open bar no microphone.
+    if (micAtOpen && !before) this.barVoice = null;
     // Private mode: the core tells the bridge that runs now itself (`private_mode`); this asks too, when voice shows
     // on. Not always: a line to no bridge would start one.
     if (chosen.sharing.kind !== "all") this.closeVoice("private");
-    else if (changed && !micOn) this.closeVoice("switch");
+    else if (before && !micAtOpen) this.closeVoice("switch");
   }
 
   private runForReal(): void {
