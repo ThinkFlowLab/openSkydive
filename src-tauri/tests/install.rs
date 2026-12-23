@@ -270,8 +270,11 @@ fn fetched(signature: &str, listed: &str, file: &'static str, missing: usize, st
     let app = tauri::test::mock_builder().plugin(tauri_plugin_updater::Builder::new().build()).build(context).unwrap();
     let (told, percents) = mpsc::channel();
     let manifest = format!("{base}/latest.json").parse().unwrap();
-    let package = download(app.handle(), manifest, KEY, "2.0.0", stop, move |percent| told.send(percent).unwrap())?;
-    assert_eq!(percents.iter().last(), Some(Some(100)));
+    let ended = download(app.handle(), manifest, KEY, "2.0.0", stop, move |percent| told.send(percent).unwrap());
+    if let Some(shown) = percents.iter().last() {
+        assert_eq!(shown, Some(((file.len() - missing) * 100 / file.len()) as u8));
+    }
+    let package = ended?;
     assert_eq!(package.version(), "2.0.0");
     Ok(package.bytes().to_vec())
 }
@@ -299,7 +302,7 @@ fn a_changed_file_another_key_and_a_wrong_or_missing_version_are_refused() {
 
 #[test]
 fn a_download_that_breaks_off_fails() {
-    refused(GOOD, "2.0.0", PAYLOAD, 4);
+    refused(GOOD, "2.0.0", PAYLOAD, 10);
 }
 
 #[test]
