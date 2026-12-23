@@ -23,12 +23,13 @@ const OPENED: &str = "opened";
 /// The longest line read from the other side.
 const MAX_LINE: u64 = 4096;
 const ASK_TIMEOUT: Duration = Duration::from_secs(1);
-const ANSWER_TIMEOUT: Duration = Duration::from_secs(3);
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(5);
+const AFTER_A_FAILURE: Duration = Duration::from_millis(100);
 
 /// What a start of the app finds in the settings folder.
 pub enum Start {
-    /// No other copy runs: this one goes on, and gets a message for each later start.
-    First(Running, mpsc::Receiver<()>),
+    /// No other copy runs: this one goes on, and hears of each later start.
+    First(Running, Asks),
     /// Another copy runs and opens its bar.
     Second,
 }
@@ -36,13 +37,46 @@ pub enum Start {
 /// The running copy's claim on the settings folder. The process ending releases it too.
 pub struct Running {
     lock: File,
-    ending: Arc<AtomicBool>,
+    door: Arc<Door>,
+}
+
+/// The later starts, which want the bar.
+pub struct Asks {
+    pub waiting: mpsc::Receiver<Ask>,
+    door: Arc<Door>,
+}
+
+/// One later start. It ends only once it hears that its wish was taken up.
+pub struct Ask(mpsc::Sender<()>);
+
+/// Where later starts ask.
+struct Door {
+    token: String,
+    ask: mpsc::Sender<Ask>,
+    /// The app has started and takes wishes up.
+    takes: AtomicBool,
+    ending: AtomicBool,
+}
+
+impl Ask {
+    pub fn taken_up(self) {
+        // A start that gave up waiting has gone on by itself.
+        let _ = self.0.send(());
+    }
+}
+
+impl Asks {
+    /// Hands over each later start for as long as the app runs.
+    pub fn each(self, take_up: impl Fn(Ask)) {
+        self.door.takes.store(true, Ordering::SeqCst);
+        self.waiting.iter().for_each(take_up);
+    }
 }
 
 impl Running {
     /// The app is ending, perhaps to start again at once: the next start is the first one.
     pub fn end(&self) -> io::Result<()> {
-        self.ending.store(true, Ordering::SeqCst);
+        self.door.ending.store(true, Ordering::SeqCst);
         self.lock.unlock()
     }
 }
@@ -119,22 +153,35 @@ fn listen(contact: &mut File, lock: File) -> io::Result<Start> {
     contact.rewind()?;
     contact.write_all(text.as_bytes())?;
     contact.set_len(text.len() as u64)?;
-    let (ask, asks) = mpsc::channel();
-    let ending = Arc::new(AtomicBool::new(false));
-    let running = Running { lock, ending: ending.clone() };
+    let (ask, waiting) = mpsc::channel();
+    let door = Arc::new(Door { token: here.token, ask, takes: AtomicBool::default(), ending: AtomicBool::default() });
+    let (running, asks) = (Running { lock, door: door.clone() }, Asks { waiting, door: door.clone() });
     thread::spawn(move || {
-        for stream in listener.incoming().map_while(Result::ok) {
-            answer(stream, &here.token, &ending, &ask);
+        for stream in listener.incoming() {
+            let door = door.clone();
+            match stream {
+                Ok(stream) => drop(thread::spawn(move || door.answer(stream))),
+                // The next one may come through, as once the process has files to spare again.
+                Err(_) => thread::sleep(AFTER_A_FAILURE),
+            }
         }
     });
     Ok(Start::First(running, asks))
 }
 
-/// Passes a later start's wish on, and tells that start so.
-fn answer(mut stream: TcpStream, token: &str, ending: &AtomicBool, ask: &mpsc::Sender<()>) {
-    let asked = line_from(&stream, ASK_TIMEOUT).is_ok_and(|line| authenticates(&line, token));
-    if asked && !ending.load(Ordering::SeqCst) && ask.send(()).is_ok() {
-        // A start that has gone by now has still been heard.
-        let _ = writeln!(stream, "{OPENED}");
+impl Door {
+    fn answer(&self, mut stream: TcpStream) {
+        let asked = line_from(&stream, ASK_TIMEOUT).is_ok_and(|line| authenticates(&line, &self.token));
+        if asked && !self.ending.load(Ordering::SeqCst) && self.is_taken_up() {
+            // A start that has gone by now has still been heard.
+            let _ = writeln!(stream, "{OPENED}");
+        }
+    }
+
+    /// Passes the wish on. An app that is still starting gets to it; later one that hangs does not.
+    fn is_taken_up(&self) -> bool {
+        let (taken, heard) = mpsc::channel();
+        let passed_on = self.ask.send(Ask(taken)).is_ok();
+        passed_on && (!self.takes.load(Ordering::SeqCst) || heard.recv_timeout(ANSWER_TIMEOUT).is_ok())
     }
 }

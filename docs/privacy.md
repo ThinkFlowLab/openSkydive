@@ -153,7 +153,7 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
 - **Starting openSkydive again** on Windows or Linux opens the bar of the copy that runs, and the second start ends. For that
   the app listens on a port of `127.0.0.1`, which other computers cannot reach. The port and a new token for each run are
   in `running.json`, with the same access rights as `mcp.json`. A program that can read the file can open the bar with it,
-  and do nothing else. Quitting leaves both files, and the token then no longer works.
+  which starts the microphone if you have it on when the bar opens. It can do nothing else with it. Quitting leaves both files, and the token then no longer works.
 - **Run logs** of the agent stay on your computer: one JSONL file per task, kept 7 days (at most 2000), in the `runs` folder of
   openSkydive's application data (`~/Library/Application Support/dev.thinkflowlab.openskydive/runs` on macOS). They hold timings, step kinds, what paused or resumed the task (your mouse or keyboard, a button, your voice), the model's id, token counts and generation ids, not your task, window titles, trees or code; typed
   text only by its length. `OPENSKYDIVE_RUN_LOGS=off` turns them off, and a folder name there moves them.

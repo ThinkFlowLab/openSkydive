@@ -2,10 +2,9 @@
 
 use std::path::Path;
 use std::process::{Child, Command, Output, Stdio};
-use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
-use openskydive_lib::one_copy::{say_it_runs, start, Running, Start};
+use openskydive_lib::one_copy::{say_it_runs, start, Asks, Running, Start};
 
 const APP: &str = env!("CARGO_BIN_EXE_openskydive");
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -14,7 +13,7 @@ const SOON: Duration = Duration::from_secs(60);
 /// Names the folder to the test process that plays a copy of the app.
 const COPY_ON: &str = "OPENSKYDIVE_TEST_COPY_ON";
 
-fn first(folder: &Path) -> (Running, Receiver<()>) {
+fn first(folder: &Path) -> (Running, Asks) {
     match start(folder, PATIENCE).unwrap() {
         Start::First(running, asks) => (running, asks),
         Start::Second => panic!("this start found another copy"),
@@ -29,12 +28,12 @@ fn is_second(folder: &Path) -> bool {
 fn each_later_start_opens_the_bar_of_the_first_copy() {
     let home = tempfile::tempdir().unwrap();
     let (_running, asks) = first(home.path());
-    assert!(asks.try_recv().is_err());
+    assert!(asks.waiting.try_recv().is_err());
     for _ in 0..3 {
         assert!(is_second(home.path()));
-        assert_eq!(asks.try_recv(), Ok(()));
+        assert!(asks.waiting.try_recv().is_ok());
     }
-    assert!(asks.try_recv().is_err());
+    assert!(asks.waiting.try_recv().is_err());
 }
 
 #[test]
@@ -43,7 +42,7 @@ fn what_an_earlier_copy_or_a_damaged_file_left_does_not_mislead_a_later_start() 
     std::fs::write(home.path().join("running.json"), "x".repeat(500)).unwrap();
     let (_running, asks) = first(home.path());
     assert!(is_second(home.path()));
-    assert_eq!(asks.try_recv(), Ok(()));
+    assert!(asks.waiting.try_recv().is_ok());
 }
 
 #[test]
@@ -59,7 +58,7 @@ fn copies_on_other_folders_run_side_by_side() {
     let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let (_first, asks) = first(one.path());
     let _second = first(&two.path().join("not made yet"));
-    assert!(asks.try_recv().is_err());
+    assert!(asks.waiting.try_recv().is_err());
 }
 
 #[test]
@@ -70,7 +69,7 @@ fn of_starts_at_the_same_moment_one_goes_on_and_hears_the_others() {
         waiting.into_iter().map(|one| one.join().unwrap()).collect()
     });
     let firsts: Vec<_> = starts.iter().filter_map(|one| match one {
-        Start::First(_, asks) => Some(asks.try_iter().count()),
+        Start::First(_, asks) => Some(asks.waiting.try_iter().count()),
         Start::Second => None,
     }).collect();
     assert_eq!(firsts, [3]);
@@ -83,7 +82,40 @@ fn an_app_that_restarts_itself_finds_no_other_copy() {
     running.end().unwrap();
     // The old process still runs here, as it does when it starts the new one.
     let (_next, _) = first(home.path());
-    assert!(asks.try_recv().is_err());
+    assert!(asks.waiting.try_recv().is_err());
+}
+
+#[test]
+fn a_start_ends_only_once_the_running_app_has_taken_its_wish_up() {
+    for hangs in [false, true] {
+        let home = tempfile::tempdir().unwrap();
+        let (_running, asks) = first(home.path());
+        // One that comes while the app still starts is told at once.
+        assert!(is_second(home.path()));
+        let (seen, handed_over) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let kept = std::cell::RefCell::new(vec![]);
+            asks.each(|ask| {
+                if hangs { kept.borrow_mut().push(ask) } else { ask.taken_up() }
+                seen.send(()).unwrap();
+            });
+        });
+        handed_over.recv_timeout(SOON).unwrap();
+        let next = start(home.path(), Duration::from_millis(50));
+        assert_eq!((matches!(next, Ok(Start::Second)), next.is_err()), (!hangs, hangs));
+    }
+}
+
+#[test]
+fn connections_that_say_nothing_do_not_keep_a_later_start_waiting() {
+    let home = tempfile::tempdir().unwrap();
+    let (running, _asks) = first(home.path());
+    let port = port_in(home.path(), &running);
+    let silent: Vec<_> = (0..12).map(|_| std::net::TcpStream::connect(("127.0.0.1", port)).unwrap()).collect();
+    let since = Instant::now();
+    assert!(is_second(home.path()));
+    assert!(since.elapsed() < Duration::from_secs(4), "{:?}", since.elapsed());
+    drop(silent);
 }
 
 #[test]
@@ -95,7 +127,7 @@ fn a_copy_that_is_ending_does_not_promise_its_bar() {
     let lock = std::fs::File::open(home.path().join("running.lock")).unwrap();
     lock.lock().unwrap();
     assert!(start(home.path(), Duration::from_millis(50)).is_err());
-    assert!(asks.try_recv().is_err());
+    assert!(asks.waiting.try_recv().is_err());
 }
 
 #[test]
@@ -130,7 +162,7 @@ fn only_a_start_that_can_read_the_folder_opens_the_bar() {
     writeln!(stream, r#"{{"token":"a guess"}}"#).unwrap();
     let mut answer = String::new();
     stream.read_to_string(&mut answer).unwrap();
-    assert_eq!((answer.as_str(), asks.try_recv().is_err()), ("", true));
+    assert_eq!((answer.as_str(), asks.waiting.try_recv().is_err()), ("", true));
 }
 
 fn port_in(folder: &Path, _while: &Running) -> u16 {
@@ -153,8 +185,8 @@ fn other_users_cannot_read_where_the_copy_listens() {
 fn copy_until_killed() {
     let Some(folder) = std::env::var_os(COPY_ON) else { return };
     let (_running, asks) = first(Path::new(&folder));
-    let _ = asks.recv_timeout(SOON);
-    let _ = asks.recv_timeout(SOON);
+    let _ = asks.waiting.recv_timeout(SOON);
+    let _ = asks.waiting.recv_timeout(SOON);
 }
 
 #[test]
@@ -227,7 +259,7 @@ fn the_app_started_again_opens_the_first_copys_bar_and_ends() {
     let said = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{:?}: {said}", output.status);
     assert!(said.contains("already runs"), "{said}");
-    assert_eq!(asks.try_iter().count(), 1);
+    assert_eq!(asks.waiting.try_iter().count(), 1);
 }
 
 #[test]
@@ -238,5 +270,5 @@ fn the_command_line_modes_work_beside_a_running_copy_and_leave_its_bar_alone() {
     assert!(String::from_utf8_lossy(&entries.stdout).contains("claude mcp add openskydive"));
     let doctor = app_ends(home.path(), &["--doctor", "--not-an-option"]);
     assert!(String::from_utf8_lossy(&doctor.stderr).contains("openSkydive --doctor: unknown arguments"));
-    assert!(asks.try_recv().is_err());
+    assert!(asks.waiting.try_recv().is_err());
 }

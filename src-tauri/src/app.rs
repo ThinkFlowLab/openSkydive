@@ -35,7 +35,7 @@ use crate::layout::{
 use crate::login_env;
 use crate::login_item;
 use crate::notes::{self, AppNotes, NotesFile};
-use crate::one_copy::{self, Running, Start};
+use crate::one_copy::{self, Ask, Asks, Running, Start};
 use crate::permissions::{self, Permissions};
 use crate::providers::{required_variable, ADDRESS_VARIABLE, PROVIDERS};
 use crate::remote::{self, BarInbox, RemoteAction, RemoteHub, Reply};
@@ -2041,7 +2041,7 @@ const ENDS_WITHIN: Duration = Duration::from_secs(5);
 
 /// Claims the settings folder for this copy. When another copy runs on it, that one opens its bar and this one ends.
 /// None on macOS, which itself opens an installed app once, and when it cannot be told whether another copy runs.
-fn only_copy(context: &tauri::Context) -> Option<(Running, mpsc::Receiver<()>)> {
+fn only_copy(context: &tauri::Context) -> Option<(Running, Asks)> {
     if cfg!(target_os = "macos") {
         return None;
     }
@@ -2056,9 +2056,18 @@ fn only_copy(context: &tauri::Context) -> Option<(Running, mpsc::Receiver<()>)> 
     }
 }
 
-/// Opens the bar for each later start of the app.
-fn open_bar_when_asked(app: AppHandle, asks: Option<mpsc::Receiver<()>>) {
-    std::thread::spawn(move || asks.iter().flatten().for_each(|()| open_bar(&app)));
+/// Opens the bar for each later start of the app. On the main thread: when that hangs, no bar opens and the later start
+/// must not end.
+fn open_bar_when_asked(app: AppHandle, asks: Option<Asks>) {
+    let Some(asks) = asks else { return };
+    let take_up = move |ask: Ask| {
+        let opening = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            open_bar(&opening);
+            ask.taken_up();
+        });
+    };
+    std::thread::spawn(move || asks.each(take_up));
 }
 
 /// Gives up the settings folder as the app ends. A restart starts the next copy right after this event, while this
