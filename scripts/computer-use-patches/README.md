@@ -48,6 +48,8 @@ Each patch's note says what it does in full. In short:
   name on Linux and Windows, for the bridge to open the app a spoken request names before the model's first call. On
   Windows a running app that is listed by its file (win32calc) then also has the name of its Start-menu entry.
   Installed apps with a longer name that holds that one come with it, so that the bridge does not open the wrong one.
+- `0012-wait-for-a-linux-app-s-elements-after-opening-it.patch`: on Linux, opening an app and reading it in one call
+  waits up to 1.5 s for the window's elements, which come a little after the window. That read was often empty.
 
 ## Adding a patch
 

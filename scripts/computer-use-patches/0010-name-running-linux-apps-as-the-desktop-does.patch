@@ -10,7 +10,9 @@ What: on Linux a running application is also listed, and found, by the names of 
   (an interpreter, or a shared Electron, runs many). With two such entries, or an entry that could not be read, it
   gets none. An installed application also keeps its untranslated
   name as an alias. The agent also starts the MCP server with the host's LANG, LANGUAGE, LC_ALL and LC_MESSAGES: they
-  were dropped, so Gio gave every name untranslated on a desktop in another language.
+  were dropped, so Gio gave every name untranslated on a desktop in another language. The provider now also sets its
+  messages locale from them, which Python leaves at "C": seen on Ubuntu 24.04 in Chinese, where 98 of 158 entries keep
+  their translated names in the language pack and were listed in English only.
 Default behaviour changed: on Linux only. computer.app(name) with an entry's name selects the running application
   where it started or raised another before; its aliases are new in list_apps(). No installation identity is given:
   identifier and path stay None. Applications the server launches inherit the desktop's language, as they do from its
@@ -20,7 +22,7 @@ Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (after patches 000
 Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0009)
 Upstream: TODO
 Remove when: the pinned commit gives running Linux applications their desktop entry's names and passes the language.
-Test: tests/unit_tests/test_linux_running_app_names.py (6 of its 13 cases fail without the change, all pass with it).
+Test: tests/unit_tests/test_linux_running_app_names.py (8 of its 15 cases fail without the change, all pass with it).
 
 diff --git a/computer_use_agent/connection.py b/computer_use_agent/connection.py
 index 1a54cfe..9608400 100644
@@ -45,6 +47,29 @@ index 1a54cfe..9608400 100644
          # Runtime knobs such as COMPUTER_USE_EXEC_TIMEOUT_MS configure the server
          # process itself, but stdio's default environment only carries OS basics,
          # so an exported knob would never reach the server. Explicit config.env
+diff --git a/os_adapter/linux/src/computer_use_linux/__main__.py b/os_adapter/linux/src/computer_use_linux/__main__.py
+index adeabbd..8ec0239 100644
+--- a/os_adapter/linux/src/computer_use_linux/__main__.py
++++ b/os_adapter/linux/src/computer_use_linux/__main__.py
+@@ -6,6 +6,7 @@ from __future__ import annotations
+ import argparse
+ import contextlib
+ import json
++import locale
+ import os
+ import signal
+ import sys
+@@ -53,6 +54,10 @@ def main():
+                 )
+             output.write(json.dumps(result) + "\n")
+             return 0
++        # Gio names applications in the messages locale. Without this call it is "C", whatever the
++        # environment says, and every name is the untranslated one. Numbers and dates stay as they are.
++        with contextlib.suppress(locale.Error):  # that language is not installed here
++            locale.setlocale(locale.LC_MESSAGES, "")
+         # Validate hello before importing or initializing native resources.
+         server = Server(native_backend, output=output)
+         for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
 diff --git a/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py b/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
 index 0bdff48..ea26a39 100644
 --- a/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
@@ -213,10 +238,10 @@ index 268e4f6..6eba6dd 100644
      def validate(self, ctx=None):
 diff --git a/tests/unit_tests/test_linux_running_app_names.py b/tests/unit_tests/test_linux_running_app_names.py
 new file mode 100644
-index 0000000..2047608
+index 0000000..ca7d278
 --- /dev/null
 +++ b/tests/unit_tests/test_linux_running_app_names.py
-@@ -0,0 +1,166 @@
+@@ -0,0 +1,194 @@
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
 +"""On Linux a running application also has the names of the installed entry whose program it runs."""
@@ -383,3 +408,31 @@ index 0000000..2047608
 +
 +    asyncio.run(run())
 +    assert {key: seen.get(key) for key in language} == (language if passed else dict.fromkeys(language))
++
++
++@pytest.mark.parametrize("installed", [True, False])
++def test_the_provider_takes_the_messages_language_of_its_environment(monkeypatch, installed):
++    import locale
++
++    from computer_use_linux import __main__ as provider
++
++    calls = []
++
++    def setlocale(category, value=None):
++        calls.append((category, value))
++        if not installed:
++            raise locale.Error("unsupported locale setting")
++
++    class Server:
++        def __init__(self, *_, **__):
++            assert calls == [(locale.LC_MESSAGES, "")]  # before anything native, and only the messages
++
++        def run(self):
++            return 0
++
++    monkeypatch.setattr(locale, "setlocale", setlocale)
++    monkeypatch.setattr(provider, "Server", Server)
++    monkeypatch.setattr(provider.signal, "signal", lambda *_: None)
++    monkeypatch.setattr(sys, "platform", "test")
++    monkeypatch.setattr(sys, "argv", ["provider"])
++    assert provider.main() == 0

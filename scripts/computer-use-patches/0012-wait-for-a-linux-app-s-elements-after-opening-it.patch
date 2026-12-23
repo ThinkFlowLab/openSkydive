@@ -1,0 +1,163 @@
+What: on Linux, opening an application and reading it in one call often gave a window without any element ("Tree:
+  unavailable"). The window is listed as soon as it shows; the toolkit publishes its elements over AT-SPI a little later.
+  On Ubuntu 24.04 the first read of a Calculator that had just been opened was empty in 13 of 30 tries, and a read 0.5 s
+  later mostly had its buttons. The startup loop already asks for the windows up to five times, 1.5 s of waiting in all,
+  until there is one. It now goes on, within the same five attempts, while the application this call opened shows
+  windows and none of them has elements. After the last attempt the window is given as it is, as before.
+Default behaviour changed: on Linux only, and only for a call that opened the application and asks for its elements.
+  Such a call takes up to 1.5 s and four window queries longer when the elements never come (a toolkit without AT-SPI). An
+  application that ran already, a picture, a desktop without AT-SPI and a call with less than 2 s left do not wait.
+Systems: Linux. Applied on all three.
+Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (after patches 0002-0011)
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0011)
+Upstream: TODO
+Remove when: the pinned commit's first read of an application it opened has the elements on Linux.
+Test: tests/unit_tests/test_linux_startup_elements.py (3 of its 10 cases fail without the change, all pass with it).
+
+diff --git a/computer_use_engine/interaction/read/app_read/startup/passes/startup_directory_gate.py b/computer_use_engine/interaction/read/app_read/startup/passes/startup_directory_gate.py
+index 615828f..79bfdd6 100644
+--- a/computer_use_engine/interaction/read/app_read/startup/passes/startup_directory_gate.py
++++ b/computer_use_engine/interaction/read/app_read/startup/passes/startup_directory_gate.py
+@@ -9,14 +9,20 @@ from dataclasses import replace
+ from typing import TYPE_CHECKING, cast
+ 
+ from computer_use.interaction.read.app_read.startup.model import PURE, StartupAttempt
++from computer_use.native.query.directory import SurfaceReadProfile
+ from computer_use.pipeline import Continue, Contract, Done, Pass
+ 
+ if TYPE_CHECKING:
++    from typing import Callable
++
+     from computer_use.interaction.read.app_read.startup.model import StartupDirectoryState
+     from computer_use.pipeline.core import Control
+     from computer_use.protocol.records import ApplicationInfo
+     from computer_use.protocol.records import NativeDirectory as DirectoryFacts
+ 
++# What the call keeps for reading the window: waiting for its elements never uses this up.
++READ_AFTER_WAIT_MS = 2000
++
+ 
+ def startup_directory_gate(
+     value: StartupAttempt, control: Control
+@@ -25,6 +31,8 @@ def startup_directory_gate(
+ 
+     A running surface, partial catalogue, non-launched scope, or final attempt completes the
+     read. Retry an eligible empty or stale startup result until the gate's attempt limit.
++    On Linux, also retry while no window of the launched application has an accessibility
++    root: the window is there first, and a read then finds no element in it.
+     """
+     state, directory = value.state, cast("DirectoryFacts", value.directory)
+     if value.stale is not None:
+@@ -36,11 +44,25 @@ def startup_directory_gate(
+             if not state.launched or directory["surfaces"] or directory["stopReasons"] or state.attempt == 4
+             else False
+         )
+-        if matches_directory:
++        if matches_directory and not _awaits_accessibility(state, directory, control):
+             return Done((state.application, directory))
+     return Continue(replace(state, attempt=state.attempt + 1))
+ 
+ 
++def _awaits_accessibility(state: StartupDirectoryState, directory: DirectoryFacts, control: Control) -> bool:
++    """Whether a launched Linux application shows windows, but has not published their elements yet."""
++    return (
++        state.launched
++        and state.attempt < 4
++        and state.profile is SurfaceReadProfile.ACCESSIBILITY
++        and directory["platform"] == "linux"
++        and (directory.get("provider") or {}).get("status") == "atspi"
++        and bool(directory["surfaces"])
++        and not any(surface["accessibility"] for surface in directory["surfaces"])
++        and cast("Callable[[], int]", control.remaining)() > READ_AFTER_WAIT_MS
++    )
++
++
+ stage = Pass.define(
+     name="StartupDirectoryGate",
+     function=startup_directory_gate,
+diff --git a/tests/unit_tests/test_linux_startup_elements.py b/tests/unit_tests/test_linux_startup_elements.py
+new file mode 100644
+index 0000000..f64b773
+--- /dev/null
++++ b/tests/unit_tests/test_linux_startup_elements.py
+@@ -0,0 +1,80 @@
++# coding: utf-8
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++"""A Linux application that just opened shows its window before the elements in it can be read."""
++
++import asyncio
++from types import SimpleNamespace
++from unittest.mock import AsyncMock
++
++import pytest
++from computer_use.interaction.read.app import NativeAppReader
++from computer_use.interaction.read.app_read.startup.passes import wait_startup_catalogue
++from computer_use.native.contracts import Binding
++from computer_use.native.query.directory import SurfaceReadProfile
++from regression.test_compat_observation_budget_delivery import Port
++
++APPLICATION = {"id": "application", "displayName": "Calculator", "isRunning": True}
++
++
++def listing(*windows, platform="linux", provider="atspi", notes=()):
++    """The windows of the application; each value says whether its elements can be read."""
++    return {
++        "session": "session", "application": "application", "platform": platform, "stopReasons": list(notes),
++        "provider": {"status": provider, "attribute": None, "writeStatus": None},
++        "surfaces": [{"window": f"w{n}", "accessibility": ready} for n, ready in enumerate(windows)],
++    }
++
++
++@pytest.fixture
++def started(monkeypatch):
++    """What startup gives when the directory answers these in turn, and how many it asked for."""
++
++    async def no_wait(_seconds):
++        pass
++
++    monkeypatch.setattr(wait_startup_catalogue, "asyncio", SimpleNamespace(sleep=no_wait))
++
++    def run(*answers, launched=True, profile=SurfaceReadProfile.ACCESSIBILITY, budget=30000):
++        port = Port(SimpleNamespace(now=100.0), expired_at="none")
++        port.connect = AsyncMock(return_value=Binding("session", None, None, None))
++        reader = NativeAppReader(port)
++        reader.directory.collect = AsyncMock(side_effect=list(answers))
++
++        async def startup():
++            with port.calls.claim(budget) as remaining:
++                return await reader._startup_directory(
++                    APPLICATION, "session", remaining, launched=launched, profile=profile)
++
++        _, found = asyncio.run(startup())
++        return found, reader.directory.collect.await_count
++
++    return run
++
++
++def test_startup_waits_until_a_window_has_elements(started):
++    blank, ready = listing(False), listing(True)
++    assert started(blank, blank, ready) == (ready, 3)
++
++
++def test_a_note_about_the_missing_elements_does_not_end_the_wait(started):
++    ready = listing(True)
++    assert started(listing(False, notes=["Window accessibility unavailable"]), ready) == (ready, 2)
++
++
++def test_startup_gives_the_window_as_it_is_after_the_last_attempt(started):
++    blank = listing(False)
++    assert started(*[blank] * 5) == (blank, 5)
++
++
++@pytest.mark.parametrize("answer, options", [
++    (listing(False), {"launched": False}),  # it ran before: its window is not new
++    (listing(False), {"profile": SurfaceReadProfile.VISUAL}),  # a picture needs no elements
++    (listing(False, provider="unavailable"), {}),  # nothing on this desktop has any
++    (listing(False, platform="windows"), {}),
++    (listing(False, platform="macos"), {}),
++    (listing(False), {"budget": 1500}),  # what is left of the call is for the read itself
++    (listing(True, False), {}),  # one of its windows can be read
++])
++def test_nothing_else_waits(started, answer, options):
++    assert started(answer, **options) == (answer, 1)

@@ -51,7 +51,7 @@ def _revision(path: Path) -> int:
 # the driver's engine package (``computer_use``), and the lowest revision the bridge's marks fit.
 ELEMENT_BASELINE = ("session/element_baseline.py", 1)
 ELEMENT_BASELINE_ENV = {"COMPUTER_USE_ELEMENT_BASELINE": "1"}
-# Patch 0011, the same way: ``computer.list_apps(closed=name)`` on Linux and Windows (open_first.py). Revision 2 also
+# Patch 0011, the same way: ``computer.list_apps(closed=name)`` on Linux and Windows (open_first.py). It also
 # gives the installed apps with a longer name, which open_or_why needs to tell "Calculator (Beta)" from "Calculator".
 CLOSED_APPS = ("native/query/closed_apps.py", 3)
 
