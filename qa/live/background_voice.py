@@ -5,6 +5,7 @@ import os
 import tempfile
 import threading
 import time
+from collections.abc import Iterator
 from contextlib import closing
 from pathlib import Path
 
@@ -32,25 +33,40 @@ def as_overlay(event: dict, task: str, asked: bool) -> dict | None:
     return None
 
 
-def converse(bridge: VoiceBridge, task: str, timeout: float, log_file: Path) -> tuple[str, int, str | None]:
-    """(how the task ended, takeover questions, why it paused), once the whole sentence was said."""
-    takeovers, asked, deadline = 0, False, time.monotonic() + timeout
+def heard(bridge: VoiceBridge, timeout: float, log_file: Path) -> Iterator[dict]:
+    """The bridge's events until the time is up, sound left out, each written to the log without its picture."""
+    deadline = time.monotonic() + timeout
     with log_file.open("w", encoding="utf-8") as log:
         while time.monotonic() < deadline:
             if (got := bridge.take(0.1)) is None or got[1].get("type") in ("voice_audio", "voice_level"):
                 continue
-            event = got[1]
-            log.write(json.dumps({"t": got[0], **{k: v for k, v in event.items() if k != "preview"}}, ensure_ascii=False) + "\n")
-            if (reply := as_overlay(event, task, asked)) is not None:
-                asked |= reply["type"] == "start"
-                bridge.send(reply)
-            match event:
-                case {"type": "confirm", "allow": allow}:
-                    takeovers += allow == TAKE_OVER_ALLOW
-                case {"type": "paused", "reason": reason} if reason not in VOICE_PAUSES:
-                    return "a pause", takeovers, reason
-                case {"type": ending} if ending in ENDINGS:
-                    return ending if ending == "done" else f"{ending}: {event.get('reason')}", takeovers, None
+            kept = {key: value for key, value in got[1].items() if key != "preview"}
+            log.write(json.dumps({"t": got[0], **kept}, ensure_ascii=False) + "\n")
+            yield got[1]
+
+
+def over(event: dict) -> tuple[str, str | None] | None:
+    """(how the task ended, why it paused) when this event ends the run; the voice's own pauses do not."""
+    match event:
+        case {"type": "paused", "reason": reason} if reason not in VOICE_PAUSES:
+            return "a pause", reason
+        case {"type": "done"}:
+            return "done", None
+        case {"type": ending} if ending in ENDINGS:
+            return f"{ending}: {event.get('reason')}", None
+    return None
+
+
+def converse(bridge: VoiceBridge, task: str, timeout: float, log_file: Path) -> tuple[str, int, str | None]:
+    """(how the task ended, takeover questions, why it paused)."""
+    takeovers, asked = 0, False
+    for event in heard(bridge, timeout, log_file):
+        if (reply := as_overlay(event, task, asked)) is not None:
+            asked |= reply["type"] == "start"
+            takeovers += reply.get("allow") is False
+            bridge.send(reply)
+        if (ended := over(event)) is not None:
+            return ended[0], takeovers, ended[1]
     return "timeout" if asked else "no task: the voice started none", takeovers, None
 
 
