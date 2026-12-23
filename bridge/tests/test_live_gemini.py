@@ -9,6 +9,7 @@ import pytest
 from openskydive_bridge import live_gemini
 from openskydive_bridge.live_gemini import GeminiLive
 from openskydive_bridge.live_port import INSTRUCTIONS, INTENT_TOOL, TOOLS, LiveEvent
+from openskydive_bridge.model_config import ConfigError
 
 
 class Sink:
@@ -464,3 +465,57 @@ async def test_a_connection_closed_on_the_setup_says_whether_the_settings_were_r
     with pytest.raises(ConnectionError) as raised:
         await GeminiLive({"GEMINI_API_KEY": "k"}).open(INSTRUCTIONS, TOOLS, Sink().emit)
     assert isinstance(raised.value, SetupRefused) is refused
+
+
+@pytest.mark.parametrize("url", ["wss://relay.example/ws/live", "ws://127.0.0.1:18521/u1/ws/live", "ws://localhost:18521/ws"])
+def test_the_live_server_can_be_another(url):
+    assert live_gemini.address({"OPENSKYDIVE_GEMINI_URL": url}) == url
+
+
+def test_without_an_address_google_is_asked():
+    assert live_gemini.address({}) == live_gemini.address({"OPENSKYDIVE_GEMINI_URL": " "}) == live_gemini.URL
+
+
+@pytest.mark.parametrize("url", ["ws://relay.example/ws", "https://127.0.0.1/ws", "wss://me:secret@relay.example/ws", "wss://relay.example/ws?key=1"])
+async def test_an_address_the_key_may_not_go_to_opens_no_connection(url, monkeypatch):
+    async def connect(*args, **kwargs):
+        raise AssertionError("dialled")
+
+    monkeypatch.setattr(live_gemini, "connect", connect)
+    backend = live_gemini.GeminiLive({"GEMINI_API_KEY": "k", "OPENSKYDIVE_GEMINI_URL": url})
+    with pytest.raises(ConfigError, match="OPENSKYDIVE_GEMINI_URL"):
+        await backend.open("", (), None)
+
+
+@pytest.mark.parametrize("url, direct", [("ws://127.0.0.1:9/x", True), ("ws://localhost:9/x", True), ("wss://gateway.example/x", False)])
+async def test_a_server_on_this_computer_is_reached_without_a_proxy(monkeypatch, url, direct):
+    import websockets
+    seen = {}
+
+    async def connect(address, **how):
+        seen.update(how)
+        raise OSError
+
+    monkeypatch.setattr(websockets, "connect", connect)
+    with pytest.raises(ConnectionError):
+        await live_gemini._dial({"GEMINI_API_KEY": "k"}, url, live_gemini.DEFAULT_MODEL)
+    assert ("proxy" in seen) == (direct and int(websockets.__version__.split(".")[0]) >= 15)
+
+
+async def test_the_key_does_not_follow_a_redirect():
+    asked = []
+
+    async def server(reader, writer, answer):
+        head = await reader.readuntil(b"\r\n\r\n")
+        asked.append(head.decode().lower())
+        writer.write(answer)
+        await writer.drain()
+        writer.close()
+
+    other = await asyncio.start_server(lambda r, w: server(r, w, b"HTTP/1.1 404 No\r\n\r\n"), "127.0.0.1", 0)
+    moved = f"HTTP/1.1 302 Found\r\nLocation: ws://127.0.0.1:{other.sockets[0].getsockname()[1]}/x\r\n\r\n".encode()
+    first = await asyncio.start_server(lambda r, w: server(r, w, moved), "127.0.0.1", 0)
+    async with other, first:
+        with pytest.raises(ConnectionError):
+            await live_gemini._dial({"GEMINI_API_KEY": "k"}, f"ws://127.0.0.1:{first.sockets[0].getsockname()[1]}/x", live_gemini.DEFAULT_MODEL)
+    assert len(asked) == 1 and "x-goog-api-key: k" in asked[0]

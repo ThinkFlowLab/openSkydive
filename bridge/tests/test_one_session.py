@@ -1034,3 +1034,22 @@ async def test_a_slow_answer_that_has_begun_is_waited_for(monkeypatch):
         await brain.text("Open the label")
         asyncio.get_running_loop().call_later(0.2, later.set)
         assert len([await brain.reply(3)]) == 1 and len(server.last.turns) == 1
+
+
+async def test_a_typed_task_goes_to_the_server_the_setting_names():
+    async with gemini(lambda turn: [Call("finish", {"answer": "done"})]) as server:
+        session = OneSession({"GEMINI_API_KEY": KEY, "OPENSKYDIVE_GEMINI_URL": server.url})
+        brain = session.brain()
+        await brain.open("Follow the task.", ())
+        await brain.text("Open the settings.")
+        reply = await brain.reply(5)
+        await brain.close()
+    assert [c["name"] for c in reply.calls] == ["finish"]
+    assert "Open the settings." in server.last.turns[0].text and not server.last.turns[0].audio
+    assert server.wrong == []
+
+
+@pytest.mark.parametrize("asked, used", [(None, 100_000), ("40000", 40_000), ("5", 20_000), ("900000", 100_000), ("many", 100_000)])
+def test_where_the_brain_starts_again_can_be_lowered(asked, used):
+    env = {"GEMINI_API_KEY": KEY, **({} if asked is None else {"OPENSKYDIVE_LIVE_REOPEN_AT": asked})}
+    assert OneSession(env).brain().reopen_at == used

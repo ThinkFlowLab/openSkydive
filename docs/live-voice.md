@@ -398,6 +398,11 @@ desktop agent still uses its own model and sharing settings.
   but a word can still be wrong. Gemini and Qwen made none of these mistakes, with or without a language.
 - `OPENSKYDIVE_LIVE_MODEL` picks the model; the default is `gemini-4-live`, and the only one with known prices: another
   model is refused, since its spend could not be held to the cap.
+- `OPENSKYDIVE_GEMINI_URL` names another server that speaks the Gemini Live protocol, such as a gateway of yours:
+  `wss://`, or `ws://` on this computer. It is given the key. Unset, Google's own server is used.
+- `OPENSKYDIVE_LIVE_REOPEN_AT` (20000 to 100000, default 100000) is the context in tokens past which a streaming task goes
+  on in a new conversation, from a record of its steps, with earlier results only in short. Each reply is billed for the whole
+  conversation, but each new one adds a note and the record: a value too low for the windows of a task costs more, not less.
 - Required in the app, for short commands on this machine: the `local-words` extra (`sherpa-onnx`, `numpy`) and the X-ASR
   160 ms Chinese and English streaming model (open weights, Apache-2.0) in
   `~/.cache/openskydive/voice/sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-int8-2026-06-05/`, or a

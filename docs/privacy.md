@@ -68,7 +68,8 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   model server at `OPENSKYDIVE_API_BASE`, and only an address on this computer is accepted. Cloud voice, when it is on,
   still sends what you say to its provider.
 - **Your keys** stay in the system keychain (or your environment) and go only to the provider they belong to, or to the
-  gateway you set for it (`OPENSKYDIVE_GATEWAY_URL`, [models](models.md)). The
+  gateway you set for it (`OPENSKYDIVE_GATEWAY_URL`, [models](models.md)). With `OPENSKYDIVE_GEMINI_URL` set
+  ([live voice](live-voice.md)), the Gemini key, what you say, window text and pictures go to that address. The
   keychain is Keychain on macOS, Credential Manager on Windows and Secret Service on Linux, and the entries are
   under `dev.thinkflowlab.openskydive`. openSkydive can replace a saved key but never deletes one: remove it in the
   keychain itself.

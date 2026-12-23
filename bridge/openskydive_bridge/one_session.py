@@ -49,6 +49,8 @@ log = logging.getLogger(__name__)
 # The model reads 131,072 tokens. Its own count has about 3,000 for each picture and 6,000 that no part of it names.
 COMPRESS_AT, COMPRESS_TO = 110_000, 60_000
 REOPEN_AT = 100_000
+REOPEN_VARIABLE = "OPENSKYDIVE_LIVE_REOPEN_AT"
+REOPEN_LEAST = 20_000
 PICTURES_AT = 20
 NOTES_KEPT = 8
 FORGET_AFTER_S = 0.3  # how often a session that worked on a task looks whether it is over
@@ -100,6 +102,14 @@ THE HANDS
 {prompt}"""
 HANDS_ONLY = "Each turn starts with {mark}. The results of your calls come as text in the next one.\n\n{prompt}"
 UNTOLD = "untold"  # the voice's rules for a socket set up without them, or by a voice that has left
+
+
+def reopen_at(env: Mapping[str, str]) -> int:
+    try:
+        asked = int((env.get(REOPEN_VARIABLE) or "").strip() or REOPEN_AT)
+    except ValueError:
+        return REOPEN_AT
+    return min(max(asked, REOPEN_LEAST), REOPEN_AT)
 
 
 class ConnectionClosed(ConnectionError):
@@ -318,7 +328,7 @@ def _calls(reply: dict) -> list[dict]:
 class SessionVoice(GeminiLive):
     """The voice side: ``GeminiLive``'s rules on a socket the brain uses too."""
 
-    def __init__(self, session: OneSession, env: Mapping[str, str], url: str):
+    def __init__(self, session: OneSession, env: Mapping[str, str], url: str | None):
         super().__init__(env, url)
         self._session = session
         self.link: _Link | None = None
@@ -545,6 +555,7 @@ class SessionBrain:
 
     def __init__(self, session: OneSession, model: str):
         self.model = model
+        self.reopen_at = reopen_at(session.env)
         self.link: _Link | None = None
         self.usd = 0.0
         self.answered = False
@@ -694,8 +705,8 @@ def _desktop(tools: tuple[dict, ...]) -> list[dict]:
 class OneSession:
     """The connection the two sides share: the first to open connects it, the last to leave closes it."""
 
-    def __init__(self, env: Mapping[str, str], url: str = live_gemini.URL):
-        self._env, self._url = env, url
+    def __init__(self, env: Mapping[str, str], url: str | None = None):
+        self.env, self._url = env, url
         self.model = live_gemini.model_of(env)
         self.rules: tuple[str, tuple[dict, ...]] = (BRAIN_PROMPT, BRAIN_TOOLS)
         self.link: _Link | None = None
@@ -706,7 +717,7 @@ class OneSession:
         self._moved = asyncio.Event()
 
     def voice(self) -> SessionVoice:
-        return SessionVoice(self, self._env, self._url)
+        return SessionVoice(self, self.env, self._url)
 
     def brain(self) -> SessionBrain:
         return SessionBrain(self, self.model)
@@ -843,8 +854,9 @@ class OneSession:
         del setup["generationConfig"]["mediaResolution"]  # LOW is 70 tokens a picture: too few to aim by
         setup["contextWindowCompression"] = {"triggerTokens": COMPRESS_AT,
                                              "slidingWindow": {"targetTokens": COMPRESS_TO}}
+        url = self._url or live_gemini.address(self.env)
         try:
-            ws = await live_gemini.connect(self._env, self._url, self.model, lambda: message)
+            ws = await live_gemini.connect(self.env, url, self.model, lambda: message)
         except (RuntimeError, ConnectionError, TimeoutError):
             raise
         except Exception as error:  # noqa: BLE001 - the server's words may repeat the setup: only its kind goes on
