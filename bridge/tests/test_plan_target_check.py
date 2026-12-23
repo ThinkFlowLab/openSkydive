@@ -9,7 +9,7 @@ made and before the step, and check that no step acts on an element whose label 
 import json
 import re
 
-from openskydive_bridge.plan_runner import RENUMBERED, PlanRun, Reply
+from openskydive_bridge.plan_runner import RENUMBERED, Outcome, PlanRun, Reply
 
 from .driver_delivery import element_reply
 from .test_plan_runner import Calculator, Watch, instant, plan, press
@@ -164,7 +164,7 @@ async def test_an_unchanged_element_runs_as_before_after_one_element_read_each()
     outcome = await run(desktop)(steps())
     assert outcome.complete, outcome.text
     assert desktop.risky == [False, False]
-    assert desktop.looks == [element_read(9), element_read(EIGHT)]
+    assert desktop.looks == [element_read(9), element_read(9), element_read(EIGHT)]  # and 9 once more after its press, before step 2
     assert [c[:2] for c in desktop.clicked] == [(9, "button 7"), (EIGHT, "button 8")]
 
 
@@ -208,8 +208,8 @@ async def test_the_element_reads_are_the_bridge_s_own_looks_not_calls_that_end_t
     desktop = Looking("while_asked", f"{EIGHT} button 8", )
     outcome = await run(desktop)(steps(eight_risky=True))
     assert outcome.complete, outcome.text
-    assert desktop.looked[:2] == [element_read(9), element_read(EIGHT)]
-    assert element_read(EIGHT) in desktop.looked[2:]  # the read after the yes too
+    assert desktop.looked[:3] == [element_read(9), element_read(9), element_read(EIGHT)]  # and 9 once more after its press, before step 2
+    assert element_read(EIGHT) in desktop.looked[3:]  # the read after the yes too
     assert not [code for code in desktop.read_codes if ".element(" in code]
 
 
@@ -289,7 +289,7 @@ async def test_a_question_the_gate_asks_on_its_own_is_followed_by_a_fresh_look()
 async def test_a_quick_yes_needs_no_second_look():
     desktop = Changing("never", None)
     outcome = await PlanRun(desktop, sleep=instant, clock=Clock())(steps())
-    assert outcome.complete and desktop.looks == [element_read(9), element_read(EIGHT)]
+    assert outcome.complete and desktop.looks == [element_read(9), element_read(9), element_read(EIGHT)]  # and 9 once more after its press, before step 2
 
 
 async def test_a_pause_during_the_element_read_is_looked_at_before_the_step():
@@ -323,7 +323,8 @@ async def test_a_done_plan_whose_elements_are_confirmed_ends_the_task_on_a_resul
     desktop = Gnome()
     outcome = await run(desktop)(plan(key(40, "5"), key(30, "+"), key(42, "6"), key(66, "=", "11"),
                                       done=True, summary="5 + 6 = 11."))
-    assert desktop.looks == [element_read(n) for n in (40, 30, 42, 66)]  # one element read per step
+    # one element read per step, and each pressed element once more before the step after it
+    assert desktop.looks == [element_read(n) for n in (40, 40, 30, 30, 42, 42, 66)]
     assert all("target_ms" in record for record in outcome.records)
     assert outcome.finished and outcome.summary == "5 + 6 = 11."
 
@@ -333,7 +334,7 @@ async def test_a_done_plan_whose_elements_are_confirmed_does_not_end_on_its_own_
 
     desktop = Gnome()
     outcome = await run(desktop)(plan(key(36, "1"), key(38, "2"), key(66, "=", "12"), done=True))
-    assert desktop.looks == [element_read(n) for n in (36, 38, 66)]
+    assert desktop.looks == [element_read(n) for n in (36, 36, 38, 38, 66)]
     assert outcome.complete and not outcome.finished
     assert "may be what this plan typed or pressed" in outcome.text
 
@@ -452,7 +453,8 @@ async def test_a_plan_with_no_rename_reads_no_more_than_before():
     assert outcome.complete, outcome.text
     # the tree, the windows, step 1 and its check, step 2, the report's read
     assert [kind for kind, _ in desktop.log] == ["read", "list", "act", "read", "act", "read"]
-    assert desktop.looks == [element_read(9), element_read(EIGHT)]
+    # step 1's element confirmed, looked at again after its press (before step 2), step 2's element confirmed
+    assert desktop.looks == [element_read(9), element_read(9), element_read(EIGHT)]
 
 
 async def test_a_done_plan_with_a_rename_before_the_check_does_not_end_the_task():
@@ -511,13 +513,13 @@ async def test_a_press_on_an_element_renamed_as_it_was_pressed_stops_the_plan():
     assert not outcome.complete and not outcome.finished
 
 
-def computes(desktop: Changing, result: str) -> None:
-    """Pressing 7 shows a result the plan did not enter, so a check of it may end the task."""
+def computes(desktop: Changing, result: str, element: int = 9) -> None:
+    """Pressing the element shows a result the plan did not enter, so a check of it may end the task."""
     act = desktop.act
 
     async def pressed(title, code, *, risky=False, ready=None):
         reply = await act(title, code, risky=risky, ready=ready)
-        if ".element(9)." in code:
+        if f".element({element})." in code:
             desktop.display = result
         return reply
 
@@ -531,6 +533,15 @@ async def test_a_last_step_renamed_as_it_was_pressed_does_not_finish_the_task():
     assert not outcome.finished and not outcome.complete, outcome.text
     assert "which step 1 pressed" in outcome.text and "Foxtrot" in outcome.text
     assert "The app now:" in outcome.text and "Tree: full" in outcome.text
+
+    # The last step's own element, renamed as it was pressed, its check held on a result it did not enter: seen only
+    # in the tree that check read, at the end.
+    desktop = Changing("at_click", FOXTROT)
+    computes(desktop, "56", EIGHT)
+    outcome = await run(desktop)(plan(press(9, "7", "7"), press(EIGHT, "8", "56"), done=True, summary="56."))
+    assert not outcome.finished and not outcome.complete, outcome.text
+    assert "`done` was not used." in outcome.text and "which step 2 pressed" in outcome.text
+    assert outcome.records[1]["result"] == "pressed changed"
 
 
 async def test_the_last_step_itself_renamed_is_said_at_the_end():
@@ -552,8 +563,9 @@ async def test_an_element_gone_after_its_press_is_not_a_finding():
     desktop = Changing("at_click", None)
     outcome = await run(desktop)(plan(press(EIGHT, "8"), press(9, "7", "7")))
     assert outcome.complete, outcome.text
-    # looked at alone once after its press; gone is no finding, and the whole tree is not read for it
-    assert desktop.looks == [element_read(EIGHT), element_read(EIGHT), element_read(9)]
+    # looked at alone after its press, and at the end, where the tree leaves it out; gone is no finding, and the
+    # whole tree is not read for it
+    assert desktop.looks == [element_read(EIGHT), element_read(EIGHT), element_read(9), element_read(EIGHT)]
     assert whole_reads(desktop) == 2  # before the first step, and step 2's check
 
 
@@ -614,3 +626,94 @@ async def test_no_look_after_a_step_without_an_element():
     outcome = await run(desktop)(plan(press(9, "7", "7"), wait, escape))
     assert outcome.complete, outcome.text
     assert desktop.looks == [element_read(9), element_read(9)]  # once, before the step after the press
+
+
+class CutShort(Changing):
+    """Once element 10 changed, a read of the whole tree leaves it out, as a tree cut short does (Windows stops a
+    read at about 2000 nodes, 12-23), while a read of it alone still shows it as it is."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.whole = False
+
+    def tree(self) -> str:
+        tree = super().tree()
+        if not (self.whole and self.changed):
+            return tree
+        return "\n".join(" | ".join(part for part in line.split(" | ") if not part.strip().startswith(f"{EIGHT} "))
+                         for line in tree.splitlines()) + "\n"
+
+    async def read(self, code: str):
+        self.whole = ".element(" not in code
+        try:
+            return await super().read(code)
+        finally:
+            self.whole = False
+
+
+async def test_a_pressed_element_the_end_tree_leaves_out_is_read_alone():
+    desktop = CutShort("at_click", FOXTROT)
+    outcome = await run(desktop)(plan(press(9, "7", "7"), press(EIGHT, "8")))
+    assert f"{EIGHT} button" not in outcome.text.split("The app now:")[1]  # the tree given leaves it out
+    assert "which step 2 pressed" in outcome.text and "Foxtrot" in outcome.text, outcome.text
+    assert not outcome.complete
+    assert desktop.looks == [element_read(9), element_read(9), element_read(EIGHT), element_read(EIGHT)]
+
+
+async def test_a_pressed_element_neither_read_shows_is_no_finding():
+    desktop = CutShort("at_click", None)
+    outcome = await run(desktop)(plan(press(9, "7", "7"), press(EIGHT, "8")))
+    assert outcome.complete, outcome.text
+    # one read of it alone at the end, and no more: the whole tree is not read again for it
+    assert desktop.looks == [element_read(9), element_read(9), element_read(EIGHT), element_read(EIGHT)]
+    assert whole_reads(desktop) == 3  # before the first step, step 1's check, and the report's
+
+
+async def test_a_press_that_may_have_landed_on_something_risky_pauses_the_task_with_the_reason():
+    """The agent asks the run's Authorizer to pause, through the arbiter and its "paused" event; Resume lets it go."""
+    from types import SimpleNamespace
+
+    from openskydive_bridge.arbiter import Arbiter, resume_button
+    from openskydive_bridge.authorizer import Authorizer
+    from openskydive_bridge.confirmation import Confirmations
+    from openskydive_bridge.gate import Gate
+    from openskydive_bridge.jiuwen_agent import JiuwenAgent
+    from openskydive_bridge.run import Run
+    from openskydive_bridge.scope import EveryApp
+
+    events, changes = [], []
+    confirmations = Confirmations()
+    task_run = Run("t1", events.append)
+    arbiter = Arbiter(lambda: confirmations.waiting)
+    arbiter.begin(task_run.say, on_change=lambda event, by: changes.append((event, by)))
+    authorize = Authorizer(task_run, Gate("act", EveryApp()), confirmations, arbiter, on_refused=lambda t, c: None)
+    agent = JiuwenAgent({})
+    agent._authorize = authorize
+
+    agent._record_plan(Outcome("…", complete=True, records=[]))  # nothing found: nothing paused
+    assert arbiter.free and events == []
+
+    desktop = Changing("at_click", f"{EIGHT} button Pay +¥30")
+    outcome = await run(desktop)(plan(press(9, "7", "7"), press(EIGHT, "8"), press(9, "7")))
+    agent._record_plan(outcome)
+    assert not arbiter.free and changes == [("paused", "run_plan")]
+    [paused] = [e for e in events if e.type == "paused"]
+    assert paused.fields["resumable"] is True
+    assert "Pay +¥30" in paused.fields["reason"] and "not asked" in paused.fields["reason"]
+    assert arbiter.signal(resume_button()) and arbiter.free
+
+    stand_in = JiuwenAgent({})
+    stand_in._authorize = SimpleNamespace()
+    stand_in._record_plan(outcome)  # an authorize without the part: nothing to pause, nothing breaks
+
+
+async def test_with_the_look_before_the_next_step_off_the_end_still_finds_the_press(monkeypatch):
+    from openskydive_bridge import plan_runner
+
+    monkeypatch.setattr(plan_runner, "LOOK_BEFORE_NEXT", False)
+    desktop = Changing("at_click", FOXTROT)
+    outcome = await run(desktop)(plan(press(9, "7", "7"), press(EIGHT, "8"), press(9, "7")))
+    assert desktop.looks == [element_read(9), element_read(EIGHT), element_read(9)]  # no read between the steps
+    assert [c[0] for c in desktop.clicked] == [9, EIGHT, 9]  # so step 3 ran
+    assert "which step 2 pressed" in outcome.text and "Foxtrot" in outcome.text, outcome.text
+    assert not outcome.complete and not outcome.finished
