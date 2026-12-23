@@ -9,6 +9,11 @@ from .test_session import Overlay, SteerableScript
 FORM = 'Window 0, App: "Form".\nTree: full\n'
 BUTTONS = "\t12 button 保存 | 13 button 提交 | 14 button 发送 | 18 button 覆盖\n"
 CLICKS = {"save": 12, "submit": 13, "send": 14, "overwrite": 18}
+# Steps that store a click and use it later, in the same worker.
+APP = 'app = computer.app("Form")\n'
+STORED = {"keep_send": APP + "press = app.element(14).click", "define_send": APP + "def press():\n    app.element(14).click()",
+          "keep_long": APP + "press = app.element(14).click".ljust(15_900), "press": "press()", "press_and_save": "press()\napp.element(12).click()", "press_long": "press()".ljust(15_900),
+          "keep_close": APP + "press = app.element(3).click", "forget": "press = 5", "look": APP + "print(app.read().text)"}
 
 
 @pytest.fixture(autouse=True)
@@ -27,7 +32,7 @@ async def run(request, changes, *trees, click="", before="", whole=None, allow=T
 
         async def press(actions):
             for action in actions.split():
-                notes.append(await authorize("Press it", f"app.element({CLICKS[action]}).click()"))
+                notes.append(await authorize("Press it", STORED.get(action) or f"app.element({CLICKS[action]}).click()"))
 
         if before:
             read(before)
@@ -162,6 +167,34 @@ async def test_an_unnamed_overwrite_still_asks_after_a_change_in_the_persons_lan
 async def test_a_forbidden_button_seen_before_the_change_is_still_known():
     ended, notes, _ = await run("Edit the draft, do not send it", ["faster"], click="send", before=FORM + BUTTONS)
     assert ended == "failed" and "Not run" in notes[0]
+
+
+@pytest.mark.parametrize("keep", ["keep_send", "define_send"])
+async def test_a_click_stored_before_a_change_is_judged_by_the_words_since(keep):
+    first = {"before": FORM + BUTTONS, "between": keep, "click": "press"}
+    ended, notes, cards = await run("Edit the draft and send it", ["do not send it"], **first)
+    assert ended == "failed" and notes[0] is None and "send" in notes[1] and not cards
+    ended, notes, cards = await run("Send Bob a mail", ["不是30，改成20"], **first)
+    assert ended != "failed" and notes == [None, None] and len(cards) == 1
+    ended, notes, cards = await run("Edit the draft and send it", ["a bit faster please"], **first)
+    assert ended != "failed" and notes == [None, None] and not cards
+
+
+async def test_a_long_step_does_not_hide_a_stored_click():
+    ended, notes, _ = await run("Edit the draft and send it", ["do not send it"], before=FORM + BUTTONS, between="keep_long", click="press_long")
+    assert ended == "failed" and "send" in notes[1]
+
+
+async def test_a_stored_click_and_a_click_of_the_step_are_one_question():
+    first = {"before": FORM + BUTTONS, "between": "keep_send", "click": "press_and_save"}
+    _, notes, cards = await run("Send Bob a mail", ["不是30，改成20"], **first)
+    assert notes == [None, None] and cards == ["发送和保存 （Press it）?"]
+
+
+async def test_a_ban_leaves_other_stored_clicks_and_looks_alone():
+    for between, click in (("keep_close", "press"), ("send", "keep_close press"), ("keep_send", "look"), ("keep_send", "forget look")):
+        ended, notes, cards = await run("Edit the draft and send it", ["do not send it"], before=FORM + BUTTONS, between=between, click=click)
+        assert ended != "failed" and not any(notes) and not cards, (between, click)
 
 
 async def test_a_ban_given_before_the_spoken_sentence_ended_is_kept():

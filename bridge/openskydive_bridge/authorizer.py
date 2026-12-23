@@ -33,7 +33,7 @@ from .gate import (
 )
 from .element_labels import ElementLabels, result_text
 from .hands_off import OWN_SLACK, HandsOff
-from .kept_names import KeptNames
+from .kept_names import KeptNames, StoredStep
 from .task_outcome import TaskOutcome
 from .textedit_save import TextEditSave
 from .redact import Redactor
@@ -487,7 +487,7 @@ class Authorizer:
                 case Decision.REFUSE:
                     return NOT_RUN[self._gate.mode]
             return None
-        if self.outcome and (why := self.outcome.refusal(code, self._labels.of(code), title)):
+        if self.outcome and (why := self._refused(self.outcome, title, code)):
             return why
         if self.outcome and (question := self.outcome.question(title, self.save.sure_path if self.save else "")):
             always_ask, title = True, question
@@ -558,7 +558,7 @@ class Authorizer:
         self._step = code if taking_over or continuing else None
         self._step_repeats = agreed
         self._drags |= drags_held(code) if taking_over else set()
-        self._kept.note(code)
+        self._note_kept(code)
         self._on_allowed(title, code)
         self._listing = _lists_apps(code)
         if repeat is not None:
@@ -598,6 +598,22 @@ class Authorizer:
     def keep_names_in(self, kept: KeptNames) -> None:
         """The driver's worker that runs this run's steps: its names outlive the run when its reset is not confirmed."""
         self._kept = kept
+
+    def _note_kept(self, code: str) -> None:
+        if self._kept.note(code):
+            self._kept.stored.append(StoredStep(code, self._labels.of(code), self.outcome))
+
+    def _refused(self, outcome: TaskOutcome, title: str, code: str) -> str | None:
+        """What the check says of a step, and of each step whose stored input it may use that passed under other words."""
+        asking: list[str] = []
+        for step in self._kept.stored if self._kept.used_by(code) else []:
+            if step.check is not outcome:
+                if why := outcome.refusal(step.code, step.labels):
+                    return why
+                asking += outcome.asking
+        why = outcome.refusal(code, self._labels.of(code), title)
+        outcome.asking = list(dict.fromkeys(asking + outcome.asking))
+        return why
 
     def counts_as_input(self, code: str) -> bool:
         """Whether this step may send input, by its own code or by a name that an earlier step left."""

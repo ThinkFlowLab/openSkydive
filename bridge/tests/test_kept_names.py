@@ -261,6 +261,7 @@ def test_a_step_that_python_would_not_run_leaves_nothing():
     kept = KeptNames()
     kept.note(APP + "def go(a, a):\n    app.click()")
     assert not kept.used_by("go(1, 2)")
+    assert not KeptNames().note("press = app.click(")
 
 
 def worker(answer):

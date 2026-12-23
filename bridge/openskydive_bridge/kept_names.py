@@ -11,6 +11,7 @@ import ast
 import builtins
 import symtable
 from collections.abc import Iterator
+from typing import NamedTuple
 
 from .gate import input_taken
 
@@ -19,6 +20,13 @@ _LOOKS = frozenset(("app", "element", "window", "point", "read", "read_text", "t
 _DEFINITIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 _COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 _DEFERRED = (*_DEFINITIONS, ast.Lambda, ast.GeneratorExp)
+
+
+class StoredStep(NamedTuple):
+    """A step that left input for later: what the app showed on the controls it names, and the check that let it pass."""
+    code: str
+    labels: str
+    check: object
 
 
 class KeptNames:
@@ -34,6 +42,7 @@ class KeptNames:
         self._imported: set[str] = set()
         self._attributes_set = False  # an object was given an attribute: any of them may hold a method now
         self._may_send: set[str] = set()
+        self.stored: list[StoredStep] = []
 
     def used_by(self, code: str) -> bool:
         """Whether the code uses one of these names, other than one it first gives a value of its own."""
@@ -44,11 +53,11 @@ class KeptNames:
             return True
         return any(name in self._may_send for name in _used(tree.body))
 
-    def note(self, code: str) -> None:
-        """What this call leaves in the worker. Called for every call that may run, before it does."""
+    def note(self, code: str) -> bool:
+        """What this call leaves in the worker. Called for every call that may run, before it does. Whether it stores input."""
         tree = _parsed(code)
         if tree is None:
-            return
+            return False
         sends_later = self.used_by(code) or _leaves_input(tree)
         self._names |= _globals(code)
         before = None
@@ -58,6 +67,7 @@ class KeptNames:
         if sends_later:
             exempt = set() if self._attributes_set else (self._plain | self._imported) - self._other
             self._may_send |= {name for name in self._names - exempt if name in self._other or not hasattr(builtins, name)}
+        return _leaves_input(tree)
 
     def _bind(self, tree: ast.Module) -> None:
         for name, value in _bindings(tree):
