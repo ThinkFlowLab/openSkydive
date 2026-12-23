@@ -20,8 +20,11 @@ log = logging.getLogger(__name__)
 _NUMBER = r"\s*(-?\d+(?:\.\d+)?)\s*"
 # A spot named with computer.point((x, y)), or moved later with p.at((x, y)); the last one counts.
 _POINT = re.compile(rf"(?:computer\.point|\.at)\(\({_NUMBER},{_NUMBER}\)")
-# The SDK's desktop read says where the screen sits in the picture, e.g. "Display 1" (0, 0, 1982, 1115).
-_DISPLAY = re.compile(rf'"Display \d+" \({_NUMBER},{_NUMBER},{_NUMBER},{_NUMBER}\)')
+# The SDK's desktop read says where each display sits in the picture, one a line, by the system's own name:
+# "Display 1" (0, 0, 1982, 1115) captured on macOS, "\\\\.\\DISPLAY1" on Windows, "X11 screen" on Linux. A window's
+# line names its app and title first, so it does not match.
+_DISPLAY = re.compile(
+    rf'^\s*"(?:[^"\\]|\\.)*" \({_NUMBER},{_NUMBER},{_NUMBER},{_NUMBER}\) (?:captured|unavailable)', re.MULTILINE)
 _DESKTOP_READ = re.compile(r"computer\.read\s*\(")
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 # The SDK draws coordinate rulers along the right and bottom of each desktop picture it gives the
@@ -105,21 +108,22 @@ def _texts(result: Any):
             yield from _texts(value)
 
 
-def screen_box(code: str, result: Any) -> Box | None:
-    """Where the main screen sits in this result's desktop picture, in picture pixels.
+def display_boxes(code: str, result: Any, desktop: Box | None = None) -> list[Box]:
+    """Where each display sits in this result's desktop picture, in picture pixels, the main one first.
 
-    Taken from the SDK's own description when it gives one, else the picture less its rulers.
+    Taken from the SDK's own description when it gives one, else the picture less its rulers. The description does
+    not say which display is the main one: it is the one nearest to where ``desktop`` (``desktop_bounds``) puts it.
     """
     size = desktop_size(code, result)
     if size is None:
-        return None
-    for text in _texts(result):
-        match = _DISPLAY.search(text)
-        if match:
-            x, y, width, height = (float(value) for value in match.groups())
-            if width > 0 and height > 0 and _finite((x, y, width, height)):
-                return (x, y, width, height)
-    return (0.0, 0.0, float(size[0] - RULERS[0]), float(size[1] - RULERS[1]))
+        return []
+    picture = (0.0, 0.0, float(size[0] - RULERS[0]), float(size[1] - RULERS[1]))
+    given = [tuple(float(value) for value in match) for text in _texts(result) for match in _DISPLAY.findall(text)]
+    boxes = [box for box in given if box[2] > 0 and box[3] > 0 and _finite(box)] or [picture]
+    if desktop is None:
+        return boxes
+    left, top = (-desktop[0] / desktop[2] * picture[2], -desktop[1] / desktop[3] * picture[3])
+    return sorted(boxes, key=lambda box: math.dist(box[:2], (left, top)))
 
 
 def desktop_size(code: str, result: Any) -> tuple[int, int] | None:
@@ -137,26 +141,37 @@ def desktop_size(code: str, result: Any) -> tuple[int, int] | None:
     return None
 
 
-class Pointer:
-    """Keeps the size of the last desktop screenshot and turns its points into screen points."""
+def _inside(point: tuple[float, float], box: Box) -> bool:
+    return box[0] <= point[0] < box[0] + box[2] and box[1] <= point[1] < box[1] + box[3]
 
-    def __init__(self, screen: Size | None):
+
+class Pointer:
+    """Keeps the displays of the last desktop screenshot and turns its points into points of the main screen."""
+
+    def __init__(self, screen: Size | None, desktop: Box | None = None):
         self._screen = screen
-        self._image: Box | None = None
+        self._desktop = desktop
+        self._displays: list[Box] = []
 
     def saw(self, code: str, result: Any) -> None:
         """A tool call finished; if it was a desktop screenshot, its size sets the scale."""
-        self._image = screen_box(code, result) or self._image
+        self._displays = display_boxes(code, result, self._desktop) or self._displays
+
+    def on_another_screen(self, code: str) -> bool:
+        """Whether the step names a spot on a display other than the main one, where nothing can be drawn."""
+        point = point_in(code)
+        on = [_inside(point, box) for box in self._displays] if point is not None else []
+        return any(on) and not on[0]
 
     def place(self, code: str) -> tuple[float, float] | None:
         point = point_in(code)
-        if point is None or self._image is None or self._screen is None:
+        if point is None or not self._displays or self._screen is None or self.on_another_screen(code):
             log.info(
                 "Guide step not placed: point %s, screenshot %s, screen %s",
-                "found" if point else "missing", self._image, self._screen,
+                "found" if point else "missing", self._displays, self._screen,
             )
             return None
-        x, y, width, height = self._image
+        x, y, width, height = self._displays[0]
         spot = ((point[0] - x) * self._screen[0] / width, (point[1] - y) * self._screen[1] / height)
         return spot if _finite(spot) else None
 
@@ -180,6 +195,29 @@ def screen_size() -> Size | None:
             return (float(metrics(0)), float(metrics(1)))
         if sys.platform.startswith("linux"):
             return _x11_screen_size()
+    except (OSError, AttributeError):
+        return None
+    return None
+
+
+def desktop_bounds() -> Box | None:
+    """All displays together, with the main one's top left at (0, 0), so another to its left starts below 0; None where
+    unknown. X11 has one screen for all of them."""
+    try:
+        if sys.platform == "darwin":
+            graphics = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+            graphics.CGDisplayBounds.restype = _Rect
+            graphics.CGDisplayBounds.argtypes = (ctypes.c_uint32,)
+            ids, count = (ctypes.c_uint32 * 32)(), ctypes.c_uint32()
+            if graphics.CGGetActiveDisplayList(32, ids, ctypes.byref(count)) != 0 or not count.value:
+                return None
+            boxes = [graphics.CGDisplayBounds(ids[n]) for n in range(count.value)]
+            left, top = min(box.x for box in boxes), min(box.y for box in boxes)
+            return (left, top, max(box.x + box.w for box in boxes) - left, max(box.y + box.h for box in boxes) - top)
+        if sys.platform == "win32":
+            metrics = ctypes.WinDLL("user32").GetSystemMetrics
+            left, top, width, height = (float(metrics(n)) for n in (76, 77, 78, 79))  # SM_XVIRTUALSCREEN and the next
+            return (left, top, width, height) if width and height else None
     except (OSError, AttributeError):
         return None
     return None

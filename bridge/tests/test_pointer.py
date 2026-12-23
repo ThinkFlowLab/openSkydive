@@ -9,7 +9,7 @@ import zlib
 
 import pytest
 
-from openskydive_bridge.pointer import RULERS, Pointer, image_size, point_in, png_size, screen_box, screen_size
+from openskydive_bridge.pointer import RULERS, Pointer, desktop_bounds, display_boxes, image_size, point_in, png_size, screen_size
 
 
 def png(width: int, height: int) -> str:
@@ -125,11 +125,11 @@ def test_a_point_that_scales_past_any_number_is_not_placed():
 @pytest.mark.parametrize("box", ["(0, 0, 0, 720)", "(0, 0, 1280, 0)"])
 def test_a_screen_described_with_no_width_or_height_is_not_used(box):
     picture = (0.0, 0.0, float(1400 - RULERS[0]), float(900 - RULERS[1]))
-    assert screen_box("obs = computer.read()", described(1400, 900, f'"Display 1" {box}')) == picture
+    assert display_boxes("obs = computer.read()", described(1400, 900, f'"Display 1" {box}')) == [picture]
 
 
 def test_a_screen_one_pixel_wide_and_high_is_used():
-    assert screen_box("obs = computer.read()", described(1400, 900, '"Display 1" (5, 6, 1, 1)')) == (5, 6, 1, 1)
+    assert display_boxes("obs = computer.read()", described(1400, 900, '"Display 1" (5, 6, 1, 1)')) == [(5, 6, 1, 1)]
 
 
 def test_a_point_moved_with_at_is_read_at_its_new_place():
@@ -183,3 +183,114 @@ def test_on_linux_without_an_x_display_there_is_no_screen_size(monkeypatch):
     _on_linux_with(monkeypatch, x11)
     assert screen_size() is None
     assert x11.XDefaultScreen.calls == []
+
+
+# Two displays: how each driver names them (os_adapter/*/Capture), where they are, and the point of the main one.
+WINDOWS = (r'"\\\\.\\DISPLAY1"', r'"\\\\.\\DISPLAY2"')
+MACOS = ('"Display 1"', '"Display 2"')
+RIGHT = (0.0, 0.0, 3840.0, 1080.0)  # the other display is to the right of the main one
+LEFT = (-1920.0, 0.0, 3840.0, 1080.0)
+ABOVE = (0.0, -1080.0, 1920.0, 2160.0)
+
+
+def two_displays(names, first, second, picture=(3840, 1080)) -> dict:
+    lines = f"{names[0]} {first} captured\n  {names[1]} {second} captured\nOn-screen windows:\n  \"Mail\" — \"Inbox\" (5, 6, 70, 80)"
+    return described(picture[0] + RULERS[0], picture[1] + RULERS[1], lines)
+
+
+@pytest.mark.parametrize("names", [WINDOWS, MACOS, MACOS[::-1]])
+@pytest.mark.parametrize(("bounds", "first", "second", "picture", "point", "other"), [
+    (RIGHT, "(0, 0, 1920, 1080)", "(1920, 0, 1920, 1080)", (3840, 1080), (960, 540), (2880, 540)),
+    (LEFT, "(1920, 0, 1920, 1080)", "(0, 0, 1920, 1080)", (3840, 1080), (2880, 540), (960, 540)),
+    (LEFT, "(0, 0, 1920, 1080)", "(1920, 0, 1920, 1080)", (3840, 1080), (2880, 540), (960, 540)),  # listed the other way
+    (LEFT, "(960, 0, 960, 540)", "(0, 0, 960, 540)", (1920, 540), (1440, 270), (480, 270)),  # a picture at half size
+    ((-300.0, -1000.0, 1920.0, 2080.0), "(0, 0, 1000, 1000)", "(300, 1000, 1620, 1080)", (1920, 2080), (1110, 1540),
+     (500, 500)),  # above and a little to the left
+    (ABOVE, "(0, 0, 1920, 1080)", "(0, 1080, 1920, 1080)", (1920, 2160), (960, 1620), (960, 540)),
+])
+def test_a_spot_on_the_main_one_of_two_displays_is_placed_and_one_on_the_other_is_not(
+        names, bounds, first, second, picture, point, other):
+    pointer = Pointer(screen=(1920, 1080), desktop=bounds)
+    pointer.saw("obs = computer.read()", two_displays(names, first, second, picture))
+    main, elsewhere = (f"computer.click(at=computer.point({at}))" for at in (point, other))
+    assert pointer.place(main) == (960, 540) and not pointer.on_another_screen(main)
+    assert pointer.place(elsewhere) is None and pointer.on_another_screen(elsewhere)
+
+
+@pytest.mark.parametrize("down", [False, True])
+def test_the_main_display_between_two_others_is_found(down):
+    boxes = [(0, n * 1080, 1920, 1080) if down else (n * 1920, 0, 1920, 1080) for n in range(3)]
+    bounds = (0.0, -1080.0, 1920.0, 3240.0) if down else (-1920.0, 0.0, 5760.0, 1080.0)
+    text = "\n  ".join(f'"Display {n}" {box} captured' for n, box in enumerate(boxes))
+    read = described(round(bounds[2]) + RULERS[0], round(bounds[3]) + RULERS[1], text)
+    assert display_boxes("obs = computer.read()", read, bounds)[0] == boxes[1]
+
+
+def test_the_edges_of_a_display_belong_to_it_and_a_gap_between_two_to_none():
+    pointer = Pointer(screen=(1920, 1080), desktop=RIGHT)
+    pointer.saw("obs = computer.read()", two_displays(WINDOWS, "(0, 0, 1920, 1080)", "(2000, 100, 1840, 900)"))
+    assert [pointer.on_another_screen(f"computer.point({at})") for at in (
+        (1919, 1079), (1920, 500), (2000, 100), (3839, 999), (3840, 500), (2000, 99), (2000, 1000))] == [
+        False, False, True, True, False, False, False]
+    assert not pointer.on_another_screen("app.element(3).click()")
+
+
+def test_a_window_s_line_is_not_a_display():
+    boxes = display_boxes("obs = computer.read()", two_displays(WINDOWS, "(0, 0, 1920, 1080)", "(1920, 0, 1920, 1080)"), RIGHT)
+    assert boxes == [(0, 0, 1920, 1080), (1920, 0, 1920, 1080)]
+
+
+class _FakeGraphics:
+    """CoreGraphics with these displays."""
+
+    def __init__(self, boxes, error=0):
+        self.boxes, self.error = boxes, error
+        self.CGDisplayBounds = _Bounds(boxes)
+
+    def CGGetActiveDisplayList(self, most, ids, count):
+        for n in range(len(self.boxes)):
+            ids[n] = n
+        count._obj.value = len(self.boxes)
+        return self.error
+
+
+class _Bounds:
+    def __init__(self, boxes):
+        self.boxes = boxes
+
+    def __call__(self, number):
+        x, y, w, h = self.boxes[number]
+        return type("Rect", (), {"x": x, "y": y, "w": w, "h": h})
+
+
+@pytest.mark.parametrize(("boxes", "error", "bounds"), [
+    ([(0, 0, 1512, 982)], 0, (0, 0, 1512, 982)),
+    ([(0, 0, 1512, 982), (-1920, -98, 1920, 1080)], 0, (-1920, -98, 3432, 1080)),
+    ([(0, 0, 1512, 982), (1512, 0, 2560, 1440)], 0, (0, 0, 4072, 1440)),
+    ([], 0, None), ([(0, 0, 1512, 982)], 1, None),
+])
+def test_on_macos_the_desktop_is_every_display_together(monkeypatch, boxes, error, bounds):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(ctypes, "CDLL", lambda name: _FakeGraphics(boxes, error))
+    assert desktop_bounds() == bounds
+
+
+@pytest.mark.parametrize(("metrics", "bounds"), [
+    ({76: -1920, 77: 0, 78: 3840, 79: 1080}, (-1920, 0, 3840, 1080)), ({76: 0, 77: 0, 78: 0, 79: 0}, None),
+    ({76: 0, 77: 0, 78: 1920, 79: 0}, None), ({76: 0, 77: 0, 78: 0, 79: 1080}, None),
+])
+def test_on_windows_the_desktop_is_the_virtual_screen(monkeypatch, metrics, bounds):
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(ctypes, "WinDLL", lambda name: type("User32", (), {"GetSystemMetrics": metrics.get}), raising=False)
+    assert desktop_bounds() == bounds
+
+
+def test_the_desktop_is_unknown_where_the_system_does_not_say(monkeypatch):
+    def missing(name):
+        raise OSError(name)
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(ctypes, "CDLL", missing)
+    assert desktop_bounds() is None
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert desktop_bounds() is None
