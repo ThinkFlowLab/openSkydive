@@ -412,4 +412,6 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
     (`~/Library/Application Support/dev.thinkflowlab.openskydive/` on macOS), so a restart does not reset it.
   - Run logs record that a sentence was heard and what was done, with text lengths and how loud it was,
     never your words. When two hearings of a number differ, they record how many numbers each had, which one
-    differed and how (a sign, a digit), never the numbers.
+    differed and how (a sign, a digit), never the numbers. When a request is not run because the words the voice
+    model quotes are not in the transcript, they record the quote's length, how many characters differ and what
+    kind of difference it is (nothing quoted, a number, words, a sign, a negation).
