@@ -258,11 +258,6 @@ def enough_to_start(words: str) -> bool:
 STANDS_ALONE = (STOP, PAUSE, RESUME, vd.CANCEL_QUEUED, "ack", "question")
 
 
-# Sounds that say nothing, as whole sentences: one that is missing here only makes the app ask again. Not "uh-uh" and
-# "mm-mm", which mean no.
-HUMS = frozenset({"嗯", "呃", "额", "啊", "um", "uh", "er", "erm", "hm", "hmm", "mm", "mhm", "mm hmm"})
-
-
 def says_again(words: str, before: str) -> bool:
     """Whether ``words`` hold all of the words said before, together and in order: a repeat, maybe with the start that was
     missing. One word proves nothing: "don't send ... send it tomorrow"."""
@@ -2774,7 +2769,6 @@ class LiveVoice:
         first, turn.first_half = turn.first_half, None
         if first is None or not self._came_to_nothing(first) or self._stands_alone(turn, first):
             return
-        self._settle_half(first, turn)
         if words := self._words_of(first):
             self._put_before(turn, first, words)
         else:
@@ -2791,13 +2785,6 @@ class LiveVoice:
         turn.heard = [joined(words, " ".join(turn.heard))]
         turn.local_words = joined(first.local_words, turn.local_words) if first.local_words else turn.local_words
 
-    def _settle_half(self, first: "_Turn", turn: "_Turn") -> None:
-        """Its words go on with the sentence after it, or are asked for with it. A new request waits for the running task,
-        which may have needed the lost words: the pause owed for them stays."""
-        waits = self._hands.running() and (turn.intent or {}).get("kind") == "request"
-        if self._owed_pause is first and not waits:
-            self._owed_pause = None
-
     def _stands_alone(self, turn: "_Turn", first: "_Turn") -> bool:
         """Whether a sentence is no second half: it is silent or stayed on this machine, holds, drops or asks, says the
         words before again, or was said over the app's voice, which spoke in between."""
@@ -2807,13 +2794,12 @@ class LiveVoice:
 
     def _came_to_nothing(self, turn: "_Turn") -> bool:
         """Whether words were left over: the model could not place them, called them incomplete, made no call or never
-        answered. Not a request that it took as a whole and that was refused, words it asked or spoke back to, a hum, a
-        sound in which nobody found words, the app's own echo, or speech too faint to count."""
+        answered. Not a request that it took as a whole and that was refused, words it asked or spoke back to, a sound
+        in which nobody found words, the app's own echo, or speech too faint to count."""
         ear = turn.intent or {}
         whole_request = ear.get("complete") is not False and ear.get("kind") not in (None, "chat", "unclear")
         placed = ear.get("kind") not in ("chat", "unclear") and self._handled(turn)
-        words = {" ".join(re.findall(r"[^\W_]+", _normal(text))) for text in (" ".join(turn.heard), turn.local_words)} - {""}
-        said_something = bool(words - HUMS) or not (words or turn.listened)
+        said_something = bool(self._words_of(turn)) or not turn.listened
         return said_something and not any((whole_request, placed, turn.asked, turn.faint, bool(turn.reply_bytes),
                                            PAUSE in turn.intents, self._echo(turn)))
 

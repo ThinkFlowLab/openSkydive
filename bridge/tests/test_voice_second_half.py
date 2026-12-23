@@ -181,8 +181,7 @@ async def test_two_whole_requests_stay_two():
     await talk.app.session.close()
 
 
-@pytest.mark.parametrize("kind, words", [("ack", "嗯"), ("ack", "okay"), ("", ""), ("unclear", "嗯。"), ("chat", "Mm-hmm."),
-                                         ("", "Um…"), ("unclear", "呃")])
+@pytest.mark.parametrize("kind, words", [("ack", "嗯"), ("ack", "okay"), ("", "")])
 async def test_a_hum_is_no_first_half(kind, words):
     talk = Talk("openai")
     await talk.on()
