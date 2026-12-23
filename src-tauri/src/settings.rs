@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -175,21 +175,41 @@ const UNREADABLE_COPY: &str = "settings-unreadable.json";
 
 pub struct FileStore {
     path: PathBuf,
-    notice: Mutex<Notice>,
+    known: Mutex<Known>,
 }
 
-/// What the bar's page has yet to say about the file.
+/// What the app remembers of the file while it runs.
 #[derive(Default)]
-struct Notice {
+struct Known {
+    /// The choices last read from the file or saved to it.
+    good: Option<Settings>,
+    /// The choices in use since the file could not be read; none once a save has replaced it.
+    instead: Option<Settings>,
     /// Whether the file was wrong when last looked at.
     wrong: bool,
-    waiting: Option<String>,
+    waiting: Option<Trouble>,
     page_listens: bool,
 }
 
+/// What the bar's page has yet to say about the file.
+struct Trouble {
+    place: String,
+    /// Why a save cannot replace the file; none when it can.
+    stuck: Option<String>,
+}
+
+enum Read {
+    Stored(Settings),
+    Missing,
+    /// `readable`: what is left of the file, and careful choices for the rest.
+    Wrong { readable: Settings, place: String },
+}
+
+const READ_AGAIN: &str = "settings.json can be read again, and its choices are used now. Make your change once more.";
+
 impl FileStore {
     pub fn new(path: PathBuf) -> Self {
-        Self { path, notice: Mutex::default() }
+        Self { path, known: Mutex::default() }
     }
 }
 
@@ -346,21 +366,22 @@ fn json_in(bytes: &[u8]) -> &[u8] {
     bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes)
 }
 
-/// The settings in a file, and where it is wrong when it cannot be read in full. The values that can be read are kept,
-/// and Private mode then shares nothing, so no task starts before the person has looked.
-fn parse(bytes: &[u8]) -> (Settings, Option<String>) {
+/// The settings in a file, or what is left of them and where the file is wrong when it cannot be read in full. The
+/// values that can be read are kept, and Private mode then shares nothing, so no task starts before the person has looked.
+fn parse(bytes: &[u8]) -> Read {
     let json = json_in(bytes);
     // Only the place: the parser's own words can quote the file.
-    let place = |error: serde_json::Error| Some(format!("line {}, column {}", error.line(), error.column()));
+    let place = |error: serde_json::Error| format!("line {}, column {}", error.line(), error.column());
     let fields = match serde_json::from_slice::<Fields>(json) {
         Ok(fields) => fields,
-        Err(error) => return (Settings::careful(), place(error)),
+        Err(error) => return Read::Wrong { readable: Settings::careful(), place: place(error) },
     };
     match serde_json::from_slice(json) {
-        Ok(settings) => (settings, None),
+        Ok(settings) => Read::Stored(settings),
         Err(error) => {
             let kept = readable_values(fields).unwrap_or_else(Settings::careful);
-            (Settings { private_mode: true, private_app: None, ..kept }, place(error))
+            let readable = Settings { private_mode: true, private_app: None, ..kept };
+            Read::Wrong { readable, place: place(error) }
         }
     }
 }
@@ -377,68 +398,115 @@ fn readable_values(mut fields: Fields) -> Option<Settings> {
     serde_json::from_value(fields.into()).ok()
 }
 
-/// Puts these bytes in the file's place in one step: when they cannot all be written, the earlier file stays.
-fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    // Where the settings are a link, the file it leads to is replaced and the link stays.
-    let target = fs::canonicalize(path).unwrap_or_else(|_| path.into());
-    let beside = target.with_extension(format!("{}.tmp", std::process::id()));
-    let replaced = write_beside(&beside, &target, bytes).and_then(|()| fs::rename(&beside, &target));
-    if replaced.is_err() {
-        let _ = fs::remove_file(&beside);
-    }
-    replaced
+/// The file a path leads to through its links, which may not be there yet. It follows as many links as the systems do; a
+/// longer chain or a circle then fails as it is opened.
+fn behind_links(path: &Path) -> PathBuf {
+    let next = |link: &PathBuf| Some(link.with_file_name("").join(fs::read_link(link).ok()?));
+    std::iter::successors(Some(path.to_path_buf()), next).take(40).last().unwrap_or_else(|| path.into())
 }
 
-fn write_beside(beside: &Path, target: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut file = fs::File::create(beside)?;
-    // A rename would also replace a file made read-only: opening it to write refuses that.
-    match fs::OpenOptions::new().write(true).open(target) {
-        Ok(earlier) => fs::set_permissions(beside, earlier.metadata()?.permissions())?,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error),
+/// Puts these bytes in the file's place in one step: when they cannot all be written, the earlier file stays. The file
+/// gets the access rights of `like`, where that exists.
+fn replace(path: &Path, bytes: &[u8], like: &Path) -> io::Result<()> {
+    let target = behind_links(path);
+    let beside = target.with_extension(format!("{}.tmp", crate::remote::new_token()));
+    let replaced = write_beside(&beside, bytes, like).and_then(|()| fs::rename(&beside, &target));
+    let Err(error) = replaced else { return Ok(()) };
+    let _ = fs::remove_file(&beside);
+    match error.kind() {
+        // The folder takes no new file, or the file is a mount of its own: it can still be written itself.
+        io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem | io::ErrorKind::ResourceBusy => {
+            write_in_place(&target, bytes).map_err(|_| error)
+        }
+        _ => Err(error),
+    }
+}
+
+/// A file's access rights; none without a file. One made read-only is an error, since a rename would replace it too.
+fn access_to(path: &Path) -> io::Result<Option<fs::Permissions>> {
+    match fs::OpenOptions::new().write(true).open(path) {
+        Ok(file) => Ok(Some(file.metadata()?.permissions())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn write_beside(beside: &Path, bytes: &[u8], like: &Path) -> io::Result<()> {
+    let access = access_to(like)?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    if access.is_some() {
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    }
+    let mut file = options.open(beside)?;
+    if let Some(access) = access {
+        fs::set_permissions(beside, access)?;
     }
     file.write_all(bytes)?;
     file.sync_all()
 }
 
+/// Writes over a file that is there; when that fails, its earlier bytes go back into the room they had.
+fn write_in_place(target: &Path, bytes: &[u8]) -> io::Result<()> {
+    let earlier = fs::read(target)?;
+    let mut file = fs::OpenOptions::new().write(true).open(target)?;
+    let mut put = |bytes: &[u8]| {
+        file.rewind()?;
+        file.write_all(bytes)?;
+        file.set_len(bytes.len() as u64)?;
+        file.sync_all()
+    };
+    put(bytes).inspect_err(|_| {
+        let _ = put(&earlier);
+    })
+}
+
 impl FileStore {
-    /// The settings, and what is wrong with the file when it cannot be read in full.
-    fn read(&self) -> (Settings, Option<String>) {
+    fn read(&self) -> Read {
         match fs::read(&self.path) {
             Ok(bytes) => parse(&bytes),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => (Settings::default(), None),
-            Err(error) => (Settings::careful(), Some(error.to_string())),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Read::Missing,
+            Err(error) => Read::Wrong { readable: Settings::careful(), place: error.to_string() },
         }
     }
 
-    /// What is wrong with the file, in words for the person; none while it can be read.
+    /// Where the file is wrong; none while it can be read.
     pub fn problem(&self) -> Option<String> {
-        let (_, wrong) = self.read();
-        wrong.map(|wrong| {
-            format!(
-                "Private mode is on, and no task starts until you change that in Settings → Privacy and safety. \
-                 Check your model and other choices too. settings.json could not be read in full ({wrong}). \
-                 Saving a change replaces it and keeps a copy as {UNREADABLE_COPY}."
-            )
-        })
+        match self.read() {
+            Read::Wrong { place, .. } => Some(place),
+            Read::Stored(_) | Read::Missing => None,
+        }
     }
 
-    /// `problem`, once for each time the file goes wrong. It is held until the bar's page listens: a save made before
-    /// then replaces the file, and the person must still hear of it.
+    /// What to tell the person about the file, once for each time it goes wrong. It is held until the bar's page
+    /// listens, and then says what is true by then.
     pub fn untold_problem(&self) -> Option<String> {
+        self.load();
         let problem = self.problem();
-        let mut notice = self.notice.lock().unwrap();
-        let known = std::mem::replace(&mut notice.wrong, problem.is_some());
-        if !known && problem.is_some() {
-            notice.waiting = problem;
+        let mut known = self.known.lock().unwrap();
+        let before = std::mem::replace(&mut known.wrong, problem.is_some());
+        if let Some(place) = problem.filter(|_| !before) {
+            let stuck = self.copy_unreadable().err().map(|error| error.to_string());
+            known.waiting = Some(Trouble { place, stuck });
         }
-        if notice.page_listens { notice.waiting.take() } else { None }
+        if !known.page_listens {
+            return None;
+        }
+        let trouble = known.waiting.take()?;
+        Some(known.words(&trouble))
     }
 
     /// The bar's page listens from now on: what is still untold goes to it.
     pub fn page_listens(&self) -> Option<String> {
-        self.notice.lock().unwrap().page_listens = true;
+        self.known.lock().unwrap().page_listens = true;
         self.untold_problem()
+    }
+
+    /// The choices that stood in for the file and those in it, once it can be read again.
+    pub fn read_again(&self) -> Option<(Settings, Settings)> {
+        let Read::Stored(stored) = self.read() else { return None };
+        self.known.lock().unwrap().instead.take().map(|instead| (instead, stored))
     }
 
     /// The file's values by name, also those this version does not know; none without a file.
@@ -455,23 +523,15 @@ impl FileStore {
         if let Some(dir) = self.path.parent() {
             fs::create_dir_all(dir)?;
         }
-        replace(&self.path, &serde_json::to_vec_pretty(content)?)
+        replace(&self.path, &serde_json::to_vec_pretty(content)?, &self.path)
     }
 
-    /// Keeps a copy of a file that cannot be read in full; the save that follows would lose what is in it.
+    /// Keeps a copy of a file that cannot be read in full, for the same readers; the save that follows would lose what
+    /// is in it. A file that a save cannot replace is an error.
     fn copy_unreadable(&self) -> io::Result<()> {
-        let bytes = match fs::read(&self.path) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-            read => read?,
-        };
-        if parse(&bytes).1.is_none() {
-            return Ok(());
-        }
-        // The copy is for the same readers. A file made read-only is refused here, before anything is copied.
-        let access = fs::OpenOptions::new().write(true).open(&self.path)?.metadata()?.permissions();
-        let copy = self.path.with_file_name(UNREADABLE_COPY);
-        replace(&copy, &bytes)?;
-        fs::set_permissions(copy, access)
+        let bytes = fs::read(&self.path)?;
+        access_to(&self.path)?;
+        replace(&self.path.with_file_name(UNREADABLE_COPY), &bytes, &self.path)
     }
 
     /// Takes the old "Work in the background" switch out of the file, which is otherwise kept as written. Where it was
@@ -496,14 +556,69 @@ impl FileStore {
     }
 }
 
+impl Known {
+    fn words(&self, Trouble { place, stuck }: &Trouble) -> String {
+        let used = match (&self.good, stuck) {
+            (Some(_), _) => "openSkydive goes on with the choices it had before.",
+            (None, None) => {
+                "openSkydive started with Private mode on, and no task starts until you change that in \
+                 Settings → Privacy and safety. Check your model and other choices too."
+            }
+            (None, Some(_)) => "openSkydive started with Private mode on, and no task starts.",
+        };
+        let unread = format!("settings.json could not be read in full ({place}).");
+        match stuck {
+            Some(why) => format!(
+                "{used} It cannot read settings.json and save a change to it: {why}. Give your account access to the \
+                 file and its folder, or move the file away. Then start openSkydive again."
+            ),
+            None if self.instead.is_none() => format!(
+                "{unread} A copy of it is kept as {UNREADABLE_COPY}, and your last change replaced it. \
+                 Check your choices in Settings."
+            ),
+            None => format!(
+                "{used} {unread} A copy of it is kept as {UNREADABLE_COPY}, and saving a change replaces it."
+            ),
+        }
+    }
+}
+
 impl SettingsStore for FileStore {
     fn load(&self) -> Settings {
-        self.read().0
+        let read = self.read();
+        let mut known = self.known.lock().unwrap();
+        match read {
+            Read::Stored(settings) => {
+                // Put right by hand before the person was told: there is nothing to tell any more.
+                if known.instead.is_some() {
+                    known.waiting = None;
+                }
+                known.good.insert(settings).clone()
+            }
+            // A file moved away because it could not be read does not end what stands in for it.
+            Read::Missing => known.instead.clone().unwrap_or_default(),
+            Read::Wrong { readable, .. } => {
+                let used = known.good.clone().unwrap_or(readable);
+                known.instead.insert(used).clone()
+            }
+        }
     }
 
+    /// Refuses to put choices that stood in for the file over a file that can be read again.
     fn save(&self, settings: &Settings) -> io::Result<()> {
-        self.copy_unreadable()?;
-        self.write(settings)
+        let read = self.read();
+        let mut known = self.known.lock().unwrap();
+        match read {
+            Read::Stored(stored) if known.instead.as_ref().is_some_and(|instead| *instead != stored) => {
+                return Err(io::Error::other(READ_AGAIN));
+            }
+            Read::Wrong { .. } => self.copy_unreadable()?,
+            Read::Stored(_) | Read::Missing => {}
+        }
+        self.write(settings)?;
+        known.good = Some(settings.clone());
+        known.instead = None;
+        Ok(())
     }
 }
 
@@ -723,6 +838,11 @@ mod tests {
         assert!(!loaded.keep_history && !loaded.mic_on && !loaded.mcp_enabled, "{what}: {loaded:?}");
     }
 
+    /// The app started again on the same file.
+    fn restarted(store: &FileStore) -> FileStore {
+        FileStore::new(store.path.clone())
+    }
+
     fn written(store: &FileStore) -> String {
         store.save(&guarded()).unwrap();
         fs::read_to_string(&store.path).unwrap()
@@ -740,11 +860,11 @@ mod tests {
             ("not an object", b"[]".to_vec()),
         ] {
             fs::write(&store.path, bytes).unwrap();
-            assert_on_the_private_side(&store.load(), what);
+            assert_on_the_private_side(&restarted(&store).load(), what);
         }
         fs::remove_file(&store.path).unwrap();
         fs::create_dir(&store.path).unwrap();
-        assert_on_the_private_side(&store.load(), "not a file");
+        assert_on_the_private_side(&restarted(&store).load(), "not a file");
     }
 
     #[test]
@@ -760,7 +880,7 @@ mod tests {
         ] {
             assert!(good.contains(from));
             fs::write(&store.path, good.replace(from, to)).unwrap();
-            let loaded = store.load();
+            let loaded = restarted(&store).load();
             assert_on_the_private_side(&loaded, to);
             assert_eq!(loaded.model, guarded().model, "{to}");
         }
@@ -797,6 +917,7 @@ mod tests {
         assert!(!copy.exists(), "a file that can be read needs no copy");
         for damaged in [good[..good.len() - 3].to_string(), good.replace(r#""micOn": false"#, r#""micOn": 1"#)] {
             fs::write(&store.path, &damaged).unwrap();
+            let store = restarted(&store);
             store.save(&Settings { mode: OverlayMode::Dry, ..store.load() }).unwrap();
             assert_eq!(fs::read_to_string(&copy).unwrap(), damaged);
             assert_eq!((store.load().mode, store.load().private_mode), (OverlayMode::Dry, true));
@@ -820,33 +941,230 @@ mod tests {
     #[test]
     fn the_person_is_told_once_each_time_the_file_goes_wrong() {
         let (_dir, store) = store();
-        assert_eq!((store.problem(), store.page_listens()), (None, None), "no file yet");
+        assert_eq!(store.page_listens(), None, "no file yet");
         let good = written(&store);
-        assert_eq!((store.problem(), store.untold_problem()), (None, None));
+        assert_eq!(store.untold_problem(), None);
         for _ in 0..2 {
             fs::write(&store.path, good.replace(r#""micOn": false"#, r#""micOn": "sk-secret""#)).unwrap();
             let told = store.untold_problem().unwrap();
-            assert!(told.contains("Private mode is on") && told.contains("settings-unreadable.json"), "{told}");
             assert!(told.contains("line ") && !told.contains("sk-secret"), "{told}");
-            assert_eq!((store.untold_problem(), store.problem()), (None, Some(told)));
+            assert_eq!(store.untold_problem(), None);
             store.save(&guarded()).unwrap();
             assert_eq!(store.untold_problem(), None);
         }
-        fs::remove_file(&store.path).unwrap();
-        fs::create_dir(&store.path).unwrap();
-        assert!(store.untold_problem().is_some(), "a file the system does not let it read");
     }
 
     #[test]
-    fn a_problem_found_before_the_page_listens_is_told_once_it_does_also_after_a_save() {
+    fn a_file_that_breaks_while_the_app_runs_changes_no_choice_and_the_words_say_so() {
+        let (_dir, store) = store();
+        let mine = Settings { private_mode: false, ..guarded() };
+        store.save(&mine).unwrap();
+        store.page_listens();
+        fs::write(&store.path, "{").unwrap();
+        assert_eq!(store.load(), mine, "the core, the bar and an open Settings window go on with the same choices");
+        let told = store.untold_problem().unwrap();
+        assert!(told.contains("goes on with the choices it had before") && !told.contains("Private mode"), "{told}");
+        store.save(&Settings { mode: OverlayMode::Dry, ..store.load() }).unwrap();
+        assert_eq!(restarted(&store).load(), Settings { mode: OverlayMode::Dry, ..mine });
+    }
+
+    #[test]
+    fn what_is_told_after_a_save_says_what_is_true_by_then() {
         let (_dir, store) = store();
         written(&store);
         fs::write(&store.path, "{").unwrap();
+        let store = restarted(&store);
+        assert_eq!(store.untold_problem(), None, "the bar's page does not listen yet");
+        store.save(&Settings { private_mode: false, ..store.load() }).unwrap();
         assert_eq!(store.untold_problem(), None);
-        store.save(&store.load()).unwrap();
-        assert_eq!(store.untold_problem(), None);
-        assert!(store.page_listens().is_some());
+        let told = store.page_listens().unwrap();
+        assert!(told.contains("your last change replaced it") && !told.contains("Private mode on"), "{told}");
         assert_eq!(store.page_listens(), None);
+    }
+
+    #[test]
+    fn a_file_put_right_before_the_page_listens_is_not_told_as_wrong() {
+        let (_dir, store) = store();
+        let good = written(&store);
+        fs::write(&store.path, "{").unwrap();
+        let store = restarted(&store);
+        assert_eq!(store.untold_problem(), None);
+        fs::write(&store.path, good).unwrap();
+        assert_eq!(store.page_listens(), None);
+        fs::write(&store.path, "{").unwrap();
+        assert!(store.untold_problem().is_some(), "and told when it goes wrong once more");
+    }
+
+    #[test]
+    fn a_damaged_file_a_save_can_replace_is_told_with_a_copy_that_is_already_there() {
+        let (_dir, store) = store();
+        written(&store);
+        fs::write(&store.path, "{").unwrap();
+        let store = restarted(&store);
+        let told = store.page_listens().unwrap();
+        assert!(told.contains("started with Private mode on") && told.contains("saving a change replaces it"), "{told}");
+        assert_eq!(fs::read_to_string(store.path.with_file_name(UNREADABLE_COPY)).unwrap(), "{");
+        store.save(&guarded()).unwrap();
+        assert_eq!(restarted(&store).load(), guarded());
+    }
+
+    #[cfg(unix)]
+    fn mode(path: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_a_save_cannot_replace_is_told_with_a_way_out_that_works() {
+        for (text, access) in [("good", 0o000), ("{", 0o444)] {
+            for way_out in ["access", "moved away"] {
+                let (_dir, store) = store();
+                let good = written(&store);
+                let text = if text == "good" { good.as_str() } else { text };
+                fs::write(&store.path, text).unwrap();
+                mode(&store.path, access);
+                let store = restarted(&store);
+                let told = store.page_listens().unwrap();
+                assert!(!told.contains("saving a change replaces it"), "{told}");
+                assert!(told.contains("Give your account access") && told.contains("move the file away"), "{told}");
+                assert!(told.contains("start openSkydive again"), "{told}");
+                assert_on_the_private_side(&store.load(), "until then");
+                assert!(store.save(&store.load()).is_err());
+
+                if way_out == "access" {
+                    mode(&store.path, 0o600);
+                } else {
+                    fs::rename(&store.path, store.path.with_extension("old")).unwrap();
+                    assert_on_the_private_side(&store.load(), "moved away, not started again");
+                }
+                let store = restarted(&store);
+                let readable = way_out == "moved away" || text != "{";
+                assert_eq!(store.page_listens().is_none(), readable);
+                store.save(&Settings { private_mode: false, ..store.load() }).unwrap();
+                assert_eq!(restarted(&store).load().shared_app(), None, "tasks start again");
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_damaged_file_that_cannot_be_copied_is_told_with_the_same_way_out() {
+        let (dir, store) = store();
+        written(&store);
+        fs::write(&store.path, "{").unwrap();
+        mode(&dir.path().join("nested"), 0o500);
+        let stuck = restarted(&store);
+        let told = stuck.page_listens().unwrap();
+        let refused = stuck.save(&guarded());
+        mode(&dir.path().join("nested"), 0o700);
+        assert!(told.contains("access to the file and its folder"), "{told}");
+        assert!(refused.is_err() && fs::read_to_string(&store.path).unwrap() == "{");
+        let again = restarted(&store);
+        assert!(again.page_listens().unwrap().contains("saving a change replaces it"));
+        again.save(&guarded()).unwrap();
+        assert_eq!(restarted(&store).load(), guarded());
+    }
+
+    #[test]
+    fn a_file_put_right_by_hand_is_not_saved_over_with_what_stood_in_for_it() {
+        let (_dir, store) = store();
+        let good = written(&store);
+        fs::write(&store.path, "{").unwrap();
+        let store = restarted(&store);
+        let shown_in_settings = store.load();
+        fs::write(&store.path, &good).unwrap();
+        let refused = store.save(&Settings { mode: OverlayMode::Dry, ..shown_in_settings }).unwrap_err();
+        assert!(refused.to_string().contains("can be read again"), "{refused}");
+        assert_eq!(fs::read_to_string(&store.path).unwrap(), good);
+        let (stood_in, stored) = store.read_again().unwrap();
+        assert_eq!((stood_in.shared_app(), &stored), (Some(""), &guarded()));
+        assert!(store.read_again().is_none());
+        store.save(&Settings { mode: OverlayMode::Dry, ..stored }).unwrap();
+        assert_eq!(store.load(), Settings { mode: OverlayMode::Dry, ..guarded() });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_in_a_folder_that_takes_no_new_file_is_still_saved() {
+        let (dir, store) = store();
+        written(&store);
+        mode(&dir.path().join("nested"), 0o500);
+        let shorter = Settings { shortcuts: BTreeMap::new(), private_app: None, ..Settings::default() };
+        let saved = store.save(&shorter).and_then(|()| store.mark_setup_seen());
+        mode(&dir.path().join("nested"), 0o700);
+        saved.unwrap();
+        assert_eq!(restarted(&store).load(), Settings { setup_seen: true, ..shorter });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_save_through_a_link_to_a_file_not_there_yet_makes_that_file() {
+        use std::os::unix::fs::symlink;
+        let (dir, store) = store();
+        written(&store);
+        fs::remove_file(&store.path).unwrap();
+        symlink("../second.json", &store.path).unwrap();
+        symlink(dir.path().join("real.json"), dir.path().join("second.json")).unwrap();
+        store.save(&guarded()).unwrap();
+        assert!(fs::symlink_metadata(&store.path).unwrap().is_symlink());
+        assert!(fs::symlink_metadata(dir.path().join("real.json")).unwrap().is_file());
+        assert_eq!(restarted(&store).load(), guarded());
+    }
+
+    #[test]
+    fn two_saves_at_once_do_not_write_into_each_other() {
+        let (dir, store) = store();
+        written(&store);
+        let long = "x".repeat(200_000);
+        std::thread::scope(|scope| {
+            for name in ["a", long.as_str()] {
+                let store = restarted(&store);
+                scope.spawn(move || {
+                    let mine = Settings { private_app: Some(name.into()), ..guarded() };
+                    for _ in 0..20 {
+                        store.save(&mine).unwrap();
+                    }
+                });
+            }
+        });
+        let kept = restarted(&store).load().private_app.unwrap();
+        assert!(kept == "a" || kept == long);
+        assert_eq!(fs::read_dir(dir.path().join("nested")).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn no_file_a_save_makes_is_ever_open_to_more_readers_than_the_settings() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let (dir, store) = store();
+        written(&store);
+        mode(&store.path, 0o600);
+        let folder = dir.path().join("nested");
+        let copy = folder.join(UNREADABLE_COPY);
+        let done = AtomicBool::new(false);
+        let open_to_others = |entry: io::Result<fs::DirEntry>| {
+            let found = entry.and_then(|entry| Ok((entry.file_name(), entry.metadata()?.permissions().mode() & 0o077)));
+            found.ok().filter(|(_, others)| *others != 0)
+        };
+        let seen = std::thread::scope(|scope| {
+            let watcher = scope.spawn(|| {
+                let mut seen = Vec::new();
+                while !done.load(Ordering::Relaxed) {
+                    seen.extend(fs::read_dir(&folder).unwrap().filter_map(open_to_others));
+                }
+                seen
+            });
+            for _ in 0..30 {
+                let _ = fs::remove_file(&copy);
+                fs::write(&store.path, "{").unwrap();
+                restarted(&store).save(&guarded()).unwrap();
+            }
+            done.store(true, Ordering::Relaxed);
+            watcher.join().unwrap()
+        });
+        assert!(seen.is_empty(), "{seen:?}");
     }
 
     #[test]
@@ -854,12 +1172,12 @@ mod tests {
         let (_dir, store) = store();
         written(&store);
         fs::write(&store.path, "{").unwrap();
-        let loaded = store.load();
+        let loaded = restarted(&store).load();
         assert!(!loaded.voice_approvals && !loaded.check_updates);
         assert_eq!(loaded.voice_source, Some(VoiceSource::Dictation));
     }
 
-    /// Runs again as a child that may write no byte to any file, which stands in for a full disk.
+    /// Runs again as a child whose files may only be so long, which stands in for a full disk.
     #[cfg(unix)]
     #[test]
     fn a_save_that_runs_out_of_room_leaves_the_settings_as_they_were() {
@@ -872,28 +1190,33 @@ mod tests {
             store.move_work_in_background();
             return;
         }
-        let (dir, store) = store();
-        written(&store);
         let before = r#"{"privateMode":true,"privateApp":"Mail","workInBackground":true}"#;
-        fs::write(&store.path, before).unwrap();
-        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
-        child.args(["--exact", "settings::tests::a_save_that_runs_out_of_room_leaves_the_settings_as_they_were"]);
-        child.env(FILE, &store.path);
-        // SAFETY: both calls are async-signal-safe and change only the child.
-        unsafe {
-            child.pre_exec(|| {
-                libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
-                let none = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
-                match libc::setrlimit(libc::RLIMIT_FSIZE, &none) {
-                    0 => Ok(()),
-                    _ => Err(io::Error::last_os_error()),
-                }
-            });
+        let a_little_room = before.len() as libc::rlim_t + 5;
+        for (room, folder) in [(0, 0o700), (a_little_room, 0o700), (a_little_room, 0o500)] {
+            let (dir, store) = store();
+            written(&store);
+            fs::write(&store.path, before).unwrap();
+            mode(&dir.path().join("nested"), folder);
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+            child.args(["--exact", "settings::tests::a_save_that_runs_out_of_room_leaves_the_settings_as_they_were"]);
+            child.env(FILE, &store.path);
+            // SAFETY: both calls are async-signal-safe and change only the child.
+            unsafe {
+                child.pre_exec(move || {
+                    libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
+                    let limit = libc::rlimit { rlim_cur: room, rlim_max: room };
+                    match libc::setrlimit(libc::RLIMIT_FSIZE, &limit) {
+                        0 => Ok(()),
+                        _ => Err(io::Error::last_os_error()),
+                    }
+                });
+            }
+            let ran = child.output().unwrap();
+            mode(&dir.path().join("nested"), 0o700);
+            assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stdout));
+            assert_eq!(fs::read_to_string(&store.path).unwrap(), before, "{room} {folder:o}");
+            assert_eq!(fs::read_dir(dir.path().join("nested")).unwrap().count(), 1, "no half-written file stays");
         }
-        let ran = child.output().unwrap();
-        assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stdout));
-        assert_eq!(fs::read_to_string(&store.path).unwrap(), before);
-        assert_eq!(fs::read_dir(dir.path().join("nested")).unwrap().count(), 1, "no half-written file stays");
     }
 
     #[cfg(unix)]

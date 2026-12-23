@@ -778,27 +778,38 @@ fn keep_settings(app: AppHandle, core: tauri::State<'_, Core>, settings: Setting
     let before = core.store.load();
     let settings = settings.with_voice_consent_since(&before);
     crate::brain::check(&before, &settings, cfg!(target_os = "linux"), &key_lookup(&login_env::lookup, &SystemVault))?;
-    core.store.save(&settings).map_err(|e| e.to_string())?;
+    if let Err(error) = core.store.save(&settings) {
+        // The file was put right by hand: the app goes on with what is in it.
+        if let Some((stood_in, stored)) = core.store.read_again() {
+            take_effect(&app, &core, &stood_in, &stored);
+        }
+        return Err(error.to_string());
+    }
+    take_effect(&app, &core, &before, &settings);
+    Ok(())
+}
+
+/// Puts what changed between two settings into effect, and tells the windows.
+fn take_effect(app: &AppHandle, core: &Core, before: &Settings, settings: &Settings) {
     if before.private_mode != settings.private_mode {
         core.agent.duplex.stop();
         // A running task keeps its bridge until it ends: that bridge is told now, and turns cloud voice off.
         let line = serde_json::json!({ "dir": "command", "type": "private_mode", "on": settings.private_mode });
         core.agent.tell_if_running(&line.to_string());
     }
-    if before.restarts_bridge(&settings) {
+    if before.restarts_bridge(settings) {
         core.agent.restart();
-        start_bridge(&app);
+        start_bridge(app);
     }
-    apply_look(&app, &before, &settings);
+    apply_look(app, before, settings);
     if before.mcp_enabled != settings.mcp_enabled {
-        set_remote(&app, settings.mcp_enabled);
+        set_remote(app, settings.mcp_enabled);
     }
-    nudge_update_check(&core, &before, &settings);
+    nudge_update_check(core, before, settings);
     if before.shortcuts != settings.shortcuts {
-        bind_shortcuts(&app, &settings);
+        bind_shortcuts(app, settings);
     }
-    let _ = app.emit("settings-changed", &settings);
-    Ok(())
+    let _ = app.emit("settings-changed", settings);
 }
 
 #[tauri::command]
@@ -1875,8 +1886,8 @@ fn check_setup_if_asked(context: &tauri::Context) {
     let home = std::env::var(crate::dev_home::VARIABLE).ok();
     let (config, _) = crate::dev_home::folders(home.as_deref(), platform.clone(), platform);
     let store = FileStore::new(config.join("settings.json"));
-    if let Some(problem) = store.problem() {
-        eprintln!("openSkydive --doctor: {problem}");
+    if let Some(place) = store.problem() {
+        eprintln!("openSkydive --doctor: settings.json could not be read in full ({place}). These checks may not use your model.");
     }
     let settings = store.load();
     let resources = tauri::utils::platform::resource_dir(context.package_info(), &tauri::Env::default());

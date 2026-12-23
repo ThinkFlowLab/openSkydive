@@ -8,11 +8,6 @@ pill and the panel show the app, for example "Sharing: Mail". With Private mode 
 does not start. The bar says to pick an app, and Settings opens at Privacy and safety. A task from another agent
 through MCP is turned down with the same reason.
 
-When `settings.json` cannot be read, for example after an edit by hand left out a brace, openSkydive starts with Private
-mode on and no app picked, asks before every step and writes no History. The bar says so. The values that can still be
-read are kept. Choose again in Settings → Privacy and safety; that save replaces the file and keeps a copy of it as
-`settings-unreadable.json` in the same folder.
-
 Before each step runs, openSkydive checks the step's Python code. The check passes a step only if every use of
 the desktop is `computer.app("Mail")`, with the name of the app you picked. It refuses:
 
@@ -31,6 +26,21 @@ steps that click or type never run, and they are shown as before. Steps from ano
 Windows on top of the shared app stay out of its screenshots. openJiuwen captures one window's own pixels:
 ScreenCaptureKit on macOS, Windows.Graphics.Capture or PrintWindow on Windows, XComposite on X11. This is from
 reading openJiuwen's source. It was not tested on each system.
+
+## When the settings file cannot be read
+
+An edit by hand that leaves out a brace, for example, makes `settings.json` unreadable. A copy of the file is kept as
+`settings-unreadable.json` in the same folder. The bar says so when openSkydive starts, or at your next change while it runs.
+
+- **When openSkydive starts**, Private mode is on with no app picked, and nothing is written to History. The values that
+  can still be read are kept. Where the switches for asking cannot be read, it asks before every step. Choose again in
+  Settings → Privacy and safety; that save replaces the file.
+- **While openSkydive runs**, it goes on with the choices it had before. The next change you save replaces the file.
+- **When openSkydive may not read or replace the file**, no change can be saved. Give your account access to the file and
+  its folder, or move the file away. Then start openSkydive again. Without a file it starts with the defaults.
+
+If you repair the file while openSkydive runs, the next change you make is not saved. The choices in the repaired file
+are used from then on, and you make the change once more.
 
 ## What Private mode does not guarantee
 
