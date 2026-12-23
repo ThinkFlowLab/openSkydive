@@ -234,7 +234,8 @@ async function startSettings(): Promise<void> {
   const platform = (await tauriShell.invoke("platform")) as Platform;
   const settings = (await tauriShell.invoke("get_settings")) as Settings;
   const speech = await speechSourceFor(platform, tauriShell, () => speechLocale(settings.language, navigator.language));
-  const view = await createSettingsView(root, tauriSettingsApi(platform), params.get("pane") ?? "models", speech.available, speech.reason, speech.onDevice);
+  const pane = params.get("pane");
+  const view = await createSettingsView(root, tauriSettingsApi(platform), pane === null ? "models" : pane, speech.available, speech.reason, speech.onDevice);
   listenJson<string>("show-pane", (pane) => void view.show(pane));
   listenJson<Settings>("settings-changed", (next) => view.update(next));
   await listenJson<boolean>("voice-busy", (on) => view.voiceBusy(on));
