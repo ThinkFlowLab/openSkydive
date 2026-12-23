@@ -16,10 +16,11 @@ from __future__ import annotations
 import functools
 import re
 import unicodedata
+from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
-from .voice_numbers import is_english_yes, joined_signs, quote_differs, to_compare
+from .voice_numbers import in_digits, is_english_yes, joined_signs, quote_differs, to_compare
 
 # What a sentence does: the actions ``LiveVoice`` carries out.
 PAUSE, EXIT, RESUME, STEER, REQUEST, QUEUE, ANSWER = "pause", "exit", "resume", "steer", "request", "queue", "answer"
@@ -182,6 +183,18 @@ def whole(evidence: str, transcript: str) -> bool:
     a sentence is no answer: "不可以" quoted as "可以", "先不要继续" as "继续"."""
     quoted = _same_script(to_compare(evidence))
     return bool(quoted) and quoted == _same_script(to_compare(transcript)) and not _asks(transcript)
+
+
+def more_said(here: str, cloud: str) -> bool:
+    """Whether this computer heard clearly more than the cloud wrote, with every number and sign written one way: two
+    syllables, or a number that the cloud does not have."""
+    if syllables(here) < syllables(cloud) + 2:
+        return False
+    ours, theirs = to_compare(in_digits(here)), to_compare(cloud)
+    if _same_script(ours) in _same_script(theirs):
+        return False
+    numbers = Counter(re.findall(r"\d+", ours)) - Counter(re.findall(r"\d+", theirs))
+    return bool(numbers) or syllables(ours) >= syllables(theirs) + 2
 
 
 def _near_part(heard: str, said: str) -> tuple[int, int]:

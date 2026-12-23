@@ -142,8 +142,17 @@ Every change to cloud voice is checked against this rule.
   the ear calls that sentence a stop, a pause or cancel_queued ("算了，不用了", the whole sentence quoted). One already sent
   to start begins paused. After a sentence the ear calls unclear, the request begins paused too and the bar says so: say
   "继续". After an ack, a question, talk in the room or a sentence with no call it starts.
+- **A sentence you are saying as one task ends or the next begins counts for the next one.** A queued request waits until
+  that sentence is decided; a request that has just begun takes no step until then. "停" or "等一下" in it holds that task,
+  and the bar says so; "那个不要了" drops what is queued. A task you had paused and that still ended by itself leaves the next one
+  paused too, unless your mouse or keyboard paused it. Anything else lets it go on. What is queued behind the held task stays.
 - **What you say while a finished guide is on screen:** a new request ends the guide and starts. A request that was queued
   while the guide was prepared stays queued until you are through the pointers, and later requests wait behind it.
+- **A number that was heard two ways is asked about.** This computer's recognizer and the cloud both hear a request or a
+  change. If they have another whole number in the same place ("SEND FIFTEEN", "Send $50"), nothing starts and the bar asks
+  for the whole sentence again. A number where the other text has a word ("four" for "for") counts as a word misheard. A
+  number that is a part of a time, a decimal, a fraction or a percentage is compared only in a sentence about a payment or
+  an account, where every number must agree.
 - **Anything else unclear takes one default.** A sentence the ear made no call for, one whose quoted words you did not
   say, a question, chat: a running task stays paused and the bar says so ("没听清，任务已暂停，请再说一遍"). Only the ear's
   ack ("嗯", "好的") or the ear's word of no speech lets it go on. A vague change ("点它", the ear's `needs_which`) is
@@ -289,7 +298,7 @@ answers without a gap can still confuse playback.
 7. **If a change did not get through**, the task stays paused, and the bar says **没听清，任务已暂停，请再说一遍**
    (in English: *Didn't catch that: paused. Repeat the instruction or press Resume.*). Saying "继续" or "continue"
    alone cannot restart it, and neither can a sentence begun while an earlier one was still undecided.
-   - Repeat the change. Once the agent accepts it, say "继续" or "continue".
+   - Repeat the change. Once the agent accepts it, say "继续" or "continue". The same goes for a request that was lost.
    - To go on with the current plan, press **Resume** (⌘P / Ctrl+P).
    - Say "不做了" (the task is paused, so this ends it), or press **Esc Esc**, to stop the task.
    A short "嗯" or a cough never pauses it. With Gemini, a sentence that gets no answer counts as a cough
