@@ -33,7 +33,7 @@ from .gate import (
 )
 from .element_labels import ElementLabels, result_text
 from .hands_off import OWN_SLACK, HandsOff
-from .kept_names import KeptNames
+from .kept_names import KeptNames, StoredStep
 from .task_outcome import TaskOutcome
 from .textedit_save import TextEditSave
 from .redact import Redactor
@@ -416,6 +416,7 @@ class Authorizer:
         self._missed = hands_only_taking_over and app_input_takes_over
         self.outcome: TaskOutcome | None = None
         self.save: TextEditSave | None = None
+        self.changes: list[str] = []  # taken from the person while the task runs
         # The user's own words for this task, as typed or said, without what the session puts around them: the
         # agent's first look (first_look.py) names the app from them. Set by the session; "" when there are none.
         self.asked_for = ""
@@ -488,9 +489,9 @@ class Authorizer:
                 case Decision.REFUSE:
                     return NOT_RUN[self._gate.mode]
             return None
-        if self.outcome and (why := self.outcome.refusal(code, self._labels.of(code), title)):
+        if self.outcome and (why := self._refused(self.outcome, title, code)):
             return why
-        if self.outcome and (question := self.outcome.question(title, self.save.path if self.save else "")):
+        if self.outcome and (question := self.outcome.question(title, self.save.sure_path if self.save else "")):
             always_ask, title = True, question
         if self.save and (why := self.save.refusal(code)):
             return why
@@ -559,7 +560,7 @@ class Authorizer:
         self._step = code if taking_over or continuing else None
         self._step_repeats = agreed
         self._drags |= drags_held(code) if taking_over else set()
-        self._kept.note(code)
+        self._kept.allow(StoredStep(code, self._labels.of(code), self.outcome))
         self._on_allowed(title, code)
         self._listing = _lists_apps(code)
         if repeat is not None:
@@ -604,6 +605,18 @@ class Authorizer:
     def keep_names_in(self, kept: KeptNames) -> None:
         """The driver's worker that runs this run's steps: its names outlive the run when its reset is not confirmed."""
         self._kept = kept
+
+    def _refused(self, outcome: TaskOutcome, title: str, code: str) -> str | None:
+        """What the check says of a step, and, when it may use stored input, of each step that stored some under other words."""
+        asking: list[str] = []
+        for step in self._kept.stored if self._kept.used_by(code) else []:
+            if step.check is not outcome:
+                if why := outcome.refusal(step.code, step.labels):
+                    return f"{why} For another control, name the control again in the same step."
+                asking += outcome.asking
+        why = outcome.refusal(code, self._labels.of(code), title)
+        outcome.asking = list(dict.fromkeys(asking + outcome.asking))
+        return why
 
     def counts_as_input(self, code: str) -> bool:
         """Whether this step may send input, by its own code or by a name that an earlier step left."""
