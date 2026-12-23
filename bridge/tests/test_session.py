@@ -2314,6 +2314,8 @@ async def test_the_run_is_given_the_user_s_own_words_apart_from_what_the_session
 
         async def run(on_event, authorize):
             seen.append(authorize.asked_for)
+            tree = 'Window 0, App: "计算器".\nTree: full\n4 text 12×7\n6 text 84'
+            on_event("tool_result", {"name": "computer_use", "result": {"content": [{"text": tree}]}})
             return "done"
 
         agent = Scripted(run)

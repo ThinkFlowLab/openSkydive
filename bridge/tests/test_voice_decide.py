@@ -18,6 +18,22 @@ def said(kind, words, **more):
 @pytest.mark.parametrize("evidence, transcript, ok", [
     ("批准粘贴", "批准粘贴。", True), ("可以", "嗯，可以", True), ("go ahead", "Yes, go ahead!", True),
     ("可以", "不可以吗", True),  # grounded is only "was it said": the ear judges the meaning
+    ("用计算器算一下13乘以8", "用计算器计算13乘以8", True),
+    ("算一下十三乘八", "计算13×8", True),
+    ("算一下13乘8", "计算13×9", False),
+    ("不要算一下13乘8", "计算13×8", False),
+    ("算一下13乘8", "不要计算13×8", False),
+    ("14乘以8", "先别计算14×8", False),
+    ("打开乘车码", "不要付款，只打开乘车码", True),
+    ("13乘8", "计算负十三乘八", False),
+    ("13乘8", "计算-13×8", False), ("13乘8", "计算1.3×8", False),
+    ("13乘8", "计算− 13×8", False), ("13乘8", "计算13×-8", False),
+    ("算一下13元", "计算13元", False),
+    ("计算十四乘以八", "请用计算器计算14×8。", True),
+    ("14 × 8", "计算14 乘 8", True),
+    ("14乘以8", "14×80", False), ("14乘8", "114×8", False),
+    ("14乘以8", "14除以8", False), ("乘车", "×车", False),
+    ("转账140元", "转账14元", False), ("账号0123", "账号123", False),
     ("可以", "粘贴", False), ("", "可以", False), ("可以", "", False)])
 def test_grounded_is_whether_the_quoted_words_were_said(evidence, transcript, ok):
     assert grounded(evidence, transcript) is ok

@@ -7,6 +7,7 @@ import re
 import sys
 
 from .element_labels import MAX_TEXT, result_text
+from .voice_numbers import han_digits, joined_signs
 
 _BOX = re.compile(r'\b(\d{1,8}) \[([ xX✓])\] checkbox ([^,|\n]{1,100})')
 _POPUP = re.compile(r'\bpop up button ([^,|\n]{1,100}), Value: ([^,|\n]{1,100})')
@@ -37,7 +38,7 @@ def _actions(label: str, saving: bool) -> set[str]:
     # A single button can both save and submit.
     parts = re.split(r'\s*(?:并且|并|和|及|&|/|\band\b)\s*', label.strip(), flags=re.I)
     return {name for name, pattern in _ACTIONS.items() if any(re.match(pattern, part, re.I) for part in parts)}
-_CALC = re.compile(r'(?<![.\d])(\d{1,10}|当前(?:显示的)?(?:数字|数值|结果))\s*(加|减|乘以|[+×*-])\s*(\d{1,10})(?![.\d])')
+_CALC = re.compile(r'(?<![.\d-])(\d{1,10}|当前(?:显示的)?(?:数字|数值|结果))\s*(加|减|乘以?|[+×*-])\s*(\d{1,10})(?![.\d])')
 _DIGIT = re.compile(r'\b(\d{1,8}) (?:button|按钮) ([0-9])(?=\s|,|$)')
 _OPERATOR = re.compile(r'\b(\d{1,8}) (?:button|按钮) (?:加|减|乘|[+×−-])(?=\s|,|$)')
 _EQUALS = re.compile(r'\b(\d{1,8}) (?:button|按钮) (?:等于|=|Equals)(?=\s|,|$)')
@@ -45,7 +46,7 @@ _DIGIT_TITLE = re.compile(r'(?:点击|按下|click|press)\s*(?:数字键?|digit|
 _DISPLAY = re.compile(r'^[+~]?[ \t]*\d+ text ([-+×*0-9,.\u00a0\u202f]+)[ \t]*$', re.M)
 # Only remove separators from complete thousands groups. A comma can be a decimal mark.
 _GROUP = re.compile(r'(?<![\d.,\u00a0\u202f])\d{1,3}([,\u00a0\u202f])\d{3}(?:\1\d{3})*(?![\d.,\u00a0\u202f])')
-_OP = {"加": "+", "减": "-", "乘以": "×", "*": "×"}
+_OP = {"加": "+", "减": "-", "乘以": "×", "乘": "×", "*": "×"}
 
 
 # Don't split quoted text (which can itself look like an instruction) or a number like 1,000.
@@ -123,7 +124,12 @@ class TaskOutcome:
         self.overwrite = False
         self.active = bool(self.restricted or self.save_requested or self.edits or self.checks
                            or "计算器" in request)
-        calculations = _CALC.findall(request) if "计算器" in request else []
+        calculations = []
+        if "计算器" in request:
+            # Keep decimals and signed operands out of the unsigned key hint. 点一下 means click.
+            expression = han_digits(request.replace("点一下", "点击"))
+            expression = re.sub(r"(?<=\d)点(?=\d)", ".", expression)
+            calculations = _CALC.findall(joined_signs(expression))
         self.calc = calculations[0] if len(calculations) == 1 else None
         self.digits: dict[str, str] = {}
         self.equals: set[str] = set()

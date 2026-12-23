@@ -382,6 +382,21 @@ async def test_mac_calculator_groups_of_three(separator):
     assert (await replay(req, result.replace("131", "132")))[0] == "failed"
 
 
+@pytest.mark.parametrize("expression", ["负十三乘八", "− 13×8", "十三点五乘八", "十三乘八点五"])
+def test_spoken_calculation_never_suggests_an_unsigned_integer_fragment(expression):
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    check = TaskOutcome(f"用计算器计算{expression}")
+    assert check.calc is None and not check.calculation_hint()
+
+
+@pytest.mark.parametrize("expression", ["十三乘以八", "13乘八", "十三×8", "13乘以8点击等于", "13乘以8点一下等号"])
+async def test_spoken_calculation_must_match_the_actual_display(expression):
+    request = f"用计算器计算{expression}，把结果留在屏幕上。"
+    assert (await replay(request, CALC + "4 text 12×8\n6 text 96"))[0] == "failed"
+    assert (await replay(request, CALC + "4 text 13×8\n6 text 104"))[0] == "done"
+
+
 async def test_mac_calculator_window_under_app_header():
     request = "请用计算器计算 12 × 8。"
     tree = 'App: "计算器".\nTree: full\nWindow 1: "计算器" (main, current); window=1\n'

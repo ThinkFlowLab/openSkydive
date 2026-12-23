@@ -172,15 +172,29 @@ def _spelled(match: re.Match) -> str:
     return " ".join(str(n) for n in [*said, total + group])
 
 
+def han_digits(text: str) -> str:
+    """Use the same Chinese digits for speech comparison and checking the displayed result."""
+    return _HAN_NUMBER.sub(lambda m: str(_whole(m[0].translate(_DIGITS))) if re.search("[十百千万]", m[0])
+                           else m[0].translate(_DIGITS), text)
+
+
+def joined_signs(text: str) -> str:
+    """Keep a spoken or spaced minus with its digits when checking an arithmetic expression."""
+    return re.sub(r"[负負−-]\s*(?=\d)", "-", text)
+
+
 def to_compare(text: str) -> str:
     """``text`` with its numbers in digits and its signs in words, for comparing only: one transcriber writes "1 to 30"
     or "5 + 3" where the voice model quotes "one to thirty" or "five plus three" (Windows test, 2026-12-22)."""
     text = unicodedata.normalize("NFKC", text).casefold()
+    # In a spoken calculation, the 一 in 算一下 is not an extra operand.
+    text = re.sub(rf"计?算一下(?=\s*{_NUMBER.pattern}\s*(?:乘以?|×|加|[+]|除以|÷)\s*{_NUMBER.pattern})", "计算", text)
     for sign, word in _SIGNS.items():
         text = text.replace(sign, word)
-    text = _HAN_NUMBER.sub(lambda m: str(_whole(m[0].translate(_DIGITS))) if re.search("[十百千万]", m[0])
-                           else m[0].translate(_DIGITS), text)
-    return _SPELLED.sub(_spelled, text)
+    text = han_digits(text)
+    text = _SPELLED.sub(_spelled, text)
+    # Match × only between operands. Leave the actual request and both numbers untouched.
+    return re.sub(r"(?<=[0-9])\s*乘以?\s*(?=[0-9])", _SIGNS["×"], text)
 
 
 def quote_differs(quote: str, transcript: str) -> bool:

@@ -19,7 +19,7 @@ import unicodedata
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
-from .voice_numbers import to_compare
+from .voice_numbers import joined_signs, quote_differs, to_compare
 
 # What a sentence does: the actions ``LiveVoice`` carries out.
 PAUSE, EXIT, RESUME, STEER, REQUEST, QUEUE, ANSWER = "pause", "exit", "resume", "steer", "request", "queue", "answer"
@@ -98,10 +98,18 @@ def _plain(text: str) -> str:
 def grounded(evidence: str, transcript: str) -> bool:
     """Whether the words the ear says it rests on were said: in the transcript, ignoring case, spaces and
     punctuation, and whether a number is spelled out. Nothing to rest on is not grounded."""
-    quoted = _plain(to_compare(evidence))
+    spoken = to_compare(transcript)
+    # Match alternate spellings of arithmetic without losing a negation, sign or decimal point.
+    quote = to_compare(evidence)
+    if re.search(r"\d\s*(?:times|plus|divided by|加|除以)\s*-?\d", joined_signs(spoken)):
+        if quote_differs(joined_signs(quote), joined_signs(spoken)):
+            return False
+        if re.search(r"[不别別勿]|禁止|取消|停止", transcript):
+            return whole(evidence, transcript)
+    quoted = _plain(quote)
     # A quote that begins or ends in a number has all of it: "200" is not in "2000".
     whole_numbers = rf"{r'(?<!\d)' if quoted[:1].isdigit() else ''}{re.escape(quoted)}{r'(?!\d)' if quoted[-1:].isdigit() else ''}"
-    return bool(quoted) and re.search(whole_numbers, _plain(to_compare(transcript))) is not None
+    return bool(quoted) and re.search(whole_numbers, _plain(spoken)) is not None
 
 
 @functools.cache
