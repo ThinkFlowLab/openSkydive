@@ -7,7 +7,7 @@ import socket
 from collections import deque
 from dataclasses import dataclass, field
 
-from .live_port import ANSWER, INTENT, KINDS, PAUSE, RESUME, START_TASK, STEER, STOP, LiveEvent
+from .live_port import ANSWER, DROPPED, INTENT, KINDS, PAUSE, RESUME, START_TASK, STEER, STOP, LiveEvent
 
 MODEL = "qwen3.8-omni-flash-realtime"
 # Before a sentence, when the running task moved on: what this computer knows of its progress. The step titles are the
@@ -87,6 +87,7 @@ class Reply:
     transcript: str | None = None
     audio_started: bool = False
     waiting_steer: LiveEvent | None = None
+    small_talk: bool = False  # the model said that it asks for nothing
     call_ids: set[str] = field(default_factory=set)
 
 
@@ -321,7 +322,7 @@ class QwenLive(TaskRules):
             target = next((p for p in self.pending if item and p.item == item), None)
             if target and target.transcript is None:
                 target.transcript = event["transcript"]
-                if target is turn:
+                if target is turn and not turn.interrupted:
                     await self._say_heard(target)
                     await self._finish_steer(turn)
         elif kind == "response.created":
@@ -342,15 +343,19 @@ class QwenLive(TaskRules):
                 await self.emit(LiveEvent("usage", usd=price(usage, self.env["DASHSCOPE_REGION"]),
                                           tokens={k: usage[k] for k in ("input_tokens", "output_tokens")}))
             if self.emit:
-                await self.emit(LiveEvent("turn_done"))
+                dropped = turn.interrupted and not turn.small_talk
+                await self.emit(LiveEvent("turn_done", reason=DROPPED, text=turn.transcript or "") if dropped
+                                else LiveEvent("turn_done"))
             if self.emit and self.pending:
                 following = self.pending[0]
-                if following.transcript is not None:
+                if not following.interrupted and following.transcript is not None:
                     await self._say_heard(following)
             if self.emit and turn.continue_after and self.waits_for_more:
                 await self._continue()
-        elif (turn.response and event.get("response_id") == turn.response
-              and (not turn.interrupted or kind == "response.function_call_arguments.done")):
+        elif kind == "response.function_call_arguments.done" and turn.interrupted:
+            # Searched, not parsed: the arguments of a cancelled reply may be cut off.
+            turn.small_talk = re.search(r'"kind"\s*:\s*"(ack|chat)"', event["arguments"]) is not None
+        elif turn.response and event.get("response_id") == turn.response and not turn.interrupted:
             if kind == "response.audio.delta":
                 turn.audio_started = True
                 await self.emit(LiveEvent("audio", data=base64.b64decode(event["delta"], validate=True)))
@@ -373,8 +378,8 @@ class QwenLive(TaskRules):
 
     async def _finish_steer(self, turn):
         call, turn.waiting_steer = turn.waiting_steer, None
-        # Spoken over or not: LiveVoice decides what of it still counts, a request or a change but no resume (``_call``).
-        if call is not None and self.emit:
+        # A pause or stop still goes when the reply was cut: it can only hold the task (``live_voice._model_control``).
+        if call is not None and (not turn.interrupted or call.name in (PAUSE, STOP)) and self.emit:
             await self.emit(call)
 
     def interrupt_playback(self):
@@ -382,7 +387,7 @@ class QwenLive(TaskRules):
         turn = self.pending[-1] if self.pending else None
         if turn is None or not turn.audio_started or turn.interrupted:
             return
-        turn.interrupted = True  # suppress late audio immediately, keep response.done for usage
+        turn.interrupted = True  # suppress late audio and calls immediately, keep response.done for usage
         self._cancelling = asyncio.create_task(self._cancel_playback(turn))
 
     async def _cancel_playback(self, turn):

@@ -1,11 +1,12 @@
-"""Qwen: a request or change that the user has spoken over is still their words, as with the other voices; going on after a
-pause is not. The real adapter and session on a fake socket: no model, sound or network."""
+"""Qwen: a sentence that the user has spoken over gets no reply. The bar names it, and the next sentence goes on as any
+other. The real adapter and session on a fake socket: no model, sound or network."""
 
 import json
 
 import pytest
 
 from openskydive_bridge.arbiter import voice_pause
+from openskydive_bridge.live_voice import SAY_AGAIN, SAY_AGAIN_ZH
 
 from .test_live_qwen import Offline
 from .test_live_voice import SLOW, App, Steerable
@@ -38,64 +39,106 @@ class Speaker:
         await self.ear.receive({"type": "response.done", "response": {"id": item}})
 
 
-async def two_sentences(user, first, second, kind, early):
-    """``early``: what the server sent for the first sentence before the user spoke again."""
+async def two_sentences(user, first, second, kind, before=(), sent=("words", "call")):
+    """What the server sends for the first sentence, and which of it (``before``) comes before the user speaks again."""
     await user.says("a")
     await user.begins("a")
     steps = {"words": lambda: user.writes("a", first), "call": lambda: user.calls("a", kind, first)}
-    for name in early:
+    for name in before:
         await steps[name]()
     await user.says("b")
-    for name in [name for name in steps if name not in early]:
+    for name in [name for name in sent if name not in before]:
         await steps[name]()
     await user.ends("a")
     await user.begins("b")
     await user.writes("b", second)
-    await user.calls("b", kind, second)
+    await user.calls("b", "change" if user.app.session._running() else "request", second)
     await user.ends("b")
 
 
-ORDERS = [(), ("words",), ("call",)]
-
-
-@pytest.mark.parametrize("early", ORDERS)
-async def test_a_request_spoken_over_starts_and_the_next_one_waits(early):
+async def talking(running=False, paused=False):
     user = Speaker()
     await user.app.voice_on(voice_provider="qwen")
-    await two_sentences(user, "打开备忘录", "打开计算器", "request", early)
+    if running:
+        await user.app.start()
+    if paused:
+        user.app.session._arbiter.signal(voice_pause(), running=True)
+    return user
+
+
+def alerts(user):
+    return [event.fields["text"] for event in user.app.of("voice_alert")]
+
+
+CASES = [((), ("words", "call")), (("words",), ("words", "call")), (("call",), ("words", "call")), ((), ("words",))]
+
+
+@pytest.mark.parametrize("before, sent", CASES)
+@pytest.mark.parametrize("first, second, note", [("打开备忘录", "打开计算器", SAY_AGAIN_ZH), ("open notes", "open the calculator", SAY_AGAIN)])
+async def test_a_request_spoken_over_is_named_and_the_next_one_starts(first, second, note, before, sent):
+    user = await talking()
+    await two_sentences(user, first, second, "request", before, sent)
+    assert [event.fields["text"] for event in user.app.of("voice_request")] == [second]
+    assert alerts(user) == [f"{note}: “{first}”"]
+    await user.app.session.close()
+
+
+@pytest.mark.parametrize("before, sent", CASES)
+async def test_a_change_spoken_over_is_named_and_the_task_waits_after_the_next_one(before, sent):
+    user = await talking(running=True)
+    await two_sentences(user, "改成蓝色", "再放大一点", "change", before, sent)
+    assert user.app.session._agent.steered == ["再放大一点"] and user.app.session._arbiter.paused
+    assert f"{SAY_AGAIN_ZH}: “改成蓝色”" in alerts(user)
+    await user.app.session.close()
+
+
+async def test_a_change_spoken_over_in_a_pause_is_named_once():
+    user = await talking(running=True, paused=True)
+    await two_sentences(user, "改成蓝色", "再放大一点", "change")
+    assert [text for text in alerts(user) if "改成蓝色" in text] == [f"{SAY_AGAIN_ZH}: “改成蓝色”"]
+    await user.app.session.close()
+
+
+@pytest.mark.parametrize("kind", ["ack", "chat"])
+async def test_small_talk_spoken_over_is_not_named(kind):
+    user = await talking()
+    await two_sentences(user, "今天天气真好", "打开计算器", kind)
+    assert alerts(user) == []
+    await user.app.session.close()
+
+
+async def test_a_request_that_was_taken_before_the_user_went_on_is_not_named():
+    user = await talking()
+    await two_sentences(user, "打开备忘录", "打开计算器", "request", before=("words", "call"))
     assert [event.fields["text"] for event in user.app.of("voice_request")] == ["打开备忘录"]
-    assert user.app.live._queued == ["打开计算器"]
-    results = [sent["item"]["call_id"] for sent in user.ear.ws.sent if sent["type"] == "conversation.item.create"
-               and sent["item"]["type"] == "function_call_output"]
-    assert results == ["a", "b"]  # every call gets its result
+    assert not any("打开备忘录" in text for text in alerts(user))
     await user.app.session.close()
 
 
-@pytest.mark.parametrize("early", ORDERS)
-async def test_both_changes_reach_the_running_task_and_it_goes_on(early):
-    user = Speaker()
-    await user.app.voice_on(voice_provider="qwen")
-    await user.app.start()
-    await two_sentences(user, "改成蓝色", "再放大一点", "change", early)
-    assert user.app.session._agent.steered == ["改成蓝色", "再放大一点"]
-    assert not user.app.session._arbiter.paused
+async def test_a_sound_that_nobody_wrote_down_is_not_told():
+    user = await talking()
+    await two_sentences(user, "", "打开计算器", "request", sent=("words",))
+    assert alerts(user) == []
     await user.app.session.close()
 
 
-@pytest.mark.parametrize("early", ORDERS)
-async def test_a_continue_spoken_over_still_does_not_go_on(early):
-    user = Speaker()
-    await user.app.voice_on(voice_provider="qwen")
-    await user.app.start()
-    user.app.session._arbiter.signal(voice_pause(), running=True)
+async def test_words_that_only_this_computer_heard_are_named():
+    user = await talking()
+    await user.says("a")
+    user.app.live._pending[0].local_words = "打开备忘录"
+    await user.begins("a")
+    await user.says("b")
+    await user.ends("a")
+    assert alerts(user) == [f"{SAY_AGAIN_ZH}: “打开备忘录”"]
+    await user.app.session.close()
+
+
+async def test_a_reply_that_nobody_spoke_over_tells_nothing_new():
+    user = await talking()
     await user.says("a")
     await user.begins("a")
-    if "words" in early:
-        await user.writes("a", "继续")
-    await user.says("b")
-    if "words" not in early:
-        await user.writes("a", "继续")
-    await user.calls("a", "resume", "继续")
+    await user.writes("a", "打开备忘录")
+    await user.calls("a", "request", "打开备忘录")
     await user.ends("a")
-    assert user.app.session._arbiter.paused
+    assert alerts(user) == [] and len(user.app.of("voice_request")) == 1
     await user.app.session.close()

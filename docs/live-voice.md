@@ -415,8 +415,8 @@ desktop agent still uses its own model and sharing settings.
   turn the local activity detector marked as you speaking; calls in replies to frames, notes or tool
   results are dropped and logged (`live_intent_dropped`). A sentence gets one call: a call after the first one's
   tool result is the model answering itself, and is dropped. Replies are matched to sentences in order: a reply to a
-  sentence you have since spoken over may still stop, pause, change or start a task in your words, never resume or
-  answer, and its late end or transcript never closes or joins the next sentence. A reply that has not come 8 s after the model has the whole sentence
+  sentence you have since spoken over may still stop or pause, never steer, resume or start, and its late end or
+  transcript never closes or joins the next sentence. A reply that has not come 8 s after the model has the whole sentence
   closes the connection, so the order cannot slip; the next sentence opens a new one. On a slow line a long sentence
   can reach the model seconds after you stop: until the model says it has all of it, the wait goes on while more of
   it arrives or is still being sent from here, 30 s at most, and the bar says "Slow network" once speech is 2 s
@@ -444,7 +444,8 @@ desktop agent still uses its own model and sharing settings.
   begun within 1.5 s of the one whose request just started a task goes to that task as the whole sentence; with
   another task running a request is queued; with none it starts. A late transcript belongs to the sentence the model
   heard, never to one still held on this machine. What cannot be passed on is shown on the bar for a few seconds
-  ("say it again"). "确定", "删除吧", "删吧" answer a question yes.
+  ("say it again"). With Qwen, a sentence that you spoke over before its reply was complete is lost: the bar names it. "确定",
+  "删除吧", "删吧" answer a question yes.
 - **The run log says why an intent was not done** (`live_intent` field `why`: no_words, not_grounded, not_taken,
   no_task, no_question, question_changed, stopped_after, ...). Never the words. For `numbers_conflict`, `numbers` says
   which check failed (`hearings` or `quote`), `why` (count, digits, sign, operation, kind), `at` which number and how

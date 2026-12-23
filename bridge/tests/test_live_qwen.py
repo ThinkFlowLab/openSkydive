@@ -90,8 +90,7 @@ async def test_spoken_over_reply_cannot_control_next_turn():
     await q.receive(dict(type="conversation.item.input_audio_transcription.completed", item_id="old", transcript="resume"))
     await q.receive(dict(type="response.created", response=dict(id="current")))
     await q.receive(dict(type="response.audio.delta", response_id="previous", delta="AAAA"))
-    # Its audio is dropped. Its call goes on before its own end, and LiveVoice refuses a resume that was spoken over.
-    assert [e.kind for e in sink.events if e.kind != "progress"] == ["call", "usage", "turn_done"]
+    assert [e.kind for e in sink.events if e.kind != "progress"] == ["usage", "turn_done"]
 
 
 async def test_done_before_transcript_does_not_attach_old_speech_to_new_turn():
@@ -547,15 +546,13 @@ async def test_early_change_still_needs_words_and_a_current_task(case):
         await q.receive(done)
         if case == "different":  # the transcript is what goes on, whatever the model wrote (2026-12-21)
             assert [e.fields["text"] for e in app.of("voice_steer")] == ["换成别的文件"]
-        elif case == "interrupted":  # still the user's words, once they are there (#282)
-            assert [e.fields["text"] for e in app.of("voice_steer")] == [change]
         else:
             assert not agent.steered and not app.of("voice_steer")
     finally:
         await app.session.close()
 
 
-async def test_each_sentence_s_words_come_in_order_also_when_it_was_spoken_over():
+async def test_another_interruption_discards_the_buffered_correction():
     q, sink = backend()
     for item in ("first", "second", "third"):
         await q.speech_start()
@@ -570,7 +567,7 @@ async def test_each_sentence_s_words_come_in_order_also_when_it_was_spoken_over(
     await q.receive(dict(type="response.done", response=dict(id="first")))
     await q.receive(dict(type="response.created", response=dict(id="second")))
     await q.receive(dict(type="response.done", response=dict(id="second")))
-    assert [event.text for event in sink.events if event.kind == "heard"] == ["second", "third"]
+    assert [event.text for event in sink.events if event.kind == "heard"] == ["third"]
 
 
 async def test_old_transcript_during_local_command_detection_cannot_join_new_turn():

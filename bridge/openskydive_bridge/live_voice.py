@@ -91,7 +91,7 @@ from pathlib import Path
 from typing import Awaitable, Callable
 
 from . import open_first
-from .live_port import (ANSWER, INSTRUCTIONS, INSTRUCTIONS_WITH_ANSWERS, INTENT, INTENT_TOOL, INTENTS, ONE_HEARING, PAUSE, RESUME,
+from .live_port import (ANSWER, INSTRUCTIONS, INSTRUCTIONS_WITH_ANSWERS, INTENT, INTENT_TOOL, INTENTS, DROPPED, ONE_HEARING, PAUSE, RESUME,
                         START_TASK, STEER, STOP, TAKES_TEXT, LiveBackend, LiveEvent, SetupRefused,
                         as_legacy)
 from .local_words import Spotter
@@ -2158,6 +2158,7 @@ class LiveVoice:
                 else:
                     self._mark("live_reply_spoken_over", turn=answered.n, **_lengths(answered))
                     await self._drop_early(answered)
+                    self._tell_dropped(answered, event)
                     self._keep_spoken_over(answered)
             case "usage":
                 await self._usage(event)
@@ -2866,7 +2867,7 @@ class LiveVoice:
             return
         turn.cut_off = True
         if self._hands.running() and not (self._voice_can_resume() or turn.asked or turn.loss_told):
-            self._tell_cut_off(turn)
+            self._tell_cut_off(turn, turn.local_words.strip())
         self._lost_at_question(turn)
         self._keep_spoken_over(turn)
 
@@ -2874,9 +2875,13 @@ class LiveVoice:
         ended = turn.spoken and not (turn.sending or turn.handed) and turn not in self._pending
         return self.on and ended and turn.task_epoch == self._task_epoch
 
-    def _tell_cut_off(self, turn: "_Turn") -> None:
+    def _tell_dropped(self, turn: "_Turn", end: LiveEvent) -> None:
+        words = end.text.strip() or turn.local_words.strip()
+        if end.reason == DROPPED and words and not (turn.called or turn.faint or self._handled(turn) or self._echo(turn)):
+            self._tell_cut_off(turn, words)
+
+    def _tell_cut_off(self, turn: "_Turn", words: str) -> None:
         turn.loss_told = True
-        words = turn.local_words.strip()
         note = SAY_AGAIN_ZH if _SYLLABLE.search(words) or not words else SAY_AGAIN
         self._alert(f"{note}: \u201c{words}\u201d" if words else note)
 
@@ -2889,7 +2894,7 @@ class LiveVoice:
         lost = self._lost_at[1] if self._lost_at[0] == asked[0] else []
         self._lost_at = asked[0], self._with_lost(lost, turn)
         if not turn.loss_told:
-            self._tell_cut_off(turn)
+            self._tell_cut_off(turn, turn.local_words.strip())
 
     def _with_lost(self, lost: "list[_Turn]", turn: "_Turn") -> "list[_Turn]":
         """Every longer sentence is kept until it is settled. A word or two is kept only while there is none."""
