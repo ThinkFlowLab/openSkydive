@@ -10,6 +10,7 @@ from collections.abc import Iterator
 from typing import NamedTuple
 
 from .element_labels import MAX_TEXT, result_text, without_element_reads
+from .gate import input_taken
 from .plan_steps import caption_fields
 from .quoted_text import closed_quotes
 from .voice_numbers import han_digits, joined_signs
@@ -114,6 +115,11 @@ def _without_entered_text(request: str) -> str:
     for verb, quote in closed_quotes(_ENTERS, _QUOTE, request, 0):
         kept, at = kept + request[at:verb.end(1)], quote.end()
     return kept + request[at:]
+
+
+def _presses(tree: ast.AST) -> bool:
+    """Whether the code takes a method that presses, called or only stored: the step that uses a stored one names no button."""
+    return any(isinstance(node, ast.Name) or node.attr in ("click", "perform_action", "press_key") for node in input_taken(tree))
 
 
 def _breaks(request: str) -> Iterator[re.Match[str]]:
@@ -442,7 +448,7 @@ class TaskOutcome:
         if len(code) > 16000 or not (self.restricted or self.save_requested or self.boxes
                                      or self.digits or self.equals or self.operators or self.captions):
             return None
-        if not re.search(r'\.(?:click|perform_action|press_key|type_text)\s*\(', code):
+        if not re.search(r'\.(?:click|perform_action|press_key|type_text)\b|\bgetattr\b', code):
             return None
         try:
             tree = ast.parse(code)
@@ -465,7 +471,7 @@ class TaskOutcome:
                             f"into the adjacent text field (element {self.captions[number]}).")
         if reason := self._wrong_digit(calls, title):
             return reason
-        if calls and (self.restricted or self.save_requested):
+        if (self.restricted or self.save_requested) and _presses(tree):
             actions = {action for _, name in _BUTTON.findall(labels) for action in _actions(name, self.save_requested)}
             for node in ast.walk(tree):
                 if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
