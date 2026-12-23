@@ -447,9 +447,11 @@ desktop agent still uses its own model and sharing settings.
   as words the app did not say, by both the ear and the spotter, is taken as speech; the ear's other checks (a whole
   sentence for a yes, the words it quotes) still apply. An answer to "which one?" also needs more than one syllable.
 - **Faint speech grants nothing** (#294). If the whole sentence is very faint at the microphone, it cannot allow a
-  step, go on, start or change a task; a no, a pause and a stop still work. Voice does not identify speakers: a
-  louder bystander can still be heard. Turn off voice approvals in shared spaces to require a click. A late reply to
-  a sentence you spoke over, or a transcript cut off by a timeout, cannot allow a step either.
+  step, go on, start or change a task; a no, a pause and a stop still work. For a request or a change, the bar says
+  that it was too quiet, and the run log has the sentence's loudest level (`level_db`; it must reach -34 dBFS). Voice
+  does not identify speakers: a louder bystander can still be heard, and on Windows gain control also raises quiet
+  speech nearby. Turn off voice approvals in shared spaces to require a click. A late reply to a sentence you spoke
+  over, or a transcript cut off by a timeout, cannot allow a step either.
 - **Words never meet silence.** With no task running, a sentence the voice model made no call for, or could not
   place, and did not answer aloud, gets "没听清，请再说一遍" (*Didn't catch that request: say it again*) on the bar.
 - **Qwen acts first and says no confirmation.** For anything that operates the computer it calls start_task, steer,
@@ -482,9 +484,10 @@ the next one starts from a summary kept on this machine. Measured on 2026-12-18:
 ## Known limits
 
 - **Windows echo cancellation is checked on real laptops only by people.** The microphone goes through the system's
-  Voice Capture DSP (system mode, single-channel echo cancellation), with the default communications speaker as its
-  reference; replies play there through WASAPI. CI and the test VM have no audio hardware: they compile it and run it
-  with `OPENSKYDIVE_VOICE_WAV` (a recording in place of the microphone, development only).
+  Voice Capture DSP (system mode, single-channel echo cancellation, automatic gain control), with the
+  default communications speaker as its reference; replies play there through WASAPI. CI and the test VM have no
+  audio hardware: they compile it and run it with `OPENSKYDIVE_VOICE_WAV` (a recording in place
+  of the microphone, development only).
 
 - **Short commands by the cloud model are misheard.** On 2026-12-18 a synthetic "停一下" was heard as "轻一点" 3 times
   in 4. With the local model, short commands no longer go to it; the local recognizer misses some single words too

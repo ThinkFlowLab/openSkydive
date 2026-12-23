@@ -103,7 +103,7 @@ pub fn needs_move(last: Option<Placement>, next: Placement) -> bool {
 }
 
 /// Where a person dragged the bar or the mascot: its horizontal centre and its top edge, in logical pixels.
-/// The centre, so the pill and the wider panel stay on the same point.
+/// The centre, so the pill and the panel, of different widths, stay on the same point.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Spot {

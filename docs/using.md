@@ -78,6 +78,8 @@ On Windows, Ctrl+Shift+Space opens the panel too, until you set your own key. Us
 Each button in the overlay shows its shortcut. The pill shows only the open key and Esc Esc, because the other keys
 work only while the panel has the keyboard.
 
+While the agent thinks or works without Cloud voice, the pill says **Not listening**. Expand it to type a change.
+
 Change any of them in Settings → Shortcuts: click a shortcut and press the new keys. Esc Esc is fixed. Settings →
 Shortcuts → *Show shortcuts on buttons* hides the key caps.
 

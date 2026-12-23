@@ -556,6 +556,8 @@ export function taskModelLabel(state: Pick<OverlayState, "taskModel">): { text: 
 // ---- cloud voice -------------------------------------------------------------------------------
 
 export const CLOUD_ON = "Cloud voice on";
+const NOT_LISTENING = "Not listening";
+const NOT_LISTENING_WHY = "Voice is not listening while this task runs. Expand the bar to type a change.";
 
 /** What voice could not pass on, first on the open panel's line; the pill has it as its title. */
 const lostWords = (state: OverlayState): string => state.voiceAlert && `${state.voiceAlert}. `;
@@ -604,6 +606,18 @@ function updateBadge(badge: HTMLElement, { liveVoice, phase }: OverlayState, sho
   setShown(badge, phase !== "stopped" && (liveVoice.on || liveVoice.opening === "gpt-live"));
 }
 
+/** Where the pill has room for it: never beside a pause reason, a question or the click-through notice. */
+const saysNotListening = (state: OverlayState): boolean =>
+  (state.phase === "thinking" || state.phase === "working") && state.hands === null && state.handsNotice === "" && !voiceActive(state);
+
+function updatePillBadge(badge: HTMLElement, state: OverlayState): void {
+  if (!saysNotListening(state)) return updateBadge(badge, state, true);
+  setAttr(badge, "title", NOT_LISTENING_WHY);
+  setAttr(badge, "data-voice", "off");
+  setText(badge, NOT_LISTENING);
+  setShown(badge, true);
+}
+
 // ---- the pill ---------------------------------------------------------------------------------
 
 // The reasons of the bridge's own voice holds, word for word (arbiter.py).
@@ -620,6 +634,14 @@ const wordsSaid = ({ liveVoice: { activity } }: OverlayState): string => (activi
 /** A line about the work gives way to the words being said: a task may start on a sentence's first words. */
 const orWordsSaid = (state: OverlayState, title: string): string =>
   wordsSaid(state) === "" ? title : `“${newestWords(wordsSaid(state))}”`;
+
+/** What the agent was last asked, on one line: the newest change, unless it was given back, else the request. */
+function lastAsked({ request, steering, instructions }: OverlayState): string {
+  const change = steering?.state === "not_taken" ? instructions.at(-1) : steering;
+  return inSentenceCase(change?.text ?? request).replace(/\s+/g, " ").trim();
+}
+
+const thinkingLine = (state: OverlayState): string => ["Thinking", lastAsked(state)].filter(Boolean).join(": ");
 
 /** Why the task is paused. A hold by voice shows the words being heard, and then how to go on. */
 function pausedLine(state: OverlayState): string {
@@ -669,7 +691,7 @@ function phaseLine(state: OverlayState): PillLine {
     case "idle":
     case "prompt":
     case "thinking":
-      return { title: orWordsSaid(state, "Thinking"), meta: "", tag: "", buttons: [EXPAND, STOP] };
+      return { title: orWordsSaid(state, thinkingLine(state)), meta: "", tag: "", buttons: [EXPAND, STOP] };
     case "working":
       return {
         title: orWordsSaid(state, state.step?.title ?? "Working"),
@@ -680,7 +702,7 @@ function phaseLine(state: OverlayState): PillLine {
     case "guiding":
       return { title: state.guide?.title ?? "", meta: guideMeta(state), tag: "", buttons: [guideButton(state), STOP] };
     case "paused":
-      return { title: pausedLine(state), meta: "", tag: "", buttons: state.resumable ? [RESUME, STOP] : [EXPAND, STOP] };
+      return { title: pausedLine(state), meta: "", tag: "", buttons: state.resumable ? [EXPAND, RESUME, STOP] : [EXPAND, STOP] };
     case "confirm":
       // A question with a picture is answered in the panel only: the pill can show neither it nor its allow.
       if (asksWithPicture(state)) return { title: OPEN_TO_REVIEW, meta: "", tag: "", buttons: [EXPAND, SKIP] };
@@ -744,7 +766,7 @@ class Pill {
   /** The pill never has the keyboard, so it shows only the keys that work from any app. */
   update(state: OverlayState, labels: KeyLabels): void {
     const line = withSharing(pillLine(state), state);
-    updateBadge(this.cloud, state, true);
+    updatePillBadge(this.cloud, state);
     // Words change several times a second: a screen reader hears the badge, not every word back.
     setAttr(this.node, "aria-live", wordsSaid(state) === "" ? null : "off");
     setAttr(this.dot, "data-tone", TONES[state.phase]);
