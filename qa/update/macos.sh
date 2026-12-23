@@ -48,10 +48,10 @@ permissions() { # <on|off> <when>
 
 mkdir "$work/image"
 for name in kept other; do
-  "$ROOT/scripts/throwaway-mac-certificate.sh" "$work/$name.p12"
+  "$ROOT/scripts/throwaway-mac-certificate.sh" "$work/$name.p12" >"$work/$name.sha1"
 done
 sign() { # <certificate> <dmg> <signed folder>
-  MAC_CERT_P12="$(base64 -i "$work/$1.p12")" "$ROOT/scripts/sign-mac-release.sh" "$2" "$work/$3" >/dev/null
+  MAC_CERT_P12="$(base64 -i "$work/$1.p12")" MAC_CERT_SHA1="$(cat "$work/$1.sha1")" "$ROOT/scripts/sign-mac-release.sh" "$2" "$work/$3" >/dev/null
 }
 sign kept "$1" old
 sign kept "$2" new
@@ -61,12 +61,15 @@ echo "== The last release, with both permissions turned on"
 install_app "$work/old"
 grant
 permissions on "before the update"
+released="$(requirement "$INSTALLED")"
 echo "== The new build, signed with another certificate"
 install_app "$work/changed"
 permissions off "after an update with another certificate"
 echo "== The new build, signed with the same certificate"
 install_app "$work/new"
 permissions on "after the update"
+# The microphone, speech recognition and saved keys go by the app's own identity.
+[ "$(requirement "$INSTALLED")" = "$released" ] || fail "the new app is another app to macOS than the released one"
 
 echo "== A key the last release saved"
 items="$work/items.keychain-db"

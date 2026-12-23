@@ -86,10 +86,17 @@ update check still get the previous release, because both read the latest publis
 of the release job for the same tag stops until the earlier draft is deleted. The released Linux package needs
 a system python3 3.11 to 3.14; the build machine, Ubuntu 22.04, has python3 3.10, which it does not need.
 
-Each of these builds is also installed over the last release (`qa/update/`), on all three systems. The jobs fail when a
-file of the old version is still in use, when the app does not start, when a Mac loses the permissions or a saved key,
-or when Windows loses a saved key. The Mac test signs both versions with a certificate made for the test. These jobs do
-not see the warnings of Gatekeeper, SmartScreen or Smart App Control, nor a permission dialog: check those by hand.
+Each of these builds is also installed over the last release (`qa/update/`), on all three systems. These jobs fail when:
+
+- on a Mac, Accessibility or Screen Recording is off after the update, the new app is another app to macOS, or a stand-in
+  program with the app's identity cannot read a key saved by the one before. Both versions are signed with a certificate
+  made for the test;
+- on Windows, a file differs from a clean install, a saved credential is gone, or the app does not start again. Files
+  that only the old version had are counted and do not fail it;
+- on Linux, a file is not the new package's, or the app does not start.
+
+They do not see the warnings of Gatekeeper, SmartScreen or Smart App Control, nor a permission dialog: check those by
+hand.
 
 ## Sign Mac releases as one app
 
