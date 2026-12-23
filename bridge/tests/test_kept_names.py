@@ -42,6 +42,8 @@ REACHES = {
     "appended by a function": (["steps = []\ndef arm():\n    steps.append(app.click)", "arm()"], "steps[0](at=(1, 1))"),
     "handed to a function that keeps it": (["steps = []\ndef keep(f):\n    steps.append(f)", "keep(app.click)"],
                                          "steps[0](at=(1, 1))"),
+    "handed to a function named like a builtin": (["steps = []\ndef filter(f):\n    steps.append(f)", "filter(app.click)"],
+                                                 "steps[0](at=(1, 1))"),
     "stored under a key": (["acts = {}", 'acts["go"] = app.click'], 'acts.get("go")(at=(1, 1))'),
     "added to a list": (["steps = []", "steps += [app.click]"], "steps[0](at=(1, 1))"),
     "a function that calls a kept name": ([PRESS, "def go():\n    press()"], "go()"),
