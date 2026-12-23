@@ -2520,11 +2520,13 @@ class LiveVoice:
         heard = " ".join(turn.heard).strip()
         model_text = str(event.args.get("text") or "").strip() if name in TAKES_TEXT else ""
         ear = turn.intent if event.tool == INTENT else None
-        if ear is not None and not ear.get("needs_which") and not vd.grounded(str(ear.get("evidence") or ""), heard):
+        evidence = str(ear.get("evidence") or "") if ear is not None else ""
+        if ear is not None and not ear.get("needs_which") and not vd.grounded(evidence, heard):
             # (A question back runs nothing, so it needs no grounding: "Klik it." for "Click it", live, 2026-12-22.)
             # The words the ear says it rests on were not said: nothing runs, and a running task stays paused.
             turn.intents.append(name)
-            self._mark("live_intent", intent=name, turn=turn.n, done=False, text_len=0, heard_len=len(heard),
+            self._mark("live_intent", intent=name, turn=turn.n, done=False, text_len=len(evidence), heard_len=len(heard),
+                       quote_edits=vd.quote_edits(evidence, heard), quote_gap=vd.quote_gap(evidence, heard),
                        why=vd.NOT_GROUNDED)
             self._emit(Event("voice_intent", {"intent": name, "text": heard, "heard": heard, "done": False,
                                               "note": NOT_CAUGHT}))
