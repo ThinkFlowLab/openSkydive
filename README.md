@@ -471,9 +471,10 @@ flowchart TB
 | Mail task, median of 3 runs | 4.8 s | 3.1 s |
 | Sum in Calculator, correct runs | 7.0, 7.1 and 14.6 s | 10.0 and 13.7 s, one wrong |
 | Spoken tasks done right | 17 of 21 | 17 of 21 |
+| Wrong runs that said "done" | 1 of 4 | 3 of 4 |
 
-These are test runs on one Mac on 22 December 2026, with early start on. It is off by default, and the app is slower
-without it. [Agent architecture](docs/architecture.md) explains both designs, their limits and an experiment that runs
+These are test runs on one Mac on 22 December 2026, and the app is slower. Early start was on in the tests and is off by
+default. The tests also left out the 0.5 s that the app waits after each end-to-end action. [Agent architecture](docs/architecture.md) explains both designs, their limits and an experiment that runs
 fully on the Mac.
 
 ## What leaves your computer

@@ -22,7 +22,7 @@ The overlay, the Rust core and the bridge around the agent are drawn in the
 - With cloud voice on, a speech detector on your computer pauses the task when you start to speak.
 - A spoken task starts only when there is a transcript of your words, and that transcript is its text.
 - Every action runs through the [agent's](jiuwen-agent.md) `computer_use` tool, with the same checks: asking first,
-  pause, stop, and pausing when you touch the mouse or keyboard.
+  pause and stop. In Act mode, touching the mouse or keyboard pauses the task, unless you turn that off.
 - Neither sends a video stream while it works. The models get single screenshots. The separate
   [GPT-Live-1.2 preview](live-voice.md#gpt-live-12-preview) can send up to one picture a second. It has no
   control of your desktop.
@@ -61,10 +61,12 @@ computer.
 **Cons**
 
 - It was slower on five of seven tasks. A typical model call took 0.85 s, against 0.53 s.
-- The voice model can drop words that the brain needs. For "1231, no, 1232" it passed on only the corrected
-  number. The bridge's number check then refused all three runs. With an early version of the fix
-  ([#341](https://github.com/ThinkFlowLab/openSkydive/pull/341)), two of three were right.
-- A brain on your computer is slow so far. An experimental one took 34.8 s on the mail task.
+- A spoken number that you correct can be refused. For "1231, no, 1232" the voice model quoted only a part of the sentence,
+  and the bridge's number check refused all three runs.
+  [#341](https://github.com/ThinkFlowLab/openSkydive/pull/341) accepts more of these quotes. An early version of it got two
+  of three runs right, and the merged version has not been run in this test.
+- One experimental brain on the same Mac took 34.8 s on the mail task, in a single run. A cloud brain took 13.0 s in that
+  earlier round.
 
 ## End-to-end streaming
 
@@ -95,13 +97,15 @@ own connection.
 **Pros**
 
 - It was faster on five of seven tasks. The mail task took 3.1 s against 4.8 s, and the form 3.1 s against 9.8 s
-  (medians of the correct runs).
+  (medians of the correct runs). The app adds a 0.5 s wait after each action that these runs did not have, so we expect a
+  smaller lead there.
 - One key and one provider cover the voice and the actions.
-- The model sees a new screenshot after every action.
+- The model sees a new screenshot after every action, or after a group of actions that it sends together.
 
 **Cons**
 
-- Its four wrong runs were spread over four tasks. In one it said that the task was done when it was not.
+- It can say that a task is done when it is not. It did so in three of its four wrong runs. Cascaded did so in one of
+  its four.
 - It runs only on Gemini Live. It is not available on Linux and is off in Private mode.
 - A reply is billed for the whole conversation so far: about $0.018 at 24,000 text tokens and $0.075 at 100,000. The
   bridge shortens the conversation past 110,000 tokens, and actions stop at $3 until the agent restarts.
@@ -109,7 +113,7 @@ own connection.
 ## What we measured
 
 On 22 December 2026 both ran seven spoken tasks, three times each, on one Mac. Each got 17 of 21 runs right.
-Neither did anything wrong in 12 runs each of "Don't open Calculator" and of words meant for somebody else.
+Each also heard "Don't open Calculator" six times and words meant for somebody else six times. No run did anything wrong.
 
 | Median over the correct runs | Cascaded | End-to-end |
 |---|---|---|
@@ -118,11 +122,12 @@ Neither did anything wrong in 12 runs each of "Don't open Calculator" and of wor
 | All model calls together | 5.7 s | 4.7 s |
 | All reading, clicking and typing together | 3.6 s | 4.3 s |
 
-End-to-end saves its time in the model calls. The likely reason for its longer reading time is the screenshot after
-every action.
+End-to-end saves its time in the model calls. The likely reason for its longer reading time is the screenshot that
+comes with its results.
 
 Early start was on in these runs, and it is off by default in the app. The end-to-end runs also left out the 0.5 s
-that the app waits after each action. Expect the app to be slower. Every run, the models and the other limits are in
+that the app waits after each action. The app is slower than these runs, and we expect a smaller lead for end-to-end
+there. Every run, the models and the other limits are in
 [Benchmarks](benchmarks.md#spoken-round-22-december-2026).
 
 ## Option F: everything on the Mac (research)
