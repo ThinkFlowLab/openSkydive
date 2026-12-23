@@ -74,7 +74,21 @@ class OneCertificate(unittest.TestCase):
         self.addCleanup(subprocess.run, ["security", "delete-keychain", str(keychain)], capture_output=True)
         printed = run("bash", SCRIPTS / "import-mac-certificate.sh", self.folder / f"{name}.p12", keychain,
                       MAC_CERT_PASSWORD="test")
-        return {"MAC_SIGN_IDENTITY": printed.strip(), "MAC_SIGN_KEYCHAIN": str(keychain)}
+        return {"MAC_SIGN_IDENTITY": printed.strip(), "MAC_SIGN_KEYCHAIN": str(keychain), "HOME": str(self.home(keychain))}
+
+    def home(self, keychain: Path) -> Path:
+        """A home folder whose keychain search list has only ``keychain``.
+
+        macOS 26's codesign finds an identity only in a keychain on that list, whatever --keychain says. The list of the
+        person who runs the test is not changed.
+        """
+        home = self.folder / f"{keychain.name}-home"
+        listed = {"DbName": str(keychain), "GUID": "{87191ca3-0fc9-11d4-849a-000502b52122}",  # Apple's file keychains
+                  "SubserviceId": 0, "SubserviceType": 6}
+        preferences = home / "Library" / "Preferences" / "com.apple.security.plist"
+        preferences.parent.mkdir(parents=True)
+        preferences.write_bytes(plistlib.dumps({"DLDBSearchList": [listed]}))
+        return home
 
     def requirements(self, app: Path) -> dict[str, str]:
         """What macOS keeps with a permission, for each signed part."""
