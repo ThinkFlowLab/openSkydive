@@ -85,7 +85,7 @@ describe("routeShortcut", () => {
       ["when its picture failed to load", reduce(ask(PNG), { type: "ui/pictureFailed", id: "c2" })],
     ])("cannot be allowed by a key %s, but can be skipped", (_name, asked) => {
       expect(routeShortcut("allow", asked)).toBeNull();
-      expect(routeKey({ place: "Cmd+Enter", letter: "Cmd+Enter" }, mac, "mac", asked)).toBeNull();
+      expect(routeKey({ place: "Cmd+Enter", letter: "Cmd+Enter", typed: true }, mac, "mac", asked)).toBeNull();
       expect(routeShortcut("skip", asked)).toEqual({ type: "answer", allow: false });
     });
 
@@ -100,27 +100,27 @@ describe("routeShortcut", () => {
       const drawn = reduce(ask(PNG), { type: "ui/pictureShown", id: "c2" });
       expect(routeShortcut("allow", drawn)).toBeNull();
       const pictureOnly = reduce(drawn, { type: "ui/partSeen", id: "c2", part: "picture" });
-      expect(routeKey({ place: "Cmd+Enter", letter: "Cmd+Enter" }, mac, "mac", pictureOnly)).toBeNull();
+      expect(routeKey({ place: "Cmd+Enter", letter: "Cmd+Enter", typed: true }, mac, "mac", pictureOnly)).toBeNull();
     });
 
     it("can be allowed by a key once its picture is shown and it was seen in the panel", () => {
       const shown = reviewed();
       expect(routeShortcut("allow", shown)).toEqual({ type: "answer", allow: true });
-      expect(routeKey({ place: "Cmd+Enter", letter: "Cmd+Enter" }, mac, "mac", shown)).toEqual({ type: "answer", allow: true });
+      expect(routeKey({ place: "Cmd+Enter", letter: "Cmd+Enter", typed: true }, mac, "mac", shown)).toEqual({ type: "answer", allow: true });
     });
 
     it("cannot be allowed by a key once the panel is collapsed, nor after it is opened again until seen anew", () => {
       const collapsed = reduce(reviewed(), { type: "ui/close" });
       expect(collapsed.view).toBe("pill");
       expect(routeShortcut("allow", collapsed)).toBeNull();
-      expect(routeKey({ place: "Cmd+Enter", letter: "Cmd+Enter" }, mac, "mac", collapsed)).toBeNull();
+      expect(routeKey({ place: "Cmd+Enter", letter: "Cmd+Enter", typed: true }, mac, "mac", collapsed)).toBeNull();
       expect(routeShortcut("skip", collapsed)).toEqual({ type: "answer", allow: false });
       const reopened = reduce(collapsed, { type: "ui/open" });
       expect(reopened.confirm).toMatchObject({ picture: "pending", seen: [] });
-      expect(routeKey({ place: "Cmd+Enter", letter: "Cmd+Enter" }, mac, "mac", reopened)).toBeNull();
+      expect(routeKey({ place: "Cmd+Enter", letter: "Cmd+Enter", typed: true }, mac, "mac", reopened)).toBeNull();
       // Even a state that kept "shown" and every part seen cannot be allowed outside the panel.
       const kept = { ...reviewed(), view: "pill" as const };
-      expect(routeKey({ place: "Cmd+Enter", letter: "Cmd+Enter" }, mac, "mac", kept)).toBeNull();
+      expect(routeKey({ place: "Cmd+Enter", letter: "Cmd+Enter", typed: true }, mac, "mac", kept)).toBeNull();
     });
   });
 
@@ -144,25 +144,25 @@ describe("routeKey", () => {
   const mac = defaultBindings("mac");
 
   it("turns a panel key into what it means right now", () => {
-    expect(routeKey({ place: "Cmd+P", letter: "Cmd+P" }, mac, "mac", working)).toEqual({ type: "pause" });
-    expect(routeKey({ place: "Cmd+Enter", letter: "Cmd+Enter" }, mac, "mac", asked)).toEqual({ type: "answer", allow: true });
+    expect(routeKey({ place: "Cmd+P", letter: "Cmd+P", typed: true }, mac, "mac", working)).toEqual({ type: "pause" });
+    expect(routeKey({ place: "Cmd+Enter", letter: "Cmd+Enter", typed: true }, mac, "mac", asked)).toEqual({ type: "answer", allow: true });
   });
 
   it("matches keys whatever order the modifiers come in", () => {
     const bindings = { ...mac, pause: "Ctrl+Alt+K" };
-    expect(routeKey({ place: "Alt+Ctrl+K", letter: "Alt+Ctrl+K" }, bindings, "mac", working)).toEqual({ type: "pause" });
+    expect(routeKey({ place: "Alt+Ctrl+K", letter: "Alt+Ctrl+K", typed: true }, bindings, "mac", working)).toEqual({ type: "pause" });
   });
 
   it("means nothing for a panel key whose action does not apply now", () => {
-    expect(routeKey({ place: "Cmd+Enter", letter: "Cmd+Enter" }, mac, "mac", working)).toBeNull();
+    expect(routeKey({ place: "Cmd+Enter", letter: "Cmd+Enter", typed: true }, mac, "mac", working)).toBeNull();
   });
 
   it("leaves the global open key to the shell, which already handled it", () => {
-    expect(routeKey({ place: "Alt+Space", letter: "Alt+Space" }, mac, "mac", working)).toBeNull();
+    expect(routeKey({ place: "Alt+Space", letter: "Alt+Space", typed: true }, mac, "mac", working)).toBeNull();
   });
 
   it("means nothing for keys no action is bound to", () => {
-    expect(routeKey({ place: "Cmd+K", letter: "Cmd+K" }, mac, "mac", working)).toBeNull();
+    expect(routeKey({ place: "Cmd+K", letter: "Cmd+K", typed: true }, mac, "mac", working)).toBeNull();
   });
 });
 

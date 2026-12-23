@@ -106,8 +106,10 @@ const MODIFIER_CODE = /^(Control|Alt|Shift|Meta|OS)(Left|Right)?$/;
 export interface PressedKeys {
   /** Named by the key's place on a US keyboard. */
   place: string;
-  /** Named by the letter, digit or mark on the key. */
+  /** Named by the letter, digit or mark on the key; by its place where it types none of ours. */
   letter: string;
+  /** Whether the key itself typed that letter. */
+  typed: boolean;
 }
 
 /** A key press written as bindings are stored, such as "Cmd+P". Null while only modifiers are down. */
@@ -115,25 +117,25 @@ export function keysOf(press: KeyPress): PressedKeys | null {
   if (MODIFIER_CODE.test(press.code)) return null;
   const mods = [press.ctrlKey && "Ctrl", press.altKey && "Alt", press.shiftKey && "Shift", press.metaKey && "Cmd"];
   const withMods = (key: string): string => [...mods.filter((mod) => mod !== false), key].join("+");
-  return { place: withMods(keyName(press.code)), letter: withMods(letterOf(press)) };
+  const typed = typesLetter(press);
+  return { place: withMods(keyName(press.code)), letter: withMods(typed ? press.key.toUpperCase() : keyName(press.code)), typed };
 }
 
 /** ⌥ changes the character, number keys may type another one, and other scripts have the Latin letters by place. */
-function letterOf({ key, code, altKey }: KeyPress): string {
-  const typed = key.toUpperCase();
-  const byPlace = altKey || /^(Digit|Numpad)/.test(code) || !/^[A-Z,./;'=-]$/.test(typed);
-  return byPlace ? keyName(code) : typed;
-}
+const typesLetter = ({ key, code, altKey }: KeyPress): boolean =>
+  !altKey && !/^(Digit|Numpad)/.test(code) && /^[A-Za-z,./;'=-]$/.test(key);
 
 /** These answer a question or start a task, so they never win where two shortcuts a person set meet on one key. */
 const COMMITS: readonly Action[] = ["allow", "skip", "rerun"];
 
-/** The panel action of these keys. One a person set comes before a default; without `BY_LETTER` it goes by its place. */
-export function actionFor({ place, letter }: PressedKeys, bindings: Bindings, platform: Platform): Action | undefined {
+/** The panel action of these keys: Pause first, then one a person set. Without `BY_LETTER` such a one goes by its place. */
+export function actionFor({ place, letter, typed }: PressedKeys, bindings: Bindings, platform: Platform): Action | undefined {
   const defaults = defaultBindings(platform);
   const isSet = (action: Action): boolean => bindings[action] !== defaults[action];
-  const named = (action: Action): string => (isSet(action) && !bindings[action].includes(BY_LETTER) ? place : letter);
-  const here = ACTIONS.filter((action) => !isGlobal(action) && sameKeys(bindings[action], named(action)));
+  const isHere = (action: Action): boolean =>
+    bindings[action].includes(BY_LETTER) ? typed && sameKeys(bindings[action], letter) : sameKeys(bindings[action], isSet(action) ? place : letter);
+  const here = ACTIONS.filter((action) => !isGlobal(action) && isHere(action));
+  if (here.includes("pause")) return "pause";
   const set = here.filter(isSet);
   const candidates = set.length > 0 ? set : here;
   return candidates.length > 1 ? candidates.find((action) => !COMMITS.includes(action)) : candidates[0];

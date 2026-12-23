@@ -55,6 +55,28 @@ describe.each(["mac", "windows"] as const)("a default shortcut on %s", (platform
   });
 });
 
+describe("a shortcut recorded by its letter acts on no second key whose US place has that name", () => {
+  const asking = reduce(working, { type: "confirm", task: "t1", id: "c1", question: "Send it?", allow: "Send" });
+
+  it.each([
+    ["Russian . and ю", "Ctrl+letter:.", ["Slash", "."], ["Period", "ю"]],
+    ["Greek ; and the accent", "Ctrl+letter:;", ["KeyQ", ";"], ["Semicolon", "Dead"]],
+    ["Turkish i and ı", "Ctrl+letter:I", ["Quote", "i"], ["KeyI", "ı"]],
+  ] as const)("%s", async (_, allow, [code, typed], [other, otherTyped]) => {
+    expect(await does("windows", key("windows", code, typed), asking, { allow })).toEqual({ type: "answer", allow: true });
+    expect(await does("windows", key("windows", other, otherTyped), asking, { allow })).toBeNull();
+  });
+});
+
+it.each([["allow", "Ctrl+R"], ["skip", "Ctrl+R"], ["allow", "Ctrl+letter:P"], ["history", "Ctrl+R"]] as const)(
+  "the key that shows Pause pauses, whatever %s was set to: %s on Dvorak and Colemak",
+  async (action, keys) => {
+    const asking = reduce(working, { type: "confirm", task: "t1", id: "c1", question: "Send it?", allow: "Send" });
+    const changed = { rerun: "Ctrl+Shift+R", [action]: keys };
+    expect(await does("windows", key("windows", "KeyR", "p"), asking, changed)).toEqual({ type: "pause" });
+  },
+);
+
 describe("a shortcut stored by an earlier version, by the key's place", () => {
   const changed = { pause: "Ctrl+Q" };
 
