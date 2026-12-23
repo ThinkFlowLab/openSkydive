@@ -37,10 +37,15 @@ fn steers(line: &str) -> bool {
 
 fn last_words(line: &str) -> Option<String> {
     let value: Value = serde_json::from_str(line).ok()?;
-    (value.get("type")? == "restarting").then_some(value.get("reason")?.as_str()?.to_string())
+    (value.get("type")? == "helper_ended").then_some(value.get("reason")?.as_str()?.to_string())
 }
 
 impl TaskTracker {
+    /// Call as a bridge starts: what one before it said of its end is not about this one.
+    pub fn bridge_starts(&mut self) {
+        self.last_words = None;
+    }
+
     /// The `failed` event for the live task as its bridge ends, if there is one: with the bridge's reason, when it gave one.
     pub fn bridge_ended(&mut self) -> Option<String> {
         let said = self.last_words.take();
@@ -225,7 +230,7 @@ mod tests {
     #[test]
     fn the_reason_of_a_bridge_that_ended_itself_is_used_once_also_with_no_task_to_lose() {
         let mut tracker = TaskTracker::default();
-        assert!(tracker.received(r#"{"dir":"event","type":"restarting","reason":"why"}"#));
+        assert!(tracker.received(r#"{"dir":"event","type":"helper_ended","reason":"why"}"#));
         assert_eq!(tracker.bridge_ended(), None);
         tracker.sent(START);
         assert_eq!(failure(&tracker.bridge_ended().unwrap())["reason"], "The agent stopped unexpectedly");

@@ -14,9 +14,10 @@ log = logging.getLogger(__name__)
 # How long the bridge may take to let go once its input has ended, before it ends itself.
 CLOSE_SECONDS = 3.0
 # How long a run that was ended may take to let go: more than the clean-ups that have limits of their own, the driver's
-# reset (code_loop.RESET_WAIT) and the agent's abort (jiuwen_agent.ABORT_WAIT).
-LET_GO_SECONDS = 6.0
-NOT_LET_GO = "The last task did not end, so openSkydive restarted its helper"
+# reset (code_loop.RESET_WAIT) and the agent's abort (jiuwen_agent.ABORT_WAIT). The driver's end of a turn (``activity_turn``)
+# has none, so a driver that does not answer it ends here.
+LET_GO_SECONDS = 10.0
+NOT_LET_GO = "The last task did not end, so openSkydive ended its helper"
 # How long what the bridge started may take to end after it: the driver allows its own clean-up 5 s.
 ORPHAN_SECONDS = 5
 

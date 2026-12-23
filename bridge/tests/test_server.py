@@ -237,8 +237,8 @@ def test_a_run_that_lets_go_in_time_leaves_the_process_alone():
     assert not exited.wait(0.3)
 
 
-def test_the_clean_ups_with_limits_of_their_own_end_before_the_run_counts_as_stuck():
-    assert LET_GO_SECONDS > RESET_WAIT + ABORT_WAIT
+def test_the_clean_ups_with_limits_of_their_own_end_well_before_the_run_counts_as_stuck():
+    assert LET_GO_SECONDS >= RESET_WAIT + ABORT_WAIT + 4  # margin for a slow computer
 
 
 async def test_the_limit_runs_from_the_end_of_a_run_until_its_agent_has_let_go():

@@ -782,7 +782,7 @@ describe("settings that could not be read", () => {
 });
 
 describe("a request lost with a helper that restarted", () => {
-  const reason = "The last task did not end, so openSkydive restarted its helper";
+  const reason = "The last task did not end, so openSkydive ended its helper";
   const lost = (sharing: Sharing, ask: () => void): void => {
     let id = 0;
     controller = new Controller({ transport, render: (state) => shown.push(state), clock: () => now, newTaskId: () => `t${++id}`, openPane: () => {}, preferences: { sharing } });
@@ -790,7 +790,7 @@ describe("a request lost with a helper that restarted", () => {
     controller.handle({ type: "stop" });
     transport.deliver({ type: "stopped", task: "t1" });
     ask();
-    transport.deliver({ type: "restarting", reason });
+    transport.deliver({ type: "helper_ended", reason });
     transport.deliver({ type: "failed", task: "t2", reason, detail: "something may have changed; check the app" });
   };
   const typed = (): void => start("Open my calendar");
@@ -1568,7 +1568,7 @@ describe("the voice alert", () => {
   it("goes after the same time when it says why the helper restarts, and leaves another alert alone", () => {
     start();
     voiceOn();
-    transport.deliver({ type: "restarting", reason: "restarts" });
+    transport.deliver({ type: "helper_ended", reason: "restarts" });
     vi.advanceTimersByTime(3_000);
     transport.deliver({ type: "voice_listening" });
     vi.advanceTimersByTime(VOICE_ALERT_MS - 3_001);

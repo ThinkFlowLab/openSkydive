@@ -127,7 +127,7 @@ export type AgentEvent =
   /** Voice could not pass on something the person said; the bar shows it for a few seconds. */
   | { type: "voice_alert"; text: string }
   /** The bridge ends, since a run that was ended did not let go. The next request starts another one. */
-  | { type: "restarting"; reason: string };
+  | { type: "helper_ended"; reason: string };
 
 const VOICE_STATES = ["listening", "hearing", "thinking", "speaking"] as const;
 export type VoiceState = (typeof VOICE_STATES)[number];
@@ -238,7 +238,7 @@ const EVENT_FIELDS: Record<EventType, Record<string, FieldKind>> = {
   voice_answer: { task: "string", id: "string", allow: "boolean" },
   voice_queue: { text: "string", count: "number" },
   voice_alert: { text: "string" },
-  restarting: { reason: "string" },
+  helper_ended: { reason: "string" },
 };
 
 export const EVENT_TYPES = Object.keys(EVENT_FIELDS) as EventType[];

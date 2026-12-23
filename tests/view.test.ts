@@ -780,8 +780,8 @@ describe("who is listening", () => {
   });
 
   it("says on the pill and in the panel why the helper restarts, with cloud voice off", () => {
-    const reason = "The last task did not end, so openSkydive restarted its helper";
-    const pill = state([...started, { type: "restarting", reason } as OverlayInput]);
+    const reason = "The last task did not end, so openSkydive ended its helper";
+    const pill = state([...started, { type: "helper_ended", reason } as OverlayInput]);
     show(pill);
     expect(root.querySelector("[data-part=pill] [data-part=title]")?.textContent).toBe(reason);
     show({ ...pill, view: "panel" });

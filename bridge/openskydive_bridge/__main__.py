@@ -243,7 +243,7 @@ async def _run(args, redactor: Redactor) -> None:
         bar_in_front=None if args.fake else bar_in_front_reader(own_app_pid),
         show=_show(args),
         on_app_gone=lambda: end_within(CLOSE_SECONDS),
-        on_run_ending=lambda: let_go_within(LET_GO_SECONDS, lambda: write(Event("restarting", {"reason": NOT_LET_GO}))),
+        on_run_ending=lambda: let_go_within(LET_GO_SECONDS, lambda: write(Event("helper_ended", {"reason": NOT_LET_GO}))),
         live_voice=live_voice,
         task_model=_task_model(args, _agent_env(args)),
         bar=os.environ.get(BAR_VARIABLE) == "1",
