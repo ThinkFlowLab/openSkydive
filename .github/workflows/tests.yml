@@ -114,7 +114,7 @@ jobs:
           workspaces: src-tauri
       # generate_context! fails to compile when tauri.conf.json's frontendDist is missing; the tests never load it.
       - run: mkdir -p dist
-      - run: cargo test --lib --test mcp_mode --test update --test doctor --quiet
+      - run: cargo test --lib --test mcp_mode --test update --test install --test doctor --quiet
         working-directory: src-tauri
       - run: cargo clippy --quiet -- -D warnings
         working-directory: src-tauri
@@ -139,7 +139,7 @@ jobs:
       # generate_context! fails to compile when tauri.conf.json's frontendDist is missing; the tests never load it.
       - run: mkdir -p dist
         shell: bash
-      - run: cargo test --lib --test mcp_mode --test update --test doctor --quiet
+      - run: cargo test --lib --test mcp_mode --test update --test install --test doctor --quiet
         working-directory: src-tauri
 
   bridge:
