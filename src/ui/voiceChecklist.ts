@@ -39,8 +39,6 @@ export interface VoiceSetupApi {
   /** The Qwen workspace saved in Settings, or null while the shell's variables decide. */
   workspace(): Promise<QwenWorkspace | null>;
   saveWorkspace(workspace: QwenWorkspace): Promise<void>;
-  /** Opens one session with the voice in use and closes it. Rejects with why none opened. */
-  check(source: VoiceSource): Promise<void>;
   models(): Promise<VoiceModels>;
   /** Fetches the missing models, and ends once they are there. */
   download(): Promise<void>;
@@ -149,12 +147,6 @@ export class VoiceChecklist {
   get ready(): boolean | null {
     const gaps = this.source === null ? [] : this.gaps();
     return gaps.includes(true) ? false : gaps.includes(null) ? null : true;
-  }
-
-  /** Whether voice may use the picked provider's key, whatever the models are. */
-  get keyReady(): boolean {
-    const key = known(this.key);
-    return key !== null && key.state === "ready" && !key.demo;
   }
 
   /** Whether the key, and whether the models, are still to be set up; `null` where that is not known. */
