@@ -16,6 +16,8 @@ from PIL import Image
 
 import model_proxy
 import demo_platform
+import run_cassettes
+import run_demo
 from types import SimpleNamespace
 from cassette import browser_id, clean_reply, Tape, fingerprint, replay_handler, RERECORD
 
@@ -159,6 +161,19 @@ class Tests(unittest.TestCase):
         self.assertEqual(digest("red", (1, 2)), digest("blue", (1, 2)))
         self.assertNotEqual(digest("red", (1, 2)), digest("red", (2, 1)))
         self.assertNotEqual(digest("red", (1, 2)), digest("red", (1, 2), 2))
+
+    def test_the_agent_runs_the_recorded_model_and_only_recording_has_an_upstream(self):
+        for item in run_cassettes.ITEMS:
+            for row in Tape(run_cassettes.FOLDER / f"{item}.jsonl").rows:
+                self.assertIn(json.dumps(run_cassettes.RECORDED_MODEL), row["reply"])
+        for record, upstreams in ((False, []), (True, [run_cassettes.RECORDED_MODEL])):
+            with patch.dict(os.environ, {run_demo.KEY_VARIABLE: "k"}), patch.object(
+                    run_cassettes.subprocess, "run", side_effect=InterruptedError) as worker, patch.object(
+                    model_proxy, "handler", wraps=model_proxy.handler) as upstream:
+                with self.assertRaises(InterruptedError):
+                    run_cassettes.run("calc", record)
+            self.assertEqual(worker.call_args.kwargs["env"]["OPENSKYDIVE_MODEL"], run_cassettes.RECORDED_MODEL)
+            self.assertEqual([call.args[0] for call in upstream.call_args_list], upstreams)
 
     def test_reject_private_response(self):
         tape = Tape(self.path, record=True)
