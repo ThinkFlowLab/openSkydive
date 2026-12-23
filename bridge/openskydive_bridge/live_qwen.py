@@ -309,6 +309,7 @@ class QwenLive(TaskRules):
         if not self.pending:
             return
         turn = self.pending[0]
+        self._look_for_small_talk(turn, event)
         if kind == "input_audio_buffer.committed":
             target = next((p for p in self.pending if not p.item), None)
             if target:
@@ -343,18 +344,13 @@ class QwenLive(TaskRules):
                 await self.emit(LiveEvent("usage", usd=price(usage, self.env["DASHSCOPE_REGION"]),
                                           tokens={k: usage[k] for k in ("input_tokens", "output_tokens")}))
             if self.emit:
-                dropped = turn.interrupted and not turn.small_talk
-                await self.emit(LiveEvent("turn_done", reason=DROPPED, text=turn.transcript or "") if dropped
-                                else LiveEvent("turn_done"))
+                await self.emit(self._end_of(turn))
             if self.emit and self.pending:
                 following = self.pending[0]
                 if not following.interrupted and following.transcript is not None:
                     await self._say_heard(following)
             if self.emit and turn.continue_after and self.waits_for_more:
                 await self._continue()
-        elif kind == "response.function_call_arguments.done" and turn.interrupted:
-            # Searched, not parsed: the arguments of a cancelled reply may be cut off.
-            turn.small_talk = re.search(r'"kind"\s*:\s*"(ack|chat)"', event["arguments"]) is not None
         elif turn.response and event.get("response_id") == turn.response and not turn.interrupted:
             if kind == "response.audio.delta":
                 turn.audio_started = True
@@ -375,6 +371,18 @@ class QwenLive(TaskRules):
                         turn.waiting_steer = call
                     else:
                         await self.emit(call)
+
+    @staticmethod
+    def _look_for_small_talk(turn, event):
+        # Searched, not parsed: the arguments of a cancelled reply may be cut off.
+        if event["type"] == "response.function_call_arguments.done":
+            turn.small_talk = re.search(r'"kind"\s*:\s*"(ack|chat)"', event["arguments"]) is not None
+
+    @staticmethod
+    def _end_of(turn):
+        if not turn.interrupted or turn.small_talk:
+            return LiveEvent("turn_done")
+        return LiveEvent("turn_done", reason=DROPPED, text=turn.transcript or "")
 
     async def _finish_steer(self, turn):
         call, turn.waiting_steer = turn.waiting_steer, None

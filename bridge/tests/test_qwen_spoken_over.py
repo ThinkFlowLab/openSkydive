@@ -6,7 +6,7 @@ import json
 import pytest
 
 from openskydive_bridge.arbiter import voice_pause
-from openskydive_bridge.live_voice import SAY_AGAIN, SAY_AGAIN_ZH
+from openskydive_bridge.live_voice import SAY_AGAIN, SAY_AGAIN_ZH, UNDELIVERED_ZH
 
 from .test_live_qwen import Offline
 from .test_live_voice import SLOW, App, Steerable
@@ -88,14 +88,14 @@ async def test_a_change_spoken_over_is_named_and_the_task_waits_after_the_next_o
     user = await talking(running=True)
     await two_sentences(user, "改成蓝色", "再放大一点", "change", before, sent)
     assert user.app.session._agent.steered == ["再放大一点"] and user.app.session._arbiter.paused
-    assert f"{SAY_AGAIN_ZH}: “改成蓝色”" in alerts(user)
+    assert alerts(user) == [f"{UNDELIVERED_ZH}: “改成蓝色”"]
     await user.app.session.close()
 
 
 async def test_a_change_spoken_over_in_a_pause_is_named_once():
     user = await talking(running=True, paused=True)
     await two_sentences(user, "改成蓝色", "再放大一点", "change")
-    assert [text for text in alerts(user) if "改成蓝色" in text] == [f"{SAY_AGAIN_ZH}: “改成蓝色”"]
+    assert [text for text in alerts(user) if "改成蓝色" in text] == [f"{UNDELIVERED_ZH}: “改成蓝色”"]
     await user.app.session.close()
 
 
@@ -130,6 +130,22 @@ async def test_words_that_only_this_computer_heard_are_named():
     await user.says("b")
     await user.ends("a")
     assert alerts(user) == [f"{SAY_AGAIN_ZH}: “打开备忘录”"]
+    await user.app.session.close()
+
+
+@pytest.mark.parametrize("marks", [{"faint": True}, {"near_playback": True}])
+async def test_faint_speech_and_the_apps_own_words_are_not_named(marks):
+    user = await talking()
+    user.app.live._app_said["read out"] = "好的，正在打开备忘录。"
+    await user.says("a")
+    for name, value in marks.items():
+        setattr(user.app.live._pending[0], name, value)
+    await user.begins("a")
+    await user.says("b")
+    await user.writes("a", "正在打开备忘录")
+    assert user.app.live._pending[0].heard == []  # its words are passed on at its end only
+    await user.ends("a")
+    assert alerts(user) == []
     await user.app.session.close()
 
 

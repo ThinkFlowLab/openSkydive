@@ -2867,7 +2867,7 @@ class LiveVoice:
             return
         turn.cut_off = True
         if self._hands.running() and not (self._voice_can_resume() or turn.asked or turn.loss_told):
-            self._tell_cut_off(turn, turn.local_words.strip())
+            self._tell_cut_off(turn)
         self._lost_at_question(turn)
         self._keep_spoken_over(turn)
 
@@ -2876,12 +2876,18 @@ class LiveVoice:
         return self.on and ended and turn.task_epoch == self._task_epoch
 
     def _tell_dropped(self, turn: "_Turn", end: LiveEvent) -> None:
+        """While a task runs, the notice of its pause names the words (``_tell_lost``)."""
         words = end.text.strip() or turn.local_words.strip()
-        if end.reason == DROPPED and words and not (turn.called or turn.faint or self._handled(turn) or self._echo(turn)):
-            self._tell_cut_off(turn, words)
+        if end.reason != DROPPED or not words:
+            return
+        turn.heard = turn.heard or [words]
+        if not (turn.called or turn.faint or self._hands.running() or self._echo(turn)):
+            turn.local_words = words
+            self._tell_cut_off(turn)
 
-    def _tell_cut_off(self, turn: "_Turn", words: str) -> None:
+    def _tell_cut_off(self, turn: "_Turn") -> None:
         turn.loss_told = True
+        words = turn.local_words.strip()
         note = SAY_AGAIN_ZH if _SYLLABLE.search(words) or not words else SAY_AGAIN
         self._alert(f"{note}: \u201c{words}\u201d" if words else note)
 
@@ -2894,7 +2900,7 @@ class LiveVoice:
         lost = self._lost_at[1] if self._lost_at[0] == asked[0] else []
         self._lost_at = asked[0], self._with_lost(lost, turn)
         if not turn.loss_told:
-            self._tell_cut_off(turn, turn.local_words.strip())
+            self._tell_cut_off(turn)
 
     def _with_lost(self, lost: "list[_Turn]", turn: "_Turn") -> "list[_Turn]":
         """Every longer sentence is kept until it is settled. A word or two is kept only while there is none."""
