@@ -181,31 +181,20 @@ pub struct FileStore {
 /// What the app remembers of the file while it runs.
 #[derive(Default)]
 struct Known {
-    /// The choices last read from the file or saved to it.
+    /// The choices last read from the file or saved to it, and the file as it was then.
     good: Option<Settings>,
-    /// The choices in use since the file could not be read; none once a save has replaced it.
+    bytes: Vec<u8>,
+    /// The choices in use since the file could not be read, until a save replaces it or the app starts again.
     instead: Option<Settings>,
-    /// Whether the file was wrong when last looked at.
-    wrong: bool,
-    waiting: Option<Trouble>,
-    page_listens: bool,
+    /// Where the file was wrong, until the person is told.
+    untold: Option<String>,
 }
 
-/// What the bar's page has yet to say about the file.
-struct Trouble {
-    place: String,
-    /// Why a save cannot replace the file; none when it can.
-    stuck: Option<String>,
-}
-
-enum Read {
-    Stored(Settings),
-    Missing,
+enum Parsed {
+    Whole(Settings),
     /// `readable`: what is left of the file, and careful choices for the rest.
-    Wrong { readable: Settings, place: String },
+    Damaged { readable: Settings, place: String },
 }
-
-const READ_AGAIN: &str = "settings.json can be read again, and its choices are used now. Make your change once more.";
 
 impl FileStore {
     pub fn new(path: PathBuf) -> Self {
@@ -368,20 +357,20 @@ fn json_in(bytes: &[u8]) -> &[u8] {
 
 /// The settings in a file, or what is left of them and where the file is wrong when it cannot be read in full. The
 /// values that can be read are kept, and Private mode then shares nothing, so no task starts before the person has looked.
-fn parse(bytes: &[u8]) -> Read {
+fn parse(bytes: &[u8]) -> Parsed {
     let json = json_in(bytes);
     // Only the place: the parser's own words can quote the file.
     let place = |error: serde_json::Error| format!("line {}, column {}", error.line(), error.column());
     let fields = match serde_json::from_slice::<Fields>(json) {
         Ok(fields) => fields,
-        Err(error) => return Read::Wrong { readable: Settings::careful(), place: place(error) },
+        Err(error) => return Parsed::Damaged { readable: Settings::careful(), place: place(error) },
     };
     match serde_json::from_slice(json) {
-        Ok(settings) => Read::Stored(settings),
+        Ok(settings) => Parsed::Whole(settings),
         Err(error) => {
             let kept = readable_values(fields).unwrap_or_else(Settings::careful);
             let readable = Settings { private_mode: true, private_app: None, ..kept };
-            Read::Wrong { readable, place: place(error) }
+            Parsed::Damaged { readable, place: place(error) }
         }
     }
 }
@@ -463,50 +452,41 @@ fn write_in_place(target: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 impl FileStore {
-    fn read(&self) -> Read {
-        match fs::read(&self.path) {
-            Ok(bytes) => parse(&bytes),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Read::Missing,
-            Err(error) => Read::Wrong { readable: Settings::careful(), place: error.to_string() },
-        }
-    }
-
-    /// Where the file is wrong; none while it can be read.
+    /// Where the file is wrong, while the person was not told.
     pub fn problem(&self) -> Option<String> {
-        match self.read() {
-            Read::Wrong { place, .. } => Some(place),
-            Read::Stored(_) | Read::Missing => None,
-        }
+        self.known.lock().unwrap().untold.clone()
     }
 
-    /// What to tell the person about the file, once for each time it goes wrong. It is held until the bar's page
-    /// listens, and then says what is true by then.
+    /// What to tell the person about the file, once for each time it goes wrong, true as it is asked for.
     pub fn untold_problem(&self) -> Option<String> {
         self.load();
-        let problem = self.problem();
         let mut known = self.known.lock().unwrap();
-        let before = std::mem::replace(&mut known.wrong, problem.is_some());
-        if let Some(place) = problem.filter(|_| !before) {
-            let stuck = self.copy_unreadable().err().map(|error| error.to_string());
-            known.waiting = Some(Trouble { place, stuck });
+        let place = known.untold.take()?;
+        let unread = format!("settings.json could not be read in full ({place}).");
+        if known.instead.is_none() {
+            return Some(format!(
+                "{unread} Your last change replaced it, and the replaced file is kept as {UNREADABLE_COPY}. \
+                 Check your choices in Settings."
+            ));
         }
-        if !known.page_listens {
-            return None;
-        }
-        let trouble = known.waiting.take()?;
-        Some(known.words(&trouble))
-    }
-
-    /// The bar's page listens from now on: what is still untold goes to it.
-    pub fn page_listens(&self) -> Option<String> {
-        self.known.lock().unwrap().page_listens = true;
-        self.untold_problem()
-    }
-
-    /// The choices that stood in for the file and those in it, once it can be read again.
-    pub fn read_again(&self) -> Option<(Settings, Settings)> {
-        let Read::Stored(stored) = self.read() else { return None };
-        self.known.lock().unwrap().instead.take().map(|instead| (instead, stored))
+        let used = match known.good {
+            Some(_) => "openSkydive goes on with the choices it had before.",
+            None => {
+                "openSkydive started with Private mode on, and no task starts until you change that in Settings → \
+                 Privacy and safety. Check your model and other choices too."
+            }
+        };
+        Some(match fs::read(&self.path).and_then(|bytes| self.keep_copy(&bytes)) {
+            Ok(()) => format!(
+                "{used} {unread} A copy of it is kept as {UNREADABLE_COPY}, and saving a change replaces it."
+            ),
+            Err(why) => format!(
+                "{used} No change can be saved yet: openSkydive cannot read and replace settings.json ({why}). Give your \
+                 account access to the file and its folder, then start openSkydive again. Or move the file away and \
+                 choose again in Settings, which makes a new file. If you start openSkydive again before that, it uses \
+                 its defaults: Private mode off, “Ask before every click” off and History on."
+            ),
+        })
     }
 
     /// The file's values by name, also those this version does not know; none without a file.
@@ -519,19 +499,19 @@ impl FileStore {
     }
 
     /// The one way anything is written to the settings file.
-    fn write(&self, content: &impl Serialize) -> io::Result<()> {
+    fn write(&self, content: &impl Serialize) -> io::Result<Vec<u8>> {
         if let Some(dir) = self.path.parent() {
             fs::create_dir_all(dir)?;
         }
-        replace(&self.path, &serde_json::to_vec_pretty(content)?, &self.path)
+        let bytes = serde_json::to_vec_pretty(content)?;
+        replace(&self.path, &bytes, &self.path)?;
+        Ok(bytes)
     }
 
-    /// Keeps a copy of a file that cannot be read in full, for the same readers; the save that follows would lose what
-    /// is in it. A file that a save cannot replace is an error.
-    fn copy_unreadable(&self) -> io::Result<()> {
-        let bytes = fs::read(&self.path)?;
+    /// Keeps a copy of the file for the same readers. A file that a save cannot replace is an error.
+    fn keep_copy(&self, bytes: &[u8]) -> io::Result<()> {
         access_to(&self.path)?;
-        replace(&self.path.with_file_name(UNREADABLE_COPY), &bytes, &self.path)
+        replace(&self.path.with_file_name(UNREADABLE_COPY), bytes, &self.path)
     }
 
     /// Takes the old "Work in the background" switch out of the file, which is otherwise kept as written. Where it was
@@ -552,70 +532,44 @@ impl FileStore {
     pub fn mark_setup_seen(&self) -> io::Result<()> {
         let mut fields = self.fields()?.unwrap_or_default();
         fields.insert("setupSeen".into(), true.into());
-        self.write(&fields)
-    }
-}
-
-impl Known {
-    fn words(&self, Trouble { place, stuck }: &Trouble) -> String {
-        let used = match (&self.good, stuck) {
-            (Some(_), _) => "openSkydive goes on with the choices it had before.",
-            (None, None) => {
-                "openSkydive started with Private mode on, and no task starts until you change that in \
-                 Settings → Privacy and safety. Check your model and other choices too."
-            }
-            (None, Some(_)) => "openSkydive started with Private mode on, and no task starts.",
-        };
-        let unread = format!("settings.json could not be read in full ({place}).");
-        match stuck {
-            Some(why) => format!(
-                "{used} It cannot read settings.json and save a change to it: {why}. Give your account access to the \
-                 file and its folder, or move the file away. Then start openSkydive again."
-            ),
-            None if self.instead.is_none() => format!(
-                "{unread} A copy of it is kept as {UNREADABLE_COPY}, and your last change replaced it. \
-                 Check your choices in Settings."
-            ),
-            None => format!(
-                "{used} {unread} A copy of it is kept as {UNREADABLE_COPY}, and saving a change replaces it."
-            ),
-        }
+        self.write(&fields).map(drop)
     }
 }
 
 impl SettingsStore for FileStore {
+    /// Once the file could not be read, the choices used then stay in use until a save or the next start.
     fn load(&self) -> Settings {
-        let read = self.read();
+        let read = fs::read(&self.path);
         let mut known = self.known.lock().unwrap();
-        match read {
-            Read::Stored(settings) => {
-                // Put right by hand before the person was told: there is nothing to tell any more.
-                if known.instead.is_some() {
-                    known.waiting = None;
-                }
-                known.good.insert(settings).clone()
-            }
-            // A file moved away because it could not be read does not end what stands in for it.
-            Read::Missing => known.instead.clone().unwrap_or_default(),
-            Read::Wrong { readable, .. } => {
-                let used = known.good.clone().unwrap_or(readable);
-                known.instead.insert(used).clone()
-            }
+        if let Some(instead) = &known.instead {
+            return instead.clone();
         }
+        let (readable, place) = match read {
+            Ok(bytes) => match parse(&bytes) {
+                Parsed::Whole(settings) => {
+                    known.bytes = bytes;
+                    return known.good.insert(settings).clone();
+                }
+                Parsed::Damaged { readable, place } => (readable, place),
+            },
+            // One deleted while the app runs changes no choice.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return known.good.clone().unwrap_or_default(),
+            Err(error) => (Settings::careful(), error.to_string()),
+        };
+        known.untold = Some(place);
+        let used = known.good.clone().unwrap_or(readable);
+        known.instead.insert(used).clone()
     }
 
-    /// Refuses to put choices that stood in for the file over a file that can be read again.
+    /// Keeps a copy of a file that is not as this app last read or wrote it, and saves.
     fn save(&self, settings: &Settings) -> io::Result<()> {
-        let read = self.read();
         let mut known = self.known.lock().unwrap();
-        match read {
-            Read::Stored(stored) if known.instead.as_ref().is_some_and(|instead| *instead != stored) => {
-                return Err(io::Error::other(READ_AGAIN));
-            }
-            Read::Wrong { .. } => self.copy_unreadable()?,
-            Read::Stored(_) | Read::Missing => {}
+        match fs::read(&self.path) {
+            Ok(bytes) if bytes != known.bytes => self.keep_copy(&bytes)?,
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            Ok(_) | Err(_) => {}
         }
-        self.write(settings)?;
+        known.bytes = self.write(settings)?;
         known.good = Some(settings.clone());
         known.instead = None;
         Ok(())
@@ -941,7 +895,7 @@ mod tests {
     #[test]
     fn the_person_is_told_once_each_time_the_file_goes_wrong() {
         let (_dir, store) = store();
-        assert_eq!(store.page_listens(), None, "no file yet");
+        assert_eq!((store.untold_problem(), store.problem()), (None, None), "no file yet");
         let good = written(&store);
         assert_eq!(store.untold_problem(), None);
         for _ in 0..2 {
@@ -959,9 +913,9 @@ mod tests {
         let (_dir, store) = store();
         let mine = Settings { private_mode: false, ..guarded() };
         store.save(&mine).unwrap();
-        store.page_listens();
         fs::write(&store.path, "{").unwrap();
         assert_eq!(store.load(), mine, "the core, the bar and an open Settings window go on with the same choices");
+        assert!(store.problem().is_some_and(|place| place.contains("line 1")));
         let told = store.untold_problem().unwrap();
         assert!(told.contains("goes on with the choices it had before") && !told.contains("Private mode"), "{told}");
         store.save(&Settings { mode: OverlayMode::Dry, ..store.load() }).unwrap();
@@ -969,30 +923,28 @@ mod tests {
     }
 
     #[test]
-    fn what_is_told_after_a_save_says_what_is_true_by_then() {
+    fn a_file_deleted_while_the_app_runs_changes_no_choice() {
         let (_dir, store) = store();
         written(&store);
-        fs::write(&store.path, "{").unwrap();
-        let store = restarted(&store);
-        assert_eq!(store.untold_problem(), None, "the bar's page does not listen yet");
-        store.save(&Settings { private_mode: false, ..store.load() }).unwrap();
-        assert_eq!(store.untold_problem(), None);
-        let told = store.page_listens().unwrap();
-        assert!(told.contains("your last change replaced it") && !told.contains("Private mode on"), "{told}");
-        assert_eq!(store.page_listens(), None);
+        fs::remove_file(&store.path).unwrap();
+        assert_eq!((store.load(), store.untold_problem()), (guarded(), None));
+        store.save(&Settings { mode: OverlayMode::Dry, ..store.load() }).unwrap();
+        assert_eq!(restarted(&store).load(), Settings { mode: OverlayMode::Dry, ..guarded() });
     }
 
     #[test]
-    fn a_file_put_right_before_the_page_listens_is_not_told_as_wrong() {
-        let (_dir, store) = store();
-        let good = written(&store);
-        fs::write(&store.path, "{").unwrap();
-        let store = restarted(&store);
-        assert_eq!(store.untold_problem(), None);
-        fs::write(&store.path, good).unwrap();
-        assert_eq!(store.page_listens(), None);
-        fs::write(&store.path, "{").unwrap();
-        assert!(store.untold_problem().is_some(), "and told when it goes wrong once more");
+    fn what_is_told_after_a_save_says_that_it_replaced_the_file() {
+        for broke_at_the_start in [true, false] {
+            let (_dir, store) = store();
+            written(&store);
+            fs::write(&store.path, "{").unwrap();
+            let store = if broke_at_the_start { restarted(&store) } else { store };
+            store.save(&Settings { private_mode: false, ..store.load() }).unwrap();
+            let told = store.untold_problem().unwrap();
+            assert!(told.contains("Your last change replaced it"), "{told}");
+            assert!(!told.contains("Private mode on") && !told.contains("goes on"), "{told}");
+            assert_eq!(store.untold_problem(), None);
+        }
     }
 
     #[test]
@@ -1001,7 +953,7 @@ mod tests {
         written(&store);
         fs::write(&store.path, "{").unwrap();
         let store = restarted(&store);
-        let told = store.page_listens().unwrap();
+        let told = store.untold_problem().unwrap();
         assert!(told.contains("started with Private mode on") && told.contains("saving a change replaces it"), "{told}");
         assert_eq!(fs::read_to_string(store.path.with_file_name(UNREADABLE_COPY)).unwrap(), "{");
         store.save(&guarded()).unwrap();
@@ -1016,72 +968,86 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_file_a_save_cannot_replace_is_told_with_a_way_out_that_works() {
+    fn a_file_a_save_cannot_replace_is_told_with_ways_out_that_do_what_they_say() {
         for (text, access) in [("good", 0o000), ("{", 0o444)] {
-            for way_out in ["access", "moved away"] {
+            for way_out in ["access", "moved, then a choice", "moved, then started again"] {
                 let (_dir, store) = store();
                 let good = written(&store);
-                let text = if text == "good" { good.as_str() } else { text };
-                fs::write(&store.path, text).unwrap();
+                fs::write(&store.path, if text == "good" { &good } else { text }).unwrap();
                 mode(&store.path, access);
                 let store = restarted(&store);
-                let told = store.page_listens().unwrap();
-                assert!(!told.contains("saving a change replaces it"), "{told}");
+                let told = store.untold_problem().unwrap();
+                assert!(told.contains("No change can be saved yet") && !told.contains("saving a change"), "{told}");
                 assert!(told.contains("Give your account access") && told.contains("move the file away"), "{told}");
-                assert!(told.contains("start openSkydive again"), "{told}");
+                assert!(told.contains("Private mode off, “Ask before every click” off and History on"), "{told}");
                 assert_on_the_private_side(&store.load(), "until then");
                 assert!(store.save(&store.load()).is_err());
 
+                let chosen = Settings { private_mode: false, ..store.load() };
                 if way_out == "access" {
                     mode(&store.path, 0o600);
-                } else {
-                    fs::rename(&store.path, store.path.with_extension("old")).unwrap();
-                    assert_on_the_private_side(&store.load(), "moved away, not started again");
+                    let store = restarted(&store);
+                    assert_eq!(store.untold_problem().is_none(), text == "good");
+                    store.save(&Settings { private_mode: false, ..store.load() }).unwrap();
+                    assert_eq!(restarted(&store).load().shared_app(), None, "tasks start again");
+                    continue;
                 }
-                let store = restarted(&store);
-                let readable = way_out == "moved away" || text != "{";
-                assert_eq!(store.page_listens().is_none(), readable);
-                store.save(&Settings { private_mode: false, ..store.load() }).unwrap();
-                assert_eq!(restarted(&store).load().shared_app(), None, "tasks start again");
+                fs::rename(&store.path, store.path.with_extension("old")).unwrap();
+                assert_on_the_private_side(&store.load(), "moved away, nothing chosen yet");
+                if way_out == "moved, then a choice" {
+                    store.save(&chosen).unwrap();
+                    assert_eq!(restarted(&store).load(), chosen);
+                } else {
+                    assert_eq!(restarted(&store).load(), Settings::default());
+                }
             }
         }
     }
 
     #[cfg(unix)]
     #[test]
-    fn a_damaged_file_that_cannot_be_copied_is_told_with_the_same_way_out() {
+    fn a_damaged_file_that_cannot_be_copied_is_told_with_the_same_ways_out() {
         let (dir, store) = store();
         written(&store);
         fs::write(&store.path, "{").unwrap();
         mode(&dir.path().join("nested"), 0o500);
         let stuck = restarted(&store);
-        let told = stuck.page_listens().unwrap();
+        let told = stuck.untold_problem().unwrap();
         let refused = stuck.save(&guarded());
         mode(&dir.path().join("nested"), 0o700);
         assert!(told.contains("access to the file and its folder"), "{told}");
         assert!(refused.is_err() && fs::read_to_string(&store.path).unwrap() == "{");
         let again = restarted(&store);
-        assert!(again.page_listens().unwrap().contains("saving a change replaces it"));
+        assert!(again.untold_problem().unwrap().contains("saving a change replaces it"));
         again.save(&guarded()).unwrap();
         assert_eq!(restarted(&store).load(), guarded());
     }
 
     #[test]
-    fn a_file_put_right_by_hand_is_not_saved_over_with_what_stood_in_for_it() {
+    fn a_file_put_right_by_hand_is_kept_when_a_save_replaces_it_and_read_at_the_next_start() {
         let (_dir, store) = store();
         let good = written(&store);
         fs::write(&store.path, "{").unwrap();
         let store = restarted(&store);
-        let shown_in_settings = store.load();
+        let shown = store.load();
+        store.untold_problem();
         fs::write(&store.path, &good).unwrap();
-        let refused = store.save(&Settings { mode: OverlayMode::Dry, ..shown_in_settings }).unwrap_err();
-        assert!(refused.to_string().contains("can be read again"), "{refused}");
-        assert_eq!(fs::read_to_string(&store.path).unwrap(), good);
-        let (stood_in, stored) = store.read_again().unwrap();
-        assert_eq!((stood_in.shared_app(), &stored), (Some(""), &guarded()));
-        assert!(store.read_again().is_none());
-        store.save(&Settings { mode: OverlayMode::Dry, ..stored }).unwrap();
-        assert_eq!(store.load(), Settings { mode: OverlayMode::Dry, ..guarded() });
+        assert_eq!(restarted(&store).load(), guarded());
+        assert_eq!(store.load(), shown, "every window goes on with what it shows");
+        store.save(&Settings { mode: OverlayMode::Dry, ..shown.clone() }).unwrap();
+        assert_eq!(store.load(), Settings { mode: OverlayMode::Dry, ..shown });
+        assert_eq!(fs::read_to_string(store.path.with_file_name(UNREADABLE_COPY)).unwrap(), good);
+    }
+
+    #[test]
+    fn a_file_edited_well_by_hand_is_read_and_needs_no_copy() {
+        let (_dir, store) = store();
+        let good = written(&store);
+        fs::write(&store.path, good.replace(r#""confirmAll": true"#, r#""confirmAll": false"#)).unwrap();
+        let edited = store.load();
+        assert!(!edited.confirm_all);
+        store.save(&Settings { mode: OverlayMode::Dry, ..edited }).unwrap();
+        assert!(!store.path.with_file_name(UNREADABLE_COPY).exists());
     }
 
     #[cfg(unix)]
@@ -1130,7 +1096,8 @@ mod tests {
         });
         let kept = restarted(&store).load().private_app.unwrap();
         assert!(kept == "a" || kept == long);
-        assert_eq!(fs::read_dir(dir.path().join("nested")).unwrap().count(), 1);
+        let left = fs::read_dir(dir.path().join("nested")).unwrap().map(|entry| entry.unwrap().file_name());
+        assert!(left.into_iter().all(|name| name == "settings.json" || name == UNREADABLE_COPY));
     }
 
     #[cfg(unix)]
@@ -1185,6 +1152,7 @@ mod tests {
         const FILE: &str = "OPENSKYDIVE_TEST_FULL_DISK";
         if let Some(path) = std::env::var_os(FILE) {
             let store = FileStore::new(path.into());
+            assert!(store.load().private_mode);
             assert!(store.save(&Settings::default()).is_err());
             assert!(store.mark_setup_seen().is_err());
             store.move_work_in_background();

@@ -527,6 +527,89 @@ describe("Controller", () => {
   });
 });
 
+describe("settings that could not be read", () => {
+  const card = { phase: "failed", message: "Your settings could not be read" };
+  let untold: string[];
+  const settle = (): Promise<unknown> => vi.advanceTimersByTimeAsync(0);
+  beforeEach(() => {
+    untold = [];
+    controller = new Controller({
+      transport,
+      render: (state) => shown.push(state),
+      clock: () => now,
+      newTaskId: () => "t1",
+      openPane: () => {},
+      unreadSettings: async () => untold.shift() ?? null,
+    });
+  });
+
+  it("are told when asked at the start, and once", async () => {
+    untold = ["A copy is kept."];
+    await controller.tellUnreadSettings();
+    expect(last()).toMatchObject({ ...card, detail: "A copy is kept." });
+    controller.handle({ type: "dismiss" });
+    await settle();
+    expect(last().phase).toBe("idle");
+  });
+
+  it("are told as the bar opens, before a task can start", async () => {
+    untold = ["Broken by hand."];
+    controller.handle({ type: "open" });
+    await settle();
+    expect(last()).toMatchObject({ ...card, detail: "Broken by hand.", focused: true });
+  });
+
+  it.each([
+    ["done", { type: "done", task: "t1", summary: "Saved it", steps: 1 }],
+    ["failed", { type: "failed", task: "t1", reason: "no", detail: "" }],
+  ] as const)("wait for a task that runs, and for its result to be dismissed when it is %s", async (phase, ending) => {
+    start();
+    await settle();
+    untold = ["Broken meanwhile."];
+    await controller.tellUnreadSettings();
+    expect(last().phase).toBe("thinking");
+    expect(untold).toHaveLength(1);
+    transport.deliver(ending);
+    await settle();
+    expect(last()).toMatchObject({ phase });
+    expect(last().detail).not.toBe("Broken meanwhile.");
+    controller.handle({ type: "dismiss" });
+    await settle();
+    expect(last()).toMatchObject({ ...card, detail: "Broken meanwhile." });
+  });
+
+  it("are told once the notice of a stopped task goes", async () => {
+    start();
+    await settle();
+    untold = ["Broken meanwhile."];
+    controller.handle({ type: "stop" });
+    now += NOTICE_MS;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(last()).toMatchObject(card);
+  });
+
+  it("are not lost when a task starts while the core answers", async () => {
+    untold = ["Late."];
+    controller.handle({ type: "open" });
+    controller.handle({ type: "submit", text: "Export" });
+    await settle();
+    expect(last().phase).toBe("thinking");
+    transport.deliver({ type: "done", task: "t1", summary: "ok", steps: 0 });
+    controller.handle({ type: "dismiss" });
+    await settle();
+    expect(last()).toMatchObject({ ...card, detail: "Late." });
+  });
+
+  it("change nothing when the core cannot be asked", async () => {
+    const said = vi.spyOn(console, "error").mockImplementation(() => {});
+    controller = new Controller({ transport, render: (state) => shown.push(state), clock: () => now, newTaskId: () => "t1", openPane: () => {}, unreadSettings: () => Promise.reject(new Error("gone")) });
+    await controller.tellUnreadSettings();
+    expect(last().phase).toBe("idle");
+    expect(said).toHaveBeenCalledOnce();
+    said.mockRestore();
+  });
+});
+
 describe("private mode with no app picked", () => {
   const choose = (sharing: Sharing): void => controller.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing } });
 
@@ -537,11 +620,6 @@ describe("private mode with no app picked", () => {
     expect(transport.sent).toEqual([]);
     expect(opened).toEqual(["privacy", "privacy"]);
     expect(last().phase).toBe("failed");
-  });
-
-  it("shows what the core says about settings it could not read", () => {
-    controller.settingsUnread("Private mode is on.");
-    expect(last()).toMatchObject({ phase: "failed", message: "Your settings could not be read", detail: "Private mode is on." });
   });
 
   it("runs once an app is picked", () => {

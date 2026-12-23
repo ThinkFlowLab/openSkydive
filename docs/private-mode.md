@@ -29,18 +29,22 @@ reading openJiuwen's source. It was not tested on each system.
 
 ## When the settings file cannot be read
 
-An edit by hand that leaves out a brace, for example, makes `settings.json` unreadable. A copy of the file is kept as
-`settings-unreadable.json` in the same folder. The bar says so when openSkydive starts, or at your next change while it runs.
+An edit by hand that leaves out a brace, for example, makes `settings.json` unreadable. openSkydive then keeps a copy of
+the file as `settings-unreadable.json` in the same folder. The bar says so when openSkydive starts, when you open the bar,
+and after a change in Settings. While a task runs, it waits until you dismiss the task's result.
 
 - **When openSkydive starts**, Private mode is on with no app picked, and nothing is written to History. The values that
   can still be read are kept. Where the switches for asking cannot be read, it asks before every step. Choose again in
   Settings → Privacy and safety; that save replaces the file.
-- **While openSkydive runs**, it goes on with the choices it had before. The next change you save replaces the file.
+- **While openSkydive runs**, it goes on with the choices it had before, also when the file is deleted. The next change
+  you save replaces the file.
 - **When openSkydive may not read or replace the file**, no change can be saved. Give your account access to the file and
-  its folder, or move the file away. Then start openSkydive again. Without a file it starts with the defaults.
+  its folder, then start openSkydive again. Or move the file away and choose again in Settings, which makes a new file.
+  If you start openSkydive again before that, it uses its defaults: Private mode off, "Ask before every click" off and
+  History on.
 
-If you repair the file while openSkydive runs, the next change you make is not saved. The choices in the repaired file
-are used from then on, and you make the change once more.
+To use a file you repaired by hand, start openSkydive again before you change a setting. A change you save first replaces
+the repaired file, which is then kept as `settings-unreadable.json`. There is one such copy: a later one takes its place.
 
 ## What Private mode does not guarantee
 

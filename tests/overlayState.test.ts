@@ -657,9 +657,10 @@ describe("private mode", () => {
       expect(reduce(typing, unread)).toMatchObject({ phase: "failed", draft: "Reply to", focused: true, invited: true });
     });
 
-    it("leaves a running task on the bar", () => {
-      const running = submit(initialState());
-      expect(reduce(running, unread)).toBe(running);
+    it("keeps the conversation a stopped task left to follow up", () => {
+      const stopped = reduce(reduce(submit(initialState()), { type: "ui/stop" }), { type: "ui/open" });
+      expect(stopped.turns).toHaveLength(1);
+      expect(submit(reduce(stopped, unread))).toMatchObject({ phase: "thinking", followUp: true });
     });
   });
 

@@ -597,11 +597,11 @@ function settled(state: OverlayState): OverlayState {
   return state.fresh ? { ...state, fresh: false } : state;
 }
 
-/** Stays until it is dismissed. A running task keeps the bar; Settings shows Private mode on. */
-const settingsUnread = (state: OverlayState, detail: string): OverlayState =>
-  isRunning(state.phase)
-    ? state
-    : { ...toIdle(state), phase: "failed", message: SETTINGS_UNREAD, detail, view: "panel", focused: state.focused, invited: state.invited };
+/** Stays until it is dismissed. The controller holds it back while a task has the bar. */
+const settingsUnread = (state: OverlayState, detail: string): OverlayState => {
+  const { focused, invited, turns } = state;
+  return { ...toIdle(state), phase: "failed", message: SETTINGS_UNREAD, detail, view: "panel", focused, invited, turns };
+};
 
 const openingVoice = (state: OverlayState, opening: VoiceProvider | null): OverlayState =>
   ({ ...state, liveVoice: opening ? { ...LIVE_VOICE_OFF, opening } : LIVE_VOICE_OFF, voiceNext: null });
