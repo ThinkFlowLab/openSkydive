@@ -431,7 +431,8 @@ async def test_a_change_of_state_alone_before_the_check_still_runs(to):
 
 async def test_a_change_of_value_alone_before_the_check_still_runs():
     # A field's content changed: the same field.
-    desktop = Changing("before_check", f'{EIGHT} text field 名字 Value: "ab"', initial=f'{EIGHT} text field 名字 Value: "a"')
+    desktop = Changing("before_check", f'{EIGHT} text field 名字 Value: "ab"',
+                       initial=f'{EIGHT} text field 名字 Value: "a"')
     typing = {"kind": "type", "title": "Type into 名字", "element": EIGHT, "label": "名字", "text": "c",
               "expect": {"kind": "none"}}
     outcome = await run(desktop)(plan(press(9, "7", "7"), typing))
