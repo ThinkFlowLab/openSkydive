@@ -81,7 +81,8 @@ Allow or Skip, using the mouse pauses it, and Esc Esc stops it: the agent's wait
 A task that an agent drives, or waits for with `run_task`, does not outlive that agent. When the agent disconnects, the
 task is ended at once and the bar says why. Turning MCP off in Settings disconnects every agent, so it ends such a task
 too. When the agent's call is cancelled, or times out on the agent's side, the task is ended 30 seconds later unless the
-agent makes another call before that; `task_status` is enough. A task you continued with your own words goes on; Resume
+agent makes another call before that; `task_status` is enough,
+and a start that is refused does not count. A task you continued with your own words goes on; Resume
 or Allow alone does not make it yours. A task started with `run_task` and `wait=False` goes on without its agent, as
 openSkydive's own agent carries it out. An agent that stays connected and sends no more steps keeps its task until you
 stop it.

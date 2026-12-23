@@ -225,12 +225,15 @@ class RemoteControl:
 
     async def _start(self, kind: str, text: str, mode: str, waits: bool = False) -> TaskView:
         """Ask the app to start a task; it answers with the task's id or a rejection."""
+        giving_up = self._giving_up is not None
         link = await self._linked()
         self._reply = None
         wait = {"wait": int(self._wait_timeout)} if waits else {}
         await link.send({"type": kind, "text": text, "mode": mode, **wait})
         await self._until(lambda: self._reply is not None or link.closed, self._accept_timeout)
         reply, self._reply = self._reply, None
+        if giving_up and (reply is None or reply["type"] == "rejected"):
+            self._give_up_later()  # it asked for another task, and does not wait for the one it gave up
         if reply is None:
             raise AppUnavailable() if link.closed else NoAnswer()
         if reply["type"] == "rejected":
@@ -255,19 +258,24 @@ class RemoteControl:
             pass
         except asyncio.CancelledError:
             if self._waiting == 1:  # no other call of this agent waits
-                self._giving_up = asyncio.get_running_loop().call_later(self._give_up_after, self._give_up)
+                self._give_up_later()
             raise
         finally:
             self._waiting -= 1
 
+    def _give_up_later(self) -> None:
+        self._giving_up = asyncio.get_running_loop().call_later(self._give_up_after, self._give_up)
+
     def _give_up(self) -> None:
         """The agent cancelled its call and made no other since: the app ends the task it asked for."""
-        if self.connected:
+        self._giving_up = None
+        if self.connected and not self._waiting:
             self._link.post({"type": "leave"})
 
     async def _linked(self) -> AppLink:
         if self._giving_up is not None:
             self._giving_up.cancel()  # the agent is still there
+            self._giving_up = None
         async with self._connecting:
             if not self.connected:
                 if self._following is not None:

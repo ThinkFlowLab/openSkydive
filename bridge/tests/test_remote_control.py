@@ -649,6 +649,42 @@ async def test_a_task_is_not_given_up_when_the_agent_makes_another_call_in_time(
         await remote.close()
 
 
+@pytest.mark.parametrize("asks", ["run_task", "begin"])
+async def test_a_task_is_given_up_though_the_agent_asks_for_another_which_is_refused(asks):
+    async with FakeApp() as app:
+        remote = await driving(app, give_up_after=SOON)
+        await cancelled(await looking(app, remote))
+        with pytest.raises(Busy):
+            await (remote.run_task("Another way") if asks == "run_task" else remote.begin("Another way", "act"))
+        assert not gave_up(app)
+        await until(lambda: gave_up(app))
+        await remote.close()
+
+
+async def test_a_refused_start_gives_up_nothing_that_the_agent_did_not_give_up():
+    async with FakeApp() as app:
+        remote = await driving(app, give_up_after=SOON)
+        await cancelled(await looking(app, remote))
+        await remote.task_status()
+        with pytest.raises(Busy):
+            await remote.begin("Another", "act")
+        await asyncio.sleep(3 * SOON)
+        assert not gave_up(app)
+        await remote.close()
+
+
+async def test_a_call_that_waits_when_the_time_is_up_keeps_the_task():
+    async with FakeApp() as app:
+        remote = await driving(app, give_up_after=SOON)
+        waiting = await looking(app, remote)
+        remote._give_up_later()
+        await asyncio.sleep(3 * SOON)
+        assert not gave_up(app)
+        await cancelled(waiting)
+        await until(lambda: gave_up(app))
+        await remote.close()
+
+
 async def test_a_task_is_not_given_up_while_another_call_waits_for_it():
     async with FakeApp() as app:
         remote = await driving(app, give_up_after=SOON)
