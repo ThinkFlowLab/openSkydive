@@ -694,16 +694,13 @@ function updatePillBadge(badge: HTMLElement, state: OverlayState): void {
 export const SPEAKING_HOLD = "Holding…";
 export const VOICE_PAUSE = "Paused by voice";
 
-const WORDS_SHOWN = 32; // the newest characters of a sentence being said: what fits beside the buttons
-
-const newestWords = (text: string): string => (text.length > WORDS_SHOWN ? `…${text.slice(-WORDS_SHOWN).trimStart()}` : text);
-
 /** The sentence being said so far; "" when none is, or no word was heard yet. */
 const wordsSaid = ({ liveVoice: { activity } }: OverlayState): string => (activity?.state === "hearing" ? heardWords(activity.text) : "");
 
 /** A line about the work gives way to the words being said: a task may start on a sentence's first words. */
-const orWordsSaid = (state: OverlayState, title: string): string =>
-  wordsSaid(state) === "" ? title : `“${newestWords(wordsSaid(state))}”`;
+const orWordsSaid = (state: OverlayState, title: string): string => (wordsSaid(state) === "" ? title : quoted(wordsSaid(state)));
+
+const quoted = (words: string): string => `“${words}”`;
 
 /** What the agent was last asked, on one line: the newest change, unless it was given back, else the request. */
 function lastAsked({ request, steering, instructions }: OverlayState): string {
@@ -847,6 +844,13 @@ class Pill {
     this.meta.update(line.meta);
     this.buttons.update(line.buttons, { ...NO_KEY_LABELS, toggle: labels.toggle, stop: labels.stop });
     this.buttons.look();
+    this.showNewest(line.title === quoted(wordsSaid(state)));
+  }
+
+  /** Words being said that are wider than their room lose their start, not their newest. Measured once all else is drawn. */
+  private showNewest(saying: boolean): void {
+    setAttr(this.title, "data-newest", null);
+    if (saying && this.title.scrollWidth > this.title.clientWidth) setAttr(this.title, "data-newest", "true");
   }
 }
 

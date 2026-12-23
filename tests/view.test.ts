@@ -2494,11 +2494,43 @@ describe("what cloud voice does now", () => {
     }
   });
 
+  describe("wider than their room", () => {
+    const words = "no, use the second row of the table instead please";
+    const line = (): HTMLElement => root.querySelector("[data-part=pill] [data-part=title]") as HTMLElement;
+    /** The text is this wide in a line 200 px wide. */
+    const wide = (px: number): void => {
+      Object.defineProperty(line(), "clientWidth", { value: 200, configurable: true });
+      Object.defineProperty(line(), "scrollWidth", { value: px, configurable: true });
+    };
+    const saying = (text: string): OverlayState => state([...working, paused("Holding…"), activity("hearing", text)]);
+
+    it("lose their start and keep the newest, with the whole sentence on hover and to a screen reader", () => {
+      show(state(working));
+      wide(201);
+      show(saying(words));
+      expect(line().hasAttribute("data-newest")).toBe(true);
+      expect([line().textContent, line().title]).toEqual([`“${words}”`, `“${words}”`]);
+      wide(200);
+      show(saying(words));
+      expect(line().hasAttribute("data-newest")).toBe(false);
+    });
+
+    it("are the only ones that do: a step or a reason keeps its start", () => {
+      show(state(working));
+      wide(400);
+      show(state([...working, paused("Holding…")]));
+      expect(line().hasAttribute("data-newest")).toBe(false);
+      show(saying(words));
+      show(state(working));
+      expect(line().hasAttribute("data-newest")).toBe(false);
+    });
+  });
+
   it("shows the words over a held task, and keeps Resume and Stop", () => {
     show(state([...working, paused("Holding…"), activity("hearing", "no, the other one")]));
     expect(title()).toBe("“no, the other one”");
     show(state([...working, paused("Holding…"), activity("hearing", "no, use the second row of the table instead please")]));
-    expect(title()).toBe("“…row of the table instead please”");
+    expect(title()).toBe("“no, use the second row of the table instead please”");
     expect(button("Resume")).toBeDefined();
     expect(button("Stop")).toBeDefined();
   });
