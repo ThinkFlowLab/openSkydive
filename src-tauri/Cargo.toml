@@ -25,6 +25,10 @@ getrandom = "0.4"
 dirs = "7"
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 
+[features]
+# For qa/update only: installs the update at OPENSKYDIVE_TEST_UPDATE when the app starts, without a click.
+update-test = []
+
 [dev-dependencies]
 tauri = { version = "2", features = ["test"] }
 tempfile = "3"

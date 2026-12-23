@@ -128,8 +128,8 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
 | --- | --- |
 | `settings.json` | Your choices in Settings, the mode you last picked, where you left the Cloud voice switch and the picture boxes ticked for each provider, the custom server's address and the name of the app Private mode shares, and whether setup was shown. No keys. |
 | `settings-unreadable.json` | Only after `settings.json` could not be read in full: a copy of that file, or of the one you put in its place by hand, with the same access rights. A later copy takes its place. openSkydive never reads or deletes it. |
-| `bar-spot.json` | Where you dragged the bar to. |
-| `mascot-spot.json` | Where you dragged the mascot to. |
+| `bar-spot.json` | Where you dragged the bar to, and the display scaling of that screen. |
+| `mascot-spot.json` | Where you dragged the mascot to, and the display scaling of that screen. |
 | `app-notes.json` | The notes you wrote for each app. |
 | `history.jsonl` | Your history, described below. |
 | `mcp.json` | The port and token for other agents, described below. |
@@ -230,8 +230,13 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   stores only `shown` in that preference. Clearing the app’s web storage resets the preference.
 - **The update check** is one GET request to `api.github.com` for the latest release, at launch, once a day, when you
   turn the check on and when you click **Check now**. It has the user agent `openSkydive-update-check` and nothing else about you. GitHub sees your IP
-  address, as any server you connect to does. Turn it off in Settings → Updates; **Check now** still asks when you click it. openSkydive installs nothing itself:
-  choosing the update opens its `github.com` address in your browser.
+  address, as any server you connect to does. Turn it off in Settings → Updates; **Check now** still asks when you click it.
+- **Installing an update** happens only when you click **Install and restart**. The app then downloads `latest.json`
+  and the new version from `github.com`, which redirects to `release-assets.githubusercontent.com`. The requests have
+  the user agent `tauri-plugin-updater` with its version and nothing else about you. The file is checked with the key
+  built into the app before it is used. It is unpacked in the system's temporary folder. On Windows the installer
+  stays there until the system clears it. **Download** opens the installer's `github.com` address in your browser
+  instead.
 - **Start at login** is in Settings → Appearance and is off by default. Turning it on adds a login item for your
   account only, and turning it off removes it. On Windows the item is the value `openSkydive` under
   `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run`. Where Windows already has the key
