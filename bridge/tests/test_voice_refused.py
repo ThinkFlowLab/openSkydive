@@ -345,3 +345,30 @@ async def test_a_reply_that_ended_for_another_reason_than_a_refusal_shows_none(r
     assert all(e.fields["reason"] == "" for e in app.of("live_voice"))
     assert all(e.fields["text"] != "open the calculator" for e in app.of("voice_alert"))
     await app.session.close()
+
+
+class AsksWhich(Wire):
+    """Its first reply finds the sentence vague; the next one, which owes the question, is refused."""
+
+    async def send(self, raw):
+        call = {"type": "response.function_call_arguments.done", "call_id": "c1", "name": "intent",
+                "arguments": json.dumps({"kind": "change", "evidence": self.words, "needs_which": True})}
+        refused, self.ends, self.pieces = self.ends, *(({"status": "completed"}, [call]) if self.n == 0 else (self.ends, ()))
+        await super().send(raw)
+        self.ends = refused
+
+
+@pytest.mark.parametrize("task", [False, True])
+@pytest.mark.parametrize("provider", MADE)
+async def test_a_refused_which_one_leaves_the_reason_on_the_bar(provider, task, monkeypatch):
+    monkeypatch.setitem(globals(), "Wire", AsksWhich)
+    code = {"code": "Throttling" if provider == "qwen" else "slow_down"}
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = await talking_to(provider, failed(**code), agent, words="把那个删掉")
+    if task:
+        await app.start()
+    await sentence(app)
+    assert app.backend.ws.n == 2 and app.live._vague is not None  # the next sentence can still say which
+    assert [e.fields["text"] for e in app.of("voice_alert")] == [app.of("live_voice")[-1].fields["reason"]]
+    assert "限制了请求次数" in app.of("voice_alert")[-1].fields["text"]
+    await app.session.close()
