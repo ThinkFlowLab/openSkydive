@@ -320,7 +320,7 @@ it("shows the page asked for last, whichever is read first", async () => {
   expect([heading(), find("nav [aria-current=page]").textContent]).toEqual(["Models", "Models"]);
 });
 
-it("still says why a change was refused on the page shown last, when one asked for before it is read first", async () => {
+it("says why a change was refused once on each page, when a page asked for before the last one is read first", async () => {
   await open("privacy");
   const { save, history, updateStatus } = api;
   let refuse: () => void = () => {};
@@ -333,12 +333,13 @@ it("still says why a change was refused on the page shown last, when one asked f
   const loads = [view.show("history"), view.show("updates")];
   refuse();
   await flush();
+  const said: (string | null)[][] = [];
   for (const answer of answers) {
     answer();
     await flush();
+    said.push([heading(), ...[...root.querySelectorAll("[role=alert]")].map(({ textContent }) => textContent)]);
   }
   await Promise.all(loads);
   Object.assign(api, { save, history, updateStatus });
-  expect(heading()).toBe("Updates");
-  expect([...root.querySelectorAll("[role=alert]")].map((said) => said.textContent)).toEqual(["Your last change was not saved: disk full"]);
+  expect(said).toEqual([["Privacy and safety", "disk full"], ["Updates", "Your last change was not saved: disk full"]]);
 });
