@@ -43,6 +43,7 @@ const api: SettingsApi = {
   updateStatus: async () => ({ current: "0.1.0", available: null, lastCheck: "done" }),
   checkForUpdate: async () => ({ current: "0.1.0", available: null, lastCheck: "done" }),
   openUpdate: async () => {},
+  openRepository: async () => {},
   appNotes: async () => {
     if (notesRefused !== null) throw new Error(notesRefused);
     return { neverSend: false, apps: [] };

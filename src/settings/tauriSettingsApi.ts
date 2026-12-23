@@ -16,6 +16,8 @@ function notesCall(command: string, args: Record<string, unknown>): Promise<AppN
   return readable(invoke<AppNotes>(command, args));
 }
 
+export const openRepository = (): Promise<void> => readable(invoke<void>("open_repository"));
+
 export function tauriSettingsApi(platform: Platform): SettingsApi {
   return {
     load: () => invoke<Settings>("get_settings"),
@@ -30,6 +32,7 @@ export function tauriSettingsApi(platform: Platform): SettingsApi {
     storeKey: (variable, key) => invoke<void>("store_key", { variable, key }),
     updateStatus: () => invoke<UpdateStatus>("update_status"),
     checkForUpdate: () => readable(invoke<UpdateStatus>("check_for_update")),
+    openRepository,
     openUpdate: async () => {
       try {
         await invoke("open_update");
