@@ -71,7 +71,7 @@ def test_grounded_is_whether_the_quoted_words_were_said(evidence, transcript, ok
     (said("answer", "可以", answer="allow"), IDLE, NOTHING),
     # the rest
     (said("cancel_queued", "那个不要了"), State(running=True, queued=True), CANCEL_QUEUED),
-    (said("cancel_queued", "那个不要了"), RUNNING, NOTHING),
+    (said("cancel_queued", "那个不要了"), RUNNING, PAUSE),  # nothing queued: it takes back the running task
     (said("ack", "嗯"), RUNNING, RELEASE),
     (said("question", "现在做到哪了？"), RUNNING, DEFAULT),
     (said("question", "现在几点？"), IDLE, NOTHING),

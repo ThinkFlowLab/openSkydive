@@ -107,11 +107,15 @@ class AppLink:
             raise AppRefused()
         return link
 
+    def post(self, message: Mapping[str, Any]) -> None:
+        """Hand a message to the connection without waiting for it to go out."""
+        self._writer.write(json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode() + b"\n")
+
     async def send(self, message: Mapping[str, Any]) -> None:
         if self.closed:
             raise AppUnavailable()
         try:
-            self._writer.write(json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode() + b"\n")
+            self.post(message)
             await self._writer.drain()
         except OSError:
             await self.close()
