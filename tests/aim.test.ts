@@ -16,6 +16,7 @@ const started: OverlayInput[] = [
 const step: OverlayInput = { type: "step", task: "t1", n: 1, title: "Writing the reply", dry: false };
 const thinking: OverlayInput = { type: "thinking", task: "t1" };
 const question = (id: string): OverlayInput => ({ type: "confirm", task: "t1", id, question: "Send the reply?", allow: "Send" });
+const seen: OverlayInput = { type: "ui/partSeen", id: "c1", part: "question" };
 const paused = (resumable: boolean): OverlayInput => ({ type: "paused", task: "t1", reason: "Paused: you used the mouse", resumable });
 const done: OverlayInput = { type: "done", task: "t1", summary: "Sent", steps: 1 };
 const inPanel: OverlayInput = { type: "ui/open" };
@@ -138,26 +139,26 @@ describe("a press aimed at a button that another one replaced", () => {
 
   it.each(["Send", "Skip"])("does not answer with %s in the panel, where another part of the panel was before the question", (name) => {
     settle(...started, step, inPanel);
-    show(state([...started, step, inPanel, question("c1")]));
-    click(button(name, "[data-part=ask]"));
+    show(state([...started, step, inPanel, question("c1"), seen]));
+    click(button(name, "[data-part=ask-foot]"));
     expect(intents).toEqual([]);
   });
 
   it("does not approve when the question's buttons move under it, as Show less does", () => {
     const steps = [1, 2, 3].map((n): OverlayInput => ({ type: "step", task: "t1", n, title: `Step ${n}`, dry: false }));
     settle(...started, ...steps, inPanel);
-    const row = root.querySelector("[data-part=ask] .actions") as HTMLElement;
+    const row = root.querySelector("[data-part=ask-foot] .actions") as HTMLElement;
     // Each step takes 25 px over the buttons.
     row.getBoundingClientRect = () => new DOMRect(20, 25 * root.querySelectorAll("[data-part=steps] li:not([hidden])").length, 100, 32);
-    settle(...started, ...steps, inPanel, question("c1"));
+    settle(...started, ...steps, inPanel, question("c1"), seen);
     click(button("Show all 3 steps", "[data-part=now]"));
     now += 1000;
     click(button("Show less", "[data-part=now]"));
     now += 50;
-    click(button("Send", "[data-part=ask]"), 2);
+    click(button("Send", "[data-part=ask-foot]"), 2);
     expect(intents).toEqual([]);
     now += 1500;
-    click(button("Send", "[data-part=ask]"));
+    click(button("Send", "[data-part=ask-foot]"));
     expect(intents).toEqual([{ type: "answer", allow: true }]);
   });
 
@@ -171,9 +172,12 @@ describe("a press aimed at a button that another one replaced", () => {
   });
 
   it("does not approve in the panel, where Allow comes in Skip's place", () => {
-    const ask = "[data-part=ask] .actions";
+    const ask = "[data-part=ask-foot] .actions";
     settle(...started, step, inPanel, paused(true));
     show(state([...started, step, inPanel, question("c1")]));
+    click(button("Send", ask));
+    expect(intents).toEqual([]);
+    show(state([...started, step, inPanel, question("c1"), seen]));
     click(button("Send", ask));
     expect(intents).toEqual([]);
     now += 500;
@@ -182,7 +186,7 @@ describe("a press aimed at a button that another one replaced", () => {
   });
 
   it("does not skip in the panel, where Skip slides into Allow's place", () => {
-    const ask = "[data-part=ask] .actions";
+    const ask = "[data-part=ask-foot] .actions";
     settle(...started, question("c1"), inPanel);
     const open = state([...started, question("c1"), inPanel]);
     show({ ...open, confirm: { ...open.confirm!, picture: "pending" } });
