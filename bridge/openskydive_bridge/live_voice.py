@@ -2431,9 +2431,10 @@ class LiveVoice:
 
     def _show_unsaid_question(self, unsaid: bool) -> None:
         """The connection went before "which one?" was said to its end, or the reply that owed it ended without a sound.
-        The question stays open, so the bar asks it."""
+        The question stays open while its task does, so the bar asks it."""
         turn = self._turn
-        if unsaid and self._vague is not None and turn is not None and turn.n == self._vague[0] and self._asks_aloud(turn):
+        if (unsaid and self._vague is not None and turn is not None and self._vague[:2] == (turn.n, self._task_epoch)
+                and self._asks_aloud(turn)):
             self._alert(which_one(self._vague[2]))
 
     def _drop_questions_before(self, turn: _Turn) -> None:

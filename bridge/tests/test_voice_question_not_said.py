@@ -137,6 +137,25 @@ async def test_it_is_shown_once_when_the_connection_goes_before_it_is_said_to_it
     await app.session.close()
 
 
+@pytest.mark.parametrize("ending", ENDINGS.values(), ids=ENDINGS)
+@pytest.mark.parametrize("provider", [*REALTIME, "gemini"])
+async def test_it_is_not_shown_for_a_task_that_was_stopped(provider, ending):
+    app, server, ear = await asked(provider, running=True)
+    await app.send("stop", task="t1")
+    assert not app.session._running()
+    await ends(server, ear, ending)
+    assert alerts(app) == [] and app.live._turn is None
+    await app.session.close()
+
+
+async def test_it_is_not_shown_for_a_task_that_was_stopped_before_the_connection_went():
+    app, _, _ = await asked("gemini", running=True)
+    await app.send("stop", task="t1")
+    await app.live._close()
+    assert alerts(app) == []
+    await app.session.close()
+
+
 async def test_an_answer_that_is_too_short_shows_no_question():
     app, server, ear = await asked("gemini")
     await ends(server, ear, None)
