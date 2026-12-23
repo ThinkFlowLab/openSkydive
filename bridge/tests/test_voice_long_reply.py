@@ -10,7 +10,7 @@ from openskydive_bridge.live_port import LiveEvent
 from openskydive_bridge.speech_detect import SpeechDetector
 from openskydive_bridge.voice_overlap import PLAYER_MAX_S, Overlap
 
-from .test_live_voice import App, FakeBackend, ear, kept_open
+from .test_live_voice import SLOW, App, FakeBackend, ear, kept_open
 from .test_local_words import FakeSpotter
 from .test_live_voice_answer import SEND, Overlay, FakeQwen, until
 from .test_voice_activity import LOUD, QUIET, activity, hears
@@ -167,9 +167,12 @@ class Reads(FakeQwen):
 READING = SPEECH * 30_000
 
 
-async def reading(clock):
+PAY = ("Pay the invoice", "app.element(6).click()")
+
+
+async def reading(clock, steps=(SEND, PAY), backend=Reads):
     """A card is open and its question, 30 s long, is on its way; another card comes after it."""
-    app = App(FakeAgent([SEND, ("Pay the invoice", "app.element(6).click()")]), backend=Reads, clock=clock)
+    app = App(FakeAgent(list(steps)), backend=backend, clock=clock)
     app.live.providers = {"qwen": app.live._factory}
     app.overlay = Overlay(app)
     await app.send("set_live_voice", on=True, voice_provider="qwen", voice_answers=True)
@@ -245,9 +248,10 @@ async def test_a_question_answered_before_its_reading_came_is_not_read():
     await app.session.close()
 
 
-async def test_a_card_that_closes_leaves_an_answer_to_the_user_playing():
+async def test_a_card_that_closes_with_no_other_after_it_leaves_an_answer_to_the_user_playing():
     clock = Clock()
-    app = await reading(clock)
+    app = await reading(clock, steps=(SEND, ("Reading", "app.read()"), ("Reading", "app.read()")))
+    app.session._agent._step_delay = SLOW  # it goes on for long after that card
     await app.backend.says(LiveEvent("turn_done"))
     await app.speak("what is in this message?")
     await more(app, clock, SPEECH * 10_000, packet_ms=200)
@@ -300,4 +304,48 @@ async def test_a_card_that_closes_once_its_question_was_heard_out_cuts_nothing()
     clock.now, cuts = app.live._overlap.until, len(app.of("voice_cut"))
     await closes(app, "allow")
     assert len(app.of("voice_cut")) == cuts
+    await app.session.close()
+
+
+@pytest.mark.parametrize("made", ["whole", "half"])
+@pytest.mark.parametrize("backend", [Reads, FakeQwen])
+@pytest.mark.parametrize("after_s, allowed", [(0.3, 0), (0.6, 1), (4, 1), (8, 1)])
+async def test_a_new_card_ends_an_answer_about_the_one_before(backend, made, after_s, allowed):
+    clock = Clock()
+    app = await reading(clock, backend=backend)
+    if backend is Reads:
+        await app.backend.says(LiveEvent("turn_done"))
+    await app.speak("what is in this message?")
+    await app.backend.says(LiveEvent("said", text="这是给安娜的回复，内容可以的没问题"))
+    await more(app, clock, SPEECH * 10_000, packet_ms=100)
+    if made == "whole":
+        await app.backend.says(LiveEvent("turn_done"))
+    await closes(app, "allow")
+    await until(app, "confirm", 2)
+    await asyncio.sleep(0.02)
+    assert app.events[-1].type == "voice_cut" or backend is Reads
+    assert app.live._overlap.until <= clock.now
+    if made == "half":
+        heard = len(played(app))
+        await app.backend.says(LiveEvent("audio", data=SPEECH * 1000), LiveEvent("turn_done"))
+        assert len(played(app)) == heard
+    elif backend is Reads:
+        assert app.of("confirm")[1].fields["question"] in said(app)[-1]  # the new one is read
+        await app.backend.says(LiveEvent("turn_done"))
+    assert not app.of("voice_alert") and "interrupt" not in repr(app.backend.sent)
+    clock.now += after_s
+    await app.speak("可以的没问题")
+    await app.backend.says(ear("answer", "可以的没问题", answer="allow"), LiveEvent("turn_done"))
+    assert [e.fields["id"] for e in app.of("voice_answer")] == [app.of("confirm")[1].fields["id"]] * allowed
+    await app.session.close()
+
+
+async def test_a_change_whose_reply_a_new_card_silences_is_still_passed_on():
+    app = await reading(Clock(), backend=FakeQwen)
+    await app.speak("send it to Bob instead")
+    await app.backend.says(LiveEvent("audio", data=SPEECH * 1000))
+    await closes(app, "allow")
+    await until(app, "confirm", 2)
+    await app.backend.says(ear("change", "send it to Bob instead"), LiveEvent("turn_done"))
+    assert [e.fields["text"] for e in app.of("voice_steer")] == ["send it to Bob instead"]
     await app.session.close()

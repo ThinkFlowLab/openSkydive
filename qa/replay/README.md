@@ -68,11 +68,12 @@ task from row one to row two.
 ```sh
 bridge/.venv/bin/python qa/replay/duplex_stream.py --fake --language zh                      # after a thank you
 bridge/.venv/bin/python qa/replay/duplex_stream.py --fake --language zh --earlier question   # after a question
+bridge/.venv/bin/python qa/replay/duplex_stream.py --fake --language zh --over cancel_queued   # "算了" over the reply
 ```
 
 After a thank you, the task goes on with row two by itself. After a question, it takes the change and stays paused; the
-replay checks for one second that no row is read, then sends Resume. Exit code 0 means that all of this happened.
-`bridge/tests/test_duplex_replay.py` runs both cases in English and Chinese.
+replay checks for one second that no row is read, then sends Resume. After "算了" over the reply, the task is paused and the replay checks the same second. Exit code 0
+means that all of this happened. `bridge/tests/test_duplex_replay.py` runs the three cases in English and Chinese.
 
 `--long-reply-s 12` makes the interrupted answer 12 s long, sent as 100 ms packets at 4 times its speed (chosen, not measured
 at a provider). The correction comes in its last second. `packets` in the output numbers each packet sent to the player.

@@ -26,6 +26,12 @@ from openskydive_bridge.session import Session
 
 CHANGED = ("interrupted", "held", "taken", "changed")
 PASSES = {"ack": CHANGED, "question": (*CHANGED, "paused", "waited_s")}
+TAKEN_BACK = ("interrupted", "held", "paused", "waited_s")
+
+
+def ended(args, live, agent, stats):
+    """Row two was read or voice went off; with no change said, the task stayed paused for the second it is watched."""
+    return not live.on or 2 in agent.read or (args.passes == TAKEN_BACK and "waited_s" in stats)
 
 
 def clip(path):
@@ -60,8 +66,9 @@ class Rows(FakeAgent):
 
 
 async def resume_after_pause(args, session, agent, send, stats):
-    """After a question: waits for voice to pause the task, checks for a second that no row is read, presses Resume."""
-    if args.earlier != "question":
+    """Where a pause is due: waits for voice to pause the task, checks for a second that no row is read, and presses
+    Resume (not after a cancel)."""
+    if "paused" not in args.passes:
         return
     while session._arbiter.holder != VOICE:
         await asyncio.sleep(.02)
@@ -69,7 +76,8 @@ async def resume_after_pause(args, session, agent, send, stats):
     await asyncio.sleep(1)
     if len(agent.read) == rows_read:
         stats["waited_s"] = round(time.monotonic() - paused_at)
-    await send("resume", task="rows")
+    if args.passes != TAKEN_BACK:
+        await send("resume", task="rows")
 
 
 async def hear_quiet(send):
@@ -120,7 +128,8 @@ async def replay(args):
     def build(hands, em):
         if args.fake:
             from qwen_script import ScriptedQwen
-            factory = lambda: ScriptedQwen(args.language, args.earlier, native=False, long_reply_s=args.long_reply_s)
+            factory = lambda: ScriptedQwen(args.language, args.earlier, native=False, over=args.over,
+                                           long_reply_s=args.long_reply_s)
             live = LiveVoice(factory, hands, em, cap_usd_per_hour=args.cap)
         else:
             env = dict(os.environ, OPENSKYDIVE_LIVE_BACKEND=provider)
@@ -162,7 +171,8 @@ async def replay(args):
             await asyncio.sleep(max(0, started+(n+1)*.02-time.monotonic()))
             if change is not None and session._arbiter.paused and stats["cuts"] >= 2:
                 stats["held"] = True
-            if not live.on or 2 in agent.read:
+            stats["frames"] = n
+            if ended(args, live, agent, stats):
                 break
         await asyncio.sleep(1)
         stats["changed"] = agent.changed
@@ -172,7 +182,7 @@ async def replay(args):
         await asyncio.gather(*tasks)
         stats["usd"] = live._ledger.hour()
         print(json.dumps(stats))
-    return all(stats.get(k) for k in PASSES[args.earlier])
+    return all(stats.get(k) for k in args.passes)
 
 
 if __name__ == "__main__":
@@ -186,8 +196,11 @@ if __name__ == "__main__":
                         help="the first sentence: a thank you, or a question, after which the task waits for Resume")
     parser.add_argument("--long-reply-s", type=float, default=0,
                         help="with --fake: the first reply lasts this long and comes at 4 times its speed")
+    parser.add_argument("--over", choices=["change", "cancel_queued"], default="change",
+                        help="with --fake, what is said over the reply: a change, or words that take the task back")
     parser.add_argument("--cap", type=float, default=.05)
     args = parser.parse_args()
+    args.passes = PASSES[args.earlier] if args.over == "change" else TAKEN_BACK
     if not args.fake and not (args.first and args.second):
         parser.error("two WAVs required for a live replay")
     raise SystemExit(0 if asyncio.run(replay(args)) else 1)

@@ -9,8 +9,9 @@ from openskydive_bridge.live_qwen import QwenLive
 # What the user says, by the kind the scripted model gives it.
 WORDS = {
     "en": {"request": "Read the first row", "ack": "Okay, thank you", "question": "What is in this row?",
-           "change": "Read the second row"},
-    "zh": {"request": "请读第一行", "ack": "好的，谢谢", "question": "这一行里有什么？", "change": "改成读第二行"},
+           "change": "Read the second row", "cancel_queued": "Never mind"},
+    "zh": {"request": "请读第一行", "ack": "好的，谢谢", "question": "这一行里有什么？", "change": "改成读第二行",
+           "cancel_queued": "算了"},
 }
 
 
@@ -84,9 +85,9 @@ class Peer:
 
 
 class ScriptedQwen(QwenLive):
-    def __init__(self, language: str, earlier: str, native: bool, long_reply_s: float):
+    def __init__(self, language: str, earlier: str, native: bool, long_reply_s: float, over: str = "change"):
         super().__init__({"DASHSCOPE_REGION": "cn-beijing"})
-        self.sentences = [(kind, WORDS[language][kind]) for kind in ("request", earlier, "change")]
+        self.sentences = [(kind, WORDS[language][kind]) for kind in ("request", earlier, over)]
         self.native = native
         self.long_reply_s = long_reply_s
 
