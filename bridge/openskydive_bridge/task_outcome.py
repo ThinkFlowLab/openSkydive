@@ -3,6 +3,7 @@
 Only handle unambiguous forms. Never use an observation to grant permission or replay input.
 """
 import ast
+import copy
 import re
 import sys
 from collections import Counter
@@ -33,6 +34,8 @@ _CLICK = r'\s*(?:点击?|按下|click)?\s*[“"]?'
 # A single negation can govern several actions: "不要提交或发送", "don't save or submit".
 _NEGATIVE = (r"(?:不(?:要|用|能|必|需要|允许)?|别|禁止|勿|不要再|do not|don['’]t|without|never)"
              + r'(?:' + _CLICK + _VERB + r'[”"]?\s*(?:、|或者|或|以及|和|与|and|or)){0,3}' + _CLICK)
+_ACTION_ONLY = re.compile(r"(?:(?:but|and|then|now|please|但|也|请|并且?|然后|现在|再)\s*)*(?:" + _NEGATIVE + "|" + _CLICK + ")" + _VERB
+                          + r'[”"]?\s*(?:it|them|它|吧|了|按钮|button)?', re.I)
 _NAMES = {"save": "保存", "submit": "提交", "send": "发送", "overwrite": "覆盖"}
 _SAVE_KEY = re.compile(r'(?:cmd|command|ctrl|control)\+(?:shift\+)?s\b', re.I)
 _ENTERS = re.compile(r'(改成|改为|替换为|换成|填成|填为|填写为|输入|填写|填入|写入|type|fill)\s*(?=[“"])', re.I)
@@ -169,6 +172,19 @@ def _form_goals(request: str) -> tuple[dict[str, str], dict[str, bool], set[str]
     return edits, checks, required
 
 
+def _named_in(instruction: str) -> set[str]:
+    return {name for name, pattern in _ACTIONS.items() if re.search(pattern, instruction, re.I)}
+
+
+def _label(name: str) -> str:
+    return re.sub(r'(?:栏|字段|输入框)$', '', name)
+
+
+def only_actions(change: str) -> bool:
+    """Whether the words do no more than allow or forbid actions, so that no value asked for before can be meant."""
+    return all(not clause or _ACTION_ONLY.fullmatch(clause) for clause in _clauses(change))
+
+
 class TaskOutcome:
     def __init__(self, request: str, shared_app: str | None = None):
         self.shared_app = shared_app
@@ -178,6 +194,8 @@ class TaskOutcome:
         denied = {name for name, pattern in _ACTIONS.items()
                   if re.search(_NEGATIVE + f"(?:{pattern})", instruction, re.I)}
         self.forbidden = denied
+        self.once_forbidden = denied.copy()
+        self.named = _named_in(instruction)
         self.restricted = denied.copy()
         if _EDIT.search(instruction):
             self.restricted.update(name for name, pattern in _ACTIONS.items() if not re.search(pattern, instruction, re.I))
@@ -219,6 +237,48 @@ class TaskOutcome:
         self.expression = ""
         self.start = None
         self.chinese = bool(re.search(r'[一-龥]', request))
+
+    def after(self, change: str) -> "TaskOutcome":
+        """The check of the same task once the person has changed it. The change is read as a request is."""
+        said = TaskOutcome(change, self.shared_app)
+        changed = self._with_values_of(said) if self._keeps_values(change) else said
+        # Named without a ban, an action that was once forbidden is a question, and any other one runs.
+        changed.once_forbidden = self.once_forbidden | said.forbidden
+        changed.forbidden = self.forbidden - said.named | said.forbidden
+        changed.restricted = self.restricted - (said.named - changed.once_forbidden) | said.restricted
+        if self.save_requested or said.save_requested:
+            changed._expect_save()
+        changed.skipped, changed.asking = self.skipped - said.named, []
+        changed.actions = dict(self.actions)
+        changed.blocked_action = self.blocked_action if self.blocked_action in changed.forbidden else ""
+        changed.active = True
+        changed.chinese = self.chinese or said.chinese
+        return changed
+
+    def _expect_save(self) -> None:
+        """A save was asked for: unless the words forbid it now, replacing a file for it is asked about each time."""
+        self.save_requested = "save" not in self.forbidden
+        if self.save_requested and "overwrite" not in self.forbidden:
+            self.restricted.discard("overwrite")
+        else:
+            self.restricted.add("overwrite")
+
+    @staticmethod
+    def _keeps_values(change: str) -> bool:
+        """Whether every clause names an action or a control. Any other words can revise a value asked for before."""
+        return all(_ACTION_ONLY.fullmatch(clause) or _form_goals(clause)[2] for clause in _clauses(change) if clause)
+
+    def _with_values_of(self, said: "TaskOutcome") -> "TaskOutcome":
+        """This check with the fields and boxes of a change beside its own. The newest value of a field counts."""
+        changed = copy.deepcopy(self)
+        labels = set(map(_label, said.edits))
+        for name in [name for name in changed.edits if _label(name) in labels]:
+            del changed.edits[name]
+            changed.targets.pop("edit:" + name, None)
+        changed.edits.update(said.edits)
+        changed.checks.update(said.checks)
+        changed.targets.update(said.targets)
+        return changed
 
     def needs_readback(self) -> bool:
         return bool(self.targets or self.edits)
@@ -272,7 +332,7 @@ class TaskOutcome:
                         self.targets.setdefault("edit:" + name, False)
                 for name, expected in self.edits.items():
                     # "城市栏" can refer to "城市", but prefer an exact control named "城市栏".
-                    label = name if name in values else re.sub(r'(?:栏|字段|输入框)$', '', name)
+                    label = name if name in values else _label(name)
                     if label in values:
                         self._owners["edit:" + name] = app
                         self.targets["edit:" + name] = values[label] == expected
