@@ -40,6 +40,8 @@ log = logging.getLogger(__name__)
 
 WATCH_EVERY = 0.25  # how often to look for your mouse and keyboard while the agent works
 
+# The Linux driver may bring an app forward and use the real mouse and keyboard for its input, and its receipt does not say so.
+APP_INPUT_TAKES_OVER = sys.platform.startswith("linux")
 DEFAULT_MODE = "act"
 RECAP = 'Earlier in this task you were asked: "{request}". It ended with: "{summary}". Carry on from there.'
 PAUSED_BY_USER = "Paused"
@@ -754,6 +756,7 @@ class Session:
             hands_off=self._task_hands_off,
             # Background mode: your mouse and keyboard pause only a step that takes them over (asked first).
             hands_only_taking_over=self._background,
+            app_input_takes_over=APP_INPUT_TAKES_OVER,
             foreground=self._foreground,
             pictures=pictures,
             # Guiding or a dry run acts on no app; Background mode acts on it where it is.

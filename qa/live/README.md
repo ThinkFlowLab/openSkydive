@@ -137,6 +137,45 @@ is resumed and makes the case UNTRUSTED. `e2e.py` does not answer the app's ques
 the app until the case times out (`--timeout`, 120 s). Results: `results/e2e-*/e2e.json`, with every window read in
 `<case>.timeline.txt`. Exit 0 pass, 1 fail, 2 untrusted or a precondition missing.
 
+## Background mode (macOS, Windows, Linux)
+
+`qa/live/background.py` opens two windows: the form page in a browser (the target) and, over it, a small text window
+that has the keyboard focus (the front window, `background_front.py`). The task runs in the target. The front window
+counts every loss of focus and every pointer move, and the app in front is sampled about 5 to 10 times a second.
+
+```sh
+bridge/.venv/bin/python qa/live/background_selftest.py                          # the verdict rules only: no window
+bridge/.venv/bin/python qa/live/background_run_selftest.py                      # the runner's own logic: no window
+bridge/.venv/bin/python qa/live/background.py --out DIR                         # scripted steps: no model, no key
+bridge/.venv/bin/python qa/live/background.py --out DIR --brain live --runs 3   # the real model: costs a little
+```
+
+On Windows the program is `bridge\.venv\Scripts\python.exe`; set `PYTHONUTF8=1`. On Linux it needs X11, a window manager,
+`xdotool` and Tk (`python3-tk`). On macOS add `--browser` with the program of Google Chrome for Testing, so that your own
+Chrome is never the target. It sends real input: hands off the mouse and keyboard while it runs.
+
+| Case | What runs | Passes when |
+| --- | --- | --- |
+| `driver` | the steps straight through the driver, no bridge | the form is right; the front window kept the focus; the pointer stayed |
+| `task` | the same through the bridge in Background mode | as `driver`, with no question to take over the mouse and keyboard and no pause |
+| `typing` | `task`, while the script types into the front window | as `task`, and the front window got exactly what was typed |
+| `covered` | `task`, with the target fully under the front window | as `task` |
+| `act` | the same steps in Act mode, the control | the target comes to the front (skipped on Linux, where Act brings nothing forward) |
+
+`--cases voice` is asked for by name, on macOS only. It says the sentence to cloud voice with **Streaming** on, where one
+Gemini Live session hears and acts. It needs `GEMINI_API_KEY`, the local speech models and the bridge's `gpt-live` or
+`local-words` extra. The agent may use the two test windows only ([`locked_bridge.py`](locked_bridge.py)).
+
+On Linux the driver may use the real mouse and keyboard for any input, so the bridge must ask before every input step:
+all are answered Skip and the form must stay empty. `driver` is skipped there. Before each case the script types one letter
+into the front window, as a person using it has. Without it, Edge came to the front for 0.2 to 0.3 s on a Windows machine
+that nobody had touched.
+
+A takeover question is answered Skip, any other Allow. With `--brain live` the bridge runs in Private mode with the test
+browser only, and the page's text and pictures go to the model's provider. INVALID means that a precondition failed, for
+example that a window was never seen in front before the task. `runs.jsonl` has the evidence, `*.steps.json` the driver's
+answers. `.github/workflows/background-mode.yml` runs the scripted cases on Linux and Windows.
+
 ## The edge ring on Linux (manual)
 
 `python3 qa/live/linux_ring_check.py` checks, on a Linux (X11) desktop where the edge ring shows (a task running,

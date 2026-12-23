@@ -373,6 +373,7 @@ class Authorizer:
         on_allowed: Callable[[str, str], None] = lambda title, code: None,
         hands_off: HandsOff | None = None,
         hands_only_taking_over: bool = False,
+        app_input_takes_over: bool = False,
         foreground: Foreground | None = None,
         pictures: bool = False,
         scrub: Callable[[str], str] | None = None,
@@ -382,7 +383,9 @@ class Authorizer:
     ):
         """``pictures``: the overlay that asks shows a question's picture, and allows nothing without it.
         ``scrub``: what every line sent goes through (by default the bridge's own, ``sent_scrub``).
-        ``hands_only_taking_over``: your mouse and keyboard pause only a step that takes them over (Background mode)."""
+        ``hands_only_taking_over``: your mouse and keyboard pause only a step that takes them over (Background mode).
+        ``app_input_takes_over``: the driver may use them for any input to an app, unsaid; in Background mode every
+        input step then counts as taking over."""
         self.pictures = pictures
         # The session's word that this run acts on the user's apps (Act mode): only then may the bridge open an app
         # before the model's first call (open_first.py). A dry run or a guide does nothing to an app itself.
@@ -406,7 +409,8 @@ class Authorizer:
         self._step: str | None = None  # the code of the step that took over and is running
         self._takeover_until = float("-inf")  # the end of the tail after the last takeover step (TAKEOVER_TAIL_S)
         self._step_repeats = False  # that step is a click of repeated clicking the user agreed to
-        self._missed = False  # a step used global input that the gate did not see
+        # Global input that the gate does not see, used by a step or to be expected here: every later input step counts.
+        self._missed = hands_only_taking_over and app_input_takes_over
         self.outcome: TaskOutcome | None = None
         self.save: TextEditSave | None = None
         # The user's own words for this task, as typed or said, without what the session puts around them: the
@@ -628,7 +632,8 @@ class Authorizer:
                 return None
             name, titles = listed[0], listed[1]
         elif isinstance(bound, str) and bound.strip():
-            name, titles = bound, ()
+            titles = next((shown for name, shown, _ in self._listed.values() if name.casefold() == bound.casefold()), ())
+            name = bound
         else:
             return None
         if self._gate.check("", f"computer.app({name!r}).read()") is not Decision.ALLOW:

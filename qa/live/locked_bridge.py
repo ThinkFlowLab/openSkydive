@@ -14,7 +14,7 @@ from openskydive_bridge import __main__ as bridge
 from openskydive_bridge.app_notes import AppNotes
 from openskydive_bridge.scope import EveryApp, OneApp
 
-TEST_APPS = frozenset({"Calculator", "Dictionary", "Google Chrome for Testing"})
+TEST_APPS = frozenset({"Calculator", "Dictionary", "Google Chrome for Testing", "python"})  # python: background_front.py's window
 _RULE = (
     "This is a test: only these apps are shared with you: {apps}. Get one with computer.app(\"<its name>\"), written "
     "exactly so, one app per call, and do everything through that handle. Any other use of computer is refused, "
