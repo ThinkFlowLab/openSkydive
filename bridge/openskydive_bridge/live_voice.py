@@ -2569,7 +2569,7 @@ class LiveVoice:
             return False
         turn.asked = turn.keep_hold = turn.checking = True
         turn.asking = self._asks_aloud(turn)
-        # A sentence that began its task holds nothing by itself. A correction keeps the pause of the first question.
+        # A correction keeps the pause of the first question.
         paused = self._hands.pause() or (self._answers_check(turn) and self._unchecked[4])
         self._unchecked = (turn.n, turn.task_epoch, name, words, paused)
         self._alert(read_back(in_digits(heard)))
