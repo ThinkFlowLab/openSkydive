@@ -3,7 +3,7 @@ import { DEMO_MODEL, formatModelRef, isDemoModel, type ModelRef } from "../core/
 import { ACTIONS, findClashes, isGlobal, keysLabel, keysOf, recordedKeys, usedBy, type Action, type Bindings, type Platform, type PressedKeys } from "../core/shortcuts";
 import { el } from "../ui/dom";
 import { repositoryLink } from "../ui/starPrompt";
-import { VOICE_UNAVAILABLE } from "../ui/voice";
+import { dictationNote, VOICE_UNAVAILABLE } from "../ui/voice";
 import type { View } from "../core/overlayState";
 import type { Appearance, HistoryItem, Install, Language, Settings, SettingsApi, UpdateStatus } from "./api";
 import { Drafts } from "./drafts";
@@ -12,15 +12,19 @@ import { createModelPicker, whileLocked } from "./modelPicker";
 import { notesPane } from "./notesPane";
 import { StoredSettings, type Change, type Draw } from "./storedSettings";
 import { configuredName, createTaskModes, type TaskModes } from "./taskModes";
+import { VoicePane } from "./voicePane";
 
 export interface SettingsView {
   /** Settings another window saved: later changes here are made on top of them. */
   update(next: Settings): void;
   show(pane: string): Promise<void>;
+  /** Whether a voice is on or a task runs, which locks the Voice page. */
+  voiceBusy(on: boolean): void;
 }
 
 const PANES = [
   ["models", "Models"],
+  ["voice", "Voice"],
   ["appearance", "Appearance"],
   ["shortcuts", "Shortcuts"],
   ["privacy", "Privacy and safety"],
@@ -385,9 +389,9 @@ function addSharedApp(into: HTMLElement, initial: Settings, running: Promise<str
 /**
  * The Settings window. It reads and writes through the api and holds no rules of its own beyond checking input.
  * `voice` says whether speech recognition exists here; without it the mic switch is greyed out and the mic shortcut says why
- * (`voiceWhy`, when known).
+ * (`voiceWhy`, when known). `onDevice`: speech becomes text on this computer only.
  */
-export async function createSettingsView(root: HTMLElement, api: SettingsApi, initial: string, voice: boolean, voiceWhy?: string): Promise<SettingsView> {
+export async function createSettingsView(root: HTMLElement, api: SettingsApi, initial: string, voice: boolean, voiceWhy?: string, onDevice?: boolean): Promise<SettingsView> {
   const stored = new StoredSettings(await api.load(), (next) => api.save(next));
   const follow = (draw: Draw): void => stored.follow(draw);
   let pane: Pane = isPane(initial) ? initial : "models";
@@ -500,6 +504,10 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     return row;
   };
 
+  // Cloud voice does not start with the bar on Linux (`voiceOnOpen` in main.ts).
+  const voicePane = new VoicePane({ setup: api.voiceSetup, keeper: api.voiceKeeper, startsWithBar: api.platform() !== "linux",
+    dictation: dictationNote({ available: voice, reason: voiceWhy, onDevice }) });
+
   const panes: Record<Pane, (into: HTMLElement) => Promise<void>> = {
     async models(into) {
       const demoOn = el("p", { class: "ok" }, ["Demo is on. Save a model to turn it off."]);
@@ -562,6 +570,11 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         ]),
       );
       into.append(el("h3", {}, ["Fast local model"]), localModelLine());
+    },
+    async voice(into) {
+      into.append(voicePane.node);
+      follow((now) => voicePane.draw(now));
+      voicePane.open();
     },
     async appearance(into) {
       into.append(
@@ -743,5 +756,5 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     if (pane === "models") void refreshModes();
   };
 
-  return { show, update };
+  return { show, update, voiceBusy: (on) => voicePane.busy(on) };
 }

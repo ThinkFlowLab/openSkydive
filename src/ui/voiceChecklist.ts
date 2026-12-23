@@ -1,9 +1,8 @@
-import { isKeptEar, type VoiceProvider } from "../core/protocol";
+import type { VoiceProvider, VoiceSource } from "../core/protocol";
 import { PROVIDER_LIST } from "../core/providers";
-import { el, setText } from "./dom";
+import { el, setShown, setText } from "./dom";
 
-/** Mirrors `VoiceSource` in src-tauri/src/settings.rs. */
-export type VoiceSource = "dictation" | "gemini" | "openai" | "openrouter" | "qwen";
+export type { VoiceSource };
 
 /** Mirrors `VoiceKey` in src-tauri/src/voice_setup.rs: variable names only, never a value. */
 export interface VoiceKey {
@@ -11,6 +10,12 @@ export interface VoiceKey {
   state: "ready" | "found" | "missing";
   variables: string[];
   demo: boolean;
+}
+
+/** Mirrors `QwenWorkspace` in src-tauri/src/settings.rs. */
+export interface QwenWorkspace {
+  region: "cn-beijing" | "ap-southeast-1";
+  id: string;
 }
 
 /** Mirrors `Models` in src-tauri/src/voice_setup.rs. */
@@ -29,6 +34,11 @@ export interface VoiceSetupApi {
   choose(source: VoiceSource): Promise<void>;
   /** Keeps the key in the system keychain. It is never written to a file. */
   storeKey(variable: string, key: string): Promise<void>;
+  /** The Qwen workspace saved in Settings, or null while the shell's variables decide. */
+  workspace(): Promise<QwenWorkspace | null>;
+  saveWorkspace(workspace: QwenWorkspace): Promise<void>;
+  /** Opens one session with the voice in use and closes it. Rejects with why none opened. */
+  check(source: VoiceSource): Promise<void>;
   models(): Promise<VoiceModels>;
   /** Fetches the missing models, and ends once they are there. */
   download(): Promise<void>;
@@ -55,16 +65,23 @@ export const CLOUD_SOURCES: Record<VoiceProvider, CloudSource> = {
   openai: { id: "openai", label: "GPT Realtime", note: "", sends: "Speech", maker: "OpenAI", keyName: "OpenAI", billing: "Left on, it listens whenever you open the bar. Billed to your OpenAI key. Speak over a reply to interrupt." },
   openrouter: { id: "openrouter", label: "OpenRouter", note: "GPT Realtime", sends: "Speech", maker: "OpenRouter and OpenAI", keyName: "OpenRouter", billing: "Left on, it listens whenever you open the bar. Billed to your OpenRouter key. Speak over a reply to interrupt." },
   qwen: { id: "qwen", label: "Qwen", note: "Voice only", sends: "Speech", maker: "Qwen", keyName: "DashScope", billing: "Left on, it listens whenever you open the bar. Billed to your DashScope key. Speak over a reply to interrupt. Silent screen tasks are unavailable." },
-  "gpt-live": { id: "gpt-live", label: "GPT-Live-1.2", note: "Preview", sends: "Speech", maker: "OpenAI", keyName: "OpenAI", billing: "Billed by time, up to 60 seconds per session. $0.05/min for audio or $0.07/min with video." },
-  "asr-chat": { id: "asr-chat", label: "Local ASR + Chat", note: "No replies", sends: "The text of your speech", maker: "your chat server", keyName: "", billing: "Your speech becomes text on this computer. It starts, changes and stops tasks, but does not answer questions, and steps are approved by clicking. Set the server up with the OPENSKYDIVE_LIVE_CHAT variables in docs/live-voice.md." },
+  "gpt-live": { id: "gpt-live", label: "GPT-Live-1.2", note: "Preview", sends: "Speech", maker: "OpenAI", keyName: "OpenAI", billing: "A conversation: it cannot control your desktop, and stops playback and pauses a running task when you speak. The panel asks before each session. Billed by time, up to 60 seconds per session: $0.05/min for audio or $0.07/min with video." },
+  "asr-chat": { id: "asr-chat", label: "Local ASR + Chat", note: "No replies", sends: "The text of your speech", maker: "your chat server", keyName: "", billing: "Your speech becomes text on this computer. It starts, changes and stops tasks, but does not answer questions, and steps are approved by clicking." },
 };
 
 /** What leaves this computer when the person speaks, and where it goes. */
 export const speechGoes = ({ sends, maker }: CloudSource): string => `${sends} goes to ${maker}`;
 export const billedTo = ({ keyName }: CloudSource): string => (keyName === "" ? "" : `, billed to your ${keyName} key`);
 
-/** The source to keep for a cloud provider; the ones set up on the command line are never kept. */
-export const keptSource = ({ id }: CloudSource): VoiceSource | null => (isKeptEar(id) ? id : null);
+/** What each picture choice sends, and when. */
+export function pictureHints({ id, maker }: CloudSource): { task: string; idle: string } {
+  if (id !== "gpt-live") {
+    const each = (when: string, picture: string): string => `With each sentence you say while ${when}, one ${picture} goes to ${maker}.`;
+    return { task: each("a task runs", "small picture of the task's window"), idle: each("no task runs", "picture of your whole screen") };
+  }
+  const stream = (when: string, what: string): string => `While ${when}, send ${maker} up to 1 frame per second of ${what}.`;
+  return { task: stream("a task runs", "the task’s window"), idle: stream("no task runs", "your whole screen") };
+}
 
 export const reasonOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -78,6 +95,13 @@ function action(label: string, onClick: () => void): HTMLButtonElement {
 type Checked<T> = { is: T } | { failed: string } | null;
 const known = <T>(checked: Checked<T>): T | null => (checked !== null && "is" in checked ? checked.is : null);
 
+const QWEN_KEY = "DASHSCOPE_API_KEY";
+const KEY_VARIABLES = { gemini: "GEMINI_API_KEY", openai: "OPENAI_API_KEY", "gpt-live": "OPENAI_API_KEY", openrouter: "OPENROUTER_API_KEY" };
+const REGIONS: [QwenWorkspace["region"] | "", string][] = [["", "Pick a region…"], ["cn-beijing", "China (Beijing)"], ["ap-southeast-1", "Singapore"]];
+
+/** What the workspace form still lacks, in words; "" when it can be saved. */
+const workspaceGap = (lacksKey: boolean, region: string): string => (lacksKey ? "Paste your DashScope key." : region === "" ? "Pick a region." : "");
+
 /** What cloud voice still needs for one provider, with the button that gets each thing. */
 export class VoiceChecklist {
   private readonly title = el("strong");
@@ -88,6 +112,7 @@ export class VoiceChecklist {
   ]);
   private source: CloudSource | null = null;
   private key: Checked<VoiceKey> = null;
+  private workspace: QwenWorkspace | null = null;
   private models: Checked<VoiceModels> = null;
   /** How much of the download is done, from 0 to 100, or null when none goes on. */
   private percent: number | null = null;
@@ -106,9 +131,10 @@ export class VoiceChecklist {
     });
   }
 
-  /** Checks again for this provider; `null`, or the preview, needs nothing from here. */
+  /** Checks again for this provider; `null` needs nothing from here. */
   show(source: CloudSource | null): void {
-    this.source = source !== null && keptSource(source) !== null ? source : null;
+    this.source = source;
+    setShown(this.modelsItem, source?.id !== "gpt-live"); // `scripts/start.sh --gpt-live` gets what it uses
     this.key = null;
     this.downloadError = "";
     this.drawKey("");
@@ -123,18 +149,27 @@ export class VoiceChecklist {
     return gaps.includes(true) ? false : gaps.includes(null) ? null : true;
   }
 
+  /** Whether voice may use the picked provider's key, whatever the models are. */
+  get keyReady(): boolean {
+    const key = known(this.key);
+    return key !== null && key.state === "ready" && !key.demo;
+  }
+
   /** Whether the key, and whether the models, are still to be set up; `null` where that is not known. */
   private gaps(): (boolean | null)[] {
     const [key, models] = [known(this.key), known(this.models)];
-    return [key && (key.state !== "ready" || key.demo), models && (models.missingBytes !== 0 || models.problem !== null)];
+    const keyGap = key && (key.state !== "ready" || key.demo);
+    return this.source?.id === "gpt-live" ? [keyGap] : [keyGap, models && (models.missingBytes !== 0 || models.problem !== null)];
   }
 
   private async checkKey(): Promise<void> {
     const asked = this.source;
     if (asked === null) return;
-    const key = await this.api.key(asked.id as VoiceSource).then((is) => ({ is }), (error: unknown) => ({ failed: reasonOf(error) }));
+    const looked = Promise.all([this.api.key(asked.id as VoiceSource), asked.id === "qwen" ? this.api.workspace() : null]);
+    const key = await looked.then(([is, workspace]) => ({ is, workspace }), (error: unknown) => ({ failed: reasonOf(error) }));
     if (this.source !== asked) return;
     this.key = key;
+    this.workspace = "workspace" in key ? key.workspace : null;
     this.drawKey("");
   }
 
@@ -146,7 +181,8 @@ export class VoiceChecklist {
 
   private drawTitle(): void {
     const left = this.gaps().filter((gap) => gap === true).length;
-    setText(this.title, this.key === null || this.models === null ? "Checking what cloud voice needs"
+    const checking = this.key === null || (this.models === null && this.source?.id !== "gpt-live");
+    setText(this.title, checking ? "Checking what cloud voice needs"
       : left > 0 ? `Cloud voice is off. ${left} ${left === 1 ? "thing" : "things"} left to set up`
       : this.ready === null ? "Couldn't check all that cloud voice needs" : "Cloud voice is ready");
     this.changed();
@@ -163,14 +199,54 @@ export class VoiceChecklist {
     const { state, variables, demo } = this.key.is;
     const { id, keyName } = this.source;
     if (demo) return ["Cloud voice does not work with the Demo model. Pick another in Settings → Models."];
-    if (state === "ready") return [`${keyName} key added`];
+    if (id === "asr-chat") return this.chatServer(state);
+    if (state === "ready") return [`${keyName} key added`, action("Change", () => this.keyItem.replaceChildren(...this.keyFields([])))];
     if (state === "found") {
       return [`Found ${variables.join(", ")} on this computer. Your ${keyName} account is billed for its use.`,
-        action("Use this key", () => void this.change(() => this.choose(id as VoiceSource)))];
+        action("Use this key", () => void this.changeKey(() => this.choose(id as VoiceSource)))];
     }
-    const provider = PROVIDER_LIST.find(({ keyVariable }) => keyVariable === variables[0]);
-    if (provider === undefined) return [`Set ${variables.join(", ")} in your shell, then start openSkydive again.`];
-    return this.keyField(id as VoiceSource, provider.keyVariable as string, keyName, provider.keyPage);
+    return this.keyFields(variables);
+  }
+
+  /** The chat server is set up by environment variables alone. */
+  private chatServer(state: VoiceKey["state"]): (HTMLElement | string)[] {
+    if (state === "ready") return ["Your chat server is set up"];
+    if (state === "missing") return ["Set your chat server up with the OPENSKYDIVE_LIVE variables in docs/live-voice.md, then start openSkydive again."];
+    return ["Found your chat server's variables on this computer.", action("Use this server", () => void this.changeKey(() => this.choose("asr-chat")))];
+  }
+
+  /** The boxes for the picked voice's key, and for Qwen its workspace. `missing` names the variables not found. */
+  private keyFields(missing: string[]): (HTMLElement | string)[] {
+    const { id, keyName } = this.source as CloudSource;
+    if (id === "qwen") return this.workspaceForm(missing.includes(QWEN_KEY));
+    const variable = KEY_VARIABLES[id as keyof typeof KEY_VARIABLES];
+    const provider = PROVIDER_LIST.find(({ keyVariable }) => keyVariable === variable);
+    return this.keyField(id as VoiceSource, variable, keyName, provider?.keyPage ?? null);
+  }
+
+  /** The workspace is saved first: the core checks it, and a refused one stores no key. */
+  private async keepWorkspace(workspace: QwenWorkspace, pasted: string): Promise<void> {
+    await this.api.saveWorkspace(workspace);
+    if (pasted !== "") await this.api.storeKey(QWEN_KEY, pasted);
+    await this.choose("qwen");
+  }
+
+  private workspaceForm(needsKey: boolean): HTMLElement[] {
+    const key = el("input", { type: "password", spellcheck: "false", autocomplete: "off", "aria-label": "DashScope key", placeholder: needsKey ? "Paste your DashScope key" : "Key found. Paste a new one to replace it" });
+    const region = el("select", { "aria-label": "Region" }, REGIONS.map(([value, label]) => el("option", { value }, [label])));
+    const id = el("input", { type: "text", spellcheck: "false", autocomplete: "off", "aria-label": "Workspace ID", placeholder: "Workspace ID" });
+    const error = el("p", { class: "voice-error", role: "alert" });
+    if (this.workspace !== null) [region.value, id.value] = [this.workspace.region, this.workspace.id];
+    const save = async (): Promise<void> => {
+      const pasted = key.value.trim();
+      const gap = workspaceGap(needsKey && pasted === "", region.value);
+      const workspace = { region: region.value as QwenWorkspace["region"], id: id.value.trim() };
+      setText(error, gap || ((await this.change(() => this.keepWorkspace(workspace, pasted))) ?? ""));
+    };
+    return [
+      el("span", {}, [`${needsKey ? "Needs" : "Uses"} your DashScope key and the workspace it is for, from Alibaba Cloud Model Studio. The key is kept in the system keychain. A key set in your shell wins over it.`]),
+      key, region, id, action("Save", () => void save()), error,
+    ];
   }
 
   private keyField(source: VoiceSource, variable: string, keyName: string, page: string | null): (HTMLElement | string)[] {
@@ -178,7 +254,7 @@ export class VoiceChecklist {
     const save = (): void => {
       const key = input.value.trim();
       if (key === "") return input.focus();
-      void this.change(async () => {
+      void this.changeKey(async () => {
         await this.api.storeKey(variable, key);
         await this.choose(source);
       });
@@ -186,7 +262,7 @@ export class VoiceChecklist {
     input.addEventListener("keydown", (event) => {
       if (event.key === "Enter") save();
     });
-    return [`Needs your ${keyName} key.${page === null ? "" : ` Get one at ${page}.`} It is kept in the system keychain.`, input, action("Save key", save)];
+    return [`Needs your ${keyName} key.${page === null ? "" : ` Get one at ${page}.`} It is kept in the system keychain. A key set in your shell wins over it.`, input, action("Save key", save)];
   }
 
   private async choose(source: VoiceSource): Promise<void> {
@@ -194,17 +270,25 @@ export class VoiceChecklist {
     this.chose(source);
   }
 
-  /** Makes one change to the key, its buttons off meanwhile, and shows what is true after. */
-  private async change(make: () => Promise<void>): Promise<void> {
+  private async changeKey(make: () => Promise<void>): Promise<void> {
+    const refused = await this.change(make);
+    if (refused !== null) this.drawKey(refused);
+  }
+
+  /** Makes one change to the key, its boxes off meanwhile, and shows what is true after. Returns why it was refused,
+   *  or null, also when another voice was picked meanwhile. */
+  private async change(make: () => Promise<void>): Promise<string | null> {
     const asked = this.source;
-    for (const node of this.keyItem.querySelectorAll<HTMLButtonElement | HTMLInputElement>("button, input")) node.disabled = true;
+    const boxes = [...this.keyItem.querySelectorAll<HTMLButtonElement | HTMLInputElement | HTMLSelectElement>("button, input, select")];
+    for (const box of boxes) box.disabled = true;
     try {
       await make();
     } catch (error) {
-      if (this.source === asked) this.drawKey(reasonOf(error));
-      return;
+      for (const box of boxes) box.disabled = false;
+      return this.source === asked ? reasonOf(error) : null;
     }
     if (this.source === asked) await this.checkKey();
+    return null;
   }
 
   private drawModels(): void {

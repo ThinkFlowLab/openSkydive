@@ -46,7 +46,7 @@ function brainHint(id: BrainId, status: BrainStatus, settings: Settings, platfor
     return `Off in Private mode: your model below runs every task.${back}`;
   }
   if (id === "qwen-omni") {
-    if (status.missing.length > 0) return `Needs ${status.missing.join(", ")} set in your shell.`;
+    if (status.missing.length > 0) return `Needs ${status.missing.join(", ")}. Set up Qwen under Voice.`;
     return `Alibaba Cloud Model Studio gets your request, window text and screenshots of the apps it works in. Billed to your DashScope key. ${spend(status)}`;
   }
   const what = "One Gemini Live session hears you and acts. Faster, but it may get steps wrong.";
@@ -65,11 +65,11 @@ function noteFor(settings: Settings): string {
   switch (settings.voiceSource) {
     case null: // Streaming uses the Gemini key, so Gemini is the voice too.
     case "gemini":
-      return "Gemini listens when you open the bar, once it is set up under Voice there. Typed tasks work too.";
+      return "Gemini listens when you open the bar, once it is set up under Voice. Typed tasks work too.";
     case "dictation":
-      return "Typed tasks work now. To talk to it, open Voice in the panel and turn on Gemini.";
+      return "Typed tasks work now. To talk to it, pick Gemini under Voice.";
     default:
-      return `Your voice goes to ${CLOUD_SOURCES[settings.voiceSource].maker} and your tasks to Google. To use one session for both, pick Gemini under Voice in the panel.`;
+      return `Your voice goes to ${CLOUD_SOURCES[settings.voiceSource].maker} and your tasks to Google. To use one session for both, pick Gemini under Voice.`;
   }
 }
 

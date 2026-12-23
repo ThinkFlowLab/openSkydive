@@ -124,6 +124,30 @@ describe("on linux, where Cloud voice has no audio device yet", () => {
   });
 });
 
+it("the bar tells Settings whether a voice is on, first of all that none is", async () => {
+  vi.stubGlobal("ResizeObserver", class { observe(): void {} });
+  const busy: unknown[] = [];
+  app("windows", [], (command, args) => void (command === "set_voice_busy" && busy.push(args)));
+  await open("bar");
+  await expect.poll(() => busy).toEqual([{ on: false }]);
+  await emit("shortcut", "toggle");
+  await expect.poll(() => busy).toEqual([{ on: false }, { on: true }]);
+});
+
+it("Settings opens on a locked Voice page while a voice is on, and unlocks as the bar says so", async () => {
+  app("mac", [], (command) => {
+    if (command === "voice_busy") return true;
+    return command === "get_settings" ? { model: MODEL, voiceSource: "gemini", voiceOn: null, voicePictures: {}, privateMode: false } : undefined;
+  });
+  window.history.replaceState(null, "", "/?view=settings&pane=voice");
+  document.body.innerHTML = '<div id="root"></div>';
+  vi.resetModules();
+  await import("../src/main");
+  await expect.poll(page).toContain("Voice is on or a task runs");
+  await emit("voice-busy", false);
+  await expect.poll(page).not.toContain("Voice is on or a task runs");
+});
+
 it.each([
   ["streaming", "configured", "gemini", "gemini-live"],
   ["dictation", "gemini-live", "dictation", "configured"],

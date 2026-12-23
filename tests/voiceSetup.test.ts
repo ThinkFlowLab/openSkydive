@@ -28,7 +28,7 @@ describe("the checklist", () => {
     button("Use this key").click();
     await settle();
     expect(api.source).toBe("gemini");
-    expect(text("[data-part=voice-key]")).toBe("Gemini key added");
+    expect(text("[data-part=voice-key]")).toContain("Gemini key added");
   });
 
   it("downloads the models only on a click, shows how far it is, and is ready after", async () => {
@@ -105,7 +105,7 @@ describe("the checklist", () => {
     expect([input.disabled, button("Save key").disabled]).toEqual([true, true]);
     await settle();
     expect([api.stored, api.source]).toEqual([[["OPENAI_API_KEY", "sk-test"]], "openai"]);
-    expect(text("[data-part=voice-key]")).toBe("OpenAI key added");
+    expect(text("[data-part=voice-key]")).toContain("OpenAI key added");
     expect(document.body.innerHTML).not.toContain("sk-test");
   });
 
@@ -124,11 +124,44 @@ describe("the checklist", () => {
     expect(api.source).toBe("dictation");
   });
 
-  it("names the variables a workspace provider lacks, with no field to paste them in", async () => {
+  it("lets a refused key be sent again", async () => {
+    api.keys.openai = { state: "missing", variables: ["OPENAI_API_KEY"], demo: false };
     list.show(CLOUD_SOURCES.qwen);
     await settle();
-    expect(text("[data-part=voice-key]")).toContain("Set DASHSCOPE_REGION, DASHSCOPE_WORKSPACE_ID in your shell");
-    expect(document.querySelector("input[type=password]")).toBeNull();
+    (document.querySelector("[aria-label=Region]") as HTMLSelectElement).value = "cn-beijing";
+    api.refuseWorkspace = "No";
+    button("Save").click();
+    await settle();
+    expect([button("Save").disabled, text("[data-part=voice-key] [role=alert]")]).toEqual([false, "No"]);
+  });
+
+  it("says that it checks until both answers are there", async () => {
+    let answer = (): void => {};
+    api.models = () => new Promise((done) => (answer = () => done({ missingBytes: 0, problem: null })));
+    list.show(CLOUD_SOURCES.openrouter);
+    api.progress(1, 2);
+    api.finish();
+    await settle();
+    list = new VoiceChecklist(api, () => {}, () => {});
+    document.body.replaceChildren(list.node);
+    list.show(CLOUD_SOURCES.openrouter);
+    await settle();
+    expect(text("strong")).toBe("Checking what cloud voice needs");
+    answer();
+    await settle();
+    expect(text("strong")).toBe("Cloud voice is ready");
+  });
+
+  it("asks for the workspace a provider needs, and only for a key that is missing", async () => {
+    list.show(CLOUD_SOURCES.qwen);
+    await settle();
+    expect(document.querySelector("[aria-label=Region]")).not.toBeNull();
+    expect(document.querySelector("[aria-label='DashScope key']")?.getAttribute("placeholder")).toContain("Key found");
+    api.keys.qwen = { state: "missing", variables: ["DASHSCOPE_API_KEY", "DASHSCOPE_REGION"], demo: false };
+    list.show(CLOUD_SOURCES.qwen);
+    await settle();
+    button("Save").click();
+    expect(text("[data-part=voice-key] [role=alert]")).toBe("Paste your DashScope key.");
   });
 
   it("ignores a late answer for a voice picked earlier", async () => {
@@ -138,7 +171,7 @@ describe("the checklist", () => {
     await settle();
     late();
     await settle();
-    expect(text("[data-part=voice-key]")).toContain("DASHSCOPE_REGION");
+    expect(document.querySelector("[aria-label=Region]")).not.toBeNull();
   });
 
   it("says that Demo has no cloud voice, whatever is set up", async () => {
@@ -156,6 +189,32 @@ describe("the checklist", () => {
     await settle();
     expect(text("[data-part=voice-models]")).toContain("sherpa_onnx");
     expect(() => button("Download")).toThrow();
+  });
+
+  it("needs no speech models for GPT-Live, and OpenAI's key", async () => {
+    api.keys["gpt-live"] = { state: "missing", variables: ["OPENAI_API_KEY"], demo: false };
+    list.show(CLOUD_SOURCES["gpt-live"]);
+    await settle();
+    expect((document.querySelector("[data-part=voice-models]") as HTMLElement).hidden).toBe(true);
+    expect(text("strong")).toBe("Cloud voice is off. 1 thing left to set up");
+    (document.querySelector("input[type=password]") as HTMLInputElement).value = "sk-test";
+    button("Save key").click();
+    await settle();
+    expect([api.stored, api.source, list.ready]).toEqual([[["OPENAI_API_KEY", "sk-test"]], "gpt-live", true]);
+  });
+
+  it("says how a chat server is set up, and asks before it uses one found here", async () => {
+    api.keys["asr-chat"] = { state: "missing", variables: ["OPENSKYDIVE_LIVE_BACKEND"], demo: false };
+    list.show(CLOUD_SOURCES["asr-chat"]);
+    await settle();
+    expect(text("[data-part=voice-key]")).toContain("OPENSKYDIVE_LIVE variables in docs/live-voice.md");
+    api.keys["asr-chat"] = { state: "found", variables: [], demo: false };
+    list.show(CLOUD_SOURCES["asr-chat"]);
+    await settle();
+    expect(api.source).toBe("dictation");
+    button("Use this server").click();
+    await settle();
+    expect([api.source, text("[data-part=voice-key]")]).toEqual(["asr-chat", "Your chat server is set up"]);
   });
 
   it("does not claim to know when it could not check", async () => {
@@ -265,7 +324,7 @@ describe("the Voice drawer", () => {
     drawer.update(opened);
     await settle();
     expect(source("qwen").getAttribute("aria-pressed")).toBe("true");
-    expect(text("[data-part=voice-key]")).toContain("DASHSCOPE_REGION");
+    expect(document.querySelector("[aria-label=Region]")).not.toBeNull();
   });
 
   it("shows the voice in use, not the kept one, when it was turned on elsewhere", async () => {

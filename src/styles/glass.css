@@ -531,6 +531,15 @@ body {
 .shortcut-row .btn { margin-top: 0; justify-self: start; min-width: 96px; }
 .shortcut-row .hint { grid-column: 2 / -1; }
 .pane .btn.link { border-color: transparent; background: none; color: #1f6feb; min-width: 0; }
+.voice-page fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.voice-page p:empty { display: none; }
+.voice-page select, .voice-page input[type="text"], .voice-page input[type="password"] { flex: 1 1 100%; min-width: 0; font: inherit; padding: 6px 9px; color: #1c1e24; background: #fff; border: 1px solid #cfd3da; border-radius: 7px; }
+.voice-page .voice-checklist { font-size: 13px; line-height: 1.5; margin: 16px 0 10px; }
+.voice-page .voice-item { padding: 10px 12px; background: #fff; border: 1px solid #e3e5ea; border-radius: 8px; }
+.voice-page .voice-item > span { flex-basis: 100%; }
+.voice-page .voice-item .btn { margin-top: 0; }
+.voice-page .voice-error { margin: 0; color: #b42318; }
+.voice-page .voice-error:empty { display: none; }
 .mode-row { padding: 10px 0; border-bottom: 1px solid #e3e5ea; font-size: 13px; }
 .mode-row label { display: flex; align-items: center; gap: 10px; }
 .mode-row input[type="radio"] { flex: none; width: 14px; height: 14px; margin: 0; }
