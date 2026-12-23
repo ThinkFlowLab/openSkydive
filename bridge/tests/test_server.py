@@ -1,9 +1,17 @@
 import asyncio
 import json
+import os
+import signal
+import subprocess
+import sys
 import threading
+import time
+
+import pytest
 
 from openskydive_bridge.fake_agent import FakeAgent
 from openskydive_bridge.server import end_within, serve
+from openskydive_bridge.protocol import parse_command
 from openskydive_bridge.scope import EveryApp
 from openskydive_bridge.session import Session
 
@@ -131,3 +139,74 @@ def test_end_within_leaves_a_close_that_finished_alone():
     timer = end_within(0.05, exit=lambda code: exited.set())
     timer.cancel()
     assert not exited.wait(0.2)
+
+
+class Holds:
+    """An agent that ignores its cancellation until ``let_go`` is set, 5 s at most."""
+
+    def __init__(self):
+        self.let_go = asyncio.Event()
+
+    async def run(self, query, conversation_id, emit, authorize):
+        try:
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            async with asyncio.timeout(5):
+                await self.let_go.wait()
+            raise
+
+
+async def test_a_request_that_waits_for_a_run_to_end_does_not_begin_once_the_app_has_gone():
+    agent, events = Holds(), []
+    session = Session(agent, events.append, scope=EveryApp())
+    await session.handle(parse_command(START))
+    await asyncio.sleep(0.01)
+    waiting = asyncio.create_task(session.handle(parse_command(START.replace("t1", "t2"))))
+    await until(lambda: events[-1].type == "stopped")
+    session.input_ended()
+    agent.let_go.set()
+    await waiting
+    assert [(e.type, e.fields["task"]) for e in events] == [("thinking", "t1"), ("stopped", "t1")]
+
+
+# Starts a driver's stand-in that reads no input, in a process group of its own. It has started an app (a sleep) and a
+# worker on this Python. All three end by themselves after 20 s. Then it leaves, as end_within does.
+LEAVES = """
+import subprocess, sys
+from openskydive_bridge import server
+server.ORPHAN_SECONDS = 1
+driver = 'sleep 20 & echo $!; "$0" -c "import time; time.sleep(20)" & echo $!; wait'
+deaf = subprocess.Popen(["/bin/sh", "-c", driver, sys.executable], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                        stderr=subprocess.DEVNULL, start_new_session=True, text=True)
+print(deaf.stdout.readline().strip(), deaf.stdout.readline().strip(), deaf.pid, flush=True)
+server.leave(1)
+"""
+
+
+def _runs(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="on Windows the driver runs in a job that ends with the bridge")
+def test_a_driver_that_reads_no_input_ends_with_the_bridge_and_the_app_it_opened_stays():
+    left = subprocess.run([sys.executable, "-c", LEAVES], capture_output=True, text=True, timeout=15)
+    app, *own = (int(pid) for pid in left.stdout.split())
+    try:
+        assert left.returncode == 1, left.stderr
+        assert len(own) == 2 and all(map(_runs, own))  # they get their time to end by themselves
+        overdue = time.monotonic() + 8
+        while any(map(_runs, own)) and time.monotonic() < overdue:
+            time.sleep(0.05)
+        assert not any(map(_runs, own))
+        assert _runs(app)
+    finally:
+        os.kill(app, signal.SIGKILL)
+
+
+def test_the_bridge_leaves_also_when_it_cannot_look_for_what_it_started():
+    program = "import os; from openskydive_bridge import server; os.environ['PATH'] = ''; server.leave(1)"
+    assert subprocess.run([sys.executable, "-c", program], capture_output=True, timeout=15).returncode == 1

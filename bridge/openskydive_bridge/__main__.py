@@ -253,6 +253,7 @@ async def _run(args, redactor: Redactor) -> None:
     _warm(agent, os.environ)
 
     def input_ended() -> None:
+        session.input_ended()
         end_within(CLOSE_SECONDS)
 
     try:
