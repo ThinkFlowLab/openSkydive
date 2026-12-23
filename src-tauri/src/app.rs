@@ -388,7 +388,7 @@ fn voice_line_allowed(line: &str, private_mode: bool) -> bool {
         return false; // never accept multiple commands packed into one line
     };
     match command.get("type").and_then(Value::as_str) {
-        Some("private_mode" | "voice_pcm" | "voice_device_failed") => false,
+        Some("private_mode" | "voice_pcm" | "voice_device_reopens" | "voice_device_failed") => false,
         Some("set_live_voice") => !private_mode || command.get("on") == Some(&Value::Bool(false)),
         _ => true,
     }
@@ -2561,7 +2561,7 @@ mod tests {
         let private = r#"{"dir":"command","type":"private_mode","on":false}"#;
         assert!(super::voice_line_allowed(on, false) && super::voice_line_allowed(off, true));
         assert!(!super::voice_line_allowed(on, true));
-        for kind in ["voice_pcm", "voice_device_failed"] {
+        for kind in ["voice_pcm", "voice_device_reopens", "voice_device_failed"] {
             let frame = serde_json::json!({"type":kind,"dir":"command"}).to_string();
             assert!(!super::voice_line_allowed(&frame, false));
             assert!(!super::voice_line_allowed(&format!("{off}\n{frame}"), false));

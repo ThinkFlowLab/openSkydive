@@ -30,6 +30,9 @@ _REQUIRED: Mapping[str, Mapping[str, tuple]] = {
     # Only the overlay sends it, on the user's click: no remote action and no tool makes this line.
     "set_live_voice": {"on": _BOOLEAN},
     "voice_pcm": {"pcm": _STRING},
+    # The microphone or speaker stopped by itself, as when headphones go on: what was said since is lost, and the frames
+    # after this line are from the device opened again.
+    "voice_device_reopens": {},
     "voice_device_failed": {},
     # Only the overlay sends it, on the user's click: drops the requests said while a task ran (``voice_queue``).
     "voice_queue_cancel": {},

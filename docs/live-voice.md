@@ -583,6 +583,11 @@ the next one starts from a summary kept on this machine. Measured on 2026-12-18:
   audio hardware: they compile it and run it with `OPENSKYDIVE_VOICE_WAV` (a recording in place
   of the microphone, development only).
 
+- **Changing headphones while voice is on.** When the microphone or speaker stops, the app opens the new default one, up
+  to five times half a second apart, and voice stays on. Nobody listens in between. A sentence you were saying does not
+  run: a running task is paused and the bar asks you to say it again. After the change, wait about two seconds before you
+  speak, or the sentence is refused once. Tested with a scripted device, not with real headphones. On Windows, voice
+  stays on the old device while that one still works.
 - **The cloud model may name an app you did not ask to open.** With synthesized voices, 4 of 68 sentences that
   asked for no app opened one (such as "别打开计算器", heard as "计算器"), and 2 of those 4 ended as "Opened …"
   without the agent seeing the request. It only opens a closed app; it types and clicks nothing. Not measured with

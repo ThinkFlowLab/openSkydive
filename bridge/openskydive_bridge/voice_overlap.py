@@ -52,6 +52,12 @@ class Overlap:
         if self.faint and (text.strip() or speech_s > 0.1 or not faint_audio(pcm)):
             self.faint = False
 
+    def delay(self, since: float, now: float):
+        """No speaker played from ``since`` until ``now``: what was still to be heard is heard that much later."""
+        if self.queued_until > since:
+            self.until += now - since
+            self.queued_until += now - since
+
     def playback(self, data: bytes, now: float) -> bytes:
         """What of ``data`` goes to the player: nothing once ``PLAYER_MAX_S`` wait, until they are played, so a reply
         that long ends early and never skips words."""

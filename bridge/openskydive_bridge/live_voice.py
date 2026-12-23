@@ -719,6 +719,7 @@ class LiveVoice:
         # Providers whose connection stays open while voice is on (``_keep_connected``), not closed when idle.
         self.keep_open: frozenset[str] = frozenset()
         self._keeper: asyncio.Task | None = None
+        self._no_device_since: float | None = None  # when the device stopped, until the one opened again is heard
         self._behind = False  # the input queue overflowed since the pump last took a frame (``_fell_behind``)
         self._dropping: asyncio.Task | None = None
         self._lock = asyncio.Lock()
@@ -780,6 +781,7 @@ class LiveVoice:
         self._load_detector()
         self.on = True
         self.unheard = unheard
+        self._no_device_since = None
         self._activity = None
         self._on_epoch += 1
         if self.provider == "gpt-live":
@@ -844,6 +846,9 @@ class LiveVoice:
             self._input = asyncio.create_task(self._pump())
             self.unheard |= self._clock() - self._ready_at > HANDOVER_GAP_S
             self._emit(Event("voice_listening"))
+        if self._no_device_since is not None:
+            self._overlap.delay(self._no_device_since, self._clock())
+            self._no_device_since = None
         if self._frames.full():
             self._fell_behind()
             return
@@ -854,8 +859,7 @@ class LiveVoice:
         splice a delayed fragment into a later instruction: the queued audio goes, the sentence being said is withheld
         (none of it reaches the model now), and its connection goes too, which frees the pump; a kept-open one is
         reopened between sentences. The task is held, as a missed "stop" may be in what went."""
-        while not self._frames.empty():
-            self._frames.get_nowait()
+        self._drop_frames()
         turn = self._turn
         if turn is not None and not turn.spoken:
             turn.withheld = True
@@ -866,6 +870,30 @@ class LiveVoice:
         self._mark("live_input_behind", turn=turn.n if turn is not None else 0, connected=self._backend is not None)
         self._say_state(SLOW_NETWORK)
         if self._backend is not None:
+            self._dropping = asyncio.create_task(self._close())
+
+    def _drop_frames(self) -> None:
+        while not self._frames.empty():
+            self._frames.get_nowait()
+
+    def lost_microphone(self) -> None:
+        """The device stopped by itself and is opened again; nobody listens until its next frame. The sentence being said
+        has a hole in it: like one whose start was missed, it stays here, holds a task, and is asked for again."""
+        if self.provider == "gpt-live":
+            return  # a conversation only: nothing said there runs
+        self._drop_frames()
+        self._no_device_since = self._clock()
+        self.unheard, self._quiet_blocks = True, 0
+        turn = self._turn
+        self._mark("live_device_reopens", speaking=turn is not None and not turn.spoken)
+        if turn is None or turn.spoken:
+            return
+        handed = not turn.local
+        turn.withheld = turn.cut_in = True
+        turn.local_words = turn.partial
+        turn.cut_since, self._last_cut = self._clock(), turn
+        self._hands.pause()
+        if handed and self._backend is not None:
             self._dropping = asyncio.create_task(self._close())
 
     async def _pump(self) -> None:
