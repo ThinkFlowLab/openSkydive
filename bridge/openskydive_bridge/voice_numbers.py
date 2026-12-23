@@ -5,6 +5,7 @@ import math
 import re
 import unicodedata
 from decimal import Decimal
+from difflib import SequenceMatcher
 from typing import NamedTuple
 
 _FIELD = re.compile(r"(?P<account>账号|帐号|账户|帐户|卡号|account|card)|"
@@ -268,6 +269,44 @@ def find_hearing_conflict(*texts: str) -> Conflict | None:
     if found is None:
         return None
     return found if len({one_form(text) for text in texts if text.strip()}) > 1 else None
+
+
+_ORDINALS = "first second third fourth fifth sixth seventh eighth ninth".split()
+_ORDINAL_END = re.compile(rf"\b([2-9]0)[ -]({'|'.join(_ORDINALS)})\b")
+
+
+def _figures_of(words: list[str]) -> str:
+    """The digits of some words in a row: "four two" and "42" are said the same way."""
+    return "".join(word for word in words if word[-1:].isdigit())
+
+
+def _lone(words: list[str], start: int, end: int) -> bool:
+    """Whether the words in this stretch have a number that stands right beside another one outside it."""
+    beside = words[max(start - 1, 0):start] + words[end:end + 1]
+    return bool(_figures_of(words[start:end]) and _figures_of(beside))
+
+
+def _said_in(text: str) -> list[str]:
+    """``one_form`` with "twenty first" as 21, "two point five" as 2.5 and "one oh five" as 1 0 5: ways to say one number."""
+    said = _ORDINAL_END.sub(lambda day: str(int(day[1]) + _ORDINALS.index(day[2]) + 1), " ".join(one_form(text)))
+    return re.sub(r"(?<=\d) (?:point|点) (?=\d)", ".", re.sub(r"(?<=\d) oh (?=\d)", " 0 ", said)).split()
+
+
+def find_request_conflict(here: str, *cloud: str) -> Conflict | None:
+    """Where this computer and the cloud heard another number, for any request: as ``find_hearing_conflict``, and also
+    where both have a number in the same place. A number where the other text has a word is a word misheard ("four" for
+    "for"), but a number beside another one with nothing in its place is not ("ONE FIFTY", "50"). With nothing heard here
+    there is nothing to compare."""
+    if (found := find_hearing_conflict(here, *cloud)) is not None or not here.strip():
+        return found
+    a, b = _said_in(here), _said_in(cloud[0])
+    for _, i, j, k, m in SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        one, other = _figures_of(a[i:j]), _figures_of(b[k:m])
+        left_out = (k == m and _lone(a, i, j)) or (i == j and _lone(b, k, m))
+        if left_out or (one and other and one != other):
+            counts = sum(word[-1:].isdigit() for word in a), sum(word[-1:].isdigit() for word in b)
+            return Conflict("digits", sum(word[-1:].isdigit() for word in b[:k]), counts)
+    return None
 
 
 def _of_next(scale: int, group: int, smallest: float) -> int | None:
