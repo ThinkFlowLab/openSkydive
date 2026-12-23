@@ -105,15 +105,27 @@ mkdir -p -m 700 ~/openskydive-keys && cd ~/openskydive-keys
 
 `mac-cert.p12` and `mac-key.pem` are secret: whoever has them can sign a program that macOS treats as openSkydive. Two
 maintainers keep `mac-cert.p12` and its password in a password manager. Neither goes into the repository, a chat or an
-issue.
+issue. Once both copies are safe and the steps below are done, delete the folder `~/openskydive-keys`.
 
-Then, on GitHub:
+Protect the repository first, then add the certificate. On GitHub:
 
-1. **Settings → Environments**: make `release`, limit it to `v*` tags, require a reviewer and prevent self-review.
-2. In that environment, add the secret `MAC_CERT_P12` (what `base64 -i mac-cert.p12` prints) and the secret
-   `MAC_CERT_PASSWORD`.
-3. Add the update key, described below, to the same environment.
-4. **Settings → Secrets and variables → Actions → Variables**: set `SIGN_RELEASES` to `on`.
+1. **Settings → Rules → Rulesets**: a tag ruleset for `v*` that lets only maintainers create, change or delete a tag.
+2. **Settings → Environments**: make `release`. Limit it to `v*` tags, require a reviewer, prevent self-review, and turn
+   off *Allow administrators to bypass configured protection rules*.
+3. In that environment, add the secret `MAC_CERT_P12` (`base64 -i mac-cert.p12 | pbcopy` copies it without showing it)
+   and the secret `MAC_CERT_PASSWORD`.
+4. **Settings → Secrets and variables → Actions → Variables**: set `MAC_CERT_SHA1` to what this prints. It is public,
+   and a release signed with any other certificate stops.
+
+   ```bash
+   /usr/bin/openssl x509 -in mac-cert.pem -noout -fingerprint -sha1 | sed 's/.*=//; s/://g'
+   ```
+
+5. Make the update key and add it to the same environment, as described below.
+6. Where you set `MAC_CERT_SHA1`, set `SIGN_RELEASES` to `on`.
+
+The reviewer checks that the tag's commit is on `main` before approving: the workflow that gets the keys is the one in
+that commit.
 
 From the next `v*` tag on, the jobs `sign-macos` and `sign-updates` wait for a reviewer and then sign the release. Say
 in that release's notes that Mac users grant both permissions once more. `scripts/throwaway-mac-certificate.sh` makes a
@@ -131,6 +143,9 @@ One maintainer makes the key once, in a checkout after `npm ci`. The command ask
 npx tauri signer generate -w ~/openskydive-keys/update.key
 ```
 
-Add what is in `update.key` to the `release` environment as the secret `UPDATE_KEY`, and its password as
-`UPDATE_KEY_PASSWORD`. Two maintainers keep both in a password manager. `update.key.pub` is public. If the key is lost,
+Add what is in `update.key` to the `release` environment as the secret `UPDATE_KEY`
+(`pbcopy < ~/openskydive-keys/update.key` copies it without showing it), and its password as `UPDATE_KEY_PASSWORD`. Two maintainers keep both in a password manager. `update.key.pub` is public. If the key is lost,
 installed apps accept no further update, and everyone must install one version by hand.
+
+With signing on, a release needs a tag that is `v` and the version in `src-tauri/tauri.conf.json`. Any other tag stops at
+`sign-updates`.

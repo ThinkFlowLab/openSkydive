@@ -30,8 +30,9 @@ SCREEN_STREAM = (*BRIDGE, "scripts/build-screen-stream.sh", "scripts/build-exe.p
 APP = (*PAGE, "src-tauri/", *BRIDGE_CODE, "scripts/linux-packages.txt", "qa/live/")
 DRIVER = ("scripts/computer-use.ref", "scripts/computer-use-patches/", "scripts/computer_use_patches.py")
 
-SIGN_MAC = ("scripts/helper_hashes.py", "scripts/sign-mac.sh", "scripts/import-mac-certificate.sh",
-            "scripts/throwaway-mac-certificate.sh", "scripts/tests/test_sign_mac.py")
+SIGN_MAC = ("scripts/helper_hashes.py", "scripts/sign-mac.sh", "scripts/sign-mac-release.sh",
+            "scripts/import-mac-certificate.sh", "scripts/throwaway-mac-certificate.sh",
+            "scripts/tests/test_sign_mac.py")
 
 READS = {
     "actionlint": (".github/workflows/",),
