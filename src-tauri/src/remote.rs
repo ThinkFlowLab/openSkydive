@@ -40,7 +40,7 @@ pub enum RemoteAction {
     },
     Stop,
     SetMode(String),
-    /// The connection of the calling agent closed; no line says it.
+    /// The calling agent gave its task up, or its connection closed.
     Leave,
 }
 
@@ -222,12 +222,13 @@ const MODES: [&str; 3] = ["act", "dry", "guide"];
 
 pub fn parse_action(line: &str) -> Option<RemoteAction> {
     let value: Value = serde_json::from_str(line).ok()?;
-    match value.get("type")?.as_str()? {
+    match value.get("type").and_then(Value::as_str)? {
         "run_task" => run_task(&value),
         "begin" => task_request(&value).map(|(text, mode)| RemoteAction::Begin { text, mode }),
         "step" => step(&value),
         "finish" => finish(&value),
         "stop" => Some(RemoteAction::Stop),
+        "leave" => Some(RemoteAction::Leave),
         "set_mode" => Some(RemoteAction::SetMode(mode_of(&value, None)?)),
         _ => None,
     }
@@ -281,6 +282,18 @@ pub const NOT_TAKEN: &str = "The overlay could not start it now. Check the app, 
 /// A reply that turns a task from another agent down for this reason.
 pub fn rejected(reason: &str) -> String {
     serde_json::json!({ "type": "rejected", "reason": reason }).to_string()
+}
+
+/// What a client hears when the overlay has not yet answered another request to set the mode.
+pub const MODE_WAITS: &str = "another request to change the mode waits for the overlay. Try again.";
+
+/// The overlay's answer to a request to set the person's mode: it was taken, or why the mode stays.
+pub fn mode_answer(refusal: Option<&str>) -> String {
+    match refusal {
+        None => serde_json::json!({ "type": "mode_set" }),
+        Some(reason) => serde_json::json!({ "type": "mode_kept", "reason": reason }),
+    }
+    .to_string()
 }
 
 /// How long the overlay has to take up another agent's task; the MCP server waits as long for the answer.
@@ -1139,6 +1152,13 @@ mod tests {
     }
 
     #[test]
+    fn a_client_hears_whether_the_mode_it_asked_for_was_taken_and_why_not() {
+        let answer = |refusal| serde_json::from_str::<Value>(&mode_answer(refusal)).unwrap();
+        assert_eq!(answer(None), serde_json::json!({"type": "mode_set"}));
+        assert_eq!(answer(Some("it clicks nothing")), serde_json::json!({"type": "mode_kept", "reason": "it clicks nothing"}));
+    }
+
+    #[test]
     fn reads_stop_and_set_mode() {
         assert_eq!(parse_action(r#"{"type":"stop"}"#), Some(RemoteAction::Stop));
         assert_eq!(
@@ -1382,6 +1402,30 @@ mod tests {
                 begins(&mut callers, &mut live);
             }
             assert!(callers.ending(&mut live, Instant::now(), 0).is_some(), "{row}");
+        }
+    }
+
+    #[test]
+    fn an_agent_that_gives_its_task_up_leaves_that_one_and_not_the_next_it_asks_for() {
+        let (tx, heard) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let hub = RemoteHub::start("secret".into(), move |action, reply| {
+            note_leaving(action, &reply, || {});
+            tx.lock().unwrap().send(reply).unwrap();
+        })
+        .unwrap();
+        let (mut stream, _reader) = connect(hub.port(), "secret");
+        let (mut callers, mut live) = (Callers::default(), LiveTask::default());
+        for task in ["t1", "t2"] {
+            writeln!(stream, r#"{{"type":"begin","text":"Mail it"}}"#).unwrap();
+            let asked = heard.recv_timeout(WAIT).unwrap();
+            live.sent(&format!(r#"{{"dir":"command","type":"drive","task":"{task}","text":"Mail it"}}"#), 0);
+            callers.began(task, asked.caller, Duration::MAX, Instant::now());
+            assert_eq!(callers.ending(&mut live, Instant::now(), 0), None);
+            writeln!(stream, r#"{{"type":"leave"}}"#).unwrap();
+            heard.recv_timeout(WAIT).unwrap();
+            let stop = callers.ending(&mut live, Instant::now(), 0).unwrap();
+            assert!(stop.contains(&format!(r#""task":"{task}""#)), "{stop}");
         }
     }
 

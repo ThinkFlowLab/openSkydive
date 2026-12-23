@@ -9,6 +9,8 @@ pytest.importorskip("mcp")
 
 from mcp import ClientSession, StdioServerParameters  # noqa: E402
 from mcp.client.stdio import stdio_client  # noqa: E402
+from mcp.shared.memory import create_connected_server_and_client_session  # noqa: E402
+from mcp.types import CancelledNotification, CancelledNotificationParams, ClientNotification  # noqa: E402
 from mcp.server.fastmcp.exceptions import ToolError  # noqa: E402
 
 from openskydive_bridge.app_link import AppLink, AppUnavailable, Endpoint  # noqa: E402
@@ -137,6 +139,26 @@ async def test_run_task_waits_and_acts_unless_told_otherwise():
         await remote.close()
 
 
+@pytest.mark.parametrize("tool, arguments", [
+    ("run_task", {"text": "Export this report"}),
+    ("act", {"title": "Click Send", "code": "computer.app('Mail').element(7).click()"}),
+])
+async def test_a_call_the_client_cancels_gives_the_task_up(tool, arguments):
+    async with FakeApp() as app:
+        server, remote = serving(app, give_up_after=0.05)
+        async with create_connected_server_and_client_session(server) as client:
+            if tool == "act":
+                await client.call_tool("begin", {"goal": "Mail the report to Dana"})
+            calling = asyncio.create_task(client.call_tool(tool, arguments))
+            await until(lambda: app.steps() if tool == "act" else remote.state.current is not None)
+            asked = client._request_id - 1
+            await client.send_notification(ClientNotification(CancelledNotification(
+                method="notifications/cancelled", params=CancelledNotificationParams(requestId=asked))))
+            await until(lambda: app.received[-1] == {"type": "leave"})
+            await asyncio.wait([calling], timeout=2)
+        await remote.close()
+
+
 async def test_run_task_without_waiting_returns_the_task_id():
     async with FakeApp() as app:
         server, remote = serving(app)
@@ -154,6 +176,16 @@ async def test_status_stop_and_mode_reach_the_app():
         assert returned(await server.call_tool("set_mode", {"mode": "dry"})) == {"mode": "dry"}
         await until(lambda: len(app.received) == 3)
         assert app.received[1:] == [{"type": "stop"}, {"type": "set_mode", "mode": "dry"}]
+        await remote.close()
+
+
+async def test_a_mode_that_may_not_be_set_fails_the_tool_with_the_reason():
+    async with FakeApp() as app:
+        app.mode_refusal = "only the user can change that to act"
+        server, remote = serving(app)
+        with pytest.raises(ToolError) as error:
+            await server.call_tool("set_mode", {"mode": "act"})
+        assert "openSkydive did not change its mode: only the user can change that to act" in str(error.value)
         await remote.close()
 
 

@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Mapping
 from uuid import uuid4
 
-from .app_link import AppLink, AppUnavailable, is_event, is_reply, is_step_answer
+from .app_link import AppLink, AppUnavailable, is_event, is_mode_reply, is_reply, is_step_answer
 from .local_status import without_paths
 from .protocol import MODES
 from .redact import Redactor, scrub_tree
@@ -14,6 +14,7 @@ from .remote_state import DONE, FAILED, STOPPED, RemoteState, TaskView
 
 ACCEPT_TIMEOUT = 5.0
 WAIT_TIMEOUT = 600.0
+GIVE_UP_AFTER = 30.0  # docs/mcp.md and the tools' descriptions say so too
 BUSY = "openSkydive is busy with another task"
 NO_ANSWER = "openSkydive did not answer in time; check the app"
 NO_TEXT = "Say what the task is."
@@ -48,8 +49,15 @@ class Rejected(RuntimeError):
         super().__init__(f"openSkydive did not take the task: {reason}")
 
 
+class ModeKept(RuntimeError):
+    """The app did not take the mode, for this reason."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(f"openSkydive did not change its mode: {reason}")
+
+
 class NoAnswer(RuntimeError):
-    """The app neither accepted nor rejected the task in time."""
+    """The app did not say in time what became of the request."""
 
     def __init__(self) -> None:
         super().__init__(NO_ANSWER)
@@ -97,6 +105,7 @@ class RemoteControl:
         *,
         accept_timeout: float = ACCEPT_TIMEOUT,
         wait_timeout: float = WAIT_TIMEOUT,
+        give_up_after: float = GIVE_UP_AFTER,
         scrub: Callable[[str], str] | None = None,
     ):
         self.state = RemoteState()
@@ -104,8 +113,13 @@ class RemoteControl:
         self._connect = connect
         self._accept_timeout = accept_timeout
         self._wait_timeout = wait_timeout
+        self._give_up_after = give_up_after
+        self._waiting = 0  # calls that wait for the app
+        self._giving_up: asyncio.TimerHandle | None = None
+        self._time_is_up = False
         self._link: AppLink | None = None
         self._reply: dict[str, Any] | None = None
+        self._mode_reply: dict[str, Any] | None = None
         self._driven: TaskView | None = None
         self._awaited: dict[str, dict[str, Any] | None] = {}
         self._following: asyncio.Task | None = None
@@ -140,7 +154,7 @@ class RemoteControl:
         view = self._driven_view()
         if view.finished:
             return StepResult(self._step_status(view, ENDED_AS.get(view.phase, "failed"), "", is_error=False))
-        link = await self._linked()
+        link = await self._called()
         answer = await self._step_answer(link, view, {"title": title, "code": code})
         if answer is not None:
             return self._answered(view, answer)
@@ -172,17 +186,17 @@ class RemoteControl:
     async def finish(self, summary: str) -> dict[str, Any]:
         """End the driven task with this summary, shown to the user, and return its outcome."""
         view = self._driven_view()
-        link = await self._linked()
+        link = await self._called()
         self._driven = None
         await link.send({"type": "finish", "task": view.id, "summary": summary})
         return await self._outcome(view)
 
     async def task_status(self) -> dict[str, Any]:
-        await self._linked()
+        await self._called()
         return self._status()
 
     async def stop(self) -> dict[str, Any]:
-        link = await self._linked()
+        link = await self._called()
         was_busy = self.state.busy
         await link.send({"type": "stop"})
         if was_busy:
@@ -190,9 +204,18 @@ class RemoteControl:
         return self._status()
 
     async def set_mode(self, mode: str) -> dict[str, Any]:
+        """Ask for this mode for the person's next tasks; the app takes none that clicks over one that does not."""
         _checked_mode(mode)
-        link = await self._linked()
-        await link.send({"type": "set_mode", "mode": mode})
+        async with self._starting:
+            link = await self._called()
+            self._mode_reply = None
+            await link.send({"type": "set_mode", "mode": mode})
+            await self._until(lambda: self._mode_reply is not None or link.closed, self._accept_timeout)
+            reply = self._mode_reply
+        if reply is None:
+            raise AppUnavailable() if link.closed else NoAnswer()
+        if reply["type"] == "mode_kept":
+            raise ModeKept(str(reply.get("reason")))
         return {"mode": mode}
 
     async def close(self) -> None:
@@ -219,6 +242,17 @@ class RemoteControl:
         return self.state.current.as_dict() if self.state.current else dict(IDLE)
 
     async def _start(self, kind: str, text: str, mode: str, waits: bool = False) -> TaskView:
+        """Have the app start a task. Until it does, the time of a task that the agent gave up before runs on."""
+        try:
+            view = await self._ask_to_start(kind, text, mode, waits)
+        except (Busy, Rejected, NoAnswer, asyncio.CancelledError):
+            if self._time_is_up:
+                self._give_up()
+            raise
+        self._still_here()
+        return view
+
+    async def _ask_to_start(self, kind: str, text: str, mode: str, waits: bool) -> TaskView:
         """Ask the app to start a task; it answers with the task's id or a rejection."""
         link = await self._linked()
         self._reply = None
@@ -242,12 +276,38 @@ class RemoteControl:
 
     async def _until(self, condition: Callable[[], bool], timeout: float) -> None:
         """Wait for the state to satisfy the condition, or for the time to run out."""
-        async with self._changed:
-            try:
-                async with asyncio.timeout(timeout):
-                    await self._changed.wait_for(condition)
-            except TimeoutError:
-                pass
+        self._waiting += 1
+        try:
+            async with self._changed, asyncio.timeout(timeout):
+                await self._changed.wait_for(condition)
+        except TimeoutError:
+            pass
+        except asyncio.CancelledError:
+            if self._waiting == 1 and self._giving_up is None:  # no other call of this agent waits
+                self._giving_up = asyncio.get_running_loop().call_later(self._give_up_after, self._give_up)
+            raise
+        finally:
+            self._waiting -= 1
+
+    def _give_up(self) -> None:
+        """The agent cancelled its call and made no other since: the app ends the task it asked for."""
+        if self._waiting:
+            self._time_is_up = True  # a start is asked for: ``_start`` looks again
+            return
+        self._still_here()  # said once
+        if self.connected:
+            self._link.post({"type": "leave"})
+
+    def _still_here(self) -> None:
+        if self._giving_up is not None:
+            self._giving_up.cancel()
+            self._giving_up = None
+        self._time_is_up = False
+
+    async def _called(self) -> AppLink:
+        """The link, for a call that shows that the agent is still there for its task."""
+        self._still_here()
+        return await self._linked()
 
     async def _linked(self) -> AppLink:
         async with self._connecting:
@@ -270,6 +330,8 @@ class RemoteControl:
         elif is_step_answer(message):
             if message["id"] in self._awaited:
                 self._awaited[message["id"]] = message
+        elif is_mode_reply(message):
+            self._mode_reply = message
         elif is_reply(message) and _usable(message):
             if message["type"] == "accepted":
                 self.state.accepted(message["task"])
