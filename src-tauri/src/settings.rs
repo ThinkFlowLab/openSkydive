@@ -56,11 +56,10 @@ impl TaskModel {
 }
 
 /// How the person talks: dictation, or cloud voice through one provider. Picking a provider is also the consent to
-/// use its key for voice. It never turns cloud voice on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+/// use its key for voice. Gemini then starts with the bar (`voice_setup::on_open`); the others wait for their switch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum VoiceSource {
-    #[default]
     Dictation,
     Gemini,
     OpenAi,
@@ -90,8 +89,9 @@ pub struct Settings {
     /// (and in files from before it), so voice does not send the person to the mouse; it can be turned off. The overlay
     /// reads it, and gives it to the bridge when cloud voice is turned on.
     pub voice_approvals: bool,
-    #[serde(deserialize_with = "known_or_default")]
-    pub voice_source: VoiceSource,
+    /// The voice the person picked; none until they do, and then their keys decide (`voice_setup::in_use`).
+    #[serde(deserialize_with = "picked_voice")]
+    pub voice_source: Option<VoiceSource>,
     /// "My language": the language the person speaks and writes in. Automatic (the default) lets each model guess.
     #[serde(deserialize_with = "language_or_auto")]
     pub language: Language,
@@ -122,6 +122,15 @@ where
 {
     let value = serde_json::Value::deserialize(deserializer)?;
     Ok(serde_json::from_value(value).unwrap_or_default())
+}
+
+/// A voice only a newer version knows was still picked by the person: it reads as dictation, never as no pick.
+fn picked_voice<'de, D>(deserializer: D) -> Result<Option<VoiceSource>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(value.map(|picked| serde_json::from_value(picked).unwrap_or(VoiceSource::Dictation)))
 }
 
 pub trait SettingsStore: Send + Sync {
@@ -163,7 +172,7 @@ impl Default for Settings {
             confirm_all: false,
             pause_on_input: true,
             voice_approvals: true,
-            voice_source: VoiceSource::default(),
+            voice_source: None,
             language: Language::Auto,
             background_input: false,
             private_mode: false,

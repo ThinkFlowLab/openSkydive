@@ -4,8 +4,10 @@
 
 ## Try full-duplex voice (experimental)
 
-> **Experimental (preview).** Full-duplex Cloud voice is off by default, and its behaviour and settings may
-> change. It will become the default in a later release.
+> **Experimental (preview).** Its behaviour and settings may change. With a Gemini key given to the app and the two
+> speech models downloaded, Gemini is the default voice and listens when you open the bar. Otherwise the bar uses
+> dictation, and Cloud voice is off until you turn it on. To keep dictation, pick **Dictation** under **Voice**
+> ([when it starts](privacy.md#cloud-voice)).
 
 With Cloud voice on, you talk to the agent while it works. You can change the task, queue the next one, pause
 it, or answer its questions, without the mouse. This section repeats the test we ran on macOS. It works the same
@@ -55,7 +57,7 @@ on Windows.
 
    The pictures go to the ear's provider. With neither box ticked, the ear hears you but sees nothing; Cloud voice
    works either way.
-7. Click **Turn on cloud voice**. Allow the microphone if asked, and wait a second while the local models load. While a
+7. Click **Turn on cloud voice** (Gemini, once set up, turns on by itself the next time you open the bar, with both boxes off). Allow the microphone if asked, and wait a second while the local models load. While a
    model or the key is missing, the panel lists it with a button that gets it, and this button stays off.
 8. Say a task, then talk while it works: change it, pause it ("停", "wait"), go on ("继续"), or stop it ("取消").
    A stop always pauses first; to end the task, say so again while it is paused, or use the panel's button. When

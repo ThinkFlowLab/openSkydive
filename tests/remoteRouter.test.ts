@@ -11,7 +11,7 @@ describe("routeRemote", () => {
     expect(routeRemote({ type: "run_task", text: "Export it", mode: "dry" }, initialState())).toEqual([
       { type: "dismiss" },
       { type: "setMode", mode: "dry" },
-      { type: "open" },
+      { type: "open", remote: true },
       { type: "submit", text: "Export it" },
     ]);
   });
@@ -24,7 +24,7 @@ describe("routeRemote", () => {
     expect(routeRemote({ type: "drive", text: "Mail it to Dana", mode: "act" }, done)).toEqual([
       { type: "dismiss" },
       { type: "setMode", mode: "act" },
-      { type: "open" },
+      { type: "open", remote: true },
       { type: "drive", text: "Mail it to Dana" },
     ]);
     expect(routeRemote({ type: "drive", text: "x", mode: "act" }, running)).toEqual([]);

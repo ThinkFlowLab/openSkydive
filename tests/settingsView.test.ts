@@ -606,7 +606,8 @@ describe("how tasks run", () => {
     await open("models");
     expect(note()).toBe("");
     for (const [voiceSource, said] of [
-      ["gemini", "turn on Cloud voice in the panel"],
+      ["gemini", "Gemini listens when you open the bar"],
+      [null, "Gemini listens when you open the bar"],
       ["dictation", "turn on Gemini"],
       ["openai", "Your voice goes to OpenAI and your tasks to Google"],
     ] as const) {

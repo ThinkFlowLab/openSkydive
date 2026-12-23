@@ -94,7 +94,8 @@ On Windows and Linux the window opens once, even when a key is already found, an
 1. **A model.** The list says which providers have a key, and whether it comes from an environment variable or was saved
    in the app. Paste a key to replace a saved one. A variable wins over a saved key: change it there and choose
    **Check again**, with no restart. After removing a variable, restart openSkydive.
-2. **How you talk** (Windows only). Dictation, [Cloud voice](live-voice.md) or Streaming.
+2. **How you talk** (Windows only). Dictation, [Cloud voice](live-voice.md) or Streaming. With a Gemini key saved in the app, Gemini is
+   picked already, and it listens when you open the bar once its speech models are downloaded.
 3. **How it works.** The shortcut, how to pause and stop the agent, and when it asks.
 
 Open it again from the tray icon: **Setup and keys…**

@@ -19,7 +19,8 @@ export type PanelIntent =
 
 /** What a person asked the overlay to do, by click or by key. */
 export type Intent =
-  | { type: "open" }
+  /** `remote`: another agent's request opens the bar, which turns no cloud voice on. */
+  | { type: "open"; remote?: true }
   | { type: "close" }
   /** `remote`: the waiting request of another agent this starts, which only it may name. */
   | { type: "submit"; text: string; remote?: string }

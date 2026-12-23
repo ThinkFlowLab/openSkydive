@@ -23,7 +23,7 @@ export function routeRemote(request: RemoteRequest, state: OverlayState): Intent
       return [
         { type: "dismiss" },
         { type: "setMode", mode: request.mode },
-        { type: "open" },
+        { type: "open", remote: true },
         remote === undefined ? { type: start, text: request.text } : { type: start, text: request.text, remote },
       ];
     }

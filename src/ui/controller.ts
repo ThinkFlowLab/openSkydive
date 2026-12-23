@@ -5,13 +5,14 @@ import {
   initialState,
   isRunning,
   reduce,
+  takesDictation,
   takesSteering,
   type OverlayInput,
   type OverlayState,
   type Preferences,
   type Chosen,
 } from "../core/overlayState";
-import { OVERLAY_UI, agentMode, isVoiceEar, type AgentCommand, type VoiceOffWhy } from "../core/protocol";
+import { OVERLAY_UI, agentMode, isVoiceEar, type AgentCommand, type VoiceOffWhy, type VoiceProvider } from "../core/protocol";
 import type { AgentTransport } from "../transport/transport";
 import type { Intent, Pane, PanelIntent } from "../core/intent";
 import { routeShortcut } from "../core/shortcutRouter";
@@ -33,6 +34,8 @@ export interface ControllerDeps {
   declineRemote?: (request: string) => void;
   /** Keeps the speaker button's choice for the next start. */
   saveVoiceSound?: (on: boolean) => void;
+  /** The cloud voice that starts when the person opens the bar, or null for dictation. */
+  voiceOnOpen?: () => Promise<VoiceProvider | null>;
   preferences?: Preferences;
 }
 
@@ -49,6 +52,8 @@ const soundField = (state: OverlayState): { voice_sound?: false } => (state.voic
 export class Controller {
   private state: OverlayState;
   private closingVoice = false;
+  /** The person turned cloud voice off with its switch: opening the bar does not turn it on until they do. */
+  private voiceDeclined = false;
   /** When the task shown last ended, while the bar still shows it fresh. */
   private endedAt: number | null = null;
   private readonly unsubscribe: () => void;
@@ -88,7 +93,7 @@ export class Controller {
   handle(intent: Intent): void {
     switch (intent.type) {
       case "open":
-        return this.apply({ type: "ui/open" });
+        return this.open(intent.remote === true);
       case "close":
         return this.apply({ type: "ui/close" });
       case "submit":
@@ -181,6 +186,26 @@ export class Controller {
     if (closed) this.closeVoice("overlay_closed");
   }
 
+  private open(remote: boolean): void {
+    this.apply({ type: "ui/open" });
+    if (!remote && this.awaitsVoice()) void this.startVoice();
+  }
+
+  /** Whether cloud voice may take over from dictation: it listens, and nothing was said to it yet. */
+  private awaitsVoice(): boolean {
+    const { liveVoice, sharing, draft } = this.state;
+    return !this.voiceDeclined && takesDictation(this.state) && liveVoice.opening === undefined && sharing.kind === "all" && draft === "";
+  }
+
+  private async startVoice(): Promise<void> {
+    try {
+      const provider = (await this.deps.voiceOnOpen?.()) ?? null;
+      if (provider !== null && this.awaitsVoice()) this.toggleLiveVoice({ type: "toggleLiveVoice", provider });
+    } catch (error) {
+      console.error("openSkydive: could not tell whether cloud voice starts with the bar", error);
+    }
+  }
+
   private closeVoice(why: VoiceOffWhy): void {
     if (!this.state.liveVoice.opening && !this.state.liveVoice.on) return;
     if (this.state.liveVoice.opening) this.apply({ type: "ui/openingVoice", provider: null });
@@ -234,14 +259,18 @@ export class Controller {
   }
 
   /**
-   * Turning cloud voice on is for the person alone: never in Private mode, and never while a task runs, when the
-   * agent's own clicks could reach the switch. Turning it off works at any time.
+   * Turning cloud voice on is for the person alone, with its switch or by opening the bar: never in Private mode, and
+   * never while a task runs, when the agent's own clicks could reach the switch. Turning it off works at any time.
    */
   private toggleLiveVoice({ provider, continuous, screen, screenIdle }: Extract<Intent, { type: "toggleLiveVoice" }>): void {
-    if (this.state.liveVoice.opening || this.state.liveVoice.on) return this.closeVoice("switch");
+    if (this.state.liveVoice.opening || this.state.liveVoice.on) {
+      this.voiceDeclined = true;
+      return this.closeVoice("switch");
+    }
     if (this.state.sharing.kind !== "all" || isRunning(this.state.phase)) return;
     if (provider === "gpt-live" && (continuous !== true || this.state.phase === "idle")) return;
     this.closingVoice = false;
+    this.voiceDeclined = false;
     this.apply({ type: "ui/openingVoice", provider: provider ?? "gemini" });
     const pictures = isVoiceEar(provider) || provider === "gpt-live";
     this.deps.transport.send({

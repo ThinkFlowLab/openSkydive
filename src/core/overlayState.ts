@@ -187,6 +187,8 @@ export interface OverlayState {
   defaultView: View;
   /** True while the bar holds the keyboard: the prompt, or a panel opened by the person. */
   focused: boolean;
+  /** Cloud voice turned the mic off, not the person: opening the closed bar turns it on again. */
+  micTaken: boolean;
   /** The person opened the bar, or clicked its mic, since it last began to take requests: dictation may listen. */
   invited: boolean;
   /** The person typed the draft or was given it back: it outlives a closed bar, and dictation must not replace it. */
@@ -333,6 +335,7 @@ export function initialState(preferences: Preferences = {}): OverlayState {
     view: defaultView,
     defaultView,
     focused: false,
+    micTaken: false,
     invited: false,
     typed: false,
     heard: "",
@@ -351,6 +354,7 @@ const toIdle = (state: OverlayState): OverlayState => ({
     voiceApprovals: state.voiceApprovals,
     voiceSound: state.voiceSound,
   }),
+  micTaken: state.micTaken,
   liveVoice: { ...state.liveVoice, listening: false },
   voiceAlert: state.voiceAlert,
   voiceNext: state.voiceNext,
@@ -542,9 +546,10 @@ function open(state: OverlayState): OverlayState {
   // While the bar lets clicks through, nothing the person could not click may open over the area.
   if (state.hands !== null) return state;
   const opened = { view: "panel", focused: true, invited: true } as const;
-  if (state.phase === "idle") return { ...state, ...opened, phase: "prompt" };
+  const mic = { micOn: state.micOn || state.micTaken, micTaken: false };
+  if (state.phase === "idle") return { ...state, ...opened, ...mic, phase: "prompt" };
   // A stopped task is over, but what the person said stays: the next request follows it up. Closing the prompt forgets it.
-  if (state.phase === "stopped") return { ...toIdle(state), ...opened, phase: "prompt", turns: state.turns };
+  if (state.phase === "stopped") return { ...toIdle(state), ...opened, ...mic, phase: "prompt", turns: state.turns };
   // Opened while the task runs, it is to watch or steer: dictation waits for an opening after the end.
   return { ...state, ...opened, invited: takesRequest(state.phase) };
 }
@@ -590,7 +595,7 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
       return settled(state);
     case "ui/toggleMic":
       // Turned on where a request is taken, the click is also the wish to talk.
-      return { ...state, micOn: !state.micOn, invited: takesRequest(state.phase) && state.view === "panel" };
+      return { ...state, micOn: !state.micOn, micTaken: false, invited: takesRequest(state.phase) && state.view === "panel" };
     case "ui/toggleVoiceSound":
       return { ...state, voiceSound: !state.voiceSound };
     case "ui/openingVoice":
@@ -832,7 +837,8 @@ function reduceLiveVoice(state: OverlayState, event: Extract<AgentEvent, { type:
     ...(provider ? { provider } : {}), ...keptActivity(on, state.liveVoice), on, listening: on && state.liveVoice.listening,
     connected: on && event.connected, spentUsd: event.spent_usd, note: voiceNote(state.liveVoice, event),
   };
-  return { ...state, micOn: on ? false : state.micOn, liveVoice, voiceNext: on ? state.voiceNext : null };
+  const mic = on ? { micOn: false, micTaken: state.micTaken || state.micOn } : {};
+  return { ...state, ...mic, liveVoice, voiceNext: on ? state.voiceNext : null };
 }
 
 /** What was heard and done, as the bar shows it: the user's words, then what voice did with them. */

@@ -60,8 +60,9 @@ function noteFor(settings: Settings): string {
   if (isDemoModel(settings.model)) return "Demo is on, so a scripted task plays in any mode.";
   if (effective(settings) !== "gemini-live") return "";
   switch (settings.voiceSource) {
+    case null: // Streaming uses the Gemini key, so Gemini is the voice too.
     case "gemini":
-      return "To talk to it, turn on Cloud voice in the panel. Typed tasks work too.";
+      return "Gemini listens when you open the bar, once it is set up under Voice there. Typed tasks work too.";
     case "dictation":
       return "Typed tasks work now. To talk to it, open Voice in the panel and turn on Gemini.";
     default:

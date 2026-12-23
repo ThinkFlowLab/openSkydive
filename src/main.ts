@@ -2,6 +2,7 @@
 import { chosenIn, initialState, preferencesIn, type OverlayState } from "./core/overlayState";
 import { routeRemote, type RemoteRequest } from "./core/remoteRouter";
 import { routeShortcut } from "./core/shortcutRouter";
+import type { VoiceProvider } from "./core/protocol";
 import type { Platform } from "./core/shortcuts";
 import { createSettingsView } from "./settings/settingsView";
 import type { HistoryItem, Settings } from "./settings/api";
@@ -108,6 +109,9 @@ async function startBar(): Promise<void> {
     newTaskId,
     openPane: (pane) => void tauriShell.invoke("open_settings", { pane }),
     declineRemote: (request) => void tauriShell.invoke("remote_declined", { request }),
+    ...(voiceSetupOn(platform) === null ? {} : {
+      voiceOnOpen: async () => (await tauriShell.invoke("voice_on_open")) as VoiceProvider | null,
+    }),
     preferences: { ...preferencesIn(settings, startInBackground), voiceSound: loadVoiceSound(localStorage) },
     saveVoiceSound: (on) => saveVoiceSound(localStorage, on),
   });

@@ -10,13 +10,15 @@ function app(platform: string, asked: string[]): void {
     asked.push(command);
     switch (command) {
       case "platform": return platform;
-      case "get_settings": return { model: MODEL, customAddress: null, voiceSource: "gemini", appearance: "pill" };
+      case "get_settings": return { model: MODEL, customAddress: null, voiceSource: "gemini", appearance: "pill", micOn: true };
       case "key_status": return { variable: "OPENROUTER_API_KEY", found: true, addressFound: false };
       case "permission_status": return { accessibility: true, screen: true };
       case "get_bindings": return { toggle: "Alt+Space" };
       case "voice_status": return { available: true, reason: null };
       case "voice_key": return { state: "missing", variables: ["GEMINI_API_KEY"], demo: false };
       case "voice_models": return { missingBytes: 135_013_862, problem: null };
+      case "voice_in_use": return "gemini";
+      case "voice_on_open": return "gemini";
       default: return null;
     }
   }, { shouldMockEvents: true });
@@ -69,6 +71,15 @@ describe.each(["windows", "mac"])("on %s", (platform) => {
     await expect.poll(page).toContain("Needs local speech models, 135 MB");
     expect(button("Download")).toBeDefined();
   });
+
+  it("turns on the voice that starts with the bar when it opens", async () => {
+    vi.stubGlobal("ResizeObserver", class { observe(): void {} });
+    await open("bar");
+    await expect.poll(() => asked).toContain("bar_listening");
+    expect(asked).not.toContain("voice_on_open");
+    await emit("shortcut", "toggle");
+    await expect.poll(page).toContain("Starting cloud voice with Gemini");
+  });
 });
 
 describe("on linux, where Cloud voice has no audio device yet", () => {
@@ -94,6 +105,7 @@ describe("on linux, where Cloud voice has no audio device yet", () => {
     expect(page()).not.toContain("Needs your Gemini key");
     expect(page()).not.toContain("Needs local speech models");
     expect(asked).not.toContain("voice_models");
+    expect(asked).not.toContain("voice_on_open");
   });
 });
 
@@ -111,6 +123,7 @@ it.each([
       case "get_bindings": return { toggle: "Ctrl+Shift+Space" };
       case "voice_key": return { state: "ready", variables: ["GEMINI_API_KEY"], demo: false };
       case "voice_models": return { missingBytes: 0, problem: null };
+      case "voice_in_use": return "gemini";
       case "save_settings": return void saves.push((args as { settings: (typeof saves)[number] }).settings);
       default: return null;
     }

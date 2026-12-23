@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { parseEvent, type AgentCommand, type AgentEvent } from "../src/core/protocol";
-import type { OverlayState, Sharing } from "../src/core/overlayState";
+import { parseEvent, type AgentCommand, type AgentEvent, type VoiceProvider } from "../src/core/protocol";
+import { takesDictation, type OverlayState, type Preferences, type Sharing } from "../src/core/overlayState";
 import type { Intent } from "../src/core/intent";
 import { routeRemote } from "../src/core/remoteRouter";
 import type { AgentTransport, EventListener } from "../src/transport/transport";
@@ -1086,5 +1086,123 @@ describe("the drawers and a dry run's next step", () => {
     controller.handle({ type: "runForReal" });
     expect(transport.sent).toHaveLength(before);
     expect(last().mode).toBe("dry");
+  });
+});
+
+describe("the voice that starts with the bar", () => {
+  let answers: (VoiceProvider | null)[];
+  let asked: number;
+  const settle = async (): Promise<void> => void (await vi.advanceTimersByTimeAsync(0));
+  const turnedOn = (): AgentCommand[] => transport.sent.filter((sent) => sent.type === "set_live_voice" && sent.on);
+  const says = (on: boolean, reason = ""): void => transport.deliver({ type: "live_voice", on, connected: on, spent_usd: 0, reason });
+  const opens = async (): Promise<void> => {
+    controller.handle({ type: "open" });
+    await settle();
+  };
+  const build = (preferences: Preferences = {}, voiceOnOpen?: () => Promise<VoiceProvider | null>): void => {
+    controller.dispose();
+    transport = new RecordingTransport();
+    controller = new Controller({
+      transport, render: (state) => shown.push(state), clock: () => now, newTaskId: () => "t1", openPane: () => {}, preferences,
+      voiceOnOpen: voiceOnOpen ?? (async () => {
+        asked++;
+        return answers.length > 1 ? (answers.shift() as VoiceProvider | null) : (answers[0] as VoiceProvider | null);
+      }),
+    });
+  };
+  beforeEach(() => {
+    answers = ["gemini"];
+    asked = 0;
+    build();
+  });
+
+  it("starts when the person opens the bar, without a picture of the screen", async () => {
+    await opens();
+    expect(turnedOn()).toEqual([{ type: "set_live_voice", on: true, voice_provider: "gemini", voice_answers: true }]);
+    expect(last().liveVoice.opening).toBe("gemini");
+  });
+
+  it("leaves the bar on dictation when no voice starts with it, or that is not known", async () => {
+    answers = [null];
+    await opens();
+    expect([turnedOn(), takesDictation(last())]).toEqual([[], true]);
+    const told = vi.spyOn(console, "error").mockImplementation(() => {});
+    build({}, () => Promise.reject(new Error("no answer")));
+    await opens();
+    expect([turnedOn(), takesDictation(last()), told.mock.calls.length]).toEqual([[], true, 1]);
+    told.mockRestore();
+  });
+
+  it("goes back to dictation when the bridge refuses it", async () => {
+    await opens();
+    says(false, "Cloud voice reached its limit");
+    expect([takesDictation(last()), last().liveVoice.note]).toEqual([true, "Cloud voice reached its limit"]);
+  });
+
+  it("starts again at the next opening after the bar closed", async () => {
+    await opens();
+    says(true);
+    controller.handle({ type: "close" });
+    says(false);
+    await opens();
+    expect(turnedOn()).toHaveLength(2);
+  });
+
+  it("stays off after the person turned it off, until they turn it on", async () => {
+    await opens();
+    says(true);
+    controller.handle({ type: "toggleLiveVoice" });
+    says(false);
+    expect(takesDictation(last())).toBe(false);
+    controller.handle({ type: "close" });
+    await opens();
+    expect([turnedOn().length, takesDictation(last())]).toEqual([1, true]);
+    controller.handle({ type: "toggleLiveVoice", provider: "gemini" });
+    says(true);
+    controller.handle({ type: "close" });
+    says(false);
+    await opens();
+    expect(turnedOn()).toHaveLength(3);
+  });
+
+  it("leaves a microphone the person turned off as it is, also after cloud voice", async () => {
+    build({ micOn: false });
+    controller.handle({ type: "toggleLiveVoice", provider: "openai" });
+    says(true);
+    says(false);
+    await opens();
+    expect([last().micOn, turnedOn().length]).toEqual([false, 1]);
+  });
+
+  it("does not turn itself off when the bar is opened twice", async () => {
+    controller.handle({ type: "open" });
+    controller.handle({ type: "open" });
+    await settle();
+    says(true);
+    await opens();
+    expect(transport.sent).toEqual(turnedOn());
+    expect(turnedOn()).toHaveLength(1);
+  });
+
+  it("never starts for another agent's request", async () => {
+    for (const intent of routeRemote({ type: "run_task", text: "Export it", mode: "act" }, controller.current)) controller.handle(intent);
+    transport.deliver({ type: "failed", task: "t1", reason: "no", detail: "" });
+    await settle();
+    expect([asked, turnedOn()]).toEqual([0, []]);
+  });
+
+  it.each<[string, Preferences, () => void]>([
+    ["the microphone is off", { micOn: false }, () => {}],
+    ["Private mode is on", { sharing: { kind: "app", app: "Mail" } }, () => {}],
+    ["the bar closed meanwhile", {}, () => controller.handle({ type: "close" })],
+    ["a task was sent meanwhile", {}, () => controller.handle({ type: "submit", text: "Export it" })],
+    ["the person is typing", {}, () => controller.handle({ type: "typed", text: "Expo" })],
+    ["the person is already speaking to dictation", {}, () => controller.hear("open the")],
+  ])("does not start when %s", async (_, preferences, meanwhile) => {
+    build(preferences);
+    controller.handle({ type: "open" });
+    meanwhile();
+    await settle();
+    expect(turnedOn()).toEqual([]);
   });
 });

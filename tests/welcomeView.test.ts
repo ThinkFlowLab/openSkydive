@@ -614,7 +614,10 @@ describe("the voice step", () => {
     list.dispatchEvent(new Event("change"));
     await flush();
     expect(voice.asked).toEqual(["gemini", "openai"]);
-    expect(root.textContent).toContain("your speech goes to OpenAI");
+    expect(root.textContent).toContain("When you turn it on, your speech goes to OpenAI");
+    list.value = "gemini";
+    list.dispatchEvent(new Event("change"));
+    expect(root.textContent).toContain("Gemini listens whenever you open the bar, and gets your speech");
   });
 
   it("can go back to dictation while something is missing", async () => {
