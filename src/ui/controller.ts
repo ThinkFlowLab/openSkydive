@@ -280,11 +280,11 @@ export class Controller {
     return { task: false, idle: false, ...(isVoiceEar(provider) ? this.state.voicePictures[provider] : {}) };
   }
 
-  /** The person's pick is kept for the next start; a refused one, while a task runs, is not. */
+  /** The person's pick is kept for the next start. While a task runs, none is taken. */
   private setMode(mode: OverlayMode, remote: boolean): void {
+    if (isRunning(this.state.phase)) return;
     this.apply({ type: "ui/setMode", mode });
-    if (remote || this.state.mode !== mode) return;
-    this.deps.keepMode?.(mode).catch((error: unknown) => console.error("openSkydive: could not save the mode", error));
+    if (!remote) this.saved(this.deps.keepMode?.(mode));
   }
 
   /** The person's own switch, which is kept, but not for the GPT-Live preview; a voice that started with the bar changes nothing kept. */
@@ -302,7 +302,7 @@ export class Controller {
   }
 
   private saved(done: Promise<void> | undefined): void {
-    const say = (reason: string): void => this.apply({ type: "ui/voiceUnsaved", reason });
+    const say = (reason: string): void => this.apply({ type: "ui/unsaved", reason });
     done?.then(() => say(""), (error: unknown) => say(reasonOf(error)));
   }
 

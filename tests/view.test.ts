@@ -2784,7 +2784,7 @@ describe("the Voice drawer", () => {
   });
 
   it("says when a choice could not be saved, also with the drawer closed", () => {
-    show({ ...state([{ type: "ui/open" }]), voiceUnsaved: "The disk is full" });
+    show({ ...state([{ type: "ui/open" }]), unsaved: "The disk is full" });
     expect(part("voice-drawer").hidden).toBe(true);
     expect([part("cloud-status").hidden, text("[data-part=cloud-note]")]).toEqual([false, "Your choice was not saved: The disk is full"]);
   });

@@ -1370,7 +1370,7 @@ describe("the mode kept for the next start", () => {
   it("is the one the person picked, and not one refused while a task runs", () => {
     controller.handle({ type: "setMode", mode: "dry" });
     start();
-    controller.handle({ type: "setMode", mode: "act" });
+    for (const mode of ["act", "dry"] as const) controller.handle({ type: "setMode", mode });
     expect([kept, last().mode]).toEqual([["dry"], "dry"]);
   });
 
@@ -1385,12 +1385,11 @@ describe("the mode kept for the next start", () => {
     expect([kept, last().mode]).toEqual([["dry"], "act"]);
   });
 
-  it("is still used now when it could not be saved, which the log says", async () => {
-    const told = vi.spyOn(console, "error").mockImplementation(() => {});
+  it("is still used now when it could not be saved, which the bar says", async () => {
     build(() => Promise.reject(new Error("The disk is full")));
+    controller.handle({ type: "open" });
     controller.handle({ type: "setMode", mode: "dry" });
     await vi.advanceTimersByTimeAsync(0);
-    expect([last().mode, told.mock.calls.length]).toEqual(["dry", 1]);
-    told.mockRestore();
+    expect([last().mode, last().unsaved]).toEqual(["dry", "The disk is full"]);
   });
 });

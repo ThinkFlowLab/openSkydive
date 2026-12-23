@@ -165,8 +165,8 @@ export interface OverlayState {
   voiceSound: boolean;
   /** The picture boxes ticked for each provider. */
   voicePictures: Partial<Record<VoiceEar, VoicePictures>>;
-  /** Why the last choice about cloud voice could not be saved; "" when it was. */
-  voiceUnsaved: string;
+  /** Why the last choice about the mode or cloud voice could not be saved; "" when it was. */
+  unsaved: string;
   /** The task whose events are accepted. `null` means none is live. */
   task: string | null;
   /** What the person asked for. */
@@ -267,11 +267,11 @@ export interface LiveVoice {
 
 export const LIVE_VOICE_OFF: LiveVoice = { listening: false, on: false, connected: false, spentUsd: 0, note: "" };
 
-/** What the person chose about cloud voice, which outlives a session. */
+/** What the person chose about cloud voice, which outlives a session, and whether a choice was saved. */
 type VoiceChoice =
   | { type: "ui/toggleVoiceSound" }
   | { type: "ui/keepPictures"; provider: VoiceEar; pictures: VoicePictures }
-  | { type: "ui/voiceUnsaved"; reason: string };
+  | { type: "ui/unsaved"; reason: string };
 
 export type UiAction =
   | { type: "ui/open" }
@@ -325,7 +325,7 @@ export function initialState(preferences: Preferences = {}): OverlayState {
     voiceApprovals: true,
     voiceSound: true,
     voicePictures: {},
-    voiceUnsaved: "",
+    unsaved: "",
     task: null,
     request: "",
     followUp: false,
@@ -604,8 +604,8 @@ function reduceVoiceChoice(state: OverlayState, action: VoiceChoice): OverlaySta
       return { ...state, voiceSound: !state.voiceSound };
     case "ui/keepPictures":
       return { ...state, voicePictures: { ...state.voicePictures, [action.provider]: action.pictures } };
-    case "ui/voiceUnsaved":
-      return { ...state, voiceUnsaved: action.reason };
+    case "ui/unsaved":
+      return { ...state, unsaved: action.reason };
   }
 }
 

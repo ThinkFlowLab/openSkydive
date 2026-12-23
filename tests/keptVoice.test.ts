@@ -113,10 +113,10 @@ describe("a choice", () => {
     const bar = barWith(null);
     bar.handle({ type: "open" });
     bar.handle(TICKED);
-    await vi.waitFor(() => expect(bar.current.voiceUnsaved).toBe("The disk is full"));
+    await vi.waitFor(() => expect(bar.current.unsaved).toBe("The disk is full"));
     failWith = null;
     bar.handle({ type: "toggleLiveVoice", provider: "qwen" });
-    await vi.waitFor(() => expect(bar.current.voiceUnsaved).toBe(""));
+    await vi.waitFor(() => expect(bar.current.unsaved).toBe(""));
   });
 
   it("is kept for its provider, with the others as they were", () => {
