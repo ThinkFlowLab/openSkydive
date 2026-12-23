@@ -13,7 +13,7 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   [what Private mode does not guarantee](private-mode.md#what-private-mode-does-not-guarantee). With Ollama or LM Studio, model calls stay on your computer.
   Outside Private mode, a task's first request also carries the names of the apps running then (each with its other
   names and its number of open windows, not their window titles), and, when the request names one app, that app's
-  accessibility text, read before the model asks for it. On macOS, with Cloud voice, a closed app a spoken request
+  accessibility text, read before the model asks for it. With Cloud voice, a closed app a spoken request
   names may be opened for that read (`OPENSKYDIVE_OPEN_FIRST=0` turns this off).
   Only the provider you select gets these requests, at the address below, with the key from the variable named beside it:
 

@@ -163,14 +163,18 @@ Every change to cloud voice is checked against this rule.
 - **The rest of a request joins it.** A sentence begun within 1.5 s of the end of a request the ear heard cut off
   (`complete: false`), while that request waits, is starting or has just begun, goes with it as one request in your
   words.
-- **On macOS, a spoken request in Act mode may open the app it names before the agent's first model call.** The ear's
+- **A spoken request in Act mode may open the app it names before the agent's first model call.** The ear's
   `intent` for a request can also name an app to open and say whether opening it is the whole request. The bridge
-  opens it only when your words name that app by its whole name, it is closed, it is known by its system identity,
-  and no window app runs without one; then it opens and reads it through the same checks as the agent's own calls
+  opens it only when your words name that app by its whole name and it is closed; then it opens and reads it through the same checks as the agent's own calls
   (asking first, pause and stop, Private mode, which refuses any app but the shared one). "Open Calculator" alone then
   ends with "Opened Calculator." and no model call; a follow-up is told what was done. With no app named, a name two
-  apps share, or an app already running, the task goes to the agent as before. The classic agent and the live brains never open, and on Windows and
-  Linux the ear is not asked for an app. Set `OPENSKYDIVE_OPEN_FIRST=0` where the bridge starts to turn it off.
+  apps share, or an app already running, the task goes to the agent as before.
+  The classic agent and the live brains never open. How an app is known to
+  be closed: on macOS by its system identity, and nothing is opened while a window app runs without one. On Linux by
+  the programs that run and the windows' own names; an app started by a script, Snap or Flatpak is opened only when
+  its desktop entry says which windows are its own, and nothing is opened while a window's program cannot be told. On
+  Windows by its exact name among the installed apps; a window it already has is used, not a second one. Linux and
+  Windows need the driver patch 0011; without it the ear is not asked for an app. Set `OPENSKYDIVE_OPEN_FIRST=0` where the bridge starts to turn it off.
 
 ## GPT-Live-1.2 preview
 

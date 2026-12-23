@@ -1,0 +1,603 @@
+What: computer.list_apps(closed="Calculator") gives the running applications and, beside them, the closed one of
+  exactly that name, when there is just one. A host that knows which application the user asked to open can then tell that it is installed
+  and not running, and open and read it before the model's first call. Nothing is started by the listing.
+  macOS lists every installed application already. Windows lists running ones only; the same name now goes to the
+  driver's existing launch lookup (nativeWindowsApplicationLookup), for at most 2 s, and a failed lookup leaves the
+  running applications. A name with a slash, backslash, colon or control character, which that lookup would also try
+  as a program's path, is not looked up. No Windows code changes.
+  Linux lists installed entries, but cannot say that one is not running: a process has no link to its entry. The
+  provider now marks an entry `closed` only when it can be started, no process runs its command's file, no window has
+  its ID, name, command or declared class as its class, and it could be told if it ran (its command is a program and
+  not a script or launcher, or it declares its windows' class). It reads /proc/<pid>/exe of this user's processes for
+  this, and four bytes of each installed program; neither leaves the provider. When a window's program cannot be told
+  or a window is missing from the list, no entry is marked.
+Default behaviour changed: no. Without closed= the call gives what it gave.
+Systems: Linux and Windows use it; on macOS closed= gives the running applications only. It is applied on all three.
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
+Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
+Upstream: TODO
+Remove when: the pinned commit lists a named closed application on Linux and Windows.
+Test: tests/unit_tests/test_closed_apps_by_name.py, on both commits.
+
+diff --git a/computer_use_engine/client/closed_apps.py b/computer_use_engine/client/closed_apps.py
+new file mode 100644
+index 0000000..9b93588
+--- /dev/null
++++ b/computer_use_engine/client/closed_apps.py
+@@ -0,0 +1,33 @@
++# coding: utf-8
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++"""``computer.list_apps(closed="Calculator")``: the running applications, and the closed one of that name."""
++
++from __future__ import annotations
++
++import functools
++
++from computer_use.diagnostics import local_failure
++from computer_use.interaction.agent.requests import DiscoverApps
++from computer_use.protocol.primitives import nonempty
++from computer_use.session.operations import operation
++
++from .execution import synchronous
++
++
++def with_closed(plain):
++    """Give ``list_apps`` its ``closed`` name; without one it is the method it was."""
++
++    @synchronous
++    def named(self, closed):
++        try:
++            nonempty(closed, "closed")
++        except ValueError as error:
++            raise local_failure(str(error)) from error
++        return operation(lambda: self._controller.run(DiscoverApps(closed)))
++
++    @functools.wraps(plain)
++    def list_apps(self, *, closed=None):
++        return plain(self) if closed is None else named(self, closed)
++
++    return list_apps
+diff --git a/computer_use_engine/client/computer.py b/computer_use_engine/client/computer.py
+index 5a3c199..beb78e5 100644
+--- a/computer_use_engine/client/computer.py
++++ b/computer_use_engine/client/computer.py
+@@ -48,6 +48,7 @@ from ..visual.index import build_visual_index, visual_frame_id
+ from ..visual.model import VisualIndex, VisualRef
+ from ..visual.render import render_marks
+ from . import parameters
++from .closed_apps import with_closed
+ from .execution import on_session, session_executor, synchronous
+ from .handles import handle_created
+ from .host import global_input_allowed
+@@ -250,6 +251,8 @@ class Computer:
+         point = self._input_point(target if target is not None else at)
+         return self._global_input("scroll", {"direction": direction, "pages": pages}, (point,))
+ 
++    list_apps = with_closed(list_apps)
++
+     @synchronous
+     def drag(self, start, end):
+         points = self._input_point(start), self._input_point(end)
+diff --git a/computer_use_engine/interaction/agent/pipeline.py b/computer_use_engine/interaction/agent/pipeline.py
+index 56b9c1f..bd5a33b 100644
+--- a/computer_use_engine/interaction/agent/pipeline.py
++++ b/computer_use_engine/interaction/agent/pipeline.py
+@@ -132,8 +132,8 @@ class AgentInterfacePipeline:
+             state.running = RunningApplication(entry.selector, entry.display_name, entry.session)
+         return dict(selector=entry.selector, _nativeState=state, _identifier=entry.identifier)
+ 
+-    async def list_applications(self) -> list[AppInfo]:
+-        return await self.discovery.run()
++    async def list_applications(self, closed: str | None = None) -> list[AppInfo]:
++        return await self.discovery.run(closed)
+ 
+     async def list_windows(self, app_name: str) -> WindowCatalogue:
+         catalogue = await self._window_catalogue(app_name)
+@@ -982,7 +982,7 @@ class AgentDispatch(Node["InterfaceRequest", "AgentResult"]):
+         if isinstance(request, ObserveText):
+             return await api.read_text(owner, request.snapshot, request.cursor, request.length)
+         if isinstance(request, DiscoverApps):
+-            return await api.list_applications()
++            return await api.list_applications(request.closed)
+         if isinstance(request, DiscoverWindows):
+             return await api.list_windows(request.app_name)
+         if isinstance(request, ResolveElement):
+diff --git a/computer_use_engine/interaction/agent/requests.py b/computer_use_engine/interaction/agent/requests.py
+index 42677ef..5841f66 100644
+--- a/computer_use_engine/interaction/agent/requests.py
++++ b/computer_use_engine/interaction/agent/requests.py
+@@ -94,7 +94,7 @@ class ObserveText:
+ class DiscoverApps:
+     """Discover selectable application instances and publish their references."""
+ 
+-    pass
++    closed: str | None = None  # also find the closed application of exactly this name
+ 
+ 
+ @dataclass(frozen=True)
+diff --git a/computer_use_engine/interaction/query/instances/pipeline.py b/computer_use_engine/interaction/query/instances/pipeline.py
+index 8245697..ec28588 100644
+--- a/computer_use_engine/interaction/query/instances/pipeline.py
++++ b/computer_use_engine/interaction/query/instances/pipeline.py
+@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
+ 
+ from computer_use.diagnostics import local_failure
+ from computer_use.identity import FrozenRecord
++from computer_use.native.query.closed_apps import running_and_closed
+ from computer_use.session.interfaces import ApplicationEntry
+ 
+ if TYPE_CHECKING:
+@@ -30,12 +31,15 @@ class ApplicationDiscoveryPipeline:
+     ) -> None:
+         self.directory, self.references, self.windows = directory, references, windows
+ 
+-    async def run(self) -> list[AppInfo]:
++    async def run(self, closed: str | None = None) -> list[AppInfo]:
+         """Publish application choices; concrete windows have their own references."""
+         directory = await self.directory.applications(include_ended=True, window_summary=True)
+         self.windows.retire_applications(directory["session"], directory.get("endedApplications", ()))
++        applications = directory["applications"]
++        if closed is not None:
++            applications = await running_and_closed(self.directory, directory, closed)
+         result = []
+-        for application in directory["applications"]:
++        for application in applications:
+             entry = ApplicationEntry(
+                 directory["session"],
+                 application["id"],
+diff --git a/computer_use_engine/interaction/read/acquisition/directory/service.py b/computer_use_engine/interaction/read/acquisition/directory/service.py
+index 9190004..abf4d60 100644
+--- a/computer_use_engine/interaction/read/acquisition/directory/service.py
++++ b/computer_use_engine/interaction/read/acquisition/directory/service.py
+@@ -43,6 +43,10 @@ class NativeDirectory:
+             query["includeEnded"] = True
+         return await self._query(query, timeout_ms, application_selector=selector)
+ 
++    async def launchable(self, name: str, *, timeout_ms: int) -> DirectoryFacts:
++        """Look one name up among the applications Windows can start; nothing is started."""
++        return await self._query({"kind": "applications", "launchSelector": name}, timeout_ms)
++
+     async def applications_for_window_title(self, title: str) -> DirectoryFacts:
+         """Observe applications with an exact native window-caption match."""
+         return await self._query({"kind": "applications", "windowTitle": title}, 30000)
+diff --git a/computer_use_engine/native/query/closed_apps.py b/computer_use_engine/native/query/closed_apps.py
+new file mode 100644
+index 0000000..fee4e79
+--- /dev/null
++++ b/computer_use_engine/native/query/closed_apps.py
+@@ -0,0 +1,61 @@
++# coding: utf-8
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++"""The closed application of one exact name, beside the running ones.
++
++Nothing is launched here. A Linux directory marks the installed entries that
++surely do not run (``closed``); a Windows one lists running applications
++only, and has its launch lookup for one name.
++"""
++
++from __future__ import annotations
++
++from typing import TYPE_CHECKING
++
++from computer_use.errors import ComputerUseError
++from computer_use.native.query.directory import WINDOWS_APPLICATION_LOOKUP
++
++if TYPE_CHECKING:
++    from computer_use.interaction.read.acquisition.directory.service import NativeDirectory
++    from computer_use.protocol.records import NativeDirectory as DirectoryFacts
++    from computer_use.protocol.records import Record
++
++# A host reads this line to see whether list_apps takes closed=. Raise it when what closed= gives changes.
++REVISION = 1
++
++LOOKUP_TIMEOUT_MS = 2000
++MAX_NAME = 128
++
++
++def is_name(value: str) -> bool:
++    """Whether this can be an application's name, and not a file's path or a URL, which Windows would also look up."""
++    return bool(value.strip()) and len(value) <= MAX_NAME and value.isprintable() and not set(value) & set("/\\:")
++
++
++def is_called(application: Record, name: str) -> bool:
++    names = (application["displayName"], *application.get("aliases", ()))
++    return name.strip().casefold() in {value.strip().casefold() for value in names}
++
++
++async def running_and_closed(native: NativeDirectory, directory: DirectoryFacts, name: str) -> list[Record]:
++    """The directory's running applications, then the closed one of exactly this name, when there is just one.
++
++    When the lookup fails, the running applications are still given.
++    """
++    running = [item for item in directory["applications"] if item["isRunning"]]
++    if not is_name(name):
++        return running
++    installed = [item for item in directory["applications"] if not item["isRunning"]]
++    if directory["platform"] == "windows" and WINDOWS_APPLICATION_LOOKUP in native.port.connection.capabilities:
++        try:
++            found = await native.launchable(name.strip(), timeout_ms=LOOKUP_TIMEOUT_MS)
++        except ComputerUseError as error:
++            if error.code == "cancelled":
++                raise
++        else:
++            if found["session"] == directory["session"]:
++                # The lookup gives launch candidates; starting one uses the window it already has, if any.
++                installed = [{**item, "closed": True} for item in found["applications"]]
++    called = [item for item in installed if is_called(item, name)]
++    # With a second of the name, or one that may be running, the name does not say which one is meant.
++    return running + (called if len(called) == 1 and called[0].get("closed") is True else [])
+diff --git a/computer_use_engine/protocol/directory.py b/computer_use_engine/protocol/directory.py
+index e91614d..17194fc 100644
+--- a/computer_use_engine/protocol/directory.py
++++ b/computer_use_engine/protocol/directory.py
+@@ -16,6 +16,7 @@ _application = obj(
+         isRunning=boolean(),
+         path=string().nullable(),
+         identifier=string().nullable(),
++        closed=boolean().optional(),
+         aliases=array(identity, max=16).optional(),
+         matchKeys=array(identity, max=64).optional(),
+         windowSummary=obj({"count": count, "titles": array(identity, max=2)}).optional(),
+diff --git a/os_adapter/linux/src/computer_use_linux/windowing/closed_entries.py b/os_adapter/linux/src/computer_use_linux/windowing/closed_entries.py
+new file mode 100644
+index 0000000..e8363a8
+--- /dev/null
++++ b/os_adapter/linux/src/computer_use_linux/windowing/closed_entries.py
+@@ -0,0 +1,78 @@
++# coding: utf-8
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++"""Which installed desktop entries surely do not run now.
++
++Linux has no link from a window or process to the desktop entry it came from.
++Opening an entry that seems closed while it runs can start a second copy, so an
++entry is given here only when nothing that runs can be its own.
++"""
++
++from __future__ import annotations
++
++import os
++
++
++def _own_program(record):
++    """Whether the entry's command is itself the program its windows run, and not a script or a launcher of others.
++
++    /snap/bin/firefox is a link to snap, and flatpak or python3 is told what to run.
++    """
++    if record.given_program or os.path.basename(record.executable) != os.path.basename(record.executable_path):
++        return False
++    try:
++        with open(record.executable_path, "rb") as file:
++            return file.read(4) == b"\x7fELF"
++    except OSError:
++        return False
++
++
++def _names(record):
++    """What a window of this entry may have as its class."""
++    names = {record.identifier.removesuffix(".desktop"), record.startup_wm_class, *record.names}
++    names.update(os.path.basename(path) for path in (record.executable, record.executable_path) if path)
++    return {name.casefold() for name in names if name}
++
++
++def _file(executable):
++    """A program that was replaced while it runs (an update) is still that program."""
++    return executable.removesuffix(" (deleted)")
++
++
++def running_programs(ctx):
++    """The files that processes run, as far as this user may see them; None when they cannot be listed."""
++    try:
++        processes = [name for name in os.listdir("/proc") if name.isdigit()]
++    except OSError:
++        return None
++    programs = set()
++    for process in processes:
++        ctx.check()
++        try:
++            programs.add(_file(os.readlink(f"/proc/{process}/exe")))
++        except OSError:  # it ended, or is another user's
++            continue
++    return programs
++
++
++def closed_entries(records, windows, programs, ctx):
++    """The IDs of the ``records`` ({ID: NativeInstallation}) that surely do not run.
++
++    ``windows`` are (executable or None, window classes), ``programs`` the files
++    processes run. An entry is closed when no process runs its command's file,
++    no window has a class of its, and it could be told if it ran: its command is
++    its program, or it declares its windows' class and every window has one.
++    """
++    if programs is None or any(executable is None for executable, _ in windows):
++        return []
++    programs = programs | {_file(executable) for executable, _ in windows}
++    declared = [{value.casefold() for value in values if isinstance(value, str) and value} for _, values in windows]
++    classes = set().union(*declared)
++    closed = []
++    for app_id, record in records.items():
++        ctx.check()
++        if not record.available or record.executable_path in programs or _names(record) & classes:
++            continue
++        if _own_program(record) or record.startup_wm_class and all(declared):
++            closed.append(app_id)
++    return closed
+diff --git a/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py b/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
+index ea26a39..0514698 100644
+--- a/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
++++ b/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
+@@ -11,6 +11,7 @@ from typing import Any, NamedTuple
+ 
+ from computer_use_linux.contracts.observation import stamp
+ from computer_use_linux.contracts.protocol import Failure, gap, now, token
++from computer_use_linux.windowing.closed_entries import closed_entries, running_programs
+ from computer_use_linux.windowing.desktop import process_start
+ from computer_use_linux.windowing.native_installation import NativeInstallation, window_class_keys
+ from computer_use_linux.windowing.process_identity import process_birth
+@@ -270,7 +271,9 @@ class NativeDirectory:
+ 
+     def applications(self, ctx, *, window_summary=False):
+         start = int(now())
+-        apps, _, _, notes = self.discover(ctx, window_summary=window_summary)
++        apps, _, windows, notes = self.discover(ctx, window_summary=window_summary)
++        if window_summary:
++            self.mark_closed(apps, windows, ctx)
+         return dict(
+             kind="applications",
+             session=self.session,
+@@ -280,6 +283,27 @@ class NativeDirectory:
+             applications=list(apps.values()),
+         )
+ 
++    def mark_closed(self, applications, windows, ctx):
++        """Mark the installed entries that surely do not run now; the others may run."""
++        # A summary is given only when every window was listed.
++        if not all("windowSummary" in app for app in applications.values() if app["isRunning"]):
++            return
++        open_windows = []
++        for item in windows:
++            ctx.check()
++            w = item.window
++            executable = process_executable(w.pid, w.process_start) if w.pid and w.process_start else None
++            open_windows.append((executable, w.wm_class or ()))
++        launched = {installation.key for _, _, installation, _ in self.live_launches(ctx)}
++        records = {
++            app_id: self.installations[app_id]
++            for app_id, app in applications.items()
++            if not app["isRunning"] and app_id in self.installations
++        }
++        for app_id in closed_entries(records, open_windows, running_programs(ctx), ctx):
++            if records[app_id].key not in launched:
++                applications[app_id]["closed"] = True
++
+     def read(self, application, ctx):
+         start = int(now())
+         apps, members, windows, notes = self.discover(ctx, include_installations=False)
+diff --git a/tests/unit_tests/test_closed_apps_by_name.py b/tests/unit_tests/test_closed_apps_by_name.py
+new file mode 100644
+index 0000000..be217a9
+--- /dev/null
++++ b/tests/unit_tests/test_closed_apps_by_name.py
+@@ -0,0 +1,220 @@
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++"""``list_apps(closed=name)``: the running applications, and the closed one of exactly that name."""
++
++import asyncio
++import sys
++from pathlib import Path
++from types import SimpleNamespace
++
++import pytest
++
++sys.path.insert(0, str(Path(__file__).parents[2] / "os_adapter" / "linux" / "src"))
++
++from computer_use.client import closed_apps as client  # noqa: E402
++from computer_use.client.computer import Computer  # noqa: E402
++from computer_use.errors import ComputerUseError  # noqa: E402
++from computer_use.interaction.agent.requests import DiscoverApps  # noqa: E402
++from computer_use.interaction.query.instances.pipeline import ApplicationDiscoveryPipeline  # noqa: E402
++from computer_use.native.query.directory import WINDOWS_APPLICATION_LOOKUP  # noqa: E402
++from computer_use.protocol.directory import decode_directory  # noqa: E402
++from computer_use_linux.windowing import closed_entries as closed_module  # noqa: E402
++from computer_use_linux.windowing import native_directory  # noqa: E402
++from computer_use_linux.windowing.closed_entries import closed_entries, running_programs  # noqa: E402
++
++CTX = SimpleNamespace(check=lambda: None)
++
++
++def row(name, running=False, **more):
++    return {"id": f"id-{name}-{running}", "displayName": name, "isRunning": running, "path": None,
++            "identifier": None if running else f"{name}.desktop", **more}
++
++
++class Directory:
++    """The SDK's directory service, with the rows a provider would give."""
++
++    def __init__(self, platform, rows, found=(), *, capabilities=(WINDOWS_APPLICATION_LOOKUP,), error=None):
++        self.facts = {"session": "s", "platform": platform, "stopReasons": [], "applications": list(rows)}
++        self.found, self.error, self.asked = list(found), error, []
++        self.port = SimpleNamespace(connection=SimpleNamespace(capabilities=frozenset(capabilities)))
++
++    async def applications(self, **_options):
++        return self.facts
++
++    async def launchable(self, name, *, timeout_ms):
++        self.asked.append((name, timeout_ms))
++        if self.error:
++            raise self.error
++        return {**self.facts, "applications": self.found}
++
++
++def names(directory, closed):
++    published = []
++    references = SimpleNamespace(publish=lambda entry: published.append(entry) or len(published))
++    windows = SimpleNamespace(retire_applications=lambda *_: None)
++    listed = asyncio.run(ApplicationDiscoveryPipeline(directory, references, windows).run(closed))
++    return [(app.display_name, app.is_running) for app in listed]
++
++
++LINUX = [row("Files", True), row("Calculator", closed=True, aliases=["计算器"]), row("Notes"), row("Mail", closed=True)]
++
++
++def test_without_a_name_the_listing_is_what_it_was():
++    assert names(Directory("linux", LINUX), None) == [
++        ("Files", True), ("Calculator", False), ("Notes", False), ("Mail", False)]
++    windows = Directory("windows", [row("Files", True)], [row("Notepad")])
++    assert names(windows, None) == [("Files", True)] and windows.asked == []
++
++
++@pytest.mark.parametrize("name, closed", [
++    ("Calculator", ["Calculator"]), ("计算器", ["Calculator"]), (" calculator ", ["Calculator"]),
++    ("Calc", []),  # a part of a name is another name
++    ("Notes", []),  # installed, and may be running
++    ("计时本", []), (" ", []),
++])
++def test_linux_gives_only_a_surely_closed_app_of_that_name(name, closed):
++    assert names(Directory("linux", LINUX), name) == [("Files", True), *((app, False) for app in closed)]
++
++
++@pytest.mark.parametrize("second", [row("Mail", id="two"), row("Mail", id="two", closed=True)])
++def test_two_installed_apps_of_one_name_give_none(second):
++    assert names(Directory("linux", [*LINUX, second]), "Mail") == [("Files", True)]
++    assert names(Directory("windows", [], [row("Mail"), second]), "Mail") == []
++
++
++def test_windows_looks_that_one_name_up():
++    directory = Directory("windows", [row("Files", True)], [row("Notepad"), row("Notepad Classic")])
++    # What Windows finds by a program's file name is not called that, and is left out.
++    assert names(directory, "notepad") == [("Files", True), ("Notepad", False)]
++    assert [name for name, _ in directory.asked] == ["notepad"]
++
++
++@pytest.mark.parametrize("name", [r"C:\tools\x.exe", "https://example.com", "a/b", "x\ny", "n" * 129])
++def test_a_path_or_url_is_never_looked_up(name):
++    directory = Directory("windows", [row("Files", True)], [row(name)])
++    assert names(directory, name) == [("Files", True)] and directory.asked == []
++
++
++def test_a_failed_lookup_leaves_the_running_apps():
++    def failing(code):
++        return Directory("windows", [row("Files", True)],
++                         error=ComputerUseError({"code": code, "effect": "none", "target": None, "detail": "x"}))
++
++    assert names(failing("deadline_exceeded"), "Notepad") == [("Files", True)]
++    with pytest.raises(ComputerUseError):
++        names(failing("cancelled"), "Notepad")
++
++
++def test_a_driver_without_the_lookup_is_not_asked():
++    directory = Directory("windows", [row("Files", True)], [row("Notepad")], capabilities=())
++    assert names(directory, "Notepad") == [("Files", True)] and directory.asked == []
++
++
++def test_the_public_method_passes_the_name_on(monkeypatch):
++    seen = []
++
++    async def run(request):
++        seen.append(request)
++        return ["apps"]
++
++    monkeypatch.setattr(client, "operation", lambda start: start())
++    computer = SimpleNamespace(
++        _controller=SimpleNamespace(run=run), _executor=SimpleNamespace(run=lambda call: asyncio.run(call())))
++    listing = client.with_closed(lambda _self: "as before")
++    assert listing(computer) == "as before" and seen == []
++    assert listing(computer, closed="Notes") == ["apps"] and seen == [DiscoverApps("Notes")]
++    with pytest.raises(ComputerUseError):
++        listing(computer, closed="")
++    assert Computer.list_apps.__kwdefaults__ == {"closed": None}
++
++
++def test_the_protocol_takes_the_linux_mark():
++    stamp = {"id": "o", "startedAt": 1, "completedAt": 1}
++    facts = {"kind": "applications", "session": "s", "platform": "linux", "stopReasons": [], "observed": stamp,
++             "applications": LINUX}
++    decoded = decode_directory(facts)
++    assert [app.get("closed") for app in decoded["applications"]] == [None, True, None, True]
++
++
++# --- which Linux entries surely do not run ---
++
++
++def entry(tmp_path, identifier="org.example.Notes.desktop", program="notes", *, elf=True, **more):
++    path = tmp_path / program
++    path.write_bytes(b"\x7fELF..." if elf else b"#!/bin/sh\n")
++    fields = {"available": True, "executable": str(path), "executable_path": str(path), "startup_wm_class": None,
++              "given_program": False, "names": ("Notes",), "identifier": identifier, **more}
++    return SimpleNamespace(**fields)
++
++
++FILES = ("/usr/bin/nautilus", ("org.gnome.Nautilus",))
++
++
++def is_closed(record, *windows, programs=frozenset()):
++    return closed_entries({"a": record}, list(windows), set(programs), CTX) == ["a"]
++
++
++def test_a_program_nothing_runs_is_closed(tmp_path):
++    assert is_closed(entry(tmp_path), FILES) and is_closed(entry(tmp_path))
++    # Another program's window without a class cannot be this program's.
++    assert is_closed(entry(tmp_path), ("/usr/bin/other", ()))
++
++
++def test_an_entry_that_may_be_running_is_not_closed(tmp_path):
++    record = entry(tmp_path)
++    path = record.executable_path
++    assert not is_closed(record, FILES, (path, ("other",)))
++    assert not is_closed(record, FILES, (path + " (deleted)", ("other",)))  # updated while it runs
++    assert not is_closed(record, FILES, programs={path})  # it runs without a window
++    for own in ("org.example.Notes", "NOTES", "notes"):  # its ID, name or command as the class
++        assert not is_closed(record, FILES, ("/usr/lib/notes/notes-bin", (own,)))
++    assert not is_closed(record, FILES, (None, ("other",)))  # a window whose program cannot be told
++    assert closed_entries({"a": record}, [FILES], None, CTX) == []  # processes cannot be listed
++
++
++def test_an_entry_the_driver_cannot_start_is_not_closed(tmp_path):
++    assert not is_closed(entry(tmp_path, available=False), FILES)
++
++
++def test_a_script_or_launcher_counts_only_by_the_class_it_declares(tmp_path):
++    script = entry(tmp_path, elf=False)
++    snap = entry(tmp_path, program="snap", executable="/snap/bin/notes")
++    flatpak = entry(tmp_path, program="flatpak", given_program=True)
++    for record in (script, snap, flatpak):
++        assert not is_closed(record, FILES)
++        record.startup_wm_class = "notes-window"
++        assert is_closed(record, FILES)
++        assert not is_closed(record, FILES, ("/usr/bin/python3", ("Notes-Window",)))
++        assert not is_closed(record, FILES, ("/usr/bin/python3", ()))  # it may be that window
++
++
++def test_programs_are_read_from_proc(monkeypatch):
++    links = {"/proc/1/exe": "/usr/bin/a", "/proc/3/exe": "/usr/bin/b (deleted)"}
++    monkeypatch.setattr(closed_module.os, "listdir", lambda path: ["1", "2", "3", "self"])
++
++    def readlink(path):
++        if path not in links:
++            raise PermissionError(path)
++        return links[path]
++
++    monkeypatch.setattr(closed_module.os, "readlink", readlink)
++    assert running_programs(CTX) == {"/usr/bin/a", "/usr/bin/b"}
++    monkeypatch.setattr(closed_module.os, "listdir", lambda path: (_ for _ in ()).throw(OSError()))
++    assert running_programs(CTX) is None
++
++
++@pytest.mark.parametrize("complete, launched, marked", [(True, False, True), (False, False, False), (True, True, False)])
++def test_the_directory_marks_them(monkeypatch, tmp_path, complete, launched, marked):
++    record = entry(tmp_path)
++    record.key = "key"
++    directory = native_directory.NativeDirectory(None, None, "s")
++    directory.installations["a"] = record
++    window = SimpleNamespace(window=SimpleNamespace(pid=7, process_start="b", wm_class=FILES[1]))
++    monkeypatch.setattr(native_directory, "process_executable", lambda pid, birth: FILES[0])
++    monkeypatch.setattr(native_directory, "running_programs", lambda ctx: set())
++    # Started by this driver, with no window yet.
++    monkeypatch.setattr(directory, "live_launches", lambda ctx: [(1, "b", record, {})] if launched else [])
++    running = row("Files", True, **({"windowSummary": {"count": 1, "titles": []}} if complete else {}))
++    applications = {"r": running, "a": row("Notes")}
++    directory.mark_closed(applications, [window], CTX)
++    assert applications["a"].get("closed", False) is marked

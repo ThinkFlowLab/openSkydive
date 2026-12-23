@@ -5,6 +5,8 @@ reads it through the model's own checks, and tells the model truthfully that it 
 import json
 from types import SimpleNamespace
 
+import pytest
+
 from openskydive_bridge import live_port
 from openskydive_bridge.first_look import look_code
 from openskydive_bridge.open_first import (CLOSED_MARK, ONLY_OPEN, OPEN_APP, OPENED_NOTE, SWITCH, Hints, choose_open,
@@ -274,7 +276,7 @@ def test_the_listing_code_prints_today_s_lines_then_the_closed_apps_not_running_
     computer = SimpleNamespace(list_apps=lambda: every)
     exec(OPENING_LIST, {"computer": computer})
     today = capsys.readouterr().out
-    exec(with_closed(OPENING_LIST), {"computer": computer})
+    exec(with_closed(OPENING_LIST, platform="darwin"), {"computer": computer})
     shown, closed = split_listing(capsys.readouterr().out)
     assert shown == today.rstrip("\n")
     assert closed == [("计算器", 0, ("Calculator",)), ("Maps", 0, ())]
@@ -355,7 +357,7 @@ def test_no_closed_app_is_listed_while_a_window_app_runs_without_identity(capsys
                                identifier=identifier, aliases=())
 
     def closed_of(every):
-        exec(with_closed(OPENING_LIST), {"computer": SimpleNamespace(list_apps=lambda: every)})
+        exec(with_closed(OPENING_LIST, platform="darwin"), {"computer": SimpleNamespace(list_apps=lambda: every)})
         return split_listing(capsys.readouterr().out)[1]
 
     installed = [app("Calculator", False, "org.gnome.Calculator.desktop"), app("Maps", False, "org.gnome.Maps.desktop")]
@@ -450,7 +452,8 @@ def test_private_mode_s_gate_refuses_the_closed_app_listing_and_an_open_outside_
     from openskydive_bridge.scope import OneApp
 
     gate = Gate("act", OneApp("Notes"))
-    assert isinstance(gate.check("", with_closed(OPENING_LIST)), OutOfScope)
+    for platform in ("darwin", "linux", "win32"):
+        assert isinstance(gate.check("", with_closed(OPENING_LIST, "计算器", platform)), OutOfScope)
     assert isinstance(gate.check("Open 计算器", look_code("计算器")), OutOfScope)
 
 
@@ -502,14 +505,91 @@ async def test_with_the_default_on_today_s_path_runs_when_the_ear_names_no_app_t
             assert asked == [("Read Notes", look_code("Notes"))]
 
 
-def test_the_ear_is_offered_the_fields_only_where_an_open_can_happen():
+def test_the_ear_is_offered_the_fields_only_where_an_open_can_happen(monkeypatch):
     from openskydive_bridge.open_first import offered
 
     assert offered({}, "darwin") and not offered({SWITCH: "0"}, "darwin")
-    assert not offered({}, "linux") and not offered({}, "win32")  # their drivers do not list closed apps this needs
+    for platform in ("linux", "win32"):  # their drivers tell a closed app from a running one only with patch 0011
+        assert not offered({}, platform)
+        with monkeypatch.context() as patched:
+            patched.setattr("openskydive_bridge.driver_patches.offers_closed_apps", lambda: True)
+            assert offered({}, platform) and not offered({SWITCH: "0"}, platform)
+            assert not offered({"OPENSKYDIVE_AGENT": "classic"}, platform)
+            assert not offered({"OPENSKYDIVE_BRAIN": "qwen-omni"}, platform)
     assert not offered({"OPENSKYDIVE_AGENT": "classic"}, "darwin")  # the classic agent never opens
     assert not offered({"OPENSKYDIVE_BRAIN": "qwen-omni"}, "darwin")  # nor the Qwen brain
     # Nor the experimental brains: Gemini Live, whose one session is ear and brain, and the local brain.
     assert not offered({"OPENSKYDIVE_BRAIN": "gemini-live"}, "darwin")
     assert not offered({"OPENSKYDIVE_BRAIN": "qwen4-local"}, "darwin")
     assert not offered({"OPENSKYDIVE_AGENT": "nonsense"}, "darwin")  # a choice the bridge refuses
+
+
+# Linux and Windows (driver patch 0011): the driver is asked for the one app the ear named.
+
+
+class NamedDriver:
+    """computer.list_apps(closed=name) as the patched driver answers: the running apps, and the closed one of exactly
+    that name."""
+
+    def __init__(self, installed):
+        self.installed, self.asked = installed, []
+
+    def list_apps(self, *, closed=None):
+        self.asked.append(closed)
+        running = [SimpleNamespace(display_name="gnome-terminal", is_running=True, visible_window_count=1,
+                                   identifier=None, aliases=("Terminal",))]  # Linux gives a running app no identity
+        return running + [SimpleNamespace(display_name=name, is_running=False, visible_window_count=0, identifier=None,
+                                          aliases=others)
+                          for name, others in self.installed.items() if closed in (name, *others)]
+
+
+def _named_listing(capsys, platform, ear, installed):
+    from openskydive_bridge.open_first import with_closed
+    from openskydive_bridge.restart import OPENING_LIST
+
+    driver = NamedDriver(installed)
+    exec(with_closed(OPENING_LIST, ear, platform), {"computer": driver})
+    shown, closed = split_listing(capsys.readouterr().out)
+    assert driver.asked == [ear]  # one call, for that name only
+    assert shown == "'gnome-terminal' 1 window(s), also 'Terminal'"  # the model is given the running ones only
+    return [("gnome-terminal", 1, ("Terminal",))], closed
+
+
+@pytest.mark.parametrize("platform", ["linux", "win32"])
+def test_elsewhere_the_named_closed_app_is_listed_and_chosen(capsys, platform):
+    running, closed = _named_listing(capsys, platform, "计算器", {"计算器": ("Calculator",), "记事本": ()})
+    assert closed == [("计算器", 0, ("Calculator",))]
+    assert choose_open("计算器", "打开计算器，算 12*7", running, closed) == "计算器"
+    assert choose_open("计算器", "算 12*7", running, closed) is None  # the request's words must name it too
+
+
+@pytest.mark.parametrize("platform", ["linux", "win32"])
+@pytest.mark.parametrize("ear", ["计时本", "记事", "it's \"x\"\\n')\ncomputer.app('Mail').read()"])
+def test_a_misheard_or_unknown_name_lists_and_opens_nothing(capsys, platform, ear):
+    running, closed = _named_listing(capsys, platform, ear, {"记事本": ("Notepad",)})
+    assert closed == [] and choose_open(ear, f"打开{ear}", running, closed) is None
+
+
+@pytest.mark.parametrize("platform", ["darwin", "linux", "win32"])
+async def test_the_ear_s_name_reaches_the_listing(monkeypatch, platform):
+    from openskydive_bridge.open_first import with_closed
+    from openskydive_bridge.restart import OPENING_LIST, Refresher
+
+    codes = []
+
+    class Run:
+        async def may_look(self, code):
+            codes.append(code)
+            return None
+
+    async def driver(name, inputs):
+        codes.append(inputs["code"])
+        return SimpleNamespace(isError=False, content=[SimpleNamespace(
+            type="text", text=f"'Files' 1 window(s)\n{CLOSED_MARK}\n'记事本' 0 window(s)")])
+
+    monkeypatch.setattr("sys.platform", platform)
+    refresher = Refresher(None, driver, Run)
+    assert await refresher.opening(closed="记事本") == "'Files' 1 window(s)"
+    assert codes == [with_closed(OPENING_LIST, "记事本", platform)] * 2  # what was judged is what was run
+    assert ("closed='记事本'" in codes[0]) == (platform != "darwin")
+    assert refresher.closed_apps == [("记事本", 0, ())]

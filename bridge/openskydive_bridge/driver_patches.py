@@ -51,15 +51,26 @@ def _revision(path: Path) -> int:
 # the driver's engine package (``computer_use``), and the lowest revision the bridge's marks fit.
 ELEMENT_BASELINE = ("session/element_baseline.py", 1)
 ELEMENT_BASELINE_ENV = {"COMPUTER_USE_ELEMENT_BASELINE": "1"}
+# Patch 0011, the same way: ``computer.list_apps(closed=name)`` on Linux and Windows (open_first.py).
+CLOSED_APPS = ("native/query/closed_apps.py", 1)
 
 
 def offers_element_baseline() -> bool:
-    """Whether the installed driver has patch 0009 (read from its files, not by importing it)."""
+    """Whether the installed driver has patch 0009."""
+    return _in_engine(*ELEMENT_BASELINE)
+
+
+def offers_closed_apps() -> bool:
+    """Whether the installed driver has patch 0011."""
+    return _in_engine(*CLOSED_APPS)
+
+
+def _in_engine(marker: str, revision: int) -> bool:
+    """Whether the driver's engine package has this file at this revision or later (read, not imported)."""
     try:
         spec = _find("computer_use")
     except (ImportError, ValueError):
         return False
-    marker, revision = ELEMENT_BASELINE
     folders = [Path(folder) for folder in (spec.submodule_search_locations or ())] if spec is not None else []
     return any(_revision(folder / marker) >= revision for folder in folders)
 

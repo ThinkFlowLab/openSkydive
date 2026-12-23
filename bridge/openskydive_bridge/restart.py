@@ -157,24 +157,25 @@ class Refresher:
         self._mark = mark
         self._clock = clock
         self._listed = False
-        self.closed_apps: list = []  # the closed apps of the last opening(closed=True), for open_first.py
+        self.closed_apps: list = []  # the closed apps of the last opening(closed=...), for open_first.py
 
     def started(self) -> None:
         """A new task: list the apps again before its first computer_use call."""
         self._listed = False
 
-    async def opening(self, closed: bool = False) -> str | None:
+    async def opening(self, closed: str | None = None) -> str | None:
         """At a task's start: list the apps, if the run lets it, for the model to be given with the request; the
         task's first call then lists nothing more. None when nothing was listed (Private mode, a failure, a
         timeout or an empty listing).
 
-        ``closed``: list the closed apps too, in the same call, for open_first.py; they are kept in ``closed_apps``
-        and not given to the model."""
+        ``closed``, an app's name: list the closed apps too, in the same call, for open_first.py (on Linux and
+        Windows only the one of that name); they are kept in ``closed_apps`` and not given to the model."""
         from .open_first import split_listing, with_closed
 
         self._listed = True
         self.closed_apps = []
-        result = await self._listing("before_task", shared=True, code=with_closed(OPENING_LIST) if closed else OPENING_LIST)
+        code = with_closed(OPENING_LIST, closed) if closed else OPENING_LIST
+        result = await self._listing("before_task", shared=True, code=code)
         if result is None or getattr(result, "isError", False):
             return None
         if not closed:

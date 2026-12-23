@@ -123,7 +123,7 @@ class RealAgent:
                     if not (self._offers_look and getattr(authorize, "acts_on_apps", False) is True):
                         hint = None  # opens only in a run that acts on apps (Act mode), as the session says
                     # Under the watch above: the listing waits in may_look while the run is paused.
-                    listing = await (self._refresher.opening(closed=True) if hint else self._refresher.opening())
+                    listing = await (self._refresher.opening(closed=hint.app) if hint else self._refresher.opening())
                     self.ledger.know_apps(running_apps(listing) if listing else [])
                     if self._offers_look:
                         self._look = await self._take_first_look(listing, hint)

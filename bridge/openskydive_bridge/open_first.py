@@ -8,9 +8,9 @@ reading Calculator, which opens it. With the switch on:
   "别打开计算器", "计算器怎么用", "打开计算器……算了" and an app named inside words to be typed name no app to open.
   ``LiveVoice`` keeps the two fields for the words it sends (``Hints``); nothing else of them leaves this computer.
 * When that task starts, the bridge lists the closed apps with the running ones, in the same driver call
-  (``CLOSED_LIST``); only the running ones go to the model, as before. The ear's name must be one closed app's name
-  or another name of it, and the request's words must name that app as it is written (``choose_open``): a name the
-  ear made up or translated opens nothing.
+  (``with_closed``; on Linux and Windows only the closed app of the ear's exact name); only the running ones go to
+  the model, as before. The ear's name must be one closed app's name or another name of it, and the request's words
+  must name that app as it is written (``choose_open``): a name the ear made up or translated opens nothing.
 * The bridge then opens and reads it with the code the model would write (reading a closed app opens it), through
   the model's own path (``RealAgent._take_first_look``): code_check, the run's Authorizer (Private mode, app sharing,
   the gate), pause and stop. The model gets it as its first call with a note saying openSkydive made it.
@@ -22,6 +22,7 @@ A running app is read as before (first_look.py), never opened again. Typed tasks
 from __future__ import annotations
 
 import re
+import sys
 import time
 from dataclasses import dataclass
 
@@ -45,8 +46,7 @@ CLOSED_MARK = "--- closed apps"
 # running app with a window has no identity, what is closed cannot be told: Linux lists a gnome-calculator (or a
 # Firefox) the user started apart from its installed entry, and reading that entry starts a second (GPU run 12-22;
 # review of 73797e7a). Then no app is listed, and the brain opens what it needs, as with the switch off. A windowless
-# process without identity does not count: this Mac has 4 of 96 running, none with a window (12-22). For this to work
-# on Linux the driver must give running apps their identity.
+# process without identity does not count: this Mac has 4 of 96 running, none with a window (12-22).
 _LISTED = "apps = [a for a in computer.list_apps() if a.is_running]\n"
 CLOSED_LIST = ("\nprint(" + repr(CLOSED_MARK) + ")\n"
                "ids = {a.identifier for a in apps if a.identifier}\n"
@@ -58,11 +58,26 @@ CLOSED_LIST = ("\nprint(" + repr(CLOSED_MARK) + ")\n"
                "                  'window(s)' + (', also ' + ', '.join(map(repr, also)) if also else ''))")
 
 
-def with_closed(opening: str) -> str:
-    """The opening listing's code, listing the closed apps too (see CLOSED_LIST)."""
+# On Linux and Windows the driver itself (patch 0011) says which app of one name is installed and not running, by what
+# each system can tell: Linux has no identity for a running app, so there it is the processes' and windows' own
+# evidence, and Windows lists running apps only, so there it is a lookup of the name. The rows need no check here.
+NAMED_CLOSED_LIST = ("\nprint(" + repr(CLOSED_MARK) + ")\n"
+                     "for a in every:\n"
+                     "    if not a.is_running:\n"
+                     "        also = [n for n in dict.fromkeys(a.aliases or ()) if n != a.display_name]\n"
+                     "        print(repr(a.display_name), 0,\n"
+                     "              'window(s)' + (', also ' + ', '.join(map(repr, also)) if also else ''))")
+
+
+def with_closed(opening: str, app: str = "", platform: str | None = None) -> str:
+    """The opening listing's code, listing the closed apps too: on macOS all of them (see CLOSED_LIST), on Linux and
+    Windows the one ``app`` names, if any."""
     if not opening.startswith(_LISTED):
         raise ValueError("the opening listing changed: list the closed apps another way")
-    return "every = computer.list_apps()\napps = [a for a in every if a.is_running]\n" + opening[len(_LISTED):] + CLOSED_LIST
+    every, closed = ("computer.list_apps()", CLOSED_LIST)
+    if (platform or sys.platform) != "darwin":
+        every, closed = (f"computer.list_apps(closed={app!r})", NAMED_CLOSED_LIST)
+    return f"every = {every}\napps = [a for a in every if a.is_running]\n" + opening[len(_LISTED):] + closed
 
 
 OPENED_NOTE = ("\n(openSkydive made this call before your first turn, not you: the request asks for {app}, which was "
@@ -75,14 +90,12 @@ def enabled(env) -> bool:
 
 
 def offered(env, platform: str | None = None) -> bool:
-    """Whether the ear is given start_task's two extra fields: with the switch on, on macOS (the only system whose
-    driver lists closed apps with the identity this needs, and the only one it was tried on), with the default agent
-    and not the Qwen brain (neither opens). Elsewhere the ear's tools stay as they were."""
-    import sys
+    """Whether the ear is given start_task's two extra fields: with the switch on, where the driver can tell a closed
+    app from a running one (macOS lists both with their identity; Linux and Windows with patch 0011), with the default
+    agent and not the Qwen brain (neither opens). Elsewhere the ear's tools stay as they were."""
+    from . import agent_choice, driver_patches, live_brain
 
-    from . import agent_choice, live_brain
-
-    if not enabled(env) or (platform or sys.platform) != "darwin":
+    if not enabled(env) or not ((platform or sys.platform) == "darwin" or driver_patches.offers_closed_apps()):
         return False
     try:
         return agent_choice.chosen(env) and not live_brain.chosen(env)

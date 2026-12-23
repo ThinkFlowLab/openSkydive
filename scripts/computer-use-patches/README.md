@@ -44,6 +44,8 @@ Each patch's note says what it does in full. In short:
 - `0010-name-running-linux-apps-as-the-desktop-does.patch`: on Linux a running app also has the names of the one
   installed entry whose program it runs (gnome-calculator is also Calculator and 计算器), and the MCP server gets the
   desktop's language (`LANG`, `LANGUAGE`, `LC_ALL`, `LC_MESSAGES`), so that it lists apps by the names the menu shows.
+- `0011-find-a-closed-app-by-name.patch`: `computer.list_apps(closed=name)` also gives the closed app of exactly that
+  name on Linux and Windows, for the bridge to open the app a spoken request names before the model's first call.
 
 ## Adding a patch
 
