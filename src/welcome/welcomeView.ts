@@ -315,6 +315,11 @@ function keptOnSave(api: VoiceSetupApi): VoiceSetupApi {
   };
 }
 
+/** Dictation selected on the page wins over a voice that only a key had decided. */
+async function keepDictation(api: VoiceSetupApi, everPicked: () => Promise<VoiceSource | null>): Promise<void> {
+  if ((await everPicked()) === null && (await api.chosen()) !== "dictation") await api.choose("dictation");
+}
+
 /** Leaves the page and keeps nothing, except Dictation where the person `selected` it. */
 function notNow(selected: () => boolean, keepDictation: () => Promise<void>, error: HTMLElement, next: () => void): HTMLButtonElement {
   const skip = button("Not now", "", () => void leave());
@@ -372,21 +377,17 @@ function voicePage(
       error.textContent = failure instanceof Error ? failure.message : String(failure);
     }
   }
-  /** Dictation selected here wins over a voice that only a key had decided. */
-  const keepDictation = async (): Promise<void> => {
-    if ((await everPicked()) === null && (await api.chosen()) !== "dictation") await api.choose("dictation");
-  };
-  let touched = false;
+  let clicked: HTMLElement | null = null;
   for (const node of [dictation.box, cloud.box, stream.box, list]) {
     node.addEventListener("change", () => {
-      touched = true;
+      clicked = node;
       draw();
     });
   }
   dictation.box.checked = true;
   draw();
   void Promise.all([api.chosen(), streaming === null ? false : streaming.chosen()]).then(([kept, on]) => {
-    if (touched || (kept === "dictation" && !on)) return;
+    if (clicked !== null || (kept === "dictation" && !on)) return;
     (on ? stream : cloud).box.checked = true;
     if (kept !== "dictation") list.value = kept;
     draw();
@@ -397,7 +398,7 @@ function voicePage(
       ? "You can change this later under Voice in the bar."
       : "Change it later under Voice in the bar, or Streaming in Settings → Models."]),
     dictation.node, cloud.node, ...(streaming === null ? [] : [stream.node]), details, error,
-    actions(save, notNow(() => touched && dictation.box.checked, keepDictation, error, next), ...back),
+    actions(save, notNow(() => clicked === dictation.box, () => keepDictation(api, everPicked), error, next), ...back),
   ];
 }
 
