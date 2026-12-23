@@ -86,13 +86,6 @@ pub enum VoiceSource {
     AsrChat,
 }
 
-/// Which window saved a change.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SavedBy {
-    Bar,
-    Settings,
-}
-
 impl VoiceSource {
     /// The bridge's name for it, which the settings file uses too.
     pub fn id(self) -> &'static str {
@@ -354,13 +347,6 @@ impl Settings {
             (Some(workspace), "DASHSCOPE_WORKSPACE_ID") => Some(workspace.id.clone()),
             _ => lookup(name),
         }
-    }
-
-    /// Whether going here from `before` is the person's wish for a voice, which ends an earlier stop: another voice, or
-    /// one ticked in Settings to start with the bar. The bar counts its own clicks itself.
-    pub fn wants_voice_since(&self, before: &Settings, by: SavedBy) -> bool {
-        let ticked = self.voice_on == Some(true) && before.voice_on != Some(true);
-        self.voice_source != before.voice_source || (ticked && by == SavedBy::Settings)
     }
 
     /// Why these settings cannot be saved over `before`, in words for the person.
@@ -973,21 +959,6 @@ mod tests {
         for source in [Dictation, Gemini, OpenAi, OpenRouter, Qwen, GptLive, AsrChat] {
             assert_eq!(serde_json::to_value(source).unwrap(), source.id());
         }
-    }
-
-    #[test]
-    fn only_a_pick_or_a_tick_in_settings_says_that_a_voice_is_wanted() {
-        let with = |voice_source, voice_on| Settings { voice_source, voice_on, ..Settings::default() };
-        let stopped = with(Some(VoiceSource::Gemini), Some(false));
-        let ticked = with(Some(VoiceSource::Gemini), Some(true));
-        assert!(ticked.wants_voice_since(&stopped, SavedBy::Settings));
-        assert!(!ticked.wants_voice_since(&stopped, SavedBy::Bar));
-        assert!(!ticked.wants_voice_since(&ticked, SavedBy::Settings));
-        assert!(!stopped.wants_voice_since(&ticked, SavedBy::Settings));
-        assert!(with(Some(VoiceSource::Qwen), None).wants_voice_since(&stopped, SavedBy::Settings));
-        assert!(with(Some(VoiceSource::Dictation), None).wants_voice_since(&stopped, SavedBy::Settings));
-        let other_model = Settings { model: ModelRef::demo(), ..stopped.clone() };
-        assert!(!other_model.wants_voice_since(&stopped, SavedBy::Settings));
     }
 
     #[test]
