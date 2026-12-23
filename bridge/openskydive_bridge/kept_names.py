@@ -17,6 +17,7 @@ from .gate import input_taken
 # What a chain from ``computer`` may go through and still give a handle, a read or its text: nothing that can hold a method.
 _LOOKS = frozenset(("app", "element", "window", "point", "read", "read_text", "text", "screenshot"))
 _DEFINITIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+_COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 _DEFERRED = (*_DEFINITIONS, ast.Lambda, ast.GeneratorExp)
 
 
@@ -30,6 +31,7 @@ class KeptNames:
         self._names: set[str] = set()  # every name calls used or bound
         self._other: set[str] = set()  # the ones bound to something else than a look, a plain value or an import
         self._plain: set[str] = {"computer"}
+        self._imported: set[str] = set()
         self._attributes_set = False  # an object was given an attribute: any of them may hold a method now
         self._may_send: set[str] = set()
 
@@ -54,7 +56,7 @@ class KeptNames:
             before = set(self._other)
             self._bind(tree)
         if sends_later:
-            exempt = set() if self._attributes_set else self._plain - self._other
+            exempt = set() if self._attributes_set else (self._plain | self._imported) - self._other
             self._may_send |= {name for name in self._names - exempt if name in self._other or not hasattr(builtins, name)}
 
     def _bind(self, tree: ast.Module) -> None:
@@ -62,19 +64,20 @@ class KeptNames:
             (self._plain if value is not None and self._is_plain(value) else self._other).add(name)
         for node in ast.walk(tree):
             if isinstance(node, ast.alias):
-                self._plain.add((node.asname or node.name).split(".")[0])
+                self._imported.add((node.asname or node.name).split(".")[0])
             elif isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Store):
                 self._attributes_set = True
 
     def _is_plain(self, value: ast.AST) -> bool:
-        """Whether the value is a number, a text, or a chain of looks that starts at ``computer`` or a name for one."""
+        """Whether the value is a number, a text, or a chain of looks that starts at ``computer`` or a name for one. What
+        an imported name makes is not: ``deque([app.click])`` holds what it is given."""
         if isinstance(value, (ast.Constant, ast.JoinedStr)):
             return True
         while isinstance(value, (ast.Attribute, ast.Call)):
             if isinstance(value, ast.Attribute) and value.attr not in _LOOKS:
                 return False
             value = value.value if isinstance(value, ast.Attribute) else value.func
-        return isinstance(value, ast.Name) and value.id in self._plain - self._other
+        return isinstance(value, ast.Name) and value.id in self._plain - self._other - self._imported
 
 
 def _parsed(code: str) -> ast.Module | None:
@@ -88,13 +91,38 @@ def _parsed(code: str) -> ast.Module | None:
 
 def _bindings(tree: ast.Module) -> Iterator[tuple[str, ast.AST | None]]:
     """Each name the code binds, with its value where a plain assignment gives it one."""
-    nodes = list(ast.walk(tree))
-    values = {id(target): node.value for node in nodes if isinstance(node, ast.Assign) for target in node.targets}
-    for node in nodes:
-        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
-            yield node.id, values.get(id(node))
-        elif isinstance(node, (*_DEFINITIONS, ast.ExceptHandler)) and node.name:
+    values = {id(target): node.value for node in ast.walk(tree) if isinstance(node, ast.Assign) for target in node.targets}
+    for name in _outer_names(tree):
+        if isinstance(name.ctx, ast.Store):
+            yield name.id, values.get(id(name))
+    for node in ast.walk(tree):
+        if isinstance(node, (*_DEFINITIONS, ast.ExceptHandler)) and node.name:
             yield node.name, None
+
+
+def _outer_names(node: ast.AST, own: frozenset[str] = frozenset()) -> Iterator[ast.Name]:
+    """Every name under ``node`` but the ones a comprehension binds for itself (``w`` in ``[w for w in rows]``)."""
+    if isinstance(node, ast.Name):
+        if node.id not in own:
+            yield node
+        return
+    first = None
+    if isinstance(node, _COMPREHENSIONS):
+        first = node.generators[0].iter  # read before the comprehension's own names exist
+        yield from _outer_names(first, own)
+        own |= {name.id for part in node.generators for name in ast.walk(part.target) if isinstance(name, ast.Name)
+                and isinstance(name.ctx, ast.Store)}
+    for child in _children(node):
+        if child is not first:
+            yield from _outer_names(child, own)
+
+
+def _children(node: ast.AST) -> Iterator[ast.AST]:
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, ast.comprehension):
+            yield from ast.iter_child_nodes(child)
+        else:
+            yield child
 
 
 def _leaves_input(tree: ast.Module) -> bool:
@@ -114,7 +142,9 @@ def _globals(code: str) -> set[str]:
         table = tables.pop()
         names |= {symbol.get_name() for symbol in table.get_symbols() if symbol.is_global()}
         tables += table.get_children()
-    return names
+    tree = ast.parse(code)
+    own = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)} - {name.id for name in _outer_names(tree)}
+    return names - own  # Python 3.12 lists a comprehension's own names with those around it
 
 
 def _used(body: list[ast.stmt]) -> Iterator[str]:
@@ -139,7 +169,7 @@ def _loaded(statement: ast.stmt) -> set[str]:
 
 
 def _names(tree: ast.AST, context: type[ast.expr_context]) -> set[str]:
-    return {node.id for node in ast.walk(tree) if isinstance(node, ast.Name) and isinstance(node.ctx, context)}
+    return {name.id for name in _outer_names(tree) if isinstance(name.ctx, context)}
 
 
 def _stored(target: ast.AST) -> set[str]:

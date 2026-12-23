@@ -6,6 +6,7 @@ import time
 import pytest
 
 from openskydive_bridge import __main__ as bridge_main
+from openskydive_bridge.gate import is_input
 from openskydive_bridge.jiuwen_agent import STEERED_NOTE, JiuwenAgent, area_possible, chosen, driver_env, with_driver_env
 from openskydive_bridge.protocol import Command
 from openskydive_bridge.real_agent import RealAgent, screen

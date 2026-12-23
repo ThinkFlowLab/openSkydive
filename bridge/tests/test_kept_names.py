@@ -4,18 +4,19 @@ import asyncio
 import contextlib
 import io
 import random
-from types import SimpleNamespace
 
 import pytest
 
 from openskydive_bridge import code_loop
 from openskydive_bridge.code_check import check
 from openskydive_bridge.code_loop import Cut, Worker, limited
-from openskydive_bridge.driver import Driver
+from openskydive_bridge.driver import Driver, Driving
 from openskydive_bridge.fake_agent import FakeAgent
 from openskydive_bridge.gate import is_input
 from openskydive_bridge.kept_names import KeptNames
+from openskydive_bridge.point_check import check_code
 
+from .driven_tasks import Clicked, DrivenTasks, Helper
 from .test_session import Hands, Overlay, Scripted, event
 
 APP = 'app = computer.app("Mail")\n'
@@ -58,6 +59,16 @@ REACHES = {
     "a function that returns a method, in a dictionary": (
         ["def give():\n    return app.click", "acts = {}", 'acts["give"] = give', 'f = acts["give"]()'], "f(at=(1, 1))"),
     "code that does not parse": ([PRESS], "press("),
+    "a deque": (["from collections import deque\nq = deque([app.click])"], "q[0](at=(1, 1))"),
+    "a default": (["from collections import defaultdict\nd = defaultdict(lambda: app.click)"], "d[1](at=(1, 1))"),
+    "an ordered dictionary": (["from collections import OrderedDict\nd = OrderedDict(go=app.click)"], "d['go'](at=(1, 1))"),
+    "a named tuple": (["from collections import namedtuple\nP = namedtuple('P', 'go')\np = P(app.click)"], "p.go(at=(1, 1))"),
+    "cast": (["from typing import cast\nf = cast(object, app.click)"], "f(at=(1, 1))"),
+    "repeat": (["import itertools\nr = itertools.repeat(app.click)"], "next(r)(at=(1, 1))"),
+    "an import given an app's name": (["from collections import deque as app\nq = app([press])", PRESS + "\nq = app([press])"],
+                                      "q[0]()"),
+    "a comprehension over a name of its own": (["steps = [app.click]"], "print([steps(at=(1, 1)) for steps in steps])"),
+    "a comprehension's name used outside it": (["step = app.click"], "print([step for step in range(2)])\nstep(at=(1, 1))"),
     "a function that returns a lambda": (["def make(n):\n    return lambda: app.element(n).click()", "press = make(5)"], "press()"),
     "a list of lambdas": (["acts = [lambda: app.click(at=(1, 1))]", "act = acts[0]"], "act()"),
     "the app as an argument": (["def give(a):\n    return a.click", "f = give(app)"], "f(at=(1, 1))"),
@@ -187,6 +198,11 @@ async def test_a_kept_name_marks_the_input_as_the_agent_s_and_the_failure_as_a_p
     (["import re\nlimit = 5", PRESS], "print(re.findall('a', app.read().text)[:limit])"),
     (["lines = app.read().text.splitlines()\nprint(lines)", "app.element(5).click()"], "print(lines)"),
     ([PRESS], "steps = [n for n in range(3)]\nprint(steps)"),
+    (["print([w for w in app.read().text.split()])", PRESS], "print([w for w in app.read().text.split() if w])"),
+    ([PRESS + "\nprint([w for w in app.read().text.split()])"], "print({w: 1 for w in app.read().text.split()})"),
+    (["import re\nfrom collections import Counter", PRESS], "print(Counter(re.findall('a', app.read().text)))"),
+    ([PRESS], check_code("Mail", "mark")),
+    ([check_code("Mail", "mark"), PRESS], check_code("Mail", "mark")),
     (["import re\nseen = re.findall('click', app.read().text)"], "print(len(seen))"),
     (["def text(w):\n    return app.read(window=w).text"], "print(text(0))"),
 ])
@@ -286,63 +302,50 @@ async def test_a_step_that_uses_a_kept_name_gets_the_limit_of_input(monkeypatch)
     assert isinstance(await limited(slow, "press()", None, worker=at), Cut)
 
 
-class Desktop:
-    async def call(self, title, code):
-        return {"content": []}
+@pytest.mark.parametrize(("mode", "options", "ended"), [
+    ("dry", {}, "not_run"), ("guide", {}, "not_run"), ("act", {"confirm_all": True}, "asked"),
+])
+async def test_the_names_of_a_driven_task_whose_reset_failed_count_in_the_next_one(mode, options, ended):
+    """Each driven task has a Driver of its own; the helper process and its names outlive it."""
+    driven = DrivenTasks(**options)
+    driven.desk.failing = True
+    assert (await driven.task("act", APP + PRESS, allow=True))[0] == ["ran"]
+    assert (await driven.task(mode, "press()"))[0] == [ended]
+    assert driven.clicks == 0
+    await driven.session.close()
 
-    async def reset(self):
-        return SimpleNamespace(isError=True)
 
-    @contextlib.asynccontextmanager
-    async def turn(self):
-        yield
+async def test_the_names_of_a_driven_task_end_with_a_confirmed_reset():
+    driven = DrivenTasks(confirm=False)
+    await driven.task("act", APP + PRESS)
+    assert driven.desk.resets == 1
+    assert (await driven.task("dry", "press = 5\nprint(press)", "print([press])"))[0] == ["ran", "ran"]
+    await driven.session.close()
 
 
-async def test_the_next_task_is_judged_by_the_names_a_failed_reset_left():
-    """The real Driver: its worker's names, not the run's, decide."""
+async def test_a_step_queued_before_an_interruption_does_not_use_a_kept_name():
+    async def authorize(title, code):
+        return None
+
     answers = []
-    agent = Driver(SimpleNamespace(desktop=Desktop(), answer=answers.append))
-    overlay = Overlay(agent, confirm=False)
-    await overlay.start(task="t1")
-    agent.step("s1", "Look", APP + PRESS)
+    driving = Driving(Helper(), answers.append)
+    driving.worker.kept.note(APP + PRESS)
+    agent = Driver(driving)
+    agent.step("late", "Go on", "press()", holds=1)
+    agent.step("look", "Look", "print(5)", holds=1)
+    agent.step("first", "Look", APP + PRESS)
     agent.finish("done")
-    await overlay.until("done")
-    await overlay.start(task="t2", mode="dry")
-    agent.step("late", "Go on", "press()", holds=-1)  # queued before an interruption
-    agent.step("look", "Look", "print(app.read().text)", holds=-1)
-    agent.step("s2", "Go on", "press()", holds=overlay.session._arbiter.epoch)
-    agent.finish("done")
-    await overlay.until("done", 2)
-    assert [(a.id, a.outcome) for a in answers] == [("s1", "ran"), ("late", "not_run"), ("look", "ran"), ("s2", "not_run")]
-    assert "interrupted while queued" in answers[1].note
-    assert overlay.of("step")[-1].fields["dry"] is True
-    await overlay.session.close()
+    await agent.run("", "", lambda kind, data: None, authorize)
+    assert [(a.id, a.outcome) for a in answers] == [("late", "not_run"), ("look", "ran"), ("first", "ran")]
+    assert "interrupted while queued" in answers[0].note
 
 
-class Clicked:
-    """The computer, an app and an element at once: every method but the reads is a click it counts."""
-
-    text = "a b"
-
-    def __init__(self):
-        self.clicks = 0
-
-    def app(self, name):
-        return self
-
-    def element(self, number):
-        return self
-
-    def read(self):
-        return self
-
-    def click(self, *args, **options):
-        self.clicks += 1
-
-
+IMPORTS = ("import heapq\nfrom collections import OrderedDict, defaultdict, deque, namedtuple\nfrom itertools import repeat\n"
+           "from itertools import chain as copies\nfrom typing import cast\nPair = namedtuple('Pair', 'go n')\n")
 VALUES = (
     "app.click", "app.element(1).click", "[]", "{}", "[[]] * 2", "5", "app", "app.read().text", "{x}", "[{x}]", "[{x}, {y}]",
-    "{x}[0]", '{x}["k"]', "{x}.pop()", "{x}()", "{x}({y})", "lambda: {x}", "lambda: {x}()", "lambda f: {x}.append(f)",
+    "deque([{x}])", "defaultdict(lambda: {x})", "OrderedDict(k={x})", "Pair({x}, {y})", "cast(object, {x})", "repeat({x}, 2)",
+    "copies({x})", "{x}[0]", '{x}["k"]', "{x}.pop()", "{x}()", "{x}({y})", "lambda: {x}", "lambda: {x}()", "lambda f: {x}.append(f)",
     "lambda: app.click()", "(f() for f in {x})", "list({x})", "map({x}, {y})", "app.element({x})", "{x}.text", "dict(k={x})",
     "app.read().text.split()", "sorted({x}, key={y})", "getattr({x}, 'click')", "getattr({x}, 'text', {y})",
 )
@@ -372,7 +375,7 @@ def test_no_step_judged_a_read_ever_clicks():
     for _ in range(3000):
         computer, kept = Clicked(), KeptNames()
         names = {"computer": computer}
-        start = 'import heapq\napp = computer.app("Mail")\na, b = [], {}\nc = d = []'
+        start = (IMPORTS + 'app = computer.app("Mail")\na, b = [], {}\nc = d = []')
         for code in [start, *(random_step(rng) for _ in range(6)), *(f"{n}()" for n in "abcd"), *(f"{n}[0]()" for n in "abcd")]:
             judged, before = kept.used_by(code), computer.clicks
             kept.note(code)
@@ -382,14 +385,3 @@ def test_no_step_judged_a_read_ever_clicks():
             unseen += computer.clicks > before and not is_input(code)
     assert unseen > 300  # steps that clicked with no input method in their own code
 
-
-async def test_an_authorizer_that_counts_no_interruptions_lets_a_queued_step_run():
-    async def authorize(title, code):
-        return None
-
-    answers = []
-    agent = Driver(SimpleNamespace(desktop=Desktop(), answer=answers.append))
-    agent.step("s1", "Look", APP + PRESS)
-    agent.finish("done")
-    await agent.run("", "", lambda kind, data: None, authorize)
-    assert [a.outcome for a in answers] == ["ran"]
