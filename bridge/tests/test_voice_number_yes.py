@@ -10,7 +10,7 @@ from openskydive_bridge.arbiter import user_input
 from openskydive_bridge.live_port import LiveEvent
 from openskydive_bridge.live_voice import (TOO_QUIET_EN, TOO_QUIET_ZH, UNDELIVERED_EN, UNDELIVERED_ZH, UNFINISHED_EN,
                                            UNFINISHED_ZH)
-from openskydive_bridge.voice_numbers import corrects_number
+from openskydive_bridge.voice_numbers import corrects_number, read_back
 
 from .test_live_gemini import DONE, WORDS
 from .test_live_gemini import call as calls
@@ -378,17 +378,28 @@ async def test_a_yes_that_was_carried_out_is_not_asked_for_again_when_you_speak_
     await app.session.close()
 
 
-async def test_a_yes_whose_reply_never_ends_is_asked_for_again_and_sends_nothing():
+async def a_yes_whose_reply_never_ends(yes):
     app, agent = await asked()
     app.live._reply_timeout_s = 0.02
     app.live._spotter = FakeSpotter("yes")
     await speak_without_a_reply(app)
-    await app.backend.says(LiveEvent("heard", text="yes"), ALLOW)
+    await app.backend.says(LiveEvent("heard", text="yes"), yes)
     await asyncio.sleep(0.1)
-    assert agent.steered == [] and holder(app) == "voice"
-    assert alert(app) == UNFINISHED_EN
-    await says(app, "yes", "yes", ALLOW)
+    return app, agent
+
+
+async def test_a_yes_that_the_person_is_asked_to_say_again_was_not_sent():
+    app, agent = await a_yes_whose_reply_never_ends(ear("resume", "yes"))
+    assert agent.steered == [] and holder(app) == "voice" and alert(app) == UNFINISHED_EN
+    await says(app, "yes", "yes", ear("resume", "yes"))
     assert len(agent.steered) == 1 and holder(app) is None
+    await app.session.close()
+
+
+async def test_a_yes_that_was_sent_is_not_asked_for_again_though_its_reply_never_ended():
+    app, agent = await a_yes_whose_reply_never_ends(ALLOW)
+    assert len(agent.steered) == 1 and holder(app) is None
+    assert [e.fields["text"] for e in app.of("voice_alert")] == [read_back(PAY)]
     await app.session.close()
 
 
