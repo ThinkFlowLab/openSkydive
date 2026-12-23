@@ -7,6 +7,7 @@ Session and Authorizer, with a stand-in driver whose app changes after the model
 """
 
 import asyncio
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -205,6 +206,23 @@ async def test_a_cell_written_without_its_role_is_the_element_its_own_read_shows
     monkeypatch.setitem(globals(), "calculator", lambda: shown)
     notes, asked, _ = await in_a_session(kind, Records(), monkeypatch, [(title, CLICK_EIGHT)], answer=True, change="never")
     assert len(asked) == questions and notes == [None], (asked, notes)
+
+
+class WithOptions(Desk):
+    """The driver, which reads one element the same way whatever options ``element`` is given."""
+
+    async def call(self, name, inputs):
+        code = re.sub(r"\.element\((?:target=)?(\d+)[^)]*\)", r".element(\1)", inputs["code"])
+        return await super().call(name, {**inputs, "code": code})
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("named", ["10, window=0", "10, timeout_ms=5000", "target=10"])
+async def test_a_price_is_asked_about_when_the_call_names_its_element_with_an_option(kind, named, monkeypatch):
+    desk = WithOptions("button 8 (+¥30)")
+    notes, asked, _ = await in_a_session(kind, desk, monkeypatch, [("Click it", f"{APP}.element({named}).click()")],
+                                         answer=False)
+    assert len(asked) == 1 and notes[0] is not None and notes[0].startswith("Not run"), (asked, notes)
 
 
 @pytest.mark.parametrize("kind", KINDS)
