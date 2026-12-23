@@ -355,6 +355,7 @@ class _Turn:
     partial: str = ""  # the words so far, from this machine's recognizer: shown while they are said
     faint: bool = False  # all microphone frames were below the task threshold
     clear_frames: int | None = None  # counted on the microphone path only
+    speech_s: float = 0.0  # from its first voiced sound to its last, by the detector
     loudest: float = 0.0  # the RMS of its loudest microphone frame: logged in dBFS
     unfinished_before: bool = False  # speech started over an unresolved turn of this paused task
     spotting: bool = False  # the spotter has this sentence (until it is finished)
@@ -1335,6 +1336,7 @@ class LiveVoice:
                 turn.clear_frames, turn.faint = 0, True
             level = _rms(pcm16_16k[-BLOCK_BYTES:]) if pcm16_16k else 0
             turn.loudest = max(turn.loudest, level)
+            turn.speech_s = max(turn.speech_s, speech_s)  # the detector says 0 once the sentence has ended
             if level >= 655:  # -34 dBFS
                 turn.faint = False
             if level >= 1305:  # -28 dBFS for approval or resume
@@ -2341,6 +2343,8 @@ class LiveVoice:
                         card=bool(turn.question) and asked is not None and asked[0] == turn.question,
                         queued=bool(self._queued), paused_at_start=turn.paused_at_start,
                         echo=self._echo(turn), overtaken=turn is not self._turn,
+                        unfinished=getattr(self._backend, "transcript_in_pieces", False)
+                        and not vd.accounts_for(" ".join(turn.heard) or turn.local_words, turn.speech_s),
                         quiet=turn.clear_frames is not None and turn.clear_frames < 2)
 
     async def _ear_said(self, turn: _Turn, event: LiveEvent) -> None:

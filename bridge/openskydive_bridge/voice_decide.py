@@ -51,11 +51,24 @@ def hold(text: str) -> bool:
     return any((word in cjk) if _CJK.search(word) else (f" {word} " in en) for word in HOLD)
 
 
+# The longest a sentence may take to say, from its first voiced sound to its last. Measured on 19 synthetic voices at two
+# speeds (2026-12-23): "可以" 0.60 s and "Yes, go ahead" 1.74 s at most; "可以，等一下" 1.36 s, "Yes, wait" 1.12 s at least.
+SPEECH_BASE_S, SPEECH_PER_CJK_S, SPEECH_PER_WORD_S = 0.6, 0.25, 0.4
+
+
+def accounts_for(words: str, speech_s: float) -> bool:
+    """Whether a transcript can be all of a sentence that was spoken for ``speech_s``, and not only its beginning."""
+    text = unicodedata.normalize("NFKC", words)
+    cjk, others = len(_CJK.findall(text)), len(_EN.findall(_CJK.sub(" ", text))) + sum(c.isdigit() for c in text)
+    return speech_s <= SPEECH_BASE_S + SPEECH_PER_CJK_S * cjk + SPEECH_PER_WORD_S * others
+
+
 # Why, for the run log: fixed codes, never words.
 NO_CALL, NOT_GROUNDED, NO_CARD, CANNOT_RESUME, NOT_PAUSED, NO_TASK = (
     "no_call", "not_grounded", "no_card", "not_voice_paused", "not_paused", "no_task")
 ECHO = "echo"  # the app's own words come back over or just after its audio: no decision, no approval
 QUIET = "quiet"  # too faint to grant anything (#294): a deny, a pause and a stop still work
+UNFINISHED = "unfinished"  # its words are too few for how long it was spoken: more of them may still come
 LOCAL_DIFFERS = "local_differs"  # this computer heard more, or a question: the cloud transcript does not cover it
 
 
@@ -72,6 +85,7 @@ class State:
     echo: bool = False  # the app's own words coming back over or just after its audio (``echoes``)
     overtaken: bool = False  # the user began another sentence before this one's reply: it may take it back
     quiet: bool = False  # under 2 clear frames at the microphone (#294): it cannot allow a step or go on
+    unfinished: bool = False  # the transcript may lack its last words (``accounts_for``): as quiet, it grants nothing
     paused_at_start: bool | None = None  # it was paused when the sentence began (None: as now). An exit needs it:
     # a stop said while the task ran is a pause, though a hold word paused it before the ear's call came (review)
 
@@ -193,6 +207,11 @@ def _meant(heard: Heard, agrees: bool) -> bool:
     return heard.kind == "resume" and whole(heard.evidence, heard.local) and not _asks(heard.evidence)
 
 
+def _doubt(state: State) -> str:
+    """Why a sentence whose words say yes or go on still grants nothing, or ""."""
+    return QUIET if state.quiet else UNFINISHED if state.unfinished else ""
+
+
 def decide(heard: Heard, state: State) -> tuple[str, str]:
     """(action, reason): the one table. The reason is a fixed code, "" when it does what was asked."""
     kind = heard.kind
@@ -236,8 +255,8 @@ def decide(heard: Heard, state: State) -> tuple[str, str]:
             return (DEFAULT, NO_CARD) if state.running else (NOTHING, NO_CARD)
         if not meant or heard.answer not in ("allow", "deny"):
             return DEFAULT, unmeant
-        if heard.answer == "allow" and state.quiet:
-            return DEFAULT, QUIET
+        if heard.answer == "allow" and (doubt := _doubt(state)):
+            return DEFAULT, doubt
         return ANSWER, ""
     if kind == "resume":
         if state.echo:  # no decision on the app's own echo
@@ -245,8 +264,8 @@ def decide(heard: Heard, state: State) -> tuple[str, str]:
         if state.other_paused:
             return DEFAULT, CANNOT_RESUME
         if state.voice_paused or state.hands_paused:
-            if meant and state.quiet:
-                return DEFAULT, QUIET
+            if meant and (doubt := _doubt(state)):
+                return DEFAULT, doubt
             return (RESUME, "") if meant else (DEFAULT, unmeant)
         if state.running:
             return (RELEASE, "") if meant else (DEFAULT, unmeant)
