@@ -170,7 +170,7 @@ TABLE = ("\t8 table\n\t\tRecords: Rows [row] | Price [text (clickable), Width: 5
     (VISUAL, 9, ["Rush", "text Rush"]), (VISUAL, 10, ["Paid", "button Paid"]), (VISUAL, 13, ["button Delete account", "Delete account"]),
     (TABLE, 9, ["Bob", "row Bob"]), (TABLE, 10, ["Paid", "text Paid"]), (TABLE, 11, ["cell Now"]), (TABLE, 13, ["Late", "text Late"]),
     (VISUAL + "\t\t\t15 Below\n", 15, ["Below"]),  # not a cell: deeper than the rows
-    (VISUAL + "\t16 After\n", 16, ["After"]),
+    (VISUAL + "\t16 A | 17 After | 18 C\n", 17, ["After"]),
     (TABLE + "\t\t16 After\n", 16, ["After"]),
     (VISUAL + "\t\t17 A | 18 text B | 19 text C | 20 Beyond\n", 18, ["text B"]),  # not a row of these columns
     ("\tRecords: Item | Price\n\t\tRow 1: 9 cell Rush | 10 cell Paid\n", 10, ["cell Paid"]),
