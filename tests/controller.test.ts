@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { parseEvent, type AgentCommand, type AgentEvent, type Mode, type OverlayMode, type VoiceProvider } from "../src/core/protocol";
-import { takesDictation, taskMode, type OverlayState, type Preferences, type Sharing } from "../src/core/overlayState";
+import { agentMode, parseEvent, type AgentCommand, type AgentEvent, type Mode, type OverlayMode, type VoiceProvider } from "../src/core/protocol";
+import { MODE_BUSY, MODE_LOOSER, takesDictation, taskMode, type OverlayState, type Preferences, type Sharing } from "../src/core/overlayState";
 import type { Intent } from "../src/core/intent";
 import { routeRemote } from "../src/core/remoteRouter";
 import { routeShortcut } from "../src/core/shortcutRouter";
@@ -100,9 +100,11 @@ describe("Controller", () => {
 
   describe("another agent's waiting request", () => {
     let declined: string[];
+    let answered: [string, string | null][];
     let remote: Controller;
     beforeEach(() => {
       declined = [];
+      answered = [];
       let id = 0;
       remote = new Controller({
         transport,
@@ -111,6 +113,7 @@ describe("Controller", () => {
         newTaskId: () => `r${++id}`,
         openPane: (pane) => opened.push(pane),
         declineRemote: (request) => declined.push(request),
+        answerMode: (request, refusal) => answered.push([request, refusal]),
       });
     });
     afterEach(() => remote.dispose());
@@ -280,6 +283,77 @@ describe("Controller", () => {
       expect([last().mode, taskMode(last())]).toEqual(["dry", "act"]);
       transport.deliver({ type: "stopped", task: "t9" });
       expect([last().mode, taskMode(last())]).toEqual(["dry", "dry"]);
+    });
+
+    describe("to set the mode", () => {
+      /** Another agent calls set_mode, as the core passes it on. */
+      const asks = (mode: Mode, request = "m1"): void => {
+        for (const intent of routeRemote({ type: "set_mode", mode, request }, remote.current, false)) remote.handle(intent);
+      };
+      const mine = (mode: OverlayMode): void => remote.handle({ type: "setMode", mode });
+      const runs = (): unknown => {
+        for (const intent of [{ type: "open" }, { type: "submit", text: "Delete the old invoices" }] as Intent[]) remote.handle(intent);
+        return transport.sent.at(-1);
+      };
+
+      it.each<[OverlayMode, Mode, OverlayMode]>([
+        ["act", "dry", "dry"], ["act", "guide", "guide"], ["background", "dry", "dry"], ["background", "guide", "guide"],
+        ["dry", "guide", "guide"], ["guide", "dry", "dry"], ["act", "act", "act"], ["background", "act", "background"], ["dry", "dry", "dry"],
+      ])("from %s to %s leaves %s, and says it is taken", (from, to, then) => {
+        mine(from);
+        asks(to);
+        expect([last().mode, answered]).toEqual([then, [["m1", null]]]);
+        expect(runs()).toMatchObject({ type: "start", ...agentMode(then) });
+      });
+
+      it.each<OverlayMode>(["dry", "guide"])("from %s to act is refused with the reason, and the person's next request still clicks nothing", (from) => {
+        mine(from);
+        asks("act");
+        expect([last().mode, answered]).toEqual([from, [["m1", MODE_LOOSER]]]);
+        expect(runs()).toMatchObject({ type: "start", mode: from });
+      });
+
+      it("is refused to every agent after one made it stricter, and the person's own pick always counts", () => {
+        asks("dry", "m1");
+        asks("act", "m2");
+        expect([last().mode, answered]).toEqual(["dry", [["m1", null], ["m2", MODE_LOOSER]]]);
+        mine("act");
+        expect(last().mode).toBe("act");
+      });
+
+      it("is refused while a task runs, whoever's it is", () => {
+        const task = agentRuns("act", "dry");
+        asks("guide");
+        transport.deliver({ type: "done", task, summary: "ok", steps: 0 });
+        expect([last().mode, answered]).toEqual(["act", [["m1", MODE_BUSY]]]);
+      });
+
+      it.each<[OverlayMode, Mode]>([["act", "act"], ["background", "act"]])(
+        "to what the person has (%s) does not make the plan of an agent's task real when it is tried again",
+        (own, asked) => {
+          transport.deliver({ type: "failed", task: agentRuns(own, "dry"), reason: "No", detail: "" });
+          asks(asked);
+          remote.handle({ type: "retry" });
+          expect(transport.sent.at(-1)).toMatchObject({ type: "start", mode: "dry" });
+        },
+      );
+
+      it("counts for a request Private mode held back, when the person tries it again", () => {
+        remote.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "unpicked" } } });
+        mine("dry");
+        runs();
+        asks("act");
+        remote.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "all" } } });
+        remote.handle({ type: "retry" });
+        expect(transport.sent.at(-1)).toMatchObject({ type: "start", mode: "dry" });
+      });
+
+      it("is refused by the mode of the person's task that a page loaded again shows", () => {
+        remote.pickUp({ command: { task: "t9", text: "Export", mode: "dry" }, fromAgent: false, elapsedMs: 0, events: [] });
+        transport.deliver({ type: "stopped", task: "t9" });
+        asks("act");
+        expect([last().mode, answered]).toEqual(["dry", [["m1", MODE_LOOSER]]]);
+      });
     });
 
     it("is never named by the person's own start", () => {

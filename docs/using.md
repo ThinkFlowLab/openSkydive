@@ -15,7 +15,8 @@ Choose the mode in the panel before you run a task; a task started by voice uses
 in the mode you last picked. A task another agent asks for runs in the mode that agent names, and the panel shows that
 mode while it runs. Your own mode is back when it ends. While the bar has the keyboard and its box is open or has
 words in it, another agent's task is turned down. Retry of an agent's Dry run or Guide keeps that mode; any other uses
-yours. A mode another agent sets for you with `set_mode`, or **Run it for real**, lasts until the app closes.
+yours. Another agent can change your mode to Dry run or Guide with `set_mode`, but not from those to a mode that
+clicks. That change, or the one **Run it for real** makes, lasts until the app closes.
 Background replaces the earlier *Work in the background* switch in Settings: if you had it on and have picked no mode
 since, the panel starts in Background.
 

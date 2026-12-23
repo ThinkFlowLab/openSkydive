@@ -78,6 +78,8 @@ struct Core {
     /// The client whose run_task or begin is waiting for the overlay to start it.
     /// Another agent's request to start a task, while the overlay has yet to take it up.
     pending_remote: remote::Waiting<Reply>,
+    /// Another agent's request to set the mode, while the overlay has yet to answer it.
+    pending_mode: remote::Waiting<Reply>,
     /// Other agents' requests for the bar's page, held until the page listens for them.
     bar_inbox: Mutex<BarInbox>,
     /// Step id to the client that sent the step, until the bridge answers it.
@@ -311,6 +313,14 @@ fn send_command(app: AppHandle, core: tauri::State<'_, Core>, line: String) {
 fn remote_declined(core: tauri::State<'_, Core>, request: String) {
     if let Some(reply) = core.pending_remote.take(&request, Instant::now()) {
         reply.send(&remote::rejected(remote::NOT_TAKEN));
+    }
+}
+
+/// The overlay took the mode another agent asked for, or says why it keeps its own: that agent hears so now.
+#[tauri::command]
+fn remote_mode_answered(core: tauri::State<'_, Core>, request: String, refusal: Option<String>) {
+    if let Some(reply) = core.pending_mode.take(&request, Instant::now()) {
+        reply.send(&remote::mode_answer(refusal.as_deref()));
     }
 }
 
@@ -1788,6 +1798,7 @@ fn set_remote(app: &AppHandle, on: bool) {
     *remote = None;
     // A request from before belongs to a door that is closed now; its client is gone with it.
     core.pending_remote.clear();
+    core.pending_mode.clear();
     core.bar_inbox.lock().unwrap().clear();
     let _ = std::fs::remove_file(&core.mcp_file);
     if !on {
@@ -1808,6 +1819,7 @@ fn set_remote(app: &AppHandle, on: bool) {
             return;
         }
         let mut request_id = None;
+        let mut mode_id = None;
         if action.starts_task() {
             let settings = core.store.load();
             if let Some(line) = remote::rejection(core.agent.is_busy(), settings.shared_app()) {
@@ -1817,14 +1829,19 @@ fn set_remote(app: &AppHandle, on: bool) {
                 Ok(id) => request_id = Some(id),
                 Err(reply) => return reply.send(&remote::rejected("busy")),
             }
+        } else if let RemoteAction::SetMode(_) = action {
+            match core.pending_mode.hold(reply, Instant::now()) {
+                Ok(id) => mode_id = Some(id),
+                Err(reply) => return reply.send(&remote::mode_answer(Some(remote::MODE_WAITS))),
+            }
         }
         // New work taken from another agent, or a stop, ends any area agreement; a task turned down leaves it.
         if action.starts_task() || action == RemoteAction::Stop {
             on_main_with_hands(&handle, |hands, host| hands.remote_instruction(host));
         }
         if let Some(mut request) = action.overlay_request() {
-            // The overlay names this id when it starts the task, or tells the core it could not.
-            if let Some(id) = &request_id {
+            // The overlay names this id when it starts the task or answers about the mode, or tells the core it could not.
+            if let Some(id) = request_id.as_ref().or(mode_id.as_ref()) {
                 request["request"] = id.clone().into();
             }
             // Sent while the lock is held, so a request never overtakes the ones handed over when the page listens.
@@ -2045,6 +2062,7 @@ pub fn run() {
                 bound: Mutex::new(HashMap::new()),
                 remote: Mutex::new(None),
                 pending_remote: remote::Waiting::default(),
+                pending_mode: remote::Waiting::default(),
                 bar_inbox: Mutex::new(BarInbox::default()),
                 pending_steps: Mutex::new(HashMap::new()),
                 placed: Mutex::new(None),
@@ -2086,6 +2104,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             send_command,
             remote_declined,
+            remote_mode_answered,
             place_bar,
             begin_bar_drag,
             drag_bar,

@@ -152,7 +152,9 @@ def _add_handoff_tools(server: FastMCP, remote: RemoteControl) -> None:
         """Set the mode openSkydive uses for tasks the user starts next: "act", "dry" or "guide".
 
         "act" operates the user's apps, "dry" only plans, "guide" shows the user
-        what to do. run_task and begin take their own mode and do not need this.
+        what to do. While the user's mode is "dry" or "guide", "act" is refused: only the user can
+        change it back. Refused too while a task runs. The error says why. run_task and begin take
+        their own mode and do not need this.
         """
         return await remote.set_mode(mode)
 

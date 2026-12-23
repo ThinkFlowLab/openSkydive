@@ -73,6 +73,11 @@ The agent can use openSkydive in two ways:
 | Drive | `begin`, `observe`, `act`, `finish` | The calling agent, with its own model. No openSkydive key needed. |
 | Hand off | `run_task`, `set_mode` | openSkydive's own agent, with your key. The caller gets the result. |
 
+`set_mode` sets the mode of the tasks you start yourself next. An agent can change it to Dry run or Guide. It cannot
+change Dry run or Guide to Act: only you can, and the agent's call fails with the reason. In Background, `act` leaves
+Background on. While a task runs, `set_mode` is refused. The mode an agent names in `run_task` or `begin` is for that
+task alone, and these limits do not apply to it.
+
 `task_status` and `stop` work for both. When driving, `act` takes a step title and computer-use Python code,
 such as `computer.app('Mail').read()`. Each step shows in the overlay like your own, risky ones wait for your
 Allow or Skip, using the mouse pauses it, and Esc Esc stops it: the agent's waiting `act` then returns

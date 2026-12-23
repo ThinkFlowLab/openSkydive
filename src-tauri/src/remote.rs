@@ -261,6 +261,18 @@ pub fn rejected(reason: &str) -> String {
     serde_json::json!({ "type": "rejected", "reason": reason }).to_string()
 }
 
+/// What a client hears when the overlay has not yet answered another request to set the mode.
+pub const MODE_WAITS: &str = "another request to change the mode waits for the overlay. Try again.";
+
+/// The overlay's answer to a request to set the person's mode: it was taken, or why the mode stays.
+pub fn mode_answer(refusal: Option<&str>) -> String {
+    match refusal {
+        None => serde_json::json!({ "type": "mode_set" }),
+        Some(reason) => serde_json::json!({ "type": "mode_kept", "reason": reason }),
+    }
+    .to_string()
+}
+
 /// How long the overlay has to take up another agent's task; the MCP server waits as long for the answer.
 pub const ACCEPT_WITHIN: Duration = Duration::from_secs(5);
 
@@ -1086,6 +1098,13 @@ mod tests {
         assert_eq!(parse_action(r#"{"type":"run_task","text":"  "}"#), None);
         assert_eq!(parse_action(r#"{"type":"run_task","text":"x","mode":"fly"}"#), None);
         assert_eq!(parse_action(r#"{"type":"set_mode","mode":"fly"}"#), None);
+    }
+
+    #[test]
+    fn a_client_hears_whether_the_mode_it_asked_for_was_taken_and_why_not() {
+        let answer = |refusal| serde_json::from_str::<Value>(&mode_answer(refusal)).unwrap();
+        assert_eq!(answer(None), serde_json::json!({"type": "mode_set"}));
+        assert_eq!(answer(Some("it clicks nothing")), serde_json::json!({"type": "mode_kept", "reason": "it clicks nothing"}));
     }
 
     #[test]

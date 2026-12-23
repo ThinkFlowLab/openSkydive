@@ -2,8 +2,10 @@ import {
   adoptedRequest,
   canAllow,
   canRunForReal,
+  clicks,
   initialState,
   isRunning,
+  modeRefusal,
   reduce,
   SETTINGS_UNREAD,
   takesDictation,
@@ -53,6 +55,8 @@ export interface ControllerDeps {
   openPane: (pane: Pane) => void;
   /** Tells the core the overlay did not take up another agent's waiting request, so that agent hears it now. */
   declineRemote?: (request: string) => void;
+  /** Tells the agent whose request to set the mode this is that it was taken (null), or why not. */
+  answerMode?: (request: string, refusal: string | null) => void;
   /** Keeps the speaker button's choice for the next start. */
   saveVoiceSound?: (on: boolean) => void;
   /** The cloud voice that starts when the person opens the bar, or null for dictation. */
@@ -179,7 +183,9 @@ export class Controller {
       case "cancelVoiceQueue":
         return this.deps.transport.send({ type: "voice_queue_cancel" });
       case "setMode":
-        return this.setMode(intent.mode, intent.remote === true);
+        return this.setMode(intent.mode);
+      case "agentSetsMode":
+        return this.agentSetsMode(intent.mode, intent.request);
       case "answer":
         return this.answer(intent.allow, "pressed");
       case "picture":
@@ -339,10 +345,16 @@ export class Controller {
   }
 
   /** The person's pick is kept for the next start. While a task runs, none is taken. */
-  private setMode(mode: OverlayMode, remote: boolean): void {
+  private setMode(mode: OverlayMode): void {
     if (isRunning(this.state.phase)) return;
     this.apply({ type: "ui/setMode", mode });
-    if (!remote) this.saved(this.deps.keepMode?.(mode));
+    this.saved(this.deps.keepMode?.(mode));
+  }
+
+  private agentSetsMode(mode: Mode, request?: string): void {
+    const refusal = modeRefusal(this.state, mode);
+    this.apply({ type: "ui/agentSetsMode", mode });
+    if (request !== undefined) this.deps.answerMode?.(request, refusal);
   }
 
   /** The person's own switch, which is kept, but not for the voices set up on the command line; a voice that started with the bar changes nothing kept. */
@@ -517,7 +529,7 @@ export class Controller {
   private retry(): void {
     const { fromAgent, task, turns, agentsMode } = this.state; // pressing Retry does not make another agent's words the person's
     // An agent's plan stays a plan. What it asked to do goes by the person's mode, which may only plan.
-    const mode = agentsMode === "dry" || agentsMode === "guide" ? agentsMode : undefined;
+    const mode = agentsMode === undefined || clicks(agentsMode) ? undefined : agentsMode;
     const request = adoptedRequest(this.state);
     const taskId = turns.length === 0 || task === null ? this.deps.newTaskId : (): string => task;
     this.apply({ type: "ui/dismiss" });
