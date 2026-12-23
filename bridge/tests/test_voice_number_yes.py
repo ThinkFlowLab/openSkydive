@@ -10,6 +10,7 @@ from openskydive_bridge.arbiter import user_input
 from openskydive_bridge.live_port import LiveEvent
 from openskydive_bridge.live_voice import (TOO_QUIET_EN, TOO_QUIET_ZH, UNDELIVERED_EN, UNDELIVERED_ZH, UNFINISHED_EN,
                                            UNFINISHED_ZH)
+from openskydive_bridge.voice_numbers import corrects_number
 
 from .test_live_gemini import DONE, WORDS
 from .test_live_gemini import call as calls
@@ -17,6 +18,7 @@ from .test_live_voice import SLOW, App, Steerable, call, ear
 from .test_live_voice_clarify import Responds
 from .test_live_voice_numbers import PAY, asked, once
 from .test_local_words import FakeSpotter
+from .test_voice_undelivered import Refusing
 from .test_voice_whole_transcript import LOUD, Offline, speak
 
 QUIET = b"\x01\x00" * 320
@@ -264,3 +266,85 @@ async def test_a_plain_yes_starts_the_request_at_once(words):
     await says(app, words, words)
     assert [e.fields["text"] for e in app.of("voice_request")] == [PAY]
     await app.session.close()
+
+
+# --- something else instead of an answer ------------------------------------------------------------------------------
+@pytest.mark.parametrize("refused_yes", [False, True])
+@pytest.mark.parametrize("words", ["use the blue one", "and tell her thanks", "用那一个蓝色的"])
+async def test_another_change_goes_alone_and_the_bar_says_what_was_not_sent(words, refused_yes):
+    app, agent = await asked()
+    if refused_yes:
+        await says(app, "yes", "yes", ear("ack", "yes"), loud=False)
+    await says(app, words, words, ear("change", words))
+    assert len(agent.steered) == 1 and agent.steered[0].endswith(words) and "1500" not in agent.steered[0]
+    assert alert(app) == f"Not sent: \u201c{PAY}\u201d. Paused: say continue, or press Resume"
+    assert holder(app) == "voice"
+    await says(app, "continue", "continue", ear("resume", "continue"))
+    assert holder(app) is None and len(agent.steered) == 1
+    await app.session.close()
+
+
+@pytest.mark.parametrize("refused_yes", [False, True])
+async def test_another_request_waits_alone_behind_the_task(refused_yes):
+    app, agent = await asked()
+    if refused_yes:
+        await says(app, "yes", "yes", ear("ack", "yes"), loud=False)
+    await says(app, "open notes", "open notes", ear("request", "open notes"))
+    assert agent.steered == [] and app.live._queued == ["open notes"] and PAY in alert(app)
+    await says(app, "continue", "continue", ear("resume", "continue"))
+    assert holder(app) is None and agent.steered == []
+    await app.session.close()
+
+
+@pytest.mark.parametrize("refused_yes", [False, True])
+async def test_with_nothing_running_another_request_starts_alone(refused_yes):
+    app = await asked_with_nothing_running()
+    if refused_yes:
+        await says(app, "yes", "yes", ear("ack", "yes"), loud=False)
+    await says(app, "open notes", "open notes", ear("request", "open notes"))
+    assert [e.fields["text"] for e in app.of("voice_request")] == ["open notes"]
+    assert alert(app) == f"Not sent: \u201c{PAY}\u201d."
+    await app.session.close()
+
+
+async def test_a_change_the_task_does_not_take_is_told_as_that():
+    app = App(Refusing([("Reading", "app.read()")] * 3, step_delay=SLOW), backend=Responds)
+    await app.voice_on()
+    await app.start()
+    await app.speak()
+    await app.backend.says(once(PAY), call("steer", text=PAY), LiveEvent("turn_done"), LiveEvent("turn_done"))
+    await says(app, "use the blue one", "use the blue one", ear("change", "use the blue one"))
+    assert alert(app).startswith(UNDELIVERED_EN[:-1]) and holder(app) == "voice"
+    await says(app, "continue", "continue", ear("resume", "continue"))
+    assert holder(app) == "voice"
+    await app.session.close()
+
+
+async def test_the_words_not_sent_are_said_in_their_language():
+    app = App(backend=Responds)
+    await app.voice_on()
+    await app.speak()
+    await app.backend.says(once("给安娜转账1500"), call("start_task", text="给安娜转账1500"), LiveEvent("turn_done"),
+                           LiveEvent("turn_done"))
+    await says(app, "打开备忘录", "打开备忘录", ear("request", "打开备忘录"))
+    assert alert(app) == "没有发送：“给安娜转账1500”。"
+    await app.session.close()
+
+
+async def test_a_corrected_number_goes_with_the_request_and_nothing_is_told_as_lost():
+    app = await asked_with_nothing_running()
+    told = len(app.of("voice_alert"))
+    await says(app, "no, 1900", "no 1900", ear("request", "no, 1900"))
+    assert [e.fields["text"] for e in app.of("voice_request")] == [f"{PAY}, no, 1900"]
+    assert len(app.of("voice_alert")) == told
+    await app.session.close()
+
+
+@pytest.mark.parametrize("words, number", [
+    ("no, 1900", True), ("对，五十", True), ("no 50", True), ("NO NINETEEN HUNDRED", True), ("no, fifty", True), ("$5", True),
+    ("不对，五元", True), ("一百", True), ("-20", True),
+    ("use the blue one", False), ("and tell her thanks", False), ("open notes", False), ("open page 2", False), ("-5", False),
+    ("用那一个", False), ("那一行", False), ("打开百度", False), ("十分感谢", False), ("万一他不在", False), ("千万别发", False),
+    ("", False)])
+def test_what_says_another_number(words, number):
+    assert corrects_number(words) is number

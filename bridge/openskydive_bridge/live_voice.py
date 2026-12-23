@@ -100,7 +100,7 @@ from .redact import Redactor
 from .request_language import LATIN, language_of
 from .speech_detect import BLOCK_BYTES, BLOCK_MS, FloorDetector, _rms
 from . import voice_decide as vd
-from .voice_numbers import (Conflict, find_conflict, find_quote_conflict, heard_once, in_digits, is_yes, needs_checking,
+from .voice_numbers import (Conflict, corrects_number, find_conflict, find_quote_conflict, heard_once, in_digits, is_yes, needs_checking,
                             read_back)
 from .voice_overlap import Overlap, faint_audio, possible_ack
 
@@ -231,6 +231,9 @@ ANSWER_AGAIN = "say yes or no: the question is still open"
 # An answer or "continue" that may have had more to it (``voice_decide.UNFINISHED``, ``LOCAL_DIFFERS``).
 UNFINISHED_ZH = "可能没听全。请再说一遍"
 UNFINISHED_EN = "I may not have heard all of that. Say it again"
+# A request whose number was read back got no yes, and the user asked for something else (``_drop_number``).
+NUMBER_DROPPED_ZH, NUMBER_DROPPED_EN = "没有发送：“{words}”。", "Not sent: \u201c{words}\u201d."
+NUMBER_PAUSED_ZH, NUMBER_PAUSED_EN = "任务已暂停：说“继续”，或按 Resume", " Paused: say continue, or press Resume"
 PRIVATE_REFUSAL = "Cloud voice is off in Private mode"
 NO_VAD_MODEL = "Cloud voice needs the Silero speech model on this computer (docs/live-voice.md)"
 NO_COMMAND_MODEL = "Cloud voice needs the local command model on this computer (docs/live-voice.md)"
@@ -2378,8 +2381,9 @@ class LiveVoice:
             self._hands.resume()
 
     def _corrects(self, turn: _Turn, name: str, heard: str) -> tuple[int, int, str, str, bool] | None:
-        """The request whose number was read back, when this sentence says it otherwise."""
-        return self._unchecked if name in TAKES_TEXT and heard and self._answers_check(turn) and not self._echo(turn) else None
+        """The request whose number was read back, when this sentence says another number."""
+        says = name in TAKES_TEXT and corrects_number(heard) and self._answers_check(turn) and not self._echo(turn)
+        return self._unchecked if says else None
 
     def _asks_back(self, turn: _Turn, name: str, words: str, heard: str, question: str | None) -> tuple[str | None, str]:
         """The question that the user is asked before anything goes on, if one is, and how the model is told to ask it."""
@@ -2458,7 +2462,20 @@ class LiveVoice:
             if is_yes(heard):
                 self._tell_yes_refused(turn, heard, self._yes_doubt(turn, heard))
                 return
-        self._unchecked = None
+        self._drop_number(turn, heard)
+
+    def _drop_number(self, turn: _Turn, heard: str) -> None:
+        """The question is over. The bar says what was not sent when another request or change went on without it; a task
+        that the question paused stays paused, and "continue" goes on without what was not sent."""
+        asked, self._unchecked = self._unchecked, None
+        if asked is None or corrects_number(heard) or not {START_TASK, STEER} & set(turn.done):
+            return
+        if self._retry_after == asked[0]:
+            self._retry_after = 0
+        zh = _SYLLABLE.search(asked[3])
+        paused = (NUMBER_PAUSED_ZH if zh else NUMBER_PAUSED_EN) if self._hands.paused() else ""
+        self._mark("live_number_dropped", turn=turn.n)
+        self._alert((NUMBER_DROPPED_ZH if zh else NUMBER_DROPPED_EN).format(words=asked[3]) + paused)
 
     @staticmethod
     def _held_by(turn: _Turn) -> bool:
