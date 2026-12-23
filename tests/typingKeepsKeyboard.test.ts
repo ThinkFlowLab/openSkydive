@@ -57,6 +57,10 @@ function type(words: string): void {
 const press = (label: string): void =>
   [...document.querySelectorAll("button")].find((button) => button.firstChild?.textContent === label)!.click();
 
+/** The whole question has been in view, as the view reports it once it has a layout. */
+const seeQuestion = (): void => controller.handle({ type: "seen", id: "c1", part: "question" });
+const answers = (): AgentCommand[] => sent.filter((command) => command.type === "answer");
+
 /** A task runs, and the person opened its panel. */
 function watching(): void {
   controller.handle({ type: "open" });
@@ -96,11 +100,23 @@ describe("while the person types a change in the panel", () => {
     expect(moves(() => (say(HOLDING), say(RESUMED)))).toEqual([]);
   });
 
-  it.each([["given up", GIVEN_UP], ["answered by voice", SPOKEN_YES]])("keeps the keyboard when a question is %s", (_, line) => {
+  it.each([["given up", GIVEN_UP, []], ["answered by voice", SPOKEN_YES, [{ type: "answer", task: "t1", id: "c1", allow: true }]]])(
+    "keeps the keyboard when a question is %s",
+    (_, line, answered) => {
+      say(ASKED);
+      seeQuestion();
+      type("not Word but");
+      expect(moves(() => say(line))).toEqual([]);
+      expect([controller.current.phase, answers()]).toEqual(["thinking", answered]);
+      expect(document.activeElement).toBe(box());
+    },
+  );
+
+  it("keeps it when a spoken yes comes before the question was seen, and when the question then ends", () => {
     say(ASKED);
     type("not Word but");
-    expect(moves(() => say(line))).toEqual([]);
-    expect(document.activeElement).toBe(box());
+    expect(moves(() => (say(SPOKEN_YES), say(GIVEN_UP)))).toEqual([]);
+    expect(answers()).toEqual([]);
   });
 
   it.each([["given up", GIVEN_UP], ["answered by voice", { ...SPOKEN_YES, allow: false }]])(
@@ -213,6 +229,7 @@ describe("the keyboard goes back", () => {
 
   it.each(["Send", "Skip"])("when the person presses %s with words in the box", (label) => {
     say(ASKED);
+    seeQuestion();
     type("not Word but");
     expect(moves(() => press(label))).toEqual(["return_focus"]);
   });
