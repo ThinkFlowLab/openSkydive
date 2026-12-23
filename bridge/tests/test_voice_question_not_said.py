@@ -127,6 +127,16 @@ async def test_it_is_not_shown_once_the_user_talks_again(ending):
     await app.session.close()
 
 
+@pytest.mark.parametrize("begun", [False, True])
+async def test_it_is_shown_once_when_the_connection_goes_before_it_is_said_to_its_end(begun):
+    app, _, ear = await asked("gemini")
+    if begun:
+        await ear.receive(AUDIO)
+    await app.live._close()
+    assert alerts(app) == [CLARIFY_ZH]
+    await app.session.close()
+
+
 async def test_an_answer_that_is_too_short_shows_no_question():
     app, server, ear = await asked("gemini")
     await ends(server, ear, None)
