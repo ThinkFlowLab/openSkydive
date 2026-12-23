@@ -8,6 +8,7 @@ import pytest
 from openskydive_bridge import __main__ as bridge_main
 from openskydive_bridge.gate import is_input
 from openskydive_bridge.jiuwen_agent import STEERED_NOTE, JiuwenAgent, area_possible, chosen, driver_env, with_driver_env
+from openskydive_bridge.openjiuwen_shapes import AgentFailed
 from openskydive_bridge.protocol import Command
 from openskydive_bridge.real_agent import RealAgent, screen
 from openskydive_bridge.restart import OPENING_LIST
@@ -1271,3 +1272,14 @@ async def test_a_click_that_changed_the_display_is_not_replayed_on_a_failed_chec
     await rail.after_model_call(None)
     assert (await tool.invoke({"app": "Calculator", "steps": [_press(9, "7", "77")]})).success
     assert desktop.display == "77"
+
+
+async def test_the_gemini_brain_without_a_session_fails_the_task_with_what_to_do(needs_computer_use):
+    from openskydive_bridge.jiuwen_agent import JiuwenAgent
+
+    agent = JiuwenAgent({"OPENSKYDIVE_BRAIN": "gemini-live", "OPENSKYDIVE_RUN_LOGS": "off"})
+    try:
+        with pytest.raises(AgentFailed, match="Streaming needs a Gemini API key. Add it in Settings"):
+            await agent.run("Open Calculator", "g3", lambda kind, data: None, _allow)
+    finally:
+        await agent.close()
