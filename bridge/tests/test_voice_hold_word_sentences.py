@@ -7,6 +7,7 @@ import pytest
 from openskydive_bridge import live_gemini
 from openskydive_bridge.live_gemini import GeminiLive
 from openskydive_bridge.live_openai_realtime import OpenAIRealtime
+from openskydive_bridge.live_port import ONE_HEARING
 from openskydive_bridge.live_qwen import QwenLive
 
 from . import test_live_gemini as live_gemini_socket
@@ -23,6 +24,10 @@ FIRST = {WAIT_EN: "wait for", WAIT_ZH: "等一下", "Hold on, how far are you?":
 
 def app_hearing(final, agent=None, **more):
     return App(agent or Steerable(STEPS, step_delay=SLOW), spotter=FakeSpotter(final, FIRST.get(final, final)), **more)
+
+
+def hears(app, words):
+    app.live._spotter.final = app.live._spotter.partial = words
 
 
 async def replies(app, heard, *calls):
@@ -78,11 +83,25 @@ async def test_a_stop_while_the_request_before_it_is_undecided_still_holds_it():
     app = app_hearing("Open the mail app now")
     await app.voice_on()
     await spoken(app)  # its reply has not come yet
-    app.live._spotter.final = app.live._spotter.partial = "Stop the timer"
+    hears(app, "Stop the timer")
     await spoken(app)
     assert app.of("voice_intent")[-1].fields["intent"] == "pause"
     await replies(app, "Open the mail app now", ear("request", "Open the mail app now"))
     assert not app.of("voice_request")
+    await app.session.close()
+
+
+async def test_a_stop_while_an_amount_waits_for_a_yes_does_not_start_a_task():
+    app = app_hearing("pay 1500")
+    await app.voice_on()
+    await spoken(app)
+    await app.backend.says(LiveEvent("heard", text="pay 1500", reason=ONE_HEARING), ear("request", "pay 1500"),
+                           LiveEvent("turn_done"))
+    assert alerts(app) and not app.of("voice_request")
+    sent = len(to_model(app))
+    hears(app, "Stop the payment")
+    await spoken(app)
+    assert len(to_model(app)) == sent and app.of("voice_intent")[-1].fields["intent"] == "pause"
     await app.session.close()
 
 
@@ -91,7 +110,7 @@ async def test_a_stop_while_a_request_is_on_its_way_begins_it_held():
     await app.voice_on()
     await spoken(app)
     await replies(app, "Open the mail app now", ear("request", "Open the mail app now"))
-    app.live._spotter.final = app.live._spotter.partial = "Stop the mail"
+    hears(app, "Stop the mail")
     await spoken(app)
     await begins(app)
     assert holder(app) == "voice"
@@ -128,7 +147,7 @@ async def test_a_taken_change_that_began_with_a_holding_word_says_why_the_task_w
     assert holder(app) == "voice"
     assert len(alerts(app)) == 1 and says in alerts(app)[0]
     go = "继续" if said == WAIT_ZH else "continue"
-    app.live._spotter.final = app.live._spotter.partial = go
+    hears(app, go)
     await spoken(app)
     await replies(app, go, ear("resume", go))
     assert holder(app) is None and len(alerts(app)) == 1
@@ -141,6 +160,10 @@ async def test_whatever_else_the_sentence_was_the_bar_says_why_the_task_waits(sa
     app = await says_over_a_task(said, ear(kind, said))
     assert holder(app) == "voice" and len(alerts(app)) == 1
     assert "Change taken" not in alerts(app)[0] and "已收到修改" not in alerts(app)[0]
+    hears(app, "嗯")
+    await spoken(app)
+    await replies(app, "嗯", ear("ack", "嗯"))
+    assert holder(app) == "voice" and len(alerts(app)) == 1  # said once
     await app.session.close()
 
 
@@ -148,7 +171,7 @@ async def test_a_change_the_task_did_not_take_is_said_to_be_lost_and_continue_do
     app = await says_over_a_task(WAIT_EN, ear("change", WAIT_EN), agent=Refusing(STEPS, step_delay=SLOW))
     assert holder(app) == "voice"
     assert len(alerts(app)) == 1 and alerts(app)[0].startswith("Didn't catch that: paused")
-    app.live._spotter.final = app.live._spotter.partial = "continue"
+    hears(app, "continue")
     await spoken(app)
     await replies(app, "continue", ear("resume", "continue"))
     assert holder(app) == "voice"
@@ -168,7 +191,7 @@ async def test_the_reason_is_said_when_another_sentence_came_before_the_reply():
     await app.voice_on()
     await app.start()
     await spoken(app)
-    app.live._spotter.final = app.live._spotter.partial = "then close the window again please"
+    hears(app, "then close the window again please")
     await spoken(app)
     await replies(app, WAIT_EN, ear("change", WAIT_EN))
     await replies(app, "then close the window again please", ear("change", "then close the window again please"))
