@@ -5,6 +5,9 @@ use crate::providers::{self, PROVIDERS};
 
 pub const SERVICE: &str = "dev.thinkflowlab.openskydive";
 
+/// Qwen's key, which no provider of task models uses.
+const QWEN_KEY: &str = "DASHSCOPE_API_KEY";
+
 pub trait KeyVault: Send + Sync {
     fn get(&self, variable: &str) -> Option<String>;
     fn set(&self, variable: &str, key: &str) -> Result<(), String>;
@@ -16,7 +19,7 @@ pub fn key_variable(provider: &str) -> Option<&'static str> {
 }
 
 fn is_known(variable: &str) -> bool {
-    PROVIDERS.iter().any(|provider| provider.key_variable.as_deref() == Some(variable))
+    variable == QWEN_KEY || PROVIDERS.iter().any(|provider| provider.key_variable.as_deref() == Some(variable))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -185,6 +188,12 @@ mod tests {
     fn only_known_variables_can_be_stored() {
         assert!(store_key(&MemoryVault::default(), "PATH", "x").is_err());
         assert!(store_key(&MemoryVault::default(), "OPENROUTER_API_KEY", "sk").is_ok());
+    }
+
+    #[test]
+    fn qwens_key_can_be_stored_and_its_region_cannot() {
+        assert!(store_key(&MemoryVault::default(), "DASHSCOPE_API_KEY", "sk").is_ok());
+        assert!(store_key(&MemoryVault::default(), "DASHSCOPE_REGION", "cn-beijing").is_err());
     }
 
     #[test]

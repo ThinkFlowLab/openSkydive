@@ -2,23 +2,17 @@ import type { Intent } from "../core/intent";
 import { isRunning, type OverlayState } from "../core/overlayState";
 import { isKeptEar, type KeptEar, type VoiceProvider } from "../core/protocol";
 import { el, setAttr, setShown, setText } from "./dom";
-import { VOICE_UNAVAILABLE, type VoiceInfo } from "./voice";
-import { CLOUD_SOURCES, keptSource, reasonOf, speechGoes, VoiceChecklist, type CloudSource, type VoiceSource } from "./voiceChecklist";
+import { dictationNote, type VoiceInfo } from "./voice";
+import { CLOUD_SOURCES, pictureHints, reasonOf, speechGoes, VoiceChecklist, type CloudSource, type VoiceSource } from "./voiceChecklist";
 
 export const CLOUD_PRIVATE = "Cloud voice is off in Private mode";
 
 /** Who receives the speech sent to a cloud provider. */
 export const makerOf = (id: VoiceProvider): string => CLOUD_SOURCES[id].maker;
 
-/** What each picture choice sends, and when. */
-function pictureHints({ id, maker }: CloudSource): { task: string; idle: string } {
-  if (id !== "gpt-live") {
-    const each = (when: string, picture: string): string => `With each sentence you say while ${when}, one ${picture} goes to ${maker}.`;
-    return { task: each("a task runs", "small picture of the task's window"), idle: each("no task runs", "picture of your whole screen") };
-  }
-  const stream = (when: string, what: string): string => `While ${when}, send ${maker} up to 1 frame per second of ${what}.`;
-  return { task: stream("a task runs", "the task’s window"), idle: stream("no task runs", "your whole screen") };
-}
+/** The source to keep for a cloud provider; the ones set up on the command line are never kept from here. */
+const keptSource = (source: CloudSource): KeptEar | null => (isKeptEar(source.id) ? source.id : null);
+const checked = (source: CloudSource | null): CloudSource | null => (isKeptEar(source?.id) ? source : null);
 
 /** True from the click that turns cloud voice on until it is off again. */
 export const voiceActive = ({ liveVoice }: OverlayState): boolean => liveVoice.on || liveVoice.opening !== undefined;
@@ -26,14 +20,6 @@ export const voiceActive = ({ liveVoice }: OverlayState): boolean => liveVoice.o
 function providerInUse({ liveVoice }: OverlayState): VoiceProvider | undefined {
   if (liveVoice.opening !== undefined) return liveVoice.opening;
   return liveVoice.on ? liveVoice.provider : undefined;
-}
-
-function dictationNote({ available, reason, onDevice }: VoiceInfo): string {
-  if (!available) return typeof reason === "string" ? reason : VOICE_UNAVAILABLE;
-  const where = onDevice
-    ? "They are turned into text on this Mac."
-    : "The system's speech recognition may send your audio to its maker, such as Microsoft on Windows.";
-  return `Your words appear in the box as you speak. ${where}`;
 }
 
 /** A tick box with its label, and a line under it saying what a tick sends. */
@@ -115,7 +101,8 @@ export class VoiceDrawer {
     const before = this.last;
     this.last = state;
     setShown(this.node, state.drawer === "voice");
-    setText(this.dictation, dictationNote(this.voice));
+    const { available, reason, onDevice } = this.voice;
+    setText(this.dictation, dictationNote({ available, reason, onDevice }));
     this.follow(state);
     this.showKept(state);
     this.noticeOpening(before, state);
@@ -157,7 +144,7 @@ export class VoiceDrawer {
 
   /** Looks at the setup only for an open drawer: finding a key may ask the keychain. */
   private checkSetup(): void {
-    this.checklist?.show(this.picked);
+    this.checklist?.show(checked(this.picked));
     const picks = this.picks;
     void this.voice.setup?.chosen().then((kept) => {
       if (this.picks === picks && kept !== this.saved && !(this.last !== null && voiceActive(this.last))) this.showSaved(kept);
@@ -207,7 +194,7 @@ export class VoiceDrawer {
     this.reset();
     setText(this.unsaved, "");
     this.picked = source;
-    if (this.last?.drawer === "voice") this.checklist?.show(source);
+    if (this.last?.drawer === "voice") this.checklist?.show(checked(source));
   }
 
   /** The GPT-Live preview asks for consent for each session, also after one that failed to start. */

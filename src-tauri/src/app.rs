@@ -41,7 +41,7 @@ use crate::providers::{required_variable, ADDRESS_VARIABLE, PROVIDERS};
 use crate::remote::{self, BarInbox, RemoteAction, RemoteHub, Reply};
 use crate::ring::{self, Marks, Ring};
 use crate::running_apps;
-use crate::settings::{Appearance, FileStore, InForce, OverlayMode, Settings, SettingsStore, VoicePictures, VoiceSource};
+use crate::settings::{Appearance, FileStore, InForce, OverlayMode, QwenWorkspace, Settings, SettingsStore, VoicePictures, VoiceSource};
 use crate::shortcuts::{self, Platform};
 use crate::install::{self, Installer, Install};
 use crate::update::{self, CheckError, Curl, LastCheck, Os, Update, Version, Wake};
@@ -61,6 +61,8 @@ struct Core {
     commands: Mutex<mpsc::Sender<String>>,
     /// Whether a task runs, so Esc should be held as a global shortcut.
     escape_on: AtomicBool,
+    /// What the bar last said with `set_voice_busy`.
+    voice_busy: AtomicBool,
     /// Whether a step of the agent is pressing keys, so Esc is let go until it is over.
     agent_keys: AtomicBool,
     /// Whether an area agreement holds Esc as its stop key.
@@ -967,6 +969,7 @@ fn keep_settings(app: AppHandle, core: tauri::State<'_, Core>, settings: Setting
         return Err(format!("{} is used by {}", clash.keys, clash.actions.join(" and ")));
     }
     let before = core.store.load();
+    settings.check_since(&before)?;
     let settings = settings.with_voice_consent_since(&before);
     crate::brain::check(&before, &settings, cfg!(target_os = "linux"), &key_lookup(&login_env::lookup, &SystemVault))?;
     core.store.save(&settings).map_err(|e| e.to_string())?;
@@ -1265,8 +1268,9 @@ async fn recheck_keys(app: AppHandle) -> Result<(), String> {
 /// Whether each brain can be picked, and its spending cap, for Settings. Names only, never a value. Async, so a slow
 /// login shell never holds up the main thread; its answers are kept for `save_settings`'s own check.
 #[tauri::command]
-async fn brain_status() -> BTreeMap<&'static str, crate::brain::Status> {
-    crate::brain::statuses(cfg!(target_os = "linux"), &key_lookup(&login_env::lookup, &SystemVault))
+async fn brain_status(app: AppHandle) -> BTreeMap<&'static str, crate::brain::Status> {
+    let settings = app.state::<Core>().store.load();
+    crate::brain::statuses(&settings, cfg!(target_os = "linux"), &key_lookup(&login_env::lookup, &SystemVault))
 }
 
 #[tauri::command]
@@ -1274,6 +1278,8 @@ fn store_key(app: AppHandle, core: tauri::State<'_, Core>, variable: String, key
     keys::store_key(&SystemVault, &variable, &key)?;
     core.agent.restart();
     start_bridge(&app);
+    // The windows read which voice is set up when they hear of changed settings, and a key can complete it.
+    let _ = app.emit("settings-changed", core.in_force.get());
     Ok(())
 }
 
@@ -1302,11 +1308,55 @@ async fn voice_on_open(app: AppHandle) -> Result<Option<VoiceSource>, String> {
     .map_err(|error| error.to_string())?
 }
 
+/// Saves one change on top of the settings stored now.
+fn change_settings(app: AppHandle, core: tauri::State<'_, Core>, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
+    let mut settings = core.store.load();
+    change(&mut settings);
+    keep_settings(app, core, settings)
+}
+
 /// Keeps the voice the person picked, and with it the consent to use its key.
 #[tauri::command]
 fn choose_voice(app: AppHandle, core: tauri::State<'_, Core>, source: VoiceSource) -> Result<(), String> {
-    let settings = Settings { voice_source: Some(source), ..core.store.load() };
-    keep_settings(app, core, settings)
+    change_settings(app, core, |settings| settings.voice_source = Some(source))
+}
+
+/// Tells the bar that the person picked a voice, or ticked one to start with the bar: that ends an earlier stop. A window says
+/// so itself, because the app also saves a voice nobody asked for.
+#[tauri::command]
+fn want_voice(app: AppHandle) {
+    let _ = app.emit_to(BAR, "voice-wanted", ());
+}
+
+/// Opens one session with the voice in use and closes it. Rejects with why none opened.
+#[tauri::command]
+async fn check_voice(app: AppHandle, source: VoiceSource) -> Result<(), String> {
+    let settings = app.state::<Core>().store.load();
+    let dir = bridge_dir(app.path().resource_dir().ok());
+    tauri::async_runtime::spawn_blocking(move || {
+        voice_setup::check_connection(&dir, source, &settings, &login_env::lookup, &SystemVault)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// Keeps the workspace Qwen is reached in, for its voice and for tasks.
+#[tauri::command]
+fn save_qwen_workspace(app: AppHandle, core: tauri::State<'_, Core>, workspace: QwenWorkspace) -> Result<(), String> {
+    workspace.check()?;
+    change_settings(app, core, |settings| settings.qwen_workspace = Some(workspace))
+}
+
+/// Whether a voice is on or a task runs, as the bar says. Settings locks its Voice page meanwhile.
+#[tauri::command]
+fn set_voice_busy(app: AppHandle, core: tauri::State<'_, Core>, on: bool) {
+    core.voice_busy.store(on, Ordering::SeqCst);
+    let _ = app.emit_to(SETTINGS, "voice-busy", on);
+}
+
+#[tauri::command]
+fn voice_busy(core: tauri::State<'_, Core>) -> bool {
+    core.voice_busy.load(Ordering::SeqCst)
 }
 
 /// Keeps where the person left cloud voice's switch, for the next time they open the bar: on with `source`, or off.
@@ -1319,8 +1369,7 @@ fn keep_voice_on(app: AppHandle, core: tauri::State<'_, Core>, source: Option<Vo
 /// Keeps the mode the person picked in the overlay, for the next start.
 #[tauri::command]
 fn keep_mode(app: AppHandle, core: tauri::State<'_, Core>, mode: OverlayMode) -> Result<(), String> {
-    let settings = Settings { mode, ..core.store.load() };
-    keep_settings(app, core, settings)
+    change_settings(app, core, |settings| settings.mode = mode)
 }
 
 /// Keeps the picture boxes ticked for one provider.
@@ -1331,9 +1380,9 @@ fn keep_voice_pictures(
     source: VoiceSource,
     pictures: VoicePictures,
 ) -> Result<(), String> {
-    let mut settings = core.store.load();
-    settings.voice_pictures.insert(source, pictures);
-    keep_settings(app, core, settings)
+    change_settings(app, core, |settings| {
+        settings.voice_pictures.insert(source, pictures);
+    })
 }
 
 /// Which speech models are missing. It starts the bridge's Python, so it runs off the async threads.
@@ -2380,6 +2429,7 @@ pub fn run() {
                 agent,
                 commands: Mutex::new(commands),
                 escape_on: AtomicBool::new(false),
+                voice_busy: AtomicBool::default(),
                 agent_keys: AtomicBool::new(false),
                 hands_esc: AtomicBool::new(false),
                 mascot_away: Mutex::default(),
@@ -2489,6 +2539,11 @@ pub fn run() {
             store_key,
             voice_key,
             choose_voice,
+            want_voice,
+            check_voice,
+            save_qwen_workspace,
+            set_voice_busy,
+            voice_busy,
             voice_in_use,
             voice_on_open,
             keep_voice_on,

@@ -56,8 +56,8 @@ impl Brain {
         !(linux && self == Brain::GeminiLive)
     }
 
-    fn missing(self, lookup: &dyn Fn(&str) -> Option<String>) -> Vec<&'static str> {
-        let unset = |name: &&str| lookup(name).is_none_or(|value| value.is_empty());
+    fn missing(self, settings: &Settings, lookup: &dyn Fn(&str) -> Option<String>) -> Vec<&'static str> {
+        let unset = |name: &&str| settings.variable(name, lookup).is_none_or(|value| value.is_empty());
         self.needs().iter().copied().filter(unset).collect()
     }
 }
@@ -77,7 +77,7 @@ pub fn credentials(settings: &Settings, lookup: &dyn Fn(&str) -> Option<String>)
     let mut env: Vec<(String, String)> = brain
         .needs()
         .iter()
-        .filter_map(|name| lookup(name).filter(|value| !value.is_empty()).map(|value| ((*name).into(), value)))
+        .filter_map(|name| settings.variable(name, lookup).filter(|value| !value.is_empty()).map(|value| ((*name).into(), value)))
         .collect();
     env.push((CAP_VARIABLE.into(), cap(lookup).to_string()));
     env
@@ -108,7 +108,7 @@ pub fn check(
     if !brain.runs_here(linux) {
         return Err(format!("{} is not available on Linux yet.", brain.label()));
     }
-    let missing = brain.missing(lookup);
+    let missing = brain.missing(after, lookup);
     match brain {
         _ if missing.is_empty() => Ok(()),
         Brain::QwenOmni => Err(format!("Qwen Omni needs {} set in your shell.", missing.join(", "))),
@@ -125,14 +125,18 @@ pub struct Status {
     pub cap_usd: f64,
 }
 
-fn status(brain: Brain, linux: bool, lookup: &dyn Fn(&str) -> Option<String>) -> Status {
-    let missing = brain.missing(lookup);
+fn status(brain: Brain, settings: &Settings, linux: bool, lookup: &dyn Fn(&str) -> Option<String>) -> Status {
+    let missing = brain.missing(settings, lookup);
     Status { available: missing.is_empty() && brain.runs_here(linux), missing, cap_usd: cap(lookup) }
 }
 
 /// What the Settings window shows next to each choice, by the brain's id. Only names, never a value.
-pub fn statuses(linux: bool, lookup: &dyn Fn(&str) -> Option<String>) -> BTreeMap<&'static str, Status> {
-    Brain::ALL.into_iter().map(|brain| (brain.id(), status(brain, linux, lookup))).collect()
+pub fn statuses(
+    settings: &Settings,
+    linux: bool,
+    lookup: &dyn Fn(&str) -> Option<String>,
+) -> BTreeMap<&'static str, Status> {
+    Brain::ALL.into_iter().map(|brain| (brain.id(), status(brain, settings, linux, lookup))).collect()
 }
 
 #[cfg(test)]
@@ -195,16 +199,16 @@ mod tests {
         let before = Settings::default();
         assert_eq!(check(&before, &streaming(), true, &all), Err("Streaming is not available on Linux yet.".into()));
         assert_eq!(check(&before, &brain(), true, &all), Ok(()));
-        let found = statuses(true, &all);
+        let found = statuses(&Settings::default(), true, &all);
         assert!(!found["gemini-live"].available && found["qwen-omni"].available);
     }
 
     #[test]
     fn each_brain_has_a_status_of_its_own() {
         let google = |name: &str| (name == "GEMINI_API_KEY").then(|| "fake-key".to_string());
-        let found = statuses(false, &google);
+        let found = statuses(&Settings::default(), false, &google);
         assert!(found["gemini-live"].available && !found["qwen-omni"].available);
-        assert_eq!(statuses(false, &none)["gemini-live"].missing, ["GEMINI_API_KEY"]);
+        assert_eq!(statuses(&Settings::default(), false, &none)["gemini-live"].missing, ["GEMINI_API_KEY"]);
         assert!(!serde_json::to_string(&found).unwrap().contains("fake-key"));
     }
 
@@ -233,7 +237,7 @@ mod tests {
             let lookup = move |name: &str| if name == CAP_VARIABLE { Some(value.to_string()) } else { all(name) };
             let given = credentials(&brain(), &lookup);
             let sent = given.iter().find(|(name, _)| name == CAP_VARIABLE).map(|(_, value)| value.clone());
-            (sent, status(Brain::QwenOmni, false, &lookup).cap_usd)
+            (sent, status(Brain::QwenOmni, &Settings::default(), false, &lookup).cap_usd)
         };
         assert_eq!(cap_of("2"), (Some("2".into()), 2.0));
         assert_eq!(cap_of(" 0.25 "), (Some("0.25".into()), 0.25));
@@ -259,9 +263,22 @@ mod tests {
     }
 
     #[test]
+    fn a_workspace_saved_in_settings_is_enough_with_a_key() {
+        use crate::settings::{QwenRegion, QwenWorkspace};
+        let only_key = |name: &str| (name == "DASHSCOPE_API_KEY").then(|| "fake-key".to_string());
+        let workspace = Some(QwenWorkspace { region: QwenRegion::Beijing, id: "llm-abc1".into() });
+        let saved = Settings { qwen_workspace: workspace, ..brain() };
+        assert_eq!(check(&Settings::default(), &saved, false, &only_key), Ok(()));
+        assert!(statuses(&saved, false, &only_key)["qwen-omni"].available);
+        let given = credentials(&saved, &only_key);
+        assert!(given.contains(&("DASHSCOPE_REGION".into(), "cn-beijing".into())), "{given:?}");
+        assert!(given.contains(&("DASHSCOPE_WORKSPACE_ID".into(), "llm-abc1".into())), "{given:?}");
+    }
+
+    #[test]
     fn the_status_names_what_is_missing_and_never_a_value() {
         let only_key = |name: &str| (name == "DASHSCOPE_API_KEY").then(|| "fake-key".to_string());
-        let status = status(Brain::QwenOmni, false, &only_key);
+        let status = status(Brain::QwenOmni, &Settings::default(), false, &only_key);
         assert!(!status.available);
         assert_eq!(status.missing, ["DASHSCOPE_REGION", "DASHSCOPE_WORKSPACE_ID"]);
         assert_eq!(status.cap_usd, DEFAULT_CAP_USD);
@@ -273,7 +290,7 @@ mod tests {
     }
 
     fn status_of(lookup: &dyn Fn(&str) -> Option<String>) -> (bool, f64) {
-        let found = status(Brain::QwenOmni, false, lookup);
+        let found = status(Brain::QwenOmni, &Settings::default(), false, lookup);
         (found.available, found.cap_usd)
     }
 }
