@@ -2540,6 +2540,29 @@ describe("what cloud voice does now", () => {
       expect(line().hasAttribute("data-newest")).toBe(false);
     });
 
+    it.each([
+      ["Arabic", "أرسلها إلى آنا وليس إلى بيتر هذه المرة"],
+      ["Hebrew", "תשלח את זה לאנה ולא לפיטר הפעם"],
+      ["Arabic with English and numbers", "30 نسخة من Q3 report إلى Anna قبل 9:30"],
+    ])("lose their start at the right in %s, which begins there", (_name, said) => {
+      show(state(working));
+      wide(201);
+      show(saying(said));
+      expect([line().dir, line().hasAttribute("data-newest"), line().textContent]).toEqual(["rtl", true, `“${said}”`]);
+      wide(200);
+      show(saying(said));
+      expect([line().dir, line().hasAttribute("data-newest")]).toEqual(["rtl", false]);
+      show(state([...working, { type: "step", task: "t1", n: 2, title: said, dry: false }]));
+      expect(line().hasAttribute("dir")).toBe(false);
+    });
+
+    it.each([words, "30 copies to أحمد before 9:30", "把 Q3 report 发给 אנה", "30 9:30 …"])("keep the side of a sentence that begins at the left: %s", (said) => {
+      show(state(working));
+      wide(201);
+      show(saying(said));
+      expect([line().hasAttribute("dir"), line().hasAttribute("data-newest")]).toEqual([false, true]);
+    });
+
     it("are the only ones that do: a step or a reason keeps its start", () => {
       show(state(working));
       wide(400);

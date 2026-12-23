@@ -141,8 +141,10 @@ const qa = {
       range.setEnd(text, at + 1);
       return range.getBoundingClientRect();
     };
-    const last = letter(text.length - 1);
-    return { end: last.left >= box.left && last.right <= box.right + 1, cut: letter(0).left < box.left - 1, whole: text.data === `“${words}”` && title.title === text.data };
+    // The word said last, without the closing quote, whose side follows the sentence's direction.
+    const last = letter(text.length - 2);
+    const first = letter(0);
+    return { end: last.left >= box.left - 1 && last.right <= box.right + 1, cut: first.left < box.left - 1 || first.right > box.right + 1, whole: text.data === `“${words}”` && title.title === text.data };
   },
   /** Where the keyboard focus is: the focused element's data-part, or its tag when it has none. */
   focused: () => {

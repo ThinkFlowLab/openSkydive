@@ -702,6 +702,10 @@ const orWordsSaid = (state: OverlayState, title: string): string => (wordsSaid(s
 
 const quoted = (words: string): string => `“${words}”`;
 
+/** Whether a sentence begins at the right: its first letter, after any quote or number, is of a script written that way. */
+const beginsRight = (words: string): boolean =>
+  /^\P{L}*[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}]/u.test(words);
+
 /** What the agent was last asked, on one line: the newest change, unless it was given back, else the request. */
 function lastAsked({ request, steering, instructions }: OverlayState): string {
   const change = steering?.state === "not_taken" ? instructions.at(-1) : steering;
@@ -853,6 +857,7 @@ class Pill {
   /** Words being said that are wider than their room lose their start, not their newest. Measured once all else is drawn. */
   private showNewest(saying: boolean): void {
     setAttr(this.title, "data-newest", null);
+    setAttr(this.title, "dir", saying && beginsRight(this.title.textContent) ? "rtl" : null);
     if (saying && this.title.scrollWidth > this.title.clientWidth) setAttr(this.title, "data-newest", "true");
   }
 }

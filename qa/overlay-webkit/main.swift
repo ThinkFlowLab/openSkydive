@@ -389,6 +389,9 @@ return c.toDataURL('image/png');
         ("6a-english", "please send it to Anna and not to Peter this time and tell her that we will be late".split(separator: " ").map { $0 + " " }),
         ("6b-chinese", "这次请把它发给小王不要发给小李明天早上再说好不好我还要再看一遍最后的数字".map { String($0) }),
         ("6c-mixed", ["把 ", "Q3 report ", "发给 ", "Anna ", "不要发给 ", "Peter ", "明天早上 ", "before 9:30 ", "再说"]),
+        ("6d-arabic", "من فضلك أرسلها إلى آنا وليس إلى بيتر هذه المرة وأخبرها أننا سنتأخر قليلا".split(separator: " ").map { $0 + " " }),
+        ("6e-hebrew", "בבקשה תשלח את זה לאנה ולא לפיטר הפעם ותגיד לה שאנחנו נאחר קצת היום".split(separator: " ").map { $0 + " " }),
+        ("6f-arabic-mixed", ["أرسل ", "Q3 report ", "إلى ", "Anna ", "وليس ", "Peter ", "غدا ", "قبل ", "9:30 ", "صباحا"]),
     ]
     for (step, parts) in sentences {
         var said = ""

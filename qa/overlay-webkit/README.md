@@ -32,7 +32,7 @@ wheel-sized steps back up; 3a-3d collapse with Cmd+Enter and a direct allow, exp
 the scroll hint is shown while Allow is withheld, each press scrolls a page, and once Allow comes no rectangle
 Show the rest had overlaps Allow's and what is drawn at the last one's centre is not Allow; 5a-5b a jump
 straight to the bottom past the picture: the hint says to scroll up, and each press of Show the rest scrolls up
-until Allow comes, with the same checks; 6a-6c words being said on the pill in English, Chinese and both: the newest
+until Allow comes, with the same checks; 6a-6f words being said on the pill in English, Chinese, Arabic, Hebrew and mixed: the newest
 show whole after each update. Steps 0a to 5b also fail if the scroll hint is shown together with Allow.
 
 An offscreen page is hidden (`document.visibilityState` is `hidden`, as for a minimised or covered window or one
