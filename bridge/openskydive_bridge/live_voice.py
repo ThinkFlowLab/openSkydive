@@ -95,7 +95,8 @@ from .redact import Redactor
 from .request_language import LATIN, language_of
 from .speech_detect import BLOCK_BYTES, BLOCK_MS, FloorDetector, _rms
 from . import voice_decide as vd
-from .voice_numbers import heard_once, in_digits, is_yes, needs_checking, numbers_conflict, quote_differs, read_back
+from .voice_numbers import (Conflict, find_conflict, find_quote_conflict, heard_once, in_digits, is_yes, needs_checking,
+                            read_back)
 from .voice_overlap import Overlap, faint_audio, possible_ack
 
 log = logging.getLogger(__name__)
@@ -2094,6 +2095,7 @@ class LiveVoice:
             name = START_TASK  # a change with no task running is a new request (the table)
         question = which_one(heard) if ear is not None and ear.get("needs_which") else None
         words, instruction = heard, CLARIFY
+        differ = None
         if corrects is not None:  # it goes with the request whose number it corrects
             name, words, question = corrects[2], joined(corrects[3], heard), None
         unheard = question is not None and not heard
@@ -2144,7 +2146,8 @@ class LiveVoice:
                 turn.loss_told = True
             elif name in TAKES_TEXT and turn.faint:
                 done, note = False, self._too_quiet(turn, heard)
-            elif name in TAKES_TEXT and heard and self._numbers_differ(turn, heard, model_text, quoted=ear is not None):
+            elif name in TAKES_TEXT and heard and (
+                    differ := self._numbers_differ(turn, heard, model_text, quoted=ear is not None)) is not None:
                 done, note, submit = False, NUMBERS_ZH if _SYLLABLE.search(heard) else NUMBERS_EN, False
                 self._alert(note)
                 turn.loss_told = True
@@ -2175,6 +2178,8 @@ class LiveVoice:
         self._mark("live_intent", intent=name, turn=turn.n, done=done, text_len=len(model_text), heard_len=len(heard),
                    **({} if done and note in ("", QUEUED, WAITS_FOR_NEXT) else {"why": self._why_asked(turn, note, said if question is None else heard)}),
                    **({"clarify": True} if question is not None else {}), **({"joined": True} if words != heard else {}),
+                   # Which check, how and where: never the numbers, which may be an amount or an account.
+                   **({"numbers": {"check": differ[0], **differ[1]._asdict()}} if differ is not None else {}),
                    **({"carried": event.name} if carried else {}))
         self._emit(Event("voice_intent", {"intent": name, "text": words if name in TAKES_TEXT else "", "heard": heard,
                                           "done": done, "note": note}))
@@ -2234,12 +2239,13 @@ class LiveVoice:
         return note
 
     @staticmethod
-    def _numbers_differ(turn: _Turn, heard: str, model_text: str, quoted: bool) -> bool:
-        """Whether the hearings of a request differ in a number. The ear's quote may leave out some of the numbers: it is a
-        part of the transcript."""
-        if quoted:
-            return quote_differs(model_text, heard) or numbers_conflict(*map(in_digits, (turn.local_words, heard)))
-        return numbers_conflict(*map(in_digits, (turn.local_words, heard, model_text)))
+    def _numbers_differ(turn: _Turn, heard: str, model_text: str, quoted: bool) -> tuple[str, Conflict] | None:
+        """Whether the hearings of a request differ in a number, and between which. The ear's quote may leave out some of
+        the numbers: it is a part of the transcript."""
+        if quoted and (found := find_quote_conflict(model_text, heard)) is not None:
+            return "quote", found
+        found = find_conflict(*map(in_digits, (turn.local_words, heard, *(() if quoted else (model_text,)))))
+        return None if found is None else ("hearings", found)
 
     def _check_number(self, turn: _Turn, name: str, words: str, heard: str) -> bool:
         """A long number that was heard once: whether it is asked about. Muted, it is shown and the request goes on."""

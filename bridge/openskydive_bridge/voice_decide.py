@@ -126,7 +126,8 @@ def grounded(evidence: str, transcript: str) -> bool:
     # Match alternate spellings of arithmetic without losing a negation, sign or decimal point.
     quote = to_compare(evidence)
     if re.search(r"\d\s*(?:times|plus|divided by|加|除以)\s*-?\d", joined_signs(spoken)):
-        if quote_differs(joined_signs(quote), joined_signs(spoken)):
+        # Every minus is compared as a sign here, so a quote that lost one ("99 42" from "99-42") is not grounded.
+        if quote_differs(*(joined_signs(text).replace("-", "负") for text in (quote, spoken))):
             return False
         if re.search(r"[不别別勿]|禁止|取消|停止", transcript):
             return whole(evidence, transcript)
