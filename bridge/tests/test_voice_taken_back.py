@@ -131,6 +131,17 @@ async def test_words_taken_back_and_then_spoken_over_still_count(kind, begun):
     await app.session.close()
 
 
+async def test_the_apps_own_words_coming_back_hold_nothing():
+    app = idle_app()
+    await app.voice_on()
+    await ask_then_speak_on(app)
+    app.live._app_said, app.live._turn.near_playback = {1: "好的，马上打开"}, True
+    await end_with(app, "马上打开", ear("unclear", "马上打开"))
+    await begins(app)
+    assert not app.session._arbiter.paused
+    await app.session.close()
+
+
 async def test_the_cancel_drops_every_request_that_waits():
     app = idle_app()
     await app.voice_on()

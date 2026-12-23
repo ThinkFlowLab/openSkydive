@@ -1152,7 +1152,7 @@ class LiveVoice:
         carried out: that request begins held."""
         state = self._state(turn)
         doubted = (turn.intent or {}).get("kind") in ("unclear", "cancel_queued")
-        if doubted and state.waits and not (state.running or state.echo or self._handled(turn)):
+        if doubted and state.waits and not (state.echo or self._handled(turn)):
             self._unplaced = turn
 
     def _hold_started(self) -> None:
