@@ -7,7 +7,7 @@ import socket
 from collections import deque
 from dataclasses import dataclass, field
 
-from .live_port import ANSWER, DROPPED, INTENT, KINDS, PAUSE, RESUME, START_TASK, STEER, STOP, HeldCalls, LiveEvent
+from .live_port import ANSWER, DROPPED, INTENT, KINDS, PAUSE, RESUME, START_TASK, STEER, STOP, HeldCalls, LiveEvent, ServerError
 from .voice_refusal import closed_because, failed_reply, provider_error, why
 
 MODEL = "qwen3.8-omni-flash-realtime"
@@ -276,11 +276,12 @@ class QwenLive(TaskRules):
             })
             async with asyncio.timeout(15):
                 while True:
-                    kind = json.loads(await self.ws.recv())["type"]
+                    event = json.loads(await self.ws.recv())
+                    kind = event.get("type", "error")  # an unpaid account's refusal has a code and no type
                     if kind == "session.updated":
                         break
                     if kind == "error":
-                        raise ConnectionError("setup rejected")
+                        raise ConnectionError("setup rejected") from ServerError(event)
             self.emit = on_event
             self.reader = asyncio.create_task(self._read())
         except Exception as error:

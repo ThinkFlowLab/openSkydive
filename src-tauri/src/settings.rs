@@ -78,6 +78,68 @@ pub enum VoiceSource {
     OpenAi,
     OpenRouter,
     Qwen,
+    /// OpenAI's conversation preview. It asks before each session, so it never starts with the bar.
+    #[serde(rename = "gpt-live")]
+    GptLive,
+    /// Speech becomes text here, and a chat server of the person's own gets it.
+    #[serde(rename = "asr-chat")]
+    AsrChat,
+}
+
+/// Which window saved a change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SavedBy {
+    Bar,
+    Settings,
+}
+
+impl VoiceSource {
+    /// The bridge's name for it, which the settings file uses too.
+    pub fn id(self) -> &'static str {
+        match self {
+            VoiceSource::Dictation => "dictation",
+            VoiceSource::Gemini => "gemini",
+            VoiceSource::OpenAi => "openai",
+            VoiceSource::OpenRouter => "openrouter",
+            VoiceSource::Qwen => "qwen",
+            VoiceSource::GptLive => "gpt-live",
+            VoiceSource::AsrChat => "asr-chat",
+        }
+    }
+}
+
+/// The Model Studio regions the bridge knows a price for (`live_qwen.PRICES`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum QwenRegion {
+    #[serde(rename = "cn-beijing")]
+    Beijing,
+    #[serde(rename = "ap-southeast-1")]
+    Singapore,
+}
+
+impl QwenRegion {
+    fn id(self) -> &'static str {
+        match self {
+            QwenRegion::Beijing => "cn-beijing",
+            QwenRegion::Singapore => "ap-southeast-1",
+        }
+    }
+}
+
+/// The person's Model Studio workspace. Its two values go together: a region from here never meets the shell's id.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QwenWorkspace {
+    pub region: QwenRegion,
+    pub id: String,
+}
+
+impl QwenWorkspace {
+    /// The id becomes part of a host name, so it takes what the bridge takes there (`live_qwen.endpoint`).
+    pub fn check(&self) -> Result<(), String> {
+        let inner = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-';
+        let valid = (2..=63).contains(&self.id.len()) && self.id.bytes().all(inner) && !self.id.starts_with('-') && !self.id.ends_with('-');
+        valid.then_some(()).ok_or_else(|| "Enter the workspace ID as Model Studio shows it: small letters, digits and dashes.".into())
+    }
 }
 
 /// The pictures a cloud voice gets with each sentence: the task's window, and the screen while no task runs.
@@ -93,6 +155,9 @@ pub struct Settings {
     pub model: ModelRef,
     /// The Custom provider's server; none until one is entered. Kept while another provider is in use.
     pub custom_address: Option<String>,
+    /// The workspace Qwen is reached in; none until one is entered, and then the shell's variables decide.
+    #[serde(deserialize_with = "known_or_default")]
+    pub qwen_workspace: Option<QwenWorkspace>,
     /// Off (`Configured`) until the person picks a brain here; never in effect in Private mode (`brain`).
     #[serde(deserialize_with = "known_or_default")]
     pub task_model: TaskModel,
@@ -219,6 +284,7 @@ impl Default for Settings {
                 model: "qwen/qwen4-35b-a3b".into(),
             },
             custom_address: None,
+            qwen_workspace: None,
             task_model: TaskModel::default(),
             appearance: Appearance::default(),
             show_mascot: true,
@@ -279,6 +345,30 @@ impl Settings {
         }
         let address = self.custom_address.clone().or_else(|| shell(ADDRESS_VARIABLE))?;
         Some((ADDRESS_VARIABLE.into(), address))
+    }
+
+    /// A variable's value: from the saved Qwen workspace for the two that name it, or else what `lookup` finds.
+    pub fn variable(&self, name: &str, lookup: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+        match (&self.qwen_workspace, name) {
+            (Some(workspace), "DASHSCOPE_REGION") => Some(workspace.region.id().into()),
+            (Some(workspace), "DASHSCOPE_WORKSPACE_ID") => Some(workspace.id.clone()),
+            _ => lookup(name),
+        }
+    }
+
+    /// Whether going here from `before` is the person's wish for a voice, which ends an earlier stop: another voice, or
+    /// one ticked in Settings to start with the bar. The bar counts its own clicks itself.
+    pub fn wants_voice_since(&self, before: &Settings, by: SavedBy) -> bool {
+        let ticked = self.voice_on == Some(true) && before.voice_on != Some(true);
+        self.voice_source != before.voice_source || (ticked && by == SavedBy::Settings)
+    }
+
+    /// Why these settings cannot be saved over `before`, in words for the person.
+    pub fn check_since(&self, before: &Settings) -> Result<(), String> {
+        match &self.qwen_workspace {
+            Some(workspace) if self.qwen_workspace != before.qwen_workspace => workspace.check(),
+            _ => Ok(()),
+        }
     }
 
     /// The brain that decides the next task: the one chosen here, and none in Private mode.
@@ -342,8 +432,8 @@ impl Settings {
     /// Whether going to `after` needs a new bridge, which reads these settings only when it starts. A bridge running
     /// a task is replaced once the task ends, so a change applies from the next task.
     pub fn restarts_bridge(&self, after: &Settings) -> bool {
-        self.model != after.model
-            || self.custom_address != after.custom_address
+        let reached = |now: &Settings| (now.model.clone(), now.custom_address.clone(), now.qwen_workspace.clone());
+        reached(self) != reached(after)
             || (self.brain(), self.voice_source, self.early_start) != (after.brain(), after.voice_source, after.early_start)
             || self.confirm_risky != after.confirm_risky
             || self.confirm_all != after.confirm_all
@@ -818,6 +908,94 @@ mod tests {
     fn a_new_address_needs_a_new_bridge() {
         assert!(custom(Some("https://one/v1")).restarts_bridge(&custom(Some("https://two/v1"))));
         assert!(!custom(Some("https://one/v1")).restarts_bridge(&custom(Some("https://one/v1"))));
+    }
+
+    fn qwen(region: QwenRegion, id: &str) -> Settings {
+        Settings { qwen_workspace: Some(QwenWorkspace { region, id: id.into() }), ..Settings::default() }
+    }
+
+    #[test]
+    fn a_qwen_workspace_is_saved_and_a_file_from_before_it_has_none() {
+        let (_dir, store) = store();
+        let settings = qwen(QwenRegion::Singapore, "llm-abc1");
+        store.save(&settings).unwrap();
+        assert_eq!(store.load(), settings);
+        let saved = serde_json::to_value(&settings).unwrap()["qwenWorkspace"].clone();
+        assert_eq!(saved, serde_json::json!({"region": "ap-southeast-1", "id": "llm-abc1"}));
+        fs::write(&store.path, r#"{"voiceSource":"qwen"}"#).unwrap();
+        assert_eq!(store.load().qwen_workspace, None);
+    }
+
+    #[test]
+    fn a_region_this_version_does_not_know_leaves_the_other_settings_alone() {
+        let (_dir, store) = store();
+        store.save(&Settings::default()).unwrap();
+        fs::write(&store.path, r#"{"micOn":false,"qwenWorkspace":{"region":"moon-1","id":"llm-abc1"}}"#).unwrap();
+        let loaded = store.load();
+        assert_eq!((loaded.qwen_workspace, loaded.mic_on, loaded.private_mode), (None, false, false));
+    }
+
+    #[test]
+    fn a_saved_workspace_wins_over_the_shells_as_a_pair_and_answers_for_nothing_else() {
+        let shell = |name: &str| Some(format!("shell-{name}"));
+        let found = |settings: &Settings, name: &str| settings.variable(name, &shell).unwrap();
+        let saved = qwen(QwenRegion::Beijing, "llm-abc1");
+        assert_eq!(found(&saved, "DASHSCOPE_REGION"), "cn-beijing");
+        assert_eq!(found(&saved, "DASHSCOPE_WORKSPACE_ID"), "llm-abc1");
+        assert_eq!(found(&saved, "DASHSCOPE_API_KEY"), "shell-DASHSCOPE_API_KEY");
+        assert_eq!(found(&Settings::default(), "DASHSCOPE_REGION"), "shell-DASHSCOPE_REGION");
+    }
+
+    #[test]
+    fn only_an_id_that_fits_the_address_is_taken() {
+        let long = "a".repeat(63);
+        for good in ["ab", "llm-abc1", "0-0", long.as_str()] {
+            assert_eq!(qwen(QwenRegion::Beijing, good).check_since(&Settings::default()), Ok(()), "{good}");
+        }
+        let too_long = "a".repeat(64);
+        for bad in ["", "a", "-ab", "ab-", "Ab", "a.b", "a/b", "a b", "ab\n", "é1", too_long.as_str()] {
+            assert!(qwen(QwenRegion::Beijing, bad).check_since(&Settings::default()).is_err(), "{bad:?}");
+        }
+        assert_eq!(Settings::default().check_since(&Settings::default()), Ok(()));
+    }
+
+    #[test]
+    fn a_wrong_id_written_into_the_file_by_hand_stops_no_other_change() {
+        let by_hand = qwen(QwenRegion::Beijing, "LLM 1");
+        assert_eq!(Settings { private_mode: true, ..by_hand.clone() }.check_since(&by_hand), Ok(()));
+        assert!(qwen(QwenRegion::Singapore, "LLM 1").check_since(&by_hand).is_err());
+        assert!(by_hand.qwen_workspace.unwrap().check().is_err());
+    }
+
+    #[test]
+    fn a_voices_name_is_the_one_in_the_file() {
+        use VoiceSource::{AsrChat, Dictation, Gemini, GptLive, OpenAi, OpenRouter, Qwen};
+        for source in [Dictation, Gemini, OpenAi, OpenRouter, Qwen, GptLive, AsrChat] {
+            assert_eq!(serde_json::to_value(source).unwrap(), source.id());
+        }
+    }
+
+    #[test]
+    fn only_a_pick_or_a_tick_in_settings_says_that_a_voice_is_wanted() {
+        let with = |voice_source, voice_on| Settings { voice_source, voice_on, ..Settings::default() };
+        let stopped = with(Some(VoiceSource::Gemini), Some(false));
+        let ticked = with(Some(VoiceSource::Gemini), Some(true));
+        assert!(ticked.wants_voice_since(&stopped, SavedBy::Settings));
+        assert!(!ticked.wants_voice_since(&stopped, SavedBy::Bar));
+        assert!(!ticked.wants_voice_since(&ticked, SavedBy::Settings));
+        assert!(!stopped.wants_voice_since(&ticked, SavedBy::Settings));
+        assert!(with(Some(VoiceSource::Qwen), None).wants_voice_since(&stopped, SavedBy::Settings));
+        assert!(with(Some(VoiceSource::Dictation), None).wants_voice_since(&stopped, SavedBy::Settings));
+        let other_model = Settings { model: ModelRef::demo(), ..stopped.clone() };
+        assert!(!other_model.wants_voice_since(&stopped, SavedBy::Settings));
+    }
+
+    #[test]
+    fn a_new_qwen_workspace_needs_a_new_bridge() {
+        let one = qwen(QwenRegion::Beijing, "llm-one");
+        assert!(one.restarts_bridge(&qwen(QwenRegion::Beijing, "llm-two")));
+        assert!(one.restarts_bridge(&qwen(QwenRegion::Singapore, "llm-one")));
+        assert!(!one.restarts_bridge(&one));
     }
 
     /// Every choice a damaged file must not undo, the way a careful person left them.

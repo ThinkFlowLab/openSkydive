@@ -19,6 +19,7 @@ with the same checks. The older tools (``TOOLS``) are still understood for one r
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Protocol
 
@@ -150,6 +151,17 @@ class HeldCalls:
 class SetupRefused(ConnectionError):
     """The provider was reached and refused the settings it was given, such as a language it does not know. Any other
     failed connection (no network, a timeout, a refused key) says nothing about the settings."""
+
+
+class ServerError(Exception):
+    """What a server sent in place of a session: its error's code, or else its type. Never its message, which may name
+    the account."""
+
+    def __init__(self, event: Mapping[str, Any]) -> None:
+        error = event.get("error")
+        named = error if isinstance(error, Mapping) else event
+        self.code = str(named.get("code") or named.get("type") or "")
+        super().__init__(self.code)
 
 
 class LiveBackend(Protocol):
