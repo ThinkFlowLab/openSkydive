@@ -158,15 +158,45 @@ interface Recognition {
   interimResults: boolean;
   lang: string;
   onresult: ((event: { resultIndex: number; results: ArrayLike<RecognitionResult> }) => void) | null;
+  /** Comes before `onend` when the recogniser failed. */
+  onerror: ((event: { error: string }) => void) | null;
   onend: (() => void) | null;
   start(): void;
   stop(): void;
 }
 type RecognitionClass = new () => Recognition;
 
+/** One run of the web view's recogniser, from its start to its end. */
+interface Run {
+  began: number;
+  heard: boolean;
+  error: string | null;
+}
+
+const TRY_AGAIN = "Turn the mic off and on, or reopen the bar, to try again. You can type instead.";
+const KEEPS_STOPPING = "Dictation keeps stopping.";
+/** What the person reads for each error of the web view's recogniser. */
+const WEB_ERRORS: ReadonlyMap<string, string> = new Map([
+  ["not-allowed", "Dictation may not use the microphone. On Windows, turn on \u201cLet desktop apps access your microphone\u201d in Settings \u2192 Privacy & security \u2192 Microphone, and allow the microphone if openSkydive asks for it."],
+  ["service-not-allowed", "The speech service of this system refused dictation."],
+  ["language-not-supported", "Dictation does not know this language. Pick another one under My language in Settings."],
+  ["network", "Dictation could not reach its speech service. Check the internet connection."],
+  ["audio-capture", "Dictation could not open a microphone. Check that one is connected."],
+]);
+/** Trying these again would only ask the person, or the service, the same question. */
+const REFUSALS: readonly string[] = ["not-allowed", "service-not-allowed", "language-not-supported"];
+/** Shorter than a sound and the pause that ends it: a run this short without words did not listen. */
+const QUICK_END_MS = 500;
+const MAX_FAILED_RUNS = 3;
+
+/** Silence is no failure, and neither is an error after words were heard. */
+const failed = ({ began, heard, error }: Run): boolean =>
+  !heard && ((error !== null && error !== "no-speech") || Date.now() - began < QUICK_END_MS);
+
 /** The web view's own speech recognition, where the platform provides it. */
-export class WebSpeechSource implements SpeechSource {
+export class WebSpeechSource implements SpeechSource, VoiceInfo {
   private recognition: Recognition | null = null;
+  private stoppedWhy: string | null = null;
   private readonly Recognition: RecognitionClass | undefined;
 
   constructor(
@@ -180,13 +210,36 @@ export class WebSpeechSource implements SpeechSource {
     return this.Recognition !== undefined;
   }
 
-  start(onText: (text: string, final: boolean) => void): void {
+  /** Why listening last stopped on its own, or null since it started again. */
+  get stopped(): string | null {
+    return this.stoppedWhy;
+  }
+
+  start(onText: (text: string, final: boolean) => void, ended?: (reason: string) => void): void {
     if (this.Recognition === undefined) return;
+    this.stoppedWhy = null;
+    let run: Run;
+    let failures = 0;
+    const giveUp = (reason: string): void => {
+      this.recognition = null;
+      this.stoppedWhy = reason;
+      ended?.(reason);
+    };
+    const begin = (): void => {
+      run = { began: Date.now(), heard: false, error: null };
+      try {
+        recognition.start();
+      } catch (error) {
+        console.warn(`Voice did not start: ${String(error)}`);
+        giveUp(NOT_STARTED);
+      }
+    };
     const recognition = new this.Recognition();
     recognition.continuous = false;
     recognition.interimResults = true;
     recognition.lang = localeNow(this.locale);
     recognition.onresult = (event) => {
+      run.heard = true;
       let text = "";
       let final = false;
       for (let i = 0; i < event.results.length; i++) {
@@ -196,15 +249,18 @@ export class WebSpeechSource implements SpeechSource {
       }
       onText(text, final);
     };
+    recognition.onerror = ({ error }) => {
+      run.error = error;
+    };
     recognition.onend = () => {
-      if (this.recognition === recognition) recognition.start();
+      if (this.recognition !== recognition) return;
+      const error = run.error ?? "";
+      failures = failed(run) ? failures + 1 : 0;
+      if (failures < MAX_FAILED_RUNS && !REFUSALS.includes(error)) return begin();
+      giveUp(`${WEB_ERRORS.get(error) ?? KEEPS_STOPPING} ${TRY_AGAIN}`);
     };
     this.recognition = recognition;
-    try {
-      recognition.start();
-    } catch {
-      this.recognition = null;
-    }
+    begin();
   }
 
   stop(): void {
