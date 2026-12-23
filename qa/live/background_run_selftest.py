@@ -63,15 +63,15 @@ class Runner(unittest.TestCase):
         bridge = SimpleNamespace(take=lambda seconds: waiting.pop(0) if waiting else None, send=sent.append)
         return background_voice.converse(bridge, "t", 0.2, self.out / "voice.jsonl"), sent
 
-    def test_a_sentence_starts_one_background_task_and_its_rest_goes_to_that_task(self):
-        said, sent = self.converse({"type": "voice_request", "submit": True, "text": " Type ", "early": True},
+    def test_a_sentence_starts_one_background_task_and_a_change_goes_to_that_task(self):
+        said, sent = self.converse({"type": "voice_request", "submit": True, "text": " Type "},
                                    {"type": "voice_audio"},
                                    {"type": "voice_steer", "task": "t", "text": "Type Ada"}, {"type": "done"},
                                    {"type": "voice_request", "submit": True, "text": "never read"})
         self.assertEqual(said, ("done", 0, None))
         ui = {"ui": ["confirm_picture"]}
         self.assertEqual(sent, [
-            {"type": "start", "mode": "act", "background": True, "task": "t", "text": "Type", "early": True, **ui},
+            {"type": "start", "mode": "act", "background": True, "task": "t", "text": "Type", **ui},
             {"type": "follow_up", "task": "t", "text": "Type Ada", "steer": True, **ui}])
         self.assertNotIn("voice_audio", (self.out / "voice.jsonl").read_text(encoding="utf-8"))
 

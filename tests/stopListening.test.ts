@@ -139,6 +139,16 @@ it("saves the voice as off when the dictation in its place is stopped, so a rest
   expect(kept).toEqual([null]);
 });
 
+it("stops the dictation in a voice's place where nothing can be saved, too", async () => {
+  says(true);
+  deliver({ type: "live_voice", voice_provider: "gemini", on: false, connected: false, spent_usd: 0, reason: "bad key" });
+  pressMic();
+  const already = starts();
+  reopen();
+  await quiet();
+  expect([starts() - already, takesDictation(bar.current)]).toEqual([0, false]);
+});
+
 it("takes no wish for a voice as a stop of the dictation that listens", () => {
   bar.setTalk(DICTATION);
   bar.wantVoice();

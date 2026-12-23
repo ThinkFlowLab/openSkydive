@@ -108,6 +108,7 @@ export class VoicePane {
   constructor(private readonly deps: VoicePaneDeps) {
     this.checklist = new VoiceChecklist(deps.setup, () => this.redraw(), (source) => {
       this.saved = source;
+      this.test.forget();
       this.redraw();
     });
     this.test = new ConnectionTest((source) => deps.setup.check(source), () => this.picked, () => this.redraw());

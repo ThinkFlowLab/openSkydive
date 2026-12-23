@@ -789,12 +789,12 @@ describe("who is listening", () => {
     expect(root.querySelector("[data-part=panel]")?.textContent).toContain(reason);
   });
 
-  it("says in the panel what voice lost, also after it withdrew the task it had begun", () => {
+  it("says in the panel what voice lost", () => {
     const lost = "Didn't catch that request: say it again";
     const running = state(started);
     const listening = { ...running, liveVoice: { ...running.liveVoice, on: true, listening: true } };
-    const after = [{ type: "stopped", task: "t1", withdrawn: true }, { type: "voice_alert", text: lost }] as OverlayInput[];
-    const alerted = after.reduce(reduce, listening);
+    const open = { ...state([{ type: "ui/open" }]), liveVoice: listening.liveVoice };
+    const alerted = reduce(open, { type: "voice_alert", text: lost });
     show(alerted);
     const line = () => root.querySelector('[data-part="cloud-status"]')?.textContent ?? "";
     expect(line().startsWith(`${lost}. Cloud voice on:`)).toBe(true);
@@ -2204,7 +2204,13 @@ describe("changing course while the task works", () => {
     show(state([...working, { type: "ui/steer", text: "Not 30, make it 20" }]));
     show(state([...working, { type: "ui/steer", text: "Not 30, make it 20" }, { type: "steer", task: "t1", state: "not_taken" }]));
     expect(input().value).toBe("Not 30, make it 20");
-    expect(note()).toBe("The agent didn't take this change: it can't change course while it works, or it was finishing. Your words are back in the box: stop the task and run them, or send them once it ends.");
+    expect(note()).toBe("The agent didn't take this change: it can't change course while it works, or it was finishing. Your words are back in the box: stop the task, press Follow up and run them, or send them once it ends.");
+  });
+
+  it("names no Follow up for another agent's task, whose stopped notice has none", () => {
+    const theirs: OverlayInput[] = [{ type: "ui/open" }, { type: "ui/submit", task: "t1", text: "Export the ledger", at: 0, fromAgent: true }];
+    show(state([...theirs, { type: "ui/open" }, { type: "ui/steer", text: "Only May" }, { type: "steer", task: "t1", state: "not_taken" }]));
+    expect(note()).toContain("stop the task and run them, or send them once it ends.");
   });
 
   it("gives the words back as a follow-up when the task ended before they reached it", () => {
@@ -2287,9 +2293,20 @@ describe("how a task ended", () => {
     expect([...pill().querySelectorAll("button")].map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["Dismiss"]);
   });
 
-  it("asks for a follow-up in the prompt opened after a stop", () => {
+  it("asks for a follow-up after a stop only once Follow up was pressed", () => {
+    const placeholder = (): string | undefined => root.querySelector("textarea")?.placeholder;
+    show(state([...started, { type: "ui/stop" }, { type: "ui/open", followUp: true }]));
+    expect(placeholder()).toMatch(/follow.up/i);
     show(state([...started, { type: "ui/stop" }, { type: "ui/open" }]));
-    expect(root.querySelector("textarea")?.placeholder).toMatch(/follow.up/i);
+    expect(placeholder()).toMatch(/what to do/i);
+  });
+
+  it("follows a stopped task up by its button, which shows no shortcut: the bar's own starts afresh", () => {
+    const keys = keyLabels(defaultBindings("windows"), "windows");
+    createView(root, (intent) => intents.push(intent), () => keys, true, noHistory)(state([...started, { type: "ui/stop" }]));
+    expect(button("Follow up").querySelector("kbd")).toBeNull();
+    button("Follow up").click();
+    expect(intents).toEqual([{ type: "open", followUp: true }]);
   });
 
   it("says Stopped in a neutral pill with Follow up and Dismiss", () => {
@@ -2779,6 +2796,12 @@ describe("the microphone in the panel", () => {
     show(state([open, talk("openai"), pictures("openai", true, false), on("openai")[0]!]));
     expect(text("[data-part=cloud-note]")).toContain("Please wait for microphone access.");
     expect(text("[data-part=cloud-note]")).toContain("Speech goes to OpenAI. Pictures of the task's window go too.");
+  });
+
+  it("adds what the bridge says after the pictures", () => {
+    const talking = { type: "live_voice", voice_provider: "openai", on: true, connected: true, spent_usd: 0 } as const;
+    show(state([open, talk("openai"), pictures("openai", true, false), { ...talking, reason: "" }, { type: "voice_listening" }, { ...talking, reason: "Slow network" }]));
+    expect(text("[data-part=cloud-note]")).toContain("go too. Slow network");
   });
 
   it.each(["gemini", "gpt-live"] as const)("lets the person cancel while %s starts", (provider) => {

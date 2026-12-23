@@ -5,14 +5,11 @@ A real difference (the ear quotes "deme.txt" where the transcript has "dmtxt") i
 said ``text_len`` 0, as if the ear had quoted nothing.
 
 The transcripts are from those runs. The quotes are not: the run log does not keep them, so they are made up here."""
-import asyncio
-
 import pytest
 
 from openskydive_bridge.voice_decide import NOT_GROUNDED, grounded, quote_edits, quote_gap
 from openskydive_bridge.voice_numbers import read_back
 
-from .test_early_start import early_app
 from .test_live_voice import SLOW, App, LiveEvent, Steerable
 from .test_live_voice_clarify import Responds
 from .test_live_voice_numbers import PAY, once
@@ -98,28 +95,15 @@ async def test_a_refused_change_to_a_task_is_told_once(pause):
     await app.session.close()
 
 
-async def test_a_refused_request_whose_first_words_began_a_task_is_told_once():
-    app = await early_app()
-    await app.say("Open Calculator and add 5")
-    await app.finish("Open Calculator and add 5")
-    await app.backend.says(LiveEvent("heard", text="Open Calculator and add 5."), intent("request", "Close the notes"),
-                           LiveEvent("turn_done"))
-    await asyncio.sleep(0.02)
-    assert len(app.of("voice_alert")) == 1 and not app.session._running()
-    await app.session.close()
-
-
-@pytest.mark.parametrize("spoken, quote, told", [
-    ("打开计算器然后加五", "关闭备忘录", "没听清，请再说一遍"),
-    ("Open Calculator and add 5", "Close the notes", "Didn't catch that request: say it again")])
-async def test_a_task_begun_early_whose_sentence_has_no_transcript_is_told_once(spoken, quote, told):
-    app = await early_app()
-    await app.say(spoken)
-    await app.finish(spoken)
-    assert app.of("voice_request")
+@pytest.mark.parametrize("quote, told", [
+    ("关闭备忘录", "没听清，请再说一遍"),
+    ("Close the notes", "Didn't catch that request: say it again")])
+async def test_a_refused_request_whose_sentence_has_no_transcript_is_told_once(quote, told):
+    app = App()
+    await app.voice_on()
+    await app.speak()
     await app.backend.says(intent("request", quote), LiveEvent("turn_done"))
-    await asyncio.sleep(0.02)
-    assert [e.fields["text"] for e in app.of("voice_alert")] == [told] and not app.session._running()
+    assert [e.fields["text"] for e in app.of("voice_alert")] == [told] and not app.of("voice_request")
     await app.session.close()
 
 

@@ -149,6 +149,8 @@ const DISMISS: ButtonSpec = { label: "Dismiss", intent: { type: "dismiss" }, ico
 const RETRY: ButtonSpec = { label: "Retry", intent: { type: "retry" }, key: "rerun" };
 const RUN_FOR_REAL: ButtonSpec = { label: "Run it for real", intent: { type: "runForReal" }, primary: true };
 const FOLLOW_UP: ButtonSpec = { label: "Follow up", intent: { type: "open" }, key: "toggle" };
+/** No key: the shortcut opens the bar for a new request. */
+const FOLLOW_UP_STOPPED: ButtonSpec = { label: "Follow up", intent: { type: "open", followUp: true } };
 
 const TONES: Record<Phase, Tone> = {
   idle: "blue",
@@ -758,7 +760,7 @@ export const VOICE_PAUSE = "Paused by voice";
 /** The sentence being said so far; "" when none is, or no word was heard yet. */
 const wordsSaid = ({ liveVoice: { activity } }: OverlayState): string => (activity?.state === "hearing" ? heardWords(activity.text) : "");
 
-/** A line about the work gives way to the words being said: a task may start on a sentence's first words. */
+/** A line about the work gives way to the words being said. */
 const orWordsSaid = (state: OverlayState, title: string): string => (wordsSaid(state) === "" ? title : quoted(wordsSaid(state)));
 
 const quoted = (words: string): string => `“${words}”`;
@@ -862,7 +864,7 @@ const failedButtons = (state: OverlayState): ButtonSpec[] => [...retryOf(state),
 const retryOf = (state: OverlayState): ButtonSpec[] => (state.request === "" ? [] : [RETRY]);
 
 /** Another agent's stopped task keeps no turns, so only the person's own can be followed up. */
-const stoppedButtons = (state: OverlayState): ButtonSpec[] => (state.turns.length > 0 ? [FOLLOW_UP, DISMISS] : [DISMISS]);
+const stoppedButtons = (state: OverlayState): ButtonSpec[] => (state.turns.length > 0 ? [FOLLOW_UP_STOPPED, DISMISS] : [DISMISS]);
 
 const ENDED: readonly Phase[] = ["done", "failed", "stopped"];
 
@@ -955,6 +957,12 @@ class Pill {
 
 // ---- the panel --------------------------------------------------------------------------------
 
+/** Another agent's stopped task has no Follow up to press (`stoppedButtons`). */
+function notTaken({ fromAgent }: OverlayState): string {
+  const rerun = fromAgent ? "stop the task and run them" : "stop the task, press Follow up and run them";
+  return `The agent didn't take this change: it can't change course while it works, or it was finishing. Your words are back in the box: ${rerun}, or send them once it ends.`;
+}
+
 /** What the panel says of the last new instruction typed while the task works. */
 export function steerNote(state: OverlayState): string {
   const { steering } = state;
@@ -970,7 +978,7 @@ export function steerNote(state: OverlayState): string {
     case "read":
       return "The agent has your change.";
     case "not_taken":
-      return "The agent didn't take this change: it can't change course while it works, or it was finishing. Your words are back in the box: stop the task and run them, or send them once it ends.";
+      return notTaken(state);
   }
 }
 

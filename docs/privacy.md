@@ -30,15 +30,6 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
 
   OpenRouter passes a request on to a company that runs the model you chose. For the default, `qwen/qwen4-35b-a3b`, openSkydive names
   the companies to try first (PrimeIntellect, Inworld, DeepInfra). `OPENSKYDIVE_HOSTS` names others, or `default` none.
-- **Early start** (off by default; **Settings → Privacy and safety → Start while I am still speaking (experimental)** turns it
-  on for Cloud voice, and `OPENSKYDIVE_EARLY_START=1` for a bridge run without the app) sends your task model the words
-  of a sentence while you still say it, from its first three words on, when no task runs. This includes words meant for
-  somebody else in the room: whether they were a request is decided only at the end of the sentence. On macOS, and on
-  Windows with a realtime task model, the bridge also reads the window in front at once and names that app to the model. The window's text goes to the model only after
-  the sentence proved to be a request. The model can ask to read an app before then, as in any task. When the
-  sentence is over while the model still answers, it is asked again at once with the whole sentence. After a click that
-  changed nothing, a "done" is asked about once more. With OpenRouter, an answer that takes over three seconds is asked for
-  a second time. These requests go to the same provider and are paid for like any other.
 - **A custom server** receives the same model requests, and `OPENSKYDIVE_API_KEY` if it is set, at the address you enter.
   The address is kept in `settings.json` on your computer.
 - **The Qwen brain** is off by default. Only **Settings → Models → How tasks run → Another realtime model → Qwen Omni (realtime)** turns
@@ -65,16 +56,12 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   the app hands `GEMINI_API_KEY` from your environment, login shell or keychain to the bridge it starts, for typed tasks
   too and whichever voice you use. A key you paste there is kept in the system keychain. A bridge run on its own (QA) is
   turned on by `OPENSKYDIVE_BRAIN=gemini-live` instead. The session that Cloud voice opens with Google then also chooses
-  the desktop actions. For each action Google gets the request, the window tree of the task's app as text and a screenshot of that window, beside your speech. The two
+  the desktop actions. When a task starts, Google gets the list of running apps. For each action it gets the request, the window tree of the task's app as text and a screenshot of that window, beside your speech. The two
   picture switches of Cloud voice do not limit these screenshots. A typed task opens the session too, without microphone
   audio. Only your own speech can start, change, stop or approve a task: the bridge refuses these calls when they come
   from a turn about the screen. The actions stop at `OPENSKYDIVE_BRAIN_CAP_USD`, and the voice has the hourly limit
-  described below. With early start on, Google gets the names of the running apps with your
-  first words, and the text and picture of the window in front only after the sentence proved to be a request. Up to 35
-  seconds of the sentence you are saying are then kept in memory.
-  When a sentence that started a task early ends, Google gets the text that your computer's recognizer heard. The audio is sent a second time only when
-  that recognizer heard nothing, or when the sentence has an amount, an account or a number of three or more digits. If
-  Google returns no transcript of a sentence with such a number, the task pauses, reads the number back and waits for your yes.
+  described below. If Google returns no transcript of a sentence that asks for something, nothing starts and
+  openSkydive asks you to say it again.
 - **Local Qwen4 with a short prompt** (experimental) is off by default, and there is no switch for it in the app: a
   bridge is started with `OPENSKYDIVE_BRAIN=qwen4-local`. It sends the request, window text and screenshots to the
   model server at `OPENSKYDIVE_API_BASE`, and only an address on this computer is accepted. Cloud voice, when it is on,

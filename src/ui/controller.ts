@@ -143,7 +143,7 @@ export class Controller {
       if (this.state.liveVoice.provider === "gpt-live" && (event.type === "voice_request" || event.type === "voice_steer")) return;
       this.apply(event);
       if (this.state.voiceAlert === alertIn(event)) this.expireVoiceAlert(this.state.voiceAlert);
-      if (event.type === "voice_request") this.spoken(event.text, event.submit, event.early);
+      if (event.type === "voice_request") this.spoken(event.text, event.submit);
       if (event.type === "voice_steer") this.spokenSteer(event.task, event.text);
       if (event.type === "voice_answer") this.spokenAnswer(event.task, event.id, event.allow);
       if (event.type === "live_voice") this.followVoice(event);
@@ -202,7 +202,7 @@ export class Controller {
   handle(intent: Intent): void {
     switch (intent.type) {
       case "open":
-        return this.open(intent.remote === true);
+        return this.open(intent.remote === true, intent.followUp);
       case "close":
         return this.apply({ type: "ui/close" });
       case "submit":
@@ -345,8 +345,7 @@ export class Controller {
     this.apply({ type: "ui/toggleMic" });
     if (this.state.micOn) return;
     if (talksThrough(this.state).source !== "dictation") {
-      // Dictation listened in the place of a cloud voice, which would start again with the next bar.
-      this.voiceDeclined = true;
+      // Dictation listened in the place of a cloud voice, which would start again after a restart.
       this.saved(this.deps.keepVoice?.on(null));
     }
     this.closingVoice = this.micTurnedOff = true;
@@ -404,8 +403,8 @@ export class Controller {
     this.waitsForGuide = on;
   }
 
-  private open(remote: boolean): void {
-    this.apply({ type: "ui/open" });
+  private open(remote: boolean, followUp?: true): void {
+    this.apply({ type: "ui/open", ...(followUp && { followUp }) });
     if (remote) return;
     this.reopened = this.closingVoice && this.state.liveVoice.on;
     void this.startVoice();
@@ -527,7 +526,7 @@ export class Controller {
    * Only the person's own words change a running task's course; another agent's request never does. `agentsMode`: the
    * mode that agent asked for; without one the task runs in the person's.
    */
-  private submit(text: string, driven: boolean, remote?: string, more: { early?: true; retry_of?: string } = {}, fromAgent = false, agentsMode?: OverlayMode, taskId = this.deps.newTaskId): void {
+  private submit(text: string, driven: boolean, remote?: string, more: { retry_of?: string } = {}, fromAgent = false, agentsMode?: OverlayMode, taskId = this.deps.newTaskId): void {
     if (!driven && remote === undefined && takesSteering(this.state)) return this.steer(text);
     const before = this.state;
     this.apply({ type: "ui/submit", task: taskId(), text, at: this.deps.clock(), fromAgent, agentsMode });
@@ -616,25 +615,25 @@ export class Controller {
   }
 
   /** A task asked for aloud: the same path as typed text, so the same mode, sharing and questions. */
-  private spoken(text: string, submit: boolean, early?: true): void {
+  private spoken(text: string, submit: boolean): void {
     const words = text.trim();
     if (this.closingVoice || !this.state.liveVoice.on || this.state.sharing.kind !== "all" || words === "") return;
-    if (guideFinished(this.state)) return this.spokenOverGuide(words, submit, early);
-    if (!isRunning(this.state.phase)) this.takeSpoken(words, submit, early);
+    if (guideFinished(this.state)) return this.spokenOverGuide(words, submit);
+    if (!isRunning(this.state.phase)) this.takeSpoken(words, submit);
   }
 
-  private takeSpoken(words: string, submit: boolean, early?: true): void {
+  private takeSpoken(words: string, submit: boolean): void {
     this.apply({ type: "ui/open" });
-    if (submit) this.submit(words, false, undefined, early ? { early } : {});
+    if (submit) this.submit(words, false);
     else this.apply({ type: "ui/draft", text: words });
   }
 
   /** The bridge is done with a guide while the person still goes through its pointers. */
-  private spokenOverGuide(words: string, submit: boolean, early?: true): void {
+  private spokenOverGuide(words: string, submit: boolean): void {
     // The queue's request: starting now would take away pointers the person has not followed yet.
     if (this.state.voiceNext?.text.trim() === words) return this.waitForGuide(true);
-    this.apply({ type: "ui/endGuide", early: early === true });
-    this.takeSpoken(words, submit, early);
+    this.apply({ type: "ui/endGuide" });
+    this.takeSpoken(words, submit);
   }
 
   /** A change said aloud while the task runs: the same path as typed words, so one at a time, kept with the task. */

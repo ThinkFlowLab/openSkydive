@@ -2,6 +2,8 @@ import { emit } from "@tauri-apps/api/event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+/** The settings as the core tells them once something was saved. */
+const SAVED = { model: { provider: "openrouter", model: "m" }, voiceSource: "gemini", voiceOn: null, voicePictures: {}, appearance: "pill", micOn: true, defaultView: "pill", privateMode: false, privateApp: null };
 const MODEL = { provider: "openrouter", model: "anthropic/claude-haiku-5.5" };
 
 /** The app's commands as the windows call them, on this platform. */
@@ -75,7 +77,7 @@ describe.each(["windows", "mac"])("on %s", (platform) => {
     await expect.poll(() => asked).toContain("open_settings");
   });
 
-  it.each(["a download ended", "the bar opened again"])("lets the microphone start the voice once all is there: %s", async (how) => {
+  it.each(["a download ended", "a key was saved", "the bar opened again"])("lets the microphone start the voice once all is there: %s", async (how) => {
     vi.stubGlobal("ResizeObserver", class { observe(): void {} });
     let ready = false;
     app(platform, asked, (command) => {
@@ -90,6 +92,7 @@ describe.each(["windows", "mac"])("on %s", (platform) => {
     await expect.poll(() => button("Microphone")?.disabled).toBe(true);
     ready = true;
     if (how === "a download ended") await emit("voice-models", null);
+    else if (how === "a key was saved") await emit("settings-changed", { ...SAVED });
     else for (let press = 0; press < 2; press++) await emit("shortcut", "toggle"); // closed and opened again
     await expect.poll(() => button("Microphone")?.disabled).toBe(false);
     expect(page()).not.toContain("is not set up yet");
@@ -138,6 +141,20 @@ describe("on linux, where Cloud voice has no audio device yet", () => {
     expect(asked).not.toContain("keep_voice_on");
     expect(asked).not.toContain("voice_on_open");
   });
+});
+
+it("the bar listens to nothing until the picked voice was read", async () => {
+  vi.stubGlobal("ResizeObserver", class { observe(): void {} });
+  const asked: string[] = [];
+  let answer: (source: string) => void = () => {};
+  app("mac", asked, (command) => (command === "voice_in_use" ? new Promise((done) => (answer = done)) : undefined));
+  await open("bar");
+  await expect.poll(() => asked).toContain("bar_listening");
+  await emit("shortcut", "toggle");
+  await new Promise((done) => setTimeout(done, 50));
+  expect([asked.includes("voice_start"), button("Microphone")?.disabled]).toEqual([false, true]);
+  answer("dictation");
+  await expect.poll(() => asked).toContain("voice_start");
 });
 
 it("a voice picked or ticked in Settings ends an earlier stop of the bar", async () => {
