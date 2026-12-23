@@ -45,6 +45,7 @@ class Turn:
     audio: bytes = b""
     texts: list[str] = field(default_factory=list)
     pictures: list[dict] = field(default_factory=list)
+    order: list[str] = field(default_factory=list)
     after: str = ""
 
     @property
@@ -175,8 +176,10 @@ class Session:
                 await self.send({"voiceActivity": {"type": "ACTIVITY_START"}})
         elif "text" in what:
             self._activity.texts.append(what["text"])
+            self._activity.order.append("text")
         elif "video" in what:
             self._activity.pictures.append(what["video"])
+            self._activity.order.append("picture")
 
     async def _ended(self, turn: Turn) -> None:
         if not turn.heard and not turn.texts:

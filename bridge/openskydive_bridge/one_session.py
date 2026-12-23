@@ -57,6 +57,8 @@ FORGET_AFTER_S = 0.3  # how often a session that worked on a task looks whether 
 IN_FLIGHT_S = 0.25  # what comes this soon after a new turn began may still be the reply to the last one
 ASK_WAIT_S = 3.0  # with nothing to say, the model may send nothing back at all: a second question then ends unanswered
 SILENT_S = 1.5  # a turn of the brain's that the model has sent nothing for by then is asked again: 95 of 100 begin in 0.9 s
+PICTURE_SEEN_S = 1.2
+PICTURE_SENT_S = 10.0
 SPEAKS_S = 0.3  # a brain's reply that has spoken this long with no call is a talk: its calls come before any speech
 
 MARK = "[DESKTOP TASK]"
@@ -156,14 +158,39 @@ def _picture(b64: str) -> dict:
     return _realtime(video={"data": b64, "mimeType": kind})
 
 
+class _Writing(asyncio.Lock):
+    def __init__(self) -> None:
+        super().__init__()
+        self.wanted = asyncio.Event()
+        self._asking = 0
+
+    async def acquire(self) -> bool:
+        self._asking += 1
+        if self.locked():
+            self.wanted.set()
+        try:
+            return await super().acquire()
+        finally:
+            self._asking -= 1
+
+    async def rest(self, seconds: float, until: asyncio.Future | None = None) -> None:
+        if not self._asking:
+            self.wanted.clear()
+        asked = asyncio.ensure_future(self.wanted.wait())
+        try:
+            await asyncio.wait({asked, *([until] if until is not None else [])}, timeout=seconds, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            asked.cancel()
+
+
 class _Link:
     """One socket: the replies it owes, in order, and which side each server message goes to."""
 
     def __init__(self, session: OneSession, ws: ClientConnection, voice_state: str | None):
         self.session, self.ws, self.voice_state = session, ws, voice_state
         self.owed: deque[_Owed] = deque()
-        self.writing = asyncio.Lock()  # an activity is written whole: nothing of another gets into it
-        self.leaving = self.worked = False
+        self.writing = _Writing()  # an activity is written whole: nothing of another gets into it
+        self.leaving = self.worked = self.showing = False
         self.rules = session.rules
         self._last: _Owed | None = None
         self._cancelled: set[str] = set()
@@ -186,6 +213,19 @@ class _Link:
         if call_id not in self._cancelled:
             await self.send({"toolResponse": {"functionResponses": [
                 {"id": call_id, "name": name, "response": {"result": result}, "scheduling": "SILENT"}]}})
+
+    async def show(self, pictures: list[str]) -> None:
+        self.showing = True
+        try:
+            await self.writing.rest(0)
+            for b64 in pictures:
+                await self.send(_picture(b64))
+            arrived = asyncio.ensure_future(await self.ws.ping())
+            arrived.add_done_callback(lambda pong: pong.cancelled() or pong.exception())
+            await self.writing.rest(PICTURE_SENT_S, arrived)
+            await self.writing.rest(PICTURE_SEEN_S)
+        finally:
+            self.showing = False
 
     def brain_asked(self) -> bool:
         return any(o.brain is not None and not o.over.is_set() for o in self.owed)
@@ -384,13 +424,13 @@ class SessionVoice(GeminiLive):
         await super().context(summary)
 
     async def _tell(self, message: dict) -> None:
-        if self.link is not None and self.link.brain_asked():
+        if self.link is not None and (self.link.showing or self.link.brain_asked()):
             self._later.append(message)  # clientContent cuts a reply under way
         else:
             await self._send(message)
 
     async def keep_alive(self) -> None:
-        if self.link is not None and not self.link.owed:
+        if self.link is not None and not self.link.owed and not self.link.showing:
             await super().keep_alive()
 
     # --- a sentence ---
@@ -642,14 +682,19 @@ class SessionBrain:
                 link.rules = self._session.rules
             link.begins()
             await link.send(_realtime(activityStart={}))
-            await link.send(_realtime(text=self._words(link)))
-            for b64 in self._pictures:
-                await link.send(_picture(b64))
+            words = self._words(link)
+            if self._pictures:
+                await link.show(self._pictures)
+                if self._session.link is not link:
+                    raise ConnectionClosed("the shared connection closed")
+            await link.send(_realtime(text=words))
             owed = _Owed(brain=self)
             self._texts, self._pictures = [], []
             link.owed.append(owed)
             self._session.works_on(link)
             await link.send(_realtime(activityEnd={}))
+            if self.link is not link:
+                owed.end_early()
             return owed
 
     def _words(self, link: _Link) -> str:
