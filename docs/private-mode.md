@@ -49,7 +49,8 @@ or a setting it starts with is changed, such as Private mode or the model. If op
 agent shares no app and refuses every step on the screen.
 
 The first change you save after the damage replaces the repaired file, which is then kept as `settings-unreadable.json`.
-There is one such copy: a later one takes its place.
+There is one such copy: a later one takes its place. openSkydive never reads it. To use it again, repair it, put it back as
+`settings.json`, then start openSkydive again.
 
 ## What Private mode does not guarantee
 

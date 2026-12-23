@@ -172,8 +172,6 @@ pub trait SettingsStore: Send + Sync {
 
 /// Where a file that could not be read is copied before a save replaces it.
 const UNREADABLE_COPY: &str = "settings-unreadable.json";
-/// Said wherever the place of the mistake is: the bar and a started agent do not take up a repaired file.
-const REPAIRED: &str = "If you repair the file, start openSkydive again.";
 
 pub struct FileStore {
     path: PathBuf,
@@ -470,7 +468,8 @@ impl FileStore {
         if known.instead.is_none() {
             return Some(format!(
                 "{unread} Your last change replaced it, and the replaced file is kept as {UNREADABLE_COPY}. \
-                 Check your choices in Settings. {REPAIRED}"
+                 Check your choices in Settings. To use the replaced file again, repair that copy, put it back as \
+                 settings.json, then start openSkydive again."
             ));
         }
         let used = match known.good {
@@ -482,7 +481,8 @@ impl FileStore {
         };
         Some(match fs::read(&self.path).and_then(|bytes| self.keep_copy(&bytes)) {
             Ok(()) => format!(
-                "{used} {unread} A copy of it is kept as {UNREADABLE_COPY}, and saving a change replaces it. {REPAIRED}"
+                "{used} {unread} A copy of it is kept as {UNREADABLE_COPY}, and saving a change replaces it. \
+                 If you repair the file, start openSkydive again."
             ),
             Err(why) => format!(
                 "{used} No change can be saved yet: openSkydive cannot read and replace settings.json ({why}). Give your \
@@ -947,15 +947,22 @@ mod tests {
     fn what_is_told_after_a_save_says_that_it_replaced_the_file() {
         for broke_at_the_start in [true, false] {
             let (_dir, store) = store();
-            written(&store);
+            let good = written(&store);
             fs::write(&store.path, "{").unwrap();
             let store = if broke_at_the_start { restarted(&store) } else { store };
             store.save(&Settings { private_mode: false, ..store.load() }).unwrap();
             let told = store.untold_problem().unwrap();
             assert!(told.contains("Your last change replaced it"), "{told}");
-            assert!(told.contains("If you repair the file, start openSkydive again."), "{told}");
+            assert!(!told.contains("If you repair the file"), "openSkydive never reads the copy: {told}");
+            assert!(told.contains("repair that copy, put it back as settings.json, then start openSkydive again"), "{told}");
             assert!(!told.contains("Private mode on") && !told.contains("goes on"), "{told}");
             assert_eq!(store.untold_problem(), None);
+            let copy = store.path.with_file_name(UNREADABLE_COPY);
+            assert_eq!(fs::read_to_string(&copy).unwrap(), "{");
+            fs::write(&copy, &good).unwrap();
+            fs::rename(&copy, &store.path).unwrap();
+            let store = restarted(&store);
+            assert_eq!((store.load(), store.untold_problem()), (guarded(), None));
         }
     }
 
