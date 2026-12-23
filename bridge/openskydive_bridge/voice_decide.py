@@ -68,17 +68,20 @@ def accounts_for(words: str, speech_s: float) -> bool:
                         + SPEECH_PER_PAUSE_S * len(_PAUSE.findall(text)))
 
 
-def recognizer_knows(words: str) -> bool:
+def recognizer_knows(words: str, kanji: bool) -> bool:
     """Whether a yes is in Chinese or English, the two languages of this computer's recognizer. An English yes that is not
-    in the list counts as another language, where the recognizer is not asked for (``heard_out``)."""
-    return _KANA_OR_HANGUL.search(words) is None and is_english_yes(words)
+    in the list counts as another language, where the recognizer is not asked for (``heard_out``). ``kanji``: the user's
+    language is Japanese, so Chinese characters are too."""
+    if _CJK.search(words) is not None and (kanji or _KANA_OR_HANGUL.search(words) is not None):
+        return False
+    return is_english_yes(words)
 
 
-def heard_out(words: str, local: str, speech_s: float) -> bool:
+def heard_out(words: str, local: str, speech_s: float, kanji: bool) -> bool:
     """Whether a transcript that comes in pieces is taken as whole: the words fill the time it was spoken for, and this
     computer's recognizer, which hears all of the sentence, wrote something down where it knows the language (``decide``
     compares what it wrote, whatever the language)."""
-    return accounts_for(words, speech_s) and (bool(local.strip()) or not recognizer_knows(words))
+    return accounts_for(words, speech_s) and (bool(local.strip()) or not recognizer_knows(words, kanji))
 
 
 # Why, for the run log: fixed codes, never words.

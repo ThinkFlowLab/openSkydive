@@ -2367,9 +2367,13 @@ class LiveVoice:
             return note
         return VOICE_CANNOT_RESUME if reason == vd.CANNOT_RESUME else NOT_CAUGHT if kind == RESUME else ""
 
+    def _writes_kanji(self) -> bool:
+        """Whether "My language" is Japanese: words in Chinese characters alone are Japanese then."""
+        return self.language is not None and self.language.name == "Japanese"
+
     def _not_heard_out(self, heard: str) -> str:
         """Says on the bar why an answer or "continue" did not count; Japanese and Korean speakers get the English."""
-        note = UNFINISHED_ZH if language_of(heard) == "Chinese" else UNFINISHED_EN
+        note = UNFINISHED_ZH if language_of(heard) == "Chinese" and not self._writes_kanji() else UNFINISHED_EN
         self._alert(note)
         return note
 
@@ -2407,7 +2411,8 @@ class LiveVoice:
                         queued=bool(self._queued), paused_at_start=turn.paused_at_start,
                         echo=self._echo(turn), overtaken=turn is not self._turn,
                         unfinished=getattr(self._backend, "transcript_in_pieces", False)
-                        and not vd.heard_out(" ".join(turn.heard) or turn.local_words, turn.local_words, turn.speech_s),
+                        and not vd.heard_out(" ".join(turn.heard) or turn.local_words, turn.local_words, turn.speech_s,
+                                             self._writes_kanji()),
                         quiet=turn.clear_frames is not None and turn.clear_frames < 2)
 
     async def _ear_said(self, turn: _Turn, event: LiveEvent) -> None:

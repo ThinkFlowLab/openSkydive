@@ -189,19 +189,24 @@ def test_the_length_of_a_plain_yes_and_of_one_with_more_after_it(words, seconds,
 
 
 def test_nothing_heard_here_is_no_second_hearing():
-    assert heard_out("Yes", "YES", 0.6)
-    assert not heard_out("Yes", " ", 0.6)
-    assert not heard_out("Yes", "YES", 1.9)
+    assert heard_out("Yes", "YES", 0.6, kanji=False)
+    assert not heard_out("Yes", " ", 0.6, kanji=False)
+    assert not heard_out("Yes", "YES", 1.9, kanji=False)
 
 
 @pytest.mark.parametrize("words", ["Yes, go ahead.", "OK", "All right, do it.", "Keep going.", "可以", "OK，可以", "Continue."])
 def test_the_recognizer_here_knows_chinese_and_english(words):
-    assert recognizer_knows(words)
+    assert recognizer_knows(words, kanji=False)
 
 
 @pytest.mark.parametrize("words", ["Sí.", "Vale.", "Sí, OK", "D’accord.", "Ja, bitte.", "はい。", "はい、OK", "네.", "네, 좋아요.", "可以です"])
 def test_it_knows_no_other_language(words):
-    assert not recognizer_knows(words)
+    assert not recognizer_knows(words, kanji=False)
+
+
+def test_with_my_language_japanese_only_english_is_left_to_the_recognizer_here():
+    assert recognizer_knows("OK", kanji=True) and recognizer_knows("Yes, go ahead.", kanji=True)
+    assert not recognizer_knows("了解", kanji=True) and not recognizer_knows("はい", kanji=True)
 
 
 OTHER_LANGUAGES = [("es", "Sí", "pero espera a mañana", 0.4), ("fr", "D'accord", "mais pas à Paul", 0.7),
@@ -239,6 +244,34 @@ async def test_the_first_words_of_a_longer_sentence_in_another_language_allow_no
     await asyncio.sleep(0.02)
     assert allowed(app) == [] and app.of("done") == []
     assert app.of("voice_alert")[-1].fields["text"] == UNFINISHED_EN  # never in Chinese to a Japanese or Korean speaker
+    await app.session.close()
+
+
+@pytest.mark.parametrize("yes", ["了解", "許可", "承認"])
+@pytest.mark.parametrize("tag, counts", [("ja", True), ("zh-CN", False), (None, False)], ids=["japanese", "chinese", "automatic"])
+async def test_a_yes_in_kanji_alone_is_japanese_when_that_is_my_language(monkeypatch, yes, tag, counts):
+    monkeypatch.setattr(live_gemini, "WORDS_SETTLE_S", 0.0)
+    app, gemini = await at_a_card("")
+    app.live.language = language(tag)
+    await speak(app, gemini, 0.6)
+    await gemini.receive(WORDS(yes))
+    await gemini.receive(calls("intent", {**CARD_YES, "evidence": yes}))
+    await gemini.receive(DONE)
+    assert allowed(app) == ([True] if counts else [])
+    assert [event.fields["text"] for event in app.of("voice_alert")] == ([] if counts else [UNFINISHED_ZH])
+    await app.session.close()
+
+
+async def test_a_japanese_speaker_is_not_told_in_chinese_why_a_yes_in_kanji_did_not_count(monkeypatch):
+    monkeypatch.setattr(live_gemini, "WORDS_SETTLE_S", 0.0)
+    app, gemini = await at_a_card("")
+    app.live.language = language("ja")
+    await speak(app, gemini, 2.0)  # more was said than these words
+    await gemini.receive(WORDS("了解"))
+    await gemini.receive(calls("intent", {**CARD_YES, "evidence": "了解"}))
+    await gemini.receive(DONE)
+    assert allowed(app) == []
+    assert [event.fields["text"] for event in app.of("voice_alert")] == [UNFINISHED_EN]
     await app.session.close()
 
 
