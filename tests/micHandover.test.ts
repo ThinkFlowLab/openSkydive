@@ -111,10 +111,20 @@ describe("Cloud voice that starts while dictation has the microphone", () => {
     vi.advanceTimersByTime(QUIET_MS - 1);
     expect(switches()).toEqual([]);
     dictation.says("do", false); // words it had no sound for
-    vi.advanceTimersByTime(QUIET_MS - 1);
+    vi.advanceTimersByTime(QUIET_MS);
+    expect(switches()).toEqual([]);
+    dictation.says("Do", true); // too short to run: it stays in the box
+    vi.advanceTimersByTime(QUIET_MS);
+    expect(switches()).toEqual(["on"]);
+  });
+
+  it("does not wait for ever for the end of a sentence that the recognizer never tells", () => {
+    dictation.hears(false);
+    dictation.says("open the", false);
+    vi.advanceTimersByTime(QUIET_WAIT_MS - 1);
     expect(switches()).toEqual([]);
     vi.advanceTimersByTime(1);
-    expect(switches()).toEqual(["on"]);
+    expect(sent).toEqual([expect.objectContaining({ on: true, voice_unheard: true })]);
   });
 
   it.each<[string, () => void]>([
@@ -125,6 +135,7 @@ describe("Cloud voice that starts while dictation has the microphone", () => {
     speaks();
     cloud(false, false);
     expect([waits(), dictation.listening, dictation.starts]).toEqual([[["on", "dictating"], true], true, 1]);
+    dictation.says("Do", true);
     quiet();
     expect(switches()).toEqual(["on", "dictating", "on"]);
   });
@@ -242,6 +253,61 @@ describe("words the person erases", () => {
     dictation.says(TAIL, true);
     dictation.says(WHOLE, true);
     expect(ran()).toEqual([WHOLE]);
+  });
+});
+
+describe("a long request begun soon after the bar opened", () => {
+  /** Word after word for `speech` ms, then `pause` ms of quiet, for each pair; the recognizer ends it after 1.5 s without words. */
+  const speaks = async (...parts: [number, number][]): Promise<void> => {
+    let words = 0;
+    for (const [speech, pause] of parts) {
+      dictation.hears(true);
+      for (let t = 0; t < speech; t += 400) {
+        dictation.says(`word ${++words}`, false);
+        await vi.advanceTimersByTimeAsync(400);
+        if (switches().at(-1) === "on") cloud(true, true); // the bridge has answered by now
+      }
+      dictation.hears(false);
+      await vi.advanceTimersByTimeAsync(pause);
+    }
+    dictation.says(WHOLE, true);
+  };
+
+  it.each<[string, [number, number][]]>([
+    ["11 s", [[11_000, 1500]]],
+    ["25 s", [[25_000, 1500]]],
+    ["pauses, 20 s in all", [[4000, 1400], [6000, 700], [5000, 1200], [2000, 1500]]],
+  ])("is dictation's to the end, and Cloud voice comes on with its task: %s", async (_, parts) => {
+    bar.handle({ type: "open" });
+    await settle();
+    dictation.hears(false);
+    await vi.advanceTimersByTimeAsync(600);
+    await speaks(...parts);
+    expect(sent.map((line) => line.type)).toEqual(["set_live_voice", "start"]);
+    expect([ran(), dictation.starts]).toEqual([[WHOLE], 1]);
+  });
+
+  it("calls back a voice that was asked for as the limit ran out before its first word", async () => {
+    bar.handle({ type: "open" });
+    await settle();
+    dictation.hears(true);
+    await vi.advanceTimersByTimeAsync(QUIET_WAIT_MS);
+    expect(switches()).toEqual(["on"]);
+    await speaks([11_000, 1500]);
+    expect([switches(), ran()]).toEqual([["on", "dictating", "on"], [WHOLE]]);
+  });
+
+  it("lets Cloud voice take over at once when it ends in the box, after the limit", async () => {
+    bar.handle({ type: "open" });
+    await settle();
+    dictation.hears(true);
+    for (const words of ["Calc", "Calcul", "Calculator"]) {
+      dictation.says(words, false);
+      await vi.advanceTimersByTimeAsync(QUIET_WAIT_MS - 1);
+    }
+    expect(switches()).toEqual([]);
+    dictation.says("Calculator", true);
+    expect(switches()).toEqual(["on"]);
   });
 });
 

@@ -69,8 +69,8 @@ export interface VoiceInfo {
 export const VOICE_UNAVAILABLE = "Voice is not available here";
 const NOT_STARTED = "Dictation did not start. Turn the mic off and on to try again. You can type instead.";
 
-/** What dictation hears now; `nothing` while it does not listen or cannot tell. */
-export type Hearing = "nothing" | "opening" | "quiet" | "sound";
+/** What dictation hears now: `words` of a sentence that has not ended, or `nothing` while it does not listen or cannot tell. */
+export type Hearing = "nothing" | "opening" | "quiet" | "sound" | "words";
 
 export interface VoiceSink {
   heard(text: string): void;
@@ -136,7 +136,7 @@ export class VoiceLink {
   }
 
   get hearing(): Hearing {
-    return this.hears;
+    return this.sentence?.open && this.sentence.text.trim() !== "" ? "words" : this.hears;
   }
 
   /** The note for a spoken task kept in the entry, or null. */

@@ -102,8 +102,8 @@ export class Controller {
   private barVoice: "connecting" | "connected" | null = null;
   /** Runs from that start until the voice connects. */
   private connectTimer: ReturnType<typeof setTimeout> | null = null;
-  /** The voice asked for, from then until the bridge says it is on; `sent` once the bridge was told. */
-  private voiceStart: { command: VoiceStart; sent: boolean } | null = null;
+  /** The voice asked for, from then until the bridge says it is on; `sent` once the bridge was told, and how. */
+  private voiceStart: { command: VoiceStart; sent: false | "quiet" | "unheard" } | null = null;
   private quietTimer: ReturnType<typeof setTimeout> | undefined;
   private waitTimer: ReturnType<typeof setTimeout> | undefined;
   private waitedLong = false;
@@ -237,7 +237,6 @@ export class Controller {
   /** Words heard so far, shown in the bar before they are run. */
   hear(text: string): void {
     this.apply({ type: "heard", task: "", text, final: false });
-    if (text.trim() !== "") this.recallVoice();
     this.awaitQuiet();
   }
 
@@ -248,11 +247,16 @@ export class Controller {
    */
   awaitQuiet(): void {
     clearTimeout(this.quietTimer);
-    const { dictationHears } = this.deps;
-    const hears = dictationHears?.();
-    if (hears === "sound") this.recallVoice();
-    if (this.voiceStart === null || this.voiceStart.sent) return;
+    const hears = this.deps.dictationHears?.();
+    // A voice asked for whatever is heard gives way to a sentence only.
+    if (hears === "words" || (hears === "sound" && this.voiceStart?.sent === "quiet")) this.recallVoice();
+    if (this.voiceStart?.sent === false) this.waitWhile(hears);
+  }
+
+  private waitWhile(hears: Hearing | undefined): void {
     if (hears === undefined) return this.sendVoiceStart(true);
+    // The end of the sentence calls again, or sends the task and the voice with it. A recognizer may never tell it.
+    if (hears === "words") return void (this.quietTimer = setTimeout(() => this.sendVoiceStart(false), QUIET_WAIT_MS));
     if (hears === "nothing" || this.waitedLong) return this.sendVoiceStart(false);
     this.waitTimer ??= setTimeout(() => this.stopWaitingForQuiet(), QUIET_WAIT_MS);
     if (hears === "quiet") this.quietTimer = setTimeout(() => this.afterQuiet(), QUIET_MS);
@@ -274,12 +278,11 @@ export class Controller {
     this.apply({ type: "ui/openingVoice", provider: opening, note: WAITS_FOR_QUIET });
   }
 
-  /** `heardQuiet`: nothing was being said. Without it the bridge waits for quiet itself, and no sound calls voice back. */
+  /** `heardQuiet`: nothing was being said. Without it the bridge waits for quiet itself, and a sound does not call voice back. */
   private sendVoiceStart(heardQuiet: boolean): void {
     if (this.voiceStart === null) return;
     const { command } = this.voiceStart;
-    if (heardQuiet) this.voiceStart.sent = true;
-    else this.forgetVoiceStart();
+    this.voiceStart.sent = heardQuiet ? "quiet" : "unheard";
     this.closingVoice = false;
     this.apply({ type: "ui/openingVoice", provider: command.voice_provider ?? "gemini" });
     this.deps.transport.send(heardQuiet ? command : { ...command, voice_unheard: true });
@@ -288,10 +291,10 @@ export class Controller {
 
   private stopWaitingForQuiet(): void {
     this.waitedLong = true;
-    this.awaitQuiet();
+    if (this.deps.dictationHears?.() !== "words") this.awaitQuiet();
   }
 
-  /** The bridge said that voice is on, it was given up, or it is to come on whatever dictation hears. */
+  /** The bridge said that voice is on, or it was given up. */
   private forgetVoiceStart(): void {
     clearTimeout(this.quietTimer);
     clearTimeout(this.waitTimer);
