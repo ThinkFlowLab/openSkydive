@@ -7,7 +7,7 @@ import socket
 from collections import deque
 from dataclasses import dataclass, field
 
-from .live_port import ANSWER, INTENT, KINDS, PAUSE, RESUME, START_TASK, STEER, STOP, LiveEvent
+from .live_port import ANSWER, INTENT, KINDS, PAUSE, RESUME, START_TASK, STEER, STOP, HeldCalls, LiveEvent
 
 MODEL = "qwen3.8-omni-flash-realtime"
 # Before a sentence, when the running task moved on: what this computer knows of its progress. The step titles are the
@@ -79,14 +79,13 @@ def price(usage, region):
 
 
 @dataclass
-class Reply:
+class Reply(HeldCalls):
     interrupted: bool = False
     item: str = ""
     response: str = ""
     continue_after: bool = False
     transcript: str | None = None
     audio_started: bool = False
-    waiting_steer: LiveEvent | None = None
     call_ids: set[str] = field(default_factory=set)
 
 
@@ -364,19 +363,19 @@ class QwenLive(TaskRules):
                 if isinstance(args, dict):
                     call = LiveEvent("call", name=event["name"], call_id=event["call_id"], args=args)
                     turn.call_ids.add(call.call_id)
-                    if turn.waiting_steer is not None:
-                        await self.tool_result(call.call_id, call.name, "ignored: one call per sentence")
+                    if turn.held is not None:
+                        turn.later.append(call)
                     elif call.name in WAITS_FOR_WORDS and turn.transcript is None and turn.item != "continuation":
                         # The tool can beat the transcript (#257; a start, 2026-12-21). Reserve just this turn's one call.
-                        turn.waiting_steer = call
+                        turn.held = call
                     else:
                         await self.emit(call)
 
     async def _finish_steer(self, turn):
-        call, turn.waiting_steer = turn.waiting_steer, None
-        # A pause or stop still goes when the reply was cut: it can only hold the task (``live_voice._model_control``).
-        if call is not None and (not turn.interrupted or call.name in (PAUSE, STOP)) and self.emit:
-            await self.emit(call)
+        for call in turn.take():
+            # A pause or stop still goes when the reply was cut: it can only hold the task (``live_voice._model_control``).
+            if (not turn.interrupted or call.name in (PAUSE, STOP)) and self.emit:
+                await self.emit(call)
 
     def interrupt_playback(self):
         """Stop an audible reply at local speech onset, even if the new words stay on the device."""
