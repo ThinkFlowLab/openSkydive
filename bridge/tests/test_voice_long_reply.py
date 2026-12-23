@@ -200,7 +200,7 @@ async def test_a_card_that_closes_ends_the_reading_of_its_question(how):
     await app.backend.says(LiveEvent("turn_done"))
     before = len(app.events)
     await closes(app, how)
-    assert any(e.type == "voice_cut" for e in app.events[before:]) and app.live._overlap.until == 0.0
+    assert any(e.type == "voice_cut" for e in app.events[before:]) and app.live._overlap.until <= clock.now
     await app.session.close()
 
 
@@ -253,4 +253,22 @@ async def test_a_card_that_closes_leaves_an_answer_to_the_user_playing():
     before = len(app.of("voice_cut"))
     await closes(app, "allow")
     assert len(app.of("voice_cut")) == before and app.live._overlap.until > clock.now
+    await app.session.close()
+
+
+@pytest.mark.parametrize("after_s, allowed", [(0.3, 0), (0.6, 1)])
+async def test_the_echo_of_a_reading_that_was_stopped_is_no_yes_to_the_next_card(after_s, allowed):
+    clock = Clock()
+    app = await reading(clock)
+    await app.backend.says(LiveEvent("said", text="要发送这条消息吗？可以的没问题就说可以"))
+    await more(app, clock, READING, packet_ms=200)
+    await app.backend.says(LiveEvent("turn_done"))
+    await closes(app, "allow")
+    await until(app, "confirm", 2)
+    await asyncio.sleep(0.02)
+    await app.backend.says(LiveEvent("turn_done"))
+    clock.now += after_s  # the speaker's last sound reaches the microphone a little later
+    await app.speak("可以的没问题")
+    await app.backend.says(ear("answer", "可以的没问题", answer="allow"), LiveEvent("turn_done"))
+    assert len(app.of("voice_answer")) == allowed
     await app.session.close()

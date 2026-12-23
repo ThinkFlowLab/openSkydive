@@ -1160,8 +1160,7 @@ class LiveVoice:
     async def _say(self, text: str, card: asyncio.Future[bool] | None) -> None:
         if self._turn is not None or self._pending or await self._would_pass_cap() or self._backend is None:
             return
-        if self._clock() < self._overlap.until:  # it is heard at once, and what was still being said is over
-            self._cut_reply()
+        self._stop_sound()  # it is heard at once, and what was still being said is over
         self._turns += 1
         # A sentence of nobody's: it is owed one reply, which is played, and it can ask for nothing (``ONE_CALL``).
         turn = _Turn(self._turns, spoken=True, called=True, handled=True, task_epoch=self._task_epoch)
@@ -1176,8 +1175,15 @@ class LiveVoice:
         """The card was answered or withdrawn: nothing more of its question is heard, or a yes to the next card would
         come while the user still listens to this one."""
         reading.silent = True
-        if self._heard_of is reading and self._clock() < self._overlap.until:
+        if self._heard_of is reading:
+            self._stop_sound()
+
+    def _stop_sound(self) -> None:
+        """Cuts what is being heard without the user having spoken: its last sound can still come back as its echo."""
+        now = self._clock()
+        if now < self._overlap.until:
             self._cut_reply()
+            self._overlap.until = now
 
     def _drop_waiting(self, kind: str = PAUSE) -> None:
         """A pause or stop said while no task runs: queued requests go, with the user told (review of bc724b2e: one
