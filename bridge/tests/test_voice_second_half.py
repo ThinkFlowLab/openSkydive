@@ -310,7 +310,8 @@ async def test_a_lost_change_that_the_next_change_took_along_leaves_no_pause():
     lost.local_words = "make it blue"
     await talk.app.live._close()  # the connection drops before the reply
     await talk.says("and larger", "change")
-    assert talk.app.session._agent.steered == ["make it blue, and larger"] and talk.app.live._owed_pause is None
+    assert talk.app.session._agent.steered == ["make it blue, and larger"]
+    assert not talk.app.session._arbiter.paused
     await talk.app.session.close()
 
 
