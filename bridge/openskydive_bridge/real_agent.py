@@ -18,8 +18,8 @@ from .code_loop import Cut, Worker, begin_run, limited, reset_when_held
 from .app_bindings import Bindings
 from .element_check import LOOK_TITLE, RECHECK_AFTER, ElementCheck, aimed, unresolved_note
 from .driver_options import background_input
-from .id_ledger import (PLANNED_BEFORE, READ_FOR_YOU, RENUMBERED_SAID, STALE_IDS, UNREAD, UNREAD_READ, IdLedger, one_app,
-                        plan_app, shows_window)
+from .id_ledger import (PLANNED_BEFORE, READ_FOR_YOU, RENUMBERED_SAID, STALE_IDS, UNREAD, UNREAD_READ, WINDOW_FOR_KEYS,
+                        IdLedger, one_app, plan_app, shows_window)
 from .model_config import (
     ANTHROPIC_CLIENT,
     DROP_OUTDATED_THINKING,
@@ -45,6 +45,7 @@ NOT_INSTALLED = "The computer-use agent is not installed"
 OPENJIUWEN_LOGS = {"output": [], "interface_output": [], "performance_output": []}
 NO_RUN = "Not run: no task is running."
 UNREADABLE = "Not run: the arguments were not one JSON object with a code string. Send the call again."
+ARGUMENTS = frozenset(("title", "code"))  # what the driver's computer_use takes; it refuses a call with any other
 CHECK_FAILED = "Not run: openSkydive could not check this step. Write it another way, or finish."
 # The argument that marks a computer_use call for the driver (patch 0009), which sends it as request metadata, never to
 # the server: "model", whose result the model gets, and "judged", the bridge's read of an element the gate judges next.
@@ -504,7 +505,8 @@ class RealAgent:
                 note = RENUMBERED_SAID if note is None else f"{note} {RENUMBERED_SAID}"
             if (not plan_step and session == self.session and isinstance(code, str) and not _FOR_THE_BRIDGE.get()
                     and getattr(outcome, "success", True) is False and UNREAD.search(_content(outcome))):
-                outcome.data["content"] += await self._read_again(code, UNREAD_READ)
+                where = f"\n{WINDOW_FOR_KEYS}" if sys.platform == "win32" else ""
+                outcome.data["content"] += where + await self._read_again(code, UNREAD_READ)
             return _with_note(outcome, note)
         from openjiuwen.core.foundation.tool.schema import ToolOutput
 
@@ -653,6 +655,14 @@ def _with_note(output: Any, note: str | None) -> Any:
     return output
 
 
+def unknown_arguments(names: list[str]) -> str:
+    """What the model is told of arguments computer_use does not have: the driver names only the wrong one, which a
+    model took for a broken tool."""
+    said = ", ".join(json.dumps(name[:40], ensure_ascii=False) for name in names[:3])
+    return (f"Not run: computer_use has no argument {said}. It takes only \"code\" (a string) and, if you like, "
+            "\"title\" (one short string). Nothing ran and the tool works: send the call again with those.")
+
+
 async def screen(arguments: object, authorize: Authorize, offers_watch: bool = False, offers_plan: bool = False,
                  element_check: ElementCheck | None = None) -> Call | str:
     """The call to run, as it was checked, or the note the model is told in its place.
@@ -666,6 +676,9 @@ async def screen(arguments: object, authorize: Authorize, offers_watch: bool = F
         call = read_call(arguments)
         if call is None:
             return UNREADABLE
+        unknown = [name for name in call.arguments if name not in ARGUMENTS and name != BASELINE]
+        if unknown:
+            return unknown_arguments(unknown)
         note = check(call.code, offers_watch, KNOWN, offers_plan)
         if note is not None:
             return note

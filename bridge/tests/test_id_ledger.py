@@ -9,7 +9,8 @@ from types import SimpleNamespace
 import pytest
 
 from openskydive_bridge import live_brain
-from openskydive_bridge.id_ledger import (PLANNED_BEFORE, READ_FOR_YOU, RENUMBERED_SAID, STALE_IDS, UNREAD_READ, IdLedger, apps_of,
+from openskydive_bridge.id_ledger import (PLANNED_BEFORE, READ_FOR_YOU, RENUMBERED_SAID, STALE_IDS, UNREAD_READ, WINDOW_FOR_KEYS,
+                                          IdLedger, apps_of,
                                           planning)
 from openskydive_bridge.real_agent import RealAgent
 
@@ -439,6 +440,15 @@ async def test_the_read_after_unread_input_is_in_the_text_the_model_gets():
     out = await toolkit.call("computer_use", {"title": "t", "code": KEY})
     text = out.data["content"]
     assert not out.success and "no delivered input context" in text and UNREAD_READ in text and "Tree: full" in text
+
+
+@pytest.mark.parametrize("platform, told", (("darwin", False), ("linux", False), ("win32", True)))
+async def test_the_read_after_unread_input_says_on_windows_that_the_keys_need_the_window(monkeypatch, platform, told):
+    monkeypatch.setattr("openskydive_bridge.real_agent.sys.platform", platform)
+    agent, toolkit, _ = await looking(LookingDriver())
+    agent.ledger.plan()
+    out = await toolkit.call("computer_use", {"title": "t", "code": KEY})
+    assert (WINDOW_FOR_KEYS in out.data["content"]) is told and UNREAD_READ in out.data["content"]
 
 
 async def test_an_input_whose_effect_is_not_none_gets_no_read():

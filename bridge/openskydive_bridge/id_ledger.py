@@ -43,6 +43,10 @@ UNREAD = re.compile(r"^ComputerUseError: [^\n]*(?:has no delivered input context
 UNREAD_READ = ("\n(openSkydive read the window for you now. The action that failed was not sent, and is not sent again. "
                "Actions before it, or in the handling of the error, may have run: check below what was done, then write "
                "the remaining steps. Only the numbers below are current.)\n\n")
+# On Windows a read without window= does not tell the driver where an app's keys go (54 of 54 first reads, 12-23).
+WINDOW_FOR_KEYS = ("Give app.press_key, app.type_text and app.paste the window number from the latest read, as "
+                   "app.press_key(\"enter\", window=1), or use the element's own method: a read without window= does not "
+                   "set where they go.")
 # To the other calls of a reply one of whose calls openSkydive began a new read after.
 PLANNED_BEFORE = ("Not run: a call before this one in your reply failed, and openSkydive read the window again after it. "
                   "Write the remaining steps from what that call returned; read the window first if it shows none.")
