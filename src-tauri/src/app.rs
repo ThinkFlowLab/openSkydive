@@ -321,7 +321,8 @@ fn line_from_page(line: String, private_mode: bool, history: &History) -> Option
         eprintln!("openSkydive: dropped a cloud voice line from the overlay's page");
         return None;
     }
-    history.begun(&line, private_mode);
+    let (line, retried) = remote::take_field(line, "retry_of");
+    history.begun(&line, private_mode, retried.as_deref());
     Some(line)
 }
 
@@ -2170,6 +2171,17 @@ mod tests {
         }
         let requests: Vec<_> = history.list(10).into_iter().map(|entry| entry.request).collect();
         assert_eq!(requests, ["t2"]);
+        let again = |task: &str, of: &str| format!(r#"{{"dir":"command","type":"start","task":"{task}","text":"x","mode":"act","retry_of":"{of}"}}"#);
+        let write = |task: &str| {
+            let entry = serde_json::json!({"atMs": 1, "request": task, "mode": "act", "outcome": "done", "summary": "ok", "steps": 1});
+            history.record(task, &serde_json::from_value(entry).unwrap()).unwrap();
+            history.list(1)[0].request.clone()
+        };
+        let sent = super::line_from_page(again("t3", "t1"), false, &history).unwrap();
+        assert!(!sent.contains("retry_of"), "the bridge does not hear of it: {sent}");
+        assert_eq!(write("t3"), "t2", "a private task tried again after Private mode is off");
+        super::line_from_page(again("t4", "t2"), false, &history).unwrap();
+        assert_eq!(write("t4"), "t4", "an ordinary one");
         let voice = r#"{"dir":"command","type":"set_live_voice","on":true}"#;
         assert_eq!(super::line_from_page(voice.into(), true, &history), None);
         assert!(super::line_from_page(voice.into(), false, &history).is_some());
