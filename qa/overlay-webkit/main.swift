@@ -264,7 +264,7 @@ return c.toDataURL('image/png');
         let answer = try? await page.callAsyncJavaScript(body, arguments: [:], in: nil, contentWorld: .page)
         return (answer as? String) ?? "null"
     }
-    let before = await ask("while (!window.setup) await new Promise(r => setTimeout(r, 20)); await setup.\(open)(); return JSON.stringify(setup.size());")
+    let before = await ask("while (!window.setup) await new Promise(r => setTimeout(r, 20)); await setup.\(open)(); return JSON.stringify({ ...setup.size(), taller: setup.size().page > innerHeight });")
     for _ in 0..<10 {
         if let turn = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -100, wheel2: 0, wheel3: 0) {
             turn.location = CGPoint(x: 260, y: 200)
@@ -273,7 +273,8 @@ return c.toDataURL('image/png');
         try? await Task.sleep(nanoseconds: 50_000_000)
     }
     let after = await ask("return JSON.stringify([setup.size(), setup.buttons()]);")
-    let ok = after.contains("\"Save and continue\"") && !after.contains("\"inside\":false")
+    // Without a page taller than its window, the wheel would prove nothing.
+    let ok = before.contains("\"taller\":true") && after.contains("\"Save and continue\"") && !after.contains("\"inside\":false")
     if !ok { failures += 1 }
     print("[\(ok ? "PASS" : "FAIL")] \(step): its buttons inside the window after the wheel (before \(before), after \(after))")
 }
