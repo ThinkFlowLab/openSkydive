@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from openskydive_bridge import code_loop
-from openskydive_bridge.code_loop import WITHHELD_TOLD
+from openskydive_bridge.code_loop import WITHHELD_TOLD, Cut, Worker, begin_run
 from openskydive_bridge.driver import Driver
 
 from .test_code_check import ThinkingAgent, _clicking, _until, leftover, tool_output  # noqa: F401 - leftover is a fixture
@@ -146,3 +146,23 @@ async def test_the_built_in_agent_s_run_does_not_click_either(leftover, monkeypa
     assert driver.calls == calls
     assert overlay.of("done")[-1].fields["summary"].endswith(WITHHELD_TOLD)
     await overlay.session.close()
+
+
+async def test_the_worker_withholds_only_in_a_run_that_must_not_click_and_says_so_once():
+    async def reset():
+        return SimpleNamespace(isError=True)
+
+    async def start():
+        return "ran"
+
+    worker = Worker(reset)
+    assert worker.told("Done.") == "Done."
+    assert await worker.running(start) == "ran"
+    await worker.clear()
+    assert await worker.running(start) == "ran"
+    begin_run(SimpleNamespace(looks_only=True), worker)
+    cut = await worker.running(start)
+    assert isinstance(cut, Cut) and not cut.started
+    assert worker.told("Done.") == f"Done.\n\n{WITHHELD_TOLD}" and worker.told("Done.") == "Done."
+    begin_run(None, worker)  # an authorize that does not say
+    assert await worker.running(start) == "ran"
