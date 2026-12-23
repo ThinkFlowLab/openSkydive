@@ -154,8 +154,9 @@ async def test_a_request_after_a_lost_one_is_asked_for_too_when_it_is_spoken_ove
     for words in ("open the calculator", "open notes", "what a nice day"):
         await app.speak(words)
     await app.backend.says(LiveEvent("turn_done", reason=REPLACED), LiveEvent("heard", text="open notes"),
-                           ear("request", "open notes"), LiveEvent("turn_done"))
-    assert app.of("voice_request") == [] and alerts(app)[-1].startswith(ALL_AGAIN_EN)
+                           ear("request", "open notes"), ear("request", "open notes"), LiveEvent("turn_done"))
+    assert app.of("voice_request") == []
+    assert alerts(app) == [f"{ALL_AGAIN_EN}: {quoted('open the calculator', 'open notes')}"]  # named once, not per call
     await app.session.close()
 
 
