@@ -24,8 +24,8 @@ _GUIDANCE = (
     "folder. Never retry, elevate privileges or choose a different destination on your own."
 )
 _PATH = re.compile(r"""(?:(?<![a-zA-Z0-9_./~])~|(?<![a-zA-Z0-9_.:/]))/(?:[^/\n"'`<>，。；！？]+/)*?[^/\n"'`<>，。；！？]+?\.txt(?![a-zA-Z0-9_/]|\.\w)""", re.I)
-_RUN = re.compile(r"""[^\n"'`<>，。；！？]+""")
-_END = re.compile(r"\.txt(?![a-zA-Z0-9_/]|\.\w)", re.I)
+_RUN = re.compile(r"""(?:(?!//)[^\n"'`<>，。；！？])+/?""")  # no path goes over a double slash
+_END = re.compile(r"(?<!/)\.txt(?![a-zA-Z0-9_/]|\.\w)", re.I)
 # 桌面/demo.txt is on the desktop, and 新建文稿/Users/kai/a.txt has a full path: either place is right.
 _FOLDERS = {"桌面": "Desktop", "文稿": "Documents", "文档": "Documents", "下载": "Downloads", "图片": "Pictures"}
 _FOLDER = re.compile(rf"(?:[^一-龥]|[到至在于入进为建])?({'|'.join(_FOLDERS)})")  # not the end of a name such as 项目文档

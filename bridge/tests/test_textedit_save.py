@@ -361,12 +361,23 @@ def test_long_pasted_quotes_and_paths_are_read_once(monkeypatch, pasted):
     assert time.process_time() - started < 4  # reading on from each mark needs over 10 s
 
 
+@pytest.mark.parametrize("pasted,end", [("/a ", " //x.txt"), ("/a ", "/.txt"), ("/usr/lib/a.so ", " https://x.org/a.txt")])
+def test_a_list_of_paths_before_an_end_that_no_path_reaches_is_read_once(monkeypatch, pasted, end):
+    from openskydive_bridge.textedit_save import TextEditSave
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    started = time.process_time()
+    TextEditSave.requested("act", 'write "x" and save ' + (pasted * 50_000)[:50_000] + end)
+    assert time.process_time() - started < 2  # reading on from each path needs over 5 s
+
+
 @pytest.mark.parametrize("words,path,shown", [
     ("“不闭合\n写入“hello”并保存到 /Users/kai/a.txt", "/Users/kai/a.txt", "hello"),
     ("写入“不闭合\n写入“hello”并保存到 /Users/kai/a.txt", "/Users/kai/a.txt", "hello"),
     ("写入“不闭合，内容为\n“hello”，保存到 /Users/kai/a.txt", "/Users/kai/a.txt", "hello"),
     ("写入“hello”，保存到 /Users/kai/a.txt。/b.txtx /c 之后“结束", "/Users/kai/a.txt", "hello"),
     ("写入“hello”，保存到 /Users/kai/a.TXT", "/Users/kai/a.TXT", "hello"),
+    ("写入“hello”，保存到 /Users/kai/a.txt //x.txt", "/Users/kai/a.txt", "hello"),
     ("写入“hello”，保存到 /Users/kai/a.txtx/b.txt", "/Users/kai/a.txtx/b.txt", "hello"),
 ])
 async def test_an_open_quote_or_a_near_path_hides_nothing(monkeypatch, words, path, shown):
