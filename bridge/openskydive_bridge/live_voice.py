@@ -794,7 +794,7 @@ class LiveVoice:
 
     def _undecided(self, last: "_Turn | None") -> bool:
         """Whether a sentence said in this task still waits to be decided: a "continue" alone does not go on then."""
-        return any(said is not None and said.task_epoch == self._task_epoch and not (said.cut_off or self._handled(said))
+        return any(said is not None and said.task_epoch == self._task_epoch and not self._handled(said)
                    for said in (*self._pending, last))
 
     def _resumes(self, turn: "_Turn | None") -> bool:
@@ -2623,7 +2623,7 @@ class LiveVoice:
     def _cut_off(self, turn: "_Turn | None") -> None:
         """An older sentence that no connection has, nor will: no reply to it can come. The user is told at once, and what
         it did not deliver holds the task."""
-        if turn is None or not self._unreachable(turn) or self._handled(turn) or self._echo(turn):
+        if turn is None or not self._unreachable(turn) or turn.handed or self._handled(turn) or self._echo(turn):
             return
         turn.cut_off = True
         if self._hands.running() and not (self._voice_can_resume() or turn.asked or turn.loss_told):
