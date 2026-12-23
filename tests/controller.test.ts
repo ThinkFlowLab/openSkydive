@@ -1226,6 +1226,58 @@ describe("the voice that starts with the bar", () => {
     online(false, false);
     await settle();
     expect(turnedOn()).toHaveLength(2);
+    online(true, true);
+    online(false, false, "limit");
+    await settle();
+    expect(turnedOn()).toHaveLength(2);
+  });
+
+  it("does not start again by itself when a voice of a later opening ends", async () => {
+    await opens();
+    online(true, true);
+    controller.handle({ type: "close" });
+    online(false, false);
+    await opens();
+    online(true, true);
+    online(false, false, "limit");
+    await settle();
+    expect(turnedOn()).toHaveLength(2);
+  });
+
+  it("gives up on a bridge that starts and never answers", async () => {
+    await opens();
+    online(false, false);
+    vi.advanceTimersByTime(VOICE_CONNECT_MS);
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false, why: "not_connected" });
+  });
+
+  it("limits a second opening after the first one's late answer", async () => {
+    await opens();
+    controller.handle({ type: "close" });
+    await opens();
+    online(true, true);
+    online(false, false);
+    online(true, false);
+    vi.advanceTimersByTime(VOICE_CONNECT_MS);
+    expect(takesDictation(last())).toBe(true);
+  });
+
+  it("asks for no voice while one is on or a task runs", async () => {
+    await opens();
+    online(true, true);
+    await opens();
+    controller.handle({ type: "submit", text: "Export it" });
+    await opens();
+    expect(asked).toBe(1);
+  });
+
+  it("leaves the microphone off after a past request was put back in the box", async () => {
+    await opens();
+    online(true, true);
+    controller.handle({ type: "reuse", text: "Export it" });
+    online(false, false, "limit");
+    controller.handle({ type: "typed", text: "" });
+    expect([last().micOn, takesDictation(last())]).toEqual([false, false]);
   });
 
   it("starts again at the next opening after the bar closed", async () => {

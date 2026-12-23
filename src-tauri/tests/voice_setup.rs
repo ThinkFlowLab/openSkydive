@@ -182,7 +182,7 @@ fn the_default_voices_key_is_ready_and_reaches_the_bridge() {
 #[test]
 fn only_gemini_with_its_key_and_the_models_starts_with_the_bar() {
     let there = || Ok(Models { missing_bytes: 0, problem: None });
-    let starts = |settings: &Settings, vault: &Vault| on_open(settings, &nothing, vault, there);
+    let starts = |settings: &Settings, vault: &Vault| on_open(|| settings.clone(), &nothing, vault, there);
     assert_eq!(starts(&Settings::default(), &PASTED), Ok(Some(VoiceSource::Gemini)));
     assert_eq!(starts(&picked(VoiceSource::Gemini), &PASTED), Ok(Some(VoiceSource::Gemini)));
     assert_eq!(starts(&picked(VoiceSource::Gemini), &EMPTY), Ok(None));
@@ -195,8 +195,18 @@ fn only_gemini_with_its_key_and_the_models_starts_with_the_bar() {
 
 #[test]
 fn gemini_does_not_start_with_the_bar_without_the_speech_models() {
-    let with = |models: Result<Models, String>| on_open(&Settings::default(), &nothing, &PASTED, || models);
+    let with = |models: Result<Models, String>| on_open(Settings::default, &nothing, &PASTED, || models);
     assert_eq!(with(Ok(Models { missing_bytes: 5, problem: None })), Ok(None));
     assert_eq!(with(Ok(Models { missing_bytes: 0, problem: Some("no package".into()) })), Ok(None));
     assert_eq!(with(Err(NO_ANSWER.into())), Err(NO_ANSWER.into()));
+}
+
+#[test]
+fn a_voice_picked_while_the_models_are_looked_for_wins() {
+    let now = Mutex::new(Settings::default());
+    let starts = on_open(|| now.lock().unwrap().clone(), &nothing, &PASTED, || {
+        *now.lock().unwrap() = picked(VoiceSource::Dictation);
+        Ok(Models { missing_bytes: 0, problem: None })
+    });
+    assert_eq!(starts, Ok(None));
 }

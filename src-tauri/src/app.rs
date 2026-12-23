@@ -960,13 +960,10 @@ async fn voice_in_use(app: AppHandle) -> VoiceSource {
 /// The cloud voice to turn on as the person opens the bar, if any. It may start the bridge's Python (`voice_models`).
 #[tauri::command]
 async fn voice_on_open(app: AppHandle) -> Result<Option<VoiceSource>, String> {
-    let settings = app.state::<Core>().store.load();
     let dir = bridge_dir(app.path().resource_dir().ok());
     tauri::async_runtime::spawn_blocking(move || {
-        let found = voice_setup::on_open(&settings, &login_env::lookup, &SystemVault, || voice_setup::models(&dir))?;
-        // Looking for the models takes a moment, in which the person may have picked another voice.
-        let now = app.state::<Core>().store.load();
-        Ok(found.filter(|voice| voice_setup::in_use(&now, &login_env::lookup, &SystemVault) == *voice))
+        let settings = || app.state::<Core>().store.load();
+        voice_setup::on_open(settings, &login_env::lookup, &SystemVault, || voice_setup::models(&dir))
     })
     .await
     .map_err(|error| error.to_string())?

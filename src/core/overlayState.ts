@@ -265,6 +265,8 @@ export type UiAction =
   | { type: "ui/toggleMic" }
   | { type: "ui/toggleVoiceSound" }
   | { type: "ui/openingVoice"; provider: VoiceProvider | null }
+  /** The voice that started with the bar was given up: it did not connect. */
+  | { type: "ui/voiceNotConnected" }
   /** Text put in the input box for the person to run: a spoken task that cloud voice did not run by itself. */
   | { type: "ui/draft"; text: string }
   /** The person changed the words in the box to these. */
@@ -539,7 +541,7 @@ function reuse(state: OverlayState, text: string): OverlayState {
   if (isRunning(state.phase)) return state;
   // The microphone is off: a sentence heard would replace the request and run.
   const box = { draft: boxed(text), typed: true };
-  return { ...toIdle(state), ...box, liveVoice: state.liveVoice, micOn: false, phase: "prompt", view: "panel", focused: true };
+  return { ...toIdle(state), ...box, liveVoice: state.liveVoice, micOn: false, micTaken: false, phase: "prompt", view: "panel", focused: true };
 }
 
 function open(state: OverlayState): OverlayState {
@@ -604,6 +606,8 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
       return { ...state, voiceSound: !state.voiceSound };
     case "ui/openingVoice":
       return { ...state, liveVoice: action.provider ? { ...LIVE_VOICE_OFF, opening: action.provider } : LIVE_VOICE_OFF, voiceNext: null };
+    case "ui/voiceNotConnected":
+      return { ...state, liveVoice: { ...LIVE_VOICE_OFF, note: VOICE_NOT_CONNECTED } };
     case "ui/setMode":
       return isRunning(state.phase) ? state : { ...state, mode: action.mode };
     case "ui/toggleDrawer":
@@ -822,7 +826,7 @@ function closeStaleConfirm(before: ConfirmRequest | null, state: OverlayState): 
 // What the app says when the agent goes away with voice on: VOICE_LOST in src-tauri/src/agent.rs, word for word.
 const VOICE_LOST = "Voice stopped with the agent. Turn Cloud voice on again.";
 /** What the bar says when the voice that started with it did not connect. */
-export const VOICE_NOT_CONNECTED = "Gemini voice could not connect, so it is off.";
+const VOICE_NOT_CONNECTED = "Gemini voice could not connect, so it is off.";
 
 /** The bridge started after voice was lost says "off" without a reason: the loss stays readable. */
 function voiceNote(before: LiveVoice, event: Extract<AgentEvent, { type: "live_voice" }>): string {
@@ -831,6 +835,8 @@ function voiceNote(before: LiveVoice, event: Extract<AgentEvent, { type: "live_v
 
 /** What voice was doing stays while it is on; the next session starts without it. */
 const keptActivity = (on: boolean, { activity }: LiveVoice): Pick<LiveVoice, "activity"> => (on && activity ? { activity } : {});
+
+const withMicTaken = (state: OverlayState): OverlayState => ({ ...state, micOn: false, micTaken: state.micTaken || state.micOn });
 
 function reduceLiveVoice(state: OverlayState, event: Extract<AgentEvent, { type: "live_voice" }>): OverlayState {
   // What the bridge says, even in Private mode: a line that says on while Private is chosen must show it is on.
@@ -843,8 +849,7 @@ function reduceLiveVoice(state: OverlayState, event: Extract<AgentEvent, { type:
     ...(provider ? { provider } : {}), ...keptActivity(on, state.liveVoice), on, listening: on && state.liveVoice.listening,
     connected: on && event.connected, spentUsd: event.spent_usd, note: voiceNote(state.liveVoice, event),
   };
-  const mic = on ? { micOn: false, micTaken: state.micTaken || state.micOn } : {};
-  return { ...state, ...mic, liveVoice, voiceNext: on ? state.voiceNext : null };
+  return { ...(on ? withMicTaken(state) : state), liveVoice, voiceNext: on ? state.voiceNext : null };
 }
 
 /** What was heard and done, as the bar shows it: the user's words, then what voice did with them. */

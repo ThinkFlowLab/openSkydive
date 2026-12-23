@@ -43,6 +43,9 @@ const readHistory = async (): Promise<HistoryItem[]> =>
 /** Cloud voice has no audio device on Linux yet (until it is checked on real hardware), nor in the browser preview. */
 const voiceSetupOn = (platform: string): VoiceSetupApi | null => (["", "linux"].includes(platform) ? null : tauriVoiceSetup);
 
+const voiceOnOpen = async (platform: string): Promise<VoiceProvider | null> =>
+  voiceSetupOn(platform) === null ? null : ((await tauriShell.invoke("voice_on_open")) as VoiceProvider | null);
+
 async function startBar(): Promise<void> {
   const tauri = inTauri();
   const settings = tauri ? await tauriShell.invoke("get_settings") as Settings : null;
@@ -109,9 +112,7 @@ async function startBar(): Promise<void> {
     newTaskId,
     openPane: (pane) => void tauriShell.invoke("open_settings", { pane }),
     declineRemote: (request) => void tauriShell.invoke("remote_declined", { request }),
-    ...(voiceSetupOn(platform) === null ? {} : {
-      voiceOnOpen: async () => (await tauriShell.invoke("voice_on_open")) as VoiceProvider | null,
-    }),
+    voiceOnOpen: () => voiceOnOpen(platform),
     preferences: { ...preferencesIn(settings, startInBackground), voiceSound: loadVoiceSound(localStorage) },
     saveVoiceSound: (on) => saveVoiceSound(localStorage, on),
   });

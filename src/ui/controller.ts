@@ -7,13 +7,12 @@ import {
   reduce,
   takesDictation,
   takesSteering,
-  VOICE_NOT_CONNECTED,
   type OverlayInput,
   type OverlayState,
   type Preferences,
   type Chosen,
 } from "../core/overlayState";
-import { OVERLAY_UI, agentMode, isVoiceEar, type AgentCommand, type VoiceOffWhy, type VoiceProvider } from "../core/protocol";
+import { OVERLAY_UI, agentMode, isVoiceEar, type AgentCommand, type AgentEvent, type VoiceOffWhy, type VoiceProvider } from "../core/protocol";
 import type { AgentTransport } from "../transport/transport";
 import type { Intent, Pane, PanelIntent } from "../core/intent";
 import { routeShortcut } from "../core/shortcutRouter";
@@ -80,11 +79,7 @@ export class Controller {
       if (event.type === "voice_request") this.spoken(event.text, event.submit, event.early);
       if (event.type === "voice_steer") this.spokenSteer(event.task, event.text);
       if (event.type === "voice_answer") this.spokenAnswer(event.task, event.id, event.allow);
-      // Turned on just before the overlay closed: it does not listen unseen either.
-      if (event.type === "live_voice" && event.on && (this.state.phase === "idle" || this.closingVoice)) {
-        this.deps.transport.send({ type: "set_live_voice", on: false, why: "overlay_closed" });
-      }
-      if (event.type === "live_voice" && this.state.liveVoice.opening === undefined) this.followVoice(event.on, event.connected);
+      if (event.type === "live_voice") this.followVoice(event);
     });
     this.ticker = setInterval(() => this.tick(), TICK_MS);
     deps.render(this.state);
@@ -200,33 +195,36 @@ export class Controller {
     this.apply({ type: "ui/open" });
     if (remote) return;
     this.reopened = this.closingVoice && this.state.liveVoice.on;
-    if (this.awaitsVoice()) void this.startVoice();
+    void this.startVoice();
   }
 
   /**
-   * What the bridge says of the voice, once it is no longer opening. A slow bridge may still answer for an earlier
-   * opening ("on", then "off") before the last one, so only the switch ends `barVoice`.
+   * What the bridge says of the voice. A slow bridge may still answer for an earlier opening ("on", then "off") before
+   * the last one, so only the switch ends `barVoice`.
    */
-  private followVoice(on: boolean, connected: boolean): void {
+  private followVoice({ on, connected }: Extract<AgentEvent, { type: "live_voice" }>): void {
+    // Turned on just before the overlay closed: it does not listen unseen either.
+    if (on && (this.state.phase === "idle" || this.closingVoice)) {
+      this.deps.transport.send({ type: "set_live_voice", on: false, why: "overlay_closed" });
+    }
+    // A cold bridge says "off" before it takes the request up: the voice is still opening then.
+    if (this.state.liveVoice.opening) return;
     if (on && !connected) return this.limitConnecting();
     this.stopConnectTimer();
-    if (on) {
-      if (this.barVoice !== null) this.barVoice = "connected";
-      return;
-    }
-    this.voiceEnded();
+    if (this.barVoice !== null) this.barVoice = on ? "connected" : "connecting";
+    if (!on) this.voiceEnded();
   }
 
   private limitConnecting(): void {
-    if (this.barVoice !== "connecting" || this.closingVoice || this.connectTimer !== null) return;
+    if (this.barVoice !== "connecting" || this.connectTimer !== null) return;
     this.connectTimer = setTimeout(() => this.giveUpVoice(), VOICE_CONNECT_MS);
   }
 
   private voiceEnded(): void {
     if (this.barVoice !== null && this.state.micTaken && this.state.phase !== "idle") this.apply({ type: "ui/toggleMic" });
-    const reopened = this.reopened;
+    const { reopened } = this;
     this.reopened = false;
-    if (reopened && this.awaitsVoice()) void this.startVoice();
+    if (reopened) void this.startVoice();
   }
 
   private stopConnectTimer(): void {
@@ -236,7 +234,7 @@ export class Controller {
 
   private giveUpVoice(): void {
     this.closeVoice("not_connected");
-    this.apply({ type: "live_voice", on: false, connected: false, spent_usd: this.state.liveVoice.spentUsd, reason: VOICE_NOT_CONNECTED });
+    this.apply({ type: "ui/voiceNotConnected" });
     this.voiceEnded();
   }
 
@@ -246,9 +244,12 @@ export class Controller {
     return !this.voiceDeclined && takesDictation(this.state) && liveVoice.opening === undefined && sharing.kind === "all" && draft === "";
   }
 
+  /** Turns on the voice that starts with the bar, if there is one and dictation still waits for the first word. */
   private async startVoice(): Promise<void> {
+    const { voiceOnOpen } = this.deps;
+    if (voiceOnOpen === undefined || !this.awaitsVoice()) return;
     try {
-      const provider = (await this.deps.voiceOnOpen?.()) ?? null;
+      const provider = await voiceOnOpen();
       if (provider === null || !this.awaitsVoice()) return;
       this.toggleLiveVoice({ type: "toggleLiveVoice", provider });
       this.barVoice = "connecting";

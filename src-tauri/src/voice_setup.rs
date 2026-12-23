@@ -51,17 +51,22 @@ pub fn in_use(settings: &Settings, shell: &dyn Fn(&str) -> Option<String>, vault
 }
 
 /// The cloud voice that starts when the person opens the bar: Gemini, with its key and the speech models there.
+/// Looking for the models takes a moment in which the person may pick another voice, so `settings` is read again after.
 pub fn on_open(
-    settings: &Settings,
+    settings: impl Fn() -> Settings,
     shell: &dyn Fn(&str) -> Option<String>,
     vault: &dyn KeyVault,
     models: impl FnOnce() -> Result<Models, String>,
 ) -> Result<Option<VoiceSource>, String> {
-    if in_use(settings, shell, vault) != VoiceSource::Gemini || credentials(settings, shell, vault).is_empty() {
+    let gemini = || {
+        let now = settings();
+        in_use(&now, shell, vault) == VoiceSource::Gemini && !credentials(&now, shell, vault).is_empty()
+    };
+    if !gemini() {
         return Ok(None);
     }
     let Models { missing_bytes, problem } = models()?;
-    Ok((missing_bytes == 0 && problem.is_none()).then_some(VoiceSource::Gemini))
+    Ok((missing_bytes == 0 && problem.is_none() && gemini()).then_some(VoiceSource::Gemini))
 }
 
 /// The variables of the voice in use for the bridge, where they were found; none in Private mode or Demo, which keep voice off.

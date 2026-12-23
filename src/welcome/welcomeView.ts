@@ -292,6 +292,9 @@ function withoutCloud(api: WelcomeApi): [title: string, about: string] {
   return ["Dictation", `${where} Free.`];
 }
 
+const speechGoes = ({ id, maker }: CloudSource): string =>
+  id === "gemini" ? "Gemini listens whenever you open the bar, and gets your speech." : `When you turn it on, your speech goes to ${maker}.`;
+
 /** How the person talks. Picking cloud voice keeps the choice and turns no microphone on here. */
 function voicePage(
   api: VoiceSetupApi,
@@ -317,8 +320,7 @@ function voicePage(
     setShown(list, cloud.box.checked);
     setText(goes, stream.box.checked
       ? "For typed tasks too, Google gets your request, window text and screenshots. It gets your speech whenever you open the bar."
-      : picked().id === "gemini" ? "Gemini listens whenever you open the bar, and gets your speech."
-      : `When you turn it on, your speech goes to ${picked().maker}.`);
+      : speechGoes(picked()));
     checklist.show(online ? picked() : null);
   }
   async function keep(): Promise<void> {
