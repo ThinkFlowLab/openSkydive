@@ -20,7 +20,7 @@ import {
   type Chosen,
   type VoicePictures,
 } from "../core/overlayState";
-import { OVERLAY_UI, agentMode, isKeptEar, isVoiceEar, parseEvent, type AgentCommand, type AgentEvent, type Mode, type OverlayMode, type KeptEar, type VoiceOffWhy, type VoiceProvider } from "../core/protocol";
+import { OVERLAY_UI, agentMode, isKeptEar, isVoiceEar, parseEvent, type AgentCommand, type AgentEvent, type Mode, type OverlayMode, type KeptEar, type VoiceEar, type VoiceOffWhy, type VoiceProvider } from "../core/protocol";
 import type { AgentTransport } from "../transport/transport";
 import type { Intent, Pane, PanelIntent } from "../core/intent";
 import { routeShortcut } from "../core/shortcutRouter";
@@ -52,8 +52,8 @@ export interface LiveTask {
 
 /** Saves cloud voice as the person leaves it. `on(null)`: turned off, so it does not start with the bar. */
 export interface VoiceKeeper {
-  on: (source: KeptEar | null) => Promise<void>;
-  pictures: (source: KeptEar, pictures: VoicePictures) => Promise<void>;
+  on: (source: VoiceEar | null) => Promise<void>;
+  pictures: (source: VoiceProvider, pictures: VoicePictures) => Promise<void>;
 }
 
 export interface ControllerDeps {
@@ -170,6 +170,11 @@ export class Controller {
       console.error("openSkydive: could not ask about the settings file", error);
     }
     if (this.unread !== null && takesCard(this.state)) this.apply({ type: "ui/settingsUnread", detail: this.unread });
+  }
+
+  /** The person picked a voice in Settings, or ticked it there to start with the bar: that ends an earlier turning off. */
+  wantVoice(): void {
+    this.voiceDeclined = false;
   }
 
   /** Shows the task that ran before this page was loaded, as far as it has come. */

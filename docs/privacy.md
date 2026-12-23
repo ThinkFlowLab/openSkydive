@@ -73,11 +73,14 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
 - **Setup on Windows and Linux** looks for every listed provider's key and shows the variable's name and where the key was
   found, never the key. **Check again** reads those variables again, and the ones Qwen and a custom server need: from your
   user and system environment variables in the Windows registry, or from your login shell on Linux. Nothing is sent.
-- **A Cloud voice key** goes to its provider only while Cloud voice is on (with Streaming, the Gemini key also goes to Google for each task). The app looks a provider's variables up in your
+- **A Cloud voice key** goes to its provider while Cloud voice is on and when you click **Test connection**, and at no other time (with Streaming, the Gemini key also goes to Google for each task). The app looks a provider's variables up in your
   environment, login shell or keychain when **Voice** or the setup window's voice page shows that provider, and when it
   starts the bridge with that voice saved. It looks up the Gemini key also when no voice is picked, at that start and as you open the bar. It hands them to the bridge after you click **Use this key** or **Save key**
   under **Voice**, or **Save and continue** in setup, and a Gemini key you gave the app also when no voice is picked, except in Private mode. Your task model's key also works for the same company's voice.
   The bridge sees every variable the app itself was started with, whatever you pick.
+- **Test connection** in **Settings → Voice** connects to the provider of the voice in use, with its key, when you click it
+  and at no other time. It sends the standing instructions Cloud voice begins with, and no sound, picture or task, and then
+  closes the connection. It does not run in Private mode.
 - **The speech models for Cloud voice** are downloaded from `github.com` (which redirects to GitHub's file servers) when
   you click **Download**, and at no other time. The request has no key and nothing about you or your tasks. The files are
   kept in `~/.cache/openskydive/voice`, with an empty `download.lock` that keeps two downloads apart.
@@ -118,7 +121,7 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
 
 | File | What it has |
 | --- | --- |
-| `settings.json` | Your choices in Settings, the mode you last picked, where you left the Cloud voice switch and the picture boxes ticked for each provider, the custom server's address and the name of the app Private mode shares, and whether setup was shown. No keys. |
+| `settings.json` | Your choices in Settings, the mode you last picked, where you left the Cloud voice switch and the picture boxes ticked for each provider, the custom server's address, the region and ID of your Qwen workspace and the name of the app Private mode shares, and whether setup was shown. No keys. |
 | `settings-unreadable.json` | Only after `settings.json` could not be read in full: a copy of that file, or of the one you put in its place by hand, with the same access rights. A later copy takes its place. openSkydive never reads or deletes it. |
 | `bar-spot.json` | Where you dragged the bar to, and the display scaling of that screen. |
 | `mascot-spot.json` | Where you dragged the mascot to, and the display scaling of that screen. |
@@ -386,7 +389,7 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
     boxes under **Voice**, above the cloud voice switch, shown when every app is shared (cleared in Private mode),
     each with a line saying what goes; they are read when cloud voice starts and cannot be
     changed while it is on. What you tick is kept for each provider in `settings.json` and used each time that
-    provider starts, until you untick it or choose Private mode. The GPT-Live-1.2 preview and Local ASR + Chat start unticked each time.
+    provider starts, until you untick it or choose Private mode. The GPT-Live-1.2 preview starts unticked each time.
   - *When:* the microphone stays on while Cloud voice is enabled, including during replies. Audio leaves
     the computer only for detected speech after local command checks. The
     connection stays open while Cloud voice is on (Gemini, Qwen, GPT Realtime and OpenRouter, above) and carries nothing between sentences.
