@@ -343,7 +343,7 @@ def words_of(tree: str) -> str:
 
 def _without_numbers(line: str) -> str:
     for element in reversed(elements_on(line)):
-        if element.certain and element.at >= 0:
+        if element.certain and element.at is not None:
             line = line[:element.at] + line[element.at:].lstrip("0123456789")
     return line
 
@@ -409,7 +409,7 @@ def _secret_fields(tree: str) -> Iterator[int]:
 
 def has_secret_field(tree: str | None) -> bool:
     """Whether the tree shows a password field anywhere."""
-    return tree is not None and any(True for _ in _secret_fields(tree))
+    return tree is not None and next(_secret_fields(tree), None) is not None
 
 
 def is_secret_field(tree: str, number: int | None) -> bool:

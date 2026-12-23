@@ -29,6 +29,7 @@ must stay free to pause or stop. Nothing here makes a step run that would otherw
 
 import re
 from collections import OrderedDict
+from collections.abc import Iterator
 from typing import Any
 
 from .gate import risky_element
@@ -117,17 +118,23 @@ def _tree_labels(tree: str) -> dict[int, _Labels]:
             headings.append((indent, (alone.group(1) or "").strip()))
             continue
         shared.update(shared_roles(line))
-        heading = _HEADING.match(line)
-        above = "" if heading else next((r for _, r in reversed(headings) if r), "")
-        for element in elements_on(line):
-            role = (heading["role"] or "") if heading else above or shared.get(element.number, "")
-            labels = found.setdefault(element.number, _Labels())
-            for words in dict.fromkeys((element.words[:MAX_LABEL], element.part[:MAX_LABEL])):
-                if role:
-                    labels.add(f"{role} {words}"[:MAX_LABEL])
-                if not (role and heading and line.startswith("Elements ")):  # else the role may be a place: "Region [top]"
-                    labels.add(words)
+        above = next((r for _, r in reversed(headings) if r), "")
+        for number, words in _labels_on(line, above, shared):
+            found.setdefault(number, _Labels()).add(words[:MAX_LABEL])
     return found
+
+
+def _labels_on(line: str, above: str, shared: dict[int, str]) -> Iterator[tuple[int, str]]:
+    """Each element on a line with its words, alone and up to the next bar, with the role a heading gives it."""
+    heading = _HEADING.match(line)
+    given = heading is not None and bool(heading["role"]) and line.startswith("Elements ")
+    for element in elements_on(line):
+        role = heading["role"] if heading else above or shared.get(element.number)
+        for words in dict.fromkeys((element.words, element.part)):
+            if role:
+                yield element.number, f"{role} {words}"
+            if not given:  # a heading may name a place instead of a role: "Region [top]"
+                yield element.number, words
 
 
 def tree_labels(tree: str) -> dict[int, list[str]]:

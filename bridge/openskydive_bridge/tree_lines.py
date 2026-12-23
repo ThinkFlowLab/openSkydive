@@ -18,6 +18,8 @@ An app's own text can hold a number after one of the separators inside a part ("
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
+from itertools import chain, islice
+from typing import NamedTuple
 
 HEADING = r"[A-Za-z][A-Za-z ]*(?: \[(?P<role>[^\]\n]*)\])?: "  # "Region: ", "Toolbar: ", "Elements [button]: "
 MAX_SHARED = 5_000  # the most numbers read from one line's set ("5–7, 9")
@@ -37,6 +39,7 @@ _INSIDE = re.compile(rf"(?: {{2,}}(?:Entry: )?| ; |; | > | = | \[|: )(?P<number>
 _TEXT_PART = re.compile(r", (?P<number>\d+) (?=\S)")  # "Text parts [static text]: 5 "a", 6 "b""
 _LISTS_TEXT = re.compile(r"[+~]?[ \t]*(?:Text parts|Empty values) \[")
 _QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"')
+_RANGE = re.compile(r"(\d+)(?:–(\d+))?")
 _ITEM = re.compile(r"[+~]?[ \t]*Item \[element (\d+)\]: (?=\S)")
 _ALIKE = re.compile(r"[+~]?[ \t]*Elements \[(.+)\]: ([\d–, ]*\d)[ \t]*")
 _SHARED_ROLE = re.compile(r"[+~]?[ \t]*Elements ([\d–, ]*\d) \[(.+)\][ \t]*")
@@ -48,18 +51,18 @@ class Element:
     words: str  # its own words, up to the next element on the line
     part: str  # everything after its number up to the next " | "
     certain: bool
-    at: int  # where the number starts on the line; -1 when the line gives it in a heading or a set
+    at: int | None  # where the number starts on the line; None when the line gives it in a heading or a set
 
 
 def elements_on(line: str) -> list[Element]:
     """Every element a line of the tree shows, in order."""
     alike = _ALIKE.fullmatch(line)
     if alike:
-        return [Element(number, alike[1], alike[1], True, -1) for number in _numbers(alike[2])]
+        return [Element(number, alike[1], alike[1], True, None) for number in _numbers(alike[2])]
     item = _ITEM.match(line)
     if item:
         rest = line[item.end():]
-        return [Element(int(item[1]), rest.split("  ")[0], rest, True, -1), *_in_parts(line, item.end(), _PART)]
+        return [Element(int(item[1]), rest.split("  ")[0], rest, True, None), *_in_parts(line, item.end(), _PART)]
     row = _ROW.match(line)
     return list(_in_parts(line, (row or _START.match(line)).end(), _CELL if row else _PART))
 
@@ -71,35 +74,43 @@ def shared_roles(line: str) -> dict[int, str]:
 
 
 def _numbers(refs: str) -> list[int]:
-    found: list[int] = []
-    for ref in refs.split(", "):
-        first, _, last = ref.partition("–")
-        if first.isdigit() and (last or first).isdigit():
-            found.extend(range(int(first), min(int(last or first), int(first) + MAX_SHARED) + 1))
-    return found[:MAX_SHARED]
+    ranges = (range(int(first), int(last or first) + 1) for first, last in _RANGE.findall(refs))
+    return list(islice(chain.from_iterable(ranges), MAX_SHARED))
+
+
+class _Start(NamedTuple):
+    """Where one element starts on the line."""
+
+    number: int
+    words: int
+    before: int  # where what separates it from the element before starts
+    certain: bool
+    nested: bool  # in brackets inside another element's words
 
 
 def _in_parts(line: str, start: int, first: re.Pattern[str]) -> Iterator[Element]:
-    masked = _QUOTED.sub(lambda quoted: "_" * len(quoted[0]), line) if '"' in line else line
-    separators = [_INSIDE, _TEXT_PART] if _LISTS_TEXT.match(line) else [_INSIDE]
+    masked = _QUOTED.sub(lambda quoted: "_" * len(quoted[0]), line)
     for part in line[start:].split(" | "):
         end = start + len(part)
-        yield from _in_part(line, masked, start, end, first, separators)
+        starts = sorted(_starts(line, masked, start, end, first))
+        for at in starts:
+            until = _closed(masked, at.words, end) if at.nested else min(
+                (later.before for later in starts if later > at and later.certain and not later.nested), default=end)
+            yield Element(int(line[at.number:at.words]), line[at.words:until].rstrip(), line[at.words:end], at.certain,
+                          at.number)
         start = end + len(" | ")
 
 
-def _in_part(line: str, masked: str, start: int, end: int, first: re.Pattern[str],
-             separators: list[re.Pattern[str]]) -> Iterator[Element]:
+def _starts(line: str, masked: str, start: int, end: int, first: re.Pattern[str]) -> Iterator[_Start]:
     lead = first.match(line, start, end)
-    starts = [(lead.start(1), lead.end(), start, masked[lead.start(1)] != "_", False)] if lead else []
-    after = lead.end() - 1 if lead else start  # the space after the number may begin the next separator
-    for separator in separators:
-        starts += [(m.start("number"), m.end(), m.start(), separator is _TEXT_PART or m["role"] is not None,
-                    line[m.start():m.start("number")] == " [") for m in separator.finditer(masked, after, end)]
-    for number_at, words_at, _, certain, nested in sorted(starts):
-        until = _closed(masked, words_at, end) if nested else min(
-            (before for at, _, before, sure, inside in starts if at > number_at and sure and not inside), default=end)
-        yield Element(int(line[number_at:words_at]), line[words_at:until].rstrip(), line[words_at:end], certain, number_at)
+    if lead:
+        yield _Start(lead.start(1), lead.end(), start, masked[lead.start(1)] != "_", False)
+        start = lead.end() - 1  # the space after the number may begin the next separator
+    for m in _INSIDE.finditer(masked, start, end):
+        yield _Start(m.start("number"), m.end(), m.start(), m["role"] is not None, m[0].startswith(" ["))
+    if _LISTS_TEXT.match(line):
+        for m in _TEXT_PART.finditer(masked, start, end):
+            yield _Start(m.start("number"), m.end(), m.start(), True, False)
 
 
 def _closed(text: str, start: int, end: int) -> int:

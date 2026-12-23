@@ -13,6 +13,7 @@ from openskydive_bridge.plan_steps import (
     is_toggle,
     read_plan,
     tree_elements,
+    words_of,
 )
 from openskydive_bridge.tree_lines import elements_on
 
@@ -133,6 +134,24 @@ def test_each_element_of_a_line_has_its_own_words():
 
 def test_a_set_of_numbers_is_read_up_to_a_bound():
     assert len(elements_on("Elements [button Delete]: 1–999999999")) == 5_000
+    assert [e.number for e in elements_on("Elements [button Delete]: 3, 7–9, 12")] == [3, 7, 8, 9, 12]
+
+
+@pytest.mark.parametrize("form", FORMS)
+def test_the_words_of_the_tree_keep_everything_but_the_numbers(form):
+    line = FORMS[form].replace("@", "button Open 10")
+    kept = words_of(line)
+    assert "button Open 10" in kept and count_shown("10", line) == 1
+    assert kept.count("Rush") == line.count("Rush")
+
+
+def test_a_checkbox_after_another_element_whose_number_ends_the_same_is_a_toggle():
+    shown = HEAD + "\t15 button Foo, Value: 1 | 5 [x] checkbox Gift\n"
+    assert is_toggle(shown, 5) and not is_toggle(shown, 15)
+
+
+def test_a_tree_without_a_password_field_has_none():
+    assert not has_secret_field(HEAD + "\t10 text field Code\n")
 
 
 async def test_a_delete_button_in_a_table_row_opens_the_question():
