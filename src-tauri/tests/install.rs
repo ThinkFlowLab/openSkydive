@@ -8,14 +8,15 @@ use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
 use openskydive_lib::install::*;
-use openskydive_lib::programs::runs_from;
+use openskydive_lib::programs::{another_in, runs_from};
 use openskydive_lib::update::Os;
 
 /// Plays the app: each step answers as told, and every state shown is kept.
 struct App {
     download: RefCell<Option<Result<&'static str, Stop>>>,
     idle: bool,
-    others: bool,
+    others: Result<bool, String>,
+    cancelled: bool,
     install: Result<(), String>,
     shown: RefCell<Vec<Install>>,
     did: RefCell<Vec<String>>,
@@ -25,7 +26,8 @@ fn app(download: Result<&'static str, Stop>) -> App {
     App {
         download: RefCell::new(Some(download)),
         idle: true,
-        others: false,
+        others: Ok(false),
+        cancelled: false,
         install: Ok(()),
         shown: RefCell::default(),
         did: RefCell::default(),
@@ -43,8 +45,14 @@ impl Host for App {
     fn close(&self) -> bool {
         self.idle
     }
-    fn others_open(&self) -> bool {
-        self.others
+    fn commit(&self) -> bool {
+        if !self.cancelled {
+            self.show(Install::Installing);
+        }
+        !self.cancelled
+    }
+    fn others_open(&self) -> Result<bool, String> {
+        self.others.clone()
     }
     fn install(&self, package: &&'static str) -> Result<(), String> {
         self.did.borrow_mut().push(format!("installed {package}"));
@@ -70,7 +78,7 @@ fn a_running_task_keeps_the_download_for_the_next_click() {
     let busy = App { idle: false, ..app(Ok("v2")) };
     let kept = run(&busy, None);
     assert_eq!(kept, Some("v2"));
-    assert_eq!(*busy.shown.borrow(), [DOWNLOADING, Install::Ready { why: TASK_RUNS }]);
+    assert_eq!(*busy.shown.borrow(), [DOWNLOADING, Install::Installing, Install::Ready { why: TASK_RUNS }]);
     assert!(busy.did.borrow().is_empty());
 
     let idle = app(Err(Stop::Failed("not asked again".into())));
@@ -81,10 +89,45 @@ fn a_running_task_keeps_the_download_for_the_next_click() {
 
 #[test]
 fn another_agent_that_uses_the_app_stops_it_and_tasks_are_taken_again() {
-    let app = App { others: true, ..app(Ok("v2")) };
+    let app = App { others: Ok(true), ..app(Ok("v2")) };
     assert_eq!(run(&app, None), Some("v2"));
     assert_eq!(app.shown.borrow().last(), Some(&Install::Ready { why: OTHERS_OPEN }));
     assert_eq!(*app.did.borrow(), ["reopened"]);
+}
+
+#[test]
+fn when_the_running_programs_cannot_be_listed_nothing_is_installed() {
+    let app = App { others: Err("no list".into()), ..app(Ok("v2")) };
+    assert_eq!(run(&app, None), None);
+    assert_eq!(app.shown.borrow().last(), Some(&Install::Failed { why: "no list".into() }));
+    assert_eq!(*app.did.borrow(), ["reopened"]);
+}
+
+#[test]
+fn a_cancel_that_comes_as_the_download_ends_still_counts() {
+    let app = App { cancelled: true, idle: false, ..app(Ok("v2")) };
+    assert_eq!(run(&app, None), None);
+    assert_eq!(*app.shown.borrow(), [DOWNLOADING, Install::Idle]);
+    assert!(app.did.borrow().is_empty());
+}
+
+#[test]
+fn a_cancel_counts_until_the_install_begins_and_not_for_the_next_click() {
+    let installer = Installer::default();
+    assert!(installer.begin());
+    installer.cancel();
+    assert!(!installer.commit());
+    installer.set(Install::Idle);
+    assert!(installer.begin());
+    assert!(installer.commit());
+    assert_eq!(installer.state(), Install::Installing);
+}
+
+#[test]
+fn progress_is_a_whole_percent_and_a_file_over_a_gigabyte_is_too_large() {
+    let shown = [(0, 200), (99, 200), (100, 200), (200, 200), (300, 200), (5, 0)].map(|(got, whole)| percent_of(got, whole));
+    assert_eq!(shown, [Some(0), Some(49), Some(50), Some(100), Some(100), None]);
+    assert_eq!([too_large(1 << 30), too_large((1 << 30) + 1)], [false, true]);
 }
 
 #[test]
@@ -152,6 +195,17 @@ fn only_one_install_runs_at_a_time() {
 }
 
 #[test]
+fn another_program_in_the_folder_is_told_from_this_one_and_from_a_folder_with_a_longer_name() {
+    let list = "    1 /sbin/launchd\n  70 /Apps/openSkydive.app/Contents/MacOS/openskydive\n 71 /Apps/openSkydive.app/x y/python3\n\n";
+    let app = Path::new("/Apps/openSkydive.app");
+    assert!(another_in(list, 70, app));
+    assert!(another_in(list, 71, app));
+    assert!(!another_in(list, 70, &app.join("Contents")));
+    assert!(another_in(list, 1, &app.join("x y/python3")));
+    assert!(!another_in(list, 1, Path::new("/Apps/openSkydive")));
+}
+
+#[test]
 #[ignore = "run by the test below, as a program of another folder"]
 fn sleeper() {
     std::thread::sleep(Duration::from_secs(30));
@@ -160,21 +214,21 @@ fn sleeper() {
 #[test]
 fn a_program_that_runs_from_the_folder_is_found_and_this_one_is_not() {
     let own = std::env::current_exe().unwrap();
-    assert!(!runs_from(&own));
+    assert_eq!(runs_from(&own), Ok(false));
     let folder = tempfile::tempdir().unwrap();
-    assert!(!runs_from(folder.path()));
+    assert_eq!(runs_from(folder.path()), Ok(false));
     // A copy of these tests, because macOS ends a copied system program at once.
     let program = folder.path().join("sleeper.exe");
     std::fs::copy(&own, &program).unwrap();
     let mut child = std::process::Command::new(&program);
     let mut child = child.args(["--exact", "sleeper", "--ignored"]).stdout(std::process::Stdio::null()).spawn().unwrap();
-    let found = (0..50).any(|_| {
+    let found = (0..30).any(|_| {
         std::thread::sleep(Duration::from_millis(100));
-        runs_from(folder.path())
+        runs_from(folder.path()).unwrap()
     });
     child.kill().unwrap();
     child.wait().unwrap();
-    assert_eq!(found, !cfg!(target_os = "linux"));
+    assert!(found);
 }
 
 // Made for these tests with `tauri signer`; the private keys were deleted. Each signs "the new app".
