@@ -19,6 +19,13 @@ static FIRST_FRAME_NS: AtomicU64 = AtomicU64::new(0);
 static CORRECTION_NS: AtomicU64 = AtomicU64::new(0);
 static CUT_MS: AtomicU64 = AtomicU64::new(0);
 static ENDED: AtomicBool = AtomicBool::new(false);
+/// The number of each packet played: in a long scripted reply every sample of a packet is its number.
+static PLAYED: Mutex<Vec<i16>> = Mutex::new(Vec::new());
+
+/// How long the scripted reply is; the change is said in its last second.
+fn reply_s() -> f64 {
+    std::env::var("OPENSKYDIVE_QA_REPLY_S").map_or(1.0, |s| s.parse().unwrap())
+}
 
 fn synthetic(
     sink: FrameSink,
@@ -50,6 +57,8 @@ fn synthetic(
         t_ns: 0,
     };
     let mut second = None;
+    let mut replied = None;
+    let change_after = ((reply_s() - 1.0) * 50.0) as usize;
     let start = Instant::now();
     let mut end = start;
     let mut epoch = 0;
@@ -80,14 +89,20 @@ fn synthetic(
             end = now;
             epoch = current;
         }
-        while let Ok((seq, samples)) = output.try_recv() {
+        // As the real player: a few packets are scheduled ahead, and the rest waits in the queue.
+        while end < now + Duration::from_millis(800) {
+            let Ok((seq, samples)) = output.try_recv() else { break };
             if seq == epoch {
                 end = end.max(now) + Duration::from_secs_f64(samples.len() as f64 / 48000.);
-                if ask.is_some_and(|at| n > at + first.len()) && second.is_none() {
-                    CORRECTION_NS.store(replay_ns(), Ordering::Release);
-                    second = Some(n);
+                PLAYED.lock().unwrap().push(i16::from_le_bytes([samples[0], samples[1]]));
+                if ask.is_some_and(|at| n > at + first.len()) {
+                    replied.get_or_insert(n);
                 }
             }
+        }
+        if second.is_none() && replied.is_some_and(|at| n >= at + change_after) {
+            CORRECTION_NS.store(replay_ns(), Ordering::Release);
+            second = Some(n);
         }
         if RUNNING.load(Ordering::Acquire) {
             ask.get_or_insert(n + 70);
@@ -209,6 +224,12 @@ fn duplex_native_replay() {
     }
     std::thread::sleep(Duration::from_millis(100));
     let cut = CUT_MS.load(Ordering::Acquire);
+    if reply_s() > 1.0 {
+        let played = PLAYED.lock().unwrap();
+        println!("reply_s={} packets_played={}", reply_s(), played.len());
+        assert!(played.iter().copied().eq((1000..).take(played.len())), "packets missing or out of order: {played:?}");
+        assert!(played.len() as f64 >= (reply_s() - 1.0) * 10.0);
+    }
     println!("held={held} cut_remaining_ms={cut} follow_up={correction} taken={taken} changed={changed}");
     assert!(
         spoken && submitted && cut > 0 && held >= 1 && correction && taken && changed && ENDED.load(Ordering::Acquire)

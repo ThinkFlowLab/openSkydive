@@ -97,7 +97,7 @@ from .speech_detect import BLOCK_BYTES, BLOCK_MS, FloorDetector, _rms
 from . import voice_decide as vd
 from .voice_numbers import (Conflict, find_conflict, find_quote_conflict, heard_once, in_digits, is_yes, needs_checking,
                             read_back)
-from .voice_overlap import Overlap, faint_audio, possible_ack
+from .voice_overlap import PLAYER_MAX_S, Overlap, faint_audio, possible_ack
 
 log = logging.getLogger(__name__)
 
@@ -1308,6 +1308,8 @@ class LiveVoice:
 
     async def _hand_over(self, turn: _Turn) -> None:
         """The sentence is no short command: the model gets it, from its first syllable."""
+        if self._overlap.checking:  # nor a hum: many words came before ``ACK_UNDER_S``
+            self._cut_reply()
         turn.local = False
         buffer, turn.buffer = turn.buffer, []
         self._mark("live_handed_over", turn=turn.n)
@@ -1827,7 +1829,7 @@ class LiveVoice:
                     watched, opened, pinged = backend, loop.time(), loop.time()
                 idle = self._turn is None and not self._pending
                 renew = getattr(backend, "renew_after_s", None)
-                if renew is not None and loop.time() - opened >= renew and idle:
+                if renew is not None and loop.time() - opened >= renew and idle and not self._playing():
                     self._mark("live_renew", after_s=round(loop.time() - opened))
                     await self._close()
                     delay = 0.0
@@ -1863,7 +1865,7 @@ class LiveVoice:
             return  # kept open while voice is on (``_keep_connected``)
         while self._backend is not None:
             left = self._idle_close_s - (self._clock() - self._last_speech)
-            if left <= 0 and self._turn is None:  # no turn open: a reply that never came timed out already
+            if left <= 0 and self._turn is None and not self._playing():  # no turn open: a reply that never came timed out already
                 self._mark("live_idle_close")
                 await self._close()
                 self._say_state()
@@ -1879,10 +1881,17 @@ class LiveVoice:
         return "\n".join(lines)
 
     # --- what the model sends ---------------------------------------------------------------------------
+    def _playing(self) -> bool:
+        """Whether a reply is still being heard: closing the connection would cut it."""
+        return self._clock() < self._overlap.until
+
     def _play_audio(self, data: bytes) -> None:
         if not self.sound:
             return
+        was_full = self._overlap.full
         data = self._overlap.playback(data[:len(data) // 2 * 2], self._clock())
+        if self._overlap.full and not was_full:
+            self._mark("live_reply_too_long", kept_s=PLAYER_MAX_S)
         for start in range(0, len(data) - 1, 9600):
             pcm = data[start:start + 9600]
             self._emit(Event("voice_audio", {"pcm": base64.b64encode(pcm).decode("ascii")}))

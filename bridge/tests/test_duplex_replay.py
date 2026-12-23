@@ -16,8 +16,8 @@ REPLAY = Path(__file__).resolve().parents[2] / "qa" / "replay"
 SPEECH = [bytes(640)] * 8 + [b"\x00\x20" * 320] * 16 + [bytes(640)] * 50  # frames of 20 ms
 
 
-def _replay(language: str, earlier: str) -> dict:
-    ran = subprocess.run([sys.executable, str(REPLAY / "duplex_stream.py"), "--fake", "--language", language, "--earlier", earlier],
+def _replay(language: str, earlier: str, *more: str) -> dict:
+    ran = subprocess.run([sys.executable, str(REPLAY / "duplex_stream.py"), "--fake", "--language", language, "--earlier", earlier, *more],
                          capture_output=True, encoding="utf-8", timeout=60)
     assert ran.returncode == 0, ran.stdout + ran.stderr
     result = json.loads(ran.stdout)
@@ -37,6 +37,12 @@ def test_a_correction_spoken_over_the_answer_to_a_question_waits_for_resume(lang
     result = _replay(language, "question")
     assert result["paused"] and 1 <= result["waited_s"] < 10
     assert result["intents"] == [["steer", True], ["pause", True]]
+
+
+def test_a_twelve_second_reply_goes_out_whole_before_a_correction_cuts_its_last_second():
+    result = _replay("en", "ack", "--reply-s", "12")
+    assert result["whole"] and result["samples"] == 12 * 24000
+    assert 0 < result["cut_ms_remaining"] < 1000
 
 
 @pytest.mark.parametrize("language", STARTS)

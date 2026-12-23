@@ -14,8 +14,18 @@ WORDS = {
 }
 
 
+PACKET_MS, SPEED = 100, 4  # of a long reply: chosen here, no provider's packets were measured
+
+
+def long_reply(seconds: float) -> list[bytes]:
+    """Its packets: every sample of one is its number, so a player can tell a missing one."""
+    return [(1000 + n).to_bytes(2, "little") * (24 * PACKET_MS) for n in range(int(seconds * 1000 / PACKET_MS))]
+
+
 class Peer:
-    def __init__(self, sentences: list[tuple[str, str]], native: bool):
+    def __init__(self, sentences: list[tuple[str, str]], native: bool, reply_s: float):
+        self.reply_s = reply_s
+        self.speaking = None
         self.events = asyncio.Queue()
         self.turn = -1 if native else 0
         self.sentences = sentences
@@ -37,12 +47,20 @@ class Peer:
             self.push("response.created", response={"id": reply})
             self.push("response.function_call_arguments.done", call_id=heard_as, name=INTENT, response_id=reply,
                       arguments=json.dumps({"kind": heard_as, "evidence": words}))
-            if self.turn == 1:  # one second of speech, still playing when the change is said
+            if self.turn == 1 and self.reply_s > 1:
+                self.speaking = asyncio.create_task(self.speak(reply))
+            elif self.turn == 1:  # one second of speech, still playing when the change is said
                 self.push("response.audio.delta", response_id=reply, delta=base64.b64encode(bytes(48000)).decode())
             else:
                 self.done()
         elif kind == "response.cancel":
             self.done()
+
+    async def speak(self, reply):
+        for pcm in long_reply(self.reply_s):
+            self.push("response.audio.delta", response_id=reply, delta=base64.b64encode(pcm).decode())
+            await asyncio.sleep(PACKET_MS / 1000 / SPEED)
+        self.done()
 
     def done(self):
         self.push("response.done", response={"id": str(self.turn), "usage": {"input_tokens": 0, "output_tokens": 0}})
@@ -56,14 +74,16 @@ class Peer:
     __anext__ = recv
 
     async def close(self):
-        pass
+        if self.speaking is not None:
+            self.speaking.cancel()
 
 
 class ScriptedQwen(QwenLive):
-    def __init__(self, language: str, earlier: str, native: bool):
+    def __init__(self, language: str, earlier: str, native: bool, reply_s: float):
         super().__init__({"DASHSCOPE_REGION": "cn-beijing"})
         self.sentences = [(kind, WORDS[language][kind]) for kind in ("request", earlier, "change")]
         self.native = native
+        self.reply_s = reply_s
 
     async def _connect(self):
-        return Peer(self.sentences, self.native)
+        return Peer(self.sentences, self.native, self.reply_s)

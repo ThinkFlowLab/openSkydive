@@ -22,6 +22,7 @@ from openskydive_bridge.live_voice import LiveVoice
 from openskydive_bridge.protocol import parse_command
 from openskydive_bridge.scope import EveryApp
 from openskydive_bridge.session import Session
+from qwen_script import ScriptedQwen, long_reply
 
 
 CHANGED = ("interrupted", "held", "taken", "changed")
@@ -76,19 +77,23 @@ async def replay(args):
     agent = Rows([])
     agent.read = []
     stats = dict(samples=0, interrupted=False, taken=False, changed=False, cuts=0)
-    playing_until = 0.0
+    playing_until = first_at = 0.0
+    spoken = []
     tasks = set()
 
     async def send(kind, **fields):
         await session.handle(parse_command(json.dumps(dict(dir="command", type=kind, **fields))))
 
     def emit(event):
-        nonlocal playing_until
+        nonlocal playing_until, first_at
         now = time.monotonic()
         if event.type == "voice_audio":
-            samples = len(base64.b64decode(event.fields["pcm"])) // 2
+            pcm = base64.b64decode(event.fields["pcm"])
+            samples = len(pcm) // 2
             playing_until = max(playing_until, now) + samples / 24000
             stats["samples"] += samples
+            first_at = first_at or now
+            spoken.append(pcm)
         elif event.type == "voice_cut":
             stats["cuts"] += 1
             if playing_until > now:
@@ -107,8 +112,7 @@ async def replay(args):
 
     def build(hands, em):
         if args.fake:
-            from qwen_script import ScriptedQwen
-            factory = lambda: ScriptedQwen(args.language, args.earlier, native=False)
+            factory = lambda: ScriptedQwen(args.language, args.earlier, native=False, reply_s=args.reply_s)
             live = LiveVoice(factory, hands, em, cap_usd_per_hour=args.cap)
         else:
             env = dict(os.environ, OPENSKYDIVE_LIVE_BACKEND=provider)
@@ -137,7 +141,8 @@ async def replay(args):
         started = time.monotonic()
         change = None
         for n in range(1600):
-            if change is None and playing_until > time.monotonic():
+            # The change is said in the last second of the reply.
+            if change is None and playing_until > time.monotonic() >= first_at + args.reply_s - 1:
                 change = n
             if change is not None and n-change < len(second):
                 pcm = second[n-change]
@@ -158,8 +163,9 @@ async def replay(args):
         await session.close()
         await asyncio.gather(*tasks)
         stats["usd"] = live._ledger.hour()
+        stats["whole"] = whole = args.reply_s == 1 or spoken == long_reply(args.reply_s)
         print(json.dumps(stats))
-    return all(stats.get(k) for k in PASSES[args.earlier])
+    return whole and all(stats.get(k) for k in PASSES[args.earlier])
 
 
 if __name__ == "__main__":
@@ -171,6 +177,7 @@ if __name__ == "__main__":
     parser.add_argument("--language", choices=["en", "zh"], default="en")
     parser.add_argument("--earlier", choices=list(PASSES), default="ack",
                         help="the first sentence: a thank you, or a question, after which the task waits for Resume")
+    parser.add_argument("--reply-s", type=float, default=1, help="with --fake: how long the interrupted reply is, sent at 4 times its speed")
     parser.add_argument("--cap", type=float, default=.05)
     args = parser.parse_args()
     if not args.fake and not (args.first and args.second):
