@@ -414,7 +414,13 @@ desktop agent still uses its own model and sharing settings.
 - **Only your voice asks.** The screen is untrusted. A tool call is taken only in the model's reply to a
   turn the local activity detector marked as you speaking; calls in replies to frames, notes or tool
   results are dropped and logged (`live_intent_dropped`). A sentence gets one call: a call after the first one's
-  tool result is the model answering itself, and is dropped. Replies are matched to sentences in order: a reply to a
+  tool result is the model answering itself, and is dropped. If a dropped call quotes a change or a request
+  of yours ("好的，改成发给李四" as an ack and a change), the task is paused and the bar asks you to say it again; a second
+  call for a pause still pauses. A yes to a step and a "continue" are carried out as the model's reply ends, because a second call may come until
+  then. A change, a request, a pause or a stop of yours in it cancels the yes, and the task is paused; a no cancels it too, and the
+  bar says that it may not have heard all of it. An ack, a question, small talk, an unclear call or the same yes again
+  changes nothing. If the reply never ends, the line drops or you say something more first, the yes does not count and
+  the bar says so. A no, a pause and a stop count at once. Replies are matched to sentences in order: a reply to a
   sentence you have since spoken over may still stop or pause, never steer, resume or start, and its late end or
   transcript never closes or joins the next sentence. A reply that has not come 8 s after the model has the whole sentence
   closes the connection, so the order cannot slip; the next sentence opens a new one. On a slow line a long sentence

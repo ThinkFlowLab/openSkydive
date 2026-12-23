@@ -9,6 +9,7 @@ from openskydive_bridge import voice_decide as vd
 
 from .test_live_voice import SLOW, App, LiveEvent, Steerable
 from .test_local_words import FakeSpotter, spoken
+from .test_voice_line_drops import LOSSES, Line, answered, dropped, pause_by_voice, say, talking_over_a_task, then_said, until
 from .test_voice_resume import CommittedBackend, ear, holder
 
 GO_ON = {"zh": ("继续", "继续"), "en": ("CONTINUE", "Continue.")}
@@ -66,14 +67,14 @@ async def test_small_talk_holds_the_task_and_blocks_nothing(paused):
 
 
 @pytest.mark.parametrize("paused", [False, True])
-@pytest.mark.parametrize("kind", ["request", "chat", "question", "ack"])
-async def test_a_lost_sentence_said_again_and_understood_is_settled(paused, kind):
+@pytest.mark.parametrize("kind, settled", [("request", True), ("chat", False), ("question", False), ("ack", False)])
+async def test_a_lost_sentence_is_settled_when_it_is_said_again_and_taken(paused, kind, settled):
     app = await app_with(paused)
     try:
         await says(app, REQUEST, REQUEST)  # the ear makes no call
         assert not await goes_on(app)
         await says(app, REQUEST, REQUEST + "。", ear(kind, REQUEST))
-        assert await goes_on(app)
+        assert await goes_on(app) is settled
     finally:
         await app.session.close()
 
@@ -94,18 +95,46 @@ async def test_what_does_not_settle_a_lost_sentence_keeps_the_task_paused(again,
         await app.session.close()
 
 
-@pytest.mark.parametrize("not_the_users", ["echo", "faint"])
-async def test_the_apps_echo_or_a_faint_sentence_settles_nothing(not_the_users, monkeypatch):
-    app = await app_with(paused=True)
+CHANGE, TALK, QUESTION, SOMEWHERE = "改成发给李四吧", "今天天气真不错啊", "现在做到哪一步了", "改一下那个地方"
+AFTER_A_LOSS = {TALK: [ear("chat", TALK)], QUESTION: [ear("question", QUESTION)], REQUEST: [],
+                SOMEWHERE: [ear("change", SOMEWHERE, needs_which=True)]}
+
+
+async def continue_is_refused(app):
+    await then_said(app, "继续", ear("resume", "继续"))
+    return app.session._arbiter.paused and not app.of("resumed")
+
+
+@LOSSES
+@pytest.mark.parametrize("then", AFTER_A_LOSS)
+@pytest.mark.parametrize("pause", [None, pause_by_voice])
+async def test_a_change_lost_with_the_line_is_not_forgotten_for_what_is_said_next(lose, then, pause):
+    app, _ = await talking_over_a_task(CHANGE, then, "继续", "继续", CHANGE, "继续")
     try:
-        await says(app, REQUEST, REQUEST)
-        app.live._spotter = FakeSpotter(REQUEST)
-        await spoken(app)
-        app.live._pending[0].faint = not_the_users == "faint"
-        with monkeypatch.context() as patch:
-            patch.setattr(app.live, "_echo", lambda turn: not_the_users == "echo")
-            await app.backend.says(LiveEvent("heard", text=REQUEST), ear("chat", REQUEST), LiveEvent("turn_done"))
-        assert not await goes_on(app)
+        await lose(app)
+        await say(app)
+        if pause is not None:
+            await pause(app)
+        Line.ready.set()
+        await answered(app, then, *AFTER_A_LOSS[then])
+        assert await continue_is_refused(app) and await continue_is_refused(app)
+        await then_said(app, CHANGE, ear("change", CHANGE))
+        await then_said(app, "继续", ear("resume", "继续"))
+        assert not app.session._arbiter.paused
+    finally:
+        await app.session.close()
+
+
+async def test_of_two_sentences_lost_in_a_row_both_are_kept():
+    app, _ = await talking_over_a_task(CHANGE, REQUEST, TALK, REQUEST, "继续")
+    try:
+        await dropped(app)
+        await say(app)
+        await until(lambda: app.live._pending)
+        await app.backend.says(LiveEvent("closed", reason="ConnectionClosedError"))
+        await then_said(app, TALK, ear("chat", TALK))
+        await then_said(app, REQUEST, ear("request", REQUEST))
+        assert await continue_is_refused(app)
     finally:
         await app.session.close()
 
