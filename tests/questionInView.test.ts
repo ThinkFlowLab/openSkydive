@@ -215,6 +215,19 @@ describe("a bar that got another room", () => {
     expect(body().scrollTop).toBe(expected);
   });
 
+  it("leaves the panel where it is once the question went away in the same moment", () => {
+    block = { top: 800, height: 120 };
+    handle(...working, { type: "ui/open" }, question);
+    pass(0);
+    body().scrollTop = 500;
+    room("448px");
+    draw(current);
+    handle({ type: "done", task: "t1", summary: "Sent", steps: 1 });
+    block = { top: 0, height: 0 }; // hidden
+    pass(0);
+    expect(body().scrollTop).toBe(500);
+  });
+
   it("leaves the panel where it is while nothing is asked", () => {
     block = { top: 800, height: 120 };
     handle(...working, { type: "ui/open" });

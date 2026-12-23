@@ -398,7 +398,9 @@ fn place_bar(app: AppHandle, width: f64, height: f64) -> Option<(f64, f64)> {
         (_, None) => bar_origin(area, w),
     };
     move_bar(&bar, &core, (x, y, w, h));
-    Some(bar_room(area))
+    let room = bar_room(area);
+    core.told_room.lock().unwrap().news(room); // the page reads it from this answer
+    Some(room)
 }
 
 fn move_bar(bar: &WebviewWindow, core: &Core, next: Placement) {

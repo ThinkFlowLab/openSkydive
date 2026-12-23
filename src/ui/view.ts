@@ -1255,7 +1255,8 @@ class Panel {
     const room = this.node.ownerDocument.documentElement.style.getPropertyValue("--bar-height");
     if (room === this.room) return;
     this.room = room;
-    if (this.broughtFor !== "") this.seeing.later(() => this.keepInView(phase === "confirm" ? this.ask : this.result));
+    const what = this.broughtFor;
+    if (what !== "") this.seeing.later(() => what === this.broughtFor && this.keepInView(phase === "confirm" ? this.ask : this.result));
   }
 
   /** After a change of room: not where a person reads on in a question longer than the panel. */

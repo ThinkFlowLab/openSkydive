@@ -367,7 +367,7 @@ body {
   box-sizing: border-box;
   width: 100%;
   min-height: 40px;
-  /* On a low screen it leaves about four lines to the task under it. */
+  /* On a low screen a long text gives up lines to the task under it. */
   max-height: min(208px, calc(var(--bar-height, 100vh) - 300px));
   padding: 8px 10px;
   resize: none;
