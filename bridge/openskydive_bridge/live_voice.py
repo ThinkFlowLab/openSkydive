@@ -228,6 +228,10 @@ ANSWERS_OFF = "approving by voice is off"
 # No clear yes or no in the user's words: nothing is answered, and the question stays open for the next sentence (or
 # its buttons). Voice never sends the user to the mouse (user's rule).
 ANSWER_AGAIN = "say yes or no: the question is still open"
+# A yes to the question on screen, after a sentence that was lost while it was open (``_lost_at``).
+LOST_AT_QUESTION_ZH = "你刚才的话没有收到，请再说一遍，或点按钮"
+LOST_AT_QUESTION_EN = "Something you said was lost. Say it again, or use the buttons"
+LOST_KEPT = 8  # the most lost sentences kept at one question: more are told, and the kept ones go on holding a yes back
 # An answer or "continue" that may have had more to it (``voice_decide.UNFINISHED``, ``LOCAL_DIFFERS``).
 UNFINISHED_ZH = "可能没听全。请再说一遍"
 UNFINISHED_EN = "I may not have heard all of that. Say it again"
@@ -296,7 +300,8 @@ _WHY = ((NOT_CAUGHT, "not_caught"), (STEER_NOT_TAKEN, "not_taken"), (QUEUED, "qu
         (NUMBERS_ZH, "numbers_conflict"), (NUMBERS_EN, "numbers_conflict"),
         (UNDELIVERED_ZH, "undelivered"), (UNDELIVERED_EN, "undelivered"),
         (TOO_QUIET_ZH, "too_quiet"), (TOO_QUIET_EN, "too_quiet"),
-        (LOST_ZH, "other_task"), (LOST_EN, "other_task"))
+        (LOST_ZH, "other_task"), (LOST_EN, "other_task"),
+        (LOST_AT_QUESTION_ZH, "after_loss"), (LOST_AT_QUESTION_EN, "after_loss"))
 
 
 def which_one(words: str) -> str:
@@ -642,6 +647,7 @@ class LiveVoice:
         self._began_words = ""  # the words of the task that began last (``held_at_start``)
         self._word_paused: _Turn | None = None  # a holding word in it paused the task, and no sentence has ended since
         self._owed_pause: _Turn | None = None  # a sentence spoken over that delivered nothing (``_handled``)
+        self._lost_at: tuple[str, list[_Turn]] = ("", [])  # the question on screen when sentences were lost, and those
         self._started_by: tuple[int, float, str, int] | None = None  # (turn, its end, the user's words, task epoch)
         self._last_end: tuple[int, float] | None = None  # the last sentence's (n, end), for the next one to join
         self._last_cut: _Turn | None = None  # the last sentence whose start may be missing: its rest is no request
@@ -1238,7 +1244,7 @@ class LiveVoice:
         if self._early_turn is not None and self._early_turn.early and self._starting():
             self._keep_said(self._early_turn, self._task_epoch - 1)
         self._retry_after = 0
-        self._owed_pause = None
+        self._owed_pause, self._lost_at = None, ("", [])
         self._started_at = None  # a task began (or ended): no request is on its way any more
         self._behind_start = False
         self._behind_guide = False
@@ -2562,9 +2568,20 @@ class LiveVoice:
             return False, "no question is open"
         if asked[0] != turn.question:
             return False, "the question changed: answer the one on the screen"
+        if note := self._held_back(turn, allow):
+            return False, note
         if self._hands.answer is None or not await self._hands.answer(asked[0], allow):
             return False, "answer it on the screen"
         return True, "allowed" if allow else "denied"
+
+    def _held_back(self, turn: _Turn, allow: bool) -> str:
+        """Why a yes to the question does not count: something said there before it was lost. "" when it does."""
+        lost = self._lost_before(turn) if allow else ""
+        if not lost:
+            return ""
+        note = f"{LOST_AT_QUESTION_ZH if _SYLLABLE.search(lost) else LOST_AT_QUESTION_EN}: \u201c{lost}\u201d"
+        self._alert(note)
+        return note
 
     def _echo(self, turn: _Turn) -> bool:
         """Begun over the app's own audio or just after it, and saying a part of what the app was just heard to say: its echo
@@ -2850,6 +2867,7 @@ class LiveVoice:
         turn.cut_off = True
         if self._hands.running() and not (self._voice_can_resume() or turn.asked or turn.loss_told):
             self._tell_cut_off(turn)
+        self._lost_at_question(turn)
         self._keep_spoken_over(turn)
 
     def _unreachable(self, turn: "_Turn") -> bool:
@@ -2862,12 +2880,47 @@ class LiveVoice:
         note = SAY_AGAIN_ZH if _SYLLABLE.search(words) or not words else SAY_AGAIN
         self._alert(f"{note}: \u201c{words}\u201d" if words else note)
 
+    def _lost_at_question(self, turn: "_Turn") -> None:
+        """A sentence with words was lost while the agent asks to allow a step: the user is told, and it may have been a
+        change to that step (``_lost_before``). One that was asked "which one?" about is not lost."""
+        asked = self._hands.question()
+        if asked is None or turn.asked or turn.faint or not turn.local_words.strip() or self._echo(turn):
+            return
+        lost = self._lost_at[1] if self._lost_at[0] == asked[0] else []
+        self._lost_at = asked[0], self._with_lost(lost, turn)
+        if not turn.loss_told:
+            self._tell_cut_off(turn)
+
+    def _with_lost(self, lost: "list[_Turn]", turn: "_Turn") -> "list[_Turn]":
+        """Every longer sentence is kept until it is settled. A word or two is kept only while there is none."""
+        longer = [t for t in lost if not self._a_word_or_two(t)]
+        if self._a_word_or_two(turn):
+            return longer or [turn]
+        return [*longer, turn] if len(longer) < LOST_KEPT else longer
+
+    def _lost_before(self, turn: "_Turn") -> str:
+        """The words lost at this question that hold back the user's yes to it, or "". A yes in the lost words themselves
+        counts, and a word or two lost ("嗯") holds back one yes only: the user is told of it then."""
+        question, lost = self._lost_at
+        if question != turn.question:
+            return ""
+        self._lost_at = question, [t for t in lost if not self._a_word_or_two(t)]
+        return next((t.local_words.strip() for t in lost if not vd.whole(turn.local_words, t.local_words)), "")
+
     def _settle_cut_off(self, turn: "_Turn") -> None:
         """A change taken after a sentence that was cut off settles it, and so do its own words said again and taken."""
-        lost = self._owed_pause
-        if lost is not None and lost.cut_off and (STEER in turn.done or (
-                START_TASK in turn.done and vd.whole(turn.local_words, lost.local_words))):
+        if self._owed_pause is not None and self._owed_pause.cut_off and self._settles(turn, self._owed_pause):
             self._owed_pause = None
+        question, kept = self._lost_at
+        self._lost_at = question, [t for t in kept if not self._settles(turn, t)]
+
+    @staticmethod
+    def _settles(turn: "_Turn", lost: "_Turn") -> bool:
+        if STEER in turn.done:
+            return True
+        asked = [i for i in turn.intents if i in TAKES_TEXT and i not in turn.done]
+        heard = turn.called and not asked and (turn.intent or {}).get("kind") != "unclear"
+        return heard and vd.whole(turn.local_words, lost.local_words)
 
     def _voice_can_resume(self) -> bool:
         """Whether the task is in a pause that a spoken "continue" can end: a spoken one, or your hands'."""
@@ -2888,6 +2941,7 @@ class LiveVoice:
         """What the user said is unknown to the ear. In your hands' pause a short sentence is no loss (``_is_lost``)."""
         if not self._hands.paused_by_hands() or self._is_lost(turn):
             self._block_continue(turn)
+        self._lost_at_question(turn)
 
     def _block_continue(self, turn: "_Turn") -> None:
         """"continue" alone does not go on until what this sentence said is said again and taken, or Resume is pressed.
