@@ -638,7 +638,7 @@ function close(state: OverlayState): OverlayState {
   if (state.phase === "idle" || (state.view === "pill" && !state.focused)) return state;
   // Words heard so far go, as in a closed prompt.
   const draft = !state.typed && state.draft === state.heard ? "" : state.draft;
-  return { ...keepChosenView(state), view: "pill", focused: false, invited: false, draft, typing: false };
+  return { ...keepChosenView(state), view: "pill", focused: false, invited: false, draft };
 }
 
 function settled(state: OverlayState): OverlayState {
@@ -934,8 +934,11 @@ function dropStaleYes(state: OverlayState): OverlayState {
 const letGoOfMic = (state: OverlayState): OverlayState =>
   state.micAtOpen || state.invited || !(state.micOn || state.micTaken) ? state : { ...state, micOn: false, micTaken: false };
 
+/** Nobody types in a box that is not on screen: opened again, the panel takes the keyboard anew. */
+const endTyping = (state: OverlayState): OverlayState => (state.typing && state.view !== "panel" ? { ...state, typing: false } : state);
+
 /** What must hold after every change of phase or view. */
-const settle = (state: OverlayState): OverlayState => closeDrawer(letGoOfPicture(letGoOfMic(dropStaleYes(state))));
+const settle = (state: OverlayState): OverlayState => closeDrawer(letGoOfPicture(letGoOfMic(dropStaleYes(endTyping(state)))));
 
 function reduceListening(state: OverlayState): OverlayState {
   if (!state.liveVoice.on || state.sharing.kind !== "all" || state.phase === "idle") return state;

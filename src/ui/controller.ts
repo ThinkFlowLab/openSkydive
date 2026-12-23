@@ -170,7 +170,7 @@ export class Controller {
       case "pause":
         return this.sendForTask((task) => ({ type: "pause", task }));
       case "resume":
-        return this.goOn(() => this.sendForTask((task) => ({ type: "resume", task })));
+        return this.resume();
       case "toggleMic":
         return this.apply({ type: "ui/toggleMic" });
       case "toggleLiveVoice":
@@ -180,7 +180,7 @@ export class Controller {
       case "setMode":
         return this.setMode(intent.mode, intent.remote === true);
       case "answer":
-        return this.goOn(() => this.answer(intent.allow));
+        return this.answer(intent.allow, "pressed");
       case "picture":
         return this.apply({ type: intent.shown ? "ui/pictureShown" : "ui/pictureFailed", id: intent.id });
       case "seen":
@@ -481,16 +481,15 @@ export class Controller {
   }
 
   private answerAloud(allow: boolean): void {
-    if (!allow || canAllow(this.state)) return this.answer(allow);
+    if (!allow || canAllow(this.state)) return this.answer(allow, "spoken");
     const before = this.state;
     this.apply({ type: "ui/unseenYes" });
     if (this.state !== before) this.expireVoiceAlert(this.state.voiceAlert);
   }
 
-  /** The person's own press, unlike a spoken one, also says that they are done typing. */
-  private goOn(press: () => void): void {
+  private resume(): void {
     this.apply({ type: "ui/goOn" });
-    press();
+    this.sendForTask((task) => ({ type: "resume", task }));
   }
 
   private stop(): void {
@@ -498,13 +497,15 @@ export class Controller {
     this.apply({ type: "ui/stop" });
   }
 
-  private answer(allow: boolean): void {
+  /** A press, unlike a spoken answer, also says that the person is done typing. */
+  private answer(allow: boolean, by: "pressed" | "spoken"): void {
     const { confirm } = this.state;
     if (confirm === null) return;
     // No allow goes out for a question whose picture is not on screen, whoever asks.
     if (allow && !canAllow(this.state)) return;
     // A new instruction is on its way: the question it may withdraw is not allowed meanwhile.
     if (allow && this.state.steering?.state === "sending") return;
+    if (by === "pressed") this.apply({ type: "ui/goOn" });
     this.sendForTask((task) => ({ type: "answer", task, id: confirm.id, allow }));
     this.apply({ type: "ui/answer", allow });
   }

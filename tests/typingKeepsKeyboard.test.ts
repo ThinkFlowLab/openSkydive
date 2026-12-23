@@ -112,6 +112,14 @@ describe("while the person types a change in the panel", () => {
     },
   );
 
+  it("keeps it when Allow is refused because the question was not seen, and the question then ends", () => {
+    say(ASKED);
+    type("not Word but");
+    controller.handle({ type: "answer", allow: true });
+    expect(answers()).toEqual([]);
+    expect(moves(() => say(GIVEN_UP))).toEqual([]);
+  });
+
   it("keeps it when a spoken yes comes before the question was seen, and when the question then ends", () => {
     say(ASKED);
     type("not Word but");
@@ -178,6 +186,35 @@ it("listens for no request in a bar closed again after the task ended", () => {
   expect(controller.current.invited).toBe(true);
   controller.handle({ type: "close" });
   expect(controller.current.invited).toBe(false);
+});
+
+describe("the panel opened again takes the keyboard, with words left in the box", () => {
+  const SPOKEN = { type: "voice_request", text: "Export this report", heard: "Export this report", submit: true };
+  const opened = (): string[] => moves(() => controller.handle({ type: "open" }));
+
+  it("after a spoken request started a task on the pill", () => {
+    controller.handle({ type: "open" });
+    type("and then");
+    say(SPOKEN);
+    expect(opened()).toEqual(["take_focus"]);
+    expect(box().value).toBe("and then");
+  });
+
+  it("after a spoken follow-up to a finished task", () => {
+    watching();
+    say({ type: "done", task: "t1", summary: "Saved it", steps: 1 });
+    type("and then");
+    say(SPOKEN);
+    expect(opened()).toEqual(["take_focus"]);
+  });
+
+  it("after the bar let the agent's clicks through", () => {
+    watching();
+    type("not Word but");
+    say({ type: "hands", task: "t1", state: "busy", agreement: "a1" });
+    say({ type: "hands", task: "t1", state: "free", agreement: "a1" });
+    expect(opened()).toEqual(["take_focus"]);
+  });
 });
 
 describe("the keyboard goes back", () => {
