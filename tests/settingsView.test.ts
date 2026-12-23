@@ -79,7 +79,15 @@ class FakeApi implements SettingsApi {
     if (this.brains instanceof Error) throw this.brains;
     return structuredClone(this.brains);
   }
-  update: UpdateStatus = { current: "0.1.0", available: null };
+  update: UpdateStatus = { current: "0.1.0", available: null, lastCheck: "done" };
+  /** What Check now finds; an Error when it could not be asked for. */
+  nextCheck: UpdateStatus | Error = { current: "0.1.0", available: null, lastCheck: "done" };
+  checks = 0;
+  async checkForUpdate() {
+    this.checks += 1;
+    if (this.nextCheck instanceof Error) throw this.nextCheck;
+    return this.nextCheck;
+  }
   opened = 0;
   openFails: string | null = null;
   async updateStatus() {
@@ -222,11 +230,12 @@ describe("updates", () => {
     await open("updates");
     expect(text()).toContain("openSkydive 0.1.0");
     expect(text()).not.toContain("Update available");
-    expect(root.querySelector("[data-part=update] button")).toBeNull();
+    expect(text()).toContain("Up to date");
+    expect(() => button("Download")).toThrow();
   });
 
   it("says a newer release is available and opens its download", async () => {
-    api.update = { current: "0.1.0", available: { version: "v0.2.0", url: "https://github.com/x.dmg" } };
+    api.update = { current: "0.1.0", available: { version: "v0.2.0", url: "https://github.com/x.dmg" }, lastCheck: "done" };
     await open("updates");
     expect(text()).toContain("Update available: v0.2.0");
     button("Download").click();
@@ -235,12 +244,71 @@ describe("updates", () => {
   });
 
   it("says when the download could not be opened", async () => {
-    api.update = { current: "0.1.0", available: { version: "v0.2.0", url: "https://github.com/x.dmg" } };
+    api.update = { current: "0.1.0", available: { version: "v0.2.0", url: "https://github.com/x.dmg" }, lastCheck: "done" };
     api.openFails = "could not open https://github.com/x.dmg";
     await open("updates");
     button("Download").click();
     await flush();
     expect(root.querySelector("[role=alert]")?.textContent).toBe("could not open https://github.com/x.dmg");
+  });
+
+  it("does not say up to date before the first check has answered", async () => {
+    api.update = { current: "0.1.0", available: null, lastCheck: "notYet" };
+    await open("updates");
+    expect(text()).not.toContain("Up to date");
+    expect(text()).toContain("Not checked yet");
+  });
+
+  it("says why the last check failed, and keeps offering the release found before", async () => {
+    api.update = { current: "0.1.0", available: { version: "v0.2.0", url: "https://github.com/x.dmg" }, lastCheck: { failed: "GitHub answered 503" } };
+    await open("updates");
+    expect(text()).toContain("Could not check: GitHub answered 503");
+    expect(text()).not.toContain("Up to date");
+    expect(button("Download")).toBeTruthy();
+  });
+
+  it("checks on a click, once at a time, and shows what it found", async () => {
+    api.nextCheck = { current: "0.1.0", available: { version: "v0.2.0", url: "https://github.com/x.dmg" }, lastCheck: "done" };
+    await open("updates");
+    button("Check now").click();
+    expect(text()).toContain("Checking…");
+    expect(text()).not.toContain("Up to date");
+    expect(button("Check now").disabled).toBe(true);
+    button("Check now").click();
+    await flush();
+    expect(api.checks).toBe(1);
+    expect(text()).toContain("Update available: v0.2.0");
+    expect(text()).not.toContain("Checking…");
+    expect(button("Check now").disabled).toBe(false);
+  });
+
+  it("shows a check that is still running when the pane is opened again, and its answer", async () => {
+    let answer: (found: UpdateStatus) => void = () => {};
+    api.checkForUpdate = () => {
+      api.checks += 1;
+      return new Promise((resolve) => (answer = resolve));
+    };
+    await open("updates");
+    button("Check now").click();
+    await view.show("history");
+    await view.show("updates");
+    expect(text()).toContain("Checking…");
+    expect(button("Check now").disabled).toBe(true);
+    answer({ current: "0.1.0", available: { version: "v0.2.0", url: "https://github.com/x.dmg" }, lastCheck: "done" });
+    await flush();
+    expect(text()).toContain("Update available: v0.2.0");
+    expect(api.checks).toBe(1);
+    button("Check now").click();
+    expect(api.checks).toBe(2);
+  });
+
+  it("says when the check could not be asked for, and can be asked again", async () => {
+    api.nextCheck = new Error("the update check is not running");
+    await open("updates");
+    button("Check now").click();
+    await flush();
+    expect(text()).toContain("Could not check: the update check is not running");
+    expect(button("Check now").disabled).toBe(false);
   });
 
   it("checks for updates until switched off", async () => {

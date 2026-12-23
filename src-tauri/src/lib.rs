@@ -15,6 +15,7 @@ pub mod key_hold;
 pub mod keys;
 pub mod language;
 pub mod layout;
+pub mod live_task;
 pub mod login_env;
 mod login_item;
 pub mod mcp_mode;

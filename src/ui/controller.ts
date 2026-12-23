@@ -17,7 +17,7 @@ import {
   type Chosen,
   type VoicePictures,
 } from "../core/overlayState";
-import { OVERLAY_UI, agentMode, isKeptEar, isVoiceEar, type AgentCommand, type AgentEvent, type OverlayMode, type KeptEar, type VoiceOffWhy, type VoiceProvider } from "../core/protocol";
+import { OVERLAY_UI, agentMode, isKeptEar, isVoiceEar, parseEvent, type AgentCommand, type AgentEvent, type Mode, type OverlayMode, type KeptEar, type VoiceOffWhy, type VoiceProvider } from "../core/protocol";
 import type { AgentTransport } from "../transport/transport";
 import type { Intent, Pane, PanelIntent } from "../core/intent";
 import { routeShortcut } from "../core/shortcutRouter";
@@ -30,6 +30,14 @@ export const NOTICE_MS = 4000;
 export const VOICE_ALERT_MS = 4000;
 /** How long a voice that started with the bar may take to connect before dictation gets the microphone back. */
 export const VOICE_CONNECT_MS = 10_000;
+
+/** The task that runs, as the core tells a page that was loaded again (src-tauri/src/live_task.rs). */
+export interface LiveTask {
+  command: { task: string; text: string; mode?: Mode; background?: boolean };
+  fromAgent: boolean;
+  elapsedMs: number;
+  events: unknown[];
+}
 
 /** Saves cloud voice as the person leaves it. `on(null)`: turned off, so it does not start with the bar. */
 export interface VoiceKeeper {
@@ -134,6 +142,17 @@ export class Controller {
       console.error("openSkydive: could not ask about the settings file", error);
     }
     if (this.unread !== null && takesCard(this.state)) this.apply({ type: "ui/settingsUnread", detail: this.unread });
+  }
+
+  /** Shows the task that ran before this page was loaded, as far as it has come. */
+  pickUp({ command, fromAgent, elapsedMs, events }: LiveTask): void {
+    const mode = command.background ? "background" : command.mode;
+    const at = this.deps.clock() - elapsedMs;
+    this.apply({ type: "ui/pickUp", task: command.task, text: command.text, at, fromAgent, ...(mode === undefined ? {} : { mode }) });
+    for (const line of events) {
+      const event = parseEvent(JSON.stringify(line));
+      if (event !== null) this.apply(event);
+    }
   }
 
   handle(intent: Intent): void {
