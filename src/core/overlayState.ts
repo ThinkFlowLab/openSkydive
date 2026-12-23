@@ -306,8 +306,9 @@ type AskAction =
 export type UiAction =
   | { type: "ui/open" }
   | { type: "ui/close" }
-  /** `follows`: the turns before it, for a follow-up that is tried again. */
-  | { type: "ui/submit"; task: string; text: string; at: number; fromAgent?: boolean; follows?: Turn[] }
+  | { type: "ui/submit"; task: string; text: string; at: number; fromAgent?: boolean }
+  /** The next request goes on after these turns: a follow-up is tried again. */
+  | { type: "ui/followTurns"; turns: Turn[] }
   /** A task that ran before this page was loaded; `mode` is absent for a follow-up, which has none of its own. */
   | { type: "ui/pickUp"; task: string; text: string; at: number; fromAgent: boolean; mode?: OverlayMode }
   /** A new instruction for the task that runs, typed while it works. */
@@ -476,8 +477,7 @@ function submit(state: OverlayState, action: Extract<UiAction, { type: "ui/submi
   const { sharing } = state;
   // After a stop the task is gone but its turns are kept: the follow-up runs as a new task, so nothing the stopped one
   // still says can reach it.
-  const before = state.task === null ? state.turns : [...state.turns, { request: adoptedRequest(state), summary: state.message }];
-  const turns = action.follows ?? before;
+  const turns = state.task === null ? state.turns : [...state.turns, { request: adoptedRequest(state), summary: state.message }];
   const fromAgent = action.fromAgent === true || state.fromAgent;
   if (sharing.kind === "unpicked") {
     const detail = "Private mode is on. Choose the app in Settings → Privacy and safety.";
@@ -676,14 +676,16 @@ function reduceKeptChoice(state: OverlayState, action: KeptChoice | AskAction): 
   }
 }
 
-type Work = Extract<UiAction, { type: "ui/submit" | "ui/pickUp" | "ui/steer" }>;
-const isWork = (action: Work | KeptChoice | AskAction): action is Work => ["ui/submit", "ui/pickUp", "ui/steer"].includes(action.type);
+type Work = Extract<UiAction, { type: "ui/submit" | "ui/followTurns" | "ui/pickUp" | "ui/steer" }>;
+const isWork = (action: Work | KeptChoice | AskAction): action is Work => ["ui/submit", "ui/followTurns", "ui/pickUp", "ui/steer"].includes(action.type);
 
 /** What gives the bar a task, or the task new words. */
 function reduceWork(state: OverlayState, action: Work): OverlayState {
   switch (action.type) {
     case "ui/submit":
       return submit(state, action);
+    case "ui/followTurns":
+      return { ...state, turns: action.turns };
     case "ui/pickUp":
       return pickUp(state, action);
     case "ui/steer":
