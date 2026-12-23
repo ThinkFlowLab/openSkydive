@@ -310,6 +310,8 @@ export type UiAction =
   | { type: "ui/open" }
   | { type: "ui/close" }
   | { type: "ui/submit"; task: string; text: string; at: number; fromAgent?: boolean; agentsMode?: OverlayMode | undefined }
+  /** The next request goes on after these turns: a follow-up is tried again. */
+  | { type: "ui/followTurns"; turns: Turn[] }
   /** A task that ran before this page was loaded; `mode` is absent for a follow-up, which has none of its own. */
   | { type: "ui/pickUp"; task: string; text: string; at: number; fromAgent: boolean; mode?: OverlayMode }
   /** A new instruction for the task that runs, typed while it works. */
@@ -481,13 +483,14 @@ function submit(state: OverlayState, action: Extract<UiAction, { type: "ui/submi
   const text = action.text.trim();
   if (!takesRequest(state.phase) || text === "") return state;
   const { sharing } = state;
-  if (sharing.kind === "unpicked") {
-    const detail = "Private mode is on. Choose the app in Settings → Privacy and safety.";
-    return { ...toIdle(state), phase: "failed", request: text, message: PICK_APP, detail, agentsMode: action.agentsMode };
-  }
   // After a stop the task is gone but its turns are kept: the follow-up runs as a new task, so nothing the stopped one
   // still says can reach it.
   const turns = state.task === null ? state.turns : [...state.turns, { request: adoptedRequest(state), summary: state.message }];
+  const fromAgent = action.fromAgent === true || (state.fromAgent && turns.length > 0);
+  if (sharing.kind === "unpicked") {
+    const detail = "Private mode is on. Choose the app in Settings → Privacy and safety.";
+    return { ...toIdle(state), phase: "failed", request: text, message: PICK_APP, detail, turns, fromAgent, agentsMode: action.agentsMode };
+  }
   return {
     ...toIdle(state),
     // The microphone session survives a typed task and follow-ups. Its first frame is reported only once.
@@ -497,7 +500,7 @@ function submit(state: OverlayState, action: Extract<UiAction, { type: "ui/submi
     task: state.task ?? action.task,
     request: text,
     followUp: turns.length > 0,
-    fromAgent: action.fromAgent === true || state.fromAgent,
+    fromAgent,
     agentsMode: action.agentsMode,
     turns,
     startedAt: action.at,
@@ -683,14 +686,16 @@ function reduceKeptChoice(state: OverlayState, action: KeptChoice | AskAction): 
   }
 }
 
-type Work = Extract<UiAction, { type: "ui/submit" | "ui/pickUp" | "ui/steer" }>;
-const isWork = (action: Work | KeptChoice | AskAction): action is Work => ["ui/submit", "ui/pickUp", "ui/steer"].includes(action.type);
+type Work = Extract<UiAction, { type: "ui/submit" | "ui/followTurns" | "ui/pickUp" | "ui/steer" }>;
+const isWork = (action: Work | KeptChoice | AskAction): action is Work => ["ui/submit", "ui/followTurns", "ui/pickUp", "ui/steer"].includes(action.type);
 
 /** What gives the bar a task, or the task new words. */
 function reduceWork(state: OverlayState, action: Work): OverlayState {
   switch (action.type) {
     case "ui/submit":
       return submit(state, action);
+    case "ui/followTurns":
+      return { ...state, turns: action.turns };
     case "ui/pickUp":
       return pickUp(state, action);
     case "ui/steer":
