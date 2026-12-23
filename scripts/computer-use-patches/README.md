@@ -43,6 +43,9 @@ Each patch's note says what it does in full. In short:
   bridge turns it on where the driver has it and marks the calls whose reads count.
 - `0016-read-many-unread-nodes-in-one-request.patch`: finding a control by name on a large page fills in the nodes it
   has not read with a few requests, not hundreds. The search still reads every node before it accepts one match.
+- `0023-compare-the-name-again-when-a-search-ends.patch`: when a control was renamed while it was
+  looked up by name, the search runs again within its own `timeout_ms` and then fails with `stale_target`, instead of
+  returning the renamed control to be clicked.
 
 ## Adding a patch
 
