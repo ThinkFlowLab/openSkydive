@@ -5,7 +5,7 @@ import type { Platform } from "../core/shortcuts";
 import { el, setShown, setText } from "../ui/dom";
 import { CLOUD_SOURCES } from "../ui/voiceChecklist";
 import type { BrainId, BrainStatus, Settings, SettingsApi, TaskModel } from "./api";
-import { inUseLine, taskModelInUse } from "./inUse";
+import { inUseNote, taskModelInUse } from "./inUse";
 
 export interface TaskModesDeps {
   api: Pick<SettingsApi, "brainStatus" | "storeKey" | "platform" | "voiceInUse">;
@@ -118,6 +118,7 @@ function geminiKeyField(store: (key: string) => Promise<void>): HTMLElement {
  */
 export async function createTaskModes({ api, dictates, settings, pick }: TaskModesDeps): Promise<TaskModes> {
   const platform = api.platform();
+  const inUse = inUseNote(() => api.voiceInUse(), dictates);
   const unchecked = el("p", { class: "alert", role: "alert" });
   let brains: Brains = { "qwen-omni": NOT_CHECKED, "gemini-live": NOT_CHECKED };
 
@@ -149,18 +150,9 @@ export async function createTaskModes({ api, dictates, settings, pick }: TaskMod
     setText(hint, brainHint(id, brains[id], now, platform));
   };
 
-  const inUse = el("p", { class: "hint", "data-part": "in-use" });
-  let drawn = 0;
-  const drawInUse = async (now: Settings): Promise<void> => {
-    const turn = ++drawn;
-    setText(inUse, inUseLine(now, null, dictates));
-    const voice = await api.voiceInUse().catch(() => null);
-    if (turn === drawn) setText(inUse, inUseLine(now, voice, dictates));
-  };
-
   const sync = (): void => {
     const now = settings();
-    void drawInUse(now);
+    inUse.draw(now);
     const running = taskModelInUse(now);
     for (const { value, input } of [configured, streaming, qwen]) input.checked = value === running;
     setText(configured.name, configuredName(now.model));
@@ -183,5 +175,5 @@ export async function createTaskModes({ api, dictates, settings, pick }: TaskMod
 
   await refresh();
   const group = el("div", { role: "radiogroup", "aria-label": "How tasks run" }, [configured.node, streaming.node, other]);
-  return { node: el("section", {}, [el("h3", {}, ["How tasks run"]), inUse, group, unchecked, saved, note]), sync, refresh };
+  return { node: el("section", {}, [el("h3", {}, ["How tasks run"]), inUse.node, group, unchecked, saved, note]), sync, refresh };
 }

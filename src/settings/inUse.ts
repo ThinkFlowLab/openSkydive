@@ -1,5 +1,6 @@
 // What runs the tasks and hears the person now, in words. Settings and setup both say it from here.
 import { formatModelRef, isDemoModel } from "../core/modelRef";
+import { el, setText } from "../ui/dom";
 import { CLOUD_SOURCES, type VoiceSource } from "../ui/voiceChecklist";
 import type { BrainId, Settings, TaskModel } from "./api";
 
@@ -24,7 +25,20 @@ function voiceSet(source: VoiceSource, privateMode: boolean, dictates: boolean):
 }
 
 /** Both in one line; `voice` is null where it is not known. Demo runs no model and has no cloud voice: empty. */
-export function inUseLine(settings: TaskChoice, voice: VoiceSource | null, dictates: boolean): string {
+function inUseLine(settings: TaskChoice, voice: VoiceSource | null, dictates: boolean): string {
   if (isDemoModel(settings.model)) return "";
   return tasksInUse(settings) + (voice === null ? "" : voiceSet(voice, settings.privateMode, dictates));
+}
+
+/** The line on a page. `draw` asks which voice is set, and shows only what the last draw was answered. */
+export function inUseNote(voiceInUse: () => Promise<VoiceSource | null>, dictates: boolean): { node: HTMLElement; draw: (now: TaskChoice) => void } {
+  const node = el("p", { class: "hint", "data-part": "in-use" });
+  let latest = {};
+  const show = (now: TaskChoice, voice: VoiceSource | null): void => setText(node, inUseLine(now, voice, dictates));
+  const draw = (now: TaskChoice): void => {
+    const turn = (latest = {});
+    show(now, null);
+    void voiceInUse().then((voice) => turn === latest && show(now, voice), () => {}); // Unread, no voice is named.
+  };
+  return { node, draw };
 }

@@ -5,7 +5,7 @@
 // the permission is turned on in System Settings.
 import { DEMO_MODEL, isDemoModel } from "../core/modelRef";
 import { keysLabel, type Platform } from "../core/shortcuts";
-import { inUseLine, type TaskChoice } from "../settings/inUse";
+import { inUseNote, type TaskChoice } from "../settings/inUse";
 import { createModelPicker, isReady, whileLocked, type ModelChoice, type ModelPickerApi } from "../settings/modelPicker";
 import { el, setShown, setText } from "../ui/dom";
 import { ProviderList } from "./providerList";
@@ -227,13 +227,13 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
     if (!mac) return howItWorks(api, shortcut, missing, [button("Start", "primary", () => api.close()), ...back()]);
     const how = el("p", {}, [`Press `, el("kbd", {}, [shortcut]), `, then say or type what to do. Press Esc twice to stop it.`]);
     if (missing.length === 0) {
-      return [el("h1", {}, ["You're set"]), how, inUseNow(api), actions(button("Start", "primary", () => api.close()))];
+      return [el("h1", {}, ["You're set"]), how, ...inUseNow(api, false), actions(button("Start", "primary", () => api.close()))];
     }
     return [
       el("h1", {}, ["Almost set"]),
       el("p", {}, [`The agent can't act until it has ${missing.join(" and ")}. Open this window again from the menu bar: Permissions and key…`]),
       how,
-      ...(modelReady ? [inUseNow(api)] : []),
+      ...inUseNow(api, !modelReady),
       actions(button("Start", "primary", () => api.close())),
     ];
   }
@@ -255,12 +255,12 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
   render();
 }
 
-/** What runs the tasks and which voice is set as setup ends, filled in once it is read. */
-function inUseNow(api: WelcomeApi): HTMLElement {
-  const line = el("p", { class: "hint", "data-part": "in-use" });
-  const voice = api.voice === null ? null : api.voice.chosen().catch(() => null);
-  void Promise.all([api.choice(), voice]).then(([now, source]) => setText(line, inUseLine(now, source, api.dictation)), () => {});
-  return line;
+/** What runs the tasks and which voice is set as setup ends, filled in once it is read; nothing while the model is `missing`. */
+function inUseNow(api: WelcomeApi, missing: boolean): HTMLElement[] {
+  if (missing) return [];
+  const { node, draw } = inUseNote(async () => (api.voice === null ? null : api.voice.chosen()), api.dictation);
+  void api.choice().then(draw, () => {});
+  return [node];
 }
 
 /** The last page on Windows and Linux: how to start, pause and stop the agent, and when it asks. */
@@ -282,7 +282,7 @@ function howItWorks(api: WelcomeApi, shortcut: string, missing: string[], button
     el("h1", {}, [missing.length === 0 ? "How it works" : "Almost set"]),
     ...(missing.length === 0 ? [] : [el("p", {}, [gap])]),
     el("ul", { class: "how" }, lines.map((line) => el("li", {}, line))),
-    ...(missing.length === 0 ? [inUseNow(api)] : []),
+    ...inUseNow(api, missing.length > 0),
     actions(...buttons),
   ];
 }

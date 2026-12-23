@@ -158,6 +158,28 @@ function savedLine(model: ModelRef, now: Settings): string {
   return `Saved ${name}. It is not in use yet. ${tasksInUse(now)} To use the saved model, pick “${configuredName(model)}” above.`;
 }
 
+interface SavedNote {
+  node: HTMLElement;
+  say: (model: ModelRef, now: Settings) => void;
+  clear: () => void;
+}
+
+/** What the last save of the model form did, kept true while the page is open: the person may pick what runs the tasks after it. */
+function savedNote(follow: Saving["follow"]): SavedNote {
+  const node = el("p", { class: "ok", role: "status" });
+  let lineFor = (_now: Settings): string => "";
+  const clear = (): void => {
+    lineFor = () => "";
+    node.textContent = "";
+  };
+  const say = (model: ModelRef, now: Settings): void => {
+    lineFor = (then) => savedLine(model, then);
+    node.textContent = lineFor(now);
+  };
+  follow((now) => (node.textContent = lineFor(now)));
+  return { node, say, clear };
+}
+
 /** What the last check says: that this is the latest version, that there is a newer one, or why it is not known. */
 function checkResult({ available, lastCheck }: UpdateStatus): HTMLElement[] {
   const lines: HTMLElement[] = [];
@@ -430,12 +452,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         demoOn.hidden = !isDemoModel(model);
         demo.disabled = isDemoModel(model);
       });
-      const saved = el("p", { class: "ok", role: "status" });
-      let justSaved: ModelRef | null = null;
-      const drawSaved = (now: Settings): void => {
-        saved.textContent = justSaved === null ? "" : savedLine(justSaved, now);
-      };
-      follow(drawSaved);
+      const saved = savedNote(follow);
       const picker = createModelPicker(
         {
           keyStatus: (provider) => api.keyStatus(provider),
@@ -452,17 +469,11 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           inUse: stored.now,
           saveLabel: "Save",
           actions: [demo],
-          saved: ({ model }) => {
-            justSaved = model;
-            drawSaved(stored.now);
-          },
+          saved: ({ model }) => saved.say(model, stored.now),
           refused: (reason) => refusals.sayForForm(reason, picker),
         },
       );
-      picker.addEventListener("input", () => {
-        justSaved = null;
-        drawSaved(stored.now);
-      });
+      picker.addEventListener("input", saved.clear);
       demo.addEventListener("click", async () => {
         if (await whileLocked(demo, () => save(() => ({ model: DEMO_MODEL }), picker))) await show("models");
       });
@@ -471,7 +482,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         heading,
         demoOn,
         picker,
-        saved,
+        saved.node,
         el("p", { class: "hint" }, [
           "Demo plays a scripted task so you can see openSkydive work with no key. No model runs, nothing is sent over the network, and nothing is clicked or typed.",
         ]),
