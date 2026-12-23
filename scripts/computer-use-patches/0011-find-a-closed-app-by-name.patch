@@ -29,7 +29,8 @@ What: computer.list_apps(closed="Calculator") gives the running applications and
   command's first word, GIO_LAUNCHED_DESKTOP_FILE from the environment (nothing else of it is kept), and four bytes of
   each installed program; none of it leaves the provider. When a window's program cannot be told or a window is
   missing from the list, no entry is marked.
-Default behaviour changed: no. Without closed= the call gives what it gave, aliases too.
+Default behaviour changed: not in what a call gives: without closed= it gives what it gave, aliases too. On Linux every
+  listing now also reads the processes as above, with or without closed=.
 Systems: Linux and Windows use it; on macOS closed= gives the running applications only. It is applied on all three.
 Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
 Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a

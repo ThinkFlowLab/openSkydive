@@ -15,6 +15,10 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   names and its number of open windows, not their window titles), and, when the request names one app, that app's
   accessibility text, read before the model asks for it. With Cloud voice, a closed app a spoken request
   names may be opened for that read (`OPENSKYDIVE_OPEN_FIRST=0` turns this off).
+  To tell which apps are closed, openSkydive reads the names and program paths of the processes that run on your
+  computer: on Windows when a closed app was named, on Linux each time it lists the apps, in every task and also with
+  `OPENSKYDIVE_OPEN_FIRST=0`. On Linux it also reads their environment, and keeps only the variable that names the menu
+  entry a process was started from. The paths and that variable are not sent or logged.
   Only the provider you select gets these requests, at the address below, with the key from the variable named beside it:
 
   | Provider | Address | Key |
