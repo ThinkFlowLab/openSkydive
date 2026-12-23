@@ -258,6 +258,14 @@ async def test_nothing_said_after_which_one_leaves_it_open_and_holds_the_first_y
     await app.session.close()
 
 
+async def test_which_one_asked_in_an_earlier_task_holds_no_yes_back():
+    app = await at_a_question()
+    app.live._vague = (1, app.live._task_epoch - 1, VAGUE)
+    await said(app, "可以", ear(True, "可以"))
+    assert allowed(app) == [True]
+    await app.session.close()
+
+
 async def test_a_sentence_after_which_one_closes_it_and_the_next_yes_counts():
     app = await at_a_question()
     await said(app, VAGUE, intent("change", VAGUE, needs_which=True))

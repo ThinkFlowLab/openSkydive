@@ -2532,7 +2532,7 @@ class LiveVoice:
     def _held_back(self, turn: _Turn, allow: bool) -> str:
         """Why a yes to the question does not count: "which one?" is still open, or something said there before it was
         lost. "" when it does."""
-        if allow and self._vague is not None and self._vague[0] < turn.n and self._vague[1] == turn.task_epoch:
+        if allow and self._vague is not None and self._vague[1] == turn.task_epoch:
             note = which_one(self._vague[2])
             self._alert(note)
             return note
