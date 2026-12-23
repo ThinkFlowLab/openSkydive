@@ -8,7 +8,7 @@ const KEY = "fake-key-for-a-test";
 const STORED: Settings = {
   model: { provider: "openrouter", model: "qwen/qwen4-35b-a3b" }, customAddress: null, taskModel: "configured",
   appearance: "pill", showMascot: true, defaultView: "pill", mode: "act", micOn: true, confirmRisky: true, confirmAll: false,
-  pauseOnInput: true, voiceApprovals: true, voiceSource: "dictation", voiceOn: null, voicePictures: {}, earlyStart: false,
+  pauseOnInput: true, voiceApprovals: true, voiceSource: "dictation", voiceOn: null, voicePictures: {},
   language: "auto", backgroundInput: false, privateMode: false, privateApp: null, keepHistory: true, mcpEnabled: false,
   shortcuts: {}, showShortcutHints: true, checkUpdates: true, setupSeen: true,
 };
@@ -191,6 +191,18 @@ describe("what the person typed in Settings", () => {
     expect([streaming.checked, streaming.disabled]).toEqual([true, true]);
   });
 
+  it("stays in sight when Streaming is picked, and when the page is opened again", async () => {
+    geminiKey = true;
+    await open("models");
+    await fillModelForm();
+    const section = (): HTMLDetailsElement => find("[data-part=model-form]");
+    view.update({ ...settings, taskModel: "gemini-live" });
+    expect(section().open).toBe(true);
+    await press("History");
+    await returnToSettings();
+    expect([section().open, ...form()]).toEqual([true, "anthropic", "claude-haiku-5-5", KEY]);
+  });
+
   it("goes when Demo is picked", async () => {
     await open("models");
     await fillModelForm();
@@ -225,7 +237,7 @@ describe("the rest of a page with typed text", () => {
     view.update({ ...settings, taskModel: "gemini-live", privateMode: true, model: { provider: "demo", model: "scripted" } });
     await returnToSettings();
     expect([streaming().checked, streaming().disabled]).toEqual([false, true]);
-    expect(find<HTMLElement>(".pane-body > p.ok").hidden).toBe(false); // "Demo is on"
+    expect(find<HTMLElement>("[data-part=model-form] > p.ok").hidden).toBe(false); // "Demo is on"
     expect(form()).toEqual(["anthropic", "claude-haiku-5-5", KEY]);
   });
 

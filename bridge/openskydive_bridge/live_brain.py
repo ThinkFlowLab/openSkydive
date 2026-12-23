@@ -23,7 +23,6 @@ connection from a record of the task.
 
 A scope may refuse the list of apps and let only ``computer.app("<name>")`` through, with no import (``scope.OneApp``).
 The model then opens an app by its name, the brain numbers the names, and the code it writes names them (``_plainly``).
-When a task may start while the person still speaks (``early_speech``), the model gets the agent's ``listen`` too.
 
 Spend: the price of every reply, as the wire gives it, counts against ``OPENSKYDIVE_BRAIN_CAP_USD`` for the life
 of the bridge (default 3 dollars); past it the brain refuses to ask, and the task fails with that reason.
@@ -49,21 +48,20 @@ from pathlib import PurePath
 from typing import Any, Callable, Iterable, Mapping
 
 from . import code_loop, live_gemini, live_qwen, preamble
+from .agent_choice import BRAIN_VARIABLE
 from .authorizer import INTERRUPTED
 from .brain_port import BrainWire, Reply
 from .confirmation import STEERED_NOTE
-from .early_speech import BRAIN_VARIABLE, FINISHED, LISTEN, ONLY_WHOLE, SPEAKING, STARTED
 from .element_labels import ElementLabels
 from .id_ledger import RENUMBERED_SAID, STALE_IDS
 from .gate import needs_confirmation
 from .model_config import MODEL_VARIABLE
 from .openjiuwen_shapes import AgentFailed
-from .opening import FEWEST_CALLS
-from .voice_numbers import ends_on_a_number, in_digits
+from .voice_numbers import in_digits
 
 _LOG = logging.getLogger(__name__)
 
-QWEN_OMNI = ONLY_WHOLE
+QWEN_OMNI = "qwen-omni"
 GEMINI_LIVE = "gemini-live"
 QWEN4_LOCAL = "qwen4-local"
 KEY_VARIABLE = "DASHSCOPE_API_KEY"
@@ -195,26 +193,10 @@ BRAIN_PROMPT = (
     "in another language (\"Submit the form\", \"Delete 旧草稿\"). The user may be asked to confirm such "
     "steps; that is expected. Where the request speaks of computer_use calls, it means your actions. Write "
     "titles and the answer in the request's language.")
-# Added to the prompt when the agent offers listen: a task may start on the first words of a sentence.
-EARLY_PROMPT = (
-    "\nWhile the user still speaks:\n"
-    "9. A request marked [STARTED EARLY] is only the first words of a sentence, and it may be meant for somebody else in "
-    "the room (\"Mum, I will call you back\"), tell what the speaker did or will do (\"when I have opened the "
-    "letters\"), or say not to do something: then do nothing and call listen, which returns when more words come. A person's name or a word such as call, send or buy is no reason to open "
-    "anything. Only when the words are a command to this computer (\"open the ...\") and name its target (an app, a page, a "
-    "label, a tab), take that step at once, before the rest of the sentence, also when the last word is cut off.\n"
-    "10. After a step, call listen again: it may be in the same reply, last. A step that is refused because the user still "
-    "speaks can be done once they have finished: until then, listen on. Never call finish before they have finished. A "
-    "[STEERING] message that does not say they are still speaking is their whole request.\n"
-    "11. Then do the whole request and nothing it does not ask for. If it says not to do something, or was not meant for "
-    "this computer, call finish and do nothing.")
 # Right behind the words: as a rule in the prompt it changed nothing (0 of 6 live, against 18 of 20 here).
 WITH_COMMAS = (" (A recognizer wrote this without commas. If the person corrected themselves, they said: \"{words}\", and what "
                "follows \"no\" replaces what they said just before it.)")
 _CORRECTED = re.compile(r"\b[A-Z0-9][A-Z0-9' ]* NO [A-Z0-9][A-Z0-9' ]*")  # the recognizer writes in capitals
-MAY_GO_ON = " (The number at the end may not be complete: do not enter it yet.)"
-LISTEN_FIRST = "Not run: it came with listen. Decide it from what listen returns."
-LISTEN_AGAIN = "Not run: look at the result of the action before it, then call listen again."
 # A scope that shares only some apps refuses the list, and the request says which apps those are.
 NO_LIST = ("There is no list of apps in this task: only the apps that the request names as shared can be used. Do not "
            "call apps. To use an app, call open with its name exactly as the request writes it: that starts it, or reads "
@@ -285,10 +267,8 @@ GROUP_DONE = "Done; the picture after the last action of this reply shows the re
 GIVEN = {"click": "That control's number was gone, so nothing was clicked. It was found again by its name and clicked once "
                   "(done for you):",
          "apps": "The running apps (listed for you):",
-         "look": "A look at app {app} (read for you), its picture below:",
-         "listen": "What the person has said by now (heard for you):"}
-# The words that start a task early may be meant for somebody else: the window in front goes to the model only once the
-# person has finished and the sentence proved to be a request (as ``opening.HELD`` for the configured model).
+         "look": "A look at app {app} (read for you), its picture below:"}
+# A run that ended before the model was told of the look at its start: what that look showed stays here (``run_over``).
 KEPT_BACK = ("App {app}, the one in front, was read. What it shows stays on this computer while the person is still speaking. "
              "If their words so far ask for something in this app, call look. Otherwise call listen.")
 _TITLES = re.compile(r"^(.*?· \d+ windows?)\b.*$", re.M)  # a title may have any mark in it, brackets too
@@ -425,7 +405,6 @@ def text_of(parts: list[dict]) -> str:
 
 def request_of(text: str) -> str:
     """A user message with the agent's mode line, written for a model that writes driver code, put the brain's way."""
-    text = text.replace(FEWEST_CALLS, "")  # advice to a model that writes driver code
     for mode, said in _MODES.items():
         parts = preamble.split_request(mode, text)  # the preamble may name the request's language
         if parts is not None:
@@ -554,13 +533,6 @@ _NOT_SHOWN = re.compile(r'^Window (\d+): ("(?:[^"\\]|\\.)*") \([^\n]*(?:not expa
 _ANY_WINDOW = re.compile(r"\b[Ww]indows?(?: |=)(\d+(?:, \d+)*)")
 OTHER_WINDOWS = ("This is window {shown} of the app. Its other windows: {others}. To work in one of them, call look with its "
                  "window number: a click in this picture cannot reach it.")
-
-
-def _titled(listing: str, title: str | None) -> list[int]:
-    """The running apps with a window of this title, as the list writes it: an invisible character as its code."""
-    if title is None:
-        return []
-    return [int(n) for n, _, titles in _RUNNING_LINE.findall(listing) if repr(title)[1:-1] in re.findall(r"'([^'\n]*)'", titles)]
 
 
 def _shown_window(text: str) -> int | None:
@@ -920,47 +892,11 @@ def _picture_message(message: dict) -> bool:
     return message.get("role") == "user" and bool(pictures_of(parts)) and text_of(parts).startswith("Image loaded")
 
 
-def _listen_calls(messages: list[dict]) -> set[str]:
-    """The ids of the agent's listen calls: of all tool results, only theirs are the person's words."""
-    return {call.get("id") for m in messages for call in m.get("tool_calls") or []
-            if (call.get("function") or {}).get("name") == LISTEN}
-
-
-def _person_said(message: dict, listens: set[str]) -> str | None:
-    """The words of a message that comes from the person (a request, a change, a listen call's result), else None."""
-    role = message.get("role")
-    if (role == "user" and not _picture_message(message)) or (role == "tool" and message.get("tool_call_id") in listens):
+def _person_said(message: dict) -> str | None:
+    """The words of a message that comes from the person (a request or a change), else None."""
+    if message.get("role") == "user" and not _picture_message(message):
         return request_of(text_of(parts_of(message.get("content"))))
     return None
-
-
-def _told(template: str) -> re.Pattern:
-    """Finds what the agent was told with this template, and the words in it."""
-    return re.compile(re.escape(template).replace(re.escape("{words}"), "(.*)"), re.S)
-
-
-_STILL_SPEAKING, _HAS_FINISHED = _told(SPEAKING), _told(FINISHED)
-
-
-def still_speaking(text: str) -> bool:
-    """Whether what the agent was told says that the person's sentence is not over."""
-    return STARTED in text or _STILL_SPEAKING.search(text) is not None
-
-
-def finished_request(text: str) -> str | None:
-    """The whole request, in what the agent was told when the sentence was over, else None."""
-    told = _HAS_FINISHED.search(text)
-    return told.group(1) if told else None
-
-
-def _goal(goal: str, text: str) -> str:
-    """The task after these words of the person: a sentence that started it early is the goal once it is whole."""
-    whole = finished_request(text)
-    if whole is not None:
-        return whole
-    if not text.startswith(STEERING):
-        return goal if goal and still_speaking(text) else text or goal
-    return text.removeprefix(STEERING) if STARTED in goal and not still_speaking(text) else goal
 
 
 def _with_goal(message: dict, text: str, goal: str) -> dict:
@@ -1068,11 +1004,9 @@ def _lettered_key(title: str, given: object, tree: str) -> str | None:
     return found[0] if len(found) == 1 else None
 
 
-def _as_said(text: str, more_to_come: bool) -> str:
+def _as_said(text: str) -> str:
     """The recognizer's words as a person would write them: numbers in digits, and a possible correction shown."""
-    heard, text = text, in_digits(text, more_to_come)
-    if more_to_come:
-        return text + MAY_GO_ON if ends_on_a_number(text) else text
+    heard, text = text, in_digits(text)
     corrected = _CORRECTED.search(text)
     if text != heard:  # to press them one by one: with this the plans were right in 20 of 24, without it in 16
         spelled = [f"{n} is {' '.join(n)}" for n in dict.fromkeys(re.findall(r"\d{4,}", text))]
@@ -1080,41 +1014,29 @@ def _as_said(text: str, more_to_come: bool) -> str:
     return text + WITH_COMMAS.format(words=corrected[0].replace(" NO ", ", no, ")) if corrected else text
 
 
-def _readable(message: dict, more_to_come: bool) -> dict:
+def _readable(message: dict) -> dict:
     content = message.get("content")
     if isinstance(content, list):
-        return {**message, "content": [{**p, "text": _as_said(p["text"], more_to_come)} if "text" in p else p
-                                       for p in content]}
-    return {**message, "content": _as_said(str(content or ""), more_to_come)}
-
-
-def _not_over(messages: list[dict]) -> bool:
-    """Whether the newest words of the person are part of a sentence that is not over."""
-    listens = _listen_calls(messages)
-    said = [text for m in messages if (text := _person_said(m, listens)) is not None]
-    return bool(said) and still_speaking(said[-1])
+        return {**message, "content": [{**p, "text": _as_said(p["text"])} if "text" in p else p for p in content]}
+    return {**message, "content": _as_said(str(content or ""))}
 
 
 def _all_said(messages: list[dict]) -> str:
-    listens = _listen_calls(messages)
-    return "\n".join(_as_said(_person_said(m, listens) or "", False) for m in messages)
+    return "\n".join(_as_said(_person_said(m) or "") for m in messages)
 
 
 def _task_messages(messages: list[dict]) -> list[dict]:
     """Keep the original request beside a mid-task change, including when reopening from history."""
     goal = ""
     rest = []
-    listens = _listen_calls(messages)
     for m in messages:
         if m.get("role") == "system":
             continue
-        text = _person_said(m, listens)
+        text = _person_said(m)
         if text is not None:
-            m, text = _readable(m, still_speaking(text)), _as_said(text, still_speaking(text))
-            if STARTED not in goal:  # else it goes on with the sentence that is the goal, and changes nothing
-                m = _with_goal(m, text, goal)
-            # What listen returns is the task only once it says the whole request.
-            goal = _goal(goal, text) if m.get("role") == "user" else finished_request(text) or goal
+            m, text = _readable(m), _as_said(text)
+            m = _with_goal(m, text, goal)
+            goal = goal if text.startswith(STEERING) else text or goal
         rest.append(m)
     return rest
 
@@ -1141,8 +1063,7 @@ def recap(messages: list[dict], names: dict[str, str], actions: Mapping[str, dic
             if text:
                 lines.append(f"[you said] {text[:600]}")
         elif role == "tool":
-            whole = i == last_result or names.get(m.get("tool_call_id")) == LISTEN
-            lines.append(f"[result] {slim(text) if whole else slim(text)[:300]}")
+            lines.append(f"[result] {slim(text) if i == last_result else slim(text)[:300]}")
         elif role == "user" and not _picture_message(m):
             text = request_of(text)
             lines.append(f"[user] {text[:6000]}")
@@ -1194,13 +1115,10 @@ class LiveBrain:
         self._clock = clock
         self._wire: BrainWire | None = None
         self._no_such: dict[str, int] = {}  # a name that press gave and how many controls have it, when not one
-        self._listens: tuple[dict, ...] = ()  # the agent's listen tool, when it offers one
-        self._watches: tuple[dict, ...] = ()  # its watch_and_click, likewise, with this brain's numbers and grid
+        self._watches: tuple[dict, ...] = ()  # the agent's watch_and_click, when it offers one, with this brain's numbers and grid
         self._acted_on: set[int] = set()  # apps whose latest group clicked, not answered with a picture yet
         self._unlisted = False  # a scope refused the list of apps: they are named, not numbered by the driver
         self._shared: list[str] = []  # the apps named so far; an app's number is its place here, from 1
-        self.front: Callable[[], str | None] = lambda: None  # the app in front as the task starts, if it may be seen
-        self.front_title: Callable[[], str | None] = lambda: None  # its window's title, where only that can be read
         self._waits: dict[str, float] = {}  # call id -> seconds the brain waits before it hands the call out
         self._signature: tuple | None = None
         self._sent: list[str] = []
@@ -1236,9 +1154,6 @@ class LiveBrain:
         self._parent: dict[str, str] = {}  # an action of a steps call -> that call's id (the one the model gets back)
         self._lines: dict[str, list[str]] = {}  # a steps call's id -> what its actions did so far
         self._answered: set[str] = set()  # steps calls already answered
-        self._speaking = False  # the sentence that started the task early is not over
-        self._first_look: str | None = None  # the start's own look, by id
-        self._kept: tuple[str, int | None, str, list[str]] | None = None  # that look, kept back: id, app, text, pictures
         self._kept_ids: set[str] = set()  # looks the model never got: a record leaves them out
         self._kept_trees: set[int | None] = set()  # apps whose stored tree is from such a look
         self._untitled: set[str] = set()  # lists of apps given without their window titles
@@ -1292,7 +1207,7 @@ class LiveBrain:
         await self.close()
         wire = self._wire_factory()
         started = self._clock()
-        await wire.open(BRAIN_PROMPT + (EARLY_PROMPT if self._listens else ""), BRAIN_TOOLS + self._listens + self._watches)
+        await wire.open(BRAIN_PROMPT, BRAIN_TOOLS + self._watches)
         self._wire, self._signature, self.model = wire, signature, wire.model
         self._sent, self._pending, self._said, self._clean, self._context, self._pictures = [], {}, [], True, 0, 0
         self._note({"opened_ms": int((self._clock() - started) * 1000)})
@@ -1395,8 +1310,6 @@ class LiveBrain:
             raise RuntimeError("the brain needs the agent's computer_use tool")
         rest = _task_messages(messages)
         self._request = _all_said(messages)
-        self._speaking = _not_over(messages)
-        self._listens = tuple(fn for fn in declared(tools) if fn["name"] == LISTEN)
         self._watches = tuple(_watch_tool(fn) for fn in declared(tools) if fn["name"] == WATCH)
         request = next((m for m in rest if m.get("role") == "user" and not _picture_message(m)), None)
         if request is not None:
@@ -1447,7 +1360,6 @@ class LiveBrain:
             reply = await self._actions()
         reply.ms = int((self._clock() - started) * 1000)
         self._clean = True
-        self._drop_kept_after(reply)
         self.calls += 1
         if reply.text and not reply.calls:
             self._said.append(reply.text)
@@ -1554,9 +1466,7 @@ class LiveBrain:
         new = rest[len(self._sent):]
         results = [m for m in new if m.get("role") == "tool"]
         last = results[-1] if results else None
-        # The end of the sentence that started the task takes back nothing: the steps planned before it go on.
-        steered = any(m.get("role") == "user" and not _picture_message(m)
-                      and finished_request(text_of(parts_of(m.get("content")))) is None for m in new)
+        steered = any(m.get("role") == "user" and not _picture_message(m) for m in new)
         if self._queue:
             return self._next_queued(None if steered else last)
         if (again := None if steered else self._click_again(last)) is not None:
@@ -1570,7 +1480,7 @@ class LiveBrain:
             self._forget_tries()
             self._opening = asyncio.ensure_future(self._open_with(signature, rest, prints))
             return self._own_call("apps", {})
-        return None if last is None or steered or len(new) != 2 else self._after_apps(rest, last)
+        return None if last is None or steered or len(new) != 2 else self._after_apps(last)
 
     def _next_queued(self, last: dict | None) -> dict | None:
         """The next call of the group when ``last``, the result of the one before it, lets it go on; else none of them."""
@@ -1584,54 +1494,35 @@ class LiveBrain:
         self._queue, self._handed = [], None
         return None
 
-    def _after_apps(self, rest: list[dict], last: dict) -> dict | None:
-        """What follows the start's list of apps: a look at the first app, and, in a sentence that started the task early,
-        more words before the model is asked."""
+    def _after_apps(self, last: dict) -> dict | None:
+        """What follows the start's list of apps: a look at the only app with a window."""
         if last.get("tool_call_id") not in self._own or self._names.get(last.get("tool_call_id")) != "apps":
             return None
         app = self._first_app(text_of(parts_of(last.get("content"))))
-        own = [] if app is None else [self._own_call("look", {"app": app})]
-        self._first_look = own[0]["id"] if own else None
-        if self._listens and any(still_speaking(text_of(parts_of(m.get("content")))) for m in rest):
-            own.append(self._own_listen())
-        if not own:
+        if app is None:
             return None
-        self._queue, self._handed = own[1:], own[0]["id"]
-        return own[0]
+        look = self._own_call("look", {"app": app})
+        self._queue, self._handed = [], look["id"]
+        return look
 
     def _forget_tries(self) -> None:
         """What an earlier task tried, and what came of it, says nothing about this one."""
         for kept in (self._banned, self._told, self._outcomes, self._sequence, self._failed, self._objected, self._no_such):
             kept.clear()
-        self._missed, self._again, self._kept = False, None, None
+        self._missed, self._again = False, None
 
-    def _first_app(self, listing: str) -> int | None:
-        """The app to look at first: the one in front, else the only one with a window."""
-        front = self.front()
+    @staticmethod
+    def _first_app(listing: str) -> int | None:
+        """The app to look at first: the only one with a window."""
         if listing.lstrip().startswith("Not run"):
-            if front is None:
-                return None
-            self._unlisted = True
-            if front not in self._shared:  # the numbers given in an earlier task stay
-                self._shared.append(front)
-            return self._shared.index(front) + 1
-        named = [int(n) for n, name, _ in _RUNNING_LINE.findall(listing) if name == front]
-        named = named or _titled(listing, self.front_title())
-        windowed = named or sorted({int(n) for n, _, w in _APP_LINE.findall(listing) if int(w) > 0})
+            return None
+        windowed = sorted({int(n) for n, _, w in _APP_LINE.findall(listing) if int(w) > 0})
         return windowed[0] if len(windowed) == 1 else None
 
-    def _own_listen(self) -> dict:
-        call_id = f"osk_{LISTEN}_{len(self._own)}"
-        self._own.add(call_id)
-        self._pending[call_id] = self._names[call_id] = LISTEN
-        self._args[call_id] = {}
-        return {"id": call_id, "name": LISTEN, "args": {}}
-
     def _may_go_on(self, said: str) -> bool:
-        """Whether the queue goes on after this result: its action was sent, or a read the brain made, or one that
-        only listen follows, did not fail."""
-        reads = self._handed in self._own or self._queue[0]["name"] == LISTEN
-        return went_through(said) or (reads and not said.lstrip()[:200].startswith(
+        """Whether the queue goes on after this result: its action was sent, or a read the brain made
+        did not fail."""
+        return went_through(said) or (self._handed in self._own and not said.lstrip()[:200].startswith(
             ("ComputerUseError", "Not run", "Stopped", "Error")))
 
     def _own_call(self, name: str, args: dict) -> dict:
@@ -1664,11 +1555,8 @@ class LiveBrain:
             reply = await self._reply()
         last_kind, same = None, 0
         for _ in range(ROUNDS_MOST):
-            acting, finish, listen = self._sorted(reply.calls)
+            acting, finish = self._sorted(reply.calls)
             acting, twice = self._ticked_once(acting)
-            if listen is not None and not acting:
-                self._queue, self._handed = [], listen["id"]
-                return Reply(calls=self._listen(reply.calls, listen, now=True), usd=reply.usd)
             if finish and not acting and (why := self._objection(str(finish[0]["args"].get("answer") or ""))):
                 reply = await self._sent_back(reply, finish[0], why)
                 continue
@@ -1680,7 +1568,7 @@ class LiveBrain:
                 return Reply(text=str(finish[0]["args"].get("answer") or reply.text).strip(), usd=reply.usd)
             if acting and acting[0]["name"] == WATCH:
                 try:
-                    return Reply(calls=[self._watch(acting[0], [*acting[1:], *twice, *finish, *([listen] if listen else [])])], usd=reply.usd)
+                    return Reply(calls=[self._watch(acting[0], [*acting[1:], *twice, *finish])], usd=reply.usd)
                 except Refused as why:
                     reply = await self._sent_back(reply, acting[0], str(why))
                     continue
@@ -1782,7 +1670,7 @@ class LiveBrain:
                 if last_app is not None and group[-1]["name"] not in ("look", "apps", "wait"):
                     self._sequence[last_app] = sequence
                 self._quiet.update(c["id"] for c in calls[:-1])
-                calls = self._fuse(group, calls) + self._listen(reply.calls, listen, now=len(group) == len(acting))
+                calls = self._fuse(group, calls)
                 if last_app is not None:
                     self._app_now = last_app
                 self._queue, self._handed = calls[1:], calls[0]["id"]
@@ -1835,28 +1723,10 @@ class LiveBrain:
             await self._wire.output(c["id"], why if c is finish else "Not run.")
         return await self._reply()
 
-    def _sorted(self, calls: list[dict]) -> tuple[list[dict], list[dict], dict | None]:
-        """A reply's actions, its finish calls and its listen call. With a listen, only the actions before it count: what
-        comes after it, and a finish, are decided once more words came."""
-        listen = next((c for c in calls if c["name"] == LISTEN), None) if self._listens else None
-        if listen is not None:
-            calls = [c for c in calls[:calls.index(listen)] if c["name"] != FINISH]
+    def _sorted(self, calls: list[dict]) -> tuple[list[dict], list[dict]]:
+        """A reply's actions and its finish calls."""
         acting = self._numbered(self._expand([c for c in calls if c["name"] != FINISH]))
-        return acting, [c for c in calls if c["name"] == FINISH], listen
-
-    def _listen(self, calls: list[dict], listen: dict | None, now: bool) -> list[dict]:
-        """The agent's own listen call for the model's, when it may follow the reply's actions."""
-        if listen is None:
-            return []
-        at = calls.index(listen)
-        for c in [c for c in calls[:at] if c["name"] == FINISH] + calls[at + 1:]:
-            self._hold(c, LISTEN_FIRST)
-        if not now:
-            self._hold(listen, LISTEN_AGAIN)
-            return []
-        self._pending[listen["id"]] = self._names[listen["id"]] = LISTEN
-        self._args[listen["id"]] = {}
-        return [{"id": listen["id"], "name": LISTEN, "args": {}}]
+        return acting, [c for c in calls if c["name"] == FINISH]
 
     def _watch(self, call: dict, others: list[dict]) -> dict:
         """The agent's own watch_and_click for the model's: the app by its name, the region in the picture's pixels."""
@@ -2119,7 +1989,6 @@ class LiveBrain:
                     await self._wire.text(stored)
                 for b64 in picture:
                     await self._picture(b64, last_app, whole=True)
-                await self._give_kept()
             for m in users:
                 parts = parts_of(m.get("content"))
                 if text_of(parts):
@@ -2127,7 +1996,6 @@ class LiveBrain:
             if history:
                 await self._wire.text(CONTINUE)
             return
-        await self._give_kept()
         app: int | None = None
         later: list[tuple[str, Any]] = []
         for m in new:
@@ -2193,7 +2061,7 @@ class LiveBrain:
         """One action's result for the model: its call's output (or a line of its steps call's, or the start's words),
         then its pictures unless a later action of its group reads. Returns the app its pictures belong to."""
         self._pending.pop(call_id)
-        if self._names.get(call_id) != LISTEN and not self._is_kept(call_id):  # an answer is held against what the app showed
+        if not self._is_kept(call_id):  # an answer is held against what the app showed
             self._last_result = text
         self._labels.saw(text)
         if text.lstrip().startswith("ComputerUseError") and call_id in self._args:
@@ -2230,46 +2098,30 @@ class LiveBrain:
         return app
 
     def _pictures_to_send(self, new: list[dict], message: dict) -> list[str]:
-        """Of a picture message: the last of a fused group's, and none of a look that is kept back, which keeps them."""
+        """Of a picture message: the last of a fused group's, and none of a look that is kept back."""
+        if self._prior_result(new, message) in self._kept_ids:
+            return []
         pictures = pictures_of(parts_of(message.get("content")))
-        if self._prior_result(new, message) not in self._kept_ids:
-            return pictures[-1:] if self._fused_last(new, message) else pictures
-        if self._kept is not None:
-            self._kept[3].extend(pictures)
-        return []
-
-    def _drop_kept_after(self, reply: Reply) -> None:
-        """The model went on without the look that was kept back: its own reads are newer."""
-        if any(self._names.get(c["id"]) != LISTEN for c in reply.calls):
-            self._kept = None
+        return pictures[-1:] if self._fused_last(new, message) else pictures
 
     def run_over(self) -> None:
-        """The agent's run ended. What was kept back stays so, and so does what the model was not yet told of: the next
-        run in this conversation is about other words."""
-        self._kept = None
+        """The agent's run ended. What the brain read and the model was not yet told of stays here: the next run in this
+        conversation is about other words."""
         untold = self._own - self._own_given
         self._untitled |= {call_id for call_id in untold if self._names.get(call_id) == "apps"}
         self._kept_ids |= {call_id for call_id in untold if self._names.get(call_id) == "look"}
 
     def hands_over(self) -> bool:
         """Whether the result of the call handed out last goes to the model as the driver returns it, when it ends: not
-        a call of the brain's own (its look may be kept back while the person speaks, ``_keeps_back``, and never given,
-        ``run_over``), nor an earlier action of a group (said as done). What the driver may compare an element with
-        (patch 0009) is set only by such a call."""
+        a call of the brain's own (its look may never be given, ``run_over``), nor an earlier action of a group (said as
+        done). What the driver may compare an element with (patch 0009) is set only by such a call."""
         handed = self._handed
         return handed is not None and handed not in self._own and handed not in self._quiet
 
-    def _keeps_back(self, call_id: str) -> bool:
-        """Whether this look of the brain's own shows an app that only it has read, while the person still speaks."""
-        return self._speaking and (call_id == self._first_look or self._acting.get(call_id) in self._kept_trees)
-
     async def _own_result(self, call_id: str, name: str, app: int | None, text: str, pictures: list[str]) -> list[str]:
-        """Says what a call of the brain's own returned, but keeps a look at an app that only the brain has read and the
-        windows' titles back while the person speaks. Returns the pictures to send with it."""
+        """Says what a call of the brain's own returned, but not what an earlier run's look showed (``run_over``).
+        Returns the pictures to send with it."""
         self._own_given.add(call_id)
-        if name == "look" and self._keeps_back(call_id):
-            self._kept = call_id, app, text, list(pictures)
-            self._kept_ids.add(call_id)
         if call_id in self._kept_ids:
             await self._wire.text(KEPT_BACK.format(app=app))
             return []
@@ -2280,23 +2132,9 @@ class LiveBrain:
         return pictures
 
     def _listed(self, call_id: str, text: str) -> str:
-        """The list of apps as the model may have it: without the windows' titles, once it was asked for early."""
-        if self._speaking:
-            self._untitled.add(call_id)
+        """The list of apps as the model may have it: without the windows' titles when an earlier run left it
+        (``run_over``)."""
         return _TITLES.sub(r"\1", text) if call_id in self._untitled else text
-
-    async def _give_kept(self) -> None:
-        """The look kept back while the person spoke, now that they have asked for something."""
-        if self._speaking or self._kept is None:
-            return
-        (call_id, app, text, pictures), self._kept = self._kept, None
-        self._kept_ids.discard(call_id)
-        if app is not None:
-            self._kept_trees.discard(app)
-        self._last_result = text
-        await self._wire.text(GIVEN["look"].format(app=app) + "\n" + (slim(text) or "(no output)") + _other_windows(text))
-        for b64 in pictures:
-            await self._picture(b64, app, whole=not _CROP.search(text))
 
     def _as_given(self, messages: list[dict]) -> list[dict]:
         """The messages without what a window showed that was kept back from the model."""
@@ -2311,9 +2149,6 @@ class LiveBrain:
         return out
 
     def _is_kept(self, call_id: str) -> bool:
-        if call_id in self._own and self._keeps_back(call_id):
-            self._kept_ids.add(call_id)
-            self._kept_trees.add(self._acting[call_id])
         return call_id in self._kept_ids
 
     def _result_as_given(self, message: dict, kept: bool) -> dict:
