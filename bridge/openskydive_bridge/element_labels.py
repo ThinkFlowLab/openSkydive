@@ -35,7 +35,7 @@ from itertools import chain
 from typing import Any
 
 from .gate import risky_element
-from .tree_lines import HEADING, Columns, columns_of, elements_on, shared_roles
+from .tree_lines import HEADING, LEAD, Columns, columns_of, elements_on, shared_roles
 
 _ELEMENT = re.compile(r"\.element\(\s*(\d+)\s*\)")
 MAX_TEXT = 2_000_000  # a result larger than this is not read for labels
@@ -45,7 +45,7 @@ PER_ELEMENT = 4
 MAX_RISKY = 2 * MAX_ELEMENTS
 MAX_VERDICTS = 20_000
 RISKY_PER_ELEMENT = 2
-_MARK = re.compile(r"^[+~]?( ?)(\t*)[ \t]*")
+_MARK = re.compile(LEAD)
 _HEADING = re.compile(rf"^{HEADING}(?=\d+ )")
 _HEADING_ALONE = re.compile(r"^[A-Za-z][A-Za-z ]*(?: \[([^\]\n]*)\])?:\s*$")
 # The driver's headings of a read's parts, at a line's start (computer-use 8f79c0b, presentation/headers.py): a menu
@@ -111,7 +111,7 @@ def _tree_labels(tree: str) -> dict[int, _Labels]:
     records: list[tuple[int, Columns]] = []  # (indent, columns) of the last heading of records
     for line in tree.splitlines():
         mark = _MARK.match(line)
-        indent, line = len(mark.group(2)), line[mark.end():]
+        indent, line = len(mark["tabs"]), line[mark.end():]
         if not line:
             continue
         while headings and headings[-1][0] >= indent:
@@ -120,6 +120,7 @@ def _tree_labels(tree: str) -> dict[int, _Labels]:
         if alone:
             headings.append((indent, (alone.group(1) or "").strip()))
             continue
+        records = [above for above in records if above[0] < indent]
         columns = columns_of(line)
         if columns is not None:
             records = [(indent, columns)]
@@ -146,9 +147,8 @@ def _labels_on(line: str, above: str, shared: dict[int, str]) -> Iterator[tuple[
 def _cells_on(line: str, indent: int, records: list[tuple[int, Columns]]) -> Iterator[tuple[int, str]]:
     """Each cell on a line with the role that the heading of its column gives it."""
     for above, columns in records:
-        for element in elements_on(line):
-            if role := columns.role(line, element, indent - above):
-                yield element.number, f"{role} {element.words}"
+        for element, role in columns.cells(line, indent - above):
+            yield element.number, f"{role} {element.words}"
 
 
 def tree_labels(tree: str) -> dict[int, list[str]]:

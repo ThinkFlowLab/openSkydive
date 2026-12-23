@@ -16,12 +16,16 @@ Every pattern reads a line once: it runs on the event loop, and an app's text ma
 """
 
 import re
+from bisect import bisect
+from collections.abc import Iterator
 from dataclasses import dataclass
 from itertools import chain, islice
 
 HEADING = r"[A-Za-z][A-Za-z ]*(?: \[(?P<role>[^\]\n]*)\])?: "  # "Region: ", "Toolbar: ", "Elements [button]: "
 MAX_SHARED = 5_000  # the most numbers read from one line's set ("5–7, 9")
-_START = re.compile(rf"[+~]?[ \t]*(?:{HEADING} {{0,4}}(?:Entry: )?(?=\d+ ))?")
+# A line's mark, its tabs, and the spaces that align its first cell: not the one before the bar of an empty first cell.
+LEAD = r"[+~]?(?: (?=\t))?(?P<tabs>\t*)(?:[ \t]*(?!\|))?"
+_START = re.compile(rf"{LEAD}(?:{HEADING} {{0,4}}(?:Entry: )?(?=\d+ ))?")
 _ROW = re.compile(r"[+~]?[ \t]*Row \d+(?:: |, .+? = (?=\d+ ))")
 _PAD = " {0,4}"  # the most the driver aligns a column by (render/geometric.rs compact_grid)
 _PART = re.compile(rf"{_PAD}(\d+) (?=\S)")
@@ -30,10 +34,12 @@ _RANGE = re.compile(r"(\d+)(?:–(\d+))?")
 _ITEM = re.compile(r"[+~]?[ \t]*Item \[element (\d+)\]: (?=\S)")
 _ALIKE = re.compile(r"[+~]?[ \t]*Elements \[(.+)\]: ([\d–, ]*\d)")
 _SHARED_ROLE = re.compile(r"[+~]?[ \t]*Elements ([\d–, ]*\d) \[(.+)\]")
-
-
-_RECORDS = re.compile(r"(Visual records|Visible records|Records): (\S.*)")
+_RECORDS = re.compile(r"(Visual records|Visible records|Records): (\S.*[^:\s])")
 _COLUMN_ROLE = re.compile(r" \[([^\[\],]*)(?:,[^\[\]]*)?\]$")
+_NO_ROLE = re.compile(r"Actions|Content \d+")  # how the driver heads a column whose cells have their own roles
+_STATES = re.compile(r" \([^()]*\)$")
+_QUOTED = re.compile(r'(?<!\S)"(?:[^"\\]|\\.)*"')
+_BAR = re.compile(r" \| ")
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,11 +69,15 @@ class Columns:
     roles: list[str]  # empty for a column whose cells have their own
     depths: range  # how much deeper than the heading its rows are
 
-    def role(self, line: str, element: Element, deeper: int) -> str:
-        if element.at is None or deeper not in self.depths:
-            return ""
-        column = line[:element.at].count(" | ")
-        return self.roles[column] if column < len(self.roles) else ""
+    def cells(self, line: str, deeper: int) -> Iterator[tuple[Element, str]]:
+        """Each cell with its column's role; with every role of the heading in a row that has another number of bars, since
+        a cell was left out or a text has a bar of its own."""
+        bars = [bar.start() for bar in _BAR.finditer(_QUOTED.sub(lambda text: "_" * len(text[0]), line))]
+        for element in elements_on(line) if deeper in self.depths else []:
+            if element.at is not None:
+                column = bisect(bars, element.at)
+                roles = self.roles[column:column + 1] if len(bars) + 1 == len(self.roles) else dict.fromkeys(self.roles)
+                yield from ((element, role) for role in roles if role)
 
 
 def columns_of(line: str) -> Columns | None:
@@ -77,9 +87,9 @@ def columns_of(line: str) -> Columns | None:
         return None
     columns = heading[2].split(" | ")
     if heading[1] == "Visual records":
-        return Columns(columns, range(1, 2))
+        return Columns(["" if _NO_ROLE.fullmatch(role) else _STATES.sub("", role) for role in columns], range(1, 2))
     roles = (_COLUMN_ROLE.search(column) for column in columns)
-    return Columns([role[1] if role else "" for role in roles], range(1, 3))
+    return Columns([_STATES.sub("", role[1]) if role else "" for role in roles], range(1, 3))
 
 
 def shared_roles(line: str) -> dict[int, str]:

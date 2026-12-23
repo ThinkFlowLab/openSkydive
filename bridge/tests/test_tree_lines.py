@@ -168,12 +168,11 @@ TABLE = ("\t8 table\n\t\tRecords: Rows [row] | Price [text (clickable), Width: 5
 
 @pytest.mark.parametrize(("shown", "number", "labels"), [
     (VISUAL, 9, ["Rush", "text Rush"]), (VISUAL, 10, ["Paid", "button Paid"]), (VISUAL, 13, ["button Delete account", "Delete account"]),
-    (TABLE, 9, ["Bob", "row Bob"]), (TABLE, 10, ["Paid", "text (clickable) Paid"]), (TABLE, 11, ["cell Now"]),
-    (TABLE, 13, ["Late", "text (clickable) Late"]),
+    (TABLE, 9, ["Bob", "row Bob"]), (TABLE, 10, ["Paid", "text Paid"]), (TABLE, 11, ["cell Now"]), (TABLE, 13, ["Late", "text Late"]),
     (VISUAL + "\t\t\t15 Below\n", 15, ["Below"]),  # not a cell: deeper than the rows
     (VISUAL + "\t16 After\n", 16, ["After"]),
     (TABLE + "\t\t16 After\n", 16, ["After"]),
-    (VISUAL + "\t\t17 A | 18 text B | 19 text C | 20 Beyond\n", 20, ["Beyond"]),
+    (VISUAL + "\t\t17 A | 18 text B | 19 text C | 20 Beyond\n", 20, ["Beyond", "text Beyond", "button Beyond"]),
     ("\tRecords: Item | Price\n\t\tRow 1: 9 cell Rush | 10 cell Paid\n", 10, ["cell Paid"]),
 ])
 def test_a_cell_written_without_its_role_takes_its_column_s(shown, number, labels):
@@ -208,6 +207,14 @@ def test_a_number_in_the_shared_role_is_not_a_member():
 ])
 def test_each_element_of_a_line_has_its_words(line, elements):
     assert elements_on(line) == elements
+
+
+@pytest.mark.parametrize("empty", [" | ", "   | ", " |  | ", "  |    |   "])
+@pytest.mark.parametrize("start", ["\t", "", "~\t", "+ \t\t"])
+def test_a_row_whose_first_cell_is_empty(start, empty):
+    line = f"{start}{empty}10 secure text field Code"
+    assert elements_on(line) == [Element(10, "secure text field Code", len(start + empty))]
+    assert tree_labels(HEAD + line)[10] == ["secure text field Code"] and is_secret_field(HEAD + line, 10)
 
 
 def test_a_set_of_numbers_is_read_up_to_a_bound():
