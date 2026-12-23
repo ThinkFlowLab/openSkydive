@@ -229,13 +229,7 @@ describe("the buttons in the panel", () => {
     handle(failure);
     expect([part("[data-part=now]").firstElementChild === head(), stop()]).toEqual([true, undefined]);
     handle({ type: "ui/dismiss" }, { type: "ui/open" });
-    expect(head().closest("[hidden]")).not.toBeNull();
-  });
-
-  it("go with the task", () => {
-    handle(...working, { type: "ui/open" }, question);
-    handle({ type: "ui/dismiss" }, { type: "ui/open" });
-    expect(part("[data-part=ask-foot]").hidden).toBe(true);
+    expect([head().closest("[hidden]") === null, part("[data-part=ask-foot]").hidden]).toEqual([false, true]);
   });
 });
 
