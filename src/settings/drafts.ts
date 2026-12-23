@@ -8,6 +8,7 @@ const formsIn = (page: HTMLElement): HTMLElement[] =>
   [...page.querySelectorAll<HTMLElement>("[data-draft]")].filter((form) => form.closest("[hidden]") === null);
 const boxesIn = (form: HTMLElement): Box[] => [...form.querySelectorAll<Box>("select, input[type=text], input[type=password]")];
 const nameOf = (form: HTMLElement): string => form.dataset["draft"] as string;
+const named = (form: HTMLElement): string => `[data-draft="${nameOf(form)}"]`;
 
 /** Whether the person sees text in this box that differs from what the form put there. */
 const isUnsaved = (box: Box): boolean =>
@@ -32,13 +33,12 @@ function putBack(page: HTMLElement, values: Values): void {
 
 /** Remembers which box of which form has the cursor, and gives it back to that box of the page drawn anew. */
 function keepCursor(page: HTMLElement): () => void {
-  const box = document.activeElement;
-  const form = formsIn(page).find((each) => each.contains(box));
-  if (form === undefined || !(box instanceof HTMLInputElement)) return () => {};
-  const [name, at, start, end] = [nameOf(form), boxesIn(form).indexOf(box), box.selectionStart, box.selectionEnd];
+  const box = page.querySelector<HTMLInputElement>("[data-draft] input[type=text]:focus, [data-draft] input[type=password]:focus");
+  if (box === null) return () => {};
+  const form = box.closest("[data-draft]") as HTMLElement;
+  const [at, start, end] = [boxesIn(form).indexOf(box), box.selectionStart, box.selectionEnd];
   return () => {
-    const again = formsIn(page).filter((each) => nameOf(each) === name).flatMap(boxesIn)[at];
-    if (!(again instanceof HTMLInputElement)) return;
+    const again = boxesIn(page.querySelector(named(form)) as HTMLElement)[at] as HTMLInputElement;
     again.focus();
     again.setSelectionRange(start, end);
   };
@@ -62,11 +62,12 @@ export class Drafts<Id> {
     cursor();
   }
 
-  /** What was typed into `form` is saved or given up, also in the form drawn after it when the page was left meanwhile. */
-  forget(id: Id, form: HTMLElement): void {
-    const name = nameOf(form);
-    this.values.get(id)?.delete(name);
-    if (this.shown !== id || form.isConnected) return;
-    for (const again of formsIn(this.body)) if (nameOf(again) === name && again instanceof HTMLFormElement) again.reset();
+  /** What was typed into `form` is saved or given up. `redraw` is called when its page was left and opened again meanwhile. */
+  forget(id: Id, form: HTMLElement, redraw: () => void): void {
+    this.values.get(id)?.delete(nameOf(form));
+    const again = this.body.querySelector<HTMLFormElement>(named(form));
+    if (again === null || again === form) return;
+    again.reset();
+    redraw();
   }
 }

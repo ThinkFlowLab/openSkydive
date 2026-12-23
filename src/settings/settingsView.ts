@@ -484,9 +484,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           actions: [demo],
           saved: ({ model }) => {
             saved.say(model, stored.now);
-            drafts.forget("models", picker);
-            // Left and opened again while this was saved: the page still shows what was typed.
-            if (!picker.isConnected && pane === "models") void render();
+            drafts.forget("models", picker, () => void render());
           },
           refused: (reason) => refusals.sayForForm(reason, picker),
         },
@@ -496,7 +494,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       demo.addEventListener("click", async () => {
         if (!(await whileLocked(demo, () => save(() => ({ model: DEMO_MODEL }), picker)))) return;
         picker.reset();
-        drafts.forget("models", picker);
+        drafts.forget("models", picker, () => {});
         await show("models");
       });
       into.append(
