@@ -39,7 +39,7 @@ use crate::providers::{required_variable, ADDRESS_VARIABLE, PROVIDERS};
 use crate::remote::{self, BarInbox, RemoteAction, RemoteHub, Reply};
 use crate::ring::{self, Marks, Ring};
 use crate::running_apps;
-use crate::settings::{Appearance, FileStore, OverlayMode, Settings, SettingsStore, VoicePictures, VoiceSource};
+use crate::settings::{Appearance, FileStore, InForce, OverlayMode, Settings, SettingsStore, VoicePictures, VoiceSource};
 use crate::shortcuts::{self, Platform};
 use crate::update::{self, CheckError, Curl, LastCheck, Os, Update, Version, Wake};
 use crate::voice_setup;
@@ -67,6 +67,8 @@ struct Core {
     hands: Mutex<Hands>,
     store: FileStore,
     live: Mutex<LiveTask>,
+    /// `catch_up` brings an edit of the file by hand into force.
+    in_force: InForce,
     history: History,
     notes: NotesFile,
     focus: Mutex<SystemFocus>,
@@ -166,7 +168,7 @@ fn invocation_for(settings: &Settings, dir: &std::path::Path, env_fake: bool, wi
 }
 
 fn bridge_invocation(app: &AppHandle) -> Invocation {
-    let settings = app.state::<Core>().store.load();
+    let settings = app.state::<Core>().in_force.get();
     let dir = bridge_dir(app.path().resource_dir().ok());
     let mut invocation = invocation_for(&settings, &dir, demo_from_env(), cfg!(windows));
     let task_key = key_variable(&settings.model.provider);
@@ -192,7 +194,7 @@ fn start_bridge(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
         let core = app.state::<Core>();
-        let settings = core.store.load();
+        let settings = core.in_force.get();
         core.agent.start(|invocation| has_what_it_needs(&settings, invocation));
     });
 }
@@ -264,7 +266,7 @@ fn send_command(app: AppHandle, core: tauri::State<'_, Core>, line: String) {
     // started by the overlay while that agent's request waits, and gets no agreement. It is that agent's task only
     // when the overlay's start names the waiting request's id, and the person's when it names none. A start that
     // names a request no longer waited for is neither: it is not made, and the overlay hears so.
-    let Some(line) = line_from_page(line, core.store.load().private_mode, &core.history) else { return };
+    let Some(line) = line_from_page(line, core.in_force.is_private(&core.store.load()), &core.history) else { return };
     if line.contains("set_live_voice") {
         if let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) {
             if value["type"] == "set_live_voice" {
@@ -470,7 +472,7 @@ fn bar_listening(app: AppHandle, core: tauri::State<'_, Core>) {
     turn_down(&core, old);
     for held in fresh {
         if let Some(id) = &held.start {
-            let settings = core.store.load();
+            let settings = core.in_force.get();
             if let Some(line) = remote::rejection(core.agent.is_busy(), settings.shared_app()) {
                 if let Some(reply) = core.pending_remote.take(id, now) {
                     reply.send(&line);
@@ -534,6 +536,7 @@ fn hide_bar(app: AppHandle) {
 
 #[tauri::command]
 fn take_focus(app: AppHandle, core: tauri::State<'_, Core>) {
+    catch_up(&app, &core);
     core.focus.lock().unwrap().remember();
     if let Some(bar) = window(&app, BAR) {
         let _ = bar.show();
@@ -781,13 +784,24 @@ fn end_mascot_drag(core: tauri::State<'_, Core>) {
 }
 
 #[tauri::command]
-fn get_settings(core: tauri::State<'_, Core>) -> Settings {
-    core.store.load()
+fn get_settings(app: AppHandle, core: tauri::State<'_, Core>) -> Settings {
+    catch_up(&app, &core)
+}
+
+/// Puts an edit of the settings file by hand into effect, for the bar, the windows and the agent at once. Asked as the
+/// bar or a window opens.
+fn catch_up(app: &AppHandle, core: &Core) -> Settings {
+    let settings = core.store.load();
+    if core.in_force.is_behind(&settings) {
+        put_into_effect(app, core, &settings);
+    }
+    settings
 }
 
 /// What the bar has yet to say about a settings file that could not be read; asked when the bar can show it.
 #[tauri::command]
-fn unread_settings(core: tauri::State<'_, Core>) -> Option<String> {
+fn unread_settings(app: AppHandle, core: tauri::State<'_, Core>) -> Option<String> {
+    catch_up(&app, &core);
     core.store.untold_problem().inspect(|problem| eprintln!("openSkydive: {problem}"))
 }
 
@@ -807,26 +821,25 @@ fn keep_settings(app: AppHandle, core: tauri::State<'_, Core>, settings: Setting
     let settings = settings.with_voice_consent_since(&before);
     crate::brain::check(&before, &settings, cfg!(target_os = "linux"), &key_lookup(&login_env::lookup, &SystemVault))?;
     core.store.save(&settings).map_err(|e| e.to_string())?;
-    if before.private_mode != settings.private_mode {
-        core.agent.duplex.stop();
-        // A running task keeps its bridge until it ends: that bridge is told now, and turns cloud voice off.
-        let line = serde_json::json!({ "dir": "command", "type": "private_mode", "on": settings.private_mode });
-        core.agent.tell_if_running(&line.to_string());
-    }
-    if before.restarts_bridge(&settings) {
-        core.agent.restart();
-        start_bridge(&app);
-    }
-    apply_look(&app, &before, &settings);
-    if before.mcp_enabled != settings.mcp_enabled {
-        set_remote(&app, settings.mcp_enabled);
-    }
-    nudge_update_check(&core, &before, &settings);
-    if before.shortcuts != settings.shortcuts {
-        bind_shortcuts(&app, &settings);
-    }
-    let _ = app.emit("settings-changed", &settings);
+    put_into_effect(&app, &core, &settings);
     Ok(())
+}
+
+/// Brings everything from the settings in force to these, and tells every window.
+fn put_into_effect(app: &AppHandle, core: &Core, settings: &Settings) {
+    let before = core.agent.adopt(&core.in_force, settings);
+    if before.restarts_bridge(settings) {
+        start_bridge(app);
+    }
+    apply_look(app, &before, settings);
+    if before.mcp_enabled != settings.mcp_enabled {
+        set_remote(app, settings.mcp_enabled);
+    }
+    nudge_update_check(core, &before, settings);
+    if before.shortcuts != settings.shortcuts {
+        bind_shortcuts(app, settings);
+    }
+    let _ = app.emit("settings-changed", settings);
 }
 
 #[tauri::command]
@@ -884,7 +897,7 @@ struct NewEntry {
 #[tauri::command]
 fn record_history(core: tauri::State<'_, Core>, entry: NewEntry) {
     let settings = core.store.load();
-    if !settings.keep_history || settings.private_mode {
+    if core.in_force.hides_history(&settings) {
         return;
     }
     let ended = HistoryEntry {
@@ -1808,7 +1821,7 @@ fn set_remote(app: &AppHandle, on: bool) {
         }
         let mut request_id = None;
         if action.starts_task() {
-            let settings = core.store.load();
+            let settings = core.in_force.get();
             if let Some(line) = remote::rejection(core.agent.is_busy(), settings.shared_app()) {
                 return reply.send(&line);
             }
@@ -2027,6 +2040,7 @@ pub fn run() {
             app.manage(crate::voice::Voice::default());
             let store = FileStore::new(config.join("settings.json"));
             store.move_work_in_background();
+            let in_force = InForce::new(store.load());
             app.manage(Core {
                 agent,
                 commands: Mutex::new(commands),
@@ -2037,6 +2051,7 @@ pub fn run() {
                 hands: Mutex::new(Hands::new()),
                 store,
                 live: Mutex::default(),
+                in_force,
                 history: History::new(data.join("history.jsonl")),
                 notes: NotesFile::new(data.join("app-notes.json")),
                 focus: Mutex::new(system_focus()),

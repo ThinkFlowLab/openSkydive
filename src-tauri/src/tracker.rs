@@ -6,6 +6,8 @@ use serde_json::{json, Value};
 #[derive(Debug, Default)]
 pub struct TaskTracker {
     live: Option<String>,
+    /// The task the core ended itself: what its bridge still says of it comes too late.
+    gone: Option<String>,
 }
 
 const STARTS: [&str; 3] = ["start", "follow_up", "drive"];
@@ -33,21 +35,29 @@ impl TaskTracker {
     /// Call with every command line handed to the bridge.
     pub fn sent(&mut self, line: &str) {
         if let Some((_, task)) = started_by(line).filter(|_| !steers(line)) {
+            self.gone = None;
             self.live = Some(task);
         }
     }
 
-    /// Call with every line the bridge writes.
-    pub fn received(&mut self, line: &str) {
-        if let Some((kind, task)) = kind_and_task(line) {
-            if ENDINGS.contains(&kind.as_str()) && self.live.as_deref() == Some(task.as_str()) {
-                self.live = None;
-            }
+    /// Call with every line the bridge writes. False for one about the task the core ended: nobody is to hear it.
+    pub fn received(&mut self, line: &str) -> bool {
+        let Some((kind, task)) = kind_and_task(line) else { return true };
+        if ENDINGS.contains(&kind.as_str()) && self.live.as_deref() == Some(task.as_str()) {
+            self.live = None;
         }
+        self.gone.as_deref() != Some(task.as_str())
     }
 
     pub fn is_busy(&self) -> bool {
         self.live.is_some()
+    }
+
+    /// Ends the live task from here, if there is one: the `stop` for its bridge and the `failed` event for the overlay.
+    pub fn end(&mut self, reason: &str) -> Option<(String, String)> {
+        self.gone = self.live.clone();
+        let stop = json!({ "dir": "command", "type": "stop", "task": self.gone });
+        Some((stop.to_string(), self.failure(reason)?))
     }
 
     /// The `failed` event for the live task, if there is one. The task is then over.
@@ -166,6 +176,23 @@ mod tests {
         assert!(tracker.is_busy());
         tracker.received(r#"{"dir":"event","type":"stopped","task":"t1"}"#);
         assert!(!tracker.is_busy());
+    }
+
+    #[test]
+    fn a_task_the_core_ended_says_why_once_and_its_late_lines_reach_nobody() {
+        let mut tracker = TaskTracker::default();
+        assert_eq!(tracker.end("less to see"), None);
+        tracker.sent(START);
+        assert!(tracker.received(r#"{"dir":"event","type":"step","task":"t1","n":1,"title":"x","dry":false}"#));
+        let (stop, failed) = tracker.end("less to see").unwrap();
+        assert_eq!(failure(&stop), json!({"dir": "command", "type": "stop", "task": "t1"}));
+        assert_eq!((&failure(&failed)["type"], &failure(&failed)["reason"]), (&json!("failed"), &json!("less to see")));
+        assert!(!tracker.is_busy());
+        let stopped = r#"{"dir":"event","type":"stopped","task":"t1"}"#;
+        assert!(!tracker.received(stopped));
+        assert!(tracker.received(r#"{"dir":"event","type":"live_voice","on":false}"#));
+        tracker.sent(START);
+        assert!(tracker.received(stopped), "followed up, it is a task like any other");
     }
 
     #[test]

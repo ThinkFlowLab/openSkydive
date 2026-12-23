@@ -333,6 +333,11 @@ impl Settings {
         }
     }
 
+    /// Whether something the agent may see now is out of its sight in `after`: another app is shared, or one instead of all.
+    pub fn sees_less(&self, after: &Settings) -> bool {
+        after.shared_app().is_some() && self.shared_app() != after.shared_app()
+    }
+
     /// Whether going to `after` needs a new bridge, which reads these settings only when it starts. A bridge running
     /// a task is replaced once the task ends, so a change applies from the next task.
     pub fn restarts_bridge(&self, after: &Settings) -> bool {
@@ -344,6 +349,37 @@ impl Settings {
             || self.pause_on_input != after.pause_on_input
             || (cfg!(windows) && self.background_input != after.background_input)
             || self.shared_app() != after.shared_app()
+    }
+}
+
+/// The settings the bar shows and the agent works with. The file can be ahead of them after an edit by hand.
+pub struct InForce(Mutex<Settings>);
+
+impl InForce {
+    pub fn new(settings: Settings) -> Self {
+        Self(Mutex::new(settings))
+    }
+
+    pub fn get(&self) -> Settings {
+        self.0.lock().unwrap().clone()
+    }
+
+    /// Puts these in force and returns those before.
+    pub fn replace(&self, settings: &Settings) -> Settings {
+        std::mem::replace(&mut *self.0.lock().unwrap(), settings.clone())
+    }
+
+    pub fn is_behind(&self, file: &Settings) -> bool {
+        *self.0.lock().unwrap() != *file
+    }
+
+    /// Whether Private mode is on for the person: in force, or in a file edited by hand that is not in force yet.
+    pub fn is_private(&self, file: &Settings) -> bool {
+        self.0.lock().unwrap().private_mode || file.private_mode
+    }
+
+    pub fn hides_history(&self, file: &Settings) -> bool {
+        !file.keep_history || self.is_private(file)
     }
 }
 
@@ -469,7 +505,7 @@ impl FileStore {
             return Some(format!(
                 "{unread} Your last change replaced it, and the replaced file is kept as {UNREADABLE_COPY}. \
                  Check your choices in Settings. To use the replaced file again, repair that copy, put it back as \
-                 settings.json, then start openSkydive again."
+                 settings.json, then open the bar."
             ));
         }
         let used = match known.good {
@@ -482,7 +518,7 @@ impl FileStore {
         Some(match fs::read(&self.path).and_then(|bytes| self.keep_copy(&bytes)) {
             Ok(()) => format!(
                 "{used} {unread} A copy of it is kept as {UNREADABLE_COPY}, and saving a change replaces it. \
-                 If you repair the file, start openSkydive again."
+                 If you repair the file, openSkydive uses it the next time you open the bar."
             ),
             Err(why) => format!(
                 "{used} No change can be saved yet: openSkydive cannot read and replace settings.json ({why}). Give your \
@@ -928,7 +964,7 @@ mod tests {
         assert!(store.problem().is_some_and(|place| place.contains("line 1")));
         let told = store.untold_problem().unwrap();
         assert!(told.contains("goes on with the choices it had before") && !told.contains("Private mode"), "{told}");
-        assert!(told.contains("If you repair the file, start openSkydive again."), "{told}");
+        assert!(told.contains("If you repair the file, openSkydive uses it the next time you open the bar."), "{told}");
         store.save(&Settings { mode: OverlayMode::Dry, ..store.load() }).unwrap();
         assert_eq!(restarted(&store).load(), Settings { mode: OverlayMode::Dry, ..mine });
     }
@@ -954,14 +990,13 @@ mod tests {
             let told = store.untold_problem().unwrap();
             assert!(told.contains("Your last change replaced it"), "{told}");
             assert!(!told.contains("If you repair the file"), "openSkydive never reads the copy: {told}");
-            assert!(told.contains("repair that copy, put it back as settings.json, then start openSkydive again"), "{told}");
+            assert!(told.contains("repair that copy, put it back as settings.json, then open the bar"), "{told}");
             assert!(!told.contains("Private mode on") && !told.contains("goes on"), "{told}");
             assert_eq!(store.untold_problem(), None);
             let copy = store.path.with_file_name(UNREADABLE_COPY);
             assert_eq!(fs::read_to_string(&copy).unwrap(), "{");
             fs::write(&copy, &good).unwrap();
             fs::rename(&copy, &store.path).unwrap();
-            let store = restarted(&store);
             assert_eq!((store.load(), store.untold_problem()), (guarded(), None));
         }
     }
@@ -1009,9 +1044,9 @@ mod tests {
                     let named = store.untold_problem();
                     assert_eq!(named.is_none(), text == "good");
                     if let Some(told) = named {
-                        assert!(told.contains("If you repair the file, start openSkydive again."), "{told}");
+                        assert!(told.contains("If you repair the file, openSkydive uses it the next time you open the bar."), "{told}");
                         fs::write(&store.path, &good).unwrap();
-                        assert_eq!(restarted(&store).load(), guarded());
+                        assert_eq!(store.load(), guarded(), "as the bar opens");
                     }
                     store.save(&Settings { private_mode: false, ..store.load() }).unwrap();
                     assert_eq!(restarted(&store).load().shared_app(), None, "tasks start again");
@@ -1490,6 +1525,35 @@ mod tests {
             ..picked
         };
         assert_eq!(private.shared_app(), Some("Mail"));
+    }
+
+    #[test]
+    fn private_mode_counts_from_the_edit_by_hand_and_until_it_is_no_longer_in_force() {
+        let (open, private) = (Settings::default(), Settings { private_mode: true, ..Settings::default() });
+        let in_force = InForce::new(open.clone());
+        assert!(!in_force.is_behind(&open) && !in_force.is_private(&open) && !in_force.hides_history(&open));
+        assert!(in_force.is_behind(&private) && in_force.is_private(&private) && in_force.hides_history(&private));
+        assert!(in_force.hides_history(&Settings { keep_history: false, ..open.clone() }));
+        assert_eq!(in_force.replace(&private), open);
+        assert_eq!(in_force.get(), private);
+        assert!(in_force.is_private(&open) && in_force.hides_history(&open), "the bar still says private");
+    }
+
+    #[test]
+    fn the_agent_sees_less_with_private_mode_on_or_with_another_app_and_not_with_it_off() {
+        let all = Settings::default();
+        let share = |app: Option<&str>| Settings { private_mode: true, private_app: app.map(String::from), ..all.clone() };
+        for (before, after, less) in [
+            (all.clone(), share(Some("Mail")), true),
+            (all.clone(), share(None), true),
+            (share(Some("Mail")), share(Some("Notes")), true),
+            (share(Some("Mail")), share(None), true),
+            (share(Some("Mail")), share(Some("Mail")), false),
+            (share(Some("Mail")), all.clone(), false),
+            (all.clone(), all.clone(), false),
+        ] {
+            assert_eq!(before.sees_less(&after), less, "{:?} to {:?}", before.shared_app(), after.shared_app());
+        }
     }
 
     #[test]

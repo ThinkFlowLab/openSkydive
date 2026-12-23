@@ -6,11 +6,15 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::backend::{AgentBackend, Invocation, ProcessBackend};
+use crate::settings::{InForce, Settings};
 use crate::tracker::TaskTracker;
 
 pub type Sink = Arc<dyn Fn(String) + Send + Sync>;
 const VOICE_LOST: &str = r#"{"dir":"event","type":"live_voice","on":false,"connected":false,"spent_usd":0.0,"reason":"Voice stopped with the agent. Turn Cloud voice on again."}"#;
 pub type ExitHook = Arc<dyn Fn() + Send + Sync>;
+
+/// Why a task ends that could see more than the bar says by now.
+const SEES_LESS: &str = "You changed what the agent may see, so this task was ended.";
 
 struct Running {
     backend: ProcessBackend,
@@ -31,6 +35,14 @@ impl Running {
 
 fn turns_voice_on(command: &serde_json::Value) -> bool {
     command["type"] == "set_live_voice" && command["on"] == true
+}
+
+/// Hands a line of the bridge to the app, unless it is about a task the core ended.
+fn pass_on(tracker: &Mutex<TaskTracker>, sink: &Sink, line: String) {
+    let heard = tracker.lock().unwrap().received(&line);
+    if heard {
+        sink(line);
+    }
 }
 
 pub struct Agent {
@@ -145,6 +157,34 @@ impl Agent {
         }
     }
 
+    /// Makes `settings` the ones in force, which the next bridge starts with, and returns those before. A bridge that
+    /// started with others is replaced; a task that could see more than `settings` allow is ended at once.
+    pub fn adopt(&self, in_force: &InForce, settings: &Settings) -> Settings {
+        let before = in_force.replace(settings);
+        if before.private_mode != settings.private_mode {
+            self.duplex.stop();
+            // A task may keep its bridge until it ends: that bridge is told now, and turns cloud voice off.
+            let line = serde_json::json!({ "dir": "command", "type": "private_mode", "on": settings.private_mode });
+            self.tell_if_running(&line.to_string());
+        }
+        let ended = before.sees_less(settings) && self.end_task(SEES_LESS);
+        if !ended && before.restarts_bridge(settings) {
+            self.restart();
+        }
+        before
+    }
+
+    /// Ends the task that runs, if there is one, and says why. The bridge is told to stop, so that a step under way lets
+    /// go of the mouse and the keys, and is replaced before the next command.
+    fn end_task(&self, reason: &str) -> bool {
+        let Some((stop, failed)) = self.tracker.lock().unwrap().end(reason) else { return false };
+        self.stale.store(true, Ordering::SeqCst);
+        // First, so that another agent waiting for its step hears why, before the bridge says "stopped".
+        (self.sink)(failed);
+        self.tell_if_running(&stop);
+        true
+    }
+
     fn replace(&self, opening: bool) {
         self.generation.fetch_add(1, Ordering::SeqCst);
         // Keep a pending click for the new process. Never re-arm a request revoked by close or Private.
@@ -191,8 +231,7 @@ impl Agent {
                 if duplex.receive(&line, write.clone()) {
                     return;
                 }
-                tracker.lock().unwrap().received(&line);
-                sink(line);
+                pass_on(&tracker, &sink, line);
             }
         };
         let (sink, tracker, flag) = (self.sink.clone(), self.tracker.clone(), alive.clone());
@@ -320,6 +359,7 @@ mod bridge_dir_tests {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use crate::settings::{FileStore, OverlayMode, SettingsStore};
     use std::sync::mpsc;
     use std::time::Duration;
 
@@ -604,6 +644,123 @@ mod tests {
             agent.running.lock().unwrap().is_none(),
             "a bridge with the old settings was started"
         );
+    }
+
+    /// An agent as the app runs it: its bridge starts with the settings in force, says what it may see, then echoes and
+    /// keeps every line it is sent in `heard`.
+    struct App {
+        _dir: tempfile::TempDir,
+        file: PathBuf,
+        heard: PathBuf,
+        store: FileStore,
+        in_force: Arc<InForce>,
+        agent: Agent,
+        rx: mpsc::Receiver<String>,
+    }
+
+    fn mail() -> Settings {
+        Settings { private_mode: true, private_app: Some("Mail".into()), ..Settings::default() }
+    }
+
+    fn app(started_with: &str) -> App {
+        let dir = tempfile::tempdir().unwrap();
+        let (file, heard) = (dir.path().join("settings.json"), dir.path().join("heard"));
+        std::fs::write(&file, started_with).unwrap();
+        let store = FileStore::new(file.clone());
+        let in_force = Arc::new(InForce::new(store.load()));
+        let (seen, (tx, rx)) = (in_force.clone(), mpsc::channel());
+        let tx = Mutex::new(tx);
+        let log = heard.to_str().unwrap().to_string();
+        let invocation = move || {
+            let mut invocation = shell("echo \"sees $0\"; while read line; do echo \"$line\" >> \"$1\"; echo \"$line\"; done")();
+            invocation.args.extend([seen.get().shared_app().unwrap_or("all").into(), log.clone()]);
+            invocation
+        };
+        let agent = Agent::new(invocation, Arc::new(move |line| tx.lock().unwrap().send(line).unwrap()));
+        App { _dir: dir, file, heard, store, in_force, agent, rx }
+    }
+
+    impl App {
+        fn next(&self) -> String {
+            self.rx.recv_timeout(WAIT).unwrap()
+        }
+
+        /// The person picks another mode on the bar, which saves it on top of the file as it is.
+        fn saves_a_mode(&self) {
+            let settings = Settings { mode: OverlayMode::Dry, ..self.store.load() };
+            self.store.save(&settings).unwrap();
+            self.agent.adopt(&self.in_force, &settings);
+        }
+
+        fn starts(&self, task: &str) -> [String; 2] {
+            self.agent.send(&START.replace("t1", task));
+            [self.next(), self.next()]
+        }
+    }
+
+    fn json(settings: &Settings) -> String {
+        serde_json::to_string(settings).unwrap()
+    }
+
+    #[test]
+    fn after_a_save_the_agent_sees_what_the_file_edited_by_hand_says() {
+        let all = json(&Settings::default());
+        for (started, edited, first, then) in [
+            (all.as_str(), &mail(), "sees all", "sees Mail"),
+            (json(&mail()).as_str(), &Settings::default(), "sees Mail", "sees all"),
+            ("{damaged", &Settings::default(), "sees ", "sees all"),
+            ("{damaged", &mail(), "sees ", "sees Mail"),
+        ] {
+            let app = app(started);
+            app.agent.start(|_| true);
+            assert_eq!(app.next(), first);
+            std::fs::write(&app.file, json(edited)).unwrap();
+            app.saves_a_mode();
+            assert_eq!(app.starts("t1")[0], then, "started with {started}");
+        }
+    }
+
+    #[test]
+    fn a_task_that_could_see_more_than_the_new_settings_allow_is_stopped_and_says_why() {
+        let app = app(&json(&Settings::default()));
+        assert_eq!(app.starts("t1"), ["sees all".to_string(), START.into()]);
+        app.agent.adopt(&app.in_force, &mail());
+        assert!(!app.agent.is_busy());
+        let said = [app.next(), app.next()].map(|line| serde_json::from_str::<serde_json::Value>(&line).unwrap());
+        let of = |kind: &str| said.iter().find(|line| line["type"] == kind).unwrap();
+        assert_eq!((&of("failed")["task"], &of("failed")["reason"]), (&"t1".into(), &SEES_LESS.into()));
+        assert_eq!(of("private_mode")["on"], true);
+        // The bridge is told to stop, and its echo of that is about a task that is over: nobody hears it.
+        let stop = r#"{"dir":"command","task":"t1","type":"stop"}"#;
+        let deadline = std::time::Instant::now() + WAIT;
+        while !std::fs::read_to_string(&app.heard).unwrap().contains(stop) {
+            assert!(std::time::Instant::now() < deadline, "the bridge was not told to let go");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(app.starts("t2")[0], "sees Mail");
+    }
+
+    #[test]
+    fn a_task_goes_on_when_it_could_see_less_than_the_new_settings_allow() {
+        let app = app(&json(&mail()));
+        assert_eq!(app.starts("t1")[0], "sees Mail");
+        app.agent.adopt(&app.in_force, &Settings::default());
+        assert!(app.agent.is_busy());
+        assert_eq!(app.next(), r#"{"dir":"command","on":false,"type":"private_mode"}"#, "voice may start again");
+        app.agent.send(DONE);
+        assert_eq!(app.next(), DONE);
+        assert_eq!(app.starts("t2")[0], "sees all");
+    }
+
+    #[test]
+    fn settings_that_change_nothing_for_the_agent_leave_its_bridge_running() {
+        let app = app(&json(&mail()));
+        app.agent.start(|_| true);
+        assert_eq!(app.next(), "sees Mail");
+        app.saves_a_mode();
+        app.agent.send(START);
+        assert_eq!(app.next(), START, "a second bridge was started");
+        assert_eq!(app.in_force.get().mode, OverlayMode::Dry);
     }
 
     #[test]
