@@ -122,11 +122,12 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
 | --- | --- |
 | macOS | `~/Library/Application Support/dev.thinkflowlab.openskydive` |
 | Windows | `%APPDATA%\dev.thinkflowlab.openskydive` |
-| Linux | `~/.config/dev.thinkflowlab.openskydive` for `settings.json`, `bar-spot.json` and `mascot-spot.json`, `~/.local/share/dev.thinkflowlab.openskydive` for the rest |
+| Linux | `~/.config/dev.thinkflowlab.openskydive` for `settings.json`, `settings-unreadable.json`, `bar-spot.json` and `mascot-spot.json`, `~/.local/share/dev.thinkflowlab.openskydive` for the rest |
 
 | File | What it has |
 | --- | --- |
 | `settings.json` | Your choices in Settings, the mode you last picked, where you left the Cloud voice switch and the picture boxes ticked for each provider, the custom server's address and the name of the app Private mode shares, and whether setup was shown. No keys. |
+| `settings-unreadable.json` | Only after `settings.json` could not be read in full: a copy of that file, or of the one you put in its place by hand, with the same access rights. A later copy takes its place. openSkydive never reads or deletes it. |
 | `bar-spot.json` | Where you dragged the bar to. |
 | `mascot-spot.json` | Where you dragged the mascot to. |
 | `app-notes.json` | The notes you wrote for each app. |
@@ -138,8 +139,9 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
 - **History** stays on your computer and keeps no screenshots. It is on by default. For each finished task it keeps your
   request in full, the mode, how the task ended, the agent's summary, the number of steps, the time and the duration.
   The summary can name what was on your screen. The file is plain text and has no size limit; Settings shows
-  the latest 200 tasks. Private mode writes nothing to it. Turning off **Settings → Privacy and safety → Keep history**
-  stops new entries and keeps the old ones. **Settings → History → Clear history** deletes the file.
+  the latest 200 tasks. Private mode writes nothing to it, and a task begun in Private mode is never written, whatever is
+  switched later. Turning off **Settings → Privacy and safety → Keep history** stops new entries and keeps the old ones.
+  **Settings → History → Clear history** deletes the file.
 - **The connection file for other agents**, `mcp.json`, exists only after you turn on *Let other agents use openSkydive
   (MCP)*. It has the port of the local socket and a token. A program that can read the file can start tasks and drive
   apps through openSkydive. On macOS and Linux only your user account can read it (mode `0600`); on Windows it has the

@@ -5,10 +5,12 @@ import {
   initialState,
   isRunning,
   reduce,
+  SETTINGS_UNREAD,
   takesDictation,
   takesSteering,
   type OverlayInput,
   type OverlayState,
+  type Phase,
   type Preferences,
   type Chosen,
   type VoicePictures,
@@ -50,7 +52,18 @@ export interface ControllerDeps {
   /** Saves the mode the person picked, for the next start. */
   keepMode?: ((mode: OverlayMode) => Promise<void>) | undefined;
   preferences?: Preferences;
+  /** What the core has yet to say about a settings file it could not read; it says it once. */
+  unreadSettings?: (() => Promise<string | null>) | undefined;
 }
+
+/** Nothing is on the bar that the card about the settings would cover. */
+const RESTS: readonly Phase[] = ["idle", "prompt"];
+const onCard = (state: OverlayState): boolean => state.phase === "failed" && state.message === SETTINGS_UNREAD;
+const takesCard = (state: OverlayState): boolean => RESTS.includes(state.phase) || onCard(state);
+
+/** Whether the person dismisses the card about the settings or sends a request from it; another agent's request does neither. */
+const leavesCard = (state: OverlayState, input: OverlayInput): boolean =>
+  onCard(state) && (input.type === "ui/dismiss" || (input.type === "ui/submit" && input.fromAgent !== true));
 
 /** What a follow-up tells the agent about the task before it: the last turn kept. */
 function recap(state: OverlayState): { previous_request: string; previous_summary: string } {
@@ -75,6 +88,8 @@ export class Controller {
   private reopened = false;
   /** When the task shown last ended, while the bar still shows it fresh. */
   private endedAt: number | null = null;
+  /** What the core said about the settings, until the person dismisses the card or sends a request from it. */
+  private unread: string | null = null;
   private readonly unsubscribe: () => void;
   private readonly ticker: ReturnType<typeof setInterval>;
   private voiceAlertTimer: ReturnType<typeof setTimeout> | null = null;
@@ -104,6 +119,19 @@ export class Controller {
   toggle(): void {
     const intent = routeShortcut("toggle", this.state);
     if (intent !== null) this.handle(intent);
+  }
+
+  /** Says that the settings file could not be read. While a task or its result has the bar, that waits. */
+  async tellUnreadSettings(): Promise<void> {
+    const ask = this.deps.unreadSettings;
+    if (ask === undefined || !takesCard(this.state)) return;
+    try {
+      const said = await ask();
+      if (said !== null) this.unread = said;
+    } catch (error) {
+      console.error("openSkydive: could not ask about the settings file", error);
+    }
+    if (this.unread !== null && takesCard(this.state)) this.apply({ type: "ui/settingsUnread", detail: this.unread });
   }
 
   handle(intent: Intent): void {
@@ -198,10 +226,18 @@ export class Controller {
     const closing = next.phase === "idle" || next.phase === "stopped";
     const closed = this.state.phase !== "idle" && this.state.phase !== "stopped" && closing;
     if (next.fresh && !this.state.fresh) this.endedAt = this.deps.clock();
+    const before = this.state.phase;
+    if (leavesCard(this.state, input)) this.unread = null;
     this.state = next;
     this.deps.render(next);
     // A closed overlay shows nothing: cloud voice does not listen unseen. The bridge says when it is off.
     if (closed) this.closeVoice("overlay_closed");
+    this.moved(before, next.phase);
+  }
+
+  /** The bar closed or opened, and there may be something to say about the settings. */
+  private moved(from: Phase, to: Phase): void {
+    if (from !== to && RESTS.includes(to)) void this.tellUnreadSettings();
   }
 
   private open(remote: boolean): void {

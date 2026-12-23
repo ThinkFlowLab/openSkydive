@@ -52,6 +52,9 @@ const voiceKeeperOn = (platform: string): VoiceKeeper | undefined => (voiceSetup
 const keepMode = async (mode: OverlayMode): Promise<void> => void (await tauriShell.invoke("keep_mode", { mode }));
 const modeKeeperOn = (tauri: boolean): typeof keepMode | undefined => (tauri ? keepMode : undefined);
 
+const unreadSettings = async (): Promise<string | null> => (await tauriShell.invoke("unread_settings")) as string | null;
+const unreadSettingsOn = (tauri: boolean): typeof unreadSettings | undefined => (tauri ? unreadSettings : undefined);
+
 async function startBar(): Promise<void> {
   const tauri = inTauri();
   const settings = tauri ? await tauriShell.invoke("get_settings") as Settings : null;
@@ -121,6 +124,7 @@ async function startBar(): Promise<void> {
     preferences: { ...preferencesIn(settings), voiceSound: loadVoiceSound(localStorage) },
     keepMode: modeKeeperOn(tauri),
     saveVoiceSound: (on) => saveVoiceSound(localStorage, on),
+    unreadSettings: unreadSettingsOn(tauri),
   });
   const active = controller;
   if (tauri) {
@@ -137,7 +141,9 @@ async function startBar(): Promise<void> {
       markMovable();
       active.handle({ type: "setPreferences", chosen: chosenIn(next) });
       void keys.reload().then(() => show(active.current));
+      void active.tellUnreadSettings();
     });
+    void active.tellUnreadSettings();
   }
   // Panel keys reach this window only while it has the keyboard; the global ones come as "shortcut" events.
   window.addEventListener("keydown", (event) => keys.press(event, active));
