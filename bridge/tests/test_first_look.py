@@ -92,6 +92,7 @@ def test_the_end_of_an_app_s_name_names_it_when_its_program_is_called_so_too():
     # Linux lists the program's name, and the desktop's beside it: a lower-case word is a word, not that program.
     ("Upload my photos to the shared folder", ("gnome-photos", 1, ("Photos",))),
     ("What will the weather be tomorrow?", ("gnome-weather", 1, ("Weather",))),
+    ("Call Bob -weather permitting", ("gnome-weather", 1, ("Weather",))),
     ("Cut this clip in the video editor", ("gnome-text-editor", 1, ("Text Editor",))),
     ("clean up my desktop", ("org.telegram.desktop", 1, ("Telegram Desktop",))),
     ("Open the VLC Player", ("Media Player", 1, ("Microsoft.Media.Player",))),  # the end of an ID, not of a name

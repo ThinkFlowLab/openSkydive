@@ -85,7 +85,7 @@ def _ends(listed: str, others: tuple[str, ...]) -> list[str]:
         end = listed[words[at].start():]
         last = "".join(each for each in end.casefold() if each.isalnum())
         before = [word.group().casefold() for word in words[:at]]
-        if last and not end[0].islower() and any(
+        if last and end[0].isalnum() and not end[0].islower() and any(
                 program.endswith(last) and not any(word in program for word in before) for program in programs):
             ends.append(end)
     return ends
