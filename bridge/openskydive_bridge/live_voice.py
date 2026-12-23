@@ -1776,6 +1776,8 @@ class LiveVoice:
         if turn.loss_told:
             return
         if self._hands.running():
+            if turn.runs_on and self._runs_freely():
+                self._hands.pause()  # Resume was pressed during it, or the task began: it has no hold to keep
             turn.keep_hold = True
             self._block_continue(turn)
             self._tell_lost(turn, turn)
