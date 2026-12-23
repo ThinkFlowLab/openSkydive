@@ -219,7 +219,7 @@ function keyRecorder(action: Action, shown: string, pressed: (keys: string) => v
     showKeys("Press keys…", true);
     button.focus(); // WebKit on a Mac gives a clicked button no focus, and the keys go elsewhere.
   });
-  button.addEventListener("blur", () => showKeys(shown, false));
+  button.addEventListener("blur", () => recording && showKeys(shown, false));
   button.addEventListener("keydown", (event) => {
     const keys = recording ? keysOf(event) : null;
     if (keys === null) return;

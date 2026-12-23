@@ -1032,6 +1032,20 @@ describe("shortcuts", () => {
     expect(api.saved).toEqual([]);
   });
 
+  // WebKit sends no click when the pressed button's text is replaced between the mouse going down, which takes the focus, and up.
+  it("does not touch its text when it loses the focus while it waits for nothing", async () => {
+    await open("shortcuts");
+    const shown = recorder("pause").firstChild;
+    recorder("pause").focus();
+    recorder("pause").blur();
+    expect(recorder("pause").firstChild).toBe(shown);
+    recorder("pause").click();
+    typeKey("Escape");
+    const restored = recorder("pause").firstChild;
+    recorder("pause").blur();
+    expect(recorder("pause").firstChild).toBe(restored);
+  });
+
   it.each([false, true])("leaves on Tab and records nothing (Shift: %s)", async (shift) => {
     await open("shortcuts");
     recorder("pause").click();
