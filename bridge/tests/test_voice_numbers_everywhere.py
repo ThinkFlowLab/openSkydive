@@ -18,6 +18,7 @@ from .test_number_forms import SPELLINGS
 from .test_voice_hold_word_sentences import VOICES, realtime_answers
 
 ASKED = [
+    ("PAY ANNA NOW", "Pay Anna $50 now."),  # a payment: every number must agree
     ("SEND FIFTEEN DOLLARS TO ANNA", "Send $50 to Anna."), ("SET THE VOLUME TO THIRTY", "Set the volume to 13."),
     ("SEND IT AT FIVE", "Send it at 9."), ("SEND FIFTEEN DOLLARS FOUR ANNA", "Send $50 for Anna."),
     ("SEND ONE FIFTY TO ANNA", "Send $50 to Anna."), ("SEND FIFTY TO ANNA", "Send 1 50 to Anna."),
@@ -26,7 +27,8 @@ ASKED = [
 STARTS = [
     ("SEND FIFTY DOLLARS TO ANNA", "Send $50 to Anna."), ("SEND IT FOUR ANNA", "Send it for Anna."),
     ("SEND IT FOUR FIFTY", "Send it for 50."), ("GO TWO THE THIRD PAGE", "Go to the 3rd page."), ("ZOOM TWO FIVE", "Zoom to 5."),
-    ("OPEN FILE TO", "Open file 2."), ("REMIND ME ON THE TWENTY FIRST", "Remind me on the 21st."),
+    ("OPEN FILE TO", "Open file 2."), ("SEND FILES TO ANNA", "Send 2 files to Anna."), ("REMIND ME ON THE TWENTY FIRST", "Remind me on the 21st."), ("OPEN THE THIRTY NINTH FILE", "Open the 39th file."),
+   
     ("MEET AT TWO THIRTY", "Meet at 2:30."), ("PLAN TWENTY TWENTY SIX", "Plan 2026."),
     ("OPEN ROOM ONE OH FIVE", "Open room 105."), ("TICK ROSE ONE SIX", "Tick rows 1-6."),
     ("OPEN PAGE ONE FIFTY", "Open page 150."), ("ZOOM TO TWO POINT FIVE", "Zoom to 2.5."), ("SET IT TO FIFTY PERCENT", "Set it to 50%."),
