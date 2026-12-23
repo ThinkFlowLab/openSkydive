@@ -364,7 +364,7 @@ function voicePage(
 ): HTMLElement[] {
   const dictation = voiceOption("dictation", ...free);
   const cloud = voiceOption("cloud", "Cloud voice (preview)", "Change a task while it runs. The provider bills you.");
-  const stream = voiceOption("streaming", "Streaming (experimental)", "One Gemini session hears you and acts. Faster, may get steps wrong.");
+  const stream = voiceOption("streaming", "Streaming (experimental)", "One Gemini session hears you and acts. May get steps wrong.");
   const list = el("select", { "aria-label": "Voice provider" }, VOICES.map(({ id, label }) => el("option", { value: id }, [label])));
   const goes = el("p", { class: "hint" });
   const error = el("p", { class: "alert", role: "alert" });

@@ -688,9 +688,9 @@ describe("how tasks run", () => {
     await open("models");
     expect(picked()).toEqual(["configured"]);
     expect(row("configured").textContent).toContain("Cloud model");
-    expect(hint("configured")).toContain("More reliable, slower.");
+    expect(hint("configured")).toContain("More reliable.");
     expect(row("gemini-live").textContent).toContain("Experimental");
-    expect(hint("gemini-live")).toContain("Faster, but it may get steps wrong.");
+    expect(hint("gemini-live")).toContain("It may get steps wrong.");
     expect(hint("gemini-live")).toContain("Google gets your request, window text and screenshots.");
     expect(hint("gemini-live")).toContain("$3.00");
     const form = root.querySelector(".model-picker") as HTMLElement;

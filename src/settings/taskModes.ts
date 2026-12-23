@@ -49,7 +49,7 @@ function brainHint(id: BrainId, status: BrainStatus, settings: Settings, platfor
     if (status.missing.length > 0) return `Needs ${status.missing.join(", ")}. Set up Qwen under Voice.`;
     return `Alibaba Cloud Model Studio gets your request, window text and screenshots of the apps it works in. Billed to your DashScope key. ${spend(status)}`;
   }
-  const what = "One Gemini Live session hears you and acts. Faster, but it may get steps wrong.";
+  const what = "One Gemini Live session hears you and acts. It may get steps wrong.";
   if (status.missing.length > 0) return `${what} Needs a Gemini API key. Get one at ${GOOGLE.keyPage}.`;
   return `${what} Google gets your request, window text and screenshots. Billed to your Gemini key. ${spend(status)}`;
 }
@@ -153,7 +153,7 @@ export async function createTaskModes({ api, dictates, keyStored, settings, pick
   const other = el("details", { class: "mode-other" }, [el("summary", { class: "hint" }, ["Another realtime model"]), qwen.node]);
   const saved = el("p", { class: "ok", role: "status", "data-part": "task-model-saved" });
   const note = el("p", { class: "hint", "data-part": "task-model-note" });
-  setText(configured.hint, "The model you set below decides each step. More reliable, slower.");
+  setText(configured.hint, "The model you set below decides each step. More reliable.");
 
   const syncBrain = (id: BrainId, { input, hint }: Row, now: Settings): void => {
     input.disabled = now.privateMode || !brains[id].available;
