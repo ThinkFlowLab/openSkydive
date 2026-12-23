@@ -129,3 +129,129 @@ def test_unrelated_app_or_document_text_is_not_a_permission_alert(monkeypatch):
     check.saw(APP + "1 text 未能将文稿“未命名”保存为“demo.txt”。你没有权限。")
     assert check.failure() is None
     assert check.refusal("app.element(1).click()") is None
+
+
+def saved(url, *lines):
+    """TextEdit after a save, written as the pinned driver does: several lines as a block, and a comma in quotes."""
+    shown = [f'"{line}"' if "," in line or not line else line for line in lines]
+    editor = "\t2 text area (text-input, reports focus) "
+    if len(shown) == 1:
+        editor += f"Value: {shown[0]}, Actions: AXShowMenu\n"
+    else:
+        editor += "Actions: AXShowMenu\n\t\tValue:\n" + "".join(f"\t\t| {line}\n" for line in shown)
+    return f'App: "TextEdit".\nTree: full\n0 standard window x, Document: file://{url}, Actions: AXRaise\n{editor}\t3 button Close\n'
+
+
+async def ends(monkeypatch, request, url, *lines):
+    monkeypatch.setenv("HOME", "/Users/kai")
+    return (await replay(monkeypatch, saved(url, *lines), request=request))[0]
+
+
+@pytest.mark.parametrize("request_text", [
+    'In TextEdit write "hello" and save it as ~/Desktop/demo.txt',
+    'In TextEdit write "hello" and save it as "~/Desktop/demo.txt"',
+    "用文本编辑写入“hello”，保存到~/Desktop/demo.txt。",
+    'Write "hello" and save it as ~/Desktop/demo.txt, that is /Users/kai/Desktop/demo.txt',
+])
+async def test_a_path_from_the_home_folder_is_checked_in_full(monkeypatch, request_text):
+    assert (await ends(monkeypatch, request_text, "/Users/kai/Desktop/demo.txt", "hello")).type == "done"
+    for wrong in ("/Desktop/demo.txt", "/Users/kai/Documents/demo.txt", "/Users/kai/Desktop/demo2.txt",
+                  "/Users/kai/Desktop/demo.txt.rtf", "/Users/other/Desktop/demo.txt"):
+        end = await ends(monkeypatch, request_text, wrong, "hello")
+        assert end.type == "failed" and ("location" in end.fields["reason"] or "位置" in end.fields["reason"])
+    assert (await ends(monkeypatch, request_text, "/Users/kai/Desktop/demo.txt", "Hello")).type == "failed"
+
+
+async def test_a_folder_named_in_words_is_not_taken_for_the_root_folder(monkeypatch):
+    request = "用文本编辑写入“hello”，保存到桌面/demo.txt。"
+    assert (await ends(monkeypatch, request, "/Users/kai/Desktop/demo.txt", "hello")).type == "done"
+
+
+@pytest.mark.parametrize("words", [
+    'write "Milk" and "Eggs" on two lines and save it as /Users/kai/list.txt',
+    'write "Milk", then on the next line "Eggs", and save it as "/Users/kai/list.txt"',
+    'write "Milk" on line 1 and "Eggs" on line 2 and save it as ~/list.txt',
+    "写入“Milk”，换行后写入“Eggs”，保存为 /Users/kai/list.txt",
+    "第一行写入“Milk”，第二行写入“Eggs”，保存为 /Users/kai/list.txt",
+])
+async def test_every_quoted_line_is_needed(monkeypatch, words):
+    path = "/Users/kai/list.txt"
+    for right in (["Milk", "Eggs"], ["Milk", "Eggs", ""], ["Milk", "", "Eggs"], ["- Milk", "- Eggs"], ["1. Milk", "2. Eggs"]):
+        assert (await ends(monkeypatch, words, path, *right)).type == "done"
+    for wrong in (["Milk"], ["Eggs"], ["MilkEggs"], ["Eggs", "Milk"], ["Milk", "eggs"], ["Milk", "Bread", "Eggs"],
+                  ["Milk", "Eggs", "Bread"], ["Oat Milk", "Eggs"]):
+        end = await ends(monkeypatch, words, path, *wrong)
+        assert end.type == "failed" and ("exact text" in end.fields["reason"] or "正文" in end.fields["reason"])
+    assert (await ends(monkeypatch, words, "/Users/kai/other.txt", "Milk", "Eggs")).type == "failed"
+
+
+async def test_quoted_texts_on_one_line_may_be_joined_as_a_list(monkeypatch):
+    words, path = 'write "Milk" and "Eggs" and save it as /Users/kai/list.txt', "/Users/kai/list.txt"
+    for right in (["Milk and Eggs"], ["Milk, Eggs"], ["Milk Eggs"], ["Milk", "Eggs"]):
+        assert (await ends(monkeypatch, words, path, *right)).type == "done"
+    for wrong in (["Milk"], ["Milk or Eggs"], ["Milk and Eggs and Bread"]):
+        assert (await ends(monkeypatch, words, path, *wrong)).type == "failed"
+
+
+async def test_a_quote_with_another_purpose_does_not_hide_wrong_text(monkeypatch):
+    font = 'write "hello", set the font to "Arial" and save it as /Users/kai/a.txt'
+    assert (await ends(monkeypatch, font, "/Users/kai/a.txt", "hello")).type == "done"
+    assert (await ends(monkeypatch, font, "/Users/kai/a.txt", "hello there")).type == "failed"
+    ends_with = 'write "Dear Kai" as the greeting, close with "Thanks" and save it as /Users/kai/a.txt'
+    assert (await ends(monkeypatch, ends_with, "/Users/kai/a.txt", "Dear Kai", "", "Thanks")).type == "done"
+    assert (await ends(monkeypatch, ends_with, "/Users/kai/a.txt", "Thanks", "Dear Kai")).type == "failed"
+    twice = 'write "Hi" as the greeting, close with "Hi" and save it as /Users/kai/a.txt'
+    assert (await ends(monkeypatch, twice, "/Users/kai/a.txt", "Oh Hi")).type == "failed"
+
+
+async def test_text_that_the_driver_puts_in_quotes(monkeypatch):
+    words = 'write "Hello, world" and save it as /Users/kai/a.txt'
+    assert (await ends(monkeypatch, words, "/Users/kai/a.txt", "Hello, world")).type == "done"
+    assert (await ends(monkeypatch, words, "/Users/kai/a.txt", "Hello, World")).type == "failed"
+
+
+@pytest.mark.parametrize("typed", ["~/Desktop/demo.txt", "/Users/kai/Desktop/demo.txt"])
+def test_the_whole_home_path_is_no_filename(monkeypatch, typed):
+    from openskydive_bridge.textedit_save import TextEditSave
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setenv("HOME", "/Users/kai")
+    check = TextEditSave.requested("act", "Write “hello” and save it as ~/Desktop/demo.txt")
+    check.saw(SHEET)
+    assert "Cmd+Shift+G" in check.refusal(f'app.element(5).type_text("{typed}")')
+    assert check.refusal('app.type_text("~/Desktop")') is None
+    assert check.refusal(f'app.element(5).type_text("{typed}")'.ljust(16_000))
+    flat = TextEditSave.requested("act", "Write “hello” and save it as ~/Desktop/demo.txt")
+    flat.saw(saved("/Users/kai/Downloads/" + typed.replace("/", ":") + ".rtf", "hello"))
+    assert "location" in flat.failure()
+
+
+@pytest.mark.parametrize("words", [
+    "写入“hello”，在“文稿”文件夹里保存为 /Users/kai/a.txt", 'write "hello" and in "Plain Text" format save it as /Users/kai/a.txt',
+    'open "TextEdit", write "hello" and save it as "/Users/kai/a.txt"', "新建 /Users/kai/a.txt，写入 hello 并保存",
+    "写入“hello”，然后输入“a.txt”作为文件名，保存为 /Users/kai/a.txt",
+])
+async def test_one_text_stays_exact_beside_other_quoted_names(monkeypatch, words):
+    assert (await ends(monkeypatch, words, "/Users/kai/a.txt", "hello")).type == "done"
+    for wrong in ("Hello", "hello there", "- hello", "hello hello"):
+        assert (await ends(monkeypatch, words, "/Users/kai/a.txt", wrong)).type == "failed"
+
+
+@pytest.mark.parametrize("value,right", [
+    ("hello, world, Selection: 0:5, Actions: AXShowMenu", True), ('"hello, world"', True), ('"hello, world', False),
+    ('"hello, \\q"', False), ("hello", False), ('""', False),
+])
+def test_the_editor_value_is_read_whole(monkeypatch, value, right):
+    from openskydive_bridge.textedit_save import TextEditSave
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    check = TextEditSave.requested("act", "写入“hello, world”并保存到 /Library/demo.txt")
+    check.saw(SHEET)
+    check.saw(RIGHT + "\t2 text area (text-input) Value: " + value + "\n")
+    assert (check.failure() is None) is right
+
+
+async def test_chinese_texts_need_no_space_between_them(monkeypatch):
+    words = "写入“你好”和“世界”，保存为 /Users/kai/a.txt"
+    assert (await ends(monkeypatch, words, "/Users/kai/a.txt", "你好世界")).type == "done"
+    assert (await ends(monkeypatch, words, "/Users/kai/a.txt", "你好")).type == "failed"
