@@ -758,6 +758,17 @@ describe("how tasks run", () => {
     expect(inUse()).toBe("Your tasks are set to run on openrouter/qwen/qwen4-35b-a3b.");
   });
 
+  it.each([
+    [true, " Your voice is set to dictation."],
+    [false, ""],
+  ])("names no cloud voice on Linux, where none runs (dictation there: %s)", async (dictates, said) => {
+    api.os = "linux";
+    api.settings = { ...api.settings, voiceSource: null };
+    api.voiceInUse = async () => "gemini"; // the core goes by the key alone
+    await openWithVoice("models", dictates);
+    expect(inUse()).toBe(`Your tasks are set to run on openrouter/qwen/qwen4-35b-a3b.${said}`);
+  });
+
   it("does not show a voice read before a change", async () => {
     await open("models");
     let answer: (source: VoiceSource) => void = () => {};

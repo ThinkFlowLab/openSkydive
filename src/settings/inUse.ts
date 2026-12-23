@@ -30,9 +30,13 @@ function inUseLine(settings: TaskChoice, voice: VoiceSource | null, dictates: bo
   return tasksInUse(settings) + (voice === null ? "" : voiceSet(voice, settings.privateMode, dictates));
 }
 
+/** Reads the voice in use; null where no cloud voice runs, as on Linux, whatever voice the keys decide. */
+export type ReadVoice = (() => Promise<VoiceSource>) | null;
+
 /** The line on a page. `draw` asks which voice is set, and shows only what the last draw was answered. */
-export function inUseNote(voiceInUse: () => Promise<VoiceSource | null>, dictates: boolean): { node: HTMLElement; draw: (now: TaskChoice) => void } {
+export function inUseNote(readVoice: ReadVoice, dictates: boolean): { node: HTMLElement; draw: (now: TaskChoice) => void } {
   const node = el("p", { class: "hint", "data-part": "in-use" });
+  const voiceInUse = readVoice ?? (async (): Promise<VoiceSource> => "dictation");
   let latest = {};
   const show = (now: TaskChoice, voice: VoiceSource | null): void => setText(node, inUseLine(now, voice, dictates));
   const draw = (now: TaskChoice): void => {

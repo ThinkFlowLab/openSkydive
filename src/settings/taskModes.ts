@@ -5,7 +5,7 @@ import type { Platform } from "../core/shortcuts";
 import { el, setShown, setText } from "../ui/dom";
 import { CLOUD_SOURCES } from "../ui/voiceChecklist";
 import type { BrainId, BrainStatus, Settings, SettingsApi, TaskModel } from "./api";
-import { inUseNote, taskModelInUse } from "./inUse";
+import { inUseNote, taskModelInUse, type ReadVoice } from "./inUse";
 
 export interface TaskModesDeps {
   api: Pick<SettingsApi, "brainStatus" | "storeKey" | "platform" | "voiceInUse">;
@@ -71,6 +71,8 @@ function noteFor(settings: Settings): string {
   }
 }
 
+const readVoice = (api: TaskModesDeps["api"]): ReadVoice => (api.platform() === "linux" ? null : () => api.voiceInUse());
+
 interface Row {
   value: TaskModel;
   node: HTMLElement;
@@ -118,7 +120,7 @@ function geminiKeyField(store: (key: string) => Promise<void>): HTMLElement {
  */
 export async function createTaskModes({ api, dictates, settings, pick }: TaskModesDeps): Promise<TaskModes> {
   const platform = api.platform();
-  const inUse = inUseNote(() => api.voiceInUse(), dictates);
+  const inUse = inUseNote(readVoice(api), dictates);
   const unchecked = el("p", { class: "alert", role: "alert" });
   let brains: Brains = { "qwen-omni": NOT_CHECKED, "gemini-live": NOT_CHECKED };
 

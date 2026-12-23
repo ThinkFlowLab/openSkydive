@@ -34,6 +34,8 @@ export interface WelcomeApi extends ModelPickerApi {
   resetPermission(permission: PermissionStep): Promise<void>;
   /** The model kept now, the Custom provider's address, and what runs the tasks. */
   choice(): Promise<ModelChoice & TaskChoice>;
+  /** Hears each time settings were saved, whichever window saved them. */
+  watchSettings(changed: () => void): void;
   /** The keys that open the bar, such as "Alt+Space". */
   openShortcut(): Promise<string>;
   /** Sets cloud voice up, or null where it does not run. */
@@ -255,11 +257,14 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
   render();
 }
 
-/** What runs the tasks and which voice is set as setup ends, filled in once it is read; nothing while the model is `missing`. */
+/** What runs the tasks and which voice is set as setup ends, read again when settings change; nothing while the model is `missing`. */
 function inUseNow(api: WelcomeApi, missing: boolean): HTMLElement[] {
   if (missing) return [];
-  const { node, draw } = inUseNote(async () => (api.voice === null ? null : api.voice.chosen()), api.dictation);
-  void api.choice().then(draw, () => {});
+  const { voice } = api;
+  const { node, draw } = inUseNote(voice === null ? null : () => voice.chosen(), api.dictation);
+  const read = (): void => void api.choice().then(draw, () => {});
+  read();
+  api.watchSettings(() => node.isConnected && read());
   return [node];
 }
 

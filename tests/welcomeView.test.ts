@@ -26,7 +26,7 @@ class FakeApi implements WelcomeApi {
   stored: [string, string][] = [];
   closed = false;
   failCheck = false;
-  platform = (): "mac" | "windows" => "mac";
+  platform = (): Platform => "mac";
   permissions = async (): Promise<Permissions> => {
     if (this.failCheck) throw new Error("Couldn't check permissions: run scripts/start.sh once to set up the agent.");
     return { ...this.granted };
@@ -40,6 +40,9 @@ class FakeApi implements WelcomeApi {
   };
   customAddress: string | null = null;
   taskModel: Settings["taskModel"] = "configured";
+  /** Another window saves settings. */
+  settingsChanged = (): void => {};
+  watchSettings = (changed: () => void): void => void (this.settingsChanged = changed);
   choice = async (): Promise<ModelChoice & TaskChoice> => ({ model: this.inUse, customAddress: this.customAddress, taskModel: this.taskModel, privateMode: false });
   keyStatus = async (provider: string): Promise<KeyStatus> => {
     const variable = PROVIDER_LIST.find((listed) => listed.id === provider)?.keyVariable ?? null;
@@ -350,6 +353,39 @@ describe("welcome", () => {
     await click("Save and continue");
     await click("Not now");
     expect(api.inUse).toEqual({ provider: "ollama", model: "qwen3.5:9b" });
+    expect(inUse()).toBe("Your tasks are set to run on Streaming: Google gets your request, window text and screenshots. Your voice is set to Gemini.");
+  });
+
+  it.each([
+    [true, " Your voice is set to dictation."],
+    [false, ""],
+  ])("names no cloud voice on Linux (dictation there: %s)", async (dictates, said) => {
+    api.platform = () => "linux";
+    api.keyFound = true;
+    api.dictation = dictates;
+    await start();
+    await click("Not now");
+    expect(inUse()).toBe(`Your tasks are set to run on openrouter/anthropic/claude-haiku-5.5.${said}`);
+  });
+
+  it("follows what Settings changes while the last page is open, and reads nothing before it is", async () => {
+    api.granted = ALL;
+    api.keyFound = true;
+    api.voice = new FakeVoiceSetup();
+    let reads = 0;
+    const choice = api.choice;
+    api.choice = async () => ((reads += 1), choice());
+    await start();
+    const atStart = reads;
+    api.settingsChanged();
+    await flush();
+    expect(reads).toBe(atStart);
+    await click("Not now");
+    expect(inUse()).toContain("anthropic/claude-haiku-5.5. Your voice is set to dictation.");
+    api.taskModel = "gemini-live";
+    api.voice.source = "gemini";
+    api.settingsChanged();
+    await flush();
     expect(inUse()).toBe("Your tasks are set to run on Streaming: Google gets your request, window text and screenshots. Your voice is set to Gemini.");
   });
 
