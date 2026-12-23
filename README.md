@@ -473,7 +473,7 @@ flowchart TB
 | Spoken tasks done right | 17 of 21 | 17 of 21 |
 | Wrong runs that said "done" | 1 of 4 | 3 of 4 |
 
-These are test runs on one Mac on 22 December 2026, and the app is slower. Early start was on in the tests and is off by
+These are test runs on one Mac on 22 December 2026. We expect the app to be slower. Early start was on in the tests and is off by
 default. The tests also left out the 0.5 s that the app waits after each end-to-end action. [Agent architecture](docs/architecture.md) explains both designs, their limits and an experiment that runs
 fully on the Mac.
 

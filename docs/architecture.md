@@ -10,8 +10,8 @@ text. In the other, it hears your speech.
 | **Cascaded streaming** | Your speech becomes text first. A separate brain model reads the text and picks each action. | **Cloud model** or **Your model** (the default) |
 | **End-to-end streaming** | One live model hears your speech and picks each action. | **Streaming** (experimental) |
 
-The names follow a [survey of spoken dialogue models](https://arxiv.org/abs/2411.13577). It calls a system cascaded
-when speech becomes text before the main model, and end-to-end when the main model takes speech itself.
+The names follow a [survey of spoken dialogue models](https://arxiv.org/abs/2411.13577). It calls a system end-to-end
+when the main model itself understands and generates speech, and cascaded when speech passes through text on the way.
 "Streaming" means that your voice goes out while you speak.
 
 The overlay, the Rust core and the bridge around the agent are drawn in the
@@ -126,8 +126,8 @@ End-to-end saves its time in the model calls. The likely reason for its longer r
 comes with its results.
 
 Early start was on in these runs, and it is off by default in the app. The end-to-end runs also left out the 0.5 s
-that the app waits after each action. The app is slower than these runs, and we expect a smaller lead for end-to-end
-there. Every run, the models and the other limits are in
+that the app waits after each action. We expect the app to be slower than these runs, with a smaller lead for
+end-to-end. Every run, the models and the other limits are in
 [Benchmarks](benchmarks.md#spoken-round-22-december-2026).
 
 ## Option F: everything on the Mac (research)
