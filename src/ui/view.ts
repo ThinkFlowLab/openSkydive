@@ -13,12 +13,14 @@ import {
   partsToSee,
   type AskPart,
   guideComplete,
+  guideFinished,
   HANDS_BUSY,
   isRunning,
   PICTURE_MAX_SIDE,
   takesDictation,
   takesRequest,
   takesSteering,
+  taskMode,
   type LiveVoice,
   type OverlayState,
   type Phase,
@@ -770,6 +772,8 @@ function pillLine(state: OverlayState): PillLine {
   if (state.voiceAlert !== "") {
     return state.phase === "confirm" ? { ...line, meta: alertText(state.voiceAlert) } : { ...line, title: alertText(state.voiceAlert), meta: "" };
   }
+  // The panel says which one waits.
+  if (guideFinished(state) && state.voiceNext !== null) return { ...line, meta: "Request waits for Done" };
   return line;
 }
 
@@ -1320,11 +1324,13 @@ class Panel {
   }
 
   private updateModes(state: OverlayState, steers: boolean): void {
+    // While a task runs, the mode it runs in; after that, the one the person's next request runs in.
+    const shown = isRunning(state.phase) ? taskMode(state) : state.mode;
     for (const [mode, button] of this.modes) {
-      setAttr(button, "aria-pressed", String(mode === state.mode));
+      setAttr(button, "aria-pressed", String(mode === shown));
       button.disabled = isRunning(state.phase);
     }
-    const { hint, run } = modeInfo(state.mode);
+    const { hint, run } = modeInfo(shown);
     setText(this.modeHint, hint);
     setText(this.run, steers ? "Change" : run);
   }
