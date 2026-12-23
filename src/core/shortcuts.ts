@@ -91,6 +91,12 @@ export function findClashes(bindings: Bindings): Clash[] {
 
 export type KeyPress = Pick<KeyboardEvent, "code" | "ctrlKey" | "altKey" | "shiftKey" | "metaKey">;
 
+export type ComposingKey = Pick<KeyboardEvent, "key" | "keyCode" | "isComposing" | "ctrlKey" | "metaKey">;
+
+/** Whether the input method took the key (code 229), or it would send or drop the words being composed. */
+export const forInputMethod = ({ key, keyCode, isComposing, ctrlKey, metaKey }: ComposingKey): boolean =>
+  keyCode === 229 || (isComposing && !((ctrlKey || metaKey) && key.length === 1));
+
 const CODE_NAMES: Record<string, string> = { Comma: ",", Period: ".", Slash: "/", Semicolon: ";", Quote: "'", Minus: "-", Equal: "=" };
 const MODIFIER_CODE = /^(Control|Alt|Shift|Meta|OS)(Left|Right)?$/;
 
