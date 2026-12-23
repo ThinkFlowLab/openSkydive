@@ -2,13 +2,13 @@
 //! The running copy has a file lock, which the system releases when its process ends, however it ends.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufRead, BufReader, Read, Seek, Write};
+use std::io::{self, Read, Seek, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -21,7 +21,9 @@ const RUNNING: &str = "running.lock";
 const CONTACT: &str = "running.json";
 const OPENED: &str = "opened";
 /// The longest line read from the other side.
-const MAX_LINE: u64 = 4096;
+const MAX_LINE: usize = 4096;
+/// How many connections are read at once. Any program on the computer can make some.
+const MAX_SERVED: usize = 16;
 const ASK_TIMEOUT: Duration = Duration::from_secs(1);
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(5);
 const AFTER_A_FAILURE: Duration = Duration::from_millis(100);
@@ -56,6 +58,7 @@ struct Door {
     /// The app has started and takes wishes up.
     takes: AtomicBool,
     ending: AtomicBool,
+    served: AtomicUsize,
 }
 
 impl Ask {
@@ -132,11 +135,19 @@ fn opened_by(contact: &mut File) -> io::Result<bool> {
     Ok(line_from(&stream, ANSWER_TIMEOUT)? == OPENED)
 }
 
-fn line_from(stream: &TcpStream, timeout: Duration) -> io::Result<String> {
-    stream.set_read_timeout(Some(timeout))?;
-    let mut line = String::new();
-    BufReader::new(stream).take(MAX_LINE).read_line(&mut line)?;
-    Ok(line.trim_end().to_string())
+/// The other side's line, when all of it comes within `timeout`.
+fn line_from(mut stream: &TcpStream, timeout: Duration) -> io::Result<String> {
+    let until = Instant::now() + timeout;
+    let (mut line, mut byte) = (Vec::new(), [0]);
+    while line.len() < MAX_LINE && !line.ends_with(b"\n") {
+        // With no time left this is an error: a limit of zero is refused.
+        stream.set_read_timeout(Some(until.saturating_duration_since(Instant::now())))?;
+        if stream.read(&mut byte)? == 0 {
+            break;
+        }
+        line.extend(byte);
+    }
+    Ok(String::from_utf8_lossy(&line).trim_end().to_string())
 }
 
 /// The lock once the copy that has it has ended.
@@ -154,7 +165,7 @@ fn listen(contact: &mut File, lock: File) -> io::Result<Start> {
     contact.write_all(text.as_bytes())?;
     contact.set_len(text.len() as u64)?;
     let (ask, waiting) = mpsc::channel();
-    let door = Arc::new(Door { token: here.token, ask, takes: AtomicBool::default(), ending: AtomicBool::default() });
+    let door = Arc::new(Door { token: here.token, ask, takes: false.into(), ending: false.into(), served: 0.into() });
     let (running, asks) = (Running { lock, door: door.clone() }, Asks { waiting, door: door.clone() });
     thread::spawn(move || door.answer_all(&listener));
     Ok(Start::First(running, asks))
@@ -165,7 +176,14 @@ impl Door {
         for stream in listener.incoming() {
             let door = self.clone();
             match stream {
-                Ok(stream) => drop(thread::spawn(move || door.answer(stream))),
+                Ok(_) if self.served.load(Ordering::SeqCst) >= MAX_SERVED => {} // closed
+                Ok(stream) => {
+                    self.served.fetch_add(1, Ordering::SeqCst);
+                    thread::spawn(move || {
+                        door.answer(stream);
+                        door.served.fetch_sub(1, Ordering::SeqCst);
+                    });
+                }
                 // The next one may come through, as once the process has files to spare again.
                 Err(_) => thread::sleep(AFTER_A_FAILURE),
             }

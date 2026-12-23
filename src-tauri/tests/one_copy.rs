@@ -118,6 +118,46 @@ fn connections_that_say_nothing_do_not_keep_a_later_start_waiting() {
     drop(silent);
 }
 
+/// How long it takes until the running copy closes this connection.
+fn closed_after(mut stream: std::net::TcpStream) -> Duration {
+    use std::io::Read;
+    let since = Instant::now();
+    stream.set_read_timeout(Some(SOON)).unwrap();
+    // On Windows a connection closed with unread bytes ends in an error.
+    let _ = stream.read(&mut [0]);
+    since.elapsed()
+}
+
+#[test]
+fn a_line_that_comes_bit_by_bit_is_cut_off_after_one_second() {
+    use std::io::Write;
+    let home = tempfile::tempdir().unwrap();
+    let (running, _asks) = first(home.path());
+    let stream = std::net::TcpStream::connect(("127.0.0.1", port_in(home.path(), &running))).unwrap();
+    let mut slow = stream.try_clone().unwrap();
+    std::thread::spawn(move || (0..40).all(|_| {
+        std::thread::sleep(Duration::from_millis(100));
+        slow.write_all(b"x").is_ok()
+    }));
+    let took = closed_after(stream);
+    assert!(took > Duration::from_millis(700) && took < Duration::from_secs(3), "{took:?}");
+}
+
+#[test]
+fn at_most_sixteen_connections_are_read_at_once_and_later_starts_are_heard_again() {
+    let home = tempfile::tempdir().unwrap();
+    let (running, _asks) = first(home.path());
+    let port = port_in(home.path(), &running);
+    let connect = || std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    let silent: Vec<_> = (0..16).map(|_| connect()).collect();
+    let took = closed_after(connect());
+    assert!(took < Duration::from_millis(700), "{took:?}");
+    let last = silent.into_iter().map(closed_after).max().unwrap();
+    assert!(last > took, "{last:?}");
+    std::thread::sleep(Duration::from_millis(100)); // its thread counts itself out after it closed the connection
+    assert!(is_second(home.path()));
+}
+
 #[test]
 fn a_copy_that_is_ending_does_not_promise_its_bar() {
     let home = tempfile::tempdir().unwrap();
