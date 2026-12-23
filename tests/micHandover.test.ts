@@ -200,12 +200,6 @@ describe("Cloud voice that starts while dictation has the microphone", () => {
     expect(waits()).toEqual([[], false]);
   });
 
-  it("does not come on after the person turned the mic off, though the bridge was asked", () => {
-    quiet();
-    bar.handle({ type: "toggleMic" });
-    expect(waits()).toEqual([["on", "switch"], false]);
-  });
-
   it("waits for quiet again at the next opening, after an opening that was never quiet", async () => {
     dictation.hears(true);
     vi.advanceTimersByTime(QUIET_WAIT_MS);

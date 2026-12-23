@@ -307,10 +307,11 @@ export class Controller {
     this.voiceStart = null;
   }
 
-  /** Turned off, the mic is not for a Cloud voice on its way to take either. */
+  /** Turned off, the mic is not for a Cloud voice that waits for quiet either. */
   private toggleMic(): void {
     this.apply({ type: "ui/toggleMic" });
-    if (!this.state.micOn) this.closeVoice("switch");
+    if (this.state.micOn) return;
+    if (this.voiceStart?.sent === false) this.closeVoice("switch");
   }
 
   dispose(): void {
