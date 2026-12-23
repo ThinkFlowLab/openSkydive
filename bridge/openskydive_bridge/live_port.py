@@ -25,7 +25,9 @@ from typing import Any, Awaitable, Callable, Protocol
 STOP, PAUSE, RESUME, STEER, START_TASK, ANSWER = "stop", "pause", "resume", "steer", "start_task", "answer"
 INTENTS = (STOP, PAUSE, RESUME, STEER, START_TASK, ANSWER)
 TAKES_TEXT = (STEER, START_TASK)
-REPLACED = "replaced"  # the ``reason`` of a ``turn_done``: a newer sentence came first, and no reply was made or billed
+# The ``reason`` of a ``turn_done`` when the user spoke over the sentence and it is lost:
+REPLACED = "replaced"  # no reply was made or billed
+DROPPED = "dropped"  # what the reply asked for was not passed on (``text``: the transcript, if one came)
 ONE_HEARING = "one_hearing"  # the ``reason`` of ``heard`` words that only this computer's recognizer heard
 
 # The one tool the ear is given (RFC v2, 2026-12-21; schema and examples: protocol/voice_intent_tool.json): what kind

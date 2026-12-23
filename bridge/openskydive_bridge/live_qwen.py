@@ -7,7 +7,7 @@ import socket
 from collections import deque
 from dataclasses import dataclass, field
 
-from .live_port import ANSWER, INTENT, KINDS, PAUSE, RESUME, START_TASK, STEER, STOP, HeldCalls, LiveEvent
+from .live_port import ANSWER, DROPPED, INTENT, KINDS, PAUSE, RESUME, START_TASK, STEER, STOP, HeldCalls, LiveEvent
 
 MODEL = "qwen3.8-omni-flash-realtime"
 # Before a sentence, when the running task moved on: what this computer knows of its progress. The step titles are the
@@ -87,6 +87,7 @@ class Reply(HeldCalls):
     transcript: str | None = None
     audio_started: bool = False
     call_ids: set[str] = field(default_factory=set)
+    small_talk: bool | None = None  # whether every call of the reply said that the sentence asks for nothing
 
 
 class TaskRules:
@@ -309,6 +310,7 @@ class QwenLive(TaskRules):
         if not self.pending:
             return
         turn = self.pending[0]
+        self._look_for_small_talk(turn, event)
         if kind == "input_audio_buffer.committed":
             target = next((p for p in self.pending if not p.item), None)
             if target:
@@ -320,9 +322,9 @@ class QwenLive(TaskRules):
             # Keep one final transcript with its own audio item until LiveVoice expects it.
             item = event.get("item_id")
             target = next((p for p in self.pending if item and p.item == item), None)
-            if target and not target.interrupted and target.transcript is None:
+            if target and target.transcript is None:
                 target.transcript = event["transcript"]
-                if target is turn:
+                if target is turn and not turn.interrupted:
                     await self._say_heard(target)
                     await self._finish_steer(turn)
         elif kind == "response.created":
@@ -343,7 +345,7 @@ class QwenLive(TaskRules):
                 await self.emit(LiveEvent("usage", usd=price(usage, self.env["DASHSCOPE_REGION"]),
                                           tokens={k: usage[k] for k in ("input_tokens", "output_tokens")}))
             if self.emit:
-                await self.emit(LiveEvent("turn_done"))
+                await self.emit(self._end_of(turn))
             if self.emit and self.pending:
                 following = self.pending[0]
                 if not following.interrupted and following.transcript is not None:
@@ -370,6 +372,19 @@ class QwenLive(TaskRules):
                         turn.held = call
                     else:
                         await self.emit(call)
+
+    @staticmethod
+    def _look_for_small_talk(turn, event):
+        # Searched, not parsed: the arguments of a cancelled reply may be cut off.
+        if event["type"] == "response.function_call_arguments.done":
+            small = re.search(r'"kind"\s*:\s*"(ack|chat)"', event["arguments"]) is not None
+            turn.small_talk = small and turn.small_talk is not False
+
+    @staticmethod
+    def _end_of(turn):
+        if not turn.interrupted or turn.small_talk:
+            return LiveEvent("turn_done")
+        return LiveEvent("turn_done", reason=DROPPED, text=turn.transcript or "")
 
     async def _finish_steer(self, turn):
         for call in turn.take():
