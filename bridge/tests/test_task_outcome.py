@@ -530,9 +530,10 @@ def test_quotes_that_never_close_are_read_once(pasted):
 def test_entered_text_is_no_instruction_also_after_an_open_quote():
     from openskydive_bridge.task_outcome import TaskOutcome
 
-    for request, action in (("输入“保存”", "保存"), ("输入“不闭合，备注改为\n“保存”", "保存"), ("别保存，备注改为“短”", "保存"), ('修改，fill "x"send it', "Send")):
+    assert TaskOutcome("别保存，备注改为“短”").refusal("app.element('保存').click()", "")
+    for request, action in (("输入“保存”", "保存"), ("输入“不闭合，备注改为\n“保存”", "保存"), ('修改，fill "x"send it', "Send")):
         check = TaskOutcome(request)
-        assert check.refusal(f"app.element('{action}').click()", "") or check.question("Press it", ""), request
+        assert not check.refusal(f"app.element('{action}').click()", "") and check.question("Press it", ""), request
 
 
 @pytest.mark.parametrize("request_text,goals", [

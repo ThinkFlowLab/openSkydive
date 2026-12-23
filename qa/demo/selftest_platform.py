@@ -190,8 +190,81 @@ def relay_chain() -> None:
         relay.terminate(); proxy.terminate(); up.shutdown()
 
 
+# ---------------------------------------------------------------- the count of early reads
+
+def early_reads() -> None:
+    """late_reads.measure on a stand-in for the driver, whose tree shows a result only at the given read after it."""
+    from types import SimpleNamespace
+    import late_reads
+
+    class Page:
+        state: dict = {}
+        shown = late_reads.START
+        behind = 0  # reads that still show the state before
+        observes = True  # an action returns a read of its own
+
+        def apply(self, op):
+            self.state = {} if op["op"] == "reset" else {**self.state, **op["set"]}
+            self.next, self.left = late_reads.START if op["op"] == "reset" else op["line"], self.behind
+
+        def read(self, view, **_):
+            if view == "image":
+                return None
+            self.shown = self.next if self.left <= 0 else self.shown
+            self.left -= 1
+            return SimpleNamespace(text=f"\t83 container Value: {self.shown}, x\n\t\t184 static text \"{self.shown}\", x\n"
+                                        "\t76 toggle button (off, focusable) Banana, x\n\t81 button (focusable) Submit, x")
+
+        def act(self, line, **new):
+            self.apply({"op": "do", "set": new, "line": line})
+            return SimpleNamespace(observation=self.read(view="tree") if self.observes else None)
+
+        def element(self, ref):
+            lines = {76: (late_reads.ACTIONS[0][2], {"fruit": "Banana"}), 81: (late_reads.ACTIONS[2][2], {"submitted": True})}
+            return SimpleNamespace(click=lambda: self.act(lines[ref][0], **lines[ref][1]))
+
+        def point(self, at, window):
+            return at
+
+        def click(self, at):
+            return self.act(late_reads.ACTIONS[1][2], starred=True)
+
+    prompt, slow = Page(), Page()
+    slow.behind = 2
+    rows = late_reads.measure(prompt, prompt, 2)
+    check("early reads: none on a page that shows the result at once", len(rows) == 6 and not any(r["early"] for r in rows)
+          and all(r["own"] == "shown" for r in rows), rows)
+    quick = Page()
+    quick.behind = 1
+    rows = late_reads.measure(quick, quick, 2)
+    check("early reads: an action's own read is counted apart from the next one",
+          all(r["own"] == "early" and not r["early"] for r in rows), rows)
+    blind = Page()
+    blind.observes = False
+    rows = late_reads.measure(blind, blind, 1)
+    check("early reads: an action without a read of its own is not counted as early",
+          all(r["own"] == "none" for r in rows) and "3 had no tree" in late_reads.report(0, rows), rows)
+    rows = late_reads.measure(slow, slow, 2)
+    check("early reads: each one counted on a late page", len(rows) == 6 and all(r["early"] and r["own"] == "early" for r in rows), rows)
+    check("early reads: the report says how many", late_reads.report(200, rows).startswith(
+              "late=200 all: the action's own read was early in 6 of 6; the next read in 6 of 6"),
+          late_reads.report(200, rows))
+    check("early reads: a tree half updated is early",
+          not late_reads.shows(f"{late_reads.START}\n{late_reads.ACTIONS[0][2]}", late_reads.ACTIONS[0][2]))
+    late_reads.SHOWN_WITHIN, stuck = 0.05, Page()
+    stuck.behind = 10 ** 9
+    stuck.next, stuck.left = late_reads.START, 0
+    try:
+        late_reads.measure(stuck, stuck, 1)
+        said = "nothing"
+    except RuntimeError as e:
+        said = str(e)
+    check("early reads: a result that never shows fails the run", "never showed" in said, said)
+
+
 units()
 install_on_copy()
 relay_chain()
+early_reads()
 print(f"\n{'FAILED: ' + ', '.join(failures) if failures else 'all passed'}")
 sys.exit(1 if failures else 0)
