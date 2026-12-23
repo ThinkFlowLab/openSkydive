@@ -665,29 +665,34 @@ class PlanRun:
         "Inbox (3)" that "Mark all read" makes "Inbox"), and the end does not take that for where this press landed.
 
         After a quick click this look comes sooner, maybe before the app reports the element's new name. So it settles
-        nothing then, and the end looks again, even if a later step may have changed the element."""
-        if not self._pressed or self._pressed[-1][0] != number - 1 or self._renumbered(app):
+        nothing then, and the element is looked at once more before the step after that one: about as long after the
+        press as the one look after a click that waited."""
+        if not self._pressed or self._renumbered(app):
             return
-        pressed = self._pressed[-1]
-        try:
-            now = await self._element_after(app, pressed[1])
-        except _Stop:
-            return  # the driver did not answer: not read, as any read that failed, and the step's own reads say so
-        if now is None:
-            return  # not read: the end looks again
-        said = self._finding(pressed, now)
-        if said is not None or not pressed[4].get("quick"):
-            self._pressed.pop()  # said here, or settled; the report does not look at it again
-        if said is not None:
-            record["result"] = "pressed changed"
-            raise _Stop(f"not run: {said[0].lower()}{said[1:]} Decide from the app as it is now")
+        for pressed in list(self._pressed):
+            since = number - pressed[0]
+            quick = pressed[4].get("quick")
+            if since != 1 and not (quick and since == 2):
+                continue
+            try:
+                now = await self._element_after(app, pressed[1])
+            except _Stop:
+                return  # the driver did not answer: not read, as any read that failed, and the step's own reads say so
+            if now is None:
+                continue  # not read: the end looks again
+            said = self._finding(pressed, now)
+            if said is not None or not quick or since == 2:
+                self._pressed.remove(pressed)  # said here, or settled; the report does not look at it again
+            if said is not None:
+                record["result"] = "pressed changed"
+                raise _Stop(f"not run: {said[0].lower()}{said[1:]} Decide from the app as it is now")
 
     async def _pressed_changed(self, app: Selector, tree: str | None) -> str | None:
         """At the plan's end, in the tree it has then anyway: the first element a step pressed that is no longer the
-        one confirmed before the press, said; None when there is none. Only the presses not settled before the next
-        step (_pressed_still) are looked at: the last one, any after a quick click, and any whose look then was not
-        answered. Each is weighed, not only the first: a later one may have become something hard to take back
-        (``_pressed_risky``).
+        one confirmed before the press, said; None when there is none. Only the presses not settled before a later
+        step (_pressed_still) are looked at: the last one, the one before it after a quick click, and any whose look
+        then was not answered. Each is weighed, not only the first: a later one may have become something hard to
+        take back (``_pressed_risky``).
 
         An element the tree does not show is read alone before it is taken as gone: a tree may be cut short (on
         Windows a read stops at about 2000 nodes) and leave out an element still on screen. One the tree shows

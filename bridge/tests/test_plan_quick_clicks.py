@@ -109,18 +109,43 @@ async def test_a_next_button_that_changed_is_seen_before_its_click_or_found_afte
         assert desktop.quick == [True, True] and "which step 2 pressed" in outcome.text
 
 
-async def test_a_pressed_button_whose_new_name_is_reported_late_is_found_at_the_end():
-    """A quick click makes the look at the pressed button come sooner too, maybe before the app reports its new name."""
+class Late(QuickCalculator):
+    """Its button 7 shows as ``name`` once ``after`` clicks were made, and is gone after ``gone`` of them."""
 
-    class Late(QuickCalculator):
-        def tree(self):
-            shown = super().tree()
-            return shown.replace("9 button 7", "9 button Archive") if len(self.quick) == 3 else shown
+    def __init__(self, name, after, gone=99):
+        super().__init__()
+        self.name, self.after, self.gone = name, after, gone
 
-    desktop = Late()
+    def tree(self):
+        shown = super().tree()
+        if len(self.quick) >= self.gone:
+            return "\n".join(line for line in shown.split("\n") if "9 button 7" not in line)
+        return shown.replace("9 button 7", f"9 button {self.name}") if len(self.quick) >= self.after else shown
+
+
+async def test_a_pressed_button_whose_new_name_is_reported_late_stops_the_plan_one_step_later():
+    """A quick click makes the look at the pressed button come sooner too, maybe before the app reports its new name.
+    One step later it is looked at again: no further step runs, and a button gone by the end is not missed."""
+    desktop = Late("Pay", after=2, gone=3)
     outcome = await runner(desktop)(plan(press(9, "7"), press(10, "8"), press(11, "9")))
-    assert desktop.quick == [True, True, False]
+    assert desktop.quick == [True, True]
     assert not outcome.complete and "which step 1 pressed" in outcome.text, outcome.text
+    assert "Pay" in outcome.pressed_risky
+
+
+async def test_a_new_name_reported_after_the_plans_last_click_is_found_at_the_end():
+    desktop = Late("Archive", after=2)
+    outcome = await runner(desktop)(plan(press(9, "7"), press(10, "8")))
+    assert desktop.quick == [True, False]
+    assert not outcome.complete and "which step 1 pressed" in outcome.text, outcome.text
+
+
+async def test_a_button_pressed_twice_may_become_what_the_second_press_said():
+    """The first press, by a quick click, is settled before the second one: it is not blamed for the new name."""
+    desktop = Late("Pause", after=3)
+    pauses = {**press(9, "7"), "expect": {"kind": "tree_text", "text": "button Pause"}}
+    outcome = await runner(desktop)(plan(press(9, "7"), press(10, "8"), pauses))
+    assert outcome.complete, outcome.text
 
 
 async def test_without_the_setting_or_the_patch_every_step_is_as_before():
