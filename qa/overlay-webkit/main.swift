@@ -266,16 +266,14 @@ return c.toDataURL('image/png');
         return (answer as? String) ?? "null"
     }
     let before = await ask("for (let i = 0; i < 100 && !window.setup; i++) await new Promise(r => setTimeout(r, 20)); await setup.\(open)(); return JSON.stringify({ ...setup.size(), taller: setup.size().page > innerHeight });")
-    for _ in 0..<10 {
+    // Turned until the buttons are there, for 2 s: WebKit drops a turn that comes before the page is laid out.
+    var after = "null"
+    var inside = false
+    for _ in 0..<20 where !inside {
         if let turn = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -100, wheel2: 0, wheel3: 0) {
             turn.location = CGPoint(x: 260, y: 200)
             if let event = NSEvent(cgEvent: turn) { page.scrollWheel(with: event) }
         }
-    }
-    // The page scrolls a little after the wheel: give it 2 s.
-    var after = "null"
-    var inside = false
-    for _ in 0..<20 where !inside {
         try? await Task.sleep(nanoseconds: 100_000_000)
         after = await ask("return JSON.stringify([setup.size(), setup.buttons()]);")
         inside = after.contains("\"Save and continue\"") && !after.contains("\"inside\":false")
