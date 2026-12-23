@@ -64,6 +64,7 @@ class CiJobsTest(unittest.TestCase):
         bridge_code = BRIDGE | APP | {"core", "driver-patches", "demo-replay"}
         cases = {
             "docs/using.md": set(),
+            "qa/update/macos.sh": set(),
             "bridge/tests/fixtures/driver/README.md": set(),
             "assets/demo/clip.gif": set(),
             "README.md": {"core"},
@@ -85,7 +86,9 @@ class CiJobsTest(unittest.TestCase):
             "protocol/fixtures.jsonl": OVERLAY | CORE | BRIDGE,
             "qa/demo/run_demo.py": {"qa-demo", "demo-replay"},
             "qa/replay/duplex_native.rs": CORE | {"bridge"},
+            "qa/replay/duplex_controller.mjs": OVERLAY | {"bridge"},
             "scripts/run-times.py": {"core"},
+            "scripts/sign-mac.sh": {"core", "bridge-macos"},
             "scripts/computer-use.ref": {"core", "bridge-jiuwen", "driver-patches", "linux-remote-start", "demo-replay"},
         }
         for path, jobs in cases.items():

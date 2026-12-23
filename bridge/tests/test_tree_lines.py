@@ -89,7 +89,7 @@ def test_run_plan_can_press_it_by_its_number_and_label_only(form):
     shown = tree(form, "button Open")
     click = {"kind": "click", "expect": {"kind": "screen_change"}}
     assert not plan(shown, label="button Open", **click).cut
-    assert element_label(shown, 10) == "button Open"
+    assert "button Open" in [e.words for line in shown.splitlines() for e in elements_on(line) if e.number == 10]
     with pytest.raises(InvalidStep, match="element 10 is 'button Open' in the tree"):
         plan(shown, label="button Close", **click)
 
@@ -102,11 +102,23 @@ def test_typing_into_a_password_field_is_risky(form):
     assert typed.steps[0].risky
 
 
+# The forms in which the line itself says that 10 is an element: not after a separator an app's text may hold too.
+CERTAIN = [form for form, line in FORMS.items() if 10 in tree_elements(line.replace("@", "button Open"))]
+
+
 @pytest.mark.parametrize("form", FORMS)
-def test_a_checkbox_is_a_toggle_and_the_number_is_not_shown_text(form):
-    shown = tree(form, "[x] checkbox Gift")
-    assert is_toggle(shown, 10)
-    assert count_shown("10", shown) == 0
+def test_a_checkbox_is_a_toggle(form):
+    assert is_toggle(tree(form, "[x] checkbox Gift"), 10)
+
+
+def test_rows_columns_and_records_say_for_certain_which_number_is_an_element():
+    assert {"numbered row, known column", "numbered row, unknown column", "sparse logical row, later", "cell on its own line",
+            "right-aligned column", "record's entry", "the record itself", "alike controls"} <= set(CERTAIN)
+
+
+@pytest.mark.parametrize("form", CERTAIN)
+def test_an_element_s_number_is_not_shown_text(form):
+    assert count_shown("10", tree(form, "button Open")) == 0
 
 
 def test_members_written_without_their_shared_role_take_it():
@@ -121,7 +133,8 @@ def test_a_number_in_the_shared_role_is_not_a_member():
 
 def test_text_parts_are_elements_of_their_own():
     shown = HEAD + '\tText parts [static text]: 5 "Total, 7", 10 "Paid"\n'  # line_layout.rs text_part_line
-    assert {5, 10} <= tree_elements(shown) and [element_label(shown, n) for n in (5, 10)] == ['"Total, 7"', '"Paid"']
+    assert [(e.number, e.words) for e in elements_on(shown.splitlines()[-1])] == [
+        (5, '"Total, 7", 10 "Paid"'), (10, '"Paid"')]
 
 
 @pytest.mark.parametrize("line", [
@@ -135,8 +148,8 @@ def test_a_number_in_an_app_s_text_is_not_an_element(line):
 def test_each_element_of_a_line_has_its_own_words():
     line = '\tRow 2: C1 5 text field City [6 button Clear [x]], Value: "a; 9 button b" | C3 7 row Bob  8 button More'
     assert [(e.number, e.words) for e in elements_on(line)] == [
-        (5, 'text field City [6 button Clear [x]], Value: "a; 9 button b"'), (6, "button Clear [x]"), (7, "row Bob"),
-        (8, "button More")]
+        (5, 'text field City [6 button Clear [x]], Value: "a; 9 button b"'), (6, "button Clear [x]"),
+        (7, "row Bob  8 button More"), (8, "button More")]
 
 
 def test_a_chain_of_containers_shows_each_of_them():
@@ -144,7 +157,7 @@ def test_a_chain_of_containers_shows_each_of_them():
 
 
 def test_alike_controls_share_their_words():
-    assert elements_on("Elements [button Delete]: 3, 4, 9")[2] == Element(9, "button Delete", "button Delete", True, None)
+    assert elements_on("Elements [button Delete]: 3, 4, 9")[2] == Element(9, "button Delete", True, None)
 
 
 def test_a_set_of_numbers_is_read_up_to_a_bound():
@@ -156,8 +169,17 @@ def test_a_set_of_numbers_is_read_up_to_a_bound():
 def test_the_words_of_the_tree_keep_everything_but_the_numbers(form):
     line = FORMS[form].replace("@", "button Open 10")
     kept = words_of(line)
-    assert "button Open 10" in kept and count_shown("10", line) == 1
+    assert "button Open 10" in kept and count_shown("10", line) == (1 if form in CERTAIN else 2)
     assert kept.count("Rush") == line.count("Rush")
+
+
+def test_a_number_in_an_app_s_text_is_taken_only_with_the_words_after_it():
+    shown = HEAD + "\t12 text Total: 5 items\n"
+    click = {"kind": "click", "title": "Press it", "element": 5, "expect": {"kind": "screen_change"}}
+    with pytest.raises(InvalidStep, match="element 5 is 'items' in the tree"):
+        read_plan({"app": "Safari", "steps": [{**click, "label": "button Open"}]}, shown)
+    with pytest.raises(InvalidStep, match="element 6 is not in the app's tree now"):
+        read_plan({"app": "Safari", "steps": [{**click, "element": 6, "label": "button Open"}]}, shown)
 
 
 def test_a_checkbox_after_another_element_whose_number_ends_the_same_is_a_toggle():
