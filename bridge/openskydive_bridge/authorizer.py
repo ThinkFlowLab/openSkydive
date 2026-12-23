@@ -376,6 +376,7 @@ class Authorizer:
         hands_only_taking_over: bool = False,
         app_input_takes_over: bool = False,
         foreground: Foreground | None = None,
+        bar_in_front: Callable[[], bool] | None = None,
         pictures: bool = False,
         scrub: Callable[[str], str] | None = None,
         show: Shower | None = None,
@@ -403,6 +404,7 @@ class Authorizer:
         self._hands_only_taking_over = hands_only_taking_over
         self._bar = bar  # the app's bar is over the screen: a step with the shared mouse asks for its clicks to pass it
         self._foreground = foreground
+        self._bar_in_front = bar_in_front  # where ``foreground`` is None: whether keys would go into openSkydive's bar
         self._user_app: int | None = None  # in front before the first step that took over
         self._agent_app: int | None = None  # in front when the last step that took over ended
         self._aimed = False  # a global click or drag of the agent's has said where keys go
@@ -488,11 +490,8 @@ class Authorizer:
             return None
         if self.outcome and (why := self.outcome.refusal(code, self._labels.of(code), title)):
             return why
-        if self.outcome and self.outcome.overwrite:
-            always_ask = True
-            destination = self.save.path if self.save else self.outcome.shared_app or ""
-            title = (f"覆盖已有内容 {destination}" if self.outcome.chinese else
-                     f"Overwrite existing content {destination}").strip()
+        if self.outcome and (question := self.outcome.question(title, self.save.path if self.save else "")):
+            always_ask, title = True, question
         if self.save and (why := self.save.refusal(code)):
             return why
         bridge_only = bridge_only_note(code) if repeat is None else None
@@ -510,7 +509,7 @@ class Authorizer:
             return REPEAT_ENDED
         continuing = continues_drag(code, self._drags)  # the same drag, asked about when it began
         taking_over = takes_over_input(code) or (self._missed and is_input(code) and not continuing)
-        decision = self._gate.check(title, code, taking_over, risky=risky, label=self._labels.of(code),
+        decision = self._gate.check(title, code, taking_over, risky=risky, label=self._labels.to_ask_about(code),
                                     always_ask=always_ask, kept=self._kept.used_by(code))
         match decision:
             case OutOfScope(note=note):
@@ -597,6 +596,11 @@ class Authorizer:
             self.give_back()
         return STEERED_NOTE if steered else INTERRUPTED
 
+    @property
+    def looks_only(self) -> bool:
+        """Whether nothing this run does may click or type: Dry run and Guide."""
+        return self._gate.mode != "act"
+
     def keep_names_in(self, kept: KeptNames) -> None:
         """The driver's worker that runs this run's steps: its names outlive the run when its reset is not confirmed."""
         self._kept = kept
@@ -623,9 +627,9 @@ class Authorizer:
     def asks(self, title: str, code: str) -> bool:
         """Whether this step would open a question."""
         taking_over = takes_over_input(code) or (self._missed and is_input(code))
-        overwrites = self.outcome is not None and bool(self.outcome.overwrite)
-        return self._gate.check(title, code, taking_over, label=self._labels.of(code),
-                                always_ask=overwrites, kept=self._kept.used_by(code)) is Decision.CONFIRM
+        unsure = bool(self.outcome and self.outcome.asking)
+        return self._gate.check(title, code, taking_over, label=self._labels.to_ask_about(code),
+                                always_ask=unsure, kept=self._kept.used_by(code)) is Decision.CONFIRM
 
     def saw(self, result) -> None:
         """Observe both the toolkit's results and run_plan's separate verification reads."""
@@ -877,7 +881,7 @@ class Authorizer:
     async def _in_front(self, app: int | None, *, settle: bool) -> bool:
         """Whether this app is in front for keys, bringing it forward if another is there."""
         if self._foreground is None:
-            return True  # nothing can be read or brought back here
+            return await self._bar_let_go()  # no app can be brought back here
         if app is None:
             return False
         if settle:
@@ -896,6 +900,19 @@ class Authorizer:
                 return True
             await asyncio.sleep(0.05)
         return self._front() == app
+
+    async def _bar_let_go(self) -> bool:
+        """Whether openSkydive's bar is not in front, within BRING_LIMIT: it gives the keyboard back only after the
+        event that ends a hold or a question, and keeps it while the person types there."""
+        if self._bar_in_front is None:
+            return True
+        try:
+            async with asyncio.timeout(BRING_LIMIT):
+                while self._bar_in_front():
+                    await asyncio.sleep(0.05)
+        except TimeoutError:
+            return False
+        return True
 
     async def _settled(self) -> None:
         """Wait until the front app has stayed the same for SETTLE seconds, at most SETTLE_LIMIT."""
@@ -956,6 +973,7 @@ class Authorizer:
 
     async def _ask(self, title: str, taking_over: bool, keys: bool, shown: dict | None = None) -> bool:
         request_id, answer = self._confirmations.open()
+        outcome, withdrawn = self.outcome, self._confirmations.withdrawals
         if taking_over:
             into = self._name(self._keys_go_to) if keys else None
             question, allow = take_over_question(title, into), TAKE_OVER_ALLOW
@@ -963,7 +981,10 @@ class Authorizer:
             question, allow = question_for(title), allow_label(title)
         self._run.say("confirm", id=request_id, question=question, allow=allow, **(shown or {}))
         try:
-            return await answer
+            yes = await answer
+            if outcome and self._confirmations.withdrawals == withdrawn:  # a withdrawn question has no answer
+                outcome.answered(yes)
+            return yes
         except asyncio.CancelledError:
             # Given up by whoever asked (a plan out of time) or by a stop. The answer is no longer
             # awaited; while the run goes on, the bar leaves the question for "thinking".

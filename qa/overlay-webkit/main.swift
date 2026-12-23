@@ -248,6 +248,42 @@ return c.toDataURL('image/png');
     print("    \(verdict)")
 }
 
+/// Opens a page of setup in a window of its real size and turns the wheel over it, as a person does: a page whose root
+/// is `overflow: hidden` still moves by script, never by wheel. The buttons that lead on must then be whole inside it.
+@MainActor func setupPage(_ step: String, platform: String, height: Int, open: String) async {
+    let frame = NSRect(x: 0, y: 0, width: 520, height: height)
+    let page = WKWebView(frame: frame, configuration: config)
+    page.navigationDelegate = loaded
+    let holder = useWindow ? NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false) : nil
+    holder?.isReleasedWhenClosed = false
+    holder?.contentView = page
+    await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+        loaded.done = cont
+        page.load(URLRequest(url: URL(string: "qa://app/setup.html?platform=\(platform)")!))
+    }
+    func ask(_ body: String) async -> String {
+        let answer = try? await page.callAsyncJavaScript(body, arguments: [:], in: nil, contentWorld: .page)
+        return (answer as? String) ?? "null"
+    }
+    let before = await ask("for (let i = 0; i < 100 && !window.setup; i++) await new Promise(r => setTimeout(r, 20)); await setup.\(open)(); return JSON.stringify({ ...setup.size(), taller: setup.size().page > innerHeight });")
+    // Turned until the buttons are there, for 2 s: WebKit drops a turn that comes before the page is laid out.
+    var after = "null"
+    var inside = false
+    for _ in 0..<20 where !inside {
+        if let turn = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -100, wheel2: 0, wheel3: 0) {
+            turn.location = CGPoint(x: 260, y: 200)
+            if let event = NSEvent(cgEvent: turn) { page.scrollWheel(with: event) }
+        }
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        after = await ask("return JSON.stringify([setup.size(), setup.buttons()]);")
+        inside = after.contains("\"Save and continue\"") && !after.contains("\"inside\":false")
+    }
+    // Without a page taller than its window, the wheel would prove nothing.
+    let ok = before.contains("\"taller\":true") && inside
+    if !ok { failures += 1 }
+    print("[\(ok ? "PASS" : "FAIL")] \(step): its buttons inside the window after the wheel (before \(before), after \(after))")
+}
+
 /// Judges that nothing of the question or the failure on screen is out of view in a window 700 px wide.
 @MainActor func inView(_ step: String, alsoOk: Bool = true, note: String = "") async {
     let out = await json("return qa.outOfView(700)")
@@ -399,10 +435,16 @@ return c.toDataURL('image/png');
     qa.line({ type: 'live_voice', on: true, connected: true, spent_usd: 0, reason: '', voice_provider: 'gemini' }); qa.line({ type: 'voice_listening' });
     qa.line({ type: 'paused', task: qa.state().task, reason: 'Holding…', resumable: true }); return 0;
     """)
-    let sentences = [
-        ("6a-english", "please send it to Anna and not to Peter this time and tell her that we will be late".split(separator: " ").map { $0 + " " }),
+    func words(_ said: String) -> [String] { said.split(separator: " ").map { $0 + " " } }
+    let sentences: [(String, [String])] = [
+        ("6a-english", words("please send it to Anna and not to Peter this time and tell her that we will be late")),
         ("6b-chinese", "这次请把它发给小王不要发给小李明天早上再说好不好我还要再看一遍最后的数字".map { String($0) }),
         ("6c-mixed", ["把 ", "Q3 report ", "发给 ", "Anna ", "不要发给 ", "Peter ", "明天早上 ", "before 9:30 ", "再说"]),
+        ("6d-arabic", words("من فضلك أرسلها إلى آنا وليس إلى بيتر هذه المرة وأخبرها أننا سنتأخر قليلا")),
+        ("6e-hebrew", words("בבקשה תשלח את זה לאנה ולא לפיטר הפעם ותגיד לה שאנחנו נאחר קצת היום")),
+        ("6f-arabic-mixed", ["أرسل ", "Q3 report ", "إلى ", "Anna ", "وليس ", "Peter ", "غدا ", "قبل ", "9:30 ", "صباحا"]),
+        ("6g-arabic-then-english", words("أرسل the new quarterly report for the finance team in Berlin to Anna today")),
+        ("6h-english-then-arabic", words("Anna please أرسل لها التقرير الجديد عن الربع الثالث قبل نهاية اليوم من فضلك")),
     ]
     for (step, parts) in sentences {
         var said = ""
@@ -458,6 +500,11 @@ return c.toDataURL('image/png');
     _ = await js("qa.line({ type: 'failed', task: qa.state().task, reason: 'The model did not answer', detail: 'HTTP 500' }); return 0;")
     await settle(300)
     await inView("8c-panel-failure-after-a-long-answer")
+
+    // 9. Setup at its window's height on each system (src-tauri/src/app.rs, `show_welcome`), on pages taller than it.
+    await setupPage("9a-setup-windows-custom-server", platform: "windows", height: 680, open: "custom")
+    await setupPage("9b-setup-windows-download-failed", platform: "windows", height: 680, open: "downloadFailed")
+    await setupPage("9c-setup-mac-download-failed", platform: "mac", height: 590, open: "downloadFailed")
 
     print("timing log:")
     for line in (await js("return qa.log") as? [String]) ?? [] { print("    \(line)") }
