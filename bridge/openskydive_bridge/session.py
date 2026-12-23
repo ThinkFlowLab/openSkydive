@@ -414,7 +414,8 @@ class Session:
         return self._driver
 
     async def _stop(self, command: Command) -> None:
-        await self._halt()
+        reason = command.fields.get("reason")
+        await self._end_run(Run.stopped if reason is None else lambda run: run.incomplete(reason))
         # With no task going too: what an earlier task's code left running in the driver's worker ends.
         clear = getattr(self._agent, "clear", None)
         if callable(clear):
@@ -521,7 +522,7 @@ class Session:
         self.live.set_sound(command.fields.get("voice_sound") is not False)
         # "My language" in Settings: each ear's speech recognition is told it, where its API takes a hint.
         self.live.language = picked_language(command.fields.get("language"))
-        self.live.turn_on()
+        self.live.turn_on(unheard=command.fields.get("voice_unheard") is True)
 
     def _voice_hands(self) -> VoiceHands:
         """What cloud voice may do: the pause button's pause and resume, a stop, a follow-up to the running task."""
