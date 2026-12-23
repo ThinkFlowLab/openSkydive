@@ -2,7 +2,7 @@
 import "../../../src/styles/glass.css";
 import { PROVIDER_LIST } from "../../../src/core/providers";
 import { createWelcomeView, type WelcomeApi } from "../../../src/welcome/welcomeView";
-import { FakeVoiceSetup } from "../../../tests/fakeVoiceSetup";
+import { FakeVoiceSetup, settle } from "../../../tests/fakeVoiceSetup";
 
 const DOWNLOAD_FAILED =
   "Couldn't download the models: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: unable to get local issuer certificate (_ssl.c:1028)>";
@@ -30,8 +30,7 @@ const api: WelcomeApi = {
 };
 
 const press = (selector: string): void => (document.querySelector(selector) as HTMLElement).click();
-const pressNamed = (name: string): void => [...document.querySelectorAll("button")].find(({ textContent }) => textContent === name)?.click();
-const nextTurn = (): Promise<void> => new Promise((done) => setTimeout(done, 0));
+const pressNamed = (name: string): void => ([...document.querySelectorAll("button")].find(({ textContent }) => textContent === name) as HTMLElement).click();
 
 const setup = {
   /** The model page on Windows with a server of the person's own picked. */
@@ -39,12 +38,12 @@ const setup = {
   /** The voice page after the speech models could not be downloaded. */
   async downloadFailed(): Promise<void> {
     pressNamed("Not now");
-    await nextTurn();
+    await settle();
     press("input[value=cloud]");
-    await nextTurn();
+    await settle();
     pressNamed("Download");
     voice.fail(DOWNLOAD_FAILED);
-    await nextTurn();
+    await settle();
   },
   /** The buttons that lead on from this page, and whether each is whole inside the window. */
   buttons: (): { label: string | null; inside: boolean }[] =>
