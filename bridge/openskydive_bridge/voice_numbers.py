@@ -224,7 +224,8 @@ _UNITS = {word: n for n, word in enumerate(
 _SCALE_OF = {"hundred": 100, "thousand": 1000, "million": 1_000_000}
 _NAME = "|".join([*_UNITS, *_SCALE_OF])
 _SPELLED = re.compile(rf"\b(?:a (?=hundred|thousand|million))?(?:{_NAME})(?:(?:[\s-]+|\s+and\s+)(?:{_NAME}))*\b")
-_HAN_NUMBER = re.compile(rf"(?<!\d[.,])(?:\d+\.\d+(?=[百千万]))?[{_ANY_DIGIT}]{{1,64}}")
+# A number with a point or commas, and the units after it, is read as one or left as it is.
+_HAN_NUMBER = re.compile(rf"[0-9]+(?:[.,][0-9]+)+[{_ANY_DIGIT[3:]}]*|[{_ANY_DIGIT}]{{1,64}}")
 _DECIMAL_WITH_UNIT = re.compile(r"(\d+\.\d+)([百千万])")
 _DIGIT_MEETS_HAN = re.compile(rf"(?<=[0-9])(?=[{_ONES[3:]}])|(?<=[{_ONES[3:]}])(?=[0-9])")
 _SIGNS = {"+": " plus ", "=": " equals ", "×": " times ", "÷": " divided by ", "%": " percent ", "&": " and "}
@@ -306,7 +307,7 @@ def han_digits(text: str) -> str:
     def digits(number: re.Match) -> str:
         if (decimal := _DECIMAL_WITH_UNIT.fullmatch(number[0])) is not None:
             return f"{(Decimal(decimal[1]) * _whole(decimal[2])).normalize():f}"
-        if "." in number[0]:
+        if re.search("[.,]", number[0]):
             return number[0]
         apart = _DIGIT_MEETS_HAN.sub(" ", number[0]).translate(_DIGITS)  # "5一" is no 51
         if re.search("[十百千万]", apart) is None:
