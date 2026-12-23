@@ -380,6 +380,51 @@ flowchart TB
 
 智能体是 openSkydive 自己的（v2），基于 openJiuwen 的 `DeepAgent` 和 [openJiuwen computer-use](https://github.com/openJiuwen-ai/computer-use) 的原生驱动。它读取每个应用的无障碍树和截图，然后通过这些驱动点击和打字。模型由你选择。它的运行框架见论文 [Towards Hyper Agents for Long-Horizon Computer Use](https://arxiv.org/abs/2611.36988)（Yu 等，2026）。
 
+### 两种智能体架构
+
+智能体可以用两种方式接收你的请求。在 **Settings → Models → How tasks run** 里选择。
+
+```mermaid
+flowchart TB
+    subgraph cascaded ["级联流式（默认）"]
+        direction LR
+        U1(["你"]) -->|"语音"| V1["语音模型<br/>或听写"]
+        V1 -->|"文字"| M1["大脑模型<br/>云端或本地"]
+        M1 -->|"操作"| H1["先检查，再<br/>点击和按键"]
+        H1 -.->|"窗口文字，<br/>需要时附截图"| M1
+    end
+
+    subgraph endtoend ["端到端流式（实验功能）"]
+        direction LR
+        U2(["你"]) -->|"语音"| L2["一个实时模型<br/>Gemini Live"]
+        L2 -->|"操作"| H2["先检查，再<br/>点击和按键"]
+        H2 -.->|"窗口文字<br/>和截图"| L2
+    end
+
+    cascaded ~~~ endtoend
+
+    classDef person fill:#dbeafe,stroke:#2563eb,stroke-width:2px,color:#1e3a8a
+    classDef model fill:#ede9fe,stroke:#7c3aed,stroke-width:2px,color:#3b0764
+    classDef hands fill:#dcfce7,stroke:#16a34a,stroke-width:2px,color:#14532d
+    class U1,U2 person
+    class V1,M1,L2 model
+    class H1,H2 hands
+    style cascaded fill:transparent,stroke:#a78bfa,stroke-width:2px,stroke-dasharray:6 4
+    style endtoend fill:transparent,stroke:#a78bfa,stroke-width:2px,stroke-dasharray:6 4
+```
+
+| | 级联流式（cascaded streaming） | 端到端流式（end-to-end streaming） |
+| --- | --- | --- |
+| 设置里的名称 | **Cloud model** 或 **Your model** | **Streaming** |
+| 由哪个模型操作 | 你选择的模型，在云端或你的电脑上 | 只有 Gemini Live |
+| Private mode | 可用，用听写或打字 | 不可用 |
+| Linux | 打字输入的任务，[部分系统](docs/linux.md)也支持听写 | 不可用 |
+| 邮件任务，3 次运行的中位数 | 4.8 秒 | 3.1 秒 |
+| 计算器求和，正确的运行 | 7.0、7.1 和 14.6 秒 | 10.0 和 13.7 秒，另一次出错 |
+| 正确完成的语音任务 | 21 次中 17 次 | 21 次中 17 次 |
+
+这些是 2026 年 12 月 22 日在一台 Mac 上的测试结果，测试时打开了提前开始（early start）。它默认关闭，不打开时应用会更慢。[智能体架构](docs/architecture.md)（英文）说明了两种设计、它们的局限，以及一个完全在 Mac 上运行的实验。
+
 ## 哪些内容会离开你的电脑
 
 - **你的模型服务商**会收到你的任务，以及智能体所操作应用的截图和无障碍文本。使用 Ollama 或 LM Studio 时，模型调用留在你的电脑上。如果在设置里选了 **Streaming**，这些内容会改为发送给 Google。

@@ -426,6 +426,53 @@ and screenshots, then clicks and types through those drivers. You pick the model
 Its harness is described in [Towards Hyper Agents for Long-Horizon Computer Use](https://arxiv.org/abs/2611.36988)
 (Yu et al., 2026).
 
+### Two agent architectures
+
+The agent can get your request in two ways. You pick one in **Settings → Models → How tasks run**.
+
+```mermaid
+flowchart TB
+    subgraph cascaded ["Cascaded streaming (default)"]
+        direction LR
+        U1(["You"]) -->|"voice"| V1["Voice model<br/>or dictation"]
+        V1 -->|"text"| M1["Brain model<br/>cloud or local"]
+        M1 -->|"action"| H1["Checks, then<br/>clicks and keys"]
+        H1 -.->|"window text,<br/>screenshot when asked"| M1
+    end
+
+    subgraph endtoend ["End-to-end streaming (experimental)"]
+        direction LR
+        U2(["You"]) -->|"voice"| L2["One live model<br/>Gemini Live"]
+        L2 -->|"action"| H2["Checks, then<br/>clicks and keys"]
+        H2 -.->|"window text<br/>and screenshot"| L2
+    end
+
+    cascaded ~~~ endtoend
+
+    classDef person fill:#dbeafe,stroke:#2563eb,stroke-width:2px,color:#1e3a8a
+    classDef model fill:#ede9fe,stroke:#7c3aed,stroke-width:2px,color:#3b0764
+    classDef hands fill:#dcfce7,stroke:#16a34a,stroke-width:2px,color:#14532d
+    class U1,U2 person
+    class V1,M1,L2 model
+    class H1,H2 hands
+    style cascaded fill:transparent,stroke:#a78bfa,stroke-width:2px,stroke-dasharray:6 4
+    style endtoend fill:transparent,stroke:#a78bfa,stroke-width:2px,stroke-dasharray:6 4
+```
+
+| | Cascaded streaming | End-to-end streaming |
+| --- | --- | --- |
+| In Settings | **Cloud model** or **Your model** | **Streaming** |
+| Which model acts | The one you pick, in the cloud or on your computer | Gemini Live only |
+| Private mode | Yes, with dictation or typing | No |
+| Linux | Typed tasks, and dictation on [some systems](docs/linux.md) | No |
+| Mail task, median of 3 runs | 4.8 s | 3.1 s |
+| Sum in Calculator, correct runs | 7.0, 7.1 and 14.6 s | 10.0 and 13.7 s, one wrong |
+| Spoken tasks done right | 17 of 21 | 17 of 21 |
+
+These are test runs on one Mac on 22 December 2026, with early start on. It is off by default, and the app is slower
+without it. [Agent architecture](docs/architecture.md) explains both designs, their limits and an experiment that runs
+fully on the Mac.
+
 ## What leaves your computer
 
 - **Your model provider** gets your task, and the screenshots and accessibility text of the apps the agent works
