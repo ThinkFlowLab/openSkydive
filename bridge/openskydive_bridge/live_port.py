@@ -111,7 +111,7 @@ class LiveEvent:
     kind: ``heard`` (text: a transcript of the user's speech; reason: ``ONE_HEARING`` or empty), ``said`` (text: what the model said),
     ``audio`` (data: PCM it spoke), ``call`` (call_id, name, args), ``turn_done`` (the model finished
     a reply), ``usage`` (usd: the cost of the reply just billed, tokens: its token counts),
-    ``going_away`` (the server will close soon), ``closed`` (reason), ``progress`` (text: ``hearing`` while the
+    ``going_away`` (the server will close soon), ``closed`` (reason; text: what the user is told of it, if anything), ``progress`` (text: ``hearing`` while the
     model takes in the user's speech, ``committed`` once it has all of a sentence: the wait for a reply counts from
     there).
     """
@@ -153,6 +153,8 @@ class LiveBackend(Protocol):
     * ``plays_direct_replies = True``: its reply to a sentence is played, so a question is answered already and is not
       asked for again (``LiveVoice._can_answer``).
     * ``told_here(words)``: what this machine's recognizer heard of the sentence, just before ``speech_end``.
+    * ``forgets_pictures = True``: it keeps no picture after its sentence, so an unchanged screen is sent again.
+    * ``reply_wait_s``: how long a sentence waits for its reply, in place of ``live_voice.REPLY_TIMEOUT_S``.
     * ``renew_after_s``: a kept-open connection is replaced, between sentences, after this long.
 
     Whatever the provider, a full input queue never turns voice off (``LiveVoice._fell_behind``)."""

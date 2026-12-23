@@ -2,6 +2,7 @@
 import asyncio
 import re
 import sys
+import time
 
 import pytest
 
@@ -177,6 +178,25 @@ async def test_a_chinese_folder_word_and_a_colon_before_the_path(monkeypatch, wr
     assert (await ends(monkeypatch, request, place, "Hello")).type == "failed"
 
 
+@pytest.mark.parametrize("words,saved_at,on_main", [
+    ("写入“hello”，不要保存到下载/demo.txt，保存到桌面/demo.txt", "/Users/kai/Downloads/demo.txt", "failed"),
+    ("写入“hello”，不要保存到下载/demo.txt，保存到桌面/demo.txt", "/Users/kai/Desktop/demo.txt", "failed"),
+    ("写入“hello”，保存到项目文档/demo.txt", "/Users/kai/Documents/demo.txt", "failed"),
+    ("写入“hello”，保存到桌面上的文档/demo.txt", "/Users/kai/Documents/demo.txt", "failed"),
+    ("写入“hello”，保存到项目文档/demo.txt", "/demo.txt", "done"),
+    ("写入“hello”，保存到/a.txt，不是~/a.txt", "/Users/kai/a.txt", "failed"),
+])
+async def test_an_unclear_folder_word_ends_as_on_main(monkeypatch, words, saved_at, on_main):
+    assert (await ends(monkeypatch, words, saved_at, "hello")).type == on_main
+
+
+@pytest.mark.parametrize("before", ["保存到", "存至", "放在", "存于", "存入", "放进", "存为", "新建", "保存到 ", "，", ""])
+async def test_a_folder_word_counts_at_the_start_of_a_place(monkeypatch, before):
+    request = f"{before}文档/demo.txt，写入“hello”并保存"
+    assert (await ends(monkeypatch, request, "/Users/kai/Documents/demo.txt", "hello")).type == "done"
+    assert (await ends(monkeypatch, request, "/Users/kai/Desktop/demo.txt", "hello")).type == "failed"
+
+
 LIST = "/Users/kai/list.txt"
 
 
@@ -327,3 +347,40 @@ async def test_every_request_that_main_checks_stays_checked(monkeypatch, request
     end, refused, _ = await replay(monkeypatch, DENIED.replace("demo.txt", name), request=request_text)
     assert end.type == "failed" and ("权限" in end.fields["reason"] or "permission" in end.fields["reason"])
     assert "denied this save" in refused
+
+
+@pytest.mark.parametrize("pasted", ["“", "「", "写入“", "写入“a", "“，", " ", "\t", "\n", "/a ", "~/a", "/a.txtx ", "/a/", "桌面/", "/a.txt "])
+def test_long_pasted_quotes_and_paths_are_read_once(monkeypatch, pasted):
+    from openskydive_bridge.textedit_save import TextEditSave
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    text = (pasted * 50_000)[:50_000]
+    started = time.process_time()
+    TextEditSave.requested("act", 'write "x" and save /a.txt ' + text)
+    TextEditSave.requested("act", "保存 /b.txt 写入" + text)
+    assert time.process_time() - started < 4  # reading on from each mark needs over 10 s
+
+
+@pytest.mark.parametrize("pasted,end", [("/a ", " //x.txt"), ("/a ", "/.txt"), ("/usr/lib/a.so ", " https://x.org/a.txt")])
+def test_a_list_of_paths_before_an_end_that_no_path_reaches_is_read_once(monkeypatch, pasted, end):
+    from openskydive_bridge.textedit_save import TextEditSave
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    started = time.process_time()
+    TextEditSave.requested("act", 'write "x" and save ' + (pasted * 50_000)[:50_000] + end)
+    assert time.process_time() - started < 2  # reading on from each path needs over 5 s
+
+
+@pytest.mark.parametrize("words,path,shown", [
+    ("“不闭合\n写入“hello”并保存到 /Users/kai/a.txt", "/Users/kai/a.txt", "hello"),
+    ("写入“不闭合\n写入“hello”并保存到 /Users/kai/a.txt", "/Users/kai/a.txt", "hello"),
+    ("写入“不闭合，内容为\n“hello”，保存到 /Users/kai/a.txt", "/Users/kai/a.txt", "hello"),
+    ("写入“hello”，保存到 /Users/kai/a.txt。/b.txtx /c 之后“结束", "/Users/kai/a.txt", "hello"),
+    ("写入“hello”，保存到 /Users/kai/a.TXT", "/Users/kai/a.TXT", "hello"),
+    ("写入“hello”，保存到 /Users/kai/a.txt //x.txt", "/Users/kai/a.txt", "hello"),
+    ("写入“hello”，保存到 /Users/kai/a.txtx/b.txt", "/Users/kai/a.txtx/b.txt", "hello"),
+])
+async def test_an_open_quote_or_a_near_path_hides_nothing(monkeypatch, words, path, shown):
+    assert (await ends(monkeypatch, words, path, shown)).type == "done"
+    assert (await ends(monkeypatch, words, path, "bye")).type == "failed"
+    assert (await ends(monkeypatch, words, "/Users/kai/z.txt", shown)).type == "failed"

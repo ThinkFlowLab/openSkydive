@@ -1,4 +1,4 @@
-import { isPreviewDataUrl, isScreenText, isTarget, type AgentEvent, type OverlayMode, type SteerState, type VoiceEar, type VoiceProvider, type VoiceState } from "./protocol";
+import { isPreviewDataUrl, isScreenText, isTarget, type AgentEvent, type OverlayMode, type SteerState, type KeptEar, type VoiceProvider, type VoiceState } from "./protocol";
 import type { Settings } from "../settings/api";
 import { heardWords, inSentenceCase } from "./format";
 
@@ -90,6 +90,7 @@ export function chosenIn(settings: Pick<Settings, "defaultView" | "privateMode" 
 }
 
 export const PICK_APP = "Pick the app to share";
+export const SETTINGS_UNREAD = "Your settings could not be read";
 
 /**
  * Where a question's picture is: `none` for a question sent without one; `pending` until the panel has drawn it;
@@ -164,7 +165,7 @@ export interface OverlayState {
   /** The speaker button: whether Cloud voice may be heard. */
   voiceSound: boolean;
   /** The picture boxes ticked for each provider. */
-  voicePictures: Partial<Record<VoiceEar, VoicePictures>>;
+  voicePictures: Partial<Record<KeptEar, VoicePictures>>;
   /** Why the last choice about the mode or cloud voice could not be saved; "" when it was. */
   unsaved: string;
   /** The task whose events are accepted. `null` means none is live. */
@@ -267,22 +268,25 @@ export interface LiveVoice {
 
 export const LIVE_VOICE_OFF: LiveVoice = { listening: false, on: false, connected: false, spentUsd: 0, note: "" };
 
-/** What the person chose about cloud voice, which outlives a session, and whether a choice was saved. */
-type VoiceChoice =
+/** What the person chose about cloud voice, which outlives a session, and whether choices could be saved or read. */
+type KeptChoice =
   | { type: "ui/toggleVoiceSound" }
-  | { type: "ui/keepPictures"; provider: VoiceEar; pictures: VoicePictures }
-  | { type: "ui/unsaved"; reason: string };
+  | { type: "ui/keepPictures"; provider: KeptEar; pictures: VoicePictures }
+  | { type: "ui/unsaved"; reason: string }
+  | { type: "ui/settingsUnread"; detail: string };
 
 export type UiAction =
   | { type: "ui/open" }
   | { type: "ui/close" }
   | { type: "ui/submit"; task: string; text: string; at: number; fromAgent?: boolean }
+  /** A task that ran before this page was loaded; `mode` is absent for a follow-up, which has none of its own. */
+  | { type: "ui/pickUp"; task: string; text: string; at: number; fromAgent: boolean; mode?: OverlayMode }
   /** A new instruction for the task that runs, typed while it works. */
   | { type: "ui/steer"; text: string }
   | { type: "ui/stop" }
   | { type: "ui/dismiss" }
   | { type: "ui/toggleMic" }
-  | VoiceChoice
+  | KeptChoice
   | { type: "ui/openingVoice"; provider: VoiceProvider | null }
   /** The voice that started with the bar was given up: it did not connect. */
   | { type: "ui/voiceNotConnected" }
@@ -461,6 +465,13 @@ function submit(state: OverlayState, action: Extract<UiAction, { type: "ui/submi
   };
 }
 
+/** The page was loaded again in the middle of a task: it shows the task without the earlier turns, and takes no keyboard. */
+function pickUp(state: OverlayState, { task, text, at, fromAgent, mode = state.mode }: Extract<UiAction, { type: "ui/pickUp" }>): OverlayState {
+  if (state.task !== null) return state;
+  const shared = state.sharing.kind === "app" ? state.sharing.app : null;
+  return { ...toIdle(state), phase: "thinking", mode, task, request: text, startedAt: at, fromAgent, shared };
+}
+
 /** A guide the agent has finished explaining, its pointers still on screen while the person goes through them. */
 const guideFinished = (state: OverlayState): boolean => state.phase === "guiding" && state.message !== "";
 
@@ -595,10 +606,16 @@ function settled(state: OverlayState): OverlayState {
   return state.fresh ? { ...state, fresh: false } : state;
 }
 
+/** Stays until it is dismissed. The controller holds it back while a task has the bar. */
+const settingsUnread = (state: OverlayState, detail: string): OverlayState => {
+  const { focused, invited, turns } = state;
+  return { ...toIdle(state), phase: "failed", message: SETTINGS_UNREAD, detail, view: "panel", focused, invited, turns };
+};
+
 const openingVoice = (state: OverlayState, opening: VoiceProvider | null): OverlayState =>
   ({ ...state, liveVoice: opening ? { ...LIVE_VOICE_OFF, opening } : LIVE_VOICE_OFF, voiceNext: null });
 
-function reduceVoiceChoice(state: OverlayState, action: VoiceChoice): OverlayState {
+function reduceKeptChoice(state: OverlayState, action: KeptChoice): OverlayState {
   switch (action.type) {
     case "ui/toggleVoiceSound":
       return { ...state, voiceSound: !state.voiceSound };
@@ -606,6 +623,23 @@ function reduceVoiceChoice(state: OverlayState, action: VoiceChoice): OverlaySta
       return { ...state, voicePictures: { ...state.voicePictures, [action.provider]: action.pictures } };
     case "ui/unsaved":
       return { ...state, unsaved: action.reason };
+    case "ui/settingsUnread":
+      return settingsUnread(state, action.detail);
+  }
+}
+
+type Work = Extract<UiAction, { type: "ui/submit" | "ui/pickUp" | "ui/steer" }>;
+const isWork = (action: Work | KeptChoice): action is Work => ["ui/submit", "ui/pickUp", "ui/steer"].includes(action.type);
+
+/** What gives the bar a task, or the task new words. */
+function reduceWork(state: OverlayState, action: Work): OverlayState {
+  switch (action.type) {
+    case "ui/submit":
+      return submit(state, action);
+    case "ui/pickUp":
+      return pickUp(state, action);
+    case "ui/steer":
+      return steer(state, action.text);
   }
 }
 
@@ -625,10 +659,6 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
       return takesRequest(state.phase) ? { ...state, draft: boxed(action.text), typed: false } : state;
     case "ui/typed":
       return { ...state, draft: action.text, typed: action.text.trim() !== "" };
-    case "ui/submit":
-      return submit(state, action);
-    case "ui/steer":
-      return steer(state, action.text);
     case "ui/stop":
       return stopped(state);
     case "ui/dismiss":
@@ -665,7 +695,7 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
         ? { ...state, elapsedMs: Math.max(0, action.at - state.startedAt) }
         : state;
     default:
-      return reduceVoiceChoice(state, action);
+      return isWork(action) ? reduceWork(state, action) : reduceKeptChoice(state, action);
   }
 }
 

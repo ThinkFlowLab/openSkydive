@@ -74,6 +74,16 @@ describe("the voice that starts with the bar", () => {
   });
 });
 
+it("a chat server set up on the command line is turned on and off with nothing saved", () => {
+  const bar = barWith(null);
+  bar.handle({ type: "open" });
+  bar.handle({ type: "toggleLiveVoice", provider: "asr-chat", screen: true, screenIdle: false });
+  expect(sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "asr-chat", voice_screen: true, voice_answers: true });
+  bar.handle({ type: "toggleLiveVoice" });
+  expect(sent.at(-1)).toMatchObject({ type: "set_live_voice", on: false });
+  expect(kept).toEqual([]);
+});
+
 describe("the switch", () => {
   it("is kept on with its provider, and off", () => {
     const bar = barWith(null);

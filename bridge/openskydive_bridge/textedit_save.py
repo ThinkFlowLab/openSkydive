@@ -3,17 +3,17 @@
 Only use observations already shared with the agent. Never open a path from a request or a window.
 """
 import ast
-import copy
 import json
 import posixpath
 import re
 import sys
 import unicodedata
+from collections.abc import Iterator
 from pathlib import PurePosixPath
 from urllib.parse import unquote
 
 from .element_labels import MAX_TEXT, result_text
-from .task_outcome import actions_in, commands_in, only_actions
+from .quoted_text import closed_quotes
 
 _GUIDANCE = (
     "If using macOS TextEdit, use plain text (check Format first). Preserve the exact case of the requested "
@@ -24,8 +24,11 @@ _GUIDANCE = (
     "folder. Never retry, elevate privileges or choose a different destination on your own."
 )
 _PATH = re.compile(r"""(?:(?<![a-zA-Z0-9_./~])~|(?<![a-zA-Z0-9_.:/]))/(?:[^/\n"'`<>，。；！？]+/)*?[^/\n"'`<>，。；！？]+?\.txt(?![a-zA-Z0-9_/]|\.\w)""", re.I)
+_RUN = re.compile(r"""(?:(?!//)[^\n"'`<>，。；！？])+/?""")  # no path goes over a double slash
+_END = re.compile(r"(?<!/)\.txt(?![a-zA-Z0-9_/]|\.\w)", re.I)
 # 桌面/demo.txt is on the desktop, and 新建文稿/Users/kai/a.txt has a full path: either place is right.
 _FOLDERS = {"桌面": "Desktop", "文稿": "Documents", "文档": "Documents", "下载": "Downloads", "图片": "Pictures"}
+_FOLDER = re.compile(rf"(?:[^一-龥]|[到至在于入进为建])?({'|'.join(_FOLDERS)})")  # not the end of a name such as 项目文档
 _WRITE = re.compile(r"新建|创建|写入|保存|存储|另存|\b(?:save|write|create)\b", re.I)
 _APP = re.compile(r"""App: ["'](?:文本编辑|TextEdit)["']""")
 _SHEET = re.compile(r"(?m)^[+~]?[ \t]*\d+ (?:表单|sheet) (?:保存|存储|Save)(?:,|$)")
@@ -35,7 +38,9 @@ _DOCUMENT = re.compile(r"(?m)^[+~]?[ \t]*\d+ standard window .*?, Document: file
 
 
 _QUOTED = r"[“\"`「](?P<words>[^”\"`」\n]+)[”\"`」]"
-_BODY = re.compile(r"(?:写入|内容为|\bwrite)\s*[：:]?\s*" + _QUOTED, re.I)
+_QUOTE = re.compile(r"[“\"`「](?P<words>[^”\"`」\n]+)(?P<closed>[”\"`」]?)")
+_MARK = re.compile(r"(?=[“\"`「])")
+_BODY = re.compile(r"(?:写入|内容为|\bwrite)\s*(?:[：:]\s*)?" + _MARK.pattern, re.I)
 _PLAIN = re.compile(r"写入[ \t]+(?P<words>[a-zA-Z0-9]+(?: [a-zA-Z0-9]+)*)[ \t]*(?:并保存|[。！]|$)")
 # A plain list goes on with the next quote: a comma, "and" or the next line, and no other word.
 _NEXT = re.compile(r"[\s,，、]*(?:(?:and|和|与|以及)\s*)?(?P<line>(?:then |然后)?(?:on (?:the|a) (?:next|new) line|在?下一行|换行|另起一行)"
@@ -50,13 +55,21 @@ _EDITOR = re.compile(r"(?m)^[+~]?[ \t]*\d+ (?:文本输入区|text area) \([^\n)
                      r"(?: Value: (\"(?:[^\"\\\n]|\\.)*\"|[^\"\n][^\n]*?(?=, [A-Z][A-Za-z ]*: |$))|[^\n]*\n[+~]?[ \t]*Value:((?:\n[+~]?[ \t]*\| [^\n]*)+))")
 
 
+def _paths(text: str) -> Iterator[re.Match[str]]:
+    """The .txt paths, looked for only where one can still end."""
+    for run in _RUN.finditer(text):
+        ends = [end.end() for end in _END.finditer(text, *run.span())]
+        if ends:
+            yield from _PATH.finditer(text, run.start(), ends[-1])
+
+
 def _is_text(quote: re.Match[str]) -> bool:
     return not _PATH.fullmatch(quote["words"]) and not _NAME.match(quote.string, quote.start("words") - 1)
 
 
 def _literal_body(request: str) -> re.Pattern[str] | None:
     """The text to write: a plain list of quotes whole and in order, in any other sentence the first quote alone."""
-    first = _BODY.search(request) or _PLAIN.search(request)
+    first = next((quote for _, quote in closed_quotes(_BODY, _QUOTE, request, 0)), None) or _PLAIN.search(request)
     if first is None:
         return None
     listed, end = re.escape(first["words"]), first.end()
@@ -64,13 +77,13 @@ def _literal_body(request: str) -> re.Pattern[str] | None:
         listed += (_LINE_BREAK if more["line"] else _GAP) + re.escape(more["words"])
         end = more.end()
     # Another quote can be text for another place or text to leave out.
-    unread = any(map(_is_text, re.compile(_QUOTED).finditer(request, end)))
+    unread = any(_is_text(quote) for _, quote in closed_quotes(_MARK, _QUOTE, request, end))
     return re.compile(re.escape(first["words"]) if unread else listed)
 
 
 def _places(path: re.Match[str]) -> set[str]:
-    folder = _FOLDERS.get(path.string[:path.start()][-2:])
-    written = [path[0], f"~/{folder}{path[0]}"] if folder else [path[0]]
+    folder = _FOLDER.fullmatch(path.string[max(0, path.start() - 3):path.start()])
+    written = [path[0], f"~/{_FOLDERS[folder[1]]}{path[0]}"] if folder else [path[0]]
     return {unicodedata.normalize("NFC", posixpath.expanduser(place)) for place in written}
 
 
@@ -92,23 +105,17 @@ def _editor_text(tree: str) -> str | None:
     return "\n".join(_shown(line.split("| ", 1)[1]) for line in match[2].splitlines()[1:])
 
 
-def overwritten_place(save: "TextEditSave | None", shared_app: str | None) -> str:
-    """What the overwrite question names: the requested path while it is sure, else the app the task may use."""
-    return save.path if save and not save.revised else shared_app or ""
-
-
 class TextEditSave:
     guidance = _GUIDANCE
-    revised = False  # the person's later words may have changed the place or the text
 
     @classmethod
     def requested(cls, mode: str, text: str):
         if sys.platform != "darwin" or mode != "act" or not _WRITE.search(text):
             return None
-        paths = list(_PATH.finditer(text))
+        paths = list(_paths(text))
         if 1 not in (len({posixpath.expanduser(path[0]) for path in paths}), len({path[0].lstrip("~") for path in paths})):
             return None
-        return cls(paths[0][0], set().union(*map(_places, paths)), bool(re.search(r"[\u4e00-\u9fff]", text)), text)
+        return cls(paths[0][0], set.intersection(*map(_places, paths)), bool(re.search(r"[\u4e00-\u9fff]", text)), text)
 
     def __init__(self, path: str, places: set[str], chinese: bool, request: str):
         self.path = path  # as the person wrote it
@@ -164,21 +171,10 @@ class TextEditSave:
         if self.blocked:
             return ("没有权限保存到指定位置。请提供一个可写的文件夹。" if self.chinese else
                     "TextEdit denied permission to save here. Please choose a writable folder.")
-        if self.revised or not self.sheet:
-            return None
-        if not self.verified:
+        if self.sheet and not self.verified:
             return ("无法确认文件已保存到指定位置。请检查文件夹、文件名和扩展名。" if self.chinese else
                     "Could not verify the save location. Check the folder, filename and extension.")
-        if not self._written():
+        if self.sheet and not self._written():
             return ("无法核实正文与要求完全一致，请检查大小写和内容。" if self.chinese else
                     "Could not verify the exact text. Check the content and capitalization.")
         return None
-
-    def after(self, change: str) -> "TextEditSave":
-        """The check of the same save once the person has changed the task."""
-        if (renamed := TextEditSave.requested("act", change)) is not None:
-            return renamed
-        changed = copy.copy(self)
-        changed.blocked = False
-        changed.revised = self.revised or not only_actions(change) or "save" in actions_in(commands_in(change))[0]
-        return changed

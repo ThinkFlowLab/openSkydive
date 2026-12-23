@@ -1,0 +1,176 @@
+"""An action that a macOS edit request does not name is asked about; one it forbids is refused; the rest runs as before."""
+import asyncio
+import sys
+
+import pytest
+
+from .test_session import Overlay, Scripted
+
+FORM = ('Window 0, App: "Form".\nTree: full\n12 button Save | 13 button Submit | 14 button Send | 15 button Overwrite | 16 button Replace\n')
+CLICKS = {"save": 12, "submit": 13, "send": 14, "overwrite": 15, "replace": 16}
+
+
+@pytest.fixture(autouse=True)
+def on_a_mac(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "darwin")
+
+
+async def click(request, actions, *, title="Press it", allow=None, code=None, confirm=False):
+    """Click buttons in a session. Return the notes for the model, the questions, and how the task ended."""
+    notes = []
+
+    async def script(emit, authorize):
+        emit("tool_result", {"name": "computer_use", "result": {"content": [{"text": FORM}]}})
+        for each in actions.split():
+            notes.append(await authorize(title, code or f"app.element({CLICKS[each]}).click()"))
+        return "ok"
+
+    overlay = Overlay(Scripted(script), confirm=confirm)
+    try:
+        await overlay.send("start", task="t", text=request, mode="act")
+        answered = 0
+        async with asyncio.timeout(2):
+            while not overlay.session._worker.done():
+                cards = overlay.of("confirm")
+                if len(cards) > answered:
+                    assert allow is not None, cards[-1].fields["question"]
+                    await overlay.send("answer", task="t", id=cards[answered].fields["id"], allow=allow)
+                    answered += 1
+                await asyncio.sleep(0.002)
+        return notes, [card.fields for card in overlay.of("confirm")], overlay.events[-1].type
+    finally:
+        await overlay.session.close()
+
+
+@pytest.mark.parametrize("confirm", [False, True])
+@pytest.mark.parametrize("request_text,action", [
+    ("Check my inbox and forward the invoice to Kai", "send"), ("Check in for my flight on the airline page", "submit"),
+    ('Type "running late" in the chat with Mara and post it', "send"), ('Reply to Mara\'s email, type "OK, see you at 5" and mail it', "send"),
+    ("Fill in the visitor form with my name and finish the registration", "submit"), ("Edit the title to Q3 plan and keep the change", "save"),
+    ("Edit the draft and email it to Bob", "send"), ("给小明发微信，输入“我晚点到”", "send"), ("输入“你好”然后发给小明", "send"),
+    ("在表单里填写姓名“李雷”，然后完成报名", "submit"), ("把标题改成“周会”，然后发给小王", "send"), ("修改备注，先别存", "save"),
+    ("修改备注", "overwrite"),
+])
+async def test_an_action_that_an_edit_does_not_name_is_asked_about(request_text, action, confirm):
+    notes, cards, end = await click(request_text, action, allow=True, confirm=confirm)
+    assert notes == [None] and len(cards) == 1 and end != "failed"
+    notes, cards, end = await click(request_text, action, allow=False, confirm=confirm)
+    assert "Skip" in notes[0] and len(cards) == 1 and end != "failed"
+
+
+@pytest.mark.parametrize("request_text,action", [
+    ("修改备注，不要保存", "save"), ("Edit the draft, do not send it", "send"), ("打开邮件，不要发送", "send"), ("Edit it, don't save or submit", "submit"),
+    ("Edit the note and save it, but do not overwrite", "overwrite"),
+])
+async def test_a_forbidden_action_is_refused_without_a_question(request_text, action):
+    notes, cards, end = await click(request_text, action, confirm=True)
+    assert "Not run" in notes[0] and not cards and end == "failed"
+
+
+async def test_a_forbidden_action_in_the_same_step_is_refused_before_any_question():
+    code = "app.element(12).click()\napp.element(14).click()"
+    notes, cards, end = await click("Edit the draft, do not send it", "save", code=code)
+    assert "send" in notes[0] and not cards and end == "failed"
+
+
+@pytest.mark.parametrize("request_text,action", [
+    ("Edit the note and save it", "save"), ("Close the document, don't quit without saving", "save"), ("Edit the note and save it before closing", "save"),
+    ("修改备注并保存，不要关闭", "save"), ("修改备注，我检查完再保存", "save"), ("Send Bob a mail", "send"), ("打开表单", "save"), ("Order a ticket", "submit"),
+])
+async def test_what_ran_before_runs_without_a_new_question(request_text, action):
+    notes, cards, end = await click(request_text, action)
+    assert notes == [None] and not cards and end != "failed"
+
+
+async def test_a_skipped_action_is_not_asked_about_again():
+    notes, cards, end = await click("修改备注", "save save submit save", allow=False)
+    assert ["保存" in card["question"] or "提交" in card["question"] for card in cards] == [True, True]
+    assert all("Not run" in note for note in notes) and "skipped save" in notes[1] == notes[3] and end != "failed"
+
+
+async def test_overwriting_for_a_requested_save_is_asked_about_each_time():
+    assert len((await click("修改备注并保存", "overwrite overwrite", allow=False))[1]) == 2
+
+
+async def test_an_allowed_action_is_asked_about_each_time():
+    assert len((await click("修改备注", "save save", allow=True))[1]) == 2
+
+
+@pytest.mark.parametrize("request_text,title,question,allow", [
+    ("Edit the note", "Press it", "Save (Press it)?", "Save"), ("Edit the note", "Save the note", "Save the note?", "Save"),
+    ("修改备注", "点击按钮", "保存 （点击按钮）?", "保存"), ("修改备注", "保存 备注", "保存 备注?", "保存"),
+])
+async def test_the_card_names_the_action(request_text, title, question, allow):
+    _, cards, _ = await click(request_text, "save", title=title, allow=False)
+    assert (cards[0]["question"], cards[0]["allow"]) == (question, allow)
+
+
+async def test_two_actions_in_one_step_are_one_question():
+    code = "app.element(12).click()\napp.element(13).click()"
+    notes, cards, _ = await click("Edit the note", "save", code=code, allow=True)
+    assert notes == [None] and [card["question"] for card in cards] == ["Save and submit (Press it)?"]
+
+
+async def test_replace_after_a_save_that_was_asked_about_is_an_overwrite():
+    notes, cards, _ = await click("修改备注", "save replace", allow=True)
+    assert notes == [None, None] and "覆盖" in cards[1]["question"]
+    assert not (await click("把 A 替换为 B", "replace"))[1]
+
+
+async def test_only_the_step_at_hand_waits_for_a_question():
+    waits = []
+
+    async def script(emit, authorize):
+        for button in ("Close", "Save"):
+            step = ("Press it", f"app.element('{button}').click()")
+            await authorize(*step)
+            waits.append(authorize.asks(*step))
+        return "ok"
+
+    overlay = Overlay(Scripted(script), confirm=False)
+    await overlay.send("start", task="t", text="Edit the note", mode="act")
+    await overlay.until("confirm")
+    await overlay.send("answer", task="t", id=overlay.of("confirm")[0].fields["id"], allow=False)
+    await asyncio.wait_for(overlay.session._worker, 2)
+    await overlay.session.close()
+    assert waits == [False, True]
+
+
+async def test_a_save_shortcut_is_asked_about():
+    notes, cards, _ = await click("Edit the note", "save", code="app.press_key('cmd+s')", allow=True)
+    assert notes == [None] and cards[0]["question"] == "Save (Press it)?"
+
+
+@pytest.mark.parametrize("request_text,app,path,question", [
+    ("Edit and save", None, "", "Overwrite existing content"), ("Edit and save", "Notes", "", "Overwrite existing content Notes"),
+    ("修改并保存", "Notes", "/a.txt", "覆盖已有内容 /a.txt"),
+])
+def test_the_overwrite_card_names_the_file_or_the_shared_app(request_text, app, path, question):
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    check = TaskOutcome(request_text, app)
+    assert not check.refusal("app.element('Overwrite').click()", "") and check.question("Press it", path) == question
+
+
+async def test_a_pause_during_the_question_is_no_skip():
+    notes = []
+
+    async def script(emit, authorize):
+        emit("tool_result", {"name": "computer_use", "result": FORM})
+        for _ in range(2):
+            notes.append(await authorize("Press it", "app.element(12).click()"))
+        return "ok"
+
+    overlay = Overlay(Scripted(script), confirm=False)
+    try:
+        await overlay.send("start", task="t", text="Edit the note", mode="act")
+        await overlay.until("confirm")
+        overlay.session._confirmations.withdraw()
+        async with asyncio.timeout(2):
+            while len(overlay.of("confirm")) < 2:
+                await asyncio.sleep(0.002)
+        await overlay.send("answer", task="t", id=overlay.of("confirm")[1].fields["id"], allow=True)
+        await asyncio.wait_for(overlay.session._worker, 2)
+        assert notes[0] and notes[1] is None
+    finally:
+        await overlay.session.close()

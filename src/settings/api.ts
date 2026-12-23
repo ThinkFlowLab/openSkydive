@@ -104,6 +104,8 @@ export interface UpdateStatus {
   current: string;
   /** The newer release the last check found, and the download for this system. */
   available: { version: string; url: string } | null;
+  /** How the last check ended. A failed one says why, as a person can read it. */
+  lastCheck: "notYet" | "done" | { failed: string };
 }
 
 /** Mirrors `AppNotes` in src-tauri/src/notes.rs. */
@@ -134,6 +136,8 @@ export interface SettingsApi extends NotesApi {
   /** Keeps the key in the system keychain. It is never written to a file. */
   storeKey(variable: string, key: string): Promise<void>;
   updateStatus(): Promise<UpdateStatus>;
+  /** Asks GitHub now, also with the daily check off. Resolves once it has answered or failed to. */
+  checkForUpdate(): Promise<UpdateStatus>;
   /** Opens the newer release's download in the browser. */
   openUpdate(): Promise<void>;
   /** The apps that are running now. Rejects with a message a person can read. */

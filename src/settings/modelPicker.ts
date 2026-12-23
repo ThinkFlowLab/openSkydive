@@ -33,6 +33,8 @@ export interface ModelPickerOptions {
   /** Buttons shown beside Save. */
   actions: HTMLElement[];
   saved: (choice: ModelChoice) => void;
+  /** Told each reason the form shows for a refused save, which nobody sees once the form is gone. */
+  refused?: (reason: string) => void;
 }
 
 /** Why a save stopped, and the field to fix it in. */
@@ -174,6 +176,7 @@ class ModelPicker {
       this.fields.disabled = false;
       this.error.textContent = failure instanceof Error ? failure.message : String(failure);
       (failure instanceof Refused ? failure.field : this.saveButton).focus();
+      this.options.refused?.(this.error.textContent);
       return;
     }
     this.fields.disabled = false;

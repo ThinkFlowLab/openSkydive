@@ -1,5 +1,6 @@
 """Replay observed accessibility states without using a desktop."""
 import asyncio
+import time
 
 import pytest
 
@@ -200,9 +201,21 @@ async def test_a_matching_control_establishes_a_form_for_plain_edits():
 
 
 async def test_edit_does_not_authorize_saving():
-    code = "save_button = app.element(12)\nsave_button.click()"
-    _, denied = await replay("把备注替换为巴黎", FORM + "12 button 保存", code=code)
-    assert denied[0] and "save" in denied[0].lower()
+    async def script(emit, authorize):
+        emit("tool_result", {"name": "computer_use", "result": FORM + "12 button 保存"})
+        assert "Not run" in await authorize("完成编辑", "save_button = app.element(12)\nsave_button.click()")
+        return "结束"
+
+    overlay = Overlay(Scripted(script), confirm=False)
+    try:
+        await overlay.send("start", task="t", text="把备注替换为巴黎", mode="act")
+        await overlay.until("confirm")
+        card = overlay.of("confirm")[0]
+        assert "保存" in card.fields["question"]
+        await overlay.send("answer", task="t", id=card.fields["id"], allow=False)
+        await asyncio.wait_for(overlay.session._worker, 2)
+    finally:
+        await overlay.session.close()
 
 
 async def test_other_labels_and_partial_updates():
@@ -225,23 +238,17 @@ async def test_edit_observed_value_and_save_boundary():
 @pytest.mark.parametrize("text,code", [
     ("把备注改成“巴黎”，不要保存。", "app.element(12).click()"),
     ("修改备注，不要点保存", "app.element('保存').perform_action('AXPress')"),
-    ("把备注栏改为“保存”", "app.press_key('cmd+s')"),
     ("修改备注，不要保存", "app.press_key(key='cmd+s')"),
     ("修改备注并保存，但不提交", "app.element(13).click()"),
-    ("填写编号", "button = app.element(14)\nbutton.click()"),
     ("Edit the note, don't save", "app.press_key('cmd+shift+s')"),
-    ("Edit the note", "app.element('Submit').click()"),
     ("保存修改，但不要覆盖", "app.element('覆盖').click()"),
     ("填写备注，不要发送", "app.element('发送').click()"),
     ("修改备注，不要提交或发送", "app.element(14).perform_action('AXPress')"),
     ("只填写，不要保存、提交或发送", "app.element(14).click()"),
     ("Edit only, do not save or submit", "app.element('Submit').click()"),
-    ("勾选加急", "app.element(12).click()"),
-    ("将配送方式切换到快递", "app.element(13).click()"),
     ("修改备注并保存，不要提交", "app.element('保存并提交').click()"),
-    ("Edit and save", "app.element('Save and submit').click()"),
 ])
-def test_edits_do_not_imply_other_actions(text, code):
+def test_a_forbidden_action_is_refused(text, code):
     from openskydive_bridge.task_outcome import TaskOutcome
 
     check = TaskOutcome(text)
@@ -249,6 +256,25 @@ def test_edits_do_not_imply_other_actions(text, code):
     assert check.refusal(code, "")
     assert check.failure()
     assert not check.refusal("app.element(12).read()", "")
+
+
+@pytest.mark.parametrize("text,code", [
+    ("把备注栏改为“保存”", "app.press_key('cmd+s')"),
+    ("填写编号", "button = app.element(14)\nbutton.click()"),
+    ("Edit the note", "app.element('Submit').click()"),
+    ("勾选加急", "app.element(12).click()"),
+    ("将配送方式切换到快递", "app.element(13).click()"),
+    ("Edit and save", "app.element('Save and submit').click()"),
+])
+def test_edits_do_not_imply_other_actions(text, code):
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    check = TaskOutcome(text)
+    check.saw(FORM + "12 button 保存 | 13 button 提交 | 14 button 发送")
+    assert not check.refusal(code, "")
+    assert check.question("Press it", "")
+    assert not check.blocked_action
+    assert not check.refusal("app.element(12).read()", "") and not check.question("Look", "")
 
 
 def test_only_the_requested_form_action_is_allowed():
@@ -458,6 +484,10 @@ async def press_and_finish(request, keys, last, *, read_each_time):
     ("1加1加1", "1+1=+1=", "2+1", "3"),
     ("1+2-3", "1+2=-3=", "3−3", "0"),
     ("12加7再乘3再减 5", "(12+7)×3-5=", "(12+7)×3−5", "52"),
+    ("12加7再乘3再减 5", "12+7=×3=-5=", "57−5", "52"),
+    ("60/2+3，再加 4", "60÷2=+3=+4=", "33+4", "37"),
+    ("50-10/2", "10÷2=", "50-5", "45"),
+    ("50-10+5", "50-10=+5=", "40+5", "45"),
     ("三加四，再加五等于几", "3+4+5=", "3+4+5", "12"),
 ])
 async def test_a_sum_with_a_sign_and_a_figure_beside_it_can_go_on(command, keys, shown, result, read_each_time):
@@ -467,10 +497,52 @@ async def test_a_sum_with_a_sign_and_a_figure_beside_it_can_go_on(command, keys,
 @pytest.mark.parametrize("command,shown,result", [
     ("1+2+3", "1+2", "4"), ("1+2+3", "1+2+4", "7"), ("10-5-3", "5-5", "0"), ("37+48，再除以2", "37+46", "83"),
     ("37+48，再除以2", "85+48", "133"), ("37+48，再加 1 行备注", "37+48", "84"), ("37+48，再加 1 行备注", "37+46", "83"),
-    ("37+48，再加 1 行备注", "85+48", "133"),
+    ("37+48，再加 1 行备注", "85+48", "133"), ("37+48 加 1 行备注", "37+46", "83"), ("37+48 加 1 行备注", "33+48", "81"),
+    ("37+48-2026年", "37+46", "83"), ("37+48-2026年", "33+48", "81"), ("1+2+3", "5+6", "11"), ("37加48加5", "37+46+5", "88"),
+    ("37加48加5", "33+48+5", "86"), ("(12+3)*4", "11+6", "17"), ("1+2+3", "5+1", "6"),
 ])
 async def test_a_wrong_display_of_a_longer_calculation_fails(command, shown, result):
     assert (await press_and_finish(command, "", (shown, result), read_each_time=False))[0] == "failed"
+
+
+@pytest.mark.parametrize("pasted", ["12,34,56,", "一二三", "1.2", "3 ", "1+", "再", "1,234,", "4)", "点一", "5加"])
+def test_a_long_pasted_text_does_not_hold_up_pause_and_stop(pasted):
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    text = (pasted * 50_000)[:50_000]
+    started = time.process_time()
+    for request in (text, "用计算器计算 " + text, "用计算器计算 1+2。" + text):
+        TaskOutcome(request)
+    check = TaskOutcome("用计算器计算 1+2+3")
+    check.saw(calculator(text + "x", "1" + " " * 50_000 + "x", "6"))
+    assert time.process_time() - started < 4  # a pattern that is quadratic in the length needs 16 s for one
+
+
+@pytest.mark.parametrize("pasted", ["“", "“a ", "输入“", "type “", "“，", "“并把", "“\n", '" ', "把“a”"])
+def test_quotes_that_never_close_are_read_once(pasted):
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    started = time.process_time()
+    TaskOutcome("修改备注 " + (pasted * 50_000)[:50_000])
+    assert time.process_time() - started < 4  # reading on from each quote needs over 10 s
+
+
+def test_entered_text_is_no_instruction_also_after_an_open_quote():
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    for request, action in (("输入“保存”", "保存"), ("输入“不闭合，备注改为\n“保存”", "保存"), ("别保存，备注改为“短”", "保存"), ('修改，fill "x"send it', "Send")):
+        assert TaskOutcome(request).refusal(f"app.element('{action}').click()", ""), request
+
+
+@pytest.mark.parametrize("request_text,goals", [
+    ("把“城市”改为“青岛”，“不闭合，把“工号”改为“12”", {"城市": "青岛", "不闭合，把工号": "12"}),
+    ("“不闭合，把城市栏改为青岛", {"城市栏": "青岛"}), ("“不闭合\n把城市栏改为“青岛”，保存", {"城市栏": "青岛"}),
+    ('把"城市"改为"青岛"，"不闭合，把工号栏改为12', {"城市": "青岛", "工号栏": "12"}),
+])
+def test_text_after_a_quote_that_never_closes_is_read_as_before(request_text, goals):
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    assert TaskOutcome(request_text).edits == goals
 
 
 def test_a_line_above_the_longer_calculation_does_not_hide_it():
@@ -626,3 +698,84 @@ async def test_other_platforms_do_not_use_mac_tree_rules(monkeypatch, platform):
     monkeypatch.setattr(sys, "platform", platform)
     assert "AXPress" not in mode_preamble("act")
     assert (await replay(ADD, 'App: "Calculator"\nTree: full\n1 entry Value: 85'))[0] == "done"
+
+
+@pytest.mark.parametrize("window", ["加法计算器", "加法窗口"])
+def test_verify_the_whole_sum_in_the_explicitly_shared_app(window):
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    task = TaskOutcome(f"在 Math 内操作，在{window}点击按钮计算 12+3+4，按等号", "Math")
+    assert task.failure() and task.needs_readback()
+    for display in ("12", "12+3=15", "12+3+4=18", "13+3+3=19"):
+        task.saw(FORM.replace("Form", "Math") + "1 text " + display, final=True)
+        assert task.failure()
+    task.saw(FORM + "1 text 12+3+4=19", final=True)
+    assert task.failure()
+    task.saw(FORM.replace("Form", "Math") + "1 text 12+3+4=19", final=True)
+    assert not task.failure()
+    task.saw("", final=True)
+    assert task.failure()
+
+
+def test_short_fill_instructions_need_both_fields_even_after_save():
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    task = TaskOutcome("文件名填 note.txt，正文填 hello world，点击保存")
+    tree = FORM + "2 text field (text-input) 文件名, Value: note.txt\n4 text field 正文, Value: "
+    task.saw(tree + "hello", final=True)
+    assert task.failure()
+    task.saw(tree + "hello world", final=True)
+    assert not task.failure()
+
+
+def test_shared_keypad_hint_includes_every_operand_but_not_for_read_only_tasks():
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    request = "在 Math 内操作，点击按钮计算 12+3+4，按等号"
+    hint = TaskOutcome(request, "Math").calculation_hint()
+    assert "1 → 2 → + → 3 → + → 4 → =" in hint
+    assert "text 12+" in hint and "Value:" in hint
+    other = TaskOutcome(request.replace("12+", "987+"), "Math").calculation_hint()
+    assert "text 987+" in other and "text 12+" not in other
+    assert not TaskOutcome("只读，" + request, "Math").calculation_hint()
+    assert not TaskOutcome(request, "Other").calculation_hint()
+
+
+async def test_named_fields_in_the_shared_app_get_a_batch_hint():
+    from openskydive_bridge.scope import OneApp
+
+    async def script(emit, authorize):
+        return "Done"
+
+    agent = Scripted(script)
+    overlay = Overlay(agent, scope=OneApp("Form"))
+    await overlay.send("start", task="t", text="文件名填 note.txt，正文填 hello world，点击保存", mode="act")
+    await overlay.session._worker
+    await overlay.session.close()
+    assert "each text field" in agent.conversations[0][0]
+    assert 'app argument: "Form"' in agent.conversations[0][0]
+
+
+def test_shared_keypad_rejects_a_wrong_next_digit_only_on_fresh_evidence():
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    task = TaskOutcome("在 Math 内操作，用计算器计算 12+3+4，按等号", "Math")
+    tree = FORM.replace("Form", "Math") + "1 text 12+3+\n8 button 1 | 9 button 4"
+    task.saw(tree)
+    assert "element 9" in task.refusal("computer.app('Math').element(8).click()", "")
+    assert not task.refusal("computer.app('Math').element(9).click()", "")
+    assert not task.refusal("computer.app('Math').element(8).click()", "")
+
+
+def test_direct_typing_cannot_fall_back_to_the_caption_after_a_plan_refusal():
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    task = TaskOutcome("城市填 Paris，点击保存", "Form")
+    task.saw(FORM + '1 城市 | 2 text field (text-input) 城市, Value: ""')
+    wrong = 'computer.app("Form").element(1).type_text("Paris")'
+    assert "element 2" in task.refusal(wrong, "")
+    correct = wrong.replace("(1)", "(2)")
+    assert not task.refusal(correct, "")
+    assert not task.refusal('computer.app("Form").element(1).read()\n' + correct, "")
+    task.saw(FORM + '1 text field (text-input) 城市, Value: ""')
+    assert not task.refusal(wrong, "")

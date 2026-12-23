@@ -14,12 +14,13 @@ from pathlib import Path
 
 # A name ending in / is a folder; any other is one file.
 EVERY_JOB_READS = (".github/workflows/tests.yml", "scripts/ci_jobs.py")
-NO_JOB_READS = ("docs/", "assets/", "qa/local-model/", "qa/screen_probe/", ".github/ISSUE_TEMPLATE/",
+NO_JOB_READS = ("docs/", "assets/", "qa/local-model/", "qa/screen_probe/", "qa/update/", ".github/ISSUE_TEMPLATE/",
                 ".github/CODEOWNERS", ".github/dependabot.yml", "LICENSE", "CITATION.cff", ".gitignore")
 
 PAGE = ("src/", "public/", "brand/", "index.html", "package.json", "package-lock.json", "tsconfig.json",
         "vite.config.ts", "bridge/openskydive_bridge/providers.json")
-OVERLAY = (*PAGE, "tests/", "protocol/", "qa/overlay-webkit/")
+OVERLAY = (*PAGE, "tests/", "protocol/", "qa/overlay-webkit/",
+           "qa/replay/duplex_controller.mjs")
 CORE = ("src-tauri/", "protocol/", "qa/replay/duplex_native.rs", "qa/replay/duplex_windows.rs",
         "bridge/openskydive_bridge/providers.json", "bridge/openskydive_bridge/languages.py")
 BRIDGE_CODE = ("bridge/openskydive_bridge/", "bridge/native/", "bridge/pyproject.toml")
@@ -29,6 +30,10 @@ SCREEN_STREAM = (*BRIDGE, "scripts/build-screen-stream.sh", "scripts/build-exe.p
                  "src-tauri/tauri.screen-stream-linux.conf.json")
 APP = (*PAGE, "src-tauri/", *BRIDGE_CODE, "scripts/linux-packages.txt", "qa/live/")
 DRIVER = ("scripts/computer-use.ref", "scripts/computer-use-patches/", "scripts/computer_use_patches.py")
+
+SIGN_MAC = ("scripts/helper_hashes.py", "scripts/sign-mac.sh", "scripts/sign-mac-release.sh",
+            "scripts/import-mac-certificate.sh", "scripts/throwaway-mac-certificate.sh",
+            "scripts/tests/test_sign_mac.py")
 
 READS = {
     "actionlint": (".github/workflows/",),
@@ -40,7 +45,7 @@ READS = {
     "core-windows": CORE,
     "bridge": (*SCREEN_STREAM, "scripts/computer-use-patches/", "src-tauri/src/app.rs", "qa/live/", "qa/replay/"),
     "bridge-jiuwen": (*BRIDGE, *DRIVER, ".github/workflows/bridge-jiuwen.yml"),
-    "bridge-macos": SCREEN_STREAM,
+    "bridge-macos": (*SCREEN_STREAM, *SIGN_MAC),
     "bridge-linux-stream": SCREEN_STREAM,
     "bridge-windows": BRIDGE,
     "linux-remote-start": (*APP, *DRIVER, "bridge/tests/__init__.py", "bridge/tests/jiuwen_stand_ins.py",

@@ -4,6 +4,7 @@ import asyncio
 import base64
 import binascii
 import inspect
+import json
 import logging
 import sys
 from typing import Callable
@@ -50,7 +51,10 @@ NO_LIVE_VOICE = "Cloud voice needs a configured provider outside Demo mode."
 RUNNING_REFUSAL = "Cloud voice is turned on before a task, not while one runs"
 # The voices under the one voice rule (``live_voice``): they start, steer, hold and answer. GPT-Live-1.2 ("gpt-live")
 # is the conversation preview and is none of them.
-EARS = ("qwen", "gemini", "openai", "openrouter")
+# The ones that may answer a question on screen: their transcript is checked against this computer's own recognizer,
+# which is the only one that "asr-chat" has.
+ANSWERING_EARS = ("qwen", "gemini", "openai", "openrouter")
+EARS = (*ANSWERING_EARS, "asr-chat")
 # The pause your hands made while voice held the task (you spoke, or said 停): yours, so voice cannot let it go.
 YOU_MOVED_WHILE_VOICE = "Paused: you used the mouse or keyboard while voice held the task. Say 继续 or press Resume"
 VOICE_STEER_WAIT_S = 3.0  # how long a spoken change waits for the app to send it on
@@ -336,24 +340,14 @@ class Session:
             goes_on = getattr(self._agent, "goes_on", None)
             if goes_on is None or self._confirmations.waiting or not goes_on():
                 self._confirmations.withdraw()
-            self._change_checks(command.text, whole)
+            self._authorize.outcome = self._outcome(command.text)
+            self._authorize.save = TextEditSave.requested(self._mode, command.text)
             if whole:
                 self._run.asked_for = self._asked_for = command.text
             self._run.say("steer", state="taken")
             return True
         self._run.say("steer", state="not_taken")
         return False
-
-    def _change_checks(self, words: str, whole: bool) -> None:
-        """Check the result against the request and every change to it. ``whole``: the words are the request in full."""
-        authorize = self._authorize
-        if whole:
-            authorize.outcome, authorize.save = self._outcome(words), TextEditSave.requested(self._mode, words)
-        else:
-            authorize.changes.append(words)
-        for change in authorize.changes if whole else [words]:
-            authorize.outcome = authorize.outcome and authorize.outcome.after(change)
-            authorize.save = authorize.save.after(change) if authorize.save else TextEditSave.requested(self._mode, change)
 
     async def _follow_up(self, command: Command) -> None:
         # The task is still running. An agent that takes instructions mid-run carries on with this one at
@@ -517,7 +511,7 @@ class Session:
         self._voice_screen = pictures and command.fields.get("voice_screen") is True
         self._voice_screen_idle = pictures and command.fields.get("voice_screen_idle") is True
         # Only the voices under the same rule (EARS) are told of the question and given the answer tool.
-        self._voice_answers = self.live.provider in EARS and command.fields.get("voice_answers") is True
+        self._voice_answers = self.live.provider in ANSWERING_EARS and command.fields.get("voice_answers") is True
         self.live.answers = self._voice_answers
         self.live.set_sound(command.fields.get("voice_sound") is not False)
         # "My language" in Settings: each ear's speech recognition is told it, where its API takes a hint.
@@ -788,7 +782,15 @@ class Session:
         if self._mode == "act" and asked_for:
             authorize.outcome = self._outcome(asked_for)
             if authorize.outcome:
-                request = authorize.outcome.calculation_hint() + request
+                outcome = authorize.outcome
+                request = outcome.calculation_hint() + request
+                if outcome.shared_app and (outcome.sum_display or len(outcome.edits) > 1):
+                    request = ("For run_plan use the shared app name as the app argument: "
+                               f'{json.dumps(outcome.shared_app)}, never an instance ID from the tree.\n' + request)
+                if outcome.shared_app and len(outcome.edits) > 1:
+                    request = ("For requested edits, read the tree and use each text field's own ID, not "
+                               "the caption beside it. If available, use one run_plan with a type step "
+                               "per field. Check each value before any requested save.\n" + request)
         authorize.save = save
         if save is not None:
             request = save.guidance + "\n\n" + request

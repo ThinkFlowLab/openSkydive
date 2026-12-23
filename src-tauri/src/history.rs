@@ -1,10 +1,17 @@
 //! A local list of finished tasks: what was asked and how it ended. No screenshots.
 
+use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::PathBuf;
+use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
+
+use crate::tracker::started_by;
+
+/// The overlay shows one task at a time and records it as it ends, so only the last few can still be recorded.
+const REMEMBERED: usize = 8;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -22,18 +29,49 @@ pub struct HistoryEntry {
     pub duration_ms: Option<u64>,
 }
 
+/// A task the overlay started, and whether Private mode was on then or for the conversation it follows up.
+struct Begun {
+    task: String,
+    private: bool,
+}
+
 pub struct History {
     path: PathBuf,
+    begun: Mutex<VecDeque<Begun>>,
 }
 
 impl History {
     pub fn new(path: PathBuf) -> Self {
-        Self { path }
+        Self { path, begun: Mutex::default() }
     }
 }
 
 impl History {
-    pub fn append(&self, entry: &HistoryEntry) -> io::Result<()> {
+    /// Call with every command line of the overlay before it goes to the bridge, and whether Private mode is on.
+    pub fn begun(&self, line: &str, private: bool) {
+        let Some((kind, task)) = started_by(line) else { return };
+        let mut begun = self.begun.lock().unwrap();
+        // A follow-up keeps its task's name. After a stop it has a new one, and continues the task begun last.
+        let earlier = begun.iter().position(|earlier| earlier.task == task).and_then(|at| begun.remove(at));
+        let continues = earlier.as_ref().or(begun.back().filter(|_| kind == "follow_up"));
+        let private = private || continues.is_some_and(|earlier| earlier.private);
+        begun.push_back(Begun { task, private });
+        if begun.len() > REMEMBERED {
+            begun.pop_front();
+        }
+    }
+
+    /// Writes a task that ended, unless it began in Private mode, whatever is switched since. A task this never saw
+    /// begin is not written either.
+    pub fn record(&self, task: &str, entry: &HistoryEntry) -> io::Result<()> {
+        let begun = self.begun.lock().unwrap();
+        match begun.iter().find(|begun| begun.task == task) {
+            Some(Begun { private: false, .. }) => self.append(entry),
+            Some(Begun { private: true, .. }) | None => Ok(()),
+        }
+    }
+
+    fn append(&self, entry: &HistoryEntry) -> io::Result<()> {
         if let Some(dir) = self.path.parent() {
             fs::create_dir_all(dir)?;
         }
@@ -149,6 +187,64 @@ mod tests {
         // Written back without inventing a duration.
         let written = serde_json::to_string(&listed[0]).unwrap();
         assert!(!written.contains("durationMs"), "{written}");
+    }
+
+    fn command(kind: &str, task: &str) -> String {
+        serde_json::json!({"dir": "command", "type": kind, "task": task, "text": "x"}).to_string()
+    }
+
+    /// What is in History after these tasks began, in or out of Private mode, and the last one ended.
+    fn written_after(begun: &[(&str, &str, bool)]) -> usize {
+        let (_dir, history) = history();
+        for (kind, task, private) in begun {
+            history.begun(&command(kind, task), *private);
+        }
+        history.record(begun.last().unwrap().1, &entry(1, "x")).unwrap();
+        history.list(10).len()
+    }
+
+    #[test]
+    fn a_task_begun_in_private_mode_is_never_written_whatever_way_it_was_started() {
+        for kind in ["start", "drive"] {
+            assert_eq!(written_after(&[(kind, "t1", true)]), 0, "{kind}");
+            assert_eq!(written_after(&[(kind, "t1", false)]), 1, "{kind}");
+        }
+        assert_eq!(written_after(&[("start", "t1", true), ("start", "t2", false)]), 1, "a new task is not private");
+    }
+
+    #[test]
+    fn a_follow_up_of_a_private_task_stays_private_also_after_a_stop() {
+        assert_eq!(written_after(&[("start", "t1", true), ("follow_up", "t1", false)]), 0);
+        assert_eq!(written_after(&[("start", "t1", true), ("follow_up", "t2", false)]), 0, "stopped, then followed up");
+        assert_eq!(written_after(&[("start", "t1", false), ("follow_up", "t1", false)]), 1);
+        assert_eq!(written_after(&[("start", "t1", false), ("follow_up", "t2", false)]), 1);
+        assert_eq!(written_after(&[("start", "t1", false), ("follow_up", "t1", true), ("follow_up", "t1", false)]), 0);
+    }
+
+    #[test]
+    fn a_task_that_ends_after_the_next_one_began_keeps_its_own_answer() {
+        let (_dir, history) = history();
+        history.begun(&command("start", "t1"), true);
+        history.begun(&command("start", "t2"), false);
+        history.record("t1", &entry(1, "private")).unwrap();
+        history.record("t2", &entry(2, "open")).unwrap();
+        history.record("t3", &entry(3, "never seen to begin")).unwrap();
+        let requests: Vec<_> = history.list(10).into_iter().map(|e| e.request).collect();
+        assert_eq!(requests, ["open"]);
+    }
+
+    #[test]
+    fn other_lines_begin_nothing_and_only_the_last_tasks_are_remembered() {
+        let (_dir, history) = history();
+        history.begun(&command("pause", "t0"), false);
+        history.record("t0", &entry(1, "x")).unwrap();
+        assert!(history.list(10).is_empty());
+        for n in 0..100 {
+            history.begun(&command("start", &format!("t{n}")), false);
+        }
+        assert_eq!(history.begun.lock().unwrap().len(), REMEMBERED);
+        history.record("t99", &entry(2, "x")).unwrap();
+        assert_eq!(history.list(10).len(), 1);
     }
 
     #[test]

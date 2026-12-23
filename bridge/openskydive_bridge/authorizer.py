@@ -34,7 +34,7 @@ from .gate import (
 from .element_labels import ElementLabels, result_text
 from .hands_off import OWN_SLACK, HandsOff
 from .task_outcome import TaskOutcome
-from .textedit_save import TextEditSave, overwritten_place
+from .textedit_save import TextEditSave
 from .redact import Redactor
 from .run import Run
 
@@ -413,7 +413,6 @@ class Authorizer:
         self._missed = hands_only_taking_over and app_input_takes_over
         self.outcome: TaskOutcome | None = None
         self.save: TextEditSave | None = None
-        self.changes: list[str] = []  # taken from the person while the task runs
         # The user's own words for this task, as typed or said, without what the session puts around them: the
         # agent's first look (first_look.py) names the app from them. Set by the session; "" when there are none.
         self.asked_for = ""
@@ -484,11 +483,9 @@ class Authorizer:
             return None
         if self.outcome and (why := self.outcome.refusal(code, self._labels.of(code), title)):
             return why
-        if self.outcome and self.outcome.overwrite:
-            always_ask = True
-            destination = overwritten_place(self.save, self.outcome.shared_app)
-            title = (f"覆盖已有内容 {destination}" if self.outcome.chinese else
-                     f"Overwrite existing content {destination}").strip()
+        outcome = self.outcome
+        if outcome and (question := outcome.question(title, self.save.path if self.save else "")):
+            always_ask, title = True, question
         if self.save and (why := self.save.refusal(code)):
             return why
         bridge_only = bridge_only_note(code) if repeat is None else None
@@ -529,6 +526,8 @@ class Authorizer:
         # yes and a quick resume both arrive before the waiting task wakes.
         asked_at = self.holds
         if asked and not await self._ask(title, taking_over, keys and not aimed_here, shown):
+            if outcome and self._confirmations.withdrawals == withdrawn:
+                outcome.skip()
             return NOT_RUN[self._gate.mode]
         await self._arbiter.admit()
         if asked and asked_at != self.holds:
@@ -592,6 +591,17 @@ class Authorizer:
             self.give_back()
         return STEERED_NOTE if steered else INTERRUPTED
 
+    def labels_of(self, number: int) -> list[str]:
+        """Every label an element number had in the trees this run has seen: what a call on it was planned on."""
+        return self._labels.words(number)
+
+    def saw_element(self, result) -> None:
+        """A look of the bridge's own at one element, just before a step acts on it: its words go to the labels the
+        gate judges. Not to the task's result checks, which read whole windows: a read of one element, with no app
+        header, would empty what they know of the app (a Calculator's keys), nor to whether it is an item of a context
+        menu (MENU_CLOSES), which a read of the element alone does not show."""
+        self._labels.saw(result, element=True)
+
     def label_of(self, code: str) -> str:
         """What the app shows on the controls that this code names, from the reads so far."""
         return self._labels.of(code)
@@ -599,9 +609,9 @@ class Authorizer:
     def asks(self, title: str, code: str) -> bool:
         """Whether this step would open a question."""
         taking_over = takes_over_input(code) or (self._missed and is_input(code))
-        overwrites = self.outcome is not None and bool(self.outcome.overwrite)
+        unsure = bool(self.outcome and self.outcome.asking)
         return self._gate.check(title, code, taking_over, label=self._labels.of(code),
-                                always_ask=overwrites) is Decision.CONFIRM
+                                always_ask=unsure) is Decision.CONFIRM
 
     def saw(self, result) -> None:
         """Observe both the toolkit's results and run_plan's separate verification reads."""
