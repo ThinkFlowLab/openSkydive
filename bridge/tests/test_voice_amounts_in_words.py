@@ -16,7 +16,8 @@ SAME = [
     ("PAY TWENTY AND THEN THIRTY FIVE", "Pay 20 and then 35."), ("TRANSFER FIVE THOUSAND AND SIXTY DOLLARS", "Transfer $5,060."),
     ("PAY FIFTY PERCENT OF IT", "Pay 50 percent of it."),
     ("转账一万二给李四", "转账12000给李四。"), ("付款两百五", "付款250。"), ("转账三千五百", "转账3500。"),
-    ("转账五万元给李四", "转账5万元给李四。"), ("PAY FIFTY DOLLARS PLEASE", "Pay $50, please."),
+    ("转账三万零五百元", "转账3万500元。"), ("转账两千三百元", "转账2千300元。"), ("转账一千五百元", "转账1千500元。"),
+    ("转账两百五十元", "转账2百50元。"), ("转账五万元给李四", "转账5万元给李四。"), ("PAY FIFTY DOLLARS PLEASE", "Pay $50, please."),
     ("转账一百十元", "转账110元。"), ("转账一千百元", "转账1100元。"), ("转账一万零二元", "转账10002元。")]
 DIFFERENT = [
     # another number
@@ -24,7 +25,7 @@ DIFFERENT = [
     ("USE THE CARD ENDING IN FOUR TWO FOUR TWO", "Use the card ending in 4224."), ("PAY FOUR TWO", "Pay 42."),
     ("PAY TWO THOUSAND THREE THOUSAND DOLLARS", "Pay $5000."), ("PAY TWO HUNDRED THREE HUNDRED DOLLARS", "Pay $20300."),
     ("转账一万二", "转账10002。"), ("转账一万零二", "转账12000。"), ("付款两百五", "付款205。"), ("转账一百十元", "转账200元。"),
-    ("转账五十一万元给李四", "转账5万元给李四。"), ("转账三万一千元", "转账3千元。"), ("转账两千一百元", "转账2百元。"), ("转账五千一百元", "转账5百元。"),
+    ("转账五十一万元给李四", "转账5万元给李四。"), ("转账三万一千元", "转账3千元。"), ("转账两千一百元", "转账2百元。"), ("转账五千一百元", "转账5百元。"), ("转账三万五千元", "转账3万500元。"),
     ("PAY FIFTY", "Pay .50"), ("PAY FIVE", "Pay .5"), ("PAY ONE FIFTY", "Pay 1:50"), ("PAY FIVE ONE THOUSAND", "Pay 5 thousand"),
     # a word that changes the number, right beside it
     ("PAY FIFTY CENTS TO ANNA", "Pay $50 to Anna."), ("PAY MINUS FIFTY DOLLARS TO ANNA", "Pay $50 to Anna."),

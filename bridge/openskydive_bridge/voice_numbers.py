@@ -36,7 +36,9 @@ def _whole(text: str) -> int:
 
 
 _BELOW_WAN = r"(?:\d?千)?(?:0?\d?百)?(?:0?\d?十)?0?\d?"
-_ONE_HAN_NUMBER = re.compile(rf"(?:(?:{_BELOW_WAN}|\d+)万)?(?:{_BELOW_WAN}|\d{{4}})")
+# The digits after the last unit are written out in full ("3万500", "2千300"), or one digit stands for the next smaller unit.
+_ONE_HAN_NUMBER = re.compile(rf"(?:(?:{_BELOW_WAN}|\d+)万)?(?:{_BELOW_WAN}|\d{{4}})|(?:{_BELOW_WAN}|\d+)万\d{{2,3}}"
+                             r"|(?:\d+万)?\d千\d{2,3}|\d百\d{2}")
 
 
 def _in_one(text: str) -> str:
