@@ -301,3 +301,46 @@ async def test_the_echo_of_a_spoken_result_is_dropped_and_the_user_s_words_over_
     await app.backend.says(LiveEvent("turn_done"), ear("request", words), LiveEvent("turn_done"))
     assert [e.fields["text"] for e in app.of("voice_request")] == ([words] if theirs else [])
     await app.session.close()
+
+
+ANSWER = b"\1\7" * 24_000 * 20  # 20 s
+
+
+async def number_read_back(app):
+    await app.speak()
+    app.live._turn.local_words = PAY
+    await app.backend.says(LiveEvent("heard", text=PAY, reason=ONE_HEARING), call("steer", text=PAY), LiveEvent("turn_done"),
+                           LiveEvent("audio", data=b"\1\7" * 24_000 * 3))
+
+
+async def says_yes(app):
+    await app.speak("yes")
+    app.live._turn.local_words = "YES"
+    await app.backend.says(LiveEvent("turn_done"))
+    await asyncio.sleep(0.05)
+
+
+@pytest.mark.parametrize("card", [False, True])
+@pytest.mark.parametrize("after_s", [0.6, 4, 8])
+async def test_a_number_read_back_over_an_old_answer_is_heard_alone_and_the_yes_is_for_it(after_s, card):
+    now = [100.0]
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = App(agent, backend=Says, clock=lambda: now[0])
+    await app.voice_on()
+    await app.start()
+    await app.speak("what is in this message?")
+    await app.backend.says(LiveEvent("audio", data=ANSWER), LiveEvent("turn_done"))
+    now[0] += 2
+    await number_read_back(app)
+    assert app.live._overlap.until < now[0] + 4  # the read-back alone, nothing of the 18 s before it
+    waits = asyncio.get_running_loop().create_future()
+    if card:  # one opens meanwhile
+        app.live.say("{text}", "Send the message?", "", waits)
+        await asyncio.sleep(0.02)
+        assert app.live._overlap.until > now[0] + 2.9  # the number, which a yes would be for, is heard to its end
+    await app.backend.says(LiveEvent("turn_done"))
+    now[0] += after_s
+    await says_yes(app)
+    assert len(agent.steered) == 1 and agent.steered[0].endswith(PAY)
+    assert not app.of("voice_answer") and not waits.done()
+    await app.session.close()

@@ -122,17 +122,18 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
 | --- | --- |
 | macOS | `~/Library/Application Support/dev.thinkflowlab.openskydive` |
 | Windows | `%APPDATA%\dev.thinkflowlab.openskydive` |
-| Linux | `~/.config/dev.thinkflowlab.openskydive` for `settings.json`, `settings-unreadable.json`, `bar-spot.json` and `mascot-spot.json`, `~/.local/share/dev.thinkflowlab.openskydive` for the rest |
+| Linux | `~/.config/dev.thinkflowlab.openskydive` for `settings.json`, `settings-unreadable.json`, `bar-spot.json`, `mascot-spot.json`, `running.lock` and `running.json`, `~/.local/share/dev.thinkflowlab.openskydive` for the rest |
 
 | File | What it has |
 | --- | --- |
 | `settings.json` | Your choices in Settings, the mode you last picked, where you left the Cloud voice switch and the picture boxes ticked for each provider, the custom server's address and the name of the app Private mode shares, and whether setup was shown. No keys. |
 | `settings-unreadable.json` | Only after `settings.json` could not be read in full: a copy of that file, or of the one you put in its place by hand, with the same access rights. A later copy takes its place. openSkydive never reads or deletes it. |
-| `bar-spot.json` | Where you dragged the bar to. |
-| `mascot-spot.json` | Where you dragged the mascot to. |
+| `bar-spot.json` | Where you dragged the bar to, and the display scaling of that screen. |
+| `mascot-spot.json` | Where you dragged the mascot to, and the display scaling of that screen. |
 | `app-notes.json` | The notes you wrote for each app. |
 | `history.jsonl` | Your history, described below. |
 | `mcp.json` | The port and token for other agents, described below. |
+| `running.lock`, `running.json` | Windows and Linux only: an empty file that is locked while openSkydive runs, and the port and token with which a second start opens the bar of the running app, described below. |
 | `live-voice-spend.jsonl` | What Cloud voice cost and when ([Cloud voice](#cloud-voice)). |
 | `runs` | The run logs, described below. |
 
@@ -149,6 +150,10 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   setting off deletes the file. Quitting leaves it, with a token that no longer works.
   `OPENSKYDIVE_MCP_FILE` names another place for it. `live-voice-spend.jsonl` and, unless `OPENSKYDIVE_RUN_LOGS` names a
   folder, `runs` then go to the same folder as that file.
+- **Starting openSkydive again** on Windows or Linux opens the bar of the copy that runs, and the second start ends. For that
+  the app listens on a port of `127.0.0.1`, which other computers cannot reach. The port and a new token for each run are
+  in `running.json`, with the same access rights as `mcp.json`. A program that can read the file can open the bar with it,
+  which starts the microphone if you have it on when the bar opens. It can do nothing else with it. Quitting leaves both files, and the token then no longer works.
 - **Run logs** of the agent stay on your computer: one JSONL file per task, kept 7 days (at most 2000), in the `runs` folder of
   openSkydive's application data (`~/Library/Application Support/dev.thinkflowlab.openskydive/runs` on macOS). They hold timings, step kinds, what paused or resumed the task (your mouse or keyboard, a button, your voice), the model's id, token counts and generation ids, not your task, window titles, trees or code; typed
   text only by its length. `OPENSKYDIVE_RUN_LOGS=off` turns them off, and a folder name there moves them.
@@ -230,8 +235,13 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   stores only `shown` in that preference. Clearing the app’s web storage resets the preference.
 - **The update check** is one GET request to `api.github.com` for the latest release, at launch, once a day, when you
   turn the check on and when you click **Check now**. It has the user agent `openSkydive-update-check` and nothing else about you. GitHub sees your IP
-  address, as any server you connect to does. Turn it off in Settings → Updates; **Check now** still asks when you click it. openSkydive installs nothing itself:
-  choosing the update opens its `github.com` address in your browser.
+  address, as any server you connect to does. Turn it off in Settings → Updates; **Check now** still asks when you click it.
+- **Installing an update** happens only when you click **Install and restart**. The app then downloads `latest.json`
+  and the new version from `github.com`, which redirects to `release-assets.githubusercontent.com`. The requests have
+  the user agent `tauri-plugin-updater` with its version and nothing else about you. The file is checked with the key
+  built into the app before it is used. It is unpacked in the system's temporary folder. On Windows the installer
+  stays there until the system clears it. **Download** opens the installer's `github.com` address in your browser
+  instead.
 - **Start at login** is in Settings → Appearance and is off by default. Turning it on adds a login item for your
   account only, and turning it off removes it. On Windows the item is the value `openSkydive` under
   `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run`. Where Windows already has the key

@@ -922,7 +922,7 @@ function reduceHeard(state: OverlayState, event: Extract<AgentEvent, { type: "he
 
 function reduceTaskEvent(
   state: OverlayState,
-  event: Exclude<AgentEvent, { type: "heard" | "hands" | "live_voice" | "voice_intent" | "voice_request" | "voice_steer" | "voice_answer" | "voice_cut" | "voice_ready" | "voice_listening" | "voice_activity" | "voice_audio" | "voice_queue" | "voice_alert" }>,
+  event: Exclude<AgentEvent, { type: "heard" | "hands" | "live_voice" | "voice_intent" | "voice_request" | "voice_steer" | "voice_answer" | "voice_cut" | "voice_ready" | "voice_listening" | "voice_activity" | "voice_audio" | "voice_queue" | "voice_alert" | "helper_ended" }>,
 ): OverlayState {
   if (event.task !== state.task || !isRunning(state.phase)) return state;
   switch (event.type) {
@@ -1031,6 +1031,14 @@ function reduceActivity(state: OverlayState, { state: now, text, resumes }: Extr
   return state.liveVoice.on ? { ...state, liveVoice: { ...state.liveVoice, activity: { state: now, text, resumes } } } : state;
 }
 
+/** The words an event puts on the bar for a few seconds, if it is one that does. */
+export const alertIn = (event: AgentEvent): string | null => (event.type === "helper_ended" ? event.reason : event.type === "voice_alert" ? event.text : null);
+
+function reduceAlert(state: OverlayState, event: Extract<AgentEvent, { type: "helper_ended" | "voice_alert" }>): OverlayState {
+  if (event.type === "helper_ended") return { ...state, voiceAlert: event.reason };
+  return state.liveVoice.on && event.text !== "" ? { ...state, voiceAlert: event.text } : state;
+}
+
 /** The whole behaviour of the overlay: what it shows after each thing that happens. */
 export function reduce(state: OverlayState, input: OverlayInput): OverlayState {
   if (isUiAction(input)) return settle(reduceAction(state, input));
@@ -1039,7 +1047,7 @@ export function reduce(state: OverlayState, input: OverlayInput): OverlayState {
     const voiceNext = input.count > 0 && input.text !== "" ? { text: input.text, count: input.count } : null;
     return state.liveVoice.on ? { ...state, voiceNext } : state;
   }
-  if (input.type === "voice_alert") return state.liveVoice.on && input.text !== "" ? { ...state, voiceAlert: input.text } : state;
+  if (input.type === "helper_ended" || input.type === "voice_alert") return reduceAlert(state, input);
   if (input.type === "voice_intent") return { ...state, liveVoice: { ...state.liveVoice, note: intentNote(input) } };
   if (input.type === "voice_listening") return reduceListening(state);
   if (input.type === "voice_activity") return reduceActivity(state, input);
