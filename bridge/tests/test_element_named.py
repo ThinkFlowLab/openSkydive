@@ -5,6 +5,7 @@ import pytest
 from openskydive_bridge.authorizer import MENU_CLOSES
 from openskydive_bridge.element_labels import ElementLabels
 from openskydive_bridge.gate import needs_confirmation
+from openskydive_bridge.task_outcome import TaskOutcome
 
 from .test_always_ask import authorizer_for
 from .test_session import Overlay, Scripted
@@ -42,7 +43,7 @@ def labels() -> ElementLabels:
 
 
 def asks(code: str) -> bool:
-    return needs_confirmation("Continue", APP + code, label=labels().of(APP + code))
+    return needs_confirmation("Continue", APP + code, label=labels().to_ask_about(APP + code))
 
 
 @pytest.mark.parametrize("code", NAMED)
@@ -63,9 +64,55 @@ def test_a_confirm_and_a_price_button_are_too(number):
     "app.element(6).click()\nfor n in range(5):\n    print(n)",
     'app.element("Open").click()\napp.click(at=(1, 2))',
     "n = 6\napp.element(n).click()",
+    "n = 6\napp.element(n).click()\ntime.sleep(5)",
+    "n = 6\napp.element(n, timeout_ms=5).click()\napp.element(n).read()",
 ])
 def test_another_number_in_the_step_does_not_make_an_ordinary_button_ask(code):
     assert not asks(code)
+
+
+@pytest.mark.parametrize("code", [
+    "app.element(n).click()\nn = 6\nk = 5",  # the element of an earlier step's n
+    "n = 6\nn = 5\napp.element(n).click()",
+    "n = 6\nn -= 1\napp.element(n).click()\nk = 5",
+    "n = 6\nfor n in (5, 7):\n    app.element(n).click()",
+    "n = 6\n[app.element(n).click() for n in (5, 7)]",
+    "n = 6\ndef press(n):\n    app.element(n).click()\npress(5)",
+    "n = 6\npress = lambda n: app.element(n).click()\npress(5)",
+    "n = 6\nmatch 5:\n    case n:\n        app.element(n).click()",
+    "n = 6\nglobals().update(n=5)\napp.element(n).click()",
+    "if ready:\n    n = 6\nk = 5\napp.element(n).click()",
+    "n = 6\napp.element(n - 1).click()\nk = 5",
+])
+def test_a_variable_that_may_stand_for_more_than_one_number_is_not_taken_for_the_first(code):
+    assert asks(code)
+
+
+CONTEXT_MENU = 'Menu for window=0: ""\n\t32 menu item Paste\n'
+
+
+@pytest.mark.parametrize("shown", [[TREE + CONTEXT_MENU], [TREE + CONTEXT_MENU, TREE]])
+@pytest.mark.parametrize("code", [
+    "n = 6\napp.element(n).click()\ntime.sleep(32)",
+    "for n in range(5, 40):\n    app.element(n).click()",
+    "for n in (6,):\n    app.element(n).click()\napp.click(at=(32, 200))",
+])
+async def test_a_number_that_may_be_a_menu_item_s_does_not_stop_the_step(code, shown):
+    authorizer, _, questions = authorizer_for(confirm=True)
+    for tree in shown:
+        authorizer.saw(tree)
+    assert await authorizer("Delete the message", APP + code) is None and len(questions) == 1
+
+
+@pytest.mark.parametrize("press", ["for n in (6,):\n    app.element(n).click()\ntime.sleep(5)",
+                                   "n = 6\napp.element(n).click()\ntime.sleep(5)"])
+def test_a_number_that_may_be_the_forbidden_button_s_does_not_refuse_the_step(press):
+    shown = ElementLabels()
+    shown.saw(TREE.replace("button Send", "button Submit"))
+    outcome = TaskOutcome("Fill in the note, do not submit")
+    assert outcome.refusal(APP + press, shown.of(APP + press)) is None
+    named = APP + "app.element(5, window=0).click()"
+    assert outcome.refusal(named, shown.of(named)) is not None
 
 
 def test_a_huge_range_is_read_up_to_a_bound():

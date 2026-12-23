@@ -1980,7 +1980,7 @@ class LiveBrain:
         except Refused:
             return False
         words = args["title"].split()
-        return needs_confirmation(args["title"], args["code"], label=self._labels.of(args["code"])) or (
+        return needs_confirmation(args["title"], args["code"], label=self._labels.to_ask_about(args["code"])) or (
             bool(words) and words[0].lower().strip(".,:;\"'") in RISKY_WORDS)
 
     def _fuse(self, group: list[dict], calls: list[dict]) -> list[dict]:

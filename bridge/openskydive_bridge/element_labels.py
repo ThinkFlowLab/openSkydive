@@ -189,28 +189,62 @@ class ElementLabels:
         return self._risky.get(number, []) + self._words.get(number, [])
 
     def of(self, code: str) -> str:
-        """Every label the elements this code names had in the trees seen so far, one line each."""
-        lines = [w for n in _numbers_named(code) for w in self._risky.get(n, []) + self._words.get(n, [])]
-        return "\n".join(lines)
+        """Every label the elements this code names had in the trees seen so far, one line each: what the code surely acts
+        on, for a rule that stops a step without asking."""
+        return self._lines(_written_numbers(code))
+
+    def to_ask_about(self, code: str) -> str:
+        """The same, with the elements the code may act on (``_guessed_numbers``): one question too many is safe."""
+        return self._lines([*_written_numbers(code), *_guessed_numbers(code)])
+
+    def _lines(self, numbers: list[int]) -> str:
+        return "\n".join(w for n in dict.fromkeys(numbers) for w in self.words(n))
 
     def in_menu(self, code: str) -> bool:
         """Whether this code names an element last seen as an item of a menu or popup that belongs to a window."""
-        return any(n in self._menu for n in _numbers_named(code))
+        return any(n in self._menu for n in _written_numbers(code))
 
 
-def _numbers_named(code: str) -> list[int]:
-    """The element numbers the code may act on: each written in a call of ``element``, whatever options go with it, and
-    every number in the code when one of those calls is given something else (``app.element(n)``)."""
+def _written_numbers(code: str) -> list[int]:
+    """The element numbers written in the code's calls of ``element``, whatever options go with them."""
     as_text = [int(n) for n in _ELEMENT.findall(code)]  # also in code that does not parse
+    return [*as_text, *(n for target in _targets(_nodes(code)) if target is not None for n in _numbers_in(target))]
+
+
+def _guessed_numbers(code: str) -> list[int]:
+    """What an ``element`` given something else than a number may stand for: the one number that the variable is set to in
+    this code, or else every number in it."""
+    nodes = _nodes(code)
+    unknown = [target for target in _targets(nodes) if not isinstance(target, ast.Constant)]
+    values = [_only_value(target.id, code, nodes) if isinstance(target, ast.Name) else None for target in unknown]
+    if None in values:
+        return [n for node in nodes for n in _numbers_in(node)]
+    return [value for value in values if value is not None]
+
+
+def _nodes(code: str) -> list[ast.AST]:
+    """The code's syntax tree, the module first; empty when it does not parse."""
     try:
-        nodes = list(ast.walk(ast.parse(code)))
+        return list(ast.walk(ast.parse(code)))
     except (SyntaxError, ValueError):
-        return list(dict.fromkeys(as_text))
-    targets = {id(node.func): _target(node) for node in nodes if isinstance(node, ast.Call)}
-    named = [targets.get(id(node)) for node in nodes if isinstance(node, ast.Attribute) and node.attr == "element"]
-    if any(target is None or not isinstance(target, ast.Constant) for target in named):
-        named = nodes
-    return list(dict.fromkeys([*as_text, *(n for node in named for n in _written(node))]))
+        return []
+
+
+def _only_value(name: str, code: str, nodes: list[ast.AST]) -> int | None:
+    """The number a variable is set to on a line of its own, when all that follows of it in the code is reading it."""
+    reads = [node.lineno for node in nodes if isinstance(node, ast.Name) and node.id == name and isinstance(node.ctx, ast.Load)]
+    for statement in nodes[0].body if isinstance(nodes[0], ast.Module) else []:
+        match statement:
+            case ast.Assign(targets=[ast.Name(id=target)], value=ast.Constant(value=int(number))) if target == name:
+                mentions = len(re.findall(rf"\b{re.escape(name)}\b", code))  # however else it may be bound, it is named there
+                return number if mentions == len(reads) + 1 and statement.lineno < min(reads) else None
+    return None
+
+
+def _targets(nodes: list[ast.AST]) -> list[ast.expr | None]:
+    """What each ``element`` in the code is given as its element; None where it is not called there, or with nothing."""
+    calls = {id(node.func): _target(node) for node in nodes if isinstance(node, ast.Call)}
+    return [calls.get(id(node)) for node in nodes if isinstance(node, ast.Attribute) and node.attr == "element"]
 
 
 def _target(call: ast.Call) -> ast.expr | None:
@@ -219,7 +253,7 @@ def _target(call: ast.Call) -> ast.expr | None:
     return given[0] if given else None
 
 
-def _written(node: ast.AST) -> Iterator[int]:
+def _numbers_in(node: ast.AST) -> Iterator[int]:
     match node:
         case ast.Constant(value=int(number)):
             yield number
