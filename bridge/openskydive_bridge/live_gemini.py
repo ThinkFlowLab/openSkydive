@@ -168,10 +168,10 @@ async def connect(env: Mapping[str, str], url: str, model: str, setup: Callable[
 
 
 def _decisive(call: LiveEvent) -> bool:
-    """An answer to a card, a resume or a stop: it waits for all of the sentence's words, not the first piece of its
-    transcript ("可以" then "等一下再说吗？"; re-review S-1, 2026-12-22). They are complete when the reply ends."""
+    """An answer to a card, a resume, a stop or a take-back: it waits for all of the sentence's words, not the first
+    piece of its transcript ("可以" then "等一下再说吗？"; re-review S-1, 2026-12-22). They are complete when the reply ends."""
     kind = call.args.get("kind") if call.name == "intent" else call.name
-    return kind in ("answer", "resume", "stop")
+    return kind in ("answer", "resume", "stop", "cancel_queued")
 
 
 @dataclass

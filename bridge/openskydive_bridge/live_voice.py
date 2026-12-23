@@ -1136,7 +1136,8 @@ class LiveVoice:
         """A sentence that takes back, stops or pauses a spoken request counts for its task, also when that task began
         before the reply to the sentence came."""
         kind = event.name if event.name != INTENT else event.args.get("kind")
-        spoken = self._hands.running() and self._began_words == self._started_words.strip()
+        began, started = self._began_words, self._started_words.strip()
+        spoken = self._hands.running() and began == started != ""  # another agent's task has no words
         if turn is not None and spoken and kind in (STOP, PAUSE, "cancel_queued"):
             turn.task_epoch = self._task_epoch
 
