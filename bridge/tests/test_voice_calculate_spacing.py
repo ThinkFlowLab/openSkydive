@@ -42,3 +42,9 @@ def test_a_space_in_the_word_calculate_adds_no_number():
     ("看一下12乘以7", "算 一下 12 乘以 7"), ("第一个改成12乘以7", "第 二个 改成 12 乘以 7")])
 def test_a_spaced_sum_with_another_number_operation_sign_or_no_is_still_refused(quote, transcript):
     assert not grounded(quote, transcript)
+
+
+@pytest.mark.parametrize("quote, transcript", [
+    ("帮我算一下", "帮我算一下，12加7"), ("帮我算 一下", "帮我算 一下 25 + 18"), ("算一下 25", "算 一下 25 + 18")])
+def test_a_quote_of_only_the_beginning_is_still_found(quote, transcript):
+    assert grounded(quote, transcript)  # as before 算 一下 was read as one word

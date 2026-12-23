@@ -386,7 +386,7 @@ def to_compare(text: str) -> str:
     or "5 + 3" where the voice model quotes "one to thirty" or "five plus three" (Windows test, 2026-12-22)."""
     text = unicodedata.normalize("NFKC", text).casefold()
     # In a spoken calculation, the 一 in 算一下 is not an extra operand.
-    text = re.sub(rf"{_CALCULATE}(?=[\s,:、]*{_NUMBER.pattern}\s*(?:乘以?|×|加|[+]|除以|÷)\s*{_NUMBER.pattern})", "计算", text)
+    text = re.sub(rf"计?算一下(?=\s*{_NUMBER.pattern}\s*(?:乘以?|×|加|[+]|除以|÷)\s*{_NUMBER.pattern})", "计算", text)
     for sign, word in _SIGNS.items():
         text = text.replace(sign, word)
     text = han_digits(text)
@@ -412,6 +412,8 @@ def sums_to_compare(text: str) -> str:
     text = unicodedata.normalize("NFKC", text)
     for ways, sign in ((r"[*]", "×"), ("加上", "加")):  # as the 算一下 rule in ``to_compare`` knows them
         text = re.sub(rf"(?<=[{_ANY_DIGIT}])\s*{ways}\s*(?=[{_ANY_DIGIT}])", sign, text)
+    # Its spaces, and a pause after it, only here: a quote of half a sentence is compared by ``to_compare`` alone.
+    text = re.sub(rf"{_CALCULATE}[\s:、]*(?={_NUMBER.pattern})", "算一下", text)
     text = to_compare(text)
     for ways, word in _OPERATIONS:
         text = ways.sub(word, text)
@@ -426,12 +428,14 @@ def signs_kept(text: str) -> str:
     return re.sub(r" (?=[^\W\x00-\x7f])|(?<=[^\W\x00-\x7f]) ", "", " ".join(text.split()))
 
 
-_SHORT_HUNDRED = re.compile(r"[百千万][一二两三四五六七八九](?![一二两三四五六七八九十百千万])")
+_TWO_WAYS = re.compile(r"[百千万][一二两三四五六七八九](?![一二两三四五六七八九十百千万])|\d[十百千万]"
+                       r"|[一二两三四五六七八九]{2}[十百千万]|十[一二两三四五六七八九]十")
 
 
 def reads_two_ways(text: str) -> bool:
-    """Whether a number in it would be compared as another one: 一百五 (150) as 105, "7²" as 72."""
-    return _SHORT_HUNDRED.search(text) is not None or any(
+    """Whether a number in it would be compared as another one: 一百五 (150) as 105, 3万 as 310000,
+    五六百 (500 or 600) as 5600, "7²" as 72."""
+    return _TWO_WAYS.search(text) is not None or any(
         not char.isdecimal() and re.search(r"\d", unicodedata.normalize("NFKC", char)) for char in text)
 
 
