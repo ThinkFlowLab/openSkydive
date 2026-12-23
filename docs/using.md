@@ -81,8 +81,11 @@ work only while the panel has the keyboard.
 
 A click does nothing on a button that came or moved under the pointer in the last half second, so a click on its way to
 **Stop** cannot allow a question that has just appeared. **Stop** itself takes a click at once; it ignores only the
-second click of a double-click on another button. Shortcuts work at once. While a task is paused, **Pause** stays in its
+second click of a double-click on another button. Shortcuts do not have this wait. While a task is paused, **Pause** stays in its
 place, greyed out, and **Resume** is at the left of the other buttons.
+
+In the panel, a question or a failure scrolls into view by itself. The button that allows a question, and its key,
+work once the whole question has been in view for half a second.
 
 While the agent thinks or works without Cloud voice, the pill says **Not listening**. Expand it to type a change.
 
@@ -102,7 +105,8 @@ Settings → Appearance has three choices, each independent of the others:
   up to 3 seconds; the bar's own buttons cannot be clicked meanwhile. **Esc Esc** still stops the task, unless that step
   presses keys itself.
 - **While a task runs**: what the bar shows, from the next task you send:
-  - **Current step** (default), the pill: one steady line. It never changes width or jumps.
+  - **Current step** (default), the pill: one steady line that never changes width. A question or a failure takes
+    as many lines as it needs, with its buttons on the first.
   - **All steps**, the panel: every step with a tick, the full answer, earlier turns, and a box to follow up. When the
     task ends, open the panel or click the mic to say the follow-up. A line under the box says whether dictation is
     listening.

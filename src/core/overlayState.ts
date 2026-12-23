@@ -128,23 +128,25 @@ export interface ConfirmRequest {
   returnTo: View | null;
 }
 
-/** What of a picture question must be seen before it may be allowed. */
+/** What of a question must be seen in the panel before it may be allowed there. */
 export function partsToSee(confirm: ConfirmRequest): AskPart[] {
+  if (confirm.picture === "none") return ["question"];
   return confirm.screenText.length > 0 ? ["picture", "question", "screenText"] : ["picture", "question"];
 }
 
 /**
- * True when the open question may be allowed now: it needs no picture, or the panel is on screen with its picture
- * drawn and the picture, the question and the window's text have each been within its visible scroll area.
+ * True when the open question may be allowed now. The pill shows the whole of one without a picture. In the panel each
+ * of its parts, a picture drawn, has been within the visible scroll area.
  */
 export function canAllow(state: OverlayState): boolean {
   const confirm = state.phase === "confirm" ? state.confirm : null;
   if (confirm === null) return false;
-  if (confirm.picture === "none") return true;
-  return (
-    confirm.picture === "shown" && state.view === "panel" && partsToSee(confirm).every((part) => confirm.seen.includes(part))
-  );
+  if (state.view !== "panel") return confirm.picture === "none";
+  return drawnInFull(confirm) && partsToSee(confirm).every((part) => confirm.seen.includes(part));
 }
+
+/** False while a question's picture is still to be drawn, or cannot be. */
+export const drawnInFull = ({ picture }: ConfirmRequest): boolean => picture === "none" || picture === "shown";
 
 /** True when the open question came with a picture: it is answered in the panel, never in the pill. */
 export const asksWithPicture = (state: OverlayState): boolean =>
@@ -694,10 +696,10 @@ function pictureDrawn(state: OverlayState, id: string, picture: "shown" | "missi
   return { ...state, confirm: { ...confirm, picture } };
 }
 
-/** A part counts as seen only for the open question, while the panel shows it with its picture drawn. */
+/** A part counts as seen only for the open question, while the panel shows it, with its picture drawn if it has one. */
 function partSeen(state: OverlayState, id: string, part: AskPart): OverlayState {
   const { confirm } = state;
-  if (confirm === null || confirm.id !== id || confirm.picture !== "shown" || !panelShowsQuestion(state)) return state;
+  if (confirm === null || confirm.id !== id || !drawnInFull(confirm) || !panelShowsQuestion(state)) return state;
   if (confirm.seen.includes(part)) return state;
   return { ...state, confirm: { ...confirm, seen: [...confirm.seen, part] } };
 }

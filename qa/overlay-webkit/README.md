@@ -33,7 +33,9 @@ the scroll hint is shown while Allow is withheld, each press scrolls a page, and
 Show the rest had overlaps Allow's and what is drawn at the last one's centre is not Allow; 5a-5b a jump
 straight to the bottom past the picture: the hint says to scroll up, and each press of Show the rest scrolls up
 until Allow comes, with the same checks; 6a-6c words being said on the pill in English, Chinese and both: the newest
-show whole after each update. Steps 0a to 5b also fail if the scroll hint is shown together with Allow.
+show whole after each update; 7a-7d questions and a failure on a 700 px pill, and 8a-8c in the panel after a long
+answer: the whole text and every button are in view, and Cmd+Enter allows the question only after half a second
+there. Steps 0a to 5b also fail if the scroll hint is shown together with Allow.
 
 An offscreen page is hidden (`document.visibilityState` is `hidden`, as for a minimised or covered window or one
 on another Space), and a hidden page sees nothing: the view counts no part as seen and does not look on its

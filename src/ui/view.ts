@@ -9,6 +9,7 @@ import {
   blocksDictation,
   canAllow,
   canRunForReal,
+  drawnInFull,
   partsToSee,
   type AskPart,
   guideComplete,
@@ -298,7 +299,7 @@ const SCREEN_TEXT_LABEL = "Text in the area, as read from your window";
 const TARGET_LABEL = "The assistant describes it as";
 /** The scroll hint, naming the question's own allow button. */
 export const scrollHint = (allow: string, way: "up" | "down" | ""): string =>
-  `Scroll${way === "" ? "" : ` ${way}`} to see the whole question; ${allow} appears once you have.`;
+  `Scroll${way === "" ? "" : ` ${way}`} to see the whole question; ${allow} works once you have.`;
 export const SHOW_REST = "Show the rest";
 /** How much of the last visible page "Show the rest" keeps in view, so the reader does not lose their place. */
 const PAGE_OVERLAP = 24;
@@ -315,6 +316,9 @@ const fitsOnScreen = (image: HTMLImageElement): boolean =>
   image.naturalHeight > 0 &&
   image.naturalWidth <= PICTURE_MAX_SIDE &&
   image.naturalHeight <= PICTURE_MAX_SIDE;
+
+/** An attribute's value that says a node is in some state, or none. */
+const flag = (on: boolean): "true" | null => (on ? "true" : null);
 
 /**
  * A question's picture, under the question and never over its buttons. It says whether it could be drawn:
@@ -333,6 +337,11 @@ class Preview {
     private readonly report: (id: string, shown: boolean) => void,
   ) {
     this.node = el("div", { class: "preview" });
+  }
+
+  /** What stands for the picture in the page: the picture, or its empty frame. */
+  drawn(): HTMLElement {
+    return this.image === null ? this.node : this.image;
   }
 
   update(source: string, id: string): void {
@@ -593,13 +602,14 @@ const guideButton = (state: OverlayState): ButtonSpec => ({
   primary: true,
 });
 
-/** Allow is offered only when the question may be allowed now: a picture question waits for its picture. */
+/** Allow works only when the question may be allowed now; one without a picture shows it greyed out until then. */
 function answerButtons(state: OverlayState): ButtonSpec[] {
   const { confirm } = state;
   if (confirm === null) return [];
   const skip: ButtonSpec = { label: "Skip", intent: { type: "answer", allow: false }, key: "skip", answers: confirm.id };
-  if (!canAllow(state)) return [skip];
-  return [{ label: confirm.allow, intent: { type: "answer", allow: true }, primary: true, key: "allow", answers: confirm.id }, skip];
+  const off = !canAllow(state);
+  if (off && confirm.picture !== "none") return [skip];
+  return [{ label: confirm.allow, intent: { type: "answer", allow: true }, primary: true, key: "allow", answers: confirm.id, off }, skip];
 }
 
 // ---- task model ----------------------------------------------------------------------------------
@@ -785,6 +795,9 @@ function phaseLine(state: OverlayState): PillLine {
   }
 }
 
+/** A question, a failure and the click-through notice show in full, on more lines if they need them. */
+const showsInFull = ({ phase, hands }: OverlayState): boolean => phase === "confirm" || phase === "failed" || hands !== null;
+
 /** Private mode fails a request before any task starts: there is nothing to follow up. */
 const failedButtons = (state: OverlayState): ButtonSpec[] => [...retryOf(state), state.task === null ? EXPAND : FOLLOW_UP, DISMISS];
 
@@ -809,7 +822,7 @@ function resultButtons(state: OverlayState): ButtonSpec[] {
   return ENDED.includes(state.phase) ? [DISMISS] : [];
 }
 
-/** One steady line at a fixed width: it is built once and only its words change. */
+/** One steady line at a fixed width, more for a question or a failure: it is built once and only its words change. */
 class Pill {
   readonly node: HTMLElement;
   private readonly row: HTMLElement;
@@ -841,6 +854,7 @@ class Pill {
     setAttr(this.node, "aria-live", wordsSaid(state) === "" ? null : "off");
     setAttr(this.dot, "data-tone", TONES[state.phase]);
     markOutcome(this.node, state);
+    setAttr(this.node, "data-full", flag(showsInFull(state)));
     setText(this.title, line.title);
     setAttr(this.title, "title", line.title);
     this.tag.update(line.tag);
@@ -1019,6 +1033,8 @@ class Panel {
   private readonly detail: HTMLElement;
   private readonly resultButtons: ButtonRow;
   private shownTurns = -1;
+  /** The question or failure last scrolled to. */
+  private broughtFor = "";
 
   constructor(
     emit: Emit,
@@ -1184,6 +1200,28 @@ class Panel {
     this.updateTurns(state);
     this.updateNow(state, labels);
     this.askButtons.look();
+    this.bringIntoView(state);
+  }
+
+  /**
+   * Scrolls once to a question, again when its picture is drawn, and to a failure: earlier turns and steps above it
+   * can fill the panel. From there on the person scrolls.
+   */
+  private bringIntoView(state: OverlayState): void {
+    const { phase, confirm, task } = state;
+    const asks = phase === "confirm" && confirm !== null;
+    const key = asks ? `${confirm.id} ${confirm.picture}` : phase === "failed" ? `failed ${task}` : "";
+    if (key === this.broughtFor) return;
+    this.broughtFor = key;
+    if (key !== "") this.seeing.later(() => this.scrollTo(asks ? this.ask : this.result));
+  }
+
+  /** Scrolls the least that shows the whole of `node`, or its start when it is taller than the area. */
+  private scrollTo(node: HTMLElement): void {
+    const area = this.seeing.edges(this.body);
+    const { top, bottom } = this.seeing.edges(node);
+    const above = top - area.top;
+    this.body.scrollTop += Math.min(above, Math.max(0, bottom - area.bottom));
   }
 
   focus(): void {
@@ -1202,8 +1240,9 @@ class Panel {
     this.askButtons.look();
   }
 
-  /** Lets go of a question's picture while the panel is not on screen. */
+  /** Lets go of a question's picture while the panel is not on screen, where it also loses its scroll position. */
   dropPreview(): void {
+    this.broughtFor = "";
     this.askPreview.update("", "");
     this.seenParts.forget();
   }
@@ -1446,9 +1485,9 @@ class Panel {
   }
 
   /**
-   * While Allow is withheld only because parts of a picture question have not been in view, says to scroll and
-   * offers "Show the rest"; never while Allow is offered, for a question without a picture, before the parts were
-   * first looked for, or on a page that cannot be seen.
+   * While Allow is withheld only because parts of a question have not been in view, says to scroll and offers
+   * "Show the rest"; never while Allow is offered, before the parts were first looked for, or on a page that cannot
+   * be seen.
    */
   private updateScrollHint(): void {
     const state = this.last;
@@ -1456,8 +1495,7 @@ class Panel {
     const withheld =
       state !== null &&
       confirm !== null &&
-      confirm.picture === "shown" &&
-      this.askPreview.image !== null &&
+      drawnInFull(confirm) &&
       !canAllow(state) &&
       partsToSee(confirm).some((part) => !confirm.seen.includes(part));
     // Not while every part not yet seen is in view and only waiting out SEEN_AFTER_MS: there is nothing to scroll to.
@@ -1512,6 +1550,7 @@ class Panel {
   private updateConfirmParts(state: OverlayState): void {
     const confirm = state.phase === "confirm" ? state.confirm : null;
     this.questionBlock.labelShown(confirm !== null);
+    setAttr(this.ask, "data-asks", flag(confirm !== null));
     setAttr(this.ask, "data-picture", confirm === null || confirm.picture === "none" ? null : confirm.picture);
     this.askPreview.update(confirmPreview(state), confirm?.id ?? "");
     setShown(this.pictureMissing, confirm?.picture === "missing");
@@ -1534,12 +1573,11 @@ class Panel {
     this.watchSeen(state);
   }
 
-  /** Once its picture is drawn, watches for the parts of a picture question the person has not yet had in view. */
+  /** Watches for the parts of a question the person has not yet had in view, once its picture, if any, is drawn. */
   private watchSeen(state: OverlayState): void {
     const confirm = state.phase === "confirm" ? state.confirm : null;
-    const image = this.askPreview.image;
-    if (confirm === null || confirm.picture !== "shown" || image === null) return this.seenParts.forget();
-    const nodes: Record<AskPart, HTMLElement> = { picture: image, question: this.question, screenText: this.screenText.node };
+    if (confirm === null || !drawnInFull(confirm)) return this.seenParts.forget();
+    const nodes: Record<AskPart, HTMLElement> = { picture: this.askPreview.drawn(), question: this.question, screenText: this.screenText.node };
     const unseen = partsToSee(confirm).filter((part) => !confirm.seen.includes(part));
     this.seenParts.watch(confirm.id, unseen.map((part) => [part, nodes[part]]));
   }

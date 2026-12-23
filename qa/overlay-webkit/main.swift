@@ -247,6 +247,15 @@ return c.toDataURL('image/png');
     print("    \(verdict)")
 }
 
+/// Judges that nothing of the question or the failure on screen is out of view in a window 700 px wide.
+@MainActor func inView(_ step: String, alsoOk: Bool = true, note: String = "") async {
+    let out = await json("return qa.outOfView(700)")
+    let ok = out == "[]" && alsoOk
+    if !ok { failures += 1 }
+    print("[\(ok ? "PASS" : "FAIL")] \(step): out of view \(out) \(note)")
+    print("    state=\(await json("return qa.state()"))")
+}
+
 @MainActor func run() async {
     await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
         loaded.done = cont
@@ -403,6 +412,42 @@ return c.toDataURL('image/png');
         if !lost.isEmpty || !cut { failures += 1 }
         print("[\(lost.isEmpty && cut ? "PASS" : "FAIL")] \(step): newest words out of view after \(lost) of \(parts.count) updates (start cut at the end: \(cut))")
     }
+
+    // 7. A question with a voice notice, a long one, and a failure with a long detail, on the pill: all of each and its buttons.
+    _ = await js("""
+    qa.handle({ type: 'stop' }); qa.handle({ type: 'dismiss' });
+    document.documentElement.style.setProperty('--bar-max', '700px');
+    qa.toggle(); qa.handle({ type: 'submit', text: 'send the totals' });
+    qa.line({ type: 'step', task: qa.state().task, n: 1, title: 'Opening Mail', dry: false }); return 0;
+    """)
+    let long = "Take over your mouse and keyboard to click the Export button in the toolbar of Numbers? The keys go to TextEdit, the app in front now."
+    let chinese = "把第三季度的销售报告和所有附件一起发送给财务部的全体同事并且抄送给上海和北京两个分公司的负责人以及外部审计师?"
+    for (step, text) in [("7a-pill-long-question", long), ("7b-pill-chinese-question", chinese)] {
+        _ = await js("qa.line({ type: 'confirm', task: qa.state().task, id: '\(step)', question: '\(text)', allow: 'Allow' }); return 0;")
+        await inView(step)
+    }
+    _ = await js("qa.line({ type: 'live_voice', on: true, connected: true, spent_usd: 0, reason: '', voice_provider: 'gemini' }); qa.line({ type: 'voice_alert', text: 'Cloud voice could not take My language: it guesses your language until you turn it on again' }); return 0;")
+    await inView("7c-pill-question-with-notice")
+    _ = await js("qa.line({ type: 'failed', task: qa.state().task, reason: 'The model did not answer', detail: 'HTTP 401 from https://openrouter.ai/api/v1/chat/completions: '.repeat(3) }); return 0;")
+    await inView("7d-pill-failure")
+
+    // 8. In the panel after a long answer: a question and a failure are brought into view, and Cmd+Enter allows the
+    // question only once it has been there for half a second.
+    _ = await js("""
+    qa.handle({ type: 'dismiss' }); document.documentElement.style.setProperty('--body-max', '300px');
+    qa.toggle(); qa.handle({ type: 'submit', text: 'list the totals' });
+    qa.line({ type: 'done', task: qa.state().task, summary: Array.from({ length: 30 }, (_, i) => `Row ${i + 1}: ${1000 + i}`).join('\\n'), steps: 1 });
+    qa.toggle(); qa.handle({ type: 'submit', text: 'send them to Ana' }); qa.toggle(); return 0;
+    """)
+    let atOnceKey = await json("qa.line({ type: 'confirm', task: qa.state().task, id: 'c8', question: '\(long)', allow: 'Allow' }); return qa.allowKey();")
+    await settle(300)
+    await inView("8a-panel-question-after-a-long-answer", alsoOk: atOnceKey == "null", note: "(Cmd+Enter at once gave \(atOnceKey))")
+    await settle(800)
+    let laterKey = await json("return qa.allowKey();")
+    await inView("8b-panel-question-allowed", alsoOk: laterKey.contains("\"allow\":true"), note: "(Cmd+Enter after it was in view gave \(laterKey))")
+    _ = await js("qa.line({ type: 'failed', task: qa.state().task, reason: 'The model did not answer', detail: 'HTTP 500' }); return 0;")
+    await settle(300)
+    await inView("8c-panel-failure-after-a-long-answer")
 
     print("timing log:")
     for line in (await js("return qa.log") as? [String]) ?? [] { print("    \(line)") }

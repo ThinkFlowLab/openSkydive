@@ -301,8 +301,11 @@ describe("the panel", () => {
   });
 
   it("asks a question with the action's name on its button", () => {
-    show(opened([...started, { type: "confirm", task: "t1", id: "c1", question: "Send this reply to Mara?", allow: "Send" }]));
+    const asked = opened([...started, { type: "confirm", task: "t1", id: "c1", question: "Send this reply to Mara?", allow: "Send" }]);
+    show(asked);
     expect(text("[data-part=question]")).toBe("Send this reply to Mara?");
+    expect(button("Send").disabled).toBe(true);
+    show(reduce(asked, { type: "ui/partSeen", id: "c1", part: "question" }));
     button("Send").click();
     expect(intents).toEqual([{ type: "answer", allow: true }]);
   });
@@ -1224,7 +1227,7 @@ describe("a question's picture", () => {
 
   describe("taller than the panel: the scroll hint and Show the rest", () => {
     const SCREEN = ["Invoices", "Row 3 · Paid"];
-    const HINT = "Scroll down to see the whole question; Take over appears once you have.";
+    const HINT = "Scroll down to see the whole question; Take over works once you have.";
     const takeOver = (extra: Record<string, unknown> = {}): OverlayInput =>
       ask(PNG, { allow: "Take over", screen_text: SCREEN, ...extra });
     const hint = (): HTMLElement | null => root.querySelector<HTMLElement>("[data-part=scroll-hint]");
@@ -1289,7 +1292,7 @@ describe("a question's picture", () => {
     it("names the question's own allow button, not Take over", () => {
       tall(560, { allow: "Start clicking" });
       expect(buttons()).toEqual(["Skip"]);
-      expect(hint()?.textContent).toContain("Scroll down to see the whole question; Start clicking appears once you have.");
+      expect(hint()?.textContent).toContain("Scroll down to see the whole question; Start clicking works once you have.");
       expect(hint()?.textContent).not.toContain("Take over");
     });
 
@@ -1365,7 +1368,7 @@ describe("a question's picture", () => {
       expect(area.body.scrollTop).toBe(820);
       expect(view.current().confirm?.seen).toEqual(["screenText"]);
       expect(buttons()).toEqual(["Skip"]);
-      expect(hint()?.textContent).toContain("Scroll up to see the whole question; Take over appears once you have.");
+      expect(hint()?.textContent).toContain("Scroll up to see the whole question; Take over works once you have.");
       expect(showRest()?.disabled).toBe(false);
       const tops: number[] = [];
       for (let i = 0; i < 10 && showRest() !== null; i += 1) {

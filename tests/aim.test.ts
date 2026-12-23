@@ -16,6 +16,7 @@ const started: OverlayInput[] = [
 const step: OverlayInput = { type: "step", task: "t1", n: 1, title: "Writing the reply", dry: false };
 const thinking: OverlayInput = { type: "thinking", task: "t1" };
 const question = (id: string): OverlayInput => ({ type: "confirm", task: "t1", id, question: "Send the reply?", allow: "Send" });
+const seen: OverlayInput = { type: "ui/partSeen", id: "c1", part: "question" };
 const paused = (resumable: boolean): OverlayInput => ({ type: "paused", task: "t1", reason: "Paused: you used the mouse", resumable });
 const done: OverlayInput = { type: "done", task: "t1", summary: "Sent", steps: 1 };
 const inPanel: OverlayInput = { type: "ui/open" };
@@ -138,7 +139,7 @@ describe("a press aimed at a button that another one replaced", () => {
 
   it.each(["Send", "Skip"])("does not answer with %s in the panel, where another part of the panel was before the question", (name) => {
     settle(...started, step, inPanel);
-    show(state([...started, step, inPanel, question("c1")]));
+    show(state([...started, step, inPanel, question("c1"), seen]));
     click(button(name, "[data-part=ask]"));
     expect(intents).toEqual([]);
   });
@@ -149,7 +150,7 @@ describe("a press aimed at a button that another one replaced", () => {
     const row = root.querySelector("[data-part=ask] .actions") as HTMLElement;
     // Each step takes 25 px over the buttons.
     row.getBoundingClientRect = () => new DOMRect(20, 25 * root.querySelectorAll("[data-part=steps] li:not([hidden])").length, 100, 32);
-    settle(...started, ...steps, inPanel, question("c1"));
+    settle(...started, ...steps, inPanel, question("c1"), seen);
     click(button("Show all 3 steps", "[data-part=now]"));
     now += 1000;
     click(button("Show less", "[data-part=now]"));
@@ -174,6 +175,9 @@ describe("a press aimed at a button that another one replaced", () => {
     const ask = "[data-part=ask] .actions";
     settle(...started, step, inPanel, paused(true));
     show(state([...started, step, inPanel, question("c1")]));
+    click(button("Send", ask));
+    expect(intents).toEqual([]);
+    show(state([...started, step, inPanel, question("c1"), seen]));
     click(button("Send", ask));
     expect(intents).toEqual([]);
     now += 500;
