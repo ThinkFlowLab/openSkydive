@@ -48,7 +48,7 @@ async def frames(app, *pcm):
 
 
 async def say(app, voiced=40):
-    await frames(app, *[QUIET] * 8, *[LOUD] * voiced, *[QUIET] * 50)
+    await frames(app, *[QUIET] * 40, *[LOUD] * voiced, *[QUIET] * 50)
 
 
 async def until(true, wait_s=3.0):
@@ -77,31 +77,115 @@ def paused_and_told(app):
     return app.session._arbiter.holder == "voice" and any(a.startswith("没听清，任务已暂停") for a in alerts)
 
 
-REPLIES = {HUM: ear("ack", HUM), OTHER_CHANGE: ear("change", OTHER_CHANGE)}
+def told_at_once(app, words):
+    return f"没听清，请再说一遍: “{words}”" in [e.fields["text"] for e in app.of("voice_alert")]
 
 
-@pytest.mark.parametrize("then", REPLIES)
-async def test_a_change_said_while_connecting_is_not_lost_when_the_user_says_more(then):
-    app, agent = await talking_over_a_task(CHANGE, then)
+OTHER_REQUEST = "然后打开备忘录"
+REPLIES = {HUM: ear("ack", HUM), OTHER_REQUEST: ear("request", OTHER_REQUEST)}
+
+
+async def opening(app):
     await say(app)
-    await say(app)
-    Line.ready.set()
-    await answered(app, then, REPLIES[then])
-    assert paused_and_told(app)
-    assert not any(CHANGE in text for text in agent.steered)
-    await app.session.close()
 
 
-@pytest.mark.parametrize("then", REPLIES)
-async def test_a_change_whose_connection_dropped_is_not_lost_when_the_user_says_more(then):
-    app, _ = await talking_over_a_task(CHANGE, then)
+async def dropped(app):
     Line.ready.set()
     await say(app)
     await until(lambda: app.live._pending)
     await app.backend.says(LiveEvent("closed", reason="ConnectionClosedError"))
+
+
+LOSSES = pytest.mark.parametrize("lose", [opening, dropped])
+
+
+async def then_said(app, heard, reply):
     await say(app)
-    await answered(app, then, REPLIES[then])
+    Line.ready.set()
+    await answered(app, heard, reply)
+
+
+@LOSSES
+@pytest.mark.parametrize("then", REPLIES)
+async def test_a_lost_change_holds_the_task_when_the_user_says_more(lose, then):
+    app, _ = await talking_over_a_task(CHANGE, then)
+    await lose(app)
+    await then_said(app, then, REPLIES[then])
+    assert told_at_once(app, CHANGE) and paused_and_told(app)
+    await app.session.close()
+
+
+@LOSSES
+@pytest.mark.parametrize("again", [CHANGE, OTHER_CHANGE])
+async def test_a_change_taken_after_a_lost_one_goes_on_and_the_lost_one_was_said(lose, again):
+    app, agent = await talking_over_a_task(CHANGE, again)
+    await lose(app)
+    await then_said(app, again, ear("change", again))
+    assert agent.steered[0].endswith(again) and told_at_once(app, CHANGE)
+    assert not app.session._arbiter.paused and len(app.of("voice_alert")) == 1
+    await app.session.close()
+
+
+async def test_a_lost_request_said_again_waits_its_turn_and_the_task_goes_on():
+    app, _ = await talking_over_a_task(OTHER_REQUEST, OTHER_REQUEST)
+    await opening(app)
+    await then_said(app, OTHER_REQUEST, REPLIES[OTHER_REQUEST])
+    assert app.of("voice_queue")[-1].fields["count"] == 1 and not app.session._arbiter.paused
+    await app.session.close()
+
+
+@LOSSES
+@pytest.mark.parametrize("lost, goes_on", [("继续", True), (HUM, True), (CHANGE, False)])
+async def test_continue_works_after_a_lost_word_and_waits_after_a_lost_change(lose, lost, goes_on):
+    app, _ = await talking_over_a_task(lost, "继续")
+    app.session._voice_hands().pause()
+    await lose(app)
+    await then_said(app, "继续", ear("resume", "继续"))
+    assert app.session._arbiter.paused is not goes_on
+    assert paused_and_told(app) is not goes_on and app.of("voice_alert")
+    await app.session.close()
+
+
+async def test_a_change_still_on_its_way_to_the_model_is_not_lost():
+    app, agent = await talking_over_a_task(CHANGE, HUM)
+    Line.ready.set()
+    slow = asyncio.Event()
+
+    async def takes_a_while(self, _pcm):
+        await slow.wait()
+
+    await app.live._connect()
+    app.backend.audio = takes_a_while.__get__(app.backend)
+    await app.live.speech_start()
+    await app.live.audio(LOUD)
+    ending = asyncio.create_task(app.live.speech_end())
+    await asyncio.sleep(0.01)
+    app.live._turn.spoken = True  # as when it ended while the connection was still opening (``speech_end``)
+    await app.live.speech_start()
+    slow.set()
+    await ending
+    await app.live.audio(LOUD)
+    await app.live.speech_end()
+    await app.backend.says(LiveEvent("heard", text=CHANGE), ear("change", CHANGE), LiveEvent("turn_done"))
+    await app.backend.says(LiveEvent("heard", text=HUM), ear("ack", HUM), LiveEvent("turn_done"))
+    assert agent.steered and not app.session._arbiter.paused and not app.of("voice_alert")
+    await app.session.close()
+
+
+async def test_a_click_taken_back_while_the_dropped_connection_closes_still_holds_the_task():
+    app, _ = await talking_over_a_task(CHANGE, "")
+    Line.ready.set()
+    await say(app)
+    await until(lambda: app.live._pending)
+    await app.live.speech_start()
+    closed = asyncio.Event()
+    app.backend.close = closed.wait
+    dropping = asyncio.create_task(app.backend.says(LiveEvent("closed", reason="ConnectionClosedError")))
+    await asyncio.sleep(0.01)
+    await app.live.speech_cancel()
     assert paused_and_told(app)
+    closed.set()
+    await dropping
     await app.session.close()
 
 
@@ -180,7 +264,7 @@ async def test_turning_voice_off_after_a_change_spoken_over_holds_nothing():
     Line.ready.set()
     await say(app)
     await until(lambda: app.live._pending)
-    await frames(app, *[QUIET] * 8, *[LOUD] * 10)
+    await frames(app, *[QUIET] * 40, *[LOUD] * 10)
     await app.send("set_live_voice", on=False)
     assert not app.session._arbiter.paused and not app.of("voice_alert")
     await app.session.close()
