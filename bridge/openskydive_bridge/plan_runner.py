@@ -482,7 +482,8 @@ class PlanRun:
                 try:
                     reply = await self._act(step, step_code(app, step), asked, record, hook)
                 except _Stop:
-                    if seen and record.get("result") in ("timed out", "error"):
+                    if seen and record.get("result") in ("timed out", "error") and self._deadline > self._clock():
+                        # (With the plan's own time used up nothing more can be read, and the tree it has is given.)
                         # It may have run, and on the element changed: the report reads the app as it is now, not
                         # the tree from before the step, and looks at the element as at any press.
                         self._pressed.append((number, step.element, seen, step, record))
