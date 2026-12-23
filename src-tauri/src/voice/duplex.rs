@@ -135,6 +135,18 @@ impl Duplex {
         self.requested.store(true, Ordering::Release);
     }
 
+    /// Whether the page asked for the microphone and has not taken that back: it is open, or opens on `voice_ready`.
+    fn wanted(&self) -> bool {
+        self.requested.load(Ordering::Acquire) || self.active.lock().unwrap().is_some()
+    }
+
+    /// Whether this line of the bridge ends dictation, as Cloud voice is on. A late "on" of a voice that was called off
+    /// does not: its microphone stays shut.
+    pub fn takes_over(&self, line: &str) -> bool {
+        let on = |value: serde_json::Value| value["type"] == "live_voice" && value["on"] == true;
+        line.contains("live_voice") && serde_json::from_str(line).is_ok_and(on) && self.wanted()
+    }
+
     pub fn stop(&self) -> bool {
         let pending = self.requested.swap(false, Ordering::AcqRel);
         self.stop_device() || pending
@@ -294,6 +306,20 @@ mod tests {
         assert_eq!(failed(&"x".repeat(400)).matches('x').count(), 300);
     }
 
+    const VOICE_ON: &str = r#"{"dir":"event","type":"live_voice","on":true}"#;
+
+    #[test]
+    fn only_a_voice_that_is_still_wanted_ends_dictation() {
+        let device = Duplex::default();
+        assert!(!device.takes_over(VOICE_ON));
+        device.request();
+        assert!(device.takes_over(VOICE_ON));
+        let other = r#"{"dir":"event","type":"voice_intent","text":"live_voice","on":true}"#;
+        assert!([OFF, other, "live_voice", ON].iter().all(|line| !device.takes_over(line)));
+        device.stop();
+        assert!(!device.takes_over(VOICE_ON));
+    }
+
     #[test]
     fn closing_before_ready_revokes_even_a_late_permission_request() {
         let device = Duplex::default();
@@ -395,6 +421,7 @@ mod tests {
         let generation = stream.generation.clone();
         let stopped = stream.stopped.clone();
         *device.active.lock().unwrap() = Some(stream);
+        assert!(device.takes_over(VOICE_ON));
         let send: SendLine = Arc::new(|_| panic!("unexpected input"));
         assert!(device.receive(AUDIO, send.clone()));
         // The player can already have taken a packet out of the queue when the cut arrives.
