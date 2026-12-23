@@ -6,6 +6,7 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import suppress
 
 import pytest
 
@@ -195,10 +196,12 @@ def _runs(pid: int) -> bool:
 
 @pytest.mark.skipif(sys.platform == "win32", reason="on Windows the driver runs in a job that ends with the bridge")
 def test_a_driver_that_reads_no_input_ends_with_the_bridge_and_the_app_it_opened_stays():
-    left = subprocess.run([sys.executable, "-c", LEAVES], capture_output=True, text=True, timeout=15)
-    app, *own = (int(pid) for pid in left.stdout.split())
+    bridge = subprocess.Popen([sys.executable, "-c", LEAVES], stdout=subprocess.PIPE, text=True, start_new_session=True)
+    app, *own = (int(pid) for pid in bridge.communicate(timeout=15)[0].split())
+    with suppress(ProcessLookupError, PermissionError):
+        os.killpg(bridge.pid, signal.SIGKILL)  # as the app does once the bridge has ended (kill_tree)
     try:
-        assert left.returncode == 1, left.stderr
+        assert bridge.returncode == 1
         assert len(own) == 2 and all(map(_runs, own))  # they get their time to end by themselves
         overdue = time.monotonic() + 8
         while any(map(_runs, own)) and time.monotonic() < overdue:
