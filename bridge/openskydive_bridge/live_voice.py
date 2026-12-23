@@ -75,6 +75,7 @@ import base64
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import time
@@ -84,6 +85,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Awaitable, Callable
 
+from . import open_first
 from .live_port import (ANSWER, INSTRUCTIONS, INSTRUCTIONS_WITH_ANSWERS, INTENT, INTENT_TOOL, INTENTS, ONE_HEARING, PAUSE, RESUME,
                         START_TASK, STEER, STOP, TAKES_TEXT, LiveBackend, LiveEvent, SetupRefused,
                         as_legacy)
@@ -175,6 +177,11 @@ STEER_NOT_TAKEN = "not taken: repeat the instruction or press Resume"
 # (a customer's requirement, 2026-12-21). On the bar (``voice_alert``) and in the panel.
 UNDELIVERED_ZH = "没听清，任务已暂停，请再说一遍"
 UNDELIVERED_EN = "Didn't catch that: paused. Repeat the instruction or press Resume."
+# Heard, but the whole sentence was too faint to start or change a task (``_Turn.faint``). Paused: said over a task.
+TOO_QUIET_ZH = "声音太小，请靠近麦克风再说一遍"
+TOO_QUIET_EN = "Too quiet to act on. Say it again, closer to the microphone"
+QUIET_PAUSED_ZH = "声音太小，任务已暂停，请靠近麦克风再说一遍"
+QUIET_PAUSED_EN = "Too quiet: paused. Say it again closer to the microphone, or press Resume"
 NUMBERS_ZH = "数字不一致，未执行。请重新说出完整指令。"
 NUMBERS_EN = "The numbers don't match. Nothing was sent. Repeat the full instruction."
 # A long number that only this machine's recognizer heard: said back, and nothing goes on without the user's yes.
@@ -260,6 +267,7 @@ _WHY = ((NOT_CAUGHT, "not_caught"), (STEER_NOT_TAKEN, "not_taken"), (QUEUED, "qu
         (VOICE_CANNOT_RESUME, "not_voice_paused"), ("not answered: the user's words were", "was_control"),
         (NUMBERS_ZH, "numbers_conflict"), (NUMBERS_EN, "numbers_conflict"),
         (UNDELIVERED_ZH, "undelivered"), (UNDELIVERED_EN, "undelivered"),
+        (TOO_QUIET_ZH, "too_quiet"), (TOO_QUIET_EN, "too_quiet"),
         (LOST_ZH, "other_task"), (LOST_EN, "other_task"))
 
 
@@ -328,9 +336,10 @@ def _language(request: str) -> str:
 
 
 def _lengths(turn: "_Turn") -> dict[str, float]:
-    """What a turn's log line says of what was heard and said: lengths only, never the words (a later case like a
-    reply spoken with no call, or a sentence never transcribed, can be read from the log)."""
-    return {"heard_len": len(" ".join(turn.heard)), "said_len": turn.said_chars,
+    """What a turn's log line says of what was heard and said: lengths and loudness only, never the words (a later case
+    like a reply spoken with no call, or a sentence never transcribed, can be read from the log)."""
+    level = {"level_db": round(20 * math.log10(turn.loudest / 32768), 1)} if turn.loudest else {}
+    return {**level, "heard_len": len(" ".join(turn.heard)), "said_len": turn.said_chars,
             "reply_s": round(turn.reply_bytes / REPLY_BYTES_PER_S, 2)}
 
 
@@ -346,6 +355,7 @@ class _Turn:
     partial: str = ""  # the words so far, from this machine's recognizer: shown while they are said
     faint: bool = False  # all microphone frames were below the task threshold
     clear_frames: int | None = None  # counted on the microphone path only
+    loudest: float = 0.0  # the RMS of its loudest microphone frame: logged in dBFS
     unfinished_before: bool = False  # speech started over an unresolved turn of this paused task
     spotting: bool = False  # the spotter has this sentence (until it is finished)
     local: bool = False  # the spotter hears it first: the model gets nothing until it is handed over
@@ -1318,10 +1328,11 @@ class LiveVoice:
             return
         # Only the last 20 ms of the preroll belongs to the onset. Ignore older noise. A single
         # loud frame cannot grant permission. The level is a guard against faint speech, not speaker ID.
-        if speech_s is not None and (turn.clear_frames or 0) < 2:
+        if speech_s is not None:
             if turn.clear_frames is None:
                 turn.clear_frames, turn.faint = 0, True
             level = _rms(pcm16_16k[-BLOCK_BYTES:]) if pcm16_16k else 0
+            turn.loudest = max(turn.loudest, level)
             if level >= 655:  # -34 dBFS
                 turn.faint = False
             if level >= 1305:  # -28 dBFS for approval or resume
@@ -1747,8 +1758,8 @@ class LiveVoice:
         answers = self.answers and bind_question is not None  # only a backend that is told of the question
         if answers:
             bind_question(self._hands.question)
-        await backend.open(INSTRUCTIONS_WITH_ANSWERS if answers else INSTRUCTIONS,
-                           (INTENT_TOOL,),
+        tools = open_first.with_open_fields((INTENT_TOOL,)) if open_first.offered(os.environ) else (INTENT_TOOL,)
+        await backend.open(INSTRUCTIONS_WITH_ANSWERS if answers else INSTRUCTIONS, tools,
                            lambda event, source=backend: self._on_event(source, event))
         if self._on_epoch != epoch:  # turned off while it connected: it goes, told nothing
             await self._quietly_close(backend)
@@ -1962,6 +1973,10 @@ class LiveVoice:
                 if event.args.get("complete") is False:
                     self._incomplete = {n for n in self._incomplete if n >= turn.n - 2} | {turn.n}
             legacy = as_legacy(event.args)
+            if legacy is not None and legacy[0] == START_TASK:
+                # The ear's app to open (open_first.py), kept for the request path, which remembers it for its words.
+                legacy = legacy[0], {**legacy[1], **{key: event.args[key] for key in open_first.FIELDS
+                                                     if key in event.args}}
             event = replace(event, name=legacy[0] if legacy else INTENT, args=legacy[1] if legacy else dict(event.args),
                             tool=INTENT)
         # The reply in progress is the oldest unanswered sentence's. It may make one call: anything after that call's
@@ -2098,7 +2113,7 @@ class LiveVoice:
                 self._alert(f"{STOPPED_AFTER}: \u201c{heard}\u201d")
                 turn.loss_told = True
             elif name in TAKES_TEXT and turn.faint:
-                done, note, submit = False, NOT_CAUGHT, False
+                done, note = False, self._too_quiet(heard)
             elif name in TAKES_TEXT and heard and self._numbers_differ(turn, heard, model_text, quoted=ear is not None):
                 done, note, submit = False, NUMBERS_ZH if _SYLLABLE.search(heard) else NUMBERS_EN, False
                 self._alert(note)
@@ -2144,6 +2159,9 @@ class LiveVoice:
         elif name == START_TASK and done and note == WAITS_FOR_NEXT:
             pass  # ``_turn_done`` of the newer sentence starts it, or not
         elif name == START_TASK and done:
+            if submit and words == heard and open_first.offered(os.environ):
+                # The ear's app to open, for these words only: a request joined or carried from others gets none.
+                open_first.HINTS.remember(words, event.args.get("open_app"), event.args.get("only_open"))
             self._request(words, heard, submit, by=(turn, said))
         if question is not None:
             await self._answer(event, instruction.format(question=question, name=name), speak=self.sound)
@@ -2177,6 +2195,12 @@ class LiveVoice:
         elif question is not None:
             self._ask_which(turn, heard, question)
         return question, CLARIFY
+
+    def _too_quiet(self, heard: str) -> str:
+        note = TOO_QUIET_ZH if _SYLLABLE.search(heard) else TOO_QUIET_EN
+        if not (self._hands.soft_held() or self._hands.paused()):  # else ``_undelivered`` says it
+            self._alert(note)
+        return note
 
     @staticmethod
     def _numbers_differ(turn: _Turn, heard: str, model_text: str, quoted: bool) -> bool:
@@ -2585,7 +2609,8 @@ class LiveVoice:
         heard = " ".join(said.heard).strip()
         if STEER in said.intents or (said.intent or {}).get("kind") != "question":
             self._retry_after = max(self._retry_after, said.n)
-        note = UNDELIVERED_ZH if _SYLLABLE.search(heard) or not heard else UNDELIVERED_EN
+        zh, en = (QUIET_PAUSED_ZH, QUIET_PAUSED_EN) if said.faint else (UNDELIVERED_ZH, UNDELIVERED_EN)
+        note = zh if _SYLLABLE.search(heard) or not heard else en
         self._mark("live_kept_held", turn=ended.n, undelivered=True)
         self._emit(Event("voice_intent", {"intent": PAUSE, "text": "", "heard": heard, "done": True, "note": note}))
         self._alert(f"{note}: \u201c{heard}\u201d" if heard else note)

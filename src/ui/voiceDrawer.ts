@@ -1,6 +1,6 @@
 import type { Intent } from "../core/intent";
 import { isRunning, type OverlayState } from "../core/overlayState";
-import type { VoiceProvider } from "../core/protocol";
+import { isVoiceEar, type VoiceEar, type VoiceProvider } from "../core/protocol";
 import { el, setAttr, setShown, setText } from "./dom";
 import { VOICE_UNAVAILABLE, type VoiceInfo } from "./voice";
 import { CLOUD_SOURCES, keptSource, reasonOf, VoiceChecklist, type CloudSource, type VoiceSource } from "./voiceChecklist";
@@ -55,7 +55,8 @@ class Choice {
 
 /**
  * Where speech goes: dictation, or a cloud provider with what it receives and costs. Cloud voice is off until the
- * person clicks its switch here or, with Gemini set up, opens the bar: no remote request or spoken word turns it on.
+ * person clicks its switch here or, with Gemini set up or the switch left on, opens the bar: no remote request or spoken
+ * word turns it on.
  */
 export class VoiceDrawer {
   readonly node: HTMLElement;
@@ -94,6 +95,7 @@ export class VoiceDrawer {
   ) {
     const list = [this.source(null, "Dictation", ""), ...Object.values(CLOUD_SOURCES).map((source) => this.source(source, source.label, source.note))];
     this.consent.box.addEventListener("change", () => this.redraw());
+    for (const { box } of [this.task, this.idle]) box.addEventListener("change", () => this.keepPictures());
     this.toggle.addEventListener("click", () => this.flip());
     this.checklist = !voice.setup ? null : new VoiceChecklist(voice.setup, () => this.redraw(), (source) => void (this.saved = source));
     if (this.checklist !== null) this.cloud.append(this.checklist.node);
@@ -103,7 +105,7 @@ export class VoiceDrawer {
     ]);
   }
 
-  /** Forgets every consent given for the microphone and the screen. */
+  /** Unticks every box. `showKept` ticks the ones kept for the picked provider again; the GPT-Live preview keeps none. */
   reset(): void {
     for (const { box } of this.choices()) box.checked = false;
   }
@@ -115,6 +117,7 @@ export class VoiceDrawer {
     setShown(this.node, state.drawer === "voice");
     setText(this.dictation, dictationNote(this.voice));
     this.follow(state);
+    this.showKept(state);
     this.noticeOpening(before, state);
     const shared = state.sharing.kind === "all";
     const active = voiceActive(state);
@@ -129,6 +132,23 @@ export class VoiceDrawer {
     setShown(this.cloud, shared && this.picked !== null);
     if (this.picked !== null) this.describe(this.picked);
     this.updateToggle(state, fixed, active);
+  }
+
+  /** The picked voice whose boxes are kept: none for dictation and for the GPT-Live preview. */
+  private get ear(): VoiceEar | null {
+    const id = this.picked?.id;
+    return isVoiceEar(id) ? id : null;
+  }
+
+  private showKept({ sharing, voicePictures }: OverlayState): void {
+    if (this.ear === null || sharing.kind !== "all") return;
+    const pictures = voicePictures[this.ear];
+    this.task.box.checked = pictures?.task === true;
+    this.idle.box.checked = pictures?.idle === true;
+  }
+
+  private keepPictures(): void {
+    if (this.ear !== null) this.emit({ type: "keepPictures", provider: this.ear, pictures: { task: this.task.box.checked, idle: this.idle.box.checked } });
   }
 
   private noticeOpening(before: OverlayState | null, state: OverlayState): void {
@@ -182,7 +202,7 @@ export class VoiceDrawer {
     return button;
   }
 
-  /** Consent is for one provider: another one asks again. */
+  /** Consent is for one provider: another one shows its own. */
   private pick(source: CloudSource | null): void {
     this.reset();
     setText(this.unsaved, "");
@@ -190,7 +210,7 @@ export class VoiceDrawer {
     if (this.last?.drawer === "voice") this.checklist?.show(source);
   }
 
-  /** Consent is for one session, also one that failed to start. */
+  /** The GPT-Live preview asks for consent for each session, also after one that failed to start. */
   private forgetEnded(state: OverlayState): void {
     if (this.last !== null && voiceActive(this.last) && !voiceActive(state)) this.reset();
   }

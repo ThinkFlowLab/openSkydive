@@ -93,7 +93,11 @@ mod device {
     const AEC_KEYS: GUID = GUID::from_u128(0x6f52c567_0360_4bd2_9617_ccbf1421c939);
     const SYSTEM_MODE: PROPERTYKEY = PROPERTYKEY { fmtid: AEC_KEYS, pid: 2 };
     const DEVICE_INDEXES: PROPERTYKEY = PROPERTYKEY { fmtid: AEC_KEYS, pid: 4 };
-    /// `SINGLE_CHANNEL_AEC`: one microphone, echo cancellation, noise suppression and gain control.
+    /// Its own settings below count only once this is on; those not set keep their defaults.
+    const FEATURE_MODE: PROPERTYKEY = PROPERTYKEY { fmtid: AEC_KEYS, pid: 5 };
+    /// Off by default: a quiet microphone then stays under the level at which speech may start a task (`live_voice.py`).
+    const GAIN_CONTROL: PROPERTYKEY = PROPERTYKEY { fmtid: AEC_KEYS, pid: 9 };
+    /// `SINGLE_CHANNEL_AEC`: one microphone with echo cancellation.
     const SINGLE_CHANNEL_AEC: i32 = 0;
     /// The DSP has nothing yet because no stream plays on the speaker; it passes as soon as one does.
     const NO_ACTIVE_RENDER_STREAM: HRESULT = HRESULT(0x87cc000a_u32 as i32);
@@ -286,12 +290,37 @@ mod device {
         framer: Framer,
     }
 
+    /// The DSP and its settings, in the mode the app uses, before any device is chosen.
+    unsafe fn voice_capture() -> WinResult<(IMediaObject, IPropertyStore)> {
+        let dsp: IMediaObject = CoCreateInstance(&CWMAUDIOAEC, None, CLSCTX_INPROC_SERVER)?;
+        let properties: IPropertyStore = dsp.cast()?;
+        properties.SetValue(&SYSTEM_MODE, &PROPVARIANT::from(SINGLE_CHANNEL_AEC))?;
+        properties.SetValue(&FEATURE_MODE, &PROPVARIANT::from(true))?;
+        properties.SetValue(&GAIN_CONTROL, &PROPVARIANT::from(true))?;
+        Ok((dsp, properties))
+    }
+
+    /// What the DSP says of itself once set up: (feature mode, noise suppression, gain control). Opens no microphone.
+    #[cfg(test)]
+    pub(super) fn capture_features() -> Result<(bool, i32, bool), String> {
+        const NOISE_SUPPRESSION: PROPERTYKEY = PROPERTYKEY { fmtid: AEC_KEYS, pid: 8 };
+        let _com = Com::init()?;
+        // SAFETY: the objects are created, read and released on this thread.
+        let read = || unsafe {
+            let (_dsp, properties) = voice_capture()?;
+            WinResult::Ok((
+                bool::try_from(&properties.GetValue(&FEATURE_MODE)?)?,
+                i32::try_from(&properties.GetValue(&NOISE_SUPPRESSION)?)?,
+                bool::try_from(&properties.GetValue(&GAIN_CONTROL)?)?,
+            ))
+        };
+        read().map_err(fail("The voice capture settings could not be read"))
+    }
+
     impl EchoCancelled {
         unsafe fn open(render: u32, capture: u32) -> Result<Self, String> {
             let what = "Echo cancellation could not start";
-            let dsp: IMediaObject = CoCreateInstance(&CWMAUDIOAEC, None, CLSCTX_INPROC_SERVER).map_err(fail(what))?;
-            let properties: IPropertyStore = dsp.cast().map_err(fail(what))?;
-            properties.SetValue(&SYSTEM_MODE, &PROPVARIANT::from(SINGLE_CHANNEL_AEC)).map_err(fail(what))?;
+            let (dsp, properties) = voice_capture().map_err(fail(what))?;
             properties
                 .SetValue(&DEVICE_INDEXES, &PROPVARIANT::from(device_indexes(render, capture)))
                 .map_err(fail(what))?;
@@ -506,5 +535,18 @@ mod tests {
         assert!(describe("No microphone", 0x8007_0490_u32 as i32, "").contains("no device was found"));
         let other = describe("Echo cancellation could not start", 0x8004_0154_u32 as i32, "Class not registered.");
         assert_eq!(other, "Echo cancellation could not start: Class not registered (0x80040154).");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_microphone_has_gain_control_and_keeps_noise_suppression() {
+        match device::capture_features() {
+            Ok(features) => assert_eq!(features, (true, 1, true), "(feature mode, noise suppression, gain control)"),
+            // A Windows Server image has no Voice Capture DSP: its class is not registered.
+            Err(why) => {
+                assert!(why.contains("0x80040154"), "{why}");
+                eprintln!("Not checked: this Windows has no Voice Capture DSP.");
+            }
+        }
     }
 }

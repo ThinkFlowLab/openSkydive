@@ -258,7 +258,7 @@ function howItWorks(api: WelcomeApi, shortcut: string, missing: string[], button
   const talks = api.voice !== null || api.dictation;
   const voice = api.voice === null
     ? "Cloud voice and Streaming are not available on Linux yet."
-    : "If Gemini is your voice, it listens whenever you open the bar. Other cloud voices wait until you turn them on under Voice.";
+    : "If Gemini is your voice, it listens whenever you open the bar, unless you turn it off. Other cloud voices do once you turn them on under Voice.";
   const lines: (string | HTMLElement)[][] = [
     ["Press ", el("kbd", {}, [shortcut]), `, then ${talks ? "say or type" : "type"} what to do.`],
     ["It sees your screen and uses your mouse and keyboard. Use them yourself, and it pauses."],

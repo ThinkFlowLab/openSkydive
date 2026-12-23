@@ -9,6 +9,7 @@ from openskydive_bridge import __main__ as bridge_main
 from openskydive_bridge.jiuwen_agent import STEERED_NOTE, JiuwenAgent, area_possible, chosen, driver_env, with_driver_env
 from openskydive_bridge.protocol import Command
 from openskydive_bridge.real_agent import RealAgent, screen
+from openskydive_bridge.restart import OPENING_LIST
 from openskydive_bridge.scope import EveryApp
 from openskydive_bridge.session import Session
 
@@ -140,12 +141,64 @@ async def test_each_model_call_only_adds_to_the_one_before(needs_computer_use):
         model.close()
     assert answer == "It shows 7."
     # The model's three reads, after the apps listed once before the task's first computer_use call.
-    assert [inputs["code"] for _, inputs in connection.calls][0] == "print(computer.list_apps())"
+    assert [inputs["code"] for _, inputs in connection.calls][0] == OPENING_LIST  # listed at the task's start
     assert len(connection.calls) == 4
     assert len(model.requests) == 4
     for before, after in zip(model.requests, model.requests[1:]):
         assert _messages(after)[: len(_messages(before))] == _messages(before)
         assert len(_messages(after)) > len(_messages(before))
+
+
+async def test_the_app_the_request_names_is_read_first_and_given_as_the_model_s_own_call(needs_computer_use):
+    """The first look (first_look.py): the read is made before the first model call and is in that call's request as
+    an assistant computer_use call and its tool reply, after the request; the request itself carries no window text."""
+    import json
+
+    from openskydive_bridge.first_look import look_code
+    from openskydive_bridge.preamble import with_preamble
+
+    tree = "Window 0: \"Calculator\".\nTree: full\n\t9 button 7"
+
+    def answer(name, inputs):
+        return "'Calculator' 1 window(s)\n'Finder' 0 window(s)" if "list_apps" in inputs["code"] else tree
+
+    model = ScriptedModel([tool_reply(("computer_use", {"title": "Press 7", "code": 'computer.app("Calculator").element(9).click()'})),
+                           text_reply("Pressed 7."), text_reply("Pressed 8.")])
+    connection = Connection(answer)
+    agent = _agent(model, connection)
+    events = []
+    try:
+        for text, answer in (("In Calculator, press 7", "Pressed 7."), ("In Calculator, press 8", "Pressed 8.")):
+            # As the session starts a run: the request with its preamble, the user's own words on the authorizer.
+            # A next task in the same conversation keeps the first's history and takes its own look, under its own id.
+            async def allow(title, code):
+                return None
+
+            allow.may_look, allow.asked_for = _may_look, text
+            assert await agent.run(with_preamble("act", text, text), "f1", lambda kind, data: events.append((kind, data)),
+                                   allow) == answer
+    finally:
+        await agent.close()
+        model.close()
+    codes = [inputs["code"] for _, inputs in connection.calls]
+    assert codes[:3] == [OPENING_LIST, look_code("Calculator"), 'computer.app("Calculator").element(9).click()']
+    first = _messages(model.requests[0])
+    user, call, reply = first[-3:]
+    assert user["role"] == "user" and "Tree: full" not in json.dumps(user)
+    (tool_call,) = call["tool_calls"]
+    assert call["role"] == "assistant" and tool_call["function"]["name"] == "computer_use"
+    assert json.loads(tool_call["function"]["arguments"])["code"] == look_code("Calculator")
+    assert reply["role"] == "tool" and reply["tool_call_id"] == tool_call["id"] and "9 button 7" in reply["content"]
+    second = _messages(model.requests[1])
+    assert second[: len(first)] == first  # the look stays where it was given: later calls only add
+    ids = [call["id"] for message in _messages(model.requests[2]) for call in message.get("tool_calls") or []]
+    assert len(ids) == 3 and len(set(ids)) == 3  # two looks and the click: no id given twice
+    # The look is reported as any call is, so the session's checks learn from it (Authorizer.saw: element labels,
+    # the task outcome) before the model's first call, as they would from the model's own read.
+    kinds = [kind for kind, data in events if kind in ("tool_call", "tool_result")]
+    assert kinds[:4] == ["tool_call", "tool_result", "tool_call", "tool_result"]
+    assert events[[kind for kind, _ in events].index("tool_call")][1]["arguments"]["code"] == look_code("Calculator")
+    assert "9 button 7" in str(next(data for kind, data in events if kind == "tool_result"))
 
 
 async def test_the_system_prompt_and_tools_are_computer_uses(needs_computer_use):
@@ -429,7 +482,8 @@ def _press(number: int, label: str, shows: str | None = None, **extra) -> dict:
 
 def _acts(connection: Connection) -> list[str]:
     return [inputs["code"] for name, inputs in connection.calls if name == "computer_use"
-            and ".read(" not in inputs["code"] and "computer.list_windows(" not in inputs["code"]]
+            and ".read(" not in inputs["code"] and "computer.list_windows(" not in inputs["code"]
+            and "computer.list_apps(" not in inputs["code"]]
 
 
 async def test_a_plan_that_proves_the_task_done_ends_it_without_another_model_call(needs_computer_use):
@@ -609,11 +663,12 @@ async def test_a_run_writes_its_timings_and_no_content(needs_computer_use, tmp_p
         model.close()
     log = _run_lines(tmp_path)
     assert [line["event"] for line in log] == [
-        "task_received", "agent_built", "driver_connected",
+        "task_received", "agent_built", "apps_listed", "first_look", "driver_connected",
         "model_call_started", "model_call_ended", "plan", "tool_call",
         "model_call_started", "model_call_ended", "run_ended",
     ]
     assert log[0]["query_len"] == len(task) and log[-1]["result"] == "answered"
+    assert log[0]["model"] == "m"  # the configured model, so a run says which brain it was
     assert [line["n"] for line in log if line["event"] == "model_call_ended"] == [1, 2]
     (plan,) = [line for line in log if line["event"] == "plan"]
     assert plan["steps"][0]["text_len"] == len(typed) and "execute_ms" in plan["steps"][0]
@@ -1141,3 +1196,16 @@ async def test_once_the_run_has_read_its_last_instruction_it_takes_no_more(monke
     await agent.run("make it 30", "c1", lambda kind, data: None, None)
     assert turns == ["make it 30", change]
     assert late == [False]
+
+
+def test_the_apps_listed_at_a_task_s_start_go_with_its_request_only(monkeypatch):
+    """restart.py: the first run of a task is given the listing; a follow-up instruction (whose words start with
+    the steering marker for the brain) and the Qwen brain, which makes its own first look, are not."""
+    from openskydive_bridge import live_brain
+
+    agent = JiuwenAgent({})
+    assert agent._gives_apps()
+    agent._following = True
+    assert not agent._gives_apps()
+    brain = JiuwenAgent({live_brain.BRAIN_VARIABLE: live_brain.QWEN_OMNI})
+    assert not brain._gives_apps()

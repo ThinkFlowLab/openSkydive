@@ -650,7 +650,7 @@ describe("private mode", () => {
 
   it("starts from the stored settings, or from its own defaults when there are none", () => {
     const stored = { micOn: false, defaultView: "panel", privateMode: true, privateApp: "Mail" } as const;
-    expect(preferencesIn(stored)).toEqual({ micOn: false, defaultView: "panel", sharing: mail, voiceApprovals: true });
+    expect(preferencesIn(stored)).toEqual({ micOn: false, defaultView: "panel", sharing: mail, voiceApprovals: true, voicePictures: {} });
     expect(preferencesIn(null)).toEqual({});
   });
 

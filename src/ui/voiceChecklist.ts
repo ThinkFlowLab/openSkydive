@@ -48,10 +48,10 @@ export interface CloudSource {
 
 /** In the order the list shows them. */
 export const CLOUD_SOURCES: Record<VoiceProvider, CloudSource> = {
-  gemini: { id: "gemini", label: "Gemini", note: "", maker: "Gemini", keyName: "Gemini", billing: "It listens whenever you open the bar, unless you pick Dictation. Billed to your Gemini key. Speak over a reply to interrupt." },
-  openai: { id: "openai", label: "GPT Realtime", note: "", maker: "OpenAI", keyName: "OpenAI", billing: "Billed to your OpenAI key. Speak over a reply to interrupt." },
-  openrouter: { id: "openrouter", label: "OpenRouter", note: "GPT Realtime", maker: "OpenRouter and OpenAI", keyName: "OpenRouter", billing: "Billed to your OpenRouter key. Speak over a reply to interrupt." },
-  qwen: { id: "qwen", label: "Qwen", note: "Voice only", maker: "Qwen", keyName: "DashScope", billing: "Billed to your DashScope key. Speak over a reply to interrupt. Silent screen tasks are unavailable." },
+  gemini: { id: "gemini", label: "Gemini", note: "", maker: "Gemini", keyName: "Gemini", billing: "It listens whenever you open the bar, unless you turn it off or pick Dictation. Billed to your Gemini key. Speak over a reply to interrupt." },
+  openai: { id: "openai", label: "GPT Realtime", note: "", maker: "OpenAI", keyName: "OpenAI", billing: "Left on, it listens whenever you open the bar. Billed to your OpenAI key. Speak over a reply to interrupt." },
+  openrouter: { id: "openrouter", label: "OpenRouter", note: "GPT Realtime", maker: "OpenRouter and OpenAI", keyName: "OpenRouter", billing: "Left on, it listens whenever you open the bar. Billed to your OpenRouter key. Speak over a reply to interrupt." },
+  qwen: { id: "qwen", label: "Qwen", note: "Voice only", maker: "Qwen", keyName: "DashScope", billing: "Left on, it listens whenever you open the bar. Billed to your DashScope key. Speak over a reply to interrupt. Silent screen tasks are unavailable." },
   "gpt-live": { id: "gpt-live", label: "GPT-Live-1.2", note: "Preview", maker: "OpenAI", keyName: "OpenAI", billing: "Billed by time, up to 60 seconds per session. $0.05/min for audio or $0.07/min with video." },
 };
 

@@ -754,6 +754,7 @@ class Session:
             pictures=pictures,
             # Guiding or a dry run acts on no app; Background mode acts on it where it is.
             show=self._show if self._mode == "act" and not self._background else None,
+            acts_on_apps=self._mode == "act",
             bar=self._bar,
         )
         if self._task_hands_off is not None:
@@ -762,6 +763,7 @@ class Session:
         run.asked_for = asked_for
         self._asked_for = asked_for  # the user's own words: what is said about this task is in their language
         self._authorize = authorize
+        authorize.asked_for = asked_for  # the words alone: the request below may gain a preamble and hints
         said_before = self.live.held_at_start(asked_for) if self.live is not None else None  # as said, no preamble
         if said_before in ENDS_AT_START:  # cancelled by the user, or given up by voice, before it began
             await self._end_at_start(ENDS_AT_START[said_before])

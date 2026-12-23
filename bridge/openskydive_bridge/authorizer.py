@@ -377,12 +377,16 @@ class Authorizer:
         pictures: bool = False,
         scrub: Callable[[str], str] | None = None,
         show: Shower | None = None,
+        acts_on_apps: bool = False,
         bar: bool = False,
     ):
         """``pictures``: the overlay that asks shows a question's picture, and allows nothing without it.
         ``scrub``: what every line sent goes through (by default the bridge's own, ``sent_scrub``).
         ``hands_only_taking_over``: your mouse and keyboard pause only a step that takes them over (Background mode)."""
         self.pictures = pictures
+        # The session's word that this run acts on the user's apps (Act mode): only then may the bridge open an app
+        # before the model's first call (open_first.py). A dry run or a guide does nothing to an app itself.
+        self.acts_on_apps = acts_on_apps
         self.scrub = scrub if scrub is not None else sent_scrub()
         self._run = run
         self._gate = gate
@@ -405,6 +409,9 @@ class Authorizer:
         self._missed = False  # a step used global input that the gate did not see
         self.outcome: TaskOutcome | None = None
         self.save: TextEditSave | None = None
+        # The user's own words for this task, as typed or said, without what the session puts around them: the
+        # agent's first look (first_look.py) names the app from them. Set by the session; "" when there are none.
+        self.asked_for = ""
         self._labels = ElementLabels()  # what the trees this run read show on each element
         self._drags: set[str] = set()  # names of drags begun through computer in a step that took over
         self._may_still_send = False  # a step that took over was cancelled: its input may still be going

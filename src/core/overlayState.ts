@@ -1,4 +1,4 @@
-import { isPreviewDataUrl, isScreenText, isTarget, type AgentEvent, type OverlayMode, type SteerState, type VoiceProvider, type VoiceState } from "./protocol";
+import { isPreviewDataUrl, isScreenText, isTarget, type AgentEvent, type OverlayMode, type SteerState, type VoiceEar, type VoiceProvider, type VoiceState } from "./protocol";
 import type { Settings } from "../settings/api";
 import { heardWords, inSentenceCase } from "./format";
 
@@ -57,9 +57,17 @@ export interface Turn {
 /** What the agent may see: every app, the one app Private mode shares, or nothing until one is picked. */
 export type Sharing = { kind: "all" } | { kind: "app"; app: string } | { kind: "unpicked" };
 
+/** Which pictures go to a cloud voice with each sentence: the task's window, and the screen while no task runs. */
+export interface VoicePictures {
+  task: boolean;
+  idle: boolean;
+}
+
+type VoiceSettings = Partial<Pick<Settings, "voiceApprovals" | "voicePictures">>;
+
 /** What the overlay starts with: the stored settings, or its own defaults in the browser preview, which has none. */
 export function preferencesIn(
-  settings: (Pick<Settings, "micOn" | "defaultView" | "privateMode" | "privateApp"> & Partial<Pick<Settings, "voiceApprovals">>) | null,
+  settings: (Pick<Settings, "micOn" | "defaultView" | "privateMode" | "privateApp"> & VoiceSettings) | null,
   /** Settings had the old "Work in the background" switch on: the overlay starts in Background mode, this once. */
   startInBackground = false,
 ): Preferences {
@@ -68,16 +76,17 @@ export function preferencesIn(
 }
 
 /** The overlay's part of the settings, which can change while it is open. */
-export type Chosen = Pick<OverlayState, "defaultView" | "sharing"> & Partial<Pick<OverlayState, "voiceApprovals">>;
+export type Chosen = Pick<OverlayState, "defaultView" | "sharing"> & Partial<Pick<OverlayState, "voiceApprovals" | "voicePictures">>;
 
-export function chosenIn(settings: Pick<Settings, "defaultView" | "privateMode" | "privateApp"> & Partial<Pick<Settings, "voiceApprovals">>): Chosen {
-  const { defaultView, privateMode, privateApp } = settings;
+export function chosenIn(settings: Pick<Settings, "defaultView" | "privateMode" | "privateApp"> & VoiceSettings): Chosen {
+  const { defaultView, privateMode, privateApp, voicePictures = {} } = settings;
   const voiceApprovals = settings.voiceApprovals !== false; // on unless turned off (settings from before it: on)
-  if (!privateMode) return { defaultView, sharing: { kind: "all" }, voiceApprovals };
+  if (!privateMode) return { defaultView, sharing: { kind: "all" }, voiceApprovals, voicePictures };
   return {
     defaultView,
     sharing: privateApp === null || privateApp === "" ? { kind: "unpicked" } : { kind: "app", app: privateApp },
     voiceApprovals,
+    voicePictures,
   };
 }
 
@@ -155,6 +164,10 @@ export interface OverlayState {
   voiceApprovals: boolean;
   /** The speaker button: whether Cloud voice may be heard. */
   voiceSound: boolean;
+  /** The picture boxes ticked for each provider. */
+  voicePictures: Partial<Record<VoiceEar, VoicePictures>>;
+  /** Why the last choice about cloud voice could not be saved; "" when it was. */
+  voiceUnsaved: string;
   /** The task whose events are accepted. `null` means none is live. */
   task: string | null;
   /** What the person asked for. */
@@ -255,6 +268,12 @@ export interface LiveVoice {
 
 export const LIVE_VOICE_OFF: LiveVoice = { listening: false, on: false, connected: false, spentUsd: 0, note: "" };
 
+/** What the person chose about cloud voice, which outlives a session. */
+type VoiceChoice =
+  | { type: "ui/toggleVoiceSound" }
+  | { type: "ui/keepPictures"; provider: VoiceEar; pictures: VoicePictures }
+  | { type: "ui/voiceUnsaved"; reason: string };
+
 export type UiAction =
   | { type: "ui/open" }
   | { type: "ui/close" }
@@ -264,7 +283,7 @@ export type UiAction =
   | { type: "ui/stop" }
   | { type: "ui/dismiss" }
   | { type: "ui/toggleMic" }
-  | { type: "ui/toggleVoiceSound" }
+  | VoiceChoice
   | { type: "ui/openingVoice"; provider: VoiceProvider | null }
   /** The voice that started with the bar was given up: it did not connect. */
   | { type: "ui/voiceNotConnected" }
@@ -296,7 +315,7 @@ const RUNNING: readonly Phase[] = ["thinking", "working", "guiding", "paused", "
 
 export const isRunning = (phase: Phase): boolean => RUNNING.includes(phase);
 
-export type Preferences = Partial<Pick<OverlayState, "micOn" | "mode" | "defaultView" | "sharing" | "voiceApprovals" | "voiceSound">>;
+export type Preferences = Partial<Pick<OverlayState, "micOn" | "mode" | "defaultView" | "sharing" | "voiceApprovals" | "voiceSound" | "voicePictures">>;
 
 export function initialState(preferences: Preferences = {}): OverlayState {
   const defaultView = preferences.defaultView ?? "pill";
@@ -306,6 +325,8 @@ export function initialState(preferences: Preferences = {}): OverlayState {
     micOn: true,
     voiceApprovals: true,
     voiceSound: true,
+    voicePictures: {},
+    voiceUnsaved: "",
     task: null,
     request: "",
     followUp: false,
@@ -356,6 +377,7 @@ const toIdle = (state: OverlayState): OverlayState => ({
     sharing: state.sharing,
     voiceApprovals: state.voiceApprovals,
     voiceSound: state.voiceSound,
+    voicePictures: state.voicePictures,
   }),
   micTaken: state.micTaken,
   liveVoice: { ...state.liveVoice, listening: false },
@@ -577,6 +599,17 @@ function settled(state: OverlayState): OverlayState {
 const openingVoice = (state: OverlayState, opening: VoiceProvider | null): OverlayState =>
   ({ ...state, liveVoice: opening ? { ...LIVE_VOICE_OFF, opening } : LIVE_VOICE_OFF, voiceNext: null });
 
+function reduceVoiceChoice(state: OverlayState, action: VoiceChoice): OverlayState {
+  switch (action.type) {
+    case "ui/toggleVoiceSound":
+      return { ...state, voiceSound: !state.voiceSound };
+    case "ui/keepPictures":
+      return { ...state, voicePictures: { ...state.voicePictures, [action.provider]: action.pictures } };
+    case "ui/voiceUnsaved":
+      return { ...state, voiceUnsaved: action.reason };
+  }
+}
+
 function reduceUi(state: OverlayState, action: UiAction): OverlayState {
   switch (action.type) {
     case "ui/open":
@@ -606,8 +639,6 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
     case "ui/toggleMic":
       // Turned on where a request is taken, the click is also the wish to talk.
       return { ...state, micOn: !state.micOn, micTaken: false, invited: takesRequest(state.phase) && state.view === "panel" };
-    case "ui/toggleVoiceSound":
-      return { ...state, voiceSound: !state.voiceSound };
     case "ui/openingVoice":
       return openingVoice(state, action.provider);
     case "ui/voiceNotConnected":
@@ -634,6 +665,8 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
       return isRunning(state.phase) && state.startedAt !== null
         ? { ...state, elapsedMs: Math.max(0, action.at - state.startedAt) }
         : state;
+    default:
+      return reduceVoiceChoice(state, action);
   }
 }
 
@@ -830,7 +863,7 @@ function closeStaleConfirm(before: ConfirmRequest | null, state: OverlayState): 
 // What the app says when the agent goes away with voice on: VOICE_LOST in src-tauri/src/agent.rs, word for word.
 const VOICE_LOST = "Voice stopped with the agent. Turn Cloud voice on again.";
 /** What the bar says when the voice that started with it did not connect. */
-const VOICE_NOT_CONNECTED = "Gemini voice could not connect, so it is off.";
+const VOICE_NOT_CONNECTED = "Cloud voice could not connect, so it is off.";
 
 /** The bridge started after voice was lost says "off" without a reason: the loss stays readable. */
 function voiceNote(before: LiveVoice, event: Extract<AgentEvent, { type: "live_voice" }>): string {

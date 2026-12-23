@@ -51,8 +51,8 @@ On Windows, in PowerShell: `scripts\setup-agent.ps1`, then `npm install` and `np
 ## Check your change
 
 `scripts/test.sh` runs every suite. Run `scripts/start.sh --demo` once before it, so that the environments it
-uses exist. Continuous integration runs the same suites, one job each, and all four must pass before a pull
-request can merge:
+uses exist. Continuous integration runs the same suites, one job each. `overlay`, `core`, `bridge` and `actionlint` must
+pass or be skipped before a pull request can merge:
 
 | CI job | What it runs | One file at a time |
 | --- | --- | --- |
@@ -63,7 +63,7 @@ request can merge:
 | `actionlint` | the workflow files in `.github/workflows` | CI only |
 
 `linux-remote-start` also exercises [takeover, typing interruption, payment consent and Esc Esc](qa/live/README.md#linux-safety-checks)
-in isolated Xvfb sessions. These checks use scripted replies and skip documentation-only pull requests.
+in isolated Xvfb sessions. These checks use scripted replies.
 
 `overlay-macos` also runs `qa/overlay-webkit/run.sh`: the bar's picture questions in Apple's WebKit, in a page
 that is never on screen (no model, no input). Run it yourself on a Mac when you change `src/ui/view.ts`.
@@ -71,7 +71,11 @@ that is never on screen (no model, no input). Run it yourself on a Mac when you 
 `driver-patches` also checks that the patches in `scripts/computer-use-patches` apply to the pinned computer-use
 commit, on Ubuntu and Windows (see that folder's README.md).
 
-CI does not run on draft pull requests. Mark yours ready for review when you want the checks. Until your first
+A pull request runs only the jobs that read a file it changes; a push to `main` runs all of them. The list is in
+`scripts/ci_jobs.py`. When a job starts to read another file or folder, add it there. A file the list does not name
+runs every job.
+
+CI does not run the suites on draft pull requests. Mark yours ready for review when you want the checks. Until your first
 pull request is merged, the checks on a pull request from a fork start after a maintainer approves the run.
 
 `scripts/test-live.sh` runs the real agent and model in Dry run. It needs `OPENROUTER_API_KEY`, the macOS

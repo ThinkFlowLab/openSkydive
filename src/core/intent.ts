@@ -1,5 +1,5 @@
-import type { AskPart, Chosen, Drawer } from "./overlayState";
-import type { OverlayMode, VoiceProvider } from "./protocol";
+import type { AskPart, Chosen, Drawer, VoicePictures } from "./overlayState";
+import type { OverlayMode, VoiceEar, VoiceProvider } from "./protocol";
 
 /** The Settings panes the overlay opens. */
 export type Pane = "models" | "privacy";
@@ -12,6 +12,8 @@ export type PanelIntent =
   | { type: "toggleDrawer"; drawer: Drawer }
   /** The speaker button: whether Cloud voice may be heard. */
   | { type: "toggleVoiceSound" }
+  /** The picture boxes for one provider, as the person just ticked them. */
+  | { type: "keepPictures"; provider: VoiceEar; pictures: VoicePictures }
   /** Puts a past request back in the box, to edit; it does not run. */
   | { type: "reuse"; text: string }
   /** Runs what a finished dry run planned, in Act mode. */

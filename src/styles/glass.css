@@ -58,7 +58,7 @@ body {
 /* Fixed widths: the window only ever changes height, so it never jumps sideways. */
 .pill {
   box-sizing: border-box;
-  width: 640px;
+  width: min(750px, var(--bar-max, 750px));
   border-radius: var(--radius);
   min-height: 48px;
   animation: drop 220ms ease-out;
@@ -175,7 +175,7 @@ body {
 }
 .btn.primary .key-hint { color: rgba(17, 24, 39, 0.62); border-color: rgba(17, 24, 39, 0.22); }
 .btn.icon:has(.key-hint), .panel-head .btn.icon:has(.key-hint) { width: auto; padding: 0 8px; }
-.segment .key-hint { font-size: 10px; margin-left: 5px; }
+.segment .key-hint { font-size: 10px; margin-left: 4px; padding: 0 4px; }
 
 /* the panel: input on top, then the conversation, the steps and the answer */
 /* Never taller than the screen has room for: a question's picture and its buttons must not fall outside the window. */
@@ -340,8 +340,8 @@ body {
 /* The question needs the room more than words typed meanwhile. */
 [data-phase="confirm"] .field { max-height: 64px; }
 
-/* Always one line: "Ctrl+1" is wider than "⌘1", so off a Mac the mode buttons sit closer (below), and a longer key of
-   the person's own is cut short in its cap. No button moves to a second line. */
+/* Always one line, spaced the same on every system: "Ctrl+1" just fits, and a longer key of the person's own is cut
+   short in its cap. No button moves to a second line. */
 .tools { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
 .tools-end { display: flex; align-items: center; gap: 8px; margin-left: auto; flex: none; }
 /* Wide enough for each of its words, so no button beside it moves when the mode changes. */
@@ -371,13 +371,11 @@ body {
   background: transparent;
   border: 0;
   height: 26px;
-  padding: 0 9px;
+  padding: 0 6px;
   border-radius: 11px;
   white-space: nowrap;
 }
 .segment .key-hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-[data-platform="windows"] .segment, [data-platform="linux"] .segment { padding: 0 6px; }
-[data-platform="windows"] .segment .key-hint, [data-platform="linux"] .segment .key-hint { margin-left: 4px; padding: 0 4px; }
 .segment:disabled:not([aria-pressed="true"]) { opacity: 0.45; }
 .segment[aria-pressed="true"] { background: rgba(255, 255, 255, 0.2); color: var(--text); }
 
@@ -657,3 +655,4 @@ body {
 .cloud-note[data-on="true"] { color: var(--meta); font-size: 12px; }
 .cloud-badge { flex: none; font-size: 12px; font-weight: 700; color: #fff; background: #c2410c; border-radius: 999px; padding: 2px 8px; }
 .cloud-badge[data-voice="hearing"] { background: #15803d; }
+.cloud-badge[data-voice="off"] { background: rgba(255, 255, 255, 0.14); font-weight: 500; }

@@ -11,11 +11,13 @@ import {
   type OverlayState,
   type Preferences,
   type Chosen,
+  type VoicePictures,
 } from "../core/overlayState";
-import { OVERLAY_UI, agentMode, isVoiceEar, type AgentCommand, type AgentEvent, type VoiceOffWhy, type VoiceProvider } from "../core/protocol";
+import { OVERLAY_UI, agentMode, isVoiceEar, type AgentCommand, type AgentEvent, type VoiceEar, type VoiceOffWhy, type VoiceProvider } from "../core/protocol";
 import type { AgentTransport } from "../transport/transport";
 import type { Intent, Pane, PanelIntent } from "../core/intent";
 import { routeShortcut } from "../core/shortcutRouter";
+import { reasonOf } from "./voiceChecklist";
 
 const TICK_MS = 1000;
 /** How long the bar shows how a task ended before it settles; a stopped task's notice then goes away. */
@@ -24,6 +26,12 @@ export const NOTICE_MS = 4000;
 export const VOICE_ALERT_MS = 4000;
 /** How long a voice that started with the bar may take to connect before dictation gets the microphone back. */
 export const VOICE_CONNECT_MS = 10_000;
+
+/** Saves cloud voice as the person leaves it. `on(null)`: turned off, so it does not start with the bar. */
+export interface VoiceKeeper {
+  on: (source: VoiceEar | null) => Promise<void>;
+  pictures: (source: VoiceEar, pictures: VoicePictures) => Promise<void>;
+}
 
 export interface ControllerDeps {
   transport: AgentTransport;
@@ -38,6 +46,7 @@ export interface ControllerDeps {
   saveVoiceSound?: (on: boolean) => void;
   /** The cloud voice that starts when the person opens the bar, or null for dictation. */
   voiceOnOpen?: () => Promise<VoiceProvider | null>;
+  keepVoice?: VoiceKeeper | undefined;
   preferences?: Preferences;
 }
 
@@ -116,7 +125,7 @@ export class Controller {
       case "toggleMic":
         return this.apply({ type: "ui/toggleMic" });
       case "toggleLiveVoice":
-        return this.toggleLiveVoice(intent);
+        return this.switchVoice(intent);
       case "cancelVoiceQueue":
         return this.deps.transport.send({ type: "voice_queue_cancel" });
       case "setMode":
@@ -148,6 +157,8 @@ export class Controller {
         return this.apply({ type: "ui/typed", text: intent.text });
       case "toggleVoiceSound":
         return this.toggleVoiceSound();
+      case "keepPictures":
+        return this.keepPictures(intent.provider, intent.pictures);
       case "toggleDrawer":
         return this.apply({ type: "ui/toggleDrawer", drawer: intent.drawer });
       case "reuse":
@@ -254,12 +265,36 @@ export class Controller {
     try {
       const provider = await voiceOnOpen();
       if (provider === null || !this.awaitsVoice()) return;
-      this.toggleLiveVoice({ type: "toggleLiveVoice", provider });
+      const { task: screen, idle: screenIdle } = this.picturesFor(provider);
+      this.toggleLiveVoice({ type: "toggleLiveVoice", provider, screen, screenIdle });
       this.barVoice = "connecting";
       this.limitConnecting();
     } catch (error) {
       console.error("openSkydive: could not tell whether cloud voice starts with the bar", error);
     }
+  }
+
+  private picturesFor(provider: VoiceProvider): VoicePictures {
+    return { task: false, idle: false, ...(isVoiceEar(provider) ? this.state.voicePictures[provider] : {}) };
+  }
+
+  /** The person's own switch, which is kept, but not for the GPT-Live preview; a voice that started with the bar changes nothing kept. */
+  private switchVoice(intent: Extract<Intent, { type: "toggleLiveVoice" }>): void {
+    const { on, opening: before = on ? this.state.liveVoice.provider : undefined } = this.state.liveVoice;
+    this.toggleLiveVoice(intent);
+    const { opening } = this.state.liveVoice;
+    if (isVoiceEar(before)) this.saved(this.deps.keepVoice?.on(null));
+    if (isVoiceEar(opening)) this.saved(this.deps.keepVoice?.on(opening));
+  }
+
+  private keepPictures(provider: VoiceEar, pictures: VoicePictures): void {
+    this.apply({ type: "ui/keepPictures", provider, pictures });
+    this.saved(this.deps.keepVoice?.pictures(provider, pictures));
+  }
+
+  private saved(done: Promise<void> | undefined): void {
+    const say = (reason: string): void => this.apply({ type: "ui/voiceUnsaved", reason });
+    done?.then(() => say(""), (error: unknown) => say(reasonOf(error)));
   }
 
   private closeVoice(why: VoiceOffWhy): void {

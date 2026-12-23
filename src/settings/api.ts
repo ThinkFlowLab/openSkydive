@@ -1,4 +1,4 @@
-import type { View } from "../core/overlayState";
+import type { OverlayState, View } from "../core/overlayState";
 import type { ModelRef } from "../core/modelRef";
 import type { Platform } from "../core/shortcuts";
 import type { VoiceSource } from "../ui/voiceChecklist";
@@ -35,6 +35,10 @@ export interface Settings {
   voiceApprovals: boolean;
   /** The voice the person picked, which may use its key; null until they pick one, and then their keys decide. */
   voiceSource: VoiceSource | null;
+  /** Where the person left cloud voice's switch; null until they click it. The core resets it with another voice. */
+  voiceOn: boolean | null;
+  /** The picture boxes ticked for each provider. The core forgets them in Private mode. */
+  voicePictures: OverlayState["voicePictures"];
   /** Sent with each request and with cloud voice turned on; local speech recognition listens for it. */
   language: Language;
   /** Windows only. Send input directly to supported app controls. */

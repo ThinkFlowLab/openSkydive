@@ -9,7 +9,7 @@ from openskydive_bridge.live_port import LiveEvent
 from openskydive_bridge.live_voice import SAY_AGAIN
 
 from .jiuwen_stand_ins import Connection, ScriptedModel, text_reply, tool_reply
-from .test_jiuwen_agent import _allow, _messages, _until
+from .test_jiuwen_agent import _allow, _may_look, _messages, _until
 from .test_live_voice import App, Steerable, call, ear
 from .test_local_words import FakeSpotter
 
@@ -941,3 +941,88 @@ async def test_a_change_typed_while_voice_hands_the_sentence_over_is_not_taken_f
     said.cancel()
     await asyncio.gather(said, return_exceptions=True)
     await session.close()
+
+
+# ---- what the bridge reads for the model, in a task that started early ---------------------------
+# A sentence may be meant for somebody else: until it has ended as a request, no request to the model carries the other
+# apps that run, or a window the bridge read for it (the first look, open first). The model may still read an app
+# itself, and the opening's read of the window in front stays on this computer as opening.py says.
+OTHERS = "'Notes' 1 window(s)\n'Secret Mail' 1 window(s)\n'Calculator' 1 window(s)"
+NOTES_TREE = "Window 0: \"Notes\".\nTree: full\n\t4 text SECRET-NOTE"
+
+
+def _bridge_reads(name, inputs):
+    code = inputs["code"]
+    return OTHERS if "list_apps" in code else NOTES_TREE if '"Notes"' in code else "Tree: full"
+
+
+def _early_allow(words):
+    async def allow(title, code):
+        return None
+
+    allow.may_look, allow.asked_for, allow.acts_on_apps = _may_look, words, True
+    return allow
+
+
+@pytest.mark.parametrize("front", [None, "Notes"])
+async def test_before_the_sentence_ends_no_request_carries_the_other_apps_or_a_window_the_bridge_read(
+        needs_computer_use, front):
+    from openskydive_bridge.preamble import with_preamble
+
+    connection = Connection(_bridge_reads)
+    agent, model = agent_with([tool_reply(LISTEN), text_reply("Done.")], connection)
+    words = "In Notes, add"
+    agent.expect_more(words)
+    if front is not None:
+        agent.look_first(front)  # #335's own read of the window in front: its text is held until the end
+    run = asyncio.create_task(agent.run(with_preamble("act", STARTED + words, words), "e9", lambda kind, data: None,
+                                        _early_allow(words)))
+    try:
+        await _until(lambda: len(model.requests) >= 1)
+        await asyncio.sleep(0.2)
+        before = str(model.requests)
+        assert "Secret Mail" not in before and "SECRET-NOTE" not in before
+        assert ends(agent, "In Notes, add a line.")
+        assert await asyncio.wait_for(run, 5) == "Done."
+    finally:
+        run.cancel()
+        await agent.close()
+        model.close()
+    assert "Secret Mail" not in str(model.requests)  # the running apps are not given to a task that started early
+
+
+async def test_a_sentence_that_was_no_request_never_sends_the_other_apps_or_a_window(needs_computer_use):
+    from openskydive_bridge.preamble import with_preamble
+
+    connection = Connection(_bridge_reads)
+    agent, model = agent_with([tool_reply(LISTEN), text_reply("Done.")], connection)
+    words = "In Notes, the meeting"
+    agent.expect_more(words)
+    run = asyncio.create_task(agent.run(with_preamble("act", STARTED + words, words), "e10", lambda kind, data: None,
+                                        _early_allow(words)))
+    try:
+        await _until(lambda: len(model.requests) >= 1)
+        await asyncio.sleep(0.2)
+    finally:
+        run.cancel()  # the sentence was meant for somebody else: voice ends the task
+        await agent.close()
+        model.close()
+    sent = str(model.requests)
+    assert "Secret Mail" not in sent and "SECRET-NOTE" not in sent
+
+
+async def test_a_task_that_starts_whole_still_gets_the_apps_and_the_first_look(needs_computer_use):
+    from openskydive_bridge.preamble import with_preamble
+
+    connection = Connection(_bridge_reads)
+    agent, model = agent_with([text_reply("Done.")], connection)
+    words = "In Notes, add a line."
+    agent.expect_more(None)  # a typed task, or a sentence that started nothing early
+    try:
+        assert await agent.run(with_preamble("act", words, words), "e11", lambda kind, data: None,
+                               _early_allow(words)) == "Done."
+    finally:
+        await agent.close()
+        model.close()
+    sent = str(model.requests)
+    assert "Secret Mail" in sent and "SECRET-NOTE" in sent

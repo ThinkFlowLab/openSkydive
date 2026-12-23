@@ -57,7 +57,7 @@ impl TaskModel {
 
 /// How the person talks: dictation, or cloud voice through one provider. Picking a provider is also the consent to
 /// use its key for voice. Gemini then starts with the bar (`voice_setup::on_open`); the others wait for their switch.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum VoiceSource {
     Dictation,
@@ -65,6 +65,13 @@ pub enum VoiceSource {
     OpenAi,
     OpenRouter,
     Qwen,
+}
+
+/// The pictures a cloud voice gets with each sentence: the task's window, and the screen while no task runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VoicePictures {
+    pub task: bool,
+    pub idle: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -92,6 +99,11 @@ pub struct Settings {
     /// The voice the person picked; none until they do, and then their keys decide (`voice_setup::in_use`).
     #[serde(deserialize_with = "picked_voice")]
     pub voice_source: Option<VoiceSource>,
+    /// Where the person left cloud voice's switch, for the voice in use; none until they click it.
+    pub voice_on: Option<bool>,
+    /// The picture boxes the person ticked, for each provider.
+    #[serde(deserialize_with = "known_or_default")]
+    pub voice_pictures: BTreeMap<VoiceSource, VoicePictures>,
     /// "My language": the language the person speaks and writes in. Automatic (the default) lets each model guess.
     #[serde(deserialize_with = "language_or_auto")]
     pub language: Language,
@@ -173,6 +185,8 @@ impl Default for Settings {
             pause_on_input: true,
             voice_approvals: true,
             voice_source: None,
+            voice_on: None,
+            voice_pictures: BTreeMap::new(),
             language: Language::Auto,
             background_input: false,
             private_mode: false,
@@ -206,6 +220,44 @@ impl Settings {
     /// The brain that decides the next task: the one chosen here, and none in Private mode.
     pub fn brain(&self) -> Option<Brain> {
         self.task_model.brain().filter(|_| !self.private_mode)
+    }
+
+    /// These settings as a window saves them, without what windows never change: it may have read them before setup was
+    /// shown, or before Private mode forgot the voice choices.
+    pub fn from_window(self, before: &Settings) -> Self {
+        Self {
+            setup_seen: self.setup_seen || before.setup_seen,
+            voice_on: before.voice_on,
+            voice_pictures: before.voice_pictures.clone(),
+            ..self
+        }
+    }
+
+    /// These settings without the voice choices that end with a change from `before`: Private mode forgets the pictures
+    /// and a switch left on, and the switch was for the voice picked then.
+    pub fn with_voice_consent_since(mut self, before: &Settings) -> Self {
+        if self.private_mode {
+            self.voice_pictures.clear();
+            self.voice_on = self.voice_on.filter(|on| !on);
+        }
+        if self.cloud_voice() != before.cloud_voice() {
+            self.voice_on = None;
+        }
+        self
+    }
+
+    /// The voice the switch is for: with none picked, only Gemini can be in use.
+    fn cloud_voice(&self) -> VoiceSource {
+        self.voice_source.unwrap_or(VoiceSource::Gemini)
+    }
+
+    /// Cloud voice as the person left its switch: on with `source`, or off. A voice that is not the saved one is
+    /// refused: another one would start with the bar.
+    pub fn with_voice_on(self, source: Option<VoiceSource>) -> Result<Self, String> {
+        if source.is_some_and(|on| on != self.cloud_voice()) {
+            return Err("another voice is saved. Pick this one again under Voice.".into());
+        }
+        Ok(Settings { voice_on: Some(source.is_some()), ..self })
     }
 
     /// What changes on screen when going to `after`. Only what changed is touched.
@@ -533,6 +585,72 @@ mod tests {
         assert_eq!(serde_json::to_value(&off).unwrap()["voiceApprovals"], false);
     }
 
+    fn talking_to_qwen() -> Settings {
+        Settings {
+            voice_source: Some(VoiceSource::Qwen),
+            voice_on: Some(true),
+            voice_pictures: BTreeMap::from([(VoiceSource::Qwen, VoicePictures { task: true, idle: false })]),
+            ..Settings::default()
+        }
+    }
+
+    #[test]
+    fn cloud_voice_as_it_was_left_is_loaded_back_and_an_older_file_has_no_choice() {
+        let (_dir, store) = store();
+        store.save(&talking_to_qwen()).unwrap();
+        assert_eq!(store.load(), talking_to_qwen());
+        let json = serde_json::to_value(talking_to_qwen()).unwrap();
+        assert_eq!(json["voiceOn"], true);
+        assert_eq!(json["voicePictures"], serde_json::json!({"qwen": {"task": true, "idle": false}}));
+        fs::write(&store.path, r#"{"voiceSource":"qwen","keepHistory":false}"#).unwrap();
+        let older = store.load();
+        assert_eq!((older.voice_source, older.voice_on, older.keep_history), (Some(VoiceSource::Qwen), None, false));
+        assert!(older.voice_pictures.is_empty());
+        fs::write(&store.path, r#"{"privateMode":true,"voicePictures":{"later":{"task":true,"idle":true}}}"#).unwrap();
+        assert!(store.load().private_mode && store.load().voice_pictures.is_empty());
+    }
+
+    #[test]
+    fn private_mode_and_another_voice_end_the_choices_for_cloud_voice() {
+        let before = talking_to_qwen();
+        assert_eq!(before.clone().with_voice_consent_since(&before), before);
+        let private = Settings { private_mode: true, ..before.clone() }.with_voice_consent_since(&before);
+        assert!(private.voice_on.is_none() && private.voice_pictures.is_empty());
+        let off = Settings { private_mode: true, voice_on: Some(false), ..before.clone() };
+        assert_eq!(off.with_voice_consent_since(&before).voice_on, Some(false), "turned off stays off");
+        let other = Settings { voice_source: Some(VoiceSource::Gemini), ..before.clone() }.with_voice_consent_since(&before);
+        assert_eq!((other.voice_on, other.voice_pictures), (None, before.voice_pictures));
+    }
+
+    #[test]
+    fn the_switch_is_kept_for_the_voice_in_use_only() {
+        let unset = Settings { voice_on: None, ..talking_to_qwen() };
+        let on = |settings: Settings, source| settings.with_voice_on(source).map(|kept| kept.voice_on);
+        assert_eq!(on(unset.clone(), Some(VoiceSource::Qwen)), Ok(Some(true)));
+        assert!(on(unset, Some(VoiceSource::Gemini)).is_err());
+        assert_eq!(on(talking_to_qwen(), None), Ok(Some(false)));
+        assert_eq!(on(Settings::default(), Some(VoiceSource::Gemini)), Ok(Some(true)));
+        assert!(on(Settings::default(), Some(VoiceSource::OpenAi)).is_err());
+    }
+
+    #[test]
+    fn picking_gemini_where_it_is_the_voice_already_keeps_it_turned_off() {
+        let off = Settings { voice_on: Some(false), ..Settings::default() };
+        let picked = Settings { voice_source: Some(VoiceSource::Gemini), ..off.clone() };
+        assert_eq!(picked.with_voice_consent_since(&off).voice_on, Some(false));
+    }
+
+    #[test]
+    fn a_window_that_read_the_settings_earlier_brings_back_no_voice_choice_private_mode_forgot() {
+        let stale = talking_to_qwen();
+        let private = Settings { private_mode: true, ..stale.clone() }.from_window(&stale).with_voice_consent_since(&stale);
+        let saved = Settings { keep_history: false, ..stale }.from_window(&private).with_voice_consent_since(&private);
+        assert!(!saved.private_mode && !saved.keep_history);
+        assert_eq!((saved.voice_on, saved.voice_pictures.len()), (None, 0));
+        let seen = Settings { setup_seen: true, ..Settings::default() };
+        assert!(Settings::default().from_window(&seen).setup_seen && seen.clone().from_window(&Settings::default()).setup_seen);
+    }
+
     #[test]
     fn my_language_is_automatic_by_default_in_files_from_before_it_and_from_a_newer_version() {
         assert_eq!(Settings::default().language, Language::Auto);
@@ -619,6 +737,15 @@ mod tests {
         };
         assert!(unpicked.restarts_bridge(&picked));
         let unread = [
+            // Read when the person opens the bar.
+            Settings {
+                voice_on: Some(true),
+                ..before.clone()
+            },
+            Settings {
+                voice_pictures: talking_to_qwen().voice_pictures,
+                ..before.clone()
+            },
             Settings {
                 show_mascot: false,
                 ..before.clone()

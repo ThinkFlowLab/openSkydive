@@ -20,7 +20,7 @@ pytest.importorskip("httpx2")
 import httpx2  # noqa: E402
 import openai  # noqa: E402
 from openjiuwen.core.common.exception.errors import FrameworkError  # noqa: E402
-from openjiuwen.core.foundation.llm import (AssistantMessage, AssistantMessageChunk, BaseMessage, Model,  # noqa: E402
+from openjiuwen.core.foundation.llm import (AssistantMessage, AssistantMessageChunk, BaseMessage, Model, ToolCall,  # noqa: E402
                                            ToolMessage, UserMessage)
 
 from openskydive_bridge import gemini_client  # noqa: E402
@@ -186,3 +186,16 @@ async def test_google_answers_after_a_tool_call() -> None:
     for stream in (False, True):
         answer = await _after_tool_calls(model, stream, calls=1)
         assert answer.content or answer.tool_calls
+
+
+async def test_a_call_google_never_made_goes_with_googles_placeholder_signature() -> None:
+    """A call the bridge put in the history itself (first_look.py) has no signature of Google's; Google answers 400
+    for an unsigned call in the current turn and names this placeholder for such calls (thought-signatures FAQ)."""
+    fake = FakeGemini(signs=True, calls=1, checks=False)
+    model = _model(from_env(_google("gemini-3.1-flash-lite", "k")), fake)
+    given = ToolCall(id="look01234", type="function", name="list_apps", arguments="{}")
+    await _reply(model, [UserMessage(content=ASK), AssistantMessage(content="", tool_calls=[given]),
+                         ToolMessage(content="Notepad, Calculator", tool_call_id="look01234")], stream=False)
+    sent = fake.sent[0]["messages"][1]["tool_calls"]
+    assert [call.get("extra_content") for call in sent] == [{"google": {"thought_signature": gemini_client.PLACEHOLDER}}]
+    assert gemini_client.PLACEHOLDER == "skip_thought_signature_validator"
