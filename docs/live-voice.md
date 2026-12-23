@@ -499,7 +499,8 @@ desktop agent still uses its own model and sharing settings.
   choosing Private mode turns it off: the app's core tells a bridge that runs a task (`private_mode`), which turns
   voice off at once and refuses it until Private mode is left. The overlay's page can neither send `private_mode` nor turn
   voice on in Private mode. Its events never reach remote (MCP) clients. When the overlay closes (nothing of it on
-  screen), it asks voice off: voice never listens unseen. This is decided (2026-12-19), not a stopgap: while the
+  screen), it asks voice off: voice never listens unseen. If the bar's page is loaded again with no
+  task running, the app's core turns voice off and stops dictation. With a task running, voice stays on and the bar shows it. This is decided (2026-12-19), not a stopgap: while the
   overlay is closed there is no microphone and no cloud connection to see or forget about, and nothing is billed.
   To speak again, open the panel: a voice you left on starts by itself unless a task runs.
 - **Cost.** The cap is checked before each sentence and each second of it, against this hour's spend and twice the

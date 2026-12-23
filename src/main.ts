@@ -73,6 +73,8 @@ async function startBar(): Promise<void> {
   // "My language" in Settings, read again when Settings change: listening starts in the language picked then.
   let language = settings?.language;
   const locale = (): string => speechLocale(language, navigator.language);
+  // A page before this one may have left the app's own dictation listening, and nothing would show it.
+  if (tauri) await tauriShell.invoke("voice_stop");
   const speech = await speechSourceFor(platform, tauri ? tauriShell : null, locale);
   let voice: VoiceLink | null = null;
   const show = createView(

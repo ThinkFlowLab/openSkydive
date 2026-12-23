@@ -195,3 +195,28 @@ describe("Cloud voice that ends behind a finished task", () => {
     expect(ran()).toEqual(["export the sheet", "now email it"]);
   });
 });
+
+describe("a bar whose page is loaded again while a task runs", () => {
+  const live = (events: unknown[]) => ({ command: { task: "t1", text: "export the sheet", mode: "act" as const }, fromAgent: false, elapsedMs: 0, events });
+  const VOICE = [{ dir: "event", type: "live_voice", on: true, connected: true, spent_usd: 0, reason: "" }, { dir: "event", type: "voice_listening" }];
+
+  it("shows that Cloud voice still has the microphone, and dictation stays off", () => {
+    bar.pickUp(live(VOICE));
+    expect([bar.current.liveVoice.on, bar.current.liveVoice.listening, dictation.starts]).toEqual([true, true, 0]);
+  });
+
+  it("starts no dictation when that voice ends, nor when the task does", () => {
+    bar.pickUp(live(VOICE));
+    cloud(false, false, "limit");
+    deliver({ type: "done", task: "t1", summary: "Exported", steps: 1 });
+    expect(dictation.starts).toBe(0);
+  });
+
+  it("starts no dictation without a voice either, until the person opens the bar", () => {
+    bar.pickUp(live([]));
+    deliver({ type: "done", task: "t1", summary: "Exported", steps: 1 });
+    expect(dictation.starts).toBe(0);
+    bar.handle({ type: "open" });
+    expect(dictation.starts).toBe(1);
+  });
+});
