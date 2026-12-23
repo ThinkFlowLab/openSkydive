@@ -109,7 +109,7 @@ log = logging.getLogger(__name__)
 
 CAP_USD_PER_HOUR = 5.0
 # A reply that ends with no usage report is billed this much, so the cap still holds: several times what one reply
-# cost in the real runs (about $0.005; a 30 s sentence with a full context is about $0.012).
+# cost in the real runs (about $0.005; a 30 s sentence with a full context is about $0.012, and one of 120 s about $0.02 by its price).
 UNREPORTED_REPLY_USD = 0.05
 IDLE_CLOSE_S = 60.0
 REPLY_TIMEOUT_S = 8.0  # a held turn with no reply by then lets the hands go, and takes no more calls
@@ -1402,8 +1402,9 @@ class LiveVoice:
         return self._clock() - self._speech_started > (MAX_KEPT_HERE_S if soon else MAX_SPEECH_S)
 
     def _runs_freely(self) -> bool:
+        """Whether a task acts and nothing holds it. At a card on screen it waits, and a pause would void the answer."""
         h = self._hands
-        return h.running() and not (h.paused() or h.soft_held() or h.paused_by_hands() or h.paused_by_other())
+        return h.running() and not h.asking() and not (h.paused() or h.soft_held() or h.paused_by_hands() or h.paused_by_other())
 
     async def _end_in_speech(self, turn: _Turn) -> None:
         """The sentence ends here, in the middle of speech. What follows lacks its start: it stays on this machine, which
@@ -1421,7 +1422,7 @@ class LiveVoice:
         turn.why = TOO_LONG_ZH if _SYLLABLE.search(turn.partial) else TOO_LONG_EN
         turn.cut_since, self._last_cut = self._clock(), turn
         self._mark("live_too_long", turn=turn.n)
-        if self._hands.running():
+        if self._hands.running() and not self._hands.asking():
             self._hands.pause()  # first: reaching the cap below turns voice off, which lets go of the hold
         if not turn.local:  # the model has the start of it: with no end sent, only closing makes it forget that
             await self._close()
@@ -1557,12 +1558,15 @@ class LiveVoice:
         cut = self._last_cut
         return cut if cut is not None and cut.cut_in and turn.after is not None and turn.after[0] == cut.n else None
 
+    def _runs_on(self, turn: _Turn, cut: _Turn) -> bool:
+        return cut.broken_off and turn.began - cut.ended < self._detector.end_blocks * BLOCK_MS / 1000
+
     def _lacks_start(self, turn: _Turn, cut_in: bool) -> bool:
         cut = self._cut_before(turn)
         rest = cut is not None and turn.began - cut.cut_since <= CUT_CHAIN_S
         if not (cut_in or rest):
             return False
-        turn.runs_on = cut is not None and cut.broken_off
+        turn.runs_on = cut is not None and self._runs_on(turn, cut)
         turn.cut_since = cut.cut_since if rest else turn.began
         self._last_cut, turn.repeats = turn, cut.local_words if rest else ""
         return True
@@ -1763,8 +1767,7 @@ class LiveVoice:
         await self._finish_speech(turn)
 
     def _hold_again(self, turn: _Turn) -> None:
-        """Resume was pressed during it, or the task began: it has no hold of its own that could become a pause. At a
-        card on screen a sentence never holds the task."""
+        """Resume was pressed during it, or the task began: it has no hold of its own that could become a pause."""
         if turn.runs_on and self._runs_freely():
             self._hands.pause()
 
@@ -3462,7 +3465,8 @@ class LiveVoice:
     def _tell_lost(self, said: "_Turn", ended: "_Turn") -> str:
         said.loss_told = True
         if said.why:
-            note = said.why + ("任务已暂停。" if _SYLLABLE.search(said.why) else " The task is paused.")
+            paused = "任务已暂停。" if _SYLLABLE.search(said.why) else " The task is paused."
+            note = said.why + ("" if self._hands.asking() else paused)
             self._mark("live_kept_held", turn=ended.n, undelivered=True)
             self._alert(note)
             return note
