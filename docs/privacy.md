@@ -128,8 +128,8 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
 | --- | --- |
 | `settings.json` | Your choices in Settings, the mode you last picked, where you left the Cloud voice switch and the picture boxes ticked for each provider, the custom server's address and the name of the app Private mode shares, and whether setup was shown. No keys. |
 | `settings-unreadable.json` | Only after `settings.json` could not be read in full: a copy of that file, or of the one you put in its place by hand, with the same access rights. A later copy takes its place. openSkydive never reads or deletes it. |
-| `bar-spot.json` | Where you dragged the bar to. |
-| `mascot-spot.json` | Where you dragged the mascot to. |
+| `bar-spot.json` | Where you dragged the bar to, and the display scaling of that screen. |
+| `mascot-spot.json` | Where you dragged the mascot to, and the display scaling of that screen. |
 | `app-notes.json` | The notes you wrote for each app. |
 | `history.jsonl` | Your history, described below. |
 | `mcp.json` | The port and token for other agents, described below. |
