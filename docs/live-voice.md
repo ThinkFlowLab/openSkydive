@@ -281,7 +281,7 @@ answers without a gap can still confuse playback.
    heard as "继续"), the task stays paused too.
 8. **Turn it off** with **Turn off** beside the cloud voice line, or close the panel: Cloud voice never listens while the panel is closed.
    A voice you left on starts again when you open the panel, also after a restart of the app, with the picture boxes you
-   ticked for it. **Turn off** keeps it off until you turn it on or pick another voice. Private mode turns it off and
+   ticked for it. **Turn off** keeps it off until you turn it on or pick another voice. A question it asked you aloud ends when it goes off. Private mode turns it off and
    clears the boxes. Another agent's request never starts it.
 
 ### How it works

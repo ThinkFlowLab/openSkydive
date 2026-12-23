@@ -271,6 +271,11 @@ _WHY = ((NOT_CAUGHT, "not_caught"), (STEER_NOT_TAKEN, "not_taken"), (QUEUED, "qu
         (LOST_ZH, "other_task"), (LOST_EN, "other_task"))
 
 
+def which_one(words: str) -> str:
+    """The question to a request that does not say what it acts on, in its language."""
+    return CLARIFY_ZH if _SYLLABLE.search(words) else CLARIFY_EN
+
+
 def why_not(note: str, said: str = "") -> str:
     """The reason code of a note; a word not caught says which check it failed."""
     if note == NOT_CAUGHT:
@@ -991,6 +996,7 @@ class LiveVoice:
         which always says what turned voice off: the bridge itself, when it gives the user a reason."""
         self.on = False
         self._deferred.clear()  # a request waiting for the next sentence: nobody will say it now
+        self._vague = self._unchecked = None  # nor is what is said in a later session the answer to a question of this one
         self._hold_start = None
         if self._preview_spotting or (self._turn is not None and self._turn.spotting):
             self._spotter = None  # an unfinished decoder may still be processing the first block
@@ -1791,6 +1797,7 @@ class LiveVoice:
 
     async def _close(self) -> None:
         self._overlap.reset()
+        self._show_unsaid_question()
         backend, self._backend = self._backend, None
         if backend is not None:
             self._emit(Event("voice_cut"))
@@ -2080,8 +2087,7 @@ class LiveVoice:
             return
         if ear is not None and name == STEER and not self._hands.running() and not carried:
             name = START_TASK  # a change with no task running is a new request (the table)
-        question = ((CLARIFY_ZH if _SYLLABLE.search(heard) else CLARIFY_EN)
-                    if ear is not None and ear.get("needs_which") else None)
+        question = which_one(heard) if ear is not None and ear.get("needs_which") else None
         words, instruction = heard, CLARIFY
         if corrects is not None:  # it goes with the request whose number it corrects
             name, words, question = corrects[2], joined(corrects[3], heard), None
@@ -2245,10 +2251,20 @@ class LiveVoice:
 
     def _ask_which(self, turn: _Turn, heard: str, question: str) -> None:
         turn.asked = turn.keep_hold = True
-        turn.asking = self.sound
-        if not self.sound:
+        turn.asking = self._asks_aloud()
+        if not turn.asking:
             self._alert(question)
         self._vague = (turn.n, turn.task_epoch, heard)
+
+    def _asks_aloud(self) -> bool:
+        """Whether a question back is heard: the sound is on, and this voice can say something after a tool result."""
+        return self.sound and getattr(self._backend, "respond", None) is not None
+
+    def _show_unsaid_question(self) -> None:
+        """The connection went before "which one?" was said to its end. It stays open, so the bar asks it."""
+        turn = self._turn
+        if self._asks_aloud() and self._vague is not None and turn is not None and turn.n == self._vague[0]:
+            self._alert(which_one(self._vague[2]))
 
     def _drop_questions_before(self, turn: _Turn) -> None:
         """Only the sentence right after "which one?" answers it, and only the first with words a number read back."""
