@@ -1,6 +1,7 @@
 """A sentence with a holding word in it that is more than a hold: with nothing to hold it is a request like any other,
 and over a running task it pauses at once and the bar says why the task still waits."""
 import asyncio
+from dataclasses import replace
 
 import pytest
 
@@ -102,6 +103,39 @@ async def test_a_stop_while_an_amount_waits_for_a_yes_does_not_start_a_task():
     hears(app, "Stop the payment")
     await spoken(app)
     assert len(to_model(app)) == sent and app.of("voice_intent")[-1].fields["intent"] == "pause"
+    await app.session.close()
+
+
+async def test_a_stop_while_the_app_asks_which_one_is_no_answer_to_it():
+    app = app_hearing("Click it for me now")
+    await app.voice_on()
+    await spoken(app)
+    await replies(app, "Click it for me now", ear("request", "Click it for me now", needs_which=True))
+    sent = len(to_model(app))
+    hears(app, "Stop it")
+    await spoken(app)
+    assert len(to_model(app)) == sent and app.of("voice_intent")[-1].fields["intent"] == "pause"
+    assert not app.of("voice_request")
+    await app.session.close()
+
+
+@pytest.mark.parametrize("said, pictures", [("Stop the timer", 0), ("Open the timer", 1), (WAIT_EN, 1)])
+async def test_a_short_sentence_with_a_holding_word_takes_no_picture_of_the_screen_along(said, pictures):
+    app = app_hearing(said)
+    app.live.providers = {"qwen": app.live._factory}
+
+    async def picture():
+        return b"jpeg"
+
+    app.live._hands = replace(app.live._hands, picture=picture, may_show_idle=lambda: True)
+    await app.voice_on(voice_provider="qwen")
+    await app.live.speech_start()
+    await app.live.audio(b"\1" * 640)
+    await asyncio.sleep(0.01)  # the picture is taken as you speak
+    await app.live.speech_end()
+    await app.backend.says(LiveEvent("heard", text=said), ear("request", said), LiveEvent("turn_done"))
+    assert [s[0] for s in app.backend.sent].count("frame") == pictures
+    assert [e.fields["text"] for e in app.of("voice_request")] == [said]
     await app.session.close()
 
 

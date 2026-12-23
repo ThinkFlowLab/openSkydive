@@ -846,7 +846,8 @@ class LiveVoice:
 
     def _nothing_to_hold(self) -> bool:
         """Whether nothing runs, is on its way, waits or is still undecided, so that a pause would do nothing."""
-        if self._hands.running() or self._starting() or self._late_start() or self._request_waits():
+        asked = self._vague is not None and self._vague[1] == self._task_epoch  # "which one?" waits for its answer
+        if self._hands.running() or self._starting() or self._late_start() or self._request_waits() or asked:
             return False
         return all(said is None or self._handled(said) for said in (*self._pending, self._before))
 
@@ -1792,10 +1793,11 @@ class LiveVoice:
 
     async def _offer_picture(self, turn: _Turn) -> None:
         """Sends the sentence's picture once it is taken, while the model has this sentence's audio and it goes on:
-        never for a sentence kept on this machine (a short command), never after its end, at most once."""
+        never for a sentence kept on this machine (a short command) or a short one with a holding word, never after its end,
+        at most once."""
         task = turn.picture
         if (task is None or not task.done() or turn.framed or turn.local or turn.withheld or turn.spoken
-                or self._turn is not turn or self._backend is None):
+                or self._turn is not turn or self._backend is None or vd.hold(turn.local_words or turn.partial)):
             return
         turn.framed = True
         jpeg = None if task.cancelled() else task.result()
