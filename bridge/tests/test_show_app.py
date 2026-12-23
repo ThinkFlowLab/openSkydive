@@ -20,6 +20,14 @@ APPS = ("app=0 'Notes' (running) · 1 window 'Shopping'\n"
         "app=2 'Calculator'")
 
 
+@pytest.fixture
+def app_input_leaves_your_hands(monkeypatch):
+    """As on macOS and Windows, wherever the tests run: the driver acts on an app without the real mouse and keyboard."""
+    from openskydive_bridge import session
+
+    monkeypatch.setattr(session, "APP_INPUT_TAKES_OVER", False)
+
+
 class Shown:
     def __init__(self, answer=True):
         self.calls, self.answer = [], answer
@@ -443,6 +451,7 @@ async def test_background_mode_asks_first_as_act_does():
     await overlay.session.close()
 
 
+@pytest.mark.usefixtures("app_input_leaves_your_hands")
 async def test_background_mode_never_pauses_for_your_mouse_or_keyboard():
     """In Background you go on using the computer: your hands do not pause the task, before a step or while it thinks."""
     from .test_session import CLICK, READ, Hands, Overlay
@@ -456,6 +465,7 @@ async def test_background_mode_never_pauses_for_your_mouse_or_keyboard():
     assert overlay.of("paused") == [] and len(overlay.of("step")) == 2
 
 
+@pytest.mark.usefixtures("app_input_leaves_your_hands")
 async def test_act_mode_still_pauses_for_your_mouse_or_keyboard_after_a_background_task():
     from .test_session import CLICK, Hands, Overlay
 
@@ -528,6 +538,7 @@ async def test_in_background_mode_your_hands_pause_a_step_that_takes_over_while_
     await overlay.session.close()
 
 
+@pytest.mark.usefixtures("app_input_leaves_your_hands")
 async def test_in_background_mode_your_hands_do_not_pause_the_steps_after_a_takeover(monkeypatch):
     from openskydive_bridge import authorizer
 
@@ -600,6 +611,7 @@ async def test_with_a_real_hands_off_your_input_through_a_takeover_step_pauses_t
     await overlay.session.close()
 
 
+@pytest.mark.usefixtures("app_input_leaves_your_hands")
 async def test_with_a_real_hands_off_background_steps_long_after_a_takeover_do_not_pause(monkeypatch):
     from openskydive_bridge import authorizer
 

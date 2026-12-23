@@ -141,7 +141,7 @@ def desk(case: str, browser: str, front_app: Callable[[], int | None]) -> Iterat
         target = subprocess.Popen(browser_command(browser, scratch, page.url), env=env,
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         opened.append(target)
-        target_seen = wait_for(lambda: front_app() == target.pid, 15)
+        target_seen = wait_for(lambda: front_app() == target.pid, 60)  # a browser's first start on a machine is slow
         app, star = find_target(page)
         window = subprocess.Popen([sys.executable, str(HERE / "background_front.py"), FRONT_AT.get(case, FRONT_BESIDE)],
                                   stdout=subprocess.PIPE, text=True)
