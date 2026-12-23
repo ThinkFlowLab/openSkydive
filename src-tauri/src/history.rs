@@ -247,6 +247,21 @@ mod tests {
     }
 
     #[test]
+    fn a_private_follow_up_tried_again_stays_out_and_an_ordinary_one_is_written() {
+        let written = |private: bool, task: &str, retried: &str| {
+            let (_dir, history) = history();
+            history.begun(&command("start", "t1"), false, None);
+            history.begun(&command("follow_up", "t1"), private, None);
+            history.begun(&command("follow_up", task), false, Some(retried));
+            history.record(task, &entry(1, "x")).unwrap();
+            history.list(10).len() == 1
+        };
+        assert!(written(false, "t1", "t1"));
+        assert!(!written(true, "t1", "t1"), "also after Private mode is off");
+        assert!(!written(false, "t2", ""), "held back by Private mode, so never begun");
+    }
+
+    #[test]
     fn a_retry_of_a_task_the_core_does_not_know_stays_out() {
         assert!(!retry_is_written(&[("t1", false)], &[""]), "held back by Private mode, so never begun");
         let later: Vec<String> = (0..REMEMBERED).map(|n| format!("later{n}")).collect();
