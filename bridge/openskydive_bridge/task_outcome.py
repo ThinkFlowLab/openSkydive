@@ -48,14 +48,16 @@ _DIGIT_TITLE = re.compile(r'(?:点击|按下|click|press)\s*(?:数字键?|digit|
 _DISPLAY = re.compile(r'^[+~]?[ \t]*\d+ text ([-+×*0-9,.\u00a0\u202f]+)[ \t]*$', re.M)
 # Only remove separators from complete thousands groups. A comma can be a decimal mark.
 _GROUP = re.compile(r'(?<![\d.,\u00a0\u202f])\d{1,3}([,\u00a0\u202f])\d{3}(?:\1\d{3})*(?![\d.,\u00a0\u202f])')
-_CALC_TEXT = re.compile(r'^[+~]?[ \t]*\d+ text ([^\n]*\d[^\n]*?)[ \t]*$', re.M)
+_CALC_TEXT = re.compile(r'^[+~]?[ \t]*\d+ text ([^\n]*\d[^\n]*)$', re.M)
+_NUMBER = re.compile(r"\d+(?:\.\d+)?")
 _HAN = "[零〇一二两三四五六七八九十百千万]+"
 _THEN = r"(?:(?:再|然后|接着)\s*)*"
 _SIGN = r"(?:[-+−×*xX÷/]|[加减][上去掉]?|[乘除]以?)[\s(（]*[-−负]?"
 # Digits, or a Chinese numeral that is a number by itself: not the 一 in 一共 or 加一行.
 _FIGURE = (r"(?:\d+(?:[.,]\d+)*|当前(?:显示的)?(?:数字|数值|结果)"
            rf"|{_HAN}(?:点{_HAN})?(?=$|[^一-龥]|[加减乘除再的是得吧吗呢]|然后|接着|等于))")
-_LONGER = re.compile(rf"{_FIGURE}[\s)）]*{_SIGN}{_FIGURE}(?:[\s)）]*(?:[,，]\s*)?{_THEN}{_SIGN}{_FIGURE})+")
+# From the start of a number only, so that the work grows with the length of the request.
+_LONGER = re.compile(rf"(?<![\d零〇一二两三四五六七八九十百千万])(?<!\d[.,]){_FIGURE}[\s)）]*{_SIGN}{_FIGURE}(?:[\s)）]*(?:[,，]\s*)?{_THEN}{_SIGN}{_FIGURE})+")
 _OP = {"加": "+", "减": "-", "乘以": "×", "乘": "×", "*": "×"}
 
 
@@ -74,7 +76,7 @@ class _Longer(NamedTuple):
     """A calculation that goes on beside the one sum the check can read, as in 1+2+3 or 3+(37+48)."""
     digits: str
     others: frozenset[str]  # its numbers besides the two of the sum
-    in_one: bool  # written as one expression, so that another part of it can come first
+    starts_elsewhere: bool  # another part can come before the sum, as in 60/2+3 or 1+2×3
 
 
 def _arithmetic(words: str) -> str:
@@ -88,12 +90,16 @@ def _ungrouped(text: str) -> str:
 
 
 def _longer(request: str, calc: tuple[str, str, str] | None) -> _Longer | None:
+    if calc is None:
+        return None
     for match in _LONGER.finditer(request):
         expression = _arithmetic(match[0])
-        if calc in _CALC.findall(expression):
-            others = Counter(re.findall(r"\d+(?:\.\d+)?", _ungrouped(expression))) - Counter(calc)
-            in_one = re.search(r"[,，](?!\d)|再|然后|接着", expression) is None
-            return _Longer(expression, frozenset(others), in_one)
+        for found in _CALC.finditer(expression):
+            if found.groups() == calc:
+                before, after = expression[:found.start()].strip(" (（"), expression[found.end():]
+                times_next = calc[1] in "+-加减" and re.match(r"\s*[×*xX÷/乘除]", after) is not None
+                others = Counter(_NUMBER.findall(_ungrouped(expression))) - Counter(calc)
+                return _Longer(expression, frozenset(others), bool(before) or times_next)
     return None
 
 
@@ -263,7 +269,7 @@ class TaskOutcome:
         """Whether Calculator shows another finished calculation that can be the longer one."""
         if self.longer is None:
             return False
-        shown = [_ungrouped(line).replace("−", "-") for line in _CALC_TEXT.findall(part)][:-1]
+        shown = [_ungrouped(line).strip().replace("−", "-") for line in _CALC_TEXT.findall(part)][:-1]
         return self.expression not in shown and any(
             self._continues(line, answer) for line in shown if not re.fullmatch(r"-?[\d.,]+", line))
 
@@ -271,8 +277,11 @@ class TaskOutcome:
         for known in (self.expression, answer):
             rest, found = re.subn(rf"(?<![\d.]){re.escape(known)}(?![\d.])", " ", line, count=1)
             if found:
-                return not self.longer.others.isdisjoint(re.findall(r"\d+(?:\.\d+)?", rest))
-        return self.longer.in_one
+                return not self.longer.others.isdisjoint(_NUMBER.findall(rest))
+        # A later step shows a further number of the request and none of the sum's.
+        numbers = set(_NUMBER.findall(line))
+        later = bool(numbers & self.longer.others) and not (numbers - self.longer.others) & set(self.calc)
+        return self.longer.starts_elsewhere or later
 
     def calculation_hint(self) -> str:
         if (not self.calc or self.longer or not re.search(r"计算(?!器)|按等号|按下等号", self.request)

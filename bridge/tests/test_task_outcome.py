@@ -1,5 +1,6 @@
 """Replay observed accessibility states without using a desktop."""
 import asyncio
+import time
 
 import pytest
 
@@ -458,6 +459,10 @@ async def press_and_finish(request, keys, last, *, read_each_time):
     ("1加1加1", "1+1=+1=", "2+1", "3"),
     ("1+2-3", "1+2=-3=", "3−3", "0"),
     ("12加7再乘3再减 5", "(12+7)×3-5=", "(12+7)×3−5", "52"),
+    ("12加7再乘3再减 5", "12+7=×3=-5=", "57−5", "52"),
+    ("60/2+3，再加 4", "60÷2=+3=+4=", "33+4", "37"),
+    ("50-10/2", "10÷2=", "50-5", "45"),
+    ("50-10+5", "50-10=+5=", "40+5", "45"),
     ("三加四，再加五等于几", "3+4+5=", "3+4+5", "12"),
 ])
 async def test_a_sum_with_a_sign_and_a_figure_beside_it_can_go_on(command, keys, shown, result, read_each_time):
@@ -467,10 +472,25 @@ async def test_a_sum_with_a_sign_and_a_figure_beside_it_can_go_on(command, keys,
 @pytest.mark.parametrize("command,shown,result", [
     ("1+2+3", "1+2", "4"), ("1+2+3", "1+2+4", "7"), ("10-5-3", "5-5", "0"), ("37+48，再除以2", "37+46", "83"),
     ("37+48，再除以2", "85+48", "133"), ("37+48，再加 1 行备注", "37+48", "84"), ("37+48，再加 1 行备注", "37+46", "83"),
-    ("37+48，再加 1 行备注", "85+48", "133"),
+    ("37+48，再加 1 行备注", "85+48", "133"), ("37+48 加 1 行备注", "37+46", "83"), ("37+48 加 1 行备注", "33+48", "81"),
+    ("37+48-2026年", "37+46", "83"), ("37+48-2026年", "33+48", "81"), ("1+2+3", "5+6", "11"), ("37加48加5", "37+46+5", "88"),
+    ("37加48加5", "33+48+5", "86"), ("(12+3)*4", "11+6", "17"), ("1+2+3", "5+1", "6"),
 ])
 async def test_a_wrong_display_of_a_longer_calculation_fails(command, shown, result):
     assert (await press_and_finish(command, "", (shown, result), read_each_time=False))[0] == "failed"
+
+
+@pytest.mark.parametrize("pasted", ["12,34,56,", "一二三", "1.2", "3 ", "1+", "再", "1,234,", "4)", "点一", "5加"])
+def test_a_long_pasted_text_does_not_hold_up_pause_and_stop(pasted):
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    text = (pasted * 50_000)[:50_000]
+    started = time.process_time()
+    for request in (text, "用计算器计算 " + text, "用计算器计算 1+2。" + text):
+        TaskOutcome(request)
+    check = TaskOutcome("用计算器计算 1+2+3")
+    check.saw(calculator(text + "x", "1" + " " * 50_000 + "x", "6"))
+    assert time.process_time() - started < 4  # a pattern that is quadratic in the length needs 16 s for one
 
 
 def test_a_line_above_the_longer_calculation_does_not_hide_it():
