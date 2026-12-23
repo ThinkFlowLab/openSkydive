@@ -1,10 +1,12 @@
 import { historyMeta, inSentenceCase } from "../core/format";
-import { DEMO_MODEL, formatModelRef, isDemoModel } from "../core/modelRef";
+import { DEMO_MODEL, formatModelRef, isDemoModel, type ModelRef } from "../core/modelRef";
 import { ACTIONS, findClashes, isGlobal, keysLabel, keysOf, recordedKeys, usedBy, type Action, type Bindings, type Platform, type PressedKeys } from "../core/shortcuts";
 import { el } from "../ui/dom";
 import { VOICE_UNAVAILABLE } from "../ui/voice";
 import type { View } from "../core/overlayState";
 import type { Appearance, HistoryItem, Language, Settings, SettingsApi, UpdateStatus } from "./api";
+import { Drafts } from "./drafts";
+import { taskModelInUse, tasksInUse } from "./inUse";
 import { createModelPicker, whileLocked } from "./modelPicker";
 import { notesPane } from "./notesPane";
 import { StoredSettings, type Change, type Draw } from "./storedSettings";
@@ -27,6 +29,7 @@ const PANES = [
 ] as const;
 
 type Pane = (typeof PANES)[number][0];
+const LABELS = Object.fromEntries(PANES) as Record<Pane, string>;
 
 const ACTION_LABELS: Record<Action, string> = {
   toggle: "Open or close",
@@ -126,6 +129,7 @@ class Refusals {
     } finally {
       this.loading -= 1;
     }
+    if (this.loading > 0) return;
     for (const [reason, control] of this.late.splice(0)) this.say(reason, control);
   }
 
@@ -147,6 +151,36 @@ function segments<K extends "appearance" | "defaultView">(name: K, label: string
     el("div", { class: "segments", role: "radiogroup", "aria-label": label, "aria-describedby": `${name}-hint` }, buttons),
     el("span", { class: "hint", id: `${name}-hint` }, [hint]),
   ]);
+}
+
+/** What saving a model did: nothing for the next task while a realtime model runs the tasks. Empty once another model was saved elsewhere. */
+function savedLine(model: ModelRef, now: Settings): string {
+  const name = formatModelRef(model);
+  if (name !== formatModelRef(now.model)) return "";
+  if (taskModelInUse(now) === "configured") return `Saved ${name}. It applies from the next task.`;
+  return `Saved ${name}. It is not in use yet. ${tasksInUse(now)} To use the saved model, pick “${configuredName(model)}” above.`;
+}
+
+interface SavedNote {
+  node: HTMLElement;
+  say: (model: ModelRef, now: Settings) => void;
+  clear: () => void;
+}
+
+/** What the last save of the model form did, kept true while the page is open: the person may pick what runs the tasks after it. */
+function savedNote(follow: Saving["follow"]): SavedNote {
+  const node = el("p", { class: "ok", role: "status" });
+  let lineFor = (_now: Settings): string => "";
+  const clear = (): void => {
+    lineFor = () => "";
+    node.textContent = "";
+  };
+  const say = (model: ModelRef, now: Settings): void => {
+    lineFor = (then) => savedLine(model, then);
+    node.textContent = lineFor(now);
+  };
+  follow((now) => (node.textContent = lineFor(now)));
+  return { node, say, clear };
 }
 
 /** What the last check says: that this is the latest version, that there is a newer one, or why it is not known. */
@@ -266,7 +300,7 @@ interface PrivateModeDeps extends Saving {
 /** The Private mode switch and, while it is on, the app it shares. */
 function privateModeRows({ follow, save, running }: PrivateModeDeps): HTMLElement[] {
   const input = el("input", { type: "checkbox" });
-  const row = field("Private mode", input, "The agent sees and acts in only the app you pick. Nothing is written to History.");
+  const row = field("Private mode", input, "The agent sees and acts in only the app you pick. Nothing is written to History. Turning this on, or picking another app, ends a task that runs.");
   const shared = el("div", { "data-part": "shared-app" });
   let drawShared: Draw = () => {};
   input.addEventListener("change", () => {
@@ -327,6 +361,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
   let refreshModes = async (): Promise<void> => {};
 
   const refusals = new Refusals(body);
+  const drafts = new Drafts<Pane>(body);
   const save = async (change: Change, control: HTMLElement): Promise<boolean> => {
     refusals.clear();
     try {
@@ -424,6 +459,8 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       const demo = el("button", { type: "button", class: "btn" }, ["Use Demo"]);
       const modes: TaskModes = await createTaskModes({
         api,
+        dictates: voice,
+        keyStored: () => refreshModes(),
         settings: () => stored.now,
         pick: (taskModel) => save(() => ({ taskModel }), modes.node),
       });
@@ -435,7 +472,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         demoOn.hidden = !isDemoModel(model);
         demo.disabled = isDemoModel(model);
       });
-      const saved = el("p", { class: "ok", role: "status" });
+      const saved = savedNote(follow);
       const picker = createModelPicker(
         {
           keyStatus: (provider) => api.keyStatus(provider),
@@ -453,21 +490,26 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           saveLabel: "Save",
           actions: [demo],
           saved: ({ model }) => {
-            saved.textContent = `Saved ${formatModelRef(model)}. It applies from the next task.`;
+            saved.say(model, stored.now);
+            drafts.forget("models", picker, () => void render());
           },
           refused: (reason) => refusals.sayForForm(reason, picker),
         },
       );
-      picker.addEventListener("input", () => (saved.textContent = ""));
+      picker.dataset["draft"] = "model";
+      picker.addEventListener("input", saved.clear);
       demo.addEventListener("click", async () => {
-        if (await whileLocked(demo, () => save(() => ({ model: DEMO_MODEL }), picker))) await show("models");
+        if (!(await whileLocked(demo, () => save(() => ({ model: DEMO_MODEL }), picker)))) return;
+        picker.reset();
+        drafts.forget("models", picker, () => {});
+        await show("models");
       });
       into.append(
         modes.node,
         heading,
         demoOn,
         picker,
-        saved,
+        saved.node,
         el("p", { class: "hint" }, [
           "Demo plays a scripted task so you can see openSkydive work with no key. No model runs, nothing is sent over the network, and nothing is clicked or typed.",
         ]),
@@ -629,14 +671,15 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         return item;
       }),
     );
-    const label = PANES.find(([id]) => id === pane)?.[1] ?? "";
+    const drawn = pane;
     const content = el("div", { class: "pane-body" });
     const shown = stored.startPage();
     await refusals.whileLoading(async () => {
-      await panes[pane](content);
-      body.replaceChildren(el("h1", {}, [label]), content);
+      await panes[drawn](content);
+      if (drawn !== pane) return; // another page was asked for meanwhile
+      drafts.show(drawn, [el("h1", {}, [LABELS[drawn]]), content]);
+      shown();
     });
-    shown();
   };
 
   const show = async (next: string): Promise<void> => {

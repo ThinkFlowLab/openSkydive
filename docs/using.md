@@ -41,7 +41,8 @@ notes change no confirmation. *Never send notes* keeps them stored and sends non
 
 openSkydive judges whether a step is risky only from the words the agent uses to describe it. This catches most
 risky steps and misses some. For a hard guarantee, turn on Settings → Privacy and safety → *Ask before every
-click or keystroke*. With it on, every step that changes anything waits for you.
+click or keystroke*. With it on, every step that changes anything waits for you. On macOS, a save, submit or send that an edit
+request does not name asks as well, also with *Ask before sending, deleting or paying* off.
 
 For your first try, open an app with nothing sensitive in it. Before you allow a step that sends, pays or deletes, check
 the target and the content yourself.

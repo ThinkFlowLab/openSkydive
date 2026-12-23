@@ -648,10 +648,12 @@ const NOT_LISTENING_WHY = "Voice is not listening while this task runs. Expand t
 /** What voice could not pass on, first on the open panel's line; the pill has it as its title. */
 const lostWords = (state: OverlayState): string => state.voiceAlert && `${alertText(state.voiceAlert)}. `;
 
+const openingLine = (provider: NonNullable<LiveVoice["opening"]>, waits: string): string => `Starting cloud voice with ${makerOf(provider)}. ${waits}`.trimEnd();
+
 /** The active destination and the provider's cost or budget reservation. */
 export function cloudLine(state: OverlayState): string {
   const { liveVoice } = state;
-  if (liveVoice.opening) return `Starting cloud voice with ${makerOf(liveVoice.opening)}.`;
+  if (liveVoice.opening) return openingLine(liveVoice.opening, liveVoice.note);
   if (!liveVoice.on) return liveVoice.note;
   if (liveVoice.provider === "gpt-live") {
     const status = state.sharing.kind !== "all" ? "Turning off cloud voice for Private mode."
@@ -990,7 +992,8 @@ function cloudPlaceholder({ liveVoice, voiceSound }: OverlayState): string {
     return liveVoice.opening === "gpt-live" ? "Wait for GPT-Live to connect or type" : "Wait for the microphone or type";
   if (liveVoice.provider === "gpt-live")
     return liveVoice.connected ? "Talk to GPT-Live. Type to control the desktop." : "Wait for GPT-Live to connect";
-  if (liveVoice.activity?.state === "hearing" && liveVoice.activity.text !== "") return heardWords(liveVoice.activity.text);
+  if (liveVoice.activity === undefined) return "Wait for the microphone or type"; // told once a sentence would be taken
+  if (liveVoice.activity.state === "hearing" && liveVoice.activity.text !== "") return heardWords(liveVoice.activity.text);
   return voiceSound ? "Speak or type. Speak over a reply to interrupt." : "Speak or type. Replies are muted.";
 }
 
@@ -1070,6 +1073,8 @@ class Panel {
   private readonly detail: HTMLElement;
   private readonly resultButtons: ButtonRow;
   private shownTurns = -1;
+  /** The height the bar had room for when it was last drawn (`barRoom.ts`). */
+  private room = "";
   /** The question or failure last scrolled to. */
   private broughtFor = "";
 
@@ -1251,6 +1256,18 @@ class Panel {
       this.bringOnce(`${confirm.id} ${confirm.picture} ${confirm.unseenYes}`, show);
     } else if (phase === "failed") this.bringOnce(`failed ${task}`, () => this.scrollTo(this.result));
     else this.broughtFor = "";
+    const room = this.node.ownerDocument.documentElement.style.getPropertyValue("--bar-height");
+    if (room === this.room) return;
+    this.room = room;
+    const what = this.broughtFor;
+    if (what !== "") this.seeing.later(() => what === this.broughtFor && this.keepInView(phase === "confirm" ? this.ask : this.result));
+  }
+
+  /** After a change of room: not where a person reads on in a question longer than the panel. */
+  private keepInView(node: HTMLElement): void {
+    const area = this.seeing.edges(this.body);
+    const { top, bottom } = this.seeing.edges(node);
+    if (bottom - top <= area.bottom - area.top || top >= area.bottom || bottom <= area.top) this.scrollTo(node);
   }
 
   private bringOnce(what: string, show: () => void): void {

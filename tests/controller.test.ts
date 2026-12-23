@@ -781,6 +781,104 @@ describe("settings that could not be read", () => {
   });
 });
 
+describe("settings changed by hand before a retry", () => {
+  let chosen: { defaultView: "pill"; sharing: Sharing } | Error;
+  const settle = (): Promise<unknown> => vi.advanceTimersByTimeAsync(0);
+  beforeEach(() => {
+    let id = 0;
+    controller = new Controller({
+      transport,
+      render: (state) => shown.push(state),
+      clock: () => now,
+      newTaskId: () => `t${++id}`,
+      openPane: (pane) => opened.push(pane),
+      settingsNow: () => (chosen instanceof Error ? Promise.reject(chosen) : Promise.resolve(chosen)),
+    });
+    start();
+    transport.deliver({ type: "failed", task: "t1", reason: "no", detail: "" });
+  });
+  const starts = (): number => transport.sent.filter((command) => command.type === "start").length;
+
+  it("show on the bar with the task that is tried again", async () => {
+    chosen = { defaultView: "pill", sharing: { kind: "app", app: "Mail" } };
+    controller.handle({ type: "retry" });
+    await settle();
+    expect(last()).toMatchObject({ phase: "thinking", task: "t2", shared: "Mail" });
+  });
+
+  it("hold the retry back when Private mode has no app picked by now", async () => {
+    chosen = { defaultView: "pill", sharing: { kind: "unpicked" } };
+    controller.handle({ type: "retry" });
+    await settle();
+    expect(last()).toMatchObject({ phase: "failed", message: "Pick the app to share" });
+    expect([starts(), opened]).toEqual([1, ["privacy"]]);
+  });
+
+  it("start one task when Retry is pressed twice, and none once the result was dismissed", async () => {
+    chosen = { defaultView: "pill", sharing: { kind: "all" } };
+    controller.handle({ type: "retry" });
+    controller.handle({ type: "retry" });
+    await settle();
+    expect(starts()).toBe(2);
+    transport.deliver({ type: "failed", task: "t2", reason: "no", detail: "" });
+    controller.handle({ type: "retry" });
+    controller.handle({ type: "dismiss" });
+    await settle();
+    expect([starts(), last().phase]).toEqual([2, "idle"]);
+  });
+
+  it("start nothing over a follow-up sent while they are asked for", async () => {
+    chosen = { defaultView: "pill", sharing: { kind: "all" } };
+    controller.handle({ type: "retry" });
+    controller.handle({ type: "submit", text: "Try the other button" });
+    await settle();
+    expect(transport.sent.map((command) => command.type)).toEqual(["start", "set_mode", "follow_up"]);
+  });
+
+  it("hold a follow-up's retry back, and once an app is picked it goes on in its conversation", async () => {
+    controller.handle({ type: "submit", text: "Try the other button" });
+    transport.deliver({ type: "failed", task: "t1", reason: "no", detail: "" });
+    const earlier = last().turns;
+    expect(earlier).toHaveLength(1);
+    chosen = { defaultView: "pill", sharing: { kind: "unpicked" } };
+    controller.handle({ type: "retry" });
+    await settle();
+    expect(last()).toMatchObject({ phase: "failed", message: "Pick the app to share", turns: earlier });
+    chosen = { defaultView: "pill", sharing: { kind: "app", app: "Mail" } };
+    controller.handle({ type: "retry" });
+    await settle();
+    expect(last()).toMatchObject({ phase: "thinking", shared: "Mail", request: "Try the other button", turns: earlier });
+    expect(transport.sent.at(-1)).toMatchObject({ type: "follow_up", previous_request: "Export this report", retry_of: "" });
+    expect(opened).toEqual(["privacy"]);
+  });
+
+  it("hold back the retry of another agent's Dry run, and once an app is picked it is still a Dry run", async () => {
+    const fromAgent = [{ type: "dismiss" }, { type: "open", remote: true }, { type: "submit", text: "Plan the export", mode: "dry", remote: "q1" }];
+    for (const intent of fromAgent as Intent[]) controller.handle(intent);
+    transport.deliver({ type: "failed", task: last().task ?? "", reason: "no", detail: "" });
+    chosen = { defaultView: "pill", sharing: { kind: "unpicked" } };
+    controller.handle({ type: "retry" });
+    await settle();
+    expect(last()).toMatchObject({ phase: "failed", message: "Pick the app to share", mode: "act" });
+    expect(starts()).toBe(2);
+    chosen = { defaultView: "pill", sharing: { kind: "app", app: "Mail" } };
+    controller.handle({ type: "retry" });
+    await settle();
+    expect(starts()).toBe(3);
+    expect(transport.sent.at(-1)).toMatchObject({ type: "start", text: "Plan the export", mode: "dry" });
+    expect(last()).toMatchObject({ phase: "thinking", shared: "Mail", fromAgent: true, mode: "act" });
+  });
+
+  it("do not keep a retry from running when they cannot be asked for", async () => {
+    const said = vi.spyOn(console, "error").mockImplementation(() => {});
+    chosen = new Error("gone");
+    controller.handle({ type: "retry" });
+    await settle();
+    expect([starts(), said.mock.calls.length]).toEqual([2, 1]);
+    said.mockRestore();
+  });
+});
+
 describe("a task tried again", () => {
   const done = { type: "done", task: "t1", summary: "ok", steps: 1 } as const;
   const starts = (): object[] => transport.sent.filter((command) => command.type === "start");

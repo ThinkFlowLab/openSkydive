@@ -203,6 +203,17 @@ async def test_stop_cancels_the_agent_and_says_stopped_once():
     assert overlay.of("stopped") == [event("stopped")]
 
 
+@pytest.mark.parametrize("steps, detail", [((), "nothing changed"), ((CLICK,), "something may have changed; check the app")])
+async def test_a_stop_with_a_reason_ends_the_task_and_says_the_reason(steps, detail):
+    agent = Scripted(slowly(*(steps or (READ,)), READ))
+    overlay = Overlay(agent)
+    await overlay.start()
+    await overlay.until("step")
+    await overlay.send("stop", task="t1", reason="The other agent left.")
+    assert (await overlay.quiet())[-1] == event("failed", reason="The other agent left.", detail=detail)
+    assert agent.cancelled and not overlay.of("stopped")
+
+
 async def test_nothing_follows_stopped_for_that_task():
     agent = Scripted(slowly(READ, CLICK))
     overlay = Overlay(agent)

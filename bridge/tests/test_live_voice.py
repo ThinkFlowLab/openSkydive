@@ -1147,8 +1147,8 @@ async def test_a_sentence_cannot_last_for_ever():
     app.live._detector = SpeechDetector()  # a steady tone is speech to it; the floor detector takes it for noise
     await app.voice_on()
     loud = (b"\x00\x40" * 320)
-    for _ in range(3):
-        await app.live.listen(loud)
+    for block in [silence(20)] * 25 + [loud] * 3:
+        await app.live.listen(block)
     assert app.live._turn is not None and not app.live._turn.spoken
     clock[0] = lv.MAX_SPEECH_S + 1
     await app.live.listen(loud)
@@ -2000,7 +2000,7 @@ async def test_a_send_stuck_on_a_slow_line_never_turns_voice_off():
     app = App(detector=SpeechDetector(end_ms=100), backend=Stalled)
     await app.voice_on()
     await app.start()
-    frames = [tone(20)] * 120 + [silence(20)] * 20  # 2.4 s of speech, then its end
+    frames = [silence(20)] * 25 + [tone(20)] * 120 + [silence(20)] * 20  # quiet, 2.4 s of speech, then its end
     for chunk in frames:
         await app.send("voice_pcm", pcm=base64.b64encode(chunk).decode())
         await asyncio.sleep(0)

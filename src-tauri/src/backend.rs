@@ -10,6 +10,9 @@ pub trait AgentBackend: Send {
     fn send(&mut self, line: &str) -> io::Result<()>;
 }
 
+/// The bridge's argument for Private mode, followed by the app.
+pub const PRIVATE_APP: &str = "--private-app";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Invocation {
     pub program: PathBuf,
@@ -56,6 +59,12 @@ impl Invocation {
     /// How to start the MCP server that lives in `bridge_dir`, passing it `arguments`.
     pub fn mcp_server(bridge_dir: &Path, arguments: &[String], windows: bool) -> Self {
         Self::python_module(bridge_dir, "openskydive_bridge.mcp_server", arguments.iter().cloned(), windows)
+    }
+
+    /// The one app the bridge is started for in Private mode; none when it may see every app.
+    pub fn shared_app(&self) -> Option<&str> {
+        let at = self.args.iter().position(|arg| arg == PRIVATE_APP)?;
+        self.args.get(at + 1).map(String::as_str)
     }
 
     /// How to run the setup check's probe in `bridge_dir`, pinging the model when `ping`.

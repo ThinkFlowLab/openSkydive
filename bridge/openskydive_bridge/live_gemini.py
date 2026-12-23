@@ -29,6 +29,8 @@ import socket
 import time
 from collections import deque
 from dataclasses import dataclass, field
+from enum import Enum
+from itertools import takewhile
 from typing import TYPE_CHECKING, Any, Callable, Mapping
 
 from .live_port import LiveEvent, OnEvent, SetupRefused
@@ -199,6 +201,18 @@ class Sentence:
     asked_again: bool = False  # the model was asked about it a second time (``one_session``)
 
 
+BEGUN = frozenset({"interrupted", "modelTurn", "outputTranscription", "generationComplete"})  # a reply's end follows
+REPLY = BEGUN | {"turnComplete"}
+
+
+class Leftover(Enum):
+    """A reply that no sentence waits for: the server was asked to speak, and the user spoke before it had begun."""
+
+    NONE = "none"
+    MAYBE = "maybe"  # it may never come: a bare end is the next sentence's
+    ENDS = "ends"  # its end is still to come
+
+
 class GeminiLive(TaskRules):
     """Gemini Live with the same rules as Qwen (``live_qwen.TaskRules``): the task state picks the tools and the
     instructions (sent again with ``contextUpdate`` when it changed, before a sentence), and every call waits for the
@@ -232,7 +246,7 @@ class GeminiLive(TaskRules):
         self.speaking = self.has_audio = self.sent_frame = False
         self._told_progress = self._told_question = ""
         self._voiced = False  # the server found speech in the sentence being said
-        self._cut_read_out = False  # the user spoke before a ``say`` reply began: its end is still to come
+        self._leftover = Leftover.NONE
         self._checks: set[asyncio.Task] = set()
 
     async def open(self, instructions: str, tools: tuple[dict, ...], on_event: OnEvent) -> None:
@@ -274,11 +288,9 @@ class GeminiLive(TaskRules):
         """One server message. Every reply ends with ``turnComplete``, a cut one too (``interrupted`` comes first)."""
         content = message.get("serverContent") or {}
         turn = self.pending[0] if self.pending else None
-        if (self._cut_read_out and turn is not None and not turn.started and not turn.words
-                and (content.get("interrupted") or content.get("turnComplete"))):
-            self._cut_read_out, turn = not content.get("turnComplete"), None  # the end of what was cut, not of this one
-        if turn is not None and (message.get("toolCall") or content.get("modelTurn") or content.get("outputTranscription")
-                                 or content.get("turnComplete") or content.get("interrupted")):
+        if self._is_left_over(turn, message, content):
+            turn = None
+        if turn is not None and (message.get("toolCall") or REPLY & content.keys()):
             turn.started = True
         activity = (message.get("voiceActivity") or {}).get("type")
         if activity == "ACTIVITY_START":
@@ -326,6 +338,27 @@ class GeminiLive(TaskRules):
                 await self._end(turn)
         if "goAway" in message:
             await self._emit(LiveEvent("going_away", reason=str((message.get("goAway") or {}).get("timeLeft") or "")))
+
+    def _is_its_own(self, turn: Sentence, message: Mapping[str, Any], content: Mapping[str, Any]) -> bool:
+        """Whether a message shows that the next sentence's own reply came: its transcript, a call, or a cut when nothing
+        of the question came and that sentence was spoken over too."""
+        cut = self._leftover is Leftover.MAYBE and content.get("interrupted") and turn.interrupted
+        return bool(content.get("inputTranscription") or message.get("toolCall") or cut)
+
+    def _is_left_over(self, turn: Sentence | None, message: Mapping[str, Any], content: Mapping[str, Any]) -> bool:
+        """Whether a message is part of a reply that no sentence waits for. The next sentence's own reply begins with its
+        transcript or a call."""
+        if self._leftover is Leftover.NONE:
+            return False
+        if turn is not None and self._is_its_own(turn, message, content):
+            self._leftover = Leftover.NONE
+            return False
+        if BEGUN & content.keys():
+            self._leftover = Leftover.ENDS
+        if content.get("turnComplete"):
+            ends, self._leftover = self._leftover is Leftover.ENDS, Leftover.NONE
+            return ends
+        return bool(content)
 
     async def _words(self, text: str) -> None:
         """A piece of the user's transcript: the newest sentence that has ended is the one it belongs to; while one
@@ -414,8 +447,15 @@ class GeminiLive(TaskRules):
             following = self.pending[0]
             if not following.interrupted:
                 await self._pass_on(following)
-        if turn.continue_after and not turn.interrupted and not self.speaking and self._on_event is not None:
-            self._expect_continuation()
+        if turn.continue_after and self._on_event is not None:
+            if self.waits_for_more:
+                self._expect_continuation()
+            else:
+                self._leave_unsaid(read_out=False)
+
+    def _leave_unsaid(self, read_out: bool) -> None:
+        """No sentence waits for a reply that the server was asked for and has not begun (``Leftover``)."""
+        self._leftover = Leftover.ENDS if read_out else Leftover.MAYBE
 
     def _owe(self, sentence: Sentence) -> None:
         self.pending.append(sentence)
@@ -441,10 +481,9 @@ class GeminiLive(TaskRules):
             await self._ws.send(json.dumps(message))
 
     async def speech_start(self) -> None:
-        self._cut_read_out = bool(self.pending) and self.pending[-1].read_out and not self.pending[-1].started
         # A reply owed after ``respond`` that has not begun ends unanswered: the new activity's reply is not it.
-        while self.pending and self.pending[-1].continuation and not self.pending[-1].started:
-            stale = self.pending[-1]
+        for stale in list(takewhile(lambda owed: owed.continuation and not owed.started, reversed(self.pending))):
+            self._leave_unsaid(stale.read_out)
             if stale is self.pending[0]:
                 await self._end(stale)
             else:
