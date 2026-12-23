@@ -751,6 +751,10 @@ async def test_a_task_is_not_given_up_while_another_call_waits_for_it():
         assert not gave_up(app)
         await app.answer_step(app.steps()[1][0])
         assert (await asyncio.wait_for(second, 2)).status["outcome"] == "ran"
+        with pytest.raises(Busy):
+            await remote.begin("Another", "act")
+        await asyncio.sleep(2 * SOON)
+        assert not gave_up(app)
         await remote.close()
 
 
