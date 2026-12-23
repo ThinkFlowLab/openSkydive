@@ -134,12 +134,55 @@ it("the bar tells Settings whether a voice is on, first of all that none is", as
   await expect.poll(() => busy).toEqual([{ on: false }, { on: true }]);
 });
 
+it("Settings tells the bar that a voice is wanted after a pick and after a tick, and after nothing else", async () => {
+  const asked: string[] = [];
+  app("mac", asked, (command) => {
+    if (command === "voice_key") return { state: "ready", variables: [], demo: false };
+    if (command === "voice_models") return { missingBytes: 0, problem: null };
+    return command === "get_settings" ? { model: MODEL, voiceSource: "gemini", voiceOn: true, voicePictures: {}, privateMode: false } : undefined;
+  });
+  window.history.replaceState(null, "", "/?view=settings&pane=voice");
+  document.body.innerHTML = '<div id="root"></div>';
+  vi.resetModules();
+  await import("../src/main");
+  const box = (name: string): HTMLInputElement => document.querySelector(`input[name=${name}]`) as HTMLInputElement;
+  const wanted = (): number => asked.filter((command) => command === "want_voice").length;
+  await expect.poll(() => box("voiceOn")?.disabled).toBe(false);
+  box("pictureTask").click();
+  await expect.poll(() => asked).toContain("keep_voice_pictures");
+  box("voiceOn").click();
+  await expect.poll(() => asked).toContain("keep_voice_on");
+  expect(wanted()).toBe(0);
+  box("voiceOn").click();
+  await expect.poll(wanted).toBe(1);
+  const list = document.querySelector("select[name=voiceSource]") as HTMLSelectElement;
+  list.value = "openai";
+  list.dispatchEvent(new Event("change"));
+  await expect.poll(wanted).toBe(2);
+  expect(asked).toContain("choose_voice");
+});
+
+it("Settings opens on a locked Voice page while a voice is on, and unlocks as the bar says so", async () => {
+  app("mac", [], (command) => {
+    if (command === "voice_busy") return true;
+    return command === "get_settings" ? { model: MODEL, voiceSource: "gemini", voiceOn: null, voicePictures: {}, privateMode: false } : undefined;
+  });
+  window.history.replaceState(null, "", "/?view=settings&pane=voice");
+  document.body.innerHTML = '<div id="root"></div>';
+  vi.resetModules();
+  await import("../src/main");
+  await expect.poll(page).toContain("Voice is on or a task runs");
+  await emit("voice-busy", false);
+  await expect.poll(page).not.toContain("Voice is on or a task runs");
+});
+
 it.each([
   ["streaming", "configured", "gemini", "gemini-live"],
   ["dictation", "gemini-live", "dictation", "configured"],
   ["dictation", "qwen-omni", "dictation", "qwen-omni"],
 ])("keeps %s over %s in one save", async (pick, before, voiceSource, taskModel) => {
   const saves: { voiceSource: string; taskModel: string; keepHistory: boolean }[] = [];
+  let wanted = 0;
   mockIPC((command, args) => {
     switch (command) {
       case "platform": return "windows";
@@ -149,6 +192,7 @@ it.each([
       case "voice_key": return { state: "ready", variables: ["GEMINI_API_KEY"], demo: false };
       case "voice_models": return { missingBytes: 0, problem: null };
       case "voice_in_use": return "gemini";
+      case "want_voice": return void wanted++;
       case "save_settings": return void saves.push((args as { settings: (typeof saves)[number] }).settings);
       default: return null;
     }
@@ -162,6 +206,7 @@ it.each([
   button("Save and continue")?.click();
   await expect.poll(page).toContain("How it works");
   expect(saves).toHaveLength(1);
+  expect(wanted).toBe(1);
   expect(saves[0]).toMatchObject({ voiceSource, taskModel, keepHistory: false });
 });
 

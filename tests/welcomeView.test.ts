@@ -724,14 +724,20 @@ describe("the voice step", () => {
   });
 
   /** As in the core: with no voice picked, Gemini is the voice once its key is stored. */
+  let wanted = 0;
   const unpicked = (): void => {
-    api.picked = false;
+    [wanted, api.picked] = [0, false];
     const { choose, storeKey } = voice;
     voice.keys["gemini"] = { state: "missing", variables: ["GEMINI_API_KEY"], demo: false };
     voice.keys["openai"] = { state: "missing", variables: ["OPENAI_API_KEY"], demo: false };
     voice.missing = { missingBytes: 0, problem: null };
     voice.choose = async (source) => {
+      wanted++;
       await choose(source);
+      api.picked = true;
+    };
+    voice.keepDictation = async () => {
+      voice.source = "dictation";
       api.picked = true;
     };
     voice.storeKey = async (variable, key) => {
@@ -756,7 +762,7 @@ describe("the voice step", () => {
     await pick("cloud");
     await pasteKey();
     expect(root.textContent).toContain("Cloud voice is ready");
-    expect(voice.source).toBe("dictation");
+    expect([voice.source, wanted]).toEqual(["dictation", 0]); // a pasted key ends no stop: nobody asked for a voice
     await pick(selected);
     await click("Not now");
     expect([voice.stored, voice.source]).toEqual([[["GEMINI_API_KEY", "fake-gemini-key"]], "dictation"]);

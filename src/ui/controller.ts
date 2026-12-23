@@ -20,7 +20,7 @@ import {
   type Chosen,
   type VoicePictures,
 } from "../core/overlayState";
-import { OVERLAY_UI, agentMode, isKeptEar, isVoiceEar, parseEvent, type AgentCommand, type AgentEvent, type Mode, type OverlayMode, type KeptEar, type VoiceOffWhy, type VoiceProvider } from "../core/protocol";
+import { OVERLAY_UI, agentMode, isKeptEar, isVoiceEar, parseEvent, type AgentCommand, type AgentEvent, type Mode, type OverlayMode, type KeptEar, type VoiceEar, type VoiceOffWhy, type VoiceProvider } from "../core/protocol";
 import type { AgentTransport } from "../transport/transport";
 import type { Intent, Pane, PanelIntent } from "../core/intent";
 import { routeShortcut } from "../core/shortcutRouter";
@@ -52,8 +52,8 @@ export interface LiveTask {
 
 /** Saves cloud voice as the person leaves it. `on(null)`: turned off, so it does not start with the bar. */
 export interface VoiceKeeper {
-  on: (source: KeptEar | null) => Promise<void>;
-  pictures: (source: KeptEar, pictures: VoicePictures) => Promise<void>;
+  on: (source: VoiceEar | null) => Promise<void>;
+  pictures: (source: VoiceProvider, pictures: VoicePictures) => Promise<void>;
 }
 
 export interface ControllerDeps {

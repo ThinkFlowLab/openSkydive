@@ -9,7 +9,7 @@ import type { HistoryItem, Settings } from "./settings/api";
 import { openRepository, tauriSettingsApi } from "./settings/tauriSettingsApi";
 import { fakeHistory } from "./transport/fakeHistory";
 import { FakeTransport } from "./transport/fakeTransport";
-import { tauriVoiceKeeper, tauriVoiceSetup } from "./transport/tauriVoiceSetup";
+import { tauriVoiceKeeper, tauriVoiceSetup, wanted } from "./transport/tauriVoiceSetup";
 import { inTauri, listenJson, tauriShell } from "./transport/tauriShell";
 import { TauriTransport } from "./transport/tauriTransport";
 import { Controller, type LiveTask, type VoiceKeeper } from "./ui/controller";
@@ -234,9 +234,12 @@ async function startSettings(): Promise<void> {
   const platform = (await tauriShell.invoke("platform")) as Platform;
   const settings = (await tauriShell.invoke("get_settings")) as Settings;
   const speech = await speechSourceFor(platform, tauriShell, () => speechLocale(settings.language, navigator.language));
-  const view = await createSettingsView(root, tauriSettingsApi(platform), params.get("pane") ?? "models", speech.available, speech.reason ?? undefined);
+  const pane = params.get("pane");
+  const view = await createSettingsView(root, tauriSettingsApi(platform), pane === null ? "models" : pane, speech.available, speech.reason, speech.onDevice);
   listenJson<string>("show-pane", (pane) => void view.show(pane));
   listenJson<Settings>("settings-changed", (next) => view.update(next));
+  await listenJson<boolean>("voice-busy", (on) => view.voiceBusy(on));
+  view.voiceBusy((await tauriShell.invoke("voice_busy")) === true);
 }
 
 /** Setup offers Streaming on Windows. Linux cannot run it yet, and on a Mac it is picked in Settings. */
@@ -245,11 +248,7 @@ const streamingSetup: StreamingApi = {
   choose: async (voiceSource, on) => {
     const settings = (await tauriShell.invoke("get_settings")) as Settings;
     const taskModel = on ? "gemini-live" : settings.taskModel === "gemini-live" ? "configured" : settings.taskModel;
-    try {
-      await tauriShell.invoke("save_settings", { settings: { ...settings, voiceSource, taskModel } });
-    } catch (error) {
-      throw new Error(String(error));
-    }
+    await wanted(tauriShell.invoke("save_settings", { settings: { ...settings, voiceSource, taskModel } }) as Promise<void>);
   },
 };
 

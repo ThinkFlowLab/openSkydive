@@ -1,4 +1,4 @@
-import type { VoiceKey, VoiceModels, VoiceSetupApi, VoiceSource } from "../src/ui/voiceChecklist";
+import type { QwenWorkspace, VoiceKey, VoiceModels, VoiceSetupApi, VoiceSource } from "../src/ui/voiceChecklist";
 
 /** A computer with a Gemini key in its shell, no Qwen workspace and no speech models. */
 export class FakeVoiceSetup implements VoiceSetupApi {
@@ -29,14 +29,26 @@ export class FakeVoiceSetup implements VoiceSetupApi {
     const key = this.keys[source] as VoiceKey;
     return key.state === "found" && this.source === source ? { ...key, state: "ready" } : key;
   };
+  /** How often the person picked a voice. */
+  picks = 0;
   choose = async (source: VoiceSource): Promise<void> => {
+    this.picks++;
     if (this.refuse !== null) throw new Error(this.refuse);
     this.source = source;
   };
+  keepDictation = async (): Promise<void> => void (this.source = "dictation");
   storeKey = async (variable: string, key: string): Promise<void> => {
     if (this.refuse !== null) throw new Error(this.refuse);
     this.stored.push([variable, key]);
     for (const found of Object.values(this.keys)) if (found.variables[0] === variable) found.state = "found";
+  };
+  saved: QwenWorkspace | null = null;
+  refuseWorkspace: string | null = null;
+  workspace = async (): Promise<QwenWorkspace | null> => this.saved;
+  saveWorkspace = async (workspace: QwenWorkspace): Promise<void> => {
+    if (this.refuseWorkspace !== null) throw new Error(this.refuseWorkspace);
+    this.saved = workspace;
+    this.keys["qwen"] = { state: "missing", variables: ["DASHSCOPE_API_KEY"], demo: false };
   };
   models = async (): Promise<VoiceModels> => {
     if (this.broken) throw new Error("the runtime did not answer");

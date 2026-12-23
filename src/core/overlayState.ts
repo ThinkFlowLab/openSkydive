@@ -189,7 +189,7 @@ export interface OverlayState {
   /** The speaker button: whether Cloud voice may be heard. */
   voiceSound: boolean;
   /** The picture boxes ticked for each provider. */
-  voicePictures: Partial<Record<KeptEar, VoicePictures>>;
+  voicePictures: Partial<Record<VoiceProvider, VoicePictures>>;
   /** Why the last choice about the mode or cloud voice could not be saved; "" when it was. */
   unsaved: string;
   /** The task whose events are accepted. `null` means none is live. */

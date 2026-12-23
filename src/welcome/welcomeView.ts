@@ -326,7 +326,7 @@ function keptOnSave(api: VoiceSetupApi): VoiceSetupApi {
     },
     async storeKey(variable, key) {
       // With no voice picked, the core takes Gemini once it has its key.
-      if (variable === "GEMINI_API_KEY" && (await api.chosen()) === "dictation") await api.choose("dictation");
+      if (variable === "GEMINI_API_KEY" && (await api.chosen()) === "dictation") await api.keepDictation();
       await api.storeKey(variable, key);
     },
   };

@@ -2292,13 +2292,13 @@ describe("cloud voice picture switches", () => {
     expect(root.querySelector("[data-part=cloud-note]")?.textContent).toContain("so far. Slow network");
   });
 
-  it("says that only the text of the speech goes to the person's own chat server, and saves nothing for it", () => {
+  it("says that only the text of the speech goes to the person's own chat server, and keeps the boxes ticked for it", () => {
     show(state([{ type: "ui/open" }]));
     provider("asr-chat");
     expect(panel().textContent).toContain("The text of your speech goes to your chat server");
     expect(panel().textContent).toContain("one small picture of the task's window goes to your chat server");
     box("cloud-screen-task").click();
-    expect(intents.filter(({ type }) => type === "keepPictures")).toEqual([]);
+    expect(intents.at(-1)).toEqual({ type: "keepPictures", provider: "asr-chat", pictures: { task: true, idle: false } });
     cloud().click();
     expect(intents.at(-1)).toEqual({ type: "toggleLiveVoice", provider: "asr-chat", screen: true, screenIdle: false });
     show(state([{ type: "ui/open" }, { type: "live_voice", voice_provider: "asr-chat", on: true, connected: true, spent_usd: 0, reason: "" }, { type: "voice_listening" }]));

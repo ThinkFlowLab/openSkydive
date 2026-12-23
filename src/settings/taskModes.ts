@@ -46,7 +46,7 @@ function brainHint(id: BrainId, status: BrainStatus, settings: Settings, platfor
     return `Off in Private mode: your model below runs every task.${back}`;
   }
   if (id === "qwen-omni") {
-    if (status.missing.length > 0) return `Needs ${status.missing.join(", ")} set in your shell.`;
+    if (status.missing.length > 0) return `Needs ${status.missing.join(", ")}. Set up Qwen under Voice.`;
     return `Alibaba Cloud Model Studio gets your request, window text and screenshots of the apps it works in. Billed to your DashScope key. ${spend(status)}`;
   }
   const what = "One Gemini Live session hears you and acts. Faster, but it may get steps wrong.";
