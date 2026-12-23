@@ -2240,6 +2240,9 @@ mod tests {
         assert_eq!(write("t3"), "t2", "a private task tried again after Private mode is off");
         super::line_from_page(again("t4", "t2"), false, &history).unwrap();
         assert_eq!(write("t4"), "t4", "an ordinary one");
+        let follow_up = again("t4", "t4").replace("start", "follow_up");
+        let sent = super::line_from_page(follow_up, false, &history).unwrap();
+        assert!(sent.contains("follow_up") && !sent.contains("retry_of"), "nor for a follow-up: {sent}");
         let voice = r#"{"dir":"command","type":"set_live_voice","on":true}"#;
         assert_eq!(super::line_from_page(voice.into(), true, &history), None);
         assert!(super::line_from_page(voice.into(), false, &history).is_some());
