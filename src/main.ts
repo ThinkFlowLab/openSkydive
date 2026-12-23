@@ -18,7 +18,7 @@ import { createMascotView } from "./ui/mascotView";
 import { createWelcomeView, type Permissions, type StreamingApi } from "./welcome/welcomeView";
 import type { KeyStatus } from "./settings/api";
 import { attachBarDrag } from "./ui/barDrag";
-import { createBarSizer } from "./ui/barSizer";
+import { keepBarSized, type Room } from "./ui/barRoom";
 import { createShellSync } from "./ui/shellSync";
 import { keepPage } from "./ui/keepPage";
 import { PanelKeys, previewShortcuts, shellShortcuts, type ShortcutSource } from "./ui/panelKeys";
@@ -166,21 +166,13 @@ async function startBar(): Promise<void> {
       if (intent !== null) active.handle(intent);
     });
     attachBarDrag(root, tauriShell, movable, (run) => requestAnimationFrame(run));
-    // A long answer may use most of the screen before the panel scrolls.
-    const bodyMax = Math.max(320, Math.round(screen.availHeight - 300));
-    document.documentElement.style.setProperty("--body-max", `${bodyMax}px`);
-    document.documentElement.style.setProperty("--bar-height", `${screen.availHeight}px`);
-    // On a narrow screen the pill's words give way, never its Stop button.
-    document.documentElement.style.setProperty("--bar-max", `${screen.availWidth}px`);
-    // One path sizes the window: the root's own box, at most once a frame, only when it changed.
-    const measure = createBarSizer(
-      (width, height) => void tauriShell.invoke("place_bar", { width, height }),
-      (run) => requestAnimationFrame(run),
-    );
-    new ResizeObserver(() => {
-      const { width, height } = root.getBoundingClientRect();
-      measure(width, height);
-    }).observe(root);
+    keepBarSized(root, {
+      shell: tauriShell,
+      page: window,
+      schedule: (run) => requestAnimationFrame(run),
+      hearRoom: (told) => void listenJson<Room>("bar-room", told),
+      redraw,
+    });
   } else {
     window.addEventListener("keydown", (event) => {
       if (event.altKey && event.code === "Space") {
