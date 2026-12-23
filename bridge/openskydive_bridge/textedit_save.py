@@ -24,6 +24,7 @@ _GUIDANCE = (
 _PATH = re.compile(r"""(?:(?<![a-zA-Z0-9_./~])~|(?<![a-zA-Z0-9_.:/]))/(?:[^/\n"'`<>，。；！？]+/)*?[^/\n"'`<>，。；！？]+?\.txt(?![a-zA-Z0-9_/]|\.\w)""", re.I)
 # 桌面/demo.txt is on the desktop, and 新建文稿/Users/kai/a.txt has a full path: either place is right.
 _FOLDERS = {"桌面": "Desktop", "文稿": "Documents", "文档": "Documents", "下载": "Downloads", "图片": "Pictures"}
+_FOLDER = re.compile(rf"(?:[^一-龥]|[到至在于入进为建])?({'|'.join(_FOLDERS)})")  # not the end of a name such as 项目文档
 _WRITE = re.compile(r"新建|创建|写入|保存|存储|另存|\b(?:save|write|create)\b", re.I)
 _APP = re.compile(r"""App: ["'](?:文本编辑|TextEdit)["']""")
 _SHEET = re.compile(r"(?m)^[+~]?[ \t]*\d+ (?:表单|sheet) (?:保存|存储|Save)(?:,|$)")
@@ -67,8 +68,8 @@ def _literal_body(request: str) -> re.Pattern[str] | None:
 
 
 def _places(path: re.Match[str]) -> set[str]:
-    folder = _FOLDERS.get(path.string[:path.start()][-2:])
-    written = [path[0], f"~/{folder}{path[0]}"] if folder else [path[0]]
+    folder = _FOLDER.fullmatch(path.string[max(0, path.start() - 3):path.start()])
+    written = [path[0], f"~/{_FOLDERS[folder[1]]}{path[0]}"] if folder else [path[0]]
     return {unicodedata.normalize("NFC", posixpath.expanduser(place)) for place in written}
 
 
@@ -100,7 +101,7 @@ class TextEditSave:
         paths = list(_PATH.finditer(text))
         if 1 not in (len({posixpath.expanduser(path[0]) for path in paths}), len({path[0].lstrip("~") for path in paths})):
             return None
-        return cls(paths[0][0], set().union(*map(_places, paths)), bool(re.search(r"[\u4e00-\u9fff]", text)), text)
+        return cls(paths[0][0], set.intersection(*map(_places, paths)), bool(re.search(r"[\u4e00-\u9fff]", text)), text)
 
     def __init__(self, path: str, places: set[str], chinese: bool, request: str):
         self.path = path  # as the person wrote it

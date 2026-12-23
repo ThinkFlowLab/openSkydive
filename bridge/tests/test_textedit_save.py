@@ -177,6 +177,25 @@ async def test_a_chinese_folder_word_and_a_colon_before_the_path(monkeypatch, wr
     assert (await ends(monkeypatch, request, place, "Hello")).type == "failed"
 
 
+@pytest.mark.parametrize("words,saved_at,on_main", [
+    ("写入“hello”，不要保存到下载/demo.txt，保存到桌面/demo.txt", "/Users/kai/Downloads/demo.txt", "failed"),
+    ("写入“hello”，不要保存到下载/demo.txt，保存到桌面/demo.txt", "/Users/kai/Desktop/demo.txt", "failed"),
+    ("写入“hello”，保存到项目文档/demo.txt", "/Users/kai/Documents/demo.txt", "failed"),
+    ("写入“hello”，保存到桌面上的文档/demo.txt", "/Users/kai/Documents/demo.txt", "failed"),
+    ("写入“hello”，保存到项目文档/demo.txt", "/demo.txt", "done"),
+    ("写入“hello”，保存到/a.txt，不是~/a.txt", "/Users/kai/a.txt", "failed"),
+])
+async def test_an_unclear_folder_word_ends_as_on_main(monkeypatch, words, saved_at, on_main):
+    assert (await ends(monkeypatch, words, saved_at, "hello")).type == on_main
+
+
+@pytest.mark.parametrize("before", ["保存到", "存至", "放在", "存于", "存入", "放进", "存为", "新建", "保存到 ", "，", ""])
+async def test_a_folder_word_counts_at_the_start_of_a_place(monkeypatch, before):
+    request = f"{before}文档/demo.txt，写入“hello”并保存"
+    assert (await ends(monkeypatch, request, "/Users/kai/Documents/demo.txt", "hello")).type == "done"
+    assert (await ends(monkeypatch, request, "/Users/kai/Desktop/demo.txt", "hello")).type == "failed"
+
+
 LIST = "/Users/kai/list.txt"
 
 
