@@ -271,10 +271,11 @@ it("another agent's guide that comes back is still a guide: on the bar, in Histo
 
 it("a guide that comes back takes the settings as they are by now, and the words typed meanwhile", () => {
   explained();
+  bar.handle({ type: "open" });
   says({ early: true });
   bar.handle({ type: "setPreferences", chosen: { defaultView: "panel", sharing: { kind: "all" }, voiceApprovals: false } });
   bar.handle({ type: "toggleVoiceSound" });
   bar.handle({ type: "typed", text: "and then" });
   deliver({ type: "stopped", task: "t1", withdrawn: true });
-  expect(bar.current).toMatchObject({ phase: "guiding", defaultView: "panel", voiceApprovals: false, voiceSound: false, draft: "and then", typed: true, typing: false });
+  expect(bar.current).toMatchObject({ phase: "guiding", defaultView: "panel", voiceApprovals: false, voiceSound: false, draft: "and then", typed: true, typing: false, view: "panel" });
 });
