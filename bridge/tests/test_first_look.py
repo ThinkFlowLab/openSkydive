@@ -71,6 +71,29 @@ def test_the_start_of_an_app_s_name_names_it_when_no_other_app_shares_it():
     assert choose_app([("Google Chrome", 1), ("Google Chrome for Testing", 1)], "In Google Chrome, reload") == "Google Chrome"
 
 
+def test_the_end_of_an_app_s_name_names_it_when_its_program_is_called_so_too():
+    """People say Edge, Word and Chrome. Windows lists "Microsoft Edge" with its program's name beside it (msedge)."""
+    edge, word = ("Microsoft Edge", 1, ("msedge",)), ("Microsoft Word", 2, ("WINWORD",))
+    assert choose_app([edge, word], "用 Edge 打开 example.com") == "Microsoft Edge"
+    assert choose_app([edge, word], "Add a line in Word") == "Microsoft Word"
+    assert choose_app([("Google Chrome", 1, ("chrome",))], "In Chrome, reload") == "Google Chrome"
+    assert choose_app([edge, word], "Copy from Edge into Word") is None  # two named
+    assert choose_app([edge, ("Edge Notes", 1, ())], "Open Edge") is None  # one's end, another's start
+    assert choose_app([edge, word], "Move it to the edge, in one word") is None  # words, not the names as written
+    assert choose_app([edge], "Edge cases need a test") is None  # a word at a sentence's start
+    assert choose_app([edge], "In Edges, look") is None
+
+
+@pytest.mark.parametrize("request_, app", [
+    ("Clean up my Desktop", ("Telegram Desktop", 1, ("Telegram",))),  # the program is not called Desktop
+    ("In My view this is fine", ("Find My", 1, ("FindMy",))),  # the program has the whole name, not its end
+    ("Open the Terminal", ("Windows Terminal", 1, ("WindowsTerminal",))),
+    ("Open Edge", ("Microsoft Edge", 1, ())),  # nothing but the name itself says so
+])
+def test_the_end_of_an_app_s_name_alone_names_no_app(request_, app):
+    assert choose_app([app], request_) is None
+
+
 def test_openskydive_itself_is_never_looked_at():
     assert choose_app([("openSkydive", 1), ("openSkydive Duplex", 1)], "show openSkydive and openSkydive Duplex") is None
 

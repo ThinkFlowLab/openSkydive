@@ -41,6 +41,9 @@ Each patch's note says what it does in full. In short:
 - `0009-check-an-element-before-acting-on-it-by-number.patch`: with `COMPUTER_USE_ELEMENT_BASELINE=1`, an action on an
   element by number is not sent when its role or name changed since the host's model last saw it. Off otherwise; the
   bridge turns it on where the driver has it and marks the calls whose reads count.
+- `0010-name-running-linux-apps-as-the-desktop-does.patch`: on Linux a running app also has the names of the one
+  installed entry whose program it runs (gnome-calculator is also Calculator and 计算器), and the MCP server gets the
+  desktop's language (`LANG`, `LANGUAGE`, `LC_ALL`, `LC_MESSAGES`), so that it lists apps by the names the menu shows.
 
 ## Adding a patch
 

@@ -2,11 +2,10 @@
 
 In the recorded demo runs (qa/demo/cassettes) the model's first call was a read of the task's app in 5 of 5, and in
 7 of 7 Haiku runs on the bench. When the user's request names exactly one running app with a window (by its whole name
-or the start of it, as ``choose_app`` says; Latin letters and digits around a name do not count), the bridge makes that
-read for it. An app the request
-does not name is never read, so nothing leaves the computer that the model would not have asked for; openSkydive
-itself is never read. Otherwise, or when the read is refused (Private mode, a pause) or fails, the model reads as
-before.
+or a part of it, as ``choose_app`` says; Latin letters and digits around a name do not count), the bridge makes that
+read for it. An app the request does not name is never read, so nothing leaves the computer that the model would not
+have asked for; openSkydive itself is never read. Otherwise, or when the read is refused (Private mode, a pause) or
+fails, the model reads as before.
 
 The look goes through the model's own path (``RealAgent._take_first_look``): checked as a computer_use call (code_check,
 then the run's Authorizer), run through the toolkit, so the overlay shows it as a step, the run's limits, pause and stop
@@ -62,12 +61,31 @@ def _names(request: str, name: str) -> bool:
     return False
 
 
+_WORD = re.compile(r"[A-Za-z0-9]+|[^\sA-Za-z0-9]+")
+
+
 def _starts(name: str) -> list[str]:
     """The name's starts that end at a word's end, shortest first: "Safari浏览器" gives "Safari"; "Google Chrome for
     Testing" gives "Google", "Google Chrome", "Google Chrome for". A run of Latin letters and digits is one word, and so
     is a run of other letters (Chinese has no spaces). "Find" for Find My at a sentence's start is a word (``_names``)."""
-    ends = [found.end() for found in re.finditer(r"[A-Za-z0-9]+|[^\sA-Za-z0-9]+", name)]
+    ends = [found.end() for found in _WORD.finditer(name)]
     return [name[:end].rstrip() for end in ends[:-1]]
+
+
+def _ends(name: str, others: tuple[str, ...]) -> list[str]:
+    """The name's ends that start at a word's start and that the app's own program is called by too: "Edge" for
+    "Microsoft Edge" listed with "msedge", "Word" for "Microsoft Word" with "WINWORD". The end alone is not enough:
+    many names end in a plain word ("Telegram Desktop", "Find My"). So another of the app's names must end with it, and
+    not have the words before it, which would make that name only the whole name again ("FindMy")."""
+    def plain(text: str) -> str:
+        return "".join(each for each in text.casefold() if each.isalnum())
+
+    ends = []
+    for found in list(_WORD.finditer(name))[1:]:
+        before, end = plain(name[:found.start()]), plain(name[found.start():])
+        if before and end and any(plain(each).endswith(end) and before not in plain(each) for each in others):
+            ends.append(name[found.start():])
+    return ends
 
 
 def choose_app(apps: list[tuple], request: str) -> str | None:
@@ -75,9 +93,9 @@ def choose_app(apps: list[tuple], request: str) -> str | None:
 
     ``apps`` are (name, open windows[, other names]). A request names an app by any of its names, as the name is
     written: by the whole name, or by a start of it that ends at a word's end ("Safari" for "Safari浏览器", "Google
-    Chrome" for "Google Chrome for Testing"). An app named whole comes before one named by a start; among apps named
-    whole, the one with the longest name ("Google Chrome for Testing" over "Google Chrome"); among apps named by a
-    start, only one may be.
+    Chrome" for "Google Chrome for Testing"), or by an end its program is called by too ("Edge" for "Microsoft Edge",
+    ``_ends``). An app named whole comes before one named by a part; among apps named whole, the one with the longest
+    name ("Google Chrome for Testing" over "Google Chrome"); among apps named by a part, only one may be.
     """
     windowed = {}
     for name, windows, *rest in apps:
@@ -91,9 +109,10 @@ def choose_app(apps: list[tuple], request: str) -> str | None:
              if not any(other != name and said != longer and _within(longer, said) for other, longer in whole.items())]
     if whole:
         return whole[0] if len(whole) == 1 else None
-    started = [name for name, names in windowed.items()
-               if any(_names(request, start) for each in names for start in _starts(each))]
-    return started[0] if len(started) == 1 else None
+    partly = [name for name, names in windowed.items()
+              if any(_names(request, part) for each in names
+                     for part in (*_starts(each), *_ends(each, tuple(other for other in names if other != each))))]
+    return partly[0] if len(partly) == 1 else None
 
 
 def look_code(app: str) -> str:
