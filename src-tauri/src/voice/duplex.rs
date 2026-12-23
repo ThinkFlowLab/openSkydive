@@ -240,8 +240,18 @@ fn unavailable(_: FrameSink, _: Output, _: &AtomicU64, _: &AtomicBool, _: &Atomi
     Err("Audio unavailable".into())
 }
 
-/// Runs the device until voice stops. One that had worked and stops by itself is opened again; one that never gave a
-/// sound, has no permission or fell behind is not. The error is the last opening's.
+/// How often the device may still be opened again: all its tries after its first sound and whenever it ran for long.
+/// One that never gave a sound gets none.
+fn tries_after(left: Option<u32>, worked: bool, ran: Duration) -> u32 {
+    match left {
+        Some(left) if !worked || ran < STEADY => left,
+        None if !worked => 0,
+        _ => REOPEN_TRIES,
+    }
+}
+
+/// Runs the device until voice stops, and opens it again when it stops by itself (`tries_after`). One with no permission,
+/// or that fell behind, is not opened again. The error is the last opening's.
 fn keep_open(
     mut run: impl FnMut() -> Result<(), String>,
     heard: &AtomicBool,
@@ -249,28 +259,23 @@ fn keep_open(
     overflow: &AtomicBool,
     lost: impl Fn(),
 ) -> Result<(), String> {
-    let mut tries = None;
-    loop {
+    let mut left = None;
+    while !stopped.load(Ordering::Acquire) {
         let opened = Instant::now();
         let Err(reason) = run() else { return Ok(()) };
         let worked = heard.swap(false, Ordering::AcqRel);
-        if worked && (tries.is_none() || opened.elapsed() >= STEADY) {
-            tries = Some(REOPEN_TRIES);
-        }
-        let left = tries.unwrap_or(0);
-        if left == 0 || reason == super::DENIED_MIC || overflow.load(Ordering::Acquire) {
+        let tries = tries_after(left, worked, opened.elapsed());
+        if tries == 0 || reason == super::DENIED_MIC || overflow.load(Ordering::Acquire) {
             return Err(reason);
         }
-        tries = Some(left - 1);
+        left = Some(tries - 1);
         if worked {
             lost();
         }
         eprintln!("openSkydive: the voice device stopped, opening it again: {reason}");
         std::thread::sleep(REOPEN_WAIT);
-        if stopped.load(Ordering::Acquire) {
-            return Ok(());
-        }
     }
+    Ok(())
 }
 
 impl Stream {
@@ -367,9 +372,7 @@ mod tests {
         device.request();
         assert!(device.takes_over(VOICE_ON));
         let other = r#"{"dir":"event","type":"voice_intent","text":"live_voice","on":true}"#;
-        assert!([OFF, other, "live_voice", ON]
-            .iter()
-            .all(|line| !device.takes_over(line)));
+        assert!([OFF, other, "live_voice", ON].iter().all(|line| !device.takes_over(line)));
         device.stop();
         assert!(!device.takes_over(VOICE_ON));
     }
@@ -383,7 +386,9 @@ mod tests {
         let (opened, told) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
         let run = || {
             opened.set(opened.get() + 1);
-            heard.store(frames(opened.get()), Ordering::Release);
+            if frames(opened.get()) {
+                heard.store(true, Ordering::Release);
+            }
             ends(opened.get())
         };
         let ended = keep_open(run, &heard, &stopped, &overflow, || told.set(told.get() + 1));
@@ -408,6 +413,16 @@ mod tests {
             openings(|_| true, stops),
             (Err(UNPLUGGED.into()), 1 + REOPEN_TRIES, REOPEN_TRIES)
         );
+    }
+
+    #[test]
+    fn only_a_device_that_ran_for_long_gets_all_its_tries_again() {
+        let short = STEADY - Duration::from_nanos(1);
+        assert_eq!(
+            [(true, STEADY), (true, short), (false, STEADY)].map(|(w, ran)| tries_after(Some(2), w, ran)),
+            [5, 2, 2]
+        );
+        assert_eq!([true, false].map(|worked| tries_after(None, worked, short)), [5, 0]);
     }
 
     #[test]

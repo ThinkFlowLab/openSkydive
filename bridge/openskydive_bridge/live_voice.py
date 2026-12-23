@@ -416,7 +416,7 @@ class _Turn:
     speaking: float = 0.0  # event-loop time the last audio of its reply came
     slow: bool = False  # the bar was told the line is slow
     overlapped: bool = False  # still check the final words if playback had to stop before recognition
-    withheld: bool = False  # no more of it leaves the computer: no local command model, a slow line, or it is too long
+    withheld: bool = False  # no more of it leaves the computer: no local command model, a slow line, too long, or a gap in it
     cut_in: bool = False  # it may have begun before this microphone was open, or it is the rest of one that did
     repeats: str = ""  # the words of the cut sentence just before it: said again whole, they are no rest of it
     cut_since: float = 0.0  # when the first sentence of that kind began
@@ -619,7 +619,7 @@ class LiveVoice:
         self._backend: LiveBackend | None = None
         self._input: asyncio.Task | None = None
         self._connecting: asyncio.Task | None = None
-        self._frames: asyncio.Queue[bytes] = asyncio.Queue(maxsize=50)
+        self._frames: asyncio.Queue[bytes | None] = asyncio.Queue(maxsize=50)  # None: the device was opened again
         self._turns = 0
         self._unsettled: list[_Turn] = []  # said and not delivered: "continue" waits until it is settled, or Resume
         self._task_epoch = 0  # counts the tasks that ended (``forget``)
@@ -831,7 +831,8 @@ class LiveVoice:
         splice a delayed fragment into a later instruction: the queued audio goes, the sentence being said is withheld
         (none of it reaches the model now), and its connection goes too, which frees the pump; a kept-open one is
         reopened between sentences. The task is held, as a missed "stop" may be in what went."""
-        self._drop_frames()
+        while not self._frames.empty():
+            self._frames.get_nowait()
         turn = self._turn
         if turn is not None and not turn.spoken:
             turn.withheld = True
@@ -844,29 +845,26 @@ class LiveVoice:
         if self._backend is not None:
             self._dropping = asyncio.create_task(self._close())
 
-    def _drop_frames(self) -> None:
-        while not self._frames.empty():
-            self._frames.get_nowait()
-
     def lost_microphone(self) -> None:
-        """The device stopped by itself and is opened again; nobody listens until its next frame. The sentence being said
-        has a hole in it: like one whose start was missed, it stays here, holds a task, and is asked for again."""
+        """The device stopped by itself and is opened again: nobody listens from here to its next frame. A GPT-Live
+        conversation goes on, as nothing said there runs."""
         if self.provider == "gpt-live":
-            return  # a conversation only: nothing said there runs
-        self._drop_frames()
-        self._no_device_since = self._clock()
-        self.unheard, self._quiet_blocks = True, 0
-        turn = self._turn
-        self._mark("live_device_reopens", speaking=turn is not None and not turn.spoken)
-        if turn is None or turn.spoken:
             return
-        handed = not turn.local
-        turn.withheld = turn.cut_in = True
-        turn.local_words = turn.partial
-        turn.cut_since, self._last_cut = self._clock(), turn
-        self._hands.pause()
-        if handed and self._backend is not None:
-            self._dropping = asyncio.create_task(self._close())
+        self._no_device_since = self._clock()
+        if self._frames.full():
+            self._fell_behind()
+        self._frames.put_nowait(None)  # after what was heard before it: a "stop" in that counts
+
+    async def _hear_anew(self) -> None:
+        """What is heard from here on is not the rest of what came before the gap."""
+        turn = self._turn
+        speaking = turn is not None and not turn.spoken
+        self._mark("live_device_reopens", speaking=speaking)
+        if speaking:
+            turn.local_words = turn.partial
+            await self._cut_short(turn, "")
+        await self._restart_detector()
+        self.unheard = True
 
     async def _pump(self) -> None:
         try:
@@ -876,6 +874,9 @@ class LiveVoice:
             while self.on:
                 pcm = await self._frames.get()
                 self._behind = False
+                if pcm is None:
+                    await self._hear_anew()
+                    continue
                 await self.listen(pcm)
                 if self._hears_starts() or self._turn is not None:  # "Listening" once a sentence would be heard from its start
                     self._show_activity()
@@ -1429,17 +1430,20 @@ class LiveVoice:
         """The sentence ends here, in the middle of speech. What follows lacks its start: it stays on this machine, which
         still hears a "stop" in it, and never replaces a sentence that the model has not answered."""
         if not turn.kept_here:
-            await self._too_long(turn)
+            self._mark("live_too_long", turn=turn.n)
+            await self._cut_short(turn, TOO_LONG_ZH if _SYLLABLE.search(turn.partial) else TOO_LONG_EN)
+        await self._restart_detector()
+
+    async def _restart_detector(self) -> None:
         self._detector = type(self._detector)()
         self._quiet_blocks = 0
         await self.speech_end()
 
-    async def _too_long(self, turn: _Turn) -> None:
+    async def _cut_short(self, turn: _Turn, why: str) -> None:
         """None of the sentence runs: the part that was heard may ask for the opposite of the whole."""
         turn.withheld = turn.cut_in = turn.failed = True
-        turn.why = TOO_LONG_ZH if _SYLLABLE.search(turn.partial) else TOO_LONG_EN
+        turn.why = why
         turn.cut_since, self._last_cut = self._clock(), turn
-        self._mark("live_too_long", turn=turn.n)
         if not turn.local:  # the model has the start of it: with no end sent, only closing makes it forget that
             await self._close()
             await self._billed(UNREPORTED_REPLY_USD)

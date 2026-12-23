@@ -6,13 +6,14 @@ import pytest
 from openskydive_bridge.live_port import LiveEvent
 from openskydive_bridge.live_voice import START_MISSED_EN, START_MISSED_ZH
 from openskydive_bridge.speech_detect import SpeechDetector
+from openskydive_bridge.voice_overlap import Overlap
 
 from .test_live_voice import SLOW, App, Steerable
 from .test_local_words import FakeSpotter, to_model
 from .test_voice_activity import LOUD, QUIET, SPEECH_ENDS, hears
 from .test_voice_microphone_handover import SENTENCE, TAIL, WHOLE, alerts, answered, requests, says
 
-PAUSE_OVER = 91  # blocks of quiet: longer than a pause inside a sentence
+PAUSE_OVER = 90  # blocks of quiet: longer than a pause inside a sentence
 
 
 async def listening(agent=None, words=WHOLE):
@@ -29,10 +30,13 @@ async def test_a_sentence_with_a_hole_in_it_never_runs(words, with_model, note):
     await hears(app, *[LOUD] * 10)
     assert bool(to_model(app)) is with_model
     await app.send("voice_device_reopens")
+    await hears(app, LOUD)
+    assert ("live_device_reopens", {"speaking": True}) in app.marks and (app.live._backend is None) is with_model
+    says(app, "and now the rest")
     await hears(app, *[LOUD] * 60, *[QUIET] * SPEECH_ENDS)
-    await answered(app, words)
+    await answered(app, "and now the rest")
     assert requests(app) == [] and ("speech_end",) not in [s for b in app.backends for s in b.sent]
-    assert alerts(app) == [note] and app.live.on
+    assert alerts(app)[0] == note and app.live.on
     await app.session.close()
 
 
@@ -47,7 +51,7 @@ async def test_the_rest_of_it_after_a_breath_does_not_run_either():
     await app.session.close()
 
 
-@pytest.mark.parametrize("quiet, runs", [(SPEECH_ENDS, False), (PAUSE_OVER, True)])
+@pytest.mark.parametrize("quiet, runs", [(SPEECH_ENDS, False), (PAUSE_OVER - 1, False), (PAUSE_OVER, True)])
 async def test_a_sentence_after_the_change_runs_once_its_start_was_surely_heard(quiet, runs):
     app = await listening()
     await app.send("voice_device_reopens")
@@ -61,13 +65,50 @@ async def test_a_task_is_paused_only_when_the_user_was_speaking():
     app = await listening(Steerable([("Reading", "app.read()")] * 200, step_delay=SLOW))
     await app.start()
     await app.send("voice_device_reopens")
-    assert not app.session._arbiter.paused
+    await hears(app, QUIET)
+    assert not app.session._arbiter.paused and ("live_device_reopens", {"speaking": False}) in app.marks
     await hears(app, *[QUIET] * PAUSE_OVER, *[LOUD] * 10)
     await app.send("voice_device_reopens")
-    assert app.live._hands.paused()
     await hears(app, *[QUIET] * SPEECH_ENDS)
     assert app.live._hands.paused() and app.live._unsettled and len(alerts(app)) == 1
     await app.session.close()
+
+
+@pytest.mark.parametrize("before", [True, False])
+async def test_a_stop_next_to_the_gap_still_pauses(before):
+    app = await listening(Steerable([("Reading", "app.read()")] * 200, step_delay=SLOW), words="stop" if before else "uh")
+    await app.start()
+    said = [LOUD] * 10
+    if before:
+        for block in said:
+            app.live.feed(block)  # still waiting here as the device stops
+        await app.send("voice_device_reopens")
+    else:
+        await hears(app, *said)
+        await app.send("voice_device_reopens")
+        await hears(app, LOUD)
+        await app.send("resume", task="t1")
+        assert not app.live._hands.paused()
+        says(app, "stop")
+    await hears(app, *said)
+    assert app.live._hands.paused() and any(event == "live_cut_at_once" for event, _ in app.marks)
+    await app.session.close()
+
+
+async def test_a_full_queue_does_not_lose_the_gap():
+    app = await listening()
+    for _ in range(app.live._frames.maxsize):
+        app.live._frames.put_nowait(QUIET)
+    await app.send("voice_device_reopens")
+    await hears(app, *[QUIET] * SPEECH_ENDS, *SENTENCE)
+    assert app.live.on and to_model(app) == [] and ("live_device_reopens", {"speaking": False}) in app.marks
+    await app.session.close()
+
+
+def test_a_player_that_never_played_has_nothing_to_delay():
+    overlap = Overlap()
+    overlap.delay(0.0, 5.0)
+    assert overlap.until == 0.0
 
 
 @pytest.mark.parametrize("after, later", [(1.0, 1.5), (60.0, 0.0)])
@@ -86,8 +127,9 @@ async def test_only_a_reply_still_waiting_for_the_new_speaker_plays_later(after,
     await app.session.close()
 
 
-async def test_with_voice_off_it_does_nothing():
-    app = App()
+@pytest.mark.parametrize("with_voice", [True, False])
+async def test_with_voice_off_it_does_nothing(with_voice):
+    app = App(with_voice=with_voice)
     await app.send("voice_device_reopens")
-    assert not app.of("live_voice")
+    assert app.marks == [] and (not with_voice or app.live._frames.empty())
     await app.session.close()
