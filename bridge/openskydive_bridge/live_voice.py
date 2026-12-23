@@ -587,7 +587,8 @@ class LiveVoice:
         # The last sentence too vague to act on (``needs_which``): (turn, task, words). The very next sentence's task or
         # change is passed on with it, both the user's words: "点那个按钮" + "红色那个" → "点那个按钮，红色那个".
         self._vague: tuple[int, int, str] | None = None
-        self._unchecked: tuple[int, int, str, str] | None = None  # sentence, task epoch, intent and words read back
+        # A number read back: its sentence, task epoch, intent and words, and whether the question itself paused the task.
+        self._unchecked: tuple[int, int, str, str, bool] | None = None
         self._queued: list[str] = []  # new requests said while a task ran, in the user's words: run when it ends
         # Requests that wait for the sentence said after them (``WAITS_FOR_NEXT``): (their turn, task epoch, words, heard).
         self._deferred: list[tuple[int, int, str, str]] = []
@@ -1166,7 +1167,7 @@ class LiveVoice:
     def resumed_by_button(self) -> None:
         """Resume was pressed: the user goes on with the plan as it is, whatever was lost before."""
         self._retry_after = 0
-        self._owed_pause = None
+        self._owed_pause = self._unchecked = None
 
     def _say_state(self, reason: str = "") -> None:
         amount = self._preview_reserve if self.provider == "gpt-live" else self.spent_usd
@@ -1941,7 +1942,8 @@ class LiveVoice:
                     # A whole transcript (Qwen's comes once, after the sentence): it may decide a control intent now.
                     if (getattr(source, "transcribes_committed_audio_only", False) and turn is self._turn
                             and turn.spoken):
-                        await self._decide(turn, " ".join(turn.heard), source="transcript")
+                        pieces = getattr(source, "transcript_in_pieces", False)
+                        await self._decide(turn, " ".join(turn.heard), source="piece" if pieces else "transcript")
             case "progress":
                 # The model heard more of a sentence ("hearing"), or has all of the oldest one sent ("committed"): the
                 # wait for its reply counts from there (``_let_go_without_reply``).
@@ -1981,6 +1983,7 @@ class LiveVoice:
                     self._mark("live_reply_spoken_over", turn=answered.n, **_lengths(answered))
                     await self._drop_early(answered)
                     self._keep_spoken_over(answered)
+                    self._settle_number(answered)
             case "usage":
                 await self._usage(event)
             case "going_away" | "closed":
@@ -2060,9 +2063,9 @@ class LiveVoice:
                 self._alert(SAY_AGAIN)
             await self._answer(event, f"ignored: {why}")
             return
-        await self._decide_check(turn, " ".join(turn.heard), "transcript")
-        if turn.confirmed:  # the sentence was the yes to a number, whatever kind the ear made of it
-            await self._answer(event, "already done")
+        if await self._decide_check(turn, " ".join(turn.heard), "transcript") or turn.confirmed:
+            # The sentence was a yes to a number, whatever kind the ear made of it: one that did not count does nothing.
+            await self._answer(event, "already done" if turn.confirmed else f"not done: {NOT_CAUGHT}")
             return
         if name in CONTROL or name == INTENT:
             await self._ear_said(turn, event)
@@ -2212,12 +2215,12 @@ class LiveVoice:
     def _why_asked(turn: _Turn, note: str, said: str) -> str:
         return "read_back" if turn.checking else why_not(note, said)
 
-    def _goes_on(self, corrects: tuple[int, int, str, str] | None) -> None:
+    def _goes_on(self, asked: tuple[int, int, str, str, bool] | None) -> None:
         self._retry_after = 0
-        if corrects is not None:  # the task was paused for the number
+        if asked is not None and asked[4] and self._hands.paused():  # the pause that the question made, and no other
             self._hands.resume()
 
-    def _corrects(self, turn: _Turn, name: str, heard: str) -> tuple[int, int, str, str] | None:
+    def _corrects(self, turn: _Turn, name: str, heard: str) -> tuple[int, int, str, str, bool] | None:
         """The request whose number was read back, when this sentence says it otherwise."""
         return self._unchecked if name in TAKES_TEXT and heard and self._answers_check(turn) and not self._echo(turn) else None
 
@@ -2253,10 +2256,12 @@ class LiveVoice:
             self._alert(heard_once(in_digits(heard)))
             return False
         turn.asking = turn.asked = turn.keep_hold = turn.checking = True
-        self._unchecked = (turn.n, turn.task_epoch, name, words)
+        # A sentence that began its task holds nothing by itself. A correction keeps the pause of the first question.
+        paused = self._hands.running() and self._hands.pause()
+        paused = paused or (self._unchecked is not None and self._answers_check(turn) and self._unchecked[4])
+        self._unchecked = (turn.n, turn.task_epoch, name, words, paused)
         self._alert(read_back(in_digits(heard)))
         if self._hands.running():
-            self._hands.pause()  # a sentence that began its task holds nothing by itself
             self._block_continue(turn)  # "continue" is no yes
         return True
 
@@ -2281,8 +2286,48 @@ class LiveVoice:
         """Only the sentence right after "which one?" answers it, and only the first with words a number read back."""
         if self._vague is not None and turn.n > self._vague[0]:
             self._vague = None
-        if self._unchecked is not None and turn.n > self._unchecked[0] and turn.heard and not self._echo(turn):
+        self._settle_number(turn)
+
+    def _settle_number(self, turn: _Turn) -> None:
+        """A sentence said after a number was read back has ended, and did not confirm it. After a yes in doubt the
+        question stays open and the bar asks for it again; any other words, a stop, or a pause by your hands ends it."""
+        if self._unchecked is None or turn.n <= self._unchecked[0]:
+            return
+        heard = " ".join(turn.heard).strip()
+        stopped = bool({PAUSE, STOP} & set(turn.intents)) or vd.hold(turn.local_words)
+        if not stopped and (self._echo(turn) or not (heard or self._stopped(turn))):
+            return  # the app's own words, or a noise
+        if stopped or not is_yes(heard) or self._unchecked[1] != self._task_epoch:
             self._unchecked = None
+            return
+        self._tell_yes_refused(turn, heard, self._yes_doubt(turn, heard))
+
+    def _yes_doubt(self, turn: _Turn, heard: str) -> str:
+        """Why a yes to a number read back does not count, or "": what a yes to a step needs (``voice_decide.decide``),
+        no newer sentence, and the pause that the question made still in force."""
+        assert self._unchecked is not None
+        if self._unchecked[4] and not self._hands.paused():
+            return vd.CANNOT_RESUME
+        if turn is not self._turn and self._turn is not None:
+            return vd.UNFINISHED
+        _, reason = vd.decide(vd.Heard(kind=ANSWER, evidence=heard, transcript=heard, answer="allow", local=turn.local_words),
+                              replace(self._state(turn), card=True))
+        return reason
+
+    def _tell_yes_refused(self, turn: _Turn, heard: str, doubt: str) -> None:
+        zh = _SYLLABLE.search(heard)
+        if doubt == vd.CANNOT_RESUME:  # your hands or the button hold the task now: the change must be said again
+            self._unchecked = None
+            note = UNDELIVERED_ZH if zh else UNDELIVERED_EN
+            self._alert(note)
+        elif doubt == vd.QUIET:
+            note = TOO_QUIET_ZH if zh else TOO_QUIET_EN
+            self._alert(note)
+        else:
+            note = self._not_heard_out(heard)
+        turn.loss_told = True
+        self._mark("live_number_refused", turn=turn.n, why=doubt)
+        self._emit(Event("voice_intent", {"intent": ANSWER, "text": "", "heard": heard, "done": False, "note": note}))
 
     def _answers_check(self, turn: _Turn) -> bool:
         """Whether this sentence is the first with words after a number was read back, in the same task."""
@@ -2293,17 +2338,19 @@ class LiveVoice:
 
     async def _decide_check(self, turn: _Turn, heard: str, source: str) -> bool:
         """Whether the words are the user's yes to a number read back; it is then confirmed, unless only this machine's
-        recognizer heard it: one recognizer alone does not confirm what one recognizer heard."""
+        recognizer heard it (one recognizer alone does not confirm what one recognizer heard), more of its words may still
+        come ("piece"), or it is in doubt (``_yes_doubt``)."""
         if not self._answers_check(turn) or not is_yes(heard):
             return False
-        if source != "local":
+        if source == "transcript" and not self._yes_doubt(turn, heard):
             await self._confirm(turn, heard)
         return True
 
     async def _confirm(self, turn: _Turn, heard: str) -> None:
         """The user's yes to a number read back: what they had asked goes on, in the words that were read back."""
         assert self._unchecked is not None
-        (_, _, name, words), self._unchecked = self._unchecked, None
+        asked, self._unchecked = self._unchecked, None
+        name, words = asked[2:4]
         turn.confirmed = True
         done, note, submit = await self._apply(name, "", words, words)
         turn.intents.append(name)
@@ -2312,8 +2359,7 @@ class LiveVoice:
         self._mark("live_number_confirmed", turn=turn.n, intent=name, done=done)
         self._emit(Event("voice_intent", {"intent": name, "text": words, "heard": heard, "done": done, "note": note}))
         if name == STEER and done:
-            self._retry_after = 0
-            self._hands.resume()
+            self._goes_on(asked)
         elif note == QUEUED:
             self._queued.append(words)
             self._say_queue()
