@@ -88,8 +88,8 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   user and system environment variables in the Windows registry, or from your login shell on Linux. Nothing is sent.
 - **A Cloud voice key** goes to its provider only while Cloud voice is on (with Streaming, the Gemini key also goes to Google for each task). The app looks a provider's variables up in your
   environment, login shell or keychain when **Voice** or the setup window's voice page shows that provider, and when it
-  starts the bridge with that voice saved. It looks up the Gemini key also when no voice is picked, at that start and as you open the bar. It hands them to the bridge after you click **Use this key**, **Save key** or,
-  in setup, **Save and continue**, and a Gemini key you gave the app also when no voice is picked, except in Private mode. Your task model's key also works for the same company's voice.
+  starts the bridge with that voice saved. It looks up the Gemini key also when no voice is picked, at that start and as you open the bar. It hands them to the bridge after you click **Use this key** or **Save key**
+  under **Voice**, or **Save and continue** in setup, and a Gemini key you gave the app also when no voice is picked, except in Private mode. Your task model's key also works for the same company's voice.
   The bridge sees every variable the app itself was started with, whatever you pick.
 - **The speech models for Cloud voice** are downloaded from `github.com` (which redirects to GitHub's file servers) when
   you click **Download**, and at no other time. The request has no key and nothing about you or your tasks. The files are
@@ -258,7 +258,8 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   `GEMINI_API_KEY` that is only in your environment does not count until you click **Use this key**. From then on Google
   gets what you say while the bar is open, billed to your key, with the pictures you ticked for Gemini and none otherwise. Pick **Dictation** under **Voice** to stop this for good.
   A key given to the app changes nothing if a version from before this default saved your settings, or if setup saved
-  **Dictation**: pick Gemini under **Voice** once.
+  **Dictation**: pick Gemini under **Voice** once. A key you save on setup's voice page stays in the keychain after
+  **Not now**, and your voice stays as it was. If that was dictation, setup saves **Dictation** with the key.
 - **A voice you left on** (Gemini, GPT Realtime, OpenRouter or Qwen) starts when you open the bar, also after a restart of the app, with
   the pictures you ticked for it. It is on while you have not clicked **Turn off** since you turned it on.
   **Turn off** keeps a voice off, also after a restart, until you turn it on or pick another voice. Private mode forgets
