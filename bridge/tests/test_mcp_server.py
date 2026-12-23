@@ -157,6 +157,16 @@ async def test_status_stop_and_mode_reach_the_app():
         await remote.close()
 
 
+async def test_a_mode_that_may_not_be_set_fails_the_tool_with_the_reason():
+    async with FakeApp() as app:
+        app.mode_refusal = "only the user can change that to act"
+        server, remote = serving(app)
+        with pytest.raises(ToolError) as error:
+            await server.call_tool("set_mode", {"mode": "act"})
+        assert "openSkydive did not change its mode: only the user can change that to act" in str(error.value)
+        await remote.close()
+
+
 async def test_without_the_app_the_tool_fails_with_what_to_do():
     with pytest.raises(ToolError) as error:
         await build_server(RemoteControl(absent), EVERY_TOOL_SET).call_tool("run_task", {"text": "Export this report"})
