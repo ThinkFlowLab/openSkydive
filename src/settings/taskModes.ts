@@ -5,9 +5,12 @@ import type { Platform } from "../core/shortcuts";
 import { el, setShown, setText } from "../ui/dom";
 import { CLOUD_SOURCES } from "../ui/voiceChecklist";
 import type { BrainId, BrainStatus, Settings, SettingsApi, TaskModel } from "./api";
+import { inUseLine, taskModelInUse } from "./inUse";
 
 export interface TaskModesDeps {
-  api: Pick<SettingsApi, "brainStatus" | "storeKey" | "platform">;
+  api: Pick<SettingsApi, "brainStatus" | "storeKey" | "platform" | "voiceInUse">;
+  /** Whether speech can be typed for the person without cloud voice. */
+  dictates: boolean;
   settings: () => Settings;
   /** Saves the pick, and says why when it could not; false then. */
   pick: (taskModel: TaskModel) => Promise<boolean>;
@@ -31,8 +34,6 @@ export function configuredName({ provider }: ModelRef): string {
   const address = PROVIDER_LIST.find(({ id }) => id === provider)?.address;
   return address === null || address?.startsWith("http://localhost") ? "Your model" : "Cloud model";
 }
-
-const effective = (settings: Settings): TaskModel => (settings.privateMode ? "configured" : settings.taskModel);
 
 const spend = ({ capUsd }: BrainStatus): string => `Actions stop at $${capUsd.toFixed(2)} until the agent restarts.`;
 
@@ -58,7 +59,7 @@ const asksForKey = ({ missing }: BrainStatus, settings: Settings, platform: Plat
 /** What the person has to know beside the pick: that Demo ignores it, or how to talk to Streaming. */
 function noteFor(settings: Settings): string {
   if (isDemoModel(settings.model)) return "Demo is on, so a scripted task plays in any mode.";
-  if (effective(settings) !== "gemini-live") return "";
+  if (taskModelInUse(settings) !== "gemini-live") return "";
   switch (settings.voiceSource) {
     case null: // Streaming uses the Gemini key, so Gemini is the voice too.
     case "gemini":
@@ -115,7 +116,7 @@ function geminiKeyField(store: (key: string) => Promise<void>): HTMLElement {
  * The modes to pick from. A realtime model is greyed out in Private mode and without its key; the core refuses it there
  * too. A change applies from the next task: a running task keeps its model.
  */
-export async function createTaskModes({ api, settings, pick }: TaskModesDeps): Promise<TaskModes> {
+export async function createTaskModes({ api, dictates, settings, pick }: TaskModesDeps): Promise<TaskModes> {
   const platform = api.platform();
   const unchecked = el("p", { class: "alert", role: "alert" });
   let brains: Brains = { "qwen-omni": NOT_CHECKED, "gemini-live": NOT_CHECKED };
@@ -148,14 +149,24 @@ export async function createTaskModes({ api, settings, pick }: TaskModesDeps): P
     setText(hint, brainHint(id, brains[id], now, platform));
   };
 
+  const inUse = el("p", { class: "hint", "data-part": "in-use" });
+  let drawn = 0;
+  const drawInUse = async (now: Settings): Promise<void> => {
+    const turn = ++drawn;
+    setText(inUse, inUseLine(now, null, dictates));
+    const voice = await api.voiceInUse().catch(() => null);
+    if (turn === drawn) setText(inUse, inUseLine(now, voice, dictates));
+  };
+
   const sync = (): void => {
     const now = settings();
-    const inUse = effective(now);
-    for (const { value, input } of [configured, streaming, qwen]) input.checked = value === inUse;
+    void drawInUse(now);
+    const running = taskModelInUse(now);
+    for (const { value, input } of [configured, streaming, qwen]) input.checked = value === running;
     setText(configured.name, configuredName(now.model));
     syncBrain("gemini-live", streaming, now);
     syncBrain("qwen-omni", qwen, now);
-    if (inUse === "qwen-omni") other.open = true;
+    if (running === "qwen-omni") other.open = true;
     setShown(keyField, asksForKey(brains["gemini-live"], now, platform));
     setText(note, noteFor(now));
   };
@@ -172,5 +183,5 @@ export async function createTaskModes({ api, settings, pick }: TaskModesDeps): P
 
   await refresh();
   const group = el("div", { role: "radiogroup", "aria-label": "How tasks run" }, [configured.node, streaming.node, other]);
-  return { node: el("section", {}, [el("h3", {}, ["How tasks run"]), group, unchecked, saved, note]), sync, refresh };
+  return { node: el("section", {}, [el("h3", {}, ["How tasks run"]), inUse, group, unchecked, saved, note]), sync, refresh };
 }

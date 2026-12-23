@@ -1,0 +1,30 @@
+// What runs the tasks and hears the person now, in words. Settings and setup both say it from here.
+import { formatModelRef, isDemoModel } from "../core/modelRef";
+import { CLOUD_SOURCES, type VoiceSource } from "../ui/voiceChecklist";
+import type { BrainId, Settings, TaskModel } from "./api";
+
+export type TaskChoice = Pick<Settings, "model" | "taskModel" | "privateMode">;
+
+const REALTIME: Record<BrainId, string> = {
+  "gemini-live": "Your tasks are set to run on Streaming: Google gets your request, window text and screenshots.",
+  "qwen-omni": "Your tasks are set to run on Qwen Omni: Alibaba Cloud Model Studio gets your request, window text and screenshots.",
+};
+
+/** What decides the steps of the next task: Private mode keeps the realtime models off. */
+export const taskModelInUse = ({ privateMode, taskModel }: TaskChoice): TaskModel => (privateMode ? "configured" : taskModel);
+
+export function tasksInUse(settings: TaskChoice): string {
+  const running = taskModelInUse(settings);
+  return running === "configured" ? `Your tasks are set to run on ${formatModelRef(settings.model)}.` : REALTIME[running];
+}
+
+function voiceSet(source: VoiceSource, privateMode: boolean, dictates: boolean): string {
+  if (source === "dictation") return dictates ? " Your voice is set to dictation." : "";
+  return privateMode ? " Cloud voice is off in Private mode." : ` Your voice is set to ${CLOUD_SOURCES[source].label}.`;
+}
+
+/** Both in one line; `voice` is null where it is not known. Demo runs no model and has no cloud voice: empty. */
+export function inUseLine(settings: TaskChoice, voice: VoiceSource | null, dictates: boolean): string {
+  if (isDemoModel(settings.model)) return "";
+  return tasksInUse(settings) + (voice === null ? "" : voiceSet(voice, settings.privateMode, dictates));
+}

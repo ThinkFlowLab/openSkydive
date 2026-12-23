@@ -3,7 +3,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { createWelcomeView, STALE_MS, type Permissions, type WelcomeApi } from "../src/welcome/welcomeView";
 import { DEMO_MODEL, type ModelRef } from "../src/core/modelRef";
 import { PROVIDER_LIST } from "../src/core/providers";
-import type { KeyStatus } from "../src/settings/api";
+import type { KeyStatus, Settings } from "../src/settings/api";
+import type { TaskChoice } from "../src/settings/inUse";
 import { FakeVoiceSetup } from "./fakeVoiceSetup";
 import type { ModelChange, ModelChoice } from "../src/settings/modelPicker";
 
@@ -38,7 +39,8 @@ class FakeApi implements WelcomeApi {
     this.resets.push(permission);
   };
   customAddress: string | null = null;
-  choice = async (): Promise<ModelChoice> => ({ model: this.inUse, customAddress: this.customAddress });
+  taskModel: Settings["taskModel"] = "configured";
+  choice = async (): Promise<ModelChoice & TaskChoice> => ({ model: this.inUse, customAddress: this.customAddress, taskModel: this.taskModel, privateMode: false });
   keyStatus = async (provider: string): Promise<KeyStatus> => {
     const variable = PROVIDER_LIST.find((listed) => listed.id === provider)?.keyVariable ?? null;
     const source = variable === null ? null : this.inEnvironment.has(variable) ? "environment" : this.keyFound ? "keychain" : null;
@@ -326,6 +328,42 @@ describe("welcome", () => {
     expect(title()).toBe("Almost set");
     expect(root.textContent).toContain("Screen Recording");
     expect(root.textContent).toContain("Permissions and key");
+  });
+
+  const inUse = (): string => root.querySelector("[data-part=in-use]")?.textContent ?? "";
+
+  it.each(["mac", "windows"] as const)("says on the last page on %s that Streaming still runs the tasks after a local model was saved", async (platform) => {
+    api.platform = () => platform;
+    api.granted = ALL;
+    api.taskModel = "gemini-live";
+    api.voice = new FakeVoiceSetup();
+    api.voice.source = "gemini";
+    await start();
+    if (platform === "mac") {
+      const provider = root.querySelector("select") as HTMLSelectElement;
+      provider.value = "ollama";
+      provider.dispatchEvent(new Event("change"));
+    } else {
+      (root.querySelector("input[value=ollama]") as HTMLInputElement).click();
+    }
+    (root.querySelector(".model-picker .field-row:not([hidden]) input[type=text]") as HTMLInputElement).value = "qwen3.5:9b";
+    await click("Save and continue");
+    await click("Not now");
+    expect(api.inUse).toEqual({ provider: "ollama", model: "qwen3.5:9b" });
+    expect(inUse()).toBe("Your tasks are set to run on Streaming: Google gets your request, window text and screenshots. Your voice is set to Gemini.");
+  });
+
+  it("says on the last page which model runs the tasks, and names none while it is missing", async () => {
+    api.granted = ALL;
+    await start();
+    await click("Not now");
+    expect(title()).toBe("Almost set");
+    expect(inUse()).toBe("");
+    api.keyFound = true;
+    api.dictation = false;
+    await start();
+    expect(title()).toBe("You're set");
+    expect(inUse()).toBe("Your tasks are set to run on openrouter/anthropic/claude-haiku-5.5.");
   });
 
   it("explains when the agent is not set up yet", async () => {

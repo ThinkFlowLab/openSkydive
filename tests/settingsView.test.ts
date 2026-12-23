@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { defaultBindings, type Platform } from "../src/core/shortcuts";
 import { PROVIDER_LIST } from "../src/core/providers";
 import type { AppNotes, BrainId, BrainStatus, HistoryItem, KeyStatus, LocalModelStatus, Settings, SettingsApi, UpdateStatus } from "../src/settings/api";
+import type { VoiceSource } from "../src/ui/voiceChecklist";
 import { createSettingsView, type SettingsView } from "../src/settings/settingsView";
 
 new Date(0).toLocaleString(); // The first call loads the locale's data: on a slow Windows runner that is longer than a test may take.
@@ -78,6 +79,11 @@ class FakeApi implements SettingsApi {
   async brainStatus() {
     if (this.brains instanceof Error) throw this.brains;
     return structuredClone(this.brains);
+  }
+  /** As the core answers `voice_in_use`: the pick, or Gemini without one while Streaming uses its key. */
+  async voiceInUse(): Promise<VoiceSource> {
+    const { voiceSource, taskModel, privateMode } = this.settings;
+    return voiceSource ?? (taskModel === "gemini-live" && !privateMode ? "gemini" : "dictation");
   }
   update: UpdateStatus = { current: "0.1.0", available: null, lastCheck: "done" };
   /** What Check now finds; an Error when it could not be asked for. */
@@ -688,6 +694,89 @@ describe("how tasks run", () => {
       await open("models");
       expect(note()).toContain(said);
     }
+  });
+
+  const inUse = (): string => root.querySelector("[data-part=in-use]")?.textContent ?? "";
+  const savedModel = (): string => root.querySelector(".model-picker ~ [role=status]")?.textContent ?? "";
+  const saveLocal = async (): Promise<void> => {
+    change(byLabel("Provider"), "ollama");
+    change(byLabel("Model"), "qwen3.5:9b");
+    button("Save").click();
+    await flush();
+  };
+
+  it.each([
+    ["gemini-live", "Your tasks are set to run on Streaming: Google gets your request, window text and screenshots."],
+    ["qwen-omni", "Your tasks are set to run on Qwen Omni: Alibaba Cloud Model Studio gets your request, window text and screenshots."],
+  ] as const)("says that %s still runs the tasks after a local model is saved, until that model is picked", async (brain, runs) => {
+    api.settings = { ...api.settings, taskModel: brain };
+    await open("models");
+    await saveLocal();
+    expect(api.saved.at(-1)?.taskModel).toBe(brain);
+    expect(inUse()).toContain(runs);
+    expect(savedModel()).toBe(`Saved ollama/qwen3.5:9b. It is not in use yet. ${runs} To use the saved model, pick “Your model” above.`);
+    await pick("configured");
+    expect(inUse()).toContain("Your tasks are set to run on ollama/qwen3.5:9b.");
+    expect(savedModel()).toBe("Saved ollama/qwen3.5:9b. It applies from the next task.");
+    await pick(brain);
+    expect(savedModel()).toContain("It is not in use yet.");
+  });
+
+  it("says that a saved local model runs the tasks in Private mode, whatever was picked before", async () => {
+    api.settings = { ...api.settings, taskModel: "gemini-live", privateMode: true, voiceSource: "gemini" };
+    await open("models");
+    await saveLocal();
+    expect(inUse()).toBe("Your tasks are set to run on ollama/qwen3.5:9b. Cloud voice is off in Private mode.");
+    expect(savedModel()).toBe("Saved ollama/qwen3.5:9b. It applies from the next task.");
+  });
+
+  it("drops what it said about a saved model once another window saved a different one", async () => {
+    await open("models");
+    await saveLocal();
+    view.update({ ...api.settings, model: DEFAULTS.model });
+    expect(savedModel()).toBe("");
+  });
+
+  it("names the voice that is set, with and without a pick", async () => {
+    for (const [taskModel, voiceSource, said] of [
+      ["configured", "dictation", "Your voice is set to dictation."],
+      ["configured", "openai", "Your voice is set to GPT Realtime."],
+      ["configured", null, "Your voice is set to dictation."],
+      ["gemini-live", null, "Your voice is set to Gemini."],
+    ] as const) {
+      api.settings = { ...api.settings, taskModel, voiceSource };
+      await open("models");
+      expect(inUse()).toContain(said);
+    }
+  });
+
+  it("names no voice where there is no dictation, or while the voice cannot be read", async () => {
+    await openWithVoice("models", false);
+    expect(inUse()).toBe("Your tasks are set to run on openrouter/qwen/qwen4-35b-a3b.");
+    api.voiceInUse = async () => Promise.reject(new Error("no answer"));
+    await open("models");
+    expect(inUse()).toBe("Your tasks are set to run on openrouter/qwen/qwen4-35b-a3b.");
+  });
+
+  it("does not show a voice read before a change", async () => {
+    await open("models");
+    let answer: (source: VoiceSource) => void = () => {};
+    api.voiceInUse = () => new Promise((done) => (answer = done));
+    view.update({ ...api.settings, voiceSource: "openai" });
+    await flush();
+    const late = answer;
+    api.voiceInUse = async () => "dictation";
+    view.update({ ...api.settings, voiceSource: "dictation" });
+    await flush();
+    late("openai");
+    await flush();
+    expect(inUse()).toContain("Your voice is set to dictation.");
+  });
+
+  it("says nothing of a model or voice in use while Demo is on", async () => {
+    api.settings.model = { provider: "demo", model: "scripted" };
+    await open("models");
+    expect(inUse()).toBe("");
   });
 
   it("is not offered on Linux, whose package cannot connect to it, and asks for no key there", async () => {

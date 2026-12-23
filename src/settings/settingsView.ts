@@ -1,10 +1,11 @@
 import { historyMeta, inSentenceCase } from "../core/format";
-import { DEMO_MODEL, formatModelRef, isDemoModel } from "../core/modelRef";
+import { DEMO_MODEL, formatModelRef, isDemoModel, type ModelRef } from "../core/modelRef";
 import { ACTIONS, findClashes, isGlobal, keysLabel, keysOf, type Action, type Bindings, type Platform } from "../core/shortcuts";
 import { el } from "../ui/dom";
 import { VOICE_UNAVAILABLE } from "../ui/voice";
 import type { View } from "../core/overlayState";
 import type { Appearance, HistoryItem, Language, Settings, SettingsApi, UpdateStatus } from "./api";
+import { taskModelInUse, tasksInUse } from "./inUse";
 import { createModelPicker, whileLocked } from "./modelPicker";
 import { notesPane } from "./notesPane";
 import { StoredSettings, type Change, type Draw } from "./storedSettings";
@@ -147,6 +148,14 @@ function segments<K extends "appearance" | "defaultView">(name: K, label: string
     el("div", { class: "segments", role: "radiogroup", "aria-label": label, "aria-describedby": `${name}-hint` }, buttons),
     el("span", { class: "hint", id: `${name}-hint` }, [hint]),
   ]);
+}
+
+/** What saving a model did: nothing for the next task while a realtime model runs the tasks. Empty once another model was saved elsewhere. */
+function savedLine(model: ModelRef, now: Settings): string {
+  const name = formatModelRef(model);
+  if (name !== formatModelRef(now.model)) return "";
+  if (taskModelInUse(now) === "configured") return `Saved ${name}. It applies from the next task.`;
+  return `Saved ${name}. It is not in use yet. ${tasksInUse(now)} To use the saved model, pick “${configuredName(model)}” above.`;
 }
 
 /** What the last check says: that this is the latest version, that there is a newer one, or why it is not known. */
@@ -409,6 +418,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       const demo = el("button", { type: "button", class: "btn" }, ["Use Demo"]);
       const modes: TaskModes = await createTaskModes({
         api,
+        dictates: voice,
         settings: () => stored.now,
         pick: (taskModel) => save(() => ({ taskModel }), modes.node),
       });
@@ -421,6 +431,11 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         demo.disabled = isDemoModel(model);
       });
       const saved = el("p", { class: "ok", role: "status" });
+      let justSaved: ModelRef | null = null;
+      const drawSaved = (now: Settings): void => {
+        saved.textContent = justSaved === null ? "" : savedLine(justSaved, now);
+      };
+      follow(drawSaved);
       const picker = createModelPicker(
         {
           keyStatus: (provider) => api.keyStatus(provider),
@@ -438,12 +453,16 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           saveLabel: "Save",
           actions: [demo],
           saved: ({ model }) => {
-            saved.textContent = `Saved ${formatModelRef(model)}. It applies from the next task.`;
+            justSaved = model;
+            drawSaved(stored.now);
           },
           refused: (reason) => refusals.sayForForm(reason, picker),
         },
       );
-      picker.addEventListener("input", () => (saved.textContent = ""));
+      picker.addEventListener("input", () => {
+        justSaved = null;
+        drawSaved(stored.now);
+      });
       demo.addEventListener("click", async () => {
         if (await whileLocked(demo, () => save(() => ({ model: DEMO_MODEL }), picker))) await show("models");
       });
