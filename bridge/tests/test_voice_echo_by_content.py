@@ -18,7 +18,7 @@ def said(text):
 async def replied(app, text):
     """The app's voice says ``text`` in its reply to a sentence of the user's."""
     await app.speak("你好")
-    await app.backend.says(ear("chat", "你好"), said(text), LiveEvent("turn_done"))
+    await app.backend.says(ear("chat", "你好"), said(text), LiveEvent("audio", data=LOUD_REPLY), LiveEvent("turn_done"))
 
 
 async def asked_which(app, question=CLARIFY_ZH):
