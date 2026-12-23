@@ -11,6 +11,10 @@ Settings opens at Privacy and safety. A task from another agent through MCP is t
 Turning on Private mode, or picking another app, ends a task that runs, because it could see more than you share now. The bar
 says so, and **Retry** runs it again with what you share. After you turn Private mode off, a task that runs goes on in its one app.
 
+**Retry**, **Run it for real** and Run again on a private task start a new task with the same request. That task does not
+appear in History either, also after you turn Private mode off. The same holds for a request that waited because no app was
+picked.
+
 Before each step runs, openSkydive checks the step's Python code. The check passes a step only if every use of
 the desktop is `computer.app("Mail")`, with the name of the app you picked. It refuses:
 
