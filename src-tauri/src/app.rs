@@ -20,7 +20,7 @@ use crate::agent::{bridge_dir, Agent};
 use crate::backend::Invocation;
 use crate::bar_spot::SpotFile;
 use crate::esc_esc::EscEsc;
-use crate::live_task::LiveTask;
+use crate::live_task::{self, LiveTask};
 use crate::focus::{system_focus, SystemFocus};
 use crate::doctor::Options;
 use crate::hands::{self, Hands, Received};
@@ -464,7 +464,7 @@ fn show_bar(app: AppHandle) {
 /// its arrival: the app may have become busy, or Private mode been turned on, while it was held.
 #[tauri::command]
 fn bar_listening(app: AppHandle, core: tauri::State<'_, Core>) {
-    show_live_task(&app, &core);
+    show_live_task(&app);
     let now = Instant::now();
     let mut inbox = core.bar_inbox.lock().unwrap();
     let (fresh, old) = inbox.listening(now);
@@ -485,17 +485,19 @@ fn bar_listening(app: AppHandle, core: tauri::State<'_, Core>) {
 
 /// A page loaded in the middle of a task gets that task, before any event that follows, and Esc is held as that needs:
 /// the page before it may have left it held for a task that is over.
-fn show_live_task(app: &AppHandle, core: &Core) {
-    core.escape_on.store(core.live.lock().unwrap().runs(), Ordering::SeqCst);
-    sync_escape(app);
+fn show_live_task(app: &AppHandle) {
     let handle = app.clone();
     // From its own thread the task joins the queue that the bridge's lines go through. Sent from the main thread it would
     // pass the lines that wait there, and the page would get those steps twice.
     std::thread::spawn(move || {
         let core = handle.state::<Core>();
-        let live = core.live.lock().unwrap();
-        if let Some(task) = live.picked_up(clock_ms()) {
+        let hold = |on| core.escape_on.store(on, Ordering::SeqCst);
+        live_task::hand_over(&core.live, clock_ms(), hold, |task| {
             let _ = handle.emit_to(BAR, "live-task", task);
+        });
+        let main = handle.clone();
+        if let Err(error) = handle.run_on_main_thread(move || sync_escape(&main)) {
+            eprintln!("openSkydive: could not hold Esc or let go of it: {error}");
         }
     });
 }

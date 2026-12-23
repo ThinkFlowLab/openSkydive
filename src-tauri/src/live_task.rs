@@ -1,6 +1,8 @@
 //! The task that runs, as the core knows it: its command and the bridge's lines a page needs to show it again. A bar
 //! whose page was loaded again in the middle of a task picks the task up from here, and a stop goes to the bridge once.
 
+use std::sync::Mutex;
+
 use serde_json::{json, Value};
 
 /// The oldest steps go first; only the panel's list of steps gets shorter by it.
@@ -36,6 +38,17 @@ fn over_with(kind: &str, event: &Value) -> &'static [&'static str] {
         "steer" if field(event, "state") == Some("taken") => &["confirm"],
         "paused" | "resumed" => &["paused"],
         _ => &[],
+    }
+}
+
+/// For a page just loaded: holds Esc or lets go of it, as the running task needs, and shows the page that task. Both come
+/// from one look: a page that gets no task never lets go of Esc.
+pub fn hand_over(live: &Mutex<LiveTask>, now_ms: u64, hold_esc: impl FnOnce(bool), show: impl FnOnce(Value)) {
+    let live = live.lock().unwrap();
+    let task = live.picked_up(now_ms);
+    hold_esc(task.is_some());
+    if let Some(task) = task {
+        show(task);
     }
 }
 
@@ -100,7 +113,8 @@ impl LiveTask {
         }
     }
 
-    pub fn runs(&self) -> bool {
+    #[cfg(test)]
+    fn runs(&self) -> bool {
         self.task.is_some()
     }
 
@@ -237,6 +251,33 @@ mod tests {
 
     fn answer(id: &str) -> String {
         json!({ "dir": "command", "type": "answer", "task": "t1", "id": id, "allow": true }).to_string()
+    }
+
+    /// What a page just loaded is shown, and whether Esc is held for it.
+    fn handed(live: &Mutex<LiveTask>) -> (Option<Value>, Option<bool>) {
+        let (mut shown, mut held) = (None, None);
+        hand_over(live, 0, |hold| held = Some(hold), |task| shown = Some(task));
+        (shown, held)
+    }
+
+    #[test]
+    fn esc_is_held_for_a_page_only_with_the_task_it_is_shown() {
+        let live = Mutex::new(running());
+        let (shown, held) = handed(&live);
+        assert_eq!((shown.unwrap()["command"]["task"].as_str(), held), (Some("t1"), Some(true)));
+        // The task ended while the page was loading: nobody would let go of Esc for it.
+        live.lock().unwrap().received(&event("done", "t1"));
+        assert_eq!(handed(&live), (None, Some(false)));
+    }
+
+    #[test]
+    fn a_task_cannot_end_between_the_hold_on_esc_and_the_page_getting_it() {
+        let live = Mutex::new(running());
+        let mut seen = Vec::new();
+        let busy = || live.try_lock().is_err();
+        let mut during = Vec::new();
+        hand_over(&live, 0, |hold| seen.push((hold, busy())), |_| during.push(busy()));
+        assert_eq!((seen, during), (vec![(true, true)], vec![true]), "the bridge's lines wait for both");
     }
 
     #[test]
