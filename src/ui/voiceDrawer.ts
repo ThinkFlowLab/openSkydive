@@ -87,7 +87,6 @@ export class VoiceDrawer {
   ]);
   private readonly checklist: VoiceChecklist | null;
   private readonly unsaved = el("p", { class: "voice-error", role: "alert", "data-part": "voice-unsaved" });
-  private readonly unkept = el("p", { class: "voice-error", role: "alert", "data-part": "voice-unkept" });
   private readonly toggle = el("button", { type: "button", class: "btn cloud-switch", "data-part": "cloud-switch" });
 
   constructor(
@@ -102,7 +101,7 @@ export class VoiceDrawer {
     if (this.checklist !== null) this.cloud.append(this.checklist.node);
     this.node = el("div", { class: "drawer voice", "data-part": "voice-drawer" }, [
       el("div", { class: "voice-sources", role: "group", "aria-label": "Voice source" }, list),
-      el("div", { class: "voice-about" }, [this.isPrivate, this.local, this.cloud, this.unsaved, this.unkept, this.toggle]),
+      el("div", { class: "voice-about" }, [this.isPrivate, this.local, this.cloud, this.unsaved, this.toggle]),
     ]);
   }
 
@@ -119,7 +118,6 @@ export class VoiceDrawer {
     setText(this.dictation, dictationNote(this.voice));
     this.follow(state);
     this.showKept(state);
-    setText(this.unkept, state.voiceUnsaved === "" ? "" : `Your choice was not saved: ${state.voiceUnsaved}`);
     this.noticeOpening(before, state);
     const shared = state.sharing.kind === "all";
     const active = voiceActive(state);

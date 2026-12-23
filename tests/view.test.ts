@@ -2697,7 +2697,7 @@ describe("the Voice drawer", () => {
     expect(part("cloud-switch").hidden).toBe(true);
     (root.querySelector("[data-source=qwen]") as HTMLButtonElement).click();
     expect(part("voice-local").hidden).toBe(true);
-    expect(text("[data-part=voice-billing]")).toBe("Billed to your DashScope key. Speak over a reply to interrupt. Silent screen tasks are unavailable.");
+    expect(text("[data-part=voice-billing]")).toBe("Left on, it listens whenever you open the bar. Billed to your DashScope key. Speak over a reply to interrupt. Silent screen tasks are unavailable.");
     expect(text("[data-part=cloud-switch]")).toBe("Turn on cloud voice");
   });
 
@@ -2719,6 +2719,12 @@ describe("the Voice drawer", () => {
     expect(text("[data-part=cloud-note]")).toBe(`Starting cloud voice with ${provider === "gemini" ? "Gemini" : "OpenAI"}.`);
     part("cloud-off").click();
     expect(intents).toEqual([{ type: "toggleLiveVoice" }]);
+  });
+
+  it("says when a choice could not be saved, also with the drawer closed", () => {
+    show({ ...state([{ type: "ui/open" }]), voiceUnsaved: "The disk is full" });
+    expect(part("voice-drawer").hidden).toBe(true);
+    expect([part("cloud-status").hidden, text("[data-part=cloud-note]")]).toEqual([false, "Your choice was not saved: The disk is full"]);
   });
 
   it("shows why cloud voice went off, without a button to turn it off again", () => {

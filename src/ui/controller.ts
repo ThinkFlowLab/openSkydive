@@ -278,13 +278,13 @@ export class Controller {
     return { task: false, idle: false, ...(isVoiceEar(provider) ? this.state.voicePictures[provider] : {}) };
   }
 
-  /** The person's own switch, which is kept; a voice that started with the bar changes nothing kept. */
+  /** The person's own switch, which is kept, but not for the GPT-Live preview; a voice that started with the bar changes nothing kept. */
   private switchVoice(intent: Extract<Intent, { type: "toggleLiveVoice" }>): void {
-    const { on, opening: before } = this.state.liveVoice;
+    const { on, opening: before = on ? this.state.liveVoice.provider : undefined } = this.state.liveVoice;
     this.toggleLiveVoice(intent);
     const { opening } = this.state.liveVoice;
-    if (on || before) this.saved(this.deps.keepVoice?.on(null));
-    else if (isVoiceEar(opening)) this.saved(this.deps.keepVoice?.on(opening));
+    if (isVoiceEar(before)) this.saved(this.deps.keepVoice?.on(null));
+    if (isVoiceEar(opening)) this.saved(this.deps.keepVoice?.on(opening));
   }
 
   private keepPictures(provider: VoiceEar, pictures: VoicePictures): void {

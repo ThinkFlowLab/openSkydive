@@ -1137,7 +1137,8 @@ class Panel {
     setAttr(this.sound, "title", voiceSound);
     setAttr(this.sound, "data-muted", String(!state.voiceSound));
     setShown(this.sound, voiceActive(state));
-    const line = cloudLine(state);
+    const unsaved = state.voiceUnsaved && `Your choice was not saved: ${state.voiceUnsaved}`;
+    const line = [cloudLine(state), unsaved].filter((part) => part !== "").join(" ");
     setText(this.cloudNote, line);
     setAttr(this.cloudNote, "data-on", String(state.liveVoice.on));
     setText(this.cloudOff, state.liveVoice.opening === undefined ? "Turn off" : "Cancel");

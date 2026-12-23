@@ -90,6 +90,9 @@ describe("the switch", () => {
     bar.handle({ type: "open" });
     bar.handle({ type: "toggleLiveVoice", provider: "gpt-live", continuous: true });
     expect(bar.current.liveVoice.opening).toBe("gpt-live");
+    deliver({ type: "live_voice", voice_provider: "gpt-live", on: true, connected: true, spent_usd: 0, reason: "" });
+    bar.handle({ type: "toggleLiveVoice" });
+    expect(sent.at(-1)).toEqual({ type: "set_live_voice", on: false, why: "switch" });
     expect(kept).toEqual([]);
   });
 
@@ -182,10 +185,5 @@ describe("the picture boxes", () => {
     pick("gemini");
     drawer.update({ ...state, sharing: { kind: "app", app: "Mail" } });
     expect(ticks()).toEqual([false, false]);
-  });
-
-  it("say when they could not be saved", () => {
-    drawer.update({ ...state, voiceUnsaved: "The disk is full" });
-    expect(drawer.node.querySelector("[data-part=voice-unkept]")?.textContent).toBe("Your choice was not saved: The disk is full");
   });
 });

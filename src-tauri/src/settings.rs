@@ -222,6 +222,17 @@ impl Settings {
         self.task_model.brain().filter(|_| !self.private_mode)
     }
 
+    /// These settings as a window saves them, without what windows never change: it may have read them before setup was
+    /// shown, or before Private mode forgot the voice choices.
+    pub fn from_window(self, before: &Settings) -> Self {
+        Self {
+            setup_seen: self.setup_seen || before.setup_seen,
+            voice_on: before.voice_on,
+            voice_pictures: before.voice_pictures.clone(),
+            ..self
+        }
+    }
+
     /// These settings without the voice choices that end with a change from `before`: Private mode forgets the pictures
     /// and a switch left on, and the switch was for the voice picked then.
     pub fn with_voice_consent_since(mut self, before: &Settings) -> Self {
@@ -229,21 +240,24 @@ impl Settings {
             self.voice_pictures.clear();
             self.voice_on = self.voice_on.filter(|on| !on);
         }
-        if self.voice_source != before.voice_source {
+        if self.cloud_voice() != before.cloud_voice() {
             self.voice_on = None;
         }
         self
     }
 
-    /// Cloud voice as the person left its switch: on with `source`, or off. Turning on a voice that is not the one in
-    /// use changes nothing: it would start another one with the bar. With no voice picked, only Gemini can be in use.
-    pub fn with_voice_on(self, source: Option<VoiceSource>) -> Self {
-        let voice_on = match source {
-            None => Some(false),
-            Some(on) if on == self.voice_source.unwrap_or(VoiceSource::Gemini) => Some(true),
-            Some(_) => self.voice_on,
-        };
-        Settings { voice_on, ..self }
+    /// The voice the switch is for: with none picked, only Gemini can be in use.
+    fn cloud_voice(&self) -> VoiceSource {
+        self.voice_source.unwrap_or(VoiceSource::Gemini)
+    }
+
+    /// Cloud voice as the person left its switch: on with `source`, or off. A voice that is not the saved one is
+    /// refused: another one would start with the bar.
+    pub fn with_voice_on(self, source: Option<VoiceSource>) -> Result<Self, String> {
+        if source.is_some_and(|on| on != self.cloud_voice()) {
+            return Err("another voice is saved. Pick this one again under Voice.".into());
+        }
+        Ok(Settings { voice_on: Some(source.is_some()), ..self })
     }
 
     /// What changes on screen when going to `after`. Only what changed is touched.
@@ -611,11 +625,30 @@ mod tests {
     #[test]
     fn the_switch_is_kept_for_the_voice_in_use_only() {
         let unset = Settings { voice_on: None, ..talking_to_qwen() };
-        assert_eq!(unset.clone().with_voice_on(Some(VoiceSource::Qwen)).voice_on, Some(true));
-        assert_eq!(unset.with_voice_on(Some(VoiceSource::Gemini)).voice_on, None);
-        assert_eq!(talking_to_qwen().with_voice_on(None).voice_on, Some(false));
-        assert_eq!(Settings::default().with_voice_on(Some(VoiceSource::Gemini)).voice_on, Some(true));
-        assert_eq!(Settings::default().with_voice_on(Some(VoiceSource::OpenAi)).voice_on, None);
+        let on = |settings: Settings, source| settings.with_voice_on(source).map(|kept| kept.voice_on);
+        assert_eq!(on(unset.clone(), Some(VoiceSource::Qwen)), Ok(Some(true)));
+        assert!(on(unset, Some(VoiceSource::Gemini)).is_err());
+        assert_eq!(on(talking_to_qwen(), None), Ok(Some(false)));
+        assert_eq!(on(Settings::default(), Some(VoiceSource::Gemini)), Ok(Some(true)));
+        assert!(on(Settings::default(), Some(VoiceSource::OpenAi)).is_err());
+    }
+
+    #[test]
+    fn picking_gemini_where_it_is_the_voice_already_keeps_it_turned_off() {
+        let off = Settings { voice_on: Some(false), ..Settings::default() };
+        let picked = Settings { voice_source: Some(VoiceSource::Gemini), ..off.clone() };
+        assert_eq!(picked.with_voice_consent_since(&off).voice_on, Some(false));
+    }
+
+    #[test]
+    fn a_window_that_read_the_settings_earlier_brings_back_no_voice_choice_private_mode_forgot() {
+        let stale = talking_to_qwen();
+        let private = Settings { private_mode: true, ..stale.clone() }.from_window(&stale).with_voice_consent_since(&stale);
+        let saved = Settings { keep_history: false, ..stale }.from_window(&private).with_voice_consent_since(&private);
+        assert!(!saved.private_mode && !saved.keep_history);
+        assert_eq!((saved.voice_on, saved.voice_pictures.len()), (None, 0));
+        let seen = Settings { setup_seen: true, ..Settings::default() };
+        assert!(Settings::default().from_window(&seen).setup_seen && seen.clone().from_window(&Settings::default()).setup_seen);
     }
 
     #[test]

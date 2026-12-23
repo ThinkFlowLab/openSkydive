@@ -762,13 +762,17 @@ fn take_start_in_background(core: tauri::State<'_, Core>) -> bool {
 
 #[tauri::command]
 fn save_settings(app: AppHandle, core: tauri::State<'_, Core>, settings: Settings) -> Result<(), String> {
+    let settings = settings.from_window(&core.store.load());
+    keep_settings(app, core, settings)
+}
+
+/// Saves the settings and puts what changed into effect.
+fn keep_settings(app: AppHandle, core: tauri::State<'_, Core>, settings: Settings) -> Result<(), String> {
     let clashes = shortcuts::find_clashes(&shortcuts::resolve(Platform::current(), &settings.shortcuts));
     if let Some(clash) = clashes.first() {
         return Err(format!("{} is used by {}", clash.keys, clash.actions.join(" and ")));
     }
     let before = core.store.load();
-    // A window that read the settings before setup was shown must not bring it back.
-    let settings = Settings { setup_seen: settings.setup_seen || before.setup_seen, ..settings };
     let settings = settings.with_voice_consent_since(&before);
     crate::brain::check(&before, &settings, cfg!(target_os = "linux"), &key_lookup(&login_env::lookup, &SystemVault))?;
     core.store.save(&settings).map_err(|e| e.to_string())?;
@@ -974,14 +978,14 @@ async fn voice_on_open(app: AppHandle) -> Result<Option<VoiceSource>, String> {
 #[tauri::command]
 fn choose_voice(app: AppHandle, core: tauri::State<'_, Core>, source: VoiceSource) -> Result<(), String> {
     let settings = Settings { voice_source: Some(source), ..core.store.load() };
-    save_settings(app, core, settings)
+    keep_settings(app, core, settings)
 }
 
 /// Keeps where the person left cloud voice's switch, for the next time they open the bar: on with `source`, or off.
 #[tauri::command]
 fn keep_voice_on(app: AppHandle, core: tauri::State<'_, Core>, source: Option<VoiceSource>) -> Result<(), String> {
-    let settings = core.store.load().with_voice_on(source);
-    save_settings(app, core, settings)
+    let settings = core.store.load().with_voice_on(source)?;
+    keep_settings(app, core, settings)
 }
 
 /// Keeps the picture boxes ticked for one provider.
@@ -994,7 +998,7 @@ fn keep_voice_pictures(
 ) -> Result<(), String> {
     let mut settings = core.store.load();
     settings.voice_pictures.insert(source, pictures);
-    save_settings(app, core, settings)
+    keep_settings(app, core, settings)
 }
 
 /// Which speech models are missing. It starts the bridge's Python, so it runs off the async threads.
