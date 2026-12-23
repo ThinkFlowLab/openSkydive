@@ -719,6 +719,10 @@ const orWordsSaid = (state: OverlayState, title: string): string => (wordsSaid(s
 
 const quoted = (words: string): string => `“${words}”`;
 
+/** Whether the newest words are written from the right: the last letter is, whatever digits or marks follow it. */
+const endsLeftward = (words: string): boolean =>
+  /(?=\p{L})[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}]\P{L}*$/u.test(words);
+
 /** What the agent was last asked, on one line: the newest change, unless it was given back, else the request. */
 function lastAsked({ request, steering, instructions }: OverlayState): string {
   const change = steering?.state === "not_taken" ? instructions.at(-1) : steering;
@@ -884,7 +888,22 @@ class Pill {
   /** Words being said that are wider than their room lose their start, not their newest. Measured once all else is drawn. */
   private showNewest(saying: boolean): void {
     setAttr(this.title, "data-newest", null);
-    if (saying && this.title.scrollWidth > this.title.clientWidth) setAttr(this.title, "data-newest", "true");
+    setAttr(this.title, "dir", null);
+    if (!saying || this.title.scrollWidth <= this.title.clientWidth) return;
+    setAttr(this.title, "data-newest", "true");
+    if (endsLeftward(this.title.textContent) && this.newestIsOut()) setAttr(this.title, "dir", "rtl");
+  }
+
+  /** Whether the last letter of the words being said is outside the line. */
+  private newestIsOut(): boolean {
+    const words = this.title.firstChild as Text;
+    const at = words.data.search(/\p{L}\P{L}*$/u);
+    const letter = this.title.ownerDocument.createRange();
+    letter.setStart(words, at);
+    letter.setEnd(words, at + 1);
+    const { left, right } = letter.getBoundingClientRect();
+    const line = this.title.getBoundingClientRect();
+    return left < line.left || right > line.right;
   }
 }
 
