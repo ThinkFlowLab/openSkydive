@@ -72,10 +72,14 @@ export interface ControllerDeps {
   preferences?: Preferences;
   /** What the core has yet to say about a settings file it could not read; it says it once. */
   unreadSettings?: (() => Promise<string | null>) | undefined;
+  /** The overlay's part of the settings in force. */
+  settingsNow?: (() => Promise<Chosen>) | undefined;
 }
 
 /** Nothing is on the bar that the card about the settings would cover. */
 const RESTS: readonly Phase[] = ["idle", "prompt"];
+/** Where Retry is offered. */
+const ENDED: readonly Phase[] = ["done", "failed"];
 const onCard = (state: OverlayState): boolean => state.phase === "failed" && state.message === SETTINGS_UNREAD;
 const takesCard = (state: OverlayState): boolean => RESTS.includes(state.phase) || onCard(state);
 
@@ -619,8 +623,21 @@ export class Controller {
     this.apply({ type: "ui/answer", allow });
   }
 
-  /** Runs the task again as last asked, with the changes the agent read. A follow-up stays one, in its conversation. */
+  /** Asks for the settings first: the core may have taken up an edit of their file by hand, and the bar shows them with the task. */
   private retry(): void {
+    const { settingsNow } = this.deps;
+    if (settingsNow === undefined) return this.tryAgain();
+    const { task } = this.state;
+    void settingsNow()
+      .then((chosen) => this.setPreferences(chosen))
+      .catch((error: unknown) => console.error("openSkydive: could not read the settings before a retry", error))
+      .then(() => {
+        if (this.state.task === task && ENDED.includes(this.state.phase)) this.tryAgain();
+      });
+  }
+
+  /** Runs the task again as last asked, with the changes the agent read. A follow-up stays one, in its conversation. */
+  private tryAgain(): void {
     const { fromAgent, task, turns } = this.state; // pressing Retry does not make another agent's words the person's
     const request = adoptedRequest(this.state);
     const taskId = turns.length === 0 || task === null ? this.deps.newTaskId : (): string => task;
