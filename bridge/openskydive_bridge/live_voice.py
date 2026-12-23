@@ -397,6 +397,7 @@ class _Turn:
     paused_at_start: bool = False  # the task was paused when it began: only then can a stop in it end the task
     near_playback: bool = False  # it began while the app played audio, or within ECHO_TAIL_S: it may be its echo
     loss_told: bool = False  # the user was told that this sentence did not get through
+    failed: bool = False  # its connection closed with a reason the user was told: no reply is waited for
     hands_paused_at_start: bool = False  # your hands had paused the task before it began: only then may it go on
 
     @property
@@ -1601,7 +1602,7 @@ class LiveVoice:
             start = loop.time()
             wait_s = getattr(self._backend, "reply_wait_s", self._reply_timeout_s)
             cap = start + max(REPLY_CAP_S, wait_s)
-            while True:
+            while not turn.failed:
                 now = loop.time()
                 start = max(start, turn.speaking)
                 if not turn.committed:
@@ -1978,6 +1979,8 @@ class LiveVoice:
         self._say_state(why)
         if why:
             self._alert(why)
+            if self._turn is not None:
+                self._turn.failed = self._turn.loss_told = True
 
     async def _call(self, event: LiveEvent) -> None:
         if event.name == INTENT:

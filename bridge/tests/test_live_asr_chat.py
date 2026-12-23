@@ -739,3 +739,55 @@ async def test_a_yes_never_answers_the_card(monkeypatch, tmp_path):
     await session.handle(Command("set_live_voice", {"on": True, "voice_provider": "asr-chat", "voice_answers": True}))
     assert session.live.on and not session.live.answers
     await session.close()
+
+
+async def test_the_models_reasoning_goes_back_with_its_reply():
+    captured: list[dict] = []
+    thought = {"choices": [{"message": {"content": "ok", "reasoning_content": "The user greets."}}]}
+    await _turns(["one", "two"], [thought, _chat_response("ok")], captured)
+    assert captured[1]["body"]["messages"][2] == {"role": "assistant", "content": "ok", "reasoning_content": "The user greets."}
+
+
+async def test_a_server_that_only_keeps_the_line_busy_is_given_up_in_time():
+    async def trickle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        await reader.readuntil(b"\r\n\r\n")
+        writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n")
+        for _ in range(100):
+            writer.write(b"\n")
+            await asyncio.sleep(0.02)
+        writer.close()
+
+    closed: list[LiveEvent] = []
+    done = asyncio.Event()
+
+    async def on_event(event: LiveEvent) -> None:
+        if event.kind == "closed":
+            closed.append(event)
+            await backend.close()
+            done.set()
+
+    async with await asyncio.start_server(trickle, "127.0.0.1", 0) as server:
+        base = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+        backend = AsrChatLive({API_BASE_VARIABLE: base}, asr_factory=lambda: ScriptedAsr(["hello"]), timeout_s=0.1)
+        await backend.open(INSTRUCTIONS, (INTENT_TOOL,), on_event)
+        await backend.speech_start()
+        await backend.speech_end()
+        await asyncio.wait_for(done.wait(), 1)
+        server.close()
+    assert closed[0].text == "Your chat server gave no usable answer (TimeoutError)"
+
+
+async def test_after_a_named_failure_the_sentence_ends_at_once_and_the_task_stays_held():
+    events, hands = [], []
+    backend = AsrChatLive({API_BASE_VARIABLE: "http://127.0.0.1:8000/v1"}, asr_factory=lambda: ScriptedAsr(["use the red one"]),
+                          transport=ClosingTransport(httpx.Response(401)))
+    live = _voice(backend, events, running=lambda: True, soft_hold=lambda: True,
+                  pause=lambda: hands.append("paused") or True, paused=lambda: "paused" in hands,
+                  release_soft_hold=lambda: hands.append("speaking hold over") or True)
+    await _say(live)
+    async with asyncio.timeout(2):
+        while live._turn is not None:
+            await asyncio.sleep(0.01)
+    await live.turn_off()
+    assert [e.fields["text"] for e in events if e.type == "voice_alert"] == ["Your chat server gave no usable answer (HTTP 401)"]
+    assert hands[0] == "paused"  # before the hold for speaking goes

@@ -153,16 +153,18 @@ class Reply:
     calls: list[dict[str, Any]]
     usage: Mapping[str, Any]
     usd: float
+    reasoning: dict[str, str]  # DeepSeek refuses the next request (HTTP 400) when it does not get this back
 
     @classmethod
     def of(cls, data: Mapping[str, Any], server: Server) -> "Reply":
         """The first choice of a chat completion; raises on a body that is not one."""
         message, usage = data["choices"][0]["message"], data.get("usage") or {}
         return cls((message.get("content") or "").strip(), message.get("tool_calls") or [], usage,
-                   cost_usd(usage, server.model, loopback=server.loopback))
+                   cost_usd(usage, server.model, loopback=server.loopback),
+                   {name: message[name] for name in ("reasoning_content",) if message.get(name)})
 
     def message(self) -> dict[str, Any]:
-        return {"role": "assistant", "content": self.said, **({"tool_calls": self.calls} if self.calls else {})}
+        return {"role": "assistant", "content": self.said, **self.reasoning, **({"tool_calls": self.calls} if self.calls else {})}
 
     def events(self) -> list[LiveEvent]:
         said = [LiveEvent("said", text=self.said)] if self.said else []
@@ -317,7 +319,8 @@ class AsrChatLive(TaskRules):
     async def _ask(self, line: Line, transcript: str, frame: Frame | None) -> list[LiveEvent]:
         self._tell_task()
         try:
-            response = await line.client.post(line.server.url, json=self._payload(line.server.model, transcript, frame))
+            async with asyncio.timeout(self._timeout_s):  # in all: httpx's own limit starts again with every byte
+                response = await line.client.post(line.server.url, json=self._payload(line.server.model, transcript, frame))
             response.raise_for_status()
             reply = Reply.of(response.json(), line.server)
             events = reply.events()
