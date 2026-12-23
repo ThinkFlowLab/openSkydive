@@ -161,14 +161,14 @@ async def test_a_stop_with_nothing_to_stop_is_shown_as_not_done():
     await app.session.close()
 
 
-async def test_words_taken_back_and_spoken_over_still_hold_a_task_that_began_meanwhile():
+async def test_a_stop_that_was_spoken_over_still_holds_a_task_that_began_meanwhile():
     app = await asked()
-    words = "算了吧不用做了"
+    words = "取消这个好不好"
     await begins_to_say(app, words)
     await app.live.speech_end()
     await begins_to_say(app, "谢谢你啊朋友")
     await begins(app)
-    await app.backend.says(LiveEvent("heard", text=words), ear("cancel_queued", words), DONE)
+    await app.backend.says(LiveEvent("heard", text=words), ear("stop", words), DONE)
     assert holder(app) == "voice"
     await app.session.close()
 
