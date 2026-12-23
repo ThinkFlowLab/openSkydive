@@ -477,10 +477,10 @@ class Authorizer:
                 return PICTURE_NOT_SHOWN
             shown = {"preview": preview, **({"screen_text": screen_text} if screen_text is not None else {}),
                      **({"target": target} if target is not None else {})}
-        taking_over = takes_over_input(code) or (self._missed and self.counts_as_input(code))
+        taking_over = takes_over_input(code) or (self._missed and is_input(code))
         if probe:
             match self._gate.check(title, code, taking_over, risky=risky, always_ask=always_ask,
-                                       kept=self._kept.used_by(code)):
+                                        kept=self._kept.used_by(code)):
                 case OutOfScope(note=note):
                     return note
                 case Decision.REFUSE:
@@ -509,7 +509,7 @@ class Authorizer:
         if agreed and not self._agreed(repeat):
             return REPEAT_ENDED
         continuing = continues_drag(code, self._drags)  # the same drag, asked about when it began
-        taking_over = takes_over_input(code) or (self._missed and self.counts_as_input(code) and not continuing)
+        taking_over = takes_over_input(code) or (self._missed and is_input(code) and not continuing)
         decision = self._gate.check(title, code, taking_over, risky=risky, label=self._labels.of(code),
                                     always_ask=always_ask, kept=self._kept.used_by(code))
         match decision:
@@ -611,7 +611,7 @@ class Authorizer:
 
     def asks(self, title: str, code: str) -> bool:
         """Whether this step would open a question."""
-        taking_over = takes_over_input(code) or (self._missed and self.counts_as_input(code))
+        taking_over = takes_over_input(code) or (self._missed and is_input(code))
         overwrites = self.outcome is not None and bool(self.outcome.overwrite)
         return self._gate.check(title, code, taking_over, label=self._labels.of(code),
                                 always_ask=overwrites, kept=self._kept.used_by(code)) is Decision.CONFIRM

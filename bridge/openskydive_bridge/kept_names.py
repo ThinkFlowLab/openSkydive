@@ -58,17 +58,15 @@ class KeptNames:
             self._may_send |= {name for name in self._names - exempt if name in self._other or not hasattr(builtins, name)}
 
     def _bind(self, tree: ast.Module) -> None:
-        values = {id(target): node.value for node in ast.walk(tree) if isinstance(node, ast.Assign) for target in node.targets}
-        for node in ast.walk(tree):
-            match node:
-                case ast.alias():
-                    self._plain.add((node.asname or node.name).split(".")[0])
-                case ast.Name(ctx=ast.Store()):
-                    plain = id(node) in values and self._is_plain(values[id(node)])
-                    (self._plain if plain else self._other).add(node.id)
-                case ast.Attribute(ctx=ast.Store()):
-                    self._attributes_set = True
-        self._other |= {node.name for node in ast.walk(tree) if isinstance(node, (*_DEFINITIONS, ast.ExceptHandler)) and node.name}
+        nodes = list(ast.walk(tree))
+        values = {id(target): node.value for node in nodes if isinstance(node, ast.Assign) for target in node.targets}
+        stored = [node for node in nodes if isinstance(node, (ast.Name, ast.Attribute)) and isinstance(node.ctx, ast.Store)]
+        self._attributes_set |= any(isinstance(node, ast.Attribute) for node in stored)
+        self._plain |= {(node.asname or node.name).split(".")[0] for node in nodes if isinstance(node, ast.alias)}
+        self._other |= {node.name for node in nodes if isinstance(node, (*_DEFINITIONS, ast.ExceptHandler)) and node.name}
+        for name in (node for node in stored if isinstance(node, ast.Name)):
+            plain = id(name) in values and self._is_plain(values[id(name)])
+            (self._plain if plain else self._other).add(name.id)
 
     def _is_plain(self, value: ast.AST) -> bool:
         """Whether the value is a number, a text, or a chain of looks that starts at ``computer`` or a name for one."""

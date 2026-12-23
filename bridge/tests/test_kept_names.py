@@ -123,20 +123,33 @@ async def test_a_risky_title_on_a_kept_name_is_asked_about():
     await overlay.session.close()
 
 
-async def test_your_hands_pause_a_step_that_uses_a_kept_name():
+async def used_with_your_hand_on_the_mouse(last, **start):
+    """What ends a task whose last step comes while you move the mouse."""
     hands = Hands()
 
     async def run(on_event, authorize):
         await authorize("Look", APP + PRESS)
         hands.active = True
-        await authorize("Go on", "press()")
+        await authorize("Go on", last)
         return "ran"
 
     overlay = Overlay(Scripted(run), confirm=False, hands_off=hands, watch_every=60)
-    await overlay.start()
-    await overlay.until("paused")
-    assert overlay.of("done") == []
+    await overlay.start(**start)
+    async with asyncio.timeout(2):
+        while not (ended := overlay.of("paused") + overlay.of("done")):
+            await asyncio.sleep(0.001)
     await overlay.session.close()
+    return ended[0].type
+
+
+async def test_your_hands_pause_a_step_that_uses_a_kept_name():
+    assert await used_with_your_hand_on_the_mouse("press()") == "paused"
+    assert await used_with_your_hand_on_the_mouse("print(app.read())") == "done"
+
+
+async def test_in_background_mode_only_a_step_that_takes_the_mouse_waits_for_your_hands():
+    assert await used_with_your_hand_on_the_mouse("press()", background=True) == "done"
+    assert await used_with_your_hand_on_the_mouse("computer.click(at=(1, 1))", background=True) == "paused"
 
 
 async def test_a_kept_name_marks_the_input_as_the_agent_s_and_the_failure_as_a_possible_change():
