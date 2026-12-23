@@ -8,10 +8,10 @@ use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
 use openskydive_lib::install::*;
-use openskydive_lib::programs::another_in;
+use openskydive_lib::programs::{another_in, stays};
 #[cfg(any(windows, target_os = "macos"))]
 use openskydive_lib::programs::runs_from;
-use openskydive_lib::update::Os;
+use openskydive_lib::update::{Os, Update};
 
 /// Plays the app: each step answers as told, and every state shown is kept.
 struct App {
@@ -179,6 +179,49 @@ fn only_an_installed_app_with_an_update_key_can_install() {
 }
 
 #[test]
+fn a_click_installs_the_release_it_was_shown_beside_and_no_other() {
+    let release = |signed| Update { version: "v0.2.0".into(), url: "https://x".into(), signed };
+    assert_eq!(chosen(Some(release(true)), "v0.2.0", true), Ok(release(true)));
+    let newer = chosen(Some(release(true)), "v0.1.9", true).unwrap_err();
+    assert!(newer.contains("v0.2.0 is out now"), "{newer}");
+    for (found, here) in [(None, true), (Some(release(false)), true), (Some(release(true)), false)] {
+        assert_eq!(chosen(found, "v0.2.0", here), Err("No update can be installed here.".into()));
+    }
+    assert!(!here(), "a test program is no installed app");
+}
+
+#[test]
+fn an_update_replaces_the_whole_bundle_or_install_folder() {
+    let mac = Path::new("/Applications/openSkydive.app/Contents/MacOS/openskydive");
+    assert_eq!(app_folder(mac), Path::new("/Applications/openSkydive.app"));
+    assert_eq!(app_folder(Path::new("/x/openSkydive/openskydive.exe")), Path::new("/x/openSkydive"));
+}
+
+#[test]
+fn the_agents_programs_get_a_moment_to_end() {
+    let looks = RefCell::new(0);
+    let ends_at = |last: u32| {
+        *looks.borrow_mut() = 0;
+        stays(Duration::from_millis(250), || {
+            *looks.borrow_mut() += 1;
+            Ok(*looks.borrow() < last)
+        })
+    };
+    assert_eq!((ends_at(2), *looks.borrow()), (Ok(false), 2));
+    assert_eq!(ends_at(u32::MAX), Ok(true));
+    assert!((2..=4).contains(&*looks.borrow()), "{looks:?}");
+    assert_eq!(stays(Duration::ZERO, || Err("no list".into())), Err("no list".into()));
+}
+
+#[cfg(unix)] // On Windows the installer opens the new app.
+#[test]
+fn it_quits_without_an_error_once_the_new_app_waits_to_open() {
+    let code = RefCell::new(None);
+    reopen_after_exit(Path::new("/no/such/openSkydive.app"), |quit| *code.borrow_mut() = Some(quit)).unwrap();
+    assert_eq!(*code.borrow(), Some(0));
+}
+
+#[test]
 fn the_page_reads_each_state_as_it_is_written() {
     let json = |state: Install| serde_json::to_value(state).unwrap();
     assert_eq!(json(Install::Idle), serde_json::json!({ "state": "idle" }));
@@ -302,7 +345,7 @@ fn fetched(signature: &str, listed: &str, file: &'static str, missing: usize, st
         assert_eq!(percents.iter().last(), Some(Some(((file.len() - missing) * 100 / file.len()) as u8)));
     }
     let package = ended?;
-    assert_eq!(package.version(), "2.0.0");
+    assert!(package.is("2.0.0") && !package.is("2.0.1"));
     Ok(package.bytes().to_vec())
 }
 

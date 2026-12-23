@@ -65,6 +65,15 @@ jobs:
       - name: Build the .deb
         if: runner.os == 'Linux'
         run: xvfb-run -a scripts/build-linux.sh
+      # That feature installs an update without a click (qa/update/build-test-app.sh checks that this finds it).
+      - name: The app is not the update test's
+        shell: bash
+        run: |
+          program=src-tauri/target/release/openskydive
+          [ "$RUNNER_OS" != Windows ] || program="$program.exe"
+          # grep ends with 1 when it finds nothing, and with 2 when it cannot read the program, which stops this step.
+          found="$(grep -ac OPENSKYDIVE_TEST_UPDATE "$program" || [ $? = 1 ])"
+          [ "$found" = 0 ] || { echo "built with the feature update-test" >&2; exit 1; }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.name }}
@@ -185,6 +194,68 @@ jobs:
           sudo apt-get install -y -qq xvfb
       - run: xvfb-run -a -s "-screen 0 1920x1080x24" qa/update/linux.sh openSkydive-Linux.deb new/*.deb
 
+  # The installed app updates itself to this build, as after a click on Install and restart. It has a key and an address
+  # made for the test (qa/update/in_app.py).
+  update-in-app-macos:
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: macos-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - run: qa/update/build-test-app.sh "$RUNNER_TEMP/update-key"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-dmg
+          path: new
+      - run: qa/update/in-app-macos.sh new/*.dmg "$RUNNER_TEMP/update-key"
+
+  update-in-app-windows:
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - run: qa/update/build-test-app.sh "$RUNNER_TEMP/update-key"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-exe
+          path: new
+      - run: qa/update/in-app-windows.sh new/*-setup.exe "$RUNNER_TEMP/update-key"
+
   # The files an installed app updates itself with are signed as a release signs them, with a key made for the test.
   update-signatures:
     runs-on: ubuntu-24.04
@@ -235,8 +306,9 @@ jobs:
 
   # Signs the files an installed app updates itself with and writes latest.json, which names them. The app refuses a file
   # the update key did not sign for that version. npm ci runs no package's own script.
+  # It waits for the in-app update tests: a release that cannot update itself can only be replaced by hand.
   sign-updates:
-    needs: sign-macos
+    needs: [sign-macos, update-in-app-macos, update-in-app-windows]
     runs-on: ubuntu-latest
     environment: release
     timeout-minutes: 10
