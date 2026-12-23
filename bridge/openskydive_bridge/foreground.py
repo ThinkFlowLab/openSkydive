@@ -436,6 +436,36 @@ def front_title_reader(platform: str | None = None) -> Callable[[], str | None] 
     return WindowsFrontTitle(user32, kernel32)
 
 
+def bar_in_front_reader(own_pid: Callable[[], int | None], platform: str | None = None) -> Callable[[], bool] | None:
+    """What tells whether openSkydive itself is in front, where no app can be brought back (Windows, Linux on X11);
+    None on macOS (``desktop_foreground``) and where nothing can tell (Wayland). ``own_pid``: the app's process on Linux."""
+    system = platform or sys.platform
+    if system == "win32":
+        user32, kernel32 = _user32(), _kernel32()
+        if user32 is None or kernel32 is None:
+            return None
+        _declare_show(user32, kernel32)
+        return WindowsBarInFront(user32, kernel32)
+    own = own_pid() if system.startswith("linux") else None
+    front = front_reader(system) if own is not None else None
+    return None if front is None else lambda: front() == own
+
+
+class WindowsBarInFront:
+    """Whether the window in front on Windows is one of openSkydive's own. False when it cannot be read."""
+
+    def __init__(self, user32, kernel32):
+        self._user32 = user32
+        self._program = WindowsShow(user32, kernel32, lambda: [])._program
+
+    def __call__(self) -> bool:
+        try:
+            window = self._user32.GetForegroundWindow()
+            return bool(window) and self._program(window).casefold() == OWN_PROGRAM
+        except (OSError, AttributeError, ValueError, TypeError):
+            return False
+
+
 def app_shower(platform: str | None = None) -> Shower | None:
     """What brings a task's app forward here (macOS, Windows), or None where nothing can."""
     system = platform or sys.platform
