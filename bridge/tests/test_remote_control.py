@@ -702,6 +702,17 @@ async def test_a_start_that_is_accepted_ends_the_time_of_the_task_before():
         await remote.close()
 
 
+async def test_an_agent_with_no_task_that_is_refused_gives_up_nothing():
+    async with FakeApp() as app:
+        app.busy = True
+        remote = control(app, give_up_after=SOON)
+        with pytest.raises(Busy):
+            await remote.begin("Mail it", "act")
+        await asyncio.sleep(2 * SOON)
+        assert not gave_up(app)
+        await remote.close()
+
+
 async def test_a_refused_start_gives_up_nothing_that_the_agent_did_not_give_up():
     async with FakeApp() as app:
         remote = await driving(app, give_up_after=SOON)

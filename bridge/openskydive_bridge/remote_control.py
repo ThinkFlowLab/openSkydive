@@ -109,6 +109,7 @@ class RemoteControl:
         self._give_up_after = give_up_after
         self._waiting = 0  # calls that wait for the app
         self._giving_up: asyncio.TimerHandle | None = None
+        self._time_is_up = False
         self._link: AppLink | None = None
         self._reply: dict[str, Any] | None = None
         self._driven: TaskView | None = None
@@ -228,8 +229,8 @@ class RemoteControl:
         try:
             view = await self._ask_to_start(kind, text, mode, waits)
         except (Busy, Rejected, NoAnswer, asyncio.CancelledError):
-            if self._giving_up is not None and self._giving_up.when() <= asyncio.get_running_loop().time():
-                self._give_up()  # the time was up while the app was asked
+            if self._time_is_up:
+                self._give_up()
             raise
         self._still_here()
         return view
@@ -274,7 +275,8 @@ class RemoteControl:
     def _give_up(self) -> None:
         """The agent cancelled its call and made no other since: the app ends the task it asked for."""
         if self._waiting:
-            return  # a start is asked for: ``_start`` looks again
+            self._time_is_up = True  # a start is asked for: ``_start`` looks again
+            return
         self._still_here()  # said once
         if self.connected:
             self._link.post({"type": "leave"})
@@ -283,6 +285,7 @@ class RemoteControl:
         if self._giving_up is not None:
             self._giving_up.cancel()
             self._giving_up = None
+        self._time_is_up = False
 
     async def _called(self) -> AppLink:
         """The link, for a call that shows that the agent is still there for its task."""
