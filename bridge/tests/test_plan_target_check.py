@@ -25,25 +25,31 @@ class Changing(Calculator):
     """The Calculator, whose element 10 changes once ``when`` says so; element reads answered as the driver does.
 
     ``when``: "after_check" (the check's read after the first step is answered as the app was, and the app
-    changes right after it), "while_asked" (while a step passed on as risky is asked about), or "never".
+    changes right after it), "before_check" (as the first step lands, before any read after it: the check's read
+    already shows the change), "while_asked" (while a step passed on as risky is asked about), or "never".
     ``to``: the new words of element 10, or None to remove it. ``no``: titles the user answers no, when asked.
     ``unreadable``: once changed, neither the element nor the app can be read.
+    ``initial``: the words of element 10 before it changes, if not "button 8".
     """
 
-    def __init__(self, when: str, to: str | None, *, no: set[str] | None = None, unreadable: bool = False):
+    def __init__(self, when: str, to: str | None, *, no: set[str] | None = None, unreadable: bool = False,
+                 initial: str | None = None):
         super().__init__()
         self.when, self.to, self.no, self.unreadable = when, to, no or set(), unreadable
+        self.initial = initial
         self.changed = False
         self.acts = 0
         self.clicked: list[tuple[int, str | None, bool]] = []  # (element, its words when clicked, asked)
 
     def tree(self) -> str:
         tree = super().tree()
+        if self.initial is not None:
+            tree = tree.replace(f"{EIGHT} button 8 ", f"{self.initial} ")
         if not self.changed:
             return tree
         if self.to is None:
             return tree.replace(f"| {EIGHT} button 8 ", "")
-        return tree.replace(f"{EIGHT} button 8 ", f"{self.to} ")
+        return tree.replace(f"{self.initial or f'{EIGHT} button 8'} ", f"{self.to} ")
 
     def words(self, number: int) -> str | None:
         found = element_reply(self.tree(), number)
@@ -59,12 +65,15 @@ class Changing(Calculator):
             return "Not run: the user said no."
         if ready is not None:  # as ToolkitDesktop: the bridge's yes, then ``ready``, then the step
             await ready()
-        number = int(re.search(r"\.element\((\d+)\)", code).group(1))
+        found = re.search(r"\.element\((\d+)\)", code)
+        number = int(found.group(1)) if found else None  # a key, a wait or a click at a point: no element
         if number == EIGHT and self.to is None and self.changed:
             return Reply(False, "ComputerUseError: element_unavailable")
-        self.clicked.append((number, self.words(number), risky))
+        self.clicked.append((number, None if number is None else self.words(number), risky))
+        if self.when == "before_check" and self.acts == 1:
+            self.changed = True  # as the first step lands: every read after it shows the change
         if number == 9:
-            self.display = "7"
+            self.display = "7" if self.display == "0" else self.display + "7"
         elif number == EIGHT:
             self.display += "8"
         return Reply(True, self.delivery.receipt(title, "click", self.tree()))
@@ -345,3 +354,131 @@ async def test_after_a_reset_the_reported_numbers_are_confirmed_before_they_are_
     outcome = await PlanRun(desktop, watch=watch, sleep=instant)(steps())
     assert [c for c in clicks_on_eight(desktop) if not c[2]] == [], desktop.clicked
     assert "2. Press 8 -> not run" in outcome.text and "Pay +¥30" in outcome.text
+
+
+# ---- a rename before the read that the next step is confirmed against ------------------------------------
+# On Linux and Windows (12-23, late_expect) a button was renamed after the plan was written but before the first
+# step's check read the app. That read became the base the next step's element was confirmed against, so the
+# renamed button looked unchanged and was pressed: 40 of 40 times with a tree_text check naming the new text.
+# Each element step is also confirmed against the tree the plan was written on, which no later read replaces.
+
+import pytest  # noqa: E402
+
+FOXTROT = f"{EIGHT} button Foxtrot"
+
+
+def step_two(outcome) -> str:
+    return next(line for line in outcome.text.splitlines() if line.startswith("2. "))
+
+
+def tree_text(number: int, label: str, text: str) -> dict:
+    return {**press(number, label), "expect": {"kind": "tree_text", "text": text}}
+
+
+def screen_change(number: int, label: str) -> dict:
+    return {**press(number, label), "expect": {"kind": "screen_change"}}
+
+
+async def test_a_rename_the_previous_check_read_is_not_pressed():
+    # The first step's check names the new text, so it holds only once the button is renamed (Linux: 40 of 40).
+    desktop = Changing("before_check", FOXTROT)
+    outcome = await run(desktop)(plan(tree_text(9, "7", "Foxtrot"), press(EIGHT, "8")))
+    assert clicks_on_eight(desktop) == [], desktop.clicked
+    assert not outcome.complete and not outcome.finished
+    line = step_two(outcome)
+    assert "not run" in line and "button Foxtrot" in line and "button 8" in line, line
+
+
+async def test_a_rename_a_screen_change_check_read_is_not_pressed():
+    desktop = Changing("before_check", FOXTROT)
+    outcome = await run(desktop)(plan(screen_change(9, "7"), press(EIGHT, "8")))
+    assert clicks_on_eight(desktop) == [], desktop.clicked
+    assert not outcome.complete and "2. Press 8 -> not run" in outcome.text
+
+
+async def test_a_rename_a_later_step_s_check_read_is_not_pressed():
+    # The first step has no check; the second one's check reads the renamed app; the third presses by number.
+    desktop = Changing("before_check", FOXTROT)
+    outcome = await run(desktop)(plan(press(9, "7"), press(9, "7", "77"), press(EIGHT, "8")))
+    assert clicks_on_eight(desktop) == [], desktop.clicked
+    assert [c[0] for c in desktop.clicked] == [9, 9]
+    assert not outcome.complete and "3. Press 8 -> not run" in outcome.text
+
+
+async def test_a_rename_to_something_risky_is_not_asked_about_and_pressed():
+    desktop = Changing("before_check", f"{EIGHT} button Pay +¥30")
+    outcome = await run(desktop)(plan(press(9, "7", "7"), press(EIGHT, "8")))
+    assert clicks_on_eight(desktop) == [], desktop.clicked
+    assert desktop.risky == [False], desktop.risky  # handed back, not put to the user
+    assert not outcome.complete and "Pay +¥30" in step_two(outcome)
+
+
+async def test_a_new_name_that_holds_the_old_one_is_another_element():
+    # labels_match would take "8 and delete all" for "8"; the role and name the plan was written on do not.
+    desktop = Changing("before_check", f"{EIGHT} button 8 and delete all")
+    outcome = await run(desktop)(plan(press(9, "7", "7"), press(EIGHT, "8")))
+    assert clicks_on_eight(desktop) == [], desktop.clicked
+    assert not outcome.complete and "2. Press 8 -> not run" in outcome.text
+
+
+@pytest.mark.parametrize("to", [f"{EIGHT} button (disabled) 8", f"{EIGHT} button (focused) 8"])
+async def test_a_change_of_state_alone_before_the_check_still_runs(to):
+    desktop = Changing("before_check", to)
+    outcome = await run(desktop)(plan(press(9, "7", "7"), press(EIGHT, "8")))
+    assert outcome.complete, outcome.text
+    assert [c[:2] for c in desktop.clicked] == [(9, "button 7"), (EIGHT, to.split(" ", 1)[1])]
+
+
+async def test_a_change_of_value_alone_before_the_check_still_runs():
+    # A field's content changed: the same field.
+    desktop = Changing("before_check", f'{EIGHT} text field 名字 Value: "ab"', initial=f'{EIGHT} text field 名字 Value: "a"')
+    typing = {"kind": "type", "title": "Type into 名字", "element": EIGHT, "label": "名字", "text": "c",
+              "expect": {"kind": "none"}}
+    outcome = await run(desktop)(plan(press(9, "7", "7"), typing))
+    assert outcome.complete, outcome.text
+    assert [c[:2] for c in desktop.clicked] == [(9, "button 7"), (EIGHT, 'text field 名字 Value: "ab"')]
+
+
+async def test_a_plan_with_no_rename_reads_no_more_than_before():
+    desktop = Changing("never", None)
+    outcome = await run(desktop)(plan(press(9, "7", "7"), press(EIGHT, "8")))
+    assert outcome.complete, outcome.text
+    # the tree, the windows, step 1 and its check, step 2, the report's read
+    assert [kind for kind, _ in desktop.log] == ["read", "list", "act", "read", "act", "read"]
+    assert desktop.looks == [element_read(9), element_read(EIGHT)]
+
+
+async def test_a_done_plan_with_a_rename_before_the_check_does_not_end_the_task():
+    desktop = Changing("before_check", FOXTROT)
+    outcome = await run(desktop)(plan(tree_text(9, "7", "Foxtrot"), press(EIGHT, "8", "78"), done=True,
+                                      summary="78"))
+    assert clicks_on_eight(desktop) == [], desktop.clicked
+    assert not outcome.finished and not outcome.complete
+
+
+async def test_a_reset_of_the_driver_after_a_rename_still_hands_back_the_new_numbers():
+    watch = Watch()
+    desktop = Changing("before_check", FOXTROT)
+    act = desktop.act
+
+    async def reset_after_the_first(title, code, *, risky=False, ready=None):
+        reply = await act(title, code, risky=risky, ready=ready)
+        watch.current = False  # the driver's worker was reset: the numbers are new at the next read
+        return reply
+
+    desktop.act = reset_after_the_first
+    outcome = await PlanRun(desktop, watch=watch, sleep=instant)(plan(press(9, "7", "7"), press(EIGHT, "8")))
+    assert clicks_on_eight(desktop) == [], desktop.clicked
+    assert RENUMBERED in step_two(outcome) and outcome.records[1]["result"] == "renumbered"
+
+
+async def test_steps_that_name_no_element_are_not_held_to_the_first_tree():
+    desktop = Changing("before_check", FOXTROT)
+    outcome = await run(desktop)(plan(
+        tree_text(9, "7", "Foxtrot"),
+        {"kind": "key", "title": "Press 8", "text": "8", "expect": {"kind": "none"}},
+        {"kind": "wait", "title": "Wait", "seconds": 0.1, "expect": {"kind": "none"}},
+        {"kind": "click", "title": "Click the window", "at": [10, 10], "expect": {"kind": "none"}},
+    ))
+    assert outcome.complete, outcome.text
+    assert [c[0] for c in desktop.clicked] == [9, None, None]
