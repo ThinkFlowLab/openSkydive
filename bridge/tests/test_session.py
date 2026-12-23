@@ -800,13 +800,13 @@ async def test_answering_a_question_in_the_bar_does_not_count_as_moving():
     assert hands.starts == starts + 1
 
 
-async def test_a_chinese_step_asks_with_its_whole_title_and_a_button_named_by_its_verb():
+async def test_a_chinese_step_asks_with_its_whole_title_and_a_short_button():
     title = "发送第三季度的销售报告和所有附件给财务部的全体同事"
     overlay = Overlay(FakeAgent([(title, "app.element(3).click()")]))
     await overlay.start()
     await overlay.until("confirm")
     asked = overlay.of("confirm")[0].fields
-    assert (asked["question"], asked["allow"]) == (f"{title}?", "发送")
+    assert (asked["question"], asked["allow"]) == (f"{title}?", "Allow")
 
 
 async def test_guide_mode_circles_the_spot_to_click():

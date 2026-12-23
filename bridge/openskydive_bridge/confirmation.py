@@ -4,7 +4,7 @@ import asyncio
 import re
 from itertools import count
 
-from .gate import risky_cjk_words
+from .gate import risky_verb
 
 PLAIN_QUESTION = "Continue?"
 PLAIN_ALLOW = "Allow"
@@ -30,36 +30,8 @@ _INSTRUCTIONS = {
 }
 
 
-# A Chinese, Japanese or Korean title names its button only in the shapes below, with one of gate.py's risky words as
-# its verb. Every other one gets the plain word: a missing name costs little, a wrong one hides what the step does.
-_CJK = re.compile("[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uff66-\uff9f]")
-# After these a Chinese verb is part of a name: "发送按钮" is the Send button, "支付宝" an app.
-_NAMES = ("按钮|按鈕|键|鍵|的|页|頁|栏|框|记录|列表|历史|方式|金额|状态|设置|时|前|中"
-          "|宝|寶|人|者|码|碼|数量|信息|结果|箱|清单|链接|地址|日期|法")
-# Another step, or a word that turns this one round, anywhere in a Chinese title.
-_ANOTHER = (
-    "并|並|然后|然後|再|后|後|且|同时|以及|[，；、,;]|不|未|没|沒|无|無|勿|别|別|被|失败|失敗|成功|完成"
-    "|打开|打開|关闭|關閉|关掉|点击|點擊|单击|双击|查看|查询|显示|展示|阅读|刷新|搜索|选择|選擇|输入|輸入|填写|填寫"
-    "|修改|更改|改为|改成|调整|切换|标记|保存|儲存|复制|複製|备份|恢复|恢復|撤|取消|确认|確認|确定|確定|处理"
-    "|新建|创建|添加|加入|移动|移動|移到|移除|移走|清空|清除|清理|删掉|归档|覆盖|重置|格式化|卸载|安装|安裝|运行|执行"
-    "|下载|下載|上传|上傳|导出|导入|分享|回复|回覆|转发|轉發|转给|转钱|抄送|推送|发给|发出|汇款|匯款|付钱|结账|结算"
-    "|登录|登入|退出|注销|作废")
-
-
-def _cjk_verb(title: str) -> str:
-    """The verb of a Chinese title that begins with it, or of a Japanese or Korean one that ends with an object and it;
-    "" when the title has another shape or may name another step."""
-    text = title.rstrip("。．.!！?？… ")
-    risky = risky_cjk_words(text)
-    if len(risky) != 1:
-        return ""
-    [verb] = risky
-    shapes = (
-        f"[请請]? *{verb}(?!{_NAMES})(?!.*(?:{_ANOTHER}))[^\u3040-\u30ff\uac00-\ud7af]*",
-        f"[^をてでず]*を{verb}(?:する|します|してください)?",
-        f"(?:(?![을를고후서며] ).)*[을를] {verb}(?:하기|합니다|하세요|해 ?주세요)?",
-    )
-    return verb if any(re.fullmatch(shape, text) for shape in shapes) else ""
+# These are written without spaces between words, or with the verb last: a title's first word need not be its verb.
+_CJK = re.compile("[\u3005-\u30ff\u3400-\u9fff\uac00-\ud7af\uff66-\uff9f\U00020000-\U0003ffff]")
 
 
 def _verb_and_rest(title: str) -> tuple[str, str]:
@@ -86,12 +58,16 @@ def take_over_question(title: str, keys_into: str | None = None) -> str:
     return question
 
 
+def _known_verb(word: str) -> bool:
+    return word.capitalize() in _INSTRUCTIONS.values() or risky_verb(word)
+
+
 def allow_label(title: str) -> str:
-    """The word on the button that lets the step run: its verb, or a plain one when that is not certain."""
-    if _CJK.search(title):
-        return _cjk_verb(title.strip()) or PLAIN_ALLOW
+    """The word on the button that lets the step run: its verb, or a plain word when the first one may be no verb."""
     verb, _ = _verb_and_rest(title)
-    return verb.capitalize() if verb else PLAIN_ALLOW
+    if not verb or (_CJK.search(title) and not _known_verb(verb)):
+        return PLAIN_ALLOW
+    return verb.capitalize()
 
 
 # What the model is told of a call a new instruction withdrew, in every mode: not run, and why.

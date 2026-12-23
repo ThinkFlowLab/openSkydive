@@ -234,9 +234,9 @@ def risky_words(text: str) -> bool:
                                or _PASSWORD_HINDI.search(text))
 
 
-def risky_cjk_words(text: str) -> set[str]:
-    """The Chinese, Japanese and Korean words in the text that name something hard to take back."""
-    return set(_RISKY_CJK.findall(text))
+def risky_verb(word: str) -> bool:
+    """Whether the word itself says to do something hard to take back, in a language with spaces between words."""
+    return any(verbs.fullmatch(word) for verbs in (_RISKY_LABEL, _RISKY_ELSEWHERE, _RISKY_HINDI))
 
 
 _PRESS_KEY = re.compile(r"\.press_key\s*\(")
