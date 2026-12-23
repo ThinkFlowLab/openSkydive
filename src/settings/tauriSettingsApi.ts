@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Platform } from "../core/shortcuts";
 import { listenJson } from "../transport/tauriShell";
-import { tauriVoiceKeeper, tauriVoiceSetup } from "../transport/tauriVoiceSetup";
+import { settingsVoiceKeeper, tauriVoiceSetup } from "../transport/tauriVoiceSetup";
 import type { AppNotes, BrainId, BrainStatus, HistoryItem, Install, KeyStatus, LocalModelStatus, Settings, SettingsApi, UpdateStatus } from "./api";
 import type { VoiceSource } from "../ui/voiceChecklist";
 
@@ -31,7 +31,7 @@ export function tauriSettingsApi(platform: Platform): SettingsApi {
     keyStatus: (provider) => invoke<KeyStatus>("key_status", { provider }),
     brainStatus: () => invoke<Record<BrainId, BrainStatus>>("brain_status"),
     voiceSetup: tauriVoiceSetup,
-    voiceKeeper: tauriVoiceKeeper,
+    voiceKeeper: settingsVoiceKeeper,
     voiceInUse: () => invoke<VoiceSource>("voice_in_use"),
     storeKey: (variable, key) => invoke<void>("store_key", { variable, key }),
     updateStatus: () => invoke<UpdateStatus>("update_status"),

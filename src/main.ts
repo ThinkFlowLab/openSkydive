@@ -9,7 +9,7 @@ import type { HistoryItem, Settings } from "./settings/api";
 import { openRepository, tauriSettingsApi } from "./settings/tauriSettingsApi";
 import { fakeHistory } from "./transport/fakeHistory";
 import { FakeTransport } from "./transport/fakeTransport";
-import { tauriVoiceKeeper, tauriVoiceSetup } from "./transport/tauriVoiceSetup";
+import { tauriVoiceKeeper, tauriVoiceSetup, wanted } from "./transport/tauriVoiceSetup";
 import { inTauri, listenJson, tauriShell } from "./transport/tauriShell";
 import { TauriTransport } from "./transport/tauriTransport";
 import { Controller, type LiveTask, type VoiceKeeper } from "./ui/controller";
@@ -247,11 +247,7 @@ const streamingSetup: StreamingApi = {
   choose: async (voiceSource, on) => {
     const settings = (await tauriShell.invoke("get_settings")) as Settings;
     const taskModel = on ? "gemini-live" : settings.taskModel === "gemini-live" ? "configured" : settings.taskModel;
-    try {
-      await tauriShell.invoke("save_settings", { settings: { ...settings, voiceSource, taskModel } });
-    } catch (error) {
-      throw new Error(String(error));
-    }
+    await wanted(tauriShell.invoke("save_settings", { settings: { ...settings, voiceSource, taskModel } }) as Promise<void>);
   },
 };
 
