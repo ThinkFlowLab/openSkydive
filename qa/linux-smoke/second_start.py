@@ -102,7 +102,7 @@ def check(desk: Desk) -> list[tuple[bool, str]]:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--app", required=True, help="the built app binary")
     ap.add_argument("--out", default=tempfile.mkdtemp(prefix="second-start-"), help="where the app's output goes")
     a = ap.parse_args()

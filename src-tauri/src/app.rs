@@ -1966,23 +1966,33 @@ fn config_folder(context: &tauri::Context) -> PathBuf {
 const ENDS_WITHIN: Duration = Duration::from_secs(5);
 
 /// Claims the settings folder for this copy. When another copy runs on it, that one opens its bar and this one ends.
-/// No claim on macOS, which itself opens an installed app once, and when it cannot be told whether another copy runs.
-fn only_copy(context: &tauri::Context) -> Result<Option<(Running, mpsc::Receiver<()>)>, String> {
+/// None on macOS, which itself opens an installed app once, and when it cannot be told whether another copy runs.
+fn only_copy(context: &tauri::Context) -> Option<(Running, mpsc::Receiver<()>)> {
     if cfg!(target_os = "macos") {
-        return Ok(None);
+        return None;
     }
     let folder = config_folder(context);
     match one_copy::start(&folder, ENDS_WITHIN) {
-        Ok(Start::First(running, asks)) => Ok(Some((running, asks))),
-        Ok(Start::Second) => Err(format!(
-            "openSkydive already runs with the settings in {}, and opens its bar. To run another copy beside it, \
-             set {} to another folder.",
-            folder.display(),
-            crate::dev_home::VARIABLE,
-        )),
+        Ok(Start::First(running, asks)) => Some((running, asks)),
+        Ok(Start::Second) => std::process::exit(one_copy::say_it_runs(&folder)),
         Err(error) => {
             eprintln!("openSkydive: could not tell whether it already runs, so it starts: {error}");
-            Ok(None)
+            None
+        }
+    }
+}
+
+/// Opens the bar for each later start of the app.
+fn open_bar_when_asked(app: AppHandle, asks: Option<mpsc::Receiver<()>>) {
+    std::thread::spawn(move || asks.iter().flatten().for_each(|()| open_bar(&app)));
+}
+
+/// Gives up the settings folder as the app ends. A restart starts the next copy right after this event, while this
+/// process still runs.
+fn give_up_folder(running: Option<&Running>, event: &RunEvent) {
+    if let (RunEvent::Exit, Some(running)) = (event, running) {
+        if let Err(error) = running.end() {
+            eprintln!("openSkydive: could not give up its settings folder: {error}");
         }
     }
 }
@@ -1991,10 +2001,7 @@ pub fn run() {
     let context = tauri::generate_context!();
     serve_mcp_if_asked(context.package_info());
     check_setup_if_asked(&context);
-    let (running, asks) = match only_copy(&context) {
-        Ok(claim) => claim.unzip(),
-        Err(already_runs) => return eprintln!("{already_runs}"),
-    };
+    let (running, asks) = only_copy(&context).unzip();
     let shortcut_plugin = tauri_plugin_global_shortcut::Builder::new()
         .with_handler(|app, shortcut, event| {
             if event.state() != ShortcutState::Pressed {
@@ -2117,10 +2124,7 @@ pub fn run() {
             std::thread::spawn(move || watch_updates(watcher, nudges));
             place_mascot(&handle);
             start_bridge(&handle);
-            if let Some(asks) = asks {
-                let opening = handle.clone();
-                std::thread::spawn(move || asks.iter().for_each(|()| open_bar(&opening)));
-            }
+            open_bar_when_asked(handle.clone(), asks);
             if !demo_from_env() {
                 // The check starts the helper and may ask the login shell for the key: off the main thread.
                 let checking = handle.clone();
@@ -2197,14 +2201,7 @@ pub fn run() {
         ])
         .build(context)
         .expect("openSkydive failed to start")
-        .run(move |_, event| {
-            // A restart starts the next copy right after this event, while this process still runs.
-            if let (RunEvent::Exit, Some(running)) = (event, &running) {
-                if let Err(error) = running.end() {
-                    eprintln!("openSkydive: could not give up its settings folder: {error}");
-                }
-            }
-        });
+        .run(move |_, event| give_up_folder(running.as_ref(), &event));
 }
 
 #[cfg(test)]

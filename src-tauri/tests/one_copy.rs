@@ -5,7 +5,7 @@ use std::process::{Child, Command, Output, Stdio};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
-use openskydive_lib::one_copy::{start, Running, Start};
+use openskydive_lib::one_copy::{say_it_runs, start, Running, Start};
 
 const APP: &str = env!("CARGO_BIN_EXE_openskydive");
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -211,6 +211,11 @@ fn app_ends(home: &Path, arguments: &[&str]) -> Output {
     std::io::copy(&mut app.0.stdout.take().unwrap(), &mut output.stdout).unwrap();
     std::io::copy(&mut app.0.stderr.take().unwrap(), &mut output.stderr).unwrap();
     output
+}
+
+#[test]
+fn a_second_start_is_no_failure() {
+    assert_eq!(say_it_runs(Path::new("settings")), 0);
 }
 
 #[cfg(not(target_os = "macos"))]

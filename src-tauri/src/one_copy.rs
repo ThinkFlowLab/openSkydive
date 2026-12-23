@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::dev_home;
 use crate::remote::{authenticates, new_token};
 
 /// Locked by the running copy until it ends.
@@ -60,13 +61,23 @@ pub fn start(folder: &Path, patience: Duration) -> io::Result<Start> {
     // One start at a time, so that what is read below is what the running copy wrote.
     contact.lock()?;
     let running = open(&folder.join(RUNNING))?;
-    let lock = match running.try_lock() {
-        Ok(()) => running,
-        Err(TryLockError::Error(error)) => return Err(error),
-        Err(TryLockError::WouldBlock) if opened_by(&mut contact).unwrap_or(false) => return Ok(Start::Second),
-        Err(TryLockError::WouldBlock) => once_free(running, patience)?,
-    };
-    listen(&mut contact, lock)
+    match running.try_lock() {
+        Ok(()) => listen(&mut contact, running),
+        Err(TryLockError::Error(error)) => Err(error),
+        Err(TryLockError::WouldBlock) if opened_by(&mut contact).unwrap_or(false) => Ok(Start::Second),
+        Err(TryLockError::WouldBlock) => listen(&mut contact, once_free(running, patience)?),
+    }
+}
+
+/// Says on stderr why a second start ends, and returns the exit code it ends with.
+pub fn say_it_runs(folder: &Path) -> i32 {
+    eprintln!(
+        "openSkydive already runs with the settings in {}, and opens its bar. To run another copy beside it, set {} to \
+         another folder.",
+        folder.display(),
+        dev_home::VARIABLE,
+    );
+    0
 }
 
 /// A file that only this user can read, where the system has such modes.
@@ -111,15 +122,20 @@ fn listen(contact: &mut File, lock: File) -> io::Result<Start> {
     contact.set_len(text.len() as u64)?;
     let (ask, asks) = mpsc::channel();
     let ending = Arc::new(AtomicBool::new(false));
-    let ended = ending.clone();
+    let running = Running { lock, ending: ending.clone() };
     thread::spawn(move || {
-        for mut stream in listener.incoming().map_while(Result::ok) {
-            let asked = line_from(&stream, ASK_TIMEOUT).is_ok_and(|line| authenticates(&line, &here.token));
-            if asked && !ended.load(Ordering::SeqCst) && ask.send(()).is_ok() {
-                // A start that has gone by now has still been heard.
-                let _ = writeln!(stream, "{OPENED}");
-            }
+        for stream in listener.incoming().map_while(Result::ok) {
+            answer(stream, &here.token, &ending, &ask);
         }
     });
-    Ok(Start::First(Running { lock, ending }, asks))
+    Ok(Start::First(running, asks))
+}
+
+/// Passes a later start's wish on, and tells that start so.
+fn answer(mut stream: TcpStream, token: &str, ending: &AtomicBool, ask: &mpsc::Sender<()>) {
+    let asked = line_from(&stream, ASK_TIMEOUT).is_ok_and(|line| authenticates(&line, token));
+    if asked && !ending.load(Ordering::SeqCst) && ask.send(()).is_ok() {
+        // A start that has gone by now has still been heard.
+        let _ = writeln!(stream, "{OPENED}");
+    }
 }

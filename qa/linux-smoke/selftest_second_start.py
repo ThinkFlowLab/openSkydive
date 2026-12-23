@@ -13,7 +13,7 @@ import second_start  # noqa: E402
 
 # Shows its bar as a file named after its process. `right` is one copy a folder; each other word is one mistake.
 APP = '''#!{python}
-import fcntl, os, sys, time, uuid
+import fcntl, json, os, sys, time, uuid
 from pathlib import Path
 home, bars, how = Path(os.environ["OPENSKYDIVE_HOME"]), Path({bars!r}), {how!r}
 print("panicked at" if how == "panics" else "fine", os.environ.get("TEST_API_KEY"), flush=True)
@@ -25,12 +25,16 @@ except OSError:
         (home / "ask").write_text("")
     if how != "two copies":
         sys.exit(3 if how == "ends badly" else 0)
-if how == "never again" and (home / "mcp.json").exists():
+again = (home / "mcp.json").exists()
+if how == "never again" and again:
     sys.exit(0)
 bar = bars / str(os.getpid())
 if how == "two copies":
     bar.write_text("")
-(home / "mcp.json").write_text(uuid.uuid4().hex)
+if json.loads((home / "settings.json").read_text())["mcpEnabled"]:
+    (home / "mcp.json").write_text(uuid.uuid4().hex)
+if how == "dies the second time" and again:
+    sys.exit(0)
 end = time.monotonic() + 60
 while time.monotonic() < end:
     if (home / "ask").exists():
@@ -57,10 +61,13 @@ def run(how: str) -> tuple[int, list[str], str]:
         app.write_text(APP.format(python=sys.executable, bars=str(bars), how=how))
         app.chmod(0o755)
         second_start.ring.X = lambda: None
-        second_start.ring.read = lambda x, pointer: [
-            {"title": second_start.ring.BAR, "viewable": True} for bar in bars.iterdir() if alive(bar.name)
-        ] + [{"title": second_start.ring.BAR, "viewable": False}, {"title": "another window", "viewable": True}]
+        shown = {"title": second_start.ring.BAR, "viewable": True}
+        others = [{**shown, "viewable": False}, {**shown, "title": "another window"}]
+        second_start.ring.read = lambda x, pointer: [] if pointer else others + [
+            shown for bar in bars.iterdir() if alive(bar.name)]
         out = Path(folder) / "not made yet" / "out"
+        if how != "right":
+            out.mkdir(parents=True)
         sys.argv = ["second_start.py", "--app", str(app), "--out", str(out)]
         with contextlib.redirect_stdout(io.StringIO()) as said:
             code = second_start.main()
@@ -84,8 +91,16 @@ for how, expected in {
     "toggles": ["bar open: the first copy's bar is on screen"],
     "ends badly": ["bar closed: the app started again ends by itself, with 3", "bar open: the app started again ends by itself, with 3"],
     "never again": ["after a kill the next start goes on"],
+    "dies the second time": ["after a kill the next start goes on"],
     "panics": ["no Rust panic in the app's output"],
 }.items():
     code, failed, _ = run(how)
     assert (code, failed) == (1, expected), (how, failed)
-print("second_start.py tells a right app from six wrong ones")
+sys.argv = ["second_start.py"]
+try:
+    with contextlib.redirect_stderr(io.StringIO()):
+        second_start.main()
+    raise AssertionError("it ran without an app")
+except SystemExit as error:
+    assert error.code == 2, error.code
+print("second_start.py tells a right app from seven wrong ones")
