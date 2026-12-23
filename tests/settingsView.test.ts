@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { defaultBindings, type Platform } from "../src/core/shortcuts";
 import { PROVIDER_LIST } from "../src/core/providers";
-import type { AppNotes, BrainId, BrainStatus, HistoryItem, KeyStatus, LocalModelStatus, Settings, SettingsApi, UpdateStatus } from "../src/settings/api";
+import type { AppNotes, BrainId, BrainStatus, HistoryItem, Install, KeyStatus, LocalModelStatus, Settings, SettingsApi, UpdateStatus } from "../src/settings/api";
 import { createSettingsView, type SettingsView } from "../src/settings/settingsView";
 
 new Date(0).toLocaleString(); // The first call loads the locale's data: on a slow Windows runner that is longer than a test may take.
@@ -33,6 +33,9 @@ const DEFAULTS: Settings = {
   showShortcutHints: true,
   checkUpdates: true, setupSeen: true,
 };
+
+/** An app that cannot install an update itself. */
+const PLAIN = { canInstall: false, install: { state: "idle" } } as const;
 
 class FakeApi implements SettingsApi {
   settings: Settings = structuredClone(DEFAULTS);
@@ -79,14 +82,28 @@ class FakeApi implements SettingsApi {
     if (this.brains instanceof Error) throw this.brains;
     return structuredClone(this.brains);
   }
-  update: UpdateStatus = { current: "0.1.0", available: null, lastCheck: "done" };
+  update: UpdateStatus = { current: "0.1.0", available: null, lastCheck: "done", ...PLAIN };
   /** What Check now finds; an Error when it could not be asked for. */
-  nextCheck: UpdateStatus | Error = { current: "0.1.0", available: null, lastCheck: "done" };
+  nextCheck: UpdateStatus | Error = { current: "0.1.0", available: null, lastCheck: "done", ...PLAIN };
   checks = 0;
   async checkForUpdate() {
     this.checks += 1;
     if (this.nextCheck instanceof Error) throw this.nextCheck;
     return this.nextCheck;
+  }
+  installs = 0;
+  cancels = 0;
+  refuseInstall: string | null = null;
+  moves: (install: Install) => void = () => {};
+  async installUpdate() {
+    this.installs += 1;
+    if (this.refuseInstall !== null) throw new Error(this.refuseInstall);
+  }
+  async cancelInstall() {
+    this.cancels += 1;
+  }
+  onInstall(heard: (install: Install) => void) {
+    this.moves = heard;
   }
   opened = 0;
   openFails: string | null = null;
@@ -235,7 +252,7 @@ describe("updates", () => {
   });
 
   it("says a newer release is available and opens its download", async () => {
-    api.update = { current: "0.1.0", available: { version: "v0.2.0", url: "https://github.com/x.dmg" }, lastCheck: "done" };
+    api.update = { current: "0.1.0", available: { version: "v0.2.0", url: "https://github.com/x.dmg" }, lastCheck: "done", ...PLAIN };
     await open("updates");
     expect(text()).toContain("Update available: v0.2.0");
     button("Download").click();
@@ -244,7 +261,7 @@ describe("updates", () => {
   });
 
   it("says when the download could not be opened", async () => {
-    api.update = { current: "0.1.0", available: { version: "v0.2.0", url: "https://github.com/x.dmg" }, lastCheck: "done" };
+    api.update = { current: "0.1.0", available: { version: "v0.2.0", url: "https://github.com/x.dmg" }, lastCheck: "done", ...PLAIN };
     api.openFails = "could not open https://github.com/x.dmg";
     await open("updates");
     button("Download").click();
@@ -253,14 +270,14 @@ describe("updates", () => {
   });
 
   it("does not say up to date before the first check has answered", async () => {
-    api.update = { current: "0.1.0", available: null, lastCheck: "notYet" };
+    api.update = { current: "0.1.0", available: null, lastCheck: "notYet", ...PLAIN };
     await open("updates");
     expect(text()).not.toContain("Up to date");
     expect(text()).toContain("Not checked yet");
   });
 
   it("says why the last check failed, and keeps offering the release found before", async () => {
-    api.update = { current: "0.1.0", available: { version: "v0.2.0", url: "https://github.com/x.dmg" }, lastCheck: { failed: "GitHub answered 503" } };
+    api.update = { current: "0.1.0", available: { version: "v0.2.0", url: "https://github.com/x.dmg" }, lastCheck: { failed: "GitHub answered 503" }, ...PLAIN };
     await open("updates");
     expect(text()).toContain("Could not check: GitHub answered 503");
     expect(text()).not.toContain("Up to date");
@@ -268,7 +285,7 @@ describe("updates", () => {
   });
 
   it("checks on a click, once at a time, and shows what it found", async () => {
-    api.nextCheck = { current: "0.1.0", available: { version: "v0.2.0", url: "https://github.com/x.dmg" }, lastCheck: "done" };
+    api.nextCheck = { current: "0.1.0", available: { version: "v0.2.0", url: "https://github.com/x.dmg" }, lastCheck: "done", ...PLAIN };
     await open("updates");
     button("Check now").click();
     expect(text()).toContain("Checking…");
@@ -294,7 +311,7 @@ describe("updates", () => {
     await view.show("updates");
     expect(text()).toContain("Checking…");
     expect(button("Check now").disabled).toBe(true);
-    answer({ current: "0.1.0", available: { version: "v0.2.0", url: "https://github.com/x.dmg" }, lastCheck: "done" });
+    answer({ current: "0.1.0", available: { version: "v0.2.0", url: "https://github.com/x.dmg" }, lastCheck: "done", ...PLAIN });
     await flush();
     expect(text()).toContain("Update available: v0.2.0");
     expect(api.checks).toBe(1);
@@ -309,6 +326,75 @@ describe("updates", () => {
     await flush();
     expect(text()).toContain("Could not check: the update check is not running");
     expect(button("Check now").disabled).toBe(false);
+  });
+
+  const NEWER = { current: "0.1.0", available: { version: "v0.2.0", url: "https://github.com/x.dmg" }, lastCheck: "done" } as const;
+  const names = () => [...root.querySelectorAll("[data-part=update] button")].map((b) => b.textContent);
+  const openInstallable = async (install: Install = { state: "idle" }) => {
+    api.update = { ...NEWER, canInstall: true, install };
+    await open("updates");
+  };
+
+  it("offers only the download where the app cannot install the release itself", async () => {
+    api.update = { ...NEWER, ...PLAIN };
+    await open("updates");
+    expect(names()).toEqual(["Download", "Check now"]);
+  });
+
+  it("installs on a click, shows how far it is, and can be cancelled", async () => {
+    await openInstallable();
+    expect(names()).toEqual(["Install and restart", "Download", "Check now"]);
+    button("Install and restart").click();
+    expect(text()).toContain("Downloading…");
+    expect(names()).toEqual(["Cancel"]);
+    await flush();
+    expect(api.installs).toBe(1);
+    api.moves({ state: "downloading", percent: 42 });
+    expect(text()).toContain("Downloading… 42%");
+    button("Cancel").click();
+    expect(api.cancels).toBe(1);
+    api.moves({ state: "idle" });
+    expect(names()).toEqual(["Install and restart", "Download", "Check now"]);
+    expect(text()).not.toContain("Downloading");
+  });
+
+  it("says what to do before a downloaded update can be installed, and installs on the next click", async () => {
+    await openInstallable();
+    button("Install and restart").click();
+    api.moves({ state: "ready", why: "Finish or stop the running task, then install." });
+    expect(text()).toContain("Downloaded. Finish or stop the running task, then install.");
+    button("Install and restart").click();
+    await flush();
+    expect(api.installs).toBe(2);
+    api.moves({ state: "installing" });
+    expect(text()).toContain("Installing. openSkydive closes and opens again.");
+    expect(names()).toEqual([]);
+  });
+
+  it("says why an install failed and still offers the download", async () => {
+    await openInstallable({ state: "failed", why: "the network went away" });
+    expect(text()).toContain("Could not install: the network went away");
+    expect(names()).toEqual(["Install and restart", "Download", "Check now"]);
+  });
+
+  it("says why an install could not begin", async () => {
+    api.refuseInstall = "Close the other openSkydive, or the agent that uses it, then install.";
+    await openInstallable();
+    button("Install and restart").click();
+    await flush();
+    expect(text()).toContain("Could not install: Close the other openSkydive");
+    expect(names()).toContain("Install and restart");
+  });
+
+  it("shows an install that runs when the pane is opened again", async () => {
+    await openInstallable({ state: "downloading", percent: 7 });
+    expect(text()).toContain("Downloading… 7%");
+    await view.show("history");
+    api.moves({ state: "downloading", percent: 8 });
+    api.update = { ...NEWER, canInstall: true, install: { state: "downloading", percent: 9 } };
+    await view.show("updates");
+    expect(text()).toContain("Downloading… 9%");
+    expect(names()).toEqual(["Cancel"]);
   });
 
   it("checks for updates until switched off", async () => {

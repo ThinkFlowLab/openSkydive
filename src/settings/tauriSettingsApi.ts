@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Platform } from "../core/shortcuts";
-import type { AppNotes, BrainId, BrainStatus, HistoryItem, KeyStatus, LocalModelStatus, Settings, SettingsApi, UpdateStatus } from "./api";
+import { listenJson } from "../transport/tauriShell";
+import type { AppNotes, BrainId, BrainStatus, HistoryItem, Install, KeyStatus, LocalModelStatus, Settings, SettingsApi, UpdateStatus } from "./api";
 
 /** A command's failure as a message a person can read. */
 async function readable<T>(command: Promise<T>): Promise<T> {
@@ -28,6 +29,9 @@ export function tauriSettingsApi(platform: Platform): SettingsApi {
     storeKey: (variable, key) => invoke<void>("store_key", { variable, key }),
     updateStatus: () => invoke<UpdateStatus>("update_status"),
     checkForUpdate: () => readable(invoke<UpdateStatus>("check_for_update")),
+    installUpdate: () => readable(invoke<void>("install_update")),
+    cancelInstall: () => invoke<void>("cancel_install"),
+    onInstall: (heard) => void listenJson<Install>("update-install", heard),
     openUpdate: async () => {
       try {
         await invoke("open_update");

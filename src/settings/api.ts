@@ -106,7 +106,16 @@ export interface UpdateStatus {
   available: { version: string; url: string } | null;
   /** How the last check ended. A failed one says why, as a person can read it. */
   lastCheck: "notYet" | "done" | { failed: string };
+  /** Whether this copy of the app can install that release itself. */
+  canInstall: boolean;
+  install: Install;
 }
+
+/** Where installing the newer release stands. `why` says what to do first, or what went wrong. */
+export type Install =
+  | { state: "idle" | "installing" }
+  | { state: "downloading"; percent: number | null }
+  | { state: "ready" | "failed"; why: string };
 
 /** Mirrors `AppNotes` in src-tauri/src/notes.rs. */
 export interface AppNotes {
@@ -138,6 +147,12 @@ export interface SettingsApi extends NotesApi {
   updateStatus(): Promise<UpdateStatus>;
   /** Asks GitHub now, also with the daily check off. Resolves once it has answered or failed to. */
   checkForUpdate(): Promise<UpdateStatus>;
+  /** Downloads the newer release and installs it, or installs what an earlier click downloaded. `onInstall` tells the
+   * rest. Rejects with a message a person can read when it cannot begin. */
+  installUpdate(): Promise<void>;
+  cancelInstall(): Promise<void>;
+  /** Calls `heard` each time an install moves on, while the window is open. */
+  onInstall(heard: (install: Install) => void): void;
   /** Opens the newer release's download in the browser. */
   openUpdate(): Promise<void>;
   /** The apps that are running now. Rejects with a message a person can read. */

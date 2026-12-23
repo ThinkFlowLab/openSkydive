@@ -4,7 +4,7 @@ import { ACTIONS, findClashes, isGlobal, keysLabel, keysOf, type Action, type Bi
 import { el } from "../ui/dom";
 import { VOICE_UNAVAILABLE } from "../ui/voice";
 import type { View } from "../core/overlayState";
-import type { Appearance, HistoryItem, Language, Settings, SettingsApi, UpdateStatus } from "./api";
+import type { Appearance, HistoryItem, Install, Language, Settings, SettingsApi, UpdateStatus } from "./api";
 import { createModelPicker, whileLocked } from "./modelPicker";
 import { notesPane } from "./notesPane";
 import { StoredSettings, type Change, type Draw } from "./storedSettings";
@@ -158,39 +158,75 @@ function checkResult({ available, lastCheck }: UpdateStatus): HTMLElement[] {
   return [el("p", { class: "hint" }, [lastCheck === "notYet" ? "Not checked yet" : "Up to date"])];
 }
 
-/** The running version, the last check's result and its buttons. While a check is `running`, `check` returns that one. */
-function updateLine(status: UpdateStatus, running: boolean, check: () => Promise<UpdateStatus>, download: () => Promise<void>): HTMLElement {
+/** Where an install stands, in words; nothing when none was asked for. */
+function installResult(install: Install): HTMLElement[] {
+  switch (install.state) {
+    case "idle":
+      return [];
+    case "downloading":
+      return [el("p", { class: "hint" }, [install.percent === null ? "Downloading…" : `Downloading… ${install.percent}%`])];
+    case "ready":
+      return [el("p", { class: "warn" }, [`Downloaded. ${install.why}`])];
+    case "installing":
+      return [el("p", { class: "hint" }, ["Installing. openSkydive closes and opens again."])];
+    case "failed":
+      return [el("p", { class: "warn" }, [`Could not install: ${install.why}`])];
+  }
+}
+
+type UpdateCalls = Pick<SettingsApi, "checkForUpdate" | "installUpdate" | "cancelInstall" | "openUpdate">;
+
+/** The running version, what the last check and an install say, and the buttons that go with it. While a check is
+ * `running`, `api.checkForUpdate` returns that one. Give `moved` each step of an install. */
+function updateLine(first: UpdateStatus, running: boolean, api: UpdateCalls): { line: HTMLElement; moved: (install: Install) => void } {
+  let status = first;
   const line = el("div", { "data-part": "update" });
   const result = el("div", { role: "status" });
-  const checkNow = el("button", { type: "button", class: "btn" }, ["Check now"]);
-  const open = el("button", { type: "button", class: "btn primary" }, ["Download"]);
-  open.addEventListener("click", () => {
-    line.querySelector("[role=alert]")?.remove();
-    download().catch((error: unknown) => line.append(alert(messageOf(error))));
+  const press = (label: string, kind: string, pressed: () => void): HTMLButtonElement => {
+    const button = el("button", { type: "button", class: kind }, [label]);
+    button.addEventListener("click", pressed);
+    return button;
+  };
+  const checkNow = press("Check now", "btn", () => askNow());
+  const cancel = press("Cancel", "btn", () => void api.cancelInstall());
+  const install = press("Install and restart", "btn primary", () => {
+    if (status.install.state !== "ready") moved({ state: "downloading", percent: null });
+    api.installUpdate().catch((error: unknown) => moved({ state: "failed", why: messageOf(error) }));
   });
-  const show = (found: UpdateStatus): void => {
-    result.replaceChildren(...checkResult(found));
-    line.replaceChildren(
-      el("p", {}, [`openSkydive ${found.current}`]),
-      result,
-      el("div", { class: "actions" }, found.available === null ? [checkNow] : [open, checkNow]),
-    );
+  const download = (kind: string): HTMLButtonElement =>
+    press("Download", kind, () => {
+      line.querySelector("[role=alert]")?.remove();
+      api.openUpdate().catch((error: unknown) => line.append(alert(messageOf(error))));
+    });
+  const buttons = (): HTMLButtonElement[] => {
+    if (status.install.state === "downloading") return [cancel];
+    if (status.install.state === "installing") return [];
+    if (status.available === null) return [checkNow];
+    return status.canInstall ? [install, download("btn"), checkNow] : [download("btn primary"), checkNow];
+  };
+  const show = (): void => {
+    result.replaceChildren(...checkResult(status), ...installResult(status.install));
+    line.replaceChildren(el("p", {}, [`openSkydive ${status.current}`]), result, el("div", { class: "actions" }, buttons()));
+  };
+  const moved = (now: Install): void => {
+    status = { ...status, install: now };
+    show();
   };
   const askNow = (): void => {
     checkNow.disabled = true;
     result.replaceChildren(el("p", { class: "hint" }, ["Checking…"]));
-    void check()
+    void api
+      .checkForUpdate()
       .catch((error: unknown): UpdateStatus => ({ ...status, lastCheck: { failed: messageOf(error) } }))
       .then((found) => {
         status = found;
-        show(status);
+        show();
         checkNow.disabled = false;
       });
   };
-  checkNow.addEventListener("click", askNow);
-  show(status);
+  show();
   if (running) askNow();
-  return line;
+  return { line, moved };
 }
 
 /** An action whose default keys you gave to another action: it has none until you set some. */
@@ -329,6 +365,15 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     checking ??= api.checkForUpdate().finally(() => (checking = null));
     return checking;
   };
+
+  const updateCalls: UpdateCalls = {
+    checkForUpdate,
+    installUpdate: () => api.installUpdate(),
+    cancelInstall: () => api.cancelInstall(),
+    openUpdate: () => api.openUpdate(),
+  };
+  let installMoved: (install: Install) => void = () => {};
+  api.onInstall((install) => installMoved(install));
 
   type Switch = "showMascot" | "confirmRisky" | "confirmAll" | "pauseOnInput" | "backgroundInput" | "voiceApprovals" | "earlyStart" | "keepHistory" | "mcpEnabled" | "micOn" | "showShortcutHints" | "checkUpdates";
   const toggle = (label: string, key: Switch, hint: string) => {
@@ -592,9 +637,11 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       into.append(list, clear);
     },
     async updates(into) {
+      const update = updateLine(await api.updateStatus(), checking !== null, updateCalls);
+      installMoved = update.moved;
       into.append(
-        updateLine(await api.updateStatus(), checking !== null, checkForUpdate, () => api.openUpdate()),
-        toggle("Check for updates", "checkUpdates", "Asks GitHub once a day for the latest release. It never installs anything."),
+        update.line,
+        toggle("Check for updates", "checkUpdates", "Asks GitHub once a day for the latest release. Nothing is installed until you click."),
       );
     },
   };

@@ -45,6 +45,8 @@ pub struct Agent {
     stale: AtomicBool,
     /// Called when the current bridge process exits or its output closes, after any failure it left is sent.
     exit_hook: Arc<Mutex<Option<ExitHook>>>,
+    /// Set while an update installs, when no bridge may run. Read and written with the tracker locked.
+    closed: AtomicBool,
 }
 
 impl Agent {
@@ -58,6 +60,7 @@ impl Agent {
             generation: Arc::new(AtomicU64::new(0)),
             stale: AtomicBool::new(false),
             exit_hook: Arc::new(Mutex::new(None)),
+            closed: AtomicBool::new(false),
         }
     }
 
@@ -72,7 +75,14 @@ impl Agent {
         if !self.is_busy() && self.stale.swap(false, Ordering::SeqCst) {
             self.replace(opening);
         }
-        self.tracker.lock().unwrap().sent(line);
+        let closed = {
+            let mut tracker = self.tracker.lock().unwrap();
+            tracker.sent(line);
+            self.closed.load(Ordering::SeqCst)
+        };
+        if closed {
+            return self.fail("openSkydive is installing an update");
+        }
         let mut running = self.running.lock().unwrap();
         // Only the bridge that heard a sentence's first words gets the rest of it.
         if command["early"] == true && !running.as_ref().is_some_and(Running::hears) {
@@ -101,7 +111,7 @@ impl Agent {
             return;
         }
         let mut running = self.running.lock().unwrap();
-        if self.generation.load(Ordering::SeqCst) != generation {
+        if self.generation.load(Ordering::SeqCst) != generation || self.closed.load(Ordering::SeqCst) {
             return; // started or replaced meanwhile: this invocation may have old settings
         }
         if let Err(error) = self.ensure_running(&mut running, || invocation) {
@@ -133,6 +143,32 @@ impl Agent {
     /// True while a task the bridge was given has not ended.
     pub fn is_busy(&self) -> bool {
         self.tracker.lock().unwrap().is_busy()
+    }
+
+    /// Whether a new task would be started now: none runs, and no update installs.
+    pub fn takes_a_task(&self) -> bool {
+        let tracker = self.tracker.lock().unwrap();
+        !tracker.is_busy() && !self.closed.load(Ordering::SeqCst)
+    }
+
+    /// Ends the bridge and starts none until `open`, so that an update can replace its files. False, with nothing
+    /// changed, while a task runs.
+    pub fn close(&self) -> bool {
+        {
+            let tracker = self.tracker.lock().unwrap();
+            if tracker.is_busy() {
+                return false;
+            }
+            self.closed.store(true, Ordering::SeqCst);
+        }
+        self.replace(false);
+        true
+    }
+
+    /// Takes tasks again after `close`.
+    pub fn open(&self) {
+        let _tracker = self.tracker.lock().unwrap();
+        self.closed.store(false, Ordering::SeqCst);
     }
 
     /// Ends the bridge so that the next task uses new settings, for example a new model.
@@ -462,6 +498,43 @@ mod tests {
         let second = rx.recv_timeout(WAIT).unwrap();
         assert!(second.starts_with("pid ") && second != first, "{first} then {second}");
         assert_eq!(rx.recv_timeout(WAIT).unwrap(), next);
+    }
+
+    #[test]
+    fn a_running_task_keeps_the_agent_open_for_it() {
+        let (agent, rx) = agent(ECHO);
+        agent.send(START);
+        rx.recv_timeout(WAIT).unwrap();
+        assert_eq!(rx.recv_timeout(WAIT).unwrap(), START);
+        assert!(!agent.close());
+        assert!(!agent.takes_a_task());
+        agent.send(DONE);
+        assert_eq!(rx.recv_timeout(WAIT).unwrap(), DONE, "the task's bridge was ended");
+        assert!(agent.takes_a_task());
+    }
+
+    #[test]
+    fn a_closed_agent_ends_its_bridge_and_says_why_it_starts_nothing_until_it_is_opened() {
+        let (agent, rx) = agent(ECHO);
+        agent.send(r#"{"dir":"command","type":"set_mode","mode":"act"}"#);
+        let first = rx.recv_timeout(WAIT).unwrap();
+        rx.recv_timeout(WAIT).unwrap();
+        assert!(agent.close());
+        assert!(!agent.takes_a_task());
+        assert!(agent.running.lock().unwrap().is_none());
+        agent.send(r#"{"dir":"command","type":"set_mode","mode":"act"}"#);
+        agent.start(|_| true);
+        assert!(agent.running.lock().unwrap().is_none());
+        agent.send(START);
+        let refused: serde_json::Value = serde_json::from_str(&rx.recv_timeout(WAIT).unwrap()).unwrap();
+        assert_eq!((&refused["type"], &refused["task"]), (&"failed".into(), &"t1".into()));
+        assert_eq!(refused["reason"], "openSkydive is installing an update");
+        agent.open();
+        assert!(agent.takes_a_task());
+        agent.send(START);
+        let second = rx.recv_timeout(WAIT).unwrap();
+        assert!(second.starts_with("pid ") && second != first, "{first} then {second}");
+        assert_eq!(rx.recv_timeout(WAIT).unwrap(), START);
     }
 
     const VOICE_ON: &str = r#"{"dir":"command","type":"set_live_voice","on":true}"#;
