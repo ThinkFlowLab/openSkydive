@@ -100,6 +100,21 @@ async def test_what_was_heard_before_a_task_ended_or_the_line_closed_is_still_an
         await app.session.close()
 
 
+async def test_the_reply_to_an_ended_task_or_an_earlier_sentence_is_neither_played_nor_heard():
+    for later in ("a task ended", "the next sentence began"):
+        app = App()
+        await app.voice_on()
+        app.live._clock = Clock()
+        await app.speak("你好")
+        if later == "a task ended":
+            app.live.forget()
+        else:
+            await app.live.speech_start()
+        await app.backend.says(said("你好"), LOUD)
+        assert not app.of("voice_audio") and app.live._reply_sound.heard(app.live._app_said, 900.0) == [""]
+        await app.session.close()
+
+
 # --- how far a reply was played --------------------------------------------------------------------------------
 TEXT = "0123456789"
 
@@ -156,6 +171,17 @@ def test_audio_after_a_cut_goes_on_from_where_the_reply_is():
 def test_only_the_second_reply_to_a_sentence_was_played():
     assert sound((5, 1.0, False), (5, 1.0, True)).heard({1: TEXT}, 200.0) == ["56789"]
     assert sound((5, 1.0, True), (5, 1.0, True)).heard({1: TEXT}, 200.0) == [TEXT]
+
+
+def test_the_second_reply_may_come_in_pieces_and_be_cut():
+    replies = sound((4, 1.0, False))
+    for start in (4, 6):
+        replies.said(1, start)
+    replies.audio(1, 10, 4.0)
+    replies.played(1, 100.0, 104.0)
+    replies.done(1)
+    replies.cut(101.0)
+    assert replies.heard({1: TEXT}, 200.0) == ["456"]
 
 
 def test_words_with_no_known_sound_count_as_heard():

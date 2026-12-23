@@ -60,8 +60,8 @@ class ReplySound:
         part.sent_s, part.began, part.ends = part.made_s, min(part.began, now), ends
 
     def done(self, sentence: int) -> None:
-        for part in self._parts.get(sentence, [])[-1:]:
-            part.whole = True
+        if parts := self._parts.get(sentence):
+            parts[-1].whole = True
 
     def cut(self, now: float) -> None:
         """The player drops what it has not played."""
@@ -76,4 +76,4 @@ class ReplySound:
     def _heard(parts: list[_Part], text: str, by: float) -> str:
         ends = [part.start for part in parts[1:]] + [len(text)]
         return "".join(text[part.start:part.start + math.ceil((end - part.start) * part.share(by))]
-                       for part, end in zip(parts, ends, strict=True))
+                       for part, end in zip(parts, ends))
