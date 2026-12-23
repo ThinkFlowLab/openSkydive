@@ -45,9 +45,9 @@ def provider_error(provider: str, error: object) -> ConnectionError:
     return Refused(kind) if kind else ConnectionError("provider error")
 
 
-def failed_reply(provider: str, response: Mapping) -> str:
+def failed_reply(provider: str, response: Mapping | None) -> str:
     """The kind of refusal that ended a reply before the model made any of it (``response.done``); "" for any other end."""
-    if response.get("status") != "failed" or response.get("output"):
+    if response is None or response.get("status") != "failed" or response.get("output"):
         return ""
     return refusal(provider, (response.get("status_details") or {}).get("error"))
 

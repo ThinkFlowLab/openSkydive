@@ -402,7 +402,7 @@ class OpenAIRealtime(TaskRules):
             waiting.cancel()
         await self._release(turn)
         self.pending.popleft()
-        refused = failed_reply(self.name, turn.done or {})
+        refused = failed_reply(self.name, turn.done)
         await self._bill(turn)
         await self._emit(LiveEvent("turn_done", reason=refused, text=why(self.name, refused)))
         if self.pending:
@@ -421,7 +421,7 @@ class OpenAIRealtime(TaskRules):
         if usage:
             await self._emit(LiveEvent("usage", usd=cost_usd(usage) + turn.usd, tokens={
                 k: usage.get(k) for k in ("input_tokens", "output_tokens")}))
-        elif failed_reply(self.name, turn.done or {}):  # the model made nothing of it
+        elif failed_reply(self.name, turn.done):  # the model made nothing of it
             await self._emit(LiveEvent("usage", usd=turn.usd))
         elif turn.usd:  # the transcript's cost alone would pass for the reply's in LiveVoice, which counts one with none
             await self._emit(LiveEvent("usage", usd=turn.usd + UNREPORTED_REPLY_USD))

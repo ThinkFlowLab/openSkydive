@@ -114,6 +114,7 @@ async def test_over_a_running_task_the_reason_is_told_and_the_task_stays_paused(
     last = app.of("voice_alert")[-1].fields["text"]
     assert told in last and last.endswith("The task is paused.")
     assert app.of("voice_intent")[-1].fields["note"] == last
+    assert [f["undelivered"] for event, f in app.marks if event == "live_kept_held"] == [True]
     await app.session.close()
 
 
@@ -220,3 +221,23 @@ def test_a_cough_after_a_dear_reply_does_not_let_the_next_one_pass_the_cap():
     ledger.add(0.05)
     ledger.add(0.0001)
     assert ledger.dearest() == 0.05
+
+
+async def test_a_sentence_is_counted_by_its_own_audio():
+    gemini = GeminiLive({"GEMINI_API_KEY": KEY})
+    for seconds in (2, 1):
+        gemini.speaking = True
+        await gemini.audio(bytes(32000 * seconds))
+        await gemini.speech_end()
+        assert gemini.pending.pop().sent_bytes == 32000 * seconds
+        await gemini.speech_start()
+
+
+@pytest.mark.parametrize("spent, ends", [((0.4, 0.0001), False), ((0.5,), True), ((0.5, 0.0001), True)])
+async def test_voice_ends_when_a_reply_twice_as_dear_as_the_hour_s_dearest_would_reach_the_cap(spent, ends):
+    app = App(cap=1.5)
+    for usd in spent:  # a cough as the last entry changes nothing
+        app.live._ledger.add(usd)
+    await app.voice_on()
+    assert await app.live._would_pass_cap() is ends and app.live.on is not ends
+    await app.session.close()
