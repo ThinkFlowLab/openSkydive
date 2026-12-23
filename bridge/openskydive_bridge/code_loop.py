@@ -435,6 +435,13 @@ NOT_CLEARED_SAID = ("Note: the driver did not confirm that the computer_use work
 NOT_CLEARED_TOLD = ("openSkydive could not confirm that the computer-use driver ended what this task's code left "
                     "running. If the computer does something you did not ask for, press Stop, or quit and restart "
                     "openSkydive.")
+# In a run that must not click, a worker that may still hold an earlier task's code runs nothing.
+WITHHELD_SAID = ("Not run: this run must not click, and the driver did not confirm that it ended an earlier task's code, "
+                 "which could. openSkydive asked for the reset again just now and does so before each call. Try the call "
+                 "once more; if it is not run again, stop and say that openSkydive could not look at the screen.")
+WITHHELD_TOLD = ("openSkydive could not look at the screen: its computer-use helper did not restart after an earlier task, "
+                 "and this run might have clicked. Start it again. If this message comes back, quit and restart "
+                 "openSkydive.")
 RESET_SAID = ("The code's worker was reset: its Python variables are gone, and some of its input may have been "
               "sent; read the window before acting again.")
 NOT_RESET_SAID = ("The driver did not confirm that the code's worker was reset: the code may still be running, and "
@@ -609,6 +616,8 @@ class Worker:
         self._cleared = False  # cleared between calls, not yet said with a call's result
         self.unconfirmed = False  # the last reset was not confirmed by the driver (yet): earlier code may still run
         self._told_model = self._told_user = True
+        self.looks_only = False  # the run going on must not click: Dry run or Guide (``begin_run``)
+        self._withheld = False  # the last call was not run, since the driver confirmed no reset
         self._started = 0  # calls started in this worker, to tell whether one ran while a reset was under way
 
     def set_reset(self, reset: Callable[[], Awaitable[Any]] | None) -> None:
@@ -652,11 +661,15 @@ class Worker:
         return self.reset if self._reset is not None else None
 
     async def running(self, start: Callable[[], Awaitable[Any]]) -> Any:
-        """Run one call in the worker, counted as under way until it ends; after a clear under way ends."""
+        """Run one call in the worker, counted as under way until it ends; after a clear under way ends. In a run that
+        must not click it is not run while the last reset is not confirmed (a ``Cut``)."""
         if self._clearing is not None and not self._clearing.done():
             await asyncio.shield(self._clearing)
         if self.unconfirmed and not self.calls:
             await self.clear(again=True)  # the last reset failed: try once more before code runs in that worker
+        self._withheld = self.unconfirmed and self.looks_only
+        if self._withheld:
+            return Cut(WITHHELD_SAID, started=False)
         self.calls += 1
         self._started += 1
         self.fresh = False
@@ -691,6 +704,9 @@ class Worker:
 
     def told(self, summary: str) -> str:
         """The task's summary for the user, with a line when a reset was not confirmed, once."""
+        if self._withheld:
+            self._withheld, self._told_user = False, True
+            return f"{summary}\n\n{WITHHELD_TOLD}" if summary else WITHHELD_TOLD
         if not self.unconfirmed or self._told_user:
             return summary
         self._told_user = True
@@ -702,8 +718,10 @@ class Worker:
         self._soon = asyncio.ensure_future(self.clear())
 
 
-def share_kept_names(authorize: Any, worker: Worker) -> None:
-    """Judge the run's steps by the names this worker has. An authorize that cannot take them (a stand-in) keeps none."""
+def begin_run(authorize: Any, worker: Worker) -> None:
+    """Tell the worker whether this run may click, and judge its steps by the names the worker has. An authorize that
+    knows neither (a stand-in) may click and keeps no names."""
+    worker.looks_only = getattr(authorize, "looks_only", False)
     keep = getattr(authorize, "keep_names_in", None)
     if keep is not None:
         keep(worker.kept)

@@ -597,6 +597,11 @@ class Authorizer:
             self.give_back()
         return STEERED_NOTE if steered else INTERRUPTED
 
+    @property
+    def looks_only(self) -> bool:
+        """Whether nothing this run does may click or type: Dry run and Guide."""
+        return self._gate.mode != "act"
+
     def keep_names_in(self, kept: KeptNames) -> None:
         """The driver's worker that runs this run's steps: its names outlive the run when its reset is not confirmed."""
         self._kept = kept
