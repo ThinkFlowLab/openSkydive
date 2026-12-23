@@ -176,6 +176,7 @@ beforeEach(() => {
   document.body.innerHTML = '<main id="root"></main>';
   root = document.getElementById("root") as HTMLElement;
   api = new FakeApi();
+  Element.prototype.scrollIntoView = () => {}; // jsdom has no layout, so it has none
 });
 
 describe("navigation", () => {
@@ -1307,5 +1308,206 @@ describe("notes for one app", () => {
   it("says notes go to the model provider only with requests for that app", async () => {
     await open("notes");
     expect(text()).toContain("only with a request for that app");
+  });
+});
+
+describe("a change that is refused or still being saved", () => {
+  const beside = (control: HTMLElement): string | null => {
+    const next = control.closest(".field-row, section, form")?.nextElementSibling;
+    return next?.getAttribute("role") === "alert" ? next.textContent : null;
+  };
+  const shownIn = <T extends string>(name: string): T | undefined =>
+    root.querySelector<HTMLInputElement>(`input[name=${name}]:checked`)?.value as T | undefined;
+  /** Saves wait here, in order, until the test answers each one: an error text refuses it. */
+  const holdSaves = (): ((refusal?: string) => Promise<void>) => {
+    const save = api.save.bind(api);
+    const waiting: ((refusal?: string) => void)[] = [];
+    api.save = (next) =>
+      new Promise((resolve, reject) => {
+        const sent = structuredClone(next);
+        waiting.push((refusal) => (refusal === undefined ? resolve(save(sent)) : reject(new Error(refusal))));
+      });
+    return async (refusal) => {
+      waiting.shift()?.(refusal);
+      await flush();
+    };
+  };
+
+  it.each([
+    ["privacy", "Ask before every click", "confirmAll"],
+    ["privacy", "Private mode", "privateMode"],
+    ["privacy", "Keep history", "keepHistory"],
+    ["privacy", "Approve confirmations by voice", "voiceApprovals"],
+    ["appearance", "Show mascot", "showMascot"],
+    ["updates", "Check for updates", "checkUpdates"],
+  ] as const)("in %s puts “%s” back and says why under it", async (pane, label, key) => {
+    await open(pane);
+    api.rejectWith = "No space left on device (os error 28)";
+    const input = byLabel<HTMLInputElement>(label);
+    change(input, !DEFAULTS[key]);
+    await flush();
+    expect(input.checked).toBe(DEFAULTS[key]);
+    expect(beside(input)).toBe("No space left on device (os error 28)");
+    api.rejectWith = null;
+    change(input, !DEFAULTS[key]);
+    await flush();
+    expect(input.checked).toBe(!DEFAULTS[key]);
+    expect(api.settings[key]).toBe(!DEFAULTS[key]);
+    expect(root.querySelector("[role=alert]")).toBeNull();
+  });
+
+  it.each([["appearance", "popover"], ["defaultView", "panel"]] as const)("puts the %s choice back and says why under it", async (name, picked) => {
+    await open("appearance");
+    api.rejectWith = "disk full";
+    const input = root.querySelector<HTMLInputElement>(`input[name=${name}][value=${picked}]`) as HTMLInputElement;
+    change(input, true);
+    await flush();
+    expect(shownIn(name)).toBe(DEFAULTS[name]);
+    expect(beside(input)).toBe("disk full");
+  });
+
+  it("puts the shared app and the language back and says why under them", async () => {
+    api.settings = { ...api.settings, privateMode: true, privateApp: "Mail" };
+    await open("privacy");
+    api.rejectWith = "disk full";
+    const app = byLabel<HTMLSelectElement>("Shared app");
+    change(app as unknown as HTMLInputElement, "Notes");
+    await flush();
+    expect([app.value, beside(app)]).toEqual(["Mail", "disk full"]);
+    await view.show("appearance");
+    const language = byLabel<HTMLSelectElement>("My language");
+    change(language as unknown as HTMLInputElement, "ja");
+    await flush();
+    expect([language.value, beside(language)]).toEqual(["auto", "disk full"]);
+  });
+
+  it("says under Start at login why the system refused it", async () => {
+    api.loginItemRefusal = "Access is denied. (os error 5)";
+    await open("appearance");
+    change(byLabel("Start at login"), true);
+    await flush();
+    expect(root.querySelector("[data-part=start-at-login]")?.nextElementSibling?.textContent).toBe("Access is denied. (os error 5)");
+  });
+
+  it("brings the reason into view", async () => {
+    const seen: (string | null)[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+      seen.push(this.textContent);
+    };
+    await open("privacy");
+    api.rejectWith = "disk full";
+    change(byLabel("Private mode"), true);
+    await flush();
+    expect(seen).toEqual(["disk full"]);
+  });
+
+  it("keeps both of two changes made before the first is saved, and never shows either as undone", async () => {
+    await open("privacy");
+    const answer = holdSaves();
+    const [every, history] = [byLabel<HTMLInputElement>("Ask before every click"), byLabel<HTMLInputElement>("Keep history")];
+    change(every, true);
+    change(history, false);
+    await flush();
+    await answer();
+    expect([every.checked, history.checked]).toEqual([true, false]);
+    await answer();
+    expect(api.settings).toEqual({ ...DEFAULTS, confirmAll: true, keepHistory: false });
+    expect([every.checked, history.checked]).toEqual([true, false]);
+  });
+
+  it("puts only the refused one of two changes back, and its reason stays", async () => {
+    await open("privacy");
+    const answer = holdSaves();
+    const [every, history] = [byLabel<HTMLInputElement>("Ask before every click"), byLabel<HTMLInputElement>("Keep history")];
+    change(every, true);
+    change(history, false);
+    await flush();
+    await answer("disk full");
+    await answer();
+    expect(api.settings).toEqual({ ...DEFAULTS, keepHistory: false });
+    expect([every.checked, history.checked]).toEqual([false, false]);
+    expect(beside(every)).toBe("disk full");
+  });
+
+  it("ends on the last click when a switch is clicked twice", async () => {
+    await open("privacy");
+    const answer = holdSaves();
+    const every = byLabel<HTMLInputElement>("Ask before every click");
+    change(every, true);
+    change(every, false);
+    await flush();
+    await answer();
+    await answer();
+    expect([every.checked, api.settings.confirmAll]).toEqual([false, false]);
+  });
+
+  it("keeps two shortcuts recorded before the first is saved", async () => {
+    await open("shortcuts");
+    const answer = holdSaves();
+    const press = (action: string, code: string): void => {
+      const recorder = root.querySelector<HTMLElement>(`[data-action="${action}"]`);
+      recorder?.click();
+      recorder?.dispatchEvent(new KeyboardEvent("keydown", { code, key: code.slice(-1), metaKey: true, bubbles: true, cancelable: true }));
+    };
+    press("pause", "KeyJ");
+    press("mic", "KeyL");
+    await flush();
+    await answer();
+    await answer();
+    expect(api.settings.shortcuts).toEqual({ pause: "Cmd+J", mic: "Cmd+L" });
+  });
+
+  it("says on the page now open that a change made on another one was refused", async () => {
+    await open("privacy");
+    const answer = holdSaves();
+    change(byLabel("Private mode"), true);
+    await view.show("updates");
+    await answer("disk full");
+    expect(root.querySelector("h1")?.textContent).toBe("Updates");
+    expect(root.querySelector("[role=alert]")?.textContent).toBe("Your last change was not saved: disk full");
+  });
+
+  it("puts a switch back while the page picked after it is still loading", async () => {
+    await open("privacy");
+    const answer = holdSaves();
+    const on = byLabel<HTMLInputElement>("Private mode");
+    change(on, true);
+    api.brainStatus = () => new Promise(() => {});
+    void view.show("models");
+    await flush();
+    await answer("disk full");
+    expect([on.isConnected, on.checked, beside(on)]).toEqual([true, false, "disk full"]);
+  });
+
+  it("stops asking for the running apps once its page is gone", async () => {
+    await open("privacy");
+    await view.show("updates");
+    let asked = 0;
+    api.runningApps = async () => ((asked += 1), []);
+    view.update({ ...api.settings, privateMode: true });
+    expect(asked).toBe(0);
+  });
+
+  it("shows what another window saved", async () => {
+    await open("privacy");
+    view.update({ ...api.settings, confirmAll: true, privateMode: true, privateApp: "Mail" });
+    await flush();
+    expect(byLabel<HTMLInputElement>("Ask before every click").checked).toBe(true);
+    expect(byLabel<HTMLInputElement>("Private mode").checked).toBe(true);
+    expect(byLabel<HTMLSelectElement>("Shared app").value).toBe("Mail");
+    view.update({ ...api.settings, privateMode: false });
+    expect(() => byLabel("Shared app")).toThrow();
+  });
+
+  it("does not undo a click that waits when another window saves", async () => {
+    await open("privacy");
+    const answer = holdSaves();
+    const every = byLabel<HTMLInputElement>("Ask before every click");
+    change(every, true);
+    view.update({ ...api.settings, language: "ja" });
+    expect(every.checked).toBe(true);
+    await flush();
+    await answer();
+    expect(api.settings).toMatchObject({ confirmAll: true, language: "ja" });
   });
 });
