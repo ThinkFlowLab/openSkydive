@@ -136,6 +136,10 @@ Every change to cloud voice is checked against this rule.
   the ear calls that sentence a stop, a pause or cancel_queued ("算了，不用了", the whole sentence quoted). One already sent
   to start begins paused. After a sentence the ear calls unclear, the request begins paused too and the bar says so: say
   "继续". After an ack, a question, talk in the room or a sentence with no call it starts.
+- **A sentence you are saying as one task ends or the next begins counts for the next one.** A queued request waits until
+  that sentence is decided; a request that has just begun takes no step until then. "停" or "等一下" in it holds that task,
+  and the bar says so; "那个不要了" drops what is queued. A task you had paused and that still ended by itself leaves the next one
+  paused too. Anything else lets it go on. What is queued behind the held task stays.
 - **Anything else unclear takes one default.** A sentence the ear made no call for, one whose quoted words you did not
   say, a question, chat: a running task stays paused and the bar says so ("没听清，任务已暂停，请再说一遍"). Only the ear's
   ack ("嗯", "好的") or the ear's word of no speech lets it go on. A vague change ("点它", the ear's `needs_which`) is

@@ -2100,7 +2100,7 @@ async def test_a_stop_before_a_starting_request_begins_drops_what_waits_behind_i
     await app.speak("停")
     await app.backend.says(call("pause"), LiveEvent("turn_done"))
     assert app.of("voice_queue")[-1].fields["count"] == 0 and not app.live._queued
-    app.live.task_ended(True)  # A begins and ends by itself after all: nothing starts after it
+    app.live.task_ended(True, paused=False)  # A begins and ends by itself after all: nothing starts after it
     assert len(app.of("voice_request")) == 1
     await app.session.close()
 
