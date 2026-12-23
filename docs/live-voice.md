@@ -318,7 +318,12 @@ Click **Turn off** or close the overlay to stop listening. Private mode disables
 
 The same AVAudioEngine captures and plays speech with system echo cancellation enabled. Local dictation
 gives up the microphone when Cloud voice is on, which the bridge says once the local models are loaded. The native process sends 20 ms frames of 16 kHz mono PCM
-to the bridge. It plays 24 kHz mono replies and discards queued audio on interruption. Audio stays out of
+to the bridge. It plays 24 kHz mono replies and discards queued audio on interruption. Up to 180 s of a reply wait in
+memory for the speaker (under 10 MB). A reply that would need more ends there, and the run log says so (`live_reply_too_long`,
+with no words). The connection is not closed for being idle, or renewed, while a reply still plays. When a new
+question card opens, the voice stops what it is saying, also an answer to a question of yours, and nothing on the screen says
+that it was cut: ask again for the rest. Gemini then reads the new question, unless its last reply is still being made; Qwen,
+GPT Realtime and OpenRouter only show it. The reading of a question also stops when its card closes. Audio stays out of
 webviews, MCP and history. The live voice stream has no capture of its own and no stream of the screen. Two
 switches on `set_live_voice`, both off unless the overlay sends them, let one small picture (JPEG, fit to 640x360 for the
 task's, 960x540 for the whole screen) go with a sentence the model hears: `voice_screen` while a task runs (the newest screenshot of the task's window
@@ -497,6 +502,11 @@ desktop agent still uses its own model and sharing settings.
   you repeat the app's own words within 0.5 s of its end, they are taken for its echo: say them again. An echo heard
   as words the app did not say, by both the ear and the spotter, is taken as speech; the ear's other checks (a whole
   sentence for a yes, the words it quotes) still apply. An answer to "which one?" also needs more than one syllable.
+- **A yes to a number read back** counts under the same conditions as a yes to a step: loud enough, the whole sentence,
+  and nothing else heard on this computer. In doubt nothing is sent and the bar asks for it again. It ends only the pause
+  that the question made. A sentence with another number ("no, 1900") corrects it and goes with the request. Any other
+  words, a stop, a pause by your hands or the Resume button ends the offer: another request or change goes alone, and the
+  bar says what was not sent.
 - **Faint speech grants nothing** (#294). If the whole sentence is very faint at the microphone, it cannot allow a
   step, go on, start or change a task; a no, a pause and a stop still work. For a request or a change, the bar says
   that it was too quiet, and the run log has the sentence's loudest level (`level_db`; it must reach -34 dBFS). Voice

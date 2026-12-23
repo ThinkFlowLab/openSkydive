@@ -25,8 +25,8 @@ def _run(*options: str) -> dict:
     return result
 
 
-def _replay(language: str, earlier: str) -> dict:
-    result = _run("--language", language, "--earlier", earlier)
+def _replay(language: str, earlier: str, *more: str) -> dict:
+    result = _run("--language", language, "--earlier", earlier, *more)
     assert result["interrupted"] and result["changed"]
     assert result["correction"] == CORRECTIONS[language]
     return result
@@ -45,11 +45,23 @@ def test_a_correction_spoken_over_the_answer_to_a_question_waits_for_resume(lang
     assert result["intents"] == [["steer", True], ["pause", True]]
 
 
+def test_a_twelve_second_reply_goes_out_whole_before_a_correction_cuts_its_last_second():
+    result = _replay("en", "ack", "--long-reply-s", "12")
+    assert result["packets"] == list(range(1000, 1120)) and result["samples"] == 12 * 24000
+    assert 0 < result["cut_ms_remaining"] < 1000
+
+
 @pytest.mark.parametrize("language", CORRECTIONS)
 def test_never_mind_spoken_over_a_reply_pauses_the_task_until_resume(language):
     result = _run("--language", language, "--over", "cancel_queued")
     assert result["interrupted"] and result["paused"] and not result["changed"]
     assert result["intents"] == [["pause", True]]
+
+
+def test_never_mind_said_while_a_long_reply_is_still_waiting_stops_it_and_pauses_the_task():
+    result = _run("--language", "zh", "--over", "cancel_queued", "--long-reply-s", "12")
+    assert len(result["packets"]) == 120 and 0 < result["cut_ms_remaining"] < 1000
+    assert result["paused"] and result["intents"] == [["pause", True]]
 
 
 @pytest.mark.parametrize("language", STARTS)
