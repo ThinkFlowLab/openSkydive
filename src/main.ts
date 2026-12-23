@@ -262,8 +262,10 @@ async function startWelcome(): Promise<void> {
         throw new Error(String(error));
       }
     },
+    watchSettings: (changed) => void listenJson("settings-changed", changed),
     openShortcut: async () => ((await tauriShell.invoke("get_bindings")) as Record<string, string>)["toggle"] ?? "Alt+Space",
     voice: voiceSetupOn(platform),
+    voicePicked: async () => ((await tauriShell.invoke("get_settings")) as Settings).voiceSource,
     streaming: platform === "windows" ? streamingSetup : null,
     recheckKeys: async () => void (await tauriShell.invoke("recheck_keys")),
     dictation: platform === "mac" || new WebSpeechSource().available,

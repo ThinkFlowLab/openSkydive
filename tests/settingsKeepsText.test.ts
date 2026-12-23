@@ -50,6 +50,7 @@ const api: SettingsApi = {
   addAppNote: async (app, note) => ({ neverSend: false, apps: [{ app, notes: [note] }] }),
   removeAppNote: async () => ({ neverSend: false, apps: [] }),
   setNeverSendNotes: async (neverSend) => ({ neverSend, apps: [] }),
+  voiceInUse: async () => "dictation",
   runningApps: async () => [],
   localModelStatus: async () => ({ status: "ok", text: localModel, fix: null }),
   startAtLogin: async () => false,
@@ -254,6 +255,59 @@ it("draws a page without typed text again, so it shows what is new", async () =>
   entries = [{ atMs: 0, request: "open the report", mode: "act", outcome: "done", summary: "Opened", steps: 1 }];
   await view.show("history");
   expect(root.textContent).toContain("Opened");
+});
+
+it("gives the cursor back to its own box, at its place, when another field is gone", async () => {
+  await open("models");
+  typeInto(model(), "claude-haiku");
+  model().focus();
+  model().setSelectionRange(3, 3);
+  geminiKey = true;
+  await returnToSettings();
+  expect(find("[data-part=task-model-key]").hidden).toBe(true);
+  expect([document.activeElement === model(), model().selectionStart]).toEqual([true, 3]);
+});
+
+describe("a key that is still being stored when its page is left and opened again", () => {
+  let store: () => void;
+  let storeKey: SettingsApi["storeKey"];
+  beforeEach(() => {
+    ({ storeKey } = api);
+    api.storeKey = (variable, value) => new Promise((done) => (store = () => done(storeKey(variable, value))));
+  });
+  const leaveAndReturn = async (): Promise<void> => {
+    await press("History");
+    await returnToSettings();
+  };
+
+  it("is gone from the model form once it is stored, and does not come back", async () => {
+    await open("models");
+    await fillModelForm();
+    await press("Save");
+    await leaveAndReturn();
+    expect(key().value).toBe(KEY);
+    store();
+    api.storeKey = storeKey;
+    await flush();
+    await flush();
+    expect(form()).toEqual(["anthropic", "claude-haiku-5-5", ""]);
+    await leaveAndReturn();
+    expect(form()).toEqual(["anthropic", "claude-haiku-5-5", ""]);
+  });
+
+  it("is gone from the Gemini key field once it is stored", async () => {
+    await open("models");
+    const field = (): HTMLInputElement => find("[data-part=task-model-key] input");
+    typeInto(field(), KEY);
+    await press("Save key");
+    await leaveAndReturn();
+    expect(field().value).toBe(KEY);
+    geminiKey = true;
+    store();
+    api.storeKey = storeKey;
+    await flush();
+    expect([field().value, find("[data-part=task-model-key]").hidden]).toEqual(["", true]);
+  });
 });
 
 describe("a form without unsaved text of its own", () => {

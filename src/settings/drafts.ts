@@ -30,11 +30,18 @@ function putBack(page: HTMLElement, values: Values): void {
   }
 }
 
-/** Remembers which box has the cursor, and gives it back to the same box of the page drawn anew. */
+/** Remembers which box of which form has the cursor, and gives it back to that box of the page drawn anew. */
 function keepCursor(page: HTMLElement): () => void {
-  const boxes = (): Box[] => formsIn(page).flatMap(boxesIn);
-  const at = boxes().findIndex((box) => box === document.activeElement);
-  return () => boxes()[at]?.focus();
+  const box = document.activeElement;
+  const form = formsIn(page).find((each) => each.contains(box));
+  if (form === undefined || !(box instanceof HTMLInputElement)) return () => {};
+  const [name, at, start, end] = [nameOf(form), boxesIn(form).indexOf(box), box.selectionStart, box.selectionEnd];
+  return () => {
+    const again = formsIn(page).filter((each) => nameOf(each) === name).flatMap(boxesIn)[at];
+    if (!(again instanceof HTMLInputElement)) return;
+    again.focus();
+    again.setSelectionRange(start, end);
+  };
 }
 
 /** Shows pages in `body`, for as long as the window is open each with the text typed into it. */
@@ -51,11 +58,15 @@ export class Drafts<Id> {
     this.body.replaceChildren(...page);
     const typed = this.values.get(id);
     if (typed !== undefined) putBack(this.body, typed);
+    this.values.delete(id);
     cursor();
   }
 
-  /** What was typed into `form` is saved or given up, also when its page was left meanwhile. */
+  /** What was typed into `form` is saved or given up, also in the form drawn after it when the page was left meanwhile. */
   forget(id: Id, form: HTMLElement): void {
-    this.values.get(id)?.delete(nameOf(form));
+    const name = nameOf(form);
+    this.values.get(id)?.delete(name);
+    if (this.shown !== id || form.isConnected) return;
+    for (const again of formsIn(this.body)) if (nameOf(again) === name && again instanceof HTMLFormElement) again.reset();
   }
 }
