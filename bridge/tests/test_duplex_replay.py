@@ -20,7 +20,9 @@ def _run(*options: str) -> dict:
     ran = subprocess.run([sys.executable, str(REPLAY / "duplex_stream.py"), "--fake", *options],
                          capture_output=True, encoding="utf-8", timeout=60)
     assert ran.returncode == 0, ran.stdout + ran.stderr
-    return json.loads(ran.stdout)
+    result = json.loads(ran.stdout)
+    assert result["frames"] < 1000  # it ended by what happened, before its last frame
+    return result
 
 
 def _replay(language: str, earlier: str) -> dict:

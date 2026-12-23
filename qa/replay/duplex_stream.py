@@ -157,6 +157,7 @@ async def replay(args):
             await asyncio.sleep(max(0, started+(n+1)*.02-time.monotonic()))
             if change is not None and session._arbiter.paused and stats["cuts"] >= 2:
                 stats["held"] = True
+            stats["frames"] = n
             if ended(args, live, agent, stats):
                 break
         await asyncio.sleep(1)
