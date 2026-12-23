@@ -158,6 +158,16 @@ async def test_a_task_that_goes_on_in_a_loud_room_can_be_stopped_as_soon_as_befo
     await app.session.close()
 
 
+async def test_resumed_in_a_room_that_stays_loud_the_task_is_paused_again_and_the_bar_says_so():
+    app, clock = await listening(running=True, spotter=FakeSpotter(WORDS))
+    await hears(app, clock, talk(OVER))
+    await app.send("resume", task="t1")
+    assert app.live._runs_freely() and len(alerts(app)) == 1
+    await hears(app, clock, talk(MAX_KEPT_HERE_S))
+    assert app.live._hands.paused() and len(alerts(app)) == 2
+    await app.session.close()
+
+
 @pytest.mark.parametrize("source", ["user_input", "button"])
 async def test_a_task_paused_by_hand_leaves_a_sentence_its_full_length(source):
     app, clock = await listening(running=True)
