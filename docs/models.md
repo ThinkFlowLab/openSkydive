@@ -25,6 +25,10 @@ server on another computer: over `http://`, others on the network can read the k
 
 For a standalone Python bridge, set `OPENSKYDIVE_PROVIDER` and `OPENSKYDIVE_MODEL`.
 
+To reach the chosen provider through a gateway of yours, set `OPENSKYDIVE_GATEWAY_URL` where the bridge starts. The
+provider's requests, its key included, then go to that address instead of the provider's own. It must be `https://`, or
+`http://` on this computer. Custom server keeps the address you entered.
+
 | Provider | Key |
 | --- | --- |
 | OpenRouter (default) | `OPENROUTER_API_KEY` |

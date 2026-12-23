@@ -3,11 +3,13 @@
 Keys are never read here: settings name the variable that holds the key.
 """
 
+import ipaddress
 import json
 import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Mapping, TypedDict
+from urllib.parse import urlsplit
 
 DEFAULT_PROVIDER = "openrouter"
 DEFAULT_MODEL = "qwen/qwen4-35b-a3b"
@@ -15,6 +17,7 @@ PROVIDER_VARIABLE = "OPENSKYDIVE_PROVIDER"
 MODEL_VARIABLE = "OPENSKYDIVE_MODEL"
 CUSTOM_BASE_VARIABLE = "OPENSKYDIVE_API_BASE"
 CUSTOM_KEY_VARIABLE = "OPENSKYDIVE_API_KEY"
+GATEWAY_VARIABLE = "OPENSKYDIVE_GATEWAY_URL"
 MAX_TOKENS_VARIABLE = "OPENSKYDIVE_MAX_TOKENS"
 # Each call's output limit. Unset, OpenRouter reserves the model's maximum against the balance,
 # so a small balance fails every call; one step of computer use needs far less.
@@ -116,6 +119,34 @@ def _is_set(env: Mapping[str, str], variable: str) -> bool:
     return bool((env.get(variable) or "").strip())
 
 
+def _loopback(host: str) -> bool:
+    if host.rstrip(".").lower() == "localhost":
+        return True
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return (getattr(address, "ipv4_mapped", None) or address).is_loopback
+
+
+def gateway(env: Mapping[str, str], variable: str = GATEWAY_VARIABLE,
+            schemes: tuple[str, str] = ("https", "http")) -> str | None:
+    address = (env.get(variable) or "").strip()
+    if not address:
+        return None
+    secure, plain = schemes
+    try:
+        parts = urlsplit(address)
+        host, _ = parts.hostname, parts.port
+    except ValueError:
+        host = None
+    if (not host or parts.username is not None or parts.password is not None or parts.query or parts.fragment
+            or not (parts.scheme == secure or parts.scheme == plain and _loopback(host))):
+        raise ConfigError(f"{variable} must be a {secure}:// address, or {plain}:// on this computer, without a "
+                          "user name or a query.")
+    return address
+
+
 def _custom(model: str, env: Mapping[str, str]) -> ModelSettings:
     if not _is_set(env, CUSTOM_BASE_VARIABLE):
         raise MissingKey(CUSTOM_BASE_VARIABLE,
@@ -135,6 +166,7 @@ def _resolve(provider: str, model: str, env: Mapping[str, str]) -> ModelSettings
     if name not in _PROVIDERS:
         raise UnknownProvider(provider)
     api_base, key_env = _PROVIDERS[name]
+    api_base = gateway(env) or api_base
     if key_env is not None and not _is_set(env, key_env):
         raise MissingKey(key_env, f"Set {key_env} to use the {name} provider.")
     if name == "anthropic":
