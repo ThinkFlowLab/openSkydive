@@ -3083,7 +3083,12 @@ describe("the speaker button", () => {
   });
 
   it("says what a click does, and that replies are muted", () => {
-    const on = state([{ type: "ui/open" }, voiceOn, { type: "voice_listening" }]);
+    const opened = state([{ type: "ui/open" }, voiceOn, { type: "voice_listening" }]);
+    show(opened);
+    expect(root.querySelector<HTMLInputElement>("[data-part=input]")!.placeholder).toBe("Wait for the microphone or type");
+    const on = reduce(opened, { type: "voice_activity", state: "listening", text: "", resumes: false });
+    show(reduce(on, { type: "voice_activity", state: "hearing", text: "", resumes: false }));
+    expect(root.querySelector<HTMLInputElement>("[data-part=input]")!.placeholder).toContain("Speak or type");
     show(on);
     expect(button().getAttribute("aria-label")).toBe("Mute spoken replies");
     expect(button().dataset["muted"]).toBe("false");

@@ -26,7 +26,7 @@ use objc2_speech::{
 };
 
 use super::frames::{self, Frame, FrameSink, Framer, FRAME, RATE};
-use super::{Events, Status, Stopped, Utterance, VoiceEvent};
+use super::{Events, Level, Status, Stopped, Utterance, VoiceEvent};
 
 /// Whether speech may be sent to Apple's servers when this Mac cannot recognise the language itself.
 /// Off: sending your voice off the computer is the person's decision, and there is no setting for it yet.
@@ -320,6 +320,7 @@ struct Session {
     /// Which task's results count; results from an earlier task are dropped.
     generation: AtomicU64,
     utterance: Mutex<Utterance>,
+    level: Mutex<Level>,
     quick_errors: AtomicU32,
     ended: AtomicBool,
     events: Events,
@@ -348,6 +349,7 @@ impl Session {
             current: Mutex::new(None),
             generation: AtomicU64::new(0),
             utterance: Mutex::new(Utterance::default()),
+            level: Mutex::default(),
             quick_errors: AtomicU32::new(0),
             ended: AtomicBool::new(false),
             events,
@@ -419,6 +421,10 @@ impl Session {
 
     /// Feeds one frame to the current task. Runs on the audio thread.
     fn append(&self, frame: &Frame) {
+        let sound = self.level.lock().unwrap().block(&frame.samples);
+        if let Some(on) = sound {
+            (self.events)(VoiceEvent::Sound(on));
+        }
         let current = self.current.lock().unwrap();
         let Some(current) = current.as_ref() else { return };
         // SAFETY: a new buffer of FRAME samples in the session's format, filled before it is appended.
