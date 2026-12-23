@@ -27,8 +27,11 @@ mode only during a step that took over the mouse and keyboard, and not with *Pau
 **Resume** (or ⌘P in the panel) continues; with Cloud voice on, so does saying "继续" (it goes on at once, and
 touching the desk again pauses it again). What you pressed to start the task or to resume doesn't count, and neither do
 the agent's own clicks. While the agent is in the middle of one of its own steps, your input cannot be told apart from
-its clicks and keys: if you keep going, it pauses once that step ends; to stop it at once, press **Esc Esc**. Turn it
-off in Settings → Privacy and safety.
+its clicks and keys, with one exception: keep moving the mouse, to and fro, for about half a second, and it pauses in
+the middle of the step too. A knock or one short move does not count, nor do keys, clicks or the wheel, and it does not
+work during a step that may drag something, or on Wayland. If you keep going, it pauses once that step ends in any
+case; to stop it at once, press **Esc Esc**. For this openSkydive looks at where the pointer is, and writes it nowhere.
+Turn it off in Settings → Privacy and safety.
 
 ### Notes for one app
 

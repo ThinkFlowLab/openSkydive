@@ -7,10 +7,18 @@ Every one of the agent's own input spans that recent input could still fall in i
 last one: the desktop's last input may come from a step before the one that just ended (a step that
 sends no input of its own, such as a click through the accessibility API, leaves the earlier step's
 input as the last one), and that input is still the agent's.
+
+Time alone cannot see you during one of the agent's steps. There a second sign helps: where the pointer is. A click
+of the agent's puts it at a point in one jump, and it stays there; a hand keeps it moving (``PointerMotion``). Keep
+moving the mouse and the task pauses, also in the middle of a step. A knock or one short move does not count, and
+neither do keys, clicks or the wheel, which move no pointer. The agent's own drag moves the pointer as a hand does,
+so a step that may drag is left to the time alone.
 """
 
 import logging
+import re
 import time
+from collections import deque
 from typing import Callable
 
 log = logging.getLogger(__name__)
@@ -26,17 +34,67 @@ GRACE = 2.0
 CHAIN = 0.5
 OWN_SLACK = 0.5  # input this close to one of the agent's own steps is the agent's
 
+# Your hand on the mouse, by the pointer's position (PointerMotion): among the last WAVE_LOOKS looks, POINTER_EVERY s
+# apart (0.6 s), it was somewhere new in WAVE_MOVED of them, and they span WAVE_SPAN px. The agent's repeated clicks
+# are 0.1 s apart or more, so they move it in about half of the looks at most.
+POINTER_EVERY = 0.05
+WAVE_LOOKS = 12
+WAVE_MOVED = 9
+WAVE_SPAN = 30.0
+# Code that may move the pointer bit by bit: the driver's drag and the methods of a drag held between steps. A plain
+# word search: a word too many only leaves that step to the time alone.
+_MAY_DRAG = re.compile(r"drag|\b(?:move_to|move_and_observe|release)\b")
+
 Idle = Callable[[], float | None]
+Pointer = Callable[[], tuple[float, float] | None]
+
+
+def may_drag(code: str) -> bool:
+    return bool(_MAY_DRAG.search(code))
+
+
+class PointerMotion:
+    """Tells a hand moving the pointer from the agent's jumps, by looking at where the pointer is."""
+
+    def __init__(self, looks: int = WAVE_LOOKS, moved: int = WAVE_MOVED, span: float = WAVE_SPAN,
+                 every: float = POINTER_EVERY):
+        self._moved = moved
+        self._span = span
+        self._late = 2 * every
+        self._at: tuple[float, float] | None = None
+        self._when = 0.0
+        self._seen: deque[tuple[bool, tuple[float, float]]] = deque(maxlen=looks)
+
+    def forget(self) -> None:
+        self._at = None
+        self._seen.clear()
+
+    def look(self, now: float, at: tuple[float, float] | None) -> bool:
+        """Take one look; whether a hand has been moving the pointer up to now."""
+        if at is None:
+            self.forget()
+            return False
+        if self._at is not None:
+            # After a late look (a busy computer) several of the agent's clicks may lie between two looks, so a new
+            # place says nothing.
+            self._seen.append((at != self._at and now - self._when <= self._late, at))
+        self._at, self._when = at, now
+        if sum(moved for moved, _ in self._seen) < self._moved:
+            return False
+        across, down = zip(*(place for _, place in self._seen))
+        return max(max(across) - min(across), max(down) - min(down)) >= self._span
 
 
 class HandsOff:
     def __init__(
-        self, idle: Idle | None, clock: Callable[[], float] = time.monotonic, *, own_slack: float = OWN_SLACK
+        self, idle: Idle | None, clock: Callable[[], float] = time.monotonic, *, own_slack: float = OWN_SLACK,
+        pointer: Pointer | None = None,
     ):
         """``own_slack``: how close to one of the agent's own steps input still counts as the agent's.
 
         A loop that clicks more often than twice that apart needs a smaller one, or its spans cover
         all the time between its clicks and your input there is never counted.
+        ``pointer``: where the pointer is, read only and kept for less than a second; None where it cannot be read.
         """
         self._idle = idle
         self._clock = clock
@@ -45,6 +103,32 @@ class HandsOff:
         self._chain_end = float("-inf")  # the latest input taken for the press that started or resumed
         self._own: list[tuple[float, float]] = []  # the agent's own input spans, oldest first
         self._acting_since: float | None = None
+        self._pointer = pointer
+        self._motion = PointerMotion()
+        self._dragging = False  # the step under way may drag
+        self._dragged_until = float("-inf")
+
+    @property
+    def sees_pointer(self) -> bool:
+        return self._pointer is not None
+
+    def waving(self) -> bool:
+        """Look at the pointer, every POINTER_EVERY s; whether you keep moving it, also during the agent's own step."""
+        if self._pointer is None:
+            return False
+        now = self._clock()
+        if now <= self._grace_until or self._dragging or now <= self._dragged_until:
+            self._motion.forget()
+            return False
+        try:
+            at = self._pointer()
+        except (OSError, ValueError):
+            at = None
+        return self._motion.look(now, at)
+
+    def look_away(self) -> None:
+        """Your mouse pauses nothing now: the pointer is not read, and its earlier places do not count later."""
+        self._motion.forget()
 
     def started(self) -> None:
         """A task began or was resumed: what was pressed to do that, and what follows on from it, does not count."""
@@ -56,6 +140,7 @@ class HandsOff:
         counts; input after it does, at once. No grace after it: touch the desk again to pause again."""
         now = self._clock()
         self._grace_until, self._chain_end = now, now
+        self._motion.forget()
 
     def observe(self) -> None:
         """Follow the input that goes on from a start; the session calls this on every look, busy or not."""
@@ -73,11 +158,17 @@ class HandsOff:
         """The agent is about to send input of its own."""
         self._acting_since = self._clock()
 
+    def may_drag(self) -> None:
+        """The step under way (after ``acting``) may move the pointer as a hand does."""
+        self._dragging = True
+
     def acted(self) -> None:
         """The agent's input is over."""
         if self._acting_since is not None:
             self._own.append((self._acting_since, self._clock()))
             self._acting_since = None
+        if self._dragging:
+            self._dragging, self._dragged_until = False, self._clock() + self._slack
         self._forget_old()
 
     def _forget_old(self) -> None:

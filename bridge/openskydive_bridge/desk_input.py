@@ -310,3 +310,25 @@ def desk_input(system: str | None = None) -> DeskInput | None:
     except (OSError, AttributeError, ValueError) as error:
         log.info("Cannot read the pointer and input by kind here: %s", type(error).__name__)
         return None
+
+
+def desk_pointer(system: str | None = None) -> Callable[[], tuple[float, float] | None] | None:
+    """Where the pointer is on this desktop, and nothing else of its input; None where it cannot be read (a Wayland
+    session included)."""
+    system = system or sys.platform
+    try:
+        if system.startswith("linux"):
+            from . import x11
+
+            display = x11.open_display()
+            desk = None if display is None else X11Desk(display)  # no RawInput: that would listen to the devices
+            if desk is not None and desk.pointer() is None:
+                display.close()
+                desk = None
+        else:
+            reader = {"darwin": _mac, "win32": _windows}.get(system)
+            desk = None if reader is None else reader()
+    except (OSError, AttributeError, ValueError) as error:
+        log.info("Cannot read where the pointer is here: %s", type(error).__name__)
+        return None
+    return None if desk is None else desk.pointer
