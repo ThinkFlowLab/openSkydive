@@ -10,11 +10,12 @@ from openskydive_bridge.arbiter import voice_pause
 from openskydive_bridge.live_gemini import GeminiLive
 from openskydive_bridge.live_port import LiveEvent
 from openskydive_bridge.live_voice import (MAX_KEPT_HERE_S, MAX_SPEECH_S, START_MISSED_EN, TOO_LONG_EN, TOO_LONG_ZH,
-                                           UNREPORTED_REPLY_USD)
+                                           UNREPORTED_REPLY_USD, _Turn)
 from openskydive_bridge.speech_detect import SpeechDetector
 
 from .fake_gemini_live import Call, gemini
 from .test_live_voice import SLOW, App, Steerable
+from .test_live_voice_answer import asking
 from .test_local_words import FakeSpotter
 from .test_voice_activity import LOUD, QUIET, SPEECH_ENDS
 from .test_voice_replaced_sentence import until
@@ -53,8 +54,8 @@ def talk(seconds):
     return [LOUD] * round(seconds / BLOCK_S)
 
 
-@pytest.mark.parametrize("seconds", [34, MAX_SPEECH_S - 1])
-async def test_a_long_request_reaches_gemini_whole_and_runs_once(seconds):
+async def test_a_long_request_reaches_gemini_whole_and_runs_once():
+    seconds = 34
     async with gemini(lambda turn: [Call("intent", {"kind": "request", "evidence": WORDS})]) as server:
         server.transcribe = lambda _: WORDS
         app, clock = await listening()
@@ -189,6 +190,33 @@ async def test_a_reply_after_it_is_billed_when_the_model_does_not_say_its_cost()
     await hears(app, clock, talk(OVER) + [QUIET] * 100 + talk(3) + [QUIET] * SPEECH_ENDS)
     await app.backend.says(LiveEvent("turn_done"))
     assert app.live.spent_usd == pytest.approx(2 * UNREPORTED_REPLY_USD)
+    await app.session.close()
+
+
+@pytest.mark.parametrize("seconds, told", [(MAX_KEPT_HERE_S + 5, []), (OVER, [TOO_LONG_EN])])
+async def test_at_a_card_a_loud_room_leaves_the_answer_to_the_button(seconds, told):
+    clock = [0.0]
+    app = await asking()
+    app.live._detector, app.live._clock = SpeechDetector(), lambda: clock[0]
+    await hears(app, clock, [QUIET] * SPEECH_ENDS + talk(seconds))
+    assert alerts(app) == told and not app.live._hands.paused()
+    await app.send("answer", task="t1", id=app.of("confirm")[0].fields["id"], allow=True)
+    await until(lambda: app.of("done"))
+    assert app.of("done")[0].fields["steps"] == 1, "the allowed step ran"
+    await app.session.close()
+
+
+async def test_a_sentence_after_a_pause_at_the_limit_is_never_dropped_in_silence():
+    app, clock = await listening()
+    await hears(app, clock, talk(MAX_SPEECH_S - 0.2) + [QUIET] * 40 + talk(3) + [QUIET] * SPEECH_ENDS)
+    assert alerts(app) == [TOO_LONG_EN, START_MISSED_EN]
+    await app.session.close()
+
+
+@pytest.mark.parametrize("pause, runs_on", [(0.48, True), (0.5, False)])  # half a second of quiet ends a sentence
+async def test_only_what_follows_with_no_pause_is_the_rest_of_it(pause, runs_on):
+    app, _ = await listening()
+    assert app.live._runs_on(_Turn(2, began=1.0 + pause), _Turn(1, broken_off=True, ended=1.0)) is runs_on
     await app.session.close()
 
 

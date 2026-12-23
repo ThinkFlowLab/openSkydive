@@ -50,6 +50,13 @@ export class FakeVoiceSetup implements VoiceSetupApi {
     this.saved = workspace;
     this.keys["qwen"] = { state: "missing", variables: ["DASHSCOPE_API_KEY"], demo: false };
   };
+  /** Ends the check that runs: with nothing when a session opened, or with why none did. */
+  endCheck: (problem?: string) => void = () => {};
+  checked: VoiceSource[] = [];
+  check = (source: VoiceSource): Promise<void> => {
+    this.checked.push(source);
+    return new Promise((ok, bad) => (this.endCheck = (problem) => (problem === undefined ? ok() : bad(new Error(problem)))));
+  };
   models = async (): Promise<VoiceModels> => {
     if (this.broken) throw new Error("the runtime did not answer");
     return this.missing;

@@ -228,6 +228,101 @@ it("a saved key can be replaced", async () => {
   expect(setup.picks).toBe(0); // no new pick: it ends no stop
 });
 
+describe("the connection test", () => {
+  const said = (): string => text("[data-part=voice-check] [role=status]");
+  beforeEach(async () => {
+    ready();
+    setup.source = "gemini";
+    settings = { ...settings, voiceSource: "gemini" };
+    await open();
+  });
+
+  it("runs on a click alone, once at a time, and says that a session opened", async () => {
+    expect(setup.checked).toEqual([]);
+    button("Test connection").click();
+    expect([said(), button("Test connection").disabled]).toEqual(["Connecting…", true]);
+    setup.endCheck();
+    await settle();
+    expect([said(), button("Test connection").disabled]).toEqual(["Connected. The connection is closed again.", false]);
+    expect(document.querySelector("[data-part=voice-check] .ok")).not.toBeNull();
+    expect(setup.checked).toEqual(["gemini"]);
+  });
+
+  it("says why no session opened, until another voice is picked", async () => {
+    button("Test connection").click();
+    setup.endCheck("Gemini refused the key.");
+    await settle();
+    expect(said()).toBe("Gemini refused the key.");
+    expect(document.querySelector("[data-part=voice-check] .warn")).not.toBeNull();
+    await pick("openrouter");
+    expect(said()).toBe("");
+  });
+
+  it("forgets the answer about a key that was replaced", async () => {
+    button("Test connection").click();
+    setup.endCheck("Gemini refused the key.");
+    await settle();
+    button("Change").click();
+    fill("Gemini key", "sk-new");
+    button("Save key").click();
+    await settle();
+    expect(said()).toBe("");
+  });
+
+  it("forgets an answer when the page opens again: a key may have been changed on another page", async () => {
+    button("Test connection").click();
+    setup.endCheck("Gemini refused the key.");
+    await settle();
+    pane.open();
+    await settle();
+    expect(said()).toBe("");
+  });
+
+  it("drops the answer to an earlier test of the same voice", async () => {
+    button("Test connection").click();
+    const endFirst = setup.endCheck;
+    button("Change").click();
+    fill("Gemini key", "sk-new");
+    button("Save key").click();
+    await settle();
+    button("Test connection").click();
+    endFirst("Gemini refused the key.");
+    await settle();
+    expect(said()).toBe("Connecting…");
+    setup.endCheck();
+    await settle();
+    expect(said()).toBe("Connected. The connection is closed again.");
+  });
+
+  it("says nothing of the last voice once another is saved elsewhere", async () => {
+    button("Test connection").click();
+    setup.endCheck();
+    await settle();
+    setup.source = "openrouter";
+    await told();
+    expect([select().value, said()]).toEqual(["openrouter", ""]);
+  });
+
+  it("drops an answer about a voice picked earlier", async () => {
+    button("Test connection").click();
+    await pick("openrouter");
+    setup.endCheck("Gemini refused the key.");
+    await settle();
+    expect([said(), button("Test connection").disabled]).toEqual(["", false]);
+  });
+
+  it("waits for a voice that is in use, and needs no speech models", async () => {
+    await pick("openai");
+    expect(button("Test connection").disabled).toBe(true);
+    setup.keys["openai"] = { state: "ready", variables: ["OPENAI_API_KEY"], demo: true };
+    await pick("openai");
+    expect(button("Test connection").disabled).toBe(true); // Demo runs no cloud voice
+    setup.missing = { missingBytes: 5, problem: null };
+    await pick("gemini");
+    expect(button("Test connection").disabled).toBe(false);
+  });
+});
+
 describe("listening when the bar opens", () => {
   beforeEach(() => {
     ready();
@@ -296,24 +391,25 @@ describe("the pictures", () => {
 
 describe("a voice unlike the others", () => {
   const row = (name: string): HTMLElement => box(name).closest("label") as HTMLElement;
+  const tested = (): boolean => !(document.querySelector("[data-part=voice-check]") as HTMLElement).hidden;
 
   it("GPT-Live never starts with the bar, and names its price and its limits", async () => {
     setup.keys["gpt-live"] = { state: "ready", variables: ["OPENAI_API_KEY"], demo: false };
     await open();
     await pick("gpt-live");
-    expect(row("voiceOn").hidden).toBe(true);
+    expect([row("voiceOn").hidden, tested()]).toEqual([true, false]);
     for (const words of ["cannot control your desktop", "asks before each session", "60 seconds", "$0.05/min", "$0.07/min"]) expect(text("[data-part=voice-goes]")).toContain(words);
     expect(text("[data-part=voice-cloud]")).toContain("1 frame per second");
     await pick("openrouter");
-    expect(row("voiceOn").hidden).toBe(false);
+    expect([row("voiceOn").hidden, tested()]).toEqual([false, true]);
   });
 
-  it("a chat server gets the text of the speech", async () => {
+  it("a chat server gets the text of the speech, and has no test yet", async () => {
     setup.keys["asr-chat"] = { state: "ready", variables: [], demo: false };
     await open();
     await pick("asr-chat");
     expect(text("[data-part=voice-goes]")).toContain("The text of your speech goes to your chat server");
-    expect(setup.source).toBe("asr-chat");
+    expect([setup.source, tested()]).toEqual(["asr-chat", false]);
   });
 });
 
