@@ -45,10 +45,10 @@ it("asks the core about the settings file, says when it listens, and shows a tas
   expect(document.getElementById("root")?.dataset["phase"]).toBe("thinking");
   expect(document.querySelector('#root [aria-label="Stop"], #root button')).not.toBeNull();
   // The app started again: its bar opens, and one that is open does not close.
-  const root = document.getElementById("root");
-  expect(root?.dataset["view"]).toBe("pill");
+  const collapse = (): Element | null => document.querySelector('#root [aria-label^="Collapse"]');
+  expect(collapse()).toBeNull();
   for (let start = 0; start < 2; start++) {
     core.emit("open-bar", null);
-    expect(root?.dataset["view"]).toBe("panel");
+    expect(collapse()).not.toBeNull();
   }
 });
