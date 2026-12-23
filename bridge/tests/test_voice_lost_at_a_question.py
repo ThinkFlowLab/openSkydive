@@ -52,6 +52,10 @@ async def lost(app, words, how="dropped"):
                 await asyncio.sleep(0.005)
 
 
+def held_back(words):
+    return f"{LOST_AT_QUESTION_ZH}: “{words}”"
+
+
 def alerts(app):
     return [e.fields["text"] for e in app.of("voice_alert")]
 
@@ -67,10 +71,10 @@ async def test_a_yes_after_a_lost_change_does_not_allow_the_step(how):
     await lost(app, CHANGE, how)
     for _ in range(2):
         await said(app, "可以", ear(True, "可以"))
-    assert alerts(app)[0] == f"{SAY_AGAIN_ZH}: “{CHANGE}”" and alerts(app)[1:] == [LOST_AT_QUESTION_ZH] * 2
+    assert alerts(app)[0] == f"{SAY_AGAIN_ZH}: “{CHANGE}”" and alerts(app)[1:] == [held_back(CHANGE)] * 2
     assert not allowed(app) and app.session._open_question() is not None
     answer = app.of("voice_intent")[-1].fields
-    assert (answer["intent"], answer["done"], answer["note"]) == ("answer", False, LOST_AT_QUESTION_ZH)
+    assert (answer["intent"], answer["done"], answer["note"]) == ("answer", False, held_back(CHANGE))
     await app.session.close()
 
 
@@ -129,7 +133,49 @@ async def test_a_short_word_lost_holds_back_one_yes_only():
     await lost(app, "嗯")
     await said(app, "可以", ear(True, "可以"))
     await said(app, "可以", ear(True, "可以"))
-    assert allowed(app) == [True] and alerts(app).count(LOST_AT_QUESTION_ZH) == 1
+    assert allowed(app) == [True] and alerts(app).count(held_back("嗯")) == 1
+    await app.session.close()
+
+
+@pytest.mark.parametrize("word", ["可以", "嗯", "不要"])
+async def test_a_short_word_lost_after_a_change_does_not_take_its_place(word):
+    app = await at_a_question()
+    await lost(app, CHANGE)
+    await lost(app, word)
+    for _ in range(2):
+        await said(app, "可以", ear(True, "可以"))
+    assert not allowed(app) and alerts(app)[-1] == held_back(CHANGE)
+    await app.session.close()
+
+
+async def test_a_change_lost_after_a_short_word_takes_its_place():
+    app = await at_a_question()
+    await lost(app, "嗯")
+    await lost(app, CHANGE)
+    for _ in range(2):
+        await said(app, "可以", ear(True, "可以"))
+    assert not allowed(app) and alerts(app)[-1] == held_back(CHANGE)
+    await app.session.close()
+
+
+@pytest.mark.parametrize("kind, answers", [("chat", [True]), ("unclear", [True]), ("ack", [True])])
+async def test_lost_words_said_again_and_heard_settle_it_whatever_they_were(kind, answers):
+    app = await at_a_question()
+    talk = "今天的天气真不错啊"
+    await lost(app, talk)
+    await said(app, talk, intent(kind, talk))
+    await said(app, "可以", ear(True, "可以"))
+    assert allowed(app) == answers
+    await app.session.close()
+
+
+@pytest.mark.parametrize("again", [(), (intent("change", "删除所有文件"),)])
+async def test_a_change_said_again_that_did_not_get_through_settles_nothing(again):
+    app = await at_a_question()
+    await lost(app, CHANGE)
+    await said(app, CHANGE, *again)
+    await said(app, "可以", ear(True, "可以"))
+    assert not allowed(app)
     await app.session.close()
 
 

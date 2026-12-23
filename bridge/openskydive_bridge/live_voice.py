@@ -212,7 +212,7 @@ ANSWERS_OFF = "approving by voice is off"
 # its buttons). Voice never sends the user to the mouse (user's rule).
 ANSWER_AGAIN = "say yes or no: the question is still open"
 # A yes to the question on screen, after a sentence that was lost while it was open (``_lost_at``).
-LOST_AT_QUESTION_ZH = "你刚才说的一句话没有收到。请再说一遍，或点按钮"
+LOST_AT_QUESTION_ZH = "你刚才的话没有收到，请再说一遍，或点按钮"
 LOST_AT_QUESTION_EN = "Something you said was lost. Say it again, or use the buttons"
 PRIVATE_REFUSAL = "Cloud voice is off in Private mode"
 NO_VAD_MODEL = "Cloud voice needs the Silero speech model on this computer (docs/live-voice.md)"
@@ -2379,9 +2379,10 @@ class LiveVoice:
 
     def _held_back(self, turn: _Turn, allow: bool) -> str:
         """Why a yes to the question does not count: something said there before it was lost. "" when it does."""
-        if not allow or not self._yes_after_loss(turn):
+        lost = self._lost_before(turn) if allow else ""
+        if not lost:
             return ""
-        note = LOST_AT_QUESTION_ZH if _SYLLABLE.search(" ".join(turn.heard)) else LOST_AT_QUESTION_EN
+        note = f"{LOST_AT_QUESTION_ZH if _SYLLABLE.search(lost) else LOST_AT_QUESTION_EN}: \u201c{lost}\u201d"
         self._alert(note)
         return note
 
@@ -2658,23 +2659,29 @@ class LiveVoice:
 
     def _lost_at_question(self, turn: "_Turn") -> None:
         """A sentence with words was lost while the agent asks to allow a step: the user is told, and it may have been a
-        change to that step (``_yes_after_loss``)."""
+        change to that step (``_lost_before``)."""
         asked = self._hands.question()
         if asked is None or turn.faint or not turn.local_words.strip() or self._echo(turn):
             return
-        self._lost_at = (asked[0], turn)
+        if not self._keeps_a_change(asked[0]):
+            self._lost_at = (asked[0], turn)
         if not turn.loss_told:
             self._tell_cut_off(turn)
 
-    def _yes_after_loss(self, turn: "_Turn") -> bool:
-        """Whether a sentence lost at this question holds back the user's yes to it. A yes that says the lost words again
-        settles it, and a short one is settled once the user was told: "嗯", or the yes itself misheard."""
+    def _keeps_a_change(self, question: str) -> bool:
+        """Whether a longer sentence is kept as lost at this question: a short one lost after it does not take its place."""
+        return (self._lost_at is not None and self._lost_at[0] == question
+                and not self._a_word_or_two(self._lost_at[1]))
+
+    def _lost_before(self, turn: "_Turn") -> str:
+        """The words lost at this question that hold back the user's yes to it, or "". A yes in the lost words themselves
+        counts, and a word or two lost ("嗯") holds back one yes only: the user is told of it then."""
         if self._lost_at is None or self._lost_at[0] != turn.question:
-            return False
+            return ""
         lost = self._lost_at[1]
         if self._a_word_or_two(lost):
             self._lost_at = None
-        return not vd.whole(turn.local_words, lost.local_words)
+        return "" if vd.whole(turn.local_words, lost.local_words) else lost.local_words.strip()
 
     def _settle_cut_off(self, turn: "_Turn") -> None:
         """A change taken after a sentence that was cut off settles it, and so do its own words said again and taken."""
@@ -2685,7 +2692,10 @@ class LiveVoice:
 
     @staticmethod
     def _settles(turn: "_Turn", lost: "_Turn") -> bool:
-        return STEER in turn.done or (START_TASK in turn.done and vd.whole(turn.local_words, lost.local_words))
+        if STEER in turn.done:
+            return True
+        not_taken = [i for i in turn.intents if i in TAKES_TEXT and i not in turn.done]
+        return turn.called and not not_taken and vd.whole(turn.local_words, lost.local_words)
 
     def _voice_can_resume(self) -> bool:
         """Whether the task is in a pause that a spoken "continue" can end: a spoken one, or your hands'."""
