@@ -244,3 +244,19 @@ it("with the switch off, the shortcut starts no Cloud voice over dictation begun
   await vi.advanceTimersByTimeAsync(0);
   expect(listens()).toEqual([true, 0]);
 });
+
+it("another change leaves dictation to take over when the bar's voice ends by itself", async () => {
+  startWith(true);
+  await opens();
+  cloud(true);
+  settings({ defaultView: "panel" });
+  cloud(false);
+  expect(listens()).toEqual([true, 1]);
+});
+
+it("with the switch off, an action that changes nothing leaves the state as it is", async () => {
+  startWith(false);
+  const before = bar.current;
+  close();
+  expect(bar.current).toBe(before);
+});

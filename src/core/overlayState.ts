@@ -858,7 +858,7 @@ function closeDrawer(state: OverlayState): OverlayState {
 }
 
 const letGoOfMic = (state: OverlayState): OverlayState =>
-  state.micAtOpen || state.invited ? state : { ...state, micOn: false, micTaken: false };
+  state.micAtOpen || state.invited || !(state.micOn || state.micTaken) ? state : { ...state, micOn: false, micTaken: false };
 
 /** What must hold after every change of phase or view. */
 const settle = (state: OverlayState): OverlayState => closeDrawer(letGoOfPicture(letGoOfMic(state)));
