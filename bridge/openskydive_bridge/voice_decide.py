@@ -69,6 +69,7 @@ class State:
     hands_paused: bool = False  # paused by the user's mouse or keyboard: voice may undo it (user's decision, 12-21)
     card: bool = False  # the question that was on screen when the sentence began is still open
     queued: bool = False  # a request waits to start
+    starting: bool = False  # a request was sent to start and its task has not begun
     echo: bool = False  # the app's own words coming back over or just after its audio (``echoes``)
     overtaken: bool = False  # the user began another sentence before this one's reply: it may take it back
     quiet: bool = False  # under 2 clear frames at the microphone (#294): it cannot allow a step or go on
@@ -198,6 +199,7 @@ def decide(heard: Heard, state: State) -> tuple[str, str]:
     """(action, reason): the one table. The reason is a fixed code, "" when it does what was asked."""
     kind = heard.kind
     said = bool(heard.transcript.strip())
+    waits = state.queued or state.starting  # a request the user may still take back
     paused = state.voice_paused or state.hands_paused or state.other_paused
     if kind is None:  # the ear made no call
         if not said and (heard.no_speech or heard.unsent_noise):
@@ -255,10 +257,13 @@ def decide(heard: Heard, state: State) -> tuple[str, str]:
     if kind == "cancel_queued":
         if state.echo:  # the app's own echo drops nothing (the user's rule; delta review S-B)
             return (DEFAULT, ECHO) if state.running else (NOTHING, ECHO)
-        return (CANCEL_QUEUED, "") if state.queued and proven else (NOTHING, "nothing_queued")
+        if waits:
+            return (CANCEL_QUEUED, "") if proven else (DEFAULT, NOT_GROUNDED)
+        return (PAUSE, "") if state.running else (NOTHING, "nothing_queued")  # it takes back the running task: a pause
     if kind == "ack":  # the user's words, as for anything that lets a task go on (review: a change taken for an ack)
         if proven:
             return RELEASE, ""
-        return (DEFAULT, NOT_GROUNDED) if state.running else (NOTHING, NOT_GROUNDED)
-    # question, chat, unclear: the ear answers aloud; a running task stays paused (P0) until the user goes on
-    return (DEFAULT, kind) if state.running else (NOTHING, kind)
+        return (DEFAULT, NOT_GROUNDED) if state.running or waits else (NOTHING, NOT_GROUNDED)
+    # question, chat, unclear: the ear answers aloud; a running task stays paused (P0) until the user goes on. Chat and
+    # unclear may take back a request that has not begun: it begins paused.
+    return (DEFAULT, kind) if state.running or (waits and kind != "question") else (NOTHING, kind)
