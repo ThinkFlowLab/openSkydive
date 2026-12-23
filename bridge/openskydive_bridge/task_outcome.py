@@ -39,14 +39,16 @@ def _actions(label: str, saving: bool) -> set[str]:
     # A single button can both save and submit.
     parts = re.split(r'\s*(?:并且|并|和|及|&|/|\band\b)\s*', label.strip(), flags=re.I)
     return {name for name, pattern in _ACTIONS.items() if any(re.match(pattern, part, re.I) for part in parts)}
-_CALC = re.compile(r'(?<![.\d-])(?<!\d,)(\d{1,10}|当前(?:显示的)?(?:数字|数值|结果))\s*(加|减|乘以?|[+×*-])\s*(\d{1,10})(?![.\d亿]|,\d{3})')
+_CALC = re.compile(r'(?<![.\d-])(?<!\d,(?=\d{3}(?!\d)))(\d{1,10}|当前(?:显示的)?(?:数字|数值|结果))\s*(加|减|乘以?|[+×*-])\s*(\d{1,10})(?![.\d亿]|,\d{3}(?!\d))')
+_TOUCHES_BEFORE = re.compile(r'(?:[-+×*÷/x\d]|[加减乘除]以?)[\s(（]*$')
+_TOUCHES_AFTER = re.compile(r'[\s)）]*[-+×*÷/x\d加减乘除]')
 _DIGIT = re.compile(r'\b(\d{1,8}) (?:button|按钮) ([0-9])(?=\s|,|$)')
 _OPERATOR = re.compile(r'\b(\d{1,8}) (?:button|按钮) (加|减|乘|[+×−-])(?=\s|,|$)')
 _EQUALS = re.compile(r'\b(\d{1,8}) (?:button|按钮) (?:等于|=|Equals)(?=\s|,|$)')
 _DIGIT_TITLE = re.compile(r'(?:点击|按下|click|press)\s*(?:数字键?|digit|button)?\s*[“"]?([0-9])[”"]?\s*(?:按钮)?[.。]?', re.I)
 _DISPLAY = re.compile(r'^[+~]?[ \t]*\d+ text ([-+×*0-9,.\u00a0\u202f]+)[ \t]*$', re.M)
 _CALC_TEXT = re.compile(r'^[+~]?[ \t]*\d+ text ([^\n]*\d[^\n]*?)[ \t]*$', re.M)
-_NUMBER = re.compile(r'-?[\d.,]+')
+_NUMBER = re.compile(r'\d+(?:\.\d+)?')
 # Only remove separators from complete thousands groups. A comma can be a decimal mark.
 _GROUP = re.compile(r'(?<![\d.,\u00a0\u202f])\d{1,3}([,\u00a0\u202f])\d{3}(?:\1\d{3})*(?![\d.,\u00a0\u202f])')
 _OP = {"加": "+", "减": "-", "−": "-", "乘以": "×", "乘": "×", "*": "×"}
@@ -68,7 +70,8 @@ class _Sum(NamedTuple):
     op: str
     right: str
     named_digits: frozenset[str]  # in the whole request
-    more_numbers: bool  # the request has a number besides these two
+    others: frozenset[str]  # the numbers besides these two
+    chained: bool  # a number or an arithmetic sign stands directly beside it, as in 1+2+3 or 2(3+4)
 
 
 def _calculation(request: str) -> _Sum | None:
@@ -83,10 +86,10 @@ def _calculation(request: str) -> _Sum | None:
     sums = list(_CALC.finditer(expression))
     if len(sums) != 1:
         return None
-    around = expression[:sums[0].start()] + " " + expression[sums[0].end():]
-    # 一下, 一行 and 清零 are no operands.
-    more = any(number not in ("0", "1") for number in re.findall(r"\d+", around))
-    return _Sum(*sums[0].group(1, 2, 3), frozenset(re.findall(r"\d", expression)), more)
+    before, after = expression[:sums[0].start()], expression[sums[0].end():]
+    return _Sum(*sums[0].group(1, 2, 3), named_digits=frozenset(re.findall(r"\d", expression)),
+                others=frozenset(re.findall(_NUMBER, f"{before} {after}")),
+                chained=bool(_TOUCHES_BEFORE.search(before) or _TOUCHES_AFTER.match(after)))
 
 
 def _calculator_lines(part: str) -> tuple[list[str], list[str]]:
@@ -95,10 +98,6 @@ def _calculator_lines(part: str) -> tuple[list[str], list[str]]:
     texts, values = ([_GROUP.sub(lambda m: m[0].replace(m[1], ""), line) for line in pattern.findall(part)]
                      for pattern in (_CALC_TEXT, _DISPLAY))
     return texts, values
-
-
-def _inside(part: str, line: str) -> bool:
-    return re.search(rf"(?<![\d.]){re.escape(part)}(?![\d.])", line) is not None
 
 
 def _clauses(request: str):
@@ -270,10 +269,18 @@ class TaskOutcome:
 
     def _goes_further(self, texts: list[str], answer: str) -> bool:
         """Whether the display shows another finished calculation that can be the longer one the request asks for."""
-        shown = [line for line in texts[:-1] if not _NUMBER.fullmatch(line)]
-        if not shown or self.expression in shown:
-            return False
-        return self.calc.more_numbers or any(_inside(part, line) for line in shown for part in (self.expression, answer))
+        shown = [line for line in texts[:-1] if not re.fullmatch(r"-?[\d.,]+", line)]
+        return self.expression not in shown and any(self._can_follow(line, answer) for line in shown)
+
+    def _can_follow(self, line: str, answer: str) -> bool:
+        """Whether this calculation can go on from the sum. A wrong key or a second = leaves similar lines."""
+        for part in (self.expression, answer):
+            rest, found = re.subn(rf"(?<![\d.]){re.escape(part)}(?![\d.])", " ", line)
+            if found:
+                more = set(_NUMBER.findall(rest))
+                again = more & set(_NUMBER.findall(self.expression)) or re.search("[-+]", rest)
+                return bool(more & self.calc.others) or not (more and again)
+        return self.calc.chained
 
     def calculation_hint(self) -> str:
         if (not self.calc or not re.search(r"计算(?!器)|按等号|按下等号", self.request)
@@ -288,7 +295,7 @@ class TaskOutcome:
                 "Do not repeat equals. If the request asks for more arithmetic, this is only a part: enter all of it.\n")
 
     def _partly_entered(self) -> bool:
-        if self.calc.more_numbers and self.pending.isdigit():
+        if self.calc.chained and self.pending.isdigit():
             return False  # it can be another number of the request, as 3 in 3+(37+48)
         return bool(self.pending) and self.expression.startswith(self.pending)
 
