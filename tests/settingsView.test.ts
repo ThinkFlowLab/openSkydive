@@ -994,6 +994,133 @@ describe("shortcuts", () => {
     expect(recorder("pause").textContent).toBe("⌘K");
   });
 
+  const typed = async (action: string, code: string, key: string, mods: KeyboardEventInit): Promise<string | undefined> => {
+    recorder(action).click();
+    recorder(action).dispatchEvent(new KeyboardEvent("keydown", { code, key, bubbles: true, ...mods }));
+    await flush();
+    return api.saved.at(-1)?.shortcuts[action];
+  };
+
+  it("records and shows the letter on the key where a US keyboard has another one there", async () => {
+    api.os = "windows";
+    await open("shortcuts");
+    expect(await typed("pause", "KeyQ", "a", { ctrlKey: true })).toBe("Ctrl+letter:A");
+    expect(recorder("pause").textContent).toBe("Ctrl+A");
+  });
+
+  it("refuses a letter that is taken, whatever its place", async () => {
+    await open("shortcuts");
+    expect(await typed("mic", "KeyR", "p", { metaKey: true })).toBeUndefined();
+    expect(root.querySelector("[role=alert]")?.textContent).toBe("⌘P is used by Pause or resume and Microphone");
+  });
+
+  it.each([["allow", "Allow a confirmation"], ["skip", "Skip a confirmation"], ["rerun", "Run again"]])(
+    "refuses a key on which %s was set by its place in an earlier version",
+    async (action, label) => {
+      api.os = "windows";
+      api.settings.shortcuts = { [action]: "Ctrl+Q" };
+      await open("shortcuts");
+      expect(await typed("pause", "KeyQ", "a", { ctrlKey: true })).toBeUndefined();
+      expect(root.querySelector("[role=alert]")?.textContent).toBe(`Ctrl+A is used by ${label}`);
+      expect(await typed(action, "KeyQ", "a", { ctrlKey: true })).toBe("Ctrl+letter:A");
+    },
+  );
+
+  it("refuses the key that opens the panel, which a Mac registers by its place", async () => {
+    api.settings.shortcuts = { toggle: "Shift+Cmd+Q" };
+    await open("shortcuts");
+    expect(await typed("pause", "KeyQ", "A", { metaKey: true, shiftKey: true })).toBeUndefined();
+    expect(root.querySelector("[role=alert]")?.textContent).toBe("⇧⌘A is used by Open or close");
+  });
+
+  it.each([
+    ["Russian K", "KeyK", "л", { metaKey: true }, "Cmd+K"],
+    ["Option and K", "KeyK", "˚", { metaKey: true, altKey: true }, "Alt+Cmd+K"],
+    ["Option and Q on AZERTY", "KeyQ", "a", { metaKey: true, altKey: true }, "Alt+Cmd+Q"],
+    ["the number pad's minus", "NumpadSubtract", "-", { metaKey: true }, "Cmd+NumpadSubtract"],
+    ["a number key that types another character", "Digit6", "-", { metaKey: true }, "Cmd+6"],
+  ])("records %s by its place", async (_, code, key, mods, stored) => {
+    await open("shortcuts");
+    expect(await typed("pause", code, key, mods)).toBe(stored);
+  });
+
+  it.each([["mac", "Shift+Cmd+Q"], ["windows", "Shift+Cmd+A"], ["linux", "Shift+Cmd+A"]] as const)(
+    "records the open key as the system on %s registers it: by place on a Mac, by letter elsewhere",
+    async (os, stored) => {
+      api.os = os;
+      await open("shortcuts");
+      expect(await typed("toggle", "KeyQ", "A", { metaKey: true, shiftKey: true })).toBe(stored);
+    },
+  );
+
+  /** A key goes to what has the focus. As in WebKit on a Mac, a click in jsdom gives a button none. */
+  const typeKey = (code: string, mods: { meta?: boolean; ctrl?: boolean; shift?: boolean } = {}): boolean =>
+    (document.activeElement as HTMLElement).dispatchEvent(
+      new KeyboardEvent("keydown", { code, metaKey: mods.meta === true, ctrlKey: mods.ctrl === true, shiftKey: mods.shift === true, bubbles: true, cancelable: true }),
+    );
+
+  it("hears the keys typed after a click, and Esc", async () => {
+    await open("shortcuts");
+    recorder("pause").click();
+    typeKey("Escape");
+    expect(recorder("pause").textContent).toBe("⌘P");
+    recorder("pause").click();
+    typeKey("KeyK", { meta: true });
+    await flush();
+    expect(api.saved.map(({ shortcuts }) => shortcuts)).toEqual([{ pause: "Cmd+K" }]);
+  });
+
+  it("stops recording when another shortcut is clicked, which then gets the keys", async () => {
+    await open("shortcuts");
+    recorder("pause").click();
+    recorder("mic").click();
+    expect([recorder("pause").textContent, recorder("mic").textContent]).toEqual(["⌘P", "Press keys…"]);
+    typeKey("KeyK", { meta: true });
+    await flush();
+    expect(api.saved.at(-1)?.shortcuts).toEqual({ mic: "Cmd+K" });
+  });
+
+  it("changes nothing when it is left without a key, and does not listen when it is reached again", async () => {
+    await open("shortcuts");
+    recorder("pause").click();
+    recorder("pause").blur();
+    expect(recorder("pause").textContent).toBe("⌘P");
+    recorder("pause").focus();
+    typeKey("KeyK", { meta: true });
+    await flush();
+    expect(api.saved).toEqual([]);
+  });
+
+  // WebKit sends no click when the pressed button's text is replaced between the mouse going down, which takes the focus, and up.
+  it("does not touch its text when it loses the focus while it waits for nothing", async () => {
+    await open("shortcuts");
+    const shown = recorder("pause").firstChild;
+    recorder("pause").focus();
+    recorder("pause").blur();
+    expect(recorder("pause").firstChild).toBe(shown);
+    recorder("pause").click();
+    typeKey("Escape");
+    const restored = recorder("pause").firstChild;
+    recorder("pause").blur();
+    expect(recorder("pause").firstChild).toBe(restored);
+  });
+
+  it.each([false, true])("leaves on Tab and records nothing (Shift: %s)", async (shift) => {
+    await open("shortcuts");
+    recorder("pause").click();
+    expect(typeKey("Tab", { shift })).toBe(true); // not prevented, so the browser moves the focus on
+    await flush();
+    expect([api.saved, recorder("pause").textContent]).toEqual([[], "⌘P"]);
+  });
+
+  it("still records Tab with Ctrl", async () => {
+    await open("shortcuts");
+    recorder("pause").click();
+    expect(typeKey("Tab", { ctrl: true })).toBe(false);
+    await flush();
+    expect(api.saved.at(-1)?.shortcuts).toEqual({ pause: "Ctrl+Tab" });
+  });
+
   it("waits while only a modifier is down", async () => {
     await open("shortcuts");
     await record("pause", "MetaLeft", { meta: true });

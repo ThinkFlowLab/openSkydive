@@ -8,7 +8,7 @@ import { keysLabel, type Platform } from "../core/shortcuts";
 import { createModelPicker, isReady, whileLocked, type ModelChoice, type ModelPickerApi } from "../settings/modelPicker";
 import { el, setShown, setText } from "../ui/dom";
 import { ProviderList } from "./providerList";
-import { CLOUD_SOURCES, VoiceChecklist, type CloudSource, type VoiceSetupApi, type VoiceSource } from "../ui/voiceChecklist";
+import { CLOUD_SOURCES, reasonOf, VoiceChecklist, type CloudSource, type VoiceSetupApi, type VoiceSource } from "../ui/voiceChecklist";
 
 export interface Permissions {
   accessibility: boolean;
@@ -39,6 +39,8 @@ export interface WelcomeApi extends ModelPickerApi {
   voice: VoiceSetupApi | null;
   /** Offers Streaming on the voice page, or null where setup leaves it to Settings. */
   streaming: StreamingApi | null;
+  /** The voice the person picked, or null: their keys decide it then. */
+  voicePicked(): Promise<VoiceSource | null>;
   /** Looks again for keys in the person's environment variables. */
   recheckKeys(): Promise<void>;
   /** Whether speech can be typed for the person without cloud voice. */
@@ -240,7 +242,7 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
     accessibility: () => permissionPage("accessibility"),
     screen: () => permissionPage("screen"),
     model: modelPage,
-    voice: () => voicePage(api.voice as VoiceSetupApi, api.streaming, withoutCloud(api), next, back()),
+    voice: () => voicePage(api.voice as VoiceSetupApi, () => api.voicePicked(), api.streaming, withoutCloud(api), next, back()),
     ready: readyPage,
   };
 
@@ -295,9 +297,49 @@ function withoutCloud(api: WelcomeApi): [title: string, about: string] {
 const speechGoes = ({ id, maker }: CloudSource): string =>
   id === "gemini" ? "Gemini listens whenever you open the bar, and gets your speech." : `When you turn it on, your speech goes to ${maker}.`;
 
+/** The voice setup for a page that keeps nothing before Save and continue. A pasted key is stored at once, and changes no voice. */
+function keptOnSave(api: VoiceSetupApi): VoiceSetupApi {
+  const allowed = new Set<VoiceSource>();
+  return {
+    ...api,
+    choose: async (source) => void allowed.add(source),
+    async key(source) {
+      const key = await api.key(source);
+      return key.state === "found" && allowed.has(source) ? { ...key, state: "ready" } : key;
+    },
+    async storeKey(variable, key) {
+      // With no voice picked, the core takes Gemini once it has its key.
+      if (variable === "GEMINI_API_KEY" && (await api.chosen()) === "dictation") await api.choose("dictation");
+      await api.storeKey(variable, key);
+    },
+  };
+}
+
+/** Dictation selected on the page wins over a voice that only a key had decided. */
+async function keepDictation(api: VoiceSetupApi, everPicked: () => Promise<VoiceSource | null>): Promise<void> {
+  if ((await everPicked()) === null && (await api.chosen()) !== "dictation") await api.choose("dictation");
+}
+
+/** Leaves the page and keeps nothing, except Dictation where the person `selected` it. */
+function notNow(selected: () => boolean, keepDictation: () => Promise<void>, error: HTMLElement, next: () => void): HTMLButtonElement {
+  const skip = button("Not now", "", () => void leave());
+  async function leave(): Promise<void> {
+    skip.disabled = true;
+    try {
+      if (selected()) await keepDictation();
+      next();
+    } catch (failure) {
+      skip.disabled = false;
+      setText(error, reasonOf(failure));
+    }
+  }
+  return skip;
+}
+
 /** How the person talks. Picking cloud voice keeps the choice and turns no microphone on here. */
 function voicePage(
   api: VoiceSetupApi,
+  everPicked: () => Promise<VoiceSource | null>,
   streaming: StreamingApi | null,
   free: [title: string, about: string],
   next: () => void,
@@ -310,7 +352,7 @@ function voicePage(
   const goes = el("p", { class: "hint" });
   const error = el("p", { class: "alert", role: "alert" });
   const save = button("Save and continue", "primary", () => void keep());
-  const checklist = new VoiceChecklist(api, () => void (save.disabled = checklist.ready !== true), () => {});
+  const checklist = new VoiceChecklist(keptOnSave(api), () => void (save.disabled = checklist.ready !== true), () => {});
   const details = el("div", { class: "voice-details" }, [list, goes, checklist.node]);
   const picked = (): CloudSource =>
     stream.box.checked ? CLOUD_SOURCES.gemini : (VOICES.find(({ id }) => id === list.value) as CloudSource);
@@ -335,17 +377,17 @@ function voicePage(
       error.textContent = failure instanceof Error ? failure.message : String(failure);
     }
   }
-  let touched = false;
+  let clicked: HTMLElement | null = null;
   for (const node of [dictation.box, cloud.box, stream.box, list]) {
     node.addEventListener("change", () => {
-      touched = true;
+      clicked = node;
       draw();
     });
   }
   dictation.box.checked = true;
   draw();
   void Promise.all([api.chosen(), streaming === null ? false : streaming.chosen()]).then(([kept, on]) => {
-    if (touched || (kept === "dictation" && !on)) return;
+    if (clicked !== null || (kept === "dictation" && !on)) return;
     (on ? stream : cloud).box.checked = true;
     if (kept !== "dictation") list.value = kept;
     draw();
@@ -356,7 +398,7 @@ function voicePage(
       ? "You can change this later under Voice in the bar."
       : "Change it later under Voice in the bar, or Streaming in Settings → Models."]),
     dictation.node, cloud.node, ...(streaming === null ? [] : [stream.node]), details, error,
-    actions(save, button("Not now", "", next), ...back),
+    actions(save, notNow(() => clicked === dictation.box, () => keepDictation(api, everPicked), error, next), ...back),
   ];
 }
 

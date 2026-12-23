@@ -1066,7 +1066,7 @@ describe("a question's picture", () => {
       // The question is in view, the top of the picture too, but not its bottom, nor the window's text.
       expect(view.current().confirm?.seen).toEqual(["question"]);
       expect(buttons()).toEqual(["Skip"]);
-      expect(routeKey("Cmd+Enter", defaultBindings("mac"), view.current())).toBeNull();
+      expect(routeKey({ place: "Cmd+Enter", letter: "Cmd+Enter", typed: true }, defaultBindings("mac"), "mac", view.current())).toBeNull();
       // Scrolled so the window's text sits under the buttons: the picture's bottom is now in view, the text is not.
       layout(205);
       sight.scroll();
@@ -1079,7 +1079,7 @@ describe("a question's picture", () => {
       sight.dwell();
       expect(view.current().confirm?.seen).toEqual(["question", "picture", "screenText"]);
       expect(buttons()).toEqual(["Allow", "Skip"]);
-      expect(routeKey("Cmd+Enter", defaultBindings("mac"), view.current())).toEqual({ type: "answer", allow: true });
+      expect(routeKey({ place: "Cmd+Enter", letter: "Cmd+Enter", typed: true }, defaultBindings("mac"), "mac", view.current())).toEqual({ type: "answer", allow: true });
     });
 
     it("never offers Allow while nothing has any height, as when the panel is not laid out", () => {
@@ -1123,7 +1123,7 @@ describe("a question's picture", () => {
     button("Collapse").click();
     expect(view.current().view).toBe("pill");
     expect(view.current().confirm).toMatchObject({ picture: "pending", seen: [] });
-    expect(routeKey("Cmd+Enter", defaultBindings("mac"), view.current())).toBeNull();
+    expect(routeKey({ place: "Cmd+Enter", letter: "Cmd+Enter", typed: true }, defaultBindings("mac"), "mac", view.current())).toBeNull();
     expect(routeShortcut("allow", view.current())).toBeNull();
     // A late load of the picture let go of says nothing.
     load(first, 480, 300);
@@ -2531,6 +2531,16 @@ describe("what cloud voice does now", () => {
       Object.defineProperty(line(), "scrollWidth", { value: px, configurable: true });
     };
     const saying = (text: string): OverlayState => state([...working, paused("Holding…"), activity("hearing", text)]);
+    /** Without a direction the line ends at 300 px and the last letter lies here. jsdom lays out no text. */
+    const lastLetter = (left: number, right: number): (() => string) => {
+      let measured = "";
+      line().getBoundingClientRect = () => new DOMRect(100, 0, 200, 20);
+      Range.prototype.getBoundingClientRect = function (this: Range) {
+        measured = this.toString();
+        return new DOMRect(left, 0, right - left, 20);
+      };
+      return () => measured;
+    };
 
     it("lose their start and keep the newest, with the whole sentence on hover and to a screen reader", () => {
       show(state(working));
@@ -2541,6 +2551,49 @@ describe("what cloud voice does now", () => {
       wide(200);
       show(saying(words));
       expect(line().hasAttribute("data-newest")).toBe(false);
+    });
+
+    const arabic = "أرسلها إلى آنا وليس إلى بيتر هذه المرة وأخبرها أننا سنتأخر قليلا لأن القطار لا يعمل اليوم وعليها أن تبدأ";
+    it.each([
+      ["Arabic", "أرسلها إلى آنا وليس إلى بيتر هذه المرة", "rtl"],
+      ["Hebrew", "תשלח את זה לאנה ולא לפיטר הפעם", "rtl"],
+      ["the last 80 characters of a longer sentence", arabic.slice(-80), "rtl"],
+      ["an English title inside an Arabic sentence", "أرسل The Quarterly Finance Report إلى آنا", "rtl"],
+      ["a Latin name first, then Arabic", "Anna أرسل لها التقرير الجديد", "rtl"],
+      ["Arabic with a time last", "أرسلها إلى Anna غدا قبل 9:30", "rtl"],
+      ["Arabic that goes on in English", "أرسل the new quarterly report for the finance team in Berlin to Anna today", ""],
+      ["Hebrew that goes on in English", "תשלח the new quarterly report for the finance team in Berlin to Anna today", ""],
+      ["Arabic-Indic digits before English", "٣٠ copies for the finance team", ""],
+      ["Arabic-Indic digits after English", "copies for the finance team ٣٠", ""],
+      ["English with an Arabic name", "30 copies to أحمد before 9:30 today", ""],
+      ["Chinese", "把 Q3 report 发给 אנה 吧", ""],
+      ["no letters", "30 9:30 …", ""],
+    ])("follow the last letter once it would be out of view, here in %s", (_name, said, dir) => {
+      show(state(working));
+      wide(201);
+      const measured = lastLetter(99, 108);
+      show(saying(said));
+      expect([line().dir, line().hasAttribute("data-newest"), line().textContent]).toEqual([dir, true, `“${said}”`]);
+      expect(measured()).toBe(dir === "" ? "" : said.match(/\p{L}(?=\P{L}*$)/u)?.[0]);
+      wide(200);
+      show(saying(said));
+      expect([line().hasAttribute("dir"), line().hasAttribute("data-newest")]).toEqual([false, false]);
+      wide(201);
+      show(state([...working, { type: "step", task: "t1", n: 2, title: said, dry: false }]));
+      expect(line().hasAttribute("dir")).toBe(false);
+    });
+
+    it.each<[string, number, number, string]>([
+      ["at its right edge", 291, 300, ""],
+      ["at its left edge", 100, 109, ""],
+      ["past its right edge", 292, 301, "rtl"],
+      ["past its left edge", 99, 108, "rtl"],
+    ])("keep the English before a name in Arabic while its last letter is in the line: %s", (_where, left, right, dir) => {
+      show(state(working));
+      wide(201);
+      lastLetter(left, right);
+      show(saying("please send the quarterly report for this year to أحمد"));
+      expect([line().dir, line().hasAttribute("data-newest")]).toEqual([dir, true]);
     });
 
     it("are the only ones that do: a step or a reason keeps its start", () => {
@@ -3030,7 +3083,12 @@ describe("the speaker button", () => {
   });
 
   it("says what a click does, and that replies are muted", () => {
-    const on = state([{ type: "ui/open" }, voiceOn, { type: "voice_listening" }]);
+    const opened = state([{ type: "ui/open" }, voiceOn, { type: "voice_listening" }]);
+    show(opened);
+    expect(root.querySelector<HTMLInputElement>("[data-part=input]")!.placeholder).toBe("Wait for the microphone or type");
+    const on = reduce(opened, { type: "voice_activity", state: "listening", text: "", resumes: false });
+    show(reduce(on, { type: "voice_activity", state: "hearing", text: "", resumes: false }));
+    expect(root.querySelector<HTMLInputElement>("[data-part=input]")!.placeholder).toContain("Speak or type");
     show(on);
     expect(button().getAttribute("aria-label")).toBe("Mute spoken replies");
     expect(button().dataset["muted"]).toBe("false");

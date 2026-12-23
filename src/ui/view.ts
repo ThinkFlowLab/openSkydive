@@ -647,10 +647,12 @@ const NOT_LISTENING_WHY = "Voice is not listening while this task runs. Expand t
 /** What voice could not pass on, first on the open panel's line; the pill has it as its title. */
 const lostWords = (state: OverlayState): string => state.voiceAlert && `${alertText(state.voiceAlert)}. `;
 
+const openingLine = (provider: NonNullable<LiveVoice["opening"]>, waits: string): string => `Starting cloud voice with ${makerOf(provider)}. ${waits}`.trimEnd();
+
 /** The active destination and the provider's cost or budget reservation. */
 export function cloudLine(state: OverlayState): string {
   const { liveVoice } = state;
-  if (liveVoice.opening) return `Starting cloud voice with ${makerOf(liveVoice.opening)}.`;
+  if (liveVoice.opening) return openingLine(liveVoice.opening, liveVoice.note);
   if (!liveVoice.on) return liveVoice.note;
   if (liveVoice.provider === "gpt-live") {
     const status = state.sharing.kind !== "all" ? "Turning off cloud voice for Private mode."
@@ -716,6 +718,10 @@ const wordsSaid = ({ liveVoice: { activity } }: OverlayState): string => (activi
 const orWordsSaid = (state: OverlayState, title: string): string => (wordsSaid(state) === "" ? title : quoted(wordsSaid(state)));
 
 const quoted = (words: string): string => `“${words}”`;
+
+/** Whether the newest words are written from the right: the last letter is, whatever digits or marks follow it. */
+const endsLeftward = (words: string): boolean =>
+  /(?=\p{L})[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}]\P{L}*$/u.test(words);
 
 /** What the agent was last asked, on one line: the newest change, unless it was given back, else the request. */
 function lastAsked({ request, steering, instructions }: OverlayState): string {
@@ -882,7 +888,22 @@ class Pill {
   /** Words being said that are wider than their room lose their start, not their newest. Measured once all else is drawn. */
   private showNewest(saying: boolean): void {
     setAttr(this.title, "data-newest", null);
-    if (saying && this.title.scrollWidth > this.title.clientWidth) setAttr(this.title, "data-newest", "true");
+    setAttr(this.title, "dir", null);
+    if (!saying || this.title.scrollWidth <= this.title.clientWidth) return;
+    setAttr(this.title, "data-newest", "true");
+    if (endsLeftward(this.title.textContent) && this.newestIsOut()) setAttr(this.title, "dir", "rtl");
+  }
+
+  /** Whether the last letter of the words being said is outside the line. */
+  private newestIsOut(): boolean {
+    const words = this.title.firstChild as Text;
+    const at = words.data.search(/\p{L}\P{L}*$/u);
+    const letter = this.title.ownerDocument.createRange();
+    letter.setStart(words, at);
+    letter.setEnd(words, at + 1);
+    const { left, right } = letter.getBoundingClientRect();
+    const line = this.title.getBoundingClientRect();
+    return left < line.left || right > line.right;
   }
 }
 
@@ -970,7 +991,8 @@ function cloudPlaceholder({ liveVoice, voiceSound }: OverlayState): string {
     return liveVoice.opening === "gpt-live" ? "Wait for GPT-Live to connect or type" : "Wait for the microphone or type";
   if (liveVoice.provider === "gpt-live")
     return liveVoice.connected ? "Talk to GPT-Live. Type to control the desktop." : "Wait for GPT-Live to connect";
-  if (liveVoice.activity?.state === "hearing" && liveVoice.activity.text !== "") return heardWords(liveVoice.activity.text);
+  if (liveVoice.activity === undefined) return "Wait for the microphone or type"; // told once a sentence would be taken
+  if (liveVoice.activity.state === "hearing" && liveVoice.activity.text !== "") return heardWords(liveVoice.activity.text);
   return voiceSound ? "Speak or type. Speak over a reply to interrupt." : "Speak or type. Replies are muted.";
 }
 

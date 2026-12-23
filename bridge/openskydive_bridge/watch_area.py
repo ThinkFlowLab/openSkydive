@@ -75,7 +75,7 @@ from PIL import Image, ImageDraw
 
 from . import driver_options
 from .authorizer import MORE_TEXT, PREVIEW_LIMIT, Agreement, fit_screen_text, fit_target, sent_scrub
-from .frame_source import FrameSource, Opener, Refused, WindowChanged, missing
+from .frame_source import FrameSource, Opener, Refused, WindowChanged, close_source, missing, open_source
 from .color_block import Block, Why, agreed, changed, find, matches, only
 from .desk_input import AreaInput
 from .locate import MIN_REGION, locate_with
@@ -1045,7 +1045,7 @@ class AreaClicker:
         started = self._clock()
         try:
             part, backdrop = _window_part(looked)
-            opened = await self._run(self._frames, looked.frame.caption, window[1], part, tuple(area))
+            opened = await open_source(self._run, self._frames, looked.frame.caption, window[1], part, tuple(area))
         except Exception as error:  # noqa: BLE001 - an opener that fails leaves the driver every cycle
             opened = f"the frame source could not open ({type(error).__name__})"
         if isinstance(opened, str):
@@ -1149,11 +1149,7 @@ class AreaClicker:
         return "unsafe", f"the screen stream stopped ({record.get('frames_stopped')}) and it is not read again"
 
     def _close_source(self, source: FrameSource) -> None:
-        try:
-            source.close()
-        except Exception:  # noqa: BLE001 - the helper ends with its own exit; the loop's answer stands
-            pass
-        return None
+        close_source(source)
 
     def _ended(self, found: tuple, record: dict, area=None, content=None) -> Done:
         ended, detail = found
