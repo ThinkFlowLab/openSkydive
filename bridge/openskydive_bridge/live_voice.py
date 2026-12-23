@@ -1069,7 +1069,8 @@ class LiveVoice:
         user edited it): the head starts now, so a newer request waits behind it, in the order said (review of
         bc724b2e). Whether one was started."""
         # (the hold for a request already on its way is kept by ``_drop_waiting``)
-        if not self._queued or not self._behind_start or self._deferred or not self.on or self._must_wait():
+        if (not self._queued or not self._behind_start or self._deferred or not self.on or self._hands.running()
+                or self._starting() or self._behind_guide):
             return False  # a waiting request (``_deferred``) was said before what is queued: it goes first
         text = self._queued.pop(0)
         self._mark("live_queue_started", left=len(self._queued))

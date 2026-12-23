@@ -1817,10 +1817,13 @@ async def test_a_new_request_said_while_a_task_runs_waits_and_runs_after_done():
     await app.session.close()
 
 
-async def _behind_a_guide():
+async def _behind_a_guide(*later):
     """A guide ended, and the app gave its queued request back: the user still goes through the pointers."""
     agent = _Answers()
     app = await _queued(agent)
+    for said in later:
+        await app.speak(said)
+        await app.backend.says(call("start_task", text=said), LiveEvent("turn_done"))
     app.live._clock = _Clock()
     agent.finish.set()
     for _ in range(50):
@@ -1852,6 +1855,14 @@ async def test_requests_wait_until_the_user_is_through_a_guide_and_start_one_by_
     app.live.forget()  # the first one ran
     app.live.task_ended(True)
     assert _requests(app) == [FIRST, FIRST, SECOND]
+    await app.session.close()
+
+
+async def test_a_request_given_back_stays_before_the_one_said_after_it():
+    app = await _behind_a_guide(SECOND)
+    assert app.live._queued == [FIRST, SECOND]
+    await app.send("voice_queue_wait", on=True)  # told twice: it goes on waiting
+    assert app.live._queued == [FIRST, SECOND] and _requests(app) == [FIRST]
     await app.session.close()
 
 

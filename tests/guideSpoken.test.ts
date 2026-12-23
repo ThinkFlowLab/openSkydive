@@ -121,7 +121,7 @@ it.each<[string, () => void, unknown[]]>([
   explained();
   says({ early: true });
   ends();
-  expect([recorded(), bar.current.guideLeft]).toEqual([[GUIDE_ENTRY, entry], null]);
+  expect([recorded(), bar.current.guideLeft, bar.current.fresh]).toEqual([[GUIDE_ENTRY, entry], null, true]);
 });
 
 it("a sentence that asked for another guide puts the first in History once the second is explained", () => {
