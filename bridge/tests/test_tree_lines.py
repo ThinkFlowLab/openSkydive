@@ -172,6 +172,7 @@ TABLE = ("\t8 table\n\t\tRecords: Rows [row] | Price [text (clickable), Width: 5
     (TABLE, 13, ["Late", "text (clickable) Late"]),
     (VISUAL + "\t\t\t15 Below\n", 15, ["Below"]),  # not a cell: deeper than the rows
     (VISUAL + "\t16 After\n", 16, ["After"]),
+    (TABLE + "\t\t16 After\n", 16, ["After"]),
     (VISUAL + "\t\t17 A | 18 text B | 19 text C | 20 Beyond\n", 20, ["Beyond"]),
     ("\tRecords: Item | Price\n\t\tRow 1: 9 cell Rush | 10 cell Paid\n", 10, ["cell Paid"]),
 ])

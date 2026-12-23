@@ -66,7 +66,7 @@ class Columns:
     def role(self, line: str, element: Element, deeper: int) -> str:
         if element.at is None or deeper not in self.depths:
             return ""
-        column = line.count(" | ", 0, element.at)
+        column = line[:element.at].count(" | ")
         return self.roles[column] if column < len(self.roles) else ""
 
 
