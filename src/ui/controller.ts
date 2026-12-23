@@ -172,6 +172,11 @@ export class Controller {
     if (this.unread !== null && takesCard(this.state)) this.apply({ type: "ui/settingsUnread", detail: this.unread });
   }
 
+  /** The person picked a voice in Settings, or ticked it there to start with the bar: that ends an earlier turning off. */
+  wantVoice(): void {
+    this.voiceDeclined = false;
+  }
+
   /** Shows the task that ran before this page was loaded, as far as it has come. */
   pickUp({ command, fromAgent, elapsedMs, events }: LiveTask): void {
     const mode = command.background ? "background" : command.mode;

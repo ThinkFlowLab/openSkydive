@@ -124,6 +124,16 @@ describe("on linux, where Cloud voice has no audio device yet", () => {
   });
 });
 
+it("the bar tells Settings whether a voice is on, first of all that none is", async () => {
+  vi.stubGlobal("ResizeObserver", class { observe(): void {} });
+  const busy: unknown[] = [];
+  app("windows", [], (command, args) => void (command === "set_voice_busy" && busy.push(args)));
+  await open("bar");
+  await expect.poll(() => busy).toEqual([{ on: false }]);
+  await emit("shortcut", "toggle");
+  await expect.poll(() => busy).toEqual([{ on: false }, { on: true }]);
+});
+
 it.each([
   ["streaming", "configured", "gemini", "gemini-live"],
   ["dictation", "gemini-live", "dictation", "configured"],

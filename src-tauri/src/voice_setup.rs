@@ -16,6 +16,8 @@ use crate::settings::{Settings, VoiceSource};
 use crate::update::hide_console;
 
 const MODELS_TIMEOUT: Duration = Duration::from_secs(30);
+/// Longer than the check's own limit (`voice_check.LIMIT_S`), which says more.
+const CHECK_TIMEOUT: Duration = Duration::from_secs(45);
 pub const NO_ANSWER: &str = "The agent's runtime did not answer. Reinstall openSkydive, or run scripts/start.sh in a checkout.";
 
 /// The variables a provider needs. Qwen's say which workspace to reach as well.
@@ -23,9 +25,18 @@ fn needs(source: VoiceSource) -> &'static [&'static str] {
     match source {
         VoiceSource::Dictation => &[],
         VoiceSource::Gemini => &["GEMINI_API_KEY"],
-        VoiceSource::OpenAi => &["OPENAI_API_KEY"],
+        VoiceSource::OpenAi | VoiceSource::GptLive => &["OPENAI_API_KEY"],
         VoiceSource::OpenRouter => &["OPENROUTER_API_KEY"],
         VoiceSource::Qwen => &crate::brain::NEEDS,
+        VoiceSource::AsrChat => &["OPENSKYDIVE_LIVE_BACKEND", "OPENSKYDIVE_LIVE_CHAT_API_BASE"],
+    }
+}
+
+/// The variables a voice takes and does without: a chat server on this computer may need no key.
+fn takes(source: VoiceSource) -> &'static [&'static str] {
+    match source {
+        VoiceSource::AsrChat => &["OPENSKYDIVE_LIVE_CHAT_API_KEY", "OPENSKYDIVE_LIVE_CHAT_MODEL", "OPENSKYDIVE_LIVE_CHAT_VISION"],
+        _ => &[],
     }
 }
 
@@ -50,11 +61,16 @@ pub fn in_use(settings: &Settings, shell: &dyn Fn(&str) -> Option<String>, vault
     }
 }
 
+/// Whether these variables hold everything the voice needs.
+fn has_all(source: VoiceSource, env: &[(String, String)]) -> bool {
+    needs(source).iter().all(|name| env.iter().any(|(given, _)| given == name))
+}
+
 /// The voice in use, where it may start with the bar: one whose switch was left on, or Gemini until its switch is clicked.
 fn starting(settings: &Settings, shell: &dyn Fn(&str) -> Option<String>, vault: &dyn KeyVault) -> Option<VoiceSource> {
     let source = in_use(settings, shell, vault);
-    let starts = settings.voice_on.unwrap_or(source == VoiceSource::Gemini) && source != VoiceSource::Dictation;
-    (starts && credentials(settings, shell, vault).len() == needs(source).len()).then_some(source)
+    let starts = settings.voice_on.unwrap_or(source == VoiceSource::Gemini) && !matches!(source, VoiceSource::Dictation | VoiceSource::GptLive);
+    (starts && has_all(source, &credentials(settings, shell, vault))).then_some(source)
 }
 
 /// The cloud voice that starts when the person opens the bar (`starting`), with its key and the speech models there.
@@ -80,9 +96,11 @@ pub fn credentials(
     if settings.private_mode || settings.model.is_demo() {
         return vec![];
     }
-    needs(in_use(settings, shell, vault))
+    let source = in_use(settings, shell, vault);
+    needs(source)
         .iter()
-        .filter_map(|name| keys::find_key(name, shell, vault).map(|value| ((*name).into(), value)))
+        .chain(takes(source))
+        .filter_map(|name| settings.variable(name, &|name| keys::find_key(name, shell, vault)).map(|value| ((*name).into(), value)))
         .collect()
 }
 
@@ -112,8 +130,8 @@ pub fn key(
     shell: &dyn Fn(&str) -> Option<String>,
     vault: &dyn KeyVault,
 ) -> VoiceKey {
-    let missing: Vec<&'static str> =
-        needs(source).iter().copied().filter(|name| keys::find_key(name, shell, vault).is_none()).collect();
+    let find = |name: &str| settings.variable(name, &|name| keys::find_key(name, shell, vault));
+    let missing: Vec<&'static str> = needs(source).iter().copied().filter(|name| find(name).is_none()).collect();
     let task_key = key_variable(&settings.model.provider);
     let given = in_use(settings, shell, vault) == source || needs(source).iter().all(|name| task_key == Some(name));
     let (state, variables) = match (missing.is_empty(), given) {
@@ -122,6 +140,34 @@ pub fn key(
         (true, false) => (KeyState::Found, needs(source).to_vec()),
     };
     VoiceKey { state, variables, demo: settings.model.is_demo() }
+}
+
+/// What a connection check prints.
+#[derive(Deserialize)]
+struct Checked {
+    problem: Option<String>,
+}
+
+/// Opens one session with this voice and closes it; the error says why none opened. Only a key that voice may use
+/// already is sent (`KeyState::Ready`), and none in Private mode or Demo.
+pub fn check_connection(
+    bridge_dir: &Path,
+    source: VoiceSource,
+    settings: &Settings,
+    shell: &dyn Fn(&str) -> Option<String>,
+    vault: &dyn KeyVault,
+) -> Result<(), String> {
+    let env = credentials(settings, shell, vault);
+    if in_use(settings, shell, vault) != source || !has_all(source, &env) {
+        return Err("Set this voice up first.".into());
+    }
+    let mut invocation = Invocation::voice_check(bridge_dir, source.id(), cfg!(windows));
+    invocation.env.extend(env);
+    let mut command = invocation.command();
+    hide_console(&mut command);
+    let output = login_env::output_within(command, CHECK_TIMEOUT).ok_or(NO_ANSWER)?;
+    let checked = output.lines().rev().find_map(|line| serde_json::from_str::<Checked>(line).ok()).ok_or(NO_ANSWER)?;
+    checked.problem.map_or(Ok(()), Err)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
