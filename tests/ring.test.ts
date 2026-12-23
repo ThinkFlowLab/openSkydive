@@ -30,6 +30,14 @@ describe("the ring around the screen", () => {
     expect(ringFor(state(started("guide")))).toBe("none");
   });
 
+  it.each([["guide", "act", "blue"], ["act", "guide", "none"]] as const)(
+    "follows the mode of another agent's task: in %s mode of the person, a task in %s is %s",
+    (mine, theirs, ring) => {
+      const submit = { type: "ui/submit", task: "t1", text: "Export", at: 0, fromAgent: true, agentsMode: theirs } as const;
+      expect(ringFor(state([{ type: "ui/open" }, { type: "ui/setMode", mode: mine }, submit]))).toBe(ring);
+    },
+  );
+
   it("stays blue while the agent thinks between steps", () => {
     expect(ringFor(state([...started(), step(false), { type: "thinking", task: "t1" }]))).toBe("blue");
   });
