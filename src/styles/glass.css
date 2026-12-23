@@ -307,6 +307,12 @@ body {
 .steps-more { display: block; margin: 2px 0 0 24px; }
 .steps li[data-dry="true"]::after { content: " · dry run"; color: var(--blue); font-size: 11px; }
 
+.star-prompt:not(:empty) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; color: var(--meta); font-size: 13px; }
+.star-prompt .actions { flex: 0 1 auto; flex-wrap: wrap; }
+.star-prompt .btn { font-size: 13px; color: var(--meta); border-color: transparent; background: transparent; }
+.star-prompt .btn:first-child { color: var(--text); }
+.star-prompt .btn:first-child::before { content: "☆ "; color: var(--amber); }
+.star-prompt .btn:hover { background: rgba(255, 255, 255, 0.14); }
 .ask, .result { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
 .question, .answer, .detail { flex: 1 1 100%; margin: 0; font-size: 15px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .question { color: var(--amber); }
