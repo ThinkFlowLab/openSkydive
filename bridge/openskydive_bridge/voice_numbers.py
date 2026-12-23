@@ -241,8 +241,8 @@ def find_hearing_conflict(*texts: str) -> Conflict | None:
     found = find_conflict(*map(in_digits, texts))
     if found is None:
         return None
-    read = [_TOKEN.findall(_in_figures(text)) for text in texts if text.strip()]
-    return None if all(words == read[0] for words in read) else found
+    read = {tuple(_TOKEN.findall(_in_figures(text))) for text in texts if text.strip()}
+    return found if len(read) > 1 else None
 
 
 def _of_next(scale: int, group: int, smallest: float) -> int | None:
@@ -271,11 +271,11 @@ def _spelled(match: re.Match) -> str:
             last = scale
         elif word in _UNITS:
             value = _UNITS[word]
-            fits = last >= 100 or (20 <= last < 100 and 0 < value < 10)
+            fits = last >= 100 or (last >= 20 and 0 < value < 10)
             if not fits:
                 said.append(total + group)
                 total, group, smallest = 0, 0, math.inf
-            group, last = group + value, value or 1
+            group, last = group + value, value
     return " ".join(str(n) for n in [*said, total + group])
 
 

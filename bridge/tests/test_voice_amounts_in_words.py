@@ -61,7 +61,8 @@ async def test_a_request_whose_amount_may_differ_is_asked_again(here, cloud):
 @pytest.mark.parametrize("words, digits", [
     ("two thousand three thousand", "2000 3000"), ("one hundred two hundred", "100 200"), ("twelve hundred", "1200"),
     ("two million three hundred thousand five", "2300005"), ("two thousand five hundred thousand", "2000 500000"),
-    ("a hundred", "100"), ("a thousand", "1000"), ("two thousand twenty twenty thousand", "2020 20000"),
+    ("one hundred hundred", "100 100"), ("twenty nine", "29"), ("twenty zero", "20 0"), ("twenty ten", "20 10"),
+    ("nineteen five", "19 5"), ("zero five", "0 5"), ("a hundred", "100"), ("a thousand", "1000"), ("two thousand twenty twenty thousand", "2020 20000"),
     ("five hundred twenty thousand", "520000"), ("two thousand three thousand and four hundred", "2000 3400")])
 def test_two_numbers_said_in_a_row_are_not_added_up(words, digits):
     assert to_compare(words) == digits
