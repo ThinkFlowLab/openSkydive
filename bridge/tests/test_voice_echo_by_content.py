@@ -145,6 +145,7 @@ async def test_the_app_s_own_words_said_well_after_it_spoke_are_the_user_s():
         await app.voice_on()
         await replied(app, "好的，正在打开计算器。")
         app.live._overlap.until = app.live._clock() - 2
+        app.live._last_end = (app.live._last_end[0], app.live._clock() - 3)
         await app.speak("打开计算器")
         await app.backend.says(ear("request", "打开计算器"), LiveEvent("turn_done"))
         assert [e.fields["text"] for e in app.of("voice_request")] == ["打开计算器"]

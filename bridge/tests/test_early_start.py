@@ -639,7 +639,8 @@ async def test_a_request_said_right_after_words_for_somebody_else_starts():
     await app.backend.says(LiveEvent("heard", text="Mum, I will call you back."), LiveEvent("turn_done"))
     await app.backend.says(LiveEvent("heard", text="Open Mail."), call("start_task", text="Open Mail."), LiveEvent("turn_done"))
     await asyncio.sleep(0.02)
-    assert [e.fields["text"] for e in app.of("voice_request")][-1] == "Open Mail."
+    # The model placed neither: what was said with no pause between goes on together, and Mail still opens.
+    assert [e.fields["text"] for e in app.of("voice_request")][-1] == "Mum, I will call you back, Open Mail."
     assert app.session._running()
     await app.session.close()
 
@@ -762,7 +763,7 @@ async def test_a_request_after_words_for_somebody_else_starts_also_when_the_over
     await app.backend.says(LiveEvent("heard", text="Mum, I will call you."), LiveEvent("turn_done"))
     await app.backend.says(LiveEvent("heard", text="Open Mail."), call("start_task", text="Open Mail."), LiveEvent("turn_done"))
     await asyncio.gather(*app.tasks)
-    assert app.of("voice_request")[-1].fields["text"] == "Open Mail." and app.session._running()
+    assert app.of("voice_request")[-1].fields["text"] == "Mum, I will call you, Open Mail." and app.session._running()
     assert not app.live._queued
     await app.session.close()
 

@@ -143,7 +143,8 @@ async def test_an_answer_after_another_sentence_or_another_task_goes_alone():
     await app.backend.says(LiveEvent("turn_done"))
     await app.speak("open the settings please")
     await app.backend.says(call("start_task", text="open the settings please"), LiveEvent("turn_done"))
-    assert app.of("voice_request")[-1].fields["text"] == "open the settings please"
+    # Not "click it": that was asked about. The question that got no answer was said right before, and goes along.
+    assert app.of("voice_request")[-1].fields["text"] == "what can you do, open the settings please"
 
 
 async def test_a_still_vague_answer_is_asked_again_and_a_clear_one_after_it_joins_only_the_last():

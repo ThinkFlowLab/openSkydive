@@ -177,6 +177,9 @@ SAY_AGAIN = "Didn't catch that request: say it again"  # a request or change wit
 # A sentence that may have begun before the microphone was open (``_Turn.cut_in``): it never runs without its start.
 START_MISSED_ZH = "没听到开头，请再说一遍"
 START_MISSED_EN = "The start of that was missed: say it again"
+# Nothing came of the words just before, and they are not known (``_Turn.first_half``): what follows them does not run.
+HALF_MISSED_ZH = "前半句没听到，请整句再说一遍"
+HALF_MISSED_EN = "The first part of that was missed: say all of it again"
 # A sentence begun this soon after the one whose request started the running task is its rest (a breath split it):
 # that task gets the whole sentence (v8.1 test, turns 2 and 3).
 JOIN_GAP_S = 1.5
@@ -248,6 +251,11 @@ def enough_to_start(words: str) -> bool:
     syllables = [ch for ch in _SYLLABLE.findall(text) if ch not in FILLER_CHARS]
     latin = [w for w in _WORD.findall(_SYLLABLE.sub(" ", text)) if w not in FILLERS]
     return len(syllables) + 2 * len(latin) >= EARLY_HAN_CHARS if syllables else len(latin) >= EARLY_WORDS
+
+
+# What a sentence is on its own, whatever was said just before: it holds, ends, drops, acknowledges or asks. Going on after
+# words that were lost has a rule of its own (``_block_continue``).
+STANDS_ALONE = (STOP, PAUSE, RESUME, vd.CANCEL_QUEUED, "ack", "question")
 
 
 def says_again(words: str, before: str) -> bool:
@@ -408,6 +416,8 @@ class _Turn:
     slow: bool = False  # the bar was told the line is slow
     overlapped: bool = False  # still check the final words if playback had to stop before recognition
     withheld: bool = False  # the local command model was loading or failed: nothing of this sentence leaves the computer
+    first_half: "_Turn | None" = None  # the sentence it began within ``JOIN_GAP_S`` of, until it is decided (``_make_whole``)
+    listened: bool = False  # this machine's recognizer heard all of it: with no words written, it found none
     cut_in: bool = False  # it may have begun before this microphone was open, or it is the rest of one that did
     repeats: str = ""  # the words of the cut sentence just before it: said again whole, they are no rest of it
     cut_since: float = 0.0  # when the first sentence of that kind began
@@ -630,6 +640,7 @@ class LiveVoice:
         self._began_words = ""  # the words of the task that began last (``held_at_start``)
         self._owed_pause: _Turn | None = None  # a sentence spoken over that delivered nothing (``_handled``)
         self._started_by: tuple[int, float, str, int] | None = None  # (turn, its end, the user's words, task epoch)
+        self._last_said: _Turn | None = None  # the last sentence that ended
         self._last_end: tuple[int, float] | None = None  # the last sentence's (n, end), for the next one to join
         self._last_cut: _Turn | None = None  # the last sentence whose start may be missing: its rest is no request
         self._ready_at = clock()  # when the app was told to open the microphone
@@ -1300,7 +1311,7 @@ class LiveVoice:
         turn.near_playback = self._overlap.until > 0 and turn.began < self._overlap.until + ECHO_TAIL_S
         last = self._last_end
         if last is not None and last[0] == turn.n - 1 and turn.began - last[1] <= JOIN_GAP_S:
-            turn.after = last
+            turn.after, turn.first_half = last, self._last_said
         self._cut_off(self._before)
         turn.cut_in = self._lacks_start(turn, cut_in)
         h = self._hands
@@ -1577,7 +1588,7 @@ class LiveVoice:
         self._last_speech = self._clock()
         turn = self._turn
         turn.ended = self._clock()
-        self._last_end = (turn.n, turn.ended)
+        self._last_end, self._last_said = (turn.n, turn.ended), turn
         self._mark("live_speech_end", turn=turn.n)
         if turn.withheld:
             self._tell_start_missed(turn)
@@ -1589,7 +1600,7 @@ class LiveVoice:
             turn.spotting = False
             said = await self._spot(turn, None)
             if said is not None:
-                turn.local_words = said
+                turn.local_words, turn.listened = said, True
                 turn.cut_in &= not says_again(said, turn.repeats)
                 if (turn.overlapped and turn.local and not self._answers_check(turn)
                         and possible_ack(said, turn.audio_s, final=True)):
@@ -2167,6 +2178,7 @@ class LiveVoice:
                 self._alert(SAY_AGAIN)
             await self._answer(event, f"ignored: {why}")
             return
+        self._make_whole(turn)
         await self._decide_check(turn, " ".join(turn.heard), "transcript")
         if turn.confirmed:  # the sentence was the yes to a number, whatever kind the ear made of it
             await self._answer(event, "already done")
@@ -2670,6 +2682,7 @@ class LiveVoice:
             self._waiting.cancel()
         # Transcripts that come in pieces (Gemini, GPT-Live): the words decide once the reply is over.
         await self._decide(turn, " ".join(turn.heard), source="transcript")
+        self._make_whole(turn)
         heard = " ".join(turn.heard).strip()
         kind = None if turn.intent is None else turn.intent.get("kind")
         if (not turn.done and heard and PAUSE not in turn.intents and not vd.hold(heard)
@@ -2730,6 +2743,53 @@ class LiveVoice:
                 self._request(words, heard, True)
         self._start_queue_head()  # one stuck behind a request that never began goes once that one is given up
         self._mark("live_turn_done", turn=turn.n, intents=turn.intents, **_lengths(turn))
+
+    def _make_whole(self, turn: "_Turn") -> None:
+        """A breath may split one sentence, and its second half may say the opposite without the first ("whatever you do, do
+        not" ... "delete the second note"). When nothing came of the words just before, both are decided as one, in the
+        user's words. When those words are not known, nothing runs."""
+        first, turn.first_half = turn.first_half, None
+        if first is None or not self._goes_with_words_before(turn) or not self._came_to_nothing(first):
+            return
+        words = " ".join(first.heard).strip() or first.local_words.strip()
+        if says_again(" ".join(turn.heard), words) or (turn.near_playback and not first.near_playback):
+            return  # said again whole, or the app spoke in between
+        if not (self._hands.running() and (turn.intent or {}).get("kind") == "request"):
+            self._settle_half(first)  # a request waits for the running task, which may have needed these words: it is held
+        if not words:
+            self._ask_for_all(turn)
+            return
+        turn.one_hearing = turn.one_hearing or first.one_hearing or not first.heard
+        turn.heard = [joined(words, " ".join(turn.heard))]
+        turn.local_words = joined(first.local_words, turn.local_words) if first.local_words else turn.local_words
+
+    def _settle_half(self, first: "_Turn") -> None:
+        first.handled = True  # its words go on with the sentence after it, or are asked for with it
+        if self._owed_pause is first:
+            self._owed_pause = None
+
+    @staticmethod
+    def _goes_with_words_before(turn: "_Turn") -> bool:
+        kind = (turn.intent or {}).get("kind")
+        said = bool(" ".join(turn.heard).strip()) and not turn.kept_here
+        return said and kind not in STANDS_ALONE and PAUSE not in turn.intents
+
+    def _came_to_nothing(self, turn: "_Turn") -> bool:
+        """Whether words were left over: the model could not place them, called them incomplete, made no call or never
+        answered. Not a request that it took as a whole and that was refused, a sound in which nobody found words, speech
+        too faint to count, or a sentence whose start this microphone missed (``cut_in``)."""
+        ear = turn.intent or {}
+        whole_request = ear.get("complete") is not False and ear.get("kind") not in (None, "chat", "unclear")
+        settled = (whole_request or turn.asked or turn.cut_in or turn.joined or turn.faint or turn.reply_bytes
+                   or PAUSE in turn.intents)
+        words = " ".join(turn.heard) + turn.local_words
+        left_over = ear.get("kind") in ("chat", "unclear") or not self._handled(turn)
+        return not settled and left_over and not self._echo(turn) and (bool(words.strip()) or not turn.listened)
+
+    def _ask_for_all(self, turn: "_Turn") -> None:
+        note = HALF_MISSED_ZH if _SYLLABLE.search(" ".join(turn.heard)) else HALF_MISSED_EN
+        turn.heard = []  # nothing is left that could run
+        self._alert(note)
 
     def _went_unanswered(self, turn: "_Turn") -> bool:
         """Whether nothing came of a sentence said while no task runs, and the user was not told why."""
