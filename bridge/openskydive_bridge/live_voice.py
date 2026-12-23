@@ -2142,9 +2142,7 @@ class LiveVoice:
             case "call":
                 await self._call(event)
             case "turn_done":
-                if not self._reported and event.reason != REPLACED:  # the server said nothing of what this reply cost: count the most it may be
-                    self._mark("live_usage_unreported")
-                    await self._billed(UNREPORTED_REPLY_USD)
+                await self._bill_unreported(event.reason)
                 self._reported = source.waits_for_more = False
                 if not self.on or not self._pending:
                     return  # no sentence is owed a reply: nothing of it ends a turn
@@ -2162,10 +2160,7 @@ class LiveVoice:
                     self._mark("live_reply_spoken_over", turn=answered.n, **_lengths(answered))
                     await self._drop_early(answered)
                     self._keep_spoken_over(answered)
-                    if event.reason == REPLACED and self._pending:
-                        self._pending[0].lost = [*answered.lost, self._words_of(answered)]
-                    else:
-                        self._ask_for_all(answered)
+                    self._end_lost(answered, event.reason)
             case "usage":
                 await self._usage(event)
             case "going_away" | "closed":
@@ -2202,11 +2197,11 @@ class LiveVoice:
         await self._answered_begun()
         turn = self._pending[0] if self.on and self._pending else None
         name = event.name
-        why = (DROPPED_NOT_SPOKEN if turn is None else "unknown call" if name not in INTENTS and name != INTENT
+        why = self._after_lost(turn, name) or (
+               DROPPED_NOT_SPOKEN if turn is None else "unknown call" if name not in (*INTENTS, INTENT)
                else OTHER_TASK if turn.task_epoch != self._task_epoch
                else SPOKEN_OVER if turn.playback_only
                else ONE_CALL if turn.called
-               else AFTER_LOST if turn.lost and name in (*TAKES_TEXT, RESUME, ANSWER)
                # Spoken over, a request or a change is still the user's words (a long one split by a breath, v8.1):
                # it is applied; a resume or an answer is not (the newer sentence may say otherwise).
                # An ack, a question, chat or unclear asks for nothing: its kind still counts (RFC v2).
@@ -2234,8 +2229,6 @@ class LiveVoice:
             turn.called = True
         name = self._to_early_task(turn, name, why)
         if why:
-            if why == AFTER_LOST:
-                turn.lost.append(self._words_of(turn))
             log.warning("Cloud voice dropped a %s call: %s", name if name in INTENTS else "tool", why)
             self._mark("live_intent_dropped", intent=name if name in INTENTS else "other", why=why)
             if why == OTHER_TASK and name in TAKES_TEXT and turn.heard:  # the user's words were lost: they are told
@@ -2851,6 +2844,25 @@ class LiveVoice:
         taken = (CHANGE_TAKEN_ZH if zh else CHANGE_TAKEN_EN) if STEER in turn.done else ""
         self._mark("live_kept_held", turn=turn.n)
         self._alert(taken + (WORD_PAUSED_ZH if zh else WORD_PAUSED_EN))
+
+    async def _bill_unreported(self, reason: str) -> None:
+        """The server did not say what a reply cost: the most it may be is counted. To a replaced sentence none was made."""
+        if not self._reported and reason != REPLACED:
+            self._mark("live_usage_unreported")
+            await self._billed(UNREPORTED_REPLY_USD)
+
+    def _end_lost(self, turn: "_Turn", reason: str) -> None:
+        if reason == REPLACED and self._pending:
+            self._pending[0].lost = [*turn.lost, self._words_of(turn)]
+        else:
+            self._ask_for_all(turn)
+
+    def _after_lost(self, turn: "_Turn | None", name: str) -> str:
+        """A request, a "continue" or an answer right after a lost sentence is refused, and lost with it."""
+        if turn is None or turn.called or not turn.lost or name not in (*TAKES_TEXT, RESUME, ANSWER):
+            return ""
+        turn.lost.append(self._words_of(turn))
+        return AFTER_LOST
 
     @staticmethod
     def _words_of(turn: "_Turn") -> str:

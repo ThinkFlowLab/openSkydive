@@ -12,7 +12,7 @@ from openskydive_bridge.live_voice import ALL_AGAIN_EN, ALL_AGAIN_ZH
 
 from .fake_gemini_live import Call, gemini, speech
 from .test_live_gemini import DONE, SPEECH, WORDS, backend, call, say
-from .test_live_voice import SLOW, App, Steerable, ear
+from .test_live_voice import SLOW, App, Steerable, _Answers, ear
 
 CUT = {"serverContent": {"interrupted": True}}
 
@@ -208,6 +208,29 @@ async def test_a_request_that_was_taken_is_not_told_as_lost_when_it_is_spoken_ov
     await app.backend.says(LiveEvent("turn_done"))
     assert [event.fields["text"] for event in app.of("voice_request")] == ["open the calculator"]
     assert app.of("voice_alert") == []
+    await app.session.close()
+
+
+async def test_a_reply_that_beats_the_word_that_speech_was_heard_is_the_sentences_own():
+    g, sink = backend()
+    await say(g, voiced=False)
+    await g.receive(WORDS("open the calculator"))
+    await g.receive(call("start_task", {"text": "open the calculator"}))
+    assert sink.kinds() == ["heard", "call"] and len(g.pending) == 1
+    await g.close()
+
+
+async def test_a_change_after_a_lost_one_is_no_new_task_when_the_task_ended_meanwhile():
+    app = App(answers := _Answers())
+    await app.voice_on()
+    await app.start()
+    await app.speak("use the blue one")
+    await app.speak("make it larger")
+    answers.finish.set()
+    await until(lambda: not app.session._running())
+    await app.backend.says(LiveEvent("turn_done", reason=REPLACED), LiveEvent("heard", text="make it larger"),
+                           ear("change", "make it larger"), LiveEvent("turn_done"))
+    assert app.of("voice_request") == []
     await app.session.close()
 
 
