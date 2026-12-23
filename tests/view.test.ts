@@ -361,13 +361,13 @@ describe("your move", () => {
       state([...working, { type: "paused", task: "t1", reason: "Paused", resumable: true }]),
     );
     const names = [...root.querySelectorAll("[data-part=pill] button")].map((b) => b.getAttribute("aria-label") ?? b.firstChild?.textContent);
-    expect(names).toEqual(["Expand", "Resume", "Stop"]);
+    expect(names).toEqual(["Resume", "Expand", "Pause", "Stop"]);
     expect(root.querySelector("[aria-label=Expand] kbd")?.textContent).toBe(keys.toggle);
     button("Expand").click();
     expect(intents).toEqual([{ type: "open" }]);
   });
 
-  it("offers only Stop while the agent waits for you to let go of the mouse, since Resume could not end that wait", () => {
+  it("offers no Resume while the agent waits for you to let go of the mouse, since it could not end that wait", () => {
     const waiting: OverlayInput = { type: "paused", task: "t1", reason: "Waiting until you stop using the mouse and keyboard", resumable: false };
     show(state([...working, waiting]));
     expect(text("[data-part=title]")).toBe("Waiting until you stop using the mouse and keyboard");

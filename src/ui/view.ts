@@ -1,3 +1,4 @@
+import { Aim } from "./aim";
 import { el, setAttr, setShown, setText } from "./dom";
 import { HistoryDrawer, type ReadHistory } from "./historyDrawer";
 import { icon, type IconName } from "./icons";
@@ -124,10 +125,16 @@ interface ButtonSpec {
   icon?: IconName;
   /** The shortcut drawn on the button as a key cap. */
   key?: keyof KeyLabels;
+  /** The question it answers: the same words under another question are another button. */
+  answers?: string;
+  /** Greyed out: it keeps its place and does nothing. */
+  off?: boolean;
 }
 
 const EXPAND: ButtonSpec = { label: "Expand", intent: { type: "open" }, icon: "expand", key: "toggle" };
 const PAUSE: ButtonSpec = { label: "Pause", intent: { type: "pause" }, key: "pause" };
+/** Pause while the task is paused already, often by the hand on its way to press it: Resume never takes its place. */
+const PAUSED: ButtonSpec = { ...PAUSE, off: true };
 const STOP: ButtonSpec = { label: "Stop", intent: { type: "stop" }, key: "stop" };
 const RESUME: ButtonSpec = { label: "Resume", intent: { type: "resume" }, primary: true, key: "pause" };
 const DISMISS: ButtonSpec = { label: "Dismiss", intent: { type: "dismiss" }, icon: "dismiss" };
@@ -182,27 +189,72 @@ function buttonFor(spec: ButtonSpec, emit: Emit, hint: string): HTMLButtonElemen
   const button = el("button", attrs, [spec.icon === undefined ? spec.label : icon(spec.icon)]);
   if (spec.icon !== undefined) button.classList.add("icon");
   setHint(button, hint);
+  button.disabled = spec.off === true;
   button.addEventListener("click", () => emit(spec.intent));
   return button;
 }
 
-/** A row of buttons that is redrawn only when the buttons or their keys change, never on a tick. */
-class ButtonRow {
-  readonly node: HTMLElement;
-  private shown = "";
+/** A button in the page: `spot` is what decides where it is, and `since` when it came there. */
+interface PlacedButton {
+  key: string;
+  node: HTMLButtonElement;
+  spot: string;
+  since: number;
+}
 
+/**
+ * A row of buttons. A button that stays keeps its element, so a press on it is not lost when others come or go, and
+ * one that comes where another was takes no pointer's click until it could have been aimed at (`Aim`).
+ */
+class ButtonRow {
+  readonly node = el("span", { class: "actions" });
+  private placed: PlacedButton[] = [];
+  /** When this row last had other buttons than now. */
+  private changedAt = -Infinity;
+
+  /** `fixed`: the end of the row that stays where it is as buttons come and go. */
   constructor(
     private readonly emit: Emit,
-    className: string,
-  ) {
-    this.node = el("span", { class: className });
-  }
+    private readonly aim: Aim,
+    private readonly fixed: "left" | "right",
+  ) {}
 
   update(specs: ButtonSpec[], labels: KeyLabels): void {
-    const key = JSON.stringify(specs.map((spec) => [spec, hintOf(spec, labels)]));
-    if (key === this.shown) return;
-    this.shown = key;
-    this.node.replaceChildren(...specs.map((spec) => buttonFor(spec, this.emit, hintOf(spec, labels))));
+    const before = this.placed;
+    const keys = specs.map((spec) => JSON.stringify([spec, hintOf(spec, labels)]));
+    if (keys.join() === before.map(({ key }) => key).join()) return;
+    if (before.length > 0) this.changedAt = this.aim.now();
+    const spots = this.spots(specs, labels);
+    const since = spots.map((spot) => before.find((button) => button.spot === spot)?.since ?? this.changedAt);
+    this.placed = specs.map((spec, i) => {
+      const key = keys[i] as string;
+      const kept = before.find((button) => button.key === key);
+      return Object.assign(kept === undefined ? this.draw(spec, key, hintOf(spec, labels)) : kept, { spot: spots[i], since: since[i] });
+    });
+    this.place(before);
+  }
+
+  /** Where each button is: it stays there while it and all between it and the fixed end stay the same. */
+  private spots(specs: ButtonSpec[], labels: KeyLabels): string[] {
+    const shown = specs.map((spec) => [spec.label, hintOf(spec, labels), spec.answers]);
+    return shown.map((_, i) => JSON.stringify(this.fixed === "right" ? shown.slice(i) : shown.slice(0, i + 1)));
+  }
+
+  private draw(spec: ButtonSpec, key: string, hint: string): PlacedButton {
+    const send: Emit = (intent) => {
+      if (this.aim.meantFor(button.since)) this.emit(intent);
+    };
+    const button: PlacedButton = { key, node: buttonFor(spec, send, hint), spot: "", since: this.changedAt };
+    return button;
+  }
+
+  /** Puts new buttons around those that stay, which never leave the page: a browser drops the press on one that does. */
+  private place(before: PlacedButton[]): void {
+    for (const button of before) if (!this.placed.includes(button)) button.node.remove();
+    this.placed.forEach(({ node }, i) => {
+      const at = this.node.children.item(i);
+      if (at !== node) this.node.insertBefore(node, at);
+    });
   }
 }
 
@@ -524,13 +576,14 @@ const guideButton = (state: OverlayState): ButtonSpec => ({
   primary: true,
 });
 
-const SKIP: ButtonSpec = { label: "Skip", intent: { type: "answer", allow: false }, key: "skip" };
-
 /** Allow is offered only when the question may be allowed now: a picture question waits for its picture. */
-const answerButtons = (state: OverlayState): ButtonSpec[] =>
-  canAllow(state)
-    ? [{ label: state.confirm?.allow ?? "Allow", intent: { type: "answer", allow: true }, primary: true, key: "allow" }, SKIP]
-    : [SKIP];
+function answerButtons(state: OverlayState): ButtonSpec[] {
+  const { confirm } = state;
+  if (confirm === null) return [];
+  const skip: ButtonSpec = { label: "Skip", intent: { type: "answer", allow: false }, key: "skip", answers: confirm.id };
+  if (!canAllow(state)) return [skip];
+  return [{ label: confirm.allow, intent: { type: "answer", allow: true }, primary: true, key: "allow", answers: confirm.id }, skip];
+}
 
 // ---- task model ----------------------------------------------------------------------------------
 
@@ -691,7 +744,7 @@ function phaseLine(state: OverlayState): PillLine {
     case "idle":
     case "prompt":
     case "thinking":
-      return { title: orWordsSaid(state, thinkingLine(state)), meta: "", tag: "", buttons: [EXPAND, STOP] };
+      return { title: orWordsSaid(state, thinkingLine(state)), meta: "", tag: "", buttons: [EXPAND, PAUSE, STOP] };
     case "working":
       return {
         title: orWordsSaid(state, state.step?.title ?? "Working"),
@@ -702,10 +755,10 @@ function phaseLine(state: OverlayState): PillLine {
     case "guiding":
       return { title: state.guide?.title ?? "", meta: guideMeta(state), tag: "", buttons: [guideButton(state), STOP] };
     case "paused":
-      return { title: pausedLine(state), meta: "", tag: "", buttons: state.resumable ? [EXPAND, RESUME, STOP] : [EXPAND, STOP] };
+      return { title: pausedLine(state), meta: "", tag: "", buttons: [...(state.resumable ? [RESUME] : []), EXPAND, PAUSED, STOP] };
     case "confirm":
       // A question with a picture is answered in the panel only: the pill can show neither it nor its allow.
-      if (asksWithPicture(state)) return { title: OPEN_TO_REVIEW, meta: "", tag: "", buttons: [EXPAND, SKIP] };
+      if (asksWithPicture(state)) return { title: OPEN_TO_REVIEW, meta: "", tag: "", buttons: [EXPAND, ...answerButtons(state)] };
       return { title: state.confirm?.question ?? "", meta: "", tag: "", buttons: answerButtons(state) };
     case "undone":
       return { title: state.message, meta: "Undone", tag: "", buttons: [EXPAND, STOP] };
@@ -750,12 +803,12 @@ class Pill {
   private readonly buttons: ButtonRow;
   private readonly cloud: HTMLElement;
 
-  constructor(emit: Emit) {
+  constructor(emit: Emit, aim: Aim) {
     this.cloud = cloudBadge();
     this.cloud.setAttribute("role", "status");
     this.dot = el("span", { class: "dot" });
     this.title = el("span", { class: "title", "data-part": "title" });
-    this.buttons = new ButtonRow(emit, "actions");
+    this.buttons = new ButtonRow(emit, aim, "right");
     const grip = el("span", { class: "grip", "aria-hidden": "true" });
     this.row = el("div", { class: "pill-row" }, [grip, this.cloud, this.dot, this.title, this.buttons.node]);
     this.tag = new Optional(this.row, el("span", { class: "tag", "data-part": "tag" }), () => this.title);
@@ -947,6 +1000,7 @@ class Panel {
     private readonly voice: VoiceInfo,
     readHistory: ReadHistory,
     private readonly seeing: Seeing,
+    aim: Aim,
   ) {
     this.dot = el("span", { class: "dot" });
     this.status = el("span", { class: "status", "data-part": "status" });
@@ -1019,7 +1073,7 @@ class Panel {
     this.elapsed = el("span", { class: "elapsed", "data-part": "elapsed" });
     this.sharing = el("span", { class: "tag", "data-part": "sharing" });
     this.model = el("span", { class: "tag model-tag", "data-part": "task-model" });
-    this.nowButtons = new ButtonRow(emit, "actions");
+    this.nowButtons = new ButtonRow(emit, aim, "right");
     this.steps = el("ol", { class: "steps", "data-part": "steps" });
     this.stepsMore = el("button", { type: "button", class: "turn-more steps-more", "data-part": "steps-more", "aria-expanded": "false" });
     this.stepsMore.addEventListener("click", () => {
@@ -1034,7 +1088,7 @@ class Panel {
     this.pictureMissing = el("p", { class: "picture-missing", "data-part": "picture-missing", role: "alert" }, [PICTURE_MISSING]);
     this.screenText = new AskBlock("screen-text", SCREEN_TEXT_LABEL, el("ul", { class: "screen-lines" }));
     this.target = new AskBlock("target", TARGET_LABEL, el("p", { class: "target-text" }));
-    this.askButtons = new ButtonRow(emit, "actions");
+    this.askButtons = new ButtonRow(emit, aim, "left");
     // "Show the rest" only scrolls: it sits in the hint's own line, above the answer buttons and at the opposite
     // end from where Allow appears, and the line goes when Allow comes, so pressing it again never lands on Allow.
     this.showRest = el("button", { type: "button", class: "btn show-rest", "data-part": "show-rest" }, [SHOW_REST]);
@@ -1054,7 +1108,7 @@ class Panel {
     this.askPreview = new Preview(this.ask, () => this.pictureMissing, (id, shown) => emit({ type: "picture", id, shown }));
     this.answer = el("p", { class: "answer", "data-part": "answer" });
     this.detail = el("p", { class: "detail", "data-part": "detail" });
-    this.resultButtons = new ButtonRow(emit, "actions");
+    this.resultButtons = new ButtonRow(emit, aim, "left");
     this.result = el("div", { class: "result" }, [this.answer, this.detail, this.resultButtons.node]);
     this.now = el("section", { class: "now", "data-part": "now" }, [
       el("div", { class: "now-head" }, [this.request, this.sharing, this.model, this.elapsed, this.nowButtons.node]),
@@ -1489,6 +1543,12 @@ export function createView(
   let pill: Pill | null = null;
   let panel: Panel | null = null;
   let focused = false;
+  const aim = new Aim(root, () => seeing.now());
+  const put = (node: HTMLElement): void => {
+    if (root.firstChild === node) return;
+    if (root.firstChild !== null) aim.swapped();
+    root.replaceChildren(node);
+  };
 
   return (state) => {
     if (root.dataset["phase"] !== state.phase) root.dataset["phase"] = state.phase;
@@ -1500,13 +1560,13 @@ export function createView(
       return;
     }
     if (state.phase === "prompt" || state.view === "panel") {
-      panel ??= new Panel(emit, info, readHistory, seeing);
-      if (root.firstChild !== panel.node) root.replaceChildren(panel.node);
+      panel ??= new Panel(emit, info, readHistory, seeing, aim);
+      put(panel.node);
       panel.update(state, keys());
       if (state.focused && !focused) panel.focus();
     } else {
-      pill ??= new Pill(emit);
-      if (root.firstChild !== pill.node) root.replaceChildren(pill.node);
+      pill ??= new Pill(emit, aim);
+      put(pill.node);
       pill.update(state, keys());
       panel?.dropPreview();
       if (state.sharing.kind !== "all") panel?.resetCloudPermissions();
