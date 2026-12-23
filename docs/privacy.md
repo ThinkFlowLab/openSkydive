@@ -402,7 +402,7 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
     boxes under **Voice**, above the cloud voice switch, shown when every app is shared (cleared in Private mode),
     each with a line saying what goes; they are read when cloud voice starts and cannot be
     changed while it is on. What you tick is kept for each provider in `settings.json` and used each time that
-    provider starts, until you untick it or choose Private mode. The GPT-Live-1.2 preview and Local ASR + Chat start unticked each time.
+    provider starts, until you untick it or choose Private mode. The GPT-Live-1.2 preview starts unticked each time.
   - *When:* the microphone stays on while Cloud voice is enabled, including during replies. Audio leaves
     the computer only for detected speech after local command checks. The
     connection stays open while Cloud voice is on (Gemini, Qwen, GPT Realtime and OpenRouter, above) and carries nothing between sentences.

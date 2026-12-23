@@ -29,7 +29,10 @@ export class FakeVoiceSetup implements VoiceSetupApi {
     const key = this.keys[source] as VoiceKey;
     return key.state === "found" && this.source === source ? { ...key, state: "ready" } : key;
   };
+  /** How often the person picked a voice. */
+  picks = 0;
   choose = async (source: VoiceSource): Promise<void> => {
+    this.picks++;
     if (this.refuse !== null) throw new Error(this.refuse);
     this.source = source;
   };

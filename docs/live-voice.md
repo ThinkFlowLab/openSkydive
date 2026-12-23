@@ -348,8 +348,8 @@ desktop agent still uses its own model and sharing settings.
   `OPENSKYDIVE_LIVE_CHAT_MODEL` (default `deepseek-flash`) and `OPENSKYDIVE_LIVE_CHAT_VISION=0` to disable frames
   (for a model that takes no pictures).
   Audio stays on this machine via the X-ASR model already required below; the transcript goes to
-  `/chat/completions`, with what [privacy.md](privacy.md) lists. It is picked under **Voice** and turned on by hand
-  each time: its switch and picture boxes are not kept. What the model writes is neither shown nor spoken, so a
+  `/chat/completions`, with what [privacy.md](privacy.md) lists. It is picked under **Voice**, and left on, it
+  starts with the bar. What the model writes is neither shown nor spoken, so a
   question gets no answer. Steps are approved by clicking, whatever the setting for voice approvals: its transcript
   and the local check come from the same recognizer, so one cannot catch the other's mistake. For the same reason a
   misheard "continue", or "yes" to a number read back, is not caught. A reply may take 20 s.

@@ -142,7 +142,7 @@ describe("Qwen's workspace", () => {
     await settle();
     expect(setup.saved).toEqual({ region: "cn-beijing", id: "llm-abc1" });
     expect(setup.stored).toEqual([["DASHSCOPE_API_KEY", "sk-test"]]);
-    expect(setup.source).toBe("qwen");
+    expect([setup.source, setup.picks]).toEqual(["qwen", 1]);
     expect(document.body.innerHTML).not.toContain("sk-test");
   });
 
@@ -182,8 +182,36 @@ describe("Qwen's workspace", () => {
     fill("Workspace ID", "llm-new");
     button("Save").click();
     await settle();
-    expect([setup.saved, setup.stored]).toEqual([{ region: "ap-southeast-1", id: "llm-new" }, []]);
+    expect([setup.saved, setup.stored, setup.picks]).toEqual([{ region: "ap-southeast-1", id: "llm-new" }, [], 0]);
   });
+});
+
+it("a first key is a pick, also where the key itself makes Gemini the voice", async () => {
+  await open();
+  setup.keys["gemini"] = { state: "missing", variables: ["GEMINI_API_KEY"], demo: false };
+  const { storeKey } = setup;
+  setup.storeKey = async (variable, key) => {
+    await storeKey(variable, key);
+    setup.source = "gemini";
+  };
+  await pick("gemini");
+  fill("Gemini key", "sk-first");
+  button("Save key").click();
+  await settle();
+  expect(setup.picks).toBe(1);
+});
+
+it("looks again at the setup when the page opens again, unless something is typed there", async () => {
+  await open();
+  await pick("qwen");
+  const before = setup.asked.length;
+  pane.open();
+  await settle();
+  expect(setup.asked.length).toBe(before + 1);
+  fill("Workspace ID", "llm-abc1");
+  pane.open();
+  await settle();
+  expect(setup.asked.length).toBe(before + 1);
 });
 
 it("a saved key can be replaced", async () => {
@@ -197,6 +225,7 @@ it("a saved key can be replaced", async () => {
   button("Save key").click();
   await settle();
   expect(setup.stored).toEqual([["GEMINI_API_KEY", "sk-new"]]);
+  expect(setup.picks).toBe(0); // no new pick: it ends no stop
 });
 
 describe("the connection test", () => {
