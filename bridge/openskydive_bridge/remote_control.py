@@ -145,7 +145,7 @@ class RemoteControl:
         view = self._driven_view()
         if view.finished:
             return StepResult(self._step_status(view, ENDED_AS.get(view.phase, "failed"), "", is_error=False))
-        link = await self._linked()
+        link = await self._called()
         answer = await self._step_answer(link, view, {"title": title, "code": code})
         if answer is not None:
             return self._answered(view, answer)
@@ -177,17 +177,17 @@ class RemoteControl:
     async def finish(self, summary: str) -> dict[str, Any]:
         """End the driven task with this summary, shown to the user, and return its outcome."""
         view = self._driven_view()
-        link = await self._linked()
+        link = await self._called()
         self._driven = None
         await link.send({"type": "finish", "task": view.id, "summary": summary})
         return await self._outcome(view)
 
     async def task_status(self) -> dict[str, Any]:
-        await self._linked()
+        await self._called()
         return self._status()
 
     async def stop(self) -> dict[str, Any]:
-        link = await self._linked()
+        link = await self._called()
         was_busy = self.state.busy
         await link.send({"type": "stop"})
         if was_busy:
@@ -196,7 +196,7 @@ class RemoteControl:
 
     async def set_mode(self, mode: str) -> dict[str, Any]:
         _checked_mode(mode)
-        link = await self._linked()
+        link = await self._called()
         await link.send({"type": "set_mode", "mode": mode})
         return {"mode": mode}
 
@@ -224,14 +224,15 @@ class RemoteControl:
         return self.state.current.as_dict() if self.state.current else dict(IDLE)
 
     async def _start(self, kind: str, text: str, mode: str, waits: bool = False) -> TaskView:
-        """Have the app start a task. An agent that is refused still does not wait for the task it gave up before."""
-        giving_up = self._giving_up is not None
+        """Have the app start a task. Until it does, the time of a task that the agent gave up before runs on."""
         try:
-            return await self._ask_to_start(kind, text, mode, waits)
-        except (Busy, Rejected, NoAnswer):
-            if giving_up:
-                self._give_up_later()
+            view = await self._ask_to_start(kind, text, mode, waits)
+        except (Busy, Rejected, NoAnswer, asyncio.CancelledError):
+            if self._giving_up is not None and self._giving_up.when() <= asyncio.get_running_loop().time():
+                self._give_up()  # the time was up while the app was asked
             raise
+        self._still_here()
+        return view
 
     async def _ask_to_start(self, kind: str, text: str, mode: str, waits: bool) -> TaskView:
         """Ask the app to start a task; it answers with the task's id or a rejection."""
@@ -264,25 +265,31 @@ class RemoteControl:
         except TimeoutError:
             pass
         except asyncio.CancelledError:
-            if self._waiting == 1:  # no other call of this agent waits
-                self._give_up_later()
+            if self._waiting == 1 and self._giving_up is None:  # no other call of this agent waits
+                self._giving_up = asyncio.get_running_loop().call_later(self._give_up_after, self._give_up)
             raise
         finally:
             self._waiting -= 1
 
-    def _give_up_later(self) -> None:
-        self._giving_up = asyncio.get_running_loop().call_later(self._give_up_after, self._give_up)
-
     def _give_up(self) -> None:
         """The agent cancelled its call and made no other since: the app ends the task it asked for."""
-        self._giving_up = None
-        if self.connected and not self._waiting:
+        if self._waiting:
+            return  # a start is asked for: ``_start`` looks again
+        self._still_here()  # said once
+        if self.connected:
             self._link.post({"type": "leave"})
 
-    async def _linked(self) -> AppLink:
+    def _still_here(self) -> None:
         if self._giving_up is not None:
-            self._giving_up.cancel()  # the agent is still there
+            self._giving_up.cancel()
             self._giving_up = None
+
+    async def _called(self) -> AppLink:
+        """The link, for a call that shows that the agent is still there for its task."""
+        self._still_here()
+        return await self._linked()
+
+    async def _linked(self) -> AppLink:
         async with self._connecting:
             if not self.connected:
                 if self._following is not None:

@@ -537,7 +537,7 @@ async def test_a_task_reaches_the_caller_with_no_key_and_no_users_folder_in_its_
         await until(lambda: app.busy)
         await app.step(1, f"Opening {SPACED_HOME}")
         await app.emit("confirm", id="c1", question=f"Upload {SPACED_HOME} with {KEY_SHAPED}?")
-        await until(lambda: remote.state.current.phase == "waiting_for_user")
+        await until(lambda: remote.state.current is not None and remote.state.current.phase == "waiting_for_user")
         status = await remote.task_status()
         assert status["waiting_for"] == "Upload ~/Documents/Q3 report.pdf with [redacted]?"
         await app.emit("paused", reason=f"You are using {KNOWN_KEY}", resumable=True)
@@ -649,15 +649,56 @@ async def test_a_task_is_not_given_up_when_the_agent_makes_another_call_in_time(
         await remote.close()
 
 
+async def ask(remote, asks):
+    await (remote.run_task("Another way") if asks == "run_task" else remote.begin("Another way", "act"))
+
+
 @pytest.mark.parametrize("asks", ["run_task", "begin"])
-async def test_a_task_is_given_up_though_the_agent_asks_for_another_which_is_refused(asks):
+async def test_starts_that_are_refused_do_not_move_the_time_a_task_is_given_up(asks):
     async with FakeApp() as app:
-        remote = await driving(app, give_up_after=SOON)
+        remote = await driving(app, give_up_after=5 * SOON)
         await cancelled(await looking(app, remote))
-        with pytest.raises(Busy):
-            await (remote.run_task("Another way") if asks == "run_task" else remote.begin("Another way", "act"))
+        began = asyncio.get_running_loop().time()
+        while not gave_up(app) and asyncio.get_running_loop().time() < began + 20 * SOON:
+            with pytest.raises(Busy):
+                await ask(remote, asks)
+            await asyncio.sleep(SOON / 2)
+        assert 4.5 * SOON < asyncio.get_running_loop().time() - began < 9 * SOON
+        await asyncio.sleep(6 * SOON)
+        assert len(gave_up(app)) == 1
+        await remote.close()
+
+
+@pytest.mark.parametrize("ends", ["refused", "no answer", "cancelled"])
+async def test_a_time_that_is_up_while_a_start_is_asked_for_counts_once_that_one_fails(ends):
+    async with FakeApp() as app:
+        remote = await driving(app, give_up_after=SOON, accept_timeout=5 * SOON)
+        await cancelled(await looking(app, remote))
+        app.answers = False
+        asking = asyncio.create_task(remote.begin("Another way", "act"))
+        await asyncio.sleep(3 * SOON)
         assert not gave_up(app)
-        await until(lambda: gave_up(app))
+        if ends == "cancelled":
+            await cancelled(asking)
+        else:
+            if ends == "refused":
+                await app.raw('{"type":"rejected","reason":"busy"}')
+            with pytest.raises(Busy if ends == "refused" else NoAnswer):
+                await asking
+        await until(lambda: gave_up(app), timeout=0.05)
+        await asyncio.sleep(2 * SOON)
+        assert len(gave_up(app)) == 1
+        await remote.close()
+
+
+async def test_a_start_that_is_accepted_ends_the_time_of_the_task_before():
+    async with FakeApp() as app:
+        remote = await driving(app, give_up_after=2 * SOON)
+        await cancelled(await looking(app, remote))
+        await app.done("Ended")
+        await remote.begin("Another way", "act")
+        await asyncio.sleep(4 * SOON)
+        assert not gave_up(app)
         await remote.close()
 
 
@@ -670,18 +711,6 @@ async def test_a_refused_start_gives_up_nothing_that_the_agent_did_not_give_up()
             await remote.begin("Another", "act")
         await asyncio.sleep(3 * SOON)
         assert not gave_up(app)
-        await remote.close()
-
-
-async def test_a_call_that_waits_when_the_time_is_up_keeps_the_task():
-    async with FakeApp() as app:
-        remote = await driving(app, give_up_after=SOON)
-        waiting = await looking(app, remote)
-        remote._give_up_later()
-        await asyncio.sleep(3 * SOON)
-        assert not gave_up(app)
-        await cancelled(waiting)
-        await until(lambda: gave_up(app))
         await remote.close()
 
 
