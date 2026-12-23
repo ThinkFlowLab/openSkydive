@@ -1,4 +1,4 @@
-import { historyMeta, historyWhen } from "../core/format";
+import { historyMeta, historyWhen, inSentenceCase } from "../core/format";
 import type { HistoryItem } from "../settings/api";
 import { el, setAttr, setShown } from "./dom";
 import { MODES } from "./modes";
@@ -61,14 +61,15 @@ export class HistoryDrawer {
   }
 
   private row(item: HistoryItem): Row {
+    const request = inSentenceCase(item.request);
     const head = el("button", { type: "button", class: "past-head", "aria-expanded": "false" }, [
       el("span", { class: "past-dot", "aria-hidden": "true" }),
-      el("span", { class: "past-request" }, [item.request]),
+      el("span", { class: "past-request" }, [request]),
       el("span", { class: "past-when" }, [historyWhen(item.atMs, Date.now())]),
     ]);
     const reuse = el("button", { type: "button", class: "btn past-reuse" }, ["Edit and run again"]);
     reuse.disabled = this.busy;
-    reuse.addEventListener("click", () => this.onReuse(item.request));
+    reuse.addEventListener("click", () => this.onReuse(request));
     const known = MODES.find((info) => info.mode === item.mode);
     const mode = known === undefined ? item.mode : known.label;
     const body = el("div", { class: "past-body" }, [

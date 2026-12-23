@@ -123,7 +123,8 @@ Every change to cloud voice is checked against this rule.
   with your words quoted, and only from a pause voice made. With Approve confirmations by voice on, "批准粘贴", "同意粘贴",
   "嗯，可以" answer the card yes and "跳过" no: the ear's answer, quoting your whole sentence, which is not a question. A
   part of it is no answer ("可以" quoted out of "不可以"), nor is a question ("可以吗？"), for the card that was open
-  when you began. This machine's words alone do neither.
+  when you began. This machine's words alone do neither. When no cloud transcript comes, going on (never an answer) needs
+  this machine to have heard the same whole sentence that the ear quotes.
 - **What you say while a task runs:** a change goes to the task; a new request is queued: the panel shows it
   ("Next: …"), and it starts by itself, as a typed task in your words, when the current task ends with its answer.
   The ear's cancel_queued ("那个不要了", "算了", "never mind") and the cancel button beside it drop it; a failure drops it

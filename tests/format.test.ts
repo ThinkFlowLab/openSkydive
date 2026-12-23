@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { elapsed, historyMeta, historyWhen, stepMeta } from "../src/core/format";
+import { elapsed, historyMeta, historyWhen, inSentenceCase, stepMeta } from "../src/core/format";
 
 new Date(0).toLocaleString(); // The first call loads the locale's data: on a slow Windows runner that is longer than a test may take.
 
@@ -16,6 +16,23 @@ describe("elapsed", () => {
 
   it("treats a negative duration as zero", () => {
     expect(elapsed(-5)).toBe("0:00");
+  });
+});
+
+describe("inSentenceCase", () => {
+  it.each([
+    ["PLEASE OPEN THE CALCULATOR", "Please open the calculator"],
+    ["OPEN CHROME AND I'LL READ WHAT I WROTE", "Open chrome and I'll read what I wrote"],
+    ["昨天是 MONDAY TODAY IS 礼拜二", "昨天是 monday today is 礼拜二"],
+    ["ÖFFNE DEN RECHNER", "Öffne den rechner"],
+    ["GO TO MY\n\nChanged while it ran: OPEN THE BBC PAGE\n\nChanged while it ran: Then open BBC.",
+      "Go to my\n\nChanged while it ran: Open the bbc page\n\nChanged while it ran: Then open BBC."],
+  ])("writes the recognizer's capitals as a sentence: %s", (heard, shown) => {
+    expect(inSentenceCase(heard)).toBe(shown);
+  });
+
+  it.each(["Then open BBC NEWS.", "BBC", "继续", "2 + 3", ""])("leaves other words as they are: %j", (words) => {
+    expect(inSentenceCase(words)).toBe(words);
   });
 });
 

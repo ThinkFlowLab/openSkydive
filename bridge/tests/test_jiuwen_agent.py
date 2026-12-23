@@ -7,7 +7,10 @@ import pytest
 
 from openskydive_bridge import __main__ as bridge_main
 from openskydive_bridge.jiuwen_agent import STEERED_NOTE, JiuwenAgent, area_possible, chosen, driver_env, with_driver_env
+from openskydive_bridge.protocol import Command
 from openskydive_bridge.real_agent import RealAgent, screen
+from openskydive_bridge.scope import EveryApp
+from openskydive_bridge.session import Session
 
 from .jiuwen_stand_ins import Connection, ScriptedModel, text_reply, tool_reply
 from .driver_delivery import Delivery
@@ -265,7 +268,7 @@ async def test_a_run_after_a_stop_still_works(needs_computer_use):
 # ---- no model call while the run is held ---------------------------------------------------------
 
 from openskydive_bridge.arbiter import (  # noqa: E402
-    Arbiter, pause_button, resume_button, stop, voice_soft_hold,
+    Arbiter, pause_button, resume_button, stop, user_input, voice_soft_hold,
 )
 
 
@@ -635,6 +638,22 @@ async def test_a_stopped_run_says_so_in_its_log(needs_computer_use, tmp_path):
     log = _run_lines(tmp_path)
     assert log[-1] == {"event": "run_ended", "t_ms": log[-1]["t_ms"], "result": "stopped"}
     assert "model_call_started" in [line["event"] for line in log]
+
+
+async def test_the_run_log_says_what_paused_the_task_and_what_let_it_go_on(needs_computer_use, tmp_path):
+    model, connection = _held_during_a_call("Typed it.")
+    session = Session(_logged_agent(model, connection, tmp_path), lambda event: None, confirm=False, scope=EveryApp())
+    try:
+        await session.handle(Command("start", {"task": "t1", "text": "Type it", "mode": "act"}))
+        await _until(lambda: connection.calls)
+        session._arbiter.signal(user_input("Paused: you used the mouse or keyboard"))
+        await session.handle(Command("resume", {"task": "t1"}))
+        await asyncio.wait_for(session._worker, 5)
+    finally:
+        await session.close()
+        model.close()
+    holds = [(line["event"], line["by"]) for line in _run_lines(tmp_path) if "by" in line]
+    assert holds == [("paused", "user_input"), ("resumed", "resume_button")]
 
 
 async def test_a_new_instruction_mid_plan_stops_it_and_is_read_at_the_next_model_call(needs_computer_use):

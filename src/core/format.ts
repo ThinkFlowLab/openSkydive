@@ -4,6 +4,24 @@ export function elapsed(ms: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
+/** Words from the recognizer on this computer, which writes Latin letters in capitals only, as a sentence. */
+export function heardWords(words: string): string {
+  if (/\p{Ll}/u.test(words)) return words;
+  return words.toLowerCase().replace(/^\P{L}*\p{L}/u, (start) => start.toUpperCase()).replace(/\bi\b/g, "I");
+}
+
+const CHANGED = "Changed while it ran: "; // as adoptedRequest writes it
+
+// ponytail: a request typed in capitals is shown as a sentence too; mark spoken requests in the state if that matters.
+/** A request as it is shown, its parts apart. One word alone may be a name ("BBC") and stays. */
+export function inSentenceCase(request: string): string {
+  const part = (words: string): string => (/\p{Lu}\S*\s.*\p{Lu}/u.test(words) ? heardWords(words) : words);
+  return request
+    .split("\n")
+    .map((line) => (line.startsWith(CHANGED) ? CHANGED + part(line.slice(CHANGED.length)) : part(line)))
+    .join("\n");
+}
+
 /** The quiet detail beside the step title. */
 export function stepMeta(step: number, ms: number): string {
   return `step ${step} · ${elapsed(ms)}`;

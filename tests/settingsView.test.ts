@@ -1174,6 +1174,12 @@ describe("history", () => {
     expect(text()).toContain("No tasks yet");
   });
 
+  it("shows a spoken request as a sentence", async () => {
+    api.entries = [{ atMs: 1, request: "GO TO MY CALENDAR", mode: "act", outcome: "done", summary: "Done", steps: 1 }];
+    await open("history");
+    expect(root.querySelector("[data-part=history] .request")?.textContent).toBe("Go to my calendar");
+  });
+
   it("lists what was asked and how it ended", async () => {
     api.entries = [
       { atMs: 1, request: "Export this report", mode: "act", outcome: "done", summary: "Saved it", steps: 4 },

@@ -12,6 +12,10 @@ from openskydive_bridge.arbiter import (
     resume_button,
     stop,
     user_input,
+    voice_pause,
+    voice_resume,
+    voice_resume_after_hands,
+    voice_soft_hold,
 )
 
 
@@ -168,3 +172,47 @@ async def test_resume_from_a_soft_hold_lets_the_run_go_and_leaves_held_clear():
     arbiter.begin(lambda *a, **k: None)
     assert arbiter.signal(voice_soft_hold()) and arbiter.signal(resume_button())
     assert arbiter.free and not arbiter._held.is_set()
+
+
+# ---- who paused the run, and who let it go on ----------------------------------------------------
+
+def recorded():
+    arbiter, changes = Arbiter(), []
+    arbiter.begin(lambda kind, **fields: None, on_change=lambda event, by: changes.append((event, by)))
+    return arbiter, changes
+
+
+@pytest.mark.parametrize("pause, resume, by", [
+    (pause_button("Paused"), resume_button(), ("pause_button", "resume_button")),
+    (user_input("moved"), resume_button(), ("user_input", "resume_button")),
+    (user_input("moved"), voice_resume_after_hands(), ("user_input", "voice_after_hands")),
+    (voice_pause(), voice_resume(), ("voice", "voice")),
+])
+def test_each_pause_and_resume_is_reported_with_its_source(pause, resume, by):
+    arbiter, changes = recorded()
+    arbiter.signal(pause)
+    arbiter.signal(resume)
+    assert changes == [("paused", by[0]), ("resumed", by[1])]
+
+
+def test_a_mouse_move_that_takes_over_the_speaking_hold_is_reported():
+    arbiter, changes = recorded()
+    arbiter.signal(voice_soft_hold())
+    arbiter.signal(user_input("moved"))
+    assert changes == [("paused", "voice_soft"), ("paused", "user_input")]
+
+
+def test_the_end_of_the_speaking_hold_is_reported():
+    arbiter, changes = recorded()
+    arbiter.signal(voice_soft_hold())
+    arbiter.let_go_of_speaking()
+    assert changes == [("paused", "voice_soft"), ("resumed", "voice_soft")]
+
+
+def test_a_signal_that_changes_nothing_is_not_reported():
+    arbiter, changes = recorded()
+    arbiter.signal(resume_button())
+    arbiter.signal(user_input("moved"))
+    arbiter.signal(pause_button("Paused"))
+    arbiter.signal(voice_resume())
+    assert changes == [("paused", "user_input")]

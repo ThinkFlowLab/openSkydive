@@ -1,7 +1,7 @@
 import { el, setAttr, setShown, setText } from "./dom";
 import { HistoryDrawer, type ReadHistory } from "./historyDrawer";
 import { icon, type IconName } from "./icons";
-import { elapsed, stepMeta } from "../core/format";
+import { elapsed, heardWords, inSentenceCase, stepMeta } from "../core/format";
 import {
   asksWithPicture,
   awaitsInvite,
@@ -615,7 +615,7 @@ const WORDS_SHOWN = 32; // the newest characters of a sentence being said: what 
 const newestWords = (text: string): string => (text.length > WORDS_SHOWN ? `…${text.slice(-WORDS_SHOWN).trimStart()}` : text);
 
 /** The sentence being said so far; "" when none is, or no word was heard yet. */
-const wordsSaid = ({ liveVoice: { activity } }: OverlayState): string => (activity?.state === "hearing" ? activity.text : "");
+const wordsSaid = ({ liveVoice: { activity } }: OverlayState): string => (activity?.state === "hearing" ? heardWords(activity.text) : "");
 
 /** A line about the work gives way to the words being said: a task may start on a sentence's first words. */
 const orWordsSaid = (state: OverlayState, title: string): string =>
@@ -825,7 +825,7 @@ export function stepLines(state: OverlayState): StepLine[] {
   const lines: StepLine[] = [];
   const read = state.instructions.filter((given) => given.after !== null);
   const instructionsAfter = (count: number): void => {
-    for (const given of read) if (given.after === count) lines.push({ title: `New instruction: ${given.text}`, dry: false, step: null });
+    for (const given of read) if (given.after === count) lines.push({ title: `New instruction: ${inSentenceCase(given.text)}`, dry: false, step: null });
   };
   instructionsAfter(0);
   state.steps.forEach((step, i) => {
@@ -841,7 +841,7 @@ function cloudPlaceholder({ liveVoice, voiceSound }: OverlayState): string {
     return liveVoice.opening === "gpt-live" ? "Wait for GPT-Live to connect or type" : "Wait for the microphone or type";
   if (liveVoice.provider === "gpt-live")
     return liveVoice.connected ? "Talk to GPT-Live. Type to control the desktop." : "Wait for GPT-Live to connect";
-  if (liveVoice.activity?.state === "hearing" && liveVoice.activity.text !== "") return liveVoice.activity.text;
+  if (liveVoice.activity?.state === "hearing" && liveVoice.activity.text !== "") return heardWords(liveVoice.activity.text);
   return voiceSound ? "Speak or type. Speak over a reply to interrupt." : "Speak or type. Replies are muted.";
 }
 
@@ -1144,7 +1144,7 @@ class Panel {
     setShown(this.cloudOff, voiceActive(state));
     setShown(this.cloudStatus, line !== "");
     const next = state.liveVoice.on ? state.voiceNext : null;
-    setText(this.cloudNextText, next === null ? "" : `Next: ${next.text}${next.count > 1 ? ` (+${next.count - 1})` : ""}`);
+    setText(this.cloudNextText, next === null ? "" : `Next: ${inSentenceCase(next.text)}${next.count > 1 ? ` (+${next.count - 1})` : ""}`);
     setShown(this.cloudNext, next !== null);
   }
 
@@ -1210,7 +1210,7 @@ class Panel {
           });
           this.more[i] = more;
           return el("li", {}, [
-            el("span", { class: "turn-request", "data-part": "turn-request" }, [turn.request]),
+            el("span", { class: "turn-request", "data-part": "turn-request" }, [inSentenceCase(turn.request)]),
             el("span", { class: "turn-summary" }, [turn.summary]),
           ]);
         }),
@@ -1263,7 +1263,7 @@ class Panel {
     setShown(this.now, shown);
     if (!shown) return;
     const running = isRunning(state.phase);
-    setText(this.request, state.request);
+    setText(this.request, inSentenceCase(state.request));
     setText(this.elapsed, elapsed(state.elapsedMs));
     const sharing = sharingLabel(state);
     setText(this.sharing, sharing);

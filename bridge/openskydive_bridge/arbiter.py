@@ -88,6 +88,11 @@ def voice_resume() -> Signal:
     return Signal(VOICE, Action.RESUME, BUTTON_PRIORITY)
 
 
+def voice_resume_after_hands() -> Signal:
+    # Spoken words undoing your hands' pause: as strong as the button (the user's decision, 2026-12-21).
+    return Signal("voice_after_hands", Action.RESUME, USER_INPUT_PRIORITY)
+
+
 def stop() -> Signal:
     return Signal("stop", Action.STOP, STOP_PRIORITY)
 
@@ -107,6 +112,7 @@ class Arbiter:
         self._say: Callable[..., None] = lambda kind, **fields: None
         self._on_resume: Callable[[], None] = lambda: None
         self._steer: Callable[[str], bool] | None = None
+        self._on_change: Callable[[str, str], None] = lambda event, by: None
         self.epoch = 0  # counts the times the run was held: work begun before a hold can tell it was
 
     def begin(
@@ -114,9 +120,11 @@ class Arbiter:
         say: Callable[..., None],
         on_resume: Callable[[], None] = lambda: None,
         steer: Callable[[str], bool] | None = None,
+        on_change: Callable[[str, str], None] = lambda event, by: None,
     ) -> None:
-        """A new run: unpaused, its events said through ``say``; ``steer`` hands the agent a new instruction."""
-        self._say, self._on_resume, self._steer = say, on_resume, steer
+        """A new run: unpaused, its events said through ``say``; ``steer`` hands the agent a new instruction;
+        ``on_change`` gets each "paused" and "resumed" with the source that did it."""
+        self._say, self._on_resume, self._steer, self._on_change = say, on_resume, steer, on_change
         self._hold, self._stopped = None, False
         self._free.set()
         self._held.clear()
@@ -162,14 +170,14 @@ class Arbiter:
                     self._hold = signal
                     self._held.set()  # a soft hold becoming a full pause: the call under way is cut now
                     self.epoch += 1
-                    self._say("paused", reason=signal.reason, resumable=True)
+                    self._pausing(signal)
                     return True
                 self._hold = signal
                 self._free.clear()
                 if signal.source != VOICE_SOFT:  # soft: no next step, but the call under way goes on (see above)
                     self._held.set()
                     self.epoch += 1
-                self._say("paused", reason=signal.reason, resumable=True)
+                self._pausing(signal)
                 return True
             case Action.STEER:
                 if not running or self._stopped or self._steer is None:
@@ -180,7 +188,7 @@ class Arbiter:
                     return False
                 if signal.source == VOICE and self._hold.source not in VOICE_HOLDS:
                     return False
-                self._say("resumed")
+                self._resuming(signal.source)
                 if signal.source != VOICE:  # a spoken resume gives no grace: input around it is still yours
                     self._on_resume()
                 self._hold = None
@@ -189,12 +197,20 @@ class Arbiter:
                 return True
         return False
 
+    def _pausing(self, signal: Signal) -> None:
+        self._on_change("paused", signal.source)
+        self._say("paused", reason=signal.reason, resumable=True)
+
+    def _resuming(self, by: str) -> None:
+        self._on_change("resumed", by)
+        self._say("resumed")
+
     def let_go_of_speaking(self) -> bool:
         """End the hold kept while the user spoke, and only that one. Not a resume: nothing hands the desk back as
         if Resume had been pressed (no grace for input around it)."""
         if self._stopped or self._hold is None or self._hold.source != VOICE_SOFT:
             return False
-        self._say("resumed")
+        self._resuming(VOICE_SOFT)
         self._hold = None
         self._free.set()
         self._held.clear()

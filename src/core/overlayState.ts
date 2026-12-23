@@ -1,5 +1,6 @@
 import { isPreviewDataUrl, isScreenText, isTarget, type AgentEvent, type OverlayMode, type SteerState, type VoiceProvider, type VoiceState } from "./protocol";
 import type { Settings } from "../settings/api";
+import { heardWords, inSentenceCase } from "./format";
 
 export type Phase =
   | "idle"
@@ -837,9 +838,9 @@ function reduceLiveVoice(state: OverlayState, event: Extract<AgentEvent, { type:
 
 /** What was heard and done, as the bar shows it: the user's words, then what voice did with them. */
 function intentNote(event: Extract<AgentEvent, { type: "voice_intent" }>): string {
-  const heard = event.heard === "" ? "" : `Heard "${event.heard}": `;
+  const heard = event.heard === "" ? "" : `Heard "${heardWords(event.heard)}": `;
   if (event.intent === "cancel_next") return `${heard}next request cancelled`;
   const what =
-    event.intent === "answer" && event.done ? event.note || event.intent : event.text === "" ? event.intent : `${event.intent} "${event.text}"`;
+    event.intent === "answer" && event.done ? event.note || event.intent : event.text === "" ? event.intent : `${event.intent} "${inSentenceCase(event.text)}"`;
   return `${heard}${what}${event.done ? "" : ` (not done: ${event.note})`}`;
 }

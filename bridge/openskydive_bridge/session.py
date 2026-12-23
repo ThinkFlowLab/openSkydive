@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from .agent_port import AgentPort
 from .arbiter import (VOICE, VOICE_HOLDS, VOICE_SOFT, Arbiter, new_instruction, pause_button, resume_button, stop, user_input, voice_pause,
-                      voice_resume, voice_soft_hold)
+                      voice_resume, voice_resume_after_hands, voice_soft_hold)
 from .app_notes import with_app_notes
 from .authorizer import YOU_MOVED, Authorizer
 from .confirmation import Confirmations
@@ -521,7 +521,7 @@ class Session:
             if self._arbiter.holder == "user_input":
                 # Your hands' pause, gone on by your spoken words (the user's decision, 2026-12-21): as strong as
                 # Resume, with the touch that paused it forgiven and no grace after it (``resumed_by_voice``).
-                changed = self._arbiter.signal(resume_button(), running=self._running())
+                changed = self._arbiter.signal(voice_resume_after_hands(), running=self._running())
                 if changed and self._hands_off is not None:
                     self._hands_off.resumed_by_voice()
             else:
@@ -738,7 +738,8 @@ class Session:
         self._driver = agent if isinstance(agent, Driver) else None
         run = Run(task, self._emit, self._keys_timeout, screen=self._screen, hands_timeout=self._hands_timeout)
         self._task_hands_off = self._hands_off
-        self._arbiter.begin(run.say, on_resume=self._resumed, steer=getattr(agent, "steer", None))
+        self._arbiter.begin(run.say, on_resume=self._resumed, steer=getattr(agent, "steer", None),
+                            on_change=getattr(agent, "hold_changed", lambda event, by: None))
         authorize = Authorizer(
             run,
             Gate(self._mode, self._scope, self._confirm, self._confirm_all),

@@ -2493,7 +2493,7 @@ class LiveVoice:
         self._drop_questions_before(turn)
         if turn.task_epoch != self._task_epoch:  # said during a task that has ended: it holds nothing now
             self._hands.release_soft_hold()
-        elif not turn.held and self._hands.paused() and not turn.intents and not turn.asked and not self._handled(turn):
+        elif self._lost_while_paused(turn):
             # Speech during an existing voice pause has no soft hold of its own.
             self._undelivered(turn, turn)
         elif turn.held and not ({PAUSE, STOP} & set(turn.intents)):
@@ -2529,6 +2529,13 @@ class LiveVoice:
                 self._request(words, heard, True)
         self._start_queue_head()  # one stuck behind a request that never began goes once that one is given up
         self._mark("live_turn_done", turn=turn.n, intents=turn.intents, **_lengths(turn))
+
+    def _lost_while_paused(self, turn: "_Turn") -> bool:
+        """Whether words said during a voice pause reached nobody: no call was made for them, or their request or
+        change was not taken. A refused "continue" is no such loss: it may simply be said again."""
+        if turn.held or turn.asked or not self._hands.paused() or self._handled(turn):
+            return False
+        return not turn.intents or any(i in TAKES_TEXT and i not in turn.done for i in turn.intents)
 
     def _undelivered(self, said: "_Turn", ended: "_Turn") -> None:
         """The task was paused because ``said`` delivered nothing: the panel and the bar say so, with its words. A task

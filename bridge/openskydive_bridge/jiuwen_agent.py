@@ -162,6 +162,9 @@ class JiuwenAgent(RealAgent):
                 revoke()
         return taken
 
+    def hold_changed(self, event: str, by: str) -> None:
+        self._run_log.mark(event, by=by)
+
     def steered(self) -> bool:
         return self._steering.halting()
 
