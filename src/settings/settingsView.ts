@@ -7,6 +7,7 @@ import type { View } from "../core/overlayState";
 import type { Appearance, HistoryItem, Language, Settings, SettingsApi, UpdateStatus } from "./api";
 import { createModelPicker, whileLocked } from "./modelPicker";
 import { notesPane } from "./notesPane";
+import { OpenPages } from "./openPages";
 import { StoredSettings, type Change, type Draw } from "./storedSettings";
 import { configuredName, createTaskModes, type TaskModes } from "./taskModes";
 
@@ -403,7 +404,8 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     return row;
   };
 
-  const panes: Record<Pane, (into: HTMLElement) => Promise<void>> = {
+  /** Each draws its page, and may return what to look at again when the page is shown again with typed text. */
+  const panes: Record<Pane, (into: HTMLElement) => Promise<void | (() => void)>> = {
     async models(into) {
       const demoOn = el("p", { class: "ok" }, ["Demo is on. Save a model to turn it off."]);
       const demo = el("button", { type: "button", class: "btn" }, ["Use Demo"]);
@@ -421,7 +423,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         demo.disabled = isDemoModel(model);
       });
       const saved = el("p", { class: "ok", role: "status" });
-      const picker = createModelPicker(
+      const { form: picker, checkKey } = createModelPicker(
         {
           keyStatus: (provider) => api.keyStatus(provider),
           storeKey: async (variable, key) => {
@@ -445,7 +447,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       );
       picker.addEventListener("input", () => (saved.textContent = ""));
       demo.addEventListener("click", async () => {
-        if (await whileLocked(demo, () => save(() => ({ model: DEMO_MODEL }), picker))) await show("models");
+        if (await whileLocked(demo, () => save(() => ({ model: DEMO_MODEL }), picker))) await render();
       });
       into.append(
         modes.node,
@@ -457,7 +459,15 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           "Demo plays a scripted task so you can see openSkydive work with no key. No model runs, nothing is sent over the network, and nothing is clicked or typed.",
         ]),
       );
-      into.append(el("h3", {}, ["Fast local model"]), localModelLine());
+      let localModel = localModelLine();
+      into.append(el("h3", {}, ["Fast local model"]), localModel);
+      return () => {
+        void modes.refresh();
+        checkKey();
+        const again = localModelLine();
+        localModel.replaceWith(again);
+        localModel = again;
+      };
     },
     async appearance(into) {
       into.append(
@@ -604,7 +614,9 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     el("span", {}, ["openSkydive"]),
   ]);
 
-  const render = async (): Promise<void> => {
+  const pages = new OpenPages<Pane>();
+  const heading = (): HTMLElement => el("h1", {}, [PANES.find(([id]) => id === pane)?.[1] ?? ""]);
+  const drawNav = (): void =>
     nav.replaceChildren(
       brand,
       ...PANES.map(([id, label]) => {
@@ -614,19 +626,33 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         return item;
       }),
     );
-    const label = PANES.find(([id]) => id === pane)?.[1] ?? "";
+
+  const render = async (): Promise<void> => {
+    drawNav();
+    const drawn = pane;
+    const title = heading();
     const content = el("div", { class: "pane-body" });
     const shown = stored.startPage();
     await refusals.whileLoading(async () => {
-      await panes[pane](content);
-      body.replaceChildren(el("h1", {}, [label]), content);
+      const again = (await panes[drawn](content)) ?? (() => {});
+      const page = { content, draws: [] as Draw[], again };
+      pages.set(drawn, page);
+      body.replaceChildren(title, content);
+      page.draws = shown(pages.unsavedDraws());
     });
-    shown();
   };
 
   const show = async (next: string): Promise<void> => {
     pane = isPane(next) ? next : "models";
-    await render();
+    const page = pages.unsaved(pane);
+    if (page === null) return render();
+    drawNav();
+    // Put in again, a box would lose its cursor.
+    if (!page.content.isConnected) {
+      body.replaceChildren(heading(), page.content);
+      stored.startPage()(pages.unsavedDraws());
+    }
+    page.again();
   };
 
   await render();

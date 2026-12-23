@@ -116,6 +116,7 @@ class ModelPicker {
     this.provider = providerFor(options.inUse.model.provider);
     if (options.inUse.customAddress !== null) this.address.value = options.inUse.customAddress;
     this.show();
+    this.settle();
     const pick = (id: string): void => {
       this.provider = providerFor(id);
       this.show();
@@ -143,8 +144,13 @@ class ModelPicker {
     this.check();
   }
 
-  /** Checks the picked provider's key. A late answer for a provider picked earlier is not shown. */
-  private check(): void {
+  /** Takes what the boxes show as stored: text typed after it differs from `defaultValue`. A key is never put there. */
+  private settle(): void {
+    for (const box of [this.address, this.model]) box.defaultValue = box.value;
+  }
+
+  /** Checks the picked provider's key, and leaves what is typed. A late answer for a provider picked earlier is not shown. */
+  check(): void {
     const asked = this.provider;
     this.note.textContent = "";
     this.key.disabled = false;
@@ -180,6 +186,7 @@ class ModelPicker {
       return;
     }
     this.fields.disabled = false;
+    this.settle();
     this.saveButton.focus();
     this.options.saved(this.inUse);
   }
@@ -241,6 +248,7 @@ export async function whileLocked<T>(action: HTMLButtonElement, save: () => Prom
   }
 }
 
-export function createModelPicker(api: ModelPickerApi, options: ModelPickerOptions): HTMLFormElement {
-  return new ModelPicker(api, options).form;
+export function createModelPicker(api: ModelPickerApi, options: ModelPickerOptions): { form: HTMLFormElement; checkKey: () => void } {
+  const picker = new ModelPicker(api, options);
+  return { form: picker.form, checkKey: () => picker.check() };
 }
