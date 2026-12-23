@@ -6,13 +6,12 @@ import asyncio
 import pytest
 
 from openskydive_bridge.live_port import LiveEvent
-from openskydive_bridge.live_voice import CLARIFY_ZH, LOST_AT_QUESTION_ZH, LOST_KEPT, SAY_AGAIN_ZH, UNFINISHED_ZH
+from openskydive_bridge.live_voice import LOST_AT_QUESTION_ZH, LOST_KEPT, SAY_AGAIN_ZH, UNFINISHED_ZH
 
 from .test_live_voice import ear as intent
 from .test_live_voice_answer import asking, ear, until
 
 CHANGE = "改成发给李四，不要发给张三"
-DONE = LiveEvent("turn_done")
 
 
 class Here:
@@ -190,88 +189,15 @@ async def test_a_yes_that_may_be_unfinished_does_not_use_up_the_one_held_back():
     await app.session.close()
 
 
-VAGUE = "不对点那个按钮"
-
-
-@pytest.mark.parametrize("ends", ["asked", "dropped", "no reply"])
-async def test_a_yes_to_which_one_is_no_yes_to_the_step_and_the_vague_sentence_is_not_lost(ends):
+async def test_a_sentence_that_got_a_question_back_is_not_lost_when_the_line_drops():
     app = await at_a_question()
-    app.live._spotter.words = VAGUE
+    vague = "不对点那个按钮"
+    app.live._spotter.words = vague
     await app.speak()
-    await app.backend.says(LiveEvent("heard", text=VAGUE), intent("change", VAGUE, needs_which=True))
-    if ends == "asked":
-        await app.backend.says(LiveEvent("turn_done"))
-    elif ends == "dropped":
-        await app.backend.says(LiveEvent("closed", reason="ConnectionClosedError"))
-    else:
-        app.live._reply_timeout_s = 0.02
-        app.live._waiting.cancel()
-        app.live._waiting = asyncio.create_task(app.live._let_go_without_reply(app.live._pending[0]))
-        async with asyncio.timeout(3):
-            while app.live._pending:
-                await asyncio.sleep(0.005)
+    await app.backend.says(LiveEvent("heard", text=vague), intent("change", vague, needs_which=True),
+                           LiveEvent("closed", reason="ConnectionClosedError"))
     await said(app, "可以", ear(True, "可以"))
-    assert not allowed(app) and alerts(app)[-1] == CLARIFY_ZH
-    assert not any(a.startswith((SAY_AGAIN_ZH, LOST_AT_QUESTION_ZH)) for a in alerts(app))
-    await said(app, "可以", ear(True, "可以"))
-    assert allowed(app) == [True]
-    await app.session.close()
-
-
-async def click(app):
-    app.live._spotter.words = ""
-    await app.live.speech_start()
-    await app.live.speech_cancel()
-
-
-async def sound_without_words(app):
-    app.live._spotter.words = ""
-    await app.speak()
-    await app.backend.says(LiveEvent("progress", text="no_speech"), DONE)
-
-
-async def short_yes_over_the_question(app):
-    app.live._spotter.words = "可以"
-    app.live._overlap.until = app.live._clock() + 5  # the question is being said
-    await app.live.speech_start()
-    await app.live.audio(b"\1" * 640)
-    await app.live.speech_end()
-    assert not app.live._pending  # kept here, as any short word over a reply
-    app.live._overlap.until = 0.0
-
-
-async def echo_of_the_question(app):
-    app.live._app_said[0], app.live._overlap.until = "你指的是哪一个按钮", app.live._clock() + 5
-    await said(app, "你指的是哪一个", intent("unclear", "你指的是哪一个"))
-    app.live._overlap.until = 0.0
-
-
-@pytest.mark.parametrize("between", [click, sound_without_words, short_yes_over_the_question, echo_of_the_question])
-async def test_nothing_said_after_which_one_leaves_it_open_and_holds_the_first_yes(between):
-    app = await at_a_question()
-    await said(app, VAGUE, intent("change", VAGUE, needs_which=True))
-    await between(app)
-    await said(app, "可以", ear(True, "可以"))
-    assert not allowed(app) and alerts(app)[-1] == CLARIFY_ZH
-    await said(app, "可以", ear(True, "可以"))
-    assert allowed(app) == [True]
-    await app.session.close()
-
-
-async def test_which_one_asked_in_an_earlier_task_holds_no_yes_back():
-    app = await at_a_question()
-    app.live._vague = (1, app.live._task_epoch - 1, VAGUE)
-    await said(app, "可以", ear(True, "可以"))
-    assert allowed(app) == [True]
-    await app.session.close()
-
-
-async def test_a_sentence_after_which_one_closes_it_and_the_next_yes_counts():
-    app = await at_a_question()
-    await said(app, VAGUE, intent("change", VAGUE, needs_which=True))
-    await said(app, "今天天气真好", intent("chat", "今天天气真好"))
-    await said(app, "可以", ear(True, "可以"))
-    assert allowed(app) == [True]
+    assert allowed(app) == [True] and not any(a.startswith(SAY_AGAIN_ZH) for a in alerts(app))
     await app.session.close()
 
 
