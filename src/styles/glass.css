@@ -138,13 +138,17 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* Words being said that are too wide: their end shows, and their start fades out at the left. */
+/* Words being said that are too wide: their end shows, and their start fades out on the other side. */
 .title[data-newest] {
   display: flex;
   justify-content: flex-end;
   text-overflow: clip;
   -webkit-mask-image: linear-gradient(90deg, transparent, #000 28px);
   mask-image: linear-gradient(90deg, transparent, #000 28px);
+}
+.title[data-newest][dir="rtl"] {
+  -webkit-mask-image: linear-gradient(270deg, transparent, #000 28px);
+  mask-image: linear-gradient(270deg, transparent, #000 28px);
 }
 .actions { display: inline-flex; gap: 8px; flex: none; }
 .actions:empty { display: none; }
