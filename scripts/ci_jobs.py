@@ -14,7 +14,7 @@ from pathlib import Path
 
 # A name ending in / is a folder; any other is one file.
 EVERY_JOB_READS = (".github/workflows/tests.yml", "scripts/ci_jobs.py")
-NO_JOB_READS = ("docs/", "assets/", "qa/local-model/", "qa/screen_probe/", ".github/ISSUE_TEMPLATE/",
+NO_JOB_READS = ("docs/", "assets/", "qa/local-model/", "qa/screen_probe/", "qa/update/", ".github/ISSUE_TEMPLATE/",
                 ".github/CODEOWNERS", ".github/dependabot.yml", "LICENSE", "CITATION.cff", ".gitignore")
 
 PAGE = ("src/", "public/", "brand/", "index.html", "package.json", "package-lock.json", "tsconfig.json",
