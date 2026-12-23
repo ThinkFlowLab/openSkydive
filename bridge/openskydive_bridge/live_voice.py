@@ -253,11 +253,6 @@ def enough_to_start(words: str) -> bool:
     return len(syllables) + 2 * len(latin) >= EARLY_HAN_CHARS if syllables else len(latin) >= EARLY_WORDS
 
 
-# What a sentence is on its own, whatever was said just before: it holds, ends, drops, acknowledges or asks. Going on after
-# words that were lost has a rule of its own (``_block_continue``).
-STANDS_ALONE = (STOP, PAUSE, RESUME, vd.CANCEL_QUEUED, "ack", "question")
-
-
 def says_again(words: str, before: str) -> bool:
     """Whether ``words`` hold all of the words said before, together and in order: a repeat, maybe with the start that was
     missing. One word proves nothing: "don't send ... send it tomorrow"."""
@@ -2196,7 +2191,7 @@ class LiveVoice:
                 self._alert(SAY_AGAIN)
             await self._answer(event, f"ignored: {why}")
             return
-        self._make_whole(turn)
+        self._make_whole(turn, name in TAKES_TEXT)
         await self._decide_check(turn, " ".join(turn.heard), "transcript")
         if turn.confirmed:  # the sentence was the yes to a number, whatever kind the ear made of it
             await self._answer(event, "already done")
@@ -2700,7 +2695,7 @@ class LiveVoice:
             self._waiting.cancel()
         # Transcripts that come in pieces (Gemini, GPT-Live): the words decide once the reply is over.
         await self._decide(turn, " ".join(turn.heard), source="transcript")
-        self._make_whole(turn)
+        self._make_whole(turn, self._came_to_nothing(turn))
         heard = " ".join(turn.heard).strip()
         kind = None if turn.intent is None else turn.intent.get("kind")
         if (not turn.done and heard and PAUSE not in turn.intents and not vd.hold(heard)
@@ -2762,13 +2757,15 @@ class LiveVoice:
         self._start_queue_head()  # one stuck behind a request that never began goes once that one is given up
         self._mark("live_turn_done", turn=turn.n, intents=turn.intents, **_lengths(turn))
 
-    def _make_whole(self, turn: "_Turn") -> None:
+    def _make_whole(self, turn: "_Turn", runs: bool) -> None:
         """A breath may split one sentence, and its second half may say the opposite without the first ("whatever you do, do
         not" ... "delete the second note"). When nothing came of the words just before, both are decided as one, in the
-        user's words. When those words are not known, nothing runs."""
-        first, turn.first_half = turn.first_half, None
-        if first is None or not self._came_to_nothing(first) or self._stands_alone(turn, first):
+        user's words. When those words are not known, nothing runs. ``runs``: only a request or a change looks back, and words
+        that come to nothing themselves, for the ones after them. A yes, a no, "continue" and a stop never do."""
+        first = turn.first_half
+        if not runs or first is None or not self._came_to_nothing(first) or self._stands_alone(turn, first):
             return
+        turn.first_half = None
         if words := self._words_of(first):
             self._put_before(turn, first, words)
         else:
@@ -2786,11 +2783,10 @@ class LiveVoice:
         turn.local_words = joined(first.local_words, turn.local_words) if first.local_words else turn.local_words
 
     def _stands_alone(self, turn: "_Turn", first: "_Turn") -> bool:
-        """Whether a sentence is no second half: it is silent or stayed on this machine, holds, drops or asks, says the
-        words before again, or was said over the app's voice, which spoke in between."""
+        """Whether a sentence is no second half: it is silent, says the words before again, or was said over the app's voice,
+        which spoke in between."""
         said = " ".join(turn.heard).strip()
-        return any((not said, turn.kept_here, (turn.intent or {}).get("kind") in STANDS_ALONE, PAUSE in turn.intents,
-                    says_again(said, self._words_of(first)), turn.near_playback and not first.near_playback))
+        return any((not said, says_again(said, self._words_of(first)), turn.near_playback and not first.near_playback))
 
     def _came_to_nothing(self, turn: "_Turn") -> bool:
         """Whether words were left over: the model could not place them, called them incomplete, made no call or never

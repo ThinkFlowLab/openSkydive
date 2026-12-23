@@ -7,13 +7,16 @@ import json
 import pytest
 
 from openskydive_bridge.live_asr_chat import API_BASE_VARIABLE, AsrChatLive
+from openskydive_bridge.live_port import LiveEvent
 from openskydive_bridge.live_voice import HALF_MISSED_EN, HALF_MISSED_ZH, JOIN_GAP_S, _Turn, joined
 from openskydive_bridge.voice_numbers import needs_checking
 
 from .test_live_asr_chat import ScriptedAsr, _chat_response, _mock_transport
 from .test_live_gemini import DONE, SPEECH, WORDS
 from .test_live_gemini import call as gemini_call
-from .test_live_voice import SLOW, App, Steerable
+from .test_live_voice import SLOW, App, Steerable, ear
+from .test_live_voice_answer import asking
+from .test_live_voice_answer import ear as card_ear
 from .test_local_words import FakeSpotter
 from .test_voice_owed_replies import REALTIME, Offline, RealtimeServer
 
@@ -288,8 +291,20 @@ async def test_an_incomplete_request_that_was_refused_is_a_first_half():
     await talk.app.session.close()
 
 
-@pytest.mark.parametrize("kind, words", [("question", "what is the weather like"), ("cancel_queued", "never mind"), ("ack", "okay then")])
-async def test_what_asks_drops_or_agrees_does_not_take_the_words_before_along(kind, words):
+@pytest.mark.parametrize("hum, kind", [("嗯", "unclear"), ("嗯", "ack"), ("um", "chat"), ("Mm-hmm.", ""), ("what a nice day", "unclear")])
+@pytest.mark.parametrize("yes", ["可以", "Yes, go ahead."])
+async def test_a_yes_at_a_card_never_looks_back(hum, kind, yes):
+    app = await asking()
+    for words, call in ((hum, ear(kind, hum) if kind else None), (yes, card_ear(True, yes))):
+        await app.speak(words)
+        await app.backend.says(*([call] if call else []), LiveEvent("turn_done"))
+    assert [event.fields["allow"] for event in app.of("voice_answer")] == [True]
+    await app.session.close()
+
+
+@pytest.mark.parametrize("kind, words", [("question", "what is the weather like"), ("cancel_queued", "never mind"),
+                                         ("ack", "okay then"), ("stop", "stop the task now please"), ("resume", "continue")])
+async def test_what_runs_nothing_does_not_take_the_words_before_along(kind, words):
     talk = Talk("openai")
     await talk.on()
     talk.app.live.sound = False
