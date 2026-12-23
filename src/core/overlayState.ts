@@ -279,6 +279,8 @@ export type UiAction =
   | { type: "ui/open" }
   | { type: "ui/close" }
   | { type: "ui/submit"; task: string; text: string; at: number; fromAgent?: boolean }
+  /** A task that ran before this page was loaded; `mode` is absent for a follow-up, which has none of its own. */
+  | { type: "ui/pickUp"; task: string; text: string; at: number; fromAgent: boolean; mode?: OverlayMode }
   /** A new instruction for the task that runs, typed while it works. */
   | { type: "ui/steer"; text: string }
   | { type: "ui/stop" }
@@ -463,6 +465,13 @@ function submit(state: OverlayState, action: Extract<UiAction, { type: "ui/submi
   };
 }
 
+/** The page was loaded again in the middle of a task: it shows the task without the earlier turns, and takes no keyboard. */
+function pickUp(state: OverlayState, { task, text, at, fromAgent, mode = state.mode }: Extract<UiAction, { type: "ui/pickUp" }>): OverlayState {
+  if (state.task !== null) return state;
+  const shared = state.sharing.kind === "app" ? state.sharing.app : null;
+  return { ...toIdle(state), phase: "thinking", mode, task, request: text, startedAt: at, fromAgent, shared };
+}
+
 /** A guide the agent has finished explaining, its pointers still on screen while the person goes through them. */
 const guideFinished = (state: OverlayState): boolean => state.phase === "guiding" && state.message !== "";
 
@@ -619,6 +628,21 @@ function reduceKeptChoice(state: OverlayState, action: KeptChoice): OverlayState
   }
 }
 
+type Work = Extract<UiAction, { type: "ui/submit" | "ui/pickUp" | "ui/steer" }>;
+const isWork = (action: Work | KeptChoice): action is Work => ["ui/submit", "ui/pickUp", "ui/steer"].includes(action.type);
+
+/** What gives the bar a task, or the task new words. */
+function reduceWork(state: OverlayState, action: Work): OverlayState {
+  switch (action.type) {
+    case "ui/submit":
+      return submit(state, action);
+    case "ui/pickUp":
+      return pickUp(state, action);
+    case "ui/steer":
+      return steer(state, action.text);
+  }
+}
+
 function reduceUi(state: OverlayState, action: UiAction): OverlayState {
   switch (action.type) {
     case "ui/open":
@@ -635,10 +659,6 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
       return takesRequest(state.phase) ? { ...state, draft: boxed(action.text), typed: false } : state;
     case "ui/typed":
       return { ...state, draft: action.text, typed: action.text.trim() !== "" };
-    case "ui/submit":
-      return submit(state, action);
-    case "ui/steer":
-      return steer(state, action.text);
     case "ui/stop":
       return stopped(state);
     case "ui/dismiss":
@@ -675,7 +695,7 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
         ? { ...state, elapsedMs: Math.max(0, action.at - state.startedAt) }
         : state;
     default:
-      return reduceKeptChoice(state, action);
+      return isWork(action) ? reduceWork(state, action) : reduceKeptChoice(state, action);
   }
 }
 
