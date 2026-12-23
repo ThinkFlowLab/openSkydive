@@ -49,6 +49,12 @@ async def says(app, words, local="", *calls, loud=True, seconds=0.6):
     await asyncio.sleep(0.01)
 
 
+class Transcribes(Responds):
+    """As Qwen and GPT Realtime: the whole transcript of a sentence comes once, after its end."""
+
+    transcribes_committed_audio_only = True
+
+
 async def speak_without_a_reply(app):
     await app.live.speech_start()
     await app.live.audio(LOUD, speech_s=0.3)
@@ -244,9 +250,6 @@ async def test_with_nothing_running_a_doubtful_yes_leaves_the_question_open():
 
 
 async def test_a_yes_whose_whole_transcript_has_come_counts_before_the_reply():
-    class Transcribes(Responds):
-        transcribes_committed_audio_only = True  # as Qwen and GPT Realtime
-
     app = App(backend=Transcribes)
     await app.voice_on()
     await app.speak()
@@ -348,3 +351,62 @@ async def test_a_corrected_number_goes_with_the_request_and_nothing_is_told_as_l
     ("", False)])
 def test_what_says_another_number(words, number):
     assert corrects_number(words) is number
+
+
+# --- a yes that waits for the end of its reply, and a request taken back -----------------------------------------------
+ALLOW = ear("answer", "yes", answer="allow")
+
+
+@pytest.mark.parametrize("yes", [ALLOW, ear("resume", "yes")], ids=["answer", "resume"])
+async def test_a_yes_that_was_carried_out_is_not_asked_for_again_when_you_speak_on(yes):
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = App(agent, backend=Transcribes)
+    await app.voice_on()
+    await app.start()
+    await app.speak()
+    await app.backend.says(once(PAY), call("steer", text=PAY), LiveEvent("turn_done"), LiveEvent("turn_done"))
+    app.live._spotter = FakeSpotter("yes")
+    await speak_without_a_reply(app)
+    await app.backend.says(LiveEvent("heard", text="yes"))
+    assert len(agent.steered) == 1 and holder(app) is None
+    told = len(app.of("voice_alert"))
+    await app.backend.says(yes)
+    app.live._spotter = FakeSpotter("thanks a lot for that")
+    await app.live.speech_start()
+    await app.backend.says(LiveEvent("turn_done"))
+    assert len(app.of("voice_alert")) == told and len(agent.steered) == 1
+    await app.session.close()
+
+
+async def test_a_yes_whose_reply_never_ends_is_asked_for_again_and_sends_nothing():
+    app, agent = await asked()
+    app.live._reply_timeout_s = 0.02
+    app.live._spotter = FakeSpotter("yes")
+    await speak_without_a_reply(app)
+    await app.backend.says(LiveEvent("heard", text="yes"), ALLOW)
+    await asyncio.sleep(0.1)
+    assert agent.steered == [] and holder(app) == "voice"
+    assert alert(app) == UNFINISHED_EN
+    await says(app, "yes", "yes", ALLOW)
+    assert len(agent.steered) == 1 and holder(app) is None
+    await app.session.close()
+
+
+@pytest.mark.parametrize("words", ["never mind", "算了"])
+async def test_a_change_taken_back_at_the_question_is_not_sent(words):
+    app, agent = await asked()
+    await says(app, words, words, ear("cancel_queued", words))
+    assert agent.steered == [] and holder(app) == "voice"
+    await says(app, "yes", "yes", ALLOW)
+    assert agent.steered == [] and holder(app) == "voice"
+    await app.send("resume", task="t1")
+    assert agent.steered == [] and holder(app) is None
+    await app.session.close()
+
+
+async def test_a_request_taken_back_at_the_question_does_not_start():
+    app = await asked_with_nothing_running()
+    await says(app, "算了", "算了", ear("cancel_queued", "算了"))
+    await says(app, "yes", "yes", ALLOW)
+    assert app.of("voice_request") == []
+    await app.session.close()

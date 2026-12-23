@@ -2236,7 +2236,7 @@ class LiveVoice:
         the user asked for something more ("好的，改成发给李四" as a yes and a change), and then nothing goes on."""
         turn = self._pending[0] if self._pending else None
         first = turn is None or not turn.called
-        if turn is not None and first and self._lets_go_on(event):
+        if turn is not None and first and self._lets_go_on(event) and not turn.confirmed:
             turn.go_on, turn.called, turn.intent = event, True, dict(event.args)
             return
         await self._call(event)
@@ -2641,11 +2641,11 @@ class LiveVoice:
 
     def _yes_doubt(self, turn: _Turn, heard: str) -> str:
         """Why a yes to a number read back does not count, or "": what a yes to a step needs (``voice_decide.decide``),
-        no newer sentence, and the pause that the question made still in force."""
+        no newer sentence, the user not told already to say it again, and the pause that the question made still in force."""
         assert self._unchecked is not None
         if self._unchecked[4] and not self._hands.paused():
             return vd.CANNOT_RESUME
-        if turn is not self._turn and self._turn is not None:
+        if turn.loss_told or (turn is not self._turn and self._turn is not None):
             return vd.UNFINISHED
         _, reason = vd.decide(vd.Heard(kind=ANSWER, evidence=heard, transcript=heard, answer="allow", local=turn.local_words),
                               replace(self._state(turn), card=True))
