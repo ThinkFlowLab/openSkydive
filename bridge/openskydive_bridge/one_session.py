@@ -43,6 +43,7 @@ from .early_speech import early_start
 from .live_brain import ACTIONS, BRAIN_PROMPT, BRAIN_TOOLS, FINISH, LISTEN, NOTE, PRESS, STEPS
 from .live_gemini import GeminiLive, Sentence
 from .live_port import INTENT, INTENTS, ONE_HEARING, START_TASK, STEER, LiveEvent, OnEvent
+from .live_voice import MAX_SPEECH_S
 from .voice_numbers import needs_checking
 from .voice_refusal import why
 
@@ -55,7 +56,7 @@ log = logging.getLogger(__name__)
 COMPRESS_AT, COMPRESS_TO = 110_000, 60_000
 REOPEN_AT = 100_000
 PICTURES_AT = 20
-KEPT_BYTES = 35 * 32000  # LiveVoice ends a sentence at 30 s; 5 s more for what it held before handing over
+KEPT_BYTES = round(MAX_SPEECH_S + 5) * 32000  # 5 s more for what LiveVoice held before handing over
 PIECE_BYTES = 32000
 REPLAY_WAIT_S = 1.5  # the most a finished sentence waits for the brain's reply under way
 NOTES_KEPT = 8

@@ -164,7 +164,8 @@ WORD_PAUSED_ZH = "你说了“停”或“等”，任务已暂停。说“继�
 WORD_PAUSED_EN = "Paused: you said stop or wait. Say continue, or press Resume"
 CHANGE_TAKEN_ZH, CHANGE_TAKEN_EN = "已收到修改。", "Change taken. "
 NOTHING_RUNS_ZH, NOTHING_RUNS_EN = "现在没有任务在运行，没有可暂停的", "No task is running, so there is nothing to pause"
-MAX_SPEECH_S = 30.0  # a sentence longer than this ends here, held, so a loud room cannot keep a turn open
+MAX_SPEECH_S = 120.0  # nothing of a sentence longer than this runs, so a loud room cannot send audio for ever
+TOO_LONG_ZH, TOO_LONG_EN = "这段话太长，没有执行。请分成几段再说。", "That was too long to act on. Say it in shorter parts."
 CLARIFY_ZH = "你指的是哪一个？说说它的名字、颜色或位置。"
 CLARIFY_EN = "Which one do you mean? Say its name, colour or where it is."
 CLARIFY = ("not done: it does not say which one, and the task is paused. Ask the user aloud, in one short sentence: "
@@ -435,7 +436,7 @@ class _Turn:
     speaking: float = 0.0  # event-loop time the last audio of its reply came
     slow: bool = False  # the bar was told the line is slow
     overlapped: bool = False  # still check the final words if playback had to stop before recognition
-    withheld: bool = False  # the local command model was loading or failed: nothing of this sentence leaves the computer
+    withheld: bool = False  # no more of it leaves the computer: no local command model, a slow line, or it is too long
     cut_in: bool = False  # it may have begun before this microphone was open, or it is the rest of one that did
     repeats: str = ""  # the words of the cut sentence just before it: said again whole, they are no rest of it
     cut_since: float = 0.0  # when the first sentence of that kind began
@@ -1414,9 +1415,7 @@ class LiveVoice:
         if not edges and self._detector.speaking:
             await self.audio(pcm16_16k, speech_s=self._detector.speech_s)
             if self._turn is not None and not self._turn.spoken and self._clock() - self._speech_started > MAX_SPEECH_S:
-                self._detector = type(self._detector)()  # a sentence this long ends here; the next one starts afresh
-                await self.speech_end()
-                return
+                await self._too_long(self._turn)
         for edge in edges:
             if edge.kind == "start":
                 await self.speech_start(cut_in=self._begins_unheard())
@@ -1427,6 +1426,24 @@ class LiveVoice:
                 self.unheard = False
                 self._quiet_blocks += self._detector.end_blocks  # the quiet that ended it
                 await self.speech_end()
+
+    async def _too_long(self, turn: _Turn) -> None:
+        """None of the sentence runs. It stays open until the user stops, so that the rest of it is no sentence of its own:
+        that one would replace the first part before the model answered it."""
+        if turn.withheld:
+            return
+        turn.withheld = turn.keep_hold = turn.failed = True
+        turn.why = TOO_LONG_ZH if _SYLLABLE.search(turn.partial) else TOO_LONG_EN
+        self._mark("live_too_long", turn=turn.n)
+        if self._hands.running():
+            self._hands.pause()
+            self._block_continue(turn)
+            self._tell_lost(turn, turn)
+        else:
+            self._alert(turn.why)
+        if not turn.local:  # the model has the start of it: with no end sent, only closing makes it forget that
+            await self._close()
+            self._say_state()
 
     def _count_quiet(self, pcm: bytes) -> None:
         if not self._detector.speaking:
