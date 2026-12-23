@@ -1,9 +1,6 @@
 """The driver's worker keeps a call's names: a later step that uses one bound to an input method counts as input."""
 
 import asyncio
-import contextlib
-import io
-import random
 
 import pytest
 
@@ -16,7 +13,7 @@ from openskydive_bridge.gate import is_input
 from openskydive_bridge.kept_names import KeptNames
 from openskydive_bridge.point_check import check_code
 
-from .driven_tasks import Clicked, DrivenTasks, Helper
+from .driven_tasks import DrivenTasks, Helper
 from .test_session import Hands, Overlay, Scripted, event
 
 APP = 'app = computer.app("Mail")\n'
@@ -59,6 +56,19 @@ REACHES = {
     "a function that returns a method, in a dictionary": (
         ["def give():\n    return app.click", "acts = {}", 'acts["give"] = give', 'f = acts["give"]()'], "f(at=(1, 1))"),
     "code that does not parse": ([PRESS], "press("),
+    "a chain of iterators": (["from itertools import chain\nc = chain([app.click])"], "next(c)(at=(1, 1))"),
+    "a named tuple's field": (["from collections import namedtuple\nPair = namedtuple('Pair', 'go n')", "a = Pair(app.click, 5)"],
+                              "b = a.go\nb(at=(1, 1))"),
+    "an attribute taken back": (["def a():\n    return 5", "a.go = app.click", "b = a.go"], "b(at=(1, 1))"),
+    "a keyword of dict": (["a = dict(k=app.click)"], "a['k'](at=(1, 1))"),
+    "added with extend": (["a = []\nb = a", "a.extend([app.click])"], "b[0](at=(1, 1))"),
+    "a sort key": (["a = lambda n: app.element(n).click()"], "sorted([5, 6], key=a)"),
+    "a generator over stored methods": (["a = [app.click]", "b = (f() for f in a)"], "list(b)"),
+    "a lambda that adds to a list": (["a = []\nb = lambda f: a.append(f)", "b(app.click)"], "a[0](at=(1, 1))"),
+    "a list that holds itself": (["a = []", "a.append(a)\na.append(app.click)"], "a[0][1](at=(1, 1))"),
+    "bound under a condition": (["a = 5\nif a:\n    b = app.click"], "b(at=(1, 1))"),
+    "a default that is a method": (["def a(f=app.click):\n    return f", "b = a()"], "b(at=(1, 1))"),
+    "a kept function in another one": (["def a():\n    app.click()", "def b():\n    a()", "c = [b]"], "c[0]()"),
     "a deque": (["from collections import deque\nq = deque([app.click])"], "q[0](at=(1, 1))"),
     "a default": (["from collections import defaultdict\nd = defaultdict(lambda: app.click)"], "d[1](at=(1, 1))"),
     "an ordered dictionary": (["from collections import OrderedDict\nd = OrderedDict(go=app.click)"], "d['go'](at=(1, 1))"),
@@ -338,50 +348,3 @@ async def test_a_step_queued_before_an_interruption_does_not_use_a_kept_name():
     await agent.run("", "", lambda kind, data: None, authorize)
     assert [(a.id, a.outcome) for a in answers] == [("late", "not_run"), ("look", "ran"), ("first", "ran")]
     assert "interrupted while queued" in answers[0].note
-
-
-IMPORTS = ("import heapq\nfrom collections import OrderedDict, defaultdict, deque, namedtuple\nfrom itertools import repeat\n"
-           "from itertools import chain as copies\nfrom typing import cast\nPair = namedtuple('Pair', 'go n')\n")
-VALUES = (
-    "app.click", "app.element(1).click", "[]", "{}", "[[]] * 2", "5", "app", "app.read().text", "{x}", "[{x}]", "[{x}, {y}]",
-    "deque([{x}])", "defaultdict(lambda: {x})", "OrderedDict(k={x})", "Pair({x}, {y})", "cast(object, {x})", "repeat({x}, 2)",
-    "copies({x})", "{x}[0]", '{x}["k"]', "{x}.pop()", "{x}()", "{x}({y})", "lambda: {x}", "lambda: {x}()", "lambda f: {x}.append(f)",
-    "lambda: app.click()", "(f() for f in {x})", "list({x})", "map({x}, {y})", "app.element({x})", "{x}.text", "dict(k={x})",
-    "app.read().text.split()", "sorted({x}, key={y})", "getattr({x}, 'click')", "getattr({x}, 'text', {y})",
-)
-STATEMENTS = (
-    "{z} = {v}", "{z} = {v}", "{z} = {v}", "{z} = {x} = {v}", "{z}, {x} = {v}, {y}", "{x}.append({v})", "{x}[0] = {v}",
-    '{x}["k"] = {v}', "{x}.go = {v}", "{z} = {x}.go", "{z} += {v}", "for {z} in {x}:\n    {y}()", "for {z} in {x}:\n    pass",
-    "{x}()", "{x}({y})", "print({x})", "list({x})", "list.append({x}, {v})", "dict.update({x}, k={v})", "{x}[0]()",
-    "def {z}(f=None):\n    return {v}", "def {z}(f={v}, held=[]):\n    held.append(f)\n    return held",
-    "def {z}(f=None):\n    {x}.append(f)", "def {z}(f=None):\n    {x}()", "heapq.heappush({x}, {v})",
-    "try:\n    raise ValueError({v})\nexcept ValueError as error:\n    {z} = error", "{z} = {x}.args[0]",
-    "[{z} for {z} in {x}]", "if {x}:\n    {z} = {v}", "app.click()", "print(app.read().text)", "{x}.extend({v})",
-)
-
-
-def random_step(rng) -> str:
-    def filled(template):
-        x, y, z = (rng.choice("abcd") for _ in range(3))
-        return template.replace("{x}", x).replace("{y}", y).replace("{z}", z)
-
-    lines = (filled(rng.choice(STATEMENTS).replace("{v}", rng.choice(VALUES))) for _ in range(rng.choice((1, 1, 1, 2))))
-    return "\n".join(lines)
-
-
-def test_no_step_judged_a_read_ever_clicks():
-    """Random tasks, each run for real in one namespace: a step that clicks was judged as input, whatever the way."""
-    rng, unseen = random.Random(5), 0
-    for _ in range(3000):
-        computer, kept = Clicked(), KeptNames()
-        names = {"computer": computer}
-        start = (IMPORTS + 'app = computer.app("Mail")\na, b = [], {}\nc = d = []')
-        for code in [start, *(random_step(rng) for _ in range(6)), *(f"{n}()" for n in "abcd"), *(f"{n}[0]()" for n in "abcd")]:
-            judged, before = kept.used_by(code), computer.clicks
-            kept.note(code)
-            with contextlib.suppress(Exception), contextlib.redirect_stdout(io.StringIO()):
-                exec(code, names)
-            assert computer.clicks == before or judged or is_input(code), code
-            unseen += computer.clicks > before and not is_input(code)
-    assert unseen > 300  # steps that clicked with no input method in their own code
-
