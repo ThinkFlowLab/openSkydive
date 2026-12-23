@@ -1,5 +1,7 @@
 """Every form in which the driver writes an element on a line of its tree (see tree_lines.py), read by the gate and run_plan."""
 
+import time
+
 import pytest
 
 from openskydive_bridge.element_labels import ElementLabels
@@ -28,8 +30,6 @@ FORMS = {
     "a changed line": "~\t\t10 @",
     "after a region's heading": "\tToolbar [top]: 10 @",
     "a field's heading": "\tField: 10 @",  # geometric.rs write_field_heading
-    "a field on its heading's line": "\tField: 9 text Account: 10 @",  # geometric.rs write_field_children
-    "a field on its caption's line": "\t9 Account: 10 @",
     "after a bar": "\t9 text Rush | 10 @",
     "right-aligned column": "\t9 text Rush |   10 @",  # geometric.rs compact_grid
     "right-aligned first column": "\t  10 @ | 9 text Rush",
@@ -43,18 +43,23 @@ FORMS = {
     "cell under a quoted column": '\tRow 1: "Price, net" = 10 @',
     "cell on its own line": "\tRow 1, Column 2 = 10 @",  # reading.rs
     "cell under a named column": "\tRow 1, Price [cell], total = 10 @",
-    "cell with no column": "\t9 text Rush ; 10 @ |  | ",  # geometric.rs floating_row
-    "outline row": "\t8 row Bob  9 cell Rush  10 @",  # collections.rs write_table
-    "record on one line": "\tItem [entry 8]:  Entry: 8 container Bob  9 text Rush | 11 text Now  10 @",  # visual_records.rs
     "record's entry": "\tItem [entry 10]:  Entry: 10 @",
     "record's entry on its own line": "\tEntry: 10 @",
     "the record itself": "\tItem [element 10]: @",
+    "alike controls": "\tElements [@]: 3, 8–11",  # line_layout.rs group_identical_leaves
+}
+# Forms in which 10 stands further inside a part of the line, where an app's own text looks the same: not read.
+INSIDE = {
+    "a field on its heading's line": "\tField: 9 text Account: 10 @",  # geometric.rs write_field_children
+    "a field on its caption's line": "\t9 Account: 10 @",
+    "cell with no column": "\t9 text Rush ; 10 @ |  | ",  # geometric.rs floating_row
+    "outline row": "\t8 row Bob  9 cell Rush  10 @",  # collections.rs write_table
+    "record on one line": "\tItem [entry 8]:  Entry: 8 container Bob  9 text Rush | 11 text Now  10 @",  # visual_records.rs
     "inside another control": "\t9 container Bob (clickable) [10 @]",  # geometric.rs write_bound_sources
     "chain": "\t8 container > 9 cell Rush > 10 @",  # line_layout.rs chain_text
     "chain of bare containers": "\t7 > 8 (expanded) > 9 > 10 @",
     "single-column table row": "\t3 / 4 | 8 Bob | 9 | 7 text Rush; 10 @",  # line_layout.rs single_table_row
     "table row of several columns": "\t4 | 8 (3) | 9 > 7 text Rush ; 10 @ | 11 Now",  # line_layout.rs multi_table_row
-    "alike controls": "\tElements [@]: 3, 8–11",  # line_layout.rs group_identical_leaves
     "after quoted text": '\t9 text "Rush  7 button; 6 button" ; 10 @',
 }
 HEAD = 'Window 0: "Orders", App: "Safari"; computer.app(\'Safari\').read(window=0).\nTree: full\n0 standard window Orders\n'
@@ -92,7 +97,6 @@ def test_run_plan_can_press_it_by_its_number_and_label_only(form):
     shown = tree(form, "button Open")
     click = {"kind": "click", "expect": {"kind": "screen_change"}}
     assert not plan(shown, label="button Open", **click).cut
-    assert "button Open" in [e.words for line in shown.splitlines() for e in elements_on(line) if e.number == 10]
     with pytest.raises(InvalidStep, match="element 10 is 'button Open' in the tree"):
         plan(shown, label="button Close", **click)
 
@@ -105,24 +109,56 @@ def test_typing_into_a_password_field_is_risky(form):
     assert typed.steps[0].risky
 
 
-# The forms in which the line itself says that 10 is an element: not after a separator an app's text may hold too.
-CERTAIN = [form for form, line in FORMS.items() if 10 in tree_elements(line.replace("@", "button Open"))]
-
-
 @pytest.mark.parametrize("form", FORMS)
 def test_a_checkbox_is_a_toggle(form):
     assert is_toggle(tree(form, "[x] checkbox Gift"), 10)
 
 
-def test_rows_columns_and_records_say_for_certain_which_number_is_an_element():
-    assert {"numbered row, known column", "numbered row, unknown column", "sparse logical row, later", "cell on its own line",
-            "right-aligned column", "record's entry", "the record itself", "alike controls",
-            "cell under a quoted column"} <= set(CERTAIN)
+@pytest.mark.parametrize("form", FORMS)
+def test_the_words_of_the_tree_keep_everything_but_the_numbers(form):
+    line = FORMS[form].replace("@", "button Open 10")
+    kept = words_of(line)
+    assert "button Open 10" in kept and count_shown("10", line) == 1
+    assert kept.count("Rush") == line.count("Rush")
 
 
-@pytest.mark.parametrize("form", CERTAIN)
-def test_an_element_s_number_is_not_shown_text(form):
-    assert count_shown("10", tree(form, "button Open")) == 0
+@pytest.mark.parametrize("form", INSIDE)
+def test_a_number_inside_a_part_is_left_to_the_driver_s_read_of_the_element(form):
+    shown = f"{HEAD}{INSIDE[form].replace('@', 'button Delete account')}\n"
+    assert 10 not in tree_elements(shown) and not asks(shown)
+    with pytest.raises(InvalidStep, match="element 10 is not in the app's tree now"):
+        plan(shown, kind="click", label="button Delete account", expect={"kind": "screen_change"})
+
+
+@pytest.mark.parametrize("line", [
+    "\t12 text Total: 5 items", "\t12 text Total  5 items", "\t12 text Page [5 of 9]", '\t12 text "a; 5 button x"',
+    "\t12 text A = 5 m", "\tSecondary Actions [elements 5–7]: \"Press\"", "\tWithin element 5:",
+])
+def test_a_number_in_an_app_s_text_is_not_an_element(line):
+    assert 5 not in tree_elements(HEAD + line)
+
+
+def test_a_price_in_a_text_brings_no_question_about_another_button():
+    shown = HEAD + "\t3 button Back\n\t40 text Subtotal: 3 items $45.00\n"
+    assert not asks(shown, "app.element(3).click()")
+
+
+@pytest.mark.parametrize(("shown", "press", "in_menu"), [
+    ('Window 0: "Shop"; window=0\nTree: full\n\t5 button Delete account\nPopup for window=0: ""\n\tElements [menu item]:\n'
+     "\t\t31 Size: 5 cm\n\t\t32 Size: 7 cm\n", 5, False),
+    ('Menu for window=1: ""\nTree: full\n\t5 menu item 删除\nApplication content\n\t70 text Page: 5 of 9\n', 5, True),
+])
+def test_a_number_in_a_text_does_not_say_what_is_an_item_of_a_menu(shown, press, in_menu):
+    labels = ElementLabels()
+    labels.saw(shown)
+    assert labels.in_menu(f"app.element({press}).click()") is in_menu
+
+
+@pytest.mark.parametrize(("line", "shown"), [
+    ("\t90 text Saved entry 12", 1), ("\tItem [entry 12]:  Entry: 12 container Bob", 0), ("\tItem [element 12]: container Bob", 0),
+])
+def test_only_the_driver_s_own_reference_to_an_entry_is_left_out_of_the_words(line, shown):
+    assert count_shown("12", HEAD + line) == shown
 
 
 def test_members_written_without_their_shared_role_take_it():
@@ -131,63 +167,38 @@ def test_members_written_without_their_shared_role_take_it():
     assert asks(shown) and not asks(shown, "app.element(5).click()") and not asks(shown, "app.element(7).click()")
 
 
-def test_an_element_that_heads_a_record_has_the_words_after_the_heading():
-    assert elements_on("\tItem [element 10]: container Bob")[0] == Element(10, "container Bob", True, None)
-
-
 def test_a_number_in_the_shared_role_is_not_a_member():
     assert shared_roles("\tElements 5–6, 10 [heading level 2 (clickable)]").keys() == {5, 6, 10}
 
 
-def test_text_parts_are_elements_of_their_own():
-    shown = HEAD + '\tText parts [static text]: 5 "Total, 7", 10 "Paid"\n'  # line_layout.rs text_part_line
-    assert [(e.number, e.words) for e in elements_on(shown.splitlines()[-1])] == [
-        (5, '"Total, 7", 10 "Paid"'), (10, '"Paid"')]
-
-
-@pytest.mark.parametrize("line", [
-    "\t12 text Total: 5 items", "\t12 text Total  5 items", "\t12 text Page [5 of 9]", '\t12 text "a | b; 5 button x"',
-    "\t12 text A = 5 m", "\tSecondary Actions [elements 5–7]: \"Press\"", "\tWithin element 5:",
+@pytest.mark.parametrize(("line", "elements"), [
+    ("\tItem [element 10]: container Bob", [Element(10, "container Bob", None)]),
+    ("\tItem [element 10]: container Bob | 11 button More", [Element(10, "container Bob | 11 button More", None),
+                                                             Element(11, "button More", 36)]),
+    ("Elements [button Delete]: 3, 4, 9", [Element(n, "button Delete", None) for n in (3, 4, 9)]),
+    ("Elements [button Delete]: 3, 7–9", [Element(n, "button Delete", None) for n in (3, 7, 8, 9)]),
+    ("\tRow 2: C1 5 text field City [6 button Clear], Value: \"a = 9 b\" | C3 7 row Bob  8 button More",
+     [Element(5, 'text field City [6 button Clear], Value: "a = 9 b"', 11), Element(7, "row Bob  8 button More", 69)]),
 ])
-def test_a_number_in_an_app_s_text_is_not_an_element(line):
-    assert 5 not in tree_elements(HEAD + line)
-
-
-def test_each_element_of_a_line_has_its_own_words():
-    line = '\tRow 2: C1 5 text field City [6 button Clear [x]], Value: "a; 9 button b" | C3 7 row Bob  8 button More'
-    assert [(e.number, e.words) for e in elements_on(line)] == [
-        (5, 'text field City [6 button Clear [x]], Value: "a; 9 button b"'), (6, "button Clear [x]"),
-        (7, "row Bob  8 button More"), (8, "button More")]
-
-
-def test_a_chain_of_containers_shows_each_of_them():
-    assert [e.number for e in elements_on("\t7 > 8 (expanded) > 9 > 10 button Open")] == [7, 8, 9, 10]
-
-
-def test_alike_controls_share_their_words():
-    assert elements_on("Elements [button Delete]: 3, 4, 9")[2] == Element(9, "button Delete", True, None)
+def test_each_element_of_a_line_has_its_words(line, elements):
+    assert elements_on(line) == elements
 
 
 def test_a_set_of_numbers_is_read_up_to_a_bound():
     assert len(elements_on("Elements [button Delete]: 1–999999999")) == 5_000
-    assert [e.number for e in elements_on("Elements [button Delete]: 3, 7–9, 12")] == [3, 7, 8, 9, 12]
 
 
-@pytest.mark.parametrize("form", FORMS)
-def test_the_words_of_the_tree_keep_everything_but_the_numbers(form):
-    line = FORMS[form].replace("@", "button Open 10")
-    kept = words_of(line)
-    assert "button Open 10" in kept and count_shown("10", line) == (1 if form in CERTAIN else 2)
-    assert kept.count("Rush") == line.count("Rush")
-
-
-def test_a_number_in_an_app_s_text_is_taken_only_with_the_words_after_it():
-    shown = HEAD + "\t12 text Total: 5 items\n"
-    click = {"kind": "click", "title": "Press it", "element": 5, "expect": {"kind": "screen_change"}}
-    with pytest.raises(InvalidStep, match="element 5 is 'items' in the tree"):
-        read_plan({"app": "Safari", "steps": [{**click, "label": "button Open"}]}, shown)
-    with pytest.raises(InvalidStep, match="element 6 is not in the app's tree now"):
-        read_plan({"app": "Safari", "steps": [{**click, "element": 6, "label": "button Open"}]}, shown)
+@pytest.mark.parametrize("start", ["\t5 button ", "\tRow 1: C1 5 text ", "\tRow 1: ", "\tRow 1, ", "\tElements [", "\tItem [element 5]: ", "", "\t"])
+@pytest.mark.parametrize("pasted", [" ", '"', '"\\', "[", "a [", "]: 1", "]: ", " = ", "= 5", " | ", "| 5 ", "1 ", "1, ", "–", "Row 1, ", "a "])
+def test_a_long_text_is_read_once(start, pasted):
+    line = start + (pasted * 50_000)[:50_000]
+    began = time.process_time()
+    elements_on(line)
+    shared_roles(line)
+    ElementLabels().saw(HEAD + line)
+    count_shown("Rush", HEAD + line)
+    assert is_toggle(HEAD + line, 5) in (True, False) and has_secret_field(HEAD + line) is False
+    assert time.process_time() - began < 1
 
 
 def test_a_checkbox_after_another_element_whose_number_ends_the_same_is_a_toggle():

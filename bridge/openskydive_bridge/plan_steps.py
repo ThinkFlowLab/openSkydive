@@ -310,7 +310,7 @@ _TOGGLE = re.compile(
 
 def tree_elements(tree: str) -> frozenset[int]:
     """The element numbers a tree shows."""
-    return frozenset(element.number for line in tree.splitlines() for element in elements_on(line) if element.certain)
+    return frozenset(element.number for line in tree.splitlines() for element in elements_on(line))
 
 
 def _element(tree: str, number: int) -> tuple[str, str]:
@@ -318,7 +318,7 @@ def _element(tree: str, number: int) -> tuple[str, str]:
     an element."""
     for line in tree.splitlines():
         for element in elements_on(line):
-            if element.certain and element.number == number:
+            if element.number == number:
                 return line.strip(), element.words
     return "", ""
 
@@ -339,7 +339,7 @@ def element_label(tree: str, number: int) -> str:
     return _element(tree, number)[1]
 
 
-_REFERENCE = re.compile(r"\b(?:elements?|entry) \d+(?:\s*[–-]\s*\d+)?")
+_REFERENCE = re.compile(r"\belements? \d+(?:\s*[–-]\s*\d+)?|(?<=Item \[)entry \d+(?=\]:)")
 
 
 def words_of(tree: str) -> str:
@@ -350,7 +350,7 @@ def words_of(tree: str) -> str:
 
 def _without_numbers(line: str) -> str:
     for element in reversed(elements_on(line)):
-        if element.certain and element.at is not None:
+        if element.at is not None:
             line = line[:element.at] + line[element.at:].lstrip("0123456789")
     return line
 
@@ -477,11 +477,6 @@ def check_is_input(text: str, steps, before: str | None, after: str) -> bool:
     return hidden_after <= (0 if before is None else count_shown(text, before, (typed, runs)))
 
 
-def _shown_as(tree: str, number: int) -> list[str]:
-    """What the tree may show for an element's number, a place in doubt included (tree_lines.Element.certain)."""
-    return [element.words for line in tree.splitlines() for element in elements_on(line) if element.number == number]
-
-
 def has_secret_field(tree: str | None) -> bool:
     """Whether the tree shows a password field anywhere."""
     return tree is not None and any(
@@ -490,7 +485,7 @@ def has_secret_field(tree: str | None) -> bool:
 
 def is_secret_field(tree: str, number: int | None) -> bool:
     """Whether this element is a password field, by its own words only: a field beside one is not."""
-    return number is not None and any(map(_SECRET.search, _shown_as(tree, number)))
+    return number is not None and bool(_SECRET.search(element_label(tree, number)))
 
 
 def reported_focus(tree: str | None) -> int | None:
@@ -530,7 +525,7 @@ def is_toggle(tree: str, number: int | None) -> bool:
     """Whether the tree shows this element as a control that flips on each click (checkbox, switch, radio)."""
     if number is None:
         return False
-    after = [element_line(tree, number).split(f"{number} ", 1)[-1], *_shown_as(tree, number)]
+    after = (element_line(tree, number).split(f"{number} ", 1)[-1], element_label(tree, number))
     return any(_TOGGLE.search(words.split(",", 1)[0]) for words in after)
 
 
@@ -856,11 +851,11 @@ def _check_element(element: int, label: str | None, tree: str | None) -> None:
         raise InvalidStep("give `label` with `element`: the words after its number in the tree")
     if tree is None:
         return
-    shown = [element_label(tree, element)] if element in tree_elements(tree) else _shown_as(tree, element)
-    if not shown:
+    if element not in tree_elements(tree):
         raise InvalidStep(f"element {element} is not in the app's tree now; read the app again")
-    if not any(not words or labels_match(label, words, str(element)) for words in shown):
-        raise InvalidStep(f"element {element} is {shown[0]!r} in the tree, not {label!r}; find {label!r} in the tree and "
+    shown = element_label(tree, element)
+    if shown and not labels_match(label, shown, str(element)):
+        raise InvalidStep(f"element {element} is {shown!r} in the tree, not {label!r}; find {label!r} in the tree and "
                           "use the number written in front of it")
 
 
