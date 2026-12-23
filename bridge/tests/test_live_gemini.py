@@ -208,7 +208,7 @@ async def test_idle_has_no_control_kinds_and_a_question_on_screen_gives_answer()
     g._tools = (INTENT_TOOL,)
     told, tools = g._rules(g._state())
     assert [t["name"] for t in tools] == ["intent"]
-    assert "Kinds that apply now: request, question, chat, ack, unclear." in told
+    assert "Kinds that apply now: request, cancel_queued, question, chat, ack, unclear." in told
     g2, _ = backend(running=lambda: True)
     g2._tools = (INTENT_TOOL,)
     g2.bind_question(lambda: ("q1", "Allow deleting the file?"))

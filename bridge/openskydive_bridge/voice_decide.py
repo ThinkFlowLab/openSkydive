@@ -200,18 +200,16 @@ def _meant(heard: Heard, agrees: bool) -> bool:
     return heard.kind == "resume" and whole(heard.evidence, heard.local) and not _asks(heard.evidence)
 
 
-def _unsaid(state: State) -> str:
-    """What words that may be a no do: a running task pauses, a request that has not begun begins paused."""
-    return DEFAULT if state.running or state.waits else NOTHING
-
-
-def _taken_back(state: State, proven: bool) -> tuple[str, str]:
-    """"算了", "never mind": what waits to start goes; with nothing waiting the running task pauses, and never ends."""
+def _taken_back(state: State, meant: bool, unmeant: str) -> tuple[str, str]:
+    """"算了", "never mind", as the whole sentence: what waits to start goes; with nothing waiting the running task pauses
+    and does not end. A part of a sentence ("取消" out of "取消闹钟") drops nothing."""
     if state.echo:  # the app's own echo drops nothing (the user's rule; delta review S-B)
         return (DEFAULT, ECHO) if state.running else (NOTHING, ECHO)
     if state.waits:
-        return (CANCEL_QUEUED, "") if proven else (DEFAULT, NOT_GROUNDED)
-    return (PAUSE, "") if state.running else (NOTHING, "nothing_queued")
+        return (CANCEL_QUEUED, "") if meant else (DEFAULT, unmeant)
+    if state.running and not (state.other_paused or state.hands_paused):
+        return PAUSE, ""
+    return NOTHING, "nothing_queued"
 
 
 def decide(heard: Heard, state: State) -> tuple[str, str]:
@@ -273,13 +271,11 @@ def decide(heard: Heard, state: State) -> tuple[str, str]:
             return (RELEASE, "") if meant else (DEFAULT, unmeant)
         return NOTHING, NOT_PAUSED
     if kind == "cancel_queued":
-        return _taken_back(state, proven)
+        return _taken_back(state, meant, unmeant)
     if kind == "ack":  # the user's words, as for anything that lets a task go on (review: a change taken for an ack)
         if proven:
             return RELEASE, ""
-        return (_unsaid(state), NOT_GROUNDED)
-    # question, chat, unclear: the ear answers aloud; a running task stays paused (P0) until the user goes on. Chat and
-    # unclear may take back a request that has not begun: it begins paused.
-    if kind == "question":
-        return (DEFAULT, kind) if state.running else (NOTHING, kind)
-    return (_unsaid(state), kind)
+        return (DEFAULT, NOT_GROUNDED) if state.running else (NOTHING, NOT_GROUNDED)
+    # question, chat, unclear: the ear answers aloud; a running task stays paused (P0) until the user goes on. What the
+    # ear calls unclear may take back a request that has not begun: that one begins paused.
+    return (DEFAULT, kind) if state.running or (kind == "unclear" and state.waits) else (NOTHING, kind)

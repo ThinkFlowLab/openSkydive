@@ -1,9 +1,10 @@
-"""A request taken back in the next sentence ("算了", "取消", "never mind") does not run, whatever kind the voice model
-gives that sentence; the same words over a running task pause it."""
+"""A request taken back in the next sentence ("算了", "取消", "never mind") does not run when the voice model understands
+that sentence so; the same words over a running task pause it."""
 import asyncio
 
 import pytest
 
+from openskydive_bridge.arbiter import user_input
 from openskydive_bridge.live_asr_chat import API_BASE_VARIABLE, AsrChatLive
 from openskydive_bridge.live_voice import START_WAIT_S
 from openskydive_bridge.voice_decide import CANCEL_QUEUED, DEFAULT, NOTHING, PAUSE, State, decide
@@ -66,15 +67,15 @@ async def test_a_request_taken_back_in_the_next_sentence_never_starts(words, kin
     await app.session.close()
 
 
-@pytest.mark.parametrize("calls", [[ear("unclear", "算了")], [ear("chat", "算了")], [ear("ack", "好的")],
-                                   [ear("cancel_queued", "好的")], []])
-async def test_a_sentence_the_model_did_not_place_starts_the_request_paused_and_says_so(calls):
+@pytest.mark.parametrize("calls", [[ear("unclear", "算了")], [ear("cancel_queued", "好的")]])
+async def test_a_sentence_the_model_calls_unclear_starts_the_request_paused_and_says_so(calls):
     app = idle_app()
     await app.voice_on()
     await ask_then_speak_on(app)
     await end_with(app, "算了", *calls)
     assert requests(app) == [ASKED]
-    assert "任务先暂停" in app.of("voice_alert")[-1].fields["text"]
+    alerts = [e.fields["text"] for e in app.of("voice_alert")]
+    assert len(alerts) == 1 and "任务先暂停" in alerts[0]
     await begins(app)
     assert holder(app) == "voice"
     await app.speak("继续")
@@ -83,22 +84,28 @@ async def test_a_sentence_the_model_did_not_place_starts_the_request_paused_and_
     await app.session.close()
 
 
-@pytest.mark.parametrize("words, kind", [("嗯", "ack"), ("现在几点？", "question"), ("继续", "resume")])
-async def test_an_ack_or_a_question_after_a_request_lets_it_start(words, kind):
+@pytest.mark.parametrize("words, calls", [
+    ("嗯", [ear("ack", "嗯")]), ("谢谢", [ear("ack", "好的")]), ("谢谢", []), ("嗯", []), ("thanks", [ear("chat", "thanks")]),
+    ("妈，我马上来", [ear("chat", "妈，我马上来")]), ("好的", [ear("answer", "好的", answer="allow")]),
+    ("现在几点？", [ear("question", "现在几点？")]), ("现在几点？", []), ("继续", [ear("resume", "继续")])])
+@pytest.mark.parametrize("answers", [False, True])
+async def test_anything_else_after_a_request_lets_it_start(words, calls, answers):
     app = idle_app()
-    await app.voice_on()
+    await app.voice_on(voice_answers=answers)
+    app.live.answers = answers
     await ask_then_speak_on(app)
-    await end_with(app, words, ear(kind, words))
+    await end_with(app, words, *calls)
     await begins(app)
     assert requests(app) == [ASKED] and not app.session._arbiter.paused
     await app.session.close()
 
 
-async def test_a_noise_after_a_request_lets_it_start():
+@pytest.mark.parametrize("told", [[LiveEvent("progress", text="no_speech")], []])
+async def test_a_noise_after_a_request_lets_it_start(told):
     app = idle_app()
     await app.voice_on()
     await ask_then_speak_on(app)
-    await end_with(app, "", LiveEvent("progress", text="no_speech"))
+    await end_with(app, "", *told)
     await begins(app)
     assert not app.session._arbiter.paused and not app.of("voice_alert")
     await app.session.close()
@@ -154,15 +161,55 @@ async def test_the_cancel_drops_what_waits_behind_a_request_on_its_way_and_not_t
 
 
 # --- a request sent to the app whose task has not begun -------------------------------------------------------------
-@pytest.mark.parametrize("calls", [[ear("cancel_queued", "算了")], [ear("chat", "算了")], [ear("unclear", "算了")], []])
-async def test_a_request_on_its_way_begins_paused_after_the_words(calls):
+@pytest.mark.parametrize("kind, paused", [("cancel_queued", True), ("stop", True), ("unclear", True), ("chat", False)])
+async def test_a_request_on_its_way_begins_paused_after_the_words(kind, paused):
     app = idle_app()
     await app.voice_on()
     await ask(app)
     await app.speak("算了")
-    await app.backend.says(*calls, DONE)
+    await app.backend.says(ear(kind, "算了"), DONE)
     await begins(app)
-    assert holder(app) == "voice"
+    assert (holder(app) == "voice") is paused
+    await app.session.close()
+
+
+@pytest.mark.parametrize("words, kind", [("算了", "cancel_queued"), ("取消", "stop"), ("先等等", "pause")])
+async def test_a_task_that_begins_before_the_reply_to_the_words_is_paused(words, kind):
+    app = idle_app()
+    await app.voice_on()
+    await ask(app)
+    await app.speak(words)
+    await begins(app)
+    await app.backend.says(ear(kind, words), DONE)
+    assert app.session._running() and holder(app) == "voice"
+    told = app.of("voice_intent")[-1].fields
+    assert told["intent"] == "pause" and told["done"]
+    await app.speak("继续")
+    await app.backend.says(ear("resume", "继续"), DONE)
+    assert not app.session._arbiter.paused
+    await app.session.close()
+
+
+@pytest.mark.parametrize("words, kind", [("谢谢", "ack"), ("谢谢", "chat"), ("呃", "unclear")])
+async def test_other_words_do_not_pause_a_task_that_begins_before_their_reply(words, kind):
+    app = idle_app()
+    await app.voice_on()
+    await ask(app)
+    await app.speak(words)
+    await begins(app)
+    await app.backend.says(ear(kind, words), DONE)
+    assert not app.session._arbiter.paused
+    await app.session.close()
+
+
+async def test_a_task_the_user_types_meanwhile_is_not_paused():
+    app = idle_app()
+    await app.voice_on()
+    await ask(app)
+    await app.speak("算了")
+    await begins(app, "打开设置")
+    await app.backend.says(ear("cancel_queued", "算了"), DONE)
+    assert not app.session._arbiter.paused
     await app.session.close()
 
 
@@ -197,23 +244,12 @@ async def test_words_spoken_over_before_voice_went_off_hold_nothing_in_the_next_
     await ask_then_speak_on(app)
     await app.live.speech_end()
     await app.live.speech_start()
-    await app.backend.says(ear("chat", "算了"), DONE)
+    await app.backend.says(ear("unclear", "算了"), DONE)
     await app.live.turn_off()
     await app.voice_on()
     await ask(app, "打开备忘录")
     await begins(app, "打开备忘录")
     assert not app.session._arbiter.paused
-    await app.session.close()
-
-
-async def test_a_reason_already_told_stays_on_the_bar():
-    app = idle_app()
-    await app.voice_on()
-    await ask_then_speak_on(app)
-    app.live._turn.faint = True
-    await end_with(app, "改成九加一", ear("change", "改成九加一"))
-    await begins(app)
-    assert holder(app) == "voice" and app.of("voice_alert")[-1].fields["text"].startswith("声音太小")
     await app.session.close()
 
 
@@ -231,6 +267,33 @@ async def test_the_words_over_a_running_task_with_nothing_queued_pause_it(heard,
     await app.speak("继续")
     await app.backend.says(ear("resume", "继续"), DONE)
     assert app.session._running() and not app.session._arbiter.paused
+    await app.session.close()
+
+
+async def test_a_part_of_a_sentence_drops_no_queued_request():
+    app = idle_app()
+    await app.voice_on()
+    await app.start()
+    await ask(app, "然后打开备忘录")
+    await app.speak("取消闹钟")
+    await app.backend.says(ear("cancel_queued", "取消"), DONE)
+    assert app.live._queued == ["然后打开备忘录"] and holder(app) == "voice"
+    await app.session.close()
+
+
+@pytest.mark.parametrize("by", ["button", "hands"])
+async def test_a_pause_that_is_not_voices_stays_as_it_is(by):
+    app = idle_app()
+    await app.voice_on()
+    await app.start()
+    if by == "button":
+        await app.send("pause", task="t1")
+    else:
+        app.session._arbiter.signal(user_input("Paused: you used the mouse or keyboard"))
+    held_by, told = holder(app), len(app.of("voice_intent"))
+    await app.speak("算了")
+    await app.backend.says(ear("cancel_queued", "算了"), DONE)
+    assert holder(app) == held_by and len(app.of("voice_intent")) == told  # no "say continue" that would do nothing
     await app.session.close()
 
 
@@ -255,7 +318,7 @@ def test_the_table_for_a_cancel(state, action):
 
 
 # --- Local ASR + Chat: the same rule, through its own requests --------------------------------------------------------
-@pytest.mark.parametrize("kind, sent", [("cancel_queued", 0), ("chat", 1)])
+@pytest.mark.parametrize("kind, sent", [("cancel_queued", 0), ("unclear", 1)])
 async def test_with_local_asr_and_chat_a_request_taken_back_does_not_run(kind, sent):
     replies = [_chat_response(calls=[_intent("request", ASKED)]), _chat_response(calls=[_intent(kind, "算了")])]
     app = idle_app(backend=lambda: AsrChatLive({API_BASE_VARIABLE: "http://127.0.0.1:8000/v1"},

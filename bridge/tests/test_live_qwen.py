@@ -229,7 +229,7 @@ async def test_running_at_open_and_tools_before_audio(monkeypatch):
             # 2026-12-21).
             assert ("Kinds that apply now: request, change, stop, pause, resume, cancel_queued, question, chat, ack,"
                     " unclear." if running else
-                    "Kinds that apply now: request, question, chat, ack, unclear.") in update["instructions"]
+                    "Kinds that apply now: request, cancel_queued, question, chat, ack, unclear.") in update["instructions"]
             assert update["instructions"].endswith("state: running" if running else "state: idle")
             await q.speech_end()
             await q.receive(dict(type="response.created", response=dict(id=str(i))))
