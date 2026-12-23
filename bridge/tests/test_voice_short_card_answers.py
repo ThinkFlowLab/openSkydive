@@ -51,7 +51,7 @@ async def after_reading(app, *events):
 
 
 async def handed_over(app):
-    task = app.live._answering
+    task = getattr(app.live, "_answering", None)
     if task is not None:
         await asyncio.wait_for(task, 1)  # as soon as the reading is made, not at the end of the longest wait
 
