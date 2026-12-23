@@ -2,7 +2,7 @@
 
 Checks, in Apple's WebKit (the engine Tauri uses on macOS), that a picture question's Allow button appears
 only once the picture, the question and the screen-text block have each been inside the panel body's visible
-area (above the question's buttons, which stay pinned at its bottom), and that collapsing to the pill drops it.
+area (the question's buttons are under it, outside what scrolls), and that collapsing to the pill drops it.
 
 CI runs it in the `overlay-macos` job. `npx tsc --noEmit` type-checks `page/harness.ts` with the app, so a change
 to `createView` or the controller that the harness does not follow fails there, not only here.
@@ -32,8 +32,10 @@ wheel-sized steps back up; 3a-3d collapse with Cmd+Enter and a direct allow, exp
 the scroll hint is shown while Allow is withheld, each press scrolls a page, and once Allow comes no rectangle
 Show the rest had overlaps Allow's and what is drawn at the last one's centre is not Allow; 5a-5b a jump
 straight to the bottom past the picture: the hint says to scroll up, and each press of Show the rest scrolls up
-until Allow comes, with the same checks; 6a-6h words being said on the pill in English, Chinese, Arabic, Hebrew and mixed: the newest
-show whole after each update. Steps 0a to 5b also fail if the scroll hint is shown together with Allow.
+until Allow comes, with the same checks; 6a-6h words being said on the pill in English, Chinese, Arabic, Hebrew and
+mixed: the newest show whole after each update; 7a-7d questions and a failure on a 700 px pill, and 8a-8c in the panel
+after a long answer: the whole text and every button are in view, and Cmd+Enter allows the question only after half a
+second there. Steps 0a to 5b also fail if the scroll hint is shown together with Allow.
 
 An offscreen page is hidden (`document.visibilityState` is `hidden`, as for a minimised or covered window or one
 on another Space), and a hidden page sees nothing: the view counts no part as seen and does not look on its

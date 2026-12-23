@@ -153,27 +153,28 @@ func labels(_ json: String) -> [String]? {
 /// stayed in view that long, so a step that stops scrolling waits it out before it is judged.
 @MainActor func settle(_ ms: Int = 800) async { _ = await js("await new Promise(r => setTimeout(r, \(ms))); return 0;") }
 
+/// Stays until the view has counted what is in view, however late a hidden page runs its scroll events and timers.
+@MainActor func dwell() async { _ = await js("await qa.dwell(); return 0;") }
+
 /// Scrolls the panel body by setting scrollTop, as a wheel would end up; `to` is "max" or a JS number expression.
 @MainActor func scroll(_ to: String) async {
     _ = await js("const b = qa.scroller(); b.scrollTop = (\(to)) === 'max' ? b.scrollHeight : (\(to)); return b.scrollTop;")
-    await settle()
+    await dwell()
 }
 
 /// Scrolls the panel body in wheel-sized steps of 40 px towards `to` ("max", or a JS number expression), stopping
-/// `pause` ms after each step as someone reading does. The default is longer than SEEN_AFTER_MS (500 ms in
-/// src/ui/view.ts, once a part has to stay in view that long to count as seen).
-@MainActor func scrollStepwise(_ to: String, pause: Int = 700) async {
+/// after each step until what is in view was counted, as someone reading does.
+@MainActor func scrollStepwise(_ to: String) async {
     let target = (await js("const b = qa.scroller(); return (\(to)) === 'max' ? b.scrollHeight - b.clientHeight : (\(to));") as? Double) ?? 0
     while true {
         let now = (await js("return qa.scroller().scrollTop;") as? Double) ?? 0
         if abs(now - target) < 1 { break }
         let next = now < target ? min(target, now + 40) : max(target, now - 40)
         let moved = (await js("const b = qa.scroller(); b.scrollTop = \(next); return b.scrollTop;") as? Double) ?? now
-        await settle(pause)
+        await dwell()
         // The end can move up meanwhile (the scroll hint goes once Allow comes): stop where it cannot go further.
         if abs(moved - now) < 1 { break }
     }
-    await settle()
 }
 
 let picture = """
@@ -223,7 +224,7 @@ return c.toDataURL('image/png');
         if !pressed { print("    Show the rest cannot be pressed: \(before)"); break }
         restRects.append(before)
         presses += 1
-        await settle()
+        await dwell()
         let top1 = (await js("return qa.scroller().scrollTop;") as? Double) ?? 0
         if (way == "up" && top1 >= top0) || (way == "down" && top1 <= top0) { wrongWay += 1 }
         print("    press \(presses): scrollTop \(top0) -> \(top1) state=\(await json("return qa.state()"))")
@@ -245,6 +246,15 @@ return c.toDataURL('image/png');
     let focusOk = focusLost == 0 && endFocus == "\"question\""
     await check(step, expectAllow: true, alsoOk: apart && wrongWay == 0 && focusOk, note: "(\(presses) presses, \(wrongWay) not \(way); Show the rest apart from Allow: \(apart ? "yes" : "NO"); focus lost before \(focusLost) presses, then on \(endFocus)\(focusOk ? "" : " FOCUS WRONG"))")
     print("    \(verdict)")
+}
+
+/// Judges that nothing of the question or the failure on screen is out of view in a window 700 px wide.
+@MainActor func inView(_ step: String, alsoOk: Bool = true, note: String = "") async {
+    let out = await json("return qa.outOfView(700)")
+    let ok = out == "[]" && alsoOk
+    if !ok { failures += 1 }
+    print("[\(ok ? "PASS" : "FAIL")] \(step): out of view \(out) \(note)")
+    print("    state=\(await json("return qa.state()"))")
 }
 
 @MainActor func run() async {
@@ -294,13 +304,14 @@ return c.toDataURL('image/png');
     _ = await js("document.documentElement.style.setProperty('--body-max', '300px'); return 0;")
     await ask(id: "c2", question: "'Allow clicks inside the outlined area of Ledger?\\nAt most 1 click, for 60 s.'", lines: 8)
     await settle(800)
+    await dwell()
     await check("2a-tall-at-top", expectAllow: false)
     // Picture wholly above the button bar, screen text still under it.
     _ = await js("""
     const b = qa.scroller(); const r = qa.rects();
     b.scrollTop += Math.max(0, r.picture.bottom - r.foot.top + 4); return 0;
     """)
-    await settle()
+    await dwell()
     await check("2b-tall-picture-in-view-text-under-bar", expectAllow: false)
     await scroll("'max'")
     await check("2c-tall-scrolled-to-end", expectAllow: true)
@@ -311,6 +322,7 @@ return c.toDataURL('image/png');
     _ = await js("document.documentElement.style.setProperty('--body-max', '160px'); return 0;")
     await ask(id: "c3", question: "'Allow clicks inside the outlined area of Ledger?\\nAt most 1 click, for 60 s.\\nOnly inside the outline.\\nNothing outside it.\\nIt stops after one click.'", lines: 8)
     await settle(800)
+    await dwell()
     await check("2d-jump-at-top", expectAllow: false)
     await scroll("'max'")
     await check("2e-jump-straight-to-bottom", expectAllow: false, note: "(picture skipped)")
@@ -357,6 +369,7 @@ return c.toDataURL('image/png');
     _ = await js("document.documentElement.style.setProperty('--body-max', '300px'); return 0;")
     await ask(id: "c5", question: "'Allow clicks inside the outlined area of Ledger?\\nAt most 1 click, for 60 s.'", lines: 8)
     await settle(800)
+    await dwell()
     let hint0 = await json("return qa.hint()")
     let hintOk = hint0.contains("\"shown\":true") && hint0.contains("Scroll down to see the whole question")
     if !hintOk { failures += 1 }
@@ -371,6 +384,7 @@ return c.toDataURL('image/png');
     _ = await js("document.documentElement.style.setProperty('--body-max', '160px'); return 0;")
     await ask(id: "c6", question: "'Allow clicks inside the outlined area of Ledger?\\nAt most 1 click, for 60 s.\\nOnly inside the outline.\\nNothing outside it.\\nIt stops after one click.'", lines: 8)
     await settle(800)
+    await dwell()
     await scroll("'max'")
     let hint5 = await json("return qa.hint()")
     let upOk = hint5.contains("\"shown\":true") && hint5.contains("Scroll up to see the whole question") && hint5.contains("\"restDisabled\":false")
@@ -409,6 +423,47 @@ return c.toDataURL('image/png');
         if !lost.isEmpty || !cut { failures += 1 }
         print("[\(lost.isEmpty && cut ? "PASS" : "FAIL")] \(step): newest words out of view after \(lost) of \(parts.count) updates (start cut at the end: \(cut))")
     }
+
+    // 7. A question with a voice notice, a long one, and a failure with a long detail, on the pill: all of each and its buttons.
+    _ = await js("""
+    qa.handle({ type: 'stop' }); qa.handle({ type: 'dismiss' });
+    document.documentElement.style.setProperty('--bar-max', '700px');
+    qa.line({ type: 'live_voice', on: false, connected: false, spent_usd: 0, reason: '' }); // stopping the task before asked for it
+    qa.toggle(); qa.handle({ type: 'toggleLiveVoice', provider: 'asr-chat' }); qa.handle({ type: 'submit', text: 'send the totals' });
+    qa.line({ type: 'step', task: qa.state().task, n: 1, title: 'Opening Mail', dry: false }); return 0;
+    """)
+    let long = "Take over your mouse and keyboard to click the Export button in the toolbar of Numbers? The keys go to TextEdit, the app in front now."
+    let chinese = "把第三季度的销售报告和所有附件一起发送给财务部的全体同事并且抄送给上海和北京两个分公司的负责人以及外部审计师?"
+    // The bridge names the button by the title's first word, which is all of a Chinese title.
+    for (step, text, allow) in [("7a-pill-long-question", long, "Take over"), ("7b-pill-chinese-question", chinese, String(chinese.dropLast()))] {
+        _ = await js("qa.line({ type: 'confirm', task: qa.state().task, id: '\(step)', question: '\(text)', allow: '\(allow)' }); return 0;")
+        await inView(step)
+    }
+    _ = await js("qa.line({ type: 'live_voice', on: true, connected: true, spent_usd: 0, reason: '', voice_provider: 'asr-chat' }); return 0;")
+    for notice in ["Your chat server gave no usable answer (HTTP 500)", "Cloud voice could not take My language: it guesses your language until you turn it on again"] {
+        let meta = await json("qa.line({ type: 'voice_alert', text: '\(notice)' }); return document.querySelector('[data-part=meta]')?.textContent ?? '';")
+        await inView("7c-pill-question-with-notice", alsoOk: meta == "\"\(notice)\"", note: "(notice \(meta))")
+    }
+    _ = await js("qa.line({ type: 'failed', task: qa.state().task, reason: 'The model did not answer', detail: 'HTTP 401 from https://openrouter.ai/api/v1/chat/completions: '.repeat(3) }); return 0;")
+    await inView("7d-pill-failure")
+
+    // 8. In the panel after a long answer: a question and a failure are brought into view, and Cmd+Enter allows the
+    // question only once it has been there for half a second.
+    _ = await js("""
+    qa.handle({ type: 'dismiss' }); document.documentElement.style.setProperty('--body-max', '300px');
+    qa.toggle(); qa.handle({ type: 'submit', text: 'list the totals' });
+    qa.line({ type: 'done', task: qa.state().task, summary: Array.from({ length: 30 }, (_, i) => `Row ${i + 1}: ${1000 + i}`).join('\\n'), steps: 1 });
+    qa.toggle(); qa.handle({ type: 'submit', text: 'send them to Ana' }); qa.toggle(); return 0;
+    """)
+    let atOnceKey = await json("qa.line({ type: 'confirm', task: qa.state().task, id: 'c8', question: '\(long)', allow: 'Allow' }); return qa.allowKey();")
+    await settle(300)
+    await inView("8a-panel-question-after-a-long-answer", alsoOk: atOnceKey == "null", note: "(Cmd+Enter at once gave \(atOnceKey))")
+    await settle(800)
+    let laterKey = await json("return qa.allowKey();")
+    await inView("8b-panel-question-allowed", alsoOk: laterKey.contains("\"allow\":true"), note: "(Cmd+Enter after it was in view gave \(laterKey))")
+    _ = await js("qa.line({ type: 'failed', task: qa.state().task, reason: 'The model did not answer', detail: 'HTTP 500' }); return 0;")
+    await settle(300)
+    await inView("8c-panel-failure-after-a-long-answer")
 
     print("timing log:")
     for line in (await js("return qa.log") as? [String]) ?? [] { print("    \(line)") }
