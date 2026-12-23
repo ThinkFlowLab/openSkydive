@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Makes a Mac signing certificate for a test, valid for two days. A release is signed with the maintainers' own
+# Makes a Mac signing certificate for a test, valid for two days, and prints its SHA-1. A release is signed with the maintainers' own
 # (docs/building.md).
 # Usage: MAC_CERT_PASSWORD=... scripts/throwaway-mac-certificate.sh <new certificate.p12>
 set -euo pipefail
@@ -11,3 +11,4 @@ trap 'rm -rf "$folder"' EXIT
   -addext "basicConstraints=critical,CA:false" -addext "keyUsage=critical,digitalSignature" \
   -addext "extendedKeyUsage=critical,codeSigning" -keyout "$folder/key.pem" -out "$folder/cert.pem" 2>/dev/null
 /usr/bin/openssl pkcs12 -export -passout env:MAC_CERT_PASSWORD -inkey "$folder/key.pem" -in "$folder/cert.pem" -out "$1"
+/usr/bin/openssl x509 -in "$folder/cert.pem" -noout -fingerprint -sha1 | sed 's/.*=//; s/://g'

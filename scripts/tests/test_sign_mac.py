@@ -5,6 +5,7 @@ A certificate made for the test, in a keychain of its own, and a stand-in app: n
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -102,6 +103,20 @@ class OneCertificate(unittest.TestCase):
         run("bash", SCRIPTS / "sign-mac.sh", first, **self.identity("one"))
         run("bash", SCRIPTS / "sign-mac.sh", second, **self.identity("two"))
         self.assertNotEqual(self.requirements(first), self.requirements(second))
+
+    def test_a_release_with_another_certificate_than_the_last_stops_before_it_signs(self) -> None:
+        certificate = self.folder / "new.p12"
+        sha1 = run("bash", SCRIPTS / "throwaway-mac-certificate.sh", certificate, MAC_CERT_PASSWORD="test").strip()
+        release = {**os.environ, "MAC_CERT_PASSWORD": "test",
+                   "MAC_CERT_P12": base64.b64encode(certificate.read_bytes()).decode()}
+        command = ["bash", str(SCRIPTS / "sign-mac-release.sh"), str(self.folder / "no.dmg"), str(self.folder / "out.dmg")]
+        other = subprocess.run(command, capture_output=True, text=True, env={**release, "MAC_CERT_SHA1": "0" * 40})
+        self.assertNotEqual(other.returncode, 0)
+        self.assertIn(f"another certificate ({sha1})", other.stderr)
+        unnamed = subprocess.run(command, capture_output=True, text=True, env={**release, "MAC_CERT_SHA1": ""})
+        self.assertIn("MAC_CERT_SHA1", unnamed.stderr)
+        same = subprocess.run(command, capture_output=True, text=True, env={**release, "MAC_CERT_SHA1": sha1})
+        self.assertNotIn("another certificate", same.stderr)
 
     def test_it_stops_without_an_identity(self) -> None:
         app = self.app("app", "/bin/ls")

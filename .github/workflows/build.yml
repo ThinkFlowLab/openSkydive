@@ -151,6 +151,7 @@ jobs:
         env:
           MAC_CERT_P12: ${{ secrets.MAC_CERT_P12 }}
           MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+          MAC_CERT_SHA1: ${{ vars.MAC_CERT_SHA1 }}
         run: scripts/sign-mac-release.sh built/*.dmg signed/openSkydive-macOS.dmg
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -173,7 +174,7 @@ jobs:
       - name: Create the draft release
         env:
           GH_TOKEN: ${{ github.token }}
-          SIGN_RELEASES: ${{ vars.SIGN_RELEASES }}
+          SIGNED: ${{ needs.sign-macos.result }}
         run: |
           # gh release create --draft neither refuses a tag that has a release nor deletes a draft after a failed
           # upload, so a second run for the same tag would add a second draft.
@@ -185,7 +186,7 @@ jobs:
             exit 1
           fi
           mac=artifacts/macos-dmg
-          [ "$SIGN_RELEASES" != on ] || mac=artifacts/macos-dmg-signed
+          [ "$SIGNED" != success ] || mac=artifacts/macos-dmg-signed
           cp "$mac"/*.dmg openSkydive-macOS.dmg
           cp artifacts/windows-exe/*-setup.exe openSkydive-Windows-setup.exe
           cp artifacts/linux-deb/*.deb openSkydive-Linux.deb

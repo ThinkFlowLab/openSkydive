@@ -105,14 +105,26 @@ mkdir -p -m 700 ~/openskydive-keys && cd ~/openskydive-keys
 
 `mac-cert.p12` and `mac-key.pem` are secret: whoever has them can sign a program that macOS treats as openSkydive. Two
 maintainers keep `mac-cert.p12` and its password in a password manager. Neither goes into the repository, a chat or an
-issue.
+issue. Once both copies are safe and the steps below are done, delete the folder `~/openskydive-keys`.
 
-Then, on GitHub:
+Protect the repository first, then add the certificate. On GitHub:
 
-1. **Settings → Environments**: make `release`, limit it to `v*` tags, require a reviewer and prevent self-review.
-2. In that environment, add the secret `MAC_CERT_P12` (what `base64 -i mac-cert.p12` prints) and the secret
-   `MAC_CERT_PASSWORD`.
-3. **Settings → Secrets and variables → Actions → Variables**: set `SIGN_RELEASES` to `on`.
+1. **Settings → Rules → Rulesets**: a tag ruleset for `v*` that lets only maintainers create, change or delete a tag.
+2. **Settings → Environments**: make `release`. Limit it to `v*` tags, require a reviewer, prevent self-review, and turn
+   off *Allow administrators to bypass configured protection rules*.
+3. In that environment, add the secret `MAC_CERT_P12` (`base64 -i mac-cert.p12 | pbcopy` copies it without showing it)
+   and the secret `MAC_CERT_PASSWORD`.
+4. **Settings → Secrets and variables → Actions → Variables**: set `MAC_CERT_SHA1` to what this prints. It is public,
+   and a release signed with any other certificate stops.
+
+   ```bash
+   /usr/bin/openssl x509 -in mac-cert.pem -noout -fingerprint -sha1 | sed 's/.*=//; s/://g'
+   ```
+
+5. In the same place, set `SIGN_RELEASES` to `on`.
+
+The reviewer checks that the tag's commit is on `main` before approving: the workflow that gets the keys is the one in
+that commit.
 
 From the next `v*` tag on, the `sign-macos` job waits for a reviewer and signs the app. Say in that release's notes
 that Mac users grant both permissions once more. `scripts/throwaway-mac-certificate.sh` makes a certificate for tests.
