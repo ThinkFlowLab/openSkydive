@@ -7,13 +7,16 @@ const STORED = { micOn: true, defaultView: "pill", privateMode: false, privateAp
 
 let sent: AgentCommand[];
 let deliver: (event: AgentEvent) => void;
+let kept: unknown[];
 let bar: Controller;
 
 const startWith = (micOn: boolean): void => {
   sent = [];
+  kept = [];
   bar = new Controller({
     transport: { send: (command) => void sent.push(command), onEvent: (listener) => { deliver = listener; return () => {}; } },
     render: () => {}, clock: () => 0, newTaskId: () => "t1", openPane: () => {}, voiceOnOpen: async () => "gemini",
+    keepVoice: { on: async (source) => void kept.push(source), pictures: async () => {} },
     preferences: preferencesIn({ ...STORED, micOn }),
   });
 };
@@ -47,13 +50,69 @@ it("turned on, the next opening listens", async () => {
   expect(listens()[1]).toBe(1);
 });
 
+const switchedOff = (): unknown[] => sent.flatMap((line) => (line.type === "set_live_voice" && !line.on ? [line.why] : []));
+
+it.each<[string, () => void]>([
+  ["is on", () => cloud(true)],
+  ["is still starting", () => {}],
+])("turned off while Cloud voice %s, that voice goes off at once, as with its own switch, and its choice is kept", async (_, reached) => {
+  startWith(true);
+  await opens();
+  reached();
+  settings({ micOn: false });
+  expect(switchedOff()).toEqual(["switch"]);
+  cloud(false);
+  expect([bar.current.liveVoice.on, bar.current.liveVoice.opening, takesDictation(bar.current), kept]).toEqual([false, undefined, false, []]);
+});
+
+it("turned off, it stops a voice the person turned on by hand too", async () => {
+  startWith(true);
+  bar.handle({ type: "open" });
+  bar.handle({ type: "toggleLiveVoice", provider: "openai" });
+  cloud(true);
+  settings({ micOn: false });
+  expect(switchedOff()).toEqual(["switch"]);
+});
+
+it("turned off while a task runs under Cloud voice, the task goes on", async () => {
+  startWith(true);
+  await opens();
+  cloud(true);
+  bar.handle({ type: "submit", text: "export the sheet" });
+  settings({ micOn: false });
+  cloud(false);
+  expect([bar.current.phase, switchedOff(), sent.some((line) => line.type === "stop" || line.type === "pause")]).toEqual(["thinking", ["switch"], false]);
+});
+
+it("off and on again, the next opening starts the kept voice", async () => {
+  startWith(true);
+  await opens();
+  cloud(true);
+  settings({ micOn: false });
+  cloud(false);
+  settings({ micOn: true });
+  expect(listens()).toEqual([false, 1]);
+  close();
+  await opens();
+  expect(listens()[1]).toBe(2);
+});
+
+it("a Cloud voice turned on by hand with the switch off stays on through other changes", async () => {
+  startWith(false);
+  bar.handle({ type: "open" });
+  bar.handle({ type: "toggleLiveVoice", provider: "openai" });
+  cloud(true);
+  settings({ micOn: false, defaultView: "panel" });
+  expect([bar.current.liveVoice.on, switchedOff()]).toEqual([true, []]);
+});
+
 it("turned off while Cloud voice has the microphone, the next opening starts neither", async () => {
   startWith(true);
   await opens();
   cloud(true);
   settings({ micOn: false });
-  close();
   cloud(false);
+  close();
   await opens();
   expect(listens()).toEqual([false, 1]);
 });
@@ -118,4 +177,12 @@ it("another change leaves a Cloud voice that listens as it is", async () => {
   deliver({ type: "voice_listening" });
   settings({ defaultView: "panel" });
   expect(bar.current.liveVoice.listening).toBe(true);
+});
+
+it("Private mode chosen with it asks the voice off once", async () => {
+  startWith(true);
+  await opens();
+  cloud(true);
+  bar.handle({ type: "setPreferences", chosen: chosenIn({ ...STORED, micOn: false, privateMode: true }) });
+  expect(switchedOff()).toEqual(["private"]);
 });

@@ -514,6 +514,7 @@ export class Controller {
     // Private mode: the core tells the bridge that runs now itself (`private_mode`); this asks too, when voice shows
     // on. Not always: a line to no bridge would start one.
     if (chosen.sharing.kind !== "all") this.closeVoice("private");
+    else if (changed && !micOn) this.closeVoice("switch");
   }
 
   private runForReal(): void {
