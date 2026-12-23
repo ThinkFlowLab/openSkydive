@@ -30,7 +30,7 @@ use crate::key_hold::{self, KeyLine};
 use crate::keys::{self, key_variable, KeyVault, SystemVault};
 use crate::layout::{
     area_of, bar_origin, bar_room, clamp_size, dragged, first_stop, mascot_area, mascot_origin, mascot_shows,
-    needs_move, popover_origin, spot_of, spot_origin, still_placed, Area, Drag, MascotAway, Placement, Spot, ToldRoom,
+    moved_to, popover_origin, spot_of, spot_origin, Area, Drag, MascotAway, Placement, Spot, ToldRoom,
 };
 use crate::login_env;
 use crate::login_item;
@@ -443,10 +443,8 @@ fn place_bar(app: AppHandle, width: f64, height: f64) -> Option<(f64, f64)> {
 
 fn move_bar(bar: &WebviewWindow, core: &Core, next: Placement, area: Area) {
     let mut last = core.placed.lock().unwrap();
-    if !needs_move(last.and_then(|placed| still_placed(placed, area)), next) {
-        return;
-    }
-    *last = Some((next, area.scale));
+    let Some(moved) = moved_to(*last, next, area) else { return };
+    *last = Some(moved);
     let (x, y, w, h) = next;
     if std::env::var_os("OPENSKYDIVE_TRACE_LAYOUT").is_some() {
         eprintln!("openSkydive layout: place_bar {w}x{h} at {x},{y}");

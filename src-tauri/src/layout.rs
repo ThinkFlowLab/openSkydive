@@ -132,9 +132,11 @@ pub fn needs_move(last: Option<Placement>, next: Placement) -> bool {
         .any(|(a, b)| (a - b).abs() >= 0.5)
 }
 
-/// The bar's last placement, unless it was on a screen with another scale: there the same numbers are another place.
-pub fn still_placed((placement, scale): (Placement, f64), area: Area) -> Option<Placement> {
-    (scale == area.scale).then_some(placement)
+/// The bar's new placement on `area`, or none when it is there already. On a screen with another scale the same numbers
+/// are another place.
+pub fn moved_to(last: Option<(Placement, f64)>, next: Placement, area: Area) -> Option<(Placement, f64)> {
+    let here = last.filter(|(_, scale)| *scale == area.scale).map(|(placement, _)| placement);
+    needs_move(here, next).then_some((next, area.scale))
 }
 
 /// Where a window with another scale goes before it is sized for `area`: the area's corner. Windows gives a window the
@@ -694,8 +696,9 @@ mod tests {
     fn the_same_numbers_on_a_screen_with_another_scale_are_a_move() {
         let (one, other) = (windows_screen(MAIN, 1.0), windows_screen(SECOND[0], 1.5));
         let at = (100.0, 50.0, BAR.0, BAR.1);
-        assert!(!needs_move(still_placed((at, 1.0), one), at));
-        assert!(needs_move(still_placed((at, 1.0), other), at));
+        assert_eq!(moved_to(None, at, one), Some((at, 1.0)));
+        assert_eq!(moved_to(Some((at, 1.0)), at, one), None);
+        assert_eq!(moved_to(Some((at, 1.0)), at, other), Some((at, 1.5)));
     }
 
     #[test]
