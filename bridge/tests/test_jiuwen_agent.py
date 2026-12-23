@@ -8,6 +8,7 @@ import pytest
 from openskydive_bridge import __main__ as bridge_main
 from openskydive_bridge.gate import is_input
 from openskydive_bridge.jiuwen_agent import STEERED_NOTE, JiuwenAgent, area_possible, chosen, driver_env, with_driver_env
+from openskydive_bridge.openjiuwen_shapes import AgentFailed
 from openskydive_bridge.protocol import Command
 from openskydive_bridge.real_agent import RealAgent, screen
 from openskydive_bridge.restart import OPENING_LIST
@@ -848,7 +849,7 @@ async def test_a_step_asked_about_while_a_new_instruction_came_does_not_run():
     steering.started()
 
     async def answered_yes_after_a_new_instruction(title, code, risky=False):
-        steering.push("make it 9 instead", halts=True)
+        steering.push("make it 9 instead")
         return None
 
     toolkit = Toolkit()
@@ -964,7 +965,7 @@ async def test_a_computer_use_call_after_a_new_instruction_is_not_run_or_asked_a
 
     async def authorize(title, code, risky=False):
         asked.append(title)
-        agent._steering.push("make it 9 instead", halts=True)
+        agent._steering.push("make it 9 instead")
         return None
 
     agent._authorize = authorize
@@ -983,7 +984,7 @@ async def test_a_question_withdrawn_by_a_new_instruction_tells_the_model_of_the_
     from openskydive_bridge.authorizer import NOT_RUN
 
     async def withdrawn(title, code, **options):
-        agent._steering.push("make it 20 instead", halts=True)
+        agent._steering.push("make it 20 instead")
         return NOT_RUN["act"]
 
     agent._authorize = withdrawn
@@ -997,7 +998,7 @@ async def test_another_reason_a_call_did_not_run_stands_after_a_new_instruction(
     outside = "Not run: only TextEdit may be used in this task."
 
     async def out_of_scope(title, code, **options):
-        agent._steering.push("make it 20 instead", halts=True)
+        agent._steering.push("make it 20 instead")
         return outside
 
     agent._authorize = out_of_scope
@@ -1271,3 +1272,14 @@ async def test_a_click_that_changed_the_display_is_not_replayed_on_a_failed_chec
     await rail.after_model_call(None)
     assert (await tool.invoke({"app": "Calculator", "steps": [_press(9, "7", "77")]})).success
     assert desktop.display == "77"
+
+
+async def test_the_gemini_brain_without_a_session_fails_the_task_with_what_to_do(needs_computer_use):
+    from openskydive_bridge.jiuwen_agent import JiuwenAgent
+
+    agent = JiuwenAgent({"OPENSKYDIVE_BRAIN": "gemini-live", "OPENSKYDIVE_RUN_LOGS": "off"})
+    try:
+        with pytest.raises(AgentFailed, match="Streaming needs a Gemini API key. Add it in Settings"):
+            await agent.run("Open Calculator", "g3", lambda kind, data: None, _allow)
+    finally:
+        await agent.close()

@@ -217,8 +217,8 @@ changed edge cases. Mac Studio, Apple M5 Max, 36 GB, macOS 27. Three counted run
 **Limits of these numbers.**
 
 - Three runs per task show a direction only.
-- Early start was on. It is off by default since [#367](https://github.com/ThinkFlowLab/openSkydive/pull/367), and
-  without it a task starts only after the sentence.
+- Early start was on: a task began before the sentence was over. The app no longer has it, so a task starts only after
+  the sentence.
 - The end-to-end runs left out the 0.5 s that the app waits after each action. The cascaded runs have no
   such difference.
 - A real microphone, Windows, Linux and other brain models were not tested.

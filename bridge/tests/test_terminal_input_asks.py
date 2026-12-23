@@ -14,7 +14,6 @@ with input is a fake here (``MAC``, ``WINDOWS``); the readers that find it out h
 """
 
 import asyncio
-import inspect
 import threading
 import time
 from dataclasses import replace
@@ -463,7 +462,7 @@ async def test_apps_that_take_too_long_to_read_are_asked_about(monkeypatch):
     assert steps.questions
 
 
-async def test_the_bridge_goes_on_while_a_step_planned_mid_sentence_waits_for_the_apps_to_be_read(monkeypatch):
+async def test_the_bridge_goes_on_while_a_step_waits_for_the_apps_to_be_read(monkeypatch):
     """Pause, Stop and the voice run on the same loop as this check."""
     monkeypatch.setattr(authorizer, "READ_APPS_S", 0.2)
     steps, reading, go = Steps("text area Note", confirm=False), threading.Event(), threading.Event()
@@ -473,36 +472,26 @@ async def test_the_bridge_goes_on_while_a_step_planned_mid_sentence_waits_for_th
         go.wait(2)
         return MAC
     steps.authorize._commands._read = slow  # noqa: SLF001
-    asks = asyncio.ensure_future(_answer(steps.authorize.asks("Write", 'computer.app("Notes").type_text("Milk")')))
+    step = asyncio.ensure_future(steps.step("Write", 'computer.app("Notes").type_text("Milk")'))
     ticks = 0
-    while not asks.done():
+    while not step.done():
         await asyncio.sleep(0.01)
         ticks += 1
     go.set()
     assert reading.is_set() and ticks > 5
-    assert await asks  # not read in time: it would open a question
+    await step
+    assert steps.questions  # not read in time: it is asked about
 
 
-async def _answer(asked):
-    return await asked if inspect.isawaitable(asked) else asked
-
-
-async def test_an_instruction_that_comes_while_the_apps_are_read_mid_sentence_drops_the_step():
+async def test_an_instruction_that_comes_while_the_apps_are_read_drops_the_step():
     from openskydive_bridge.jiuwen_agent import JiuwenAgent
 
-    agent, asked = JiuwenAgent({"OPENSKYDIVE_EARLY_START": "1"}), []
+    agent = JiuwenAgent({})
 
-    class Authorize:
-        async def asks(self, title, code):
-            agent.steered = lambda: True
-            return False
-
-        async def __call__(self, title, code, **options):
-            asked.append(title)
-    agent._authorize = Authorize()  # noqa: SLF001
-    agent.expect_more("Write milk")
+    async def authorize(title, code, **options):
+        agent.steered = lambda: True  # the person says something else while the apps are read; the step was allowed
+    agent._authorize = authorize  # noqa: SLF001
     assert await agent._gated("Write", 'computer.app("Notes").type_text("Milk")') == STEERED_NOTE  # noqa: SLF001
-    assert asked == []
 
 
 async def test_a_terminal_opened_while_a_question_waited_is_asked_about(monkeypatch):

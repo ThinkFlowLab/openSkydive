@@ -6,7 +6,6 @@ import pytest
 from openskydive_bridge.arbiter import voice_pause
 from openskydive_bridge.live_gemini import GeminiLive
 from openskydive_bridge.live_voice import MAX_SPEECH_S, TOO_LONG_EN, TOO_LONG_ZH
-from openskydive_bridge.one_session import KEPT_BYTES
 from openskydive_bridge.speech_detect import SpeechDetector
 
 from .fake_gemini_live import Call, gemini
@@ -99,7 +98,3 @@ async def test_in_a_pause_it_is_told_too():
     await hears(app, clock, talk(OVER) + [QUIET] * SPEECH_ENDS)
     assert len(alerts(app)) == 1 and app.live._unsettled
     await app.session.close()
-
-
-def test_one_session_keeps_the_longest_sentence_whole():
-    assert KEPT_BYTES > MAX_SPEECH_S * 32000

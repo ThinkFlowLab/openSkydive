@@ -750,7 +750,7 @@ export const VOICE_PAUSE = "Paused by voice";
 /** The sentence being said so far; "" when none is, or no word was heard yet. */
 const wordsSaid = ({ liveVoice: { activity } }: OverlayState): string => (activity?.state === "hearing" ? heardWords(activity.text) : "");
 
-/** A line about the work gives way to the words being said: a task may start on a sentence's first words. */
+/** A line about the work gives way to the words being said. */
 const orWordsSaid = (state: OverlayState, title: string): string => (wordsSaid(state) === "" ? title : quoted(wordsSaid(state)));
 
 const quoted = (words: string): string => `“${words}”`;

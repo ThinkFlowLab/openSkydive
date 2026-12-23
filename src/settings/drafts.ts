@@ -14,8 +14,10 @@ const named = (form: HTMLElement): string => `[data-draft="${nameOf(form)}"]`;
 const isUnsaved = (box: Box): boolean =>
   box instanceof HTMLInputElement && box.closest("[hidden]") === null && box.value !== box.defaultValue;
 
+export const hasUnsaved = (form: HTMLElement): boolean => boxesIn(form).some(isUnsaved);
+
 function read(page: HTMLElement): Values {
-  const unsaved = formsIn(page).filter((form) => boxesIn(form).some(isUnsaved));
+  const unsaved = formsIn(page).filter(hasUnsaved);
   return new Map(unsaved.map((form) => [nameOf(form), boxesIn(form).map(({ value }) => value)]));
 }
 
@@ -23,6 +25,7 @@ function putBack(page: HTMLElement, values: Values): void {
   for (const form of formsIn(page)) {
     const typed = values.get(nameOf(form));
     if (typed === undefined) continue;
+    form.closest("details")?.setAttribute("open", ""); // a key put back out of sight could not be seen or cleared
     boxesIn(form).forEach((box, i) => {
       box.value = typed[i] as string;
       // A form fills its other boxes when its provider is picked: they come after it and get their text next.

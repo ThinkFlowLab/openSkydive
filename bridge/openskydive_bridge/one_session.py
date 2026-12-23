@@ -14,13 +14,10 @@ Each reply the server owes belongs to the side that asked for it, kept in order 
   line as the newer one's reply comes (``_Link._skip_replaced``);
 * once a task is over and nobody speaks, the voice gets a new connection (``OneSession._forget``): with the task still in
   its conversation the model answered the same request again from memory;
-* listen in the reply to a whole sentence decides nothing: the model is asked about that sentence once more
-  (``SessionVoice._ask_again``), and the brain waits meanwhile;
+* listen is no tool of either side, but a model can call it. In the reply to a sentence it decides nothing: the model
+  is asked about that sentence once more (``SessionVoice._ask_again``), and the brain waits meanwhile;
 * a brain's reply that talks and does not act is over for the brain at once: the server sends speech only as fast as it
   is spoken. The brain's next turn cuts the rest of it.
-
-With ``OPENSKYDIVE_EARLY_START`` the brain may ask during a sentence that began its task: the activity ends there as the
-brain's, and the voice is told the whole sentence at its end (``SessionVoice._replay``).
 
 Context: compressed past 110,000 tokens back to 60,000. The brain starts again from a record past 100,000: a new start costs
 about a second and the window's controls. A reply bills the whole context: at 24,000 text tokens $0.018, at 100,000 $0.075.
@@ -39,12 +36,9 @@ from typing import TYPE_CHECKING, Any, Callable, Mapping
 
 from . import live_gemini
 from .brain_port import Reply
-from .early_speech import early_start
-from .live_brain import ACTIONS, BRAIN_PROMPT, BRAIN_TOOLS, FINISH, LISTEN, NOTE, PRESS, STEPS
+from .live_brain import ACTIONS, BRAIN_PROMPT, BRAIN_TOOLS, FINISH, NOTE, PRESS, STEPS
 from .live_gemini import GeminiLive, Sentence
-from .live_port import INTENT, INTENTS, ONE_HEARING, START_TASK, STEER, LiveEvent, OnEvent
-from .live_voice import MAX_SPEECH_S
-from .voice_numbers import needs_checking
+from .live_port import INTENT, INTENTS, START_TASK, STEER, LiveEvent, OnEvent
 from .voice_refusal import why
 
 if TYPE_CHECKING:
@@ -56,9 +50,6 @@ log = logging.getLogger(__name__)
 COMPRESS_AT, COMPRESS_TO = 110_000, 60_000
 REOPEN_AT = 100_000
 PICTURES_AT = 20
-KEPT_BYTES = round(MAX_SPEECH_S + 5) * 32000  # 5 s more for what LiveVoice held before handing over
-PIECE_BYTES = 32000
-REPLAY_WAIT_S = 1.5  # the most a finished sentence waits for the brain's reply under way
 NOTES_KEPT = 8
 FORGET_AFTER_S = 0.3  # how often a session that worked on a task looks whether it is over
 IN_FLIGHT_S = 0.25  # what comes this soon after a new turn began may still be the reply to the last one
@@ -67,8 +58,6 @@ SILENT_S = 1.5  # a turn of the brain's that the model has sent nothing for by t
 SPEAKS_S = 0.3  # a brain's reply that has spoken this long with no call is a talk: its calls come before any speech
 
 MARK = "[DESKTOP TASK]"
-SPLIT = ("The person is still speaking, and this turn has only their first words. If those may be meant for somebody "
-         "else, or do not make a first step certain, do not act on them.")
 AGAIN = "Your last reply was cut and none of it was run. Decide the next step again from the latest result and picture."
 NOTE_BY_CALL = ("Stop acting for a moment and write a short progress note for yourself: which parts of the task are done (name "
                 "the items), which remain, and what the screen showed that you must remember. Call finish now with the note "
@@ -78,25 +67,19 @@ GO_ON = "Go on with the task."
 TAKEN = f"Taken. Its result comes as text in the next {MARK} turn. Do not repeat the call."
 CUT = "Not run: the person spoke."
 DECIDE_S = 0.5  # the most a turn waits for the app's word on a sentence just answered
-SAID_HERE = "osk_said_here"  # the id of a request this computer passes on itself: no call of the model's has it
 ACCEPTED = "started"  # live_voice's answer to a request that the task was given
 AHEAD = frozenset({*ACTIONS, STEPS, PRESS})  # what the task may take from the reply to the sentence itself
-ACTED = AHEAD | {"open"}
 OVERTAKEN = "Not run: something else came first. Decide from what this turn says."
 REFUSED = "Refused: this tool is only for what the person says aloud, and they did not ask for it."
 UNASKED = "Not run: no reply was asked for."
 PASSED_ON = f"Not run from here. Passed on as the person's request ({{result}}). The {MARK} turns for it follow."
-REPLAY_NOTE = ("[THE PERSON HAS FINISHED] This turn is their whole sentence, from its start. If it is a request or a question to you, "
-               "call the fitting voice tool now, also when a task already began on its first words.")
-REPLAY_WORDS = ("[THE PERSON HAS FINISHED] The person has said this whole sentence aloud, as this computer heard it: "
-                "\"{words}\". If it is a request or a question to you, call the fitting voice tool now, also when a task already "
-                "began on its first words.")
 NO_REQUEST = "Not run: this tool is for task turns only. The person's last words started nothing."
 NO_MORE_WORDS = "Not run: the person has finished, and no more words come."
 ASK_AGAIN = ("[THE PERSON HAS FINISHED] They said: \"{words}\". You called listen, but nothing more of it will come. Was that a "
              "request or a question to you, the assistant of this computer? If it is, call the fitting voice tool now. If it is said to "
              "somebody else in the room, such as a person called by name, or says not to do something, do not call any "
              "tool and say nothing.")
+LISTEN = "listen"  # a tool the model may make up: nothing offers it
 DOES_NOTHING = (LISTEN, FINISH)  # in a reply to the person these ask for nothing to be done
 QUESTION = "[FOR THE VOICE] "
 JOINT = """You do two jobs in this session. Each turn is for one of them.
@@ -252,13 +235,10 @@ class _Link:
             owed.reply.calls = [c for c in owed.reply.calls if c["id"] not in self._cancelled]
 
     async def _hearing(self, activity: dict, words: dict) -> None:
-        """What the server heard is the voice's, but for the part of a sentence that went to the brain."""
+        """What the server heard is the voice's."""
         ear = self.session.ear
         if ear is None:
             return
-        if ear.split:
-            words = {}
-            activity = {} if activity.get("type") == "ACTIVITY_END" else activity
         if activity:
             await ear.receive({"voiceActivity": activity})
         if words:
@@ -342,18 +322,13 @@ class SessionVoice(GeminiLive):
         super().__init__(env, url)
         self._session = session
         self.link: _Link | None = None
-        self.split = False  # the sentence being said went to the brain up to here; the rest of it is kept
         self.ending = False
-        self._kept: bytearray | None = None  # the sentence's audio, when the brain may ask during it
-        self._kept_frame = b""
         self._summary = ""
         self._later: deque[dict] = deque(maxlen=NOTES_KEPT)
         self._ahead: dict[str, dict] = {}  # of those, what a task under way may take as its next step
         self._called: dict[str, str] = {}  # a desktop call passed on as a request: its id -> the tool's name
         self._to_ask = ""
         self._undecided: Sentence | None = None  # the model answered it with listen: to be asked about once more
-        self._words_here = ""  # the sentence being said, as this computer's recognizer heard it
-        self._unchecked = ""  # the same words, when a long number in them needs a second hearing
 
     # --- the connection ---
     async def open(self, instructions: str, tools: tuple[dict, ...], on_event: OnEvent) -> None:
@@ -409,17 +384,9 @@ class SessionVoice(GeminiLive):
             await super().keep_alive()
 
     # --- a sentence ---
-    def may_split(self) -> bool:
-        """Whether the brain may ask while the person speaks: in the sentence that began its task."""
-        if self.pending or self.ending:
-            return False
-        return self.split or (self._kept is not None and self.has_audio)
-
     async def speech_start(self) -> None:
         link = self._linked()
         async with link.writing:
-            self._kept = bytearray() if self._session.early and (self.idle() or self._session.task_is_new()) else None
-            self.split, self._kept_frame, self._words_here = False, b"", ""
             link.cut_brain()
             while self._later:
                 await self._send(self._later.popleft())
@@ -428,96 +395,26 @@ class SessionVoice(GeminiLive):
 
     async def audio(self, pcm16_16k: bytes) -> None:
         async with self._linked().writing:
-            if self._kept is not None:
-                self._kept = self._with(self._kept, pcm16_16k)
-            if not self.split:
-                await super().audio(pcm16_16k)
+            await super().audio(pcm16_16k)
         self._session.moved()
-
-    def _with(self, kept: bytearray, pcm: bytes) -> bytearray | None:
-        if len(kept) + len(pcm) <= KEPT_BYTES:
-            kept += pcm
-            return kept
-        if self.split:  # LiveVoice then closes voice and holds the task: half a sentence is never taken for all of it
-            raise ConnectionError("the sentence is too long to keep")
-        return None
 
     async def frame(self, jpeg: bytes) -> None:
         async with self._linked().writing:
-            if self.split and self.accepts_frame():
-                self.sent_frame, self._kept_frame = True, jpeg
-            else:
-                await super().frame(jpeg)
-
-    def told_here(self, words: str) -> None:
-        self._words_here = words.strip()
+            await super().frame(jpeg)
 
     async def speech_end(self) -> None:
         link = self._linked()
         if not self.has_audio:
             raise ValueError("Gemini requires speech")  # still speaking: closing it then drops the open activity
-        if self._known_request():
-            self._pass_on_here()
-            return
         self.ending = True
         try:
             async with link.writing:
-                pass  # a turn the brain is writing ends first
-            if self.split:
-                # Its first words' transcript comes before that reply: it is over with it
-                await self._session.wait(lambda: not link.brain_asked(), REPLAY_WAIT_S)
-            async with link.writing:
-                words = self._words_here if self.split else ""
-                self._unchecked = words if needs_checking(words) else ""
-                if self.split:
-                    await self._replay(link)
                 await super().speech_end()
-            if words and not needs_checking(words):
-                await self._words(words)  # the server gives no transcript of a sentence that went as text
         finally:
             self.ending = False
             self._session.moved()
 
-    def _known_request(self) -> bool:
-        """Whether the sentence needs no reply of the model's voice side: the task that its first words began has acted on
-        them, so it is a request, and this computer heard all of it, with no number that wants a second hearing."""
-        hands = self._session.hands
-        return (self.split and not self.pending and not self.idle() and hands is not None and hands.acted()
-                and bool(self._words_here) and not needs_checking(self._words_here))
-
-    def _pass_on_here(self) -> None:
-        self.speaking = self.has_audio = self.split = self.sent_frame = False
-        passing = asyncio.create_task(self._said_here(self._words_here))
-        self._checks.add(passing)
-        passing.add_done_callback(self._checks.discard)
-        self._session.moved()
-
-    async def _said_here(self, words: str) -> None:
-        """What LiveVoice hears of a sentence that the model answered with steer."""
-        await self._emit(LiveEvent("heard", text=words, reason=ONE_HEARING))
-        await self._emit(LiveEvent("call", call_id=SAID_HERE, name=STEER, args={}))
-        await self._emit(LiveEvent("usage"))  # it cost nothing
-        await self._emit(LiveEvent("turn_done"))
-
-    async def _replay(self, link: _Link) -> None:
-        """The whole sentence as the person's own turn, up to its end, as the words this computer heard. Its audio goes
-        too when it heard none, or a long number: the server's transcript is then the second hearing of it."""
-        link.cut_brain()
-        self.split = self.sent_frame = False
-        link.begins()
-        await self._send(_realtime(activityStart={}))
-        if not self._words_here or self._unchecked:
-            kept = bytes(self._kept or b"")
-            for start in range(0, len(kept), PIECE_BYTES):
-                await super().audio(kept[start:start + PIECE_BYTES])
-        if self._words_here:
-            self.has_audio = self._voiced = True
-        await super().frame(self._kept_frame)
-        await self._send(_realtime(text=REPLAY_WORDS.format(words=self._words_here) if self._words_here else REPLAY_NOTE))
-
     def _owe(self, sentence: Sentence) -> None:
-        if not sentence.continuation:
-            sentence.words_here, self._unchecked = self._unchecked, ""
         super()._owe(sentence)
         if not sentence.continuation and self.link is not None:
             self.link.owed.append(_Owed(sentence=sentence))
@@ -532,18 +429,7 @@ class SessionVoice(GeminiLive):
         if self.pending and self.pending[0] is turn:
             await self._end(turn)
 
-    async def _give_up_on_words(self, turn: Sentence) -> None:
-        if turn.words_here:  # a transcript comes before the reply: after it, none will
-            await self._end(turn)
-        else:
-            await super()._give_up_on_words(turn)
-
     async def _end(self, turn: Sentence, reason: str = "") -> None:
-        if turn.words_here and not turn.heard and turn is self.pending[0]:
-            turn.heard = True
-            turn.words = [turn.words_here]
-            turn.told = len(turn.words)
-            await self._emit(LiveEvent("heard", text=turn.words_here, reason=ONE_HEARING))
         if await self._ask_again(turn):
             return
         if turn.unheard and self.link is not None:
@@ -594,8 +480,6 @@ class SessionVoice(GeminiLive):
         await self.tool_result(call.call_id, call.name, NO_MORE_WORDS if again else NO_REQUEST)
 
     async def tool_result(self, call_id: str, name: str, result: str) -> None:
-        if call_id == SAID_HERE:
-            return
         called, ahead = self._called.pop(call_id, None), self._ahead.pop(call_id, None)
         hands = self._session.hands
         if called is not None:
@@ -742,17 +626,12 @@ class SessionBrain:
             self._linked()
             if not self._session.may_ask():
                 return None
-            ear = self._session.ear
-            split = ear is not None and ear.speaking and not ear.split
             if link.rules is not self._session.rules:
                 await link.send(self._session.update())
                 link.rules = self._session.rules
-            if split:
-                ear.split = True
-            else:
-                link.begins()
-                await link.send(_realtime(activityStart={}))
-            await link.send(_realtime(text=self._words(link, split)))
+            link.begins()
+            await link.send(_realtime(activityStart={}))
+            await link.send(_realtime(text=self._words(link)))
             for b64 in self._pictures:
                 await link.send(_picture(b64))
             owed = _Owed(brain=self)
@@ -762,11 +641,11 @@ class SessionBrain:
             await link.send(_realtime(activityEnd={}))
             return owed
 
-    def _words(self, link: _Link, split: bool) -> str:
+    def _words(self, link: _Link) -> str:
         # Said once: with the same question again, it would tell the model to forget the task and window it has just read.
         fresh = [NEW_TASK] if link.worked and not self._names and not self.answered and not self._new_said else []
         self._new_said = True
-        return "\n\n".join([MARK, *([SPLIT] if split else []), *fresh, *(self._texts or [GO_ON])])
+        return "\n\n".join([MARK, *fresh, *(self._texts or [GO_ON])])
 
     def takes(self, call: dict) -> bool:
         """Whether this call is new. One sent twice is one call; one with no id gets one, to answer it by."""
@@ -775,10 +654,6 @@ class SessionBrain:
             return False
         self._names[call["id"]] = call["name"]
         return True
-
-    def acted(self) -> bool:
-        """Whether the task has taken a step of its own on an app."""
-        return any(name in ACTED for name in self._names.values())
 
     def answer_ahead(self, call: dict) -> bool:
         """Takes an action from the model's reply to the finished sentence, when it was only waiting for more words: the
@@ -822,7 +697,6 @@ class OneSession:
     def __init__(self, env: Mapping[str, str], url: str = live_gemini.URL):
         self._env, self._url = env, url
         self.model = live_gemini.model_of(env)
-        self.early = early_start(env)
         self.rules: tuple[str, tuple[dict, ...]] = (BRAIN_PROMPT, BRAIN_TOOLS)
         self.link: _Link | None = None
         self.ear: SessionVoice | None = None
@@ -853,9 +727,8 @@ class OneSession:
             log.info("The shared session did not settle in %.1f s", most)
 
     def may_ask(self) -> bool:
-        """Whether the brain may ask now: the person is not speaking, or their sentence is this task's own, and no
-        sentence of theirs waits for its reply."""
-        return self._voice_quiet() or self.ear.only_says() or self.ear.may_split()
+        """Whether the brain may ask now: the person is not speaking, and no sentence of theirs waits for its reply."""
+        return self._voice_quiet() or self.ear.only_says()
 
     def decided(self) -> bool:
         """Whether the app has said of every action in the reply to a sentence if the task may have it."""
@@ -863,9 +736,6 @@ class OneSession:
 
     def _voice_quiet(self) -> bool:
         return self.ear is None or self.ear.quiet()
-
-    def task_is_new(self) -> bool:
-        return self.hands is None or not self.hands.answered
 
     # --- who uses it ---
     async def join_voice(self, voice: SessionVoice) -> None:

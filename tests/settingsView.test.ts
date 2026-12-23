@@ -23,7 +23,6 @@ const DEFAULTS: Settings = {
   voiceSource: "dictation",
   voiceOn: null,
   voicePictures: {},
-  earlyStart: false,
   language: "auto",
   backgroundInput: false,
   privateMode: false,
@@ -794,7 +793,7 @@ describe("how tasks run", () => {
   });
 
   const inUse = (): string => root.querySelector("[data-part=in-use]")?.textContent ?? "";
-  const savedModel = (): string => root.querySelector(".model-picker ~ [role=status]")?.textContent ?? "";
+  const savedModel = (): string => root.querySelector("[data-part=model-saved]")?.textContent ?? "";
   const saveLocal = async (): Promise<void> => {
     change(byLabel("Provider"), "ollama");
     change(byLabel("Model"), "qwen3.5:9b");
@@ -935,6 +934,81 @@ describe("how tasks run", () => {
     expect(row("configured").textContent).not.toContain("Cloud model");
     view.update({ ...api.settings, model: DEFAULTS.model });
     expect(row("configured").textContent).toContain("Cloud model");
+  });
+
+  const modelForm = (): HTMLDetailsElement => root.querySelector("[data-part=model-form]") as HTMLDetailsElement;
+  const formTitle = (): string => modelForm().querySelector("summary")?.textContent ?? "";
+
+  it.each([["gemini-live", "Streaming"], ["qwen-omni", "Qwen Omni"]] as const)("folds the model form away while %s runs the tasks, and says why", async (brain, name) => {
+    await open("models");
+    expect([modelForm().open, formTitle()]).toEqual([true, "Cloud model"]);
+    await pick(brain);
+    expect([modelForm().open, formTitle()]).toEqual([false, `Cloud model (not used while ${name} is on)`]);
+    expect(modelForm().contains(byLabel("Provider"))).toBe(true);
+    expect(radio("configured").disabled).toBe(false);
+    await pick("configured");
+    expect([modelForm().open, formTitle()]).toEqual([true, "Cloud model"]);
+  });
+
+  it("opens the page with the form folded away when Streaming was picked before", async () => {
+    api.settings = { ...api.settings, taskModel: "gemini-live" };
+    await open("models");
+    expect(modelForm().open).toBe(false);
+  });
+
+  it.each([
+    ["in Private mode", { privateMode: true }],
+    ["in Demo", { model: { provider: "demo", model: "scripted" } }],
+  ])("keeps the form open %s, where Streaming does not run", async (_where, now) => {
+    api.settings = { ...api.settings, taskModel: "gemini-live", ...now };
+    await open("models");
+    expect([modelForm().open, formTitle()]).toEqual([true, "Cloud model"]);
+  });
+
+  it("leaves the form as the person put it when another setting changes or the model is saved", async () => {
+    api.settings = { ...api.settings, taskModel: "gemini-live" };
+    await open("models");
+    modelForm().open = true;
+    view.update({ ...api.settings, showMascot: false });
+    await flush();
+    expect(modelForm().open).toBe(true);
+    await saveLocal();
+    expect([modelForm().open, formTitle()]).toEqual([true, "Your model (not used while Streaming is on)"]);
+  });
+
+  it.each([["as suggested", null], ["typed", "claude-haiku-5-5"]])("keeps the form open, with the cursor on Save, when saving a model %s turns Demo off", async (_how, typed) => {
+    api.settings = { ...api.settings, taskModel: "gemini-live", model: { provider: "demo", model: "scripted" } };
+    await open("models");
+    if (typed !== null) change(byLabel("Model"), typed);
+    button("Save").click();
+    await flush();
+    expect([modelForm().open, formTitle()]).toEqual([true, "Cloud model (not used while Streaming is on)"]);
+    expect(document.activeElement).toBe(button("Save"));
+  });
+
+  it.each(["Save", "Use Demo"])("keeps in sight why %s was refused when Streaming is picked before the answer", async (name) => {
+    await open("models");
+    const save = api.save.bind(api);
+    let refuse: () => void = () => {};
+    api.save = () => new Promise((_done, reject) => (refuse = () => reject(new Error("The disk is full"))));
+    button(name).click();
+    await flush();
+    change(radio("gemini-live"), true);
+    api.save = save;
+    refuse();
+    await flush();
+    expect(picked()).toEqual(["gemini-live"]);
+    expect(modelForm().textContent).toContain("The disk is full");
+    expect(modelForm().open).toBe(true);
+  });
+
+  it("shows what a save did outside the form, which folds away once Streaming is picked", async () => {
+    await open("models");
+    await saveLocal();
+    await pick("gemini-live");
+    expect(modelForm().open).toBe(false);
+    expect(savedModel()).toContain("It is not in use yet.");
+    expect(modelForm().querySelector("[data-part=model-saved]")).toBeNull();
   });
 
   it("says that Demo plays its script in any mode", async () => {
@@ -1460,21 +1534,6 @@ describe("privacy and safety", () => {
     change(voice, false);
     await flush();
     expect(api.saved.at(-1)).toMatchObject({ voiceApprovals: false });
-  });
-
-  it("starts spoken tasks after the sentence unless early start is turned on, and says what can go wrong", async () => {
-    await open("privacy");
-    const early = byLabel<HTMLInputElement>("Start while I am still speaking (experimental)");
-    expect(early.checked).toBe(false);
-    expect(early.closest("label")?.textContent).toContain("half-heard");
-    expect(early.closest("label")?.textContent).toContain("If cloud voice was on, turn it on again");
-    change(early, true);
-    await flush();
-    expect(api.saved.at(-1)).toEqual({ ...DEFAULTS, earlyStart: true });
-    await view.show("privacy");
-    change(byLabel("Start while I am still speaking (experimental)"), false);
-    await flush();
-    expect(api.saved.at(-1)).toEqual(DEFAULTS);
   });
 
   it("lets Windows users opt into background input independently of pausing for their own input", async () => {

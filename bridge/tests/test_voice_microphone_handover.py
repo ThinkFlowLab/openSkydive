@@ -230,14 +230,6 @@ async def test_the_local_ear_with_a_chat_server_gets_only_the_sentence_heard_fro
     await app.session.close()
 
 
-async def test_its_first_words_start_no_task_early():
-    app = await opened("delete the second note and the third", early_start=True)
-    app.live._hands.hear = lambda words: None
-    await hears(app, *[LOUD] * 60)
-    assert requests(app) == []
-    await app.session.close()
-
-
 async def test_it_is_told_in_the_language_it_was_said_in():
     app = await opened("删除第二条备忘录")
     await hears(app, *SENTENCE)
