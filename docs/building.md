@@ -85,3 +85,34 @@ publishes the draft from the Releases page after checking it. Until then the dow
 update check still get the previous release, because both read the latest published release. A second run
 of the release job for the same tag stops until the earlier draft is deleted. The released Linux package needs
 a system python3 3.11 to 3.14; the build machine, Ubuntu 22.04, has python3 3.10, which it does not need.
+
+## Sign Mac releases as one app
+
+macOS keeps a permission for the app it was given to. It recognises an app signed without a certificate by its exact
+files, so each release counts as another app: people must turn on Accessibility and Screen Recording for **Jiuwen CUA**
+again, and macOS no longer lets openSkydive read the API keys an earlier version saved. A certificate the maintainers
+make themselves fixes both. It costs nothing and needs no Apple account. **Open Anyway** still appears on the first
+install; only an Apple Developer ID removes that.
+
+**Make it once, and use the same one for every release.** A new certificate makes everyone grant the permissions again.
+One maintainer runs this on their own Mac, outside the repository. Each command asks for a password:
+
+```bash
+mkdir -p -m 700 ~/openskydive-keys && cd ~/openskydive-keys
+/usr/bin/openssl req -x509 -newkey rsa:3072 -sha256 -days 7300 -subj "/CN=openSkydive Releases" -addext "basicConstraints=critical,CA:false" -addext "keyUsage=critical,digitalSignature" -addext "extendedKeyUsage=critical,codeSigning" -keyout mac-key.pem -out mac-cert.pem
+/usr/bin/openssl pkcs12 -export -inkey mac-key.pem -in mac-cert.pem -out mac-cert.p12
+```
+
+`mac-cert.p12` and `mac-key.pem` are secret: whoever has them can sign a program that macOS treats as openSkydive. Two
+maintainers keep `mac-cert.p12` and its password in a password manager. Neither goes into the repository, a chat or an
+issue.
+
+Then, on GitHub:
+
+1. **Settings → Environments**: make `release`, limit it to `v*` tags, require a reviewer and prevent self-review.
+2. In that environment, add the secret `MAC_CERT_P12` (what `base64 -i mac-cert.p12` prints) and the secret
+   `MAC_CERT_PASSWORD`.
+3. **Settings → Secrets and variables → Actions → Variables**: set `SIGN_RELEASES` to `on`.
+
+From the next `v*` tag on, the `sign-macos` job waits for a reviewer and signs the app. Say in that release's notes
+that Mac users grant both permissions once more. `scripts/throwaway-mac-certificate.sh` makes a certificate for tests.

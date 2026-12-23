@@ -128,9 +128,41 @@ jobs:
           cat apt.log
           grep -F 'Depends: python3 (>= 3.11)' apt.log
 
-  release:
-    if: startsWith(github.ref, 'refs/tags/v')
+  # Signs the Mac app of a release with the maintainers' certificate, so that macOS takes each release for the same app
+  # and keeps its permissions (docs/building.md). The certificate is a secret of the `release` environment, and only
+  # this job reads it: it runs three scripts of this repository on the built disk image and installs no dependency.
+  # Off until a maintainer sets the repository variable SIGN_RELEASES to "on". From then on a release without the
+  # certificate fails here rather than go out as another app.
+  sign-macos:
+    if: startsWith(github.ref, 'refs/tags/v') && vars.SIGN_RELEASES == 'on'
     needs: build
+    runs-on: macos-latest
+    environment: release
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-dmg
+          path: built
+      - name: Sign the app
+        env:
+          MAC_CERT_P12: ${{ secrets.MAC_CERT_P12 }}
+          MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+        run: scripts/sign-mac-release.sh built/*.dmg signed/openSkydive-macOS.dmg
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-dmg-signed
+          path: signed/openSkydive-macOS.dmg
+          if-no-files-found: error
+
+  release:
+    if: >-
+      !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.build.result == 'success' &&
+      (needs.sign-macos.result == 'success' || (needs.sign-macos.result == 'skipped' && vars.SIGN_RELEASES != 'on'))
+    needs: [build, sign-macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -141,6 +173,7 @@ jobs:
       - name: Create the draft release
         env:
           GH_TOKEN: ${{ github.token }}
+          SIGN_RELEASES: ${{ vars.SIGN_RELEASES }}
         run: |
           # gh release create --draft neither refuses a tag that has a release nor deletes a draft after a failed
           # upload, so a second run for the same tag would add a second draft.
@@ -151,7 +184,9 @@ jobs:
             echo "Could not check for a release for $GITHUB_REF_NAME. gh said: $err" >&2
             exit 1
           fi
-          cp artifacts/macos-dmg/*.dmg openSkydive-macOS.dmg
+          mac=artifacts/macos-dmg
+          [ "$SIGN_RELEASES" != on ] || mac=artifacts/macos-dmg-signed
+          cp "$mac"/*.dmg openSkydive-macOS.dmg
           cp artifacts/windows-exe/*-setup.exe openSkydive-Windows-setup.exe
           cp artifacts/linux-deb/*.deb openSkydive-Linux.deb
           sha256sum openSkydive-macOS.dmg openSkydive-Windows-setup.exe openSkydive-Linux.deb > SHA256SUMS
