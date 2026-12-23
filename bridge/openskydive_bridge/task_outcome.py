@@ -6,10 +6,12 @@ import ast
 import re
 import sys
 from collections import Counter
+from collections.abc import Iterator
 from typing import NamedTuple
 
 from .element_labels import MAX_TEXT, result_text, without_element_reads
 from .plan_steps import caption_fields
+from .quoted_text import closed_quotes
 from .voice_numbers import han_digits, joined_signs
 
 _BOX = re.compile(r'\b(\d{1,8}) \[([ xX✓])\] checkbox ([^,|\n]{1,100})')
@@ -32,7 +34,8 @@ _NEGATIVE = (r"(?:不(?:要|用|能|必|需要|允许)?|别|禁止|勿|不要再
              + r'(?:' + _CLICK + _VERB + r'[”"]?\s*(?:、|或者|或|以及|和|与|and|or)){0,3}' + _CLICK)
 _NAMES = {"save": "保存", "submit": "提交", "send": "发送", "overwrite": "覆盖"}
 _SAVE_KEY = re.compile(r'(?:cmd|command|ctrl|control)\+(?:shift\+)?s\b', re.I)
-_ENTERED_TEXT = re.compile(r'(改成|改为|替换为|换成|填成|填为|填写为|输入|填写|填入|写入|type|fill)\s*[“"][^”"\n]*[”"]', re.I)
+_ENTERS = re.compile(r'(改成|改为|替换为|换成|填成|填为|填写为|输入|填写|填入|写入|type|fill)\s*(?=[“"])', re.I)
+_QUOTE = re.compile(r'[“"][^”"\n]*(?P<closed>[”"]?)')
 
 
 def _actions(label: str, saving: bool) -> set[str]:
@@ -64,8 +67,9 @@ _OP = {"加": "+", "减": "-", "乘以": "×", "乘": "×", "*": "×"}
 
 
 # Don't split quoted text (which can itself look like an instruction) or a number like 1,000.
-_BOUNDARY = re.compile(r'[“"][^”"\n]*[”"]|[。；;！？!?\n]|(?<!\d)[,，]|[,，](?!\d)'
-                       r'|(?:并且?|然后|后再?|再)(?=把|将|取消|勾选|选中|点击|保存|提交|发送)')
+_BREAK = re.compile(r'[。；;！？!?\n]|(?<!\d)[,，]|[,，](?!\d)'
+                    r'|(?:并且?|然后|后再?|再)(?=把|将|取消|勾选|选中|点击|保存|提交|发送)')
+_BOUNDARY = re.compile(_QUOTE.pattern + '|' + _BREAK.pattern)
 _SET = re.compile(r'(?:把|将)?\s*([“"][^”"\n]{1,100}[”"](?:栏|字段|输入框)?|[^“”"\n]{1,100}?)'
                   r'(?:里?的(?:原有?|旧)?(?:内容|值|文字))?(?:全部)?\s*'
                   r'(替换为|改为|改成|换成|填写为|填成|填为|填入|填(?=\s)|切换到|设为)\s*'
@@ -105,12 +109,26 @@ def _longer(request: str, calc: tuple[str, str, str] | None) -> _Longer | None:
     return None
 
 
+def _without_entered_text(request: str) -> str:
+    kept, at = "", 0
+    for verb, quote in closed_quotes(_ENTERS, _QUOTE, request, 0):
+        kept, at = kept + request[at:verb.end(1)], quote.end()
+    return kept + request[at:]
+
+
+def _breaks(request: str) -> Iterator[re.Match[str]]:
+    for match in _BOUNDARY.finditer(request):
+        if match["closed"] is None:
+            yield match
+        elif not match["closed"]:  # no quote: the text after its mark is read like any other
+            yield from _BREAK.finditer(request, match.start(), match.end())
+
+
 def _clauses(request: str):
     start = 0
-    for match in _BOUNDARY.finditer(request):
-        if match[0][0] not in '“"':
-            yield request[start:match.start()].strip()
-            start = match.end()
+    for match in _breaks(request):
+        yield request[start:match.start()].strip()
+        start = match.end()
     yield request[start:].strip()
 
 
@@ -150,7 +168,7 @@ class TaskOutcome:
         self.shared_app = shared_app
         self.request = request
         # Text being entered (for example “保存”) is not an instruction to press a button.
-        instruction = _ENTERED_TEXT.sub(r'\1', request)
+        instruction = _without_entered_text(request)
         denied = {name for name, pattern in _ACTIONS.items()
                   if re.search(_NEGATIVE + f"(?:{pattern})", instruction, re.I)}
         self.forbidden = denied

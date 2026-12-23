@@ -518,6 +518,33 @@ def test_a_long_pasted_text_does_not_hold_up_pause_and_stop(pasted):
     assert time.process_time() - started < 4  # a pattern that is quadratic in the length needs 16 s for one
 
 
+@pytest.mark.parametrize("pasted", ["“", "“a ", "输入“", "type “", "“，", "“并把", "“\n", '" ', "把“a”"])
+def test_quotes_that_never_close_are_read_once(pasted):
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    started = time.process_time()
+    TaskOutcome("修改备注 " + (pasted * 50_000)[:50_000])
+    assert time.process_time() - started < 4  # reading on from each quote needs over 10 s
+
+
+def test_entered_text_is_no_instruction_also_after_an_open_quote():
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    for request, action in (("输入“保存”", "保存"), ("输入“不闭合，备注改为\n“保存”", "保存"), ("别保存，备注改为“短”", "保存"), ('修改，fill "x"send it', "Send")):
+        assert TaskOutcome(request).refusal(f"app.element('{action}').click()", ""), request
+
+
+@pytest.mark.parametrize("request_text,goals", [
+    ("把“城市”改为“青岛”，“不闭合，把“工号”改为“12”", {"城市": "青岛", "不闭合，把工号": "12"}),
+    ("“不闭合，把城市栏改为青岛", {"城市栏": "青岛"}), ("“不闭合\n把城市栏改为“青岛”，保存", {"城市栏": "青岛"}),
+    ('把"城市"改为"青岛"，"不闭合，把工号栏改为12', {"城市": "青岛", "工号栏": "12"}),
+])
+def test_text_after_a_quote_that_never_closes_is_read_as_before(request_text, goals):
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    assert TaskOutcome(request_text).edits == goals
+
+
 def test_a_line_above_the_longer_calculation_does_not_hide_it():
     from openskydive_bridge.task_outcome import TaskOutcome
 
