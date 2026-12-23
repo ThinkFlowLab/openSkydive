@@ -357,6 +357,10 @@ def _spelled(match: re.Match) -> str:
     return " ".join(str(n) for n in [*said, total + group])
 
 
+# 算一下 and 计算一下, "calculate": one recognizer puts a space between words, another none.
+_CALCULATE = r"(?:计\s*)?算\s*一\s*下"
+
+
 def han_digits(text: str) -> str:
     """Use the same Chinese digits for speech comparison and checking the displayed result. "5万" is 50000."""
     def digits(number: re.Match) -> str:
@@ -382,7 +386,7 @@ def to_compare(text: str) -> str:
     or "5 + 3" where the voice model quotes "one to thirty" or "five plus three" (Windows test, 2026-12-22)."""
     text = unicodedata.normalize("NFKC", text).casefold()
     # In a spoken calculation, the 一 in 算一下 is not an extra operand.
-    text = re.sub(rf"计?算一下(?=\s*{_NUMBER.pattern}\s*(?:乘以?|×|加|[+]|除以|÷)\s*{_NUMBER.pattern})", "计算", text)
+    text = re.sub(rf"{_CALCULATE}(?=[\s,:、]*{_NUMBER.pattern}\s*(?:乘以?|×|加|[+]|除以|÷)\s*{_NUMBER.pattern})", "计算", text)
     for sign, word in _SIGNS.items():
         text = text.replace(sign, word)
     text = han_digits(text)
@@ -439,7 +443,7 @@ def has_sum(text: str) -> bool:
 def find_quote_conflict(quote: str, transcript: str) -> Conflict | None:
     """Where a quote has a number that the transcript does not have there: "12.50" quoted from "1250"."""
     # The 一 in 算一下 is no number, whatever follows it: a comma after it is written in one text and not in the other.
-    said, whole = (_values(_plain(to_compare(_BELOW_ZERO.sub("负", _plain(text)).replace("算一下", "算"))))
+    said, whole = (_values(_plain(to_compare(re.sub(_CALCULATE, "算", _BELOW_ZERO.sub("负", _plain(text))))))
                    for text in (quote, transcript))
     if len(said) > len(whole):
         return Conflict("count", len(whole), (len(said), len(whole)))
