@@ -413,6 +413,7 @@ class Authorizer:
         self._missed = hands_only_taking_over and app_input_takes_over
         self.outcome: TaskOutcome | None = None
         self.save: TextEditSave | None = None
+        self.changes: list[str] = []  # taken from the person while the task runs
         # The user's own words for this task, as typed or said, without what the session puts around them: the
         # agent's first look (first_look.py) names the app from them. Set by the session; "" when there are none.
         self.asked_for = ""
@@ -483,7 +484,7 @@ class Authorizer:
             return None
         if self.outcome and (why := self.outcome.refusal(code, self._labels.of(code), title)):
             return why
-        if self.outcome and (question := self.outcome.question(title, self.save.path if self.save else "")):
+        if self.outcome and (question := self.outcome.question(title, self.save.sure_path if self.save else "")):
             always_ask, title = True, question
         if self.save and (why := self.save.refusal(code)):
             return why
