@@ -38,13 +38,20 @@ _BACKGROUND = (
     "Keep allow_foreground=False on reads. If the control cannot be operated in the background, "
     "stop and tell the user which step needs their help."
 )
-_VERIFY = (
-    "Read the full tree before input. Use element IDs from that read, never line numbers. "
-    "If lookup fails, refresh the tree and retry by current ID. Never repeat uncertain input blindly. "
+_BATCH = (
     "When run_plan is available, put all predictable button clicks in the same window in one run_plan. "
     "Give each tree click both element and label from the latest tree, plus title and expect. "
     "After a pause, use the refreshed tree to plan only the remaining steps. "
     "Set done and summary only when the final tree_text check proves the result. "
+)
+_WINDOWS_BATCH = _BATCH + (
+    "Include predictable type and key steps for the same target in that plan. "
+    "Stop the plan at a focus change, dialog or page load. "
+)
+_VERIFY = (
+    "Read the full tree before input. Use element IDs from that read, never line numbers. "
+    "If lookup fails, refresh the tree and retry by current ID. Never repeat uncertain input blindly. "
+    f"{_BATCH}"
     "Read each requested value back with app.read(view='tree', full=True) before claiming success. "
     "Check every goal, including both calculator expression and result. If not verified, say what remains. "
     "For checkboxes isolate the control before the next |. [ ] means off and [x] means on. "
@@ -107,7 +114,9 @@ def mode_preamble(mode: str, language: str | None = None, *, user_language: str 
     if mode not in _PREAMBLES:
         raise ValueError(f"Unknown mode: {mode}")
     if mode == "act" and background_input():
-        text = _TITLES + _BACKGROUND + _RESTART + _LANGUAGE
+        text = _TITLES + _WINDOWS_BATCH + _BACKGROUND + _RESTART + _LANGUAGE
+    elif mode == "act" and sys.platform == "win32":
+        text = _TITLES + _WINDOWS_BATCH + _INPUT + _RESTART + _LANGUAGE
     elif mode == "act" and sys.platform == "darwin":
         text = _TITLES + _VERIFY + _INPUT + _RESTART + _LANGUAGE
     else:
