@@ -1959,13 +1959,13 @@ class LiveVoice:
                 if not self._reported:  # the server said nothing of what this reply cost: count the most it may be
                     self._mark("live_usage_unreported")
                     await self._billed(UNREPORTED_REPLY_USD)
-                self._reported = False
+                self._reported = source.waits_for_more = False
                 if not self.on or not self._pending:
                     return  # no sentence is owed a reply: nothing of it ends a turn
                 answered = self._pending.popleft()
                 if answered is self._turn and answered.asking and getattr(source, "respond", None) is not None:
                     # The question is said in the next reply: the sentence is owed that one too, and waits for it.
-                    answered.asking = False
+                    answered.asking, source.waits_for_more = False, True
                     self._pending.appendleft(answered)
                     if self._waiting is not None and self._waiting is not asyncio.current_task():
                         self._waiting.cancel()
@@ -2194,7 +2194,7 @@ class LiveVoice:
                 open_first.HINTS.remember(words, event.args.get("open_app"), event.args.get("only_open"))
             self._request(words, heard, submit, by=(turn, said))
         if question is not None:
-            await self._answer(event, instruction.format(question=question, name=name), speak=self.sound)
+            await self._answer(event, instruction.format(question=question, name=name), speak=self._still_heard(turn))
             return
         if note == QUEUED:
             await self._answer(event, QUEUED)
@@ -2265,6 +2265,10 @@ class LiveVoice:
     def _asks_aloud(self) -> bool:
         """Whether a question back is heard: the sound is on, and this voice can say something after a tool result."""
         return self.sound and getattr(self._backend, "respond", None) is not None
+
+    def _still_heard(self, turn: _Turn) -> bool:
+        """Whether a question back to this sentence is said aloud: not once the user goes on talking."""
+        return self.sound and turn is self._turn
 
     def _show_unsaid_question(self) -> None:
         """The connection went before "which one?" was said to its end. It stays open, so the bar asks it."""
