@@ -87,6 +87,7 @@ class Reply:
     transcript: str | None = None
     audio_started: bool = False
     waiting_steer: LiveEvent | None = None
+    later: list[LiveEvent] = field(default_factory=list)  # the calls after it: LiveVoice says what of them counts
     call_ids: set[str] = field(default_factory=set)
 
 
@@ -360,7 +361,7 @@ class QwenLive(TaskRules):
                     call = LiveEvent("call", name=event["name"], call_id=event["call_id"], args=args)
                     turn.call_ids.add(call.call_id)
                     if turn.waiting_steer is not None:
-                        await self.tool_result(call.call_id, call.name, "ignored: one call per sentence")
+                        turn.later.append(call)
                     elif call.name in WAITS_FOR_WORDS and turn.transcript is None and turn.item != "continuation":
                         # The tool can beat the transcript (#257; a start, 2026-12-21). Reserve just this turn's one call.
                         turn.waiting_steer = call
@@ -370,8 +371,10 @@ class QwenLive(TaskRules):
     async def _finish_steer(self, turn):
         call, turn.waiting_steer = turn.waiting_steer, None
         # A pause or stop still goes when the reply was cut: it can only hold the task (``live_voice._model_control``).
-        if call is not None and (not turn.interrupted or call.name in (PAUSE, STOP)) and self.emit:
-            await self.emit(call)
+        calls, turn.later = [call, *turn.later] if call is not None else [], []
+        for call in calls:
+            if (not turn.interrupted or call.name in (PAUSE, STOP)) and self.emit:
+                await self.emit(call)
 
     def interrupt_playback(self):
         """Stop an audible reply at local speech onset, even if the new words stay on the device."""

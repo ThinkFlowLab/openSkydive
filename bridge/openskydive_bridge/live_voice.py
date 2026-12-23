@@ -1991,6 +1991,7 @@ class LiveVoice:
                 self._turn.failed = self._turn.loss_told = True
 
     async def _call(self, event: LiveEvent) -> None:
+        quote = str(event.args.get("evidence") or event.args.get("text") or "")
         if event.name == INTENT:
             # The ear's one tool (RFC v2): its kind, and the user's words it rests on, kept on the sentence. A kind with
             # words to run goes the request and change path; the rest the one table decides (``_ear_decides``).
@@ -2051,6 +2052,8 @@ class LiveVoice:
                 self._emit(Event("voice_intent", {"intent": name, "text": heard, "heard": heard, "done": False,
                                                   "note": lost}))
                 self._alert(f"{lost}: “{heard}”")
+            elif why == ONE_CALL:
+                await self._left_out(turn, name, quote)
             elif why == OTHER_TASK and name in TAKES_TEXT:  # nothing heard of it either: still told
                 self._alert(SAY_AGAIN)
             await self._answer(event, f"ignored: {why}")
@@ -2381,6 +2384,24 @@ class LiveVoice:
                         queued=bool(self._queued), paused_at_start=turn.paused_at_start,
                         echo=self._echo(turn), overtaken=turn is not self._turn,
                         quiet=turn.clear_frames is not None and turn.clear_frames < 2)
+
+    async def _left_out(self, turn: _Turn, name: str, quote: str) -> None:
+        """The user's words asked for something more than the sentence's one call ("好的，改成发给李四" as an ack and a change).
+        A pause is still made. A change or request did not get through, unless the first call took the whole sentence."""
+        heard = " ".join(turn.heard)
+        same = vd.whole(quote, str((turn.intent or {}).get("evidence") or ""))
+        if same or not vd.grounded(quote, heard) or {ANSWER, RESUME} & set(turn.done):
+            return
+        if name in (PAUSE, STOP):
+            if PAUSE not in turn.intents and self._hands.pause():
+                await self._did(turn, PAUSE, True, heard, STOP_IS_PAUSE if name == STOP else "")
+        elif name in TAKES_TEXT and not set(TAKES_TEXT) & set(turn.intents):
+            turn.handled = False
+            turn.intents.append(name)
+            if self._hands.pause() or self._hands.paused():
+                self._undelivered(turn, turn)
+            elif not self._hands.paused_by_hands():  # there the end of the sentence says it (``_lost_while_paused``)
+                self._alert(SAY_AGAIN_ZH if _SYLLABLE.search(heard) else SAY_AGAIN)
 
     async def _ear_said(self, turn: _Turn, event: LiveEvent) -> None:
         """A question is answered aloud when nothing runs; the table decides the rest."""

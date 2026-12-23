@@ -183,7 +183,8 @@ class Sentence:
     told: int = 0  # pieces already passed on as ``heard``
     interrupted: bool = False  # spoken over: no audio, words or calls but a hold
     audio_started: bool = False
-    held: LiveEvent | None = None  # its one call, waiting for the transcript
+    held: LiveEvent | None = None  # its first call, waiting for the transcript
+    later: list[LiveEvent] = field(default_factory=list)  # the calls after it: LiveVoice says what of them counts
     ended: bool = False  # the reply ended while the call waited for the transcript
     words_at: float = 0.0  # when the last piece of its transcript came (time.monotonic)
     gave_up: bool = False  # its words did not come in time: late ones are dropped
@@ -364,7 +365,7 @@ class GeminiLive(TaskRules):
         # A call for a sentence the user has spoken over goes on too: LiveVoice decides what of it still counts (a
         # request said just before the next sentence is not lost; a resume is), as it does for Qwen.
         if turn.held is not None:
-            await self.tool_result(call.call_id, call.name, "ignored: one call per sentence")
+            turn.later.append(call)
         elif call.name in WAITS_FOR_WORDS and (not turn.heard or _decisive(call)) and not turn.continuation:
             turn.held = call  # the call can beat the transcript: it waits for the words that decide it
         else:
@@ -374,7 +375,9 @@ class GeminiLive(TaskRules):
         call, turn.held = turn.held, None
         if call is None:
             return
-        await self._emit(call)  # spoken over or not: LiveVoice decides (``live_voice._call``)
+        later, turn.later = turn.later, []
+        for event in (call, *later):
+            await self._emit(event)  # spoken over or not: LiveVoice decides (``live_voice._call``)
 
     @staticmethod
     def _unsettled(turn: Sentence) -> float:
