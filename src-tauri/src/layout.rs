@@ -132,6 +132,17 @@ pub fn needs_move(last: Option<Placement>, next: Placement) -> bool {
         .any(|(a, b)| (a - b).abs() >= 0.5)
 }
 
+/// The bar's last placement, unless it was on a screen with another scale: there the same numbers are another place.
+pub fn still_placed((placement, scale): (Placement, f64), area: Area) -> Option<Placement> {
+    (scale == area.scale).then_some(placement)
+}
+
+/// Where a window with another scale goes before it is sized for `area`: the area's corner. Windows gives a window the
+/// scale of the screen it is mostly on, and its size follows that scale.
+pub fn first_stop(area: Area, window_scale: f64) -> Option<(f64, f64)> {
+    (window_scale != area.scale).then_some((area.x, area.y))
+}
+
 /// Where a person dragged the bar or the mascot: its horizontal centre and its top edge, in logical pixels.
 /// The centre, so the pill and the panel, of different widths, stay on the same point.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -677,6 +688,22 @@ mod tests {
                 assert!(inside(bar, MAIN) || inside(bar, at), "{main:?} {second:?} {bar:?}");
             }
         }
+    }
+
+    #[test]
+    fn the_same_numbers_on_a_screen_with_another_scale_are_a_move() {
+        let (one, other) = (windows_screen(MAIN, 1.0), windows_screen(SECOND[0], 1.5));
+        let at = (100.0, 50.0, BAR.0, BAR.1);
+        assert!(!needs_move(still_placed((at, 1.0), one), at));
+        assert!(needs_move(still_placed((at, 1.0), other), at));
+    }
+
+    #[test]
+    fn a_window_goes_to_a_screen_with_another_scale_before_it_is_sized() {
+        let screen = windows_screen(SECOND[1], 1.5);
+        assert_eq!(first_stop(screen, 1.5), None);
+        let (x, y) = first_stop(screen, 1.0).unwrap();
+        assert_eq!(screen.on_desktop(x, y), (-1920.0, 200.0));
     }
 
     #[test]

@@ -29,8 +29,8 @@ use crate::history::{History, HistoryEntry};
 use crate::key_hold::{self, KeyLine};
 use crate::keys::{self, key_variable, KeyVault, SystemVault};
 use crate::layout::{
-    area_of, bar_origin, bar_room, clamp_size, dragged, mascot_area, mascot_origin, mascot_shows, needs_move,
-    popover_origin, spot_of, spot_origin, Area, Drag, MascotAway, Placement, Spot, ToldRoom,
+    area_of, bar_origin, bar_room, clamp_size, dragged, first_stop, mascot_area, mascot_origin, mascot_shows,
+    needs_move, popover_origin, spot_of, spot_origin, still_placed, Area, Drag, MascotAway, Placement, Spot, ToldRoom,
 };
 use crate::login_env;
 use crate::login_item;
@@ -237,7 +237,16 @@ fn logical_work_area(monitor: &tauri::Monitor) -> Area {
         y: rect.position.y as f64 / scale,
         w: rect.size.width as f64 / scale,
         h: rect.size.height as f64 / scale,
-        scale: if cfg!(windows) { scale } else { 1.0 },
+        scale: desktop_scale(scale),
+    }
+}
+
+/// The desktop's units in a logical pixel of a screen or window with this scale factor.
+fn desktop_scale(scale: f64) -> f64 {
+    if cfg!(windows) {
+        scale
+    } else {
+        1.0
     }
 }
 
@@ -434,7 +443,7 @@ fn place_bar(app: AppHandle, width: f64, height: f64) -> Option<(f64, f64)> {
 
 fn move_bar(bar: &WebviewWindow, core: &Core, next: Placement, area: Area) {
     let mut last = core.placed.lock().unwrap();
-    if !needs_move(last.filter(|(_, scale)| *scale == area.scale).map(|(placement, _)| placement), next) {
+    if !needs_move(last.and_then(|placed| still_placed(placed, area)), next) {
         return;
     }
     *last = Some((next, area.scale));
@@ -442,9 +451,9 @@ fn move_bar(bar: &WebviewWindow, core: &Core, next: Placement, area: Area) {
     if std::env::var_os("OPENSKYDIVE_TRACE_LAYOUT").is_some() {
         eprintln!("openSkydive layout: place_bar {w}x{h} at {x},{y}");
     }
-    if cfg!(windows) && bar.scale_factor().is_ok_and(|scale| scale != area.scale) {
-        // Windows gives a window the scale of the screen it is mostly on, and the size below follows that scale.
-        let _ = bar.set_position(desktop_position(area, area.x, area.y));
+    let window_scale = bar.scale_factor().map_or(area.scale, desktop_scale);
+    if let Some((x, y)) = first_stop(area, window_scale) {
+        let _ = bar.set_position(desktop_position(area, x, y));
     }
     let _ = bar.set_size(LogicalSize::new(w, h));
     let _ = bar.set_position(desktop_position(area, x, y));
@@ -492,7 +501,8 @@ fn drag_bar(app: AppHandle, dx: f64, dy: f64) {
     let spot = dragged(drag.from, dx, dy, &areas, w, h);
     *core.spot.lock().unwrap() = Some(spot);
     if let Some(area) = area_of(spot, &areas) {
-        move_bar(&bar, &core, (spot.centre_x - w / 2.0, spot.top, w, h), area);
+        let (x, y) = spot_origin(spot, area, w, h);
+        move_bar(&bar, &core, (x, y, w, h), area);
     }
 }
 
