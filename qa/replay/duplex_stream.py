@@ -80,6 +80,12 @@ async def resume_after_pause(args, session, agent, send, stats):
         await send("resume", task="rows")
 
 
+async def hear_quiet(send):
+    """The half second that tells the bridge it hears the first sentence from its start."""
+    for _ in range(26):
+        await send("voice_pcm", pcm=base64.b64encode(bytes(640)).decode("ascii"))
+
+
 async def replay(args):
     agent = Rows([])
     agent.read = []
@@ -141,6 +147,7 @@ async def replay(args):
             raise RuntimeError("local voice unavailable")
         if live._loading is not None:
             await live._loading
+        await hear_quiet(send)
         await send("start", task="rows", text="Read the first row", mode="act")
         started = time.monotonic()
         change = None

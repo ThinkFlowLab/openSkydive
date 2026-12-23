@@ -119,6 +119,19 @@ async def test_a_click_taken_back_as_the_task_begins_lets_it_go_on():
     await app.session.close()
 
 
+@pytest.mark.parametrize("words, request, held", [("停", ASKED, "voice"), ("谢谢你啊朋友", ASKED, "voice_soft"),
+                                                  ("停", "打开设置", None)])
+async def test_a_holding_word_holds_the_new_task_as_soon_as_it_is_heard(words, request, held):
+    app = await asked()
+    await begins_to_say(app, words)
+    await begins(app, request)
+    await app.live.audio(b"\1" * 640)  # still speaking
+    assert holder(app) == held
+    await app.live.audio(b"\1" * 640)
+    assert sum(name == "live_cut_at_once" for name, _ in app.marks) == (held == "voice")
+    await app.session.close()
+
+
 async def test_the_request_itself_does_not_hold_the_task_it_starts():
     app = await listening()
     app.here.words = ASKED

@@ -241,6 +241,24 @@ async def test_a_sentence_for_the_ended_task_is_not_sent_once_the_user_says_more
     await app.session.close()
 
 
+async def test_a_paused_task_that_failed_drops_the_queue_and_holds_nothing_asked_for_later():
+    agent = OneByOne()
+    app = App(agent)
+    await app.voice_on()
+    await app.send("start", task="t1", text="FAILS-NOW", mode="act")
+    await until(lambda: len(agent.ends) == 1)
+    app.live._queued.append("最后打开日历")
+    await app.speak("停")
+    await app.backend.says(ear("pause", "停"), DONE)
+    agent.ends[0].set()
+    await until(lambda: not app.session._running())
+    await app.speak(NEXT)
+    await app.backend.says(ear("request", NEXT), DONE)
+    await begins(app)
+    assert requests(app) == [NEXT] and not app.session._arbiter.paused
+    await app.session.close()
+
+
 async def test_a_task_typed_meanwhile_is_not_held():
     app = await speaking("停")
     await app.send("start", task="t9", text="打开设置", mode="act")

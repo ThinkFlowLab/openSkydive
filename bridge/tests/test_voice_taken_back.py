@@ -10,7 +10,7 @@ from openskydive_bridge.live_voice import START_WAIT_S
 from openskydive_bridge.voice_decide import CANCEL_QUEUED, DEFAULT, NOTHING, PAUSE, State, decide
 
 from .test_live_asr_chat import ScriptedAsr, _chat_response, _intent, _mock_transport
-from .test_live_voice import SLOW, App, LiveEvent, Steerable, _Clock, ear
+from .test_live_voice import SLOW, App, EveryApp, FakeAgent, LiveEvent, Steerable, _Clock, ear
 from .test_voice_decide import said
 
 ASKED = "打开计算器算一下三加五"
@@ -210,6 +210,37 @@ async def test_other_words_do_not_pause_a_task_that_begins_before_their_reply(wo
     await begins(app)
     await app.backend.says(ear(kind, words), DONE)
     assert not app.session._arbiter.paused
+    await app.session.close()
+
+
+async def test_another_agents_task_without_words_is_not_taken_for_the_request():
+    app = idle_app()
+    await app.voice_on()
+    await app.speak("取消")
+    app.session._conversations["t9"] = "c9"
+    await app.session._begin("t9", "", app.session._agent)
+    await app.backend.says(ear("stop", "取消"), DONE)
+    assert app.session._running() and not app.session._arbiter.paused
+    await app.session.close()
+
+
+async def test_a_card_stays_open_after_a_cancel_and_its_step_does_not_run():
+    app = App(FakeAgent([("Send the report", "app.click('Send')")]), scope=EveryApp())
+    await app.voice_on()
+    await app.start()
+    async with asyncio.timeout(2):
+        while not app.of("confirm"):
+            await asyncio.sleep(0.01)
+    await app.speak("算了")
+    await app.backend.says(ear("cancel_queued", "算了"), DONE)
+    assert app.session._confirmations.waiting and holder(app) == "voice"
+    await app.speak("继续")
+    await app.backend.says(ear("resume", "继续"), DONE)
+    await app.send("answer", task="t1", id=app.of("confirm")[-1].fields["id"], allow=True)
+    async with asyncio.timeout(2):
+        while not app.of("done"):
+            await asyncio.sleep(0.01)
+    assert app.of("done")[-1].fields["steps"] == 0
     await app.session.close()
 
 

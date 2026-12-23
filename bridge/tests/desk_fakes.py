@@ -16,6 +16,9 @@ class StillDesk:
     def left_down(self):
         return False
 
+    def keys(self):
+        return None
+
 
 async def overlay_ready(agreement, seconds):
     return None

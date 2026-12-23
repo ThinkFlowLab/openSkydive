@@ -13,12 +13,14 @@
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 import subprocess
 import sys
 import tempfile
 import types
+import wave
 from pathlib import Path
 from unittest import mock
 
@@ -630,8 +632,24 @@ def end_to_end():
         check(len(list((out / "pages").glob("*.json"))) == len(demo), "one page result file per run")
 
 
+def recording_as_a_microphone() -> None:
+    """Half a second of quiet before a recording, or the bridge takes its start for missed, and a second after it."""
+    sent: list[dict] = []
+    with tempfile.TemporaryDirectory() as folder, mock.patch.object(run_demo.time, "sleep"):
+        said = Path(folder) / "said.wav"
+        with wave.open(str(said), "wb") as clip:
+            clip.setnchannels(1)
+            clip.setsampwidth(2)
+            clip.setframerate(16000)
+            clip.writeframes(b"\x00\x20" * 640)
+        run_demo.speak(types.SimpleNamespace(send=sent.append), said, [])
+    loud = "".join("1" if any(base64.b64decode(line["pcm"])) else "0" for line in sent)
+    check(loud == "0" * 25 + "11" + "0" * 50, f"a recording is sent with quiet around it ({len(loud)} frames)")
+
+
 if __name__ == "__main__":
     unit()
+    recording_as_a_microphone()
     local_floor_checks()
     merged()
     switches()
