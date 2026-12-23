@@ -91,13 +91,25 @@ export function tooShortToRun(text: string): boolean {
 export const heldNote = (text: string): string =>
   `Heard \u201c${text}\u201d. That is short for a task: press Run to run it, or say or type more.`;
 
+export const erasedNote = (text: string): string =>
+  `Heard \u201c${text}\u201d. You erased words just before, so its start may be missing. Say it again, or press Run if it is all there.`;
+
+/** What dictation last put in the box, and whether more of that sentence may come. */
+interface Sentence {
+  text: string;
+  open: boolean;
+}
+
 /**
  * Listens exactly while the bar takes dictation (`takesDictation`); a finished sentence runs, unless it is too short
- * to be a task: then it stays in the entry, with a note, for the person to run or change.
+ * to be a task or may be the rest of one the person erased: then it stays in the entry, with a note, for the person to
+ * run or change.
  */
 export class VoiceLink {
   private session: symbol | null = null;
-  private heldText: string | null = null;
+  private note: string | null = null;
+  private sentence: Sentence | null = null;
+  private afterErased = false;
 
   constructor(
     private readonly source: SpeechSource,
@@ -110,7 +122,7 @@ export class VoiceLink {
 
   /** The note for a spoken task kept in the entry, or null. */
   get held(): string | null {
-    return this.heldText === null ? null : heldNote(this.heldText);
+    return this.note;
   }
 
   /** Listening starts over, if it is wanted: in the language as it is now, and after a stop for the old one. */
@@ -122,30 +134,55 @@ export class VoiceLink {
 
   update(state: OverlayState): void {
     const wanted = this.source.available && takesDictation(state);
-    if (wanted === (this.session !== null)) return;
+    if (wanted === (this.session !== null)) return this.dropErased(state);
     // A final result can arrive after stop(), even after cancelling the preview restarted dictation.
     const session = wanted ? Symbol() : null;
     this.session = session;
-    this.heldText = null;
+    this.note = null;
+    this.sentence = null;
+    this.afterErased = false;
     if (session !== null) {
       this.source.start(
         (text, final) => { if (this.session === session) this.onText(text, final); },
         // The session stays set: no new start until the panel closes or the mic is turned off and on, so a
         // passing stop is tried again when the person asks, not in a loop. A lasting one makes the source unavailable.
-        (reason) => { if (this.session === session) this.sink.ended?.(reason); },
+        (reason) => {
+          if (this.session !== session) return;
+          if (this.sentence !== null) this.sentence.open = false;
+          this.sink.ended?.(reason);
+        },
       );
     } else this.source.stop();
   }
 
+  /** The person emptied the box of what dictation put there: the rest of that sentence is not taken either. */
+  private dropErased(state: OverlayState): void {
+    const { sentence } = this;
+    // Only an edit changes the draft and leaves `heard`.
+    if (sentence === null || state.heard !== sentence.text || state.draft === sentence.text) return;
+    this.note = null;
+    this.sentence = null;
+    if (!sentence.open) return;
+    this.relisten(state);
+    this.afterErased = true;
+  }
+
   private onText(text: string, final: boolean): void {
-    this.heldText = null;
-    if (!final) return this.sink.heard(text);
+    this.note = null;
+    if (!final) return this.show(text, true);
     const said = text.trim();
     if (said === "") return;
-    if (!tooShortToRun(said)) return this.sink.submit(said);
-    this.heldText = said;
-    this.sink.heard(said);
+    const { afterErased } = this;
+    this.afterErased = false;
+    if (!afterErased && !tooShortToRun(said)) return this.sink.submit(said);
+    this.note = afterErased ? erasedNote(said) : heldNote(said);
+    this.show(said, false);
     this.sink.held?.(said);
+  }
+
+  private show(text: string, open: boolean): void {
+    this.sentence = { text, open };
+    this.sink.heard(text);
   }
 }
 
