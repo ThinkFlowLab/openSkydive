@@ -7,7 +7,7 @@ import json
 import pytest
 
 from openskydive_bridge.live_asr_chat import API_BASE_VARIABLE, AsrChatLive
-from openskydive_bridge.live_voice import HALF_MISSED_EN, HALF_MISSED_ZH, JOIN_GAP_S, joined
+from openskydive_bridge.live_voice import HALF_MISSED_EN, HALF_MISSED_ZH, JOIN_GAP_S, _Turn, joined
 from openskydive_bridge.voice_numbers import needs_checking
 
 from .test_live_asr_chat import ScriptedAsr, _chat_response, _mock_transport
@@ -246,7 +246,7 @@ async def test_a_hold_word_before_a_request_is_no_half_of_it():
 
 async def test_words_the_app_spoke_back_to_are_no_half():
     def replied(live):
-        live._last_said.reply_bytes = 4800
+        live._last_said.reply_bytes = 1
 
     assert await alone_after(FIRST, before_second=replied) == [NOTES]
 
@@ -311,4 +311,16 @@ async def test_a_lost_change_that_the_next_change_took_along_leaves_no_pause():
     await talk.app.live._close()  # the connection drops before the reply
     await talk.says("and larger", "change")
     assert talk.app.session._agent.steered == ["make it blue, and larger"] and talk.app.live._owed_pause is None
+    await talk.app.session.close()
+
+
+async def test_a_pause_owed_for_other_words_is_not_settled_by_a_joined_change():
+    talk = Talk("openai")
+    await talk.on(running=True)
+    await talk.says("make it", "unclear")
+    live = talk.app.live
+    live._owed_pause = _Turn(0, heard=["delete nothing"], task_epoch=live._task_epoch, held=True)
+    await talk.says("larger", "change")
+    assert talk.app.session._agent.steered == ["make it, larger"] and talk.app.session._arbiter.paused
+    assert "delete nothing" in talk.alerts()[-1]  # those words are still told as lost
     await talk.app.session.close()

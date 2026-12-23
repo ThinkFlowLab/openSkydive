@@ -2796,7 +2796,7 @@ class LiveVoice:
         placed = ear.get("kind") not in ("chat", "unclear") and self._handled(turn)
         words = {" ".join(re.findall(r"[^\W_]+", _normal(text))) for text in (" ".join(turn.heard), turn.local_words)} - {""}
         said_something = bool(words - HUMS) or not (words or turn.listened)
-        return said_something and not any((whole_request, placed, turn.asked, turn.faint, turn.reply_bytes > 0,
+        return said_something and not any((whole_request, placed, turn.asked, turn.faint, bool(turn.reply_bytes),
                                            PAUSE in turn.intents, self._echo(turn)))
 
     def _ask_for_all(self, turn: "_Turn") -> None:
