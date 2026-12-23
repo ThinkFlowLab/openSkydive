@@ -463,7 +463,9 @@ desktop agent still uses its own model and sharing settings.
   ("接着上一个任务（打开计算器）：算一下三加五"), at once. If you stopped the task, it failed, or
   another one began meanwhile, nothing starts and the panel says your words were not passed on.
 - **Short speech over an answer does not cut it.** Under 0.6 s, and no holding word ("嗯嗯", "好的", "Mm-hmm"), by its
-  length alone: the answer goes on and the task is left as it was. Longer speech cuts it, and the ear decides what it
+  length alone: the answer goes on and the task is left as it was. While the app reads a card aloud, short speech goes
+  to the ear too, once the voice has made all of the reading: "可以" or "no" answers the card and ends the reading, "嗯"
+  changes nothing, and words that do not answer it are said on the bar. Longer speech cuts it, and the ear decides what it
   was.
 - **The app's own voice coming back is not you.** With laptop speakers the app can hear itself (a Windows test,
   2026-12-22: echo heard as "好。" joined a vague request and started it). Speech that begins while the app plays the

@@ -205,6 +205,7 @@ SAID_MOST = 600  # characters of it that go to the voice
 # Speech shorter than this with no words heard is a cough or a click (v8.1 test, turns 22-30: 0.6-0.8 s): it lets
 # a task go on. A longer one is a command that was lost (turn 18), and the task stays paused.
 NOISE_UNDER_S = 1.0
+READING_WAIT_S = 5.0  # the longest a short answer waits for the voice to have made all of the card's reading
 SPOKEN_OVER = "the user spoke again"
 NOT_CAUGHT = "Didn't catch that"
 ANSWERS_OFF = "approving by voice is off"
@@ -388,6 +389,7 @@ class _Turn:
     speaking: float = 0.0  # event-loop time the last audio of its reply came
     slow: bool = False  # the bar was told the line is slow
     overlapped: bool = False  # still check the final words if playback had to stop before recognition
+    over_card: bool = False  # short speech over the voice's audio with a card open: it may be the answer to it
     withheld: bool = False  # the local command model was loading or failed: nothing of this sentence leaves the computer
     audio_s: float = 0.0  # audio heard on this machine so far: a short command is judged by it, not by the clock
     task_epoch: int = 0  # the task it was said in (``LiveVoice.forget``): its reply never acts on a later one
@@ -646,6 +648,7 @@ class LiveVoice:
         self._new_detector = detector_factory
         self._reply_timeout_s = reply_timeout_s
         self._waiting: asyncio.Task | None = None
+        self._answering: asyncio.Task | None = None  # a short answer that waits for the card's reading
         self._spotter_factory = spotter
         self._spotter: Spotter | None = None
         self._loading: asyncio.Task | None = None
@@ -1506,21 +1509,11 @@ class LiveVoice:
             said = await self._spot(turn, None)
             if said is not None:
                 turn.local_words = said
-                if (turn.overlapped and turn.local and not self._answers_check(turn)
-                        and possible_ack(said, turn.audio_s, final=True)):
-                    # Short speech over a reply ("嗯", by its length: RFC v2) never cuts it, nor submits the audio or
-                    # picture, grants a tool call or resumes a task; the task is left as it was before the user spoke.
-                    self._overlap.checking = False
-                    if turn.picture is not None:
-                        turn.picture.cancel()
-                    turn.buffer.clear()
-                    previous = self._before  # an earlier sentence still undecided keeps the task held (#287)
-                    if (previous is not None and previous.held and previous.task_epoch == self._task_epoch
-                            and previous in self._pending and not self._handled(previous) and not previous.reply_bytes):
-                        self._owed_pause = previous
-                    turn.spoken = turn.handled = True
-                    await self._turn_done(hold_note="Task paused. Say continue or press Resume.")
-                    return
+                if self._is_short_over_reply(turn, said):
+                    if not turn.question:
+                        await self._pass_over(turn)
+                        return
+                    turn.over_card, self._overlap.checking = True, False  # the reading goes on until the card is answered
                 if self._overlap.checking:
                     self._cut_reply()
                 decided = await self._decide(turn, said, source="local") if turn.local else None
@@ -1539,7 +1532,45 @@ class LiveVoice:
             turn.spoken = True
             self._waiting = asyncio.create_task(self._finish_after_open(turn, self._connecting))
             return
+        if turn.over_card:
+            self._answering = asyncio.create_task(self._finish_after_reading(turn))
+            return
         await self._finish_speech(turn)
+
+    def _is_short_over_reply(self, turn: _Turn, said: str) -> bool:
+        return (turn.overlapped and turn.local and not self._answers_check(turn)
+                and possible_ack(said, turn.audio_s, final=True))
+
+    async def _pass_over(self, turn: _Turn) -> None:
+        """Short speech over a reply ("嗯", by its length: RFC v2) never cuts it, nor submits the audio or picture, grants
+        a tool call or resumes a task; the task is left as it was before the user spoke."""
+        self._overlap.checking = False
+        if turn.picture is not None:
+            turn.picture.cancel()
+        turn.buffer.clear()
+        previous = self._before  # an earlier sentence still undecided keeps the task held (#287)
+        if (previous is not None and previous.held and previous.task_epoch == self._task_epoch
+                and previous in self._pending and not self._handled(previous) and not previous.reply_bytes):
+            self._owed_pause = previous
+        turn.spoken = turn.handled = True
+        await self._turn_done(hold_note="Task paused. Say continue or press Resume.")
+
+    async def _finish_after_reading(self, turn: _Turn) -> None:
+        """Hands a short answer over once the voice has made all of the card's reading: a new sentence stops what is not
+        made yet, and a hum would cost the user a part of the question."""
+        until = self._clock() + READING_WAIT_S
+        while self._turn is turn and self._pending and self._clock() < until:
+            await asyncio.sleep(0.02)
+        if self.on and self._turn is turn and turn.task_epoch == self._task_epoch:
+            await self._finish_speech(turn)
+        elif self.on:
+            self._say_unanswered(turn, turn.local_words)
+
+    def _say_unanswered(self, turn: _Turn, heard: str) -> None:
+        """Short words over the card that did not answer it: the bar says so while the card is open."""
+        asked = self._hands.question()
+        if turn.over_card and heard and asked is not None and asked[0] == turn.question:
+            self._alert(ANSWER_AGAIN)
 
     async def _finish_after_open(self, turn: _Turn, opening: asyncio.Task) -> None:
         await asyncio.shield(opening)
@@ -2347,6 +2378,9 @@ class LiveVoice:
         turn.answer_note = note
         if done:
             turn.done.append(ANSWER)
+            if turn.over_card:  # the rest of its reading is of no use
+                self._overlap.reset()
+                self._emit(Event("voice_cut"))
         self._mark("live_intent", intent=ANSWER, turn=turn.n, done=done, text_len=0, heard_len=len(heard),
                    **({} if done else {"why": reason or why_not(note)}))
         self._emit(Event("voice_intent", {"intent": ANSWER, "text": "", "heard": heard, "done": done, "note": note}))
@@ -2582,6 +2616,8 @@ class LiveVoice:
         if turn.heard and turn.task_epoch == self._task_epoch:  # an ended task's words are not told again
             self._lines.append(" ".join(turn.heard))
         self._drop_questions_before(turn)
+        if not self._handled(turn) and turn.answer_note in ("", ANSWER_AGAIN):  # any other note is on the bar already
+            self._say_unanswered(turn, heard)
         if turn.task_epoch != self._task_epoch:  # said during a task that has ended: it holds nothing now
             self._hands.release_soft_hold()
         elif (lost := self._lost_while_paused(turn)) is not None:
