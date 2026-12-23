@@ -6,8 +6,8 @@ import { repositoryLink } from "../ui/starPrompt";
 import { VOICE_UNAVAILABLE } from "../ui/voice";
 import type { View } from "../core/overlayState";
 import type { Appearance, HistoryItem, Install, Language, Settings, SettingsApi, UpdateStatus } from "./api";
-import { Drafts } from "./drafts";
-import { taskModelInUse, tasksInUse } from "./inUse";
+import { Drafts, hasUnsaved } from "./drafts";
+import { realtimeInUse, taskModelInUse, tasksInUse } from "./inUse";
 import { createModelPicker, whileLocked } from "./modelPicker";
 import { notesPane } from "./notesPane";
 import { StoredSettings, type Change, type Draw } from "./storedSettings";
@@ -170,7 +170,7 @@ interface SavedNote {
 
 /** What the last save of the model form did, kept true while the page is open: the person may pick what runs the tasks after it. */
 function savedNote(follow: Saving["follow"]): SavedNote {
-  const node = el("p", { class: "ok", role: "status" });
+  const node = el("p", { class: "ok", role: "status", "data-part": "model-saved" });
   let lineFor = (_now: Settings): string => "";
   const clear = (): void => {
     lineFor = () => "";
@@ -182,6 +182,26 @@ function savedNote(follow: Saving["follow"]): SavedNote {
   };
   follow((now) => (node.textContent = lineFor(now)));
   return { node, say, clear };
+}
+
+/** Whether folding the section would hide something: typed text, a save that is still running, or why one was refused. */
+const isBusy = (section: HTMLElement): boolean => hasUnsaved(section) || section.querySelector("fieldset:disabled, .alert:not(:empty)") !== null;
+
+/** The model form under its title. It folds away when a realtime model takes over the tasks, unless it is busy. */
+function modelSection(follow: Saving["follow"], content: HTMLElement[]): HTMLElement {
+  const title = el("h3");
+  const why = el("span", { class: "hint" });
+  const node = el("details", { class: "model-form", "data-part": "model-form" }, [el("summary", {}, [title, why]), ...content]);
+  let wasUsed: boolean | null = null;
+  follow((now) => {
+    const instead = realtimeInUse(now);
+    title.textContent = configuredName(now.model);
+    why.textContent = instead === null ? "" : ` (not used while ${instead} is on)`;
+    const used = instead === null;
+    if (used !== wasUsed) node.open = used || isBusy(node);
+    wasUsed = used;
+  });
+  return node;
 }
 
 /** What the last check says: that this is the latest version, that there is a newer one, or why it is not known. */
@@ -512,10 +532,8 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         pick: (taskModel) => save(() => ({ taskModel }), modes.node),
       });
       refreshModes = () => modes.refresh();
-      const heading = el("h3");
       follow(({ model }) => {
         modes.sync();
-        heading.textContent = configuredName(model);
         demoOn.hidden = !isDemoModel(model);
         demo.disabled = isDemoModel(model);
       });
@@ -553,13 +571,14 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       });
       into.append(
         modes.node,
-        heading,
-        demoOn,
-        picker,
-        saved.node,
-        el("p", { class: "hint" }, [
-          "Demo plays a scripted task so you can see openSkydive work with no key. No model runs, nothing is sent over the network, and nothing is clicked or typed.",
+        modelSection(follow, [
+          demoOn,
+          picker,
+          el("p", { class: "hint" }, [
+            "Demo plays a scripted task so you can see openSkydive work with no key. No model runs, nothing is sent over the network, and nothing is clicked or typed.",
+          ]),
         ]),
+        saved.node,
       );
       into.append(el("h3", {}, ["Fast local model"]), localModelLine());
     },
