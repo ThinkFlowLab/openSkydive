@@ -748,7 +748,7 @@ def test_a_step_that_would_ask_for_another_reason_waits_too():
     assert not authorize.asks(*step)
     authorize._missed = True  # an earlier step used the mouse in a way the gate did not see
     assert authorize.asks(*step) and not authorize.asks("Read it", "app.read()")
-    authorize._missed, authorize.outcome = False, type("Overwrites", (), {"overwrite": True})()
+    authorize._missed, authorize.outcome = False, type("Overwrites", (), {"asking": ["overwrite"]})()
     assert authorize.asks(*step)
 
 

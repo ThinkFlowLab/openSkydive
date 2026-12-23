@@ -83,9 +83,26 @@ pub fn popover_origin(icon: Area, work_area: Area, width: f64, height: f64) -> (
     (x, y)
 }
 
+/// The most room the bar has on the given work area: its page lays out within it.
+pub fn bar_room(work_area: Area) -> (f64, f64) {
+    (work_area.w, work_area.h - GAP_BELOW_MENU_BAR)
+}
+
+/// The room the bar's page was last told of.
+#[derive(Default)]
+pub struct ToldRoom(Option<(f64, f64)>);
+
+impl ToldRoom {
+    /// The room, if the page was not told of it last.
+    pub fn news(&mut self, room: (f64, f64)) -> Option<(f64, f64)> {
+        (self.0.replace(room) != Some(room)).then_some(room)
+    }
+}
+
 /// The size the bar may take on the given work area.
 pub fn clamp_size(work_area: Area, width: f64, height: f64) -> (f64, f64) {
-    (width.min(work_area.w), height.min(work_area.h - GAP_BELOW_MENU_BAR))
+    let (most_w, most_h) = bar_room(work_area);
+    (width.min(most_w), height.min(most_h))
 }
 
 /// Where the bar was last put and how big it was: `(x, y, w, h)` in logical pixels.
@@ -353,6 +370,22 @@ mod tests {
     fn a_bar_is_never_taller_or_wider_than_the_work_area() {
         assert_eq!(clamp_size(SCREEN, 2000.0, 2000.0), (1440.0, 875.0 - GAP_BELOW_MENU_BAR));
         assert_eq!(clamp_size(SCREEN, 400.0, 48.0), (400.0, 48.0));
+    }
+
+    #[test]
+    fn a_page_is_told_of_a_room_only_when_it_is_another_one() {
+        let mut told = ToldRoom::default();
+        let (large, small) = ((2560.0, 1399.0), (1440.0, 834.0));
+        let news: Vec<_> = [large, large, small, small, large].map(|room| told.news(room)).into();
+        assert_eq!(news, [Some(large), None, Some(small), None, Some(large)]);
+    }
+
+    #[test]
+    fn the_room_a_page_is_told_is_the_size_its_window_is_cut_to() {
+        for area in [SCREEN, RIGHT_SCREEN] {
+            assert_eq!(bar_room(area), clamp_size(area, f64::MAX, f64::MAX));
+        }
+        assert_eq!(bar_room(SCREEN), (1440.0, 875.0 - GAP_BELOW_MENU_BAR));
     }
 
     const RIGHT_SCREEN: Area = Area {
