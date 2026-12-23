@@ -479,6 +479,12 @@ const boxed = (text: string): string => text.replace(/\r\n?/g, "\n");
 const giveBack = (state: OverlayState, text: string): Pick<OverlayState, "draft" | "typed"> =>
   ({ draft: boxed(state.draft === "" ? text : `${state.draft} ${text}`), typed: true });
 
+/** The bar once these words went out. It keeps the keyboard while the person types others in the panel. */
+function afterSending(state: OverlayState, text: string): OverlayState {
+  const next = { ...toIdle(state), ...sentDraft(state, text) };
+  return { ...next, focused: state.focused && isTyping(next) };
+}
+
 function submit(state: OverlayState, action: Extract<UiAction, { type: "ui/submit" }>): OverlayState {
   const text = action.text.trim();
   if (!takesRequest(state.phase) || text === "") return state;
@@ -491,12 +497,10 @@ function submit(state: OverlayState, action: Extract<UiAction, { type: "ui/submi
     const detail = "Private mode is on. Choose the app in Settings → Privacy and safety.";
     return { ...toIdle(state), phase: "failed", request: text, message: PICK_APP, detail, turns, fromAgent };
   }
-  const rest = { ...toIdle(state), ...sentDraft(state, text) };
   return {
-    ...rest,
+    ...afterSending(state, text),
     // The microphone session survives a typed task and follow-ups. Its first frame is reported only once.
     liveVoice: state.liveVoice,
-    focused: state.focused && isTyping(rest),
     phase: "thinking",
     task: state.task ?? action.task,
     request: text,
