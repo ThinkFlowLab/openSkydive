@@ -106,6 +106,7 @@ async function startBar(): Promise<void> {
     submit: (text) => controller?.handle({ type: "submit", text }),
     held: redraw,
     ended: redraw,
+    resumed: redraw,
   });
   const render = (state: OverlayState): void => {
     // First, so the panel says what dictation does now.

@@ -33,9 +33,10 @@ export interface SpeechSource {
   readonly available: boolean;
   /**
    * `ended` hears listening that stopped on its own, with why. A lasting stop leaves the source unavailable; after a
-   * passing one it stays available, and the next `start` tries again.
+   * passing one it stays available, and the next `start` tries again. `resumed` hears that it listens again after a
+   * stop that it got over by itself.
    */
-  start(onText: (text: string, final: boolean) => void, ended?: (reason: string) => void): void;
+  start(onText: (text: string, final: boolean) => void, ended?: (reason: string) => void, resumed?: () => void): void;
   stop(): void;
   /** Checks again whether it works, after My language changed; a source that does not depend on it has none. */
   refresh?(): Promise<void>;
@@ -72,6 +73,8 @@ export interface VoiceSink {
   held?(text: string): void;
   /** Listening stopped on its own: draw the bar again so it shows why. */
   ended?(reason: string): void;
+  /** It listens again by itself: draw the bar again. */
+  resumed?(): void;
 }
 
 const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
@@ -144,13 +147,14 @@ export class VoiceLink {
     if (session !== null) {
       this.source.start(
         (text, final) => { if (this.session === session) this.onText(text, final); },
-        // The session stays set: no new start until the panel closes or the mic is turned off and on, so a
+        // The session stays set: no new start from here until the panel closes or the mic is turned off and on, so a
         // passing stop is tried again when the person asks, not in a loop. A lasting one makes the source unavailable.
         (reason) => {
           if (this.session !== session) return;
           if (this.sentence !== null) this.sentence.open = false;
           this.sink.ended?.(reason);
         },
+        () => { if (this.session === session) this.sink.resumed?.(); },
       );
     } else this.source.stop();
   }
@@ -195,6 +199,8 @@ interface Recognition {
   interimResults: boolean;
   lang: string;
   onresult: ((event: { resultIndex: number; results: ArrayLike<RecognitionResult> }) => void) | null;
+  /** It listens now. */
+  onstart: (() => void) | null;
   /** Comes before `onend` when the recogniser failed. */
   onerror: ((event: { error: string }) => void) | null;
   onend: (() => void) | null;
@@ -204,32 +210,34 @@ interface Recognition {
 type RecognitionClass = new () => Recognition;
 
 const TRY_AGAIN = "Turn the mic off and on, or reopen the bar, to try again. You can type instead.";
+const WINDOWS_MIC = "On Windows, turn on \u201cLet desktop apps access your microphone\u201d in Settings \u2192 Privacy & security \u2192 Microphone";
 const KEEPS_STOPPING = "Dictation keeps stopping.";
 /** What the person reads for each error of the web view's recogniser. */
 const WEB_ERRORS: ReadonlyMap<string, string> = new Map([
-  ["not-allowed", "Dictation may not use the microphone. On Windows, turn on \u201cLet desktop apps access your microphone\u201d in Settings \u2192 Privacy & security \u2192 Microphone, and allow the microphone if openSkydive asks for it."],
+  ["not-allowed", `Dictation may not use the microphone. ${WINDOWS_MIC}, and allow the microphone if openSkydive asks for it.`],
   ["service-not-allowed", "The speech service of this system refused dictation."],
   ["language-not-supported", "Dictation does not know this language. Pick another one under My language in Settings."],
   ["network", "Dictation could not reach its speech service. Check the internet connection."],
-  ["audio-capture", "Dictation could not open a microphone. Check that one is connected."],
+  ["audio-capture", `Dictation could not open a microphone. Check that one is connected. ${WINDOWS_MIC}.`],
 ]);
 /** Trying these again would only ask the person, or the service, the same question. */
 const REFUSALS: readonly string[] = ["not-allowed", "service-not-allowed", "language-not-supported"];
 /** Shorter than a sound and the pause that ends it: a run this short without words did not listen. */
 const QUICK_END_MS = 500;
-const MAX_FAILED_RUNS = 3;
+/** The waits after the first and the second failed run in a row; the third ends listening. */
+const WAITS_MS: readonly number[] = [1000, 3000];
 
 const webReason = (error: string): string => {
   const known = WEB_ERRORS.get(error);
-  return `${known === undefined ? KEEPS_STOPPING : known} ${TRY_AGAIN}`;
+  return known === undefined ? KEEPS_STOPPING : known;
 };
 
 /** The runs of one recogniser, each from a start to its end, and how many failed in a row. */
 class WebRuns {
   private began = 0;
   private heard = false;
-  private error = "";
   private failures = 0;
+  error = "";
 
   begins(): void {
     this.began = Date.now();
@@ -245,10 +253,10 @@ class WebRuns {
     this.error = error;
   }
 
-  /** The run is over: why to stop listening, or null to go on. */
-  ends(): string | null {
+  /** The run is over: how many failed in a row by now. */
+  ends(): number {
     this.failures = this.failed() ? this.failures + 1 : 0;
-    return REFUSALS.includes(this.error) || this.failures >= MAX_FAILED_RUNS ? webReason(this.error) : null;
+    return this.failures;
   }
 
   /** Silence is no failure, and neither is an error after words were heard. */
@@ -262,6 +270,7 @@ class WebRuns {
 export class WebSpeechSource implements SpeechSource, VoiceInfo {
   private recognition: Recognition | null = null;
   private stoppedWhy: string | null = null;
+  private retry: ReturnType<typeof setTimeout> | undefined;
   private readonly Recognition: RecognitionClass | undefined;
 
   constructor(
@@ -275,19 +284,22 @@ export class WebSpeechSource implements SpeechSource, VoiceInfo {
     return this.Recognition !== undefined;
   }
 
-  /** Why listening last stopped on its own, or null since it started again. */
+  /** Why listening last stopped on its own, or null since it listens again. */
   get stopped(): string | null {
     return this.stoppedWhy;
   }
 
-  start(onText: (text: string, final: boolean) => void, ended?: (reason: string) => void): void {
+  start(onText: (text: string, final: boolean) => void, ended?: (reason: string) => void, resumed?: () => void): void {
     if (this.Recognition === undefined) return;
     this.stoppedWhy = null;
     const runs = new WebRuns();
-    const giveUp = (reason: string): void => {
-      this.recognition = null;
+    const stopped = (reason: string): void => {
       this.stoppedWhy = reason;
       ended?.(reason);
+    };
+    const giveUp = (reason: string): void => {
+      this.recognition = null;
+      stopped(reason);
     };
     const begin = (): void => {
       runs.begins();
@@ -313,12 +325,23 @@ export class WebSpeechSource implements SpeechSource, VoiceInfo {
       }
       onText(text, final);
     };
-    recognition.onerror = ({ error }) => runs.fails(error);
+    recognition.onstart = () => {
+      if (this.recognition !== recognition || this.stoppedWhy === null) return;
+      this.stoppedWhy = null;
+      resumed?.();
+    };
+    recognition.onerror = ({ error }) => {
+      if (this.recognition === recognition && REFUSALS.includes(error)) giveUp(`${webReason(error)} ${TRY_AGAIN}`);
+      else runs.fails(error);
+    };
     recognition.onend = () => {
       if (this.recognition !== recognition) return;
-      const why = runs.ends();
-      if (why === null) begin();
-      else giveUp(why);
+      const failures = runs.ends();
+      if (failures === 0) return begin();
+      const wait = WAITS_MS[failures - 1];
+      if (wait === undefined) return giveUp(`${webReason(runs.error)} ${TRY_AGAIN}`);
+      this.retry = setTimeout(begin, wait);
+      stopped(`${webReason(runs.error)} Trying again\u2026`);
     };
     this.recognition = recognition;
     begin();
@@ -327,6 +350,7 @@ export class WebSpeechSource implements SpeechSource, VoiceInfo {
   stop(): void {
     const recognition = this.recognition;
     this.recognition = null;
+    clearTimeout(this.retry);
     recognition?.stop();
   }
 }
