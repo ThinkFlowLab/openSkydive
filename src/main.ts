@@ -6,7 +6,7 @@ import type { OverlayMode, VoiceProvider } from "./core/protocol";
 import type { Platform } from "./core/shortcuts";
 import { createSettingsView } from "./settings/settingsView";
 import type { HistoryItem, Settings } from "./settings/api";
-import { tauriSettingsApi } from "./settings/tauriSettingsApi";
+import { openRepository, tauriSettingsApi } from "./settings/tauriSettingsApi";
 import { fakeHistory } from "./transport/fakeHistory";
 import { FakeTransport } from "./transport/fakeTransport";
 import { tauriVoiceKeeper, tauriVoiceSetup } from "./transport/tauriVoiceSetup";
@@ -23,7 +23,7 @@ import { loadMicOff, saveMicOff } from "./ui/micOff";
 import { createShellSync } from "./ui/shellSync";
 import { keepPage } from "./ui/keepPage";
 import { PanelKeys, previewShortcuts, shellShortcuts, type ShortcutSource } from "./ui/panelKeys";
-import { createView } from "./ui/view";
+import { createView, PAGE_SEEING } from "./ui/view";
 import { speechLocale, speechSourceFor, VoiceLink, WebSpeechSource, type VoiceSink } from "./ui/voice";
 import type { VoiceSetupApi } from "./ui/voiceChecklist";
 import { loadVoiceSound, saveVoiceSound } from "./ui/voiceSound";
@@ -115,6 +115,8 @@ async function startBar(): Promise<void> {
       setup: voiceSetupOn(platform),
     },
     readHistory,
+    PAGE_SEEING,
+    openRepository,
   );
   const redraw = (): void => {
     if (controller !== null) show(controller.current);
@@ -134,6 +136,7 @@ async function startBar(): Promise<void> {
     newTaskId,
     openPane: (pane) => void tauriShell.invoke("open_settings", { pane }),
     declineRemote: (request) => void tauriShell.invoke("remote_declined", { request }),
+    answerMode: (request, refusal) => void tauriShell.invoke("remote_mode_answered", { request, refusal }),
     voiceOnOpen: () => voiceOnOpen(platform),
     dictationHears: () => (voice as VoiceLink).hearing,
     keepVoice: voiceKeeperOn(platform),

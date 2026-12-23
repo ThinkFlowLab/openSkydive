@@ -277,36 +277,45 @@ _ORDINAL_END = re.compile(rf"\b([2-9]0)[ -]({'|'.join(_ORDINALS)})\b")
 
 def _figures_of(words: list[str]) -> str:
     """The digits of some words in a row: "four two" and "42" are said the same way."""
-    return "".join(word for word in words if word[-1:].isdigit())
-
-
-def _lone(words: list[str], start: int, end: int) -> bool:
-    """Whether the words in this stretch have a number that stands right beside another one outside it."""
-    beside = words[max(start - 1, 0):start] + words[end:end + 1]
-    return bool(_figures_of(words[start:end]) and _figures_of(beside))
+    return "".join(word for word in words if word[:1].isdigit())
 
 
 def _said_in(text: str) -> list[str]:
-    """``one_form`` with "twenty first" as 21, "two point five" as 2.5 and "one oh five" as 1 0 5: ways to say one number."""
-    said = _ORDINAL_END.sub(lambda day: str(int(day[1]) + _ORDINALS.index(day[2]) + 1), " ".join(one_form(text)))
-    return re.sub(r"(?<=\d) (?:point|点) (?=\d)", ".", re.sub(r"(?<=\d) oh (?=\d)", " 0 ", said)).split()
+    """``one_form`` with "twenty first" as 21, "two point five" as 2.5 and "one oh five" as 1 0 5: ways to say one number.
+    An empty word stands before the first one and after the last."""
+    said = _ORDINAL_END.sub(lambda day: day[1][0] + str(_ORDINALS.index(day[2]) + 1), " ".join(one_form(text)))
+    said = re.sub(r"(?<=\d) (?:point|点) (?=\d)", ".", re.sub(r"(?<=\d) oh (?=\d)", " 0 ", said))
+    return ["", *said.split(), ""]
+
+
+def _beside_a_number(words: list[str], start: int, end: int) -> bool:
+    """Whether these words are a number, or have one, right beside another number."""
+    return bool(_figures_of(words[start:end])) and bool(_figures_of([words[start - 1], words[end]]))
+
+
+def _another_number(a: list[str], b: list[str], place: tuple[str, int, int, int, int]) -> bool:
+    """Whether two texts differ in a number at this place. A number where the other text has a word is a word misheard
+    ("four" for "for"). One beside another number with nothing in its place is not ("ONE FIFTY", "50")."""
+    kind, i, j, k, m = place
+    if kind == "delete":
+        return _beside_a_number(a, i, j)
+    if kind == "insert":
+        return _beside_a_number(b, k, m)
+    one, other = _figures_of(a[i:j]), _figures_of(b[k:m])
+    return bool(one and other) and one != other
 
 
 def find_request_conflict(here: str, *cloud: str) -> Conflict | None:
     """Where this computer and the cloud heard another number, for any request: as ``find_hearing_conflict``, and also
-    where both have a number in the same place. A number where the other text has a word is a word misheard ("four" for
-    "for"), but a number beside another one with nothing in its place is not ("ONE FIFTY", "50"). With nothing heard here
-    there is nothing to compare."""
+    where the two have another number in the same place. With nothing heard here there is nothing to compare."""
     if (found := find_hearing_conflict(here, *cloud)) is not None or not here.strip():
         return found
     a, b = _said_in(here), _said_in(cloud[0])
-    for _, i, j, k, m in SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
-        one, other = _figures_of(a[i:j]), _figures_of(b[k:m])
-        left_out = (k == m and _lone(a, i, j)) or (i == j and _lone(b, k, m))
-        if left_out or (one and other and one != other):
-            counts = sum(word[-1:].isdigit() for word in a), sum(word[-1:].isdigit() for word in b)
-            return Conflict("digits", sum(word[-1:].isdigit() for word in b[:k]), counts)
-    return None
+    place = next((place for place in SequenceMatcher(None, a, b).get_opcodes() if _another_number(a, b, place)), None)
+    if place is None:
+        return None
+    before, *counts = (sum(bool(_figures_of([word])) for word in words) for words in (b[:place[3]], a, b))
+    return Conflict("digits", before, tuple(counts))
 
 
 def _of_next(scale: int, group: int, smallest: float) -> int | None:

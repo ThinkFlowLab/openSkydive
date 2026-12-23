@@ -97,7 +97,8 @@ def _add_drive_tools(server: FastMCP, remote: RemoteControl) -> None:
         goal is what the task is for, in plain words; the user sees it in openSkydive's overlay.
         mode: "act" does the steps; "dry" shows each step as a plan and clicks nothing; "guide"
         shows the user where to click so they do it themselves. Refused while another task runs,
-        whoever started it. End with finish. The task is ended when you disconnect.
+        whoever started it. End with finish. The task is ended when you disconnect,
+        and 30 seconds after you cancel a call unless you make another; then call begin again.
         """
         return await remote.begin(goal, mode)
 
@@ -143,8 +144,9 @@ def _add_handoff_tools(server: FastMCP, remote: RemoteControl) -> None:
         wait=True returns when the task is done, failed or stopped, with its
         outcome, summary and the titles of the steps taken; after 10 minutes it
         returns the status so far with outcome "still_running". The task is ended
-        when you disconnect while you wait. wait=False returns the task id at once, and
-        the task goes on without you; follow it with task_status.
+        when you disconnect while you wait. If this call is cancelled or times out on your
+        side, call task_status within 30 seconds, or the task is ended. wait=False returns
+        the task id at once, and the task goes on without you; follow it with task_status.
         """
         return await remote.run_task(text, mode, wait)
 
@@ -153,7 +155,9 @@ def _add_handoff_tools(server: FastMCP, remote: RemoteControl) -> None:
         """Set the mode openSkydive uses for tasks the user starts next: "act", "dry" or "guide".
 
         "act" operates the user's apps, "dry" only plans, "guide" shows the user
-        what to do. run_task and begin take their own mode and do not need this.
+        what to do. While the user's mode is "dry" or "guide", "act" is refused: only the user can
+        change it back. Refused too while a task runs. The error says why. run_task and begin take
+        their own mode and do not need this.
         """
         return await remote.set_mode(mode)
 

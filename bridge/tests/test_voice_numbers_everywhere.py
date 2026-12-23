@@ -31,10 +31,17 @@ STARTS = [
     ("OPEN ROOM ONE OH FIVE", "Open room 105."), ("TICK ROSE ONE SIX", "Tick rows 1-6."),
     ("OPEN PAGE ONE FIFTY", "Open page 150."), ("ZOOM TO TWO POINT FIVE", "Zoom to 2.5."), ("SET IT TO FIFTY PERCENT", "Set it to 50%."),
     ("OPEN THE SETTINGS", "Open the settings."), ("打开一个文件", "打开1个文件。"), ("看以下设置", "看一下设置。"),
-    ("打开设置", "打开设置。"), ("", "Send $50 to Anna.")]
+    ("打开设置", "打开设置。"), ("", "Send $50 to Anna."), ("", "Send 1 50 to Anna.")]
 # Said the same way, or a sign that no recognizer hears: these start though the values differ.
 SAID_ALIKE = {frozenset(pair) for pair in (("21", "21st"), ("52", "5^2"), ("1 50", "150"), ("4242", "42 42"))}
 NUMBERS = [(value, spelling) for value, spelling in SPELLINGS if re.fullmatch(r"[\d ]+", " ".join(one_form(spelling)))]
+
+
+@pytest.mark.parametrize("here, cloud, at, counts", [
+    ("SEND FIFTEEN DOLLARS", "Send $50.", 0, (1, 1)), ("SEND TWO FILES AT NINE", "Send 2 files at 5.", 1, (2, 2)),
+    ("SEND ONE FIFTY", "Send $50.", 0, (2, 1)), ("SEND FIFTY ONE", "Send 51 2.", 1, (1, 2)), ("SEND TEN FIFTY", "Send 10", 1, (2, 1))])
+def test_the_log_says_which_number_differs_and_how_many_there_are(here, cloud, at, counts):
+    assert find_request_conflict(here, cloud) == ("digits", at, counts)
 
 
 @pytest.mark.parametrize("value, spelling", NUMBERS)
