@@ -468,7 +468,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           "Applies to the next task you send. The open shortcut switches a running task to all steps."),
       );
       const micLabel = "Microphone on when the bar opens";
-      into.append(voice ? toggle(micLabel, "micOn", "You can always type instead.") : unavailableToggle(micLabel, voiceUnavailable));
+      into.append(voice ? toggle(micLabel, "micOn", "Turning it off also ends Cloud voice. You can always type instead.") : unavailableToggle(micLabel, voiceUnavailable));
       into.append(await startAtLoginRow());
       const language = el("select", { name: "language" });
       language.replaceChildren(...LANGUAGES.map(([value, label]) => el("option", { value }, [label])));

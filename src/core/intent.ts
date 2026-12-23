@@ -17,7 +17,9 @@ export type PanelIntent =
   /** Puts a past request back in the box, to edit; it does not run. */
   | { type: "reuse"; text: string }
   /** Runs what a finished dry run planned, in Act mode. */
-  | { type: "runForReal" };
+  | { type: "runForReal" }
+  /** The pill has no room for the whole of the open question, which goes to the panel. */
+  | { type: "tallQuestion"; id: string };
 
 /** What a person asked the overlay to do, by click or by key. */
 export type Intent =
