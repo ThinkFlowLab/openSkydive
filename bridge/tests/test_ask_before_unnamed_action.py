@@ -138,6 +138,70 @@ async def test_only_the_step_at_hand_waits_for_a_question():
     assert waits == [False, True]
 
 
+STORED = {
+    "a method": ("press = app.element({}).click", "press()"), "a list": ("steps = [app.element({}).click]", "steps[0]()"),
+    "a function": ("def go():\n    app.element({}).click()", "go()"), "getattr": ('press = getattr(app.element({}), "click")', "press()"), "an action": ("press = app.element({}).perform_action", "press('AXPress')"),
+}
+
+
+async def in_steps(request, steps, *, title="Press it", confirm=False, allow=True):
+    """Run steps one after the other in one worker. Return the notes, the questions and how the task ended."""
+    notes = []
+
+    async def script(emit, authorize):
+        emit("tool_result", {"name": "computer_use", "result": {"content": [{"text": FORM}]}})
+        for step in steps:
+            notes.append(await authorize(title, step))
+        return "ok"
+
+    overlay, answered = Overlay(Scripted(script), confirm=confirm), 0
+    try:
+        await overlay.send("start", task="t", text=request, mode="act")
+        async with asyncio.timeout(2):
+            while not overlay.session._worker.done():
+                cards = overlay.of("confirm")
+                if len(cards) > answered:
+                    await overlay.send("answer", task="t", id=cards[answered].fields["id"], allow=allow)
+                    answered += 1
+                await asyncio.sleep(0.002)
+        return notes, [card.fields["question"] for card in overlay.of("confirm")], overlay.events[-1].type
+    finally:
+        await overlay.session.close()
+
+
+@pytest.mark.parametrize("confirm", [False, True])
+@pytest.mark.parametrize("stored", STORED)
+async def test_a_stored_send_that_is_not_named_is_one_question(stored, confirm):
+    keep, use = STORED[stored]
+    notes, cards, end = await in_steps("Edit the draft and mail it to Bob", [keep.format(14), use], confirm=confirm)
+    assert notes == [None, None] and cards == ["Send (Press it)?"] and end != "failed"
+
+
+@pytest.mark.parametrize("stored", STORED)
+async def test_a_forbidden_send_cannot_be_stored(stored):
+    notes, cards, end = await in_steps("Edit the draft, do not send it", [STORED[stored][0].format(14)], confirm=True)
+    assert "send" in notes[0] and not cards and end == "failed"
+
+
+@pytest.mark.parametrize("stored", STORED)
+async def test_a_stored_action_that_the_request_names_follows_the_usual_rule(stored):
+    keep, use = STORED[stored]
+    notes, cards, _ = await in_steps("Edit the note and save it", [keep.format(12), use])
+    assert notes == [None, None] and not cards
+
+
+async def test_a_look_at_a_button_through_getattr_is_no_press():
+    for step in ('print(getattr(app.element(14), "text"))', "app.element(14).read()"):
+        notes, cards, end = await in_steps("Edit the draft, do not send it", [step])
+        assert notes == [None] and not cards and end != "failed"
+
+
+async def test_a_risky_title_on_a_stored_send_is_one_question_in_the_step_that_uses_it():
+    keep, use = STORED["a method"]
+    _, cards, _ = await in_steps("Send Bob a mail", [keep.format(3), use], title="Send the mail", confirm=True)
+    assert cards == ["Send the mail?", "Send the mail?"]  # as on main: each of the two steps has a risky title
+
+
 async def test_a_save_shortcut_is_asked_about():
     notes, cards, _ = await click("Edit the note", "save", code="app.press_key('cmd+s')", allow=True)
     assert notes == [None] and cards[0]["question"] == "Save (Press it)?"
