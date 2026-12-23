@@ -207,6 +207,7 @@ async def test_words_said_in_a_task_that_ended_are_for_no_task():
     await app.voice_on()
     await ask(app)
     await begins(app)
+    await asyncio.sleep(0.01)  # the agent has begun: a run that ends is told to voice
     await app.speak("算了")
     await app.send("stop", task="t1")
     await app.backend.says(ear("cancel_queued", "算了"), DONE)
