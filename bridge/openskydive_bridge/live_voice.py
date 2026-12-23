@@ -100,7 +100,7 @@ from .redact import Redactor
 from .request_language import LATIN, language_of
 from .speech_detect import BLOCK_BYTES, BLOCK_MS, FloorDetector, _rms
 from . import voice_decide as vd
-from .voice_numbers import (Conflict, find_conflict, find_quote_conflict, heard_once, in_digits, is_yes, needs_checking,
+from .voice_numbers import (Conflict, find_hearing_conflict, find_quote_conflict, heard_once, in_digits, is_yes, needs_checking,
                             read_back)
 from .voice_overlap import Overlap, faint_audio, possible_ack
 
@@ -2550,7 +2550,7 @@ class LiveVoice:
         the numbers: it is a part of the transcript."""
         if quoted and (found := find_quote_conflict(model_text, heard)) is not None:
             return "quote", found
-        found = find_conflict(*map(in_digits, (turn.local_words, heard, *(() if quoted else (model_text,)))))
+        found = find_hearing_conflict(turn.local_words, heard, *(() if quoted else (model_text,)))
         return None if found is None else ("hearings", found)
 
     def _check_number(self, turn: _Turn, name: str, words: str, heard: str) -> bool:
