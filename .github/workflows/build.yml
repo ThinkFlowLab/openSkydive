@@ -128,6 +128,80 @@ jobs:
           cat apt.log
           grep -F 'Depends: python3 (>= 3.11)' apt.log
 
+  # What a person keeps when the last release is updated to this build (qa/update/). A release does not wait for these.
+  # On a Mac: the permissions and saved keys, with a certificate made for the test.
+  update-macos:
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-dmg
+          path: new
+      - run: curl -fsSL -o openSkydive-macOS.dmg "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/openSkydive-macOS.dmg"
+        shell: bash
+      - run: qa/update/macos.sh openSkydive-macOS.dmg new/*.dmg
+
+  update-windows:
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-exe
+          path: new
+      - run: curl -fsSL -o openSkydive-Windows-setup.exe "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/openSkydive-Windows-setup.exe"
+        shell: bash
+      - run: qa\update\windows.ps1 -Old openSkydive-Windows-setup.exe -New (Get-Item new\*-setup.exe).FullName
+        shell: pwsh
+
+  update-linux:
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-deb
+          path: new
+      - run: curl -fsSL -o openSkydive-Linux.deb "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/openSkydive-Linux.deb"
+        shell: bash
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb
+      - run: xvfb-run -a -s "-screen 0 1920x1080x24" qa/update/linux.sh openSkydive-Linux.deb new/*.deb
+
+  # The files an installed app updates itself with are signed as a release signs them, with a key made for the test.
+  update-signatures:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq minisign
+      - run: qa/update/signatures.sh
+
   # Signs the Mac app of a release with the maintainers' certificate, so that macOS takes each release for the same app
   # and keeps its permissions (docs/building.md). The certificate is a secret of the `release` environment, and only
   # this job reads it: it runs three scripts of this repository on the built disk image and installs no dependency.

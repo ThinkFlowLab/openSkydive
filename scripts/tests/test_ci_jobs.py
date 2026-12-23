@@ -64,6 +64,7 @@ class CiJobsTest(unittest.TestCase):
         bridge_code = BRIDGE | APP | {"core", "driver-patches", "demo-replay"}
         cases = {
             "docs/using.md": set(),
+            "qa/update/macos.sh": set(),
             "bridge/tests/fixtures/driver/README.md": set(),
             "assets/demo/clip.gif": set(),
             "README.md": {"core"},
