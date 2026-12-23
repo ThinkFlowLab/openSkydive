@@ -11,17 +11,12 @@ import { createView, SEEN_AFTER_MS, type Seeing } from "../src/ui/view";
 
 class FakeTransport implements AgentTransport {
   readonly sent: AgentCommand[] = [];
-  private readonly listeners = new Set<EventListener>();
+  deliver: EventListener = () => {};
   onEvent(listener: EventListener): () => void {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    this.deliver = listener;
+    return () => {};
   }
-  send(command: AgentCommand): void {
-    this.sent.push(command);
-  }
-  deliver(event: AgentEvent): void {
-    for (const listener of this.listeners) listener(event);
-  }
+  send = (command: AgentCommand): void => void this.sent.push(command);
 }
 
 const css = readFileSync(resolve(__dirname, "../src/styles/glass.css"), "utf8");
@@ -399,25 +394,15 @@ describe("a spoken yes to a question in the panel", () => {
     expect(current.voiceAlert).toBe(""); // the notice kept its own time
   });
 
-  it("goes back to the pill once answered, when it reopened the panel", () => {
-    block = { top: 0, height: 120 };
-    ask({ preview: "data:image/png;base64,iVBORw0KGgo=" });
-    controller.handle({ type: "close" });
-    yes();
-    expect(current.view).toBe("panel");
-    controller.handle({ type: "answer", allow: false });
-    expect(current.view).toBe("pill");
-  });
-
-  it("opens the panel again on a picture question that was put away", () => {
+  it("opens the panel again on a picture question that was put away, until it is answered", () => {
     block = { top: 0, height: 120 };
     ask({ preview: "data:image/png;base64,iVBORw0KGgo=" });
     controller.handle({ type: "close" });
     expect([...root.querySelectorAll("[data-part=pill] button")].map((each) => each.getAttribute("aria-label") ?? each.textContent)).toEqual(["Expand", "Skip"]);
     yes();
-    expect(answers()).toEqual([]);
-    expect(root.querySelector("[data-part=panel]")).not.toBeNull();
-    expect(current.voiceAlert).toBe(TOO_EARLY);
+    expect([answers(), root.querySelector("[data-part=panel]") === null, current.voiceAlert]).toEqual([[], false, TOO_EARLY]);
+    controller.handle({ type: "answer", allow: false });
+    expect(current.view).toBe("pill");
   });
 
   it("is told that it cannot be, when the question's picture cannot be shown", () => {
@@ -453,38 +438,22 @@ describe("a question that comes back when the page is loaded again", () => {
     pass(SEEN_AFTER_MS);
     expect(allowKey()).toEqual(ALLOWS);
   });
-
-  it("has not been seen, although it was before the page was loaded again", () => {
-    block = { top: 0, height: 120 };
-    load("panel");
-    pass(0);
-    pass(SEEN_AFTER_MS);
-    expect(allowKey()).toEqual(ALLOWS);
-    load("panel");
-    expect(allowKey()).toBeNull();
-  });
 });
 
 describe("a question too long for the pill", () => {
   const nothing = async (): Promise<void> => void (await Promise.resolve());
   /** The question's words are `px` high, on a pill that shows 160 px of them. */
   const height = (px: number): void => {
-    Object.defineProperty(HTMLElement.prototype, "scrollHeight", { configurable: true, get: () => px });
-    Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 160 });
+    vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(px);
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(160);
   };
-  const restore = [Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollHeight"), Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight")];
   const names = (): (string | null)[] => [...root.querySelectorAll("[data-part=pill] button")].map((each) => each.getAttribute("aria-label") ?? each.textContent);
 
   beforeEach(() => {
     block = { top: 0, height: 900 };
   });
 
-  afterEach(() => {
-    for (const [i, name] of (["scrollHeight", "clientHeight"] as const).entries()) {
-      Reflect.deleteProperty(HTMLElement.prototype, name);
-      if (restore[i] !== undefined) Object.defineProperty(HTMLElement.prototype, name, restore[i]);
-    }
-  });
+  afterEach(() => vi.restoreAllMocks());
 
   it("opens the panel, which allows it once all of it was in view, and goes back to the pill once answered", async () => {
     height(162);

@@ -134,11 +134,14 @@ export interface ConfirmRequest {
   unseenYes: number;
 }
 
+/** How the bar's answer to a too early yes begins; no notice of the bridge does. */
+const NOT_ALLOWED = "Not allowed";
+
 /** What a spoken yes gets that came too early: what to do, naming the question's own allow button. */
 export const unseenYes = ({ allow, picture }: ConfirmRequest): string =>
   picture === "missing"
-    ? "Not allowed: the question's picture cannot be shown. Say no or press Skip"
-    : `Not allowed yet: the whole question was not in view. Read it, then say yes again or press ${allow || "Allow"}`;
+    ? `${NOT_ALLOWED}: the question's picture cannot be shown. Say no or press Skip`
+    : `${NOT_ALLOWED} yet: the whole question was not in view. Read it, then say yes again or press ${allow || "Allow"}`;
 
 /** What of a question must be seen in the panel before it may be allowed there. */
 export function partsToSee(confirm: ConfirmRequest): AskPart[] {
@@ -890,8 +893,15 @@ function closeDrawer(state: OverlayState): OverlayState {
   return state.drawer === null || (panel && state.phase !== "confirm") ? state : { ...state, drawer: null };
 }
 
+/** "Say yes again" is true only while its question is asked: not once it was answered, withdrawn, replaced or paused on. */
+function dropStaleYes(state: OverlayState): OverlayState {
+  const { confirm, phase, voiceAlert } = state;
+  const asks = phase === "confirm" && confirm !== null && confirm.unseenYes > 0;
+  return asks || !voiceAlert.startsWith(NOT_ALLOWED) ? state : { ...state, voiceAlert: "" };
+}
+
 /** What must hold after every change of phase or view. */
-const settle = (state: OverlayState): OverlayState => closeDrawer(letGoOfPicture(state));
+const settle = (state: OverlayState): OverlayState => closeDrawer(letGoOfPicture(dropStaleYes(state)));
 
 function reduceListening(state: OverlayState): OverlayState {
   if (!state.liveVoice.on || state.sharing.kind !== "all" || state.phase === "idle") return state;
@@ -902,16 +912,8 @@ function reduceActivity(state: OverlayState, { state: now, text, resumes }: Extr
   return state.liveVoice.on ? { ...state, liveVoice: { ...state.liveVoice, activity: { state: now, text, resumes } } } : state;
 }
 
-/** "Say yes again" is true only while its question is asked: not once it was answered, withdrawn, replaced or paused on. */
-function dropStaleYes(asked: ConfirmRequest | null, state: OverlayState): OverlayState {
-  if (asked === null || (state.phase === "confirm" && state.confirm?.id === asked.id)) return state;
-  return state.voiceAlert === unseenYes(asked) ? { ...state, voiceAlert: "" } : state;
-}
-
 /** The whole behaviour of the overlay: what it shows after each thing that happens. */
-export const reduce = (state: OverlayState, input: OverlayInput): OverlayState => dropStaleYes(state.confirm, reduceInput(state, input));
-
-function reduceInput(state: OverlayState, input: OverlayInput): OverlayState {
+export function reduce(state: OverlayState, input: OverlayInput): OverlayState {
   if (isUiAction(input)) return settle(reduceUi(state, input));
   if (input.type === "live_voice") return reduceLiveVoice(state, input);
   if (input.type === "voice_queue") {

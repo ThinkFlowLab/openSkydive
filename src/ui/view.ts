@@ -325,9 +325,6 @@ const fitsOnScreen = (image: HTMLImageElement): boolean =>
   image.naturalWidth <= PICTURE_MAX_SIDE &&
   image.naturalHeight <= PICTURE_MAX_SIDE;
 
-/** An attribute's value that says a node is in some state, or none. */
-const flag = (on: boolean): "true" | null => (on ? "true" : null);
-
 /**
  * A question's picture, under the question and never over its buttons. It says whether it could be drawn:
  * only a picture that loaded, at most `PICTURE_MAX_SIDE` pixels each way, counts as shown.
@@ -865,7 +862,7 @@ class Pill {
     setAttr(this.node, "aria-live", wordsSaid(state) === "" ? null : "off");
     setAttr(this.dot, "data-tone", TONES[state.phase]);
     markOutcome(this.node, state);
-    setAttr(this.node, "data-full", flag(showsInFull(state)));
+    setAttr(this.node, "data-full", showsInFull(state) ? "true" : null);
     setText(this.title, line.title);
     setAttr(this.title, "title", line.title);
     this.tag.update(line.tag);
