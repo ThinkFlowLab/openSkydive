@@ -6,7 +6,7 @@ titled "Envía el formulario" and ran unasked. The button it clicked said so in 
 So the Authorizer keeps, from every tree a run's calls and run_plan's own reads brought back, each
 element's words, and hands the gate those of the elements a step's code names (``.element(5)``).
 
-The tree is read as the driver writes it (computer-use 8f79c0b): a line may start with "+" or "~" (what
+The tree is read as the driver writes it (tree_lines.py finds the elements on a line): a line may start with "+" or "~" (what
 changed since the last read: "~\t\t105 [x] 切换按钮 (collapsed) Banana, ...", desktop 12-16), with a
 heading ("Region: 8 HTML 内容 ...", or "Elements [button]: 5 Enviar | 6 Limpiar", whose role goes with each
 element on it), and several elements on one line after " | ". Three or more like siblings the driver groups
@@ -32,6 +32,7 @@ from collections import OrderedDict
 from typing import Any
 
 from .gate import risky_element
+from .tree_lines import HEADING, elements_on, shared_roles
 
 _ELEMENT = re.compile(r"\.element\(\s*(\d+)\s*\)")
 MAX_TEXT = 2_000_000  # a result larger than this is not read for labels
@@ -42,9 +43,8 @@ MAX_RISKY = 2 * MAX_ELEMENTS
 MAX_VERDICTS = 20_000
 RISKY_PER_ELEMENT = 2
 _MARK = re.compile(r"^[+~]?( ?)(\t*)[ \t]*")
-_HEADING = re.compile(r"^[A-Za-z][A-Za-z ]*(?: \[([^\]\n]*)\])?: (?=\d+ )")
+_HEADING = re.compile(rf"^{HEADING}(?=\d+ )")
 _HEADING_ALONE = re.compile(r"^[A-Za-z][A-Za-z ]*(?: \[([^\]\n]*)\])?:\s*$")
-_SEGMENT = re.compile(r"^(\d+) (\S.*)$")
 # The driver's headings of a read's parts, at a line's start (computer-use 8f79c0b, presentation/headers.py): a menu
 # or popup that belongs to a window ("Menu for window=0: ..."), and the other parts that end one.
 _HOSTED_MENU = re.compile(r"^(?:Menu|Popup) for window=\d+:")
@@ -104,6 +104,7 @@ def _risky(words: str) -> bool:
 def _tree_labels(tree: str) -> dict[int, _Labels]:
     found: dict[int, _Labels] = {}
     headings: list[tuple[int, str]] = []  # (indent, role) of the headings on lines of their own around here
+    shared: dict[int, str] = {}
     for line in tree.splitlines():
         mark = _MARK.match(line)
         indent, line = len(mark.group(2)), line[mark.end():]
@@ -115,25 +116,17 @@ def _tree_labels(tree: str) -> dict[int, _Labels]:
         if alone:
             headings.append((indent, (alone.group(1) or "").strip()))
             continue
-        role, raw_too = "", False
+        shared.update(shared_roles(line))
         heading = _HEADING.match(line)
-        if heading:
-            role, line = heading.group(1) or "", line[heading.end():]
-        else:
-            role = next((r for _, r in reversed(headings) if r), "")
-            raw_too = bool(role)
-        for part in line.split(" | "):
-            match = _SEGMENT.match(part)
-            if match is None:
-                continue
-            words = match.group(2)[:MAX_LABEL]
-            labels = found.get(int(match.group(1)))
-            if labels is None:
-                labels = found[int(match.group(1))] = _Labels()
-            if role:
-                labels.add(f"{role} {words}"[:MAX_LABEL])
-            if raw_too or not role:
-                labels.add(words)
+        above = "" if heading else next((r for _, r in reversed(headings) if r), "")
+        for element in elements_on(line):
+            role = (heading["role"] or "") if heading else above or shared.get(element.number, "")
+            labels = found.setdefault(element.number, _Labels())
+            for words in dict.fromkeys((element.words[:MAX_LABEL], element.part[:MAX_LABEL])):
+                if role:
+                    labels.add(f"{role} {words}"[:MAX_LABEL])
+                if not (role and heading and line.startswith("Elements ")):  # else the role may be a place: "Region [top]"
+                    labels.add(words)
     return found
 
 
