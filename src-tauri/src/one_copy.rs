@@ -1,7 +1,7 @@
 //! One copy of the app runs on a settings folder: a later start asks that copy to open its bar, and ends.
 //! The running copy has a file lock, which the system releases when its process ends, however it ends.
 
-use std::fs::{self, File, OpenOptions, TryLockError};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Seek, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::Path;
@@ -63,9 +63,8 @@ pub fn start(folder: &Path, patience: Duration) -> io::Result<Start> {
     let running = open(&folder.join(RUNNING))?;
     match running.try_lock() {
         Ok(()) => listen(&mut contact, running),
-        Err(TryLockError::Error(error)) => Err(error),
-        Err(TryLockError::WouldBlock) if opened_by(&mut contact).unwrap_or(false) => Ok(Start::Second),
-        Err(TryLockError::WouldBlock) => listen(&mut contact, once_free(running, patience)?),
+        Err(_) if opened_by(&mut contact).unwrap_or(false) => Ok(Start::Second),
+        Err(_) => listen(&mut contact, once_free(running, patience)?),
     }
 }
 

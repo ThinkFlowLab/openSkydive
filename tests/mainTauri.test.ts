@@ -40,8 +40,15 @@ it("asks the core about the settings file, says when it listens, and shows a tas
   core.emit("settings-changed", settings);
   await expect.poll(() => text("detail")).toBe("Your last change replaced it.");
   expect(core.heardBy).toHaveLength(1);
-  expect(core.heardBy[0]).toEqual(expect.arrayContaining(["remote", "live-task", "agent-event"]));
+  expect(core.heardBy[0]).toEqual(expect.arrayContaining(["remote", "live-task", "agent-event", "open-bar"]));
   core.emit("live-task", { command: { task: "t1", text: "Export", mode: "act" }, fromAgent: false, elapsedMs: 0, events: [] });
   expect(document.getElementById("root")?.dataset["phase"]).toBe("thinking");
   expect(document.querySelector('#root [aria-label="Stop"], #root button')).not.toBeNull();
+  // The app started again: its bar opens, and one that is open does not close.
+  const root = document.getElementById("root");
+  expect(root?.dataset["view"]).toBe("pill");
+  for (let start = 0; start < 2; start++) {
+    core.emit("open-bar", null);
+    expect(root?.dataset["view"]).toBe("panel");
+  }
 });

@@ -481,6 +481,9 @@ fn bar_listening(app: AppHandle, core: tauri::State<'_, Core>) {
         }
         let _ = app.emit_to(BAR, "remote", held.request);
     }
+    if inbox.open_was_asked() {
+        let _ = app.emit_to(BAR, "open-bar", ());
+    }
 }
 
 /// A page loaded in the middle of a task gets that task, before any event that follows, and Esc is held as that needs:
@@ -514,11 +517,10 @@ fn open_bar(app: &AppHandle) {
     let core = app.state::<Core>();
     // Sent while the lock is held, so the page cannot begin to listen in between.
     let mut inbox = core.bar_inbox.lock().unwrap();
-    match inbox.open() {
-        Some(request) => {
-            let _ = app.emit_to(BAR, "remote", request);
-        }
-        None => show_bar_for_held_request(app),
+    if inbox.open() {
+        let _ = app.emit_to(BAR, "open-bar", ());
+    } else {
+        show_bar_for_held_request(app);
     }
 }
 
