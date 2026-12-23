@@ -349,3 +349,15 @@ async def test_a_change_whose_reply_a_new_card_silences_is_still_passed_on():
     await app.backend.says(ear("change", "send it to Bob instead"), LiveEvent("turn_done"))
     assert [e.fields["text"] for e in app.of("voice_steer")] == ["send it to Bob instead"]
     await app.session.close()
+
+
+async def test_a_reading_that_still_arrives_after_its_card_closed_is_not_heard_though_no_card_follows():
+    clock = Clock()
+    app = await reading(clock, steps=(SEND, ("Reading", "app.read()"), ("Reading", "app.read()")))
+    app.session._agent._step_delay = SLOW  # it goes on for long after that card
+    await more(app, clock, SPEECH * 1000, packet_ms=200)
+    await closes(app, "allow")
+    heard = len(played(app))
+    await more(app, clock, READING, packet_ms=200)
+    assert heard == 48_000 and len(played(app)) == heard and len(app.of("confirm")) == 1
+    await app.session.close()
