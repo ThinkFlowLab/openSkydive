@@ -43,11 +43,10 @@ function progress(): string | null {
   }
 }
 
-function offerReady(): boolean {
+function countCompletion(): void {
   const current = progress();
-  if (current === "shown") return false;
-  const count = Math.min(Number(current) + 1, AFTER);
-  return save(String(count)) && count === AFTER;
+  if (current === "shown") return;
+  save(String(Math.min(Number(current) + 1, AFTER)));
 }
 
 export function starPrompt(open: (() => Promise<void>) | undefined) {
@@ -74,14 +73,14 @@ export function starPrompt(open: (() => Promise<void>) | undefined) {
 
 function trackCompletions() {
   let previous: OverlayState["phase"] = "idle";
-  let waiting = false;
+  let qualifyingResult: boolean | undefined;
   return (state: OverlayState): boolean => {
-    const ended = isRunning(previous) && state.phase === "done";
-    previous = state.phase;
-    if (ended) waiting = eligible(state) && offerReady();
-    if (state.phase !== "done") waiting = false;
-    if (!waiting || state.view !== "panel") return false;
-    waiting = false;
+    if (previous !== state.phase) {
+      qualifyingResult = isRunning(previous) && state.phase === "done" && eligible(state);
+      previous = state.phase;
+      if (qualifyingResult) countCompletion();
+    }
+    if (!qualifyingResult || state.view !== "panel") return false;
     return progress() === String(AFTER) && save("shown");
   };
 }

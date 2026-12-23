@@ -122,3 +122,20 @@ it("respects a Settings click between completion and opening the result", () => 
   finish(bar(), real);
   expect(button(star)).toBeUndefined();
 });
+
+it("skips the request when the first display cannot be saved", () => {
+  const show = bar();
+  finish(show, real);
+  finish(show, real);
+  show(real);
+  show(done(real));
+  const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+  vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => { throw new Error("quota"); });
+  try {
+    show(panel(done(real)));
+    expect(button(star)).toBeUndefined();
+    expect(warning).toHaveBeenCalledOnce();
+  } finally {
+    vi.restoreAllMocks();
+  }
+});
