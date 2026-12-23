@@ -281,6 +281,26 @@ describe("updates", () => {
     expect(button("Check now").disabled).toBe(false);
   });
 
+  it("shows a check that is still running when the pane is opened again, and its answer", async () => {
+    let answer: (found: UpdateStatus) => void = () => {};
+    api.checkForUpdate = () => {
+      api.checks += 1;
+      return new Promise((resolve) => (answer = resolve));
+    };
+    await open("updates");
+    button("Check now").click();
+    await view.show("history");
+    await view.show("updates");
+    expect(text()).toContain("Checking…");
+    expect(button("Check now").disabled).toBe(true);
+    answer({ current: "0.1.0", available: { version: "v0.2.0", url: "https://github.com/x.dmg" }, lastCheck: "done" });
+    await flush();
+    expect(text()).toContain("Update available: v0.2.0");
+    expect(api.checks).toBe(1);
+    button("Check now").click();
+    expect(api.checks).toBe(2);
+  });
+
   it("says when the check could not be asked for, and can be asked again", async () => {
     api.nextCheck = new Error("the update check is not running");
     await open("updates");

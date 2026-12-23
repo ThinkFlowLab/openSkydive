@@ -95,7 +95,7 @@ struct Core {
     /// The newer release the last check found, for the tray and Settings.
     update: Mutex<Option<Update>>,
     last_check: Mutex<LastCheck>,
-    /// Wakes the update watcher early, when its switch in Settings changes.
+    /// Wakes the update watcher early: its switch in Settings changed, or a click asks for a check.
     update_nudge: mpsc::Sender<Wake>,
     /// The edge ring and whether the guide ink is up, as last asked by the overlay. Used on the main thread only.
     marks: Mutex<Marks>,

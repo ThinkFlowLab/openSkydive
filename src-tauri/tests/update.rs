@@ -270,6 +270,16 @@ fn a_failed_check_keeps_the_update_shown_and_is_logged_once() {
 fn switching_checks_off_hides_the_update_and_asks_nothing() {
     let host = watched(&[true, false], &[0, 0], vec![Wake::SwitchChanged], vec![Ok((200, json("v0.2.0")))]);
     assert_eq!(*host.shown.borrow(), vec![Some("v0.2.0".to_string()), None]);
+    assert_eq!(*host.checked.borrow(), vec![LastCheck::Done, LastCheck::NotYet]);
+}
+
+#[test]
+fn a_click_that_fails_does_not_bring_back_what_switching_off_hid() {
+    let (wake, _over) = click();
+    let answers = vec![Ok((200, json("v0.2.0"))), Err(network(28, "timed out"))];
+    let host = watched(&[true, false], &[0, 0], vec![Wake::SwitchChanged, wake], answers);
+    assert_eq!(*host.shown.borrow(), vec![Some("v0.2.0".to_string()), None]);
+    assert!(matches!(host.checked.borrow().last(), Some(LastCheck::Failed(_))));
 }
 
 /// A click on Check now, and where the click hears that its check is over.

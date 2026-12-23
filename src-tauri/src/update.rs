@@ -211,7 +211,7 @@ pub trait Host {
     fn now(&self) -> SystemTime;
     /// Called when the update to show changes; `None` hides it.
     fn show(&self, update: Option<Update>);
-    /// Called after every check, before a click on Check now hears that it is over.
+    /// Called after every check, before a click on Check now hears that it is over, and when the switch is turned off.
     fn checked(&self, outcome: LastCheck);
     fn log(&self, error: &CheckError);
 }
@@ -222,10 +222,13 @@ pub fn watch(host: &dyn Host, fetch: &dyn Fetch, current: Version, os: Os, wakes
     let mut watcher = Watcher::default();
     let mut woken = Woken::default();
     loop {
+        if woken.switched && !host.checks_on() {
+            // With nothing shown and no check, "up to date" would be a guess.
+            watcher.show(host, None);
+            host.checked(LastCheck::NotYet);
+        }
         if watcher.must_check(host, &woken, timing.every) {
             watcher.note(host, check(fetch, current, os));
-        } else if woken.switched && !host.checks_on() {
-            watcher.show(host, None);
         }
         woken.answer();
         woken = match wakes.recv_timeout(timing.tick) {

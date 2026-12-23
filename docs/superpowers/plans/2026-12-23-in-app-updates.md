@@ -2,8 +2,6 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or
 > superpowers:executing-plans to implement this plan task by task. Steps use checkbox (`- [ ]`) syntax.
-> Every code task also follows `skills/ub-mode/SKILL.md`, and its report includes the output of
-> `~/.claude/skills/pr/scripts/pr_gates.py`.
 
 **Goal:** A person can check for a new version in Settings and install it with one click on macOS and Windows, and
 keeps their permissions and saved keys.
@@ -53,7 +51,8 @@ saved (error -25293). With one certificate it can.
 
 ## Review focus
 
-1. The person clicks **Check now** twice, or while the daily check runs: one request, one answer.
+1. The person clicks **Check now** twice, or leaves the page and returns: one request. A click while the daily check
+   runs is answered by a second request right after it.
 2. A task starts during the download: the file waits, and a second click installs it after the task ends.
 3. The network drops at 90%: the app says so, deletes the partial file and offers **Install** and **Download**.
 4. The Mac app runs from the disk image or another folder macOS made read-only: only **Download** is offered.
@@ -124,31 +123,21 @@ checkForUpdate(): Promise<UpdateStatus>; // resolves when the check is over
 ### Task 2: One Mac identity for every release
 
 **Files:**
-- Create: `scripts/package-mac.sh`, `scripts/helper_hashes.py`, `scripts/tests/test_helper_hashes.py`
-- Modify: `scripts/build-dmg.sh` (lines 82 to 105 move to `package-mac.sh`), `.github/workflows/build.yml`,
-  `docs/building.md`, `docs/install.md`
+- Create: `scripts/sign-mac.sh`, `scripts/sign-mac-release.sh`, `scripts/import-mac-certificate.sh`,
+  `scripts/throwaway-mac-certificate.sh`, `scripts/make-dmg.sh`, `scripts/helper_hashes.py`
+- Modify: `scripts/build-dmg.sh` (making the disk image moves to `make-dmg.sh`), `.github/workflows/build.yml`,
+  `.github/workflows/tests.yml`, `docs/building.md`
+- Test: `scripts/tests/test_sign_mac.py`, `scripts/tests/test_helper_hashes.py`
 
 **Interfaces:**
-- Produces: `scripts/package-mac.sh <openSkydive.app> <out dir>`, which reads `MAC_SIGN_IDENTITY` (unset means
-  today's signing) and writes `openSkydive.dmg` and `openSkydive-macOS.app.tar.gz`.
-- Produces: `helper_hashes.rewrite(resources: Path) -> list[str]`, which returns the changed file names.
-- `APPLE_SIGNING_IDENTITY` turns on the hardened runtime. `MAC_SIGN_IDENTITY` does not.
+- `sign-mac.sh <openSkydive.app>` reads `MAC_SIGN_IDENTITY` and `MAC_SIGN_KEYCHAIN`. It signs the helper, writes its new
+  hashes into the driver's two file lists, then signs the screen stream helper and the app.
+- `helper_hashes.py <_resources>` prints the files whose hash changed.
+- The job `sign-macos` signs the app in the built disk image. It is the only job that reads the certificate.
+- The repository variable `SIGN_RELEASES` turns signing on. Until then releases are made as before.
 
-- [ ] **Step 1: Write the failing tests** for `helper_hashes`: a changed helper file changes its entry in
-  `backend.json` and `manifest.json`; the hash of `backend.json` in `manifest.json` matches the new file; an unchanged
-  tree returns `[]` and rewrites nothing; a listed file that is missing raises `FileNotFoundError`.
-- [ ] **Step 2: Implement `helper_hashes.py`**, then run `python3 -m unittest discover -s scripts/tests`.
-- [ ] **Step 3: Move signing into `package-mac.sh`** in this order: sign `Jiuwen CUA.app` with identifier
-  `com.openjiuwen.cua`; run `helper_hashes.py`; sign the screen stream helper with identifier
-  `dev.thinkflowlab.openskydive.capture`; sign the app; run `codesign --verify --strict` on all three; run
-  `scripts/check_runtime.py`; make the DMG and the archive. The archive is made with `COPYFILE_DISABLE=1 tar`.
-- [ ] **Step 4: Add the job `sign-macos`** to `build.yml`. It runs only for `v*` tags, in the environment `release`.
-  It downloads the unsigned app, imports `MAC_CERT_P12` into a temporary keychain and runs `package-mac.sh`. It
-  installs no project dependencies. The build jobs get no secret.
-- [ ] **Step 5: Add `docs/building.md` steps** to create the certificate: RSA 3072, `codeSigning` usage, 20 years,
-  made offline by a maintainer.
-- [ ] **Step 6: Check by hand.** Build twice with a throwaway certificate and a changed helper. Both must report the
-  same `codesign -d -r-` requirement. Open `[CI] Sign every Mac release as the same app`.
+**Tests:** two releases signed with one certificate have the same requirement; another certificate has another one; the
+file lists name the signed files; signing stops without an identity.
 
 The first release after this task asks Mac users for both permissions once more. The setup window already opens in
 that case and offers **Reset and ask again**.
@@ -156,21 +145,17 @@ that case and offers **Reset and ask again**.
 ### Task 3: Update tests in CI
 
 **Files:**
-- Create: `.github/workflows/update-check.yml`, `qa/update/macos.sh`, `qa/update/windows.ps1`, `qa/update/linux.sh`
-- Modify: `.github/workflows/background-mode.yml` (line 3 says hosted Macs cannot grant permissions; they can)
+- Create: `qa/update/macos.sh`, `qa/update/keychain.c`, `qa/update/windows.ps1`, `qa/update/linux.sh`,
+  `qa/update/signatures.sh`
+- Modify: `.github/workflows/build.yml` (four jobs that use the installers it builds, every night and by hand),
+  `.github/workflows/background-mode.yml` (its comment said hosted Macs cannot grant permissions)
 
-Runs nightly, by hand, and on pull requests that change `qa/update/`, `scripts/package-mac.sh` or `install.rs`. Start
-from the scripts on `probe/in-app-updates`.
-
-- [ ] **Step 1: macOS.** Sign the last release and the new build with one throwaway certificate. Grant the old
-  helper, install the new app and run `openskydive --doctor`. Fail unless Accessibility and Screen Recording are both
-  `on`. Repeat with today's signing and fail unless both are `off`. This second run shows that the test
-  detects the fault.
-- [ ] **Step 2: Windows.** Install the last release, save a credential, update with `/P /R /UPDATE`. Fail unless
-  every file matches a clean install, the credential exists and the app restarted. Limit: 200 s.
-- [ ] **Step 3: Linux.** Install the last `.deb`, start it, upgrade with `apt`, then run `dpkg -V` and `--doctor`.
-- [ ] **Step 4: Run it on the branch**, link the run in `[CI] Test updates from the last release`, and delete
-  `probe/in-app-updates`.
+**Checks:**
+- macOS: both versions are signed with one throwaway certificate. The permissions given to the old one must be on after
+  the update, and off after an update with another certificate. A key the old one saved must be readable.
+- Windows: every file matches a clean install, a saved credential is kept and the app starts again.
+- Linux: `apt` replaces the running version, every file is the new package's and the app starts.
+- Signatures: minisign accepts both update files and refuses a changed one.
 
 ### Task 4: Hand check on real computers (gate for Task 6)
 
@@ -184,23 +169,18 @@ from the scripts on `probe/in-app-updates`.
 ### Task 5: Signed update files
 
 **Files:**
-- Create: `scripts/update_manifest.py`, `scripts/tests/test_update_manifest.py`
-- Modify: `.github/workflows/build.yml`, `docs/building.md`
+- Create: `scripts/sign-updates.sh`, `scripts/update_manifest.py`
+- Modify: `scripts/sign-mac-release.sh`, `.github/workflows/build.yml`, `docs/building.md`
+- Test: `scripts/tests/test_update_manifest.py`
 
 **Interfaces:**
-- Produces: release files `openSkydive-macOS.app.tar.gz` and `latest.json`. Platform names are `darwin-aarch64` and
-  `windows-x86_64`. Every address starts with
+- With `SIGN_RELEASES` on, a release also has `openSkydive-macOS.app.tar.gz` and `latest.json`. Platform names are
+  `darwin-aarch64` and `windows-x86_64`. Every address starts with
   `https://github.com/ThinkFlowLab/openSkydive/releases/download/v<version>/`.
-- Produces: `manifest(version: str, signatures: dict[str, str]) -> dict[str, object]`.
+- `sign-updates.sh <tag> <folder>` reads `TAURI_SIGNING_PRIVATE_KEY` and its password, and writes `latest.json`.
 
-- [ ] **Step 1: Write the failing tests:** both platforms are present with the tag's address; an empty signature
-  raises `ValueError`; a version that differs from `tauri.conf.json` raises `ValueError`.
-- [ ] **Step 2: Implement `update_manifest.py`** and run its tests.
-- [ ] **Step 3: Sign in the `release` job**, in the environment `release`, after `sign-macos`. Install with
-  `npm ci --ignore-scripts` and run `npx tauri signer sign --app-version <version>` on the archive and the Windows
-  installer. Add both new files to `SHA256SUMS`. The release stays a draft.
-- [ ] **Step 4: Test the same commands on the pull request** with a throwaway key, and check that a changed byte makes
-  verification fail. Open `[CI] Add signed update files to releases`.
+**Tests:** a tag that is not the app's version, a missing signature, and a signature for another file or version, or for
+no version, are refused.
 
 ### Task 6: Install and restart
 
@@ -241,7 +221,7 @@ pub fn reopen(&self);
 - [ ] **Step 4: Write the page tests, then the page.** Buttons: **Install and restart**, **Cancel**, **Download**.
   Texts: `Downloading… 42%`, `Ready. Finish or stop the running task, then install.`,
   `Close the other agent that uses openSkydive, then try again.` **Download** stays visible after any failure.
-- [ ] **Step 5: Extend `update-check.yml`** with a full update: a build with the Cargo feature `update-test` installs
+- [ ] **Step 5: Extend `qa/update/`** with a full update: a build with the Cargo feature `update-test` installs
   the next build from a local server. A test asserts that release builds do not enable that feature.
 - [ ] **Step 6: Update `docs/privacy.md` and `docs/install.md`.** Name `github.com` and
   `release-assets.githubusercontent.com`. Remove "openSkydive installs nothing itself". Open

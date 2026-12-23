@@ -98,8 +98,8 @@ function checkResult({ available, lastCheck }: UpdateStatus): HTMLElement[] {
   return [el("p", { class: "hint" }, [lastCheck === "notYet" ? "Not checked yet" : "Up to date"])];
 }
 
-/** The running version, what the last check found, and the buttons that check again and open the newer release. */
-function updateLine(status: UpdateStatus, check: () => Promise<UpdateStatus>, download: () => Promise<void>): HTMLElement {
+/** The running version, the last check's result and its buttons. While a check is `running`, `check` returns that one. */
+function updateLine(status: UpdateStatus, running: boolean, check: () => Promise<UpdateStatus>, download: () => Promise<void>): HTMLElement {
   const line = el("div", { "data-part": "update" });
   const result = el("div", { role: "status" });
   const checkNow = el("button", { type: "button", class: "btn" }, ["Check now"]);
@@ -116,7 +116,7 @@ function updateLine(status: UpdateStatus, check: () => Promise<UpdateStatus>, do
       el("div", { class: "actions" }, found.available === null ? [checkNow] : [open, checkNow]),
     );
   };
-  checkNow.addEventListener("click", () => {
+  const askNow = (): void => {
     checkNow.disabled = true;
     result.replaceChildren(el("p", { class: "hint" }, ["Checking…"]));
     void check()
@@ -126,8 +126,10 @@ function updateLine(status: UpdateStatus, check: () => Promise<UpdateStatus>, do
         show(status);
         checkNow.disabled = false;
       });
-  });
+  };
+  checkNow.addEventListener("click", askNow);
   show(status);
+  if (running) askNow();
   return line;
 }
 
@@ -253,6 +255,13 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       where.append(alert(messageOf(error)));
       return false;
     }
+  };
+
+  let checking: Promise<UpdateStatus> | null = null;
+  /** One check at a time, also when the pane is left and opened again while it runs. */
+  const checkForUpdate = (): Promise<UpdateStatus> => {
+    checking ??= api.checkForUpdate().finally(() => (checking = null));
+    return checking;
   };
 
   type Switch = "showMascot" | "confirmRisky" | "confirmAll" | "pauseOnInput" | "backgroundInput" | "voiceApprovals" | "earlyStart" | "keepHistory" | "mcpEnabled" | "micOn" | "showShortcutHints" | "checkUpdates";
@@ -527,7 +536,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     },
     async updates(into) {
       into.append(
-        updateLine(await api.updateStatus(), () => api.checkForUpdate(), () => api.openUpdate()),
+        updateLine(await api.updateStatus(), checking !== null, checkForUpdate, () => api.openUpdate()),
         toggle("Check for updates", "checkUpdates", "Asks GitHub once a day for the latest release. It never installs anything.", into),
       );
     },
