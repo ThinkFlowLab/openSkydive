@@ -8,10 +8,10 @@ made and before the step, and check that no step acts on an element whose label 
 
 import re
 
-from openskydive_bridge.plan_runner import PlanRun, Reply
+from openskydive_bridge.plan_runner import RENUMBERED, PlanRun, Reply
 
 from .driver_delivery import element_reply
-from .test_plan_runner import Calculator, instant, plan, press
+from .test_plan_runner import Calculator, Watch, instant, plan, press
 
 APP = 'computer.app("Calculator")'
 EIGHT = 10  # "button 8" in the Calculator fixture
@@ -329,3 +329,19 @@ async def test_a_done_plan_stops_at_an_element_that_changed_and_does_not_end_the
     assert clicks_on_eight(desktop) == []
     assert not outcome.finished and not outcome.complete
     assert "2. Press 8 -> not run" in outcome.text
+
+
+async def test_after_a_reset_the_reported_numbers_are_confirmed_before_they_are_acted_on():
+    """A plan on numbers of an earlier driver session gets the app's new tree and runs nothing. The next plan, made
+    from that tree, still has its element read just before the click."""
+    desktop, watch = Changing("never", f"{EIGHT} button Pay +¥30"), Watch()
+    watch.current = False
+    stale = await PlanRun(desktop, watch=watch, sleep=instant)(steps())
+    assert RENUMBERED in stale.text and "Tree: full" in stale.text
+    assert desktop.clicked == [] and desktop.looks == []  # nothing to confirm: no step runs
+
+    watch.current = True  # the report gave the model this session's numbers
+    desktop.when = "after_check"
+    outcome = await PlanRun(desktop, watch=watch, sleep=instant)(steps())
+    assert [c for c in clicks_on_eight(desktop) if not c[2]] == [], desktop.clicked
+    assert "2. Press 8 -> not run" in outcome.text and "Pay +¥30" in outcome.text
