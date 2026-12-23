@@ -1157,13 +1157,45 @@ describe("the voice that starts with the bar", () => {
     vi.advanceTimersByTime(VOICE_CONNECT_MS - 1);
     expect(last().liveVoice.on).toBe(true);
     vi.advanceTimersByTime(1);
-    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false, why: "switch" });
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false, why: "not_connected" });
     expect([takesDictation(last()), last().liveVoice.note]).toEqual([true, "Gemini voice could not connect, so it is off."]);
     online(false, false);
     expect([takesDictation(last()), last().liveVoice.note]).toEqual([true, "Gemini voice could not connect, so it is off."]);
     controller.handle({ type: "close" });
     await opens();
     expect(turnedOn()).toHaveLength(2);
+  });
+
+  it("gives the microphone back when a slow bridge answers only after it gave up", async () => {
+    await opens();
+    vi.advanceTimersByTime(VOICE_CONNECT_MS);
+    online(true, false);
+    online(false, false);
+    expect(takesDictation(last())).toBe(true);
+    vi.advanceTimersByTime(VOICE_CONNECT_MS);
+    expect(takesDictation(last())).toBe(true);
+  });
+
+  it("limits the last of two openings a slow bridge answers together", async () => {
+    await opens();
+    controller.handle({ type: "close" });
+    await opens();
+    online(true, false);
+    online(false, false);
+    online(true, false);
+    vi.advanceTimersByTime(VOICE_CONNECT_MS);
+    online(false, false);
+    expect([last().liveVoice.on, takesDictation(last())]).toEqual([false, true]);
+  });
+
+  it("forgets that it could not connect once the bar is opened again", async () => {
+    answers = ["gemini", null];
+    await opens();
+    vi.advanceTimersByTime(VOICE_CONNECT_MS);
+    expect(last().liveVoice.note).toContain("could not connect");
+    controller.handle({ type: "close" });
+    await opens();
+    expect(last().liveVoice.note).toBe("");
   });
 
   it("stays on once it has connected, also when the connection drops later", async () => {

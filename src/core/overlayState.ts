@@ -547,7 +547,11 @@ function open(state: OverlayState): OverlayState {
   if (state.hands !== null) return state;
   const opened = { view: "panel", focused: true, invited: true } as const;
   const mic = { micOn: state.micOn || state.micTaken, micTaken: false };
-  if (state.phase === "idle") return { ...state, ...opened, ...mic, phase: "prompt" };
+  if (state.phase === "idle") {
+    const { liveVoice } = state;
+    const note = liveVoice.note === VOICE_NOT_CONNECTED ? "" : liveVoice.note;
+    return { ...state, ...opened, ...mic, phase: "prompt", liveVoice: { ...liveVoice, note } };
+  }
   // A stopped task is over, but what the person said stays: the next request follows it up. Closing the prompt forgets it.
   if (state.phase === "stopped") return { ...toIdle(state), ...opened, ...mic, phase: "prompt", turns: state.turns };
   // Opened while the task runs, it is to watch or steer: dictation waits for an opening after the end.

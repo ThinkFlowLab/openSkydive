@@ -39,7 +39,7 @@ _REQUIRED: Mapping[str, Mapping[str, tuple]] = {
 }
 # Why the overlay turns cloud voice off: its switch, the overlay closing (it never listens unseen), Private mode, or
 # the overlay going away.
-VOICE_OFF_WHY = ("switch", "overlay_closed", "private", "closing")
+VOICE_OFF_WHY = ("switch", "overlay_closed", "private", "closing", "not_connected")
 # Fields the core may add to a request; a line that has one must have it in this shape.
 _OPTIONAL: Mapping[str, Callable[[object], bool]] = {
     "voice_provider": lambda value: value in ("gemini", "qwen", "openai", "openrouter", "gpt-live"),
