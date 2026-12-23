@@ -2540,27 +2540,32 @@ describe("what cloud voice does now", () => {
       expect(line().hasAttribute("data-newest")).toBe(false);
     });
 
+    const arabic = "أرسلها إلى آنا وليس إلى بيتر هذه المرة وأخبرها أننا سنتأخر قليلا لأن القطار لا يعمل اليوم وعليها أن تبدأ";
     it.each([
-      ["Arabic", "أرسلها إلى آنا وليس إلى بيتر هذه المرة"],
-      ["Hebrew", "תשלח את זה לאנה ולא לפיטר הפעם"],
-      ["Arabic with English and numbers", "30 نسخة من Q3 report إلى Anna قبل 9:30"],
-    ])("lose their start at the right in %s, which begins there", (_name, said) => {
+      ["Arabic", "أرسلها إلى آنا وليس إلى بيتر هذه المرة", "rtl"],
+      ["Hebrew", "תשלח את זה לאנה ולא לפיטר הפעם", "rtl"],
+      ["the last 80 characters of a longer sentence", arabic.slice(-80), "rtl"],
+      ["an English title inside an Arabic sentence", "أرسل The Quarterly Finance Report إلى آنا", "rtl"],
+      ["a Latin name first, then Arabic", "Anna أرسل لها التقرير الجديد", "rtl"],
+      ["Arabic with a time last", "أرسلها إلى Anna غدا قبل 9:30", "rtl"],
+      ["Arabic that goes on in English", "أرسل the new quarterly report for the finance team in Berlin to Anna today", ""],
+      ["Hebrew that goes on in English", "תשלח the new quarterly report for the finance team in Berlin to Anna today", ""],
+      ["Arabic-Indic digits before English", "٣٠ copies for the finance team", ""],
+      ["Arabic-Indic digits after English", "copies for the finance team ٣٠", ""],
+      ["English with an Arabic name", "30 copies to أحمد before 9:30 today", ""],
+      ["Chinese", "把 Q3 report 发给 אנה 吧", ""],
+      ["no letters", "30 9:30 …", ""],
+    ])("follow the last letter, here in %s", (_name, said, dir) => {
       show(state(working));
       wide(201);
       show(saying(said));
-      expect([line().dir, line().hasAttribute("data-newest"), line().textContent]).toEqual(["rtl", true, `“${said}”`]);
+      expect([line().dir, line().hasAttribute("data-newest"), line().textContent]).toEqual([dir, true, `“${said}”`]);
       wide(200);
       show(saying(said));
-      expect([line().dir, line().hasAttribute("data-newest")]).toEqual(["rtl", false]);
+      expect([line().hasAttribute("dir"), line().hasAttribute("data-newest")]).toEqual([false, false]);
+      wide(201);
       show(state([...working, { type: "step", task: "t1", n: 2, title: said, dry: false }]));
       expect(line().hasAttribute("dir")).toBe(false);
-    });
-
-    it.each([words, "30 copies to أحمد before 9:30", "把 Q3 report 发给 אנה", "30 9:30 …"])("keep the side of a sentence that begins at the left: %s", (said) => {
-      show(state(working));
-      wide(201);
-      show(saying(said));
-      expect([line().hasAttribute("dir"), line().hasAttribute("data-newest")]).toEqual([false, true]);
     });
 
     it("are the only ones that do: a step or a reason keeps its start", () => {

@@ -702,9 +702,9 @@ const orWordsSaid = (state: OverlayState, title: string): string => (wordsSaid(s
 
 const quoted = (words: string): string => `“${words}”`;
 
-/** Whether a sentence begins at the right: its first letter, after any quote or number, is of a script written that way. */
-const beginsRight = (words: string): boolean =>
-  /^\P{L}*[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}]/u.test(words);
+/** Whether the newest words are written from the right: the last letter is, whatever digits or marks follow it. */
+const endsLeftward = (words: string): boolean =>
+  /(?=\p{L})[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}]\P{L}*$/u.test(words);
 
 /** What the agent was last asked, on one line: the newest change, unless it was given back, else the request. */
 function lastAsked({ request, steering, instructions }: OverlayState): string {
@@ -857,8 +857,10 @@ class Pill {
   /** Words being said that are wider than their room lose their start, not their newest. Measured once all else is drawn. */
   private showNewest(saying: boolean): void {
     setAttr(this.title, "data-newest", null);
-    setAttr(this.title, "dir", saying && beginsRight(this.title.textContent) ? "rtl" : null);
-    if (saying && this.title.scrollWidth > this.title.clientWidth) setAttr(this.title, "data-newest", "true");
+    setAttr(this.title, "dir", null);
+    if (!saying || this.title.scrollWidth <= this.title.clientWidth) return;
+    setAttr(this.title, "data-newest", "true");
+    setAttr(this.title, "dir", endsLeftward(this.title.textContent) ? "rtl" : null);
   }
 }
 

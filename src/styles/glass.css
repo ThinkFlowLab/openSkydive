@@ -122,7 +122,7 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* Words being said that are too wide: their end shows, and their start fades out on the side where they begin. */
+/* Words being said that are too wide: their end shows, and their start fades out on the other side. */
 .title[data-newest] {
   display: flex;
   justify-content: flex-end;
