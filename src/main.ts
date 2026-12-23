@@ -2,7 +2,7 @@
 import { chosenIn, initialState, preferencesIn, type OverlayState } from "./core/overlayState";
 import { routeRemote, type RemoteRequest } from "./core/remoteRouter";
 import { routeShortcut } from "./core/shortcutRouter";
-import type { VoiceProvider } from "./core/protocol";
+import type { OverlayMode, VoiceProvider } from "./core/protocol";
 import type { Platform } from "./core/shortcuts";
 import { createSettingsView } from "./settings/settingsView";
 import type { HistoryItem, Settings } from "./settings/api";
@@ -49,11 +49,12 @@ const voiceOnOpen = async (platform: string): Promise<VoiceProvider | null> =>
 /** Saves cloud voice as it is left; the browser preview has no settings file. */
 const voiceKeeperOn = (tauri: boolean): VoiceKeeper | undefined => (tauri ? tauriVoiceKeeper : undefined);
 
+const keepMode = async (mode: OverlayMode): Promise<void> => void (await tauriShell.invoke("keep_mode", { mode }));
+const modeKeeperOn = (tauri: boolean): typeof keepMode | undefined => (tauri ? keepMode : undefined);
+
 async function startBar(): Promise<void> {
   const tauri = inTauri();
   const settings = tauri ? await tauriShell.invoke("get_settings") as Settings : null;
-  // True once, for a person who had Settings' old "Work in the background" switch on (src-tauri/src/settings.rs).
-  const startInBackground = tauri ? (await tauriShell.invoke("take_start_in_background")) === true : false;
   const transport = tauri && params.get("fake") !== "1" ? new TauriTransport(tauriShell) : new FakeTransport();
   let appearance = settings?.appearance ?? "pill";
   // The popover hangs from the tray icon; a bar at the top can be dragged.
@@ -117,7 +118,8 @@ async function startBar(): Promise<void> {
     declineRemote: (request) => void tauriShell.invoke("remote_declined", { request }),
     voiceOnOpen: () => voiceOnOpen(platform),
     keepVoice: voiceKeeperOn(tauri),
-    preferences: { ...preferencesIn(settings, startInBackground), voiceSound: loadVoiceSound(localStorage) },
+    preferences: { ...preferencesIn(settings), voiceSound: loadVoiceSound(localStorage) },
+    keepMode: modeKeeperOn(tauri),
     saveVoiceSound: (on) => saveVoiceSound(localStorage, on),
   });
   const active = controller;

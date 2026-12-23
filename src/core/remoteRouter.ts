@@ -22,7 +22,7 @@ export function routeRemote(request: RemoteRequest, state: OverlayState): Intent
       const start = request.type === "run_task" ? "submit" : "drive";
       return [
         { type: "dismiss" },
-        { type: "setMode", mode: request.mode },
+        { type: "setMode", mode: request.mode, remote: true },
         { type: "open", remote: true },
         remote === undefined ? { type: start, text: request.text } : { type: start, text: request.text, remote },
       ];
@@ -30,7 +30,7 @@ export function routeRemote(request: RemoteRequest, state: OverlayState): Intent
     case "stop":
       return [{ type: "stop" }];
     case "set_mode":
-      return [{ type: "setMode", mode: request.mode }];
+      return [{ type: "setMode", mode: request.mode, remote: true }];
     default:
       return [];
   }

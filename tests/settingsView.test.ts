@@ -13,6 +13,7 @@ const DEFAULTS: Settings = {
   appearance: "pill",
   showMascot: true,
   defaultView: "pill",
+  mode: "act",
   micOn: true,
   confirmRisky: true,
   confirmAll: false,

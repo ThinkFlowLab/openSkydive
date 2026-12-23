@@ -11,9 +11,10 @@
 | Dry run | The agent plans and shows each step; nothing is clicked or typed. When it is done, **Run it for real** does the same request in Act mode. A follow-up has no such button. |
 | Guide | The agent shows you each step to do yourself. |
 
-Choose the mode in the panel before you run a task; a task started by voice uses the mode chosen there. Background
-replaces the earlier *Work in the background* switch in Settings: if you had it on, the panel starts in Background once
-after the update.
+Choose the mode in the panel before you run a task; a task started by voice uses the mode chosen there. The app starts
+in the mode you last picked. A mode another agent sets, or **Run it for real**, lasts until the app closes. Background
+replaces the earlier *Work in the background* switch in Settings: if you had it on and have picked no mode since, the
+panel starts in Background.
 
 The screen's edge glows blue while the agent works, and amber when it needs you.
 

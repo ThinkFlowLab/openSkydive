@@ -1355,3 +1355,42 @@ describe("the voice that starts with the bar", () => {
     expect(turnedOn()).toEqual([]);
   });
 });
+
+describe("the mode kept for the next start", () => {
+  let kept: string[];
+  const build = (keepMode: (mode: string) => Promise<void>): void => {
+    controller.dispose();
+    controller = new Controller({ transport, render: (state) => shown.push(state), clock: () => now, newTaskId: () => "t1", openPane: () => {}, keepMode });
+  };
+  beforeEach(() => {
+    kept = [];
+    build(async (mode) => void kept.push(mode));
+  });
+
+  it("is the one the person picked, and not one refused while a task runs", () => {
+    controller.handle({ type: "setMode", mode: "dry" });
+    start();
+    controller.handle({ type: "setMode", mode: "act" });
+    expect([kept, last().mode]).toEqual([["dry"], "dry"]);
+  });
+
+  it("stays as it is when another agent sets a mode, or a dry run is run for real", () => {
+    for (const intent of routeRemote({ type: "set_mode", mode: "guide" }, controller.current)) controller.handle(intent);
+    expect(last().mode).toBe("guide");
+    controller.handle({ type: "setMode", mode: "dry" });
+    start();
+    transport.deliver({ type: "step", task: "t1", n: 1, title: "Clicking Export", dry: true });
+    transport.deliver({ type: "done", task: "t1", summary: "ok", steps: 1 });
+    controller.handle({ type: "runForReal" });
+    expect([kept, last().mode]).toEqual([["dry"], "act"]);
+  });
+
+  it("is still used now when it could not be saved, which the log says", async () => {
+    const told = vi.spyOn(console, "error").mockImplementation(() => {});
+    build(() => Promise.reject(new Error("The disk is full")));
+    controller.handle({ type: "setMode", mode: "dry" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect([last().mode, told.mock.calls.length]).toEqual(["dry", 1]);
+    told.mockRestore();
+  });
+});

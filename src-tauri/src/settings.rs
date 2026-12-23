@@ -32,6 +32,17 @@ pub enum View {
     Panel,
 }
 
+/// How the overlay runs a task. Background is Act that leaves the app where it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum OverlayMode {
+    #[default]
+    Act,
+    Background,
+    Dry,
+    Guide,
+}
+
 /// What decides desktop tasks: the configured `model`, or a realtime brain in its seat.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum TaskModel {
@@ -86,6 +97,9 @@ pub struct Settings {
     pub appearance: Appearance,
     pub show_mascot: bool,
     pub default_view: View,
+    /// The mode the person last picked in the overlay, which starts in it.
+    #[serde(deserialize_with = "known_or_default")]
+    pub mode: OverlayMode,
     pub mic_on: bool,
     pub confirm_risky: bool,
     /// Ask before every step that clicks or types, not only the ones that look risky.
@@ -179,6 +193,7 @@ impl Default for Settings {
             appearance: Appearance::default(),
             show_mascot: true,
             default_view: View::default(),
+            mode: OverlayMode::default(),
             mic_on: true,
             confirm_risky: true,
             confirm_all: false,
@@ -223,10 +238,11 @@ impl Settings {
     }
 
     /// These settings as a window saves them, without what windows never change: it may have read them before setup was
-    /// shown, or before Private mode forgot the voice choices.
+    /// shown, before Private mode forgot the voice choices, or before the person picked another mode in the overlay.
     pub fn from_window(self, before: &Settings) -> Self {
         Self {
             setup_seen: self.setup_seen || before.setup_seen,
+            mode: before.mode,
             voice_on: before.voice_on,
             voice_pictures: before.voice_pictures.clone(),
             ..self
@@ -282,26 +298,23 @@ impl Settings {
     }
 }
 
-/// The key of the old "Work in the background" switch, now the overlay's Background mode (chosen per task).
+/// The key of the old "Work in the background" switch, now the overlay's Background mode.
 const OLD_WORK_IN_BACKGROUND: &str = "workInBackground";
 
 impl FileStore {
-    /// Whether the file still has the old "Work in the background" switch on. The key is taken out of the file, which
-    /// is otherwise kept as written, so this is true once: the overlay then starts in Background mode, as the person
-    /// had chosen, and from the next start in Act, as for everyone. A missing or unreadable file, or one without the
-    /// key, is left as it is.
-    pub fn take_work_in_background(&self) -> bool {
-        let Ok(text) = fs::read_to_string(&self.path) else { return false };
-        let Ok(serde_json::Value::Object(mut fields)) = serde_json::from_str::<serde_json::Value>(&text) else {
-            return false;
-        };
-        let Some(old) = fields.remove(OLD_WORK_IN_BACKGROUND) else { return false };
-        if let Ok(rewritten) = serde_json::to_string_pretty(&serde_json::Value::Object(fields)) {
-            if let Err(error) = fs::write(&self.path, rewritten) {
-                eprintln!("openSkydive: could not take the old background switch out of the settings: {error}");
-            }
+    /// Takes the old "Work in the background" switch out of the file, which is otherwise kept as written. Where it was
+    /// on and no mode is kept yet, Background is. A missing or unreadable file, or one without the key, is left as it is.
+    pub fn move_work_in_background(&self) {
+        let Ok(text) = fs::read_to_string(&self.path) else { return };
+        let Ok(mut fields) = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&text) else { return };
+        let Some(old) = fields.remove(OLD_WORK_IN_BACKGROUND) else { return };
+        if old == serde_json::Value::Bool(true) {
+            fields.entry("mode").or_insert_with(|| "background".into());
         }
-        old == serde_json::Value::Bool(true)
+        let moved = serde_json::to_string_pretty(&fields).map_err(io::Error::from).and_then(|text| fs::write(&self.path, text));
+        if let Err(error) = moved {
+            eprintln!("openSkydive: could not take the old background switch out of the settings: {error}");
+        }
     }
 
     /// Notes that the setup window was shown and keeps the rest of the file as written. A file that cannot be read is
@@ -384,46 +397,55 @@ mod tests {
     }
 
     #[test]
-    fn working_in_the_background_is_no_setting_any_more() {
-        // It is the overlay's Background mode, chosen per task.
-        assert!(serde_json::to_value(Settings::default()).unwrap().get("workInBackground").is_none());
+    fn the_mode_is_loaded_back_and_an_older_or_newer_file_starts_in_act() {
+        let (_dir, store) = store();
+        for (mode, name) in [
+            (OverlayMode::Act, "act"),
+            (OverlayMode::Background, "background"),
+            (OverlayMode::Dry, "dry"),
+            (OverlayMode::Guide, "guide"),
+        ] {
+            let settings = Settings { mode, ..Settings::default() };
+            store.save(&settings).unwrap();
+            assert_eq!(store.load(), settings);
+            assert_eq!(serde_json::to_value(&settings).unwrap()["mode"], name);
+        }
+        fs::write(&store.path, r#"{"privateMode":true}"#).unwrap();
+        assert_eq!((store.load().mode, store.load().private_mode), (OverlayMode::Act, true));
+        fs::write(&store.path, r#"{"privateMode":true,"mode":"later"}"#).unwrap();
+        assert_eq!((store.load().mode, store.load().private_mode), (OverlayMode::Act, true));
     }
 
     #[test]
-    fn a_file_with_the_old_background_switch_on_still_loads_and_starts_the_overlay_in_background_once() {
+    fn the_old_background_switch_becomes_the_kept_mode_and_the_rest_of_the_file_stays() {
         let (_dir, store) = store();
         store.save(&Settings::default()).unwrap();
-        fs::write(&store.path, r#"{"appearance":"popover","workInBackground":true,"fromNewerVersion":1}"#).unwrap();
-        assert_eq!(store.load().appearance, Appearance::Popover);
-        assert!(store.take_work_in_background(), "the overlay starts in Background this once");
-        assert!(!store.take_work_in_background(), "and from then on in Act, as for everyone");
-        let kept: serde_json::Value = serde_json::from_str(&fs::read_to_string(&store.path).unwrap()).unwrap();
-        assert_eq!(kept, serde_json::json!({"appearance":"popover","fromNewerVersion":1}));
-        assert_eq!(store.load().appearance, Appearance::Popover);
-    }
-
-    #[test]
-    fn a_file_with_the_old_background_switch_off_starts_in_act_and_loses_the_key() {
-        let (_dir, store) = store();
-        store.save(&Settings::default()).unwrap();
-        fs::write(&store.path, r#"{"appearance":"popover","workInBackground":false}"#).unwrap();
-        assert!(!store.take_work_in_background());
-        let kept: serde_json::Value = serde_json::from_str(&fs::read_to_string(&store.path).unwrap()).unwrap();
-        assert_eq!(kept, serde_json::json!({"appearance":"popover"}));
+        for (before, after) in [
+            (
+                serde_json::json!({"appearance":"popover","workInBackground":true,"fromNewerVersion":1}),
+                serde_json::json!({"appearance":"popover","mode":"background","fromNewerVersion":1}),
+            ),
+            (serde_json::json!({"keepHistory":false,"workInBackground":false}), serde_json::json!({"keepHistory":false})),
+            (serde_json::json!({"mode":"dry","workInBackground":true}), serde_json::json!({"mode":"dry"})),
+        ] {
+            fs::write(&store.path, before.to_string()).unwrap();
+            store.move_work_in_background();
+            let kept: serde_json::Value = serde_json::from_str(&fs::read_to_string(&store.path).unwrap()).unwrap();
+            assert_eq!(kept, after);
+        }
     }
 
     #[test]
     fn a_missing_newer_or_unreadable_file_is_left_alone_by_the_background_migration() {
         let (_dir, store) = store();
-        assert!(!store.take_work_in_background());
+        store.move_work_in_background();
         assert!(!store.path.exists(), "no file is written where there was none");
         store.save(&Settings::default()).unwrap();
-        let written = fs::read_to_string(&store.path).unwrap();
-        assert!(!store.take_work_in_background());
-        assert_eq!(fs::read_to_string(&store.path).unwrap(), written, "a file without the key is not rewritten");
-        fs::write(&store.path, "{not json").unwrap();
-        assert!(!store.take_work_in_background());
-        assert_eq!(fs::read_to_string(&store.path).unwrap(), "{not json");
+        for text in [r#"{"mode":"dry"}"#, "{not json"] {
+            fs::write(&store.path, text).unwrap();
+            store.move_work_in_background();
+            assert_eq!(fs::read_to_string(&store.path).unwrap(), text);
+        }
     }
 
     #[test]
@@ -641,12 +663,14 @@ mod tests {
     }
 
     #[test]
-    fn a_window_that_read_the_settings_earlier_brings_back_no_voice_choice_private_mode_forgot() {
+    fn a_window_that_read_the_settings_earlier_brings_back_no_older_voice_choice_or_mode() {
         let stale = talking_to_qwen();
         let private = Settings { private_mode: true, ..stale.clone() }.from_window(&stale).with_voice_consent_since(&stale);
         let saved = Settings { keep_history: false, ..stale }.from_window(&private).with_voice_consent_since(&private);
         assert!(!saved.private_mode && !saved.keep_history);
         assert_eq!((saved.voice_on, saved.voice_pictures.len()), (None, 0));
+        let dry = Settings { mode: OverlayMode::Dry, ..Settings::default() };
+        assert_eq!(Settings::default().from_window(&dry).mode, OverlayMode::Dry);
         let seen = Settings { setup_seen: true, ..Settings::default() };
         assert!(Settings::default().from_window(&seen).setup_seen && seen.clone().from_window(&Settings::default()).setup_seen);
     }
@@ -737,6 +761,11 @@ mod tests {
         };
         assert!(unpicked.restarts_bridge(&picked));
         let unread = [
+            // It goes with each task.
+            Settings {
+                mode: OverlayMode::Dry,
+                ..before.clone()
+            },
             // Read when the person opens the bar.
             Settings {
                 voice_on: Some(true),

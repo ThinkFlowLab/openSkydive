@@ -38,7 +38,7 @@ use crate::providers::{required_variable, ADDRESS_VARIABLE, PROVIDERS};
 use crate::remote::{self, BarInbox, RemoteAction, RemoteHub, Reply};
 use crate::ring::{self, Marks, Ring};
 use crate::running_apps;
-use crate::settings::{Appearance, FileStore, Settings, SettingsStore, VoicePictures, VoiceSource};
+use crate::settings::{Appearance, FileStore, OverlayMode, Settings, SettingsStore, VoicePictures, VoiceSource};
 use crate::shortcuts::{self, Platform};
 use crate::update::{self, CheckError, Curl, Os, Update, Version};
 use crate::voice_setup;
@@ -65,9 +65,6 @@ struct Core {
     /// The area agreement, while the bar lets the agent's clicks through. Used on the main thread only.
     hands: Mutex<Hands>,
     store: FileStore,
-    /// Settings had the old "Work in the background" switch on: the overlay's first start takes it, and starts in
-    /// Background mode once (`FileStore::take_work_in_background`).
-    start_in_background: AtomicBool,
     history: History,
     notes: NotesFile,
     focus: Mutex<SystemFocus>,
@@ -753,13 +750,6 @@ fn get_settings(core: tauri::State<'_, Core>) -> Settings {
     core.store.load()
 }
 
-/// Whether the overlay starts in Background mode: true once, for a person who had Settings' old "Work in the
-/// background" switch on; from then on the overlay starts in Act.
-#[tauri::command]
-fn take_start_in_background(core: tauri::State<'_, Core>) -> bool {
-    core.start_in_background.swap(false, Ordering::SeqCst)
-}
-
 #[tauri::command]
 fn save_settings(app: AppHandle, core: tauri::State<'_, Core>, settings: Settings) -> Result<(), String> {
     let settings = settings.from_window(&core.store.load());
@@ -985,6 +975,13 @@ fn choose_voice(app: AppHandle, core: tauri::State<'_, Core>, source: VoiceSourc
 #[tauri::command]
 fn keep_voice_on(app: AppHandle, core: tauri::State<'_, Core>, source: Option<VoiceSource>) -> Result<(), String> {
     let settings = core.store.load().with_voice_on(source)?;
+    keep_settings(app, core, settings)
+}
+
+/// Keeps the mode the person picked in the overlay, for the next start.
+#[tauri::command]
+fn keep_mode(app: AppHandle, core: tauri::State<'_, Core>, mode: OverlayMode) -> Result<(), String> {
+    let settings = Settings { mode, ..core.store.load() };
     keep_settings(app, core, settings)
 }
 
@@ -1952,7 +1949,7 @@ pub fn run() {
             let (nudge, nudges) = mpsc::channel::<()>();
             app.manage(crate::voice::Voice::default());
             let store = FileStore::new(config.join("settings.json"));
-            let start_in_background = store.take_work_in_background();
+            store.move_work_in_background();
             app.manage(Core {
                 agent,
                 commands: Mutex::new(commands),
@@ -1962,7 +1959,6 @@ pub fn run() {
                 mascot_away: Mutex::default(),
                 hands: Mutex::new(Hands::new()),
                 store,
-                start_in_background: AtomicBool::new(start_in_background),
                 history: History::new(data.join("history.jsonl")),
                 notes: NotesFile::new(data.join("app-notes.json")),
                 focus: Mutex::new(system_focus()),
@@ -2037,7 +2033,7 @@ pub fn run() {
             drag_mascot,
             end_mascot_drag,
             get_settings,
-            take_start_in_background,
+            keep_mode,
             save_settings,
             get_bindings,
             platform,

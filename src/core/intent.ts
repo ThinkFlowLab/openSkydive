@@ -40,7 +40,8 @@ export type Intent =
   | { type: "toggleLiveVoice"; provider?: VoiceProvider; continuous?: boolean; screen?: boolean; screenIdle?: boolean }
   /** Drops the request cloud voice has queued to start when the task ends. */
   | { type: "cancelVoiceQueue" }
-  | { type: "setMode"; mode: OverlayMode }
+  /** `remote`: for another agent's request, which leaves the mode kept for the person as it is. */
+  | { type: "setMode"; mode: OverlayMode; remote?: true }
   | { type: "answer"; allow: boolean }
   /** The panel drew the open question's picture (`shown`), or could not. */
   | { type: "picture"; id: string; shown: boolean }

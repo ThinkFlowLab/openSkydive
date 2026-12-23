@@ -13,7 +13,7 @@ import {
   type Chosen,
   type VoicePictures,
 } from "../core/overlayState";
-import { OVERLAY_UI, agentMode, isVoiceEar, type AgentCommand, type AgentEvent, type VoiceEar, type VoiceOffWhy, type VoiceProvider } from "../core/protocol";
+import { OVERLAY_UI, agentMode, isVoiceEar, type AgentCommand, type AgentEvent, type OverlayMode, type VoiceEar, type VoiceOffWhy, type VoiceProvider } from "../core/protocol";
 import type { AgentTransport } from "../transport/transport";
 import type { Intent, Pane, PanelIntent } from "../core/intent";
 import { routeShortcut } from "../core/shortcutRouter";
@@ -47,6 +47,8 @@ export interface ControllerDeps {
   /** The cloud voice that starts when the person opens the bar, or null for dictation. */
   voiceOnOpen?: () => Promise<VoiceProvider | null>;
   keepVoice?: VoiceKeeper | undefined;
+  /** Saves the mode the person picked, for the next start. */
+  keepMode?: ((mode: OverlayMode) => Promise<void>) | undefined;
   preferences?: Preferences;
 }
 
@@ -129,7 +131,7 @@ export class Controller {
       case "cancelVoiceQueue":
         return this.deps.transport.send({ type: "voice_queue_cancel" });
       case "setMode":
-        return this.apply({ type: "ui/setMode", mode: intent.mode });
+        return this.setMode(intent.mode, intent.remote === true);
       case "answer":
         return this.answer(intent.allow);
       case "picture":
@@ -276,6 +278,13 @@ export class Controller {
 
   private picturesFor(provider: VoiceProvider): VoicePictures {
     return { task: false, idle: false, ...(isVoiceEar(provider) ? this.state.voicePictures[provider] : {}) };
+  }
+
+  /** The person's pick is kept for the next start; a refused one, while a task runs, is not. */
+  private setMode(mode: OverlayMode, remote: boolean): void {
+    this.apply({ type: "ui/setMode", mode });
+    if (remote || this.state.mode !== mode) return;
+    this.deps.keepMode?.(mode).catch((error: unknown) => console.error("openSkydive: could not save the mode", error));
   }
 
   /** The person's own switch, which is kept, but not for the GPT-Live preview; a voice that started with the bar changes nothing kept. */

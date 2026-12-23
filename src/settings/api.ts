@@ -1,5 +1,6 @@
 import type { OverlayState, View } from "../core/overlayState";
 import type { ModelRef } from "../core/modelRef";
+import type { OverlayMode } from "../core/protocol";
 import type { Platform } from "../core/shortcuts";
 import type { VoiceSource } from "../ui/voiceChecklist";
 
@@ -26,6 +27,8 @@ export interface Settings {
   showMascot: boolean;
   /** Where a task goes once it is sent: the steady pill, or the full panel. */
   defaultView: View;
+  /** The mode the person last picked in the overlay, which starts in it. */
+  mode: OverlayMode;
   micOn: boolean;
   confirmRisky: boolean;
   confirmAll: boolean;

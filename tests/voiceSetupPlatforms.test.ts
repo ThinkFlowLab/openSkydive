@@ -180,3 +180,19 @@ it.each(["windows", "mac"])("on %s, starts the voice left on with its ticked pic
   (document.querySelector("[data-part=cloud-screen-idle]") as HTMLInputElement).click();
   await expect.poll(() => args("keep_voice_pictures")).toEqual([{ source: "qwen", pictures: { task: true, idle: false } }]);
 });
+
+it.each(["windows", "mac"])("on %s, opens in the mode picked before a restart, and saves the next one", async (platform) => {
+  vi.stubGlobal("ResizeObserver", class { observe(): void {} });
+  const saved: unknown[] = [];
+  const asked: string[] = [];
+  app(platform, asked, (command, args) => {
+    if (command === "keep_mode") saved.push(args);
+    return command === "get_settings" ? { model: MODEL, micOn: false, defaultView: "pill", privateMode: false, privateApp: null, mode: "dry" } : undefined;
+  });
+  await open("bar");
+  await expect.poll(() => asked).toContain("bar_listening");
+  await emit("shortcut", "toggle");
+  await expect.poll(() => button("Dry run")?.getAttribute("aria-pressed")).toBe("true");
+  button("Guide")?.click();
+  await expect.poll(() => saved).toEqual([{ mode: "guide" }]);
+});

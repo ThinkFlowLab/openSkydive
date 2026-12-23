@@ -10,7 +10,7 @@ describe("routeRemote", () => {
   it("starts a fresh task in the asked mode when nothing runs", () => {
     expect(routeRemote({ type: "run_task", text: "Export it", mode: "dry" }, initialState())).toEqual([
       { type: "dismiss" },
-      { type: "setMode", mode: "dry" },
+      { type: "setMode", mode: "dry", remote: true },
       { type: "open", remote: true },
       { type: "submit", text: "Export it" },
     ]);
@@ -23,7 +23,7 @@ describe("routeRemote", () => {
   it("starts a task the calling agent drives, the same way", () => {
     expect(routeRemote({ type: "drive", text: "Mail it to Dana", mode: "act" }, done)).toEqual([
       { type: "dismiss" },
-      { type: "setMode", mode: "act" },
+      { type: "setMode", mode: "act", remote: true },
       { type: "open", remote: true },
       { type: "drive", text: "Mail it to Dana" },
     ]);
@@ -54,7 +54,7 @@ describe("routeRemote", () => {
   });
 
   it("changes mode", () => {
-    expect(routeRemote({ type: "set_mode", mode: "guide" }, initialState())).toEqual([{ type: "setMode", mode: "guide" }]);
+    expect(routeRemote({ type: "set_mode", mode: "guide" }, initialState())).toEqual([{ type: "setMode", mode: "guide", remote: true }]);
   });
 
   it("ignores a request it does not know", () => {

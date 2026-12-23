@@ -67,12 +67,11 @@ type VoiceSettings = Partial<Pick<Settings, "voiceApprovals" | "voicePictures">>
 
 /** What the overlay starts with: the stored settings, or its own defaults in the browser preview, which has none. */
 export function preferencesIn(
-  settings: (Pick<Settings, "micOn" | "defaultView" | "privateMode" | "privateApp"> & VoiceSettings) | null,
-  /** Settings had the old "Work in the background" switch on: the overlay starts in Background mode, this once. */
-  startInBackground = false,
+  settings: (Pick<Settings, "micOn" | "defaultView" | "privateMode" | "privateApp"> & VoiceSettings & Partial<Pick<Settings, "mode">>) | null,
 ): Preferences {
-  const mode: Preferences = startInBackground ? { mode: "background" } : {};
-  return settings === null ? mode : { micOn: settings.micOn, ...chosenIn(settings), ...mode };
+  if (settings === null) return {};
+  const { micOn, mode = "act" } = settings;
+  return { micOn, mode, ...chosenIn(settings) };
 }
 
 /** The overlay's part of the settings, which can change while it is open. */

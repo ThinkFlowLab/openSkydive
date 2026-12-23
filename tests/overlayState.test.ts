@@ -650,15 +650,13 @@ describe("private mode", () => {
 
   it("starts from the stored settings, or from its own defaults when there are none", () => {
     const stored = { micOn: false, defaultView: "panel", privateMode: true, privateApp: "Mail" } as const;
-    expect(preferencesIn(stored)).toEqual({ micOn: false, defaultView: "panel", sharing: mail, voiceApprovals: true, voicePictures: {} });
+    expect(preferencesIn(stored)).toEqual({ micOn: false, mode: "act", defaultView: "panel", sharing: mail, voiceApprovals: true, voicePictures: {} });
     expect(preferencesIn(null)).toEqual({});
   });
 
-  it("starts in Background mode once for a person who had Settings' old background switch on", () => {
-    const stored = { micOn: true, defaultView: "pill", privateMode: false, privateApp: null } as const;
-    expect(preferencesIn(stored, true)).toMatchObject({ mode: "background" });
-    expect(preferencesIn(stored, false)).not.toHaveProperty("mode");
-    expect(preferencesIn(null, true)).toEqual({ mode: "background" });
+  it("starts in the mode the person last picked", () => {
+    const stored = { micOn: true, defaultView: "pill", privateMode: false, privateApp: null, mode: "dry" } as const;
+    expect(initialState(preferencesIn(stored)).mode).toBe("dry");
   });
 
   it("reads the setting: off shares every app, on with no pick shares none yet", () => {
