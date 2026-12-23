@@ -1974,8 +1974,7 @@ class LiveVoice:
                     await self._turn_done()
                 else:
                     self._mark("live_reply_spoken_over", turn=answered.n, **_lengths(answered))
-                    if (heard := " ".join(answered.heard).strip()) and self._went_unanswered(answered):
-                        self._tell_unanswered(answered, heard, f": \u201c{heard}\u201d")
+                    self._tell_spoken_over(answered)
                     await self._drop_early(answered)
                     self._keep_spoken_over(answered)
             case "usage":
@@ -2596,6 +2595,12 @@ class LiveVoice:
         return (turn.intent is None and not turn.intents and not turn.called and not turn.reply_bytes
                 and not turn.handled and not turn.joined and not turn.failed and turn.task_epoch == self._task_epoch
                 and not self._hands.running())
+
+    def _tell_spoken_over(self, turn: "_Turn") -> None:
+        """The user is told of words that nothing came of, although they have said something else since."""
+        heard = " ".join(turn.heard).strip()
+        if heard and self._went_unanswered(turn):
+            self._tell_unanswered(turn, heard, f": \u201c{heard}\u201d")
 
     def _tell_unanswered(self, turn: "_Turn", heard: str, which: str) -> None:
         """``which``: the words, when the user has said something else since."""

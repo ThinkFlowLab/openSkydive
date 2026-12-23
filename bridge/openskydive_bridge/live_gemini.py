@@ -338,7 +338,6 @@ class GeminiLive(TaskRules):
         is not the older sentence's."""
         while self.pending and not self.pending[0].started and any(later.voiced for later in list(self.pending)[1:]):
             replaced = self.pending[0]
-            replaced.gave_up = True
             await self._pass_on(replaced)  # the words of one that was spoken over wait here, and the user is told them
             await self._end(replaced)
 
