@@ -111,9 +111,11 @@ async def test_two_actions_in_one_step_are_one_question():
     assert notes == [None] and [card["question"] for card in cards] == ["Save and submit (Press it)?"]
 
 
-async def test_replace_after_a_save_that_was_asked_about_is_an_overwrite():
+async def test_replace_is_an_overwrite_only_after_a_yes_to_the_save():
     notes, cards, _ = await click("修改备注", "save replace", allow=True)
     assert notes == [None, None] and "覆盖" in cards[1]["question"]
+    notes, cards, _ = await click("修改备注", "save replace", allow=False)
+    assert "Skip" in notes[0] and notes[1] is None and len(cards) == 1
     assert not (await click("把 A 替换为 B", "replace"))[1]
 
 
@@ -152,13 +154,13 @@ def test_the_overwrite_card_names_the_file_or_the_shared_app(request_text, app, 
     assert not check.refusal("app.element('Overwrite').click()", "") and check.question("Press it", path) == question
 
 
-async def test_a_pause_during_the_question_is_no_skip():
+async def test_a_withdrawn_question_is_neither_a_skip_nor_a_yes():
     notes = []
 
     async def script(emit, authorize):
         emit("tool_result", {"name": "computer_use", "result": FORM})
-        for _ in range(2):
-            notes.append(await authorize("Press it", "app.element(12).click()"))
+        for number in (12, 16, 12):  # Save, Replace, Save
+            notes.append(await authorize("Press it", f"app.element({number}).click()"))
         return "ok"
 
     overlay = Overlay(Scripted(script), confirm=False)
@@ -171,6 +173,6 @@ async def test_a_pause_during_the_question_is_no_skip():
                 await asyncio.sleep(0.002)
         await overlay.send("answer", task="t", id=overlay.of("confirm")[1].fields["id"], allow=True)
         await asyncio.wait_for(overlay.session._worker, 2)
-        assert notes[0] and notes[1] is None
+        assert notes[0] and notes[1:] == [None, None] and len(overlay.of("confirm")) == 2
     finally:
         await overlay.session.close()

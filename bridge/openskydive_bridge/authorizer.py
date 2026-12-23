@@ -483,8 +483,7 @@ class Authorizer:
             return None
         if self.outcome and (why := self.outcome.refusal(code, self._labels.of(code), title)):
             return why
-        outcome = self.outcome
-        if outcome and (question := outcome.question(title, self.save.path if self.save else "")):
+        if self.outcome and (question := self.outcome.question(title, self.save.path if self.save else "")):
             always_ask, title = True, question
         if self.save and (why := self.save.refusal(code)):
             return why
@@ -526,8 +525,6 @@ class Authorizer:
         # yes and a quick resume both arrive before the waiting task wakes.
         asked_at = self.holds
         if asked and not await self._ask(title, taking_over, keys and not aimed_here, shown):
-            if outcome and self._confirmations.withdrawals == withdrawn:
-                outcome.skip()
             return NOT_RUN[self._gate.mode]
         await self._arbiter.admit()
         if asked and asked_at != self.holds:
@@ -942,6 +939,7 @@ class Authorizer:
 
     async def _ask(self, title: str, taking_over: bool, keys: bool, shown: dict | None = None) -> bool:
         request_id, answer = self._confirmations.open()
+        outcome, withdrawn = self.outcome, self._confirmations.withdrawals
         if taking_over:
             into = self._name(self._keys_go_to) if keys else None
             question, allow = take_over_question(title, into), TAKE_OVER_ALLOW
@@ -949,7 +947,10 @@ class Authorizer:
             question, allow = question_for(title), allow_label(title)
         self._run.say("confirm", id=request_id, question=question, allow=allow, **(shown or {}))
         try:
-            return await answer
+            yes = await answer
+            if outcome and self._confirmations.withdrawals == withdrawn:  # a withdrawn question has no answer
+                outcome.answered(yes)
+            return yes
         except asyncio.CancelledError:
             # Given up by whoever asked (a plan out of time) or by a stop. The answer is no longer
             # awaited; while the run goes on, the bar leaves the question for "thinking".
