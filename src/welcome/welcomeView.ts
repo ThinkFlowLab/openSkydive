@@ -39,6 +39,8 @@ export interface WelcomeApi extends ModelPickerApi {
   voice: VoiceSetupApi | null;
   /** Offers Streaming on the voice page, or null where setup leaves it to Settings. */
   streaming: StreamingApi | null;
+  /** Whether the person ever picked a voice; without a pick their keys decide it. */
+  voicePicked(): Promise<boolean>;
   /** Looks again for keys in the person's environment variables. */
   recheckKeys(): Promise<void>;
   /** Whether speech can be typed for the person without cloud voice. */
@@ -240,7 +242,7 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
     accessibility: () => permissionPage("accessibility"),
     screen: () => permissionPage("screen"),
     model: modelPage,
-    voice: () => voicePage(api.voice as VoiceSetupApi, api.streaming, withoutCloud(api), next, back()),
+    voice: () => voicePage(api.voice as VoiceSetupApi, () => api.voicePicked(), api.streaming, withoutCloud(api), next, back()),
     ready: readyPage,
   };
 
@@ -307,7 +309,7 @@ function keptOnSave(api: VoiceSetupApi): VoiceSetupApi {
     },
     async storeKey(variable, key) {
       // With no voice picked, the core takes Gemini once it has its key.
-      if ((await api.chosen()) === "dictation") await api.choose("dictation");
+      if (variable === "GEMINI_API_KEY" && (await api.chosen()) === "dictation") await api.choose("dictation");
       await api.storeKey(variable, key);
     },
   };
@@ -316,6 +318,7 @@ function keptOnSave(api: VoiceSetupApi): VoiceSetupApi {
 /** How the person talks. Picking cloud voice keeps the choice and turns no microphone on here. */
 function voicePage(
   api: VoiceSetupApi,
+  everPicked: () => Promise<boolean>,
   streaming: StreamingApi | null,
   free: [title: string, about: string],
   next: () => void,
@@ -353,6 +356,19 @@ function voicePage(
       error.textContent = failure instanceof Error ? failure.message : String(failure);
     }
   }
+  const skip = button("Not now", "", () => void leave());
+  /** Changes nothing, except that Dictation selected here wins over a voice that only a key had decided. */
+  async function leave(): Promise<void> {
+    if (!touched || !dictation.box.checked) return next();
+    skip.disabled = true;
+    try {
+      if (!(await everPicked()) && (await api.chosen()) !== "dictation") await api.choose("dictation");
+      next();
+    } catch (failure) {
+      skip.disabled = false;
+      error.textContent = failure instanceof Error ? failure.message : String(failure);
+    }
+  }
   let touched = false;
   for (const node of [dictation.box, cloud.box, stream.box, list]) {
     node.addEventListener("change", () => {
@@ -374,7 +390,7 @@ function voicePage(
       ? "You can change this later under Voice in the bar."
       : "Change it later under Voice in the bar, or Streaming in Settings → Models."]),
     dictation.node, cloud.node, ...(streaming === null ? [] : [stream.node]), details, error,
-    actions(save, button("Not now", "", next), ...back),
+    actions(save, skip, ...back),
   ];
 }
 

@@ -259,7 +259,8 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   gets what you say while the bar is open, billed to your key, with the pictures you ticked for Gemini and none otherwise. Pick **Dictation** under **Voice** to stop this for good.
   A key given to the app changes nothing if a version from before this default saved your settings, or if setup saved
   **Dictation**: pick Gemini under **Voice** once. A key you save on setup's voice page stays in the keychain after
-  **Not now**, and your voice stays as it was. If that was dictation, setup saves **Dictation** with the key.
+  **Not now**, and your voice stays as it was. If that was dictation, setup saves **Dictation** with a Gemini key. If you
+  never picked a voice and select **Dictation** on that page, **Not now** saves it too where a Gemini key had decided.
 - **A voice you left on** (Gemini, GPT Realtime, OpenRouter or Qwen) starts when you open the bar, also after a restart of the app, with
   the pictures you ticked for it. It is on while you have not clicked **Turn off** since you turned it on.
   **Turn off** keeps a voice off, also after a restart, until you turn it on or pick another voice. Private mode forgets

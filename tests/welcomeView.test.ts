@@ -14,6 +14,8 @@ class FakeApi implements WelcomeApi {
   voice: FakeVoiceSetup | null = null;
   dictation = true;
   streaming: WelcomeApi["streaming"] = null;
+  picked = true;
+  voicePicked = async (): Promise<boolean> => this.picked;
   /** The variables set in the environment, as the app knows them, and as they are set now. */
   inEnvironment = new Set<string>();
   setNow: string[] = [];
@@ -637,18 +639,25 @@ describe("the voice step", () => {
 
   /** As in the core: with no voice picked, Gemini is the voice once its key is stored. */
   const unpicked = (): void => {
-    let picked = false;
+    api.picked = false;
     const { choose, storeKey } = voice;
     voice.keys["gemini"] = { state: "missing", variables: ["GEMINI_API_KEY"], demo: false };
+    voice.keys["openai"] = { state: "missing", variables: ["OPENAI_API_KEY"], demo: false };
     voice.missing = { missingBytes: 0, problem: null };
     voice.choose = async (source) => {
       await choose(source);
-      picked = true;
+      api.picked = true;
     };
     voice.storeKey = async (variable, key) => {
       await storeKey(variable, key);
-      if (!picked) voice.source = "gemini";
+      if (!api.picked && variable === "GEMINI_API_KEY") voice.source = "gemini";
     };
+  };
+  const pickProvider = async (provider: string): Promise<void> => {
+    const list = root.querySelector("select") as HTMLSelectElement;
+    list.value = provider;
+    list.dispatchEvent(new Event("change"));
+    await flush();
   };
   const pasteKey = async (): Promise<void> => {
     (root.querySelector("input[type=password]") as HTMLInputElement).value = "fake-gemini-key";
@@ -691,18 +700,63 @@ describe("the voice step", () => {
     unpicked();
     await voice.choose("openrouter");
     await start();
-    const list = root.querySelector("select") as HTMLSelectElement;
     for (const provider of ["openai", "gemini"]) {
-      list.value = provider;
-      list.dispatchEvent(new Event("change"));
-      await flush();
+      await pickProvider(provider);
       expect(button("Save and continue").disabled).toBe(true);
-      if (provider === "openai") await click("Use this key");
-      else await pasteKey();
+      await pasteKey();
       expect(button("Save and continue").disabled).toBe(false);
     }
     await click("Not now");
     expect(voice.source).toBe("openrouter");
+  });
+
+  it("picks no voice when another provider's key was saved, so a later Gemini key still counts", async () => {
+    unpicked();
+    await start();
+    await pick("cloud");
+    await pickProvider("openai");
+    await pasteKey();
+    await pick("dictation");
+    await click("Not now");
+    expect([voice.stored, voice.source, api.picked]).toEqual([[["OPENAI_API_KEY", "fake-gemini-key"]], "dictation", false]);
+  });
+
+  it("keeps Dictation that was selected on Not now where only a key had made Gemini the voice", async () => {
+    unpicked();
+    voice.source = "gemini"; // its key was saved with a Google model on the page before
+    await start();
+    expect(chosen()).toBe("cloud");
+    await pick("dictation");
+    await click("Not now");
+    expect([voice.source, api.picked, title()]).toEqual(["dictation", true, "You're set"]);
+  });
+
+  it("leaves Gemini on Not now where Dictation was not selected, or Gemini had been picked", async () => {
+    unpicked();
+    voice.source = "gemini";
+    await start();
+    await click("Not now");
+    expect([voice.source, api.picked]).toEqual(["gemini", false]);
+    api.picked = true;
+    await start();
+    await pick("dictation");
+    await click("Not now");
+    expect(voice.source).toBe("gemini");
+  });
+
+  it("says why Dictation could not be kept on Not now, and moves on once however often it is clicked", async () => {
+    unpicked();
+    voice.source = "gemini";
+    await start();
+    await pick("dictation");
+    voice.refuse = "The disk is full";
+    await click("Not now");
+    expect([title(), root.querySelector("[role=alert]")?.textContent]).toEqual(["Choose how you talk", "The disk is full"]);
+    voice.refuse = null;
+    button("Not now").click();
+    expect(button("Not now").disabled).toBe(true);
+    await flush();
+    expect([voice.source, title()]).toEqual(["dictation", "You're set"]);
   });
 
   it("says why a key could not be stored, and does not take it as given", async () => {
