@@ -37,7 +37,6 @@ pub fn stays(limit: Duration, mut busy: impl FnMut() -> Result<bool, String>) ->
 fn lister() -> Command {
     let mut command = Command::new("powershell");
     command.args(["-NoProfile", "-NonInteractive", "-Command", LIST]);
-    crate::update::hide_console(&mut command);
     command
 }
 
