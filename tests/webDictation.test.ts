@@ -189,6 +189,17 @@ describe("dictation in the web view", () => {
     expect([source.stopped, told]).toEqual([expect.stringContaining("may not use the microphone"), []]);
   });
 
+  it.each<[string, () => void]>([
+    ["the bar", () => new VoiceLink(source, { heard: () => {}, submit: () => {} }).update(open)],
+    ["a caller of its own", () => source.start(() => {})],
+  ])("listens again also when %s does not ask to be told", (_, starting) => {
+    starting();
+    ends(1, { error: "network" });
+    vi.advanceTimersByTime(1000);
+    current?.onstart?.();
+    expect(source.stopped).toBeNull();
+  });
+
   it("says nothing about an error that comes after the person stopped it", () => {
     const recognition = current;
     voice.update(micOff);

@@ -149,14 +149,15 @@ export class VoiceLink {
         (text, final) => { if (this.session === session) this.onText(text, final); },
         // The session stays set: no new start from here until the panel closes or the mic is turned off and on, so a
         // passing stop is tried again when the person asks, not in a loop. A lasting one makes the source unavailable.
-        (reason) => {
-          if (this.session !== session) return;
-          if (this.sentence !== null) this.sentence.open = false;
-          this.sink.ended?.(reason);
-        },
+        (reason) => { if (this.session === session) this.ended(reason); },
         () => { if (this.session === session) this.sink.resumed?.(); },
       );
     } else this.source.stop();
+  }
+
+  private ended(reason: string): void {
+    if (this.sentence !== null) this.sentence.open = false;
+    this.sink.ended?.(reason);
   }
 
   /** The person emptied the box of what dictation put there: the rest of that sentence is not taken either. */
@@ -271,6 +272,7 @@ export class WebSpeechSource implements SpeechSource, VoiceInfo {
   private recognition: Recognition | null = null;
   private stoppedWhy: string | null = null;
   private retry: ReturnType<typeof setTimeout> | undefined;
+  private tell: { ended?: ((reason: string) => void) | undefined; resumed?: (() => void) | undefined } = {};
   private readonly Recognition: RecognitionClass | undefined;
 
   constructor(
@@ -292,24 +294,8 @@ export class WebSpeechSource implements SpeechSource, VoiceInfo {
   start(onText: (text: string, final: boolean) => void, ended?: (reason: string) => void, resumed?: () => void): void {
     if (this.Recognition === undefined) return;
     this.stoppedWhy = null;
+    this.tell = { ended, resumed };
     const runs = new WebRuns();
-    const stopped = (reason: string): void => {
-      this.stoppedWhy = reason;
-      ended?.(reason);
-    };
-    const giveUp = (reason: string): void => {
-      this.recognition = null;
-      stopped(reason);
-    };
-    const begin = (): void => {
-      runs.begins();
-      try {
-        recognition.start();
-      } catch (error) {
-        console.warn(`Voice did not start: ${String(error)}`);
-        giveUp(NOT_STARTED);
-      }
-    };
     const recognition = new this.Recognition();
     recognition.continuous = false;
     recognition.interimResults = true;
@@ -325,26 +311,50 @@ export class WebSpeechSource implements SpeechSource, VoiceInfo {
       }
       onText(text, final);
     };
-    recognition.onstart = () => {
-      if (this.recognition !== recognition || this.stoppedWhy === null) return;
-      this.stoppedWhy = null;
-      resumed?.();
-    };
+    recognition.onstart = () => { if (this.recognition === recognition) this.listens(); };
     recognition.onerror = ({ error }) => {
-      if (this.recognition === recognition && REFUSALS.includes(error)) giveUp(`${webReason(error)} ${TRY_AGAIN}`);
-      else runs.fails(error);
+      runs.fails(error);
+      if (this.recognition === recognition && REFUSALS.includes(error)) this.giveUp(error);
     };
-    recognition.onend = () => {
-      if (this.recognition !== recognition) return;
-      const failures = runs.ends();
-      if (failures === 0) return begin();
-      const wait = WAITS_MS[failures - 1];
-      if (wait === undefined) return giveUp(`${webReason(runs.error)} ${TRY_AGAIN}`);
-      this.retry = setTimeout(begin, wait);
-      stopped(`${webReason(runs.error)} Trying again\u2026`);
-    };
+    recognition.onend = () => { if (this.recognition === recognition) this.runEnded(recognition, runs); };
     this.recognition = recognition;
-    begin();
+    this.begin(recognition, runs);
+  }
+
+  private begin(recognition: Recognition, runs: WebRuns): void {
+    runs.begins();
+    try {
+      recognition.start();
+    } catch (error) {
+      console.warn(`Voice did not start: ${String(error)}`);
+      this.recognition = null;
+      this.stops(NOT_STARTED);
+    }
+  }
+
+  private runEnded(recognition: Recognition, runs: WebRuns): void {
+    const failures = runs.ends();
+    if (failures === 0) return this.begin(recognition, runs);
+    const wait = WAITS_MS[failures - 1];
+    if (wait === undefined) return this.giveUp(runs.error);
+    this.retry = setTimeout(() => this.begin(recognition, runs), wait);
+    this.stops(`${webReason(runs.error)} Trying again\u2026`);
+  }
+
+  private giveUp(error: string): void {
+    this.recognition = null;
+    this.stops(`${webReason(error)} ${TRY_AGAIN}`);
+  }
+
+  private stops(reason: string): void {
+    this.stoppedWhy = reason;
+    this.tell.ended?.(reason);
+  }
+
+  private listens(): void {
+    if (this.stoppedWhy === null) return;
+    this.stoppedWhy = null;
+    this.tell.resumed?.();
   }
 
   stop(): void {
