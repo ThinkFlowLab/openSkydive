@@ -39,12 +39,9 @@ def sha256(path: Path) -> str | None:
 
 def ids(app: Path) -> set[int]:
     """The processes that run the app's own program."""
-    if os.name == "nt":
-        script = f"(Get-Process | Where-Object Path -eq '{app}').Id"
-        found = subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True, text=True)
-    else:
-        found = subprocess.run(["pgrep", "-f", f"^{app}$"], capture_output=True, text=True)
-    return {int(line) for line in found.stdout.split()}
+    windows = ["powershell", "-NoProfile", "-Command", f"(Get-Process | Where-Object Path -eq '{app}').Id"]
+    command = windows if os.name == "nt" else ["pgrep", "-f", f"^{app}$"]
+    return {int(line) for line in subprocess.run(command, stdout=subprocess.PIPE).stdout.split()}
 
 
 def serve(folder: Path) -> str:
@@ -71,12 +68,11 @@ def fail(why: str, log: Path) -> None:
 
 
 def wait(what: str, done: Callable[[], bool], log: Path) -> None:
-    until = time.monotonic() + UPDATES_S
-    while not done():
-        if time.monotonic() > until:
-            fail(f"{what}: not in {UPDATES_S} s", log)
+    for _ in range(UPDATES_S * 5):
+        if done():
+            return print(f"{what}: yes")
         time.sleep(0.2)
-    print(f"{what}: yes", flush=True)
+    fail(f"{what}: not in {UPDATES_S} s", log)
 
 
 def refuses_beside_an_agent(app: Path, installed: Callable[[], list[str | None]], manifest: str, log: Path) -> None:

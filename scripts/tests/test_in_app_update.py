@@ -7,6 +7,7 @@ import importlib.util
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -107,6 +108,9 @@ class InAppUpdate(unittest.TestCase):
     def test_the_apps_own_program_is_found_by_its_path(self) -> None:
         with tempfile.TemporaryDirectory() as name:
             self.assertEqual(in_app.ids(Path(name) / "app"), set())
+        program = subprocess.Popen(["/bin/cat"], stdin=subprocess.PIPE)
+        self.assertIn(program.pid, in_app.ids(Path("/bin/cat")))
+        program.communicate()
 
 
 if __name__ == "__main__":
