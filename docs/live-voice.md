@@ -45,7 +45,7 @@ on Windows.
 4. Check that **Settings → Privacy and safety → Approve confirmations by voice** is on (the default).
    Say “confirm”, “yes” or “确认” to approve a step, or “no” or “不要” to decline. “Okay” and “好的” leave
    the card open. In a shared space, turn voice approvals off to require a click. Voice cannot identify speakers.
-5. Open the panel (⌥Space, or Ctrl+Shift+Space on Windows) and choose **Act** (⌘1 / Ctrl+1).
+5. Open the panel (⌥Space, or Alt+Space on Windows) and choose **Act** (⌘1 / Ctrl+1).
 6. Click **Voice** and choose the ear in the list (**Gemini**, **GPT Realtime**, **OpenRouter** or **Qwen**). Beside it are two
    optional boxes, both off by default:
    - **Show the task's window**: while a task runs, each sentence you say goes to the ear with one small picture of
@@ -243,7 +243,7 @@ answers without a gap can still confuse playback.
    It is separate from the ear: the ear hears you, and the desktop task model does the work. Under
    **How tasks run**, **Cloud model** (the default; **Your model** for a local or custom server) uses the model you
    entered. **Streaming** (experimental) uses one Gemini Live session to hear you and to act: it is faster, but it may
-   get steps wrong, or say that a step is done when it is not. It is not available on Linux yet. It needs a Gemini API key, and shares one session with your voice only when the ear is **Gemini**.
+   get steps wrong, or say that a step is done when it is not. On Windows, setup offers it too. It is not available on Linux yet. It needs a Gemini API key, and shares one session with your voice only when the ear is **Gemini**.
    **Qwen Omni (realtime)**, under **Another realtime model**, needs the DashScope variables above. A change applies
    from the next task, and turns Cloud voice off: turn it on again in the panel.
 4. **Choose the mode** in the panel: **Act** (⌘1 / Ctrl+1) or **Background** (⌘2 / Ctrl+2). In Act, the app a task
@@ -251,7 +251,7 @@ answers without a gap can still confuse playback.
    where it is and your mouse and keyboard don't pause it, except during a step that takes them over (asked
    first). See [Modes](using.md#modes) and
    [Shortcuts](using.md#shortcuts).
-5. **Turn Cloud voice on.** Open the panel (⌥Space on macOS, Ctrl+Shift+Space elsewhere) before you start a task.
+5. **Turn Cloud voice on.** Open the panel (⌥Space on macOS, Alt+Space on Windows, Ctrl+Shift+Space on Linux) before you start a task.
    Click **Voice**, pick the ear in the list, click **Turn on cloud voice**, allow microphone access the first time,
    and wait about a second while the local models load. If something is missing (a model or the key), the panel
    says what and cloud voice stays off.
@@ -264,6 +264,9 @@ answers without a gap can still confuse playback.
    - With a confirmation card on screen, answer it in your own words: "批准粘贴", "可以" or "yes" allows the step,
      and "跳过" or "no" skips it. The words must be what you said; the card stays open otherwise.
      Turn this off in **Settings → Privacy and safety → Approve confirmations by voice**.
+   The bar says what voice does: **Listening**, **Hearing you** (green, with your words as they are heard), **Heard you**
+   or **Speaking**. While voice has the task paused, it says whether "continue" works or the change must be repeated.
+   Stopping the task also turns Cloud voice off, and the bar says so.
 7. **If a change did not get through**, the task stays paused, and the bar says **没听清，任务已暂停，请再说一遍**
    (in English: *Didn't catch that: paused. Repeat the instruction or press Resume.*). Saying "继续" or "continue"
    alone cannot restart it, and neither can a sentence begun while an earlier one was still undecided.
@@ -301,11 +304,13 @@ desktop agent still uses its own model and sharing settings.
   The key is read only when a connection opens, goes only into the request header, and is scrubbed from
   everything the bridge sends or logs.
 - The `live` extra: `pip install -e "bridge[live]"` (`websockets`).
-- Gemini speaks when it asks you something back (which one you meant, or, with one session for the voice and the actions, whether it heard a number right), when a step needs
-  your OK, and when a task ends with a result. GPT Realtime speaks only to ask which one you meant. To
-  small talk, and next to their calls, they say nothing you hear; the run log keeps only how long that was.
+- Gemini speaks when you ask it a question and no task runs, when it asks you something back (which one you meant, or, with one session for the voice and the actions, whether it heard a number right), when a step needs
+  your OK, and when a task ends with a result. GPT Realtime speaks only to answer a question and to ask which one you meant. To
+  small talk, and next to their calls, they say nothing you hear; the run log keeps only how long that was. The answer
+  comes from what the model knows: it does not look at your screen, and it can start nothing. Whether you asked it or somebody else in
+  the room is the model's judgement. A question said while a task runs pauses the task, as before, and is not answered.
 - **The speaker button** by the panel's status mutes spoken replies at once, also during a reply. Cloud voice still hears you.
-  Everything it would say is on screen. With one session, a number that was heard only once is then shown as "Heard: 1500" and the task goes
+  Everything it would say is on screen, except the answer to a question, which is not asked for while muted. With one session, a number that was heard only once is then shown as "Heard: 1500" and the task goes
   on without a question. A step that needs your OK still asks on screen. The button keeps its setting.
 - GPT Realtime (`voice_provider` `openai`): `OPENAI_API_KEY` in the bridge's environment, the same `live` extra.
   It uses `gpt-realtime-2.1` on OpenAI's Realtime WebSocket with `gpt-4o-mini-transcribe` (GPT-Live-1.2 itself is
@@ -319,7 +324,9 @@ desktop agent still uses its own model and sharing settings.
   its text goes to the model once you have finished ([what is sent](privacy.md#model-providers)). The end of the sentence does not stop the step under way if
   it only goes on from the words the agent already had. It does stop it when the words were heard differently, or when a
   word such as "no", "keep" or "except" follows. If the ear decides that the sentence was no request, or voice goes off
-  before you have finished, the task ends. Speech too faint to start a task starts none early either.
+  before you have finished, the task ends (`stopped` with `"withdrawn": true`): the panel is open, Cloud voice goes on
+  listening, and the history has a record only if the task had taken a step. The Stop button and its shortcut still turn
+  Cloud voice off. Speech too faint to start a task starts none early either.
 - OpenRouter (`voice_provider` `openrouter`): `OPENROUTER_API_KEY`, the same extra, model, rules and prices as GPT Realtime.
   OpenRouter relays the session (`/api/alpha/realtime`) and refuses to transcribe it, so each sentence also goes to its
   transcription endpoint with `gpt-4o-mini-transcribe`. Every sentence waits for that text at most 3 s after its reply ended;

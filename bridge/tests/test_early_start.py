@@ -221,6 +221,50 @@ async def test_the_task_starts_on_the_first_words_and_the_agent_hears_the_rest()
     await app.session.close()
 
 
+def quoted(evidence):
+    return LiveEvent("call", call_id="c1", name="intent", args={"kind": "request", "evidence": evidence})
+
+
+SUM = "Open Calculator, and add 129312 plus 1231, no, 1232."
+
+
+@pytest.mark.parametrize("evidence", [SUM, "add 129312 plus 1231", "1231, no, 1232"])
+async def test_a_request_quoted_in_part_goes_on_whichever_of_its_numbers_the_quote_has(evidence):
+    """Live, 2026-12-22: a sentence with a corrected number was refused as "the numbers don't match"."""
+    app = await early_app()
+    await app.say("Open Calculator and", "Open Calculator and add")
+    await app.finish("Open Calculator and add 129312 plus 1231 no 1232")
+    await app.backend.says(LiveEvent("heard", text=SUM), quoted(evidence), LiveEvent("turn_done"))
+    await asyncio.sleep(0.02)
+    assert app.session._agent.steered[-1].endswith(SUM) and app.session._running()
+    await app.session.close()
+
+
+async def test_two_hearings_with_different_numbers_still_refuse_a_quoted_request():
+    app = await early_app()
+    await app.say("Open Calculator and", "Open Calculator and add")
+    await app.finish("Open Calculator and add 129312 plus 1231")
+    await app.backend.says(LiveEvent("heard", text="Open Calculator, and add 129321 plus 1231."), quoted("add 129321 plus 1231"),
+                           LiveEvent("turn_done"))
+    await asyncio.sleep(0.02)
+    assert app.session._agent.steered == [] and not app.session._running()
+    await app.session.close()
+
+
+@pytest.mark.parametrize(("local", "heard", "evidence"), [
+    ("SET THE PRICE TO TWELVE FIFTY", "Set the price to 1250.", "set the price to 12.50"),
+    ("SET THE PRICE TO TWELVE FIFTY", "Set the price to 12.50.", "set the price to 1250"),
+    ("SET IT TO FIVE HUNDRED", "Set it to 500.", "set it to -500")])
+async def test_a_quote_with_another_number_refuses_the_request(local, heard, evidence):
+    app = await early_app()
+    await app.say("Set the price", "Set the price to")
+    await app.finish(local)
+    await app.backend.says(LiveEvent("heard", text=heard), quoted(evidence), LiveEvent("turn_done"))
+    await asyncio.sleep(0.02)
+    assert app.session._agent.steered == [] and not app.session._running()
+    await app.session.close()
+
+
 async def test_a_sentence_the_voice_model_takes_for_no_task_ends_what_began():
     app = await early_app()
     await app.say("Mum I will", "Mum I will call you")
@@ -229,6 +273,15 @@ async def test_a_sentence_the_voice_model_takes_for_no_task_ends_what_began():
     await app.backend.says(LiveEvent("heard", text="Mum, I will call you back."), LiveEvent("turn_done"))
     await asyncio.sleep(0.02)
     assert not app.session._running() and app.session._agent.steered == []
+    assert [e.fields for e in app.of("stopped")] == [{"task": "v0", "withdrawn": True}] and app.live.on
+    await app.session.close()
+
+
+async def test_a_task_the_person_stops_is_not_said_to_be_withdrawn():
+    app = await early_app()
+    await app.say("Open Calculator and add")
+    await app.send("stop", task="v0")
+    assert [e.fields for e in app.of("stopped")] == [{"task": "v0"}]
     await app.session.close()
 
 
@@ -788,6 +841,7 @@ async def test_nothing_starts_early_while_a_start_that_was_given_up_may_still_co
     await asyncio.gather(*app.tasks)
     await asyncio.sleep(0.02)
     assert not app.session._running() and app.live._may_start_early()
+    assert [e.fields.get("withdrawn") for e in app.of("stopped")] == [True]
     await app.session.close()
 
 

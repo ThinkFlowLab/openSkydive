@@ -267,6 +267,14 @@ async def test_a_correction_by_the_ear_goes_with_the_request():
     await app.session.close()
 
 
+async def test_a_correction_that_the_ear_quotes_with_another_number_is_not_passed_on():
+    app, agent = await asked()
+    await app.speak("no, 1900")
+    await app.backend.says(ear("change", "no, 1800", needs_which=True), LiveEvent("turn_done"))
+    assert agent.steered == [] and app.session._arbiter.paused
+    await app.session.close()
+
+
 @pytest.mark.parametrize(("words", "yes"), [("Yes, go ahead.", True), ("好的，可以", True), ("ok yes", True), ("对的", False),
                                             ("ok", False), ("可以吗", False), ("yes 1900", False), ("不可以", False),
                                             ("yes 可以", False), ("", False)])

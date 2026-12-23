@@ -63,6 +63,8 @@ export type AgentEvent =
   | { type: "resumed"; task: string }
   /** A step is about to press keys (active) or is over. The core handles it; the overlay never sees it. */
   | { type: "keys"; task: string; active: boolean }
+  /** A step is about to use the shared mouse (active) or is over: the core lets its clicks through the bar meanwhile. */
+  | { type: "pointer"; task: string; active: boolean }
   /**
    * An area agreement holds (`busy`, until `until_ms`, Unix ms) or is over (`free`; any state the overlay does not
    * know counts as free). While busy the bar lets the agent's clicks through. The core answers busy with
@@ -73,7 +75,8 @@ export type AgentEvent =
   | { type: "undone"; task: string; summary: string }
   | { type: "done"; task: string; summary: string; steps: number }
   | { type: "failed"; task: string; reason: string; detail: string }
-  | { type: "stopped"; task: string }
+  /** `withdrawn`: voice ended the task it had begun on a sentence's first words, which nobody had asked for in full. */
+  | { type: "stopped"; task: string; withdrawn?: true }
   /**
    * What became of a new instruction sent while the task runs (`follow_up`): `taken` by the agent, which reads it
    * before its next step, and any question then open was withdrawn, answered no; `read` once the agent has it;
@@ -105,6 +108,11 @@ export type AgentEvent =
   | { type: "voice_cut" }
   | { type: "voice_ready" }
   | { type: "voice_listening" }
+  /**
+   * What cloud voice does now, sent when it changes. `text`: while `hearing`, the person's words so far, from this
+   * computer's recognizer. `resumes`: the task is paused by voice and a spoken "continue" would let it go on.
+   */
+  | { type: "voice_activity"; state: VoiceState; text: string; resumes: boolean }
   | { type: "voice_steer"; task: string; text: string }
   /**
    * The person's spoken yes (`allow`) or no to the open question `id`, with "Approve confirmations by voice" on: the
@@ -116,6 +124,8 @@ export type AgentEvent =
   /** Voice could not pass on something the person said; the bar shows it for a few seconds. */
   | { type: "voice_alert"; text: string };
 
+const VOICE_STATES = ["listening", "hearing", "thinking", "speaking"] as const;
+export type VoiceState = (typeof VOICE_STATES)[number];
 export type HandsState = "busy" | "free";
 export type SteerState = "taken" | "read" | "not_taken";
 const STEER_STATES: readonly SteerState[] = ["taken", "read", "not_taken"];
@@ -147,6 +157,7 @@ export type AgentCommand =
   | { type: "answer"; task: string; id: string; allow: boolean }
   | { type: "set_mode"; mode: Mode; background?: boolean }
   | { type: "keys_ready"; task: string }
+  | { type: "pointer_ready"; task: string }
   /** The core's answer to a `hands` busy: ok once the bar lets clicks through and Esc stops the task. */
   | { type: "hands_ready"; task: string; agreement: string; ok: boolean }
   /** Cloud voice on or off: only the panel's switch sends it. Off says why, for the bridge's run log. */
@@ -194,6 +205,7 @@ const EVENT_FIELDS: Record<EventType, Record<string, FieldKind>> = {
   paused: { task: "string", reason: "string", resumable: "boolean" },
   resumed: { task: "string" },
   keys: { task: "string", active: "boolean" },
+  pointer: { task: "string", active: "boolean" },
   hands: { task: "string", state: "string", agreement: "string" },
   undone: { task: "string", summary: "string" },
   done: { task: "string", summary: "string", steps: "number" },
@@ -208,6 +220,7 @@ const EVENT_FIELDS: Record<EventType, Record<string, FieldKind>> = {
   voice_cut: {},
   voice_ready: {},
   voice_listening: {},
+  voice_activity: { state: "string", text: "string", resumes: "boolean" },
   voice_steer: { task: "string", text: "string" },
   voice_answer: { task: "string", id: "string", allow: "boolean" },
   voice_queue: { text: "string", count: "number" },
@@ -262,10 +275,15 @@ export function isTarget(value: unknown): value is string {
   return typeof value === "string" && chars(value) <= TARGET_MAX_CHARS;
 }
 
-/** Only a voice request that is a sentence still being said has it; anything but `true` is left out. */
-function keepEarly(event: Record<string, unknown>, json: Record<string, unknown>): void {
-  if (event["type"] === "voice_request" && json["early"] === true) event["early"] = true;
+/** The one event type each optional mark belongs to; anything but `true` is left out. */
+const MARKS = { early: "voice_request", withdrawn: "stopped" } as const;
+
+function keepMarks(event: Record<string, unknown>, json: Record<string, unknown>): void {
+  for (const [mark, type] of Object.entries(MARKS)) if (event["type"] === type && json[mark] === true) event[mark] = true;
 }
+
+/** Events whose `state` must be a word this overlay knows. */
+const KNOWN_STATES: Partial<Record<string, readonly unknown[]>> = { steer: STEER_STATES, voice_activity: VOICE_STATES };
 
 /** Reads one line from the bridge. Anything that is not a well-formed event is `null`. */
 export function parseEvent(line: string): AgentEvent | null {
@@ -295,8 +313,9 @@ export function parseEvent(line: string): AgentEvent | null {
     if (isScreenText(json["screen_text"])) event["screen_text"] = [...json["screen_text"]];
     if (isTarget(json["target"])) event["target"] = json["target"];
   }
-  keepEarly(event, json);
-  if (event["type"] === "steer" && !STEER_STATES.includes(event["state"] as SteerState)) return null;
+  keepMarks(event, json);
+  const known = KNOWN_STATES[event["type"] as string];
+  if (known && !known.includes(event["state"])) return null;
   if (event["type"] === "live_voice" && VOICE_PROVIDERS.includes(json["voice_provider"] as VoiceProvider)) {
     event["voice_provider"] = json["voice_provider"];
   }

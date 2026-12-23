@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { defaultBindings, type Platform } from "../src/core/shortcuts";
 import { PROVIDER_LIST } from "../src/core/providers";
-import type { AppNotes, BrainId, BrainStatus, HistoryItem, LocalModelStatus, Settings, SettingsApi, UpdateStatus } from "../src/settings/api";
+import type { AppNotes, BrainId, BrainStatus, HistoryItem, KeyStatus, LocalModelStatus, Settings, SettingsApi, UpdateStatus } from "../src/settings/api";
 import { createSettingsView, type SettingsView } from "../src/settings/settingsView";
+
+new Date(0).toLocaleString(); // The first call loads the locale's data: on a slow Windows runner that is longer than a test may take.
 
 const DEFAULTS: Settings = {
   model: { provider: "openrouter", model: "anthropic/claude-haiku-5.5" },
@@ -25,7 +27,7 @@ const DEFAULTS: Settings = {
   mcpEnabled: false,
   shortcuts: {},
   showShortcutHints: true,
-  checkUpdates: true,
+  checkUpdates: true, setupSeen: true,
 };
 
 class FakeApi implements SettingsApi {
@@ -62,7 +64,8 @@ class FakeApi implements SettingsApi {
   }
   async keyStatus(provider: string) {
     const variable = PROVIDER_LIST.find((listed) => listed.id === provider)?.keyVariable ?? null;
-    return { variable, found: variable === null || this.keyFound, addressFound: false };
+    const source: KeyStatus["source"] = variable !== null && this.keyFound ? "keychain" : null;
+    return { variable, found: variable === null || this.keyFound, source, addressFound: false };
   }
   brains: Record<BrainId, BrainStatus> | Error = {
     "qwen-omni": { available: true, missing: [], capUsd: 3 },

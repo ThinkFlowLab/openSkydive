@@ -212,6 +212,21 @@ async def test_an_early_start_names_the_app_in_front_when_the_task_may_see_it(fr
     await session._halt()
 
 
+@pytest.mark.parametrize(("front", "expected"), [
+    (None, (None, "Gmail - Google Chrome")), (Front("Mail"), ("Mail", None))])
+async def test_an_early_start_gives_the_front_windows_title_only_where_its_app_cannot_be_named(front, expected):
+    class Titled(Looking):
+        def look_first(self, app, title=None):
+            self.looked.append((app, title))
+
+    agent = Titled()
+    session = App(agent=agent).session
+    session._foreground, session._front_title = front, lambda: "Gmail - Google Chrome"
+    await session._start(Command("start", {"task": "t1", "text": "In the mail", "mode": "act", "early": True}))
+    assert agent.looked == [expected]
+    await session._halt()
+
+
 async def test_a_typed_start_looks_at_nothing():
     agent = Looking()
     app = App(agent=agent)

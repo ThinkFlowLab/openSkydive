@@ -68,6 +68,8 @@ PING_MAX_TOKENS = 16
 class PingError(RuntimeError):
     """The model's endpoint answered with an error."""
 
+    body: object = None  # the answer's JSON, where failure.reason_for looks for the provider's explanation
+
 
 @dataclass(frozen=True)
 class Ping:
@@ -243,7 +245,17 @@ def send_request(request: Request, timeout: float) -> bytes:
             body: bytes = response.read()
             return body
     except HTTPError as error:
-        raise PingError(f"HTTP {error.code}: {error.read().decode(errors='replace')[:500]}") from error
+        text = error.read().decode(errors="replace")
+        refused = PingError(f"HTTP {error.code}: {text[:500]}")
+        refused.body = _json(text)
+        raise refused from error
+
+
+def _json(text: str) -> object:
+    try:
+        return json.loads(text)
+    except (ValueError, RecursionError):  # RecursionError: brackets nested too deep
+        return None
 
 
 def report(result: Probe, redactor: Redactor) -> None:

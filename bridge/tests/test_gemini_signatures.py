@@ -24,6 +24,7 @@ from openjiuwen.core.foundation.llm import (AssistantMessage, AssistantMessageCh
                                            ToolMessage, UserMessage)
 
 from openskydive_bridge import gemini_client  # noqa: E402
+from openskydive_bridge.failure import reason_for  # noqa: E402
 from openskydive_bridge.model_config import CLIENT_PROVIDER, ModelSettings, from_env  # noqa: E402
 from openskydive_bridge.real_agent import RealAgent  # noqa: E402
 
@@ -36,6 +37,7 @@ SIGNATURE = "ErYBCrMBAVjVB3vYhoZmMSFHeqtUsmWa1B9eR8jONhC74x"
 CALL_ID = "call_565537142290554734"
 MISSING = ("Function call is missing a thought_signature in functionCall parts. This is required for tools to work "
            "correctly, and missing thought_signature may lead to degraded model performance.")
+RETIRED = "This model is no longer available to new users. Please use models/gemini-3.5-flash-lite."
 # A JSON object as the fake endpoint reads and writes it.
 JsonObject = dict[str, object]
 
@@ -88,6 +90,13 @@ class FakeGemini:
                  "choices": [{"index": 0, "delta": message, "finish_reason": finish}]}
         return httpx2.Response(200, content=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n".encode(),
                               headers={"content-type": "text/event-stream"})
+
+
+class RetiredGemini(FakeGemini):
+    """Answers as Google did on 2026-12-23 for gemini-2.5-flash-lite and a new key: 404, the error inside a list."""
+
+    def handle(self, request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(404, json=[{"error": {"code": 404, "message": RETIRED, "status": "NOT_FOUND"}}])
 
 
 def _google(env_model: str, key: str) -> dict[str, str]:
@@ -146,6 +155,14 @@ async def test_a_call_google_sent_unsigned_goes_back_unsigned(stream: bool) -> N
     answer = await _after_tool_calls(_model(from_env(_google("gemini-2.5-flash", "k")), fake), stream, calls=1)
     assert answer.content == "Notepad is open."
     assert ["extra_content" in call for call in fake.sent[1]["messages"][1]["tool_calls"]] == [False]
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["invoke", "stream"])
+async def test_a_model_google_retired_fails_with_googles_explanation(stream: bool) -> None:
+    fake = RetiredGemini(signs=False, calls=0, checks=False)
+    with pytest.raises(FrameworkError) as failed:
+        await _reply(_model(from_env(_google("gemini-2.5-flash-lite", "k")), fake), [UserMessage(content=ASK)], stream)
+    assert RETIRED in reason_for(failed.value)
 
 
 @pytest.mark.xfail(strict=True, raises=FrameworkError,

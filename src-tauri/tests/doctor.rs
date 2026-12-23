@@ -281,7 +281,8 @@ fn a_missing_key_names_its_variable_and_both_ways_to_add_it() {
     let (text, healthy) = report(&lines(&facts), false);
     assert!(!healthy);
     assert!(text.contains("missing  Model key: OPENROUTER_API_KEY not found"), "{text}");
-    assert!(text.contains("1. Paste a key in the menu bar's Permissions and key…"), "{text}");
+    let place = if cfg!(target_os = "macos") { "menu bar's Permissions and key…" } else { "tray menu's Setup and keys…" };
+    assert!(text.contains(&format!("1. Paste a key in the {place}")), "{text}");
     assert!(text.contains("set the OPENROUTER_API_KEY environment variable"), "{text}");
 }
 

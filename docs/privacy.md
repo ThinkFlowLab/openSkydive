@@ -32,8 +32,8 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   the companies to try first (PrimeIntellect, Inworld, DeepInfra). `OPENSKYDIVE_HOSTS` names others, or `default` none.
 - **Early start** (on by default with Cloud voice; `OPENSKYDIVE_EARLY_START=0` turns it off) sends your task model the words
   of a sentence while you still say it, from its first three words on, when no task runs. This includes words meant for
-  somebody else in the room: whether they were a request is decided only at the end of the sentence. On macOS the bridge
-  also reads the window in front at once and names that app to the model. The window's text goes to the model only after
+  somebody else in the room: whether they were a request is decided only at the end of the sentence. On macOS, and on
+  Windows with a realtime task model, the bridge also reads the window in front at once and names that app to the model. The window's text goes to the model only after
   the sentence proved to be a request. The model can ask to read an app before then, as in any task. When the
   sentence is over while the model still answers, it is asked again at once with the whole sentence. After a click that
   changed nothing, a "done" is asked about once more. With OpenRouter, an answer that takes over three seconds is asked for
@@ -59,7 +59,7 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   or Gemini when you turn Cloud voice on. On Automatic nothing is sent. A task another agent starts through MCP goes
   without it. The choice is kept in `settings.json`.
 - **Streaming: one Gemini Live session for the voice and the actions** (experimental) is off by default. Only
-  **Settings → Models → How tasks run → Streaming** turns it on in the app, never another agent, a shortcut or something
+  **Settings → Models → How tasks run → Streaming**, or **Streaming** on the voice page of setup on Windows, turns it on in the app, never another agent, a shortcut or something
   said. It cannot be picked without a Gemini API key or on Linux, and it is never used in Private mode or Demo. While it is picked,
   the app hands `GEMINI_API_KEY` from your environment, login shell or keychain to the bridge it starts, for typed tasks
   too and whichever voice you use. A key you paste there is kept in the system keychain. A bridge run on its own (QA) is
@@ -82,6 +82,9 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   keychain is Keychain on macOS, Credential Manager on Windows and Secret Service on Linux, and the entries are
   under `dev.thinkflowlab.openskydive`. openSkydive can replace a saved key but never deletes one: remove it in the
   keychain itself.
+- **Setup on Windows and Linux** looks for every listed provider's key and shows the variable's name and where the key was
+  found, never the key. **Check again** reads those variables again, and the ones Qwen and a custom server need: from your
+  user and system environment variables in the Windows registry, or from your login shell on Linux. Nothing is sent.
 - **A Cloud voice key** goes to its provider only while Cloud voice is on (with Streaming, the Gemini key also goes to Google for each task). The app looks a provider's variables up in your
   environment, login shell or keychain when **Voice** or the setup window's voice page shows that provider, and when it
   starts the bridge with that voice saved. It hands them to the bridge after you click **Use this key**, **Save key** or,
@@ -122,7 +125,7 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
 
 | File | What it has |
 | --- | --- |
-| `settings.json` | Your choices in Settings, the custom server's address and the name of the app Private mode shares. No keys. |
+| `settings.json` | Your choices in Settings, the custom server's address and the name of the app Private mode shares, and whether setup was shown. No keys. |
 | `bar-spot.json` | Where you dragged the bar to. |
 | `mascot-spot.json` | Where you dragged the mascot to. |
 | `app-notes.json` | The notes you wrote for each app. |

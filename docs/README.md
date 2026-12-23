@@ -6,7 +6,7 @@ New here? Start with the [quick start](../README.md#quick-start).
 
 ## Use it
 
-- [Install, update and run from source](install.md): Smart App Control, updates, building from a checkout
+- [Install, update and run from source](install.md): a blocked first launch on macOS or Windows, updates, building from a checkout
 - [Use openSkydive](using.md): modes, pausing, notes for one app, shortcuts, appearance
 - [Models](models.md): providers and keys, a custom server, running the agent on Ollama
 - [Cloud voice](live-voice.md): talk to the agent while it works (experimental)

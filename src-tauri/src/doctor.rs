@@ -13,7 +13,7 @@ use crate::keys::{self, key_variable, KeySource, SystemVault};
 use crate::login_env;
 use crate::mcp_mode::after_flag;
 use crate::model_ref::ModelRef;
-use crate::permissions::{self, tcc_services, Permission, Permissions, HELPER_BUNDLE};
+use crate::permissions::{self, tcc_services, Permission, Permissions, HELPER_BUNDLE, SETUP_ITEM};
 use crate::providers::required_variable;
 
 const FLAG: &str = "--doctor";
@@ -249,7 +249,8 @@ fn key_line(provider: &str, key: Option<(&str, Option<KeySource>)>) -> Line {
             Status::Missing,
             format!("Model key: {variable} not found in the keychain or the environment"),
             Some(format!(
-                "Paste a key in the menu bar's Permissions and key…, or set the {variable} environment variable."
+                "Paste a key in the {} {SETUP_ITEM}, or set the {variable} environment variable.",
+                if cfg!(target_os = "macos") { "menu bar's" } else { "tray menu's" }
             )),
         ),
     }

@@ -11,7 +11,7 @@ import {
   type Preferences,
   type Chosen,
 } from "../core/overlayState";
-import { OVERLAY_UI, agentMode, isVoiceEar, type AgentCommand, type OverlayMode, type VoiceOffWhy } from "../core/protocol";
+import { OVERLAY_UI, agentMode, isVoiceEar, type AgentCommand, type VoiceOffWhy } from "../core/protocol";
 import type { AgentTransport } from "../transport/transport";
 import type { Intent, Pane, PanelIntent } from "../core/intent";
 import { routeShortcut } from "../core/shortcutRouter";
@@ -36,13 +36,18 @@ export interface ControllerDeps {
   preferences?: Preferences;
 }
 
+/** What a follow-up tells the agent about the task before it: the last turn kept. */
+function recap(state: OverlayState): { previous_request: string; previous_summary: string } {
+  const turn = state.turns.at(-1);
+  if (turn === undefined) throw new Error("A follow-up needs an earlier turn");
+  return { previous_request: turn.request, previous_summary: turn.summary };
+}
+
 const soundField = (state: OverlayState): { voice_sound?: false } => (state.voiceSound ? {} : { voice_sound: false });
 
 /** Joins the three parts: intents and agent events go into the reducer; the result is drawn. */
 export class Controller {
   private state: OverlayState;
-  /** The mode the agent was last given; a follow-up in another mode must say so first. */
-  private agentMode: OverlayMode | null = null;
   private closingVoice = false;
   /** When the task shown last ended, while the bar still shows it fresh. */
   private endedAt: number | null = null;
@@ -189,10 +194,10 @@ export class Controller {
    * the waiting request of another agent this starts; the start names it, or the core hears it was not taken up.
    * Only the person's own words change a running task's course; another agent's request never does.
    */
-  private submit(text: string, driven: boolean, remote?: string, more: { early?: true } = {}): void {
+  private submit(text: string, driven: boolean, remote?: string, more: { early?: true } = {}, fromAgent = driven || remote !== undefined): void {
     if (!driven && remote === undefined && takesSteering(this.state)) return this.steer(text);
     const before = this.state;
-    this.apply({ type: "ui/submit", task: this.deps.newTaskId(), text, at: this.deps.clock() });
+    this.apply({ type: "ui/submit", task: this.deps.newTaskId(), text, at: this.deps.clock(), fromAgent });
     const { task, request, followUp, mode } = this.state;
     const taken = remote !== undefined && this.state !== before && task !== null && !followUp;
     if (remote !== undefined && !taken) this.deps.declineRemote?.(remote);
@@ -200,7 +205,8 @@ export class Controller {
     // A request taken without a task is one Private mode held back until an app is picked.
     if (task === null) return this.deps.openPane("privacy");
     // Background goes as Act that leaves the app where it is (`agentMode`): the bridge's gate and pauses are Act's.
-    if (followUp && mode !== this.agentMode) this.deps.transport.send({ type: "set_mode", ...agentMode(mode) });
+    // Said before every follow-up, which has no mode of its own: a bridge restarted since would run it in Act.
+    if (followUp) this.deps.transport.send({ type: "set_mode", ...agentMode(mode) });
     const asked = taken ? { remote } : {};
     this.deps.transport.send(
       driven
@@ -210,14 +216,12 @@ export class Controller {
               type: "follow_up",
               task,
               text: request,
-              previous_request: adoptedRequest(before),
-              previous_summary: before.message,
+              ...recap(this.state),
               ui: [...OVERLAY_UI],
               ...more,
             }
           : { type: "start", task, text: request, ...agentMode(mode), ui: [...OVERLAY_UI], ...asked, ...more },
     );
-    this.agentMode = mode;
   }
 
   /** Words typed while the task works: the agent takes them as its new instruction, in the same run. */
@@ -304,10 +308,11 @@ export class Controller {
 
   /** Runs the task again as it was last asked: with the changes the agent read while it ran. */
   private retry(): void {
+    const { fromAgent } = this.state; // pressing Retry does not make another agent's words the person's
     const request = adoptedRequest(this.state);
     this.apply({ type: "ui/dismiss" });
     this.apply({ type: "ui/open" });
-    this.submit(request, false);
+    this.submit(request, false, undefined, {}, fromAgent);
   }
 
   private setPreferences(chosen: Chosen): void {

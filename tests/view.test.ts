@@ -1,15 +1,19 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { HANDS_BUSY, initialState, reduce, type OverlayInput, type OverlayState } from "../src/core/overlayState";
 import { defaultBindings, keyLabels, NO_KEY_LABELS, type KeyLabels } from "../src/core/shortcuts";
 import { routeKey, routeShortcut } from "../src/core/shortcutRouter";
 import type { HistoryItem } from "../src/settings/api";
-import { createView, LOOK_AGAIN_MS, PAGE_SEEING, SEEN_AFTER_MS, type Intent, type Seeing } from "../src/ui/view";
+import { createView, LOOK_AGAIN_MS, PAGE_SEEING, SEEN_AFTER_MS, SPEAKING_HOLD, VOICE_PAUSE, type Intent, type Seeing } from "../src/ui/view";
 
 let root: HTMLElement;
 let intents: Intent[];
 let show: (state: OverlayState) => void;
 
 const MIC_OFF = "Type what to do (mic is off, click the mic to turn it on)";
+new Date(0).toLocaleString(); // The first call loads the locale's data: on a slow Windows runner that is longer than a test may take.
+
 const state = (inputs: OverlayInput[]): OverlayState => inputs.reduce(reduce, initialState());
 const started: OverlayInput[] = [
   { type: "ui/open" },
@@ -710,7 +714,39 @@ describe("who is listening", () => {
   it("shows no live mic while a task runs", () => {
     show(state([...started, { type: "ui/open" }]));
     const mic = button("Microphone");
-    expect([pressed(), mic.disabled, mic.title, note().hidden]).toEqual(["false", true, "Dictation waits until the task ends", true]);
+    expect([pressed(), mic.disabled, mic.title, note().hidden]).toEqual(["false", true, "Dictation waits until the task ends", false]);
+    expect(note().textContent).toBe("Not listening while the task runs.");
+  });
+
+  it("says nothing of listening during a task when dictation could not have listened", () => {
+    const running: OverlayInput[] = [...started, { type: "ui/open" }];
+    show(state([{ type: "ui/toggleMic" }, ...running]));
+    expect(note().hidden).toBe(true);
+    const cloud = state(running);
+    show({ ...cloud, liveVoice: { ...cloud.liveVoice, on: true } });
+    expect(note().hidden).toBe(true);
+    show = createView(root, () => {}, () => NO_KEY_LABELS, { available: false }, noHistory);
+    show(state(running));
+    expect(note().hidden).toBe(true);
+  });
+
+  it("says it does not listen while a task runs, whatever stopped it before", () => {
+    show = createView(root, () => {}, () => NO_KEY_LABELS, { available: true, stopped: "No microphone was found." }, noHistory);
+    show(state([...started, { type: "ui/open" }]));
+    expect(note().textContent).toBe("Not listening while the task runs.");
+  });
+
+  it("says in the panel what voice lost, also after it withdrew the task it had begun", () => {
+    const lost = "Didn't catch that request: say it again";
+    const running = state(started);
+    const listening = { ...running, liveVoice: { ...running.liveVoice, on: true, listening: true } };
+    const after = [{ type: "stopped", task: "t1", withdrawn: true }, { type: "voice_alert", text: lost }] as OverlayInput[];
+    const alerted = after.reduce(reduce, listening);
+    show(alerted);
+    const line = () => root.querySelector('[data-part="cloud-status"]')?.textContent ?? "";
+    expect(line().startsWith(`${lost}. Cloud voice on:`)).toBe(true);
+    show(reduce(alerted, { type: "ui/voiceAlertExpired", text: lost }));
+    expect(line().startsWith("Cloud voice on:")).toBe(true);
   });
 
   it("leaves the line to Cloud voice while that has the microphone", () => {
@@ -2315,12 +2351,33 @@ describe("how a task ended", () => {
     expect(intents).toEqual([{ type: "retry" }]);
   });
 
-  it("says Stopped in a neutral pill with only Dismiss", () => {
+  it("offers a follow-up by name after a failure", () => {
+    show(state([...started, failed]));
+    button("Follow up").click();
+    expect(intents).toEqual([{ type: "open" }]);
+  });
+
+  it("offers no follow-up where Private mode held the request back: no task ran", () => {
+    show({ ...state([...started, failed]), task: null });
+    expect([...pill().querySelectorAll("button")].map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["Retry", "Expand", "Dismiss"]);
+  });
+
+  it("offers no follow-up to another agent's stopped task, whose words are not kept", () => {
+    show(state([{ type: "ui/open" }, { type: "ui/submit", task: "t1", text: "Export the ledger", at: 0, fromAgent: true }, { type: "ui/stop" }]));
+    expect([...pill().querySelectorAll("button")].map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["Dismiss"]);
+  });
+
+  it("asks for a follow-up in the prompt opened after a stop", () => {
+    show(state([...started, { type: "ui/stop" }, { type: "ui/open" }]));
+    expect(root.querySelector("textarea")?.placeholder).toMatch(/follow.up/i);
+  });
+
+  it("says Stopped in a neutral pill with Follow up and Dismiss", () => {
     show(state([...started, { type: "ui/stop" }]));
     expect(pill().dataset).toMatchObject({ outcome: "stopped", fresh: "true" });
     expect(text("[data-part=title]")).toBe("Stopped");
     expect(root.querySelector(".dot")?.getAttribute("data-tone")).toBe("grey");
-    expect([...pill().querySelectorAll("button")].map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["Dismiss"]);
+    expect([...pill().querySelectorAll("button")].map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["Follow up", "Dismiss"]);
   });
 
   it("marks the panel's result the same way when the panel is open", () => {
@@ -2331,6 +2388,111 @@ describe("how a task ended", () => {
   it("leaves a running task unmarked", () => {
     show(state([...started, { type: "step", task: "t1", n: 1, title: "Reading the window", dry: false }]));
     expect(pill().hasAttribute("data-outcome")).toBe(false);
+  });
+});
+
+describe("what cloud voice does now", () => {
+  const voice: OverlayInput[] = [
+    { type: "live_voice", voice_provider: "qwen", on: true, connected: true, spent_usd: 0, reason: "" }, { type: "voice_listening" }];
+  const activity = (state: "listening" | "hearing" | "thinking" | "speaking", text = "", resumes = false): OverlayInput =>
+    ({ type: "voice_activity", state, text, resumes });
+  const open: OverlayInput[] = [{ type: "ui/open" }, ...voice];
+  const working: OverlayInput[] = [...started, ...voice, { type: "step", task: "t1", n: 1, title: "Typing", dry: false }, { type: "ui/close" }];
+  const part = (name: string): HTMLElement => root.querySelector(`[data-part=${name}]`) as HTMLElement;
+  const badge = (): string => text("[data-part=cloud-badge]");
+  const title = (): string => text("[data-part=pill] [data-part=title]");
+  const paused = (reason: string): OverlayInput => ({ type: "paused", task: "t1", reason, resumable: true });
+
+  it.each([["listening", "Listening"], ["hearing", "Hearing you"], ["thinking", "Heard you"], ["speaking", "Speaking"]] as const)(
+    "names %s on the badge: short on the pill, where the step needs the room", (now, words) => {
+      show(state([...open, activity(now)]));
+      expect(badge()).toBe(`Cloud voice: ${words.toLowerCase()}`);
+      show(state([...working, activity(now)]));
+      expect([badge(), title()]).toEqual([words, "Typing"]);
+      expect(part("cloud-badge").title).toBe("Cloud voice on");
+    });
+
+  it("shows the words in the empty box as they are heard", () => {
+    show(state([...open, activity("hearing", "open the calc")]));
+    expect(root.querySelector("textarea")?.placeholder).toBe("open the calc");
+    show(state([...open, activity("hearing", "open the calc"), activity("thinking")]));
+    expect(root.querySelector("textarea")?.placeholder).toBe("Speak or type. Speak over a reply to interrupt.");
+  });
+
+  it("shows the words over a held task, and keeps Resume and Stop", () => {
+    show(state([...working, paused("Holding…"), activity("hearing", "no, the other one")]));
+    expect(title()).toBe("“no, the other one”");
+    show(state([...working, paused("Holding…"), activity("hearing", "no, use the second row of the table instead please")]));
+    expect(title()).toBe("“…row of the table instead please”");
+    expect(button("Resume")).toBeDefined();
+    expect(button("Stop")).toBeDefined();
+  });
+
+  it("shows a sentence that just fits whole, and the hold itself before any word is heard", () => {
+    const fits = "x".repeat(32);
+    show(state([...working, paused("Holding…"), activity("hearing", fits)]));
+    expect(title()).toBe(`“${fits}”`);
+    show(state([...working, paused("Holding…"), activity("hearing")]));
+    expect(title()).toBe("Holding…");
+  });
+
+  it("keeps the words in sight when they start the task before the sentence ends", () => {
+    for (const steps of [[], [{ type: "step", task: "t1", n: 1, title: "Opening it", dry: false } as OverlayInput]]) {
+      const early: OverlayInput[] = [...started, ...voice, ...steps, { type: "ui/close" }];
+      show(state([...early, activity("hearing", "open the calculator and")]));
+      expect(title()).toBe("“open the calculator and”");
+      expect(root.querySelector("[data-part=pill]")?.getAttribute("aria-live")).toBe("off");
+      show(state([...early, activity("thinking")]));
+      expect(title()).toBe(steps.length === 0 ? "Thinking" : "Opening it");
+      expect(root.querySelector("[data-part=pill]")?.hasAttribute("aria-live")).toBe(false);
+    }
+  });
+
+  it("says a step is under way when it has no title, and keeps an empty one empty", () => {
+    const now = state(working);
+    show({ ...now, step: null });
+    expect(title()).toBe("Working");
+    show(state([...working, { type: "step", task: "t1", n: 2, title: "", dry: false }]));
+    expect(title()).toBe("");
+  });
+
+  it("promises nothing about a pause until the sentence is decided", () => {
+    show(state([...working, paused("Paused by voice"), activity("thinking")]));
+    expect(title()).toBe("Paused by voice");
+  });
+
+  it("knows the reasons the bridge gives for its own holds", () => {
+    const fixtures = readFileSync(resolve(__dirname, "../protocol/fixtures.jsonl"), "utf8");
+    for (const reason of [SPEAKING_HOLD, VOICE_PAUSE]) expect(fixtures).toContain(`"reason":"${reason}"`);
+  });
+
+  it("says how to go on from a pause by voice, and only what works", () => {
+    show(state([...working, paused("Paused by voice"), activity("listening", "", true)]));
+    expect(title()).toBe("Paused. Say “continue” or press Resume");
+    show(state([...working, paused("Paused by voice"), activity("listening", "", false)]));
+    expect(title()).toBe("Paused. Repeat your change, or Resume");
+    show(state([...started, ...voice, { type: "ui/open" }, paused("Paused by voice"), activity("listening", "", true)]));
+    expect(text(".question")).toBe("Paused. Say “continue” or press Resume");
+  });
+
+  it("leaves another pause its own reason, also while the person speaks", () => {
+    show(state([...working, paused("Paused: you moved the mouse"), activity("hearing", "go on")]));
+    expect(title()).toBe("Paused: you moved the mouse");
+  });
+
+  it("drops the last state when voice goes off", () => {
+    const off: OverlayInput = { type: "live_voice", on: false, connected: false, spent_usd: 0, reason: "" };
+    const after = state([...open, activity("speaking"), off, activity("listening"), ...voice]);
+    show(after);
+    expect(badge()).toBe("Cloud voice on");
+  });
+
+  it("says voice went off with a stopped task", () => {
+    show(state([...working, { type: "stopped", task: "t1" }]));
+    expect(title()).toBe("Stopped. Cloud voice is off");
+    expect(part("cloud-badge").hidden).toBe(true);
+    show(state([...started, { type: "stopped", task: "t1" }]));
+    expect(title()).toBe("Stopped");
   });
 });
 

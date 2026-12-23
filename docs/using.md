@@ -64,16 +64,18 @@ off by default and leaves your confirmation settings unchanged.
 
 | Action | macOS | Windows and Linux | Works |
 | --- | --- | --- | --- |
-| Open the panel / back to the pill | ⌥Space | Ctrl+Shift+Space | anywhere |
+| Open the panel / back to the pill | ⌥Space | Alt+Space (Linux: Ctrl+Shift+Space) | anywhere |
 | Stop | Esc Esc | Esc Esc | anywhere, while a task runs |
 | Pause / resume | ⌘P | Ctrl+P | in the panel |
 | Microphone | ⌘D | Ctrl+D | in the panel |
 | Act / Background / Dry run / Guide | ⌘1 / ⌘2 / ⌘3 / ⌘4 | Ctrl+1 / 2 / 3 / 4 | in the panel |
 | Allow / skip a confirmation | ⌘↩ / ⌘⌫ | Ctrl+Enter / Ctrl+Backspace | in the panel |
 | Run again | ⌘R | Ctrl+R | in the panel |
-| History / Settings | ⌘Y / ⌘, | Ctrl+H / Ctrl+, | in the panel |
+| History / Settings | ⌘Y / ⌘, | Ctrl+Y (Linux: Ctrl+H) / Ctrl+, | in the panel |
 
-Each button in the overlay shows its shortcut. The pill shows only ⌥Space and Esc Esc, because the other keys
+On Windows, Ctrl+Shift+Space opens the panel too, until you set your own key. Use it if another app has taken Alt+Space.
+
+Each button in the overlay shows its shortcut. The pill shows only the open key and Esc Esc, because the other keys
 work only while the panel has the keyboard.
 
 Change any of them in Settings → Shortcuts: click a shortcut and press the new keys. Esc Esc is fixed. Settings →
@@ -88,7 +90,9 @@ Settings → Appearance has three choices, each independent of the others:
   **Hide until next start** to send it away until you open openSkydive again, or until you turn **Show mascot** off
   and on. While the agent clicks and types, clicks pass through it.
 - **Bar position**: **Top of screen** (default) or **Under the menu bar icon** (**By the tray icon** on Windows). On
-  Linux the bar opens at the top either way.
+  Linux the bar opens at the top either way. When a step uses the shared mouse, its clicks pass through the bar for
+  up to 3 seconds; the bar's own buttons cannot be clicked meanwhile. **Esc Esc** still stops the task, unless that step
+  presses keys itself.
 - **While a task runs**: what the bar shows, from the next task you send:
   - **Current step** (default), the pill: one steady line. It never changes width or jumps.
   - **All steps**, the panel: every step with a tick, the full answer, earlier turns, and a box to follow up. When the

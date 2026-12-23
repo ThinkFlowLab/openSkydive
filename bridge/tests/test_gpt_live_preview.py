@@ -62,7 +62,7 @@ def setup(*, video=False, cap=5, picture=None):
         pytest.fail("No tasks, spotter, history, automatic resume or tool calls in a preview")
 
     hands = VoiceHands(running=lambda: True, status=forbidden, pause=lambda: pauses.append(1),
-                       resume=forbidden, stop=forbidden, steer=forbidden, soft_hold=forbidden,
+                       resume=forbidden, stop=forbidden, withdraw=forbidden, steer=forbidden, soft_hold=forbidden,
                        release_soft_hold=lambda: False, screen_enabled=lambda: video,
                        may_show=lambda: video, picture=picture)
     voice = LiveVoice(forbidden, hands, events.append, spotter=forbidden,

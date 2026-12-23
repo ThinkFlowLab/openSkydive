@@ -4,6 +4,9 @@
 //! Everything that ends the agreement, or could leave the bar unclickable behind a button the person must press,
 //! puts the bar back first.
 //!
+//! A single step that clicks with the shared mouse asks for the same with `pointer`, for that step alone: only the
+//! bar's clicks change, Esc and the pill stay. A pause, a question or the end of the task takes the bar back at once.
+//!
 //! The window and shortcut operations go through `Host`, so the rules here are tested without a window.
 
 use std::sync::Arc;
@@ -18,6 +21,9 @@ use crate::key_hold;
 pub const GRACE_MS: u64 = 5_000;
 /// The longest the bar stays click-through, however long the agreement says it lasts.
 pub const CAP_MS: u64 = 300_000;
+/// The longest one step keeps the bar click-through: Stop on the bar cannot be clicked meanwhile.
+// ponytail: a click later than this in one step can land on the bar; ask per click if long steps need it.
+pub const STEP_MS: u64 = 3_000;
 
 /// The window and shortcut operations the state machine needs.
 pub trait Host {
@@ -29,6 +35,8 @@ pub trait Host {
     fn show(&mut self, line: &str) -> Result<(), String>;
     /// Makes the bar let mouse events through (`true`) or take them again (`false`).
     fn click_through(&mut self, on: bool) -> Result<(), String>;
+    /// The same for one step's clicks, with nothing but the bar changed.
+    fn step_through(&mut self, on: bool) -> Result<(), String>;
     /// Sends a command line to the bridge.
     fn send(&mut self, line: &str);
     fn log(&mut self, message: &str);
@@ -46,10 +54,10 @@ pub fn exit_hook(on_main: OnMain) -> ExitHook {
     Arc::new(move || on_main(Box::new(|hands, host| hands.bridge_gone(host))))
 }
 
-/// False for a command line the overlay's web page must not send to the bridge: only the core answers `busy`.
+/// False for a command line the overlay's web page must not send to the bridge: only the core answers for the bar.
 pub fn webview_may_send(line: &str) -> bool {
     let Ok(value) = serde_json::from_str::<Value>(line) else { return true };
-    field(&value, "type") != Some("hands_ready")
+    !matches!(field(&value, "type"), Some("hands_ready" | "pointer_ready"))
 }
 
 /// The agent, set up to put the bar back each time its bridge exits or closes its output.
@@ -124,6 +132,8 @@ pub struct Hands {
     /// The task and id of a question on screen that has not been answered.
     confirm: Option<(String, String)>,
     busy: Option<Busy>,
+    /// Until when a step's own clicks pass the bar, on the host's clock.
+    step_until: Option<u64>,
 }
 
 fn field<'a>(value: &'a Value, name: &str) -> Option<&'a str> {
@@ -133,6 +143,11 @@ fn field<'a>(value: &'a Value, name: &str) -> Option<&'a str> {
 /// The command that answers a `busy`.
 pub fn ready_command(task: &str, agreement: &str, ok: bool) -> String {
     json!({ "dir": "command", "type": "hands_ready", "task": task, "agreement": agreement, "ok": ok }).to_string()
+}
+
+/// The command that tells the bridge a step's clicks pass the bar.
+pub fn pointer_ready_command(task: &str) -> String {
+    json!({ "dir": "command", "type": "pointer_ready", "task": task }).to_string()
 }
 
 fn hands_line(task: &str, state: &str, agreement: &str) -> Value {
@@ -149,7 +164,7 @@ const NEW_WORK: [&str; 4] = ["start", "follow_up", "drive", "stop"];
 pub fn concerns(line: &str) -> bool {
     let Ok(value) = serde_json::from_str::<Value>(line) else { return false };
     field(&value, "dir") == Some("event")
-        && field(&value, "type").is_some_and(|kind| kind == "hands" || kind == "steer" || RESTORE_ON.contains(&kind))
+        && field(&value, "type").is_some_and(|kind| ["hands", "pointer", "steer"].contains(&kind) || RESTORE_ON.contains(&kind))
 }
 
 impl Hands {
@@ -175,8 +190,9 @@ impl Hands {
         if kind == "follow_up" && (steers || same_task) {
             // A new instruction for the task that runs: the agreement is over, but it is the same task. One started
             // by another agent stays so, and a question stays on screen until the bridge says it was withdrawn.
-            // Words typed while the task ran start nothing, also when it has ended meanwhile.
-            self.restore(host);
+            // Words typed while the task ran start nothing, also when it has ended meanwhile. A step under way goes
+            // on, so its clicks still pass the bar.
+            self.end_agreement(host);
             return;
         }
         if NEW_WORK.contains(&kind) {
@@ -237,6 +253,9 @@ impl Hands {
     /// Puts the bar back once the hard cap has passed on the host's clock.
     pub fn tick(&mut self, host: &mut dyn Host) {
         let now = host.clock_ms();
+        if self.step_until.is_some_and(|until| now >= until) {
+            self.end_step(host);
+        }
         if self.busy.as_ref().is_some_and(|busy| now >= busy.deadline_ms) {
             host.log("the area agreement outlived its limit; the bar takes clicks again");
             self.restore(host);
@@ -259,8 +278,12 @@ impl Hands {
             self.hands(&value, task, now_ms, host);
             return Received::Consumed;
         }
-        if RESTORE_ON.contains(&kind) && self.busy.as_ref().is_some_and(|busy| busy.task == task) {
-            self.restore(host);
+        if kind == "pointer" {
+            self.pointer(&value, task, host);
+            return Received::Consumed;
+        }
+        if RESTORE_ON.contains(&kind) {
+            self.take_back_from(task, host);
         }
         if kind == "confirm" {
             if let Some(id) = field(&value, "id") {
@@ -283,6 +306,46 @@ impl Hands {
         Received::Forward
     }
 
+    /// The bar takes clicks again if this task had it aside, for a step or for an agreement.
+    fn take_back_from(&mut self, task: &str, host: &mut dyn Host) {
+        if self.running.as_deref() == Some(task) {
+            self.end_step(host);
+        }
+        if self.busy.as_ref().is_some_and(|busy| busy.task == task) {
+            self.restore(host);
+        }
+    }
+
+    /// A step is about to use the shared mouse (`active`), or is over.
+    fn pointer(&mut self, value: &Value, task: &str, host: &mut dyn Host) {
+        if value.get("active").and_then(Value::as_bool) != Some(true) {
+            self.end_step(host);
+            return;
+        }
+        if self.busy.is_none() && self.confirm.is_none() && self.running.as_deref() == Some(task) {
+            match host.step_through(true) {
+                Ok(()) => {
+                    let until = host.clock_ms().saturating_add(STEP_MS);
+                    self.step_until = Some(until);
+                    host.put_back_at(until);
+                }
+                Err(error) => host.log(&format!("a step's click may land on the bar: {error}")),
+            }
+        } else if self.busy.is_none() {
+            host.log("a step's click may land on the bar: a question is on screen or its task is not the one that runs");
+        }
+        host.send(&pointer_ready_command(task));
+    }
+
+    fn end_step(&mut self, host: &mut dyn Host) {
+        if self.step_until.take().is_none() {
+            return;
+        }
+        if let Err(error) = host.step_through(false) {
+            host.log(&format!("the bar may not take clicks after a step: {error}"));
+        }
+    }
+
     fn hands(&mut self, value: &Value, task: &str, now_ms: u64, host: &mut dyn Host) {
         let Some(agreement) = field(value, "agreement") else { return };
         // Any state other than busy is free: a stale or unknown state never leaves the bar unclickable.
@@ -299,6 +362,7 @@ impl Hands {
             }
             return;
         }
+        self.end_step(host);
         let ok = self.begin(task, agreement, value.get("until_ms").and_then(Value::as_u64), now_ms, host);
         host.send(&ready_command(task, agreement, ok));
     }
@@ -351,6 +415,11 @@ impl Hands {
     /// The bar takes clicks again, Esc goes back to what the task wants, and the overlay hears `free`; when any
     /// of that fails, the overlay's `free` carries a notice to show on the pill.
     fn restore(&mut self, host: &mut dyn Host) {
+        self.end_step(host);
+        self.end_agreement(host);
+    }
+
+    fn end_agreement(&mut self, host: &mut dyn Host) {
         let Some(busy) = self.busy.take() else { return };
         let mut failures = Vec::new();
         if let Err(error) = host.click_through(false) {
@@ -424,6 +493,14 @@ mod tests {
         fn click_through(&mut self, on: bool) -> Result<(), String> {
             self.calls.push(format!("click_through {on}"));
             if (on && self.through_on_fails) || (!on && self.through_off_fails) {
+                return Err("refused".into());
+            }
+            self.through = on;
+            Ok(())
+        }
+        fn step_through(&mut self, on: bool) -> Result<(), String> {
+            self.calls.push(format!("step_through {on}"));
+            if self.through_on_fails {
                 return Err("refused".into());
             }
             self.through = on;
@@ -970,5 +1047,105 @@ mod tests {
     fn the_ready_command_matches_the_protocol() {
         let value: Value = serde_json::from_str(&ready_command("t1", "a1", true)).unwrap();
         assert_eq!(value, ready(true));
+    }
+
+    // A single step that uses the shared mouse.
+
+    fn pointer(task: &str, active: bool) -> String {
+        json!({"dir":"event","type":"pointer","task":task,"active":active}).to_string()
+    }
+
+    /// A task whose step has the bar letting its clicks through; the host's record starts empty.
+    fn pointing() -> (Hands, FakeHost) {
+        let (mut hands, mut host) = running();
+        assert_eq!(hands.received(&pointer("t1", true), NOW, &mut host), Received::Consumed);
+        assert!(host.through);
+        host.calls.clear();
+        host.sent.clear();
+        (hands, host)
+    }
+
+    #[test]
+    fn a_step_with_the_mouse_gets_its_answer_only_once_the_bar_lets_clicks_through() {
+        let (mut hands, mut host) = running();
+        hands.received(&pointer("t1", true), NOW, &mut host);
+        assert_eq!(host.calls, ["step_through true", &format!("put_back_at {}", CLOCK + STEP_MS), "send"]);
+        assert_eq!(host.sent, [json!({"dir":"command","type":"pointer_ready","task":"t1"})]);
+        hands.received(&pointer("t1", false), NOW, &mut host);
+        assert!(!host.through);
+        assert!(!host.esc_held && host.shown.is_empty(), "Esc and the pill stay as they are");
+    }
+
+    #[test]
+    fn whatever_the_person_may_have_to_press_takes_the_bar_back_from_a_step() {
+        for kind in RESTORE_ON {
+            let (mut hands, mut host) = pointing();
+            assert_eq!(hands.received(&event(kind), NOW, &mut host), Received::Forward);
+            assert!(!host.through, "{kind}");
+        }
+        let (mut hands, mut host) = pointing();
+        hands.sent(&stop_command("t1"), &mut host);
+        assert!(!host.through, "stop");
+        let (mut hands, mut host) = pointing();
+        hands.bridge_gone(&mut host);
+        assert!(!host.through, "bridge gone");
+    }
+
+    #[test]
+    fn words_that_go_on_with_the_task_leave_the_bar_to_the_step_under_way() {
+        let (mut hands, mut host) = pointing();
+        let words = r#"{"dir":"command","type":"follow_up","task":"t1","text":"and add 3","steer":true}"#;
+        hands.sent(words, &mut host);
+        assert!(host.through);
+    }
+
+    #[test]
+    fn a_long_step_gives_the_bar_back_after_its_limit_and_an_older_timer_does_not() {
+        let (mut hands, mut host) = pointing();
+        host.clock = CLOCK + 1_000;
+        hands.received(&pointer("t1", true), NOW, &mut host); // the next step, before the first one's timer
+        host.clock = CLOCK + STEP_MS;
+        hands.tick(&mut host);
+        assert!(host.through);
+        host.clock = CLOCK + 1_000 + STEP_MS;
+        hands.tick(&mut host);
+        assert!(!host.through);
+    }
+
+    #[test]
+    fn a_step_never_opens_the_bar_over_a_question_or_for_a_task_that_does_not_run() {
+        let (mut hands, mut host) = running();
+        hands.received(&event("confirm"), NOW, &mut host);
+        hands.received(&pointer("t1", true), NOW, &mut host);
+        assert!(!host.through && host.sent.len() == 1 && host.logs.len() == 1);
+        let (mut hands, mut host) = running();
+        hands.received(&pointer("t2", true), NOW, &mut host);
+        assert!(!host.through);
+    }
+
+    #[test]
+    fn a_step_leaves_an_agreements_bar_alone_and_an_agreement_takes_over_from_a_step() {
+        let (mut hands, mut host) = in_force();
+        hands.received(&pointer("t1", true), NOW, &mut host);
+        hands.received(&pointer("t1", false), NOW, &mut host);
+        assert!(host.through && hands.is_busy());
+        let (mut hands, mut host) = pointing();
+        hands.received(&busy("t1", "a1", NOW + 30_000), NOW, &mut host);
+        hands.received(&pointer("t1", false), NOW, &mut host);
+        assert!(host.through && hands.is_busy());
+    }
+
+    #[test]
+    fn a_step_goes_ahead_and_the_failure_is_logged_when_the_bar_cannot_let_clicks_through() {
+        let (mut hands, mut host) = running();
+        host.through_on_fails = true;
+        hands.received(&pointer("t1", true), NOW, &mut host);
+        assert!(!host.through && host.sent.len() == 1 && host.logs.len() == 1);
+    }
+
+    #[test]
+    fn the_page_cannot_answer_for_the_bar_and_the_core_hears_a_step_ask() {
+        assert!(!webview_may_send(&pointer_ready_command("t1")));
+        assert!(concerns(&pointer("t1", true)) && concerns(&pointer("t1", false)));
     }
 }

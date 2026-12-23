@@ -189,6 +189,7 @@ class QwenLive(TaskRules):
     model = MODEL
     supports_silent_task = False
     transcribes_committed_audio_only = True
+    plays_direct_replies = True  # its answer to a question is heard as it is
     reports_committed = True  # ``progress`` "committed" says the model has all of a sentence
     # DashScope ends a realtime session after 120 minutes (Qwen-Omni-Realtime WebSocket docs): one kept open is
     # renewed, between sentences, before that.

@@ -478,9 +478,21 @@ describe("stopping", () => {
     expect(reduce(done, { type: "ui/stop" }).phase).toBe("idle");
   });
 
-  it("starts afresh when opened from a stopped task's notice", () => {
+  it("follows up a stopped task opened from its notice, as a new task that the old one cannot reach", () => {
     const opened = reduce(reduce(submitted(), { type: "ui/stop" }), { type: "ui/open" });
-    expect(opened).toMatchObject({ phase: "prompt", view: "panel", focused: true, task: null, request: "" });
+    const turns = [{ request: "Export this report", summary: "Stopped" }];
+    expect(opened).toMatchObject({ phase: "prompt", view: "panel", focused: true, task: null, request: "", turns });
+    const next = reduce(opened, { type: "ui/submit", task: "t2", text: "Try the File menu", at: 1 });
+    expect(next).toMatchObject({ phase: "thinking", task: "t2", request: "Try the File menu", followUp: true, turns });
+    expect(reduce(next, { type: "stopped", task: "t1" })).toBe(next);
+  });
+
+  it("forgets a stopped task once its notice goes, is dismissed, or its prompt is closed", () => {
+    const stopped = reduce(submitted(), { type: "ui/stop" });
+    for (const end of [[{ type: "ui/settle" }], [{ type: "ui/dismiss" }], [{ type: "ui/open" }, { type: "ui/close" }]] as OverlayInput[][]) {
+      const state = run([...end, { type: "ui/open" }, { type: "ui/submit", task: "t2", text: "Sort it", at: 1 }], stopped);
+      expect(state).toMatchObject({ task: "t2", followUp: false, turns: [] });
+    }
   });
 
   it("ignores late events from a stopped task", () => {
@@ -861,6 +873,15 @@ describe("changing course while the task works", () => {
     }
   });
 
+  it("gives them back too when voice withdraws the task, in the open prompt", () => {
+    const typed: OverlayInput = { type: "ui/steer", text: "Not 30" };
+    const withdrawn: OverlayInput = { type: "stopped", task: "t1", withdrawn: true };
+    for (const before of [[typed], [typed, { type: "steer", task: "t1", state: "taken" }]] as OverlayInput[][]) {
+      expect(run([...before, withdrawn], working())).toMatchObject({ phase: "prompt", view: "panel", draft: "Not 30", typed: true });
+    }
+    expect(run([withdrawn], working())).toMatchObject({ draft: "", typed: false });
+  });
+
   it("keeps a change it read and gives back only the one it had not", () => {
     const state = run(
       [
@@ -980,6 +1001,19 @@ describe("the request cloud voice queued", () => {
   it("says a cancelled next request in the note", () => {
     const next = reduce(run([voiceOn]), { type: "voice_intent", intent: "cancel_next", text: "", heard: "never mind that", done: true, note: "" });
     expect(next.liveVoice.note).toBe('Heard "never mind that": next request cancelled');
+  });
+});
+
+describe("the first microphone frame", () => {
+  const on: OverlayInput = { type: "live_voice", voice_provider: "qwen", on: true, connected: true, spent_usd: 0, reason: "" };
+  const first: OverlayInput = { type: "voice_listening" };
+
+  it("counts only while voice is on, the bar is open and every app is shared", () => {
+    expect(run([{ type: "ui/open" }, on, first]).liveVoice.listening).toBe(true);
+    expect(run([{ type: "ui/open" }, first]).liveVoice.listening).toBe(false);
+    expect(run([on, first]).liveVoice.listening).toBe(false);
+    const shared = run([{ type: "ui/open" }, on]);
+    expect(reduce({ ...shared, sharing: { kind: "unpicked" } }, first).liveVoice.listening).toBe(false);
   });
 });
 

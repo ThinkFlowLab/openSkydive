@@ -25,6 +25,16 @@ describe("windowEffects", () => {
     expect(types(prompt, thinking)).toContain("returnFocus");
   });
 
+  it("keeps a record of a withdrawn task that had already done something", () => {
+    const effects = windowEffects(working, after(working, [{ type: "stopped", task: "t1", withdrawn: true }]));
+    expect(effects).toContainEqual({ type: "record", entry: expect.objectContaining({ outcome: "stopped", steps: 1 }) });
+  });
+
+  it("keeps no record of a task that was withdrawn before it did anything, and takes no keyboard", () => {
+    const withdrawn = after(thinking, [{ type: "stopped", task: "t1", withdrawn: true }]);
+    expect(windowEffects(thinking, withdrawn)).toEqual([{ type: "escape", on: false }]);
+  });
+
   it("starts listening for Esc twice once a task runs", () => {
     expect(windowEffects(prompt, thinking)).toContainEqual({ type: "escape", on: true });
   });

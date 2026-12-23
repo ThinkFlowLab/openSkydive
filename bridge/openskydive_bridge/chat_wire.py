@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 import httpx
 
 from .brain_port import Reply
+from .failure import message_in
 from .model_config import CUSTOM_BASE_VARIABLE, CUSTOM_KEY_VARIABLE, MODEL_VARIABLE, ConfigError
 from .redact import Redactor
 
@@ -151,7 +152,7 @@ class ChatWire:
 
     def _because(self, sentence: str, body: object) -> str:
         """The sentence with the server's reason, left out when it repeats part of the conversation."""
-        reason = self._redactor.scrub(_reason(body))[:REASON_KEEP]
+        reason = self._redactor.scrub(message_in(body))[:REASON_KEEP]
         return sentence if not reason or _quotes(reason, self._messages) else f"{sentence} {reason}"
 
 
@@ -194,16 +195,6 @@ def _parsed(text: str | bytes) -> object:
         return json.loads(text)
     except ValueError:
         return None
-
-
-def _reason(body: object) -> str:
-    """The message of an error body, in the shapes OpenAI-compatible and FastAPI servers use."""
-    match body:
-        case {"error": {"message": str(reason)}} | {"error": str(reason)} | {"detail": str(reason)}:
-            return reason
-        case {"detail": [{"msg": str(reason)}, *_]}:
-            return reason
-    return ""
 
 
 def _quotes(reason: str, messages: list[dict]) -> bool:

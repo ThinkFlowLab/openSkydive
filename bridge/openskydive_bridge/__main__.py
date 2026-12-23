@@ -9,7 +9,7 @@ from typing import Mapping
 from .agent_port import AgentPort
 from .driver import Desktop, Driving
 from .fake_agent import DEMO_SCRIPT, DemoDesktop, FakeAgent
-from .foreground import app_shower, desktop_foreground
+from .foreground import app_shower, desktop_foreground, front_title_reader
 from .hands_off import HandsOff, desktop_idle
 from .locate_model import preload_asked
 from .pointer import screen_size
@@ -22,6 +22,7 @@ from .session import Session
 from .stdio import claim_stdout, stdin_reader
 
 PAUSE_VARIABLE = "OPENSKYDIVE_PAUSE_ON_INPUT"
+BAR_VARIABLE = "OPENSKYDIVE_BAR"  # set by the app, whose bar is over the screen and answers ``pointer``
 
 
 def _arguments(argv):
@@ -231,10 +232,12 @@ async def _run(args, redactor: Redactor) -> None:
         driving=Driving(desktop, answer),
         scope=_scope(args),
         foreground=None if args.fake else desktop_foreground(),
+        front_title=None if args.fake else front_title_reader(),
         show=_show(args),
         on_app_gone=lambda: end_within(CLOSE_SECONDS),
         live_voice=live_voice,
         task_model=_task_model(args, _agent_env(args)),
+        bar=os.environ.get(BAR_VARIABLE) == "1",
     )
     if live_voice is not None:
         # A new bridge starts with cloud voice off: the overlay's switch shows what this one says, not the last one.

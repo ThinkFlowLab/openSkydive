@@ -4,13 +4,16 @@ import asyncio
 
 import pytest
 
-from openskydive_bridge.live_port import LiveEvent
+from openskydive_bridge.live_port import ONE_HEARING, LiveEvent
 from openskydive_bridge.live_voice import ON_SCREEN, SAID_MOST, SAY_RESULT, Ledger, _language
 
 from .test_live_voice import SLOW, App, FakeAgent, Steerable, call
 from .test_live_voice_clarify import Responds
 
 PCM = LiveEvent("audio", data=b"\1\7" * 400)
+
+
+PAY = "TRANSFER ONE THOUSAND FIVE HUNDRED TO ANNA"
 
 
 class Says(Responds):
@@ -237,6 +240,48 @@ async def test_a_key_in_a_result_does_not_reach_the_voice(monkeypatch):
     ("Type 明天下午三点开会 into Notepad", "the user speaks")])
 def test_it_speaks_the_language_of_the_request(request_text, spoken):
     assert spoken in _language(request_text)
+
+
+async def heard_once(**voice):
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = App(agent, backend=Says)
+    await app.voice_on(**voice)
+    await app.start()
+    await app.speak()
+    await app.backend.says(LiveEvent("heard", text=PAY, reason=ONE_HEARING), call("steer", text=PAY), LiveEvent("turn_done"))
+    return app, agent
+
+
+async def test_with_the_sound_on_a_number_heard_once_is_read_back_in_digits_and_waits():
+    app, agent = await heard_once()
+    assert agent.steered == [] and app.session._arbiter.paused
+    assert app.of("voice_alert")[-1].fields["text"] == "I heard 1500. Is that right?"
+    await app.session.close()
+
+
+async def test_muted_a_number_heard_once_is_shown_and_the_task_goes_on():
+    app, agent = await heard_once(voice_sound=False)
+    await until(lambda: agent.steered)
+    assert agent.steered[-1].endswith(PAY) and not app.session._arbiter.paused
+    assert app.of("voice_alert")[-1].fields["text"] == "Heard: 1500"
+    assert not any(s[0] == "respond" for s in app.backend.sent)
+    await app.session.close()
+
+
+@pytest.mark.parametrize("local, cloud, taken", [
+    ("ADD ONE HUNDRED TWENTY NINE THOUSAND THREE HUNDRED TWELVE", "Add 129,312", True),
+    ("ADD ONE HUNDRED TWENTY NINE THOUSAND THREE HUNDRED TWELVE", "Add 129,321", False)])
+async def test_a_number_the_recognizer_wrote_in_words_is_compared_with_the_transcript_s_digits(local, cloud, taken):
+    agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = App(agent, backend=Says)
+    await app.voice_on()
+    await app.start()
+    await app.speak(cloud)
+    app.live._turn.local_words = local
+    await app.backend.says(call("steer", text=cloud), LiveEvent("turn_done"))
+    await asyncio.sleep(0.05)
+    assert bool(agent.steered) is taken
+    await app.session.close()
 
 
 # A result said aloud is the app's own voice, as the ear's replies are (2026-12-22): its echo is told by what it says

@@ -26,7 +26,7 @@ from .hands import READY_TIMEOUT as HANDS_TIMEOUT
 from .keys import READY_TIMEOUT
 from .protocol import Command, Event, StepAnswer
 from . import live_openai, voice_screen
-from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, LiveVoice, VoiceHands
+from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, WITHDRAWN, LiveVoice, VoiceHands
 from .scope import OneApp, Scope
 from .hands_off import HandsOff
 from .task_outcome import TaskOutcome
@@ -85,6 +85,10 @@ def _with_notes(command: Command, text: str, scope: Scope) -> str:
     return with_app_notes(scope.notes_for(notes, text, command.fields.get("front_app", "")), text)
 
 
+# How a voice request ends that is over as its task begins (``LiveVoice.held_at_start``).
+ENDS_AT_START: dict[str | None, Callable[[Run], None]] = {"stop": Run.stopped, WITHDRAWN: Run.withdrawn}
+
+
 def _shown_when_refused(mode: str, run: Run) -> Callable[[str, str], None]:
     """How a step the gate refuses still reaches the user: as the plan, as guidance, or not at all."""
     if mode == "dry":
@@ -127,11 +131,13 @@ class Session:
         *,
         scope: Scope,
         foreground: Foreground | None = None,
+        front_title: Callable[[], str | None] | None = None,
         show: Shower | None = None,
         hands_timeout: float = HANDS_TIMEOUT,
         on_app_gone: Callable[[], None] = lambda: None,
         live_voice: Callable[[VoiceHands, Callable[[Event], None]], LiveVoice] | None = None,
         task_model: tuple[str, bool] | None = None,
+        bar: bool = False,
     ):
         self._agent = agent
         self._task_model = task_model
@@ -144,12 +150,14 @@ class Session:
         self._confirm = confirm
         self._confirm_all = confirm_all
         self._keys_timeout = keys_timeout
+        self._bar = bar  # whether the app's bar is over the screen, where a click could land on it
         self._hands_timeout = hands_timeout
         self._hands_off = hands_off
         self._watch_every = watch_every
         self._screen = screen
         self._driving = driving
         self._foreground = foreground
+        self._front_title = front_title  # the front window's title, where ``foreground`` cannot name its app (Windows)
         self._show = show  # brings the app a task acts on forward in Act mode; None in the demo
         self._driver: Driver | None = None
         self._mode = DEFAULT_MODE
@@ -175,6 +183,7 @@ class Session:
             "answer": self._answer,
             "set_mode": self._set_mode,
             "keys_ready": self._keys_ready,
+            "pointer_ready": self._pointer_ready,
             "hands_ready": self._hands_ready,
             "drive": self._drive_task,
             "step": self._step,
@@ -288,6 +297,13 @@ class Session:
         """Names the app in front to an agent that looks before it asks a model, when the task may see that app."""
         look_first = getattr(self._agent, "look_first", None)
         if look_first is None:
+            return
+        if self._foreground is None and self._front_title is not None:
+            try:
+                title = await asyncio.wait_for(asyncio.to_thread(self._front_title), FRONT_WITHIN_S)
+            except TimeoutError:
+                title = None
+            look_first(None, title)
             return
         try:
             app = await asyncio.wait_for(asyncio.to_thread(self._front_app), FRONT_WITHIN_S)
@@ -584,7 +600,7 @@ class Session:
             return f"{n} step{'s' if n != 1 else ''} so far; the last one: {title}"
 
         return VoiceHands(
-            running=self._running, status=status, pause=pause, resume=resume, stop=self._halt, steer=steer,
+            running=self._running, status=status, pause=pause, resume=resume, stop=self._halt, withdraw=self._withdraw, steer=steer,
             last_request=lambda: self._last_request,
             soft_hold=soft_hold,
             release_soft_hold=release_soft_hold,
@@ -667,6 +683,10 @@ class Session:
         if self._running() and self._run.task == command.task:
             self._run.keys.ready()
 
+    async def _pointer_ready(self, command: Command) -> None:
+        if self._running() and self._run.task == command.task:
+            self._run.bar.ready()
+
     async def _hands_ready(self, command: Command) -> None:
         if self._running() and self._run.task == command.task:
             self._run.hands.ready(command.agreement, command.ok)
@@ -734,6 +754,7 @@ class Session:
             # Guiding or a dry run acts on no app; Background mode acts on it where it is.
             show=self._show if self._mode == "act" and not self._background else None,
             acts_on_apps=self._mode == "act",
+            bar=self._bar,
         )
         if self._task_hands_off is not None:
             self._task_hands_off.started()
@@ -743,9 +764,8 @@ class Session:
         self._authorize = authorize
         authorize.asked_for = asked_for  # the words alone: the request below may gain a preamble and hints
         said_before = self.live.held_at_start(asked_for) if self.live is not None else None  # as said, no preamble
-        if said_before == "stop":  # the user cancelled this voice request before it began: it ends as it begins
-            await self._halt()
-            self.live.forget()
+        if said_before in ENDS_AT_START:  # cancelled by the user, or given up by voice, before it began
+            await self._end_at_start(ENDS_AT_START[said_before])
             return
         if self._mode == "act" and asked_for:
             authorize.outcome = self._outcome(asked_for)
@@ -773,11 +793,22 @@ class Session:
 
         The agent is cancelled even when saying "stopped" fails: once the app is gone every event fails, and a run
         left going would carry on to its next model call and its next input with nobody watching."""
+        await self._end_run(Run.stopped)
+
+    async def _withdraw(self) -> None:
+        """``_halt`` for a task that voice began by itself, on words that asked for none."""
+        await self._end_run(Run.withdrawn)
+
+    async def _end_at_start(self, say_ended: Callable[[Run], None]) -> None:
+        await self._end_run(say_ended)
+        self.live.forget()
+
+    async def _end_run(self, say_ended: Callable[[Run], None]) -> None:
         worker, self._worker = self._worker, None
         try:
             if self._run is not None:
                 self._arbiter.signal(stop())
-                self._run.stopped()
+                say_ended(self._run)
         finally:
             if worker is not None:
                 worker.cancel()

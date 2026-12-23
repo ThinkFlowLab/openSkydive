@@ -14,7 +14,7 @@ import { TauriTransport } from "./transport/tauriTransport";
 import { Controller } from "./ui/controller";
 import { createInkView } from "./ui/inkView";
 import { createMascotView } from "./ui/mascotView";
-import { createWelcomeView, type Permissions } from "./welcome/welcomeView";
+import { createWelcomeView, type Permissions, type StreamingApi } from "./welcome/welcomeView";
 import type { KeyStatus } from "./settings/api";
 import { attachBarDrag } from "./ui/barDrag";
 import { createBarSizer } from "./ui/barSizer";
@@ -57,6 +57,7 @@ async function startBar(): Promise<void> {
   const sync = tauri ? createShellSync(tauriShell) : () => {};
   let controller: Controller | null = null;
   const platform = tauri ? ((await tauriShell.invoke("platform")) as string) : "";
+  document.documentElement.dataset["platform"] = platform;
   // "My language" in Settings, read again when Settings change: listening starts in the language picked then.
   let language = settings?.language;
   const locale = (): string => speechLocale(language, navigator.language);
@@ -187,6 +188,20 @@ async function startSettings(): Promise<void> {
   listenJson<Settings>("settings-changed", (next) => view.update(next));
 }
 
+/** Setup offers Streaming on Windows. Linux cannot run it yet, and on a Mac it is picked in Settings. */
+const streamingSetup: StreamingApi = {
+  chosen: async () => ((await tauriShell.invoke("get_settings")) as Settings).taskModel === "gemini-live",
+  choose: async (voiceSource, on) => {
+    const settings = (await tauriShell.invoke("get_settings")) as Settings;
+    const taskModel = on ? "gemini-live" : settings.taskModel === "gemini-live" ? "configured" : settings.taskModel;
+    try {
+      await tauriShell.invoke("save_settings", { settings: { ...settings, voiceSource, taskModel } });
+    } catch (error) {
+      throw new Error(String(error));
+    }
+  },
+};
+
 async function startWelcome(): Promise<void> {
   const platform = (await tauriShell.invoke("platform")) as Platform;
   await createWelcomeView(root, {
@@ -225,6 +240,8 @@ async function startWelcome(): Promise<void> {
     },
     openShortcut: async () => ((await tauriShell.invoke("get_bindings")) as Record<string, string>)["toggle"] ?? "Alt+Space",
     voice: voiceSetupOn(platform),
+    streaming: platform === "windows" ? streamingSetup : null,
+    recheckKeys: async () => void (await tauriShell.invoke("recheck_keys")),
     dictation: platform === "mac" || new WebSpeechSource().available,
     close: () => void tauriShell.invoke("close_welcome"),
   });

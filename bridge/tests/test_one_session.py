@@ -955,7 +955,7 @@ async def test_a_voice_renewed_after_its_hour_gets_a_new_connection(monkeypatch)
         ear = await Ear(session).open()
         assert len(server.sessions) == 1
         monkeypatch.setattr(live_gemini, "RENEW_AFTER_S", 10.0)
-        hour_over = session.link._opened + 10.0
+        hour_over = session.link._opened + 11.0  # not to the second: the sum may round to a little less
         monkeypatch.setattr(one_session, "time", SimpleNamespace(monotonic=lambda: hour_over))
         await ear.side.close()
         await Ear(session).open()

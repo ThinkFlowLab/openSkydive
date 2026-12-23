@@ -40,9 +40,9 @@ const MAC: Bindings = {
   settings: "Cmd+,",
 };
 
-/** Windows and Linux: Alt+Space opens the window menu there, and Ctrl plays the part of ⌘. */
-const PC: Bindings = {
-  toggle: "Ctrl+Shift+Space",
+/** The Mac's keys, with Ctrl in the part of ⌘. */
+const WINDOWS: Bindings = {
+  toggle: "Alt+Space",
   pause: "Ctrl+P",
   mic: "Ctrl+D",
   modeAct: "Ctrl+1",
@@ -52,12 +52,17 @@ const PC: Bindings = {
   allow: "Ctrl+Enter",
   skip: "Ctrl+Backspace",
   rerun: "Ctrl+R",
-  history: "Ctrl+H",
+  history: "Ctrl+Y",
   settings: "Ctrl+,",
 };
 
+/** Alt+Space opens the window menu in GNOME and KDE. */
+const LINUX: Bindings = { ...WINDOWS, toggle: "Ctrl+Shift+Space", history: "Ctrl+H" };
+
+const DEFAULTS: Record<Platform, Bindings> = { mac: MAC, windows: WINDOWS, linux: LINUX };
+
 export function defaultBindings(platform: Platform): Bindings {
-  return { ...(platform === "mac" ? MAC : PC) };
+  return { ...DEFAULTS[platform] };
 }
 
 /** Global keys work from any app; the rest work only while the panel has the keyboard. */

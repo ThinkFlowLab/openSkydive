@@ -478,6 +478,16 @@ def test_idle_callbacks_confirm_the_last_frame_is_still_current(helper):
         assert 0 <= later.age_ms() < 1000
 
 
+def test_a_record_the_helper_is_writing_is_never_read_half_written(helper):
+    """Read as fast as this process can, while the helper writes its records as fast as it can."""
+    with stream(helper, "--idle-after", "2", fps=20000, window_id=7, front_own="test.app", cover_area=(0, 0, 10, 10)) as s:
+        assert s.wait_newer(1, timeout=5).seq == 2
+        until = time.monotonic() + 1.5
+        while time.monotonic() < until:
+            read = s.confirmed(), s.front(), s.cover()
+            assert None not in read and all(record.ns for record in read), read
+
+
 def test_after_a_callback_whose_frame_was_not_published_idle_callbacks_vouch_for_nothing(helper):
     """Review: a frame received but not published (no pixels, another status), then idle callbacks: those are idle
     relative to the unpublished frame, so they must not confirm the last published one."""

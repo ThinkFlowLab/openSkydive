@@ -399,6 +399,43 @@ def _kernel32():
         return None
 
 
+OWN_PROGRAM = "openskydive"  # openSkydive's own program on Windows, without .exe
+TITLE_MAX = 1024  # ponytail: a longer title is cut and matches no app, so the model chooses; read its length if that happens
+
+
+class WindowsFrontTitle:
+    """The title of the window in front on Windows, None for openSkydive's own bar or when it cannot be read. The driver
+    names an app its own way there ("Google Chrome" for chrome.exe), so its list of apps is matched by window title."""
+
+    def __init__(self, user32, kernel32):
+        self._user32 = user32
+        self._program = WindowsShow(user32, kernel32, lambda: [])._program
+
+    def __call__(self) -> str | None:
+        import ctypes
+
+        try:
+            window = self._user32.GetForegroundWindow()
+            if not window or self._program(window).casefold() == OWN_PROGRAM:
+                return None
+            text = ctypes.create_unicode_buffer(TITLE_MAX)
+            self._user32.GetWindowTextW(window, text, TITLE_MAX)
+            return text.value or None
+        except (OSError, AttributeError, ValueError, TypeError):
+            return None
+
+
+def front_title_reader(platform: str | None = None) -> Callable[[], str | None] | None:
+    """What reads the front window's title on Windows; None elsewhere (macOS names the app itself: ``MacForeground``)."""
+    if (platform or sys.platform) != "win32":
+        return None
+    user32, kernel32 = _user32(), _kernel32()
+    if user32 is None or kernel32 is None:
+        return None
+    _declare_show(user32, kernel32)
+    return WindowsFrontTitle(user32, kernel32)
+
+
 def app_shower(platform: str | None = None) -> Shower | None:
     """What brings a task's app forward here (macOS, Windows), or None where nothing can."""
     system = platform or sys.platform
