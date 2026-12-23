@@ -390,7 +390,7 @@ the window and the point from the click's own code:
   click or key that said yes) when only the desktop's idle time shows it. In the control mode that is
   any input; in the area mode on macOS only a short left click where the pointer already is (the
   pointer, keys, the wheel, the other buttons and a held left button are read by kind, and of the keys only
-  those that were down at your yes, such as Cmd+Enter, may come up); on Windows also
+  those that were down at your yes, such as Cmd+Enter, may come up, within that half second); on Windows also
   keys, the wheel and the other buttons. Esc stops the area mode whenever it is pressed.
 - **Area mode, small icons**: an icon of a few pixels on a block (under about 1% of it, such as 2x2 px
   on a 32 px block) leaves it even enough to pass as the agreed kind, and it is clicked.

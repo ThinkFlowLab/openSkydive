@@ -41,9 +41,11 @@ POINTER_TOLERANCE = 0.0
 KINDS = ("key", "scroll", "other_button")  # input the loop never sends, read by its own idle time
 SAID = {"key": "a key was pressed", "scroll": "the scroll wheel turned",
         "other_button": "the right or another mouse button was pressed"}
+LATE = "the mouse or keyboard was used, or the shortcut that you answered with was held too long"
 
 
 MODIFIERS = frozenset((54, 55, 56, 57, 58, 59, 60, 61, 62, 63))  # macOS's key codes: Cmd, Shift, Caps Lock, Option, Ctrl, Fn
+LOCKS = frozenset((57,))  # Caps Lock: "down" may mean that the lock is on, so leaving that set may be a press
 
 
 class Keys(NamedTuple):
@@ -55,10 +57,11 @@ class Keys(NamedTuple):
     down: frozenset[int]
 
     def only_let_go_since(self, start: "Keys") -> bool:
-        """Whether all that happened since ``start`` is that keys down then came up."""
-        let_go = start.down - self.down
-        return self == Keys(start.downs, start.ups + len(let_go - MODIFIERS), start.modifiers + len(let_go & MODIFIERS),
-                            start.down - let_go)
+        """Whether keys down at ``start`` came up since, at least one, and nothing else happened."""
+        let_go = start.down - self.down - LOCKS
+        after = Keys(start.downs, start.ups + len(let_go - MODIFIERS), start.modifiers + len(let_go & MODIFIERS),
+                     start.down - let_go)
+        return bool(let_go) and self == after
 
 
 class DeskInput(Protocol):
@@ -125,7 +128,7 @@ class AreaInput:
         if not self._acting and self._desk.left_down():
             return "the left mouse button is held down"
         if self._idle.user_active():
-            return "the mouse or keyboard was used"
+            return LATE if self._answer_let_go() else "the mouse or keyboard was used"
         return None
 
     def _by_kind(self) -> str | None:

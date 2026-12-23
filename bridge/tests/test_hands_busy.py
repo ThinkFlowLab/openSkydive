@@ -8,7 +8,7 @@ import asyncio
 import pytest
 
 from openskydive_bridge.authorizer import REPEAT_ENDED, Agreement
-from openskydive_bridge.desk_input import POINTER_TOLERANCE, AreaInput, Keys, MacDesk, desk_input
+from openskydive_bridge.desk_input import LATE, POINTER_TOLERANCE, AreaInput, Keys, MacDesk, desk_input
 from openskydive_bridge.hands import NO_ANSWER, READY_TIMEOUT, REFUSED, HandsHold
 from openskydive_bridge.protocol import Event, encode_event, parse_command
 from openskydive_bridge.session import Session
@@ -495,7 +495,7 @@ def test_area_input_reads_each_kind_against_the_loops_start():
     assert watch.why() == "the mouse or keyboard was used"
 
 
-CMD, SHIFT, ENTER, SPACE = 55, 56, 36, 49
+CMD, SHIFT, CAPS, ENTER, SPACE = 55, 56, 57, 36, 49
 RELEASED = [(0.09, ENTER, False), (0.3, CMD, False)]
 
 
@@ -514,7 +514,7 @@ class Keyboard:
     def keys(self):
         down, counts = set(self._down), {"downs": 7, "ups": 5, "modifiers": 9}
         for _, key, pressed in self._past():
-            counts["modifiers" if key in (CMD, SHIFT) else "downs" if pressed else "ups"] += 1
+            counts["modifiers" if key in (CMD, SHIFT, CAPS) else "downs" if pressed else "ups"] += 1
             (down.add if pressed else down.discard)(key)
         return Keys(**counts, down=frozenset(down))
 
@@ -545,6 +545,40 @@ def test_only_the_keys_that_said_yes_may_come_up(events, at, mine):
     watch.started(grace=GRACE)
     board.now = at
     assert watch.why() == (None if mine else "a key was pressed")
+
+
+@pytest.mark.parametrize(("events", "mine"), [
+    (RELEASED, True),  # the lock stays on
+    ([(0.1, CAPS, False)], False),  # turned off: a press
+    ([*RELEASED, (0.35, CAPS, False)], False),
+])
+def test_caps_lock_that_is_on_is_no_key_of_the_answer(events, mine):
+    board = Board()
+    keyboard = Keyboard(lambda: board.now, events, down=(CMD, ENTER, CAPS))
+    board.since, board.keys = keyboard.since, keyboard.keys
+    watch = AreaInput(Idle(), board, clock=lambda: board.now)
+    watch.started(grace=GRACE)
+    board.now = 0.4
+    assert watch.why() == (None if mine else "a key was pressed")
+
+
+def test_a_key_event_that_the_counts_do_not_show_ends_the_mode():
+    board = Board()
+    board.keys = lambda: Keys(7, 5, 9, frozenset({CMD, ENTER}))
+    watch = AreaInput(Idle(), board, clock=lambda: board.now)
+    watch.started(grace=GRACE)
+    board.now, board.idle = 0.2, {"key": 0.1}
+    assert watch.why() == "a key was pressed"
+
+
+def test_a_shortcut_held_too_long_is_named_when_the_idle_time_ends_the_mode():
+    board = Board()
+    keyboard = Keyboard(lambda: board.now, [(0.8, ENTER, False), (0.8, CMD, False)])
+    board.since, board.keys = keyboard.since, keyboard.keys
+    watch = AreaInput(Idle(active=True), board, clock=lambda: board.now)
+    watch.started(grace=GRACE)
+    board.now = 0.9
+    assert watch.why() == LATE
 
 
 def test_any_key_event_counts_where_keys_cannot_be_told_apart():
