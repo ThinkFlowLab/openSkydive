@@ -39,6 +39,12 @@ def _actions(label: str, saving: bool) -> set[str]:
     parts = re.split(r'\s*(?:并且|并|和|及|&|/|\band\b)\s*', label.strip(), flags=re.I)
     return {name for name, pattern in _ACTIONS.items() if any(re.match(pattern, part, re.I) for part in parts)}
 _CALC = re.compile(r'(?<![.\d-])(\d{1,10}|当前(?:显示的)?(?:数字|数值|结果))\s*(加|减|乘以?|[+×*-])\s*(\d{1,10})(?![.\d])')
+# Arithmetic in the words around that sum, which stands here as "#": the request asks for more than the sum.
+_MORE_MATH = re.compile(
+    r"#[)）\s]*[-−–/xX^]\s*[(（]*\d|\d[)）\s]*[-−–/xX^][(（\s]*#|[负−-]\s*[(（]\s*#"
+    r"|[+＋×✕*＊÷]\s*[(（]*\d|\d[)）\s]*[+＋×✕*＊÷]|[√%％‰²³]|\d[,，]#|#[,，]\d{3}(?!\d)"
+    r"|(?:(?<!添)加|减少?|(?<![删清移])除)\s*\d|\d\s*[加减除]|加上|加进|减去|除以|相[加减除]|乘(?![法号])"
+    r"|平方|立方|[次开]方|方根|根号|平均|倒数|阶乘|分之|1半|倍|亿")
 _DIGIT = re.compile(r'\b(\d{1,8}) (?:button|按钮) ([0-9])(?=\s|,|$)')
 _OPERATOR = re.compile(r'\b(\d{1,8}) (?:button|按钮) (?:加|减|乘|[+×−-])(?=\s|,|$)')
 _EQUALS = re.compile(r'\b(\d{1,8}) (?:button|按钮) (?:等于|=|Equals)(?=\s|,|$)')
@@ -58,6 +64,19 @@ _SET = re.compile(r'(?:把|将)?\s*([“"][^”"\n]{1,100}[”"](?:栏|字段|�
                   r'(?:[“"]([^”"\n]{1,400})[”"]|(?:纯)?英文\s+([A-Za-z ]+)(?:（[^）]*）)?|([^“”"\n]{1,400}))')
 _CHECK = re.compile(r'(取消\s*)?(勾选|选中|选择)\s*(.{1,400}?)(?:复选框)?')
 _IF_UNCHECKED = re.compile(r'(?:如果|若)?(.{1,100}?)(?:已选中|已勾选|若未选中|如果没选)')
+
+
+def _calculation(request: str) -> tuple[str, str, str] | None:
+    """The one sum of two numbers a Calculator request asks for, or None when it asks for any other arithmetic."""
+    if "计算器" not in request:
+        return None
+    # Keep decimals and signed operands out of the unsigned key hint. 点一下 means click.
+    expression = han_digits(request.replace("点一下", "点击"))
+    expression = joined_signs(re.sub(r"(?<=\d)点(?=\d)", ".", expression))
+    sums = list(_CALC.finditer(expression))
+    if len(sums) != 1 or _MORE_MATH.search(expression[:sums[0].start()] + "#" + expression[sums[0].end():]):
+        return None
+    return sums[0].group(1, 2, 3)
 
 
 def _clauses(request: str):
@@ -124,13 +143,7 @@ class TaskOutcome:
         self.overwrite = False
         self.active = bool(self.restricted or self.save_requested or self.edits or self.checks
                            or "计算器" in request)
-        calculations = []
-        if "计算器" in request:
-            # Keep decimals and signed operands out of the unsigned key hint. 点一下 means click.
-            expression = han_digits(request.replace("点一下", "点击"))
-            expression = re.sub(r"(?<=\d)点(?=\d)", ".", expression)
-            calculations = _CALC.findall(joined_signs(expression))
-        self.calc = calculations[0] if len(calculations) == 1 else None
+        self.calc = _calculation(request)
         self.digits: dict[str, str] = {}
         self.equals: set[str] = set()
         self.operators: set[str] = set()

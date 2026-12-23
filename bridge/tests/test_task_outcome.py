@@ -397,6 +397,73 @@ async def test_spoken_calculation_must_match_the_actual_display(expression):
     assert (await replay(request, CALC + "4 text 13×8\n6 text 104"))[0] == "done"
 
 
+# The request, the digit that belongs to it but not to its first two numbers, and what Calculator shows at the end.
+LONGER_SUMS = [
+    ("用计算器计算 1+2+3", 3, "1+2+3", "6"),
+    ("用计算器算 12加7再乘3", 3, "19×3", "57"),
+    ("用计算器计算 100-30-25", 5, "100-30-25", "45"),
+    ("用计算器算 18*4，然后再加 9", 9, "72+9", "81"),
+    ("用计算器算 18*4，然后 + 9", 9, "72+9", "81"),
+    ("用计算器计算 (12+3)*4", 4, "(12+3)×4", "60"),
+    ("用计算器计算 4*(12+3)", 4, "4×(12+3)", "60"),
+    ("用计算器计算 12+3/6", 6, "12+3÷6", "12.5"),
+    ("用计算器计算 60/2+3", 6, "60÷2+3", "33"),
+    ("用计算器计算 1+2x3", 3, "1+2×3", "7"),
+    ("用计算器计算十二除以三加四", 2, "12÷3+4", "8"),
+    ("用计算器计算 2加3的和与 4 相乘", 4, "5×4", "20"),
+    ("用计算器计算 12加7，把 5 也加上", 5, "19+5", "24"),
+    ("用计算器计算 12加7，再除 5", 5, "19÷5", "3.8"),
+    ("用计算器把当前显示的数字乘以 3，再减 5", 5, "9-5", "4"),
+    ("用计算器计算 12+3 的平方", 5, "15²", "225"),
+    ("用计算器计算 200+10%", 5, "200+10%", "220"),
+    ("用计算器计算 1.5加2加3", 5, "1.5+2+3", "6.5"),
+    ("用计算器计算 1,250+3", 2, "1250+3", "1253"),
+    ("用计算器计算 3+1,250", 2, "3+1250", "1253"),
+    ("用计算器计算 5加三亿", 0, "5+300000000", "300000005"),
+]
+
+
+@pytest.mark.parametrize("command,digit,shown,result", LONGER_SUMS)
+async def test_a_longer_calculation_is_not_judged_by_its_first_two_numbers(command, digit, shown, result):
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    tree = CALC + f"4 text {shown}\n6 text {result}\n1{digit} button {digit}"
+    ended, refused = await replay(command, tree, code=f"app.element(1{digit}).click()")
+    assert (ended, refused) == ("done", [None])
+    assert not TaskOutcome(command).calculation_hint()
+
+
+@pytest.mark.parametrize("words", [
+    "{}，再减去 5", "{}，再减少 5", "{}，结果和 5 相除", "{}，再除以它本身", "{}，加进 5 里", "{}，再被 5 除", "{}，再乘以它本身",
+    "{} 的立方", "{} 的三次方", "{} 开方", "{} 的平方根", "根号 {}", "√({})", "{}²", "{}^2", "{} 的倒数", "{} 的阶乘",
+    "{} 的平均数", "{} 的四分之三", "{} 的一半", "{} 的两倍", "100-({})", "100/({})", "({})-(5)", "({})（÷5）", "5+（{}）", "{}％",
+    "-({})", "负（{}）",
+])
+def test_every_wording_of_further_arithmetic_leaves_the_sum_unchecked(words):
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    assert TaskOutcome("用计算器计算 " + words.format("37+48")).calc is None
+    assert TaskOutcome("用计算器计算 " + words.format("三十七加四十八")).calc is None
+
+
+@pytest.mark.parametrize("command", [
+    "用计算器算一下 37 加 48。",
+    "用计算器先清除之前的内容，再计算 37 加 48，把结果添加到备忘录第 3 行。",
+    "用计算器计算 37 加 48，看看是不是等于 85，删除 2 条旧记录。",
+    "用计算器计算 37+48，写进 12 月 23 日的日记。",
+    "用计算器计算（37+48），用加法，不要用乘法。",
+    "打开计算器，三十七加四十八等于几？除了计算器什么都别打开。",
+])
+async def test_other_words_and_numbers_do_not_stop_the_check_of_one_sum(command):
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    assert (await replay(command, CALC + "4 text 37+48\n6 text 85"))[0] == "done"
+    assert (await replay(command, CALC + "4 text 37+48\n6 text 84"))[0] == "failed"
+    check = TaskOutcome(command)
+    check.saw(CALC + "4 text 0\n16 button 6")
+    assert check.refusal("app.element(16).click()", "")
+
+
 async def test_mac_calculator_window_under_app_header():
     request = "请用计算器计算 12 × 8。"
     tree = 'App: "计算器".\nTree: full\nWindow 1: "计算器" (main, current); window=1\n'
