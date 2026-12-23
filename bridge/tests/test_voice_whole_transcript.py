@@ -1,17 +1,21 @@
-"""Gemini's transcript comes in pieces with no last-piece marker: a spoken yes counts only when its words account for
-all the speech this computer heard. The real Gemini adapter, a fake socket, no model, sound or network."""
+"""Gemini's transcript comes in pieces with no last-piece marker: a spoken yes counts only when this computer's own
+recognizer heard it too and its words fill the time it was spoken for. The real Gemini adapter, a fake socket, no model,
+sound or network."""
 
 import asyncio
 
 import pytest
 
 from openskydive_bridge import live_gemini
+from openskydive_bridge.arbiter import voice_pause
 from openskydive_bridge.live_gemini import GeminiLive
 from openskydive_bridge.live_port import LiveEvent
-from openskydive_bridge.voice_decide import ANSWER, DEFAULT, RESUME, Heard, State, accounts_for, decide
+from openskydive_bridge.live_voice import UNFINISHED_EN, UNFINISHED_ZH
+from openskydive_bridge.voice_decide import ANSWER, DEFAULT, RESUME, Heard, State, accounts_for, decide, heard_out
 
 from .test_live_gemini import DONE, SPEECH, WORDS, Sink, backend, say
 from .test_live_gemini import call as calls
+from .test_live_voice import SLOW, App, Steerable
 from .test_live_voice_answer import asking, ear, until
 from .test_local_words import FakeSpotter
 
@@ -39,6 +43,10 @@ async def at_a_card(local: str | None):
 
 async def speak(app, gemini, seconds: float):
     await app.live.speech_start()
+    await speak_on(app, gemini, seconds)
+
+
+async def speak_on(app, gemini, seconds: float):
     for frame in range(1, round(seconds * 50) + 1):
         await app.live.audio(LOUD, speech_s=frame / 50)
     await app.live.speech_end()
@@ -67,16 +75,58 @@ async def test_the_first_words_of_a_longer_sentence_allow_nothing_however_late_t
     await gemini.receive(WORDS(rest))
     await asyncio.sleep(0.05)
     assert allowed(app) == [] and app.of("done") == []
-    note = app.of("voice_intent")[-1].fields
-    assert not note["done"] and note["note"] == "say yes or no: the question is still open"
+    why = UNFINISHED_ZH if first == "可以" else UNFINISHED_EN
+    assert app.of("voice_intent")[-1].fields["note"] == why and app.of("voice_alert")[-1].fields["text"] == why
     await app.session.close()
 
 
-@pytest.mark.parametrize("local", [True, False])
-@pytest.mark.parametrize("words, seconds", [("yes", 0.6), ("Yes, go ahead.", 1.7), ("可以", 0.6), ("可以，没问题", 1.6)])
+@pytest.mark.parametrize("local", ["all of it", "", None])
+@pytest.mark.parametrize("first, rest, seconds", [
+    ("go ahead", "but not yet", 0.98), ("yes please", "not now", 1.02), ("yes go ahead", "tomorrow", 1.14),
+    ("OK", "later", 0.62), ("yes", "but not to Bob", 0.8), ("可以", "吗", 0.8)])
+async def test_a_short_rest_allows_nothing_unless_the_recognizer_here_missed_it_too(
+        monkeypatch, local, first, rest, seconds):
+    monkeypatch.setattr(live_gemini, "WORDS_SETTLE_S", 0.0)
+    assert accounts_for(first, seconds)  # its length alone does not tell
+    app, gemini = await at_a_card(f"{first} {rest}" if local else local)
+    await speak(app, gemini, seconds)
+    await gemini.receive(WORDS(first))
+    await gemini.receive(calls("intent", {**CARD_YES, "evidence": first}))
+    await gemini.receive(DONE)
+    assert allowed(app) == [] and app.of("done") == []
+    assert app.of("voice_alert")[-1].fields["text"] in (UNFINISHED_EN, UNFINISHED_ZH)
+    assert app.session._open_question() is not None  # the card and its buttons are still there
+    await app.session.close()
+
+
+async def test_a_continue_that_this_computer_did_not_hear_keeps_the_task_paused_and_says_why(monkeypatch):
+    monkeypatch.setattr(live_gemini, "WORDS_SETTLE_S", 0.0)
+    agent = Steerable([("Reading", "app.read()")] * 30, step_delay=SLOW)
+    app = App(agent, spotter=FakeSpotter(""))
+    made = []
+    app.live.providers = {"gemini": lambda: made.append(Offline({"GEMINI_API_KEY": "k"})) or made[-1]}
+    await app.voice_on(voice_provider="gemini")
+    await app.start()
+    app.session._arbiter.signal(voice_pause(), running=True)
+    for call_id, local, paused in (("c1", "", True), ("c2", "continue", False)):
+        app.live._spotter = FakeSpotter(local)
+        await app.live.speech_start()
+        await app.live._connect()
+        await speak_on(app, made[-1], 0.6)
+        await made[-1].receive(WORDS("Continue."))
+        await made[-1].receive(calls("intent", {"kind": "resume", "evidence": "Continue."}, call_id))
+        await made[-1].receive(DONE)
+        assert app.session._arbiter.paused is paused
+        assert [event.fields["text"] for event in app.of("voice_alert")] == [UNFINISHED_EN]
+    await app.session.close()
+
+
+@pytest.mark.parametrize("words, local, seconds", [
+    ("Yes.", "YES", 0.68), ("Yes, go ahead.", "YES GO AHEAD", 1.54), ("Einverstanden.", "EINVERSTANDEN", 1.06),
+    ("可以。", "可以", 0.48), ("可以，没问题。", "可以没问题", 1.6)])
 async def test_a_plain_yes_allows_the_step_as_soon_as_the_reply_ends(monkeypatch, local, words, seconds):
     monkeypatch.setattr(live_gemini, "WORDS_SETTLE_S", 0.0)
-    app, gemini = await at_a_card(words if local else None)
+    app, gemini = await at_a_card(local)
     await speak(app, gemini, seconds)
     await gemini.receive(WORDS(words))
     await gemini.receive(calls("intent", {**CARD_YES, "evidence": words}))
@@ -89,7 +139,7 @@ async def test_a_plain_yes_allows_the_step_as_soon_as_the_reply_ends(monkeypatch
 
 async def test_after_a_refused_yes_a_plain_one_allows_the_step(monkeypatch):
     monkeypatch.setattr(live_gemini, "WORDS_SETTLE_S", 0.0)
-    app, gemini = await at_a_card(None)
+    app, gemini = await at_a_card("yes")
     for call_id, seconds, answers in (("c1", 1.9, []), ("c2", 0.6, [True])):
         await speak(app, gemini, seconds)
         await gemini.receive(WORDS("yes"))
@@ -127,11 +177,18 @@ async def test_the_wait_for_missing_words_never_cuts_short_the_wait_for_more_of_
 
 
 @pytest.mark.parametrize("words, seconds, all_of_it", [
-    ("Yes", 0.68, True), ("Allow it", 0.86, True), ("Yes, go ahead", 1.74, True), ("可以", 0.6, True),
-    ("可以，没问题", 1.66, True), ("Yes", 1.0, True), ("允许 3", 1.4, True),
-    ("Yes", 1.12, False), ("Go ahead", 1.62, False), ("可以", 1.36, False), ("好", 2.4, False), ("", 0.7, False)])
+    ("Yes", 0.68, True), ("Yes", 0.8, True), ("Go ahead", 0.74, True), ("Einverstanden", 1.2, True), ("Yes, go ahead", 1.54, True),
+    ("It’s fine", 1.0, True), ("可以", 0.48, True), ("可以，没问题", 1.6, True), ("允许 3", 1.05, True),
+    ("Yes", 1.12, False), ("Go ahead", 1.1, False), ("Yes please", 1.2, False), ("Yes go ahead", 1.38, False),
+    ("It’s fine", 1.2, False), ("可以", 1.04, False), ("可以没问题", 1.6, False), ("好", 2.4, False), ("", 0.7, False)])
 def test_the_length_of_a_plain_yes_and_of_one_with_more_after_it(words, seconds, all_of_it):
     assert accounts_for(words, seconds) is all_of_it
+
+
+def test_nothing_heard_here_is_no_second_hearing():
+    assert heard_out("Yes", "YES", 0.6)
+    assert not heard_out("Yes", " ", 0.6)
+    assert not heard_out("Yes", "YES", 1.9)
 
 
 def test_an_unfinished_transcript_allows_nothing_and_goes_on_with_nothing_but_still_denies():

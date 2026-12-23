@@ -210,7 +210,7 @@ ANSWERS_OFF = "approving by voice is off"
 # No clear yes or no in the user's words: nothing is answered, and the question stays open for the next sentence (or
 # its buttons). Voice never sends the user to the mouse (user's rule).
 ANSWER_AGAIN = "say yes or no: the question is still open"
-# A yes or "continue" that may have had more after it (``voice_decide.UNFINISHED``).
+# An answer or "continue" that may have had more to it (``voice_decide.UNFINISHED``, ``LOCAL_DIFFERS``).
 UNFINISHED_ZH = "可能没听全。请再说一遍，或点按钮"
 UNFINISHED_EN = "I may not have heard all of that. Say it again, or use the button"
 PRIVATE_REFUSAL = "Cloud voice is off in Private mode"
@@ -2330,7 +2330,7 @@ class LiveVoice:
                                             local=turn.local_words),
                                    self._state(turn))
         done, note = False, ANSWER_AGAIN if turn.question and self._hands.question() is not None else "no question is open"
-        if reason == vd.UNFINISHED:
+        if reason in (vd.UNFINISHED, vd.LOCAL_DIFFERS):
             note = self._not_heard_out(heard)
         if action == vd.ANSWER:
             check = self.answer_check
@@ -2349,7 +2349,7 @@ class LiveVoice:
         await self._answer(event, note if done else f"not done: {note}")
 
     def _not_heard_out(self, heard: str) -> str:
-        """Tells why a yes or "continue" did not count, with the button as the way out."""
+        """Says on the bar why an answer or "continue" did not count, with the button as the way out."""
         note = UNFINISHED_ZH if _SYLLABLE.search(heard) else UNFINISHED_EN
         self._alert(note)
         return note

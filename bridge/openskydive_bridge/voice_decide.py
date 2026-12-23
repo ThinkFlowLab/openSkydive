@@ -51,16 +51,20 @@ def hold(text: str) -> bool:
     return any((word in cjk) if _CJK.search(word) else (f" {word} " in en) for word in HOLD)
 
 
-# The longest a sentence may take to say, from its first voiced sound to its last. Measured on 19 synthetic voices at two
-# speeds (2026-12-23): "可以" 0.60 s and "Yes, go ahead" 1.74 s at most; "可以，等一下" 1.36 s, "Yes, wait" 1.12 s at least.
-SPEECH_BASE_S, SPEECH_PER_CJK_S, SPEECH_PER_WORD_S = 0.6, 0.25, 0.4
+# The longest a sentence may take to say, from its first voiced sound to its last: a base, then for each letter, each Chinese,
+# Japanese or Korean character, and each pause its punctuation marks. Set on five synthetic voices at 120 to 260 words a
+# minute (2026-12-23), so a slow speaker may be asked again.
+SPEECH_BASE_S, SPEECH_PER_LETTER_S, SPEECH_PER_CJK_S, SPEECH_PER_PAUSE_S = 0.65, 0.05, 0.12, 0.45
+_LETTERS_PER_DIGIT = 4  # a digit is said as a word
+_PAUSE = re.compile(r"\w[^\w\s'’]+\s*(?=\w)")
 
 
 def accounts_for(words: str, speech_s: float) -> bool:
     """Whether a transcript can be all of a sentence that was spoken for ``speech_s``, and not only its beginning."""
     text = unicodedata.normalize("NFKC", words)
-    cjk, others = len(_CJK.findall(text)), len(_EN.findall(_CJK.sub(" ", text))) + sum(c.isdigit() for c in text)
-    return speech_s <= SPEECH_BASE_S + SPEECH_PER_CJK_S * cjk + SPEECH_PER_WORD_S * others
+    letters = sum(map(len, _EN.findall(_CJK.sub(" ", text)))) + _LETTERS_PER_DIGIT * sum(c.isdigit() for c in text)
+    return speech_s <= (SPEECH_BASE_S + SPEECH_PER_LETTER_S * letters + SPEECH_PER_CJK_S * len(_CJK.findall(text))
+                        + SPEECH_PER_PAUSE_S * len(_PAUSE.findall(text)))
 
 
 def heard_out(words: str, local: str, speech_s: float) -> bool:
