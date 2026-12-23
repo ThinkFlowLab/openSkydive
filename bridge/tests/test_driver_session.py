@@ -9,6 +9,7 @@ import pytest
 
 from openskydive_bridge import code_loop, live_brain
 from openskydive_bridge.id_ledger import RENUMBERED_SAID, STALE_IDS
+from openskydive_bridge.jiuwen_agent import JiuwenAgent, ToolkitDesktop
 from openskydive_bridge.real_agent import RESET_TOOL, RealAgent
 
 
@@ -201,3 +202,46 @@ async def test_a_connection_that_resets_by_itself_is_counted_once():
     toolkit.connection._needs_reset = False
     out = await toolkit.call("computer_use", {"title": "×", "code": CLICK})
     assert agent.session == 1 and driver.ran == [CLICK, CLICK] and RENUMBERED_SAID not in said(out)
+
+
+@pytest.mark.parametrize("look", ["the check before a call", "a plan's read"])
+async def test_a_reset_that_a_read_of_the_bridge_s_own_sets_off_is_counted(look):
+    # The connection resets the worker before its next call, whoever makes it: a read of the bridge's own that comes
+    # first clears the flag, and the model's old numbers are refused all the same.
+    async def allow(title, code, **options):
+        return None
+
+    async def may_look(code):
+        return None
+
+    class Connection:
+        _needs_reset = True
+
+        async def call(self, name, inputs):
+            self._needs_reset = False
+            return SimpleNamespace(isError=False, content=[
+                SimpleNamespace(type="text", text="Element 36:\nTree: full\n36 button 5\n")])
+
+    driver = Driver()
+    agent, toolkit = JiuwenAgent({}), SimpleNamespace(call=driver.call, connection=Connection())
+    agent._refresh_apps(toolkit)
+    read_given(agent)
+    agent._authorize = SimpleNamespace(
+        may_look=may_look, labels_of=lambda number: ["button 5"], saw_element=lambda text: None,
+        saw=lambda text: None, before_dispatch=lambda cancelled=False: None)
+    if look == "a plan's read":
+        await ToolkitDesktop(toolkit, allow, renewed=agent._driver_renewed).read("computer.app(1).element(36).read()")
+    else:
+        await agent._bridge_look("computer.app(1).element(36).read()")
+    assert toolkit.connection._needs_reset is False
+    out = await toolkit.call("computer_use", {"title": "5", "code": code(36)})
+    assert said(out) == STALE_IDS and agent.session == 1 and driver.ran == []
+
+
+async def test_a_pending_reset_is_counted_before_the_elements_of_a_call_are_read():
+    driver = Driver()
+    agent, toolkit = agent_with(driver)
+    read_given(agent)
+    agent._authorize = SimpleNamespace(may_look=1, labels_of=1, saw_element=1, saw=1, before_dispatch=1)
+    toolkit.connection._needs_reset = True
+    assert agent._element_check().stale(code(36))  # so the call is refused at dispatch, and nothing is read for it

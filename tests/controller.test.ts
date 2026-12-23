@@ -527,6 +527,30 @@ describe("Controller", () => {
   });
 });
 
+describe("a page loaded in the middle of a task", () => {
+  const step = { dir: "event", type: "step", task: "t1", n: 1, title: "Clicking Export", dry: false };
+  const confirm = { dir: "event", type: "confirm", task: "t1", id: "c1", question: "Send it?", allow: "Send" };
+  const live = { command: { task: "t1", text: "Export", mode: "act" as const }, fromAgent: false, elapsedMs: 400, events: [step, confirm, { type: "unknown" }] };
+
+  it("shows the task, its steps and the open question, and Stop and the answer reach that task", () => {
+    controller.pickUp(live);
+    expect(last()).toMatchObject({ phase: "confirm", request: "Export", mode: "act", startedAt: 600, confirm: { id: "c1", question: "Send it?" } });
+    expect(last().steps.map((shownStep) => shownStep.title)).toEqual(["Clicking Export"]);
+    controller.handle({ type: "answer", allow: false });
+    controller.handle({ type: "stop" });
+    expect(transport.sent).toEqual([{ type: "answer", task: "t1", id: "c1", allow: false }, { type: "stop", task: "t1" }]);
+  });
+
+  it("shows a Background task and a follow-up in their mode", () => {
+    controller.pickUp({ ...live, command: { task: "t1", text: "Export", mode: "act", background: true }, events: [] });
+    expect(last().mode).toBe("background");
+    transport.deliver({ type: "stopped", task: "t1" });
+    controller.handle({ type: "dismiss" });
+    controller.pickUp({ ...live, command: { task: "t2", text: "Now mail it" }, events: [] });
+    expect(last()).toMatchObject({ task: "t2", mode: "background" });
+  });
+});
+
 describe("settings that could not be read", () => {
   const card = { phase: "failed", message: "Your settings could not be read" };
   let untold: string[];

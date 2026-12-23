@@ -9,13 +9,14 @@
 //!
 //! The window and shortcut operations go through `Host`, so the rules here are tested without a window.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
 
 use crate::agent::{Agent, ExitHook, Sink};
 use crate::backend::Invocation;
 use crate::key_hold;
+use crate::live_task::LiveTask;
 
 /// How long past the agreement's own end the bar stays click-through without hearing `free`.
 pub const GRACE_MS: u64 = 5_000;
@@ -74,15 +75,25 @@ pub struct FromWebview<R> {
     pub remote: Option<(String, R)>,
 }
 
-/// Takes a command line from the overlay's page on its way to the bridge. `None` for a line the page may not send.
+/// Takes a command line from the overlay's page on its way to the bridge. `None` for a line the page may not send, or
+/// a stop the core sent already.
 /// Otherwise the agreement hears the line on the main thread, queued ahead of anything the bridge answers; a task it
 /// starts while another agent's request waits (`take_remote`) is marked as started remotely and gets no agreement.
-pub fn from_webview<R>(line: String, take_remote: impl FnOnce() -> Option<R>, on_main: &OnMain) -> Option<FromWebview<R>> {
-    if !webview_may_send(&line) {
+pub fn from_webview<R>(
+    line: String,
+    take_remote: impl FnOnce() -> Option<R>,
+    live: &Mutex<LiveTask>,
+    now_ms: u64,
+    on_main: &OnMain,
+) -> Option<FromWebview<R>> {
+    if !webview_may_send(&line) || !live.lock().unwrap().sent(&line, now_ms) {
         return None;
     }
     let remote = started_task(&line).and_then(|task| Some((task, take_remote()?)));
     let remote_task = remote.as_ref().map(|(task, _)| task.clone());
+    if let Some(task) = &remote_task {
+        live.lock().unwrap().started_remotely(task);
+    }
     let seen = line.clone();
     on_main(Box::new(move |hands, host| {
         hands.sent(&seen, host);
@@ -224,13 +235,15 @@ impl Hands {
         }
     }
 
-    /// Esc was pressed. While the bar lets clicks through, one press stops: the bar is put back and the bridge told
-    /// to stop here, without waiting for the overlay's page. Otherwise `press_twice` decides. True when the overlay
-    /// should hear `stop`.
+    /// Esc was pressed. While the bar lets clicks through, one press stops; otherwise `press_twice` decides. The bridge
+    /// is told to stop here, without waiting for the overlay's page, which may be loading or gone. True when the
+    /// overlay should hear `stop`.
     pub fn esc_pressed(&mut self, press_twice: impl FnOnce() -> bool, host: &mut dyn Host) -> bool {
-        let Some(task) = self.busy.as_ref().map(|busy| busy.task.clone()) else {
-            return press_twice();
-        };
+        if self.busy.is_none() && !press_twice() {
+            return false;
+        }
+        let task = self.busy.as_ref().map(|busy| busy.task.clone()).or_else(|| self.running.clone());
+        let Some(task) = task else { return true };
         let stop = stop_command(&task);
         self.sent(&stop, host);
         host.send(&stop);
@@ -813,11 +826,50 @@ mod tests {
     }
 
     #[test]
-    fn esc_while_not_busy_is_up_to_the_press_twice_rule() {
+    fn esc_twice_stops_the_running_task_from_the_core_whatever_the_page_does() {
         let (mut hands, mut host) = running();
         assert!(!hands.esc_pressed(|| false, &mut host));
-        assert!(hands.esc_pressed(|| true, &mut host));
         assert!(host.calls.is_empty() && host.sent.is_empty());
+        assert!(hands.esc_pressed(|| true, &mut host));
+        assert_eq!(host.sent, [json!({"dir":"command","type":"stop","task":"t1"})]);
+        // Told once; the overlay may still show something Esc Esc ends, such as a guide.
+        assert!(hands.esc_pressed(|| true, &mut host));
+        assert_eq!(host.sent.len(), 1);
+        hands.sent(&START.replace("t1", "t2"), &mut host);
+        assert!(hands.esc_pressed(|| true, &mut host));
+        assert_eq!(host.sent.last().unwrap()["task"], "t2");
+    }
+
+    #[test]
+    fn a_stop_the_core_sent_is_not_sent_again_for_the_page_and_a_late_one_leaves_a_newer_task_alone() {
+        let live = Mutex::new(LiveTask::default());
+        let hands = Arc::new(Mutex::new((Hands::new(), FakeHost::default())));
+        let (on_main, _) = run_here(&hands);
+        let from_page = |line: String| from_webview(line, || None::<()>, &live, 0, &on_main).map(|passed| passed.line);
+        let stop = stop_command("t1");
+        assert_eq!(from_page(START.into()).as_deref(), Some(START));
+        {
+            let (hands, host) = &mut *hands.lock().unwrap();
+            assert!(hands.esc_pressed(|| true, host));
+            assert!(live.lock().unwrap().sent(&host.sent[0].to_string(), 0), "the core's own stop goes out");
+        }
+        assert_eq!(from_page(stop.clone()), None, "the page hears of Esc Esc too, and says stop");
+        let newer = START.replace("t1", "t2");
+        assert_eq!(from_page(newer.clone()), Some(newer));
+        assert_eq!(from_page(stop), None);
+        let (hands, host) = &mut *hands.lock().unwrap();
+        assert!(hands.esc_pressed(|| true, host));
+        assert_eq!(host.sent.last().unwrap()["task"], "t2", "the newer task still runs");
+    }
+
+    #[test]
+    fn esc_twice_stops_a_task_that_waits_for_an_answer_or_is_paused() {
+        for held in ["confirm", "paused"] {
+            let (mut hands, mut host) = running();
+            hands.received(&event(held), NOW, &mut host);
+            assert!(hands.esc_pressed(|| true, &mut host));
+            assert_eq!(host.sent.last().unwrap()["type"], "stop", "{held}");
+        }
     }
 
     const STEER: &str = r#"{"dir":"command","type":"follow_up","task":"t1","text":"Not 30, make it 20","steer":true}"#;
@@ -961,7 +1013,7 @@ mod tests {
     fn the_overlays_page_cannot_send_hands_ready_through_the_core() {
         let state = Arc::new(std::sync::Mutex::new(in_force()));
         let (on_main, runs) = run_here(&state);
-        let passed = from_webview::<()>(ready_command("t1", "a1", true), || panic!("not a start"), &on_main);
+        let passed = from_webview::<()>(ready_command("t1", "a1", true), || panic!("not a start"), &Mutex::default(), 0, &on_main);
         assert!(passed.is_none());
         assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 0);
         assert!(state.lock().unwrap().0.is_busy());
@@ -972,7 +1024,7 @@ mod tests {
         let state = Arc::new(std::sync::Mutex::new(in_force()));
         let (on_main, runs) = run_here(&state);
         let stop = r#"{"dir":"command","type":"stop","task":"t1"}"#;
-        let passed = from_webview::<()>(stop.into(), || panic!("a stop answers no request"), &on_main).unwrap();
+        let passed = from_webview::<()>(stop.into(), || panic!("a stop answers no request"), &Mutex::default(), 0, &on_main).unwrap();
         assert_eq!(passed.line, stop);
         assert!(passed.remote.is_none());
         assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 1);
@@ -984,7 +1036,7 @@ mod tests {
     fn a_task_the_overlay_starts_for_another_agent_gets_no_area_agreement() {
         let state = Arc::new(std::sync::Mutex::new((Hands::new(), FakeHost { clock: CLOCK, ..FakeHost::default() })));
         let (on_main, _) = run_here(&state);
-        let passed = from_webview(START.into(), || Some("reply"), &on_main).unwrap();
+        let passed = from_webview(START.into(), || Some("reply"), &Mutex::default(), 0, &on_main).unwrap();
         assert_eq!(passed.remote, Some(("t1".to_string(), "reply")));
         let mut guard = state.lock().unwrap();
         let (hands, host) = &mut *guard;
@@ -995,7 +1047,7 @@ mod tests {
         // With no request waiting, the same start may have one.
         let state = Arc::new(std::sync::Mutex::new((Hands::new(), FakeHost { clock: CLOCK, ..FakeHost::default() })));
         let (on_main, _) = run_here(&state);
-        let passed = from_webview::<()>(START.into(), || None, &on_main).unwrap();
+        let passed = from_webview::<()>(START.into(), || None, &Mutex::default(), 0, &on_main).unwrap();
         assert!(passed.remote.is_none());
         let mut guard = state.lock().unwrap();
         let (hands, host) = &mut *guard;
