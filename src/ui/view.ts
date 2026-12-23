@@ -860,7 +860,19 @@ class Pill {
     setAttr(this.title, "dir", null);
     if (!saying || this.title.scrollWidth <= this.title.clientWidth) return;
     setAttr(this.title, "data-newest", "true");
-    setAttr(this.title, "dir", endsLeftward(this.title.textContent) ? "rtl" : null);
+    if (endsLeftward(this.title.textContent) && this.newestIsOut()) setAttr(this.title, "dir", "rtl");
+  }
+
+  /** Whether the last letter of the words being said is outside the line. */
+  private newestIsOut(): boolean {
+    const words = this.title.firstChild as Text;
+    const at = words.data.search(/\p{L}\P{L}*$/u);
+    const letter = this.title.ownerDocument.createRange();
+    letter.setStart(words, at);
+    letter.setEnd(words, at + 1);
+    const { left, right } = letter.getBoundingClientRect();
+    const line = this.title.getBoundingClientRect();
+    return left < line.left || right > line.right;
   }
 }
 

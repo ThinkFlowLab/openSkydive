@@ -2528,6 +2528,16 @@ describe("what cloud voice does now", () => {
       Object.defineProperty(line(), "scrollWidth", { value: px, configurable: true });
     };
     const saying = (text: string): OverlayState => state([...working, paused("Holding…"), activity("hearing", text)]);
+    /** Without a direction the line ends at 300 px and the last letter lies here. jsdom lays out no text. */
+    const lastLetter = (left: number, right: number): (() => string) => {
+      let measured = "";
+      line().getBoundingClientRect = () => new DOMRect(100, 0, 200, 20);
+      Range.prototype.getBoundingClientRect = function (this: Range) {
+        measured = this.toString();
+        return new DOMRect(left, 0, right - left, 20);
+      };
+      return () => measured;
+    };
 
     it("lose their start and keep the newest, with the whole sentence on hover and to a screen reader", () => {
       show(state(working));
@@ -2555,17 +2565,32 @@ describe("what cloud voice does now", () => {
       ["English with an Arabic name", "30 copies to أحمد before 9:30 today", ""],
       ["Chinese", "把 Q3 report 发给 אנה 吧", ""],
       ["no letters", "30 9:30 …", ""],
-    ])("follow the last letter, here in %s", (_name, said, dir) => {
+    ])("follow the last letter once it would be out of view, here in %s", (_name, said, dir) => {
       show(state(working));
       wide(201);
+      const measured = lastLetter(99, 108);
       show(saying(said));
       expect([line().dir, line().hasAttribute("data-newest"), line().textContent]).toEqual([dir, true, `“${said}”`]);
+      expect(measured()).toBe(dir === "" ? "" : said.match(/\p{L}(?=\P{L}*$)/u)?.[0]);
       wide(200);
       show(saying(said));
       expect([line().hasAttribute("dir"), line().hasAttribute("data-newest")]).toEqual([false, false]);
       wide(201);
       show(state([...working, { type: "step", task: "t1", n: 2, title: said, dry: false }]));
       expect(line().hasAttribute("dir")).toBe(false);
+    });
+
+    it.each<[string, number, number, string]>([
+      ["at its right edge", 291, 300, ""],
+      ["at its left edge", 100, 109, ""],
+      ["past its right edge", 292, 301, "rtl"],
+      ["past its left edge", 99, 108, "rtl"],
+    ])("keep the English before a name in Arabic while its last letter is in the line: %s", (_where, left, right, dir) => {
+      show(state(working));
+      wide(201);
+      lastLetter(left, right);
+      show(saying("please send the quarterly report for this year to أحمد"));
+      expect([line().dir, line().hasAttribute("data-newest")]).toEqual([dir, true]);
     });
 
     it("are the only ones that do: a step or a reason keeps its start", () => {
