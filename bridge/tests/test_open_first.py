@@ -493,6 +493,53 @@ async def test_with_the_default_on_an_open_goes_through_the_gate_and_any_refusal
         assert toolkit.calls == [] and sent  # the brain gets the task, as today
 
 
+async def test_a_stop_or_a_pause_that_comes_while_the_apps_are_listed_opens_nothing():
+    """The hold comes after the run was let list the apps and before the open. With the real Authorizer and Arbiter:
+    a stop ends the run there (the session signals it, then cancels the run), a pause waits, and the open runs only
+    once the pause is over."""
+    import asyncio
+
+    from openskydive_bridge.arbiter import Arbiter, pause_button, resume_button, stop
+    from openskydive_bridge.authorizer import Authorizer
+    from openskydive_bridge.confirmation import Confirmations
+    from openskydive_bridge.gate import Gate
+    from openskydive_bridge.run import Run
+    from openskydive_bridge.scope import EveryApp
+
+    for hold in (stop(), pause_button("Paused")):
+        toolkit, sent, hints, listing, go_on = Toolkit(), [], Hints(), asyncio.Event(), asyncio.Event()
+        lists = toolkit.connection_call
+
+        async def slow(name, inputs):
+            listing.set()
+            await go_on.wait()
+            return await lists(name, inputs)
+
+        toolkit.connection = SimpleNamespace(call=slow)
+        hints.remember("打开计算器，算 12*7", "计算器", False)
+        agent = agent_with(toolkit, sent, env={}, hints=hints)
+        run, confirmations = Run("t1", lambda event: None), Confirmations()
+        arbiter = Arbiter(lambda: confirmations.waiting)
+        arbiter.begin(run.say)
+        authorize = Authorizer(run, Gate("act", EveryApp()), confirmations, arbiter,
+                               on_refused=lambda title, code: None, acts_on_apps=True)
+        authorize.asked_for = "打开计算器，算 12*7"
+        task = asyncio.ensure_future(agent.run(act("打开计算器，算 12*7"), "c", lambda kind, data: None, authorize))
+        await asyncio.wait_for(listing.wait(), 5)
+        arbiter.signal(hold)
+        go_on.set()
+        if hold.action is stop().action:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            assert task.cancelled() and toolkit.calls == [] and sent == []
+            continue
+        await asyncio.sleep(0.1)
+        assert toolkit.calls == [] and sent == [] and not task.done()  # paused: nothing opened, nothing asked
+        arbiter.signal(resume_button())
+        await asyncio.wait_for(task, 5)
+        assert [each["code"] for each in toolkit.calls] == [look_code("计算器")] and sent
+
+
 async def test_with_the_default_on_today_s_path_runs_when_the_ear_names_no_app_two_apps_or_a_running_one():
     for ear, words in ((None, "打开计算器"), ("Chrome", "打开Chrome"), ("Notes", "In Notes, add a line")):
         toolkit, sent, asked, hints = Toolkit(read="Tree: full\n0 text area"), [], [], Hints()
