@@ -622,8 +622,9 @@ def needs_confirmation(title: str, code: str, takes_over: bool = False, label: s
 
     Best effort: it reads the words the model chose for the step, and ``label``, what the app showed on
     the elements the code names by number (Authorizer keeps it from the trees the run read): a button
-    labelled Enviar asks with a title in any language. Not covered: an element named another way (a
-    variable, a path, a point), a key such as Return, a label in a language or with words not above.
+    labelled Enviar asks with a title in any language. Not covered: an element named another way (by its
+    text, a point, a number not written in this code), a key such as Return, a label in a language or with
+    words not above.
     takes_over: the caller already counts this step as taking over (see Authorizer).
     kept: the code uses a name an earlier step left that may send input (kept_names.py).
     """

@@ -10,6 +10,7 @@ from collections.abc import Iterator
 from typing import NamedTuple
 
 from .element_labels import MAX_TEXT, result_text, without_element_reads
+from .gate import input_taken
 from .plan_steps import caption_fields
 from .quoted_text import closed_quotes
 from .voice_numbers import han_digits, joined_signs
@@ -32,6 +33,7 @@ _CLICK = r'\s*(?:点击?|按下|click)?\s*[“"]?'
 # A single negation can govern several actions: "不要提交或发送", "don't save or submit".
 _NEGATIVE = (r"(?:不(?:要|用|能|必|需要|允许)?|别|禁止|勿|不要再|do not|don['’]t|without|never)"
              + r'(?:' + _CLICK + _VERB + r'[”"]?\s*(?:、|或者|或|以及|和|与|and|or)){0,3}' + _CLICK)
+_NAMES = {"save": "保存", "submit": "提交", "send": "发送", "overwrite": "覆盖"}
 _SAVE_KEY = re.compile(r'(?:cmd|command|ctrl|control)\+(?:shift\+)?s\b', re.I)
 _ENTERS = re.compile(r'(改成|改为|替换为|换成|填成|填为|填写为|输入|填写|填入|写入|type|fill)\s*(?=[“"])', re.I)
 _QUOTE = re.compile(r'[“"][^”"\n]*(?P<closed>[”"]?)')
@@ -115,6 +117,11 @@ def _without_entered_text(request: str) -> str:
     return kept + request[at:]
 
 
+def _presses(tree: ast.AST) -> bool:
+    """Whether the code takes a method that presses, called or only stored: the step that uses a stored one names no button."""
+    return any(isinstance(node, ast.Name) or node.attr in ("click", "perform_action", "press_key") for node in input_taken(tree))
+
+
 def _breaks(request: str) -> Iterator[re.Match[str]]:
     for match in _BOUNDARY.finditer(request):
         if match["closed"] is None:
@@ -170,6 +177,7 @@ class TaskOutcome:
         instruction = _without_entered_text(request)
         denied = {name for name, pattern in _ACTIONS.items()
                   if re.search(_NEGATIVE + f"(?:{pattern})", instruction, re.I)}
+        self.forbidden = denied
         self.restricted = denied.copy()
         if _EDIT.search(instruction):
             self.restricted.update(name for name, pattern in _ACTIONS.items() if not re.search(pattern, instruction, re.I))
@@ -184,7 +192,8 @@ class TaskOutcome:
         self.boxes: dict[str, str] = {}
         self.actions: dict[str, set[str]] = {}
         self.blocked_action = ""
-        self.overwrite = False
+        self.asking: list[str] = []  # the actions of the step at hand that need the person's yes
+        self.skipped: set[str] = set()
         self.active = bool(self.restricted or self.save_requested or self.edits or self.checks
                            or "计算器" in request)
         calculations = []
@@ -403,12 +412,43 @@ class TaskOutcome:
                         f"Last observed IDs and digits: {choices}. Read the current tree before retrying.")
         return None
 
+    def _decide(self, actions: set[str]) -> str | None:
+        """Refuse what the person forbade or skipped. Ask before what an edit request does not name."""
+        for action in ("save", "submit", "send", "overwrite"):
+            if action in actions & self.forbidden:
+                self.blocked_action = action
+                return f"Not run: the user did not request {action}. Only edit the requested fields."
+            if action in actions & self.skipped:
+                return f"Not run: the user skipped {action}. Do not try it again. Do something else, or finish."
+        always = {"overwrite"} if self.save_requested else set()
+        self.asking = [action for action in _ACTIONS if action in actions & (self.restricted | always)]
+        return None
+
+    def answered(self, yes: bool) -> None:
+        """The person's answer to the question about ``asking``. An overwrite of a requested save is asked each time."""
+        if yes:
+            self.save_requested = self.save_requested or "save" in self.asking
+        else:
+            self.skipped |= self.restricted.intersection(self.asking)
+
+    def question(self, title: str, path: str) -> str | None:
+        """The title of the card for the step that ``refusal`` just let through, or None when it needs none of ours."""
+        if not self.asking:
+            return None
+        if "overwrite" in self.asking:
+            place = path or self.shared_app or ""
+            return f"覆盖已有内容 {place}".strip() if self.chinese else f"Overwrite existing content {place}".strip()
+        if all(re.search(_ACTIONS[action], title, re.I) for action in self.asking):
+            return title
+        actions = "和".join(_NAMES[a] for a in self.asking) if self.chinese else " and ".join(self.asking).capitalize()
+        return f"{actions} （{title}）" if self.chinese else f"{actions} ({title})"
+
     def refusal(self, code: str, labels: str, title: str = "") -> str | None:
-        self.overwrite = False
+        self.asking = []
         if len(code) > 16000 or not (self.restricted or self.save_requested or self.boxes
                                      or self.digits or self.equals or self.operators or self.captions):
             return None
-        if not re.search(r'\.(?:click|perform_action|press_key|type_text)\s*\(', code):
+        if not re.search(r'\.(?:click|perform_action|press_key|type_text)\b|\bgetattr\b', code):
             return None
         try:
             tree = ast.parse(code)
@@ -431,7 +471,7 @@ class TaskOutcome:
                             f"into the adjacent text field (element {self.captions[number]}).")
         if reason := self._wrong_digit(calls, title):
             return reason
-        if calls and (self.restricted or self.save_requested):
+        if (self.restricted or self.save_requested) and _presses(tree):
             actions = {action for _, name in _BUTTON.findall(labels) for action in _actions(name, self.save_requested)}
             for node in ast.walk(tree):
                 if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
@@ -443,14 +483,8 @@ class TaskOutcome:
                     key = node.args[0] if node.args else next((kw.value for kw in node.keywords if kw.arg == "key"), None)
                     if isinstance(key, ast.Constant) and _SAVE_KEY.fullmatch(str(key.value)):
                         actions.add("save")
-            for action in ("save", "submit", "send", "overwrite"):
-                if action not in actions:
-                    continue
-                if action in self.restricted:
-                    self.blocked_action = action
-                    return f"Not run: the user did not request {action}. Only edit the requested fields."
-                if action == "overwrite" and self.save_requested:
-                    self.overwrite = True
+            if reason := self._decide(actions):
+                return reason
         for call in calls:
             target = call.func.value
             if not (sys.platform == "darwin" and self.boxes and isinstance(target, ast.Call)
@@ -472,8 +506,7 @@ class TaskOutcome:
 
     def failure(self) -> str | None:
         if self.blocked_action:
-            action = {"save": "保存", "submit": "提交", "send": "发送", "overwrite": "覆盖"}[self.blocked_action]
-            return (f"已阻止未要求的{action}，请核对编辑内容。" if self.chinese else
+            return (f"已阻止未要求的{_NAMES[self.blocked_action]}，请核对编辑内容。" if self.chinese else
                     f"An unrequested {self.blocked_action} was blocked. Check the edited text.")
         if (self.calc or self.sum_display) and not self.targets.get("calculation"):
             return "未能核实计算器中的算式和结果。"

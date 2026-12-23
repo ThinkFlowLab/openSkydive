@@ -35,7 +35,9 @@ straight to the bottom past the picture: the hint says to scroll up, and each pr
 until Allow comes, with the same checks; 6a-6h words being said on the pill in English, Chinese, Arabic, Hebrew and
 mixed: the newest show whole after each update; 7a-7d questions and a failure on a 700 px pill, and 8a-8c in the panel
 after a long answer: the whole text and every button are in view, and Cmd+Enter allows the question only after half a
-second there. Steps 0a to 5b also fail if the scroll hint is shown together with Allow.
+second there; 9a-9c setup pages taller than their window (`page/setup.ts`): after wheel events sent to the page inside
+the driver's own process, the buttons that lead on are whole inside the window. Steps 0a to 5b also fail if the scroll
+hint is shown together with Allow.
 
 An offscreen page is hidden (`document.visibilityState` is `hidden`, as for a minimised or covered window or one
 on another Space), and a hidden page sees nothing: the view counts no part as seen and does not look on its
@@ -53,4 +55,4 @@ is visible but drawn at opacity 0, or a window partly off the screen or partly c
 not detected: parts there count as seen.
 
 Not covered: the real Tauri window (its chrome, always-on-top, `place_bar` sizing), the real bridge,
-real wheel or trackpad input, and a visible window's frame timing.
+wheel or trackpad input from the system, and a visible window's frame timing.

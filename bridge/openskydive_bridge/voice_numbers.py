@@ -287,7 +287,15 @@ _YES_TOO = ("yeah", "yep", "ok", "okay", "sure", "fine", "alright", "all right")
 _YES_ZH = ("没问题", "可以", "确定", "允许", "同意", "确认", "批准", "確認", "確定", "允許")
 _YES_TOO_ZH = ("好", "行", "是", "对", "對")
 _BESIDE = {"please", "it", "that", "just", "then"}
+_GO_ON = {"continue", "resume", "proceed", "keep", "going", "carry", "on"}
+_ENGLISH_YES = _BESIDE | _GO_ON | {word for said in (*_YES, *_YES_TOO) for word in said.split()}
 _HAN = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
+
+
+def is_english_yes(words: str) -> bool:
+    """Whether every Latin word belongs to an English yes or go-on ("OK", "Yes, go ahead"); "sí" and "vale" do not."""
+    text = _plain(words).replace("\u2019", "'")
+    return _ENGLISH_YES.issuperset(re.findall(r"[^\W\d_]+", _HAN.sub(" ", text)))
 
 
 def is_yes(words: str) -> bool:
