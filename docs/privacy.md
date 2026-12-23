@@ -283,7 +283,7 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   slow connection or when the local recognizer fails. Said while the task is already paused by you, it is sent like any
   sentence, because it may mean the end of the task. With nothing running, starting or waiting for you, only the word
   alone ("Stop.") stays here: "停一下" or "Stop the timer" is sent like any sentence, because it may be a request, without
-  a picture. Other short commands (继续, 取消, continue, cancel) go to the
+  a picture if that is all your computer has heard when it is sent. Other short commands (继续, 取消, continue, cancel) go to the
   model like any sentence, with the hands held. While it is on, the panel and the pill say so in orange with what it
   has cost. Closing the overlay turns it off. On macOS this uses microphone permission; on Windows it
   needs "Let desktop apps access your microphone" on in Settings → Privacy & security → Microphone. Local dictation
@@ -372,7 +372,7 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
     made when your Mac hears you start, scaled down to fit 960x540 and sent as a JPEG (about 15-40 KB) with that
     sentence only. It
     shows whatever is on your screen, other apps included. Never in Private mode or while one app is shared (Cloud
-    voice cannot be on then), never for a holding word or a sentence of up to four syllables with one in it, nothing between sentences, nothing while the microphone is
+    voice cannot be on then), never for a holding word or a sentence of up to four syllables with one in it, as heard when the sentence is sent, nothing between sentences, nothing while the microphone is
     off. Only the overlay's own switch line carries either switch; no remote action, MCP tool or voice intent can
     turn them on, and the bridge forgets both when Cloud voice goes off. With the GPT-Live-1.2 preview they work as its preview describes. In the panel they are two
     boxes under **Voice**, above the cloud voice switch, shown when every app is shared (cleared in Private mode),
