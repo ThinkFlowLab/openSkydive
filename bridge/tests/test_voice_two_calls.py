@@ -15,10 +15,10 @@ from openskydive_bridge.live_openai_realtime import OpenAIRealtime
 from openskydive_bridge.live_openrouter import OpenRouterRealtime
 from openskydive_bridge.live_port import LiveEvent
 from openskydive_bridge.live_qwen import QwenLive, Reply
-from openskydive_bridge.live_voice import STOP_IS_PAUSE
+from openskydive_bridge.live_voice import STOP_IS_PAUSE, UNFINISHED_ZH
 
 from .test_live_voice import SLOW, App, Steerable, call, ear
-from .test_live_voice_answer import asking
+from .test_live_voice_answer import asking, until
 
 ACK_THEN_CHANGE = "好的，改成发给李四"
 UNDELIVERED = "没听清，任务已暂停，请再说一遍"
@@ -154,6 +154,78 @@ async def test_a_yes_with_more_in_the_sentence_allows_nothing_and_the_card_stays
     await app.session.close()
 
 
+def yes(words):
+    return ear("answer", words, answer="allow")
+
+
+@pytest.mark.parametrize("words, calls", [
+    ("可以，谢谢", [yes("可以，谢谢"), ear("ack", "谢谢")]), ("可以，发送吧", [yes("可以，发送吧"), ear("ack", "可以，发送吧")]),
+    ("可以，发送吧", [yes("可以，发送吧"), ear("chat", "可以，发送吧")]), ("可以，发送吧", [yes("可以，发送吧"), yes("可以，发送吧")]),
+    ("yes go ahead", [yes("yes go ahead"), ear("resume", "yes go ahead")]),
+    ("yes go ahead", [yes("yes go ahead"), ear("unclear", "go ahead")]),
+    ("可以，几点了", [yes("可以，几点了"), ear("question", "几点了")]), ("好的", [yes("好的"), ear("change", "好的")]),
+    ("可以，发送吧", [yes("可以，发送吧"), ear("change", "删除文件")])])
+async def test_a_second_call_that_asks_for_nothing_else_leaves_the_yes(words, calls):
+    app = await asking()
+    await said(app, words, *calls)
+    assert [e.fields["allow"] for e in app.of("voice_answer")] == [True] and not alerts(app)
+    await app.session.close()
+
+
+@pytest.mark.parametrize("second", [ear("resume", "好了，继续吧"), ear("ack", "好了"), ear("chat", "好了，继续吧")])
+async def test_a_second_call_that_asks_for_nothing_else_leaves_the_continue(second):
+    app, _ = await running_task()
+    await said(app, "停一下", ear("pause", "停一下"))
+    await said(app, "好了，继续吧", ear("resume", "好了，继续吧"), second)
+    assert not app.session._arbiter.paused and not alerts(app)
+    await app.session.close()
+
+
+async def test_a_yes_and_a_no_in_one_sentence_answer_nothing_and_the_bar_asks_again():
+    app = await asking()
+    words = "可以，不，不要"
+    await said(app, words, yes(words), ear("answer", words, answer="deny"))
+    assert not app.of("voice_answer") and app.session._open_question() is not None and alerts(app) == [UNFINISHED_ZH]
+    await said(app, "不要", ear("answer", "不要", answer="deny"))
+    assert [e.fields["allow"] for e in app.of("voice_answer")] == [False]
+    await app.session.close()
+
+
+async def test_a_yes_that_the_model_also_calls_a_stop_allows_nothing():
+    app = await asking()
+    await said(app, "不要", yes("不要"), ear("stop", "不要"))
+    assert not app.of("voice_answer") and app.session._arbiter.holder == "voice"
+    await app.session.close()
+
+
+async def test_a_yes_whose_step_was_answered_by_a_click_meanwhile_is_not_asked_for_again():
+    app = await asking(steps=(("Send the reply", "app.element(5).click()"), ("Send it again", "app.element(5).click()")))
+    await app.speak("可以")
+    await app.backend.says(yes("可以"))
+    await app.send("answer", task="t1", id="c1", allow=True)
+    await until(app, "confirm", 2)
+    await app.live.speech_start()
+    await app.backend.says(LiveEvent("turn_done"))
+    assert not app.of("voice_answer") and not alerts(app)
+    await app.session.close()
+
+
+async def test_a_continue_whose_reply_never_ends_does_not_block_the_next_one():
+    app, _ = await running_task()
+    await said(app, "停一下", ear("pause", "停一下"))
+    app.live._reply_timeout_s = 0.02
+    await app.speak("继续")
+    await app.backend.says(ear("resume", "继续"))
+    async with asyncio.timeout(3):
+        while app.live._pending or app.live._turn is not None:
+            await asyncio.sleep(0.005)
+    assert app.session._arbiter.paused and alerts(app) == [UNFINISHED_ZH]
+    app.live._reply_timeout_s = 8.0
+    await said(app, "继续", ear("resume", "继续"))
+    assert not app.session._arbiter.paused
+    await app.session.close()
+
+
 async def test_a_yes_is_given_as_its_reply_ends_and_a_no_at_once():
     for words, allow in (("可以", True), ("不要", False)):
         app = await asking()
@@ -165,25 +237,20 @@ async def test_a_yes_is_given_as_its_reply_ends_and_a_no_at_once():
         await app.session.close()
 
 
-async def test_a_yes_whose_reply_never_ends_allows_nothing():
+@pytest.mark.parametrize("why", ["no end", "line drops", "a hum", "line drops under a hum"])
+async def test_a_yes_that_is_lost_while_it_waits_allows_nothing_and_the_bar_asks_again(why):
     app = await asking()
-    app.live._reply_timeout_s = 0.02
+    app.live._reply_timeout_s = 0.02 if why in ("no end", "line drops") else 8.0
     await app.speak("可以")
-    await app.backend.says(ear("answer", "可以", answer="allow"))
+    await app.backend.says(yes("可以"))
+    if "hum" in why:
+        await app.live.speech_start()
+    await app.backend.says(*{"no end": [], "a hum": [LiveEvent("turn_done")]}.get(why, [LiveEvent("closed", reason="gone")]))
     async with asyncio.timeout(3):
-        while app.live._pending:
+        while not alerts(app):
             await asyncio.sleep(0.005)
     assert not app.of("voice_answer") and app.session._open_question() is not None
-    await app.session.close()
-
-
-async def test_a_yes_spoken_over_before_its_reply_ended_allows_nothing():
-    app = await asking()
-    await app.speak("可以")
-    await app.backend.says(ear("answer", "可以", answer="allow"))
-    await app.live.speech_start()
-    await app.backend.says(LiveEvent("turn_done"))
-    assert not app.of("voice_answer")
+    assert alerts(app)[0] == UNFINISHED_ZH and len(alerts(app)) == 1
     await app.session.close()
 
 

@@ -1963,6 +1963,7 @@ class LiveVoice:
         lost = [turn for turn in self._pending if turn is not self._turn]  # the open sentence has its own end
         self._pending.clear()  # replies still owed by that connection never come
         for turn in lost:
+            await self._lose_going_on(turn)
             self._cut_off(turn)
         if backend is not None:
             await self._quietly_close(backend)
@@ -2163,9 +2164,31 @@ class LiveVoice:
             await self._after_the_first(turn, event)
 
     async def _after_the_first(self, turn: _Turn, event: LiveEvent) -> None:
-        if self._asks_more(turn, str(event.args.get("evidence") or event.args.get("text") or "")):
+        """A second call. A change, a request, a pause or a stop in the user's words cancels a yes that waits, and so does
+        a no; an ack, a question, small talk or the same yes again does not."""
+        quote, name = str(event.args.get("evidence") or event.args.get("text") or ""), self._tool_of(event)
+        if not self._in_the_users_words(turn, quote):
+            return
+        waits = turn.go_on is not None
+        if name in (*TAKES_TEXT, PAUSE, STOP) and not self._said_once(turn, name, quote):
             await self._give_up_going_on(turn)
-            await self._left_out(turn, self._tool_of(event))
+            await self._left_out(turn, name)
+        elif waits and name == ANSWER and event.args.get("answer") == "deny":
+            await self._lose_going_on(turn)
+
+    def _in_the_users_words(self, turn: _Turn, quote: str) -> bool:
+        if turn.task_epoch != self._task_epoch or turn.playback_only or self._echo(turn):
+            return False
+        return vd.grounded(quote, " ".join(turn.heard))
+
+    @staticmethod
+    def _said_once(turn: _Turn, name: str, quote: str) -> bool:
+        """The same word or two quoted twice ("好的" as an ack and a change) is the model's mistake, and asks for one thing.
+        A pause or a stop still cancels a yes that waits."""
+        if turn.go_on is not None and name in (PAUSE, STOP):
+            return False
+        first = str((turn.intent or {}).get("evidence") or "")
+        return vd.whole(quote, first) and vd.syllables(" ".join(turn.heard)) <= ACK_SYLLABLES
 
     @staticmethod
     def _tool_of(event: LiveEvent) -> str:
@@ -2181,12 +2204,26 @@ class LiveVoice:
         event, turn.go_on = turn.go_on, None
         if event is not None:
             turn.intents.append(self._tool_of(event))
-            await self._answer(event, "not done: the user asked for something more in the same sentence")
+            await self._answer(event, "not done: the user said something more, or its reply did not end")
+
+    async def _lose_going_on(self, turn: _Turn) -> None:
+        """A yes or a "continue" that waited counts no more: the user is told to say it again, if it still answers anything."""
+        if turn.go_on is None:
+            return
+        asked = self._hands.question()
+        answered = self._tool_of(turn.go_on) == ANSWER and (asked is None or turn.question not in ("", asked[0]))
+        await self._give_up_going_on(turn)
+        if not answered:
+            turn.loss_told = True
+            self._not_heard_out(" ".join(turn.heard) or turn.local_words)
 
     async def _reply_ended(self) -> bool:
-        """Carries out the yes or "continue" that waited for the end of its reply. Whether a sentence is still owed one."""
+        """Carries out the yes or "continue" that waited for the end of its reply, unless the user has spoken since.
+        Whether a sentence is still owed a reply."""
         turn = self._pending[0] if self._pending else None
-        if turn is not None and turn.go_on is not None:
+        if turn is not None and turn is not self._turn:
+            await self._lose_going_on(turn)
+        elif turn is not None and turn.go_on is not None:
             event, turn.go_on, turn.called = turn.go_on, None, False
             await self._call(event)
         return self.on and bool(self._pending)
@@ -2613,15 +2650,6 @@ class LiveVoice:
                                              self._writes_kanji()),
                         quiet=turn.clear_frames is not None and turn.clear_frames < 2)
 
-    def _asks_more(self, turn: _Turn, quote: str) -> bool:
-        """Whether a call after the sentence's one call rests on words of the user's. The same quote twice for a word or two
-        ("好的" as an ack and a change) is the model's mistake; a longer sentence quoted whole twice asks for two things."""
-        if turn.task_epoch != self._task_epoch or turn.playback_only or self._echo(turn):
-            return False
-        heard, first = " ".join(turn.heard), str((turn.intent or {}).get("evidence") or "")
-        twice = vd.whole(quote, first) and vd.syllables(heard) <= ACK_SYLLABLES
-        return vd.grounded(quote, heard) and not twice
-
     async def _left_out(self, turn: _Turn, name: str) -> None:
         """One sentence asked for two things ("好的，改成发给李四" as an ack and a change). A pause is still made. A change or
         request did not get through, unless the first call took text: that one had the whole sentence."""
@@ -2782,6 +2810,7 @@ class LiveVoice:
         if turn is None or not turn.spoken:
             return
         self._turn = None
+        await self._lose_going_on(turn)  # its reply never ended
         if turn.local and turn.unfinished_before and self._pending:
             # This local turn has no timer of its own. The previous reply still needs its timeout.
             if self._waiting is None or self._waiting.done():
@@ -2938,7 +2967,7 @@ class LiveVoice:
     def _block_continue(self, turn: "_Turn") -> None:
         """"continue" alone does not go on until what this sentence said is said again and taken, or Resume is pressed.
         The app's own echo and speech too faint to count block nothing (the user's decision, 2026-12-23)."""
-        if not (turn.faint or self._echo(turn) or (turn.cut_off and self._a_word_or_two(turn))):
+        if not (turn.faint or turn.go_on is not None or self._echo(turn) or (turn.cut_off and self._a_word_or_two(turn))):
             self._retry_after = max(self._retry_after, turn.n)
 
     @staticmethod
