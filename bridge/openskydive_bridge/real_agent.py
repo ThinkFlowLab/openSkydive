@@ -196,8 +196,8 @@ class RealAgent:
         The run log's ``first_look`` line says what was chosen from, in counts and fixed words only, never a name or
         the user's words: ``hint`` (``hinted``: the ear named an app to open or not, or this run does not use it),
         ``windowed`` and ``named`` (the running apps with a window, and those the request names), ``closed`` and
-        ``open`` (with a hint: the closed apps listed, and what open_first.open_or_why said), ``list_ms`` (the
-        listing, the closed app's lookup included) and, for a read that was made, ``ms`` (the open included)."""
+        ``open`` (with a hint: the closed apps listed, those of a longer name included, and what
+        open_first.open_or_why said), ``list_ms`` (the listing, the closed app's lookup included) and, for a read that was made, ``ms`` (the open included)."""
         request = self._asked_for()
         apps = running_apps(listing) if listing else []
         closed = getattr(self._refresher, "closed_apps", [])

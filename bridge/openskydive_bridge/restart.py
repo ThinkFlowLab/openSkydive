@@ -170,7 +170,8 @@ class Refresher:
         timeout or an empty listing).
 
         ``closed``, an app's name: list the closed apps too, in the same call, for open_first.py (on Linux and
-        Windows only the one of that name); they are kept in ``closed_apps`` and not given to the model."""
+        Windows only that one and those whose longer name holds its); they are kept in
+        ``closed_apps`` and not given to the model."""
         from .open_first import split_listing, with_closed
 
         self._listed = True

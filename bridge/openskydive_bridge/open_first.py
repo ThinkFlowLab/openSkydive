@@ -74,7 +74,7 @@ NAMED_CLOSED_LIST = ("\nprint(" + repr(CLOSED_MARK) + ")\n"
 
 def with_closed(opening: str, app: str = "", platform: str | None = None) -> str:
     """The opening listing's code, listing the closed apps too: on macOS all of them (see CLOSED_LIST), on Linux and
-    Windows the one ``app`` names, if any."""
+    Windows the one ``app`` names and those whose longer name holds its, if any."""
     if not opening.startswith(_LISTED):
         raise ValueError("the opening listing changed: list the closed apps another way")
     every, closed = ("computer.list_apps()", CLOSED_LIST)

@@ -45,9 +45,9 @@ def test_the_driver_offers_closed_apps_only_with_that_patch_s_file(tmp_path, mon
     assert not driver_patches.offers_closed_apps()
     (tmp_path / "native" / "query").mkdir(parents=True)
     installed = tmp_path / "native" / "query" / "closed_apps.py"
-    installed.write_text('"""x"""\nREVISION = 1\n')  # does not list the apps of a longer name
+    installed.write_text('"""x"""\nREVISION = 2\n')  # on Windows it does not list the apps of a longer name
     assert not driver_patches.offers_closed_apps()
-    installed.write_text('"""x"""\nREVISION = 2\n')
+    installed.write_text('"""x"""\nREVISION = 3\n')
     assert driver_patches.offers_closed_apps() and not driver_patches.offers_element_baseline()
 
 

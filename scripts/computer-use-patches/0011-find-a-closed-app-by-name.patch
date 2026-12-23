@@ -2,14 +2,14 @@ What: computer.list_apps(closed="Calculator") gives the running applications and
   exactly that name, when there is just one. A host that knows which application the user asked to open can then tell
   that it is installed and not running, and open and read it before the model's first call. Nothing is started by the
   listing.
-  macOS lists every installed application already. Windows lists running ones only; the same name now goes to the
-  driver's existing launch lookup (nativeWindowsApplicationLookup), for at most 1.5 s, and a failed lookup leaves the
-  running applications. A name with a slash, backslash, colon or control character, which that lookup would also try
-  as a program's path, is not looked up. Its entry is given only when
+  macOS lists every installed application already. Windows lists running ones only; the same name now goes to a
+  new launch lookup of the driver, for at most 1.5 s, and a failed lookup leaves the running applications. It gives every
+  Start menu entry with that text in its name (query launchNamePart, capability nativeWindowsApplicationNamePart).
+  Opening an application still uses the exact lookup, which is unchanged. A name with a slash, backslash, colon or
+  control character, which that lookup would also try as a program's path, is not looked up. Its entry is given only when
   no process, with or without a window, can be its own: none of its file's name, none from its program's folder (outside
   the Windows folder) and none of its package. An entry with neither a program nor a package, or an unreadable process
-  list, gives none. The processes' names, paths and package IDs are read in Python (kernel32) and go no further. No C#
-  code changes.
+  list, gives none. The processes' names, paths and package IDs are read in Python (kernel32) and go no further.
   Windows lists a running program whose window declares no application ID by its file's name: "win32calc" for the
   classic Calculator, "chrome" for Google Chrome. When the lookup finds the launch entry that a running application
   surely is, the running row now has the entry's name as an alias. The proof is the driver's own launch's: the same
@@ -19,8 +19,7 @@ What: computer.list_apps(closed="Calculator") gives the running applications and
   ID are looked up by that, for at most 1 s together. The row's own name stays what it was.
   Beside the closed application come the other installed ones with a longer name that holds one of its names
   ("Calculator (Beta)" for "Calculator"), whether they run or not, so the host sees when the request means one of those
-  and opens neither. Linux lists them all. Windows' lookup finds by exact name, ID or program, so there only what it
-  happens to find is given.
+  and opens neither.
   Not seen on either system: an application without a window whose launcher ended and whose program has another name
   and lies in another folder (Windows), or was not started by Gio (Linux).
   Linux lists installed entries, but cannot say that one is not running: a process has no link to its entry. The
@@ -166,10 +165,10 @@ index 8245697..ec28588 100644
                  directory["session"],
                  application["id"],
 diff --git a/computer_use_engine/interaction/read/acquisition/directory/service.py b/computer_use_engine/interaction/read/acquisition/directory/service.py
-index 9190004..abf4d60 100644
+index 9190004..d4fe6c9 100644
 --- a/computer_use_engine/interaction/read/acquisition/directory/service.py
 +++ b/computer_use_engine/interaction/read/acquisition/directory/service.py
-@@ -43,6 +43,10 @@ class NativeDirectory:
+@@ -43,6 +43,14 @@ class NativeDirectory:
              query["includeEnded"] = True
          return await self._query(query, timeout_ms, application_selector=selector)
  
@@ -177,12 +176,16 @@ index 9190004..abf4d60 100644
 +        """Look one name up among the applications Windows can start; nothing is started."""
 +        return await self._query({"kind": "applications", "launchSelector": name}, timeout_ms)
 +
++    async def launchable_with(self, part: str, *, timeout_ms: int) -> DirectoryFacts:
++        """Every application Windows can start with this text in its Start menu name; nothing is started."""
++        return await self._query({"kind": "applications", "launchNamePart": part}, timeout_ms)
++
      async def applications_for_window_title(self, title: str) -> DirectoryFacts:
          """Observe applications with an exact native window-caption match."""
          return await self._query({"kind": "applications", "windowTitle": title}, 30000)
 diff --git a/computer_use_engine/native/query/closed_apps.py b/computer_use_engine/native/query/closed_apps.py
 new file mode 100644
-index 0000000..529f20d
+index 0000000..1e23935
 --- /dev/null
 +++ b/computer_use_engine/native/query/closed_apps.py
 @@ -0,0 +1,119 @@
@@ -193,16 +196,15 @@ index 0000000..529f20d
 +
 +Nothing is launched here. A Linux directory marks the installed entries that
 +surely do not run (``closed``); a Windows one lists running applications
-+only, and has its launch lookup for one name. Its rows are launch entries, which
++only, and has its launch lookup for a part of a name. Its rows are launch entries, which
 +say nothing of what runs, so the processes are asked (``windows_programs``).
 +
 +Beside a closed application come the other installed ones whose longer name
-+holds the asked one ("Text Editor (Beta)" for "Text Editor"), as far as the
-+directory lists them: a host can see that a request means one of those.
-+Windows' lookup finds little more than the one name.
++holds the asked one ("Text Editor (Beta)" for "Text Editor"): a host can see
++that a request means one of those.
 +
 +Windows lists a running program without a declared ID by its file's name
-+(win32calc, chrome). The same lookup knows the name the user sees, and a
++(win32calc, chrome). The launch lookup knows the name the user sees, and a
 +running row that surely is the entry gets it as one more alias.
 +"""
 +
@@ -212,7 +214,6 @@ index 0000000..529f20d
 +from typing import TYPE_CHECKING
 +
 +from computer_use.errors import ComputerUseError
-+from computer_use.native.query.directory import WINDOWS_APPLICATION_LOOKUP
 +from computer_use.native.query.windows_programs import is_entry, may_run, running_programs
 +
 +if TYPE_CHECKING:
@@ -221,8 +222,10 @@ index 0000000..529f20d
 +    from computer_use.protocol.records import Record
 +
 +# A host reads this line to see whether list_apps takes closed=. Raise it when what closed= gives changes.
-+REVISION = 2
++REVISION = 3
 +
++# The driver's lookups: by an exact name, ID or program, and by a part of the Start menu name.
++EXACT, PART = "nativeWindowsApplicationLookup", "nativeWindowsApplicationNamePart"
 +LOOKUP_TIMEOUT_MS = 1500
 +RUNNING_LOOKUP_S = 1.0  # for all the running programs together
 +MAX_NAME = 128
@@ -246,10 +249,10 @@ index 0000000..529f20d
 +    return any(name and name in own and name != own for own in _names(application) for name in names)
 +
 +
-+async def _look_up(native: NativeDirectory, session: str, name: str, timeout_ms: int) -> list[Record]:
-+    """The launch entries Windows finds by this name, ID or program; none when the lookup fails."""
++async def _look_up(look, session: str, name: str, timeout_ms: int) -> list[Record]:
++    """The launch entries this lookup of the driver finds; none when it fails."""
 +    try:
-+        found = await native.launchable(name, timeout_ms=timeout_ms)
++        found = await look(name, timeout_ms=timeout_ms)
 +    except ComputerUseError as error:
 +        if error.code == "cancelled":
 +            raise
@@ -284,9 +287,9 @@ index 0000000..529f20d
 +    if not is_name(name):
 +        return running
 +    installed = [item for item in directory["applications"] if not item["isRunning"]]
-+    if directory["platform"] == "windows" and WINDOWS_APPLICATION_LOOKUP in native.port.connection.capabilities:
++    if directory["platform"] == "windows" and {EXACT, PART} <= set(native.port.connection.capabilities):
 +        session = directory["session"]
-+        installed = await _look_up(native, session, name.strip(), LOOKUP_TIMEOUT_MS)
++        installed = await _look_up(native.launchable_with, session, name.strip(), LOOKUP_TIMEOUT_MS)
 +        entries = list(installed)
 +        if not any(is_called(item, name) for item in installed):
 +            # The user may call a running application otherwise than its Start-menu entry does.
@@ -295,7 +298,7 @@ index 0000000..529f20d
 +                left = round((until - monotonic()) * 1000)
 +                if left <= 0:
 +                    break
-+                entries += await _look_up(native, session, item["displayName"], left)
++                entries += await _look_up(native.launchable, session, item["displayName"], left)
 +        programs = running_programs()
 +        running = [_with_entry_name(item, entries, name, programs) for item in running]
 +        installed = [{**item, "closed": not may_run(item, programs)} for item in installed]
@@ -465,18 +468,74 @@ index 0000000..e354192
 +    if _inside(path, windows) and ntpath.basename(identifier) != ntpath.basename(path):
 +        return False  # as in may_run: cmd.exe is not the application it is told to run
 +    return ntpath.normpath(program.path).casefold() == path
+diff --git a/computer_use_engine/native/transport.py b/computer_use_engine/native/transport.py
+index 7095f13..8597cfe 100644
+--- a/computer_use_engine/native/transport.py
++++ b/computer_use_engine/native/transport.py
+@@ -326,6 +326,13 @@ class ConnectionPort:
+             raise local_failure(
+                 "Windows launch lookup requires a supporting Windows driver", "unsupported_operation"
+             )
++        if "launchNamePart" in query and (
++            self.platform != "windows" or "nativeWindowsApplicationNamePart" not in self.capabilities
++        ):
++            raise local_failure(
++                "Windows launch lookup by a part of the name requires a supporting Windows driver",
++                "unsupported_operation",
++            )
+         if "windowTitle" in query and (
+             self.platform != "windows"
+             or not {"nativeWindowTitleSelection", "nativeStrictWindowRead"} <= set(self.capabilities)
+@@ -356,7 +363,8 @@ class ConnectionPort:
+                 and result["application"] != query["application"]
+                 or result["platform"] != self.platform
+                 or query["kind"] == "applications" and (
+-                    any(result.get(key) != query.get(key) for key in ("path", "installation", "launchSelector"))
++                    any(result.get(key) != query.get(key)
++                        for key in ("path", "installation", "launchSelector", "launchNamePart"))
+                     or ("endedApplications" in result) != (query.get("includeEnded") is True)
+                 )
+             )
 diff --git a/computer_use_engine/protocol/directory.py b/computer_use_engine/protocol/directory.py
-index e91614d..17194fc 100644
+index 5680529..dfdf820 100644
 --- a/computer_use_engine/protocol/directory.py
 +++ b/computer_use_engine/protocol/directory.py
-@@ -16,6 +16,7 @@ _application = obj(
-         isRunning=boolean(),
-         path=string().nullable(),
+@@ -18,2 +18,3 @@ _application = obj(
          identifier=string().nullable(),
 +        closed=boolean().optional(),
          aliases=array(identity, max=16).optional(),
-         matchKeys=array(identity, max=64).optional(),
-         windowSummary=obj({"count": count, "titles": array(identity, max=2)}).optional(),
+@@ -75,2 +76,3 @@ _schemas = {
+             launchSelector=identity.optional(),
++            launchNamePart=identity.optional(),
+             endedApplications=array(identity, max=4096).optional(),
+@@ -187,4 +189,5 @@ def decode_directory(value):
+     elif result["kind"] == "applications":
+-        if "launchSelector" in result:
++        if "launchSelector" in result or "launchNamePart" in result:
+             mixed_scope = any(key in result for key in ("path", "installation", "scope", "windowTitle"))
++            mixed_scope = mixed_scope or {"launchSelector", "launchNamePart"} <= set(result)
+             invalid_candidate = any(
+diff --git a/computer_use_engine/protocol/execution.py b/computer_use_engine/protocol/execution.py
+index 382eef0..3493eaf 100644
+--- a/computer_use_engine/protocol/execution.py
++++ b/computer_use_engine/protocol/execution.py
+@@ -489,6 +489,7 @@ _inspect_queries = {
+             "kind": enum("applications"), "path": identity.optional(), "installation": identity.optional(),
+             "includeEnded": boolean().optional(), "windowTitle": identity.optional(),
+             "windowSummary": boolean().optional(), "launchSelector": identity.optional(),
++            "launchNamePart": identity.optional(),
+         }
+     ),
+     "windowCatalogue": obj(dict(kind=enum("windowCatalogue"), appName=identity)),
+@@ -582,7 +583,7 @@ def decode_inspect_query(value):
+             raise ValueError("protocol: ended lifetimes require a full application query")
+     if "windowTitle" in result and any(key in result for key in ("path", "installation", "includeEnded")):
+         raise ValueError("protocol: window caption and application scope queries cannot be combined")
+-    if "launchSelector" in result and len(result) != 2:
++    if ("launchSelector" in result or "launchNamePart" in result) and len(result) != 2:
+         raise ValueError("protocol: Windows launch lookup requires a single application selector")
+     if "profile" in result and "includeAccessibility" in result:
+         raise ValueError("protocol: surface profile and legacy accessibility flag cannot be combined")
 diff --git a/os_adapter/linux/src/computer_use_linux/windowing/closed_entries.py b/os_adapter/linux/src/computer_use_linux/windowing/closed_entries.py
 new file mode 100644
 index 0000000..cac1f72
@@ -642,12 +701,127 @@ index ea26a39..0514698 100644
      def read(self, application, ctx):
          start = int(now())
          apps, members, windows, notes = self.discover(ctx, include_installations=False)
+diff --git a/os_adapter/windows/Sources/Contracts/NativeQuerySchema.cs b/os_adapter/windows/Sources/Contracts/NativeQuerySchema.cs
+index 392e016..71bc58e 100644
+--- a/os_adapter/windows/Sources/Contracts/NativeQuerySchema.cs
++++ b/os_adapter/windows/Sources/Contracts/NativeQuerySchema.cs
+@@ -45,3 +45,3 @@ namespace ComputerUse.Windows
+             case "applications":
+-                Wire.Keys(query, "kind", "windowTitle,launchSelector,installation,windowSummary");
++                Wire.Keys(query, "kind", "windowTitle,launchSelector,launchNamePart,installation,windowSummary");
+                 if (query.Count > 2)
+@@ -54,2 +54,4 @@ namespace ComputerUse.Windows
+                     Wire.Str(query, "launchSelector");
++                if (query.ContainsKey("launchNamePart"))
++                    Wire.Str(query, "launchNamePart");
+                 if (query.ContainsKey("installation"))
+diff --git a/os_adapter/windows/Sources/Read/Query/Pipeline.cs b/os_adapter/windows/Sources/Read/Query/Pipeline.cs
+index 792fc69..8176987 100644
+--- a/os_adapter/windows/Sources/Read/Query/Pipeline.cs
++++ b/os_adapter/windows/Sources/Read/Query/Pipeline.cs
+@@ -41,7 +41,8 @@ namespace ComputerUse.Windows
+             {
+                 r.ObservationDeadline = Math.Min(r.Deadline, Wire.Now + Request.ObservationMs);
+                 bool launchContract = (string)scope.Query["kind"] == "launch";
+-                bool launchLookup = scope.Query.ContainsKey("launchSelector") || scope.Query.ContainsKey("installation");
++                bool launchLookup = scope.Query.ContainsKey("launchSelector") ||
++                                    scope.Query.ContainsKey("launchNamePart") || scope.Query.ContainsKey("installation");
+                 if ((launchContract || launchLookup) && launch == null)
+                     throw new Failure("unsupported_operation", "this native driver has no Windows launch provider");
+                 if (launchContract)
+diff --git a/os_adapter/windows/Sources/Runtime/NativeRuntime.cs b/os_adapter/windows/Sources/Runtime/NativeRuntime.cs
+index 304867b..27fa337 100644
+--- a/os_adapter/windows/Sources/Runtime/NativeRuntime.cs
++++ b/os_adapter/windows/Sources/Runtime/NativeRuntime.cs
+@@ -41,6 +41,7 @@ namespace ComputerUse.Windows
+             get {
+                 return ReadCapabilities.Concat(writer == null ? new string[0] : writer.Capabilities)
+                     .Concat(reader is INativeReadEventBackend ? new[] { "nativeReadEvents" } : new string[0])
++                    .Concat(launch == null ? new string[0] : new[] { "nativeWindowsApplicationNamePart" })
+                     .Concat(reader is INativeReadPreparation ? new[] { "nativeObservationPreparation" } : new string[0])
+                     .Concat(capture == null ? new string[0] : new[] { "nativeCaptureSettleOptional" })
+                     .Concat(capture == null ? new string[0] : new[] { "nativeCapture", "nativeCaptureKinds", "nativeVisualText" })
+diff --git a/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs b/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs
+index 6d8790d..6dbbca4 100644
+--- a/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs
++++ b/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs
+@@ -81,10 +81,11 @@ namespace ComputerUse.Windows
+         {
+             double start = Wire.Now;
+             var notes = new List<string>();
+-            string key = query.ContainsKey("launchSelector") ? "launchSelector" : "installation";
++            string key = new[] { "launchSelector", "launchNamePart", "installation" }.First(query.ContainsKey);
+             string selector = Wire.Str(query, key);
+-            var rows = key == "launchSelector"
+-                           ? NativeApplicationShell.Find(selector.Trim(), request).Select(entry =>
++            var rows = key != "installation"
++                           ? (key == "launchSelector" ? NativeApplicationShell.Find(selector.Trim(), request)
++                                                      : NativeApplicationShell.FindNamePart(selector.Trim(), request)).Select(entry =>
+                                  Wire.Obj("id", Retain(entry), "displayName", NativeReadStore.Text(entry.Name),
+                                           "isRunning", false, "path", entry.Executable, "identifier", entry.ShellId))
+                                      .ToArray()
+diff --git a/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs b/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs
+index f3c2d72..de5e570 100644
+--- a/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs
++++ b/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs
+@@ -235,6 +235,51 @@ namespace ComputerUse.Windows
+             }
+         }
+ 
++        // Every entry with this text in its Start menu name, for a caller that must
++        // know what else a name could mean. Opening an application uses Find.
++        internal static NativeApplicationEntry[] FindNamePart(string part, Request request)
++        {
++            CheckLookup(request);
++            object shell = null, folder = null, items = null;
++            try
++            {
++                shell = Shell();
++                folder = ((dynamic)shell).NameSpace(AppsFolder);
++                if (folder == null)
++                    throw new Failure("observation_unavailable", "Windows AppsFolder is unavailable in this session");
++                var matches = new Dictionary<string, NativeApplicationEntry>(StringComparer.OrdinalIgnoreCase);
++                items = ((dynamic)folder).Items();
++                foreach (object raw in (IEnumerable)items)
++                {
++                    try
++                    {
++                        CheckLookup(request);
++                        dynamic item = raw;
++                        string name = item.Name, id = item.Path;
++                        if (!String.IsNullOrWhiteSpace(id) && !String.IsNullOrWhiteSpace(name) &&
++                            name.IndexOf(part, StringComparison.OrdinalIgnoreCase) >= 0)
++                            matches[id] = Entry(raw, name, id);
++                    }
++                    finally
++                    {
++                        Release(raw);
++                    }
++                }
++                CheckLookup(request);
++                return matches.Values.OrderBy(entry => entry.Name).ThenBy(entry => entry.ShellId).ToArray();
++            }
++            catch (COMException error)
++            {
++                throw new Failure("observation_unavailable", "Windows launch entry lookup failed: " + error.Message);
++            }
++            finally
++            {
++                Release(items);
++                Release(folder);
++                Release(shell);
++            }
++        }
++
+         internal static void Open(NativeApplicationEntry entry, Action sending)
+         {
+             InvokeOpen(markSending => OpenEntry(entry, markSending), sending);
 diff --git a/tests/unit_tests/test_closed_apps_by_name.py b/tests/unit_tests/test_closed_apps_by_name.py
 new file mode 100644
-index 0000000..a224e96
+index 0000000..e72602d
 --- /dev/null
 +++ b/tests/unit_tests/test_closed_apps_by_name.py
-@@ -0,0 +1,404 @@
+@@ -0,0 +1,426 @@
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
 +"""``list_apps(closed=name)``: the running applications, and the closed one of exactly that name."""
@@ -669,9 +843,9 @@ index 0000000..a224e96
 +from computer_use.interaction.query.instances.pipeline import ApplicationDiscoveryPipeline  # noqa: E402
 +from computer_use.native.lifecycle import NativeClaimDeadline  # noqa: E402
 +from computer_use.native.query import closed_apps, windows_programs  # noqa: E402
-+from computer_use.native.query.directory import WINDOWS_APPLICATION_LOOKUP  # noqa: E402
 +from computer_use.native.query.windows_programs import Program, may_run  # noqa: E402
 +from computer_use.protocol.directory import decode_directory  # noqa: E402
++from computer_use.protocol.execution import decode_inspect_query  # noqa: E402
 +from computer_use_linux.windowing import closed_entries as closed_module  # noqa: E402
 +from computer_use_linux.windowing import native_directory  # noqa: E402
 +from computer_use_linux.windowing.closed_entries import closed_entries, running_programs  # noqa: E402
@@ -687,7 +861,7 @@ index 0000000..a224e96
 +class Directory:
 +    """The SDK's directory service, with the rows a provider would give."""
 +
-+    def __init__(self, platform, rows, found=(), *, capabilities=(WINDOWS_APPLICATION_LOOKUP,), error=None):
++    def __init__(self, platform, rows, found=(), *, capabilities=(closed_apps.EXACT, closed_apps.PART), error=None):
 +        self.facts = {"session": "s", "platform": platform, "stopReasons": [], "applications": list(rows)}
 +        self.found, self.error, self.asked = list(found), error, []
 +        self.port = SimpleNamespace(connection=SimpleNamespace(capabilities=frozenset(capabilities)))
@@ -700,6 +874,8 @@ index 0000000..a224e96
 +        if self.error:
 +            raise self.error
 +        return {**self.facts, "applications": self.found}
++
++    launchable_with = launchable
 +
 +
 +def names(directory, closed):
@@ -821,7 +997,12 @@ index 0000000..a224e96
 +
 +
 +class Lookup(Directory):
-+    """A lookup that finds an entry by its name, its ID or its program's, as the driver does."""
++    """Lookups that find an entry by its name, its ID or its program's, or by a part of its name, as the driver does."""
++
++    async def launchable_with(self, part, *, timeout_ms):
++        found = await super().launchable_with(part, timeout_ms=timeout_ms)
++        return {**found, "applications": [
++            each for each in self.found if part.casefold() in each["displayName"].casefold()]}
 +
 +    async def launchable(self, name, *, timeout_ms):
 +        found = await super().launchable(name, timeout_ms=timeout_ms)
@@ -901,13 +1082,27 @@ index 0000000..a224e96
 +    assert names(Directory("linux", [*LINUX, row("Notes Pro", closed=True)]), "Notes") == [("Files", True)]
 +
 +
-+def test_windows_looks_that_one_name_up():
-+    directory = Directory("windows", [row("Files", True)], [NOTEPAD, {**NOTEPAD, "displayName": "Notepad Classic"}])
++def test_windows_looks_that_name_up_once_and_gives_the_longer_ones_too():
++    found = [NOTEPAD, {**NOTEPAD, "displayName": "Notepad Classic"}, {**NOTEPAD, "displayName": "Editor"}]
++    directory = Lookup("windows", [row("Files", True)], found)
 +    assert names(directory, "notepad") == [("Files", True), ("Notepad", False), ("Notepad Classic", False)]
-+    # What Windows finds by a program's file name is not called that, and is left out.
-+    other = Directory("windows", [row("Files", True)], [NOTEPAD, {**NOTEPAD, "displayName": "Editor"}])
-+    assert names(other, "notepad") == [("Files", True), ("Notepad", False)]
 +    assert [name for name, _ in directory.asked] == ["notepad"]
++    assert names(directory, "Notepad Classic") == [("Files", True), ("Notepad Classic", False)]
++    assert names(directory, "note") == [("Files", True)]  # a part of a name is another name
++
++
++def test_the_protocol_takes_a_lookup_by_a_part_of_the_name():
++    query = {"kind": "applications", "launchNamePart": "Notepad"}
++    assert decode_inspect_query(query) == query
++    with pytest.raises(ValueError):
++        decode_inspect_query({**query, "launchSelector": "Notepad"})
++    stamp = {"id": "o", "startedAt": 1, "completedAt": 1}
++    facts = {**query, "session": "s", "platform": "windows", "stopReasons": [], "observed": stamp,
++             "applications": [NOTEPAD]}
++    assert decode_directory(facts) == facts
++    for wrong in ({"launchSelector": "Notepad"}, {"platform": "linux"}, {"applications": [row("Notepad", True)]}):
++        with pytest.raises(ValueError):
++            decode_directory({**facts, **wrong})
 +
 +
 +@pytest.mark.parametrize("name", [r"C:\tools\x.exe", "https://example.com", "a/b", "x\ny", "n" * 129])
@@ -928,8 +1123,9 @@ index 0000000..a224e96
 +        names(failing("cancelled"), "Notepad")
 +
 +
-+def test_a_driver_without_the_lookup_is_not_asked():
-+    directory = Directory("windows", [row("Files", True)], [NOTEPAD], capabilities=())
++@pytest.mark.parametrize("capabilities", [(), (closed_apps.EXACT,), (closed_apps.PART,)])
++def test_a_driver_without_both_lookups_is_not_asked(capabilities):
++    directory = Directory("windows", [row("Files", True)], [NOTEPAD], capabilities=capabilities)
 +    assert names(directory, "Notepad") == [("Files", True)] and directory.asked == []
 +
 +
