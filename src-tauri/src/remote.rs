@@ -429,7 +429,8 @@ pub fn write_connection_file(path: &Path, port: u16, token: &str) -> std::io::Re
     )
 }
 
-type Clients = Arc<Mutex<Vec<TcpStream>>>;
+type Clients = Arc<Mutex<Vec<(TcpStream, Reply)>>>;
+type OnAction = Arc<dyn Fn(RemoteAction, Reply) + Send + Sync>;
 
 /// The client that sent a request: a line back to it alone, and what its task is tied to.
 #[derive(Clone)]
@@ -459,6 +460,7 @@ pub struct RemoteHub {
     port: u16,
     clients: Clients,
     closed: Arc<AtomicBool>,
+    on_action: OnAction,
     /// The latest tasks a remote client started, which their events are followed for in full.
     own: Mutex<VecDeque<String>>,
 }
@@ -475,11 +477,12 @@ impl RemoteHub {
         let port = listener.local_addr()?.port();
         let clients: Clients = Arc::default();
         let closed = Arc::new(AtomicBool::new(false));
+        let on_action: OnAction = Arc::new(on_action);
         let hub = Hub {
             token,
             clients: clients.clone(),
             closed: closed.clone(),
-            on_action: Arc::new(on_action),
+            on_action: on_action.clone(),
         };
         thread::spawn(move || {
             for stream in listener.incoming().map_while(Result::ok) {
@@ -490,7 +493,7 @@ impl RemoteHub {
                 thread::spawn(move || hub.serve(stream));
             }
         });
-        Ok(Self { port, clients, closed, own: Mutex::default() })
+        Ok(Self { port, clients, closed, on_action, own: Mutex::default() })
     }
 
     pub fn port(&self) -> u16 {
@@ -529,7 +532,7 @@ impl RemoteHub {
         self.clients
             .lock()
             .unwrap()
-            .retain_mut(|client| writeln!(client, "{line}").and_then(|_| client.flush()).is_ok());
+            .retain_mut(|(client, _)| writeln!(client, "{line}").and_then(|_| client.flush()).is_ok());
     }
 }
 
@@ -539,10 +542,13 @@ impl Drop for RemoteHub {
         // or registers after and sees the hub closed.
         let mut clients = self.clients.lock().unwrap();
         self.closed.store(true, Ordering::SeqCst);
-        for client in clients.drain(..) {
-            let _ = client.shutdown(Shutdown::Both);
-        }
+        let left: Vec<(TcpStream, Reply)> = clients.drain(..).collect();
         drop(clients);
+        for (client, reply) in left {
+            let _ = client.shutdown(Shutdown::Both);
+            // Told here: on Windows a shutdown does not end a read that another thread waits in (rust-lang/rust#121594).
+            (self.on_action)(RemoteAction::Leave, reply);
+        }
         // Wakes the listener so it sees it is closed and lets go of the port.
         let _ = TcpStream::connect(("127.0.0.1", self.port));
     }
@@ -553,17 +559,17 @@ struct Hub {
     token: String,
     clients: Clients,
     closed: Arc<AtomicBool>,
-    on_action: Arc<dyn Fn(RemoteAction, Reply) + Send + Sync>,
+    on_action: OnAction,
 }
 
 impl Hub {
     /// Adds a client, or disconnects it if the hub has closed; its reads then end at once.
-    fn register(&self, stream: TcpStream) {
+    fn register(&self, stream: TcpStream, reply: Reply) {
         let mut clients = self.clients.lock().unwrap();
         if self.closed.load(Ordering::SeqCst) {
             let _ = stream.shutdown(Shutdown::Both);
         } else {
-            clients.push(stream);
+            clients.push((stream, reply));
         }
     }
 
@@ -577,8 +583,8 @@ impl Hub {
             return;
         }
         let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
-        self.register(stream);
         let reply = Reply { stream: Arc::new(Mutex::new(replies)), caller: Caller::default() };
+        self.register(stream, reply.clone());
         reply.send(HELLO);
         self.listen(reader, &reply);
         (self.on_action)(RemoteAction::Leave, reply);
@@ -1327,7 +1333,7 @@ mod tests {
             let (tx, heard) = mpsc::channel();
             let tx = Mutex::new(tx);
             let hub = RemoteHub::start("secret".into(), move |action, reply| {
-                let say = |what: String| tx.lock().unwrap().send((what, reply.clone())).unwrap();
+                let say = |what: String| drop(tx.lock().unwrap().send((what, reply.clone(), thread::current().id())));
                 if let Some(action) = note_leaving(action, &reply, || say("left".into())) {
                     say(format!("{action:?}"));
                 }
@@ -1335,7 +1341,7 @@ mod tests {
             .unwrap();
             let (mut stream, _) = connect(hub.port(), "secret");
             writeln!(stream, r#"{{"type":"begin","text":"Mail it"}}"#).unwrap();
-            let (begin, asked) = heard.recv_timeout(WAIT).unwrap();
+            let (begin, asked, _) = heard.recv_timeout(WAIT).unwrap();
             assert!(begin.starts_with("Begin"), "{begin}");
             let (mut callers, mut live) = (Callers::default(), LiveTask::default());
             let drive = r#"{"dir":"command","type":"drive","task":"t1","text":"Mail it","mode":"act"}"#;
@@ -1354,11 +1360,19 @@ mod tests {
                 drop(stream);
                 (Some(hub), None)
             };
-            assert_eq!(heard.recv_timeout(WAIT).unwrap().0, "left");
+            let row = format!("door closes: {door_closes}, before the task began: {before_it_began}");
+            if door_closes {
+                // On Windows the client's reading thread may sleep on, so whoever closes the door has to say it.
+                let closer = thread::current().id();
+                assert!(heard.try_iter().any(|(what, _, by)| what == "left" && by == closer), "{row}");
+            } else {
+                let left = heard.recv_timeout(WAIT).map(|(what, _, _)| what);
+                assert_eq!(left.as_deref(), Ok("left"), "{row}");
+            }
             if before_it_began {
                 begins(&mut callers, &mut live);
             }
-            assert!(callers.ending(&mut live, Instant::now(), 0).is_some());
+            assert!(callers.ending(&mut live, Instant::now(), 0).is_some(), "{row}");
         }
     }
 
