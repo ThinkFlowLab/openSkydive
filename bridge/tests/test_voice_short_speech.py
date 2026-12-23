@@ -3,7 +3,7 @@ external services."""
 import pytest
 
 from openskydive_bridge.live_port import LiveEvent
-from openskydive_bridge.live_voice import CLARIFY_HELD
+from openskydive_bridge.live_voice import CLARIFY_HELD, _Turn
 from openskydive_bridge.speech_detect import SpeechDetector
 
 from .test_gpt_live_preview import LOUD, OLD, QUIET
@@ -58,5 +58,27 @@ async def test_after_the_hum_a_spoken_continue_goes_on_as_it_does_without_one(hu
         await app.speak("继续")
         await app.backend.says(ear("resume", "继续"), LiveEvent("turn_done"))
         assert not app.session._arbiter.paused
+    finally:
+        await app.session.close()
+
+
+@pytest.mark.parametrize("changed, waiting, paused", [
+    ({}, True, True),
+    ({"held": False}, True, False),  # said while nothing was held
+    ({"task_epoch": -1}, True, False),  # said in a task that has ended
+    ({"handled": True}, True, False),  # what it said was done
+    ({}, False, False),  # its reply is over: its end has decided
+])
+async def test_only_an_open_question_of_this_task_holds_it_under_a_hum(changed, waiting, paused):
+    app, _ = await asking_which()
+    try:
+        live = app.live
+        asked = _Turn(1, **{"held": True, "asked": True, "spoken": True, "task_epoch": live._task_epoch, **changed})
+        live._pending.clear()
+        if waiting:
+            live._pending.append(asked)
+        live._keep_held_for(asked)
+        live._keep_held_for(None)
+        assert app.session._arbiter.holder == ("voice" if paused else "voice_soft")
     finally:
         await app.session.close()
