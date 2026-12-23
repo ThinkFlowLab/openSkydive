@@ -46,8 +46,8 @@ const voiceSetupOn = (platform: string): VoiceSetupApi | null => (["", "linux"].
 const voiceOnOpen = async (platform: string): Promise<VoiceProvider | null> =>
   voiceSetupOn(platform) === null ? null : ((await tauriShell.invoke("voice_on_open")) as VoiceProvider | null);
 
-/** Saves cloud voice as it is left; the browser preview has no settings file. */
-const voiceKeeperOn = (tauri: boolean): VoiceKeeper | undefined => (tauri ? tauriVoiceKeeper : undefined);
+/** Saves cloud voice as it is left, where it can be set up. */
+const voiceKeeperOn = (platform: string): VoiceKeeper | undefined => (voiceSetupOn(platform) === null ? undefined : tauriVoiceKeeper);
 
 const keepMode = async (mode: OverlayMode): Promise<void> => void (await tauriShell.invoke("keep_mode", { mode }));
 const modeKeeperOn = (tauri: boolean): typeof keepMode | undefined => (tauri ? keepMode : undefined);
@@ -117,7 +117,7 @@ async function startBar(): Promise<void> {
     openPane: (pane) => void tauriShell.invoke("open_settings", { pane }),
     declineRemote: (request) => void tauriShell.invoke("remote_declined", { request }),
     voiceOnOpen: () => voiceOnOpen(platform),
-    keepVoice: voiceKeeperOn(tauri),
+    keepVoice: voiceKeeperOn(platform),
     preferences: { ...preferencesIn(settings), voiceSound: loadVoiceSound(localStorage) },
     keepMode: modeKeeperOn(tauri),
     saveVoiceSound: (on) => saveVoiceSound(localStorage, on),

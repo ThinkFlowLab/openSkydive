@@ -97,6 +97,19 @@ describe("on linux, where Cloud voice has no audio device yet", () => {
     expect(asked).not.toContain("voice_models");
   });
 
+  it("saves no Cloud voice choice, since none starts there", async () => {
+    vi.stubGlobal("ResizeObserver", class { observe(): void {} });
+    await open("bar");
+    await expect.poll(() => asked).toContain("bar_listening");
+    await emit("shortcut", "toggle");
+    await expect.poll(() => button("Voice")).toBeDefined();
+    button("Voice")?.click();
+    document.querySelector<HTMLButtonElement>("[data-source=qwen]")?.click();
+    document.querySelector<HTMLButtonElement>("[data-part=cloud-switch]")?.click();
+    await expect.poll(() => asked).toContain("send_command");
+    expect(asked).not.toContain("keep_voice_on");
+  });
+
   it("offers no Cloud voice setup in the bar's Voice list", async () => {
     vi.stubGlobal("ResizeObserver", class { observe(): void {} });
     await open("bar");
