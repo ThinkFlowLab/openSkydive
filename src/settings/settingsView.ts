@@ -235,7 +235,10 @@ function refusal(action: Action, keys: string, bindings: Bindings, platform: Pla
   return `${keysLabel(clash.keys, platform)} is used by ${clash.actions.map((a) => ACTION_LABELS[a]).join(" and ")}`;
 }
 
-/** A button that shows an action's keys; click it, then press new keys. Esc cancels. */
+/** Tab alone moves on to the next control, so it is not recorded. */
+const isLeaving = (keys: string): boolean => keys === "Tab" || keys === "Shift+Tab";
+
+/** A button that shows an action's keys; click it, then press new keys. Esc or leaving it cancels. */
 function keyRecorder(action: Action, shown: string, pressed: (keys: string) => void): HTMLButtonElement {
   const button = el("button", { type: "button", class: "btn key-recorder", "data-action": action }, [shown]);
   let recording = false;
@@ -243,12 +246,17 @@ function keyRecorder(action: Action, shown: string, pressed: (keys: string) => v
     recording = listening;
     button.textContent = text;
   };
-  button.addEventListener("click", () => showKeys("Press keys…", true));
+  button.addEventListener("click", () => {
+    showKeys("Press keys…", true);
+    button.focus(); // WebKit on a Mac gives a clicked button no focus, and the keys go elsewhere.
+  });
+  button.addEventListener("blur", () => recording && showKeys(shown, false));
   button.addEventListener("keydown", (event) => {
     const keys = recording ? keysOf(event) : null;
     if (keys === null) return;
-    event.preventDefault();
     showKeys(shown, false);
+    if (isLeaving(keys)) return;
+    event.preventDefault();
     if (keys !== "Escape") pressed(keys);
   });
   return button;
