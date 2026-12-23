@@ -428,6 +428,7 @@ class _Turn:
     question: str = ""  # the id of the question on screen when it began (``VoiceHands.question``): the only one it answers
     paused_at_start: bool = False  # the task was paused when it began: only then can a stop in it end the task
     near_playback: bool = False  # it began while the app played audio, or within ECHO_TAIL_S: it may be its echo
+    silent: bool = False  # the reading of a card's question, once the card closed: no more of it is played
     loss_told: bool = False  # the user was told that this sentence did not get through
     failed: bool = False  # its connection closed with a reason the user was told: no reply is waited for
     sending: bool = False  # it ended, and is on its way to the model (``_finish_speech``)
@@ -658,6 +659,7 @@ class LiveVoice:
         self.spent_usd = 0.0
         self._preview_reserve = 0.0
         self._overlap = Overlap()
+        self._heard_of: _Turn | None = None  # the sentence whose reply went to the player last
         # What the app's voice said in its last replies (the ear's own transcript of them), by the sentence each
         # answers: only to tell its echo (``_echo``). Kept in memory, never logged.
         self._app_said: dict[int | None, str] = {}
@@ -1148,23 +1150,34 @@ class LiveVoice:
         if self.on and not on:
             self._cut_reply()
 
-    def say(self, instruction: str, text: str, request: str) -> None:
+    def say(self, instruction: str, text: str, request: str, card: asyncio.Future[bool] | None = None) -> None:
         """Have the voice say something nobody asked it, when the sound is on and the user is not speaking; in the
-        language of ``request``, the user's own words."""
+        language of ``request``, the user's own words. ``card``: the answer that the question read out waits for."""
         text = " ".join(Redactor.from_env(os.environ).scrub(text).split())[:SAID_MOST]
         if self.on and self.sound and text and getattr(self._backend, "say", None) is not None:
-            self._saying = asyncio.create_task(self._say(instruction.format(text=text, language=_language(request))))
+            self._saying = asyncio.create_task(self._say(instruction.format(text=text, language=_language(request)), card))
 
-    async def _say(self, text: str) -> None:
+    async def _say(self, text: str, card: asyncio.Future[bool] | None) -> None:
         if self._turn is not None or self._pending or await self._would_pass_cap() or self._backend is None:
             return
+        if self._clock() < self._overlap.until:  # it is heard at once, and what was still being said is over
+            self._cut_reply()
         self._turns += 1
         # A sentence of nobody's: it is owed one reply, which is played, and it can ask for nothing (``ONE_CALL``).
         turn = _Turn(self._turns, spoken=True, called=True, handled=True, task_epoch=self._task_epoch)
         self._turn = turn
         self._pending.append(turn)
+        if card is not None:
+            card.add_done_callback(lambda _: self._card_closed(turn))
         if await self._send(self._backend.say, text):
             self._waiting = asyncio.create_task(self._let_go_without_reply(turn))
+
+    def _card_closed(self, reading: _Turn) -> None:
+        """The card was answered or withdrawn: nothing more of its question is heard, or a yes to the next card would
+        come while the user still listens to this one."""
+        reading.silent = True
+        if self._heard_of is reading and self._clock() < self._overlap.until:
+            self._cut_reply()
 
     def _drop_waiting(self, kind: str = PAUSE) -> None:
         """A pause or stop said while no task runs: queued requests go, with the user told (review of bc724b2e: one
@@ -1998,7 +2011,7 @@ class LiveVoice:
         if self.provider in self.keep_open:
             return  # kept open while voice is on (``_keep_connected``)
         while self._backend is not None:
-            if self._clock() < self._overlap.until:  # closing would cut the reply being heard
+            if self._clock() < self._overlap.until + ECHO_TAIL_S:  # closing would cut the reply being heard
                 await asyncio.sleep(KEEP_TICK_S)
                 continue
             left = self._idle_close_s - (self._clock() - self._last_speech)
@@ -2019,8 +2032,10 @@ class LiveVoice:
 
     # --- what the model sends ---------------------------------------------------------------------------
     def _play_audio(self, data: bytes) -> None:
-        if not self.sound:
+        turn = self._pending[0] if self._pending else None
+        if not self.sound or (turn is not None and turn.silent):
             return
+        self._heard_of = turn
         was_full = self._overlap.full
         data = self._overlap.playback(data[:len(data) // 2 * 2], self._clock())
         if self._overlap.full and not was_full:

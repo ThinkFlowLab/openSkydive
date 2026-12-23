@@ -5,12 +5,14 @@ import base64
 import pytest
 
 from openskydive_bridge import live_voice
+from openskydive_bridge.fake_agent import FakeAgent
 from openskydive_bridge.live_port import LiveEvent
 from openskydive_bridge.speech_detect import SpeechDetector
 from openskydive_bridge.voice_overlap import PLAYER_MAX_S, Overlap
 
 from .test_live_voice import App, FakeBackend, ear, kept_open
 from .test_local_words import FakeSpotter
+from .test_live_voice_answer import SEND, Overlay, FakeQwen, until
 from .test_voice_activity import LOUD, QUIET, activity, hears
 
 SPEECH, PAUSE = b"\x00\x10" * 24, b"\0\0" * 24  # 1 ms of a reply
@@ -50,7 +52,7 @@ async def test_a_hum_far_into_a_long_reply_does_not_cut_it_and_a_sentence_does(p
     await app.backend.says(LiveEvent("turn_done"))
     assert played(app) == reply
     clock.now = 100 + 28  # the last sentence is being said
-    await hears(app, QUIET)
+    await hears(app, *[QUIET] * 100)  # the microphone opened long after voice was ready
     assert activity(app)[-1][0] == "speaking"
     cuts = len(app.of("voice_cut"))
     app.live._spotter.final = app.live._spotter.partial = "嗯"
@@ -114,7 +116,10 @@ async def test_a_connection_is_not_closed_as_idle_while_its_reply_still_plays(mo
     app.live._idle = asyncio.create_task(app.live._close_when_idle())
     await asyncio.sleep(0.12)
     assert not app.backend.closed and len(app.of("voice_cut")) == cuts
-    clock.now = app.live._overlap.until
+    clock.now = app.live._overlap.until + live_voice.ECHO_TAIL_S - 0.01  # its echo may still come
+    await asyncio.sleep(0.05)
+    assert not app.backend.closed
+    clock.now += 0.01
     await asyncio.sleep(0.12)
     assert app.backend.closed
     await app.session.close()
@@ -150,4 +155,102 @@ def test_exactly_the_limit_waits_and_one_packet_more_waits_for_the_rest_to_be_pl
 async def test_one_packet_longer_than_the_limit_is_left_out_and_logged():
     app = await replies(Clock(), SPEECH * 200_000, packet_ms=200_000)
     assert not app.of("voice_audio") and [event for event, _ in app.marks].count("live_reply_too_long") == 1
+    await app.session.close()
+
+
+class Reads(FakeQwen):
+    async def say(self, text):
+        self.sent.append(("say", text))
+
+
+READING = SPEECH * 30_000
+
+
+async def reading(clock):
+    """A card is open and its question, 30 s long, is on its way; another card comes after it."""
+    app = App(FakeAgent([SEND, ("Pay the invoice", "app.element(6).click()")]), backend=Reads, clock=clock)
+    app.live.providers = {"qwen": app.live._factory}
+    app.overlay = Overlay(app)
+    await app.send("set_live_voice", on=True, voice_provider="qwen", voice_answers=True)
+    await app.live._connect()
+    await app.start()
+    await until(app, "confirm")
+    await asyncio.sleep(0.02)
+    return app
+
+
+def said(app):
+    return [sent[1] for sent in app.backend.sent if sent[0] == "say"]
+
+
+async def closes(app, how):
+    match how:
+        case "stop":
+            await app.send("stop", task="t1")
+        case _:
+            await app.send("answer", task="t1", id=app.of("confirm")[0].fields["id"], allow=how == "allow")
+    await asyncio.sleep(0.02)
+
+
+@pytest.mark.parametrize("how", ["allow", "skip", "stop"])
+async def test_a_card_that_closes_ends_the_reading_of_its_question(how):
+    clock = Clock()
+    app = await reading(clock)
+    await more(app, clock, READING, packet_ms=200)
+    await app.backend.says(LiveEvent("turn_done"))
+    before = len(app.events)
+    await closes(app, how)
+    assert any(e.type == "voice_cut" for e in app.events[before:]) and app.live._overlap.until == 0.0
+    await app.session.close()
+
+
+async def test_the_next_question_is_read_at_once_and_a_yes_then_is_for_it():
+    clock = Clock()
+    app = await reading(clock)
+    await more(app, clock, READING, packet_ms=200)
+    await app.backend.says(LiveEvent("turn_done"))
+    await closes(app, "allow")
+    await until(app, "confirm", 2)
+    await asyncio.sleep(0.02)
+    first, second = app.of("confirm")
+    assert [q.fields["question"] in text for q, text in zip((first, second), said(app))] == [True, True]
+    await more(app, clock, SPEECH * 1000, packet_ms=200)
+    assert app.live._overlap.until < clock.now + 1  # nothing of the first question is ahead of it
+    await app.backend.says(LiveEvent("turn_done"))
+    clock.now += 5
+    await app.speak("可以的没问题")
+    await app.backend.says(ear("answer", "可以的没问题", answer="allow"), LiveEvent("turn_done"))
+    assert [e.fields["id"] for e in app.of("voice_answer")] == [second.fields["id"]]
+    await app.session.close()
+
+
+async def test_a_yes_over_the_reading_is_for_the_question_being_read():
+    clock = Clock()
+    app = await reading(clock)
+    await more(app, clock, READING, packet_ms=200)
+    await app.backend.says(LiveEvent("turn_done"))
+    await app.speak("可以的没问题")
+    await app.backend.says(ear("answer", "可以的没问题", answer="allow"), LiveEvent("turn_done"))
+    assert [e.fields["id"] for e in app.of("voice_answer")] == [app.of("confirm")[0].fields["id"]]
+    await app.session.close()
+
+
+async def test_a_question_answered_before_its_reading_came_is_not_read():
+    clock = Clock()
+    app = await reading(clock)
+    await closes(app, "allow")
+    await more(app, clock, READING, packet_ms=200)
+    assert not app.of("voice_audio")
+    await app.session.close()
+
+
+async def test_a_card_that_closes_leaves_an_answer_to_the_user_playing():
+    clock = Clock()
+    app = await reading(clock)
+    await app.backend.says(LiveEvent("turn_done"))
+    await app.speak("what is in this message?")
+    await more(app, clock, SPEECH * 10_000, packet_ms=200)
+    before = len(app.of("voice_cut"))
+    await closes(app, "allow")
+    assert len(app.of("voice_cut")) == before and app.live._overlap.until > clock.now
     await app.session.close()

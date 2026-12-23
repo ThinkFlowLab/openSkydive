@@ -244,7 +244,7 @@ class Session:
                 return
             if event.type == "confirm" and self.live is not None:
                 read_out = SAY_QUESTION + ("" if self._voice_answers else ON_SCREEN)
-                self.live.say(read_out, self._asked[2], self._asked_for)
+                self.live.say(read_out, self._asked[2], self._asked_for, self._confirmations.pending(self._asked[1]))
 
         return send
 
