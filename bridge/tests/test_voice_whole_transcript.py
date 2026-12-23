@@ -10,13 +10,14 @@ from openskydive_bridge import live_gemini
 from openskydive_bridge.arbiter import voice_pause
 from openskydive_bridge.live_gemini import GeminiLive
 from openskydive_bridge.live_port import LiveEvent
-from openskydive_bridge.live_voice import UNFINISHED_EN, UNFINISHED_ZH
+from openskydive_bridge.live_voice import UNFINISHED_EN, UNFINISHED_ZH, VOICE_CANNOT_RESUME
 from openskydive_bridge.voice_decide import ANSWER, DEFAULT, RESUME, Heard, State, accounts_for, decide, heard_out
 
 from .test_live_gemini import DONE, SPEECH, WORDS, Sink, backend, say
 from .test_live_gemini import call as calls
 from .test_live_voice import SLOW, App, Steerable
-from .test_live_voice_answer import asking, ear, until
+from .test_live_voice import ear as said_as
+from .test_live_voice_answer import SEND, asking, ear, until
 from .test_local_words import FakeSpotter
 
 LOUD = b"\x00\x20" * 320
@@ -29,9 +30,9 @@ class Offline(GeminiLive):
         self._configured = self._state()
 
 
-async def at_a_card(local: str | None):
+async def at_a_card(local: str | None, steps=(SEND,)):
     """A Send card is on screen, and Gemini is the voice. ``local``: what this computer's recognizer hears."""
-    app = await asking()
+    app = await asking(steps=steps)
     await app.live._close()
     app.live._spotter = FakeSpotter(local) if local is not None else None
     made = []
@@ -201,3 +202,30 @@ def test_an_unfinished_transcript_allows_nothing_and_goes_on_with_nothing_but_st
     paused = State(running=True, voice_paused=True, unfinished=True)
     assert decide(said("resume", "继续"), paused) == (DEFAULT, "unfinished")
     assert decide(said("resume", "继续"), State(running=True, voice_paused=True)) == (RESUME, "")
+
+
+async def test_a_yes_to_a_card_that_was_clicked_meanwhile_is_told_that_no_question_is_open(monkeypatch):
+    monkeypatch.setattr(live_gemini, "WORDS_SETTLE_S", 0.0)
+    app, gemini = await at_a_card("yes", steps=(SEND, ("Reading", "app.read()")))
+    app.session._agent._step_delay = SLOW  # the task still runs when the yes is decided
+    await app.live.speech_start()
+    card = app.of("confirm")[-1].fields
+    await app.send("answer", task=card["task"], id=card["id"], allow=True)
+    await speak_on(app, gemini, 0.6)
+    await gemini.receive(WORDS("yes"))
+    await gemini.receive(calls("intent", {**CARD_YES, "evidence": "yes"}))
+    await gemini.receive(DONE)
+    assert allowed(app) == [] and app.of("voice_intent")[-1].fields["note"] == "no question is open"
+    await app.session.close()
+
+
+async def test_a_continue_after_the_pause_button_is_told_that_voice_cannot_undo_it():
+    app = App(Steerable([("Reading", "app.read()")] * 30, step_delay=SLOW))
+    await app.voice_on()
+    await app.start()
+    await app.send("pause", task="t1")
+    await app.speak("continue")
+    await app.backend.says(said_as("resume", "continue"), LiveEvent("turn_done"))
+    assert app.session._arbiter.paused
+    assert app.of("voice_intent")[-1].fields["note"] == VOICE_CANNOT_RESUME
+    await app.session.close()
