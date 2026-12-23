@@ -321,6 +321,7 @@ On Windows, use the [installed app check](#check-your-setup).
 | Choose a mode, change shortcuts or the look | [Use openSkydive](docs/using.md) |
 | Set up a provider, a custom server or a local model | [Models](docs/models.md) |
 | Talk to the agent while it works (experimental) | [Cloud voice](docs/live-voice.md) |
+| See how the agent works and what we measured | [Agent architecture](docs/architecture.md) |
 | Limit the agent to one app | [Private mode](docs/private-mode.md) |
 | See what is sent, to whom, and what is stored | [Privacy](docs/privacy.md) |
 | Connect Claude Code, Codex or Cursor | [MCP](docs/mcp.md) |
@@ -339,7 +340,7 @@ much the agent may do.
 | Access | Free under [Apache-2.0](LICENSE), with no account. You pay your model provider; a model on your own computer costs nothing. | ChatGPT Pro, except in the EEA, the United Kingdom and Switzerland, or a Business Premium seat. Not included in ChatGPT Plus. |
 | Models | Any: OpenRouter, Anthropic, OpenAI, Google, DeepSeek, Ollama, LM Studio or an OpenAI-compatible server | OpenAI's models |
 | Source code | Open. You can read it, change it and fork it. | Closed |
-| What the model gets | Your task, and the accessibility text and screenshots of the apps the agent works in, or of one app in [Private mode](docs/private-mode.md) | Live video of your screen and audio from your microphone in voice mode |
+| What the model gets | Your task, and the accessibility text and screenshots of the apps the agent works in, or of one app in [Private mode](docs/private-mode.md). With Cloud voice on, the voice provider gets your speech. | Live video of your screen and audio from your microphone in voice mode |
 | Before risky steps | Tries to ask before sending, deleting or paying. Dry run, Guide and *Ask before every click or keystroke* limit it further. | Asks before it sends a message or shares sensitive information |
 
 Details for OpenAI Skydive are from OpenAI's [access guide](https://learn.chatgpt.com/docs/features/skydive),
@@ -352,6 +353,8 @@ Details for OpenAI Skydive are from OpenAI's [access guide](https://learn.chatgp
   harness is made for long work across several apps ([paper](https://arxiv.org/abs/2611.36988)).
 - **Voice or text.** Speak while the bar is open, or type. A finished sentence starts the task. With
   [Cloud voice](docs/live-voice.md) (macOS and Windows, experimental), you can talk over a running task to change it.
+- **[Two agent architectures](#two-agent-architectures).** Your words go to a brain model that you pick, or one Gemini Live
+  session hears you and acts (**Streaming**, experimental).
 - **[Four modes](docs/using.md#modes).** Act does the task with the app in front. Background does it without bringing
   the app to the front. Dry run shows each step and clicks nothing, then offers to run it for real. Guide shows you each step to do yourself.
 - **Asks before risky steps.** Before sending, deleting or paying, the agent tries to ask and waits for you. It misses
@@ -390,10 +393,10 @@ flowchart TB
         O["<b>Overlay</b><br/>TypeScript"]
         R["<b>Rust core</b><br/>Tauri 2"]
         B["<b>Python bridge</b>"]
-        A["<b>openJiuwen</b><br/>computer-use agent"]
+        A["<b>Agent</b><br/>built on openJiuwen"]
     end
 
-    M[("Model provider")]
+    M[("Models,<br/>cloud or local")]
     P[["Your apps"]]
 
     U --> O
@@ -420,10 +423,10 @@ The overlay sends commands (`start`, `stop`, `pause`, `answer`) and draws the ev
 `confirm`, `done`, `failed`). The Rust core starts the bridge, registers the global hotkeys and reads keys from
 the keychain. The TypeScript, Rust and Python tests all check the same contract, `protocol/fixtures.jsonl`.
 
-The agent is openSkydive's own (v2), built on openJiuwen's `DeepAgent` and the native drivers of
+The agent is openSkydive's own, built on openJiuwen's `DeepAgent` and the native drivers of
 [openJiuwen computer-use](https://github.com/openJiuwen-ai/computer-use). It reads each app's accessibility tree
-and screenshots, then clicks and types through those drivers. You pick the model.
-Its harness is described in [Towards Hyper Agents for Long-Horizon Computer Use](https://arxiv.org/abs/2611.36988)
+and screenshots, then clicks and types through those drivers.
+The harness is described in [Towards Hyper Agents for Long-Horizon Computer Use](https://arxiv.org/abs/2611.36988)
 (Yu et al., 2026).
 
 ### Two agent architectures
@@ -478,8 +481,8 @@ fully on the Mac.
 - **Your model provider** gets your task, and the screenshots and accessibility text of the apps the agent works
   in. With Ollama or LM Studio, model calls stay on your computer. With **Streaming** picked in Settings, Google gets these
   instead.
-- **Voice** is turned into text on your Mac on macOS. On Windows, the speech recognition may send your audio to
-  Microsoft.
+- **Dictation** turns your voice into text on your Mac on macOS. On Windows, the speech recognition may send your audio
+  to Microsoft.
 - **Cloud voice** with Gemini starts when you open the bar, once you have given the app a Gemini key and downloaded the speech
   models, unless **Dictation** is picked under **Voice** (settings saved by an earlier version may have it picked). Without them, and with the other providers, it is off until you turn it on. A voice you left on starts again with the bar. It sends your speech to the provider you choose: Google, OpenAI,
   OpenRouter (which passes it on to OpenAI) or Alibaba Cloud. Google also gets a task's result and its approval questions, to read them aloud, unless you mute it.
@@ -521,10 +524,10 @@ your own computer with no key. See [Models](docs/models.md).
 ### Can it run with a local model?
 
 Yes. Pick Ollama or LM Studio in Settings → Models, and model calls stay on your computer. See
-[what we tested and the limits](docs/models.md#run-the-agent-on-a-local-model). Voice is separate:
-on macOS it stays on your Mac; on Windows the speech recognition may send your audio to Microsoft. Type the task
-to keep it local. See
-[What leaves your computer](#what-leaves-your-computer).
+[what we tested and the limits](docs/models.md#run-the-agent-on-a-local-model). The model setting
+does not cover your voice. With **Dictation** it stays on your Mac on macOS, and on Windows the speech recognition may
+send it to Microsoft. Cloud voice sends it to the voice provider, even with a local model. Type the task to keep it
+local. See [What leaves your computer](#what-leaves-your-computer).
 
 ### Can I try it without a key?
 
@@ -550,9 +553,10 @@ openSkydive's agent. Each step shows in the overlay, and risky ones wait for you
 
 ### What agent does openSkydive use?
 
-openJiuwen computer-use. It reads each app's accessibility tree as well as screenshots, and it is made for
-long tasks across several apps. openSkydive adds the overlay, installers for all three systems, an MCP server,
-Private mode for one app, and Dry run and Guide modes. See [Acknowledgements](#acknowledgements).
+Its own. It is built on openJiuwen's `DeepAgent` and the native drivers of openJiuwen computer-use. It reads each app's
+accessibility tree as well as screenshots, and it is made for long tasks across several apps. openSkydive adds the
+overlay, installers for all three systems, an MCP server, Private mode for one app, and Dry run and Guide modes.
+See [How it works](#how-it-works) and [Acknowledgements](#acknowledgements).
 
 ### Is openSkydive affiliated with OpenAI?
 
@@ -572,8 +576,9 @@ scripts/test.sh          # all suites: TypeScript, Rust and Python
 
 ## Acknowledgements
 
-- [openJiuwen computer-use](https://github.com/openJiuwen-ai/computer-use) (Apache-2.0), the agent and its
-  native drivers. Its harness mechanisms are described in Yu et al.,
+- [openJiuwen computer-use](https://github.com/openJiuwen-ai/computer-use) (Apache-2.0), the native drivers
+  and the classic agent, and openJiuwen's `DeepAgent`, which openSkydive's agent is built on. The harness mechanisms are
+  described in Yu et al.,
   [arXiv:2611.36988](https://arxiv.org/abs/2611.36988).
 - [Tauri](https://tauri.app), the desktop shell.
 - [GUI-Actor](https://github.com/microsoft/GUI-Actor) (MIT, Copyright (c) 2025 Microsoft), the pointer head
