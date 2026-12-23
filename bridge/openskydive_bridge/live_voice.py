@@ -249,6 +249,10 @@ _SYLLABLE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")  # kana, Ha
 _WORD = re.compile(r"[^\W\d_]+(?:'[^\W\d_]+)?")
 
 
+def _say_again(words: str) -> str:
+    return SAY_AGAIN_ZH if _SYLLABLE.search(words) else SAY_AGAIN
+
+
 def _normal(text: str) -> str:
     return unicodedata.normalize("NFKC", text).lower()
 
@@ -433,6 +437,7 @@ class _Turn:
     near_playback: bool = False  # it began while the app played audio, or within ECHO_TAIL_S: it may be its echo
     silent: bool = False  # its reply came before a new card, or read out a closed one: no more of it is played
     loss_told: bool = False  # the user was told that this sentence did not get through
+    say_again: str = ""  # its request was refused: what the bar says unless the user is told otherwise
     failed: bool = False  # it got no answer, for a reason the user was told: none is waited for
     why: str = ""  # that reason
     sending: bool = False  # it ended, and is on its way to the model (``_finish_speech``)
@@ -1344,7 +1349,8 @@ class LiveVoice:
         self._lines.clear()
         self._task_epoch += 1
         self._settle_all()
-        self._owed_pause = self._unplaced = self._open_across = None
+        self._drop_owed()
+        self._unplaced = self._open_across = None
         self._lost_at = "", []
         self._started_at = None  # a task began (or ended): no request is on its way any more
         self._behind_start = False
@@ -1353,7 +1359,8 @@ class LiveVoice:
     def resumed_by_button(self) -> None:
         """Resume was pressed: the user goes on with the plan as it is, whatever was lost before."""
         self._settle_all()
-        self._owed_pause = self._unchecked = None
+        self._unchecked = None
+        self._drop_owed()
 
     def _say_state(self, reason: str = "") -> None:
         if self.on and self._require_local and self._loading is not None and self.provider != "gpt-live":
@@ -1424,6 +1431,8 @@ class LiveVoice:
         # Any sentence of this task still waiting for its reply, not only the one in progress, keeps the hold.
         waiting = any(t.task_epoch == self._task_epoch and not self._handled(t) for t in self._pending)
         paid = owed is not None and self._pay_owed(owed, turn)
+        if owed is not None and not paid:
+            self._tell_refused(owed)
         self._was_no_speech(turn)
         if not paid and turn.held and not (self._turn is not None and self._turn.held) and not waiting:
             self._hands.release_soft_hold()
@@ -2410,14 +2419,19 @@ class LiveVoice:
         heard = " ".join(turn.heard).strip()
         model_text = str(event.args.get("text") or "").strip() if name in TAKES_TEXT else ""
         ear = turn.intent if event.tool == INTENT else None
-        if ear is not None and not ear.get("needs_which") and not vd.grounded(str(ear.get("evidence") or ""), heard):
+        evidence = str(ear.get("evidence") or "") if ear is not None else ""
+        if ear is not None and not ear.get("needs_which") and not vd.grounded(evidence, heard):
             # (A question back runs nothing, so it needs no grounding: "Klik it." for "Click it", live, 2026-12-22.)
             # The words the ear says it rests on were not said: nothing runs, and a running task stays paused.
             turn.intents.append(name)
-            self._mark("live_intent", intent=name, turn=turn.n, done=False, text_len=0, heard_len=len(heard),
+            self._mark("live_intent", intent=name, turn=turn.n, done=False, text_len=len(evidence), heard_len=len(heard),
+                       quote_edits=vd.quote_edits(evidence, heard), quote_gap=vd.quote_gap(evidence, heard),
                        why=vd.NOT_GROUNDED)
             self._emit(Event("voice_intent", {"intent": name, "text": heard, "heard": heard, "done": False,
                                               "note": NOT_CAUGHT}))
+            turn.say_again = _say_again(heard or evidence)
+            if not self._hands.running():  # else the end of the sentence may say more: that the task is paused
+                self._tell_refused(turn)
             await self._answer(event, f"not done: {NOT_CAUGHT}")
             return
         # The rest of a request the ear heard cut off: one request (``_join``). What the ear could not place (unclear,
@@ -2595,6 +2609,7 @@ class LiveVoice:
         # A correction keeps the pause of the first question.
         paused = self._hands.pause() or (self._answers_check(turn) and self._unchecked[4])
         self._unchecked = (turn.n, turn.task_epoch, name, words, paused)
+        self._tell_owed()
         self._alert(read_back(in_digits(heard)))
         if self._hands.running():
             self._block_continue(turn)  # "continue" is no yes
@@ -2603,6 +2618,7 @@ class LiveVoice:
     def _ask_which(self, turn: _Turn, heard: str, question: str) -> None:
         turn.asked = turn.keep_hold = True
         turn.asking = self._asks_aloud(turn)
+        self._tell_owed()
         if not turn.asking:
             self._alert(question)
         self._vague = (turn.n, turn.task_epoch, heard)
@@ -3070,6 +3086,9 @@ class LiveVoice:
             else:
                 self._hands.release_soft_hold()
         self._keep_owed()
+        self._tell_refused(turn)
+        if not turn.loss_told:  # else the bar would lose what it says of the newer sentence
+            self._drop_owed()
         self._owed_pause = self._word_paused = None  # paid or said above, or another pause or the task's end came
         if self._stopped(turn):
             self._stop_said = max(self._stop_said, turn.n)
@@ -3151,6 +3170,8 @@ class LiveVoice:
             self._tell_dropped(turn, end.text.strip() or turn.local_words.strip())
         self._keep_spoken_over(turn)
         self._settle_number(turn)
+        if self._owed_pause is not turn:  # else the end of the sentence said over it says more
+            self._tell_refused(turn)
         if end.reason == REPLACED and self._pending:
             self._pending[0].lost = [*turn.lost, self._words_of(turn)]
             self._unchecked = None  # it may have been a no to the number read back
@@ -3363,6 +3384,26 @@ class LiveVoice:
         known = any(lost is said for lost in self._unsettled)
         if not known and (STEER in said.intents or (said.intent or {}).get("kind") not in ("question", "chat")):
             self._block_continue(said)
+
+    def _tell_refused(self, turn: "_Turn") -> None:
+        """A refused request is told on the bar, once. The app's own echo asked for nothing."""
+        if turn.say_again and not (turn.loss_told or turn.done or self._echo(turn)):
+            self._ask_again(turn)
+
+    def _ask_again(self, turn: "_Turn") -> None:
+        self._alert(turn.say_again or _say_again(" ".join(turn.heard) or turn.local_words))
+        turn.loss_told = True
+
+    def _tell_owed(self) -> None:
+        """Before a question goes on the bar, or the bar would lose the question to it when this sentence ends."""
+        if self._owed_pause is not None:
+            self._tell_refused(self._owed_pause)
+
+    def _drop_owed(self) -> None:
+        """No pause is owed any more to a sentence spoken over: if its request was refused, the user is still told."""
+        owed, self._owed_pause = self._owed_pause, None
+        if owed is not None and self.on:
+            self._tell_refused(owed)
 
     def _tell_lost(self, said: "_Turn", ended: "_Turn") -> str:
         said.loss_told = True

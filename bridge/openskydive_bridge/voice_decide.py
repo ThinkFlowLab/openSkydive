@@ -142,6 +142,17 @@ def _plain(text: str) -> str:
     return re.sub(r"[\W_]+", "", unicodedata.normalize("NFKC", text).casefold())
 
 
+def _signs_differ(quote: str, spoken: str) -> bool:
+    return quote_differs(*(joined_signs(text).replace("-", "负") for text in (quote, spoken)))
+
+
+def _within(quote: str, spoken: str) -> bool:
+    quoted = _plain(quote)
+    # A quote that begins or ends in a number has all of it: "200" is not in "2000".
+    whole_numbers = rf"{r'(?<!\d)' if quoted[:1].isdigit() else ''}{re.escape(quoted)}{r'(?!\d)' if quoted[-1:].isdigit() else ''}"
+    return bool(quoted) and re.search(whole_numbers, _plain(spoken)) is not None
+
+
 def grounded(evidence: str, transcript: str) -> bool:
     """Whether the words the ear says it rests on were said: in the transcript, ignoring case, spaces and
     punctuation, and whether a number is spelled out. Nothing to rest on is not grounded."""
@@ -150,14 +161,43 @@ def grounded(evidence: str, transcript: str) -> bool:
     quote = to_compare(evidence)
     if re.search(r"\d\s*(?:times|plus|divided by|加|除以)\s*-?\d", joined_signs(spoken)):
         # Every minus is compared as a sign here, so a quote that lost one ("99 42" from "99-42") is not grounded.
-        if quote_differs(*(joined_signs(text).replace("-", "负") for text in (quote, spoken))):
+        if _signs_differ(quote, spoken):
             return False
         if re.search(r"[不别別勿]|禁止|取消|停止", transcript):
             return whole(evidence, transcript)
-    quoted = _plain(quote)
-    # A quote that begins or ends in a number has all of it: "200" is not in "2000".
-    whole_numbers = rf"{r'(?<!\d)' if quoted[:1].isdigit() else ''}{re.escape(quoted)}{r'(?!\d)' if quoted[-1:].isdigit() else ''}"
-    return bool(quoted) and re.search(whole_numbers, _plain(spoken)) is not None
+    return _within(quote, spoken)
+
+
+def quote_edits(evidence: str, transcript: str) -> int:
+    """How many characters must change for the quote to be part of the transcript, both as ``grounded`` compares them.
+    For the run log, which keeps no words; it decides nothing. 0 for a refusal means that only a number, a sign or a
+    negation stood against the quote, or that nothing was quoted. Only the first 500 characters of each are counted: the
+    model may quote any length, and the work grows with both."""
+    quote, spoken = (_plain(to_compare(text))[:500] for text in (evidence, transcript))
+    above = [0] * (len(spoken) + 1)  # the quote may begin, and end, anywhere in the transcript
+    for i, char in enumerate(quote, 1):
+        row = [i]
+        for j, said in enumerate(spoken, 1):
+            row.append(min(above[j - 1] + (char != said), above[j] + 1, row[-1] + 1))
+        above = row
+    return min(above)
+
+
+def quote_gap(evidence: str, transcript: str) -> str:
+    """What kind of difference stood against a quote that ``grounded`` refused, as one fixed word for the run log. The
+    first that applies: nothing was quoted, a number, other words, the sign of a number, a sentence with a no in it that
+    was quoted in part."""
+    if not _plain(evidence):
+        return "empty"
+    if quote_differs(evidence, transcript):
+        return "number"
+    if quote_edits(evidence, transcript):
+        return "words"
+    quote, spoken = to_compare(evidence), to_compare(transcript)
+    if _signs_differ(quote, spoken):
+        return "sign"
+    # Every character is there: either a number goes on ("12" in "2000? 12"), or the words around it say no.
+    return "negation" if _within(quote, spoken) else "number"
 
 
 @functools.cache

@@ -32,6 +32,7 @@ from .task_outcome import TaskOutcome
 from .textedit_save import TextEditSave
 from .pointer import Box
 from .run import CALL_ENDED, Run
+from .runs_commands import Reader
 
 BRAIN_PRIVATE = "Private mode is on, so the realtime model stopped. Run the task again: your own model runs it."
 
@@ -132,6 +133,7 @@ class Session:
         *,
         scope: Scope,
         foreground: Foreground | None = None,
+        runs_commands: Reader | None = None,
         bar_in_front: Callable[[], bool] | None = None,
         show: Shower | None = None,
         hands_timeout: float = HANDS_TIMEOUT,
@@ -162,6 +164,7 @@ class Session:
         self._desktop_bounds = desktop_bounds
         self._driving = driving
         self._foreground = foreground
+        self._runs_commands = runs_commands  # which apps run their input as commands; None: not read (tests, --fake)
         self._bar_in_front = bar_in_front  # whether keys would go into the bar, where ``foreground`` is None
         self._show = show  # brings the app a task acts on forward in Act mode; None in the demo
         self._driver: Driver | None = None
@@ -743,6 +746,7 @@ class Session:
             show=self._show if self._mode == "act" and not self._background else None,
             acts_on_apps=self._mode == "act",
             bar=self._bar,
+            runs_commands=self._runs_commands,
         )
         if self._task_hands_off is not None:
             self._task_hands_off.started()

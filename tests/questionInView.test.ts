@@ -181,9 +181,16 @@ describe("a question's place in the panel", () => {
     pass(SEEN_AFTER_MS);
     expect(allowKey()).toBeNull();
     expect(part("[data-part=scroll-hint]").textContent).toContain("Scroll to the end to turn on Send.");
-    body().scrollTop = 800 + 850 - (AREA - PINNED);
-    pass(SEEN_AFTER_MS);
-    pass(SEEN_AFTER_MS);
+    const end = 800 + 900 - (AREA - PINNED);
+    const scrollTo = (top: number): void => {
+      body().scrollTop = top;
+      pass(SEEN_AFTER_MS);
+      pass(SEEN_AFTER_MS);
+    };
+    scrollTo(end);
+    expect(allowKey()).toBeNull(); // a jump to its end leaves the middle unread
+    for (let top = 800; top < end; top += AREA - PINNED) scrollTo(top);
+    scrollTo(end);
     expect(allowKey()).toEqual(ALLOWS);
     expect(root.querySelector("[data-part=scroll-hint]")).toBeNull();
   });

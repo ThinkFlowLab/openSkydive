@@ -126,7 +126,7 @@ async def test_only_the_step_at_hand_waits_for_a_question():
         for button in ("Close", "Save"):
             step = ("Press it", f"app.element('{button}').click()")
             await authorize(*step)
-            waits.append(authorize.asks(*step))
+            waits.append(await authorize.asks(*step))
         return "ok"
 
     overlay = Overlay(Scripted(script), confirm=False)

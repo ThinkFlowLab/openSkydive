@@ -101,6 +101,11 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
 - **Windows and Linux** have no permission for openSkydive to request for reading the screen, clicking or typing. On
   Windows, voice depends on the microphone settings of the system.
 
+To ask before a command runs, openSkydive reads on your computer which apps are installed and running, and which of
+them have a command-line session. That list is not kept or sent. The question shows the command, with known keys
+removed. With Cloud voice on, its provider can get these words as it does any other question's: to read them out, and
+to let you answer by voice.
+
 ## Files openSkydive keeps on your computer
 
 openSkydive's own files are in its application data, a folder named `dev.thinkflowlab.openskydive`:
@@ -394,4 +399,6 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
     (`~/Library/Application Support/dev.thinkflowlab.openskydive/` on macOS), so a restart does not reset it.
   - Run logs record that a sentence was heard and what was done, with text lengths and how loud it was,
     never your words. When two hearings of a number differ, they record how many numbers each had, which one
-    differed and how (a sign, a digit), never the numbers.
+    differed and how (a sign, a digit), never the numbers. When a request is not run because the words the voice
+    model quotes are not in the transcript, they record the quote's length, how many characters differ and what
+    kind of difference it is (nothing quoted, a number, words, a sign, a negation).

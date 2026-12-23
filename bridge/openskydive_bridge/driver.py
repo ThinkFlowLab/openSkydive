@@ -144,6 +144,9 @@ class Driver:
                 return StepAnswer(step.id, "not_run", note=result.note)
             on_event("tool_cancelled", {"name": TOOL, "effect": "possible"})
             return StepAnswer(step.id, "ran", ({"type": "text", "text": result.note},), is_error=True)
+        ran = getattr(authorize, "code_ran", None)
+        if ran is not None:
+            ran(step.code, dict(result).get("isError") is False)
         on_event("tool_result", {"name": TOOL, "result": dict(result)})
         answer = _ran(step.id, result)
         note = self.driving.worker.cleared_note()
