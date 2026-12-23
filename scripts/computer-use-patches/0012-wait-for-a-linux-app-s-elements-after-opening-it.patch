@@ -1,7 +1,7 @@
 What: on Linux, opening an application and reading it in one call often gave a window without any element ("Tree:
   unavailable"). The window is listed as soon as it shows; the toolkit publishes its elements over AT-SPI a little later.
-  On Ubuntu 24.04 the first read of a Calculator that had just been opened was empty in 13 of 30 tries, and a read 0.5 s
-  later mostly had its buttons. The startup loop already asks for the windows up to five times, 1.5 s of waiting in all,
+  On Ubuntu 24.04 the first read of a Calculator that had just been opened was empty in 14 of 30 tries, and a read 0.5 s
+  later had its buttons in 12 of those 14. The startup loop already asks for the windows up to five times, 1.5 s of waiting in all,
   until there is one. It now goes on, within the same five attempts, while the application this call opened shows
   windows and none of them has elements. After the last attempt the window is given as it is, as before.
 Default behaviour changed: on Linux only, and only for a call that opened the application and asks for its elements.
