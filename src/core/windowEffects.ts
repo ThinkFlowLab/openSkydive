@@ -1,5 +1,5 @@
 import type { OverlayState, Phase } from "./overlayState";
-import { adoptedRequest, isRunning } from "./overlayState";
+import { adoptedRequest, isRunning, isTyping } from "./overlayState";
 import type { OverlayMode } from "./protocol";
 
 export interface HistoryRecord {
@@ -53,7 +53,7 @@ export function windowEffects(prev: OverlayState, next: OverlayState): WindowEff
   const running = isRunning(next.phase);
   if (prev.phase === "idle" && next.phase !== "idle") effects.push({ type: "show" });
   if (holdsKeyboard(next) && !holdsKeyboard(prev)) effects.push({ type: "takeFocus" });
-  const handedBack = YOUR_MOVE.includes(prev.phase) && running && !YOUR_MOVE.includes(next.phase);
+  const handedBack = YOUR_MOVE.includes(prev.phase) && running && !YOUR_MOVE.includes(next.phase) && !isTyping(next);
   const letGo = holdsKeyboard(prev) && !holdsKeyboard(next) && next.phase !== "idle";
   // A stopped task's notice stays on screen a few seconds, but the keyboard goes back at once, as when the bar hid.
   const stoppedNow = next.phase === "stopped" && prev.phase !== "stopped";

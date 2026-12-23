@@ -207,6 +207,8 @@ export interface OverlayState {
   invited: boolean;
   /** The person typed the draft or was given it back: it outlives a closed bar, and dictation must not replace it. */
   typed: boolean;
+  /** The draft has words the person typed since they opened the panel, and no button that lets the agent go on was pressed since. */
+  typing: boolean;
   /** The last words dictation put in the draft: they go when the bar closes, also with the microphone off by then. */
   heard: string;
   /** The drawer open in the panel. Never over a question: it would push parts of the question out of the window. */
@@ -294,6 +296,8 @@ export type UiAction =
   | { type: "ui/draft"; text: string }
   /** The person changed the words in the box to these. */
   | { type: "ui/typed"; text: string }
+  /** The person pressed a button that lets the agent go on. */
+  | { type: "ui/goOn" }
   | { type: "ui/setMode"; mode: OverlayMode }
   | { type: "ui/toggleDrawer"; drawer: Drawer }
   /** A past request put in the box as a new one, never as a follow-up of the task on screen. */
@@ -365,6 +369,7 @@ export function initialState(preferences: Preferences = {}): OverlayState {
     micTaken: false,
     invited: false,
     typed: false,
+    typing: false,
     heard: "",
     drawer: null,
     turns: [],
@@ -428,8 +433,11 @@ export const takesDictation = (state: OverlayState): boolean =>
   takesRequest(state.phase) && state.micOn && state.invited && !state.typed && !blocksDictation(state.liveVoice);
 
 /** Words that went out leave the input; others the person typed stay in it. */
-const sentDraft = (state: OverlayState, text: string): Pick<OverlayState, "draft" | "typed"> =>
-  state.typed && state.draft.trim() !== text ? { draft: state.draft, typed: true } : { draft: "", typed: false };
+const sentDraft = (state: OverlayState, text: string): Pick<OverlayState, "draft" | "typed" | "typing"> =>
+  state.typed && state.draft.trim() !== text ? { draft: state.draft, typed: true, typing: state.typing } : { draft: "", typed: false, typing: false };
+
+/** Whether the person is in the middle of words in the box on screen: the keyboard then stays with the bar. */
+export const isTyping = (state: OverlayState): boolean => state.typing && state.view === "panel";
 
 /** Words as the input gives them back: it ends every line with \n. */
 const boxed = (text: string): string => text.replace(/\r\n?/g, "\n");
@@ -449,11 +457,12 @@ function submit(state: OverlayState, action: Extract<UiAction, { type: "ui/submi
   // After a stop the task is gone but its turns are kept: the follow-up runs as a new task, so nothing the stopped one
   // still says can reach it.
   const turns = state.task === null ? state.turns : [...state.turns, { request: adoptedRequest(state), summary: state.message }];
+  const rest = { ...toIdle(state), ...sentDraft(state, text) };
   return {
-    ...toIdle(state),
+    ...rest,
     // The microphone session survives a typed task and follow-ups. Its first frame is reported only once.
     liveVoice: state.liveVoice,
-    ...sentDraft(state, text),
+    focused: state.focused && isTyping(rest),
     phase: "thinking",
     task: state.task ?? action.task,
     request: text,
@@ -598,7 +607,7 @@ function close(state: OverlayState): OverlayState {
   if (state.phase === "idle" || (state.view === "pill" && !state.focused)) return state;
   // Words heard so far go, as in a closed prompt.
   const draft = !state.typed && state.draft === state.heard ? "" : state.draft;
-  return { ...keepChosenView(state), view: "pill", focused: false, invited: false, draft };
+  return { ...keepChosenView(state), view: "pill", focused: false, invited: false, draft, typing: false };
 }
 
 function settled(state: OverlayState): OverlayState {
@@ -656,9 +665,11 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
         { ...state.liveVoice, listening: false, note: "" } };
     case "ui/draft":
       // The prompt, or a finished task's box, where words run as its follow-up.
-      return takesRequest(state.phase) ? { ...state, draft: boxed(action.text), typed: false } : state;
+      return takesRequest(state.phase) ? { ...state, draft: boxed(action.text), typed: false, typing: false } : state;
     case "ui/typed":
-      return { ...state, draft: action.text, typed: action.text.trim() !== "" };
+      return { ...state, draft: action.text, typed: action.text.trim() !== "", typing: action.text.trim() !== "" };
+    case "ui/goOn":
+      return { ...state, typing: false };
     case "ui/stop":
       return stopped(state);
     case "ui/dismiss":
@@ -680,7 +691,7 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
       return reuse(state, action.text);
     case "ui/answer":
       if (state.phase !== "confirm" || (action.allow && !canAllow(state))) return state;
-      return { ...state, phase: "thinking", confirm: null, view: state.confirm?.returnTo ?? state.view };
+      return { ...state, phase: "thinking", confirm: null, view: viewAfterQuestion(state, state.confirm) };
     case "ui/pictureShown":
     case "ui/pictureFailed":
       return pictureDrawn(state, action.id, action.type === "ui/pictureShown" ? "shown" : "missing");
@@ -702,6 +713,10 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
 /** The person collapsed the panel a question opened: from then on the view is theirs, kept once it is answered. */
 const keepChosenView = (state: OverlayState): OverlayState =>
   state.confirm?.returnTo == null ? state : { ...state, confirm: { ...state.confirm, returnTo: null } };
+
+/** Once a question is over, the panel it opened goes back to the view before, unless the person is typing in it. */
+const viewAfterQuestion = (state: OverlayState, asked: ConfirmRequest | null): View =>
+  isTyping(state) ? state.view : (asked?.returnTo ?? state.view);
 
 /** True while the panel is on screen with the open question in it, so its picture can be in the page. */
 const panelShowsQuestion = (state: OverlayState): boolean => state.phase === "confirm" && state.view === "panel";
@@ -883,8 +898,7 @@ export function reduce(state: OverlayState, input: OverlayInput): OverlayState {
  */
 function closeStaleConfirm(before: ConfirmRequest | null, state: OverlayState): OverlayState {
   if (state.phase === "confirm" || (state.phase === "paused" && state.resumeTo === "confirm")) return state;
-  const returnTo = before?.returnTo ?? null;
-  const view = returnTo !== null && state.phase !== "idle" ? returnTo : state.view;
+  const view = state.phase === "idle" ? state.view : viewAfterQuestion(state, before);
   if (state.confirm === null && view === state.view) return state;
   return { ...state, confirm: null, view };
 }

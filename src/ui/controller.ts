@@ -170,7 +170,7 @@ export class Controller {
       case "pause":
         return this.sendForTask((task) => ({ type: "pause", task }));
       case "resume":
-        return this.sendForTask((task) => ({ type: "resume", task }));
+        return this.goOn(() => this.sendForTask((task) => ({ type: "resume", task })));
       case "toggleMic":
         return this.apply({ type: "ui/toggleMic" });
       case "toggleLiveVoice":
@@ -180,7 +180,7 @@ export class Controller {
       case "setMode":
         return this.setMode(intent.mode, intent.remote === true);
       case "answer":
-        return this.answer(intent.allow);
+        return this.goOn(() => this.answer(intent.allow));
       case "picture":
         return this.apply({ type: intent.shown ? "ui/pictureShown" : "ui/pictureFailed", id: intent.id });
       case "seen":
@@ -475,6 +475,12 @@ export class Controller {
     if (!this.state.voiceApprovals || this.state.sharing.kind !== "all") return;
     if (this.state.task !== task || this.state.confirm?.id !== id) return;
     this.answer(allow);
+  }
+
+  /** The person's own press, unlike a spoken one, also says that they are done typing. */
+  private goOn(press: () => void): void {
+    this.apply({ type: "ui/goOn" });
+    press();
   }
 
   private stop(): void {

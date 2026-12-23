@@ -1,0 +1,210 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { View } from "../src/core/overlayState";
+import { parseEvent, type AgentCommand } from "../src/core/protocol";
+import { routeRemote } from "../src/core/remoteRouter";
+import { NO_KEY_LABELS } from "../src/core/shortcuts";
+import type { AgentTransport, EventListener } from "../src/transport/transport";
+import { Controller } from "../src/ui/controller";
+import { createShellSync } from "../src/ui/shellSync";
+import { createView } from "../src/ui/view";
+
+const PIXEL = "data:image/png;base64,iVBORw0KGgo=";
+const HOLDING = { type: "paused", task: "t1", reason: "Holding…", resumable: true };
+const RESUMED = { type: "resumed", task: "t1" };
+const ASKED = { type: "confirm", task: "t1", id: "c1", question: "Send it?", allow: "Send" };
+const GIVEN_UP = { type: "thinking", task: "t1" };
+const SPOKEN_YES = { type: "voice_answer", task: "t1", id: "c1", allow: true };
+
+let bridge: EventListener;
+let sent: AgentCommand[];
+let calls: string[];
+let controller: Controller;
+
+/** One line of the bridge, read by the product's own parser. */
+function say(line: Record<string, unknown>): void {
+  const event = parseEvent(JSON.stringify({ dir: "event", ...line }));
+  if (event === null) throw new Error(`not a bridge line: ${JSON.stringify(line)}`);
+  bridge(event);
+}
+
+/** The overlay with its view and shell calls, as `src/main.ts` joins them. */
+function overlay(defaultView: View): void {
+  document.body.innerHTML = '<div id="root"></div>';
+  sent = [];
+  calls = [];
+  const transport: AgentTransport = { send: (command) => void sent.push(command), onEvent: (listener) => ((bridge = listener), () => {}) };
+  const sync = createShellSync({ invoke: async (command) => void calls.push(command) });
+  const show = createView(document.getElementById("root")!, (intent) => controller.handle(intent), () => NO_KEY_LABELS, true, async () => []);
+  let id = 0;
+  controller = new Controller({
+    transport,
+    render: (state) => (show(state), sync(state)),
+    clock: () => 0,
+    newTaskId: () => `t${++id}`,
+    openPane: () => {},
+    preferences: { defaultView },
+  });
+  say({ type: "live_voice", voice_provider: "qwen", on: true, connected: true, spent_usd: 0, reason: "" });
+}
+
+const box = (): HTMLTextAreaElement => document.querySelector<HTMLTextAreaElement>("[data-part=input]")!;
+
+function type(words: string): void {
+  box().value = words;
+  box().dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+const press = (label: string): void =>
+  [...document.querySelectorAll("button")].find((button) => button.firstChild?.textContent === label)!.click();
+
+/** A task runs, and the person opened its panel. */
+function watching(): void {
+  controller.handle({ type: "open" });
+  controller.handle({ type: "submit", text: "Export this report" });
+  controller.handle({ type: "open" });
+}
+
+/** The shell calls that move the keyboard while `what` happens. */
+function moves(what: () => void): string[] {
+  calls = [];
+  what();
+  return calls.filter((call) => call === "take_focus" || call === "return_focus");
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  overlay("pill");
+});
+afterEach(() => {
+  controller.dispose();
+  vi.useRealTimers();
+});
+
+describe("while the person types a change in the panel", () => {
+  beforeEach(watching);
+
+  it("keeps the keyboard when a voice hold ends", () => {
+    say(HOLDING);
+    type("not Word but");
+    expect(moves(() => say(RESUMED))).toEqual([]);
+    expect(document.activeElement).toBe(box());
+    expect(box().value).toBe("not Word but");
+  });
+
+  it("keeps it for words begun before the hold", () => {
+    type("not Word but");
+    expect(moves(() => (say(HOLDING), say(RESUMED)))).toEqual([]);
+  });
+
+  it.each([["given up", GIVEN_UP], ["answered by voice", SPOKEN_YES]])("keeps the keyboard when a question is %s", (_, line) => {
+    say(ASKED);
+    type("not Word but");
+    expect(moves(() => say(line))).toEqual([]);
+    expect(document.activeElement).toBe(box());
+  });
+
+  it.each([["given up", GIVEN_UP], ["answered by voice", { ...SPOKEN_YES, allow: false }]])(
+    "keeps the panel a picture question opened when it is %s",
+    (_, line) => {
+      controller.handle({ type: "close" });
+      say({ ...ASKED, preview: PIXEL });
+      type("not Word but");
+      expect(moves(() => say(line))).toEqual([]);
+      expect(document.contains(box())).toBe(true);
+    },
+  );
+
+  it("keeps it when the change just sent withdraws the question and the next one is begun", () => {
+    say(ASKED);
+    type("PDF, not Word");
+    press("Change");
+    type("and email");
+    expect(moves(() => say({ type: "steer", task: "t1", state: "taken" }))).toEqual([]);
+  });
+});
+
+it("keeps the keyboard of a person typing in the box when a spoken request starts in the panel", () => {
+  overlay("panel");
+  controller.handle({ type: "open" });
+  type("and then");
+  expect(moves(() => say({ type: "voice_request", text: "Export this report", heard: "Export this report", submit: true }))).toEqual([]);
+  expect(sent.at(-1)).toMatchObject({ type: "start", text: "Export this report" });
+  expect(document.activeElement).toBe(box());
+});
+
+describe("the keyboard goes back", () => {
+  beforeEach(watching);
+
+  it("when a hold or a question ends and nothing was typed", () => {
+    expect(moves(() => (say(HOLDING), say(RESUMED)))).toEqual(["return_focus"]);
+    expect(moves(() => (say(ASKED), say(GIVEN_UP)))).toEqual(["return_focus"]);
+  });
+
+  it("when the box was emptied again", () => {
+    say(HOLDING);
+    type("not Word");
+    type("");
+    expect(moves(() => say(RESUMED))).toEqual(["return_focus"]);
+  });
+
+  it("when the words are from an earlier opening of the panel", () => {
+    type("not Word but");
+    controller.handle({ type: "close" });
+    controller.handle({ type: "open" });
+    expect(box().value).toBe("not Word but");
+    expect(moves(() => (say(HOLDING), say(RESUMED)))).toEqual(["return_focus"]);
+  });
+
+  it("when the change was sent", () => {
+    say(ASKED);
+    type("PDF, not Word");
+    press("Change");
+    expect(moves(() => say({ type: "steer", task: "t1", state: "taken" }))).toEqual(["return_focus"]);
+  });
+
+  it("when the change was sent and given back unread", () => {
+    say(ASKED);
+    type("PDF, not Word");
+    press("Change");
+    say({ type: "steer", task: "t1", state: "not_taken" });
+    expect(box().value).toBe("PDF, not Word");
+    expect(moves(() => say(GIVEN_UP))).toEqual(["return_focus"]);
+  });
+
+  it("when cloud voice put its own words in the box and the person started them by voice", () => {
+    overlay("panel");
+    controller.handle({ type: "open" });
+    type("and then");
+    say({ type: "voice_request", text: "Export this", heard: "Export this", submit: false });
+    expect(moves(() => say({ type: "voice_request", text: "Export this report", heard: "Export this report", submit: true }))).toEqual(["return_focus"]);
+  });
+
+  it.each(["Send", "Skip"])("when the person presses %s with words in the box", (label) => {
+    say(ASKED);
+    type("not Word but");
+    expect(moves(() => press(label))).toEqual(["return_focus"]);
+  });
+
+  it("when the person presses Resume with words in the box", () => {
+    say(HOLDING);
+    type("not Word but");
+    press("Resume");
+    expect(moves(() => say(RESUMED))).toEqual(["return_focus"]);
+  });
+
+  it("when the panel gives way to the pill", () => {
+    controller.handle({ type: "close" });
+    say({ ...ASKED, preview: PIXEL });
+    type("not Word but");
+    expect(moves(() => press("Skip"))).toEqual(["return_focus"]);
+    expect(document.contains(document.querySelector("[data-part=input]"))).toBe(false);
+  });
+});
+
+it("another agent's task leaves the keyboard to the app the person is in, also with words in the box", () => {
+  overlay("panel");
+  controller.handle({ type: "open" });
+  type("delete the old");
+  const request = { type: "run_task", text: "Export the ledger", mode: "act" } as const;
+  expect(moves(() => routeRemote(request, controller.current).forEach((intent) => controller.handle(intent))).at(-1)).toBe("return_focus");
+});
