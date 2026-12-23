@@ -79,7 +79,11 @@ STEPS, PRESS = "steps", "press"
 STEPS_MOST = 40
 WATCH = "watch_and_click"
 STEP_ACTIONS = ("click", "type", "key", "drag", "scroll")
-RESULT_KEEP = 12000  # characters of one result's text the model is given; the rest is cut with a note
+RESULT_KEEP = 12000  # characters of one result's text the model is given at a time; a longer one is given in parts
+MORE_PARTS = ("[This is part {part} of {parts} of this window's elements. When what you need is not listed here, call look "
+              "with this app and part={next}.]")
+LAST_PART = "[This is part {part} of {parts} of this window's elements, the last one.]"
+CUT_CHANGES = "[{left} more characters are not shown. Call look with this app to read its elements in parts.]"
 
 _APP = {"type": "integer", "description": "The app's number from apps."}
 _DOUBLE = {"type": "boolean", "description": "A double-click (select a word, open an item); two single clicks are "
@@ -100,7 +104,9 @@ BRAIN_TOOLS: tuple[dict, ...] = (
     _tool("apps", "List the running apps and their windows, with the number to name each by.", {}, []),
     _tool("look", "Read one app's window: its numbered elements and a picture.",
           {"app": _APP, "window": {"type": "integer", "description": "Another window of the app, by the number a result "
-                                                                     "gives it. Later looks stay on it."}}, ["app"]),
+                                                                     "gives it. Later looks stay on it."},
+           "part": {"type": "integer", "description": "Only when a result says it is part of a window's elements: the "
+                                                      "part to read."}}, ["app"]),
     _tool("open", "Start an app that apps does not list because it is not running, by the name the system knows it "
           "by (Notepad, Calculator, File Explorer). Then call apps: the started app gets its number there.",
           {"app_name": {"type": "string", "description": "The app's name, such as Notepad."}, "title": _TITLE},
@@ -440,8 +446,40 @@ def picture_size(b64: str) -> tuple[int, int] | None:
     return None
 
 
-def slim(text: str) -> str:
-    """A result as the model reads it: a tree's hidden elements (which cannot be acted on, nor their children),
+def slim(text: str, part: object = None) -> str:
+    """A result as the model reads it (``_slimmed``), at most about RESULT_KEEP characters of it: a longer tree is given
+    in parts of whole lines, and says which part this is and how to read the next (``part`` of a look)."""
+    slimmed = _slimmed(text)
+    if len(slimmed) <= RESULT_KEEP:
+        return slimmed
+    parts = _in_parts(slimmed)
+    if not _TREE_WHOLE.search(slimmed):  # what changed, or no tree: a look reads the window, not the rest of this
+        left = len(slimmed) - len(parts[0])
+        return parts[0] + "\n" + CUT_CHANGES.format(left=left)
+    asked = part if isinstance(part, int) and not isinstance(part, bool) else 1
+    n = min(max(asked, 1), len(parts))
+    note = LAST_PART if n == len(parts) else MORE_PARTS
+    return parts[n - 1] + "\n" + note.format(part=n, parts=len(parts), next=n + 1)
+
+
+def _in_parts(text: str) -> list[str]:
+    """The text in pieces of at most RESULT_KEEP characters, cut between lines; only a longer line is cut inside."""
+    parts: list[str] = []
+    held: list[str] = []
+    size = 0
+    for line in text.split("\n"):
+        for piece in (line[i:i + RESULT_KEEP] for i in range(0, len(line) or 1, RESULT_KEEP)):
+            if held and size + len(piece) + 1 > RESULT_KEEP:
+                parts.append("\n".join(held))
+                held, size = [], 0
+            held.append(piece)
+            size += len(piece) + 1
+    return [*parts, "\n".join(held)]
+
+
+def _slimmed(text: str) -> str:
+    """The whole result without what the model has no use for: a tree's hidden elements (which cannot be acted on, nor
+    their children),
     the browser's boilerplate and the driver's advice to code-writing models left out. Element numbers are not
     changed; the agent and its rails get the result as it was."""
     out: list[str] = []
@@ -458,10 +496,7 @@ def slim(text: str) -> str:
         line = _BOILER.sub("", line).rstrip(", ")
         if line.strip():
             out.append(line)
-    slimmed = "\n".join(out)
-    if len(slimmed) > RESULT_KEEP:
-        slimmed = slimmed[:RESULT_KEEP] + f"\n[... {len(slimmed) - RESULT_KEEP} more characters not shown]"
-    return slimmed
+    return "\n".join(out)
 
 
 def fingerprint(message: dict) -> str:
@@ -1063,7 +1098,8 @@ def recap(messages: list[dict], names: dict[str, str], actions: Mapping[str, dic
             if text:
                 lines.append(f"[you said] {text[:600]}")
         elif role == "tool":
-            lines.append(f"[result] {slim(text) if i == last_result else slim(text)[:300]}")
+            part = ((actions or {}).get(m.get("tool_call_id")) or {}).get("part")
+            lines.append(f"[result] {slim(text, part) if i == last_result else slim(text)[:300]}")
         elif role == "user" and not _picture_message(m):
             text = request_of(text)
             lines.append(f"[user] {text[:6000]}")
@@ -2089,7 +2125,9 @@ class LiveBrain:
             # ledger counts it as given, and its numbers are the session's.
             await self._wire.output(call_id, GROUP_DONE)
         else:
-            await self._wire.output(call_id, self._app_number(name, app) + (slim(text) or "(no output)") + _other_windows(text))
+            part = self._args.get(call_id, {}).get("part") if name == "look" else None
+            await self._wire.output(call_id, self._app_number(name, app) + (slim(text, part) or "(no output)")
+                                    + _other_windows(text))
         self._keep_tree(app, text)
         self._kept_trees.update({app} if call_id in self._kept_ids else ())
         if not quiet:  # a quiet one's pictures (the driver's, after the action) are older than the group's last
@@ -2195,13 +2233,13 @@ class LiveBrain:
 
     def _keep_tree(self, app: int | None, text: str) -> None:
         """Keep a whole tree the model read, for a new connection (``_stored_tree``); a reset clears them
-        (``_reset_seen``)."""
+        (``_reset_seen``). It is kept uncut: a control is found by its name in every part."""
         if app is None:
             return
         if "Tree:" in text:
-            self._newest[app] = slim(text)
+            self._newest[app] = _slimmed(text)
         if _TREE_WHOLE.search(text):
-            self._trees[app] = slim(text)
+            self._trees[app] = _slimmed(text)
             self._kept_trees.discard(app)
 
     def _found(self, app: int | None, find: Callable[[str], Any]) -> Any:
@@ -2217,7 +2255,7 @@ class LiveBrain:
             return None
         if app in self._kept_trees:
             return None
-        return STORED_TREE.format(app=app) + "\n" + self._trees[app]
+        return STORED_TREE.format(app=app) + "\n" + slim(self._trees[app])
 
     @staticmethod
     def _prior_result(new: list[dict], picture: dict) -> str | None:
