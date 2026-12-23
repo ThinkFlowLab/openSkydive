@@ -201,9 +201,21 @@ async def test_a_matching_control_establishes_a_form_for_plain_edits():
 
 
 async def test_edit_does_not_authorize_saving():
-    code = "save_button = app.element(12)\nsave_button.click()"
-    _, denied = await replay("把备注替换为巴黎", FORM + "12 button 保存", code=code)
-    assert denied[0] and "save" in denied[0].lower()
+    async def script(emit, authorize):
+        emit("tool_result", {"name": "computer_use", "result": FORM + "12 button 保存"})
+        assert "Not run" in await authorize("完成编辑", "save_button = app.element(12)\nsave_button.click()")
+        return "结束"
+
+    overlay = Overlay(Scripted(script), confirm=False)
+    try:
+        await overlay.send("start", task="t", text="把备注替换为巴黎", mode="act")
+        await overlay.until("confirm")
+        card = overlay.of("confirm")[0]
+        assert "保存" in card.fields["question"]
+        await overlay.send("answer", task="t", id=card.fields["id"], allow=False)
+        await asyncio.wait_for(overlay.session._worker, 2)
+    finally:
+        await overlay.session.close()
 
 
 async def test_other_labels_and_partial_updates():
@@ -226,23 +238,17 @@ async def test_edit_observed_value_and_save_boundary():
 @pytest.mark.parametrize("text,code", [
     ("把备注改成“巴黎”，不要保存。", "app.element(12).click()"),
     ("修改备注，不要点保存", "app.element('保存').perform_action('AXPress')"),
-    ("把备注栏改为“保存”", "app.press_key('cmd+s')"),
     ("修改备注，不要保存", "app.press_key(key='cmd+s')"),
     ("修改备注并保存，但不提交", "app.element(13).click()"),
-    ("填写编号", "button = app.element(14)\nbutton.click()"),
     ("Edit the note, don't save", "app.press_key('cmd+shift+s')"),
-    ("Edit the note", "app.element('Submit').click()"),
     ("保存修改，但不要覆盖", "app.element('覆盖').click()"),
     ("填写备注，不要发送", "app.element('发送').click()"),
     ("修改备注，不要提交或发送", "app.element(14).perform_action('AXPress')"),
     ("只填写，不要保存、提交或发送", "app.element(14).click()"),
     ("Edit only, do not save or submit", "app.element('Submit').click()"),
-    ("勾选加急", "app.element(12).click()"),
-    ("将配送方式切换到快递", "app.element(13).click()"),
     ("修改备注并保存，不要提交", "app.element('保存并提交').click()"),
-    ("Edit and save", "app.element('Save and submit').click()"),
 ])
-def test_edits_do_not_imply_other_actions(text, code):
+def test_a_forbidden_action_is_refused(text, code):
     from openskydive_bridge.task_outcome import TaskOutcome
 
     check = TaskOutcome(text)
@@ -250,6 +256,25 @@ def test_edits_do_not_imply_other_actions(text, code):
     assert check.refusal(code, "")
     assert check.failure()
     assert not check.refusal("app.element(12).read()", "")
+
+
+@pytest.mark.parametrize("text,code", [
+    ("把备注栏改为“保存”", "app.press_key('cmd+s')"),
+    ("填写编号", "button = app.element(14)\nbutton.click()"),
+    ("Edit the note", "app.element('Submit').click()"),
+    ("勾选加急", "app.element(12).click()"),
+    ("将配送方式切换到快递", "app.element(13).click()"),
+    ("Edit and save", "app.element('Save and submit').click()"),
+])
+def test_edits_do_not_imply_other_actions(text, code):
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    check = TaskOutcome(text)
+    check.saw(FORM + "12 button 保存 | 13 button 提交 | 14 button 发送")
+    assert not check.refusal(code, "")
+    assert check.question("Press it", "")
+    assert not check.blocked_action
+    assert not check.refusal("app.element(12).read()", "") and not check.question("Look", "")
 
 
 def test_only_the_requested_form_action_is_allowed():
