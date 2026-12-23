@@ -35,10 +35,10 @@ class TwoCalculators(Calculator):
             return Reply(False, AMBIGUOUS)
         return await super().read(code)
 
-    async def act(self, title: str, code: str, *, risky: bool = False):
+    async def act(self, title: str, code: str, *, risky: bool = False, ready=None):
         assert code.startswith(f"computer.app({OURS})"), code
         self.titles.append(title)
-        return await super().act(title, code, risky=risky)
+        return await super().act(title, code, risky=risky, ready=ready)
 
 
 @pytest.mark.parametrize("app", [OURS, str(OURS)])

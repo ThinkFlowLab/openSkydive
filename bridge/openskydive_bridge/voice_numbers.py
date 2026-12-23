@@ -1,12 +1,25 @@
 """Cross-check numbers before a spoken request or change reaches the desktop agent."""
 
+import itertools
 import re
 import unicodedata
+from typing import NamedTuple
 
 _FIELD = re.compile(r"(?P<account>账号|帐号|账户|帐户|卡号|account|card)|"
                     r"(?P<amount>金额|转账|付款|支付|amount|transfer|pay|[$¥€£])")
-_NUMBER = re.compile(r"[负-]?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9零〇一幺二两三四五六七八九十百千万]+)"
-                     r"(?:[.点][0-9零〇一幺二两三四五六七八九]+)?")
+_ONES = "0-9零〇一幺二两三四五六七八九"
+_ANY_DIGIT = _ONES + "十百千万"
+# A hyphen right after a number joins the two or subtracts ("99-42", "3-5", "2026-12-23", "138-0013"): it is no sign.
+# After anything else, a space too, it is one ("改成-500", "5 -3", "5+-3").
+_NUMBER = re.compile(rf"(?:负|(?<![{_ANY_DIGIT}])-)?(?:[0-9]{{1,3}}(?:,[0-9]{{3}})+|[{_ANY_DIGIT}]+)"
+                     rf"(?:[.点][{_ONES}]+)?")
+# "零下五度" is -5. In "归零下一步" the 一 stands alone with no degrees after it: no temperature.
+_BELOW_ZERO = re.compile(rf"零下(?=(?!一)[{_ANY_DIGIT}]|一[{_ANY_DIGIT}.点度°摄华])")
+# All that a hyphen between two numbers may stand for in the other hearing, after a unit or not: a minus, a "to", the
+# parts of a date, a dash or a pause. Any other words between them ("加", "块再加", "改成") are a difference.
+_AS_HYPHEN = re.compile(r" ?(?:元|块钱?|美元|欧元|人民币|度|dollars?|degrees?)? ?"
+                        r"(?:再?减[去掉]?|到|至|年|月|杠|[-−–~]|minus|to|through|dash)? ?")
+_ONE_MINUS = str.maketrans("負−", "负-")
 _LARGE_EN = re.compile(r"\b(?:hundred|thousand|million|billion)\b")  # a recognizer may write a number out
 _DIGITS = str.maketrans("零〇一幺二两三四五六七八九点负", "0011223456789.-")
 
@@ -28,12 +41,22 @@ def _plain(text: str) -> str:
     return unicodedata.normalize("NFKC", text).casefold()
 
 
-def _values(text: str) -> list[tuple[str, str]]:
+class _Value(NamedTuple):
+    kind: str  # "account", "amount" or ""
+    digits: str  # with a "-" when it has a sign
+    hyphen: bool = False  # a hyphen joins it to the number before it
+    as_hyphen: bool = False  # what stands between it and the number before it may be written as a hyphen
+    said_negative: bool = False  # its sign is a word: 负 or 零下
+
+
+def _values(text: str) -> list[_Value]:
+    text = _BELOW_ZERO.sub("负", text)
     values = []
     start = 0
     for match in _numbers(text):
         labels = list(_FIELD.finditer(text, start, match.start()))
         kind = labels[-1].lastgroup if labels else ""
+        between = text[start:match.start()] if values else ""
         start = match.end()
         if text.startswith(("元", "块", "美元", "欧元", "人民币"), start):
             kind = "amount"
@@ -45,12 +68,39 @@ def _values(text: str) -> list[tuple[str, str]]:
             whole = raw.lstrip("-").partition(".")[0]
             if len(whole) <= 16 and not whole.isdigit():  # keep unit parsing bounded
                 raw = raw.replace(whole, str(_whole(whole)), 1)
-        values.append((kind, raw))
+        as_hyphen = bool(values) and _AS_HYPHEN.fullmatch(" ".join(between.split())) is not None
+        values.append(_Value(kind, raw, between == "-", as_hyphen, match[0].startswith("负")))
     return values
 
 
-def _matters(values: list[tuple[str, str]]) -> bool:
-    return any(kind or len(value) >= 3 for kind, value in values)
+def _matters(values: list[_Value]) -> bool:
+    # The hyphen counts as a character, so "99-42" is compared: only how it is read there differs from a sign.
+    return any(value.kind or len(value.digits) + value.hyphen >= 3 for value in values)
+
+
+def _clash(a: _Value, b: _Value) -> str:
+    """How two hearings of one number differ, or "". A hyphen between numbers agrees with a sign and with what it may
+    stand for (``_AS_HYPHEN``), never with other words."""
+    if a.digits != b.digits:
+        if (a.hyphen and b.digits == f"-{a.digits}") or (b.hyphen and a.digits == f"-{b.digits}"):
+            return ""
+        return "sign" if a.digits.lstrip("-") == b.digits.lstrip("-") else "digits"
+    return "operation" if (a.hyphen and not b.as_hyphen) or (b.hyphen and not a.as_hyphen) else ""
+
+
+class Conflict(NamedTuple):
+    """Where two hearings differ, for the run log: a code, a place and counts, never a number that was said."""
+
+    why: str  # "count", "digits", "sign", "operation" or "kind"
+    at: int  # which number, from 0; for "count", where the shorter hearing ends
+    counts: tuple[int, int]  # how many numbers each hearing has
+
+
+def _first_conflict(a: list[_Value], b: list[_Value]) -> Conflict | None:
+    counts = len(a), len(b)
+    if len(a) != len(b):
+        return Conflict("count", min(counts), counts)
+    return next((Conflict(why, at, counts) for at, pair in enumerate(zip(a, b)) if (why := _clash(*pair))), None)
 
 
 def needs_checking(text: str) -> bool:
@@ -59,9 +109,15 @@ def needs_checking(text: str) -> bool:
     return _matters(_values(text)) or _LARGE_EN.search(text) is not None
 
 
+def _shown(text: str) -> list[str]:
+    """The numbers to tell the person, each with the minus or hyphen right before it."""
+    text = _BELOW_ZERO.sub("负", _plain(text))
+    return ["-" * (match[0][0] != "-" and text[:match.start()].endswith("-")) + match[0] for match in _numbers(text)]
+
+
 def read_back(text: str) -> str:
     """The question that says the numbers heard in ``text``, in its language; the whole text when none is in figures."""
-    numbers = [match[0] for match in _numbers(_plain(text))]
+    numbers = _shown(text)
     if re.search(r"[\u3400-\u9fff]", text):
         return f"我听到的是{'、'.join(numbers)}，对吗？"
     return f"I heard {', '.join(numbers) or f'“{text.strip()}”'}. Is that right?"
@@ -69,26 +125,36 @@ def read_back(text: str) -> str:
 
 def heard_once(text: str) -> str:
     """The numbers heard in ``text``, to show; the whole text when none is in figures."""
-    numbers = [match[0] for match in _numbers(_plain(text))]
+    numbers = _shown(text)
     if re.search(r"[\u3400-\u9fff]", text):
         return f"听到的是{'、'.join(numbers) or text.strip()}"
     return f"Heard: {', '.join(numbers) or text.strip()}"
 
 
-def numbers_conflict(*texts: str) -> bool:
+def find_conflict(*texts: str) -> Conflict | None:
     """Compare corresponding values in order. Skip missing sources and generic summaries."""
     readings = []
     for text in texts:
-        text = _plain(text)
+        text = _plain(text).translate(_ONE_MINUS)
         values = _values(text)
         if values or _FIELD.search(text):
             readings.append(values)
-    # Also catch an unlabelled correction like "改成2000". Leave short ordinary counts alone.
-    if not any(_matters(values) for values in readings):
-        return False
-    if len({tuple(value for _, value in values) for values in readings}) > 1:
-        return True
-    return any(len({kind for kind, _ in column if kind}) > 1 for column in zip(*readings))
+    # Also catch an unlabelled correction like "改成2000", and a sign said in words. Leave short ordinary counts alone.
+    if not any(_matters(values) or any(value.said_negative for value in values) for values in readings):
+        return None
+    pairs = list(itertools.combinations(readings, 2))
+    for a, b in pairs:
+        if (found := _first_conflict(a, b)) is not None:
+            return found
+    for a, b in pairs:
+        for at, (one, other) in enumerate(zip(a, b)):
+            if one.kind and other.kind and one.kind != other.kind:
+                return Conflict("kind", at, (len(a), len(b)))
+    return None
+
+
+def numbers_conflict(*texts: str) -> bool:
+    return find_conflict(*texts) is not None
 
 
 _SMALL = {word: n for n, word in enumerate(
@@ -197,10 +263,22 @@ def to_compare(text: str) -> str:
     return re.sub(r"(?<=[0-9])\s*乘以?\s*(?=[0-9])", _SIGNS["×"], text)
 
 
+def find_quote_conflict(quote: str, transcript: str) -> Conflict | None:
+    """Where a quote has a number that the transcript does not have there: "12.50" quoted from "1250"."""
+    # The 一 in 算一下 is no number, whatever follows it: a comma after it is written in one text and not in the other.
+    said, whole = (_values(_plain(to_compare(_BELOW_ZERO.sub("负", _plain(text)).replace("算一下", "算"))))
+                   for text in (quote, transcript))
+    if len(said) > len(whole):
+        return Conflict("count", len(whole), (len(said), len(whole)))
+    # A quote may begin at any number, so report the place where most of it agrees.
+    found = [_first_conflict(said, whole[i:i + len(said)]) for i in range(len(whole) - len(said) + 1)]
+    if None in found:
+        return None
+    return max(found, key=lambda conflict: conflict.at)._replace(counts=(len(said), len(whole)))
+
+
 def quote_differs(quote: str, transcript: str) -> bool:
-    """Whether a quote has a number that the transcript does not have there: "12.50" quoted from "1250"."""
-    said, whole = ([value for _, value in _values(_plain(to_compare(text)))] for text in (quote, transcript))
-    return not any(whole[i:i + len(said)] == said for i in range(len(whole) + 1))
+    return find_quote_conflict(quote, transcript) is not None
 
 
 # ---- the yes to a number read back ----

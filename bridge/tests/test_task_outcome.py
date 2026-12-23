@@ -673,3 +673,84 @@ async def test_other_platforms_do_not_use_mac_tree_rules(monkeypatch, platform):
     monkeypatch.setattr(sys, "platform", platform)
     assert "AXPress" not in mode_preamble("act")
     assert (await replay(ADD, 'App: "Calculator"\nTree: full\n1 entry Value: 85'))[0] == "done"
+
+
+@pytest.mark.parametrize("window", ["加法计算器", "加法窗口"])
+def test_verify_the_whole_sum_in_the_explicitly_shared_app(window):
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    task = TaskOutcome(f"在 Math 内操作，在{window}点击按钮计算 12+3+4，按等号", "Math")
+    assert task.failure() and task.needs_readback()
+    for display in ("12", "12+3=15", "12+3+4=18", "13+3+3=19"):
+        task.saw(FORM.replace("Form", "Math") + "1 text " + display, final=True)
+        assert task.failure()
+    task.saw(FORM + "1 text 12+3+4=19", final=True)
+    assert task.failure()
+    task.saw(FORM.replace("Form", "Math") + "1 text 12+3+4=19", final=True)
+    assert not task.failure()
+    task.saw("", final=True)
+    assert task.failure()
+
+
+def test_short_fill_instructions_need_both_fields_even_after_save():
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    task = TaskOutcome("文件名填 note.txt，正文填 hello world，点击保存")
+    tree = FORM + "2 text field (text-input) 文件名, Value: note.txt\n4 text field 正文, Value: "
+    task.saw(tree + "hello", final=True)
+    assert task.failure()
+    task.saw(tree + "hello world", final=True)
+    assert not task.failure()
+
+
+def test_shared_keypad_hint_includes_every_operand_but_not_for_read_only_tasks():
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    request = "在 Math 内操作，点击按钮计算 12+3+4，按等号"
+    hint = TaskOutcome(request, "Math").calculation_hint()
+    assert "1 → 2 → + → 3 → + → 4 → =" in hint
+    assert "text 12+" in hint and "Value:" in hint
+    other = TaskOutcome(request.replace("12+", "987+"), "Math").calculation_hint()
+    assert "text 987+" in other and "text 12+" not in other
+    assert not TaskOutcome("只读，" + request, "Math").calculation_hint()
+    assert not TaskOutcome(request, "Other").calculation_hint()
+
+
+async def test_named_fields_in_the_shared_app_get_a_batch_hint():
+    from openskydive_bridge.scope import OneApp
+
+    async def script(emit, authorize):
+        return "Done"
+
+    agent = Scripted(script)
+    overlay = Overlay(agent, scope=OneApp("Form"))
+    await overlay.send("start", task="t", text="文件名填 note.txt，正文填 hello world，点击保存", mode="act")
+    await overlay.session._worker
+    await overlay.session.close()
+    assert "each text field" in agent.conversations[0][0]
+    assert 'app argument: "Form"' in agent.conversations[0][0]
+
+
+def test_shared_keypad_rejects_a_wrong_next_digit_only_on_fresh_evidence():
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    task = TaskOutcome("在 Math 内操作，用计算器计算 12+3+4，按等号", "Math")
+    tree = FORM.replace("Form", "Math") + "1 text 12+3+\n8 button 1 | 9 button 4"
+    task.saw(tree)
+    assert "element 9" in task.refusal("computer.app('Math').element(8).click()", "")
+    assert not task.refusal("computer.app('Math').element(9).click()", "")
+    assert not task.refusal("computer.app('Math').element(8).click()", "")
+
+
+def test_direct_typing_cannot_fall_back_to_the_caption_after_a_plan_refusal():
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    task = TaskOutcome("城市填 Paris，点击保存", "Form")
+    task.saw(FORM + '1 城市 | 2 text field (text-input) 城市, Value: ""')
+    wrong = 'computer.app("Form").element(1).type_text("Paris")'
+    assert "element 2" in task.refusal(wrong, "")
+    correct = wrong.replace("(1)", "(2)")
+    assert not task.refusal(correct, "")
+    assert not task.refusal('computer.app("Form").element(1).read()\n' + correct, "")
+    task.saw(FORM + '1 text field (text-input) 城市, Value: ""')
+    assert not task.refusal(wrong, "")
