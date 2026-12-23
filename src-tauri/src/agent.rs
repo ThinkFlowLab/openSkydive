@@ -158,7 +158,7 @@ impl Agent {
             }
             self.closed.store(true, Ordering::SeqCst);
         }
-        self.restart();
+        self.replace(false);
         true
     }
 
@@ -515,7 +515,10 @@ mod tests {
         agent.send(r#"{"dir":"command","type":"set_mode","mode":"act"}"#);
         let first = rx.recv_timeout(WAIT).unwrap();
         rx.recv_timeout(WAIT).unwrap();
+        agent.duplex.request();
         assert!(agent.close());
+        let lost = rx.recv_timeout(WAIT).unwrap();
+        assert!(lost.contains("Voice stopped with the agent"), "a click on the microphone still waits: {lost}");
         assert!(agent.refuses_tasks());
         assert!(agent.running.lock().unwrap().is_none());
         agent.send(r#"{"dir":"command","type":"set_mode","mode":"act"}"#);

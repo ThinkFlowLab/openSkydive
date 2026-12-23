@@ -69,8 +69,11 @@ jobs:
       - name: The app is not the update test's
         shell: bash
         run: |
-          program="$(ls src-tauri/target/release/openskydive src-tauri/target/release/openskydive.exe 2>/dev/null)"
-          if grep -aq OPENSKYDIVE_TEST_UPDATE "$program"; then echo "built with the feature update-test" >&2; exit 1; fi
+          program=src-tauri/target/release/openskydive
+          [ "$RUNNER_OS" != Windows ] || program="$program.exe"
+          # grep ends with 1 when it finds nothing, and with 2 when it cannot read the program, which stops this step.
+          found="$(grep -ac OPENSKYDIVE_TEST_UPDATE "$program" || [ $? = 1 ])"
+          [ "$found" = 0 ] || { echo "built with the feature update-test" >&2; exit 1; }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.name }}

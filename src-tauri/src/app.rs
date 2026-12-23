@@ -878,20 +878,16 @@ fn install_test_update(app: &AppHandle) {
     }
 }
 
-/// How often it is looked, 100 ms apart, whether the closed agent's programs have ended.
-const AGENT_ENDS_WITHIN: u32 = 50;
+/// How long the closed agent's programs may take to end.
+const AGENT_ENDS_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Installs the update `manifest` names, on a thread of its own.
 fn install_from(app: &AppHandle, manifest: String, version: String) -> Result<(), String> {
     let manifest = manifest.parse().map_err(|error| format!("{manifest:?} is not an address: {error}"))?;
     let exe = std::env::current_exe().map_err(|error| error.to_string())?;
-    // Known before the download, unlike an agent on a Mac, which runs as the bundled Python.
-    if crate::programs::runs_from(&exe)? {
-        return Err(install::OTHERS_OPEN.into());
-    }
     let core = app.state::<Core>();
     let folder = install::app_folder(&exe);
-    let host = InstallHost { app: app.clone(), manifest, version, folder };
+    let host = InstallHost { app: app.clone(), manifest, version, exe, folder };
     if core.installer.begin() {
         std::thread::spawn(move || {
             let core = host.app.state::<Core>();
@@ -909,6 +905,7 @@ struct InstallHost {
     app: AppHandle,
     manifest: tauri::Url,
     version: String,
+    exe: PathBuf,
     folder: PathBuf,
 }
 
@@ -928,6 +925,10 @@ impl install::Host for InstallHost {
         let progress = move |percent| host.show(Install::Downloading { percent });
         let installer = &self.app.state::<Core>().inner().installer;
         install::download(&self.app, self.manifest.clone(), install::UPDATE_KEY, &self.version, installer, progress)
+    }
+
+    fn copy_open(&self) -> Result<bool, String> {
+        crate::programs::runs_from(&self.exe)
     }
 
     fn commit(&self) -> bool {

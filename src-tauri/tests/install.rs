@@ -196,18 +196,19 @@ fn an_update_replaces_the_whole_bundle_or_install_folder() {
 }
 
 #[test]
-fn the_agents_programs_get_a_few_looks_to_end() {
-    let looked = RefCell::new(0);
-    let ends_after = |last: u32| {
-        *looked.borrow_mut() = 0;
-        stays(3, || {
-            *looked.borrow_mut() += 1;
-            Ok(*looked.borrow() < last)
+fn the_agents_programs_get_a_moment_to_end() {
+    let looks = RefCell::new(0);
+    let ends_at = |last: u32| {
+        *looks.borrow_mut() = 0;
+        stays(Duration::from_millis(250), || {
+            *looks.borrow_mut() += 1;
+            Ok(*looks.borrow() < last)
         })
     };
-    assert_eq!((ends_after(2), *looked.borrow()), (Ok(false), 2));
-    assert_eq!((ends_after(9), *looked.borrow()), (Ok(true), 3));
-    assert_eq!(stays(3, || Err("no list".into())), Err("no list".into()));
+    assert_eq!((ends_at(2), *looks.borrow()), (Ok(false), 2));
+    assert_eq!(ends_at(u32::MAX), Ok(true));
+    assert!((2..=4).contains(&*looks.borrow()), "{looks:?}");
+    assert_eq!(stays(Duration::ZERO, || Err("no list".into())), Err("no list".into()));
 }
 
 #[test]

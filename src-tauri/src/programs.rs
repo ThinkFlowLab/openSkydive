@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::login_env::output_within;
 
@@ -20,15 +20,16 @@ pub fn runs_from(place: &Path) -> Result<bool, String> {
     another_in(&list, std::process::id(), &places)
 }
 
-/// Whether `busy` is still true after `looks` looks, 100 ms apart. It returns as soon as it is not.
-pub fn stays(looks: u32, mut busy: impl FnMut() -> Result<bool, String>) -> Result<bool, String> {
-    for _ in 0..looks {
-        if !busy()? {
-            return Ok(false);
+/// Whether `busy` is still true after `limit`. It returns as soon as it is not.
+pub fn stays(limit: Duration, mut busy: impl FnMut() -> Result<bool, String>) -> Result<bool, String> {
+    let started = Instant::now();
+    while busy()? {
+        if limit.checked_sub(started.elapsed()).is_none() {
+            return Ok(true);
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    Ok(true)
+    Ok(false)
 }
 
 #[cfg(windows)]
