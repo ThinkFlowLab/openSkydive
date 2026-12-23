@@ -61,6 +61,7 @@ mod tests {
         let spot = Spot {
             centre_x: 420.5,
             top: 64.0,
+            scale: Some(1.5),
         };
         file.save(Some(spot)).unwrap();
         assert_eq!(file.load().unwrap(), Some(spot));
@@ -72,6 +73,7 @@ mod tests {
         file.save(Some(Spot {
             centre_x: 1.0,
             top: 2.0,
+            scale: None,
         }))
         .unwrap();
         file.save(None).unwrap();
@@ -100,8 +102,17 @@ mod tests {
         file.save(Some(Spot {
             centre_x: 3.0,
             top: 4.0,
+            scale: Some(1.25),
         }))
         .unwrap();
-        assert_eq!(fs::read_to_string(&file.path).unwrap(), r#"{"centreX":3.0,"top":4.0}"#);
+        assert_eq!(fs::read_to_string(&file.path).unwrap(), r#"{"centreX":3.0,"top":4.0,"scale":1.25}"#);
+    }
+
+    #[test]
+    fn a_file_from_before_the_scale_was_saved_still_loads() {
+        let (_dir, file) = file();
+        fs::create_dir_all(file.path.parent().unwrap()).unwrap();
+        fs::write(&file.path, r#"{"centreX":3.0,"top":4.0}"#).unwrap();
+        assert_eq!(file.load().unwrap(), Some(Spot { centre_x: 3.0, top: 4.0, scale: None }));
     }
 }

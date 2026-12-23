@@ -31,10 +31,9 @@ from collections import deque
 from dataclasses import dataclass, field
 from enum import Enum
 from itertools import takewhile
-from itertools import takewhile
 from typing import TYPE_CHECKING, Any, Callable, Mapping
 
-from .live_port import REPLACED, LiveEvent, OnEvent, SetupRefused
+from .live_port import REPLACED, HeldCalls, LiveEvent, OnEvent, SetupRefused
 from .live_qwen import (AUDIO_SENT_BYTES_PER_S, NOT_SENT_LOW_BYTES, PROGRESS_NOTE, QUESTION_NOTE, WAITS_FOR_WORDS,
                         WRITE_LIMIT, TaskRules)
 
@@ -177,7 +176,7 @@ def _decisive(call: LiveEvent) -> bool:
 
 
 @dataclass
-class Sentence:
+class Sentence(HeldCalls):
     """One sentence sent to the model, until its reply ends (``turnComplete``)."""
 
     words: list[str] = field(default_factory=list)  # its transcript, in the pieces Gemini sent
@@ -185,7 +184,6 @@ class Sentence:
     told: int = 0  # pieces already passed on as ``heard``
     interrupted: bool = False  # spoken over: no audio, words or calls but a hold
     audio_started: bool = False
-    held: LiveEvent | None = None  # its one call, waiting for the transcript
     ended: bool = False  # the reply ended while the call waited for the transcript
     words_at: float = 0.0  # when the last piece of its transcript came (time.monotonic)
     gave_up: bool = False  # its words did not come in time: late ones are dropped
@@ -344,8 +342,8 @@ class GeminiLive(TaskRules):
 
     async def _skip_replaced(self, turn: Sentence | None, content: Mapping[str, Any]) -> Sentence | None:
         """The sentence a reply is to. One that a newer sentence replaced before its reply began gets no reply and no end
-        (live, 3 of 3, 2026-12-22). The server cuts at the newer one's start and says that it hears speech in it only
-        after that: from then on a reply is not the older sentence's."""
+        (live, 3 of 3, 2026-12-22). Assumed, not measured: the server cuts at the newer one's start before it says that it
+        hears speech in it. An older reply that comes later than that is taken for the newer one's: both are asked for."""
         owed = list(self.pending)
         voiced = max((at for at, sentence in enumerate(owed) if sentence.voiced), default=0)
         if content.get("interrupted"):
@@ -414,17 +412,15 @@ class GeminiLive(TaskRules):
         # A call for a sentence the user has spoken over goes on too: LiveVoice decides what of it still counts (a
         # request said just before the next sentence is not lost; a resume is), as it does for Qwen.
         if turn.held is not None:
-            await self.tool_result(call.call_id, call.name, "ignored: one call per sentence")
+            turn.later.append(call)
         elif call.name in WAITS_FOR_WORDS and (not turn.heard or _decisive(call)) and not turn.continuation:
             turn.held = call  # the call can beat the transcript: it waits for the words that decide it
         else:
             await self._emit(call)
 
     async def _release(self, turn: Sentence) -> None:
-        call, turn.held = turn.held, None
-        if call is None:
-            return
-        await self._emit(call)  # spoken over or not: LiveVoice decides (``live_voice._call``)
+        for call in turn.take():
+            await self._emit(call)  # spoken over or not: LiveVoice decides (``live_voice._call``)
 
     @staticmethod
     def _unsettled(turn: Sentence) -> float:
