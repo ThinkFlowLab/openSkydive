@@ -4,6 +4,7 @@ import { createWelcomeView, STALE_MS, type Permissions, type WelcomeApi } from "
 import { DEMO_MODEL, type ModelRef } from "../src/core/modelRef";
 import { PROVIDER_LIST } from "../src/core/providers";
 import type { KeyStatus } from "../src/settings/api";
+import type { VoiceSource } from "../src/ui/voiceChecklist";
 import { FakeVoiceSetup } from "./fakeVoiceSetup";
 import type { ModelChange, ModelChoice } from "../src/settings/modelPicker";
 
@@ -15,7 +16,7 @@ class FakeApi implements WelcomeApi {
   dictation = true;
   streaming: WelcomeApi["streaming"] = null;
   picked = true;
-  voicePicked = async (): Promise<boolean> => this.picked;
+  voicePicked = async (): Promise<VoiceSource | null> => (this.picked && this.voice !== null ? this.voice.source : null);
   /** The variables set in the environment, as the app knows them, and as they are set now. */
   inEnvironment = new Set<string>();
   setNow: string[] = [];
@@ -735,6 +736,11 @@ describe("the voice step", () => {
     unpicked();
     voice.source = "gemini";
     await start();
+    await click("Not now");
+    expect([voice.source, api.picked]).toEqual(["gemini", false]);
+    await start();
+    await pick("dictation");
+    await pick("cloud");
     await click("Not now");
     expect([voice.source, api.picked]).toEqual(["gemini", false]);
     api.picked = true;

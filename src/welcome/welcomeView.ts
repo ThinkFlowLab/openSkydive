@@ -8,7 +8,7 @@ import { keysLabel, type Platform } from "../core/shortcuts";
 import { createModelPicker, isReady, whileLocked, type ModelChoice, type ModelPickerApi } from "../settings/modelPicker";
 import { el, setShown, setText } from "../ui/dom";
 import { ProviderList } from "./providerList";
-import { CLOUD_SOURCES, VoiceChecklist, type CloudSource, type VoiceSetupApi, type VoiceSource } from "../ui/voiceChecklist";
+import { CLOUD_SOURCES, reasonOf, VoiceChecklist, type CloudSource, type VoiceSetupApi, type VoiceSource } from "../ui/voiceChecklist";
 
 export interface Permissions {
   accessibility: boolean;
@@ -39,8 +39,8 @@ export interface WelcomeApi extends ModelPickerApi {
   voice: VoiceSetupApi | null;
   /** Offers Streaming on the voice page, or null where setup leaves it to Settings. */
   streaming: StreamingApi | null;
-  /** Whether the person ever picked a voice; without a pick their keys decide it. */
-  voicePicked(): Promise<boolean>;
+  /** The voice the person picked, or null: their keys decide it then. */
+  voicePicked(): Promise<VoiceSource | null>;
   /** Looks again for keys in the person's environment variables. */
   recheckKeys(): Promise<void>;
   /** Whether speech can be typed for the person without cloud voice. */
@@ -315,10 +315,26 @@ function keptOnSave(api: VoiceSetupApi): VoiceSetupApi {
   };
 }
 
+/** Leaves the page and keeps nothing, except Dictation where the person `selected` it. */
+function notNow(selected: () => boolean, keepDictation: () => Promise<void>, error: HTMLElement, next: () => void): HTMLButtonElement {
+  const skip = button("Not now", "", () => void leave());
+  async function leave(): Promise<void> {
+    skip.disabled = true;
+    try {
+      if (selected()) await keepDictation();
+      next();
+    } catch (failure) {
+      skip.disabled = false;
+      setText(error, reasonOf(failure));
+    }
+  }
+  return skip;
+}
+
 /** How the person talks. Picking cloud voice keeps the choice and turns no microphone on here. */
 function voicePage(
   api: VoiceSetupApi,
-  everPicked: () => Promise<boolean>,
+  everPicked: () => Promise<VoiceSource | null>,
   streaming: StreamingApi | null,
   free: [title: string, about: string],
   next: () => void,
@@ -356,19 +372,10 @@ function voicePage(
       error.textContent = failure instanceof Error ? failure.message : String(failure);
     }
   }
-  const skip = button("Not now", "", () => void leave());
-  /** Changes nothing, except that Dictation selected here wins over a voice that only a key had decided. */
-  async function leave(): Promise<void> {
-    if (!touched || !dictation.box.checked) return next();
-    skip.disabled = true;
-    try {
-      if (!(await everPicked()) && (await api.chosen()) !== "dictation") await api.choose("dictation");
-      next();
-    } catch (failure) {
-      skip.disabled = false;
-      error.textContent = failure instanceof Error ? failure.message : String(failure);
-    }
-  }
+  /** Dictation selected here wins over a voice that only a key had decided. */
+  const keepDictation = async (): Promise<void> => {
+    if ((await everPicked()) === null && (await api.chosen()) !== "dictation") await api.choose("dictation");
+  };
   let touched = false;
   for (const node of [dictation.box, cloud.box, stream.box, list]) {
     node.addEventListener("change", () => {
@@ -390,7 +397,7 @@ function voicePage(
       ? "You can change this later under Voice in the bar."
       : "Change it later under Voice in the bar, or Streaming in Settings → Models."]),
     dictation.node, cloud.node, ...(streaming === null ? [] : [stream.node]), details, error,
-    actions(save, skip, ...back),
+    actions(save, notNow(() => touched && dictation.box.checked, keepDictation, error, next), ...back),
   ];
 }
 
