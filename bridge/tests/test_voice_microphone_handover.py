@@ -100,6 +100,15 @@ async def test_with_no_quiet_heard_before_it_the_bridge_waits_for_more_than_a_pa
     await app.session.close()
 
 
+async def test_turned_on_with_no_word_of_it_a_moment_of_quiet_is_enough():
+    app = App(spotter=FakeSpotter(WHOLE), detector_factory=SpeechDetector)
+    app.live.turn_on()
+    await hears(app, *[QUIET] * 25, *SENTENCE)
+    await answered(app, WHOLE)
+    assert requests(app) == [WHOLE]
+    await app.session.close()
+
+
 @pytest.mark.parametrize("gap, unheard", [(HANDOVER_GAP_S, False), (HANDOVER_GAP_S + 0.125, True)])
 async def test_a_long_gap_between_the_microphones_counts_as_no_quiet_heard(gap, unheard):
     app = await opened(WHOLE)

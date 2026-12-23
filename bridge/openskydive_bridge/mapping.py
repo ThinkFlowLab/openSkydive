@@ -14,14 +14,14 @@ GUIDE_RADIUS = 36  # the circle drawn around a spot to click, in screen points
 GUIDE_FIELDS = ("n", "total", "title", "shape", "x", "y", "w", "h", "label")
 
 
-def fit_title(title: Any) -> str:
+def fit_title(title: Any, most: int = MAX_TITLE) -> str:
     """A title short enough for the pill; a missing one becomes a plain word."""
     text = " ".join(title.split()) if isinstance(title, str) else ""
     if not text:
         return PLAIN_TITLE
-    if len(text) <= MAX_TITLE:
+    if len(text) <= most:
         return text
-    return text[: MAX_TITLE - 1].rstrip() + "…"
+    return text[: most - 1].rstrip() + "…"
 
 
 class EventMapper:
@@ -48,10 +48,11 @@ class EventMapper:
         """A step that is shown as planned and not carried out."""
         return self._step(title, dry=True)
 
-    def guide_step(self, title: Any, at: tuple[float, float] | None = None) -> Event:
-        """A step the user is shown how to do themselves, circled at `at` on screen when that is known."""
+    def guide_step(self, title: Any, at: tuple[float, float] | None = None, note: str = "") -> Event:
+        """A step the user is shown how to do themselves, circled at `at` on screen when that is known. `note` ends the
+        title and is never cut."""
         self._guided += 1
-        shown = fit_title(title)
+        shown = fit_title(title, MAX_TITLE - len(note)) + note
         if at is None:
             place = {"shape": NO_SHAPE, "x": 0, "y": 0, "w": 0, "h": 0}
         else:

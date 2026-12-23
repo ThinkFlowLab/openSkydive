@@ -32,6 +32,7 @@ from .scope import OneApp, Scope
 from .hands_off import HandsOff
 from .task_outcome import TaskOutcome
 from .textedit_save import TextEditSave
+from .pointer import Box
 from .run import CALL_ENDED, Run
 
 FRONT_WITHIN_S = 0.3  # the most that a task waits for the name of the app in front
@@ -133,11 +134,13 @@ class Session:
         hands_off: HandsOff | None = None,
         watch_every: float = WATCH_EVERY,
         screen: tuple[float, float] | None = None,
+        desktop_bounds: Callable[[], Box | None] = lambda: None,
         driving: Driving | None = None,
         *,
         scope: Scope,
         foreground: Foreground | None = None,
         front_title: Callable[[], str | None] | None = None,
+        bar_in_front: Callable[[], bool] | None = None,
         show: Shower | None = None,
         hands_timeout: float = HANDS_TIMEOUT,
         on_app_gone: Callable[[], None] = lambda: None,
@@ -161,9 +164,11 @@ class Session:
         self._hands_off = hands_off
         self._watch_every = watch_every
         self._screen = screen
+        self._desktop_bounds = desktop_bounds
         self._driving = driving
         self._foreground = foreground
         self._front_title = front_title  # the front window's title, where ``foreground`` cannot name its app (Windows)
+        self._bar_in_front = bar_in_front  # whether keys would go into the bar, where ``foreground`` is None
         self._show = show  # brings the app a task acts on forward in Act mode; None in the demo
         self._driver: Driver | None = None
         self._mode = DEFAULT_MODE
@@ -340,14 +345,27 @@ class Session:
             goes_on = getattr(self._agent, "goes_on", None)
             if goes_on is None or self._confirmations.waiting or not goes_on():
                 self._confirmations.withdraw()
-            self._authorize.outcome = self._outcome(command.text)
-            self._authorize.save = TextEditSave.requested(self._mode, command.text)
+            self._change_checks(command.text, whole)
             if whole:
                 self._run.asked_for = self._asked_for = command.text
             self._run.say("steer", state="taken")
             return True
         self._run.say("steer", state="not_taken")
         return False
+
+    def _change_checks(self, words: str, whole: bool) -> None:
+        """Check the result against the request and every change to it. ``whole``: the words are the request in full."""
+        authorize = self._authorize
+        if whole:
+            authorize.outcome, authorize.save = self._outcome(words), TextEditSave.requested(self._mode, words)
+        else:
+            authorize.changes.append(words)
+        for change in authorize.changes if whole else [words]:
+            if authorize.outcome is None:  # not on macOS, or not in Act mode: nothing is checked
+                return
+            authorize.outcome = authorize.outcome.after(change)
+            authorize.save = (TextEditSave.requested(self._mode, change) if authorize.save is None else
+                              authorize.save.after(change, saving_forbidden="save" in authorize.outcome.forbidden))
 
     async def _follow_up(self, command: Command) -> None:
         # The task is still running. An agent that takes instructions mid-run carries on with this one at
@@ -409,7 +427,8 @@ class Session:
         return self._driver
 
     async def _stop(self, command: Command) -> None:
-        await self._halt()
+        reason = command.fields.get("reason")
+        await self._end_run(Run.stopped if reason is None else lambda run: run.incomplete(reason))
         # With no task going too: what an earlier task's code left running in the driver's worker ends.
         clear = getattr(self._agent, "clear", None)
         if callable(clear):
@@ -746,7 +765,8 @@ class Session:
             self._emit(Event("failed", {"task": task, "reason": BRAIN_PRIVATE, "detail": "nothing changed"}))
             return
         self._driver = agent if isinstance(agent, Driver) else None
-        run = Run(task, self._emit, self._keys_timeout, screen=self._screen, hands_timeout=self._hands_timeout)
+        run = Run(task, self._emit, self._keys_timeout, screen=self._screen, hands_timeout=self._hands_timeout,
+                  desktop=self._desktop_bounds)
         self._task_hands_off = self._hands_off
         self._arbiter.begin(run.say, on_resume=self._resumed, steer=getattr(agent, "steer", None),
                             on_change=getattr(agent, "hold_changed", lambda event, by: None))
@@ -762,6 +782,7 @@ class Session:
             hands_only_taking_over=self._background,
             app_input_takes_over=APP_INPUT_TAKES_OVER,
             foreground=self._foreground,
+            bar_in_front=self._bar_in_front,
             pictures=pictures,
             # Guiding or a dry run acts on no app; Background mode acts on it where it is.
             show=self._show if self._mode == "act" and not self._background else None,
