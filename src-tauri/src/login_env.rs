@@ -3,15 +3,21 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
-use std::process::{Command, Stdio};
+#[cfg(unix)]
+use std::os::fd::AsRawFd;
+use std::process::{ChildStdout, Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 pub const MARKER: &str = "__OPENSKYDIVE_VALUE__";
 
+/// Comes after the value, so that a part of a key is never taken for the whole.
+const END: &str = "__OPENSKYDIVE_END__";
+
 /// The value a shell printed after the marker, ignoring anything its profile printed before.
 pub fn value_after_marker(output: &str) -> Option<String> {
     let (_, value) = output.rsplit_once(MARKER)?;
+    let value = value.split_once(END).map_or(value, |(value, _)| value);
     let value = value.trim_end_matches(['\r', '\n']);
     (!value.is_empty()).then(|| value.to_string())
 }
@@ -100,22 +106,97 @@ fn text_of(mut output: impl Read) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
+/// What a program prints. One it leaves in the background can hold the same pipe open for ever: only what is in the pipe
+/// is read, and the rest goes nowhere, on a thread of its own. A closed pipe would end that program at its next line.
+#[cfg(unix)]
+struct Printed {
+    pipe: ChildStdout,
+    bytes: Vec<u8>,
+}
+
+#[cfg(unix)]
+impl Printed {
+    fn new(pipe: ChildStdout) -> Self {
+        Self { pipe, bytes: Vec::new() }
+    }
+
+    fn read_ready(&mut self) {
+        let mut ready = libc::c_int::default();
+        // SAFETY: the pipe is open, and FIONREAD writes one int.
+        unsafe { libc::ioctl(self.pipe.as_raw_fd(), libc::FIONREAD, &mut ready) };
+        let _ = self.pipe.by_ref().take(u64::try_from(ready).unwrap_or_default()).read_to_end(&mut self.bytes);
+    }
+
+    /// Whether `end` came, or nothing more can: every program that could write to the pipe has let go of it. Call once
+    /// the program has ended: all it printed is in the pipe by then, unless a filter of the shell still has it.
+    fn is_whole(&mut self, end: Option<&str>) -> bool {
+        let mut pipe = libc::pollfd { fd: self.pipe.as_raw_fd(), events: libc::POLLIN, revents: Default::default() };
+        // SAFETY: one open descriptor, and no wait.
+        unsafe { libc::poll(&mut pipe, 1, Default::default()) };
+        self.read_ready();
+        let closed = pipe.revents & libc::POLLHUP != 0;
+        closed || end.is_none_or(|end| self.bytes.windows(end.len()).any(|part| part == end.as_bytes()))
+    }
+
+    fn text(self) -> Option<String> {
+        let text = text_of(self.bytes.as_slice());
+        self.let_go();
+        Some(text)
+    }
+
+    fn let_go(mut self) {
+        std::thread::spawn(move || std::io::copy(&mut self.pipe, &mut std::io::sink()));
+    }
+}
+
+/// What a program prints, read to its end. Windows has no login shell to ask.
+#[cfg(not(unix))]
+struct Printed {
+    reader: std::thread::JoinHandle<String>,
+}
+
+#[cfg(not(unix))]
+impl Printed {
+    fn new(pipe: ChildStdout) -> Self {
+        Self { reader: std::thread::spawn(move || text_of(pipe)) }
+    }
+
+    fn read_ready(&mut self) {}
+
+    /// Only a login shell is asked for an end.
+    fn is_whole(&mut self, end: Option<&str>) -> bool {
+        end.is_none()
+    }
+
+    fn text(self) -> Option<String> {
+        self.reader.join().ok()
+    }
+
+    fn let_go(self) {}
+}
+
 /// Runs `command` and returns what it printed, or `None` if it fails or outlives the timeout.
-pub fn output_within(mut command: Command, timeout: Duration) -> Option<String> {
+pub fn output_within(command: Command, timeout: Duration) -> Option<String> {
+    output_until(command, timeout, None)
+}
+
+/// As `output_within`. With `end`, a program that ended before it came is read on until it does, within the timeout.
+fn output_until(mut command: Command, timeout: Duration, end: Option<&str>) -> Option<String> {
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
-    let stdout = child.stdout.take()?;
-    let reader = std::thread::spawn(move || text_of(stdout));
+    let mut printed = Printed::new(child.stdout.take()?);
     let deadline = Instant::now() + timeout;
     loop {
-        match child.try_wait() {
-            Ok(Some(_)) => return reader.join().ok(),
+        printed.read_ready();
+        match child.try_wait().map(|ended| ended.filter(|_| printed.is_whole(end))) {
+            Ok(Some(_)) => return printed.text(),
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
             _ => {
+                printed.let_go();
                 let _ = child.kill();
                 let _ = child.wait();
                 return None;
@@ -130,8 +211,20 @@ fn from_login_shell(name: &str) -> Option<String> {
         return None;
     }
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
-    let script = format!("printf '%s%s' '{MARKER}' \"${name}\"");
-    value_after_marker(&run_with_timeout(&shell, &["-ilc", &script], SHELL_TIMEOUT)?)
+    let mut command = Command::new(shell);
+    command.args(["-ilc", &print_variable(name)]);
+    ask_shell(command, SHELL_TIMEOUT)
+}
+
+#[cfg(unix)]
+fn print_variable(name: &str) -> String {
+    format!("printf '%s%s%s' '{MARKER}' \"${name}\" '{END}'")
+}
+
+/// The value that `print_variable` made this shell print, if it all came in time.
+#[cfg(unix)]
+fn ask_shell(shell: Command, timeout: Duration) -> Option<String> {
+    value_after_marker(&output_until(shell, timeout, Some(END)).filter(|output| output.contains(END))?)
 }
 
 #[cfg(not(unix))]
@@ -273,6 +366,99 @@ mod tests {
     fn returns_what_a_quick_shell_printed() {
         let output = run_with_timeout("/bin/sh", &["-c", "printf hi"], std::time::Duration::from_secs(5));
         assert_eq!(output.as_deref(), Some("hi"));
+    }
+
+    #[cfg(unix)]
+    fn timed(script: &str, args: &[&str], limit: Duration) -> (Option<String>, Duration) {
+        let started = Instant::now();
+        let output = run_with_timeout("/bin/sh", &[&["-c", script, "sh"], args].concat(), limit);
+        (output, started.elapsed())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_left_in_the_background_delays_no_value() {
+        let profile = format!("sleep 3 & printf '%s%s' {MARKER} abc123");
+        let (output, took) = timed(&profile, &[], Duration::from_secs(10));
+        assert_eq!(output.as_deref().and_then(value_after_marker).as_deref(), Some("abc123"));
+        assert!(took < Duration::from_millis(1500), "{took:?}");
+    }
+
+    /// A shell without a profile that runs `profile` and then the lookup's own command, as a login shell does.
+    #[cfg(unix)]
+    fn looked_up(profile: &str, limit: Duration) -> (Option<String>, Duration) {
+        let started = Instant::now();
+        let mut shell = Command::new("/bin/bash");
+        shell.env("PROBE", "abc123").args(["-c", &format!("{profile}\n{}", print_variable("PROBE"))]);
+        (ask_shell(shell, limit), started.elapsed())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_slow_filter_on_the_shells_output_loses_no_value() {
+        let (value, took) = looked_up("exec > >(sleep 0.3; cat)", Duration::from_secs(10));
+        assert_eq!(value.as_deref(), Some("abc123"));
+        assert!(took < Duration::from_millis(2500), "{took:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_filter_that_passes_the_value_on_in_pieces_gives_the_whole_of_it() {
+        let first = "dd bs=1 count=24 2>/dev/null";
+        let (value, _) = looked_up(&format!("exec > >({first}; sleep 0.3; cat)"), Duration::from_secs(10));
+        assert_eq!(value.as_deref(), Some("abc123"));
+        assert_eq!(looked_up(&format!("exec > >({first})"), Duration::from_secs(10)).0, None, "a part is no key");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_shell_that_ends_without_the_value_is_not_waited_for_and_never_past_the_limit() {
+        let (value, took) = looked_up("exit 0", Duration::from_secs(10));
+        assert_eq!(value, None);
+        assert!(took < Duration::from_millis(1500), "{took:?}");
+        let (value, took) = looked_up("sleep 3 & exit 0", Duration::from_millis(300));
+        assert_eq!(value, None);
+        assert!(took < Duration::from_millis(1500), "{took:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_left_in_the_background_goes_on_and_can_still_print() {
+        let dir = tempfile::tempdir().unwrap();
+        let done = dir.path().join("done");
+        let script = "(sleep 1; echo late; echo later; touch \"$1\") & printf hi";
+        assert_eq!(timed(script, &[done.to_str().unwrap()], Duration::from_secs(10)).0.as_deref(), Some("hi"));
+        assert!(!done.exists());
+        let until = Instant::now() + Duration::from_secs(5);
+        while !done.exists() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(done.exists(), "its output went nowhere and ended it");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_limit_holds_with_a_program_in_the_background_and_a_shell_that_waits() {
+        let (output, took) = timed("sleep 3 & printf hi; sleep 3", &[], Duration::from_millis(200));
+        assert_eq!(output, None);
+        assert!(took < Duration::from_millis(1500), "{took:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_a_program_printed_just_before_it_ended_is_read() {
+        let mut child = Command::new("/bin/sh").args(["-c", "sleep 3 & printf hi"]).stdout(Stdio::piped()).spawn().unwrap();
+        let mut printed = Printed::new(child.stdout.take().unwrap());
+        child.wait().unwrap();
+        assert!(printed.is_whole(None));
+        assert_eq!(printed.text().as_deref(), Some("hi"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn output_longer_than_a_pipe_holds_is_read_whole() {
+        let (output, _) = timed("head -c 300000 /dev/zero | tr '\\0' x", &[], Duration::from_secs(10));
+        assert_eq!(output.map(|text| text.len()), Some(300_000));
     }
 
     #[test]
