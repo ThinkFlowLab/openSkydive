@@ -527,8 +527,8 @@ function submit(state: OverlayState, action: Extract<UiAction, { type: "ui/submi
   const text = action.text.trim();
   if (!takesRequest(state.phase) || text === "") return state;
   const { sharing } = state;
-  // After a stop the task is gone but its turns are kept: the follow-up runs as a new task, so nothing the stopped one
-  // still says can reach it.
+  // After a stop the task is gone, and Follow up keeps its turns: the follow-up runs as a new task, so nothing the
+  // stopped one still says can reach it.
   const turns = state.task === null ? state.turns : [...state.turns, { request: adoptedRequest(state), summary: state.message }];
   const fromAgent = action.fromAgent === true || (state.fromAgent && turns.length > 0);
   if (sharing.kind === "unpicked") {

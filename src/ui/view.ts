@@ -949,6 +949,12 @@ class Pill {
 
 // ---- the panel --------------------------------------------------------------------------------
 
+/** Another agent's stopped task has no Follow up to press (`stoppedButtons`). */
+function notTaken({ fromAgent }: OverlayState): string {
+  const rerun = fromAgent ? "stop the task and run them" : "stop the task, press Follow up and run them";
+  return `The agent didn't take this change: it can't change course while it works, or it was finishing. Your words are back in the box: ${rerun}, or send them once it ends.`;
+}
+
 /** What the panel says of the last new instruction typed while the task works. */
 export function steerNote(state: OverlayState): string {
   const { steering } = state;
@@ -964,7 +970,7 @@ export function steerNote(state: OverlayState): string {
     case "read":
       return "The agent has your change.";
     case "not_taken":
-      return "The agent didn't take this change: it can't change course while it works, or it was finishing. Your words are back in the box: stop the task and run them, or send them once it ends.";
+      return notTaken(state);
   }
 }
 
