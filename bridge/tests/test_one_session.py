@@ -12,7 +12,6 @@ from openskydive_bridge.live_port import INSTRUCTIONS, INTENT, INTENT_TOOL, INTE
 from openskydive_bridge.one_session import MARK, REPLAY_NOTE, REPLAY_WORDS, ConnectionClosed, OneSession
 
 from .fake_gemini_live import NOISE, Call, Say, gemini, speech
-from .test_early_start import early_app
 from .test_live_voice import App, Steerable
 
 KEY = "AIzaTESTkey0123456789abcdefghijklmnop"
@@ -82,11 +81,13 @@ class Ear:
 
 
 def session_on(server, **env):
-    return OneSession({"GEMINI_API_KEY": KEY, "OPENSKYDIVE_EARLY_START": "0", **env}, server.url)
+    return OneSession({"GEMINI_API_KEY": KEY, **env}, server.url)
 
 
 def early_session(server):
-    return session_on(server, OPENSKYDIVE_EARLY_START="1")
+    session = session_on(server)
+    session.early = True  # nothing sets it any more: what it guards goes next
+    return session
 
 
 async def hands_on(session):
@@ -1167,134 +1168,6 @@ async def test_a_desktop_call_on_the_person_s_words_starts_the_task_they_asked_f
         await app.session.close()
 
 
-async def test_a_task_begun_on_the_first_words_gets_the_whole_sentence_from_live_voice():
-    model = Model([Call("open", {"app_name": "Calculator"})], voice=[[Call("start_task", {"text": "x"})]])
-    async with gemini(model) as server:
-        session = early_session(server)
-        app = await early_app()
-        app.live._factory = session.voice
-        await app.live._connect()
-        await app.live.speech_start()
-        for words, so_far in ((FIRST, "Open Calculator and"), (" add 5 and", "Open Calculator and add 5 and")):
-            app.live._spotter.partial = so_far
-            await app.live.audio(speech(words))
-            await asyncio.sleep(0.01)
-        assert app.session._running()
-        brain = await hands_on(session)
-        assert [c["name"] for c in (await ask(brain)).calls] == ["open"]
-        await app.live.audio(speech(" 6."))
-        app.live._spotter.final = WHOLE
-        await app.live.speech_end()
-        await until(lambda: app.session._agent.steered)
-        assert app.session._agent.steered[-1].endswith(WHOLE) and app.session._running()
-        assert [t.heard for t in server.last.turns] == [FIRST + " add 5 and"] and not server.wrong
-        await app.session.close()
-
-
-@pytest.mark.parametrize("second, goes_on", [([Call("steer", {"text": "x"})], True), ([Call("listen")], False)])
-async def test_a_task_begun_early_goes_on_only_if_the_second_answer_passes_the_sentence_on(second, goes_on):
-    model = Model([Call("open", {"app_name": "Calculator"})], voice=[[Call("listen")], second])
-    async with gemini(model) as server:
-        session = early_session(server)
-        app = await early_app()
-        app.live._factory = session.voice
-        await app.live._connect()
-        await app.live.speech_start()
-        app.live._spotter.partial = "Open Calculator and"
-        await app.live.audio(speech(FIRST))
-        await asyncio.sleep(0.01)
-        brain = session.brain()
-        await brain.open(HANDS[0], WAITING)
-        await ask(brain)
-        await app.live.audio(speech(REST))
-        app.live._spotter.final = WHOLE
-        await app.live.speech_end()
-        await until(lambda: app.session._agent.steered or not app.session._running())
-        assert app.session._running() == goes_on and bool(app.session._agent.steered) == goes_on
-        assert server.last.turns[-1].text == one_session.ASK_AGAIN.format(words=WHOLE) and not server.wrong
-        await app.session.close()
-
-
-# --- a long number in a sentence that began its task early ------------------------------------------------------------
-ADD, BIG = "Open Calculator, and", "Open Calculator, and add 129312 and 1231."
-
-
-async def told_early(server, transcribe, whole=BIG):
-    """A task begun on ``ADD``, then the rest of ``whole``: this computer hears it right, the server as ``transcribe``."""
-    session = early_session(server)
-    app = await early_app()
-    app.live._factory = session.voice
-    await app.live._connect()
-    await app.live.speech_start()
-    middle, end = whole.removeprefix(ADD).rsplit(" ", 1)
-    for words, so_far in ((ADD, ADD), (middle, ADD + middle)):
-        app.live._spotter.partial = so_far
-        await app.live.audio(speech(words))
-        await asyncio.sleep(0.01)
-    assert app.session._running()
-    await ask(await hands_on(session))
-    server.transcribe = transcribe
-    await app.live.audio(speech(" " + end))
-    app.live._spotter.final = whole
-    await app.live.speech_end()
-    await until(lambda: app.live._turn is None)
-    return app
-
-
-def adds(question=()):
-    return Model([Call("open", {"app_name": "Calculator"})], voice=[[Call("start_task", {"text": "x"})], list(question)])
-
-
-async def test_a_second_hearing_that_agrees_lets_the_task_go_on():
-    async with gemini(adds()) as server:
-        app = await told_early(server, lambda words: words)
-        assert app.session._agent.steered[-1].endswith(BIG) and not app.session._arbiter.paused
-        assert server.last.turns[1].heard == BIG and server.last.turns[1].texts == [REPLAY_WORDS.format(words=BIG)]
-        assert len(server.last.turns) == 2 and not server.wrong
-        await app.session.close()
-
-
-async def test_a_second_hearing_that_differs_gives_the_task_nothing():
-    async with gemini(adds()) as server:
-        app = await told_early(server, lambda words: words.replace("1231", "1281"))
-        assert not app.session._agent.steered
-        assert app.of("voice_intent")[-1].fields["done"] is False or app.session._arbiter.paused
-        await app.session.close()
-
-
-async def test_with_no_second_hearing_the_number_is_read_back_and_the_early_task_waits_for_a_yes():
-    async with gemini(adds([Say("I heard 129312, 1231. Is that right?")])) as server:
-        app = await told_early(server, lambda words: "")
-        assert app.session._running() and app.session._arbiter.paused and not app.session._agent.steered
-        assert "I heard 129312, 1231. Is that right?" in server.last.turns[2].text
-        server.transcribe = lambda words: words
-        await app.live.speech_start()
-        app.live._spotter.partial = app.live._spotter.final = "Yes."
-        await app.live.audio(speech("Yes."))
-        await app.live.speech_end()
-        await until(lambda: app.session._agent.steered)
-        assert app.session._agent.steered[-1].endswith(BIG)
-        await until(lambda: not app.session._arbiter.paused)
-        assert not server.wrong
-        await app.session.close()
-
-
-async def test_a_sentence_without_a_long_number_goes_as_words_alone_and_asks_nothing():
-    async with gemini(adds()) as server:
-        app = await told_early(server, lambda words: "", WHOLE)
-        assert app.session._agent.steered[-1].endswith(WHOLE) and not app.session._arbiter.paused
-        assert len(server.last.turns) == 1
-        await app.session.close()
-
-
-async def test_a_transcript_that_never_comes_costs_no_wait_after_the_reply(monkeypatch):
-    monkeypatch.setattr(live_gemini, "WORDS_WAIT_S", 60)
-    async with gemini(adds([Say("Is that right?")])) as server:
-        app = await told_early(server, lambda words: "")
-        assert app.session._arbiter.paused
-        await app.session.close()
-
-
 async def test_what_the_voice_reads_out_is_played_and_can_call_nothing():
     async with gemini(Model(voice=[[Say("Done."), Call("start_task", {"text": "x"})]])) as server:
         ear = await Ear(session_on(server)).open()
@@ -1313,124 +1186,6 @@ async def test_the_brain_does_not_wait_for_what_is_read_out():
         assert [c["name"] for c in (await ask(brain)).calls] == ["open"]
         await until(lambda: ear.of("turn_done"))
         assert server.last.cuts == 1 and not server.wrong
-
-
-async def test_a_number_heard_once_and_answered_with_listen_is_told_once_and_asked_about_in_its_words():
-    voice = [[Call("listen")], [Call("steer", {"text": "x"})], [Say("Is that right?")]]
-    async with gemini(Model([Call("open", {"app_name": "Calculator"})], voice=voice)) as server:
-        app = await told_early(server, lambda words: "")
-        assert server.last.turns[2].text == one_session.ASK_AGAIN.format(words=BIG)
-        assert app.of("voice_intent")[-1].fields["heard"] == BIG and app.session._arbiter.paused  # told once, read back
-        await app.session.close()
-
-
-# --- the reply to the finished sentence names the task's next step ----------------------------------------------------
-KEYS = {"app": 1, "element": 18, "title": "1"}
-
-
-async def waits_for_words(server, transcribe):
-    """The task is at its listen call when the sentence, with a long number, ends."""
-    session = early_session(server)
-    app = await early_app()
-    app.live._factory = session.voice
-    await app.live._connect()
-    await app.live.speech_start()
-    app.live._spotter.partial = ADD
-    await app.live.audio(speech(ADD))
-    await asyncio.sleep(0.01)
-    brain = await hands_on(session)
-    listen = (await ask(brain)).calls[0]
-    await app.live.audio(speech(BIG.removeprefix(ADD)))
-    server.transcribe = transcribe
-    app.live._spotter.final = BIG
-    await app.live.speech_end()
-    await until(lambda: app.live._turn is None)
-    await brain.output(listen["id"], BIG)
-    return app, brain
-
-
-async def test_the_step_named_in_the_reply_to_the_sentence_is_the_next_one_and_is_asked_for_once():
-    model = Model([Call("listen")], voice=[[Call("click", KEYS)]])
-    async with gemini(model) as server:
-        app, brain = await waits_for_words(server, lambda words: words)
-        turns = len(server.last.turns)
-        reply = await brain.reply(5)
-        assert [(c["name"], c["args"]) for c in reply.calls] == [("click", KEYS)]
-        assert len(server.last.turns) == turns  # no second question
-        assert server.last.answers[reply.calls[0]["id"]]["response"]["result"] == one_session.TAKEN and not server.wrong
-        await app.session.close()
-
-
-async def test_a_step_named_on_a_number_heard_two_ways_is_not_taken():
-    model = Model([Call("listen")], [Call("listen")], voice=[[Call("click", KEYS)]])
-    async with gemini(model) as server:
-        app, brain = await waits_for_words(server, lambda words: words.replace("1231", "1281"))
-        assert "click" not in [c["name"] for c in (await brain.reply(5)).calls]
-        await app.session.close()
-
-
-async def test_a_step_named_ahead_is_dropped_when_the_task_has_news():
-    model = Model([Call("listen")], [Call("listen")], voice=[[Call("click", KEYS)]])
-    async with gemini(model) as server:
-        app, brain = await waits_for_words(server, lambda words: words)
-        await brain.picture("aGk=")
-        assert [c["name"] for c in (await brain.reply(5)).calls] == ["listen"]
-        assert one_session.OVERTAKEN in server.last.turns[-1].text
-        await app.session.close()
-
-
-# --- a sentence whose task has already acted needs no second question -------------------------------------------------
-async def ends(server, first_step, whole, transcribe=lambda words: words):
-    """The task began on ``FIRST`` and took ``first_step``; then the sentence ends as ``whole``."""
-    session = early_session(server)
-    app = await early_app()
-    app.live._factory = session.voice
-    await app.live._connect()
-    await app.live.speech_start()
-    middle, end = (whole if whole.startswith(FIRST) else WHOLE).removeprefix(FIRST).rsplit(" ", 1)
-    for words, so_far in ((FIRST, FIRST), (middle, FIRST + middle)):
-        app.live._spotter.partial = so_far
-        await app.live.audio(speech(words))
-        await asyncio.sleep(0.01)
-    brain = await hands_on(session)
-    await ask(brain)
-    turns = len(server.last.turns)
-    server.transcribe = transcribe
-    await app.live.audio(speech(" " + end))
-    app.live._spotter.final = whole
-    await app.live.speech_end()
-    await until(lambda: app.live._turn is None and not app.live._pending)
-    return app, brain, turns
-
-
-async def test_the_rest_of_the_sentence_goes_straight_to_a_task_that_has_acted():
-    async with gemini(Model([Call("open", {"app_name": "Calculator"})], [Call("click", {"app": 1})])) as server:
-        app, brain, turns = await ends(server, "open", WHOLE)
-        assert app.session._agent.steered[-1].endswith(WHOLE) and len(server.last.turns) == turns  # no question to it
-        assert [c["name"] for c in (await ask(brain)).calls] == ["click"] and not server.wrong
-        assert one_session.SAID_HERE not in server.last.answers
-        await app.session.close()
-
-
-async def test_a_task_that_only_listened_is_still_asked_about():
-    async with gemini(Model([Call("listen")], voice=[[Call("start_task", {"text": "x"})]])) as server:
-        app, _, turns = await ends(server, "listen", WHOLE)
-        assert len(server.last.turns) == turns + 1
-        await app.session.close()
-
-
-async def test_a_number_still_gets_its_second_hearing_after_a_step():
-    async with gemini(adds()) as server:
-        app, _, turns = await ends(server, "open", BIG)
-        assert len(server.last.turns) == turns + 1 and server.last.turns[-1].heard == BIG
-        await app.session.close()
-
-
-async def test_a_stop_at_the_end_of_the_sentence_still_stops_a_task_that_has_acted():
-    async with gemini(Model([Call("open", {"app_name": "Calculator"})])) as server:
-        app, _, _ = await ends(server, "open", "Stop.")
-        await until(lambda: not app.session._running() or app.session._arbiter.paused)
-        await app.session.close()
 
 
 async def test_a_turn_the_model_stays_silent_on_is_asked_again_once(monkeypatch):

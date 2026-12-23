@@ -78,8 +78,7 @@ export type AgentEvent =
   | { type: "undone"; task: string; summary: string }
   | { type: "done"; task: string; summary: string; steps: number }
   | { type: "failed"; task: string; reason: string; detail: string }
-  /** `withdrawn`: voice ended the task it had begun on a sentence's first words, which nobody had asked for in full. */
-  | { type: "stopped"; task: string; withdrawn?: true }
+  | { type: "stopped"; task: string }
   /**
    * What became of a new instruction sent while the task runs (`follow_up`): `taken` by the agent, which reads it
    * before its next step, and any question then open was withdrawn, answered no; `read` once the agent has it;
@@ -99,10 +98,9 @@ export type AgentEvent =
   | { type: "voice_intent"; intent: string; text: string; heard: string; done: boolean; note: string }
   /**
    * A task the user asked for aloud, in their words: `submit` runs it exactly as if typed (cloud voice always sets it);
-   * otherwise it waits in the input box for the person to press Run. `early`: these are the first words of a sentence
-   * still being said, and the bridge passes the rest to the task.
+   * otherwise it waits in the input box for the person to press Run.
    */
-  | { type: "voice_request"; text: string; heard: string; submit: boolean; early?: true }
+  | { type: "voice_request"; text: string; heard: string; submit: boolean }
   /**
    * A change to the running task said aloud, in the user's words: the app sends it on exactly as typed words, a
    * `follow_up` with `steer`, so it waits its turn, withdraws a question and is kept with the task's changes.
@@ -142,7 +140,7 @@ export const OVERLAY_UI: UiFeature[] = ["confirm_picture"];
  * again, "" for a request that never became one. The core takes both off.
  */
 export type AgentCommand =
-  | { type: "start"; task: string; text: string; mode: Mode; background?: boolean; ui: UiFeature[]; remote?: string; early?: true; retry_of?: string }
+  | { type: "start"; task: string; text: string; mode: Mode; background?: boolean; ui: UiFeature[]; remote?: string; retry_of?: string }
   | { type: "drive"; task: string; text: string; mode: Mode; background?: boolean; remote?: string }
   | {
       type: "follow_up";
@@ -153,8 +151,6 @@ export type AgentCommand =
       previous_summary?: string;
       /** Typed while the task ran: a new instruction for that run, which the bridge never starts a run for. */
       steer?: true;
-      /** As on `start`: the first words of a sentence still being said. */
-      early?: true;
       ui: UiFeature[];
     }
   | { type: "stop"; task: string }
@@ -281,13 +277,6 @@ export function isTarget(value: unknown): value is string {
   return typeof value === "string" && chars(value) <= TARGET_MAX_CHARS;
 }
 
-/** The one event type each optional mark belongs to; anything but `true` is left out. */
-const MARKS = { early: "voice_request", withdrawn: "stopped" } as const;
-
-function keepMarks(event: Record<string, unknown>, json: Record<string, unknown>): void {
-  for (const [mark, type] of Object.entries(MARKS)) if (event["type"] === type && json[mark] === true) event[mark] = true;
-}
-
 /** Events whose `state` must be a word this overlay knows. */
 const KNOWN_STATES: Partial<Record<string, readonly unknown[]>> = { steer: STEER_STATES, voice_activity: VOICE_STATES };
 
@@ -319,7 +308,6 @@ export function parseEvent(line: string): AgentEvent | null {
     if (isScreenText(json["screen_text"])) event["screen_text"] = [...json["screen_text"]];
     if (isTarget(json["target"])) event["target"] = json["target"];
   }
-  keepMarks(event, json);
   const known = KNOWN_STATES[event["type"] as string];
   if (known && !known.includes(event["state"])) return null;
   if (event["type"] === "live_voice" && VOICE_PROVIDERS.includes(json["voice_provider"] as VoiceProvider)) {

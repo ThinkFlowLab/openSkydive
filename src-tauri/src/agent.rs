@@ -15,17 +15,11 @@ pub type ExitHook = Arc<dyn Fn() + Send + Sync>;
 struct Running {
     backend: ProcessBackend,
     alive: Arc<AtomicBool>,
-    /// Whether cloud voice was turned on in this process, so that it can hear a sentence to its end.
-    listens: bool,
 }
 
 impl Running {
     fn is_up(&self) -> bool {
         self.alive.load(Ordering::SeqCst)
-    }
-
-    fn hears(&self) -> bool {
-        self.listens && self.is_up()
     }
 }
 
@@ -74,16 +68,10 @@ impl Agent {
         }
         self.tracker.lock().unwrap().sent(line);
         let mut running = self.running.lock().unwrap();
-        // Only the bridge that heard a sentence's first words gets the rest of it.
-        if command["early"] == true && !running.as_ref().is_some_and(Running::hears) {
-            drop(running);
-            return self.withdraw();
-        }
         if let Err(error) = self.ensure_running(&mut running, &self.invocation) {
             return self.fail(&format!("Couldn't start the agent: {error}"));
         }
         if let Some(started) = running.as_mut() {
-            started.listens |= opening;
             if let Err(error) = started.backend.send(line) {
                 drop(running);
                 self.fail(&format!("Couldn't reach the agent: {error}"));
@@ -162,12 +150,6 @@ impl Agent {
         }
     }
 
-    fn withdraw(&self) {
-        if let Some(event) = self.tracker.lock().unwrap().withdrawal() {
-            (self.sink)(event);
-        }
-    }
-
     fn spawn(&self, invocation: &Invocation) -> std::io::Result<Running> {
         let alive = Arc::new(AtomicBool::new(true));
         let mine = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
@@ -217,7 +199,7 @@ impl Agent {
             }
         };
         let backend = ProcessBackend::spawn(invocation, on_line, on_exit)?;
-        Ok(Running { backend, alive, listens: false })
+        Ok(Running { backend, alive })
     }
 }
 
@@ -462,51 +444,6 @@ mod tests {
         let second = rx.recv_timeout(WAIT).unwrap();
         assert!(second.starts_with("pid ") && second != first, "{first} then {second}");
         assert_eq!(rx.recv_timeout(WAIT).unwrap(), next);
-    }
-
-    const VOICE_ON: &str = r#"{"dir":"command","type":"set_live_voice","on":true}"#;
-    const EARLY: &str = r#"{"dir":"command","type":"follow_up","task":"t1","text":"type the","early":true}"#;
-
-    /// The next line that is not a new bridge's own greeting.
-    fn echoed(rx: &mpsc::Receiver<String>) -> String {
-        rx.iter().find(|line| !line.starts_with("pid ")).unwrap()
-    }
-
-    #[test]
-    fn the_bridge_that_listens_takes_the_first_words_of_a_sentence() {
-        let (agent, rx) = agent(ECHO);
-        for line in [VOICE_ON, EARLY] {
-            agent.send(line);
-            assert_eq!(echoed(&rx), line);
-        }
-        assert!(agent.is_busy());
-    }
-
-    #[test]
-    fn a_bridge_that_did_not_hear_the_sentence_begin_never_gets_its_first_words() {
-        let mode = r#"{"dir":"command","type":"set_mode","mode":"act"}"#;
-        let voice_off = r#"{"dir":"command","type":"set_live_voice","on":false}"#;
-        // The overlay sends a follow-up's mode first, and that starts the new bridge.
-        for before in [&[][..], &[mode][..], &[voice_off][..]] {
-            let (agent, rx) = agent(ECHO);
-            for line in [VOICE_ON, START] {
-                agent.send(line);
-                assert_eq!(echoed(&rx), line);
-            }
-            agent.restart();
-            agent.send(DONE);
-            assert_eq!(echoed(&rx), DONE);
-            for line in before {
-                agent.send(line);
-                assert_eq!(echoed(&rx), *line);
-            }
-            agent.send(EARLY);
-            let ended: serde_json::Value = serde_json::from_str(&echoed(&rx)).unwrap();
-            assert_eq!(ended, serde_json::json!({"dir": "event", "type": "stopped", "task": "t1", "withdrawn": true}));
-            assert!(!agent.is_busy());
-            agent.send(START);
-            assert_eq!(echoed(&rx), START, "the whole sentence said again runs");
-        }
     }
 
     #[test]

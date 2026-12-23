@@ -6,14 +6,14 @@ import os
 import sys
 from typing import Mapping
 
+from .agent_choice import BRAIN_VARIABLE
 from .agent_port import AgentPort
 from .driver import Desktop, Driving
 from .fake_agent import DEMO_SCRIPT, DemoDesktop, FakeAgent
-from .foreground import app_shower, desktop_foreground, front_title_reader
+from .foreground import app_shower, desktop_foreground
 from .hands_off import HandsOff, desktop_idle
 from .locate_model import preload_asked
 from .pointer import screen_size
-from .early_speech import BRAIN_VARIABLE, early_start
 from .protocol import Event, StepAnswer, encode_event, encode_reply
 from .redact import Redactor, scrub_stderr
 from .scope import EveryApp, OneApp, Scope
@@ -180,7 +180,7 @@ def _live_voice(args, session):
         ledger = Ledger(mcp_file(os.environ, sys.platform, Path.home()).parent / "live-voice-spend.jsonl")
         live = LiveVoice(lambda: providers["gemini"](), hands, emit, mark, ledger=ledger,
                          spotter=default_spotter, detector_factory=lambda: speech_detect.default_detector(),
-                         require_local=True, early_start=early_start(os.environ))
+                         require_local=True)
         live.providers = providers.copy()
         live.keep_open = frozenset({"qwen", "gemini", "openai", "openrouter"})  # while voice is on, the connection stays open, idle or not
         if openai:
@@ -237,7 +237,6 @@ async def _run(args, redactor: Redactor) -> None:
         driving=Driving(desktop, answer),
         scope=_scope(args),
         foreground=None if args.fake else desktop_foreground(),
-        front_title=None if args.fake else front_title_reader(),
         show=_show(args),
         on_app_gone=lambda: end_within(CLOSE_SECONDS),
         live_voice=live_voice,

@@ -760,12 +760,12 @@ describe("who is listening", () => {
     expect(note().textContent).toBe("Not listening while the task runs.");
   });
 
-  it("says in the panel what voice lost, also after it withdrew the task it had begun", () => {
+  it("says in the panel what voice lost", () => {
     const lost = "Didn't catch that request: say it again";
     const running = state(started);
     const listening = { ...running, liveVoice: { ...running.liveVoice, on: true, listening: true } };
-    const after = [{ type: "stopped", task: "t1", withdrawn: true }, { type: "voice_alert", text: lost }] as OverlayInput[];
-    const alerted = after.reduce(reduce, listening);
+    const open = { ...state([{ type: "ui/open" }]), liveVoice: listening.liveVoice };
+    const alerted = reduce(open, { type: "voice_alert", text: lost });
     show(alerted);
     const line = () => root.querySelector('[data-part="cloud-status"]')?.textContent ?? "";
     expect(line().startsWith(`${lost}. Cloud voice on:`)).toBe(true);

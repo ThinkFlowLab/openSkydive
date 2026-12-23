@@ -49,21 +49,21 @@ from pathlib import PurePath
 from typing import Any, Callable, Iterable, Mapping
 
 from . import code_loop, live_gemini, live_qwen, preamble
+from .agent_choice import BRAIN_VARIABLE
 from .authorizer import INTERRUPTED
 from .brain_port import BrainWire, Reply
 from .confirmation import STEERED_NOTE
-from .early_speech import BRAIN_VARIABLE, FINISHED, LISTEN, ONLY_WHOLE, SPEAKING, STARTED
+from .early_speech import FEWEST_CALLS, FINISHED, LISTEN, SPEAKING, STARTED
 from .element_labels import ElementLabels
 from .id_ledger import RENUMBERED_SAID, STALE_IDS
 from .gate import needs_confirmation
 from .model_config import MODEL_VARIABLE
 from .openjiuwen_shapes import AgentFailed
-from .opening import FEWEST_CALLS
 from .voice_numbers import ends_on_a_number, in_digits
 
 _LOG = logging.getLogger(__name__)
 
-QWEN_OMNI = ONLY_WHOLE
+QWEN_OMNI = "qwen-omni"
 GEMINI_LIVE = "gemini-live"
 QWEN4_LOCAL = "qwen4-local"
 KEY_VARIABLE = "DASHSCOPE_API_KEY"
@@ -288,7 +288,7 @@ GIVEN = {"click": "That control's number was gone, so nothing was clicked. It wa
          "look": "A look at app {app} (read for you), its picture below:",
          "listen": "What the person has said by now (heard for you):"}
 # The words that start a task early may be meant for somebody else: the window in front goes to the model only once the
-# person has finished and the sentence proved to be a request (as ``opening.HELD`` for the configured model).
+# person has finished and the sentence proved to be a request.
 KEPT_BACK = ("App {app}, the one in front, was read. What it shows stays on this computer while the person is still speaking. "
              "If their words so far ask for something in this app, call look. Otherwise call listen.")
 _TITLES = re.compile(r"^(.*?· \d+ windows?)\b.*$", re.M)  # a title may have any mark in it, brackets too

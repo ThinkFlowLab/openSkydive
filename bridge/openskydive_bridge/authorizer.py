@@ -602,17 +602,6 @@ class Authorizer:
         menu (MENU_CLOSES), which a read of the element alone does not show."""
         self._labels.saw(result, element=True)
 
-    def label_of(self, code: str) -> str:
-        """What the app shows on the controls that this code names, from the reads so far."""
-        return self._labels.of(code)
-
-    def asks(self, title: str, code: str) -> bool:
-        """Whether this step would open a question."""
-        taking_over = takes_over_input(code) or (self._missed and is_input(code))
-        overwrites = self.outcome is not None and bool(self.outcome.overwrite)
-        return self._gate.check(title, code, taking_over, label=self._labels.of(code),
-                                always_ask=overwrites) is Decision.CONFIRM
-
     def saw(self, result) -> None:
         """Observe both the toolkit's results and run_plan's separate verification reads."""
         self._labels.saw(result)

@@ -473,8 +473,8 @@ flowchart TB
 | Spoken tasks done right | 17 of 21 | 17 of 21 |
 | Wrong runs that said "done" | 1 of 4 | 3 of 4 |
 
-These are test runs on one Mac on 22 December 2026. We expect the app to be slower. Early start was on in the tests and is off by
-default. The tests also left out the 0.5 s that the app waits after each end-to-end action. [Agent architecture](docs/architecture.md) explains both designs, their limits and an experiment that runs
+These are test runs on one Mac on 22 December 2026. We expect the app to be slower. In the tests a task started
+before the sentence was over (early start), which the app no longer does. The tests also left out the 0.5 s that the app waits after each end-to-end action. [Agent architecture](docs/architecture.md) explains both designs, their limits and an experiment that runs
 fully on the Mac.
 
 ## What leaves your computer
@@ -488,8 +488,6 @@ fully on the Mac.
   models, unless **Dictation** is picked under **Voice** (settings saved by an earlier version may have it picked). Without them, and with the other providers, it is off until you turn it on. A voice you left on starts again with the bar. It sends your speech to the provider you choose: Google, OpenAI,
   OpenRouter (which passes it on to OpenAI) or Alibaba Cloud. With **Local ASR + Chat**, which you set up yourself, your speech
   becomes text on your computer and the text goes to the chat server you chose, not the sound. Google also gets a task's result and its approval questions, to read them aloud, unless you mute it.
-  If you turn on **Start while I am still speaking** (off by default), your model provider also gets your words while you
-  speak and no task runs, also words meant for somebody else.
   Pictures of your screen go with it only if you turn that on. The GPT-Live preview, which you start from a
   checkout, sends the microphone's sound all the time it is connected.
 - **Other agents through MCP** are off by default. They get step titles, questions and results, which can name what

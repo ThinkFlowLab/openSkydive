@@ -411,13 +411,6 @@ const stopped = (state: OverlayState): OverlayState =>
       }
     : toIdle(state);
 
-/** Voice took back a task it had begun itself: the panel stays open and the microphone on, the keyboard where it was. */
-const withdrawn = (state: OverlayState): OverlayState =>
-  ({ ...toIdle(unsent({ ...state, phase: "prompt" })), liveVoice: state.liveVoice, phase: "prompt", view: "panel", focused: state.focused });
-
-const endedUnfinished = (state: OverlayState, event: Extract<AgentEvent, { type: "stopped" }>): OverlayState =>
-  event.withdrawn ? withdrawn(state) : stopped(state);
-
 /** Where a request can be typed: the prompt, or under the answer of a finished task. */
 const TAKES_REQUEST: readonly Phase[] = ["prompt", "done", "failed"];
 export const takesRequest = (phase: Phase): boolean => TAKES_REQUEST.includes(phase);
@@ -827,7 +820,7 @@ function reduceTaskEvent(
     case "failed":
       return unsent({ ...state, phase: "failed", fresh: true, message: event.reason, detail: event.detail, guide: null, confirm: null });
     case "stopped":
-      return endedUnfinished(state, event);
+      return stopped(state);
   }
 }
 

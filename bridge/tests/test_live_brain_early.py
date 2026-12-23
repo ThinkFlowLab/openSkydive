@@ -1,4 +1,4 @@
-"""A live brain on a task that starts while the person still speaks: against a fake wire, then in the real DeepAgent."""
+"""A live brain on a task that starts while the person still speaks: against a fake wire."""
 
 import asyncio
 
@@ -8,9 +8,7 @@ from openskydive_bridge import live_brain
 from openskydive_bridge.early_speech import FINISHED, SPEAKING, STARTED
 from openskydive_bridge.openjiuwen_shapes import AgentFailed
 
-from .jiuwen_stand_ins import Connection
-from .test_early_start import ends
-from .test_jiuwen_agent import _allow, _until, needs_computer_use  # noqa: F401 - a fixture
+from .test_jiuwen_agent import _allow, needs_computer_use  # noqa: F401 - a fixture
 from .test_live_brain import SYSTEM, TOOLS, FakeWire, act, ask, gemini, png, preamble_act, result, sent
 
 LISTEN_TOOL = {"type": "function", "function": {"name": "listen", "description": "wait for more words",
@@ -178,66 +176,6 @@ def test_what_the_agent_is_told_says_whether_the_sentence_is_over_and_what_was_a
 
 
 # ---- in the real DeepAgent -------------------------------------------------------------------------
-WHOLE = "Open Calculator and add 5 and 6."
-
-
-class Hears(FakeWire):
-    """Its last two replies wait for the whole sentence: until it came, the model listens on."""
-
-    async def reply(self, timeout):
-        if len(self.replies) > 2 or any(WHOLE in str(s) for s in self.sent):
-            return await super().reply(timeout)
-        return live_brain.Reply(calls=[act(100 + len(self.sent), "listen")])
-
-
-def desk():
-    """A driver whose Calculator runs once it was opened."""
-    opened = []
-
-    def answer(name, inputs):
-        if "list_apps" in inputs["code"]:
-            return "[app=1 'Calculator' (running) · 1 window 'Calculator']" if opened else "[app=0 'Dock' (running) · 0 windows]"
-        opened.append(inputs["title"])
-        return 'Window 0: "Calculator", App: "Calculator"\nTree: full\n3 button 5'
-
-    return answer
-
-
-def live_agent(replies, connection):
-    from openskydive_bridge.jiuwen_agent import JiuwenAgent
-
-    FakeWire.opened = []
-    agent = JiuwenAgent({"OPENSKYDIVE_BRAIN": "gemini-live", "OPENSKYDIVE_EARLY_START": "1",
-                         "OPENSKYDIVE_RUN_LOGS": "off", "OPENSKYDIVE_LOCATE": "off"}, lambda: Hears(replies))
-    agent._agent = agent._build()
-    agent._agent.toolkit.connection = connection
-    return agent
-
-
-OPEN_IT = act(1, "open", app_name="Calculator", title="Open Calculator")
-
-
-@pytest.mark.parametrize("early", [
-    [[OPEN_IT, act(2, "listen")]],
-    [[OPEN_IT], [act(2, "finish", answer="Calculator is open.")]],
-], ids=["listens", "finishes too soon"])
-async def test_a_live_brain_opens_the_app_early_and_does_the_rest_after_the_sentence(needs_computer_use, early):  # noqa: F811
-    connection = Connection(desk())
-    agent = live_agent([*early, [act(3, "apps")], [act(4, "finish", answer="It is 11.")]], connection)
-    agent.expect_more("Open Calculator and")
-    run = asyncio.create_task(agent.run(STARTED + "Open Calculator and", "g1", lambda kind, data: None, _allow))
-    try:
-        await _until(lambda: any(i["title"] == "Open Calculator" for _, i in connection.calls))
-        await asyncio.sleep(0.2)
-        assert not run.done()
-        assert ends(agent, WHOLE)
-        assert await asyncio.wait_for(run, 5) == "It is 11."
-    finally:
-        run.cancel()
-        await agent.close()
-    assert any(WHOLE in str(s) for s in FakeWire.opened[0].sent)
-
-
 async def test_the_gemini_brain_without_a_session_fails_the_task_with_what_to_do(needs_computer_use):  # noqa: F811
     from openskydive_bridge.jiuwen_agent import JiuwenAgent
 
@@ -296,31 +234,3 @@ def test_words_that_end_on_no_number_get_no_note_about_it(words):
     hear(b, history)
     hear(b, history + listened("c1", SPEAKING.format(words=words)))
     assert sent()[-2][-1] == SPEAKING.format(words=words)
-
-
-MAIL_TREE = 'App: "Mail".\nTree: full\n0 window Mail\n\t34 button Newsletters'
-
-
-async def test_the_window_read_for_words_to_somebody_else_never_leaves_with_a_later_request(needs_computer_use):  # noqa: F811
-    connection = Connection(lambda name, inputs: "[app=2 'Mail' (running) · 1 window 'Mock Mail']"
-                            if "list_apps" in inputs["code"] else MAIL_TREE)
-    agent = live_agent([[act(1, "listen")], [act(2, "finish", answer="Four")], [act(3, "finish", answer="Four")]], connection)
-
-    def everything_sent():
-        return str([wire.sent for wire in FakeWire.opened])
-
-    agent.expect_more("Mum I will")
-    agent.look_first("Mail")
-    run = asyncio.create_task(agent.run(STARTED + "Mum I will", "h1", lambda kind, data: None, _allow))
-    try:
-        await _until(lambda: "stays on this computer" in everything_sent())
-        run.cancel()
-        await asyncio.gather(run, return_exceptions=True)
-        agent.expect_more(None)
-        typed = asyncio.create_task(agent.run("What is two plus two?", "h1", lambda kind, data: None, _allow))
-        await _until(lambda: "two plus two" in everything_sent())
-        typed.cancel()
-        await asyncio.gather(typed, return_exceptions=True)
-    finally:
-        await agent.close()
-    assert "Newsletters" not in everything_sent() and "Mock Mail" not in everything_sent()

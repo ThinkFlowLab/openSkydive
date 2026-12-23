@@ -147,8 +147,7 @@ Every change to cloud voice is checked against this rule.
   and no window app runs without one; then it opens and reads it through the same checks as the agent's own calls
   (asking first, pause and stop, Private mode, which refuses any app but the shared one). "Open Calculator" alone then
   ends with "Opened Calculator." and no model call; a follow-up is told what was done. With no app named, a name two
-  apps share, or an app already running, the task goes to the agent as before. A task that started on your first
-  words (early start) opens nothing this way. The classic agent and the live brains never open, and on Windows and
+  apps share, or an app already running, the task goes to the agent as before. The classic agent and the live brains never open, and on Windows and
   Linux the ear is not asked for an app. Set `OPENSKYDIVE_OPEN_FIRST=0` where the bridge starts to turn it off.
 
 ## GPT-Live-1.2 preview
@@ -333,20 +332,7 @@ desktop agent still uses its own model and sharing settings.
   It uses `gpt-realtime-2.1` on OpenAI's Realtime WebSocket with `gpt-4o-mini-transcribe` (GPT-Live-1.2 itself is
   only on the WebRTC session API, refused on the WebSocket: the preview below). Speech goes up at 24 kHz, upsampled
   here from the 16 kHz sentence.
-- A task starts when you have finished the sentence. With **Settings → Privacy and safety → Start while I am still speaking
-  (experimental)** on (off by default), it starts on the first three words, while you still speak (v2 only, not with the
-  Qwen brain, and not while something you said before still waits for its answer). It can then type or click on
-  half-heard words: in a test "type the name Ada, pick Banana" typed "Ada Pi". The switch applies from the next task; if
-  Cloud voice was on, turn it on again in the panel, or open the bar again. A
-  bridge run without the app reads `OPENSKYDIVE_EARLY_START=1` instead. With early start on, the agent gets your words as
-  this computer's recognizer hears them. It takes steps that can be corrected. A step that sends, submits, deletes, pays, presses Return or enters digits waits until you
-  have finished. So does any step that would open a question. On macOS the window in front is read when the task starts, and
-  its text goes to the model once you have finished ([what is sent](privacy.md#model-providers)). The end of the sentence does not stop the step under way if
-  it only goes on from the words the agent already had. It does stop it when the words were heard differently, or when a
-  word such as "no", "keep" or "except" follows. If the ear decides that the sentence was no request, or voice goes off
-  before you have finished, the task ends (`stopped` with `"withdrawn": true`): the panel is open, Cloud voice goes on
-  listening, and the history has a record only if the task had taken a step. The Stop button and its shortcut still turn
-  Cloud voice off. Speech too faint to start a task starts none early either.
+- A task starts when you have finished the sentence.
 - OpenRouter (`voice_provider` `openrouter`): `OPENROUTER_API_KEY`, the same extra, model, rules and prices as GPT Realtime.
   OpenRouter relays the session (`/api/alpha/realtime`) and refuses to transcribe it, so each sentence also goes to its
   transcription endpoint with `gpt-4o-mini-transcribe`. Every sentence waits for that text at most 3 s after its reply ended;

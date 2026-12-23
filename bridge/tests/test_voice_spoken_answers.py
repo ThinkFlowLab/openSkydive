@@ -9,10 +9,11 @@ from openskydive_bridge.live_qwen import QwenLive
 from openskydive_bridge.live_voice import ANSWER_ALOUD
 
 from .fake_gemini_live import Call, Say, gemini, speech
-from .test_early_start import EarlyApp, FakeSpotter
 from .test_live_voice import App, call, ear
 from .test_live_voice_clarify import Responds
-from .test_one_session import Model, early_session, hands_on, until
+from .test_local_words import FakeSpotter
+from .test_one_session import Model, early_session, hands_on, session_on, until
+from .voice_stand_ins import VoiceApp
 
 PARIS = "What is the capital of France"
 PCM = LiveEvent("audio", data=b"\1\7" * 400)
@@ -111,21 +112,6 @@ async def test_a_voice_whose_direct_replies_are_heard_is_not_asked_a_second_time
     await app.session.close()
 
 
-async def test_a_question_whose_first_words_began_a_task_takes_it_back_and_is_answered():
-    app = EarlyApp(FakeSpotter(""), backend=Responds)
-    await app.voice_on()
-    await app.say(PARIS)
-    assert app.session._running()
-    await app.finish(PARIS)
-    await app.backend.says(LiveEvent("heard", text=PARIS), ear("question", PARIS), LiveEvent("turn_done"), PCM)
-    assert [e.fields.get("withdrawn") for e in app.of("stopped")] == [True] and asked(app) == [ANSWER_ALOUD]
-    types = [e.type for e in app.events]
-    assert types.index("voice_audio") > types.index("stopped") and not app.of("voice_alert")
-    await app.backend.says(LiveEvent("turn_done"))
-    assert app.live.on and app.live._turn is None and not app.session._running()
-    await app.session.close()
-
-
 async def test_an_answer_longer_than_the_wait_for_a_reply_is_heard_to_its_end():
     app = App(backend=Responds, reply_timeout_s=0.2)
     await app.voice_on()
@@ -141,7 +127,7 @@ async def test_an_answer_longer_than_the_wait_for_a_reply_is_heard_to_its_end():
 
 
 async def test_the_echo_of_an_answer_starts_no_task_and_the_user_s_own_words_after_it_do():
-    app = EarlyApp(FakeSpotter(""), backend=Responds)
+    app = VoiceApp(FakeSpotter(""), backend=Responds)
     await app.voice_on()
     await app.live.speech_start()
     await app.live.audio(b"\1" * 640)
@@ -151,8 +137,12 @@ async def test_the_echo_of_an_answer_starts_no_task_and_the_user_s_own_words_aft
                            LiveEvent("audio", data=b"\1\7" * 48000), LiveEvent("turn_done"))
     await app.say("The capital of France is")
     assert app.live._turn.near_playback and not app.of("voice_request") and not app.session._running()
-    await app.say("The capital of France is wrong so open the browser")
-    assert app.session._running()
+    words = "The capital of France is wrong so open the browser"
+    await app.say(words)
+    await app.finish(words)
+    await app.backend.says(LiveEvent("heard", text=words), ear("request", words), LiveEvent("turn_done"))
+    await until(lambda: app.session._running())
+    assert [e.fields["text"] for e in app.of("voice_request")] == [words]
     await app.session.close()
 
 
@@ -173,7 +163,7 @@ async def test_with_one_session_a_typed_task_does_not_wait_for_the_answer_to_end
     voice = [[Call("intent", {"kind": "question", "evidence": PARIS, "complete": True})], [Say("Paris"), never]]
     async with gemini(Model([Call("listen")], voice=voice)) as server:
         session = early_session(server)
-        app = EarlyApp(FakeSpotter(""))
+        app = VoiceApp(FakeSpotter(""))
         app.live._factory = session.voice
         await app.voice_on()
         await app.live._connect()
@@ -197,27 +187,19 @@ async def test_with_one_session_for_voice_and_actions_the_question_is_answered_t
     """The user's case, 2026-12-23: "All right, what's the capital of Paris?" ended the task and nothing was heard."""
     words = "All right, what's the capital of Paris?"
     voice = [[Call("intent", {"kind": "question", "evidence": words, "complete": True})], [Say("Paris is a city.")]]
-    async with gemini(Model([Call("listen")], voice=voice)) as server:
-        session = early_session(server)
-        app = EarlyApp(FakeSpotter(""))
-        app.live._factory = session.voice
+    async with gemini(Model(voice=voice)) as server:
+        app = VoiceApp(FakeSpotter(""))
+        app.live._factory = session_on(server).voice
         await app.voice_on()
         await app.live._connect()
         await app.live.speech_start()
-        app.live._spotter.partial = "All right what's the"
-        await app.live.audio(speech("All right, what's the"))
-        await until(lambda: app.session._running())
-        brain = await hands_on(session)
-        await brain.text("task")
-        await brain.reply(3)
-        await app.live.audio(speech(" capital of Paris?"))
+        await app.live.audio(speech(words))
         app.live._spotter.final = words
         await app.live.speech_end()
         await until(lambda: app.of("voice_audio"))
         assert ANSWER_ALOUD in server.last.turns[-1].text and not server.wrong
         await until(lambda: app.live._turn is None)
-        assert app.live.on and not app.session._running() and app.of("stopped")[-1].fields["withdrawn"] is True
-        await asyncio.gather(*app.tasks)
+        assert app.live.on and not app.session._running() and not app.of("voice_request")
         await app.session.close()
 
 

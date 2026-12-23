@@ -122,8 +122,6 @@ pub struct Settings {
     /// The picture boxes the person ticked, for each provider.
     #[serde(deserialize_with = "known_or_default")]
     pub voice_pictures: BTreeMap<VoiceSource, VoicePictures>,
-    /// Start a spoken task on the first words of a sentence. Off by default: it can act on half-heard words.
-    pub early_start: bool,
     /// "My language": the language the person speaks and writes in. Automatic (the default) lets each model guess.
     #[serde(deserialize_with = "language_or_auto")]
     pub language: Language,
@@ -232,7 +230,6 @@ impl Default for Settings {
             voice_source: None,
             voice_on: None,
             voice_pictures: BTreeMap::new(),
-            early_start: false,
             language: Language::Auto,
             background_input: false,
             private_mode: false,
@@ -338,7 +335,7 @@ impl Settings {
     pub fn restarts_bridge(&self, after: &Settings) -> bool {
         self.model != after.model
             || self.custom_address != after.custom_address
-            || (self.brain(), self.voice_source, self.early_start) != (after.brain(), after.voice_source, after.early_start)
+            || (self.brain(), self.voice_source) != (after.brain(), after.voice_source)
             || self.confirm_risky != after.confirm_risky
             || self.confirm_all != after.confirm_all
             || self.pause_on_input != after.pause_on_input
@@ -1336,6 +1333,24 @@ mod tests {
         assert_eq!(loaded.model, Settings::default().model);
     }
 
+    /// "Start while I am still speaking" is gone: a file that still has it, on or off, is a whole file, not a damaged one.
+    #[test]
+    fn a_file_with_the_removed_early_start_switch_loads_whole_and_the_next_save_drops_it() {
+        let (_dir, store) = store();
+        for value in ["true", "false", "null", "\"yes\""] {
+            let file = format!(r#"{{"voiceSource":"gemini","confirmAll":true,"earlyStart":{value}}}"#);
+            let Parsed::Whole(loaded) = parse(file.as_bytes()) else { panic!("{file} was read as damaged") };
+            let expected = Settings { voice_source: Some(VoiceSource::Gemini), confirm_all: true, ..Settings::default() };
+            assert_eq!(loaded, expected);
+            written(&store);
+            fs::write(&store.path, file).unwrap();
+            assert_eq!(store.load(), expected);
+            store.save(&store.load()).unwrap();
+            assert!(!fs::read_to_string(&store.path).unwrap().contains("earlyStart"));
+            assert_eq!(store.load(), expected);
+        }
+    }
+
     #[test]
     fn shortcut_hints_are_shown_unless_switched_off_even_in_an_older_file() {
         let (_dir, store) = store();
@@ -1579,17 +1594,6 @@ mod tests {
         assert_eq!(serde_json::to_value(&picked).unwrap()["backgroundInput"], true);
         assert_eq!(older.restarts_bridge(&picked), cfg!(windows));
         assert_eq!(picked.restarts_bridge(&older), cfg!(windows));
-    }
-
-    #[test]
-    fn early_start_is_off_in_older_files_and_a_change_restarts_the_bridge() {
-        let older: Settings = serde_json::from_str(r#"{"voiceSource":"gemini"}"#).unwrap();
-        assert_eq!(serde_json::to_value(&older).unwrap()["earlyStart"], false);
-        let picked: Settings = serde_json::from_str(r#"{"voiceSource":"gemini","earlyStart":true}"#).unwrap();
-        assert_eq!(serde_json::to_value(&picked).unwrap()["earlyStart"], true);
-        assert!(older.restarts_bridge(&picked));
-        assert!(picked.restarts_bridge(&older));
-        assert!(!picked.restarts_bridge(&picked));
     }
 
     #[test]

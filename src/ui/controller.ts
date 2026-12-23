@@ -110,7 +110,7 @@ export class Controller {
       if (this.state.liveVoice.provider === "gpt-live" && (event.type === "voice_request" || event.type === "voice_steer")) return;
       this.apply(event);
       if (event.type === "voice_alert" && this.state.voiceAlert === event.text) this.expireVoiceAlert(event.text);
-      if (event.type === "voice_request") this.spoken(event.text, event.submit, event.early);
+      if (event.type === "voice_request") this.spoken(event.text, event.submit);
       if (event.type === "voice_steer") this.spokenSteer(event.task, event.text);
       if (event.type === "voice_answer") this.spokenAnswer(event.task, event.id, event.allow);
       if (event.type === "live_voice") this.followVoice(event);
@@ -375,7 +375,7 @@ export class Controller {
    * the waiting request of another agent this starts; the start names it, or the core hears it was not taken up.
    * Only the person's own words change a running task's course; another agent's request never does.
    */
-  private submit(text: string, driven: boolean, remote?: string, more: { early?: true; retry_of?: string } = {}, fromAgent = driven || remote !== undefined): void {
+  private submit(text: string, driven: boolean, remote?: string, more: { retry_of?: string } = {}, fromAgent = driven || remote !== undefined): void {
     if (!driven && remote === undefined && takesSteering(this.state)) return this.steer(text);
     const before = this.state;
     this.apply({ type: "ui/submit", task: this.deps.newTaskId(), text, at: this.deps.clock(), fromAgent });
@@ -451,11 +451,11 @@ export class Controller {
   }
 
   /** A task asked for aloud: the same path as typed text, so the same mode, sharing and questions. */
-  private spoken(text: string, submit: boolean, early?: true): void {
+  private spoken(text: string, submit: boolean): void {
     if (this.closingVoice || !this.state.liveVoice.on || this.state.sharing.kind !== "all") return;
     if (isRunning(this.state.phase) || text.trim() === "") return;
     this.apply({ type: "ui/open" });
-    if (submit) this.submit(text.trim(), false, undefined, early ? { early } : {});
+    if (submit) this.submit(text.trim(), false);
     else this.apply({ type: "ui/draft", text: text.trim() });
   }
 

@@ -1,23 +1,18 @@
-"""What a live brain does before its first model call, how it finds a control by its name, and v2 cloud's second question."""
+"""How a live brain finds a control by its name and what it does by itself, before a model call and after one."""
 
 import asyncio
-import json
 import re
-from importlib.util import find_spec
 
 import pytest
 
 from openskydive_bridge.id_ledger import RENUMBERED_SAID
-from openskydive_bridge.early_speech import FINISHED, SPEAKING, STARTED, SpokenSoFar
+from openskydive_bridge.early_speech import FINISHED, SPEAKING, STARTED
 from openskydive_bridge.live_brain import KEPT_BACK, REDRAWN, TICKED_ONCE, GaveUp
-from openskydive_bridge.opening import Opening, OpeningClient
 
-from .test_jiuwen_agent import _until
 from .test_live_brain import SYSTEM, FakeWire, act, gemini, png, preamble_act, result, sent
 from .test_live_brain_early import hear, listened
 
 MAIL = "Mock Mail"
-needs_openjiuwen = pytest.mark.skipif(find_spec("openjiuwen") is None, reason="needs openJiuwen's message classes")
 TREE = 'App: "Mail".\nTree: full\n0 window Mail\n\t34 button Newsletters'
 
 
@@ -319,78 +314,6 @@ def test_one_session_is_given_watch_and_click_and_hands_it_on_with_the_name_and_
     assert given["parameters"]["properties"]["app"]["type"] == "integer" and "0-1000" in str(given["parameters"])
 
 
-def under_way(speaking):
-    """The opening of a task that started early, with nothing left to make."""
-    opening = Opening(speaking)
-    opening.look_first(None)
-    opening.take()
-    return opening
-
-
-def heard(words):
-    """A listen call of the model's and its answer, the whole sentence."""
-    from openjiuwen.core.foundation.llm.schema.message import AssistantMessage, ToolMessage
-    from openjiuwen.core.foundation.llm.schema.tool_call import ToolCall
-
-    call = ToolCall(id=f"heard {words}", type="function", name="listen", arguments="{}", index=0)
-    return [AssistantMessage(content="", tool_calls=[call]),
-            ToolMessage(content=FINISHED.format(words=words), tool_call_id=call.id)]
-
-
-@needs_openjiuwen
-async def test_the_whole_sentence_is_asked_with_while_an_answer_that_only_listens_is_still_coming():
-    from openjiuwen.core.foundation.llm.schema.message import AssistantMessage, ToolMessage, UserMessage
-
-    speech, slow, asked = SpokenSoFar("OPEN THE"), asyncio.Event(), []
-
-    class Client:
-        async def invoke(self, messages, **kwargs):
-            asked.append(messages)
-            if len(asked) == 1:
-                await slow.wait()
-                return heard("x")[0]
-            return AssistantMessage(content="ahead")
-
-    client = OpeningClient(Client(), under_way(lambda: speech.open), lambda: speech if speech.open else None, lambda answer: None, twice=True)
-    messages = [UserMessage(content="OPEN THE")]
-    first = asyncio.create_task(client.invoke(messages))
-    await asyncio.sleep(0)
-    speech.finish("Open the label.")
-    await _until(lambda: len(asked) == 2)
-    assert "has finished speaking" in asked[1][-1].content and not any(getattr(m, "tool_calls", None) for m in asked[1])
-    slow.set()
-    listened = await first
-    told = ToolMessage(content=FINISHED.format(words="Open the label."), tool_call_id=listened.tool_calls[0].id)
-    assert (await client.invoke([*messages, listened, told])).content == "ahead" and len(asked) == 2
-
-
-@needs_openjiuwen
-async def test_an_answer_that_acted_is_not_followed_by_the_one_asked_ahead():
-    from openjiuwen.core.foundation.llm.schema.message import AssistantMessage, ToolMessage, UserMessage
-    from openjiuwen.core.foundation.llm.schema.tool_call import ToolCall
-
-    speech, slow, asked = SpokenSoFar("OPEN THE"), asyncio.Event(), []
-    click = AssistantMessage(content="", tool_calls=[ToolCall(id="a", type="function", name="computer_use", arguments="{}", index=0)])
-
-    class Client:
-        async def invoke(self, messages, **kwargs):
-            asked.append(messages)
-            if len(asked) == 1:
-                await slow.wait()
-                return click
-            return AssistantMessage(content=f"answer {len(asked)}")
-
-    client = OpeningClient(Client(), under_way(lambda: speech.open), lambda: speech if speech.open else None, lambda answer: None, twice=True)
-    first = asyncio.create_task(client.invoke([UserMessage(content="OPEN THE")]))
-    await asyncio.sleep(0)
-    speech.finish("Open the label.")
-    await _until(lambda: len(asked) == 2)
-    slow.set()
-    acted = await first
-    after = [UserMessage(content="OPEN THE"), acted, ToolMessage(content="clicked", tool_call_id="a")]
-    assert (await client.invoke(after)).content == "answer 3"
-
-
 def test_press_finds_a_name_that_only_the_latest_change_lists():
     b = gemini([[act(1, "press", app=1, names=["Select Winter routes", "Archive"])], [act(2, "finish", answer="Done")]])
     b._keep_tree(1, INBOX)
@@ -406,107 +329,10 @@ def test_press_says_which_name_it_did_not_find():
     assert any('2 controls in the list have exactly the name "Star"' in str(v) for v in sent())
 
 
-@needs_openjiuwen
-def test_only_the_newest_listen_is_sent_and_a_clicks_result_is_said_plainly():
-    from openjiuwen.core.foundation.llm.schema.message import ToolMessage, UserMessage
-
-    from openskydive_bridge.opening import SENT, _shorter
-
-    first, last = heard("A"), heard("A B")
-    click = ToolMessage(content="OUTCOME: unconfirmed - read the surface.\n\nAction [dispatched]: #1", tool_call_id="c")
-    kept = _shorter([UserMessage(content="Go"), *first, click, *last])
-    assert [m.role for m in kept] == ["user", "tool", "assistant", "tool"] and kept[-1] is last[1]
-    assert kept[1].content == f"{SENT}\n\nAction [dispatched]: #1" and "OUTCOME" in click.content
-
-
-async def test_a_late_answer_is_asked_for_twice_and_the_first_to_come_is_taken(monkeypatch):
-    from openskydive_bridge import opening
-
-    monkeypatch.setattr(opening, "LATE_S", 0.02)
-    asked = []
-
-    async def ask():
-        asked.append(1)
-        if len(asked) == 1:
-            await asyncio.sleep(60)
-        return len(asked)
-
-    assert await asyncio.wait_for(opening._first_of_two(ask), 1) == 2
-
-
-async def test_an_answer_in_time_is_asked_for_once_and_an_error_is_raised():
-    from openskydive_bridge.opening import _first_of_two
-
-    asked = []
-
-    async def fails():
-        asked.append(1)
-        raise ValueError("no")
-
-    with pytest.raises(ValueError):
-        await _first_of_two(fails)
-    assert len(asked) == 1
-
-
 def test_press_finds_a_name_that_the_list_quotes():
     b = gemini([[act(1, "press", app=1, names=["Select Newsletter: winter routes"])], [act(2, "finish", answer="Done")]])
     b._keep_tree(1, 'Tree: full\n\t190 [ ] Tick box "Select Newsletter: winter routes", Minimum: 0\n\t191 button "Archive Newsletter: winter routes", Value: ""')
     assert "element(190)" in hear(b, [SYSTEM, {"role": "user", "content": preamble_act() + "Tick it"}]).calls[0]["args"]["code"]
-
-
-# ---- v2 cloud: a control drawn anew, a click that changed nothing ---------------------------------------------------
-def step(code, result):
-    from openjiuwen.core.foundation.llm.schema.message import AssistantMessage, ToolMessage
-    from openjiuwen.core.foundation.llm.schema.tool_call import ToolCall
-
-    call = ToolCall(id="s", type="function", name="computer_use", arguments=json.dumps({"title": "Do it", "code": code}), index=0)
-    return [AssistantMessage(content="", tool_calls=[call]), ToolMessage(content=result, tool_call_id="s")]
-
-
-def cloud(*answers):
-    from openjiuwen.core.foundation.llm.schema.message import AssistantMessage
-
-    asked = []
-
-    class Client:
-        async def invoke(self, messages, **kwargs):
-            asked.append(messages)
-            return AssistantMessage(content=answers[len(asked) - 1])
-
-    return OpeningClient(Client(), under_way(lambda: False), lambda: None, lambda answer: None, twice=True), asked
-
-
-@needs_openjiuwen
-async def test_v2_cloud_reads_the_window_itself_when_a_control_was_drawn_anew():
-    from openjiuwen.core.foundation.llm.schema.message import ToolMessage
-
-    client, asked = cloud("unused", "unused")
-    reply = await client.invoke(step('app = computer.app("Mail")\napp.element(6).click()',
-                                     "ComputerUseError: click: the original reference was retired"))
-    code = json.loads(reply.tool_calls[0].arguments)["code"]
-    assert 'computer.app("Mail")' in code and "full=True" in code
-    assert not asked
-    after = [*step("app.element(6).click()", "ComputerUseError: click: the original reference was retired"), reply,
-             ToolMessage(content="Tree: full\n7 box", tool_call_id=reply.tool_calls[0].id)]
-    assert (await client.invoke(after)).content == "unused"
-    assert "7 box" in asked[0][-1].content and asked[0][-1].role == "user" and reply not in asked[0]
-    assert (await client.invoke(step("app.element(6).click()", "Tree: diff"))).content == "unused"
-
-
-@needs_openjiuwen
-async def test_v2_cloud_is_asked_once_more_when_it_is_done_after_a_click_at_a_point_that_changed_nothing():
-    from openskydive_bridge.opening import MISSED
-
-    client, asked = cloud("Archived", "It was done before", "Archived")
-    missed = step('computer.app("Mail").click(at=(5, 5))', "Action [dispatched]: #1\nTree: unchanged")
-    assert (await client.invoke(missed)).content == "It was done before" and asked[1][-1].content == MISSED
-    assert (await client.invoke(missed)).content == "Archived" and len(asked) == 3  # sent back once in a task
-
-
-@needs_openjiuwen
-async def test_v2_cloud_is_done_after_a_click_by_number_whatever_the_window_shows():
-    client, asked = cloud("Archived")
-    assert (await client.invoke(step("app.element(6).click()", "Tree: unchanged"))).content == "Archived" and len(asked) == 1
 
 
 def test_what_an_earlier_task_tried_does_not_hold_back_the_next():
@@ -515,25 +341,6 @@ def test_what_an_earlier_task_tried_does_not_hold_back_the_next():
     hear(b, [SYSTEM, {"role": "user", "content": preamble_act() + "Open it"}])
     b._forget_tries()
     assert not b._banned and not b._objected
-
-
-@needs_openjiuwen
-async def test_a_typed_task_is_asked_once_however_late_the_answer_is(monkeypatch):
-    from openjiuwen.core.foundation.llm.schema.message import AssistantMessage, UserMessage
-
-    from openskydive_bridge import opening
-
-    monkeypatch.setattr(opening, "LATE_S", 0.01)
-    asked = []
-
-    class Slow:
-        async def invoke(self, messages, **kwargs):
-            asked.append(messages)
-            await asyncio.sleep(0.05)
-            return AssistantMessage(content="Done")
-
-    client = OpeningClient(Slow(), Opening(lambda: False), lambda: None, lambda answer: None, twice=True)
-    assert (await client.invoke([UserMessage(content="Open it")])).content == "Done" and len(asked) == 1
 
 
 def test_a_name_is_found_without_the_marks_that_the_list_has():
@@ -612,87 +419,6 @@ def test_a_look_made_after_a_driver_reset_stays_here_while_the_person_speaks():
     history += listened(call["id"], FINISHED.format(words="IN THE MAIL WINDOW OPEN THE FIRST LABEL"))
     hear(b, history)
     assert "34 button Newsletters" in told()
-
-
-def asked_about_mail(opening, speaking_words):
-    """The conversation of a run whose opening read Mail while the person spoke."""
-    from openjiuwen.core.foundation.llm.schema.message import AssistantMessage, ToolMessage, UserMessage
-
-    from openskydive_bridge.opening import _reply
-
-    opening.look_first("Mail")
-    calls = opening.take()
-    assert opening.keeps(calls[0][2]["code"], TREE, lambda: None)
-    return [UserMessage(content=speaking_words), _reply(AssistantMessage, calls),
-            ToolMessage(content=TREE, tool_call_id=calls[0][0]), ToolMessage(content="more", tool_call_id=calls[1][0])]
-
-
-@needs_openjiuwen
-def test_v2_cloud_does_not_send_that_window_with_the_question_asked_ahead_in_the_next_run():
-    from openjiuwen.core.foundation.llm.schema.message import UserMessage
-
-    opening = Opening(lambda: True)
-    messages = asked_about_mail(opening, "MUM I WILL")
-    assert "34 button" not in str(opening.told(messages)) and "34 button" in str(opening.told_ahead(messages, "MUM"))
-    opening.over()
-    opening.look_first(None)
-    opening.take()
-    messages.append(UserMessage(content="OPEN NOTES AND"))
-    assert "34 button" not in str(opening.told_ahead(messages, "OPEN NOTES AND WRITE"))
-
-
-@needs_openjiuwen
-async def test_the_question_asked_ahead_ends_with_the_run():
-    from openjiuwen.core.foundation.llm.schema.message import UserMessage
-
-    speech, slow, ended = SpokenSoFar("OPEN"), asyncio.Event(), []
-
-    class Client:
-        asked = 0
-
-        async def invoke(self, messages, **kwargs):
-            self.asked += 1
-            if self.asked == 1:
-                await slow.wait()
-                return heard("x")[0]
-            try:
-                await asyncio.sleep(30)
-            except asyncio.CancelledError:
-                ended.append(True)
-                raise
-
-    client = OpeningClient(Client(), under_way(lambda: speech.open), lambda: speech if speech.open else None,
-                           lambda answer: None, twice=False)
-    first = asyncio.create_task(client.invoke([UserMessage(content="OPEN")]))
-    await asyncio.sleep(0)
-    speech.finish("OPEN IT")
-    await asyncio.sleep(0.02)
-    slow.set()
-    await first
-    client.drop_ahead()
-    await asyncio.sleep(0.02)
-    assert ended == [True]
-
-
-@needs_openjiuwen
-@pytest.mark.parametrize(("twice", "requests"), [(True, 2), (False, 1)])
-async def test_a_late_answer_is_asked_for_again_only_where_another_host_may_be_sooner(monkeypatch, twice, requests):
-    from openjiuwen.core.foundation.llm.schema.message import AssistantMessage, UserMessage
-
-    from openskydive_bridge import opening
-
-    monkeypatch.setattr(opening, "LATE_S", 0.01)
-    asked = []
-
-    class Slow:
-        async def invoke(self, messages, **kwargs):
-            asked.append(messages)
-            await asyncio.sleep(0.05)
-            return AssistantMessage(content="Done")
-
-    client = OpeningClient(Slow(), under_way(lambda: False), lambda: None, lambda answer: None, twice=twice)
-    await client.invoke([UserMessage(content="Open it")])
-    assert len(asked) == requests
 
 
 def test_an_answer_is_not_corrected_with_numbers_of_a_window_that_is_kept_back():
