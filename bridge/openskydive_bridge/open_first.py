@@ -60,7 +60,8 @@ CLOSED_LIST = ("\nprint(" + repr(CLOSED_MARK) + ")\n"
 
 # On Linux and Windows the driver itself (patch 0011) says which app of one name is installed and not running, by what
 # each system can tell: Linux has no identity for a running app, so there it is the processes' and windows' own
-# evidence, and Windows lists running apps only, so there it is a lookup of the name. The rows need no check here.
+# evidence, and Windows lists running apps only, so there it is a lookup of the name and no process that may be the
+# app's. The rows need no check here.
 NAMED_CLOSED_LIST = ("\nprint(" + repr(CLOSED_MARK) + ")\n"
                      "for a in every:\n"
                      "    if not a.is_running:\n"

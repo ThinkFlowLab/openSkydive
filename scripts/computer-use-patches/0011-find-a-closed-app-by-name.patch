@@ -1,16 +1,22 @@
 What: computer.list_apps(closed="Calculator") gives the running applications and, beside them, the closed one of
-  exactly that name, when there is just one. A host that knows which application the user asked to open can then tell that it is installed
-  and not running, and open and read it before the model's first call. Nothing is started by the listing.
+  exactly that name, when there is just one. A host that knows which application the user asked to open can then tell
+  that it is installed and not running, and open and read it before the model's first call. Nothing is started by the
+  listing.
   macOS lists every installed application already. Windows lists running ones only; the same name now goes to the
-  driver's existing launch lookup (nativeWindowsApplicationLookup), for at most 2 s, and a failed lookup leaves the
+  driver's existing launch lookup (nativeWindowsApplicationLookup), for at most 1.5 s, and a failed lookup leaves the
   running applications. A name with a slash, backslash, colon or control character, which that lookup would also try
-  as a program's path, is not looked up. No Windows code changes.
+  as a program's path, is not looked up. Its entry is given only when
+  no process, with or without a window, can be its own: none of its file's name, none from its program's folder (outside
+  the Windows folder) and none of its package. An entry with neither a program nor a package, or an unreadable process
+  list, gives none. The processes' names, paths and package IDs are read in Python (kernel32) and go no further. No C#
+  code changes.
   Linux lists installed entries, but cannot say that one is not running: a process has no link to its entry. The
-  provider now marks an entry `closed` only when it can be started, no process runs its command's file, no window has
-  its ID, name, command or declared class as its class, and it could be told if it ran (its command is a program and
-  not a script or launcher, or it declares its windows' class). It reads /proc/<pid>/exe of this user's processes for
-  this, and four bytes of each installed program; neither leaves the provider. When a window's program cannot be told
-  or a window is missing from the list, no entry is marked.
+  provider now marks an entry `closed` only when it can be started, its command is a program and not a script or
+  launcher (so no Snap or Flatpak), no process runs that file, goes by its name or was started from the entry, and no
+  window has its ID, name, command or declared class as its class. For this it reads /proc/<pid>/exe, comm, the
+  command's first word, GIO_LAUNCHED_DESKTOP_FILE from the environment (nothing else of it is kept), and four bytes of
+  each installed program; none of it leaves the provider. When a window's program cannot be told or a window is
+  missing from the list, no entry is marked.
 Default behaviour changed: no. Without closed= the call gives what it gave.
 Systems: Linux and Windows use it; on macOS closed= gives the running applications only. It is applied on all three.
 Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
@@ -163,10 +169,10 @@ index 9190004..abf4d60 100644
          return await self._query({"kind": "applications", "windowTitle": title}, 30000)
 diff --git a/computer_use_engine/native/query/closed_apps.py b/computer_use_engine/native/query/closed_apps.py
 new file mode 100644
-index 0000000..fee4e79
+index 0000000..b3ff426
 --- /dev/null
 +++ b/computer_use_engine/native/query/closed_apps.py
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,65 @@
 +# coding: utf-8
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
@@ -174,7 +180,8 @@ index 0000000..fee4e79
 +
 +Nothing is launched here. A Linux directory marks the installed entries that
 +surely do not run (``closed``); a Windows one lists running applications
-+only, and has its launch lookup for one name.
++only, and has its launch lookup for one name. Its rows are launch entries, which
++say nothing of what runs, so the processes are asked (``windows_programs``).
 +"""
 +
 +from __future__ import annotations
@@ -183,6 +190,7 @@ index 0000000..fee4e79
 +
 +from computer_use.errors import ComputerUseError
 +from computer_use.native.query.directory import WINDOWS_APPLICATION_LOOKUP
++from computer_use.native.query.windows_programs import may_run, running_programs
 +
 +if TYPE_CHECKING:
 +    from computer_use.interaction.read.acquisition.directory.service import NativeDirectory
@@ -192,7 +200,7 @@ index 0000000..fee4e79
 +# A host reads this line to see whether list_apps takes closed=. Raise it when what closed= gives changes.
 +REVISION = 1
 +
-+LOOKUP_TIMEOUT_MS = 2000
++LOOKUP_TIMEOUT_MS = 1500
 +MAX_NAME = 128
 +
 +
@@ -221,13 +229,145 @@ index 0000000..fee4e79
 +        except ComputerUseError as error:
 +            if error.code == "cancelled":
 +                raise
++        except TimeoutError:  # the lookup's own clock
++            pass
 +        else:
 +            if found["session"] == directory["session"]:
-+                # The lookup gives launch candidates; starting one uses the window it already has, if any.
-+                installed = [{**item, "closed": True} for item in found["applications"]]
++                programs = running_programs()
++                installed = [{**item, "closed": not may_run(item, programs)} for item in found["applications"]]
 +    called = [item for item in installed if is_called(item, name)]
 +    # With a second of the name, or one that may be running, the name does not say which one is meant.
 +    return running + (called if len(called) == 1 and called[0].get("closed") is True else [])
+diff --git a/computer_use_engine/native/query/windows_programs.py b/computer_use_engine/native/query/windows_programs.py
+new file mode 100644
+index 0000000..e01005b
+--- /dev/null
++++ b/computer_use_engine/native/query/windows_programs.py
+@@ -0,0 +1,124 @@
++# coding: utf-8
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++"""Whether an application Windows can start may already run, with or without a window.
++
++The driver's own launch looks for a visible window only, so an application in
++the notification area, or a window that declares another ID, would be started
++again. Processes are read here and nothing is changed.
++"""
++
++from __future__ import annotations
++
++import ctypes
++import ntpath
++import os
++from typing import TYPE_CHECKING, NamedTuple
++
++if TYPE_CHECKING:
++    from computer_use.protocol.records import Record
++
++
++class Program(NamedTuple):
++    """One process: its file's name, and its path and application ID where Windows tells them."""
++
++    name: str
++    path: str | None = None
++    identifier: str | None = None
++
++
++class _ProcessEntry(ctypes.Structure):
++    _fields_ = [
++        ("size", ctypes.c_uint32),
++        ("usage", ctypes.c_uint32),
++        ("processId", ctypes.c_uint32),
++        ("defaultHeapId", ctypes.c_size_t),
++        ("moduleId", ctypes.c_uint32),
++        ("threads", ctypes.c_uint32),
++        ("parentProcessId", ctypes.c_uint32),
++        ("basePriority", ctypes.c_int32),
++        ("flags", ctypes.c_uint32),
++        ("exeFile", ctypes.c_wchar * 260),
++    ]
++
++
++def _kernel():
++    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
++    handle, uint, boolean = ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int
++    size, entry = ctypes.POINTER(uint), ctypes.POINTER(_ProcessEntry)
++    declarations = {
++        "CreateToolhelp32Snapshot": ([uint, uint], handle),
++        "Process32FirstW": ([handle, entry], boolean),
++        "Process32NextW": ([handle, entry], boolean),
++        "OpenProcess": ([uint, boolean, uint], handle),
++        "QueryFullProcessImageNameW": ([handle, uint, ctypes.c_wchar_p, size], boolean),
++        "GetApplicationUserModelId": ([handle, size, ctypes.c_wchar_p], ctypes.c_long),
++        "CloseHandle": ([handle], boolean),
++    }
++    for name, (arguments, result) in declarations.items():
++        function = getattr(kernel, name)
++        function.argtypes, function.restype = arguments, result
++    return kernel
++
++
++def _program(kernel, process, name):
++    handle = kernel.OpenProcess(0x1000, False, process)  # PROCESS_QUERY_LIMITED_INFORMATION
++    if not handle:
++        return Program(name)
++    try:
++        path, length = ctypes.create_unicode_buffer(32768), ctypes.c_uint32(32768)
++        found = kernel.QueryFullProcessImageNameW(handle, 0, path, ctypes.byref(length))
++        identifier, size = ctypes.create_unicode_buffer(1024), ctypes.c_uint32(1024)
++        packaged = kernel.GetApplicationUserModelId(handle, ctypes.byref(size), identifier) == 0
++        return Program(name, path.value if found else None, identifier.value if packaged else None)
++    finally:
++        kernel.CloseHandle(handle)
++
++
++def running_programs() -> list[Program] | None:
++    """Every process that runs now, or None when they cannot be listed."""
++    try:
++        kernel = _kernel()
++        snapshot = kernel.CreateToolhelp32Snapshot(2, 0)  # TH32CS_SNAPPROCESS
++        if not snapshot or snapshot == ctypes.c_void_p(-1).value:
++            return None
++        programs = []
++        try:
++            entry = _ProcessEntry()
++            entry.size = ctypes.sizeof(entry)
++            more = kernel.Process32FirstW(snapshot, ctypes.byref(entry))
++            while more:
++                programs.append(_program(kernel, entry.processId, entry.exeFile))
++                more = kernel.Process32NextW(snapshot, ctypes.byref(entry))
++            ended = ctypes.get_last_error() == 18  # ERROR_NO_MORE_FILES
++        finally:
++            kernel.CloseHandle(snapshot)
++    except (AttributeError, OSError):
++        return None
++    return programs if programs and ended else None
++
++
++def _inside(path, folder):
++    return path.startswith(folder.rstrip("\\") + "\\")
++
++
++def may_run(application: Record, programs: list[Program] | None) -> bool:
++    """Whether a process may be this launch entry's; also when that cannot be told."""
++    if programs is None:
++        return True
++    identifier = (application["identifier"] or "").casefold()
++    family, packaged, _ = identifier.partition("!")
++    if packaged and any((program.identifier or "").casefold().partition("!")[0] == family for program in programs):
++        return True
++    if not application["path"]:
++        return not packaged  # neither a program nor a package to look for
++    path = ntpath.normpath(application["path"]).casefold()
++    folder, name = ntpath.split(path)
++    if any(program.name.casefold() == name for program in programs):
++        return True
++    windows = ntpath.normpath(os.environ.get("SYSTEMROOT") or "C:\\Windows").casefold()
++    if _inside(path, windows):
++        # Its folder is shared. An entry whose ID is not the program itself may tell it (cmd.exe) what to run.
++        return ntpath.basename(identifier) != name
++    # A launcher (Update.exe, chrome_proxy.exe) runs another program of its folder.
++    return any(program.path and _inside(ntpath.normpath(program.path).casefold(), folder) for program in programs)
 diff --git a/computer_use_engine/protocol/directory.py b/computer_use_engine/protocol/directory.py
 index e91614d..17194fc 100644
 --- a/computer_use_engine/protocol/directory.py
@@ -242,10 +382,10 @@ index e91614d..17194fc 100644
          windowSummary=obj({"count": count, "titles": array(identity, max=2)}).optional(),
 diff --git a/os_adapter/linux/src/computer_use_linux/windowing/closed_entries.py b/os_adapter/linux/src/computer_use_linux/windowing/closed_entries.py
 new file mode 100644
-index 0000000..e8363a8
+index 0000000..a4c8feb
 --- /dev/null
 +++ b/os_adapter/linux/src/computer_use_linux/windowing/closed_entries.py
-@@ -0,0 +1,78 @@
+@@ -0,0 +1,107 @@
 +# coding: utf-8
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
@@ -288,40 +428,69 @@ index 0000000..e8363a8
 +
 +
 +def running_programs(ctx):
-+    """The files that processes run, as far as this user may see them; None when they cannot be listed."""
++    """The files that processes run, the names they go by, and the desktop entries Gio started them from.
++
++    Names are lower case, entries are file names. None when processes cannot be listed. A program can hide its file
++    from its own user (a password manager does), but not its name; one that became another program keeps its entry.
++    """
 +    try:
 +        processes = [name for name in os.listdir("/proc") if name.isdigit()]
 +    except OSError:
 +        return None
-+    programs = set()
++    files, names, entries = set(), set(), set()
 +    for process in processes:
 +        ctx.check()
 +        try:
-+            programs.add(_file(os.readlink(f"/proc/{process}/exe")))
-+        except OSError:  # it ended, or is another user's
-+            continue
-+    return programs
++            files.add(_file(os.readlink(f"/proc/{process}/exe")))
++        except OSError:  # it ended, is another user's or hides it
++            pass
++        for source in ("comm", "cmdline"):
++            try:
++                with open(f"/proc/{process}/{source}", "rb") as file:
++                    called = file.read(4096).split(b"\0")[0].rstrip(b"\n")
++            except OSError:
++                continue
++            names.add(os.path.basename(os.fsdecode(called)).casefold())
++        entries.add(_started_from(process))
++    return files, names, entries - {None}
 +
 +
-+def closed_entries(records, windows, programs, ctx):
++def _started_from(process):
++    """The desktop entry file in the process's environment, of which nothing else is kept."""
++    try:
++        with open(f"/proc/{process}/environ", "rb") as file:
++            for field in file.read(1024 * 1024).split(b"\0"):
++                if field.startswith(b"GIO_LAUNCHED_DESKTOP_FILE="):
++                    return os.path.basename(os.fsdecode(field.partition(b"=")[2]))
++    except OSError:
++        pass
++    return None
++
++
++def closed_entries(records, windows, running, ctx):
 +    """The IDs of the ``records`` ({ID: NativeInstallation}) that surely do not run.
 +
-+    ``windows`` are (executable or None, window classes), ``programs`` the files
-+    processes run. An entry is closed when no process runs its command's file,
-+    no window has a class of its, and it could be told if it ran: its command is
-+    its program, or it declares its windows' class and every window has one.
++    ``windows`` are (executable or None, window classes), ``running`` is what
++    ``running_programs`` gave. An entry is closed when its command is itself its
++    program, no process runs that file, goes by its name or was started from the
++    entry, and no window has a class of its. A script, Snap or Flatpak may run without a window as a program
++    that nothing here links to the entry, so it is never said to be closed.
 +    """
-+    if programs is None or any(executable is None for executable, _ in windows):
++    if running is None or any(executable is None for executable, _ in windows):
 +        return []
-+    programs = programs | {_file(executable) for executable, _ in windows}
-+    declared = [{value.casefold() for value in values if isinstance(value, str) and value} for _, values in windows]
-+    classes = set().union(*declared)
++    files, called, entries = running
++    files = files | {_file(executable) for executable, _ in windows}
++    classes = {value.casefold() for _, values in windows for value in values if isinstance(value, str) and value}
 +    closed = []
 +    for app_id, record in records.items():
 +        ctx.check()
-+        if not record.available or record.executable_path in programs or _names(record) & classes:
++        if not record.available or record.executable_path in files or _names(record) & classes:
 +            continue
-+        if _own_program(record) or record.startup_wm_class and all(declared):
++        name = os.path.basename(record.executable_path).casefold()
++        # The kernel keeps 15 bytes of a name.
++        if {name, os.fsdecode(os.fsencode(name)[:15])} & called or record.identifier in entries:
++            continue
++        if _own_program(record):
 +            closed.append(app_id)
 +    return closed
 diff --git a/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py b/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
@@ -377,15 +546,16 @@ index ea26a39..0514698 100644
          apps, members, windows, notes = self.discover(ctx, include_installations=False)
 diff --git a/tests/unit_tests/test_closed_apps_by_name.py b/tests/unit_tests/test_closed_apps_by_name.py
 new file mode 100644
-index 0000000..be217a9
+index 0000000..c919e29
 --- /dev/null
 +++ b/tests/unit_tests/test_closed_apps_by_name.py
-@@ -0,0 +1,220 @@
+@@ -0,0 +1,285 @@
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
 +"""``list_apps(closed=name)``: the running applications, and the closed one of exactly that name."""
 +
 +import asyncio
++import io
 +import sys
 +from pathlib import Path
 +from types import SimpleNamespace
@@ -399,7 +569,10 @@ index 0000000..be217a9
 +from computer_use.errors import ComputerUseError  # noqa: E402
 +from computer_use.interaction.agent.requests import DiscoverApps  # noqa: E402
 +from computer_use.interaction.query.instances.pipeline import ApplicationDiscoveryPipeline  # noqa: E402
++from computer_use.native.lifecycle import NativeClaimDeadline  # noqa: E402
++from computer_use.native.query import closed_apps, windows_programs  # noqa: E402
 +from computer_use.native.query.directory import WINDOWS_APPLICATION_LOOKUP  # noqa: E402
++from computer_use.native.query.windows_programs import Program, may_run  # noqa: E402
 +from computer_use.protocol.directory import decode_directory  # noqa: E402
 +from computer_use_linux.windowing import closed_entries as closed_module  # noqa: E402
 +from computer_use_linux.windowing import native_directory  # noqa: E402
@@ -439,6 +612,52 @@ index 0000000..be217a9
 +    return [(app.display_name, app.is_running) for app in listed]
 +
 +
++@pytest.fixture(autouse=True)
++def programs(monkeypatch):
++    """What runs on the Windows computer of these tests."""
++    running = [Program("explorer.exe", r"C:\Windows\explorer.exe")]
++    monkeypatch.setattr(closed_apps, "running_programs", lambda: running)
++    monkeypatch.setenv("SYSTEMROOT", r"C:\Windows")
++    return running
++
++
++def start_entry(name, path=None, identifier=None):
++    return row(name, path=path, identifier=identifier)
++
++
++NOTEPAD = start_entry("Notepad", r"C:\Windows\System32\notepad.exe", r"{1AC14E77}\notepad.exe")
++DISCORD = start_entry("Discord", r"C:\Users\a\Discord\Update.exe", "com.squirrel.Discord.Discord")
++CHROME = start_entry("Google Chrome", r"C:\Program Files\Google\Chrome\Application\chrome.exe", "Chrome")
++CALCULATOR = start_entry("Calculator", None, "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App")
++
++
++@pytest.mark.parametrize("application, program", [
++    (NOTEPAD, Program("Notepad.exe")),  # another user's or a protected one tells its name only
++    (DISCORD, Program("Discord.exe", r"C:\Users\a\Discord\app-1.0\Discord.exe")),  # in the notification area
++    (CHROME, Program("chrome.exe", CHROME["path"])),  # its windows declare a profile's ID
++    (CALCULATOR, Program("CalculatorApp.exe", r"C:\x\CalculatorApp.exe", CALCULATOR["identifier"].lower())),
++])
++def test_a_windows_app_that_runs_without_a_window_is_not_closed(programs, application, program):
++    name = application["displayName"]
++    assert names(Directory("windows", [], [application]), name) == [(name, False)]
++    programs.append(program)
++    assert names(Directory("windows", [], [application]), name) == []
++
++
++@pytest.mark.parametrize("application", [
++    start_entry("Notes", None, "Some.Id"), start_entry("Notes"),  # nothing to look for among the processes
++    start_entry("Notes", r"C:\Windows\System32\cmd.exe", "Microsoft.AutoGenerated.{1}"),  # told what to run
++])
++def test_a_windows_entry_that_cannot_be_told_is_not_closed(application):
++    assert names(Directory("windows", [], [application]), "Notes") == []
++
++
++def test_no_windows_app_is_closed_when_processes_cannot_be_listed(monkeypatch):
++    assert may_run(NOTEPAD, None) and not may_run(NOTEPAD, [])
++    monkeypatch.setattr(windows_programs, "_kernel", lambda: (_ for _ in ()).throw(OSError()))
++    assert windows_programs.running_programs() is None
++
++
 +LINUX = [row("Files", True), row("Calculator", closed=True, aliases=["计算器"]), row("Notes"), row("Mail", closed=True)]
 +
 +
@@ -462,11 +681,13 @@ index 0000000..be217a9
 +@pytest.mark.parametrize("second", [row("Mail", id="two"), row("Mail", id="two", closed=True)])
 +def test_two_installed_apps_of_one_name_give_none(second):
 +    assert names(Directory("linux", [*LINUX, second]), "Mail") == [("Files", True)]
-+    assert names(Directory("windows", [], [row("Mail"), second]), "Mail") == []
++    mail = start_entry("Mail", r"C:\Mail\mail.exe", "Mail")
++    assert names(Directory("windows", [], [mail]), "Mail") == [("Mail", False)]
++    assert names(Directory("windows", [], [mail, {**mail, "id": "two"}]), "Mail") == []
 +
 +
 +def test_windows_looks_that_one_name_up():
-+    directory = Directory("windows", [row("Files", True)], [row("Notepad"), row("Notepad Classic")])
++    directory = Directory("windows", [row("Files", True)], [NOTEPAD, {**NOTEPAD, "displayName": "Notepad Classic"}])
 +    # What Windows finds by a program's file name is not called that, and is left out.
 +    assert names(directory, "notepad") == [("Files", True), ("Notepad", False)]
 +    assert [name for name, _ in directory.asked] == ["notepad"]
@@ -484,12 +705,14 @@ index 0000000..be217a9
 +                         error=ComputerUseError({"code": code, "effect": "none", "target": None, "detail": "x"}))
 +
 +    assert names(failing("deadline_exceeded"), "Notepad") == [("Files", True)]
++    late = Directory("windows", [row("Files", True)], error=NativeClaimDeadline("late"))
++    assert names(late, "Notepad") == [("Files", True)]
 +    with pytest.raises(ComputerUseError):
 +        names(failing("cancelled"), "Notepad")
 +
 +
 +def test_a_driver_without_the_lookup_is_not_asked():
-+    directory = Directory("windows", [row("Files", True)], [row("Notepad")], capabilities=())
++    directory = Directory("windows", [row("Files", True)], [NOTEPAD], capabilities=())
 +    assert names(directory, "Notepad") == [("Files", True)] and directory.asked == []
 +
 +
@@ -533,8 +756,8 @@ index 0000000..be217a9
 +FILES = ("/usr/bin/nautilus", ("org.gnome.Nautilus",))
 +
 +
-+def is_closed(record, *windows, programs=frozenset()):
-+    return closed_entries({"a": record}, list(windows), set(programs), CTX) == ["a"]
++def is_closed(record, *windows, programs=(), called=(), entries=()):
++    return closed_entries({"a": record}, list(windows), (set(programs), set(called), set(entries)), CTX) == ["a"]
 +
 +
 +def test_a_program_nothing_runs_is_closed(tmp_path):
@@ -549,6 +772,10 @@ index 0000000..be217a9
 +    assert not is_closed(record, FILES, (path, ("other",)))
 +    assert not is_closed(record, FILES, (path + " (deleted)", ("other",)))  # updated while it runs
 +    assert not is_closed(record, FILES, programs={path})  # it runs without a window
++    assert not is_closed(record, FILES, called={"notes"})  # and hides its file
++    assert not is_closed(record, FILES, entries={record.identifier})  # and became another program
++    long = entry(tmp_path, program="notes-with-a-long-name")
++    assert is_closed(long, FILES) and not is_closed(long, FILES, called={"notes-with-a-lo"})
 +    for own in ("org.example.Notes", "NOTES", "notes"):  # its ID, name or command as the class
 +        assert not is_closed(record, FILES, ("/usr/lib/notes/notes-bin", (own,)))
 +    assert not is_closed(record, FILES, (None, ("other",)))  # a window whose program cannot be told
@@ -559,16 +786,14 @@ index 0000000..be217a9
 +    assert not is_closed(entry(tmp_path, available=False), FILES)
 +
 +
-+def test_a_script_or_launcher_counts_only_by_the_class_it_declares(tmp_path):
++def test_a_script_or_launcher_is_never_said_to_be_closed(tmp_path):
 +    script = entry(tmp_path, elf=False)
 +    snap = entry(tmp_path, program="snap", executable="/snap/bin/notes")
 +    flatpak = entry(tmp_path, program="flatpak", given_program=True)
 +    for record in (script, snap, flatpak):
 +        assert not is_closed(record, FILES)
-+        record.startup_wm_class = "notes-window"
-+        assert is_closed(record, FILES)
-+        assert not is_closed(record, FILES, ("/usr/bin/python3", ("Notes-Window",)))
-+        assert not is_closed(record, FILES, ("/usr/bin/python3", ()))  # it may be that window
++        record.startup_wm_class = "notes-window"  # it may run with no window, as a program of another name
++        assert not is_closed(record, FILES)
 +
 +
 +def test_programs_are_read_from_proc(monkeypatch):
@@ -581,7 +806,16 @@ index 0000000..be217a9
 +        return links[path]
 +
 +    monkeypatch.setattr(closed_module.os, "readlink", readlink)
-+    assert running_programs(CTX) == {"/usr/bin/a", "/usr/bin/b"}
++    texts = {"/proc/2/comm": b"keepassxc\n", "/proc/2/cmdline": b"/usr/bin/KeePassXC\0--x\0", "/proc/3/comm": b"b\n",
++             "/proc/3/environ": b"A=1\0GIO_LAUNCHED_DESKTOP_FILE=/usr/share/applications/b.desktop\0B=2\0"}
++
++    def read(path, mode):
++        if path not in texts:
++            raise PermissionError(path)
++        return io.BytesIO(texts[path])
++
++    monkeypatch.setattr(closed_module, "open", read, raising=False)
++    assert running_programs(CTX) == ({"/usr/bin/a", "/usr/bin/b"}, {"keepassxc", "b"}, {"b.desktop"})
 +    monkeypatch.setattr(closed_module.os, "listdir", lambda path: (_ for _ in ()).throw(OSError()))
 +    assert running_programs(CTX) is None
 +
@@ -594,7 +828,7 @@ index 0000000..be217a9
 +    directory.installations["a"] = record
 +    window = SimpleNamespace(window=SimpleNamespace(pid=7, process_start="b", wm_class=FILES[1]))
 +    monkeypatch.setattr(native_directory, "process_executable", lambda pid, birth: FILES[0])
-+    monkeypatch.setattr(native_directory, "running_programs", lambda ctx: set())
++    monkeypatch.setattr(native_directory, "running_programs", lambda ctx: (set(), set(), set()))
 +    # Started by this driver, with no window yet.
 +    monkeypatch.setattr(directory, "live_launches", lambda ctx: [(1, "b", record, {})] if launched else [])
 +    running = row("Files", True, **({"windowSummary": {"count": 1, "titles": []}} if complete else {}))
