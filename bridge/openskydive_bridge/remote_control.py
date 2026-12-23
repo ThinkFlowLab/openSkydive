@@ -224,16 +224,23 @@ class RemoteControl:
         return self.state.current.as_dict() if self.state.current else dict(IDLE)
 
     async def _start(self, kind: str, text: str, mode: str, waits: bool = False) -> TaskView:
-        """Ask the app to start a task; it answers with the task's id or a rejection."""
+        """Have the app start a task. An agent that is refused still does not wait for the task it gave up before."""
         giving_up = self._giving_up is not None
+        try:
+            return await self._ask_to_start(kind, text, mode, waits)
+        except (Busy, Rejected, NoAnswer):
+            if giving_up:
+                self._give_up_later()
+            raise
+
+    async def _ask_to_start(self, kind: str, text: str, mode: str, waits: bool) -> TaskView:
+        """Ask the app to start a task; it answers with the task's id or a rejection."""
         link = await self._linked()
         self._reply = None
         wait = {"wait": int(self._wait_timeout)} if waits else {}
         await link.send({"type": kind, "text": text, "mode": mode, **wait})
         await self._until(lambda: self._reply is not None or link.closed, self._accept_timeout)
         reply, self._reply = self._reply, None
-        if giving_up and (reply is None or reply["type"] == "rejected"):
-            self._give_up_later()  # it asked for another task, and does not wait for the one it gave up
         if reply is None:
             raise AppUnavailable() if link.closed else NoAnswer()
         if reply["type"] == "rejected":
