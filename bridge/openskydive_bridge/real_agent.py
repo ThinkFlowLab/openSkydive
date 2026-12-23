@@ -308,6 +308,7 @@ class RealAgent:
 
         config = AgentConfig(pause_on_user_input=False, routing=RoutingConfig(enabled=False),
                              allow_global_input=not background_input(self._env))
+        config = driver_patches.with_driver_python(config, self._env)
         return with_driver_env(with_prestart(config, self._env),
                                driver_patches.ELEMENT_BASELINE_ENV if self._marks() else {})
 

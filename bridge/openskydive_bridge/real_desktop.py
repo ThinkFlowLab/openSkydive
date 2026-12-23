@@ -55,5 +55,5 @@ class ComputerUseDesktop:
                 raise AgentFailed(NOT_INSTALLED) from error
             driver_patches.require()
             config = AgentConfig(allow_global_input=not background_input())
-            self._connection = McpConnection(config.mcp_config())
+            self._connection = McpConnection(driver_patches.with_driver_python(config).mcp_config())
         return self._connection

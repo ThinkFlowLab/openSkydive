@@ -1,5 +1,7 @@
 """The bridge runs nothing on a driver that lacks a patch it relies on (review 12-18), and says what to do."""
 
+import sys
+
 import pytest
 
 from openskydive_bridge import driver_patches
@@ -72,3 +74,53 @@ def test_each_way_to_the_driver_checks_it(monkeypatch):
     for build in (RealAgent({})._build, JiuwenAgent({})._build, ComputerUseDesktop()._connected):
         with pytest.raises(AgentFailed, match="lacks openSkydive's patch"):
             build()
+
+
+def _other_python(tmp_path, files, says=""):
+    packages = tmp_path / "elsewhere"
+    for name, text in files.items():
+        (packages / name).parent.mkdir(parents=True, exist_ok=True)
+        (packages / name).write_text(text)
+    python = tmp_path / "driver-python"
+    python.write_text(f"#!/bin/sh\necho ran >> {tmp_path}/asked\n{says}\nPYTHONPATH={packages} exec {sys.executable} \"$@\"\n")
+    python.chmod(0o755)
+    driver_patches._asked.cache_clear()
+    return str(python)
+
+
+PATCHED = {"computer_use_mcp/__init__.py": "raise RuntimeError('imported')", "computer_use_mcp/leftover.py": "REVISION = 7\n",
+           "computer_use/__init__.py": "raise RuntimeError('imported')",
+           "computer_use/session/element_baseline.py": "REVISION = 1\n"}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a shell script stands in for the other Python")
+@pytest.mark.parametrize("change, gone, baseline", [
+    ({}, [], True), ({"computer_use_mcp/leftover.py": "REVISION = 6\n"}, ["0003-end-what-a-call-leaves-running.patch"], True),
+    ({"computer_use/session/element_baseline.py": ""}, [], False)])
+def test_a_driver_in_another_python_is_the_one_that_is_checked(monkeypatch, tmp_path, change, gone, baseline):
+    monkeypatch.setattr(driver_patches, "_find", lambda name: None)
+    monkeypatch.setenv(driver_patches.DRIVER_PYTHON, _other_python(tmp_path, {**PATCHED, **change}))
+    assert driver_patches.missing() == gone and driver_patches.offers_element_baseline() is baseline
+    assert (tmp_path / "asked").read_text().count("ran") == 1
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a shell script stands in for the other Python")
+def test_a_driver_python_that_cannot_be_asked_runs_nothing(monkeypatch, tmp_path):
+    for python in (str(tmp_path / "missing"), _other_python(tmp_path, PATCHED, says="exit 3")):
+        monkeypatch.setenv(driver_patches.DRIVER_PYTHON, python)
+        with pytest.raises(AgentFailed, match="OPENSKYDIVE_DRIVER_PYTHON"):
+            driver_patches.require()
+
+
+def test_the_driver_python_changes_the_program_only(monkeypatch, tmp_path):
+    pytest.importorskip("computer_use_agent")
+    from openskydive_bridge.jiuwen_agent import JiuwenAgent
+    from openskydive_bridge.real_agent import RealAgent
+
+    monkeypatch.delenv(driver_patches.DRIVER_PYTHON, raising=False)
+    for agent in (RealAgent, JiuwenAgent):
+        monkeypatch.setattr(agent, "_marks", lambda self: True)
+        plain = agent({})._config().mcp_config()
+        other = agent({driver_patches.DRIVER_PYTHON: "/opt/driver/python"})._config().mcp_config()
+        assert plain.command == sys.executable and other.command == "/opt/driver/python"
+        assert (other.args, other.env, other.cwd) == (plain.args, plain.env, plain.cwd)

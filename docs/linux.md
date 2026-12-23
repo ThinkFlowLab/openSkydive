@@ -21,6 +21,10 @@ window to request. Keys go to the Secret Service keyring (GNOME Keyring or KWall
 That part runs on the system Python, `/usr/bin/python3`. Set `COMPUTER_USE_PYTHON` to use another one. The agent's
 authors test on Debian 13 and report that listing apps can time out on Debian 12.
 
+The bridge starts the driver with its own Python. Where the driver is installed in another Python, set
+`OPENSKYDIVE_DRIVER_PYTHON` to that program: the bridge checks the patches of the driver installed there, and starts it
+with the same options.
+
 What differs on Linux:
 
 - In Background mode, openSkydive asks before every step that clicks or types. The Linux driver may bring the app to the

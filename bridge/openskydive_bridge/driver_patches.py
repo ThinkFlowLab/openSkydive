@@ -6,9 +6,14 @@ program) goes on acting with nobody checking; the bridge would rely on it and be
 nothing instead (review 12-18). ``scripts/setup-agent.sh`` applies the patches.
 """
 
+import functools
 import importlib.util
+import json
+import os
 import re
+import subprocess
 from pathlib import Path
+from typing import Mapping
 
 from .openjiuwen_shapes import AgentFailed
 
@@ -25,9 +30,60 @@ UNPATCHED = ("The computer-use driver installed here lacks openSkydive's patch {
              "or scripts/setup-agent.sh on macOS and Linux.")
 
 
+DRIVER_PYTHON = "OPENSKYDIVE_DRIVER_PYTHON"
+UNREADABLE = "The driver's Python in OPENSKYDIVE_DRIVER_PYTHON could not be asked for its driver: {why}"
+_ASK_SECONDS = 120
+_ASK = """import importlib.util, json, pathlib, sys
+found = {}
+for name, marker in json.loads(sys.argv[1]):
+    spec = importlib.util.find_spec(name)
+    texts = []
+    for folder in (spec.submodule_search_locations or ()) if spec else ():
+        try:
+            texts.append((pathlib.Path(folder) / marker).read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            pass
+    found[name] = texts
+print(json.dumps(found))
+"""
+
+
+def driver_python(env: Mapping[str, str] | None = None) -> str | None:
+    return ((os.environ if env is None else env).get(DRIVER_PYTHON) or "").strip() or None
+
+
+def with_driver_python(config, env: Mapping[str, str] | None = None):
+    python = driver_python(env)
+    if python is None:
+        return config
+    import dataclasses
+
+    return dataclasses.replace(config, mcp=dataclasses.replace(config.mcp_config(), command=python))
+
+
+@functools.lru_cache(maxsize=4)
+def _asked(python: str) -> Mapping[str, list[str]]:
+    wanted = json.dumps([("computer_use_mcp", marker) for marker, _ in REQUIRED.values()]
+                        + [("computer_use", ELEMENT_BASELINE[0])])
+    try:
+        done = subprocess.run([python, "-c", _ASK, wanted], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                              timeout=_ASK_SECONDS, check=True)
+        found = json.loads(done.stdout)
+        return {name: [str(text) for text in found[name]] for name in ("computer_use_mcp", "computer_use")}
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as error:
+        raise AgentFailed(UNREADABLE.format(why=type(error).__name__)) from error
+
+
+def _highest(texts: list[str]) -> int:
+    return max((int(found.group(1)) for text in texts if (found := _REVISION.search(text))), default=0)
+
+
 def missing() -> list[str]:
     """The patches in ``REQUIRED`` the installed driver lacks, or has at an older revision; all of them when its MCP
     package is not found."""
+    if (python := driver_python()) is not None:
+        return [patch for patch, (_, revision) in REQUIRED.items()
+                if _highest(_asked(python)["computer_use_mcp"]) < revision]
     try:
         spec = _find("computer_use_mcp")
     except (ImportError, ValueError):
@@ -55,6 +111,8 @@ ELEMENT_BASELINE_ENV = {"COMPUTER_USE_ELEMENT_BASELINE": "1"}
 
 def offers_element_baseline() -> bool:
     """Whether the installed driver has patch 0009 (read from its files, not by importing it)."""
+    if (python := driver_python()) is not None:
+        return _highest(_asked(python)["computer_use"]) >= ELEMENT_BASELINE[1]
     try:
         spec = _find("computer_use")
     except (ImportError, ValueError):
