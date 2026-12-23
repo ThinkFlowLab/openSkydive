@@ -142,6 +142,10 @@ Every change to cloud voice is checked against this rule.
   the ear calls that sentence a stop, a pause or cancel_queued ("算了，不用了", the whole sentence quoted). One already sent
   to start begins paused. After a sentence the ear calls unclear, the request begins paused too and the bar says so: say
   "继续". After an ack, a question, talk in the room or a sentence with no call it starts.
+- **A sentence you are saying as one task ends or the next begins counts for the next one.** A queued request waits until
+  that sentence is decided; a request that has just begun takes no step until then. "停" or "等一下" in it holds that task,
+  and the bar says so; "那个不要了" drops what is queued. A task you had paused and that still ended by itself leaves the next one
+  paused too, unless your mouse or keyboard paused it. Anything else lets it go on. What is queued behind the held task stays.
 - **What you say while a finished guide is on screen:** a new request ends the guide and starts. A request that was queued
   while the guide was prepared stays queued until you are through the pointers, and later requests wait behind it.
 - **A number that was heard two ways is asked about.** This computer's recognizer and the cloud both hear a request or a
