@@ -673,6 +673,8 @@ class LiveVoice:
         # What the app's voice said in its last replies (the ear's own transcript of them), by the sentence each
         # answers: only to tell its echo (``_echo``). Kept in memory, never logged.
         self._app_said: dict[int | None, str] = {}
+        # When the first audio of each of them went to the player (never: ``math.inf``): only then can it come back.
+        self._sounded: dict[int, float] = {}
         self._preview_words = ""
         self._preview_spotting = False
         self._lines: deque[str] = deque(maxlen=SUMMARY_LINES)  # the user's own words only
@@ -2045,6 +2047,30 @@ class LiveVoice:
             pcm = data[start:start + 9600]
             self._emit(Event("voice_audio", {"pcm": base64.b64encode(pcm).decode("ascii")}))
 
+    def _reply_audio(self, turn: _Turn, data: bytes) -> None:
+        """Audio of the reply to a sentence: played only for the sentence in progress, or one spoken over by a hum."""
+        if (self.on and turn.task_epoch == self._task_epoch and (turn is self._turn or turn.n == self._overlap.reply)):
+            self._play_audio(data)
+            if self.sound:
+                self._sounds(turn.n, self._clock())
+
+    def _reply_said(self, text: str, any_order: bool) -> None:
+        """Words of a reply. Sent in no order (Gemini), the ones for a sentence begun near the app's own voice may be late
+        ones of the reply played then: they count as heard before that sentence."""
+        turn = self._pending[0] if self._pending else None
+        key = turn.n if turn is not None else None
+        if turn is not None:
+            turn.said_chars += len(text)
+            self._sounds(turn.n, turn.began if any_order and turn.near_playback else math.inf)
+        self._app_said[key] = self._app_said.pop(key, "") + text
+        while len(self._app_said) > APP_SAID_KEPT:
+            del self._app_said[next(iter(self._app_said))]
+
+    def _sounds(self, sentence: int, at: float) -> None:
+        self._sounded[sentence] = min(at, self._sounded.pop(sentence, math.inf))
+        while len(self._sounded) > APP_SAID_KEPT:
+            del self._sounded[next(iter(self._sounded))]
+
     async def _on_event(self, source: LiveBackend, event: LiveEvent) -> None:
         if source is not self._backend:  # a connection that is closed or replaced: nothing it says counts
             if event.kind == "usage":
@@ -2059,16 +2085,9 @@ class LiveVoice:
                 if turn is not None:
                     turn.reply_bytes += len(event.data)
                     turn.speaking = asyncio.get_running_loop().time()
-                if (self.on and turn is not None and turn.task_epoch == self._task_epoch
-                        and (turn is self._turn or turn.n == self._overlap.reply)):
-                    self._play_audio(event.data)
+                    self._reply_audio(turn, event.data)
             case "said":
-                if self._pending:
-                    self._pending[0].said_chars += len(event.text)
-                key = self._pending[0].n if self._pending else None
-                self._app_said[key] = self._app_said.pop(key, "") + event.text
-                while len(self._app_said) > APP_SAID_KEPT:
-                    del self._app_said[next(iter(self._app_said))]
+                self._reply_said(event.text, getattr(source, "transcript_in_pieces", False))
             case "heard":
                 # A committed transcript cannot belong to speech still being checked locally.
                 # Such a backend (Qwen, Gemini's ear) transcribes the oldest unanswered sentence: it is that one's even
@@ -2548,12 +2567,16 @@ class LiveVoice:
         return True, "allowed" if allow else "denied"
 
     def _echo(self, turn: _Turn) -> bool:
-        """Begun over the app's own audio or just after it, and saying a part of what the app just said: its echo
+        """Begun over the app's own audio or just after it, and saying a part of what the app was just heard to say: its echo
         (the user's decision, 2026-12-22). Anything else is the user's own speech, even said over the app's voice."""
         return self._echoes(turn, " ".join(turn.heard))
 
     def _echoes(self, turn: _Turn, words: str) -> bool:
-        return turn.near_playback and vd.echoes(words, turn.local_words, self._app_said.values())
+        """A reply counts whole once it sounded before the sentence ended: its text does not say when each word is spoken.
+        One that no sound is known of counts too."""
+        by = turn.ended or self._clock()
+        heard = [text for key, text in self._app_said.items() if self._sounded.get(key, -math.inf) <= by]
+        return turn.near_playback and vd.echoes(words, turn.local_words, heard)
 
     def _state(self, turn: _Turn) -> vd.State:
         h = self._hands

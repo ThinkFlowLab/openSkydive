@@ -83,7 +83,7 @@ describe("routeRemote", () => {
   });
 
   it("changes mode", () => {
-    expect(routeRemote({ type: "set_mode", mode: "guide" }, initialState(), false)).toEqual([{ type: "setMode", mode: "guide", remote: true }]);
+    expect(routeRemote({ type: "set_mode", mode: "guide", request: "q1" }, initialState(), false)).toEqual([{ type: "agentSetsMode", mode: "guide", request: "q1" }]);
   });
 
   it("ignores a request it does not know", () => {
