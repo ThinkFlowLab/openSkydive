@@ -15,6 +15,7 @@ use openskydive_lib::update::Os;
 struct App {
     download: RefCell<Option<Result<&'static str, Stop>>>,
     idle: bool,
+    copy: Result<bool, String>,
     others: Result<bool, String>,
     cancelled: bool,
     install: Result<(), String>,
@@ -26,6 +27,7 @@ fn app(download: Result<&'static str, Stop>) -> App {
     App {
         download: RefCell::new(Some(download)),
         idle: true,
+        copy: Ok(false),
         others: Ok(false),
         cancelled: false,
         install: Ok(()),
@@ -38,6 +40,9 @@ impl Host for App {
     type Package = &'static str;
     fn show(&self, state: Install) {
         self.shown.borrow_mut().push(state);
+    }
+    fn copy_open(&self) -> Result<bool, String> {
+        self.copy.clone()
     }
     fn download(&self) -> Result<&'static str, Stop> {
         self.download.borrow_mut().take().expect("downloaded twice")
@@ -197,12 +202,30 @@ fn only_one_install_runs_at_a_time() {
 #[test]
 fn another_program_in_the_folder_is_told_from_this_one_and_from_a_folder_with_a_longer_name() {
     let list = "    1 /sbin/launchd\n  70 /Apps/openSkydive.app/Contents/MacOS/openskydive\n 71 /Apps/openSkydive.app/x y/python3\n\n";
-    let app = Path::new("/Apps/openSkydive.app");
-    assert!(another_in(list, 70, app));
-    assert!(another_in(list, 71, app));
-    assert!(!another_in(list, 70, &app.join("Contents")));
-    assert!(another_in(list, 1, &app.join("x y/python3")));
-    assert!(!another_in(list, 1, Path::new("/Apps/openSkydive")));
+    let another = |own, place: &str| another_in(list, own, &[place.into()]);
+    assert_eq!(another(70, "/Apps/openSkydive.app"), Ok(true));
+    assert_eq!(another(71, "/Apps/openSkydive.app/x y"), Ok(false));
+    assert_eq!(another(1, "/Apps/openSkydive.app/x y/python3"), Ok(true));
+    assert_eq!(another(1, "/Apps/openSkydive"), Ok(false));
+    assert_eq!(another_in(list, 1, &["/none".into(), "/Apps".into()]), Ok(true));
+}
+
+#[test]
+fn a_list_without_this_program_is_a_failed_one() {
+    for list in ["", "1 /sbin/launchd\n"] {
+        assert!(another_in(list, 70, &["/Apps".into()]).is_err(), "{list:?}");
+    }
+}
+
+#[test]
+fn a_second_copy_of_the_app_stops_it_before_the_download() {
+    let second = App { copy: Ok(true), ..app(Ok("v2")) };
+    assert_eq!(run(&second, None), None);
+    assert_eq!(*second.shown.borrow(), [DOWNLOADING, Install::Failed { why: OTHERS_OPEN.into() }]);
+    let unknown = App { copy: Err("no list".into()), ..app(Ok("v2")) };
+    run(&unknown, None);
+    assert_eq!(unknown.shown.borrow().last(), Some(&Install::Failed { why: "no list".into() }));
+    assert!(second.download.borrow().is_some() && unknown.download.borrow().is_some(), "it was downloaded");
 }
 
 #[test]
@@ -271,8 +294,9 @@ fn fetched(signature: &str, listed: &str, file: &'static str, missing: usize, st
     let (told, percents) = mpsc::channel();
     let manifest = format!("{base}/latest.json").parse().unwrap();
     let ended = download(app.handle(), manifest, KEY, "2.0.0", stop, move |percent| told.send(percent).unwrap());
-    if let Some(shown) = percents.iter().last() {
-        assert_eq!(shown, Some(((file.len() - missing) * 100 / file.len()) as u8));
+    let refused_early = listed != "2.0.0";
+    if missing < file.len() && !refused_early {
+        assert_eq!(percents.iter().last(), Some(Some(((file.len() - missing) * 100 / file.len()) as u8)));
     }
     let package = ended?;
     assert_eq!(package.version(), "2.0.0");

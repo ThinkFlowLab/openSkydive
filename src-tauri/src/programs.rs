@@ -17,7 +17,7 @@ pub fn runs_from(place: &Path) -> Result<bool, String> {
     let list = output_within(lister(), TIMEOUT).ok_or("could not list the running programs")?;
     // The system may name a program by the path it was started with, or by the one without links.
     let places = [place.to_path_buf(), place.canonicalize().unwrap_or_else(|_| place.to_path_buf())];
-    Ok(places.iter().any(|place| another_in(&list, std::process::id(), place)))
+    another_in(&list, std::process::id(), &places)
 }
 
 #[cfg(windows)]
@@ -35,12 +35,16 @@ fn lister() -> Command {
     command
 }
 
-/// Whether a line of `list`, a process id and its program's path, has a program in `place` that is not process `own`.
-pub fn another_in(list: &str, own: u32, place: &Path) -> bool {
-    let place = plain(place);
-    list.lines().filter_map(|line| line.trim().split_once(' ')).any(|(id, path)| {
-        id.parse() != Ok(own) && plain(Path::new(path.trim())).starts_with(&place)
-    })
+/// Whether a line of `list`, a process id and its program's path, has a program in one of `places` that is not process
+/// `own`. A list without `own` is not one of the running programs: the system's command failed.
+pub fn another_in(list: &str, own: u32, places: &[PathBuf]) -> Result<bool, String> {
+    let programs: Vec<(&str, &str)> = list.lines().filter_map(|line| line.trim().split_once(' ')).collect();
+    let is_own = |id: &str| id.parse() == Ok(own);
+    if !programs.iter().any(|(id, _)| is_own(id)) {
+        return Err("could not list the running programs".into());
+    }
+    let inside = |path: &str| places.iter().any(|place| plain(Path::new(path.trim())).starts_with(plain(place)));
+    Ok(programs.iter().any(|(id, path)| !is_own(id) && inside(path)))
 }
 
 /// Windows compares paths without case, and `canonicalize` adds a prefix there that a program's path lacks.

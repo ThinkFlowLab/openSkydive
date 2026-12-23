@@ -50,6 +50,8 @@ pub enum Stop {
 pub trait Host {
     type Package;
     fn show(&self, state: Install);
+    /// Whether a second copy of the app runs. Asked before the download; `others_open` sees more, once the agent ended.
+    fn copy_open(&self) -> Result<bool, String>;
     fn download(&self) -> Result<Self::Package, Stop>;
     /// The last moment a cancel counts: shows that the install begins, or gives false when it was cancelled.
     fn commit(&self) -> bool;
@@ -99,6 +101,11 @@ pub fn run<H: Host>(host: &H, kept: Option<H::Package>) -> Option<H::Package> {
 
 fn downloaded<H: Host>(host: &H) -> Result<H::Package, Install> {
     host.show(Install::Downloading { percent: None });
+    match host.copy_open() {
+        Ok(false) => {}
+        Ok(true) => return Err(Install::Failed { why: OTHERS_OPEN.into() }),
+        Err(why) => return Err(Install::Failed { why }),
+    }
     host.download().map_err(|stop| match stop {
         Stop::Cancelled => Install::Idle,
         Stop::Failed(why) => Install::Failed { why },
