@@ -29,8 +29,8 @@ use crate::history::{History, HistoryEntry};
 use crate::key_hold::{self, KeyLine};
 use crate::keys::{self, key_variable, KeyVault, SystemVault};
 use crate::layout::{
-    bar_origin, clamp_size, dragged, mascot_origin, mascot_shows, nearest_area, needs_move, popover_origin,
-    spot_of, spot_origin, Area, MascotAway, Placement, Spot,
+    bar_origin, bar_room, clamp_size, dragged, mascot_origin, mascot_shows, nearest_area, needs_move, popover_origin,
+    spot_of, spot_origin, Area, MascotAway, Placement, Spot, ToldRoom,
 };
 use crate::login_env;
 use crate::login_item;
@@ -89,6 +89,7 @@ struct Core {
     mcp_file: PathBuf,
     /// Where the bar was last put, so an unchanged size never touches the window.
     placed: Mutex<Option<Placement>>,
+    told_room: Mutex<ToldRoom>,
     /// Where the person dragged the bar; none puts it in its default place.
     spot: Mutex<Option<Spot>>,
     /// The spot when the current drag began, while one is under way.
@@ -378,17 +379,42 @@ fn with_app_notes(core: &Core, line: String) -> String {
     }
 }
 
-#[tauri::command]
-fn place_bar(app: AppHandle, width: f64, height: f64) {
-    let Some(bar) = window(&app, BAR) else { return };
+/// Where the person dragged the bar. The popover hangs from the tray icon, so a spot dragged in another style does not
+/// apply to it.
+fn bar_spot(core: &Core) -> Option<Spot> {
+    match core.store.load().appearance {
+        Appearance::Popover => None,
+        _ => *core.spot.lock().unwrap(),
+    }
+}
+
+/// The work area the bar goes to.
+fn bar_area(bar: &WebviewWindow, spot: Option<Spot>) -> Option<Area> {
+    spot.and_then(|spot| nearest_area((spot.centre_x, spot.top), &work_areas(bar)))
+        .or_else(|| work_area(bar).map(|(area, _)| area))
+}
+
+/// Tells the bar's page how much room its screen has, when that changed: the window is cut to it.
+fn tell_room(app: &AppHandle) {
+    let Some(bar) = window(app, BAR) else { return };
     let core = app.state::<Core>();
-    let appearance = core.store.load().appearance;
-    // The popover hangs from the tray icon, so a spot dragged in another style does not apply to it.
-    let spot = (*core.spot.lock().unwrap()).filter(|_| appearance != Appearance::Popover);
-    let area = spot.and_then(|spot| nearest_area((spot.centre_x, spot.top), &work_areas(&bar)));
-    let Some(area) = area.or_else(|| work_area(&bar).map(|(area, _)| area)) else {
+    let Some(room) = bar_area(&bar, bar_spot(&core)).map(bar_room) else {
         return;
     };
+    let news = core.told_room.lock().unwrap().news(room);
+    if let Some(room) = news {
+        let _ = app.emit_to(BAR, "bar-room", room);
+    }
+}
+
+/// Sizes and places the bar; returns the most room it has there.
+#[tauri::command]
+fn place_bar(app: AppHandle, width: f64, height: f64) -> Option<(f64, f64)> {
+    let bar = window(&app, BAR)?;
+    let core = app.state::<Core>();
+    let appearance = core.store.load().appearance;
+    let spot = bar_spot(&core);
+    let area = bar_area(&bar, spot)?;
     let (w, h) = clamp_size(area, width.ceil(), height.ceil());
     let (x, y) = match (appearance, spot) {
         (Appearance::Popover, _) => match tray_icon_area(&app) {
@@ -399,6 +425,9 @@ fn place_bar(app: AppHandle, width: f64, height: f64) {
         (_, None) => bar_origin(area, w),
     };
     move_bar(&bar, &core, (x, y, w, h));
+    let room = bar_room(area);
+    core.told_room.lock().unwrap().news(room); // the page reads it from this answer
+    Some(room)
 }
 
 fn move_bar(bar: &WebviewWindow, core: &Core, next: Placement) {
@@ -481,6 +510,7 @@ fn saved_spot(file: &SpotFile) -> Option<Spot> {
 
 #[tauri::command]
 fn show_bar(app: AppHandle) {
+    tell_room(&app); // the screens may have changed while it was hidden
     if let Some(bar) = window(&app, BAR) {
         let _ = bar.show();
     }
@@ -510,8 +540,12 @@ fn bar_listening(app: AppHandle, core: tauri::State<'_, Core>) {
     }
 }
 
+/// What the page before this one would have sent as it went away.
+const VOICE_OFF_WITH_PAGE: &str = r#"{"dir":"command","type":"set_live_voice","on":false,"why":"closing"}"#;
+
 /// A page loaded in the middle of a task gets that task, before any event that follows, and Esc is held as that needs:
-/// the page before it may have left it held for a task that is over.
+/// the page before it may have left it held for a task that is over. With no task the bar is closed, and Cloud voice goes
+/// off: it never listens unseen.
 fn show_live_task(app: &AppHandle, core: &Core) {
     core.escape_on.store(core.live.lock().unwrap().runs(), Ordering::SeqCst);
     sync_escape(app);
@@ -523,6 +557,9 @@ fn show_live_task(app: &AppHandle, core: &Core) {
         let live = core.live.lock().unwrap();
         if let Some(task) = live.picked_up(clock_ms()) {
             let _ = handle.emit_to(BAR, "live-task", task);
+        } else if live.listens_unseen() {
+            core.agent.duplex.stop();
+            let _ = core.commands.lock().unwrap().send(VOICE_OFF_WITH_PAGE.to_string());
         }
     });
 }
@@ -1349,6 +1386,13 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
     let bar = bar.resizable(true);
     let bar = bar.build()?;
     round_corners(&bar);
+    let told = app.clone();
+    bar.on_window_event(move |event| {
+        use tauri::WindowEvent::{Moved, ScaleFactorChanged};
+        if matches!(event, Moved(_) | ScaleFactorChanged { .. }) {
+            tell_room(&told);
+        }
+    });
     let ink = WebviewWindowBuilder::new(app, INK, WebviewUrl::App("index.html?view=ink".into()))
         .title("openSkydive ink")
         .transparent(true)
@@ -2077,6 +2121,7 @@ pub fn run() {
                 bar_inbox: Mutex::new(BarInbox::default()),
                 pending_steps: Mutex::new(HashMap::new()),
                 placed: Mutex::new(None),
+                told_room: Mutex::default(),
                 spot: Mutex::new(saved_spot(&spot_file)),
                 drag_from: Mutex::new(None),
                 spot_file,

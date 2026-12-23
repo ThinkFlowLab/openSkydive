@@ -8,6 +8,7 @@ const KEPT_LINES: usize = 200;
 const ENDINGS: [&str; 3] = ["done", "failed", "stopped"];
 /// What a page shows of a task: its steps and pointers, and the question or the pause that holds.
 const SHOWN: [&str; 4] = ["step", "guide", "confirm", "paused"];
+const VOICE: [&str; 2] = ["live_voice", "voice_listening"];
 const BEGINNINGS: [&str; 3] = ["start", "follow_up", "drive"];
 
 struct Task {
@@ -22,8 +23,9 @@ struct Task {
 #[derive(Default)]
 pub struct LiveTask {
     task: Option<Task>,
-    /// The bridge's last word on cloud voice, while it is on: the microphone must not listen unseen.
-    voice: Option<Value>,
+    /// The bridge's last word on cloud voice, while it is on, and that its microphone is open once it is: the
+    /// microphone must not listen unseen.
+    voice: Vec<Value>,
     /// The task last told to stop: neither the overlay's page nor the core tells it twice.
     stopped: Option<String>,
 }
@@ -83,8 +85,8 @@ impl LiveTask {
     pub fn received(&mut self, line: &str) {
         let Ok(event) = serde_json::from_str::<Value>(line) else { return };
         let Some(kind) = field(&event, "type") else { return };
-        if kind == "live_voice" {
-            self.voice = Some(event).filter(|voice| voice["on"] == true);
+        if VOICE.contains(&kind) {
+            self.heard_of_voice(event);
             return;
         }
         if self.task.as_ref().is_none_or(|task| Some(task.id.as_str()) != field(&event, "task")) {
@@ -98,6 +100,21 @@ impl LiveTask {
         if SHOWN.contains(&kind) {
             self.keep(event);
         }
+    }
+
+    fn heard_of_voice(&mut self, event: Value) {
+        let state = field(&event, "type") == Some("live_voice");
+        if state && event["on"] != true {
+            self.voice.clear();
+        } else if state || !self.voice.is_empty() {
+            self.voice.retain(|line| line["type"] != event["type"]);
+            self.voice.insert(if state { 0 } else { self.voice.len() }, event);
+        }
+    }
+
+    /// Cloud voice is on and no task runs: a page loaded now is a closed bar, which would not show it.
+    pub fn listens_unseen(&self) -> bool {
+        self.task.is_none() && !self.voice.is_empty()
     }
 
     pub fn runs(&self) -> bool {
@@ -272,6 +289,34 @@ mod tests {
         assert_eq!(shown(&live), ["live_voice", "step"]);
         live.received(&voice(false));
         assert_eq!(shown(&live), ["step"]);
+    }
+
+    #[test]
+    fn a_page_is_told_that_the_microphone_is_open_once_it_is() {
+        let mut live = running();
+        let line = |kind: &str, on: bool| json!({ "dir": "event", "type": kind, "on": on }).to_string();
+        live.received(&line("voice_listening", true));
+        assert!(shown(&live).is_empty(), "a frame that came after voice went off");
+        for kind in ["live_voice", "voice_listening", "live_voice", "voice_listening"] {
+            live.received(&line(kind, true));
+        }
+        assert_eq!(shown(&live), ["live_voice", "voice_listening"]);
+        live.received(&line("live_voice", false));
+        live.received(&line("live_voice", true));
+        assert_eq!(shown(&live), ["live_voice"], "a new session has to open the microphone again");
+    }
+
+    #[test]
+    fn a_voice_with_no_task_is_one_that_a_loaded_page_would_not_show() {
+        let voice = |on: bool| json!({ "dir": "event", "type": "live_voice", "on": on }).to_string();
+        let mut live = running();
+        assert!(!live.listens_unseen());
+        live.received(&voice(true));
+        assert!(!live.listens_unseen(), "the page shows it with the task");
+        live.received(&event("done", "t1"));
+        assert!(live.listens_unseen());
+        live.received(&voice(false));
+        assert!(!live.listens_unseen());
     }
 
     #[test]
