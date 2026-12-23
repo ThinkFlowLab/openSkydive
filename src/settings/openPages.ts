@@ -2,6 +2,7 @@ import type { Draw } from "./storedSettings";
 
 /** A page of the Settings window as it was drawn. */
 export interface Page {
+  title: HTMLElement;
   content: HTMLElement;
   /** Its controls that follow the stored settings. */
   draws: Draw[];

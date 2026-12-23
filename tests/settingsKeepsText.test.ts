@@ -163,12 +163,49 @@ describe("what the person typed in Settings", () => {
     expect(find<HTMLInputElement>(".pane input[type=text]").value).toBe("Mail");
   });
 
+  it("stays when it was typed while the page was being drawn again", async () => {
+    geminiKey = true;
+    await open("models");
+    const { brainStatus } = api;
+    let answer: () => void = () => {};
+    api.brainStatus = () => new Promise((done) => (answer = () => done(brainStatus())));
+    const drawn = view.show("models");
+    await flush();
+    await fillModelForm();
+    key().focus();
+    answer();
+    api.brainStatus = brainStatus;
+    await drawn;
+    await flush();
+    expect(form()).toEqual(["anthropic", "claude-haiku-5-5", KEY]);
+    expect(document.activeElement).toBe(key());
+    geminiKey = false;
+    view.update({ ...settings, taskModel: "gemini-live" });
+    await flush();
+    const streaming = find<HTMLInputElement>("input[value=gemini-live]");
+    expect([streaming.checked, streaming.disabled]).toEqual([true, true]);
+  });
+
   it("goes when Demo is picked", async () => {
     await open("models");
     await fillModelForm();
     await press("Use Demo");
     expect(form()).toEqual(["openrouter", "qwen/qwen4-35b-a3b", ""]);
   });
+});
+
+it("comes back to Models once Demo was saved, whatever page was opened meanwhile", async () => {
+  await open("models");
+  const { save } = api;
+  let write: () => void = () => {};
+  api.save = (next) => new Promise((done) => (write = () => done(save(next))));
+  await press("Use Demo");
+  await press("History");
+  write();
+  api.save = save;
+  await flush();
+  await flush();
+  expect([heading(), find("nav [aria-current=page]").textContent]).toEqual(["Models", "Models"]);
 });
 
 describe("the rest of a page with typed text", () => {

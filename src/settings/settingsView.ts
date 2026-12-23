@@ -7,7 +7,7 @@ import type { View } from "../core/overlayState";
 import type { Appearance, HistoryItem, Language, Settings, SettingsApi, UpdateStatus } from "./api";
 import { createModelPicker, whileLocked } from "./modelPicker";
 import { notesPane } from "./notesPane";
-import { OpenPages } from "./openPages";
+import { OpenPages, type Page } from "./openPages";
 import { StoredSettings, type Change, type Draw } from "./storedSettings";
 import { configuredName, createTaskModes, type TaskModes } from "./taskModes";
 
@@ -447,7 +447,9 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       );
       picker.addEventListener("input", () => (saved.textContent = ""));
       demo.addEventListener("click", async () => {
-        if (await whileLocked(demo, () => save(() => ({ model: DEMO_MODEL }), picker))) await render();
+        if (!(await whileLocked(demo, () => save(() => ({ model: DEMO_MODEL }), picker)))) return;
+        pane = "models";
+        await render();
       });
       into.append(
         modes.node,
@@ -462,7 +464,8 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       let localModel = localModelLine();
       into.append(el("h3", {}, ["Fast local model"]), localModel);
       return () => {
-        void modes.refresh();
+        refreshModes = () => modes.refresh();
+        void refreshModes();
         checkKey();
         const again = localModelLine();
         localModel.replaceWith(again);
@@ -615,7 +618,13 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
   ]);
 
   const pages = new OpenPages<Pane>();
-  const heading = (): HTMLElement => el("h1", {}, [PANES.find(([id]) => id === pane)?.[1] ?? ""]);
+  /** Shows a page drawn earlier. Put in again, a box would lose its cursor. */
+  const showAgain = (page: Page): void => {
+    if (!page.content.isConnected) body.replaceChildren(page.title, page.content);
+    stored.startPage()(pages.unsavedDraws());
+    page.again();
+  };
+
   const drawNav = (): void =>
     nav.replaceChildren(
       brand,
@@ -630,12 +639,15 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
   const render = async (): Promise<void> => {
     drawNav();
     const drawn = pane;
-    const title = heading();
+    const replaced = pages.unsaved(drawn);
+    const title = el("h1", {}, [PANES.find(([id]) => id === drawn)?.[1] ?? ""]);
     const content = el("div", { class: "pane-body" });
     const shown = stored.startPage();
     await refusals.whileLoading(async () => {
       const again = (await panes[drawn](content)) ?? (() => {});
-      const page = { content, draws: [] as Draw[], again };
+      const typedMeanwhile = pages.unsaved(drawn);
+      if (typedMeanwhile !== replaced && typedMeanwhile !== null) return showAgain(typedMeanwhile);
+      const page: Page = { title, content, draws: [], again };
       pages.set(drawn, page);
       body.replaceChildren(title, content);
       page.draws = shown(pages.unsavedDraws());
@@ -644,15 +656,10 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
 
   const show = async (next: string): Promise<void> => {
     pane = isPane(next) ? next : "models";
-    const page = pages.unsaved(pane);
-    if (page === null) return render();
+    const typed = pages.unsaved(pane);
+    if (typed === null) return render();
     drawNav();
-    // Put in again, a box would lose its cursor.
-    if (!page.content.isConnected) {
-      body.replaceChildren(heading(), page.content);
-      stored.startPage()(pages.unsavedDraws());
-    }
-    page.again();
+    showAgain(typed);
   };
 
   await render();
