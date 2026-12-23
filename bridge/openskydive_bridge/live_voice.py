@@ -228,6 +228,10 @@ ANSWERS_OFF = "approving by voice is off"
 # No clear yes or no in the user's words: nothing is answered, and the question stays open for the next sentence (or
 # its buttons). Voice never sends the user to the mouse (user's rule).
 ANSWER_AGAIN = "say yes or no: the question is still open"
+# A yes to the question on screen, after a sentence that was lost while it was open (``_lost_at``).
+LOST_AT_QUESTION_ZH = "你刚才的话没有收到，请再说一遍，或点按钮"
+LOST_AT_QUESTION_EN = "Something you said was lost. Say it again, or use the buttons"
+LOST_KEPT = 8  # the most lost sentences kept at one question: more are told, and the kept ones go on holding a yes back
 # An answer or "continue" that may have had more to it (``voice_decide.UNFINISHED``, ``LOCAL_DIFFERS``).
 UNFINISHED_ZH = "可能没听全。请再说一遍"
 UNFINISHED_EN = "I may not have heard all of that. Say it again"
@@ -296,7 +300,8 @@ _WHY = ((NOT_CAUGHT, "not_caught"), (STEER_NOT_TAKEN, "not_taken"), (QUEUED, "qu
         (NUMBERS_ZH, "numbers_conflict"), (NUMBERS_EN, "numbers_conflict"),
         (UNDELIVERED_ZH, "undelivered"), (UNDELIVERED_EN, "undelivered"),
         (TOO_QUIET_ZH, "too_quiet"), (TOO_QUIET_EN, "too_quiet"),
-        (LOST_ZH, "other_task"), (LOST_EN, "other_task"))
+        (LOST_ZH, "other_task"), (LOST_EN, "other_task"),
+        (LOST_AT_QUESTION_ZH, "after_loss"), (LOST_AT_QUESTION_EN, "after_loss"))
 
 
 def which_one(words: str) -> str:
@@ -643,6 +648,7 @@ class LiveVoice:
         self._began_words = ""  # the words of the task that began last (``held_at_start``)
         self._word_paused: _Turn | None = None  # a holding word in it paused the task, and no sentence has ended since
         self._owed_pause: _Turn | None = None  # a sentence spoken over that delivered nothing (``_handled``)
+        self._lost_at: tuple[str, list[_Turn]] = ("", [])  # the question on screen when sentences were lost, and those
         self._started_by: tuple[int, float, str, int] | None = None  # (turn, its end, the user's words, task epoch)
         self._last_end: tuple[int, float] | None = None  # the last sentence's (n, end), for the next one to join
         self._last_cut: _Turn | None = None  # the last sentence whose start may be missing: its rest is no request
@@ -674,6 +680,8 @@ class LiveVoice:
         # What the app's voice said in its last replies (the ear's own transcript of them), by the sentence each
         # answers: only to tell its echo (``_echo``). Kept in memory, never logged.
         self._app_said: dict[int | None, str] = {}
+        # When the first audio of each of them went to the player (never: ``math.inf``): only then can it come back.
+        self._sounded: dict[int, float] = {}
         self._preview_words = ""
         self._preview_spotting = False
         self._lines: deque[str] = deque(maxlen=SUMMARY_LINES)  # the user's own words only
@@ -1237,7 +1245,7 @@ class LiveVoice:
         if self._early_turn is not None and self._early_turn.early and self._starting():
             self._keep_said(self._early_turn, self._task_epoch - 1)
         self._retry_after = 0
-        self._owed_pause = None
+        self._owed_pause, self._lost_at = None, ("", [])
         self._started_at = None  # a task began (or ended): no request is on its way any more
         self._behind_start = False
         self._behind_guide = False
@@ -2046,6 +2054,30 @@ class LiveVoice:
             pcm = data[start:start + 9600]
             self._emit(Event("voice_audio", {"pcm": base64.b64encode(pcm).decode("ascii")}))
 
+    def _reply_audio(self, turn: _Turn, data: bytes) -> None:
+        """Audio of the reply to a sentence: played only for the sentence in progress, or one spoken over by a hum."""
+        if (self.on and turn.task_epoch == self._task_epoch and (turn is self._turn or turn.n == self._overlap.reply)):
+            self._play_audio(data)
+            if self.sound:
+                self._sounds(turn.n, self._clock())
+
+    def _reply_said(self, text: str, any_order: bool) -> None:
+        """Words of a reply. Sent in no order (Gemini), the ones for a sentence begun near the app's own voice may be late
+        ones of the reply played then: they count as heard before that sentence."""
+        turn = self._pending[0] if self._pending else None
+        key = turn.n if turn is not None else None
+        if turn is not None:
+            turn.said_chars += len(text)
+            self._sounds(turn.n, turn.began if any_order and turn.near_playback else math.inf)
+        self._app_said[key] = self._app_said.pop(key, "") + text
+        while len(self._app_said) > APP_SAID_KEPT:
+            del self._app_said[next(iter(self._app_said))]
+
+    def _sounds(self, sentence: int, at: float) -> None:
+        self._sounded[sentence] = min(at, self._sounded.pop(sentence, math.inf))
+        while len(self._sounded) > APP_SAID_KEPT:
+            del self._sounded[next(iter(self._sounded))]
+
     async def _on_event(self, source: LiveBackend, event: LiveEvent) -> None:
         if source is not self._backend:  # a connection that is closed or replaced: nothing it says counts
             if event.kind == "usage":
@@ -2061,16 +2093,9 @@ class LiveVoice:
                     turn.reply_bytes += len(event.data)
                     turn.unsaid = False
                     turn.speaking = asyncio.get_running_loop().time()
-                if (self.on and turn is not None and turn.task_epoch == self._task_epoch
-                        and (turn is self._turn or turn.n == self._overlap.reply)):
-                    self._play_audio(event.data)
+                    self._reply_audio(turn, event.data)
             case "said":
-                if self._pending:
-                    self._pending[0].said_chars += len(event.text)
-                key = self._pending[0].n if self._pending else None
-                self._app_said[key] = self._app_said.pop(key, "") + event.text
-                while len(self._app_said) > APP_SAID_KEPT:
-                    del self._app_said[next(iter(self._app_said))]
+                self._reply_said(event.text, getattr(source, "transcript_in_pieces", False))
             case "heard":
                 # A committed transcript cannot belong to speech still being checked locally.
                 # Such a backend (Qwen, Gemini's ear) transcribes the oldest unanswered sentence: it is that one's even
@@ -2548,17 +2573,32 @@ class LiveVoice:
             return False, "no question is open"
         if asked[0] != turn.question:
             return False, "the question changed: answer the one on the screen"
+        if note := self._held_back(turn, allow):
+            return False, note
         if self._hands.answer is None or not await self._hands.answer(asked[0], allow):
             return False, "answer it on the screen"
         return True, "allowed" if allow else "denied"
 
+    def _held_back(self, turn: _Turn, allow: bool) -> str:
+        """Why a yes to the question does not count: something said there before it was lost. "" when it does."""
+        lost = self._lost_before(turn) if allow else ""
+        if not lost:
+            return ""
+        note = f"{LOST_AT_QUESTION_ZH if _SYLLABLE.search(lost) else LOST_AT_QUESTION_EN}: \u201c{lost}\u201d"
+        self._alert(note)
+        return note
+
     def _echo(self, turn: _Turn) -> bool:
-        """Begun over the app's own audio or just after it, and saying a part of what the app just said: its echo
+        """Begun over the app's own audio or just after it, and saying a part of what the app was just heard to say: its echo
         (the user's decision, 2026-12-22). Anything else is the user's own speech, even said over the app's voice."""
         return self._echoes(turn, " ".join(turn.heard))
 
     def _echoes(self, turn: _Turn, words: str) -> bool:
-        return turn.near_playback and vd.echoes(words, turn.local_words, self._app_said.values())
+        """A reply counts whole once it sounded before the sentence ended: its text does not say when each word is spoken.
+        One that no sound is known of counts too."""
+        by = turn.ended or self._clock()
+        heard = [text for key, text in self._app_said.items() if self._sounded.get(key, -math.inf) <= by]
+        return turn.near_playback and vd.echoes(words, turn.local_words, heard)
 
     def _state(self, turn: _Turn) -> vd.State:
         h = self._hands
@@ -2832,6 +2872,7 @@ class LiveVoice:
         turn.cut_off = True
         if self._hands.running() and not (self._voice_can_resume() or turn.asked or turn.loss_told):
             self._tell_cut_off(turn)
+        self._lost_at_question(turn)
         self._keep_spoken_over(turn)
 
     def _unreachable(self, turn: "_Turn") -> bool:
@@ -2844,12 +2885,47 @@ class LiveVoice:
         note = SAY_AGAIN_ZH if _SYLLABLE.search(words) or not words else SAY_AGAIN
         self._alert(f"{note}: \u201c{words}\u201d" if words else note)
 
+    def _lost_at_question(self, turn: "_Turn") -> None:
+        """A sentence with words was lost while the agent asks to allow a step: the user is told, and it may have been a
+        change to that step (``_lost_before``). One that was asked "which one?" about is not lost."""
+        asked = self._hands.question()
+        if asked is None or turn.asked or turn.faint or not turn.local_words.strip() or self._echo(turn):
+            return
+        lost = self._lost_at[1] if self._lost_at[0] == asked[0] else []
+        self._lost_at = asked[0], self._with_lost(lost, turn)
+        if not turn.loss_told:
+            self._tell_cut_off(turn)
+
+    def _with_lost(self, lost: "list[_Turn]", turn: "_Turn") -> "list[_Turn]":
+        """Every longer sentence is kept until it is settled. A word or two is kept only while there is none."""
+        longer = [t for t in lost if not self._a_word_or_two(t)]
+        if self._a_word_or_two(turn):
+            return longer or [turn]
+        return [*longer, turn] if len(longer) < LOST_KEPT else longer
+
+    def _lost_before(self, turn: "_Turn") -> str:
+        """The words lost at this question that hold back the user's yes to it, or "". A yes in the lost words themselves
+        counts, and a word or two lost ("嗯") holds back one yes only: the user is told of it then."""
+        question, lost = self._lost_at
+        if question != turn.question:
+            return ""
+        self._lost_at = question, [t for t in lost if not self._a_word_or_two(t)]
+        return next((t.local_words.strip() for t in lost if not vd.whole(turn.local_words, t.local_words)), "")
+
     def _settle_cut_off(self, turn: "_Turn") -> None:
         """A change taken after a sentence that was cut off settles it, and so do its own words said again and taken."""
-        lost = self._owed_pause
-        if lost is not None and lost.cut_off and (STEER in turn.done or (
-                START_TASK in turn.done and vd.whole(turn.local_words, lost.local_words))):
+        if self._owed_pause is not None and self._owed_pause.cut_off and self._settles(turn, self._owed_pause):
             self._owed_pause = None
+        question, kept = self._lost_at
+        self._lost_at = question, [t for t in kept if not self._settles(turn, t)]
+
+    @staticmethod
+    def _settles(turn: "_Turn", lost: "_Turn") -> bool:
+        if STEER in turn.done:
+            return True
+        asked = [i for i in turn.intents if i in TAKES_TEXT and i not in turn.done]
+        heard = turn.called and not asked and (turn.intent or {}).get("kind") != "unclear"
+        return heard and vd.whole(turn.local_words, lost.local_words)
 
     def _voice_can_resume(self) -> bool:
         """Whether the task is in a pause that a spoken "continue" can end: a spoken one, or your hands'."""
@@ -2870,6 +2946,7 @@ class LiveVoice:
         """What the user said is unknown to the ear. In your hands' pause a short sentence is no loss (``_is_lost``)."""
         if not self._hands.paused_by_hands() or self._is_lost(turn):
             self._block_continue(turn)
+        self._lost_at_question(turn)
 
     def _block_continue(self, turn: "_Turn") -> None:
         """"continue" alone does not go on until what this sentence said is said again and taken, or Resume is pressed.
