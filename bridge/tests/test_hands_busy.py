@@ -8,11 +8,11 @@ import asyncio
 import pytest
 
 from openskydive_bridge.authorizer import REPEAT_ENDED, Agreement
-from openskydive_bridge.desk_input import POINTER_TOLERANCE, AreaInput, desk_input
+from openskydive_bridge.desk_input import POINTER_TOLERANCE, AreaInput, Keys, MacDesk, desk_input
 from openskydive_bridge.hands import NO_ANSWER, READY_TIMEOUT, REFUSED, HandsHold
 from openskydive_bridge.protocol import Event, encode_event, parse_command
 from openskydive_bridge.session import Session
-from openskydive_bridge.watch_area import TO_STOP, WORST_EXTRA_CLICKS, worst_stop_after
+from openskydive_bridge.watch_area import GRACE, TO_STOP, WORST_EXTRA_CLICKS, worst_stop_after
 from openskydive_bridge.watch_click import WatchAndClick
 
 from .desk_fakes import StillDesk, overlay_freed, overlay_ready
@@ -198,6 +198,9 @@ class TimedDesk(Desk):
 
     def left_down(self):
         return self.what == "left" and self.now > self.at
+
+    def keys(self):
+        return None
 
     async def step(self, name, arguments):  # the toolkit's call yields to the loop, as a real one does
         await asyncio.sleep(0)
@@ -470,6 +473,9 @@ class Board:
     def left_down(self):
         return self.left
 
+    def keys(self):
+        return None
+
 
 def test_area_input_reads_each_kind_against_the_loops_start():
     board = Board()
@@ -479,12 +485,104 @@ def test_area_input_reads_each_kind_against_the_loops_start():
     watch.started()
     board.now = 103.0
     assert watch.why() is None
+    board.idle = {"key": 3.0}  # the press that began it
+    assert watch.why() is None
     board.idle = {"key": 2.9}
     assert watch.why() == "a key was pressed"
     board.idle = {"scroll": None, "key": None}  # cannot be read here (Windows): left to the third line
     assert watch.why() is None
     watch._idle.active = True  # noqa: SLF001
     assert watch.why() == "the mouse or keyboard was used"
+
+
+CMD, SHIFT, ENTER, SPACE = 55, 56, 36, 49
+RELEASED = [(0.09, ENTER, False), (0.3, CMD, False)]
+
+
+class Keyboard:
+    """macOS's keyboard on a board's clock: Cmd+Enter is down at the yes (0 s), then ``events`` (time, key, down)."""
+
+    def __init__(self, clock, events, down=(CMD, ENTER)):
+        self._clock, self._events, self._down = clock, events, down
+
+    def _past(self):
+        return [event for event in self._events if event[0] <= self._clock()]
+
+    def since(self, kind):
+        return self._clock() - max((at for at, _, _ in self._past()), default=-5.0) if kind == "key" else 1e9
+
+    def keys(self):
+        down, counts = set(self._down), {"downs": 7, "ups": 5, "modifiers": 9}
+        for _, key, pressed in self._past():
+            counts["modifiers" if key in (CMD, SHIFT) else "downs" if pressed else "ups"] += 1
+            (down.add if pressed else down.discard)(key)
+        return Keys(**counts, down=frozenset(down))
+
+
+@pytest.mark.parametrize(("events", "at", "mine"), [
+    (RELEASED, 0.1, True), (RELEASED, 0.4, True), (RELEASED, 9.0, True),  # the shortcut comes up, and nothing after it
+    ([(0.1, CMD, False), (0.2, ENTER, False)], 0.3, True),  # the other order
+    ([], 9.0, True), ([(0.1, ENTER, False)], 9.0, True),  # a key that never comes up
+    ([(4.0, ENTER, False), (5.0, CMD, False)], 9.0, True),  # the state decides, not the time
+    ([(0.1, ENTER, False), (0.2, SPACE, True)], 0.3, False),  # another key while Cmd is still down
+    ([(0.1, ENTER, False), (0.2, SPACE, True), (0.3, SPACE, False), (0.4, CMD, False)], 0.5, False),
+    ([(0.1, CMD, False), (0.2, CMD, True)], 0.3, False), ([(0.1, SHIFT, True), *RELEASED], 0.4, False),
+    ([*RELEASED, (0.35, SPACE, True)], 0.36, False),
+    ([*RELEASED, (0.35, SPACE, True), (0.4, SPACE, False)], 0.45, False),  # pressed and let go between two looks
+    ([(0.05, SPACE, True), *RELEASED, (0.32, SPACE, False)], 0.4, False),
+    ([(0.1, SHIFT, True)], 0.2, False),  # a modifier alone
+    ([(0.1, SHIFT, True), (0.15, SHIFT, False)], 0.2, False),
+    ([*RELEASED, (0.35, CMD, True), (0.4, CMD, False)], 0.45, False),  # the shortcut's own key again
+    ([*RELEASED, (0.35, ENTER, True)], 0.36, False),
+    ([(0.3, ENTER, True)], 0.31, False),  # held until it repeats
+    ([*RELEASED, (3.0, SPACE, True)], 3.1, False),
+])
+def test_only_the_keys_that_said_yes_may_come_up(events, at, mine):
+    board = Board()
+    keyboard = Keyboard(lambda: board.now, events)
+    board.since, board.keys = keyboard.since, keyboard.keys
+    watch = AreaInput(Idle(), board, clock=lambda: board.now)
+    watch.started(grace=GRACE)
+    board.now = at
+    assert watch.why() == (None if mine else "a key was pressed")
+
+
+def test_any_key_event_counts_where_keys_cannot_be_told_apart():
+    for readable_from in (None, 0.05):  # never, or only after the start
+        board = Board()
+        keyboard = Keyboard(lambda: board.now, RELEASED)
+        board.since = keyboard.since
+        board.keys = lambda: keyboard.keys() if readable_from is not None and board.now > readable_from else None
+        watch = AreaInput(Idle(), board, clock=lambda: board.now)
+        watch.started(grace=GRACE)
+        board.now = 0.1
+        assert watch.why() == "a key was pressed"
+
+
+@pytest.mark.parametrize(("events", "clicks"), [(RELEASED, 5), ([(0.2, SHIFT, True), (0.25, SHIFT, False)], None)])
+def test_a_yes_by_shortcut_lets_the_area_mode_click(events, clicks):
+    desk = TimedDesk(moving(30))
+    keyboard = Keyboard(lambda: desk.now, [(desk.now + at, key, down) for at, key, down in events])
+    desk.since, desk.keys = keyboard.since, keyboard.keys
+    clicker, _, arbiter, _ = area_loop(desk)
+    done = asyncio.run(clicker(arguments(most=5)))
+    if clicks is None:
+        assert done.ended == "user_input" and arbiter.paused
+    else:
+        assert done.ended == "limit_clicks" and done.clicks == clicks and not arbiter.paused
+
+
+def test_macos_tells_key_events_by_kind_and_the_keys_that_are_down():
+    class Graphics:
+        def CGEventSourceCounterForEventType(self, state, event):
+            return {10: 7, 11: 5, 12: 9}[event] if state == 1 else 0
+
+        def CGEventSourceKeyState(self, state, key):
+            return state == 1 and key in (CMD, ENTER, 127)
+
+    desk = MacDesk.__new__(MacDesk)
+    desk._cg = Graphics()  # noqa: SLF001
+    assert desk.keys() == Keys(downs=7, ups=5, modifiers=9, down=frozenset({CMD, ENTER, 127}))
 
 
 def test_area_input_takes_the_pointer_where_each_click_left_it_and_the_left_button_outside_its_click():
