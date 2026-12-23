@@ -257,3 +257,46 @@ async def test_the_outcome_s_readback_is_not_marked(kind, monkeypatch, patched):
     assert seen == [True]
     assert [(code, mark) for code, mark in desk.marks if "Notes" in code] == [
         ("computer.app('Notes').read(view='tree', full=True)", None)]
+
+
+# ---- the first look of the performance work (first_look.py, open_first.py) -----------------------------------------
+
+async def test_the_first_look_given_to_the_model_is_marked(patched):
+    from .test_open_first import Toolkit, act, agent_with, authorizing
+
+    toolkit, sent = Toolkit(read="Tree: full\n0 text area"), []
+    agent = agent_with(toolkit, sent)
+    await agent.run(act("In Notes, add a line"), "c", lambda kind, data: None, authorizing([], words="In Notes, add a line"))
+    assert agent.given is not None  # the model got the read as its own call's reply
+    assert [call.get("_baseline") for call in toolkit.calls] == ["model"]
+
+
+async def test_an_open_that_was_the_whole_request_is_not_marked(patched):
+    """Its read never reaches the model (no model call; a follow-up gets only what was done): it may not become what
+    the driver compares an element with."""
+    from .test_open_first import Hints, Toolkit, act, agent_with, authorizing
+
+    toolkit, sent, hints = Toolkit(), [], Hints()
+    hints.remember("打开计算器", "计算器", True)
+    agent = agent_with(toolkit, sent, hints=hints)
+    await agent.run(act("打开计算器"), "c", lambda kind, data: None, authorizing([], words="打开计算器"))
+    assert sent == [] and agent.given is None
+    assert [call.get("_baseline") for call in toolkit.calls] == [None]
+
+
+async def test_an_open_that_was_the_whole_request_gives_a_later_turn_no_numbers_and_no_handle(patched):
+    """The model never got that read (only that the app was opened): a steer in the same task ("press 7") may not use
+    its element numbers, nor the handle its code bound, as if the model had seen them."""
+    from openskydive_bridge.app_bindings import UNKNOWN
+
+    from .test_open_first import Hints, Toolkit, act, agent_with, authorizing
+
+    toolkit, sent, hints = Toolkit(), [], Hints()
+    hints.remember("打开计算器", "计算器", True)
+    agent = agent_with(toolkit, sent, hints=hints)
+    agent._task_going = True  # the task goes on: its worker, and the names in it, stay
+    await agent.run(act("打开计算器"), "c", lambda kind, data: None, authorizing([], words="打开计算器"))
+    assert sent == [] and agent.given is None
+    assert agent.ledger.stale("app.element(0).click()")
+    assert agent.ledger.stale('computer.app("计算器").element(0).click()')
+    assert agent._bindings.names(agent.session).get("app") is UNKNOWN

@@ -47,8 +47,8 @@ CHECK_FAILED = "Not run: openSkydive could not check this step. Write it another
 # The argument that marks a computer_use call for the driver (patch 0009), which sends it as request metadata, never to
 # the server: "model", whose result the model gets, and "judged", the bridge's read of an element the gate judges next.
 BASELINE = "_baseline"
-# Set while the bridge runs a call of its own through the model's path (the outcome's readback): its text goes to the
-# bridge, never to the model, so the call is not marked (patch 0009).
+# Set while the bridge runs a call of its own through the model's path whose text the model does not get (the outcome's
+# readback, an open that is the whole request): the call is not marked (patch 0009).
 _FOR_THE_BRIDGE: contextvars.ContextVar[bool] = contextvars.ContextVar("for_the_bridge", default=False)
 LOOK_TIMEOUT = 120.0  # a look of the bridge's own on the driver connection, as jiuwen_agent.DRIVER_TIMEOUT
 
@@ -206,7 +206,13 @@ class RealAgent:
         if not isinstance(call, Call):
             self._mark("first_look", ok=False, refused=True)
             return None
-        output = await self._toolkit.call(GATED_TOOL, dict(call.arguments))
+        # An open that is the whole request is given to no model when it works (``_opened_only``): its read may not
+        # become what the driver compares an element with (patch 0009). One that fails is given unmarked.
+        token = _FOR_THE_BRIDGE.set(bool(opening and hint is not None and hint.only))
+        try:
+            output = await self._toolkit.call(GATED_TOOL, dict(call.arguments))
+        finally:
+            _FOR_THE_BRIDGE.reset(token)
         ok = bool(getattr(output, "success", False))
         self._mark("first_look", ok=ok, ms=round((time.monotonic() - started) * 1000, 1), chars=len(_content(output)),
                    **({"opened": True, "only": hint.only} if opening else {}))
@@ -472,16 +478,18 @@ class RealAgent:
             if not plan_step and session == self.session and isinstance(code, str):
                 # The names this call left in the worker, for the element check of later calls (app_bindings). A call
                 # that failed, was cut or never answered may have stopped anywhere.
+                # A read the model does not get (``_FOR_THE_BRIDGE``) leaves its names unknown: the model never saw
+                # what they name.
                 whole = (outcome is not None and not isinstance(outcome, Cut)
-                         and getattr(outcome, "success", True) is not False)
+                         and getattr(outcome, "success", True) is not False and not _FOR_THE_BRIDGE.get())
                 self._bindings.ran(code, session, whole=whole)
         # The first result the model gets after a new driver session says so, whatever made it (a reset of the worker,
         # a connection replaced): a brain that hands out a reply's actions one by one stops its queue there.
         told = not plan_step and self.ledger.notice()
         if not isinstance(outcome, Cut):
             note = self._worker.cleared_note()
-            if not plan_step and session == self.session and isinstance(code, str):
-                self._given(code, _content(outcome))
+            if not plan_step and session == self.session and isinstance(code, str) and not _FOR_THE_BRIDGE.get():
+                self._given(code, _content(outcome))  # not a read the model does not get: its numbers are not its
             if told:
                 note = RENUMBERED_SAID if note is None else f"{note} {RENUMBERED_SAID}"
             return _with_note(outcome, note)
