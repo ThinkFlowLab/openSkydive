@@ -17,7 +17,7 @@ from .test_live_voice import SLOW, App, Steerable, call, ear
 from .test_live_voice_clarify import Responds
 from .test_live_voice_numbers import PAY, asked, once
 from .test_local_words import FakeSpotter
-from .test_voice_whole_transcript import LOUD, Offline, speak, speak_on
+from .test_voice_whole_transcript import LOUD, Offline, speak
 
 QUIET = b"\x01\x00" * 320
 
@@ -47,6 +47,13 @@ async def says(app, words, local="", *calls, loud=True, seconds=0.6):
     await asyncio.sleep(0.01)
 
 
+async def speak_without_a_reply(app):
+    await app.live.speech_start()
+    await app.live.audio(LOUD, speech_s=0.3)
+    await app.live.audio(LOUD, speech_s=0.6)
+    await app.live.speech_end()
+
+
 async def asked_with_nothing_running():
     app = App(backend=Responds)
     await app.voice_on()
@@ -63,7 +70,8 @@ async def test_a_doubtful_yes_sends_nothing_and_a_plain_one_after_it_does(kind, 
     app, agent = await asked()
     await says(app, words, local, *([ear(kind, words)] if kind else []), loud=loud)
     assert agent.steered == [] and holder(app) == "voice"
-    assert alert(app) == why and app.of("voice_intent")[-1].fields["note"] == why
+    said = app.of("voice_intent")[-1].fields
+    assert alert(app) == why == said["note"] and said["done"] is False
     await says(app, words, words)
     assert len(agent.steered) == 1 and agent.steered[0].endswith(PAY) and holder(app) is None
     await app.session.close()
@@ -93,10 +101,7 @@ async def test_with_gemini_the_first_words_of_a_longer_answer_send_nothing(monke
 async def test_a_yes_the_person_speaks_on_after_sends_nothing():
     app, agent = await asked()
     app.live._spotter = FakeSpotter("yes")
-    await app.live.speech_start()
-    await app.live.audio(LOUD, speech_s=0.6)
-    await app.live.audio(LOUD, speech_s=0.62)
-    await app.live.speech_end()
+    await speak_without_a_reply(app)
     await app.live.speech_start()
     await app.backend.says(LiveEvent("heard", text="yes"), ear("change", "yes"), LiveEvent("turn_done"))
     assert agent.steered == [] and holder(app) == "voice"
@@ -149,6 +154,15 @@ async def in_your_hands_pause():
 async def test_an_answer_goes_to_a_task_you_had_paused_before_the_question_and_it_stays_paused(words, calls):
     app, agent = await in_your_hands_pause()
     await says(app, words, words, *calls)
+    assert len(agent.steered) == 1 and holder(app) == "user_input"
+    await app.session.close()
+
+
+async def test_a_correction_asked_about_in_your_pause_leaves_it_to_you():
+    app, agent = await in_your_hands_pause()
+    await app.speak()
+    await app.backend.says(once("no, 1900"), call("steer", text="no, 1900"), LiveEvent("turn_done"), LiveEvent("turn_done"))
+    await says(app, "yes", "yes")
     assert len(agent.steered) == 1 and holder(app) == "user_input"
     await app.session.close()
 
@@ -211,13 +225,34 @@ async def test_a_no_that_the_yes_was_said_over_ends_the_offer():
     app = await asked_with_nothing_running()
     for local in ("no do not do that now", "yes"):
         app.live._spotter = FakeSpotter(local)
-        await app.live.speech_start()
-        await app.live.audio(LOUD, speech_s=0.3)
-        await app.live.audio(LOUD, speech_s=0.6)
-        await app.live.speech_end()
+        await speak_without_a_reply(app)
     await app.backend.says(LiveEvent("heard", text="no, do not do that now"), ear("chat", "no"), LiveEvent("turn_done"))
     await app.backend.says(LiveEvent("heard", text="yes"), ear("ack", "yes"), LiveEvent("turn_done"))
     assert app.of("voice_request") == []
+    await app.session.close()
+
+
+async def test_with_nothing_running_a_doubtful_yes_leaves_the_question_open():
+    app = await asked_with_nothing_running()
+    await says(app, "yes", "yes", ear("ack", "yes"), loud=False)
+    assert app.of("voice_request") == [] and alert(app) == TOO_QUIET_EN
+    await says(app, "yes", "yes", ear("ack", "yes"))
+    assert [e.fields["text"] for e in app.of("voice_request")] == [PAY]
+    await app.session.close()
+
+
+async def test_a_yes_whose_whole_transcript_has_come_counts_before_the_reply():
+    class Transcribes(Responds):
+        transcribes_committed_audio_only = True  # as Qwen and GPT Realtime
+
+    app = App(backend=Transcribes)
+    await app.voice_on()
+    await app.speak()
+    await app.backend.says(once(PAY), call("start_task", text=PAY), LiveEvent("turn_done"), LiveEvent("turn_done"))
+    app.live._spotter = FakeSpotter("yes")
+    await speak_without_a_reply(app)
+    await app.backend.says(LiveEvent("heard", text="yes"))
+    assert [e.fields["text"] for e in app.of("voice_request")] == [PAY]
     await app.session.close()
 
 

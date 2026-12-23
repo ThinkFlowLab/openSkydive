@@ -1992,6 +1992,11 @@ class LiveVoice:
             pcm = data[start:start + 9600]
             self._emit(Event("voice_audio", {"pcm": base64.b64encode(pcm).decode("ascii")}))
 
+    @staticmethod
+    def _words_are(source: LiveBackend) -> str:
+        """What a transcript that has just come is: all of the sentence, or a piece that more may follow."""
+        return "piece" if getattr(source, "transcript_in_pieces", False) else "transcript"
+
     async def _on_event(self, source: LiveBackend, event: LiveEvent) -> None:
         if source is not self._backend:  # a connection that is closed or replaced: nothing it says counts
             if event.kind == "usage":
@@ -2041,8 +2046,7 @@ class LiveVoice:
                     # A whole transcript (Qwen's comes once, after the sentence): it may decide a control intent now.
                     if (getattr(source, "transcribes_committed_audio_only", False) and turn is self._turn
                             and turn.spoken):
-                        pieces = getattr(source, "transcript_in_pieces", False)
-                        await self._decide(turn, " ".join(turn.heard), source="piece" if pieces else "transcript")
+                        await self._decide(turn, " ".join(turn.heard), source=self._words_are(source))
             case "progress":
                 # The model heard more of a sentence ("hearing"), or has all of the oldest one sent ("committed"): the
                 # wait for its reply counts from there (``_let_go_without_reply``).
@@ -2162,9 +2166,9 @@ class LiveVoice:
                 self._alert(SAY_AGAIN)
             await self._answer(event, f"ignored: {why}")
             return
-        if await self._decide_check(turn, " ".join(turn.heard), "transcript") or turn.confirmed:
+        if await self._decide_check(turn, " ".join(turn.heard), "transcript"):
             # The sentence was a yes to a number, whatever kind the ear made of it: one that did not count does nothing.
-            await self._answer(event, "already done" if turn.confirmed else f"not done: {NOT_CAUGHT}")
+            await self._answer(event, self._came_of_yes(turn))
             return
         if name in CONTROL or name == INTENT:
             await self._ear_said(turn, event)
@@ -2356,8 +2360,7 @@ class LiveVoice:
             return False
         turn.asking = turn.asked = turn.keep_hold = turn.checking = True
         # A sentence that began its task holds nothing by itself. A correction keeps the pause of the first question.
-        paused = self._hands.running() and self._hands.pause()
-        paused = paused or (self._unchecked is not None and self._answers_check(turn) and self._unchecked[4])
+        paused = self._hands.pause() or (self._answers_check(turn) and self._unchecked[4])
         self._unchecked = (turn.n, turn.task_epoch, name, words, paused)
         self._alert(read_back(in_digits(heard)))
         if self._hands.running():
@@ -2390,16 +2393,21 @@ class LiveVoice:
     def _settle_number(self, turn: _Turn) -> None:
         """A sentence said after a number was read back has ended, and did not confirm it. After a yes in doubt the
         question stays open and the bar asks for it again; any other words, a stop, or a pause by your hands ends it."""
-        if self._unchecked is None or turn.n <= self._unchecked[0]:
+        if not self._answers_check(turn) or turn.task_epoch != self._task_epoch:
             return
         heard = " ".join(turn.heard).strip()
-        stopped = bool({PAUSE, STOP} & set(turn.intents)) or vd.hold(turn.local_words)
-        if not stopped and (self._echo(turn) or not (heard or self._stopped(turn))):
-            return  # the app's own words, or a noise
-        if stopped or not is_yes(heard) or self._unchecked[1] != self._task_epoch:
-            self._unchecked = None
-            return
-        self._tell_yes_refused(turn, heard, self._yes_doubt(turn, heard))
+        if not self._held_by(turn):
+            if self._echo(turn) or not (heard or self._stopped(turn)):
+                return  # the app's own words, or a noise
+            if is_yes(heard):
+                self._tell_yes_refused(turn, heard, self._yes_doubt(turn, heard))
+                return
+        self._unchecked = None
+
+    @staticmethod
+    def _held_by(turn: _Turn) -> bool:
+        """Whether it was a pause or a stop, as decided or as this computer heard it."""
+        return bool({PAUSE, STOP} & set(turn.intents)) or vd.hold(turn.local_words)
 
     def _yes_doubt(self, turn: _Turn, heard: str) -> str:
         """Why a yes to a number read back does not count, or "": what a yes to a step needs (``voice_decide.decide``),
@@ -2439,11 +2447,17 @@ class LiveVoice:
         """Whether the words are the user's yes to a number read back; it is then confirmed, unless only this machine's
         recognizer heard it (one recognizer alone does not confirm what one recognizer heard), more of its words may still
         come ("piece"), or it is in doubt (``_yes_doubt``)."""
+        if turn.confirmed:
+            return True
         if not self._answers_check(turn) or not is_yes(heard):
             return False
         if source == "transcript" and not self._yes_doubt(turn, heard):
             await self._confirm(turn, heard)
         return True
+
+    @staticmethod
+    def _came_of_yes(turn: _Turn) -> str:
+        return "already done" if turn.confirmed else f"not done: {NOT_CAUGHT}"
 
     async def _confirm(self, turn: _Turn, heard: str) -> None:
         """The user's yes to a number read back: what they had asked goes on, in the words that were read back."""
