@@ -235,6 +235,11 @@ def risky_words(text: str) -> bool:
                                or _PASSWORD_HINDI.search(text))
 
 
+def risky_verb(word: str) -> bool:
+    """Whether the word itself says to do something hard to take back, in a language with spaces between words."""
+    return any(verbs.fullmatch(word) for verbs in (_RISKY_LABEL, _RISKY_ELSEWHERE, _RISKY_HINDI))
+
+
 _PRESS_KEY = re.compile(r"\.press_key\s*\(")
 
 # The computer-use SDK sends desktop-wide input (it moves your pointer, types into the app in
@@ -617,8 +622,9 @@ def needs_confirmation(title: str, code: str, takes_over: bool = False, label: s
 
     Best effort: it reads the words the model chose for the step, and ``label``, what the app showed on
     the elements the code names by number (Authorizer keeps it from the trees the run read): a button
-    labelled Enviar asks with a title in any language. Not covered: an element named another way (a
-    variable, a path, a point), a key such as Return, a label in a language or with words not above.
+    labelled Enviar asks with a title in any language. Not covered: an element named another way (by its
+    text, a point, a number not written in this code), a key such as Return, a label in a language or with
+    words not above.
     takes_over: the caller already counts this step as taking over (see Authorizer).
     kept: the code uses a name an earlier step left that may send input (kept_names.py).
     """
