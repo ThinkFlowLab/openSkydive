@@ -40,7 +40,7 @@ pub enum RemoteAction {
     },
     Stop,
     SetMode(String),
-    /// The connection of the calling agent closed; no line says it.
+    /// The calling agent gave its task up, or its connection closed.
     Leave,
 }
 
@@ -222,12 +222,13 @@ const MODES: [&str; 3] = ["act", "dry", "guide"];
 
 pub fn parse_action(line: &str) -> Option<RemoteAction> {
     let value: Value = serde_json::from_str(line).ok()?;
-    match value.get("type")?.as_str()? {
+    match value.get("type").and_then(Value::as_str)? {
         "run_task" => run_task(&value),
         "begin" => task_request(&value).map(|(text, mode)| RemoteAction::Begin { text, mode }),
         "step" => step(&value),
         "finish" => finish(&value),
         "stop" => Some(RemoteAction::Stop),
+        "leave" => Some(RemoteAction::Leave),
         "set_mode" => Some(RemoteAction::SetMode(mode_of(&value, None)?)),
         _ => None,
     }
@@ -1359,6 +1360,30 @@ mod tests {
                 begins(&mut callers, &mut live);
             }
             assert!(callers.ending(&mut live, Instant::now(), 0).is_some());
+        }
+    }
+
+    #[test]
+    fn an_agent_that_gives_its_task_up_leaves_that_one_and_not_the_next_it_asks_for() {
+        let (tx, heard) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let hub = RemoteHub::start("secret".into(), move |action, reply| {
+            note_leaving(action, &reply, || {});
+            tx.lock().unwrap().send(reply).unwrap();
+        })
+        .unwrap();
+        let (mut stream, _reader) = connect(hub.port(), "secret");
+        let (mut callers, mut live) = (Callers::default(), LiveTask::default());
+        for task in ["t1", "t2"] {
+            writeln!(stream, r#"{{"type":"begin","text":"Mail it"}}"#).unwrap();
+            let asked = heard.recv_timeout(WAIT).unwrap();
+            live.sent(&format!(r#"{{"dir":"command","type":"drive","task":"{task}","text":"Mail it"}}"#), 0);
+            callers.began(task, asked.caller, Duration::MAX, Instant::now());
+            assert_eq!(callers.ending(&mut live, Instant::now(), 0), None);
+            writeln!(stream, r#"{{"type":"leave"}}"#).unwrap();
+            heard.recv_timeout(WAIT).unwrap();
+            let stop = callers.ending(&mut live, Instant::now(), 0).unwrap();
+            assert!(stop.contains(&format!(r#""task":"{task}""#)), "{stop}");
         }
     }
 

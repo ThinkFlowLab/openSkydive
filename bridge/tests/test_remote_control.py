@@ -5,7 +5,7 @@ import pytest
 from openskydive_bridge.local_status import without_paths
 from openskydive_bridge.app_link import AppLink, AppRefused, AppUnavailable, Endpoint
 from openskydive_bridge.redact import Redactor
-from openskydive_bridge.remote_control import NO_STEP_ANSWER, BadRequest, Busy, NoAnswer, Rejected, RemoteControl, for_caller
+from openskydive_bridge.remote_control import GIVE_UP_AFTER, NO_STEP_ANSWER, BadRequest, Busy, NoAnswer, Rejected, RemoteControl, for_caller
 
 from .fake_app import TOKEN, FakeApp, until
 
@@ -599,3 +599,86 @@ async def test_a_users_name_that_is_also_a_protocol_word_leaves_the_events_proto
 def test_the_caller_scrub_reads_known_keys_from_the_environment():
     scrub = for_caller(Redactor.from_env({"ANTHROPIC_API_KEY": KNOWN_KEY}))
     assert scrub(f"key {KNOWN_KEY} at /Users/Mara Lee/x") == "key [redacted] at ~/x"
+
+
+SOON = 0.1
+
+
+def gave_up(app):
+    return [message for message in app.received if message["type"] == "leave"]
+
+
+async def cancelled(calling):
+    calling.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await calling
+
+
+async def looking(app, remote):
+    """An act that waits for its answer."""
+    steps = len(app.steps())
+    acting = asyncio.create_task(remote.act("Look", "computer.read()"))
+    await until(lambda: len(app.steps()) > steps)
+    return acting
+
+
+async def driving(app, **options):
+    remote = control(app, **options)
+    await remote.begin("Mail the report to Dana", "act")
+    return remote
+
+
+async def test_a_task_is_given_up_once_when_its_cancelled_call_is_followed_by_no_other():
+    async with FakeApp() as app:
+        remote = await driving(app, give_up_after=SOON)
+        await cancelled(await looking(app, remote))
+        assert not gave_up(app)
+        await until(lambda: gave_up(app))
+        await asyncio.sleep(2 * SOON)
+        assert len(gave_up(app)) == 1
+        await remote.close()
+
+
+async def test_a_task_is_not_given_up_when_the_agent_makes_another_call_in_time():
+    async with FakeApp() as app:
+        remote = await driving(app, give_up_after=SOON)
+        await cancelled(await looking(app, remote))
+        assert (await remote.task_status())["phase"] == "working"
+        await asyncio.sleep(3 * SOON)
+        assert not gave_up(app)
+        await remote.close()
+
+
+async def test_a_task_is_not_given_up_while_another_call_waits_for_it():
+    async with FakeApp() as app:
+        remote = await driving(app, give_up_after=SOON)
+        first, second = await looking(app, remote), await looking(app, remote)
+        await cancelled(first)
+        await asyncio.sleep(3 * SOON)
+        assert not gave_up(app)
+        await app.answer_step(app.steps()[1][0])
+        assert (await asyncio.wait_for(second, 2)).status["outcome"] == "ran"
+        await remote.close()
+
+
+async def test_a_start_cancelled_before_the_app_answered_is_given_up():
+    async with FakeApp(answers=False) as app:
+        remote = control(app, give_up_after=SOON)
+        starting = asyncio.create_task(remote.begin("Mail it", "act"))
+        await until(lambda: app.received)
+        await cancelled(starting)
+        await until(lambda: gave_up(app))
+        await remote.close()
+
+
+async def test_giving_up_after_the_app_went_away_is_no_error(caplog):
+    async with FakeApp() as app:
+        remote = await driving(app, give_up_after=SOON)
+        await cancelled(await looking(app, remote))
+        await app.drop_clients()
+        await asyncio.sleep(3 * SOON)
+        assert not gave_up(app) and not caplog.records
+
+
+def test_an_agent_has_the_time_the_guide_and_the_tools_say():
+    assert GIVE_UP_AFTER == 30

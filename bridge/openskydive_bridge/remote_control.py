@@ -14,6 +14,7 @@ from .remote_state import DONE, FAILED, STOPPED, RemoteState, TaskView
 
 ACCEPT_TIMEOUT = 5.0
 WAIT_TIMEOUT = 600.0
+GIVE_UP_AFTER = 30.0  # docs/mcp.md and the tools' descriptions say so too
 BUSY = "openSkydive is busy with another task"
 NO_ANSWER = "openSkydive did not answer in time; check the app"
 NO_TEXT = "Say what the task is."
@@ -97,6 +98,7 @@ class RemoteControl:
         *,
         accept_timeout: float = ACCEPT_TIMEOUT,
         wait_timeout: float = WAIT_TIMEOUT,
+        give_up_after: float = GIVE_UP_AFTER,
         scrub: Callable[[str], str] | None = None,
     ):
         self.state = RemoteState()
@@ -104,6 +106,9 @@ class RemoteControl:
         self._connect = connect
         self._accept_timeout = accept_timeout
         self._wait_timeout = wait_timeout
+        self._give_up_after = give_up_after
+        self._waiting = 0  # calls that wait for the app
+        self._giving_up: asyncio.TimerHandle | None = None
         self._link: AppLink | None = None
         self._reply: dict[str, Any] | None = None
         self._driven: TaskView | None = None
@@ -242,14 +247,27 @@ class RemoteControl:
 
     async def _until(self, condition: Callable[[], bool], timeout: float) -> None:
         """Wait for the state to satisfy the condition, or for the time to run out."""
-        async with self._changed:
-            try:
-                async with asyncio.timeout(timeout):
-                    await self._changed.wait_for(condition)
-            except TimeoutError:
-                pass
+        self._waiting += 1
+        try:
+            async with self._changed, asyncio.timeout(timeout):
+                await self._changed.wait_for(condition)
+        except TimeoutError:
+            pass
+        except asyncio.CancelledError:
+            if self._waiting == 1:  # no other call of this agent waits
+                self._giving_up = asyncio.get_running_loop().call_later(self._give_up_after, self._give_up)
+            raise
+        finally:
+            self._waiting -= 1
+
+    def _give_up(self) -> None:
+        """The agent cancelled its call and made no other since: the app ends the task it asked for."""
+        if self.connected:
+            self._link.post({"type": "leave"})
 
     async def _linked(self) -> AppLink:
+        if self._giving_up is not None:
+            self._giving_up.cancel()  # the agent is still there
         async with self._connecting:
             if not self.connected:
                 if self._following is not None:

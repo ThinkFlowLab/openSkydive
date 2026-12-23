@@ -196,3 +196,21 @@ async def test_closing_the_link_ends_its_messages():
         await link.close()
         await asyncio.wait_for(reading, 2)
         assert link.closed
+
+
+async def test_a_message_goes_out_as_one_line_with_its_text_as_written():
+    received = asyncio.Queue()
+
+    async def app(reader, writer):
+        await reader.readline()
+        writer.write(b'{"type":"hello"}\n')
+        received.put_nowait(await reader.readline())
+        writer.close()
+
+    server = await asyncio.start_server(app, "127.0.0.1", 0)
+    async with server:
+        link = await AppLink.open(Endpoint(server.sockets[0].getsockname()[1], TOKEN))
+        link.post({"type": "begin", "text": "发送给 Dana\nnow"})
+        line = await asyncio.wait_for(received.get(), 2)
+        await link.close()
+    assert line == '{"type":"begin","text":"发送给 Dana\\nnow"}\n'.encode()
