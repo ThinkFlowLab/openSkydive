@@ -73,10 +73,22 @@ The agent can use openSkydive in two ways:
 | Drive | `begin`, `observe`, `act`, `finish` | The calling agent, with its own model. No openSkydive key needed. |
 | Hand off | `run_task`, `set_mode` | openSkydive's own agent, with your key. The caller gets the result. |
 
+`set_mode` sets the mode of the tasks you start yourself next. An agent can change it to Dry run or Guide. It cannot
+change Dry run or Guide to Act: only you can, and the agent's call fails with the reason. In Background, `act` leaves
+Background on. While a task runs, `set_mode` is refused. The mode an agent names in `run_task` or `begin` is for that
+task alone, and these limits do not apply to it.
+
 `task_status` and `stop` work for both. When driving, `act` takes a step title and computer-use Python code,
 such as `computer.app('Mail').read()`. Each step shows in the overlay like your own, risky ones wait for your
 Allow or Skip, using the mouse pauses it, and Esc Esc stops it: the agent's waiting `act` then returns
-`stopped_by_user`. Only one task runs at a time, whoever started it. Of a task you started in openSkydive, a
-connected agent sees only its id and phase in `task_status` (working, waiting for you, paused, over), not its
-steps, question, summary or failure, and it can stop it. `--tools drive` or `--tools handoff`
-after the command offers only one way.
+`stopped_by_user`. Only one task runs at a time, whoever started it.
+
+A task that an agent drives, or waits for with `run_task`, does not outlive that agent. When the agent disconnects, the
+task is ended at once and the bar says why. Turning MCP off in Settings disconnects every agent, so it ends such a task
+too. A task you continued with your own words goes on; Resume or Allow alone does not make it yours. A task started with
+`run_task` and `wait=False` goes on without its agent, as openSkydive's own agent carries it out. An agent that stays
+connected and sends no more steps keeps its task until you stop it.
+
+Of a task you started in openSkydive, a connected agent sees only its id and phase in `task_status` (working, waiting
+for you, paused, over), not its steps, question, summary or failure, and it can stop it. `--tools drive` or
+`--tools handoff` after the command offers only one way.

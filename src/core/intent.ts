@@ -1,5 +1,5 @@
 import type { AskPart, Chosen, Drawer, VoicePictures } from "./overlayState";
-import type { KeptEar, OverlayMode, VoiceProvider } from "./protocol";
+import type { KeptEar, Mode, OverlayMode, VoiceProvider } from "./protocol";
 
 /** The Settings panes the overlay opens. */
 export type Pane = "models" | "privacy";
@@ -26,10 +26,10 @@ export type Intent =
   /** `remote`: another agent's request opens the bar, which turns no cloud voice on. */
   | { type: "open"; remote?: true }
   | { type: "close" }
-  /** `remote`: the waiting request of another agent this starts, which only it may name. */
-  | { type: "submit"; text: string; remote?: string }
+  /** `remote`: the waiting request of another agent this starts, which only it may name. `mode`: the one that agent asked for. */
+  | { type: "submit"; text: string; remote?: string; mode?: OverlayMode }
   /** Start a task that another agent carries out step by step, through MCP. */
-  | { type: "drive"; text: string; remote?: string }
+  | { type: "drive"; text: string; remote?: string; mode?: OverlayMode }
   /** The overlay cannot take up another agent's waiting request now. */
   | { type: "declineRemote"; request: string }
   | { type: "stop" }
@@ -42,8 +42,9 @@ export type Intent =
   | { type: "toggleLiveVoice"; provider?: VoiceProvider; continuous?: boolean; screen?: boolean; screenIdle?: boolean }
   /** Drops the request cloud voice has queued to start when the task ends. */
   | { type: "cancelVoiceQueue" }
-  /** `remote`: for another agent's request, which leaves the mode kept for the person as it is. */
-  | { type: "setMode"; mode: OverlayMode; remote?: true }
+  | { type: "setMode"; mode: OverlayMode }
+  /** Another agent's request to set the person's mode, answered under `request`. It lasts until the app closes. */
+  | { type: "agentSetsMode"; mode: Mode; request?: string }
   | { type: "answer"; allow: boolean }
   /** The panel drew the open question's picture (`shown`), or could not. */
   | { type: "picture"; id: string; shown: boolean }

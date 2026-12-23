@@ -13,12 +13,14 @@ import {
   partsToSee,
   type AskPart,
   guideComplete,
+  guideFinished,
   HANDS_BUSY,
   isRunning,
   PICTURE_MAX_SIDE,
   takesDictation,
   takesRequest,
   takesSteering,
+  taskMode,
   type LiveVoice,
   type OverlayState,
   type Phase,
@@ -647,10 +649,12 @@ const NOT_LISTENING_WHY = "Voice is not listening while this task runs. Expand t
 /** What voice could not pass on, first on the open panel's line; the pill has it as its title. */
 const lostWords = (state: OverlayState): string => state.voiceAlert && `${alertText(state.voiceAlert)}. `;
 
+const openingLine = (provider: NonNullable<LiveVoice["opening"]>, waits: string): string => `Starting cloud voice with ${makerOf(provider)}. ${waits}`.trimEnd();
+
 /** The active destination and the provider's cost or budget reservation. */
 export function cloudLine(state: OverlayState): string {
   const { liveVoice } = state;
-  if (liveVoice.opening) return `Starting cloud voice with ${makerOf(liveVoice.opening)}.`;
+  if (liveVoice.opening) return openingLine(liveVoice.opening, liveVoice.note);
   if (!liveVoice.on) return liveVoice.note;
   if (liveVoice.provider === "gpt-live") {
     const status = state.sharing.kind !== "all" ? "Turning off cloud voice for Private mode."
@@ -768,6 +772,8 @@ function pillLine(state: OverlayState): PillLine {
   if (state.voiceAlert !== "") {
     return state.phase === "confirm" ? { ...line, meta: alertText(state.voiceAlert) } : { ...line, title: alertText(state.voiceAlert), meta: "" };
   }
+  // The panel says which one waits.
+  if (guideFinished(state) && state.voiceNext !== null) return { ...line, meta: "Request waits for Done" };
   return line;
 }
 
@@ -989,7 +995,8 @@ function cloudPlaceholder({ liveVoice, voiceSound }: OverlayState): string {
     return liveVoice.opening === "gpt-live" ? "Wait for GPT-Live to connect or type" : "Wait for the microphone or type";
   if (liveVoice.provider === "gpt-live")
     return liveVoice.connected ? "Talk to GPT-Live. Type to control the desktop." : "Wait for GPT-Live to connect";
-  if (liveVoice.activity?.state === "hearing" && liveVoice.activity.text !== "") return heardWords(liveVoice.activity.text);
+  if (liveVoice.activity === undefined) return "Wait for the microphone or type"; // told once a sentence would be taken
+  if (liveVoice.activity.state === "hearing" && liveVoice.activity.text !== "") return heardWords(liveVoice.activity.text);
   return voiceSound ? "Speak or type. Speak over a reply to interrupt." : "Speak or type. Replies are muted.";
 }
 
@@ -1317,11 +1324,13 @@ class Panel {
   }
 
   private updateModes(state: OverlayState, steers: boolean): void {
+    // While a task runs, the mode it runs in; after that, the one the person's next request runs in.
+    const shown = isRunning(state.phase) ? taskMode(state) : state.mode;
     for (const [mode, button] of this.modes) {
-      setAttr(button, "aria-pressed", String(mode === state.mode));
+      setAttr(button, "aria-pressed", String(mode === shown));
       button.disabled = isRunning(state.phase);
     }
-    const { hint, run } = modeInfo(state.mode);
+    const { hint, run } = modeInfo(shown);
     setText(this.modeHint, hint);
     setText(this.run, steers ? "Change" : run);
   }

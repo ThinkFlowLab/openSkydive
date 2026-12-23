@@ -75,7 +75,7 @@ it("keeps a half-typed task while another agent's task runs", () => {
   const { agent, box, controller, listening, toggle, type } = bar();
   toggle();
   type("my long draft");
-  for (const intent of routeRemote({ type: "run_task", text: "remote", mode: "act" }, controller.current)) controller.handle(intent);
+  for (const intent of routeRemote({ type: "run_task", text: "remote", mode: "act" }, controller.current, false)) controller.handle(intent);
   agent(done("t1"));
   toggle();
   expect([box().value, listening()]).toEqual(["my long draft", false]);

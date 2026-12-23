@@ -23,7 +23,7 @@ class Bridge:
         self.out = io.StringIO()
         monkeypatch.setattr(bridge, "_agent", lambda args, session: agent)
         monkeypatch.setattr(bridge, "_desktop", lambda args: DemoDesktop(step_delay=0))
-        monkeypatch.setattr(bridge, "stdin_reader", lambda: self.pipe.read_line)
+        monkeypatch.setattr(bridge, "stdin_reader", lambda on_end: self.pipe.read_line)
         monkeypatch.setattr(bridge, "claim_stdout", lambda: self.out)
         monkeypatch.setattr(bridge, "end_within", lambda seconds: None)  # it ends the whole process, tests included
         self.running = asyncio.create_task(bridge._run(bridge._arguments(["--fake"]), Redactor.from_env({})))

@@ -411,7 +411,7 @@ class OpenAIRealtime(TaskRules):
                 self._waiting[id(following)] = asyncio.create_task(self._give_up_on_words(following))
             elif following.done is not None and following.held is None:
                 await self._end(following)
-        if self.emit and turn.continue_after and not turn.interrupted and not self.speaking and not self.pending:
+        if self.emit and turn.continue_after and self.waits_for_more:
             await self._continue()
 
     async def _bill(self, turn):

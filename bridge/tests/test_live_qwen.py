@@ -300,7 +300,7 @@ async def test_a_polite_pause_followed_by_a_correction_is_one_utterance():
         await app.start()
         quiet, voice = bytes(640), b"\x00\x20" * 320
         prefix = [voice] * 25 + [quiet] * 24  # 480 ms, just short of an end
-        for block in prefix:
+        for block in [quiet] * 25 + prefix:
             await app.live.listen(block)
         assert not q.ws.sent and not app.of("voice_intent")
         spotter.partial = spotter.final
@@ -308,7 +308,7 @@ async def test_a_polite_pause_followed_by_a_correction_is_one_utterance():
             await app.live.listen(block)
         assert sum(m["type"] == "input_audio_buffer.commit" for m in q.ws.sent) == 1
         audio = b"".join(base64.b64decode(m["audio"]) for m in q.ws.sent if "audio" in m)
-        assert audio.startswith(b"".join(prefix) + voice * 15)
+        assert audio.startswith(quiet * 13 + b"".join(prefix) + voice * 15)  # from 300 ms before its second block
     finally:
         await app.session.close()
 
