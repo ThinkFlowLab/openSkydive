@@ -109,12 +109,18 @@ class State:
     hands_paused: bool = False  # paused by the user's mouse or keyboard: voice may undo it (user's decision, 12-21)
     card: bool = False  # the question that was on screen when the sentence began is still open
     queued: bool = False  # a request waits to start
+    starting: bool = False  # a request was sent to start and its task has not begun
     echo: bool = False  # the app's own words coming back over or just after its audio (``echoes``)
     overtaken: bool = False  # the user began another sentence before this one's reply: it may take it back
     quiet: bool = False  # under 2 clear frames at the microphone (#294): it cannot allow a step or go on
     unfinished: bool = False  # the transcript may lack its last words (``accounts_for``): as quiet, it grants nothing
     paused_at_start: bool | None = None  # it was paused when the sentence began (None: as now). An exit needs it:
     # a stop said while the task ran is a pause, though a hold word paused it before the ear's call came (review)
+
+    @property
+    def waits(self) -> bool:
+        """Whether there is a request the user may still take back before it begins."""
+        return self.queued or self.starting
 
 
 @dataclass(frozen=True)
@@ -247,6 +253,18 @@ def _meant(heard: Heard, agrees: bool) -> bool:
     return heard.kind == "resume" and whole(heard.evidence, heard.local) and not _asks(heard.evidence)
 
 
+def _taken_back(state: State, meant: bool, unmeant: str) -> tuple[str, str]:
+    """"算了", "never mind", as the whole sentence: what waits to start goes; with nothing waiting the running task pauses
+    and does not end. A part of a sentence ("取消" out of "取消闹钟") drops nothing."""
+    if state.echo:  # the app's own echo drops nothing (the user's rule; delta review S-B)
+        return (DEFAULT, ECHO) if state.running else (NOTHING, ECHO)
+    if state.waits:
+        return (CANCEL_QUEUED, "") if meant else (DEFAULT, unmeant)
+    if state.running and not (state.other_paused or state.hands_paused):
+        return PAUSE, ""
+    return NOTHING, "nothing_queued"
+
+
 def _doubt(state: State) -> str:
     """Why a sentence whose words say yes or go on still grants nothing, or ""."""
     return QUIET if state.quiet else UNFINISHED if state.unfinished else ""
@@ -311,12 +329,11 @@ def decide(heard: Heard, state: State) -> tuple[str, str]:
             return (RELEASE, "") if meant else (DEFAULT, unmeant)
         return NOTHING, NOT_PAUSED
     if kind == "cancel_queued":
-        if state.echo:  # the app's own echo drops nothing (the user's rule; delta review S-B)
-            return (DEFAULT, ECHO) if state.running else (NOTHING, ECHO)
-        return (CANCEL_QUEUED, "") if state.queued and proven else (NOTHING, "nothing_queued")
+        return _taken_back(state, meant, unmeant)
     if kind == "ack":  # the user's words, as for anything that lets a task go on (review: a change taken for an ack)
         if proven:
             return RELEASE, ""
         return (DEFAULT, NOT_GROUNDED) if state.running else (NOTHING, NOT_GROUNDED)
-    # question, chat, unclear: the ear answers aloud; a running task stays paused (P0) until the user goes on
-    return (DEFAULT, kind) if state.running else (NOTHING, kind)
+    # question, chat, unclear: the ear answers aloud; a running task stays paused (P0) until the user goes on. What the
+    # ear calls unclear may take back a request that has not begun: that one begins paused.
+    return (DEFAULT, kind) if state.running or (kind == "unclear" and state.waits) else (NOTHING, kind)

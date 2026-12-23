@@ -101,8 +101,9 @@ AFTER_A_LOSS = {TALK: [ear("chat", TALK)], QUESTION: [ear("question", QUESTION)]
 
 
 async def continue_is_refused(app):
+    before = len(app.of("resumed"))
     await then_said(app, "继续", ear("resume", "继续"))
-    return app.session._arbiter.paused and not app.of("resumed")
+    return app.session._arbiter.paused and len(app.of("resumed")) == before
 
 
 @LOSSES
@@ -117,6 +118,30 @@ async def test_a_change_lost_with_the_line_is_not_forgotten_for_what_is_said_nex
             await pause(app)
         Line.ready.set()
         await answered(app, then, *AFTER_A_LOSS[then])
+        assert await continue_is_refused(app) and await continue_is_refused(app)
+        await then_said(app, CHANGE, ear("change", CHANGE))
+        await then_said(app, "继续", ear("resume", "继续"))
+        assert not app.session._arbiter.paused
+    finally:
+        await app.session.close()
+
+
+@LOSSES
+@pytest.mark.parametrize("pause", [None, pause_by_voice])
+@pytest.mark.parametrize("said, kind", [(CHANGE, "chat"), (CHANGE, "question"), (CHANGE, "ack"), ("算了", "cancel_queued"),
+                                        ("算了", "ack")])
+async def test_a_lost_change_stays_open_when_nothing_was_taken_after_it(lose, pause, said, kind):
+    """The repeat that the model calls something else, and a take-back, which may mean the change or the task."""
+    app, _ = await talking_over_a_task(CHANGE, said, "继续", "继续", CHANGE, "继续")
+    try:
+        await lose(app)
+        await say(app)
+        if pause is not None:
+            await pause(app)
+        Line.ready.set()
+        await answered(app, said, ear(kind, said))
+        if not app.session._arbiter.paused:  # an ack lets the task go on: a pause comes later
+            await pause_by_voice(app)
         assert await continue_is_refused(app) and await continue_is_refused(app)
         await then_said(app, CHANGE, ear("change", CHANGE))
         await then_said(app, "继续", ear("resume", "继续"))

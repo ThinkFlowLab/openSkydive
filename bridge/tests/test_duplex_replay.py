@@ -16,11 +16,17 @@ REPLAY = Path(__file__).resolve().parents[2] / "qa" / "replay"
 SPEECH = [bytes(640)] * 26 + [b"\x00\x20" * 320] * 16 + [bytes(640)] * 50  # frames of 20 ms
 
 
-def _replay(language: str, earlier: str) -> dict:
-    ran = subprocess.run([sys.executable, str(REPLAY / "duplex_stream.py"), "--fake", "--language", language, "--earlier", earlier],
+def _run(*options: str) -> dict:
+    ran = subprocess.run([sys.executable, str(REPLAY / "duplex_stream.py"), "--fake", *options],
                          capture_output=True, encoding="utf-8", timeout=60)
     assert ran.returncode == 0, ran.stdout + ran.stderr
     result = json.loads(ran.stdout)
+    assert result["frames"] < 1000  # it ended by what happened, before its last frame
+    return result
+
+
+def _replay(language: str, earlier: str) -> dict:
+    result = _run("--language", language, "--earlier", earlier)
     assert result["interrupted"] and result["changed"]
     assert result["correction"] == CORRECTIONS[language]
     return result
@@ -37,6 +43,13 @@ def test_a_correction_spoken_over_the_answer_to_a_question_waits_for_resume(lang
     result = _replay(language, "question")
     assert result["paused"] and 1 <= result["waited_s"] < 10
     assert result["intents"] == [["steer", True], ["pause", True]]
+
+
+@pytest.mark.parametrize("language", CORRECTIONS)
+def test_never_mind_spoken_over_a_reply_pauses_the_task_until_resume(language):
+    result = _run("--language", language, "--over", "cancel_queued")
+    assert result["interrupted"] and result["paused"] and not result["changed"]
+    assert result["intents"] == [["pause", True]]
 
 
 @pytest.mark.parametrize("language", STARTS)
