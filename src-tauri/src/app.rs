@@ -41,7 +41,7 @@ use crate::ring::{self, Marks, Ring};
 use crate::running_apps;
 use crate::settings::{Appearance, FileStore, OverlayMode, Settings, SettingsStore, VoicePictures, VoiceSource};
 use crate::shortcuts::{self, Platform};
-use crate::update::{self, CheckError, Curl, Os, Update, Version};
+use crate::update::{self, CheckError, Curl, LastCheck, Os, Update, Version, Wake};
 use crate::voice_setup;
 
 const BAR: &str = "bar";
@@ -96,8 +96,9 @@ struct Core {
     mascot_spot_file: SpotFile,
     /// The newer release the last check found, for the tray and Settings.
     update: Mutex<Option<Update>>,
-    /// Wakes the update watcher early, when its switch in Settings changes.
-    update_nudge: mpsc::Sender<()>,
+    last_check: Mutex<LastCheck>,
+    /// Wakes the update watcher early: its switch in Settings changed, or a click asks for a check.
+    update_nudge: mpsc::Sender<Wake>,
     /// The edge ring and whether the guide ink is up, as last asked by the overlay. Used on the main thread only.
     marks: Mutex<Marks>,
 }
@@ -832,8 +833,23 @@ fn get_bindings(core: tauri::State<'_, Core>) -> shortcuts::Bindings {
 /// The running version, and the newer release the last check found.
 #[tauri::command]
 fn update_status(app: AppHandle) -> serde_json::Value {
-    let available = app.state::<Core>().update.lock().unwrap().clone();
-    serde_json::json!({ "current": app.package_info().version.to_string(), "available": available })
+    let core = app.state::<Core>();
+    let available = core.update.lock().unwrap().clone();
+    let last_check = core.last_check.lock().unwrap().clone();
+    serde_json::json!({
+        "current": app.package_info().version.to_string(),
+        "available": available,
+        "lastCheck": last_check,
+    })
+}
+
+/// Checks now, also with the daily check off, and returns what the check found.
+#[tauri::command]
+async fn check_for_update(app: AppHandle) -> Result<serde_json::Value, String> {
+    let wake = app.state::<Core>().update_nudge.clone();
+    let checked = tauri::async_runtime::spawn_blocking(move || update::check_now(&wake)).await;
+    checked.map_err(|error| error.to_string())??;
+    Ok(update_status(app))
 }
 
 #[tauri::command]
@@ -1737,13 +1753,16 @@ impl update::Host for UpdateHost {
     fn show(&self, update: Option<Update>) {
         set_update(&self.0, update);
     }
+    fn checked(&self, outcome: LastCheck) {
+        *self.0.state::<Core>().last_check.lock().unwrap() = outcome;
+    }
     fn log(&self, error: &CheckError) {
         eprintln!("openSkydive: update check: {error}");
     }
 }
 
 /// Checks for a newer release at launch and every day after, while the Settings switch is on.
-fn watch_updates(app: AppHandle, nudges: mpsc::Receiver<()>) {
+fn watch_updates(app: AppHandle, nudges: mpsc::Receiver<Wake>) {
     let running = app.package_info().version.to_string();
     match Version::parse(&running) {
         Some(current) => update::watch(&UpdateHost(app), &Curl, current, Os::current(), &nudges, update::DAILY),
@@ -1999,7 +2018,7 @@ pub fn run() {
             std::thread::spawn(move || queue.iter().for_each(|line| worker.send(&line)));
             let spot_file = SpotFile::new(config.join("bar-spot.json"));
             let mascot_spot_file = SpotFile::new(config.join("mascot-spot.json"));
-            let (nudge, nudges) = mpsc::channel::<()>();
+            let (nudge, nudges) = mpsc::channel();
             app.manage(crate::voice::Voice::default());
             let store = FileStore::new(config.join("settings.json"));
             store.move_work_in_background();
@@ -2030,6 +2049,7 @@ pub fn run() {
                 mascot_drag_from: Mutex::new(None),
                 mascot_spot_file,
                 update: Mutex::new(None),
+                last_check: Mutex::new(LastCheck::NotYet),
                 update_nudge: nudge,
                 mcp_file: std::env::var_os("OPENSKYDIVE_MCP_FILE")
                     .map(PathBuf::from)
@@ -2113,6 +2133,7 @@ pub fn run() {
             download_voice_models,
             open_settings,
             update_status,
+            check_for_update,
             open_update,
             crate::voice::voice_status,
             crate::voice::voice_start,
