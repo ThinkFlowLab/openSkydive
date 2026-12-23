@@ -223,7 +223,8 @@ In the GPT-Live preview the microphone continues streaming and the provider may 
 interrupt its answer. Without X-ASR the preview
 cuts playback immediately on speech detection.
 
-The app only adjusts incoming audio. Already scheduled speech may still be audible. Slow or
+The app only lowers audio that plays within a quarter of a second of its arrival. When a
+reply arrives faster than it plays, the part that already waits plays at full volume. Slow or
 incorrect recognition can cut a reply by mistake. To enable the local check for GPT-Live, set
 `OPENSKYDIVE_VOICE_MODEL` to the extracted X-ASR directory before running `scripts/start.sh --gpt-live`.
 
