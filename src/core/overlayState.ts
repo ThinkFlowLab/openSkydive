@@ -478,7 +478,7 @@ function submit(state: OverlayState, action: Extract<UiAction, { type: "ui/submi
   // After a stop the task is gone but its turns are kept: the follow-up runs as a new task, so nothing the stopped one
   // still says can reach it.
   const turns = state.task === null ? state.turns : [...state.turns, { request: adoptedRequest(state), summary: state.message }];
-  const fromAgent = action.fromAgent === true || state.fromAgent;
+  const fromAgent = action.fromAgent === true || (state.fromAgent && turns.length > 0);
   if (sharing.kind === "unpicked") {
     const detail = "Private mode is on. Choose the app in Settings → Privacy and safety.";
     return { ...toIdle(state), phase: "failed", request: text, message: PICK_APP, detail, turns, fromAgent };

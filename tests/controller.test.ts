@@ -819,6 +819,19 @@ describe("a task tried again", () => {
     expect(transport.sent.at(-1)).toMatchObject({ type: "follow_up", task, text: "only page 2", previous_request: "Export this report", previous_summary: "Stopped", retry_of: task });
   });
 
+  it("lets the person follow up their own request after Private mode held another agent's back", () => {
+    controller.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "unpicked" } } });
+    controller.handle({ type: "open" });
+    controller.handle({ type: "submit", text: "From an agent", remote: "r1" });
+    expect(last().phase).toBe("failed");
+    controller.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "all" } } });
+    controller.handle({ type: "submit", text: "Mine" });
+    controller.handle({ type: "stop" });
+    controller.handle({ type: "open" });
+    controller.handle({ type: "submit", text: "only page 2" });
+    expect(transport.sent.at(-1)).toMatchObject({ type: "follow_up", text: "only page 2", previous_request: "Mine" });
+  });
+
   it("does not make another agent's conversation the person's when Private mode holds a follow-up back", () => {
     controller.handle({ type: "open" });
     controller.handle({ type: "submit", text: "From an agent", remote: "r1" });
