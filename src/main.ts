@@ -175,6 +175,8 @@ async function startBar(): Promise<void> {
         for (const intent of routeRemote(request, active.current, document.hasFocus())) active.handle(intent);
       }),
       listenJson<LiveTask>("live-task", (task) => active.pickUp(task)),
+      // The person started the app again while it runs (Windows and Linux): an open bar stays open.
+      listenJson<null>("open-bar", () => active.handle({ type: "open" })),
     ])
       .then(() => tauriShell.invoke("bar_listening"))
       // Held requests then stay in the app and are never sent (none older than 5 s is): their clients stop waiting

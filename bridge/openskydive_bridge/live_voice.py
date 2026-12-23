@@ -100,7 +100,7 @@ from .redact import Redactor
 from .request_language import LATIN, language_of
 from .speech_detect import BLOCK_BYTES, BLOCK_MS, FloorDetector, _rms
 from . import voice_decide as vd
-from .voice_numbers import (Conflict, corrects_number, find_hearing_conflict, find_quote_conflict, heard_once, in_digits, is_yes,
+from .voice_numbers import (Conflict, corrects_number, find_quote_conflict, find_request_conflict, heard_once, in_digits, is_yes,
                             needs_checking, read_back)
 from .voice_overlap import PLAYER_MAX_S, Overlap, faint_audio, possible_ack
 
@@ -1246,10 +1246,12 @@ class LiveVoice:
 
     def _make_way(self) -> None:
         """A new card is open: what was said before it is over, or a yes meant for that would be taken for this card.
-        Only the sound: a change that a reply still brings is taken."""
+        Only the sound: a change that a reply still brings is taken. A number being read back stays: a yes is for it."""
+        number = self._unchecked[0] if self._unchecked is not None else None
         for turn in self._pending:
-            turn.silent = True
-        self._stop_sound()
+            turn.silent = turn.n != number
+        if self._heard_of is not None and self._heard_of.n != number:
+            self._stop_sound()
 
     def _card_closed(self, reading: _Turn) -> None:
         """The card was answered or withdrawn: nothing more of its question is heard, or a yes to the next card would
@@ -1261,7 +1263,7 @@ class LiveVoice:
     def _stop_sound(self) -> None:
         """Cuts what is being heard without the user having spoken: its last sound can still come back as its echo."""
         now = self._clock()
-        if self._heard_of is not None and now < self._overlap.until:
+        if now < self._overlap.until:
             self._overlap.reset()
             self._overlap.until = now
             self._emit(Event("voice_cut"))
@@ -2667,7 +2669,7 @@ class LiveVoice:
         the numbers: it is a part of the transcript."""
         if quoted and (found := find_quote_conflict(model_text, heard)) is not None:
             return "quote", found
-        found = find_hearing_conflict(turn.local_words, heard, *(() if quoted else (model_text,)))
+        found = find_request_conflict(turn.local_words, heard, *(() if quoted else (model_text,)))
         return None if found is None else ("hearings", found)
 
     def _check_number(self, turn: _Turn, name: str, words: str, heard: str) -> bool:

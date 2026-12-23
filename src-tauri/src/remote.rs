@@ -100,6 +100,8 @@ impl RemoteAction {
 #[derive(Debug, Default)]
 pub struct BarInbox {
     listening: bool,
+    /// The person started the app again before the page listened: the bar opens once it does, however late.
+    open_asked: bool,
     held: VecDeque<Held>,
 }
 
@@ -127,6 +129,17 @@ impl BarInbox {
         }
         self.held.push_back(Held { request, start, since: now });
         (None, dropped)
+    }
+
+    /// The person asks for the bar: whether the page can be told now. If not, `open_was_asked` says it later.
+    pub fn open(&mut self) -> bool {
+        self.open_asked = !self.listening;
+        self.listening
+    }
+
+    /// Whether the person asked for the bar before the page listened; said once.
+    pub fn open_was_asked(&mut self) -> bool {
+        std::mem::take(&mut self.open_asked)
     }
 
     /// The page listens from now on: the requests held for it that are still waited for, in the order they came,
@@ -1576,6 +1589,18 @@ mod tests {
         let (fresh, _) = inbox.listening(now);
         assert_eq!(fresh.len(), HELD_MAX);
         assert_eq!(fresh[0].request, serde_json::json!({"n": 1}));
+    }
+
+    #[test]
+    fn a_person_who_starts_the_app_again_gets_the_bar_once_the_page_listens_however_late() {
+        let (mut inbox, now) = (BarInbox::default(), Instant::now());
+        assert!(!inbox.open());
+        // The door for other agents closing is not about the person.
+        inbox.clear();
+        assert_eq!(inbox.listening(now + ACCEPT_WITHIN * 3), (vec![], vec![]));
+        assert_eq!((inbox.open_was_asked(), inbox.open_was_asked()), (true, false));
+        assert!(inbox.open());
+        assert!(!inbox.open_was_asked());
     }
 
     #[test]
