@@ -558,7 +558,7 @@ class Authorizer:
         self._step = code if taking_over or continuing else None
         self._step_repeats = agreed
         self._drags |= drags_held(code) if taking_over else set()
-        self._note_kept(code)
+        self._kept.allow(StoredStep(code, self._labels.of(code), self.outcome))
         self._on_allowed(title, code)
         self._listing = _lists_apps(code)
         if repeat is not None:
@@ -604,17 +604,13 @@ class Authorizer:
         """The driver's worker that runs this run's steps: its names outlive the run when its reset is not confirmed."""
         self._kept = kept
 
-    def _note_kept(self, code: str) -> None:
-        if self._kept.note(code):
-            self._kept.stored.append(StoredStep(code, self._labels.of(code), self.outcome))
-
     def _refused(self, outcome: TaskOutcome, title: str, code: str) -> str | None:
-        """What the check says of a step, and of each step whose stored input it may use that passed under other words."""
+        """What the check says of a step, and, when it may use stored input, of each step that stored some under other words."""
         asking: list[str] = []
         for step in self._kept.stored if self._kept.used_by(code) else []:
             if step.check is not outcome:
                 if why := outcome.refusal(step.code, step.labels):
-                    return why
+                    return f"{why} For another control, name the control again in the same step."
                 asking += outcome.asking
         why = outcome.refusal(code, self._labels.of(code), title)
         outcome.asking = list(dict.fromkeys(asking + outcome.asking))

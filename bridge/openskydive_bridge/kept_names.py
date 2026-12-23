@@ -33,6 +33,7 @@ class KeptNames:
     """One worker's names. ``clear`` when, and only when, the driver confirms that it reset that worker."""
 
     def __init__(self) -> None:
+        self._allowed: StoredStep | None = None  # the step allowed last: a reset under way does not undo that
         self.clear()
 
     def clear(self) -> None:
@@ -53,11 +54,16 @@ class KeptNames:
             return True
         return any(name in self._may_send for name in _used(tree.body))
 
-    def note(self, code: str) -> bool:
-        """What this call leaves in the worker. Called for every call that may run, before it does. Whether it stores input."""
+    def allow(self, step: StoredStep) -> None:
+        """Note a step that was just allowed, with what it was allowed with."""
+        self._allowed = step
+        self.note(step.code)
+
+    def note(self, code: str) -> None:
+        """What this call leaves in the worker. Called for every call that may run, before it does."""
         tree = _parsed(code)
         if tree is None:
-            return False
+            return
         sends_later = self.used_by(code) or _leaves_input(tree)
         self._names |= _globals(code)
         before = None
@@ -67,7 +73,10 @@ class KeptNames:
         if sends_later:
             exempt = set() if self._attributes_set else (self._plain | self._imported) - self._other
             self._may_send |= {name for name in self._names - exempt if name in self._other or not hasattr(builtins, name)}
-        return _leaves_input(tree)
+        if _leaves_input(tree):
+            step = self._allowed if self._allowed and self._allowed.code == code else StoredStep(code, "", None)
+            if step not in self.stored:
+                self.stored.append(step)
 
     def _bind(self, tree: ast.Module) -> None:
         for name, value in _bindings(tree):

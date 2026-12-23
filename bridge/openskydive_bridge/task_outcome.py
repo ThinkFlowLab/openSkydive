@@ -246,7 +246,9 @@ class TaskOutcome:
         changed.once_forbidden = self.once_forbidden | said.forbidden
         changed.forbidden = self.forbidden - said.named | said.forbidden
         changed.restricted = self.restricted - (said.named - changed.once_forbidden) | said.restricted
-        changed.save_requested = self.save_requested or said.save_requested
+        if self.save_requested or said.save_requested:  # overwriting for that save is asked about each time
+            changed.restricted.add("overwrite")
+        changed.save_requested = (self.save_requested or said.save_requested) and "save" not in changed.forbidden
         if changed.save_requested and "overwrite" not in changed.forbidden:
             changed.restricted.discard("overwrite")
         changed.skipped, changed.asking = self.skipped - said.named, []

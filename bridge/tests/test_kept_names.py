@@ -10,7 +10,7 @@ from openskydive_bridge.code_loop import Cut, Worker, limited
 from openskydive_bridge.driver import Driver, Driving
 from openskydive_bridge.fake_agent import FakeAgent
 from openskydive_bridge.gate import is_input
-from openskydive_bridge.kept_names import KeptNames
+from openskydive_bridge.kept_names import KeptNames, StoredStep
 from openskydive_bridge.point_check import check_code
 
 from .driven_tasks import DrivenTasks, Helper
@@ -261,7 +261,8 @@ def test_a_step_that_python_would_not_run_leaves_nothing():
     kept = KeptNames()
     kept.note(APP + "def go(a, a):\n    app.click()")
     assert not kept.used_by("go(1, 2)")
-    assert not KeptNames().note("press = app.click(")
+    kept.allow(StoredStep("press = app.click(", "", None))
+    assert not kept.stored
 
 
 def worker(answer):
@@ -320,6 +321,35 @@ async def test_a_step_allowed_while_a_reset_is_under_way_is_remembered():
     going.set()
     await asyncio.gather(clearing, running)
     assert at.kept.used_by("press()")
+
+
+async def test_a_step_stored_while_a_reset_is_under_way_keeps_what_it_was_allowed_with():
+    going = asyncio.Event()
+
+    async def reset():
+        await going.wait()
+        return "Reset"
+
+    at, step = Worker(reset), StoredStep(APP + PRESS, "button Send", object())
+    await run_in(at, "print(1)")
+    clearing = asyncio.ensure_future(at.clear())
+    await asyncio.sleep(0)
+    at.kept.allow(step)
+    running = asyncio.ensure_future(run_in(at, step.code))
+    going.set()
+    await asyncio.gather(clearing, running)
+    assert at.kept.used_by("press()") and at.kept.stored == [step]
+
+
+async def test_a_stored_step_is_kept_once_and_one_nobody_allowed_is_kept_too():
+    kept, step = KeptNames(), StoredStep(APP + PRESS, "button Send", object())
+    for _ in range(3):
+        kept.allow(step)
+        kept.note(step.code)
+    assert kept.stored == [step]
+    kept.note("other = app.click")
+    kept.allow(StoredStep("print(1)", "", None))
+    assert kept.stored == [step, StoredStep("other = app.click", "", None)]
 
 
 async def test_a_step_that_uses_a_kept_name_gets_the_limit_of_input(monkeypatch):

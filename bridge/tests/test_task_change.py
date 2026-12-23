@@ -8,12 +8,12 @@ from .test_session import Overlay, SteerableScript
 
 FORM = 'Window 0, App: "Form".\nTree: full\n'
 BUTTONS = "\t12 button 保存 | 13 button 提交 | 14 button 发送 | 18 button 覆盖\n"
-CLICKS = {"save": 12, "submit": 13, "send": 14, "overwrite": 18}
+CLICKS = {"save": 12, "submit": 13, "send": 14, "overwrite": 18, "replace": 19}
 # Steps that store a click and use it later, in the same worker.
 APP = 'app = computer.app("Form")\n'
 STORED = {"keep_send": APP + "press = app.element(14).click", "define_send": APP + "def press():\n    app.element(14).click()",
           "keep_long": APP + "press = app.element(14).click".ljust(15_900), "press": "press()", "press_and_save": "press()\napp.element(12).click()", "press_long": "press()".ljust(15_900),
-          "keep_close": APP + "press = app.element(3).click", "forget": "press = 5", "look": APP + "print(app.read().text)"}
+          "keep_close": APP + "press = app.element(3).click", "close": APP + "app.element(3).click()", "forget": "press = 5", "look": APP + "print(app.read().text)"}
 
 
 @pytest.fixture(autouse=True)
@@ -164,6 +164,13 @@ async def test_an_unnamed_overwrite_still_asks_after_a_change_in_the_persons_lan
     assert (await run(request_text, [change], FORM + BUTTONS, click="overwrite"))[2] == [question]
 
 
+async def test_a_save_that_a_change_forbids_makes_replace_no_overwrite():
+    tree = FORM + BUTTONS + "\t19 button Replace\n"
+    ended, notes, cards = await run("Edit the note and save it", ["do not save it"], tree, click="replace")
+    assert ended != "failed" and notes == [None] and not cards
+    assert len((await run("Edit the note and save it", ["a bit faster please"], tree, click="replace"))[2]) == 1
+
+
 async def test_a_forbidden_button_seen_before_the_change_is_still_known():
     ended, notes, _ = await run("Edit the draft, do not send it", ["faster"], click="send", before=FORM + BUTTONS)
     assert ended == "failed" and "Not run" in notes[0]
@@ -189,6 +196,16 @@ async def test_a_stored_click_and_a_click_of_the_step_are_one_question():
     first = {"before": FORM + BUTTONS, "between": "keep_send", "click": "press_and_save"}
     _, notes, cards = await run("Send Bob a mail", ["不是30，改成20"], **first)
     assert notes == [None, None] and cards == ["发送和保存 （Press it）?"]
+
+
+async def test_a_refusal_for_a_stored_click_says_how_to_press_another_control():
+    first = {"before": FORM + BUTTONS, "between": "keep_send keep_close"}
+    _, notes, _ = await run("Edit the draft and send it", ["do not send it"], click="press", **first)
+    assert "name the control again in the same step" in notes[2]
+    ended, notes, _ = await run("Edit the draft and send it", ["do not send it"], click="close", **first)
+    assert ended != "failed" and not any(notes)
+    _, notes, _ = await run("Edit the draft and send it", ["do not send it"], FORM + BUTTONS, click="send")
+    assert "again in the same step" not in notes[0]
 
 
 async def test_a_ban_leaves_other_stored_clicks_and_looks_alone():
