@@ -3,6 +3,7 @@ import { ACTIONS, defaultBindings, findClashes, isGlobal, keyLabels, keysLabel, 
 
 const press = (code: string, mods: { ctrl?: boolean; alt?: boolean; shift?: boolean; meta?: boolean } = {}) => ({
   code,
+  key: "",
   ctrlKey: mods.ctrl === true,
   altKey: mods.alt === true,
   shiftKey: mods.shift === true,
@@ -78,16 +79,16 @@ describe("findClashes", () => {
 
 describe("keysOf", () => {
   it("names letters, digits and punctuation by the key's place, not the character it types", () => {
-    expect(keysOf(press("KeyP", { meta: true }))).toBe("Cmd+P");
-    expect(keysOf(press("Digit2", { ctrl: true }))).toBe("Ctrl+2");
-    expect(keysOf(press("Comma", { meta: true }))).toBe("Cmd+,");
-    expect(keysOf(press("KeyK", { alt: true, ctrl: true }))).toBe("Ctrl+Alt+K");
+    expect(keysOf(press("KeyP", { meta: true }))?.place).toBe("Cmd+P");
+    expect(keysOf(press("Digit2", { ctrl: true }))?.place).toBe("Ctrl+2");
+    expect(keysOf(press("Comma", { meta: true }))?.place).toBe("Cmd+,");
+    expect(keysOf(press("KeyK", { alt: true, ctrl: true }))?.place).toBe("Ctrl+Alt+K");
   });
 
   it("names Enter, Backspace and Space as they are stored", () => {
-    expect(keysOf(press("Enter", { meta: true }))).toBe("Cmd+Enter");
-    expect(keysOf(press("Backspace", { ctrl: true }))).toBe("Ctrl+Backspace");
-    expect(keysOf(press("Space", { alt: true, shift: true }))).toBe("Alt+Shift+Space");
+    expect(keysOf(press("Enter", { meta: true }))?.place).toBe("Cmd+Enter");
+    expect(keysOf(press("Backspace", { ctrl: true }))?.place).toBe("Ctrl+Backspace");
+    expect(keysOf(press("Space", { alt: true, shift: true }))?.place).toBe("Alt+Shift+Space");
   });
 
   it("is null while only modifiers are down", () => {
