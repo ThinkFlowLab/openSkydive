@@ -80,10 +80,11 @@ STEPS_MOST = 40
 WATCH = "watch_and_click"
 STEP_ACTIONS = ("click", "type", "key", "drag", "scroll")
 RESULT_KEEP = 12000  # characters of one result's text the model is given at a time; a longer one is given in parts
-MORE_PARTS = ("[This is part {part} of {parts} of this window's elements. When what you need is not listed here, call look "
-              "with this app and part={next}.]")
+MORE_PARTS = ("[This is part {part} of {parts} of this window's elements. When what you need is not listed here, call "
+              "look with this app and part={next} before you point at it with at.]")
 LAST_PART = "[This is part {part} of {parts} of this window's elements, the last one.]"
 CUT_CHANGES = "[{left} more characters are not shown. Call look with this app to read its elements in parts.]"
+CUT_REST = "[{left} more characters are not shown.]"
 
 _APP = {"type": "integer", "description": "The app's number from apps."}
 _DOUBLE = {"type": "boolean", "description": "A double-click (select a word, open an item); two single clicks are "
@@ -455,8 +456,8 @@ def slim(text: str, part: object = None) -> str:
     parts = _in_parts(slimmed)
     if not _TREE_WHOLE.search(slimmed):  # what changed, or no tree: a look reads the window, not the rest of this
         left = len(slimmed) - len(parts[0])
-        return parts[0] + "\n" + CUT_CHANGES.format(left=left)
-    asked = part if isinstance(part, int) and not isinstance(part, bool) else 1
+        return parts[0] + "\n" + (CUT_CHANGES if "Tree:" in slimmed else CUT_REST).format(left=left)
+    asked = int(float(str(part))) if re.fullmatch(r"\d{1,6}(\.0)?", str(part)) else 1  # 2, "2" or 2.0
     n = min(max(asked, 1), len(parts))
     note = LAST_PART if n == len(parts) else MORE_PARTS
     return parts[n - 1] + "\n" + note.format(part=n, parts=len(parts), next=n + 1)
@@ -479,9 +480,8 @@ def _in_parts(text: str) -> list[str]:
 
 def _slimmed(text: str) -> str:
     """The whole result without what the model has no use for: a tree's hidden elements (which cannot be acted on, nor
-    their children),
-    the browser's boilerplate and the driver's advice to code-writing models left out. Element numbers are not
-    changed; the agent and its rails get the result as it was."""
+    their children), the browser's boilerplate and the driver's advice to code-writing models left out. Element numbers
+    are not changed; the agent and its rails get the result as it was."""
     out: list[str] = []
     hidden_at: int | None = None
     text = _UNCONFIRMED.sub("Sent. The picture below shows the window after it.", _DRIVER_ADVICE.sub("", text))
@@ -607,7 +607,7 @@ AFTER = _after()
 LOOK = "app.read(view=\"both\", full=True)"
 # A read's tree as the driver gives it: whole, or only what changed since the window's last read in this session.
 _TREE_WHOLE = re.compile(r"^Tree: full\b", re.M)
-STORED_TREE = ("The record's last read shows no whole tree. The whole tree of app {app}, from its latest whole read "
+STORED_TREE = ("The record's last read shows no whole tree. The tree of app {app}, as you got it in its latest whole read "
                "in this driver session (labels and values may have changed since; the element numbers still hold):")
 
 
@@ -1221,6 +1221,9 @@ class LiveBrain:
         # record and the last picture, with no numbered tree unless the record's last read had one.
         self._trees: dict[int, str] = {}
         self._newest: dict[int, str] = {}  # app -> what its latest read listed, whole or only what changed
+        # The same two as the model was given them: of a long one, only the part it read.
+        self._trees_given: dict[int, str] = {}
+        self._newest_given: dict[int, str] = {}
         self._sequence: dict[int, tuple] = {}  # app -> its latest group's actions (as written), not pictured yet
         self._outcomes: dict[tuple, set[str]] = {}  # a group's actions -> hashes of the pictures they gave
         self._banned: set[tuple] = set()  # groups that gave the same picture twice, until the next look
@@ -1438,7 +1441,7 @@ class LiveBrain:
 
     def _forget_renumbered(self, texts: Iterable[str]) -> None:
         if any(RENUMBERED_SAID in text for text in texts):
-            for kept in (self._trees, self._newest, self._windows, self._chosen, self._numbers):
+            for kept in (self._trees, self._newest, self._trees_given, self._newest_given, self._windows, self._chosen, self._numbers):
                 kept.clear()
 
     def _look_redrawn(self, app: int, last: str, said: str) -> dict:
@@ -1842,11 +1845,13 @@ class LiveBrain:
         return in_language(written, self._chinese)
 
     def _click_args(self, app: int | None, args: dict) -> dict:
-        """A click's arguments, by the control its title names in the app's latest read, else in its latest whole one."""
+        """A click's arguments, by the control its title names in the app's latest read, else in its latest whole one.
+        A target the model gave is changed only to a control that it was shown."""
         missing = str(args.get("title"))
         if args.get("element") is None and args.get("at") is None and missing in self._no_such:
             raise Refused(NO_SUCH.format(name=missing, count=self._no_such[missing] or "no"))
-        titled = (_as_titled(args, trees.get(app, "")) for trees in (self._newest, self._trees))
+        aimed = args.get("element") is not None or args.get("at") is not None
+        titled = (_as_titled(args, tree) for tree in self._lists(app)[:2 if aimed else None])
         return next((given for given in titled if given != args), args)
 
     def _look_args(self, app: int | None, args: dict) -> dict:
@@ -2016,11 +2021,11 @@ class LiveBrain:
             if history:
                 record, picture = recap(history, self._names, self._args, self._memo)
                 await self._wire.text(record + self._no_list())
-                last_app = next((self._acting.get(m.get("tool_call_id")) for m in reversed(history)
-                                 if m.get("role") == "tool"), None)
+                last_id = next((m.get("tool_call_id") for m in reversed(history) if m.get("role") == "tool"), None)
+                last_app = self._acting.get(last_id)
                 last = next((text_of(parts_of(m.get("content"))) for m in reversed(history) if m.get("role") == "tool"),
                             "")
-                stored = self._stored_tree(last_app, last)  # the record's last result in full, but no whole tree
+                stored = self._stored_tree(last_app, last, self._args.get(last_id, {}).get("part"))  # the record's last result in full, but no whole tree
                 if stored is not None:
                     await self._wire.text(stored)
                 for b64 in picture:
@@ -2128,7 +2133,7 @@ class LiveBrain:
             part = self._args.get(call_id, {}).get("part") if name == "look" else None
             await self._wire.output(call_id, self._app_number(name, app) + (slim(text, part) or "(no output)")
                                     + _other_windows(text))
-        self._keep_tree(app, text)
+        self._keep_tree(app, text, self._args.get(call_id, {}).get("part"))
         self._kept_trees.update({app} if call_id in self._kept_ids else ())
         if not quiet:  # a quiet one's pictures (the driver's, after the action) are older than the group's last
             for b64 in pictures:
@@ -2231,31 +2236,35 @@ class LiveBrain:
             return ""
         return "\n".join(["", NO_LIST, *(APP_NUMBER.format(app=i, name=n) for i, n in enumerate(self._shared, 1))])
 
-    def _keep_tree(self, app: int | None, text: str) -> None:
+    def _keep_tree(self, app: int | None, text: str, part: object = None) -> None:
         """Keep a whole tree the model read, for a new connection (``_stored_tree``); a reset clears them
-        (``_reset_seen``). It is kept uncut: a control is found by its name in every part."""
+        (``_reset_seen``). It is kept uncut, for a control in a part the model has not read, and as it was given."""
         if app is None:
             return
         if "Tree:" in text:
-            self._newest[app] = _slimmed(text)
+            self._newest[app], self._newest_given[app] = _slimmed(text), slim(text, part)
         if _TREE_WHOLE.search(text):
-            self._trees[app] = _slimmed(text)
+            self._trees[app], self._trees_given[app] = _slimmed(text), slim(text, part)
             self._kept_trees.discard(app)
 
     def _found(self, app: int | None, find: Callable[[str], Any]) -> Any:
-        """What ``find`` finds in the app's latest read, else in its latest whole one: a read after an action lists only
-        what changed."""
-        return find(self._newest.get(app, "")) or find(self._trees.get(app, ""))
+        """What ``find`` finds in the first of the app's lists that has it (``_lists``)."""
+        return next((found for found in map(find, self._lists(app)) if found), find(""))
 
-    def _stored_tree(self, app: int | None, last: str) -> str | None:
+    def _lists(self, app: int | None) -> list[str]:
+        """The app's latest read, then its latest whole one (a read after an action lists only what changed): first both
+        as the model was given them, then with the parts it has not read."""
+        return [kept.get(app, "") for kept in (self._newest_given, self._trees_given, self._newest, self._trees)]
+
+    def _stored_tree(self, app: int | None, last: str, part: object = None) -> str | None:
         """For a new connection whose record ends on a result without a whole tree: the app's kept one (the model takes
         its element numbers from it; they hold for the whole driver session)."""
         if app is None or _TREE_WHOLE.search(last) or app not in self._trees:
-            self._keep_tree(app, last)
+            self._keep_tree(app, last, part)
             return None
         if app in self._kept_trees:
             return None
-        return STORED_TREE.format(app=app) + "\n" + slim(self._trees[app])
+        return STORED_TREE.format(app=app) + "\n" + self._trees_given[app]
 
     @staticmethod
     def _prior_result(new: list[dict], picture: dict) -> str | None:

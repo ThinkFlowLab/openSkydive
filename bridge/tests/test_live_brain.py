@@ -440,6 +440,39 @@ def test_a_control_in_a_later_part_is_found_by_its_name():
     assert "app.element(400).click()" in ask(b, history).calls[0]["args"]["code"]
 
 
+@pytest.mark.parametrize(("target", "code"), [({"at": [500, 500]}, "app.element("), ({"element": 7}, "app.element(400)")])
+def test_a_click_the_model_aimed_is_not_moved_to_a_control_it_was_not_shown(target, code):
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Send feedback on this", **target)]])
+    history = [SYSTEM, {"role": "user", "content": "Send feedback on this page"}]
+    ask(b, history)
+    history += result("c1", long_page(), png(10, 10))
+    assert code not in ask(b, history).calls[0]["args"]["code"]
+
+
+def test_a_press_takes_the_control_the_model_was_shown_over_one_of_the_same_name_it_was_not():
+    b = brain([[act(1, "look", app=1)], [act(2, "press", app=1, names=["Reply"])]])
+    history = [SYSTEM, {"role": "user", "content": "Reply"}]
+    ask(b, history)
+    history += result("c1", long_page().replace("0 window Page", "0 window Page\n\t900 button Reply") + "\n\t901 button Reply",
+                      png(10, 10))
+    assert "app.element(900).click()" in ask(b, history).calls[0]["args"]["code"]
+
+
+@pytest.mark.parametrize("part", ["2", 2.0])
+def test_a_part_may_be_written_as_text_or_a_decimal(part):
+    assert live_brain.slim(long_page(), part) == live_brain.slim(long_page(), 2) != live_brain.slim(long_page())
+
+
+def test_a_new_connection_gets_the_part_the_model_read_last():
+    b = brain([[act(1, "look", app=1, part=2)], [act(2, "click", app=1, title="Send feedback", element=400)]])
+    history = [SYSTEM, {"role": "user", "content": "Send feedback on this page"}]
+    ask(b, history)
+    history += result("c1", long_page(), png(10, 10))
+    ask(b, history)
+    assert "400 button Send feedback" in b._stored_tree(1, "Tree: changes")
+    assert "400 button Send feedback" in live_brain.recap(history, b._names, b._args)[0]
+
+
 def test_a_long_list_of_changes_says_that_a_look_reads_the_window():
     changes = live_brain.slim(long_page().replace("Tree: full", "Tree: changes"))
     assert "part=" not in changes and "Call look with this app" in changes.splitlines()[-1]
