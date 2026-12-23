@@ -223,7 +223,7 @@ def _guessed_numbers(code: str) -> list[int]:
 
 
 def _nodes(code: str) -> list[ast.AST]:
-    """The code's syntax tree, the module first; empty when it does not parse."""
+    """The code's syntax tree; empty when it does not parse."""
     try:
         return list(ast.walk(ast.parse(code)))
     except (SyntaxError, ValueError):
@@ -231,14 +231,17 @@ def _nodes(code: str) -> list[ast.AST]:
 
 
 def _only_value(name: str, code: str, nodes: list[ast.AST]) -> int | None:
-    """The number a variable is set to on a line of its own, when all that follows of it in the code is reading it."""
-    reads = [node.lineno for node in nodes if isinstance(node, ast.Name) and node.id == name and isinstance(node.ctx, ast.Load)]
-    for statement in nodes[0].body if isinstance(nodes[0], ast.Module) else []:
-        match statement:
-            case ast.Assign(targets=[ast.Name(id=target)], value=ast.Constant(value=int(number))) if target == name:
-                mentions = len(re.findall(rf"\b{re.escape(name)}\b", code))  # however else it may be bound, it is named there
-                return number if mentions == len(reads) + 1 and statement.lineno < min(reads) else None
+    """The number a variable is set to at the start of a line, when all that follows of it in the code is reading it."""
+    match [node for node in nodes if isinstance(node, ast.Assign) and name in map(_name, node.targets)]:
+        case [ast.Assign(targets=[_], value=ast.Constant(value=int(number)), col_offset=0, lineno=line)]:
+            reads = [node.lineno for node in nodes if _name(node) == name and isinstance(node.ctx, ast.Load)]
+            mentions = len(re.findall(rf"\b{re.escape(name)}\b", code))  # however else it may be bound, it is named there
+            return number if mentions == len(reads) + 1 and line <= min(reads) else None
     return None
+
+
+def _name(node: ast.AST) -> str | None:
+    return node.id if isinstance(node, ast.Name) else None
 
 
 def _targets(nodes: list[ast.AST]) -> list[ast.expr | None]:

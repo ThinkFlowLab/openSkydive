@@ -64,6 +64,7 @@ def test_a_confirm_and_a_price_button_are_too(number):
     "app.element(6).click()\nfor n in range(5):\n    print(n)",
     'app.element("Open").click()\napp.click(at=(1, 2))',
     "n = 6\napp.element(n).click()",
+    "n = 6; app.element(n).click(); time.sleep(5)",
     "n = 6\napp.element(n).click()\ntime.sleep(5)",
     "n = 6\napp.element(n, timeout_ms=5).click()\napp.element(n).read()",
 ])
@@ -73,6 +74,10 @@ def test_another_number_in_the_step_does_not_make_an_ordinary_button_ask(code):
 
 @pytest.mark.parametrize("code", [
     "app.element(n).click()\nn = 6\nk = 5",  # the element of an earlier step's n
+    "app.element(n).click(); n = 6; k = 5",
+    "n, k = 6, 5\napp.element(n).click()",
+    "n = m = 6\nk = 5\napp.element(n).click()",
+    "n = '6'\nk = 5\napp.element(n).click()",
     "n = 6\nn = 5\napp.element(n).click()",
     "n = 6\nn -= 1\napp.element(n).click()\nk = 5",
     "n = 6\nfor n in (5, 7):\n    app.element(n).click()",
