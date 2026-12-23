@@ -33,9 +33,13 @@ export interface SpeechSource {
   readonly available: boolean;
   /**
    * `ended` hears listening that stopped on its own, with why. A lasting stop leaves the source unavailable; after a
-   * passing one it stays available, and the next `start` tries again.
+   * passing one it stays available, and the next `start` tries again. `onSound` hears that the microphone is open and
+   * quiet (false), when sound that may be speech begins (true) and ends, before there are words for it, and that nothing
+   * is heard now (null).
    */
-  start(onText: (text: string, final: boolean) => void, ended?: (reason: string) => void): void;
+  start(onText: (text: string, final: boolean) => void, ended?: (reason: string) => void, onSound?: (on: boolean | null) => void): void;
+  /** Whether it calls `onSound`. */
+  readonly tellsSound?: boolean;
   stop(): void;
   /** Checks again whether it works, after My language changed; a source that does not depend on it has none. */
   refresh?(): Promise<void>;
@@ -65,8 +69,13 @@ export interface VoiceInfo {
 export const VOICE_UNAVAILABLE = "Voice is not available here";
 const NOT_STARTED = "Dictation did not start. Turn the mic off and on to try again. You can type instead.";
 
+/** What dictation hears now: `words` of a sentence that has not ended, or `nothing` while it does not listen or cannot tell. */
+export type Hearing = "nothing" | "opening" | "quiet" | "sound" | "words";
+
 export interface VoiceSink {
   heard(text: string): void;
+  /** What dictation hears was told anew (`VoiceLink.hearing`). */
+  sound?(): void;
   submit(text: string): void;
   /** A finished sentence too short to run as a task was put in the entry instead: draw the bar again. */
   held?(text: string): void;
@@ -91,6 +100,10 @@ export function tooShortToRun(text: string): boolean {
 export const heldNote = (text: string): string =>
   `Heard \u201c${text}\u201d. That is short for a task: press Run to run it, or say or type more.`;
 
+/** For words that may lack their first ones: Cloud voice may have had the microphone when the person began to speak. */
+export const cutNote = (text: string): string =>
+  `Heard \u201c${text}\u201d. Cloud voice ended just before, so its start may be missing. Say it again, or press Run if it is all there.`;
+
 export const erasedNote = (text: string): string =>
   `Heard \u201c${text}\u201d. You erased words just before, so its start may be missing. Say it again, or press Run if it is all there.`;
 
@@ -102,14 +115,16 @@ interface Sentence {
 
 /**
  * Listens exactly while the bar takes dictation (`takesDictation`); a finished sentence runs, unless it is too short
- * to be a task or may be the rest of one the person erased: then it stays in the entry, with a note, for the person to
+ * to be a task or its start may be missing: then it stays in the entry, with a note, for the person to
  * run or change.
  */
 export class VoiceLink {
   private session: symbol | null = null;
   private note: string | null = null;
   private sentence: Sentence | null = null;
-  private afterErased = false;
+  /** The note for the next finished sentence when its start may be missing: that one never runs by itself. */
+  private lacksStart: ((text: string) => string) | null = null;
+  private hears: Hearing = "nothing";
 
   constructor(
     private readonly source: SpeechSource,
@@ -118,6 +133,10 @@ export class VoiceLink {
 
   get available(): boolean {
     return this.source.available;
+  }
+
+  get hearing(): Hearing {
+    return this.sentence?.open && this.sentence.text.trim() !== "" ? "words" : this.hears;
   }
 
   /** The note for a spoken task kept in the entry, or null. */
@@ -140,17 +159,15 @@ export class VoiceLink {
     this.session = session;
     this.note = null;
     this.sentence = null;
-    this.afterErased = false;
+    this.lacksStart = state.midSentence ? cutNote : null;
+    this.hears = this.hearsAtFirst(wanted);
     if (session !== null) {
       this.source.start(
         (text, final) => { if (this.session === session) this.onText(text, final); },
         // The session stays set: no new start until the panel closes or the mic is turned off and on, so a
         // passing stop is tried again when the person asks, not in a loop. A lasting one makes the source unavailable.
-        (reason) => {
-          if (this.session !== session) return;
-          if (this.sentence !== null) this.sentence.open = false;
-          this.sink.ended?.(reason);
-        },
+        (reason) => { if (this.session === session) this.ended(reason); },
+        (on) => { if (this.session === session) this.onSound(on); },
       );
     } else this.source.stop();
   }
@@ -164,7 +181,22 @@ export class VoiceLink {
     this.sentence = null;
     if (!sentence.open) return;
     this.relisten(state);
-    this.afterErased = true;
+    this.lacksStart = erasedNote;
+  }
+
+  private hearsAtFirst(listens: boolean): Hearing {
+    return listens && this.source.tellsSound === true ? "opening" : "nothing";
+  }
+
+  private ended(reason: string): void {
+    if (this.sentence !== null) this.sentence.open = false;
+    this.onSound(null);
+    this.sink.ended?.(reason);
+  }
+
+  private onSound(on: boolean | null): void {
+    this.hears = on === null ? "nothing" : on ? "sound" : "quiet";
+    this.sink.sound?.();
   }
 
   private onText(text: string, final: boolean): void {
@@ -172,10 +204,10 @@ export class VoiceLink {
     if (!final) return this.show(text, true);
     const said = text.trim();
     if (said === "") return;
-    const { afterErased } = this;
-    this.afterErased = false;
-    if (!afterErased && !tooShortToRun(said)) return this.sink.submit(said);
-    this.note = afterErased ? erasedNote(said) : heldNote(said);
+    const { lacksStart } = this;
+    this.lacksStart = null;
+    if (lacksStart === null && !tooShortToRun(said)) return this.sink.submit(said);
+    this.note = lacksStart === null ? heldNote(said) : lacksStart(said);
     this.show(said, false);
     this.sink.held?.(said);
   }
@@ -196,6 +228,12 @@ interface Recognition {
   lang: string;
   onresult: ((event: { resultIndex: number; results: ArrayLike<RecognitionResult> }) => void) | null;
   onend: (() => void) | null;
+  onaudiostart: (() => void) | null;
+  onsoundstart: (() => void) | null;
+  onspeechstart: (() => void) | null;
+  onsoundend: (() => void) | null;
+  onspeechend: (() => void) | null;
+  onerror: ((event: { error: string }) => void) | null;
   start(): void;
   stop(): void;
 }
@@ -203,6 +241,7 @@ type RecognitionClass = new () => Recognition;
 
 /** The web view's own speech recognition, where the platform provides it. */
 export class WebSpeechSource implements SpeechSource {
+  readonly tellsSound = true;
   private recognition: Recognition | null = null;
   private readonly Recognition: RecognitionClass | undefined;
 
@@ -217,7 +256,7 @@ export class WebSpeechSource implements SpeechSource {
     return this.Recognition !== undefined;
   }
 
-  start(onText: (text: string, final: boolean) => void): void {
+  start(onText: (text: string, final: boolean) => void, _ended?: (reason: string) => void, onSound: (on: boolean | null) => void = () => {}): void {
     if (this.Recognition === undefined) return;
     const recognition = new this.Recognition();
     recognition.continuous = false;
@@ -233,6 +272,10 @@ export class WebSpeechSource implements SpeechSource {
       }
       onText(text, final);
     };
+    recognition.onaudiostart = recognition.onsoundend = recognition.onspeechend = () => onSound(false);
+    recognition.onsoundstart = recognition.onspeechstart = () => onSound(true);
+    // It ends without speech every few seconds and starts anew; after any other error it is deaf.
+    recognition.onerror = ({ error }) => { if (error !== "no-speech") onSound(null); };
     recognition.onend = () => {
       if (this.recognition === recognition) recognition.start();
     };
@@ -270,6 +313,7 @@ export interface VoiceStatus {
 export class NativeSpeechSource implements SpeechSource, VoiceInfo {
   readonly name = "Mac dictation";
   readonly onDevice = true;
+  readonly tellsSound = true;
   private unlisten: (() => void)[] = [];
   private stoppedWhy: string | null = null;
 
@@ -293,7 +337,7 @@ export class NativeSpeechSource implements SpeechSource, VoiceInfo {
     return this.stoppedWhy;
   }
 
-  start(onText: (text: string, final: boolean) => void, ended?: (reason: string) => void): void {
+  start(onText: (text: string, final: boolean) => void, ended?: (reason: string) => void, onSound: (on: boolean | null) => void = () => {}): void {
     this.stop();
     this.stoppedWhy = null;
     this.unlisten = [
@@ -301,6 +345,7 @@ export class NativeSpeechSource implements SpeechSource, VoiceInfo {
         const heard = payload as { text: string; final: boolean };
         onText(heard.text, heard.final);
       }),
+      this.shell.listen("voice-sound", (payload) => onSound(payload === true)),
       this.shell.listen("voice-ended", (payload) => {
         const { reason, kind } = payload as VoiceStopped;
         this.stoppedWhy = reason;
