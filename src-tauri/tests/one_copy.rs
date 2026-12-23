@@ -253,26 +253,61 @@ fn copy_until_killed() {
     let _ = asks.waiting.recv_timeout(SOON);
 }
 
+/// Plays a copy that ends as the updater ends it on Windows: at once, and without giving up the folder.
 #[test]
-fn a_killed_copy_leaves_nothing_that_stops_the_next_start() {
-    let home = tempfile::tempdir().unwrap();
+fn copy_until_an_update() {
+    let Some(folder) = std::env::var_os(COPY_ON) else { return };
+    let folder = Path::new(&folder);
+    let (_running, asks) = first(folder);
+    asks.each(|ask| {
+        if folder.join("runs").exists() {
+            std::process::exit(0);
+        }
+        ask.taken_up();
+        std::fs::write(folder.join("runs"), "").unwrap();
+    });
+}
+
+fn wait_for(what: impl Fn() -> bool) {
+    let since = Instant::now();
+    while !what() {
+        assert!(since.elapsed() < SOON, "the copy did not get that far");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// A copy of the app in a process of its own, which listens for later starts.
+fn copy_in_its_own_process(plays: &str, home: &Path) -> Ended {
     let copy = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "copy_until_killed"])
-        .env(COPY_ON, home.path())
+        .args(["--exact", plays])
+        .env(COPY_ON, home)
         .stdout(Stdio::null())
         .spawn()
         .unwrap();
-    let mut copy = Ended(copy);
-    let contact = home.path().join("running.json");
-    let since = Instant::now();
-    while std::fs::metadata(&contact).map_or(0, |file| file.len()) == 0 {
-        assert!(since.elapsed() < SOON, "the copy did not start");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    let contact = home.join("running.json");
+    wait_for(|| std::fs::metadata(&contact).is_ok_and(|file| file.len() > 0));
+    Ended(copy)
+}
+
+#[test]
+fn a_start_that_meets_a_copy_ended_by_an_update_goes_on() {
+    let home = tempfile::tempdir().unwrap();
+    let mut old = copy_in_its_own_process("copy_until_an_update", home.path());
+    assert!(is_second(home.path()));
+    wait_for(|| home.path().join("runs").exists());
+    // The old copy hears of this start and ends with the answer still owed.
+    let _new = first(home.path());
+    assert!(old.0.wait().unwrap().success());
+}
+
+#[test]
+fn a_killed_copy_leaves_nothing_that_stops_the_next_start() {
+    let home = tempfile::tempdir().unwrap();
+    let mut copy = copy_in_its_own_process("copy_until_killed", home.path());
     assert!(is_second(home.path()));
     copy.0.kill().unwrap();
     copy.0.wait().unwrap();
-    assert!(contact.exists());
+    assert!(home.path().join("running.json").exists());
     first(home.path());
 }
 

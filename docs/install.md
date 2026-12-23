@@ -56,10 +56,20 @@ signed yet. It has no **Run anyway** button and no exception for a single app.
 
 Once at launch and once a day after, openSkydive asks GitHub for the latest
 [release](https://github.com/ThinkFlowLab/openSkydive/releases). When it is newer than the version you run, the
-tray menu shows **Update available: vX.Y.Z** and Settings → Updates shows a Download button. Both open the
-installer for your system in the browser, or the release page if that installer is missing. openSkydive never
-installs anything itself: download the new version and install it as you did the first one. Turn the check off
-in Settings → Updates → *Check for updates*.
+tray menu shows **Update available: vX.Y.Z** and Settings → Updates offers it. Turn the check off in Settings →
+Updates → *Check for updates*.
+
+- **Install and restart** downloads the new version, checks its signature, replaces the app and opens it again. Nothing
+  is installed without this click. While a task runs, the download waits: finish or stop the task, then click again. If
+  another agent uses openSkydive through MCP, close that agent first.
+- **Download** opens the installer in the browser. Install it as you did the first one.
+
+You see **Install and restart** on an Apple silicon Mac and on Windows x64, when the release has signed update files.
+A Mac app that you opened from the disk image shows only **Download**: move it to Applications first. On Linux,
+install the new `.deb` as you did the first one. When the download or its check fails, the page says why and your
+version stays. On Windows, openSkydive closes before the installer replaces its files: if the installer then reports a
+problem, download the new version and install it by hand. A Mac asks for an administrator's password when your account
+cannot change the app's folder.
 
 **Settings → Updates → Check now** asks GitHub at once, also when the daily check is off. It says whether you are up to
 date, which release is newer, or why it could not check.
