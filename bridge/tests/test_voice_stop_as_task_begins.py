@@ -152,6 +152,27 @@ async def test_a_sentence_that_was_decided_already_does_not_hold_the_task():
     await app.session.close()
 
 
+async def test_a_stop_with_nothing_to_stop_is_shown_as_not_done():
+    app = await listening()
+    await begins_to_say(app, "停")
+    await app.live.speech_end()
+    told = app.of("voice_intent")[-1].fields
+    assert (told["intent"], told["done"], told["note"]) == ("pause", False, "nothing to pause")
+    await app.session.close()
+
+
+async def test_words_taken_back_and_spoken_over_still_hold_a_task_that_began_meanwhile():
+    app = await asked()
+    words = "算了吧不用做了"
+    await begins_to_say(app, words)
+    await app.live.speech_end()
+    await begins_to_say(app, "谢谢你啊朋友")
+    await begins(app)
+    await app.backend.says(LiveEvent("heard", text=words), ear("cancel_queued", words), DONE)
+    assert holder(app) == "voice"
+    await app.session.close()
+
+
 async def test_a_task_the_user_typed_is_not_held():
     app = await asked()
     await begins_to_say(app, "停")
