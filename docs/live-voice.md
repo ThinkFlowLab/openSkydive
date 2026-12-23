@@ -173,8 +173,9 @@ Every change to cloud voice is checked against this rule.
   be closed: on macOS by its system identity, and nothing is opened while a window app runs without one. On Linux by
   the programs that run (their files, names and the menu entry they were started from) and the windows' own names; an
   app started by a script, Snap or Flatpak is never opened this way, and nothing is opened while a window's program
-  cannot be told. On Windows by its exact name among the installed apps, when no process, with or without a window, may
-  be its own. Linux and Windows need the driver patch 0011; without it the ear is not asked for an app. Set
+  cannot be told. On Windows by its exact name among the installed apps, when no process has its file,
+  folder or package. An app with no window whose launcher starts a program of another name elsewhere can be missed, and
+  is then opened again. Linux and Windows need the driver patch 0011; without it the ear is not asked for an app. Set
   `OPENSKYDIVE_OPEN_FIRST=0` where the bridge starts to turn it off.
 
 ## GPT-Live-1.2 preview
