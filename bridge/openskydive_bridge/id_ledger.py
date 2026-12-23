@@ -47,6 +47,10 @@ UNREAD_READ = ("\n(openSkydive read the window for you now. The action that fail
 WINDOW_FOR_KEYS = ("Give app.press_key, app.type_text and app.paste the window number from the latest read, as "
                    "app.press_key(\"enter\", window=1), or use the element's own method: a read without window= does not "
                    "set where they go.")
+# The same for a run_plan step, which has no window number.
+WINDOW_FOR_STEP = ("nothing was sent: the driver does not know which window this step's keys go to. In run_plan give the "
+                   "step the `element` and `label` that take them, or use computer_use with the window number from the "
+                   "tree, as app.press_key(\"enter\", window=1)")
 # To the other calls of a reply one of whose calls openSkydive began a new read after.
 PLANNED_BEFORE = ("Not run: a call before this one in your reply failed, and openSkydive read the window again after it. "
                   "Write the remaining steps from what that call returned; read the window first if it shows none.")
