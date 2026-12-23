@@ -201,6 +201,7 @@ def early_reads() -> None:
         state: dict = {}
         shown = late_reads.START
         behind = 0  # reads that still show the state before
+        observes = True  # an action returns a read of its own
 
         def apply(self, op):
             self.state = {} if op["op"] == "reset" else {**self.state, **op["set"]}
@@ -216,6 +217,7 @@ def early_reads() -> None:
 
         def act(self, line, **new):
             self.apply({"op": "do", "set": new, "line": line})
+            return SimpleNamespace(observation=self.read(view="tree") if self.observes else None)
 
         def element(self, ref):
             lines = {76: (late_reads.ACTIONS[0][2], {"fruit": "Banana"}), 81: (late_reads.ACTIONS[2][2], {"submitted": True})}
@@ -225,15 +227,27 @@ def early_reads() -> None:
             return at
 
         def click(self, at):
-            self.act(late_reads.ACTIONS[1][2], starred=True)
+            return self.act(late_reads.ACTIONS[1][2], starred=True)
 
     prompt, slow = Page(), Page()
     slow.behind = 2
     rows = late_reads.measure(prompt, prompt, 2)
-    check("early reads: none on a page that shows the result at once", len(rows) == 6 and not any(r["early"] for r in rows), rows)
+    check("early reads: none on a page that shows the result at once", len(rows) == 6 and not any(r["early"] for r in rows)
+          and all(r["own"] == "shown" for r in rows), rows)
+    quick = Page()
+    quick.behind = 1
+    rows = late_reads.measure(quick, quick, 2)
+    check("early reads: an action's own read is counted apart from the next one",
+          all(r["own"] == "early" and not r["early"] for r in rows), rows)
+    blind = Page()
+    blind.observes = False
+    rows = late_reads.measure(blind, blind, 1)
+    check("early reads: an action without a read of its own is not counted as early",
+          all(r["own"] == "none" for r in rows) and "3 had no tree" in late_reads.report(0, rows), rows)
     rows = late_reads.measure(slow, slow, 2)
-    check("early reads: each one counted on a late page", len(rows) == 6 and all(r["early"] for r in rows), rows)
-    check("early reads: the report says how many", late_reads.report(200, rows).startswith("late=200 all: 6 of 6 reads were early"),
+    check("early reads: each one counted on a late page", len(rows) == 6 and all(r["early"] and r["own"] == "early" for r in rows), rows)
+    check("early reads: the report says how many", late_reads.report(200, rows).startswith(
+              "late=200 all: the action's own read was early in 6 of 6; the next read in 6 of 6"),
           late_reads.report(200, rows))
     check("early reads: a tree half updated is early",
           not late_reads.shows(f"{late_reads.START}\n{late_reads.ACTIONS[0][2]}", late_reads.ACTIONS[0][2]))

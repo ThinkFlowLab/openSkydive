@@ -167,7 +167,8 @@ live model would react to a different picture.
 The recorded demos compare the model's input word for word, so their pages must show a result as soon as it is
 made. They cannot tell whether the product reads too early on a slower page. `late_reads.py` counts that: it opens
 the form page as it is and with each result 200 ms late (`/?late=200`), clicks and reads on the next line through the
-desktop driver, and prints how many of those reads did not show the result yet. It needs the same machine as the
+desktop driver, and prints how many reads did not show the result yet: the driver's own read, which it returns with
+the action, and the one on the next line. It needs the same machine as the
 replay, no model and no key, and is not part of CI. `--late 0,50,100,200,400,800` tries other delays. On Linux the
 driver does not wait for a page to change after an action today, so early reads on the late page are expected and do
 not fail the run. When the driver waits, up to a limit, zero becomes the rule for delays within that limit.
