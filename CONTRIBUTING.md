@@ -36,7 +36,8 @@ scripts/start.sh --demo
 The first run takes a few minutes, once. It installs the agent and the bridge into `bridge/.venv` and the
 overlay's packages into `node_modules`, then opens the overlay with a scripted agent. `--demo` needs no model
 key and clicks nothing. To run the real agent, start without `--demo` and add a key:
-[Quick start](README.md#quick-start).
+[Quick start](README.md#quick-start). On Windows and Linux, while the installed app runs, set `OPENSKYDIVE_HOME` to
+another folder first; otherwise only the installed app's bar opens.
 
 The bridge is installed with the extras `dev`, `mcp` and `live`, as continuous integration installs it; the tests
 that use `websockets` need `live`, and `dev` brings `opencc` (cloud voice compares traditional and simplified Chinese
