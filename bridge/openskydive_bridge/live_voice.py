@@ -2609,8 +2609,8 @@ class LiveVoice:
         self._drop_questions_before(turn)
         if turn.task_epoch != self._task_epoch:  # said during a task that has ended: it holds nothing now
             self._hands.release_soft_hold()
-        elif self._told_in_a_pause(turn, heard):
-            pass  # the task stays paused
+        elif self._voice_can_resume():
+            self._tell_in_a_pause(turn, heard)
         elif turn.held and not ({PAUSE, STOP} & set(turn.intents)):
             if turn.keep_hold and not turn.done and self._hands.pause():  # it may have been "停", misheard; or vague
                 self._mark("live_kept_held", turn=turn.n)
@@ -2645,19 +2645,16 @@ class LiveVoice:
         self._start_queue_head()  # one stuck behind a request that never began goes once that one is given up
         self._mark("live_turn_done", turn=turn.n, intents=turn.intents, **_lengths(turn))
 
-    def _told_in_a_pause(self, turn: "_Turn", heard: str) -> bool:
-        """The end of a sentence in a pause that voice can undo: what was lost is said, or why the task still waits when
-        a holding word paused it and the sentence was more than a hold. Whether that settles its hold."""
+    def _tell_in_a_pause(self, turn: "_Turn", heard: str) -> None:
+        """The end of a sentence in a pause that voice can undo: the bar says what was lost, or why the task still waits
+        when a holding word paused it and the sentence was more than a hold."""
         lost = self._lost_while_paused(turn)
         if lost is not None:
             # Speech during a pause has no soft hold of its own, and your hands' pause takes the place of one.
             self._remember_lost(lost)
-            return True
-        if not self._waits_by_a_word(turn):
-            return False
-        if not (turn.asked or self._retry_after):  # "which one?", or an earlier loss, is on the bar already
+        elif self._waits_by_a_word(turn) and not (turn.asked or self._retry_after):
+            # Else "which one?", or what was lost before, is on the bar already.
             self._say_why_it_waits(turn, zh=bool(_SYLLABLE.search(heard)))
-        return True
 
     def _waits_by_a_word(self, turn: "_Turn") -> bool:
         """Whether a holding word heard as it was said is all that pauses the task: no sentence asked for the pause."""
@@ -2714,8 +2711,6 @@ class LiveVoice:
     def _lost_while_paused(self, turn: "_Turn") -> "_Turn | None":
         """The sentence that reached nobody, once this one ended in a pause voice can undo: this one, or one it was
         said over. "continue" alone does not go on after it."""
-        if not self._voice_can_resume():
-            return None
         # With a hold of its own this sentence may be what paused the task: ``_turn_done`` settles that one.
         settled_here = turn.held and self._hands.paused() and not self._waits_by_a_word(turn)
         return turn if not settled_here and self._is_lost(turn) else self._owed_pause

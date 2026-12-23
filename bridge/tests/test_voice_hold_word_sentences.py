@@ -178,6 +178,13 @@ async def test_a_change_the_task_did_not_take_is_said_to_be_lost_and_continue_do
     await app.session.close()
 
 
+async def test_a_sentence_the_model_made_no_call_for_is_said_to_be_lost():
+    app = await says_over_a_task(WAIT_EN)
+    assert holder(app) == "voice"
+    assert len(alerts(app)) == 1 and alerts(app)[0].startswith("Didn't catch that: paused")
+    await app.session.close()
+
+
 async def test_a_vague_change_leaves_its_question_on_the_bar():
     said = "停车场的那一行"
     app = await says_over_a_task(said, ear("change", said, needs_which=True))
