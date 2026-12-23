@@ -2516,9 +2516,7 @@ class LiveVoice:
         if (not turn.done and heard and PAUSE not in turn.intents and not vd.hold(heard)
                 and (kind in ("unclear", "chat") if turn.intent is not None else not turn.intents)):
             await self._join(turn, heard)  # the rest of a request still in flight, whatever the ear made of it alone
-        if (heard and turn.intent is None and not turn.intents and not turn.called and not turn.reply_bytes
-                and not turn.handled and not turn.joined and turn.task_epoch == self._task_epoch
-                and not self._hands.running()):
+        if heard and self._went_unanswered(turn):
             # The ear made no call and said nothing aloud (it may have answered in text, which is never played):
             # never silence for words the user said. Any ear; a running task is paused by the default instead.
             note = SAY_AGAIN_ZH if _SYLLABLE.search(heard) else SAY_AGAIN
@@ -2572,6 +2570,12 @@ class LiveVoice:
                 self._request(words, heard, True)
         self._start_queue_head()  # one stuck behind a request that never began goes once that one is given up
         self._mark("live_turn_done", turn=turn.n, intents=turn.intents, **_lengths(turn))
+
+    def _went_unanswered(self, turn: "_Turn") -> bool:
+        """Whether nothing came of a sentence said while no task runs, and the user was not told why."""
+        return (turn.intent is None and not turn.intents and not turn.called and not turn.reply_bytes
+                and not turn.handled and not turn.joined and not turn.failed and turn.task_epoch == self._task_epoch
+                and not self._hands.running())
 
     def _keep_spoken_over(self, turn: "_Turn") -> None:
         """Its end is never reached (``_turn_done``). What it did not deliver is remembered at once in a pause, and

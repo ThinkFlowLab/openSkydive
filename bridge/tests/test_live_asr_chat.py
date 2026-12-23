@@ -777,7 +777,8 @@ async def test_a_server_that_only_keeps_the_line_busy_is_given_up_in_time():
     assert closed[0].text == "Your chat server gave no usable answer (TimeoutError)"
 
 
-async def test_after_a_named_failure_the_sentence_ends_at_once_and_the_task_stays_held():
+@pytest.mark.parametrize("task_runs", [True, False])
+async def test_after_a_named_failure_the_sentence_ends_at_once_and_a_task_stays_held(task_runs):
     events, hands = [], []
 
     async def refuse(_request: httpx.Request) -> httpx.Response:
@@ -786,8 +787,8 @@ async def test_after_a_named_failure_the_sentence_ends_at_once_and_the_task_stay
 
     backend = AsrChatLive({API_BASE_VARIABLE: "http://127.0.0.1:8000/v1"}, asr_factory=lambda: ScriptedAsr(["use the red one"]),
                           transport=httpx.MockTransport(refuse))
-    live = _voice(backend, events, running=lambda: True, soft_hold=lambda: True,
-                  pause=lambda: hands.append("paused") or True, paused=lambda: "paused" in hands,
+    live = _voice(backend, events, running=lambda: task_runs, soft_hold=lambda: True,
+                  pause=lambda: task_runs and not hands.append("paused"), paused=lambda: "paused" in hands,
                   release_soft_hold=lambda: hands.append("speaking hold over") or True)
     await _say(live)
     async with asyncio.timeout(2):
@@ -795,4 +796,4 @@ async def test_after_a_named_failure_the_sentence_ends_at_once_and_the_task_stay
             await asyncio.sleep(0.01)
     await live.turn_off()
     assert [e.fields["text"] for e in events if e.type == "voice_alert"] == ["Your chat server gave no usable answer (HTTP 401)"]
-    assert hands[0] == "paused"  # before the hold for speaking goes
+    assert (hands[:1] == ["paused"]) is task_runs  # before the hold for speaking goes
