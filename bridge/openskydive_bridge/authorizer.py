@@ -510,7 +510,7 @@ class Authorizer:
             return REPEAT_ENDED
         continuing = continues_drag(code, self._drags)  # the same drag, asked about when it began
         taking_over = takes_over_input(code) or (self._missed and is_input(code) and not continuing)
-        decision = self._gate.check(title, code, taking_over, risky=risky, label=self._labels.of(code),
+        decision = self._gate.check(title, code, taking_over, risky=risky, label=self._labels.to_ask_about(code),
                                     always_ask=always_ask, kept=self._kept.used_by(code))
         match decision:
             case OutOfScope(note=note):
@@ -629,7 +629,7 @@ class Authorizer:
         """Whether this step would open a question."""
         taking_over = takes_over_input(code) or (self._missed and is_input(code))
         overwrites = self.outcome is not None and bool(self.outcome.overwrite)
-        return self._gate.check(title, code, taking_over, label=self._labels.of(code),
+        return self._gate.check(title, code, taking_over, label=self._labels.to_ask_about(code),
                                 always_ask=overwrites, kept=self._kept.used_by(code)) is Decision.CONFIRM
 
     def saw(self, result) -> None:
