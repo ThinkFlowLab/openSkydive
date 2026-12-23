@@ -33,6 +33,7 @@ class Run:
         self.hands = HandsHold(task, lambda event: self._emit(event), lambda: not self.ended, hands_timeout)
         self._mapper = EventMapper(task)
         self._acted = False
+        self.counts_as_input: Callable[[str], bool] = is_input  # the Authorizer's, which knows what earlier steps left
         self._pointer = Pointer(screen)
         self._last_code = ""
         self.last_step: tuple[int, str] | None = None  # the newest step shown: its number and title (cloud voice's progress)
@@ -66,6 +67,10 @@ class Run:
         if self._pointer.place(code) is not None:
             self.guided(title, code)
 
+    def sends_input(self, data: Mapping[str, Any]) -> bool:
+        """Whether this ``tool_call`` may send input."""
+        return self.counts_as_input(_code(data))
+
     def heard(self, kind: str, data: Mapping[str, Any]) -> None:
         """Pass on one of the agent's own events; a failure among them ends the run."""
         if self.ended:
@@ -75,7 +80,7 @@ class Run:
             return
         if kind == "tool_call":
             self._last_code = _code(data)
-            self._acted = self._acted or sends_input(data)
+            self._acted = self._acted or self.sends_input(data)
         if kind == "tool_result":
             self._pointer.saw(self._last_code, data.get("result"))
         if kind in CALL_ENDED:
@@ -122,5 +127,3 @@ def _code(data: Mapping[str, Any]) -> str:
     return code if isinstance(code, str) else ""
 
 
-def sends_input(data: Mapping[str, Any]) -> bool:
-    return is_input(_code(data))
