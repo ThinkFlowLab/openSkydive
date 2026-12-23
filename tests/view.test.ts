@@ -2202,7 +2202,13 @@ describe("changing course while the task works", () => {
     show(state([...working, { type: "ui/steer", text: "Not 30, make it 20" }]));
     show(state([...working, { type: "ui/steer", text: "Not 30, make it 20" }, { type: "steer", task: "t1", state: "not_taken" }]));
     expect(input().value).toBe("Not 30, make it 20");
-    expect(note()).toBe("The agent didn't take this change: it can't change course while it works, or it was finishing. Your words are back in the box: stop the task and run them, or send them once it ends.");
+    expect(note()).toBe("The agent didn't take this change: it can't change course while it works, or it was finishing. Your words are back in the box: stop the task, press Follow up and run them, or send them once it ends.");
+  });
+
+  it("names no Follow up for another agent's task, whose stopped notice has none", () => {
+    const theirs: OverlayInput[] = [{ type: "ui/open" }, { type: "ui/submit", task: "t1", text: "Export the ledger", at: 0, fromAgent: true }];
+    show(state([...theirs, { type: "ui/open" }, { type: "ui/steer", text: "Only May" }, { type: "steer", task: "t1", state: "not_taken" }]));
+    expect(note()).toContain("stop the task and run them, or send them once it ends.");
   });
 
   it("gives the words back as a follow-up when the task ended before they reached it", () => {
@@ -2286,13 +2292,13 @@ describe("cloud voice picture switches", () => {
     expect(root.querySelector("[data-part=cloud-note]")?.textContent).toContain("so far. Slow network");
   });
 
-  it("says that only the text of the speech goes to the person's own chat server, and saves nothing for it", () => {
+  it("says that only the text of the speech goes to the person's own chat server, and keeps the boxes ticked for it", () => {
     show(state([{ type: "ui/open" }]));
     provider("asr-chat");
     expect(panel().textContent).toContain("The text of your speech goes to your chat server");
     expect(panel().textContent).toContain("one small picture of the task's window goes to your chat server");
     box("cloud-screen-task").click();
-    expect(intents.filter(({ type }) => type === "keepPictures")).toEqual([]);
+    expect(intents.at(-1)).toEqual({ type: "keepPictures", provider: "asr-chat", pictures: { task: true, idle: false } });
     cloud().click();
     expect(intents.at(-1)).toEqual({ type: "toggleLiveVoice", provider: "asr-chat", screen: true, screenIdle: false });
     show(state([{ type: "ui/open" }, { type: "live_voice", voice_provider: "asr-chat", on: true, connected: true, spent_usd: 0, reason: "" }, { type: "voice_listening" }]));
@@ -2515,9 +2521,20 @@ describe("how a task ended", () => {
     expect([...pill().querySelectorAll("button")].map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["Dismiss"]);
   });
 
-  it("asks for a follow-up in the prompt opened after a stop", () => {
+  it("asks for a follow-up after a stop only once Follow up was pressed", () => {
+    const placeholder = (): string | undefined => root.querySelector("textarea")?.placeholder;
+    show(state([...started, { type: "ui/stop" }, { type: "ui/open", followUp: true }]));
+    expect(placeholder()).toMatch(/follow.up/i);
     show(state([...started, { type: "ui/stop" }, { type: "ui/open" }]));
-    expect(root.querySelector("textarea")?.placeholder).toMatch(/follow.up/i);
+    expect(placeholder()).toMatch(/what to do/i);
+  });
+
+  it("follows a stopped task up by its button, which shows no shortcut: the bar's own starts afresh", () => {
+    const keys = keyLabels(defaultBindings("windows"), "windows");
+    createView(root, (intent) => intents.push(intent), () => keys, true, noHistory)(state([...started, { type: "ui/stop" }]));
+    expect(button("Follow up").querySelector("kbd")).toBeNull();
+    button("Follow up").click();
+    expect(intents).toEqual([{ type: "open", followUp: true }]);
   });
 
   it("says Stopped in a neutral pill with Follow up and Dismiss", () => {

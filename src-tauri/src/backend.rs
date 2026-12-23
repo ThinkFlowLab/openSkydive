@@ -78,6 +78,11 @@ impl Invocation {
         Self::python_module(bridge_dir, "openskydive_bridge.voice_models", arguments, windows)
     }
 
+    /// How to open one session with a cloud voice and close it.
+    pub fn voice_check(bridge_dir: &Path, provider: &str, windows: bool) -> Self {
+        Self::python_module(bridge_dir, "openskydive_bridge.voice_check", [provider.into()], windows)
+    }
+
     // `-m` puts the working directory on the import path: that is how the bundled runtime finds the bridge.
     fn python_module(
         bridge_dir: &Path,

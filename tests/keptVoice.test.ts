@@ -74,14 +74,33 @@ describe("the voice that starts with the bar", () => {
   });
 });
 
-it("a chat server set up on the command line is turned on and off with nothing saved", () => {
+it("a chat server is kept on and off like the other voices", () => {
   const bar = barWith(null);
   bar.handle({ type: "open" });
   bar.handle({ type: "toggleLiveVoice", provider: "asr-chat", screen: true, screenIdle: false });
   expect(sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "asr-chat", voice_screen: true, voice_answers: true });
   bar.handle({ type: "toggleLiveVoice" });
-  expect(sent.at(-1)).toMatchObject({ type: "set_live_voice", on: false });
-  expect(kept).toEqual([]);
+  expect(kept).toEqual([{ on: "asr-chat" }, { on: null }]);
+});
+
+it("starts with the bar again once Settings says that a voice is wanted", async () => {
+  const bar = barWith("qwen");
+  const starts = (): number => sent.filter((line) => line.type === "set_live_voice" && line.on).length;
+  const reopen = (): void => {
+    bar.handle({ type: "close" });
+    bar.handle({ type: "open" });
+  };
+  bar.handle({ type: "open" });
+  await vi.waitFor(() => expect(starts()).toBe(1));
+  says(true);
+  bar.handle({ type: "toggleLiveVoice" });
+  says(false);
+  reopen();
+  await new Promise((done) => setTimeout(done, 20));
+  expect(starts()).toBe(1);
+  bar.wantVoice();
+  reopen();
+  await vi.waitFor(() => expect(starts()).toBe(2));
 });
 
 describe("the switch", () => {
