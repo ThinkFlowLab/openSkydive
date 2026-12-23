@@ -32,7 +32,8 @@ async def card():
 async def reply(app, *events, any_order=False):
     """``any_order``: the model's text comes in no fixed order, as Gemini's."""
     await app.speak("你好")
-    app.backend.transcript_in_pieces = any_order
+    if any_order:
+        app.backend.transcript_in_pieces = True
     await app.backend.says(ear("chat", "你好"), *events, DONE)
 
 
@@ -73,6 +74,14 @@ async def test_the_app_s_own_voice_approves_nothing(events):
     app = await card()
     await reply(app, *events)
     app.live._clock.now += 1.0
+    assert not await approves(app)
+
+
+async def test_the_reply_before_the_last_one_still_approves_nothing():
+    app = await card()
+    await reply(app, said("现在可以发送吗？"), LOUD)
+    await reply(app, said(HELLO), LOUD)
+    app.live._clock.now += 0.5
     assert not await approves(app)
 
 
