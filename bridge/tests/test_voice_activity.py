@@ -12,6 +12,7 @@ from .test_protocol import EVENTS
 
 LOUD, QUIET = b"\xff\x3f" * 320, b"\0" * 640
 SPEECH_ENDS = 26  # blocks of quiet: 500 ms, and one more
+BEFORE_SPEECH = [QUIET] * SPEECH_ENDS  # what a microphone hears first, or the sentence may have begun before it
 
 
 def activity(app):
@@ -29,7 +30,7 @@ async def hears(app, *blocks):
 async def listening(words, **voice):
     app = App(spotter=FakeSpotter(words), detector_factory=SpeechDetector, **voice)
     await app.voice_on()
-    await hears(app, QUIET)
+    await hears(app, *BEFORE_SPEECH)
     return app
 
 
@@ -69,7 +70,7 @@ async def test_turned_on_again_it_says_listening_again():
     app = await listening("")
     await app.send("set_live_voice", on=False)
     await app.voice_on()
-    await hears(app, QUIET)
+    await hears(app, *BEFORE_SPEECH)
     assert activity(app) == [("listening", ""), ("listening", "")]
     await app.session.close()
 
