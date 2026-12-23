@@ -234,7 +234,7 @@ async def _run(args, redactor: Redactor) -> None:
         confirm_all=args.confirm_all,
         hands_off=_hands_off(args),
         screen=screen_size(),
-        desktop_bounds=desktop_bounds(),
+        desktop_bounds=desktop_bounds,
         driving=Driving(desktop, answer),
         scope=_scope(args),
         foreground=None if args.fake else desktop_foreground(),

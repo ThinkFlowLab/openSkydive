@@ -2401,7 +2401,7 @@ def test_a_guide_step_on_the_other_screen_says_so_once_and_draws_no_circle(asked
     from tests.test_pointer import RIGHT, WINDOWS, two_displays
 
     seen = []
-    run = Run("t1", seen.append, screen=(1920, 1080), desktop=RIGHT)
+    run = Run("t1", seen.append, screen=(1920, 1080), desktop=lambda: RIGHT)
     run.asked_for = asked
     read = two_displays(WINDOWS, "(0, 0, 1920, 1080)", "(1920, 0, 1920, 1080)")
     run.heard("tool_call", {"name": "computer_use", "arguments": {"code": "computer.read()", "title": "Look"}})
@@ -2425,7 +2425,7 @@ async def test_a_session_places_the_circle_by_the_desktop_it_is_given():
         return "ok"
 
     events = []
-    session = Session(Scripted(run), events.append, scope=EveryApp(), screen=(1920, 1080), desktop_bounds=LEFT)
+    session = Session(Scripted(run), events.append, scope=EveryApp(), screen=(1920, 1080), desktop_bounds=lambda: LEFT)
     await session.handle(command("start", task="t1", text="Show me", mode="guide"))
     async with asyncio.timeout(2):
         while not (guides := [e.fields for e in events if e.type == "guide"]):

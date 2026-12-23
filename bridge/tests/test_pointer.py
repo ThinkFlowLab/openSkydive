@@ -210,7 +210,7 @@ def two_displays(names, first, second, picture=(3840, 1080)) -> dict:
 ])
 def test_a_spot_on_the_main_one_of_two_displays_is_placed_and_one_on_the_other_is_not(
         names, bounds, first, second, picture, point, other):
-    pointer = Pointer(screen=(1920, 1080), desktop=bounds)
+    pointer = Pointer(screen=(1920, 1080), desktop=lambda: bounds)
     pointer.saw("obs = computer.read()", two_displays(names, first, second, picture))
     main, elsewhere = (f"computer.click(at=computer.point({at}))" for at in (point, other))
     assert pointer.place(main) == (960, 540) and not pointer.on_another_screen(main)
@@ -226,8 +226,24 @@ def test_the_main_display_between_two_others_is_found(down):
     assert display_boxes("obs = computer.read()", read, bounds)[0] == boxes[1]
 
 
+def test_a_screen_connected_or_moved_after_the_start_counts_from_the_next_desktop_picture():
+    now = [(0.0, 0.0, 1920.0, 1080.0)]
+    asked = []
+    pointer = Pointer(screen=(1920, 1080), desktop=lambda: asked.append(now[0]) or now[0])
+    middle, elsewhere = (f"computer.click(at=computer.point({at}))" for at in ((960, 540), (2880, 540)))
+    read = "obs = computer.read()"
+    pointer.saw(read, described(1920 + RULERS[0], 1080 + RULERS[1], '"Display 1" (0, 0, 1920, 1080)'))
+    assert pointer.place(middle) == (960, 540)
+    for bounds, main, other in ((LEFT, elsewhere, middle), (RIGHT, middle, elsewhere)):
+        now[0] = bounds
+        pointer.saw(read, two_displays(MACOS, "(0, 0, 1920, 1080)", "(1920, 0, 1920, 1080)"))
+        assert pointer.place(main) == (960, 540) and pointer.on_another_screen(other) and pointer.place(other) is None
+    pointer.saw("app.read()", {"content": []})  # no desktop picture: the displays stay, and the system is not asked
+    assert pointer.place(middle) == (960, 540) and len(asked) == 3
+
+
 def test_the_edges_of_a_display_belong_to_it_and_a_gap_between_two_to_none():
-    pointer = Pointer(screen=(1920, 1080), desktop=RIGHT)
+    pointer = Pointer(screen=(1920, 1080), desktop=lambda: RIGHT)
     pointer.saw("obs = computer.read()", two_displays(WINDOWS, "(0, 0, 1920, 1080)", "(2000, 100, 1840, 900)"))
     assert [pointer.on_another_screen(f"computer.point({at})") for at in (
         (1919, 1079), (1920, 500), (2000, 100), (3839, 999), (3840, 500), (2000, 99), (2000, 1000))] == [

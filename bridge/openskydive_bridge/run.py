@@ -30,7 +30,7 @@ class Run:
         keys_timeout: float = READY_TIMEOUT,
         screen: tuple[float, float] | None = None,
         hands_timeout: float = HANDS_TIMEOUT,
-        desktop: Box | None = None,
+        desktop: Callable[[], Box | None] = lambda: None,
     ):
         self.task = task
         self._emit = emit

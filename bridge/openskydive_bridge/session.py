@@ -134,7 +134,7 @@ class Session:
         hands_off: HandsOff | None = None,
         watch_every: float = WATCH_EVERY,
         screen: tuple[float, float] | None = None,
-        desktop_bounds: Box | None = None,
+        desktop_bounds: Callable[[], Box | None] = lambda: None,
         driving: Driving | None = None,
         *,
         scope: Scope,

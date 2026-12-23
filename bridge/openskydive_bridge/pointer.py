@@ -13,7 +13,7 @@ import math
 import re
 import struct
 import sys
-from typing import Any
+from typing import Any, Callable
 
 log = logging.getLogger(__name__)
 
@@ -148,14 +148,16 @@ def _inside(point: tuple[float, float], box: Box) -> bool:
 class Pointer:
     """Keeps the displays of the last desktop screenshot and turns its points into points of the main screen."""
 
-    def __init__(self, screen: Size | None, desktop: Box | None = None):
+    def __init__(self, screen: Size | None, desktop: Callable[[], Box | None] = lambda: None):
+        """``desktop`` tells where all displays are now (``desktop_bounds``): one may be connected or moved while the bridge runs."""
         self._screen = screen
         self._desktop = desktop
         self._displays: list[Box] = []
 
     def saw(self, code: str, result: Any) -> None:
         """A tool call finished; if it was a desktop screenshot, its size sets the scale."""
-        self._displays = display_boxes(code, result, self._desktop) or self._displays
+        if desktop_size(code, result) is not None:
+            self._displays = display_boxes(code, result, self._desktop())
 
     def on_another_screen(self, code: str) -> bool:
         """Whether the step names a spot on a display other than the main one, where nothing can be drawn."""
