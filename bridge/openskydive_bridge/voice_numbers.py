@@ -293,8 +293,8 @@ def _whole_numbers(words: list[str], start: int, end: int) -> str:
     """The digits of the numbers in this stretch, one after another ("four two" is said as 42), or "" when there is none, one
     of them is no whole number by itself, or a word stands between them ("1 to 3")."""
     found = [at for at in range(start, end) if words[at][:1].isdigit()]
-    together = [at for at in found if at - 1 not in found]  # where a run of numbers begins
-    if len(together) != 1 or any(not words[at].isdigit() or _more(words[at - 1]) or _more(words[at + 1]) for at in found):
+    runs = {at - before for before, at in enumerate(found)}  # one value for each run of numbers in a row
+    if len(runs) != 1 or any(not words[at].isdigit() or _more(words[at - 1]) or _more(words[at + 1]) for at in found):
         return ""
     return "".join(words[at] for at in found)
 
