@@ -2895,8 +2895,7 @@ class LiveVoice:
                 self._undelivered(owed or turn, turn)
             else:
                 self._hands.release_soft_hold()
-        if self._owed_pause is not None and self._voice_can_resume():
-            self._block_lost(self._owed_pause)
+        self._keep_owed()
         self._owed_pause = self._word_paused = None  # paid or said above, or another pause or the task's end came
         if self._stopped(turn):
             self._stop_said = max(self._stop_said, turn.n)
@@ -2955,8 +2954,8 @@ class LiveVoice:
         if turn.task_epoch != self._task_epoch or self._handled(turn):
             return
         if not self._voice_can_resume():
-            if turn.held and self._owed_pause is not None:
-                self._block_lost(self._owed_pause)
+            if turn.held:
+                self._keep_owed()
             self._owed_pause = turn if turn.held else self._owed_pause
         elif self._is_lost(turn):
             self._remember_lost(turn)
@@ -3102,6 +3101,11 @@ class LiveVoice:
         note = self._tell_lost(said, ended)
         self._emit(Event("voice_intent", {"intent": PAUSE, "text": "", "heard": " ".join(said.heard).strip(), "done": True,
                                           "note": note}))
+
+    def _keep_owed(self) -> None:
+        """Another sentence takes its place: what this one lost stays open."""
+        if self._owed_pause is not None:
+            self._block_lost(self._owed_pause)
 
     def _block_lost(self, said: "_Turn") -> None:
         """A question or talk asked nothing of the task: "continue" does not wait for it."""
