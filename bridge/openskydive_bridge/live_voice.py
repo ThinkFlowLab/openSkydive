@@ -2623,7 +2623,7 @@ class LiveVoice:
     def _cut_off(self, turn: "_Turn | None") -> None:
         """An older sentence that no connection has, nor will: no reply to it can come. The user is told at once, and what
         it did not deliver holds the task."""
-        if turn is None or not self._unreachable(turn) or turn.handed or self._handled(turn) or self._echo(turn):
+        if turn is None or not self._unreachable(turn) or self._handled(turn) or self._echo(turn):
             return
         turn.cut_off = True
         if self._hands.running() and not (self._voice_can_resume() or turn.asked or turn.loss_told):
@@ -2631,7 +2631,7 @@ class LiveVoice:
         self._keep_spoken_over(turn)
 
     def _unreachable(self, turn: "_Turn") -> bool:
-        ended = turn.spoken and not turn.sending and turn not in self._pending
+        ended = turn.spoken and not (turn.sending or turn.handed) and turn not in self._pending
         return self.on and ended and turn.task_epoch == self._task_epoch
 
     def _tell_cut_off(self, turn: "_Turn") -> None:

@@ -146,7 +146,7 @@ async def pause_by_hands(app):
 
 @LOSSES
 @pytest.mark.parametrize("pause", [pause_by_voice, pause_by_hands])
-@pytest.mark.parametrize("lost, in_the_end", [("继续", True), (HUM, True), ("", True), ("改成七", True), (CHANGE, False)])
+@pytest.mark.parametrize("lost, in_the_end", [("继续", True), (HUM, True), ("", True), ("改成七吧", True), (CHANGE, False)])
 async def test_the_first_continue_after_a_loss_is_refused_and_said_and_only_a_lost_change_blocks_the_next(
         lose, pause, lost, in_the_end):
     app, _ = await talking_over_a_task(lost, "继续", "继续")
