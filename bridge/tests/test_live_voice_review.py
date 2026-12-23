@@ -125,7 +125,7 @@ def test_spend_the_ledger_could_not_write_still_counts(tmp_path):
     ledger.add(4.0)
     ledger.add(2.0)
     assert ledger.hour() == pytest.approx(6.0)
-    assert ledger.last() == pytest.approx(2.0)
+    assert ledger.dearest() == pytest.approx(4.0)
 
 
 def test_a_line_another_bridge_adds_while_this_one_prunes_is_kept(tmp_path, monkeypatch):
