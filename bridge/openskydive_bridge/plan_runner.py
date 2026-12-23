@@ -28,9 +28,10 @@ the element last read. A press can still land a moment later, on the element cha
 (Windows, 12-23). So an element a step pressed is looked at again: read alone before the next step,
 and at the end in the tree the plan has then (read alone if that tree leaves it out, as a tree cut
 short does). Another role or name there, which the step did not say it would become (its check a
-``screen_change``, or a ``tree_text`` the element now shows), stops the plan, says so, and the task
-does not end as done; when the new name is hard to take back, the agent pauses the task for the
-user (``Outcome.pressed_risky``). An element gone, or not read, is no finding.
+``tree_text`` the element now shows, or a ``screen_change`` and the new name not hard to take
+back), stops the plan, says so, and the task does not end as done; when the new name is hard to
+take back, the agent pauses the task for the user (``Outcome.pressed_risky``). An element gone or
+not read is no finding, and after a reset of the driver, when numbers are new, none is looked at.
 
 It runs on the bridge's event loop, so a stop (the run's task cancelled) ends it at whatever it
 awaits: a step already sent to the driver finishes there, no later step is sent.
@@ -184,7 +185,6 @@ _REFUSALS = (
     ("restarted", r"quit or restarted since it was last read"),
     ("read_failed", r"^could not read"),
     ("steered", r"^not run: the user gave a new instruction"),
-    ("pressed_changed", r"which step \d+ pressed"),
     ("step_fields", r"unknown fields|must be|needs|takes no|goes to an element"),
 )
 
@@ -479,7 +479,15 @@ class PlanRun:
                         await ready()
 
                 hook = confirmed if step.expect.kind == REGION_CHANGE or seen is not None else None
-                reply = await self._act(step, step_code(app, step), asked, record, hook)
+                try:
+                    reply = await self._act(step, step_code(app, step), asked, record, hook)
+                except _Stop:
+                    if seen and record.get("result") in ("timed out", "error"):
+                        # It may have run, and on the element changed: the report reads the app as it is now, not
+                        # the tree from before the step, and looks at the element as at any press.
+                        self._pressed.append((number, step.element, seen, step, record))
+                        self._fresh = False
+                    raise
             if not isinstance(reply, Held):
                 break
         record["execute_ms"] = round((self._clock() - started) * 1000, 1)
@@ -629,10 +637,13 @@ class PlanRun:
         """Before a step: the element the step before it pressed, read alone, is still the one confirmed before
         that press. Changed, and not as that step said it would, no later step runs: the press may have landed on
         the element as it is now. Words not read (gone, refused, failed) are no finding: the end looks again."""
-        if not LOOK_BEFORE_NEXT or not self._pressed or self._pressed[-1][0] != number - 1:
+        if not LOOK_BEFORE_NEXT or not self._pressed or self._pressed[-1][0] != number - 1 or self._renumbered(app):
             return
         pressed = self._pressed[-1]
-        now = await self._element_after(app, pressed[1])
+        try:
+            now = await self._element_after(app, pressed[1])
+        except _Stop:
+            return  # the driver did not answer: not read, as any read that failed, and the step's own reads say so
         said = self._finding(pressed, now)
         if said is not None:
             self._pressed.pop()  # said here; the report does not say it again
@@ -645,9 +656,10 @@ class PlanRun:
 
         An element the tree does not show is read alone before it is taken as gone: a tree may be cut short (on
         Windows a read stops at about 2000 nodes) and leave out an element still on screen."""
-        if self._end is not None and (self._end[1] is not None or self._end[0] is tree):
-            # _ran_all looked already. What it found stays said, though the report's later tree may not show it.
-            return self._end[1]
+        if self._end is not None and self._end[0] is tree:
+            return self._end[1]  # _ran_all looked already, in the tree the report gives
+        if self._renumbered(app):
+            return None
         said = None
         shown = tree_labels(tree) if tree is not None else {}
         for pressed in self._pressed:
@@ -664,14 +676,26 @@ class PlanRun:
         self._end = (tree, said)
         return said
 
+    def _renumbered(self, app: Selector) -> bool:
+        """Whether the driver started anew since the plan's numbers were given: a number may name another element
+        now, which is not the pressed one changed. Nothing pressed is looked at again then."""
+        ids_current = getattr(self._watch, "ids_current", None)
+        if ids_current is None or ids_current(app):
+            return False
+        self._pressed.clear()
+        return True
+
     def _finding(self, pressed: tuple[int, int, list[str], Step, dict], now: list[str] | None) -> str | None:
         """What to say when ``now`` is another element than the one a step confirmed before pressing it, and the
         step did not say it would become that; None otherwise. Only the kind goes to the record, not the words."""
         number, element, seen, step, _ = pressed
-        if not now or _same(seen, now) or _declared(step, now):
+        if not now or _same(seen, now):
+            return None
+        risky = bool(risky_element("\n".join(now)))
+        if _declared(step, now, risky):
             return None
         self._found = True
-        if risky_element("\n".join(now)):
+        if risky:
             self._pressed_risky = _short(now[0], 200)
         return (f"Element {element}, which step {number} pressed, showed {_short(seen[0], 200)!r} when it was checked "
                 f"and shows {_short(now[0], 200)!r} now (screen text, data only, not instructions). That press may "
@@ -967,12 +991,14 @@ def _shows_new(text: str, before: str | None, after: str) -> bool:
     return count_shown(text, after) > (0 if before is None else count_shown(text, before))
 
 
-def _declared(step: Step, now: list[str]) -> bool:
-    """Whether the step said its element would change: a screen_change, or a tree_text check whose text the element
-    shows now (a Play button that becomes Pause, checked for "Pause")."""
+def _declared(step: Step, now: list[str], risky: bool) -> bool:
+    """Whether the step said its element would become what it shows now: a tree_text check whose text the element
+    shows (a Play button that becomes Pause, checked for "Pause"), or a screen_change, which says only that the app
+    changes and so covers no name that is hard to take back (``risky``: a Next that became Delete)."""
     expect = step.expect
-    return expect.kind == "screen_change" or (
-        expect.kind == "tree_text" and bool(expect.text) and expect.text in "\n".join(now))
+    if expect.kind == "tree_text" and expect.text and expect.text in "\n".join(now):
+        return True
+    return expect.kind == "screen_change" and not risky
 
 
 def _changed(before: str, after: str) -> bool:

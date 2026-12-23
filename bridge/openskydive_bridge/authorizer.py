@@ -845,7 +845,7 @@ class Authorizer:
         reason = (f"Paused: a step may have clicked {shows!r} (text on the screen), which you were not asked about. "
                   "Look at the app, then resume or stop.")
         if self._arbiter.signal(Signal("run_plan", Action.PAUSE, BUTTON_PRIORITY, reason)):
-            self.paused(by_your_input=True)  # not given back: the app pressed in is what to look at
+            self._shown = None  # as paused(): going on shows the app again. Their app is not brought back over it
 
     def revoke_all(self) -> None:
         """A new instruction came: every agreement for repeated clicking ends."""

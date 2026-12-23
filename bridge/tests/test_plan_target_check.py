@@ -764,7 +764,7 @@ async def test_a_look_after_a_press_that_the_driver_does_not_answer_is_no_findin
         return await read(code)
 
     desktop.read = slow
-    outcome = await run(desktop)(plan(press(EIGHT, "8"), press(9, "7", "87")))
+    outcome = await run(desktop)(plan(press(EIGHT, "8"), press(9, "7", "7")))
     assert outcome.complete and [c[0] for c in desktop.clicked] == [EIGHT, 9], outcome.text
 
 
