@@ -143,8 +143,11 @@ pub fn taken_defaults(platform: Platform, changed: &BTreeMap<String, String>) ->
         .collect()
 }
 
+/// Before a panel key recorded by its letter (`BY_LETTER` in src/core/shortcuts.ts); two keys with one name clash.
+const BY_LETTER: &str = "letter:";
+
 fn normalize(keys: &str) -> String {
-    let mut parts: Vec<String> = keys.split('+').map(|part| part.trim().to_lowercase()).collect();
+    let mut parts: Vec<String> = keys.replace(BY_LETTER, "").split('+').map(|part| part.trim().to_lowercase()).collect();
     let key = parts.pop().unwrap_or_default();
     parts.sort();
     parts.push(key);
@@ -207,6 +210,16 @@ mod tests {
         let changed = BTreeMap::from([("rerun".to_string(), "Ctrl+Y".to_string())]);
         let bindings = resolve(Platform::Windows, &changed);
         assert_eq!((bindings["rerun"].as_str(), bindings["history"].as_str()), ("Ctrl+Y", ""));
+    }
+
+    #[test]
+    fn a_key_recorded_by_its_letter_takes_that_key_from_a_newer_default_and_clashes_with_the_rest() {
+        let changed = BTreeMap::from([("mic".to_string(), "Ctrl+letter:Y".to_string())]);
+        let bindings = resolve(Platform::Windows, &changed);
+        assert_eq!((bindings["mic"].as_str(), bindings["history"].as_str()), ("Ctrl+letter:Y", ""));
+        let changed = BTreeMap::from([("mic".to_string(), "Ctrl+letter:P".to_string())]);
+        let clashes = find_clashes(&resolve(Platform::Windows, &changed));
+        assert_eq!(clashes[0].actions, ["mic", "pause"]);
     }
 
     #[test]

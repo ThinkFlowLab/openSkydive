@@ -1,6 +1,6 @@
 import { historyMeta, inSentenceCase } from "../core/format";
 import { DEMO_MODEL, formatModelRef, isDemoModel, type ModelRef } from "../core/modelRef";
-import { ACTIONS, findClashes, isGlobal, keysLabel, keysOf, type Action, type Bindings, type Platform } from "../core/shortcuts";
+import { ACTIONS, findClashes, isGlobal, keysLabel, keysOf, recordedKeys, usedBy, type Action, type Bindings, type Platform, type PressedKeys } from "../core/shortcuts";
 import { el } from "../ui/dom";
 import { VOICE_UNAVAILABLE } from "../ui/voice";
 import type { View } from "../core/overlayState";
@@ -230,11 +230,18 @@ function updateLine(status: UpdateStatus, running: boolean, check: () => Promise
 /** An action whose default keys you gave to another action: it has none until you set some. */
 const NOT_SET = "Not set (its key is taken)";
 
+/** Why, when this very key has another action already under another name: by its place, from an earlier version. */
+function usedElsewhere(action: Action, pressed: PressedKeys, bindings: Bindings, platform: Platform): string | null {
+  const now = usedBy(pressed, bindings, platform);
+  return now === undefined || now === action ? null : `${keysLabel(pressed.letter, platform)} is used by ${ACTION_LABELS[now]}`;
+}
+
 /** Why these keys cannot be bound to the action, or `null` when they can. */
-function refusal(action: Action, keys: string, bindings: Bindings, platform: Platform): string | null {
+function refusal(action: Action, pressed: PressedKeys, bindings: Bindings, platform: Platform): string | null {
+  const keys = recordedKeys(action, pressed, platform);
   if (isGlobal(action) && !keys.includes("+")) return `The open shortcut needs Ctrl, ⌥, ⇧ or ⌘ with the key.`;
   const clash = findClashes({ ...bindings, [action]: keys })[0];
-  if (clash === undefined) return null;
+  if (clash === undefined) return usedElsewhere(action, pressed, bindings, platform);
   return `${keysLabel(clash.keys, platform)} is used by ${clash.actions.map((a) => ACTION_LABELS[a]).join(" and ")}`;
 }
 
@@ -242,7 +249,7 @@ function refusal(action: Action, keys: string, bindings: Bindings, platform: Pla
 const isLeaving = (keys: string): boolean => keys === "Tab" || keys === "Shift+Tab";
 
 /** A button that shows an action's keys; click it, then press new keys. Esc or leaving it cancels. */
-function keyRecorder(action: Action, shown: string, pressed: (keys: string) => void): HTMLButtonElement {
+function keyRecorder(action: Action, shown: string, pressed: (keys: PressedKeys) => void): HTMLButtonElement {
   const button = el("button", { type: "button", class: "btn key-recorder", "data-action": action }, [shown]);
   let recording = false;
   const showKeys = (text: string, listening: boolean): void => {
@@ -258,9 +265,9 @@ function keyRecorder(action: Action, shown: string, pressed: (keys: string) => v
     const keys = recording ? keysOf(event) : null;
     if (keys === null) return;
     showKeys(shown, false);
-    if (isLeaving(keys)) return;
+    if (isLeaving(keys.place)) return;
     event.preventDefault();
-    if (keys !== "Escape") pressed(keys);
+    if (keys.place !== "Escape") pressed(keys);
   });
   return button;
 }
@@ -271,7 +278,7 @@ function shortcutRow(
   shown: string,
   changed: boolean,
   note: string | null,
-  record: (action: Action, keys: string) => void,
+  record: (action: Action, keys: PressedKeys) => void,
   reset: (action: Action) => void,
 ): HTMLElement {
   const parts: HTMLElement[] = [el("span", { class: "label" }, [ACTION_LABELS[action]]), keyRecorder(action, shown, (keys) => record(action, keys))];
@@ -544,11 +551,11 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       const store = async (action: Action, change: (shortcuts: Record<string, string>) => Record<string, string>): Promise<void> => {
         if (await save((now) => ({ shortcuts: change(now.shortcuts) }), recorderOf(action))) await show("shortcuts");
       };
-      const record = (action: Action, pressed: string): void => {
+      const record = (action: Action, pressed: PressedKeys): void => {
         refusals.clear();
         const refused = refusal(action, pressed, bindings, platform);
         if (refused !== null) return refusals.say(refused, recorderOf(action));
-        void store(action, (shortcuts) => ({ ...shortcuts, [action]: pressed }));
+        void store(action, (shortcuts) => ({ ...shortcuts, [action]: recordedKeys(action, pressed, platform) }));
       };
       const reset = (action: Action): void => void store(action, ({ [action]: _dropped, ...rest }) => rest);
       const row = (action: Action): HTMLElement =>
