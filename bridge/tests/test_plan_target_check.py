@@ -717,3 +717,69 @@ async def test_with_the_look_before_the_next_step_off_the_end_still_finds_the_pr
     assert [c[0] for c in desktop.clicked] == [9, EIGHT, 9]  # so step 3 ran
     assert "which step 2 pressed" in outcome.text and "Foxtrot" in outcome.text, outcome.text
     assert not outcome.complete and not outcome.finished
+
+
+async def test_a_rename_to_something_risky_is_a_finding_though_the_step_expected_a_change():
+    # "The app changes" says nothing of what the element becomes: a Next that turned into Delete as it was pressed.
+    changes = {**press(EIGHT, "8"), "expect": {"kind": "screen_change"}}
+    desktop = Changing("at_click", f"{EIGHT} button Delete all")
+    outcome = await run(desktop)(plan(changes, press(9, "7", "7")))
+    assert "2. Press 7 -> not run: element 10, which step 1 pressed" in outcome.text, outcome.text
+    assert outcome.pressed_risky == "button Delete all" and not outcome.complete
+    assert [c[0] for c in desktop.clicked] == [EIGHT]
+
+    named = {**press(EIGHT, "8"), "expect": {"kind": "tree_text", "text": "Delete all"}}  # the step named it
+    desktop = Changing("at_click", f"{EIGHT} button Delete all")
+    outcome = await run(desktop)(plan(named, press(9, "7", "7")))
+    assert outcome.complete and not outcome.pressed_risky, outcome.text
+
+
+async def test_numbers_of_an_earlier_driver_session_are_not_looked_at_again():
+    """After a reset of the driver a number may name another element: that is not the pressed one renamed."""
+    for rest in (press(9, "7", "7"), {"kind": "key", "title": "Press Enter", "text": "enter", "expect": {"kind": "none"}}):
+        desktop, watch = Changing("never", f"{EIGHT} button Delete all"), Watch()
+        act = desktop.act
+
+        async def acted(title, code, *, risky=False, ready=None, act=act, desktop=desktop, watch=watch):
+            reply = await act(title, code, risky=risky, ready=ready)
+            if f".element({EIGHT})." in code:
+                watch.current, desktop.changed = False, True  # the driver starts anew: 10 is another button now
+            return reply
+
+        desktop.act = acted
+        outcome = await PlanRun(desktop, watch=watch, sleep=instant)(plan(press(EIGHT, "8"), rest))
+        assert "which step" not in outcome.text and not outcome.pressed_risky, outcome.text
+        assert desktop.looks == [element_read(EIGHT)]  # the confirmation before the press, and no read after it
+
+
+async def test_a_look_after_a_press_that_the_driver_does_not_answer_is_no_finding_and_stops_nothing():
+    desktop = Changing("never", None)
+    read, asked = desktop.read, []
+
+    async def slow(code):
+        if code == element_read(EIGHT):
+            asked.append(code)
+            if len(asked) > 1:  # the confirmation before the press is answered; the look after it is not
+                raise TimeoutError
+        return await read(code)
+
+    desktop.read = slow
+    outcome = await run(desktop)(plan(press(EIGHT, "8"), press(9, "7", "87")))
+    assert outcome.complete and [c[0] for c in desktop.clicked] == [EIGHT, 9], outcome.text
+
+
+async def test_a_press_whose_answer_never_came_is_looked_at_too():
+    """The driver did not answer the press: it may have run, and on the element renamed as it did."""
+    desktop = Changing("at_click", FOXTROT)
+    act = desktop.act
+
+    async def unanswered(title, code, *, risky=False, ready=None):
+        await act(title, code, risky=risky, ready=ready)
+        if f".element({EIGHT})." in code:
+            raise TimeoutError
+        return Reply(True, "")
+
+    desktop.act = unanswered
+    outcome = await run(desktop)(plan(press(9, "7", "7"), press(EIGHT, "8"), press(9, "7")))
+    assert "2. Press 8 -> failed: the driver did not answer in time" in outcome.text
+    assert "which step 2 pressed" in outcome.text and "Foxtrot" in outcome.text, outcome.text
