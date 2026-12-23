@@ -1,5 +1,6 @@
 """One id ledger for every brain (id_ledger.py, kept by RealAgent): A4, a pause mid-sum after which every key was two
 buttons off, replayed on the jiuwen path and on the realtime brain's path against a driver that numbers anew."""
+import asyncio
 import re
 import sys
 import types
@@ -8,7 +9,8 @@ from types import SimpleNamespace
 import pytest
 
 from openskydive_bridge import live_brain
-from openskydive_bridge.id_ledger import RENUMBERED_SAID, STALE_IDS, IdLedger, apps_of, planning
+from openskydive_bridge.id_ledger import (PLANNED_BEFORE, RENUMBERED_SAID, STALE_IDS, UNREAD_READ, IdLedger, apps_of,
+                                          planning)
 from openskydive_bridge.real_agent import RealAgent
 
 from .test_live_brain import ENV, SYSTEM, TOOLS, FakeWire, result
@@ -312,7 +314,15 @@ class LookingDriver(RenumberingDriver):
 
     def __init__(self, running=True):
         super().__init__()
-        self.running, self.looks = running, []
+        self.running, self.looks, self.keys = running, [], []
+
+    async def call(self, name, inputs):
+        if ".press_key(" in inputs["code"]:
+            if not self.read:  # the driver's own refusal of input before any read of the app in its session
+                error = "ComputerUseError: this App has no delivered input context\nEffect: none"
+                return SimpleNamespace(data={"content": error}, error=error, success=False)
+            self.keys.append(inputs["code"])
+        return await super().call(name, inputs)
 
     async def connection_call(self, name, inputs):
         if name != "computer_use":
@@ -327,7 +337,10 @@ class LookingDriver(RenumberingDriver):
 
 class MayLook:
     def __init__(self, refuse=None):
-        self.refuse, self.asked = refuse, []
+        self.refuse, self.asked, self.seen = refuse, [], []
+
+    def saw(self, text):
+        self.seen.append(text)
 
     async def may_look(self, code):
         self.asked.append(code)
@@ -392,3 +405,90 @@ async def test_a_live_brain_gets_no_second_read_as_it_looks_again_itself():
     agent, toolkit, old = await looking(driver)
     agent._rereads = JiuwenAgent._rereads.__get__(SimpleNamespace(_brain=object()))
     assert await reply(agent, toolkit, by_name(old["7"])) == [STALE_IDS] and driver.looks == []
+
+
+KEY = 'computer.app("Calculator").press_key("Return")'
+
+
+async def test_the_new_read_does_not_let_the_replys_other_calls_through():
+    """The driver refuses input to an app not read in its session; the read made here must not lift that for a call the
+    model wrote before it (a Return after a text that was not typed)."""
+    driver = LookingDriver()
+    agent, toolkit, old = await looking(driver)
+    outs = await reply(agent, toolkit, by_name(old["7"]), KEY)
+    assert outs[1] == PLANNED_BEFORE and driver.keys == [] and driver.pressed == []
+    await reply(agent, toolkit, KEY)
+    assert driver.keys == [KEY]
+
+
+async def test_input_to_an_app_not_read_yet_comes_with_a_read_and_is_not_sent_again():
+    driver = LookingDriver()
+    agent, toolkit, _ = await looking(driver)
+    outs = await reply(agent, toolkit, KEY, KEY)
+    assert outs[1] == PLANNED_BEFORE and driver.keys == [] and len(driver.looks) == 1
+    agent.ledger.plan()
+    out = await toolkit.call("computer_use", {"title": "t", "code": KEY})
+    assert driver.keys == [KEY] and out.success
+
+
+async def test_the_read_after_unread_input_is_in_the_text_the_model_gets():
+    driver = LookingDriver()
+    agent, toolkit, _ = await looking(driver)
+    agent.ledger.plan()
+    out = await toolkit.call("computer_use", {"title": "t", "code": KEY})
+    text = out.data["content"]
+    assert not out.success and "no delivered input context" in text and UNREAD_READ in text and "Tree: full" in text
+
+
+async def test_an_input_whose_effect_is_not_none_gets_no_read():
+    driver = LookingDriver()
+    agent, toolkit, _ = await looking(driver)
+
+    async def possible(name, inputs):
+        error = "ComputerUseError: this App has no delivered input context\nEffect: possible"
+        return SimpleNamespace(data={"content": error}, error=error, success=False)
+
+    driver.call = possible
+    toolkit = SimpleNamespace(call=possible, connection=SimpleNamespace(call=driver.connection_call))
+    agent._refresh_apps(toolkit)
+    agent.ledger.plan()
+    out = await toolkit.call("computer_use", {"title": "t", "code": KEY})
+    assert UNREAD_READ not in out.data["content"] and driver.looks == []
+
+
+async def test_the_gate_sees_the_new_read_as_the_model_does():
+    driver = LookingDriver()
+    agent, toolkit, old = await looking(driver)
+    outs = await reply(agent, toolkit, by_name(old["7"]))
+    assert len(agent._authorize.seen) == 1 and agent._authorize.seen[0] in outs[0]
+
+
+async def test_no_new_read_for_an_agent_that_does_not_note_what_a_reply_was_planned_on():
+    """The classic agent has no PlanningRail: a new read would make the old numbers of the reply's next call pass."""
+    driver = LookingDriver()
+    agent, toolkit, old = await looking(driver)
+    agent.ledger._planned = None
+    for _ in range(2):
+        assert said(await toolkit.call("computer_use", {"title": "t", "code": by_name(old["7"])})) == STALE_IDS
+    assert driver.looks == [] and driver.pressed == []
+
+
+async def test_a_pause_ends_the_new_read_and_the_app_is_not_read_after_it():
+    """The person may quit the app while the run is paused; a read by its name would open it again."""
+    driver = LookingDriver()
+    agent, toolkit, old = await looking(driver)
+    paused = asyncio.Event()
+
+    async def held():
+        await paused.wait()
+        return "pause"
+
+    async def may_look(code):
+        paused.set()
+        await asyncio.sleep(0.05)  # the wait for the resume
+        return None
+
+    agent._authorize.held, agent._authorize.may_look = held, may_look
+    assert await reply(agent, toolkit, by_name(old["7"])) == [STALE_IDS]
+    await asyncio.sleep(0.1)
+    assert driver.looks == []

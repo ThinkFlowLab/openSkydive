@@ -8,11 +8,12 @@ window. The kinds change nothing in what is run or told to the model.
 import re
 from typing import Any
 
-from .id_ledger import STALE_IDS
+from .id_ledger import PLANNED_BEFORE, STALE_IDS
 from .restart import NO_UNIQUE_MATCH, NOT_FOUND, RESTARTED, _text
 
 _KINDS = (
     ("stale_number", re.compile(re.escape(STALE_IDS[:40]))),
+    ("planned_before_read", re.compile(re.escape(PLANNED_BEFORE[:40]))),
     ("import_computer_use", re.compile(r"\ANot run: this code uses what .*?`(?:from|import) computer_use\b", re.S)),
     ("import_other", re.compile(r"\ANot run: this code uses what .*?`(?:from|import) ", re.S)),
     ("code_refused", re.compile(r"\ANot run: this code ")),
@@ -21,6 +22,8 @@ _KINDS = (
     ("app_restarted", RESTARTED),
     ("app_reference", re.compile(r"Error: [^\n]*application reference is unknown")),
     ("element_reference", re.compile(r"Error: [^\n]*element reference (?:was not observed|expired)")),
+    ("window_not_read", re.compile(r"Error: [^\n]*has no delivered input context")),
+    ("keyboard_layout", re.compile(r"Error: [^\n]*current keyboard layout cannot type")),
     ("unsupported", re.compile(r"Error: [^\n]*(?:backend does not provide|macOS-only)")),
     ("effect_unknown", re.compile(r"Error: [^\n]*effect unknown", re.I)),
     ("driver", re.compile(r"^ComputerUseError", re.M)),

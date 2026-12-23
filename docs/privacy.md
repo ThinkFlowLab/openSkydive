@@ -14,7 +14,8 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   Outside Private mode, a task's first request also carries the names of the apps running then (each with its other
   names and its number of open windows, not their window titles), and, when the request names one app, that app's
   accessibility text, read before the model asks for it. When a step names an app that is not found, the names of the
-  running and installed apps go to the model with the error, so that it can use the right one. On macOS, with Cloud voice, a closed app a spoken request
+  running and installed apps go to the model with the error, so that it can use the right one. When a step is refused because its window was not read, or its element
+  numbers are old, openSkydive reads that window again and its accessibility text goes to the model with the error. On macOS, with Cloud voice, a closed app a spoken request
   names may be opened for that read (`OPENSKYDIVE_OPEN_FIRST=0` turns this off).
   Only the provider you select gets these requests, at the address below, with the key from the variable named beside it:
 

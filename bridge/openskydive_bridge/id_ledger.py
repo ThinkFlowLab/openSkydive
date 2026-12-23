@@ -36,6 +36,17 @@ READ_FOR_YOU = ("\n(openSkydive made that read for you now, and ran nothing of t
                 "current; those of every earlier read, of any app, are not. Check in it what was done already, then "
                 "write the remaining steps.)\n\n")
 
+# The driver's refusals of input to a window it gave no read of in this session, or with a number of none; nothing sent.
+UNREAD = re.compile(r"^ComputerUseError: [^\n]*(?:has no delivered input context|element reference (?:was not observed|"
+                    r"expired))[^\n]*\nEffect: none\b", re.M)
+# After such a refusal, when openSkydive read the window for the model.
+UNREAD_READ = ("\n(openSkydive read the window for you now, and sent nothing of the failed line or of the lines after "
+               "it. The lines before it did run: check below what they did, then write the remaining steps. Only the "
+               "numbers below are current.)\n\n")
+# To the other calls of a reply one of whose calls was answered with a new read.
+PLANNED_BEFORE = ("Not run: you wrote this call before the new read that the call before it was answered with. Write the "
+                  "remaining steps from that read.")
+
 _ELEMENT_NUMBER = re.compile(r"\.element\(\s*\d+\s*[,)]")
 _APP = re.compile(r"computer\.app\(\s*(?:(\d+)|\"([^\"\n]*)\"|'([^'\n]*)')")
 _ANY_APP = re.compile(r"computer\.app\b")
@@ -97,7 +108,8 @@ class IdLedger:
     _names: dict = field(default_factory=dict)  # ("n", number) -> ("s", name), as a read's header named the app
     _planned: Planned | None = None
     _notice_due: bool = False
-    _reread: bool = False  # a refused call of this reply was answered with a new read
+    _reread: bool = False  # a new read was asked for, for a refused call of this reply
+    _superseded: bool = False  # and was given: the reply's other calls were written before it
     _alias: dict = field(default_factory=dict)  # ("s", a name of an app) -> ("s", the name it is listed under)
 
     def know_apps(self, apps) -> None:
@@ -119,12 +131,22 @@ class IdLedger:
     def plan(self) -> None:
         """A model call starts: what it is given is what its calls are planned on."""
         self._planned = Planned(self.session, frozenset(self._read))
-        self._reread = False
+        self._reread = self._superseded = False
 
     def reread(self) -> bool:
-        """Whether a refused call may be answered with a new read: once for a reply, whose other calls are refused too."""
-        due, self._reread = not self._reread, True
+        """Whether a refused call may be answered with a new read: once for a reply, whose other calls are refused too.
+        Never where nothing notes what a reply was planned on (the classic agent): the new read would then make the old
+        numbers of the reply's next call pass."""
+        due, self._reread = self._planned is not None and not self._reread, True
         return due
+
+    def reread_given(self) -> None:
+        """The new read goes to the model. In the driver it also lifts the refusal of input to an app not read yet, so
+        the reply's other calls, written before it, are not run (``superseded``)."""
+        self._superseded = True
+
+    def superseded(self) -> bool:
+        return self._superseded
 
     def _same(self, keys: set) -> set:
         """The keys and the other keys of the same app: its number and its name, where the name is of one app."""

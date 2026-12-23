@@ -18,7 +18,8 @@ from .code_loop import Cut, Worker, begin_run, limited, reset_when_held
 from .app_bindings import Bindings
 from .element_check import LOOK_TITLE, RECHECK_AFTER, ElementCheck, aimed, unresolved_note
 from .driver_options import background_input
-from .id_ledger import READ_FOR_YOU, RENUMBERED_SAID, STALE_IDS, IdLedger, one_app, plan_app, shows_window
+from .id_ledger import (PLANNED_BEFORE, READ_FOR_YOU, RENUMBERED_SAID, STALE_IDS, UNREAD, UNREAD_READ, IdLedger, one_app,
+                        plan_app, shows_window)
 from .model_config import (
     ANTHROPIC_CLIENT,
     DROP_OUTDATED_THINKING,
@@ -464,8 +465,12 @@ class RealAgent:
             # call (a read in this same code included): run_plan's steps are checked by the plan (plan_runner).
             from openjiuwen.core.foundation.tool.schema import ToolOutput
 
-            said = STALE_IDS + await self._read_again(code)
+            said = STALE_IDS + await self._read_again(code, READ_FOR_YOU)
             return ToolOutput(success=False, data={"content": said}, error=said)
+        if not plan_step and not _FOR_THE_BRIDGE.get() and self.ledger.superseded():
+            from openjiuwen.core.foundation.tool.schema import ToolOutput
+
+            return ToolOutput(success=False, data={"content": PLANNED_BEFORE}, error=PLANNED_BEFORE)
         session = self.session
         check_step = getattr(self._authorize, "before_dispatch", None)
         outcome = None
@@ -496,6 +501,9 @@ class RealAgent:
                 self._given(code, _content(outcome))  # not a read the model does not get: its numbers are not its
             if told:
                 note = RENUMBERED_SAID if note is None else f"{note} {RENUMBERED_SAID}"
+            if (not plan_step and session == self.session and isinstance(code, str) and not _FOR_THE_BRIDGE.get()
+                    and getattr(outcome, "success", True) is False and UNREAD.search(_content(outcome))):
+                outcome.data["content"] += await self._read_again(code, UNREAD_READ)
             return _with_note(outcome, note)
         from openjiuwen.core.foundation.tool.schema import ToolOutput
 
@@ -506,29 +514,38 @@ class RealAgent:
         """Whether a call refused for its numbers is answered with a new read (a live brain looks again itself)."""
         return True
 
-    async def _read_again(self, code: str) -> str:
-        """After a call refused for its numbers (``STALE_IDS``): the window read once for the model, which otherwise
-        spends its next call on just that; "" when there is none to give. It only reads: nothing of the refused call is
-        run, and the reply's other calls stay refused, as they were planned before this read. A read by name opens an
-        app that is not running, so only one that is running with a window is read."""
+    async def _read_again(self, code: str, said: str) -> str:
+        """After a call refused for its numbers (``STALE_IDS``) or for a window not read yet (``UNREAD``): ``said`` and
+        the window, read once for the model, which otherwise spends its next call on just that; "" when there is none
+        to give. It only reads: nothing of the refused call is run, and the reply's other calls are refused, as they
+        were planned before this read. A read by name opens an app that is not running, so only one that is running
+        with a window is read, and a pause, in which the person may quit it, ends this as it does a call."""
+        from .plan_runner import Reply
+
         app = one_app(code) if self._rereads() else None
         if app is None or getattr(self._authorize, "may_look", None) is None or not self.ledger.reread():
             return ""
+        look = f"computer.app({json.dumps(app, ensure_ascii=False)}).read(view=\"tree\", full=True)"
+
+        async def read():
+            return await self._bridge_look(look, given=True) if await self._refresher.running(app) else None
+
+        self._driver_renewed()
+        session = self.session
         try:
-            if not await self._refresher.running(app):
-                return ""
-            look = f"computer.app({json.dumps(app, ensure_ascii=False)}).read(view=\"tree\", full=True)"
-            self._driver_renewed()
-            session = self.session
-            reply = await self._bridge_look(look, given=True)
+            reply = await limited(read, look, getattr(self._authorize, "held", None), worker=self._worker)
         except Exception as error:  # noqa: BLE001 - the refusal stands without it, as before
             _LOG.info("Reading the window again failed: %s", type(error).__name__)
             return ""
-        if isinstance(reply, str) or not reply.ok or session != self.session or not shows_window(reply.text):
+        if not isinstance(reply, Reply) or not reply.ok or session != self.session or not shows_window(reply.text):
             return ""
+        saw = getattr(self._authorize, "saw", None)
+        if saw is not None:
+            saw(reply.text)  # the gate judges the model's next numbers by what the model saw
         self._given(look, reply.text)
-        self.ledger.notice()  # said by READ_FOR_YOU: told once more after the next call, the model would read again
-        return READ_FOR_YOU + reply.text
+        self.ledger.reread_given()
+        self.ledger.notice()  # said by ``said``: told once more after the next call, the model would read again
+        return said + reply.text
 
     def _given(self, code: str, text: str) -> None:
         """A result that the model is given at its next call."""
