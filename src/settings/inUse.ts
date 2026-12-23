@@ -36,7 +36,7 @@ export type ReadVoice = (() => Promise<VoiceSource>) | null;
 /** The line on a page. `draw` asks which voice is set, and shows only what the last draw was answered. */
 export function inUseNote(readVoice: ReadVoice, dictates: boolean): { node: HTMLElement; draw: (now: TaskChoice) => void } {
   const node = el("p", { class: "hint", "data-part": "in-use" });
-  const voiceInUse = readVoice ?? (async (): Promise<VoiceSource> => "dictation");
+  const voiceInUse = readVoice === null ? async (): Promise<VoiceSource> => "dictation" : readVoice;
   let latest = {};
   const show = (now: TaskChoice, voice: VoiceSource | null): void => setText(node, inUseLine(now, voice, dictates));
   const draw = (now: TaskChoice): void => {

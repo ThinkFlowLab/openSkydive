@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { createWelcomeView, STALE_MS, type Permissions, type WelcomeApi } from "../src/welcome/welcomeView";
 import { DEMO_MODEL, type ModelRef } from "../src/core/modelRef";
 import { PROVIDER_LIST } from "../src/core/providers";
+import type { Platform } from "../src/core/shortcuts";
 import type { KeyStatus, Settings } from "../src/settings/api";
 import type { TaskChoice } from "../src/settings/inUse";
 import { FakeVoiceSetup } from "./fakeVoiceSetup";
