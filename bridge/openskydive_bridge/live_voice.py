@@ -2510,7 +2510,12 @@ class LiveVoice:
         return True, "allowed" if allow else "denied"
 
     def _held_back(self, turn: _Turn, allow: bool) -> str:
-        """Why a yes to the question does not count: something said there before it was lost. "" when it does."""
+        """Why a yes to the question does not count: it follows "which one?", or something said there before it was lost.
+        "" when it does."""
+        if allow and self._vague is not None and self._vague[:2] == (turn.n - 1, turn.task_epoch):
+            note = which_one(self._vague[2])
+            self._alert(note)
+            return note
         lost = self._lost_before(turn) if allow else ""
         if not lost:
             return ""
@@ -2789,9 +2794,9 @@ class LiveVoice:
 
     def _lost_at_question(self, turn: "_Turn") -> None:
         """A sentence with words was lost while the agent asks to allow a step: the user is told, and it may have been a
-        change to that step (``_lost_before``)."""
+        change to that step (``_lost_before``). One that was asked "which one?" about is not lost."""
         asked = self._hands.question()
-        if asked is None or turn.faint or not turn.local_words.strip() or self._echo(turn):
+        if asked is None or turn.asked or turn.faint or not turn.local_words.strip() or self._echo(turn):
             return
         lost = self._lost_at[1] if self._lost_at[0] == asked[0] else []
         self._lost_at = asked[0], self._with_lost(lost, turn)

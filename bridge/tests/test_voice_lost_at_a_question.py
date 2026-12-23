@@ -6,7 +6,7 @@ import asyncio
 import pytest
 
 from openskydive_bridge.live_port import LiveEvent
-from openskydive_bridge.live_voice import LOST_AT_QUESTION_ZH, LOST_KEPT, SAY_AGAIN_ZH, UNFINISHED_ZH
+from openskydive_bridge.live_voice import CLARIFY_ZH, LOST_AT_QUESTION_ZH, LOST_KEPT, SAY_AGAIN_ZH, UNFINISHED_ZH
 
 from .test_live_voice import ear as intent
 from .test_live_voice_answer import asking, ear, until
@@ -184,6 +184,34 @@ async def test_a_yes_that_may_be_unfinished_does_not_use_up_the_one_held_back():
     assert not allowed(app) and alerts(app)[-1] == UNFINISHED_ZH
     await said(app, "可以", ear(True, "可以"))
     assert not allowed(app) and alerts(app)[-1] == held_back("嗯")
+    await said(app, "可以", ear(True, "可以"))
+    assert allowed(app) == [True]
+    await app.session.close()
+
+
+VAGUE = "不对点那个按钮"
+
+
+@pytest.mark.parametrize("ends", ["asked", "dropped", "no reply"])
+async def test_a_yes_to_which_one_is_no_yes_to_the_step_and_the_vague_sentence_is_not_lost(ends):
+    app = await at_a_question()
+    app.live._spotter.words = VAGUE
+    await app.speak()
+    await app.backend.says(LiveEvent("heard", text=VAGUE), intent("change", VAGUE, needs_which=True))
+    if ends == "asked":
+        await app.backend.says(LiveEvent("turn_done"))
+    elif ends == "dropped":
+        await app.backend.says(LiveEvent("closed", reason="ConnectionClosedError"))
+    else:
+        app.live._reply_timeout_s = 0.02
+        app.live._waiting.cancel()
+        app.live._waiting = asyncio.create_task(app.live._let_go_without_reply(app.live._pending[0]))
+        async with asyncio.timeout(3):
+            while app.live._pending:
+                await asyncio.sleep(0.005)
+    await said(app, "可以", ear(True, "可以"))
+    assert not allowed(app) and alerts(app)[-1] == CLARIFY_ZH
+    assert not any(a.startswith((SAY_AGAIN_ZH, LOST_AT_QUESTION_ZH)) for a in alerts(app))
     await said(app, "可以", ear(True, "可以"))
     assert allowed(app) == [True]
     await app.session.close()
