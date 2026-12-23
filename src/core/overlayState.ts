@@ -474,6 +474,9 @@ export function modeRefusal(state: OverlayState, asked: Mode): string | null {
   return clicks(asked) && !clicks(state.mode) ? MODE_LOOSER : null;
 }
 
+const picksMode = (state: OverlayState, mode: OverlayMode): OverlayState =>
+  isRunning(state.phase) ? state : { ...state, mode, agentsMode: undefined };
+
 /** An agent's "act" leaves a mode that clicks as it is, so Background stays Background. The mode of its own ended task stays too: Retry goes by it. */
 const agentSetsMode = (state: OverlayState, asked: Mode): OverlayState =>
   clicks(asked) || modeRefusal(state, asked) !== null ? state : { ...state, mode: asked };
@@ -777,7 +780,7 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
     case "ui/voiceNotConnected":
       return { ...state, liveVoice: { ...LIVE_VOICE_OFF, note: VOICE_NOT_CONNECTED } };
     case "ui/setMode":
-      return isRunning(state.phase) ? state : { ...state, mode: action.mode, agentsMode: undefined };
+      return picksMode(state, action.mode);
     case "ui/agentSetsMode":
       return agentSetsMode(state, action.mode);
     case "ui/toggleDrawer":

@@ -189,7 +189,7 @@ export class Controller {
       case "answer":
         return this.answer(intent.allow, "pressed");
       case "picture":
-        return this.apply({ type: intent.shown ? "ui/pictureShown" : "ui/pictureFailed", id: intent.id });
+        return this.pictureDrawn(intent.id, intent.shown);
       case "seen":
         return this.apply({ type: "ui/partSeen", id: intent.id, part: intent.part });
       case "guideNext":
@@ -510,6 +510,10 @@ export class Controller {
   private stop(): void {
     if (isRunning(this.state.phase)) this.sendForTask((task) => ({ type: "stop", task }));
     this.apply({ type: "ui/stop" });
+  }
+
+  private pictureDrawn(id: string, shown: boolean): void {
+    this.apply({ type: shown ? "ui/pictureShown" : "ui/pictureFailed", id });
   }
 
   /** A press, unlike a spoken answer, also says that the person is done typing. */

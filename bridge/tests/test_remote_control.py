@@ -321,7 +321,8 @@ async def test_an_app_that_goes_away_before_it_answers_for_the_mode_is_said_to_b
         await until(lambda: app.received)
         await app.drop_clients()
         with pytest.raises(AppUnavailable):
-            await asked
+            async with asyncio.timeout(1):
+                await asked
         await remote.close()
 
 

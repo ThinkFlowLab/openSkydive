@@ -1791,6 +1791,27 @@ fn nudge_update_check(core: &Core, before: &Settings, after: &Settings) {
     }
 }
 
+/// Sends another agent's request to the bar's page, or holds it until the page listens. `id`: the one its reply waits under.
+fn ask_page(app: &AppHandle, action: &RemoteAction, id: Option<String>) {
+    let Some(mut request) = action.overlay_request() else { return };
+    // The overlay names this id when it starts the task or answers about the mode, or tells the core it could not.
+    if let Some(id) = &id {
+        request["request"] = id.clone().into();
+    }
+    let core = app.state::<Core>();
+    // Sent while the lock is held, so a request never overtakes the ones handed over when the page listens.
+    let mut inbox = core.bar_inbox.lock().unwrap();
+    let (now_sent, dropped) = inbox.take(request, id.filter(|_| action.starts_task()), Instant::now());
+    turn_down(&core, dropped);
+    match now_sent {
+        Some(request) => {
+            let _ = app.emit_to(BAR, "remote", request);
+        }
+        None if action.starts_task() => show_bar_for_held_task(app),
+        None => {}
+    }
+}
+
 /// Opens or closes the door for other agents. The token changes every time it opens.
 fn set_remote(app: &AppHandle, on: bool) {
     let core = app.state::<Core>();
@@ -1819,7 +1840,6 @@ fn set_remote(app: &AppHandle, on: bool) {
             return;
         }
         let mut request_id = None;
-        let mut mode_id = None;
         if action.starts_task() {
             let settings = core.store.load();
             if let Some(line) = remote::rejection(core.agent.is_busy(), settings.shared_app()) {
@@ -1831,7 +1851,7 @@ fn set_remote(app: &AppHandle, on: bool) {
             }
         } else if let RemoteAction::SetMode(_) = action {
             match core.pending_mode.hold(reply, Instant::now()) {
-                Ok(id) => mode_id = Some(id),
+                Ok(id) => request_id = Some(id),
                 Err(reply) => return reply.send(&remote::mode_answer(Some(remote::MODE_WAITS))),
             }
         }
@@ -1839,23 +1859,7 @@ fn set_remote(app: &AppHandle, on: bool) {
         if action.starts_task() || action == RemoteAction::Stop {
             on_main_with_hands(&handle, |hands, host| hands.remote_instruction(host));
         }
-        if let Some(mut request) = action.overlay_request() {
-            // The overlay names this id when it starts the task or answers about the mode, or tells the core it could not.
-            if let Some(id) = request_id.as_ref().or(mode_id.as_ref()) {
-                request["request"] = id.clone().into();
-            }
-            // Sent while the lock is held, so a request never overtakes the ones handed over when the page listens.
-            let mut inbox = core.bar_inbox.lock().unwrap();
-            let (now_sent, dropped) = inbox.take(request, request_id, Instant::now());
-            turn_down(&core, dropped);
-            match now_sent {
-                Some(request) => {
-                    let _ = handle.emit_to(BAR, "remote", request);
-                }
-                None if action.starts_task() => show_bar_for_held_task(&handle),
-                None => {}
-            }
-        }
+        ask_page(&handle, &action, request_id);
     });
     match hub {
         Ok(hub) => {
