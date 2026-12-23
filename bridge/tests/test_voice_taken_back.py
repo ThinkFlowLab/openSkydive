@@ -202,6 +202,18 @@ async def test_other_words_do_not_pause_a_task_that_begins_before_their_reply(wo
     await app.session.close()
 
 
+async def test_words_said_in_a_task_that_ended_are_for_no_task():
+    app = idle_app()
+    await app.voice_on()
+    await ask(app)
+    await begins(app)
+    await app.speak("算了")
+    await app.send("stop", task="t1")
+    await app.backend.says(ear("cancel_queued", "算了"), DONE)
+    assert ("tool_result", "intent", "ignored: said while another task ran") in app.backend.sent
+    await app.session.close()
+
+
 async def test_a_task_the_user_types_meanwhile_is_not_paused():
     app = idle_app()
     await app.voice_on()
@@ -315,6 +327,13 @@ async def test_a_cancel_the_user_did_not_say_keeps_the_queue_and_pauses_the_task
     ({"starting": True, "echo": True}, NOTHING), ({"running": True, "echo": True}, DEFAULT)])
 def test_the_table_for_a_cancel(state, action):
     assert decide(said("cancel_queued", "算了"), State(**state))[0] == action
+
+
+@pytest.mark.parametrize("kind, state, action", [
+    ("unclear", {"starting": True}, DEFAULT), ("unclear", {"queued": True}, DEFAULT), ("unclear", {}, NOTHING),
+    ("chat", {"starting": True}, NOTHING), ("question", {"queued": True}, NOTHING), ("chat", {"running": True}, DEFAULT)])
+def test_the_table_for_words_that_ask_for_nothing(kind, state, action):
+    assert decide(said(kind, "呃那个"), State(**state))[0] == action
 
 
 # --- Local ASR + Chat: the same rule, through its own requests --------------------------------------------------------

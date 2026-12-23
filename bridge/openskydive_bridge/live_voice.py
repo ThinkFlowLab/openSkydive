@@ -1128,12 +1128,13 @@ class LiveVoice:
         if not self._echo(turn):
             self._stop_said = max(self._stop_said, turn.n)  # now: a sentence spoken over never reaches ``_turn_done``
 
-    def _took_back(self, turn: "_Turn", event: LiveEvent) -> bool:
-        """Whether a sentence takes back, stops or pauses the request sent before it, whose task began as it was said."""
+    def _follow_request(self, turn: "_Turn | None", event: LiveEvent) -> None:
+        """A sentence that takes back, stops or pauses a spoken request counts for its task, also when that task began
+        before the reply to the sentence came."""
         kind = event.name if event.name != INTENT else event.args.get("kind")
-        began = self._hands.running() and self._task_epoch == turn.task_epoch + 1  # nothing ran when it was said
-        return (kind in (STOP, PAUSE, "cancel_queued") and not (turn.playback_only or turn.called)
-                and began and self._began_words == self._started_words.strip())
+        spoken = self._hands.running() and self._began_words == self._started_words.strip()
+        if turn is not None and spoken and kind in (STOP, PAUSE, "cancel_queued"):
+            turn.task_epoch = self._task_epoch
 
     def _take_back(self) -> None:
         """The user takes back what waits to start; with nothing waiting, the request on its way begins held."""
@@ -1149,10 +1150,9 @@ class LiveVoice:
     def _hold_waiting(self, turn: "_Turn") -> None:
         """The ear could not place a sentence said after a request that has not begun, or called it a cancel that was not
         carried out: that request begins held."""
-        waits = self._queued or self._deferred or self._starting()
+        state = self._state(turn)
         doubted = (turn.intent or {}).get("kind") in ("unclear", "cancel_queued")
-        if (doubted and waits and not self._hands.running() and turn.task_epoch == self._task_epoch
-                and not (self._handled(turn) or self._echo(turn))):
+        if doubted and state.waits and not (state.running or state.echo or self._handled(turn)):
             self._unplaced = turn
 
     def _hold_started(self) -> None:
@@ -2054,6 +2054,7 @@ class LiveVoice:
         # may still hold the hands (stop, pause), never steer, resume or start.
         await self._answered_begun()
         turn = self._pending[0] if self.on and self._pending else None
+        self._follow_request(turn, event)
         name = event.name
         why = (DROPPED_NOT_SPOKEN if turn is None else "unknown call" if name not in INTENTS and name != INTENT
                else OTHER_TASK if turn.task_epoch != self._task_epoch
@@ -2065,8 +2066,6 @@ class LiveVoice:
                else SPOKEN_OVER if turn is not self._turn and name not in (STOP, PAUSE, START_TASK, STEER) and not (
                    name == INTENT and event.args.get("kind") in ("ack", "question", "chat", "unclear"))
                else ANSWERS_OFF if name == ANSWER and not self.answers else "")
-        if why == OTHER_TASK and self._took_back(turn, event):
-            turn.task_epoch, why = self._task_epoch, ""
         # Said while the task changed (it ended, or another began): a request is never dropped silently (v8.1 test).
         carried = rest = False
         if why == OTHER_TASK and name in TAKES_TEXT and not turn.playback_only and not turn.called:
