@@ -885,7 +885,7 @@ def test_the_spend_is_kept_across_restarts(tmp_path):
     ledger().add(3.0)
     wall[0] += 600
     mono[0] += 600
-    assert ledger().hour() == 3.0 and ledger().last() == 3.0
+    assert ledger().hour() == 3.0 and ledger().dearest() == 3.0
     wall[0] += 3600
     mono[0] += 3600
     assert ledger().hour() == 0.0
@@ -911,7 +911,7 @@ def test_two_bridges_add_up_in_one_ledger(tmp_path):
     first, second = Ledger(tmp_path / "spend.jsonl"), Ledger(tmp_path / "spend.jsonl")
     first.add(1.0)
     second.add(2.0)
-    assert first.hour() == second.hour() == 3.0 and first.last() == 2.0
+    assert first.hour() == second.hour() == 3.0 and first.dearest() == 2.0
 
 
 def test_with_a_key_but_voice_off_the_bridge_writes_no_run_log(tmp_path, monkeypatch):

@@ -8,6 +8,7 @@ from collections import deque
 from dataclasses import dataclass, field
 
 from .live_port import ANSWER, INTENT, KINDS, PAUSE, RESUME, START_TASK, STEER, STOP, LiveEvent
+from .voice_refusal import closed_because, failed_reply, provider_error, why
 
 MODEL = "qwen3.8-omni-flash-realtime"
 # Before a sentence, when the running task moved on: what this computer knows of its progress. The step titles are the
@@ -282,9 +283,9 @@ class QwenLive(TaskRules):
             async for raw in self.ws:
                 await self.receive(json.loads(raw))
         except Exception as error:
-            reason = type(error).__name__
+            reason = closed_because(error)
         if self.emit:
-            await self.emit(LiveEvent("closed", reason=reason))
+            await self.emit(LiveEvent("closed", reason=reason, text=why(self.name, reason)))
 
     async def _say_heard(self, turn) -> None:
         """A sentence's final transcript; an empty one is the positive word that there was no speech in it (P0,
@@ -297,7 +298,7 @@ class QwenLive(TaskRules):
     async def receive(self, event):
         kind = event["type"]
         if kind == "error":
-            raise ConnectionError("provider error")
+            raise provider_error(self.name, event.get("error"))
         if kind == "conversation.item.input_audio_transcription.delta":
             if self.emit:  # the model is still taking in speech: LiveVoice keeps waiting for the reply
                 await self.emit(LiveEvent("progress", text="hearing"))
@@ -334,12 +335,10 @@ class QwenLive(TaskRules):
             if not self.emit:
                 return
             self.pending.popleft()
-            usage = response.get("usage")
-            if usage and "input_tokens" in usage and "output_tokens" in usage:
-                await self.emit(LiveEvent("usage", usd=price(usage, self.env["DASHSCOPE_REGION"]),
-                                          tokens={k: usage[k] for k in ("input_tokens", "output_tokens")}))
+            refused = failed_reply(self.name, response)
+            await self._bill(response.get("usage"), refused)
             if self.emit:
-                await self.emit(LiveEvent("turn_done"))
+                await self.emit(LiveEvent("turn_done", reason=refused, text=why(self.name, refused)))
             if self.emit and self.pending:
                 following = self.pending[0]
                 if not following.interrupted and following.transcript is not None:
@@ -366,6 +365,13 @@ class QwenLive(TaskRules):
                         turn.waiting_steer = call
                     else:
                         await self.emit(call)
+
+    async def _bill(self, usage, refused):
+        if usage and "input_tokens" in usage and "output_tokens" in usage:
+            await self.emit(LiveEvent("usage", usd=price(usage, self.env["DASHSCOPE_REGION"]),
+                                      tokens={k: usage[k] for k in ("input_tokens", "output_tokens")}))
+        elif refused:
+            await self.emit(LiveEvent("usage"))  # the model made nothing of it
 
     async def _finish_steer(self, turn):
         call, turn.waiting_steer = turn.waiting_steer, None

@@ -381,7 +381,9 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
     connection stays open while Cloud voice is on (Gemini, Qwen, GPT Realtime and OpenRouter, above) and carries nothing between sentences.
   - *Cost cap:* $5.00 in any rolling hour. The bridge checks before sending more and turns off at the limit.
     Billing arrives after each reply, so the final reply can exceed the remaining budget. A reply whose
-    cost the server does not report is counted as $0.05, several times what one costs. What it spent is kept on
+    cost the server does not report is counted as $0.05, several times what one costs. A reply the
+    provider refused for credit or a rate limit counts nothing, and a sound in which Gemini found no speech
+    counts its audio alone. What it spent is kept on
     your computer, amounts and times only, in `live-voice-spend.jsonl` in openSkydive's application data
     (`~/Library/Application Support/dev.thinkflowlab.openskydive/` on macOS), so a restart does not reset it.
   - Run logs record that a sentence was heard and what was done, with text lengths and how loud it was,

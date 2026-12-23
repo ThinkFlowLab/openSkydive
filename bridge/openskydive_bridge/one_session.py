@@ -44,6 +44,7 @@ from .live_brain import ACTIONS, BRAIN_PROMPT, BRAIN_TOOLS, FINISH, LISTEN, NOTE
 from .live_gemini import GeminiLive, Sentence
 from .live_port import INTENT, INTENTS, ONE_HEARING, START_TASK, STEER, LiveEvent, OnEvent
 from .voice_numbers import needs_checking
+from .voice_refusal import why
 
 if TYPE_CHECKING:
     from websockets.asyncio.client import ClientConnection
@@ -225,7 +226,7 @@ class _Link:
             async for raw in self.ws:
                 await self.receive(json.loads(raw))
         except Exception as error:  # noqa: BLE001 - only its kind is told: the message may carry what was said
-            reason = type(error).__name__
+            reason = live_gemini.closed_because(error)
         await self.session.drop(self, reason)
 
     async def receive(self, message: Mapping[str, Any]) -> None:  # Any: parsed JSON
@@ -378,7 +379,7 @@ class SessionVoice(GeminiLive):
             await link.send(live_gemini.context_message(self._summary))
 
     async def lost(self, reason: str) -> None:
-        await self._emit(LiveEvent("closed", reason=reason))
+        await self._emit(LiveEvent("closed", reason=reason, text=why("gemini", reason)))
 
     async def close(self) -> None:
         settled, self._ws = self.quiet(), None

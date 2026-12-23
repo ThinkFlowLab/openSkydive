@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING, Any, Callable, Mapping
 from .live_port import LiveEvent, OnEvent, SetupRefused
 from .live_qwen import (AUDIO_SENT_BYTES_PER_S, NOT_SENT_LOW_BYTES, PROGRESS_NOTE, QUESTION_NOTE, WAITS_FOR_WORDS,
                         WRITE_LIMIT, TaskRules)
+from .voice_refusal import TOO_MANY, why
 
 if TYPE_CHECKING:
     from websockets.asyncio.client import ClientConnection
@@ -43,6 +44,7 @@ log = logging.getLogger(__name__)
 KEY_VARIABLE = "GEMINI_API_KEY"
 MODEL_VARIABLE = "OPENSKYDIVE_LIVE_MODEL"
 DEFAULT_MODEL = "gemini-4-live"
+INTERNAL_ERROR = 1011  # how it closes for a used-up quota too: only its reason says which (user reports, not documented)
 INVALID_SETUP = 1007  # how the server closes on a setup with a value it does not take, such as an unknown language code
 URL = ("wss://generativelanguage.googleapis.com/ws/"
        "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent")
@@ -51,6 +53,7 @@ URL = ("wss://generativelanguage.googleapis.com/ws/"
 PRICED_MODELS = frozenset({DEFAULT_MODEL})
 PRICES_IN = {"TEXT": 0.75, "AUDIO": 3.00, "IMAGE": 1.00, "VIDEO": 1.00}
 PRICES_OUT = {"TEXT": 4.50, "AUDIO": 12.00}
+AUDIO_USD_PER_BYTE = 32 / 32000 * PRICES_IN["AUDIO"] / 1e6  # 32 tokens a second of 16 kHz PCM16
 COMPRESS_AT, COMPRESS_TO = 8000, 5000
 # A call that came before its sentence's transcript waits this long after the reply ended for it (it came 30-250 ms
 # after the sentence's end in 30 of 30 measured sentences, always before the call).
@@ -167,6 +170,14 @@ async def connect(env: Mapping[str, str], url: str, model: str, setup: Callable[
     return ws
 
 
+def closed_because(error: Exception) -> str:
+    """Why the server ended a connection: its kind only, as the reason it gives may name the account."""
+    closed = getattr(error, "rcvd", None)  # websockets' ConnectionClosed: how the server closed it
+    if closed is not None and closed.code == INTERNAL_ERROR and "quota" in closed.reason:
+        return TOO_MANY
+    return type(error).__name__
+
+
 def _decisive(call: LiveEvent) -> bool:
     """An answer to a card, a resume or a stop: it waits for all of the sentence's words, not the first piece of its
     transcript ("可以" then "等一下再说吗？"; re-review S-1, 2026-12-22). They are complete when the reply ends."""
@@ -194,6 +205,7 @@ class Sentence:
     call_ids: set[str] = field(default_factory=set)
     voiced: bool = False  # the server found speech in it (``ACTIVITY_START``)
     words_here: str = ""  # what this computer heard of it, for when no transcript comes (``one_session``)
+    sent_bytes: int = 0  # its audio
     unheard: bool = False  # it never did: nothing of it will come, and it ends with no reply
     aloud: bool = False  # only said, and no task waits for it: the brain's next turn may cut it
     asked_again: bool = False  # the model was asked about it a second time (``one_session``)
@@ -231,6 +243,7 @@ class GeminiLive(TaskRules):
         self._configured = None
         self.speaking = self.has_audio = self.sent_frame = False
         self._told_progress = self._told_question = ""
+        self._sent_bytes = 0  # of the sentence being said
         self._voiced = False  # the server found speech in the sentence being said
         self._cut_read_out = False  # the user spoke before a ``say`` reply began: its end is still to come
         self._checks: set[asyncio.Task] = set()
@@ -262,9 +275,9 @@ class GeminiLive(TaskRules):
         except asyncio.CancelledError:
             raise
         except Exception as error:  # noqa: BLE001
-            reason = type(error).__name__
+            reason = closed_because(error)
         if self._on_event is not None:
-            await self._on_event(LiveEvent("closed", reason=reason))
+            await self._on_event(LiveEvent("closed", reason=reason, text=why("gemini", reason)))
 
     async def _emit(self, event: LiveEvent) -> None:
         if self._on_event is not None:
@@ -406,6 +419,7 @@ class GeminiLive(TaskRules):
         self.pending.popleft()
         if turn.unheard:  # the ear is sure no one spoke in it (a cough, a click): LiveVoice need not hold for it
             await self._emit(LiveEvent("progress", text="no_speech"))
+            await self._emit(LiveEvent("usage", usd=turn.sent_bytes * AUDIO_USD_PER_BYTE))  # no reply: its audio alone
         await self._emit(LiveEvent("turn_done"))
         if self.pending and self.pending[0].unheard:  # next in line, and nothing of it will come: it ends now
             await self._end(self.pending[0])
@@ -455,6 +469,7 @@ class GeminiLive(TaskRules):
         await self._refresh_state()
         await self._refresh_notes()
         self.sent_frame = self.has_audio = self._voiced = False
+        self._sent_bytes = 0
         self.speaking = True
         await self._send({"realtimeInput": {"activityStart": {}}})
 
@@ -463,6 +478,7 @@ class GeminiLive(TaskRules):
             await self._send({"realtimeInput": {"audio": {"data": base64.b64encode(pcm16_16k).decode(),
                                                           "mimeType": "audio/pcm;rate=16000"}}})
             self.has_audio = True
+            self._sent_bytes += len(pcm16_16k)
 
     def accepts_frame(self) -> bool:
         return self.speaking and self.has_audio and not self.sent_frame and self._ws is not None
@@ -479,7 +495,7 @@ class GeminiLive(TaskRules):
         if not self.has_audio:
             raise ValueError("Gemini requires speech")
         self.has_audio = False
-        sentence = Sentence(voiced=self._voiced)
+        sentence = Sentence(voiced=self._voiced, sent_bytes=self._sent_bytes)
         self._owe(sentence)
         await self._send({"realtimeInput": {"activityEnd": {}}})
         if not sentence.voiced:

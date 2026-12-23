@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from .live_port import LiveEvent, SetupRefused
 from .live_voice import UNREPORTED_REPLY_USD
 from .live_qwen import NOT_SENT_LOW_BYTES, PROGRESS_NOTE, QUESTION_NOTE, WAITS_FOR_WORDS, WRITE_LIMIT, TaskRules
+from .voice_refusal import closed_because, failed_reply, provider_error, why
 
 MODEL = "gpt-realtime-2.1"
 TRANSCRIBE_MODEL = "gpt-4o-mini-transcribe"  # the fastest of three measured, and the transcript LiveVoice judges
@@ -244,9 +245,9 @@ class OpenAIRealtime(TaskRules):
         except asyncio.CancelledError:
             raise
         except Exception as error:  # noqa: BLE001
-            reason = type(error).__name__
+            reason = closed_because(error)
         if self.emit:
-            await self.emit(LiveEvent("closed", reason=reason))
+            await self.emit(LiveEvent("closed", reason=reason, text=why(self.name, reason)))
 
     async def _emit(self, event):
         if self.emit is not None:
@@ -261,7 +262,7 @@ class OpenAIRealtime(TaskRules):
         if kind == "error":
             if self._harmless(event):
                 return
-            raise ConnectionError("provider error")
+            raise provider_error(self.name, event.get("error"))
         if kind == "conversation.item.input_audio_transcription.delta":
             await self._emit(LiveEvent("progress", text="hearing"))
             return
@@ -401,8 +402,9 @@ class OpenAIRealtime(TaskRules):
             waiting.cancel()
         await self._release(turn)
         self.pending.popleft()
+        refused = failed_reply(self.name, turn.done or {})
         await self._bill(turn)
-        await self._emit(LiveEvent("turn_done"))
+        await self._emit(LiveEvent("turn_done", reason=refused, text=why(self.name, refused)))
         if self.pending:
             following = self.pending[0]
             if following.transcript is not None:
@@ -419,6 +421,8 @@ class OpenAIRealtime(TaskRules):
         if usage:
             await self._emit(LiveEvent("usage", usd=cost_usd(usage) + turn.usd, tokens={
                 k: usage.get(k) for k in ("input_tokens", "output_tokens")}))
+        elif failed_reply(self.name, turn.done or {}):  # the model made nothing of it
+            await self._emit(LiveEvent("usage", usd=turn.usd))
         elif turn.usd:  # the transcript's cost alone would pass for the reply's in LiveVoice, which counts one with none
             await self._emit(LiveEvent("usage", usd=turn.usd + UNREPORTED_REPLY_USD))
 
