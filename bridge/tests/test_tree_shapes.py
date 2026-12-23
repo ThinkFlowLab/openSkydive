@@ -30,6 +30,7 @@ CELLS = {
     "after the table": (VISUAL + "9 A | 8 B | 7 C\n\t20 group More\n\t\t10 button Open", "button Open"),
     "table row": (TABLE + "9 Bob | 12 May | 10 Paid", "link Paid"),
     "table row, a cell left out": (TABLE + "9 Bob | 10 Paid", "link Paid"),
+    "a line inside a cell": (TABLE + "9 Bob | 11 | 12 C\n\t\t\t\tWithin cell 11:\n\t\t\t\t10 text Delete draft", "text Delete draft"),
     "a text like a heading": ("\tVisual records: button | button [elements 8]:\n\t\t9 text a | 10 text $5", "text $5"),
     "empty first cell, password": ("\t | 10 secure text field Code", "secure text field Code"),
 }
@@ -75,7 +76,7 @@ READ = {
     "empty first cell": ({10, 11}, PAID),
     "padded empty first cell": ({10, 11}, PAID),
     "two empty cells": ({10}, ["Paid", "text Paid"]),
-    "a bar in a text": ({9, 10, 11}, ["Paid", "text Paid", "link Paid"]),
+    "a bar in a text": ({9, 10, 11}, ["Paid"]),
     "a bar in quotes": ({9, 10, 11}, PAID),
     "a bar in quotes, padded": ({9, 10, 11}, PAID),
     "a state of its own": ({9, 10, 11}, ["(selected) Paid", "text (selected) Paid"]),
@@ -83,7 +84,8 @@ READ = {
     "second table": ({6, 7, 8, 9, 10}, ["Paid", "text Paid"]),
     "after the table": ({7, 8, 9, 10, 20}, ["button Open"]),
     "table row": ({8, 9, 10, 12}, PAID),
-    "table row, a cell left out": ({8, 9, 10}, ["Paid", "row Paid", "text Paid", "link Paid"]),
+    "table row, a cell left out": ({8, 9, 10}, ["Paid"]),
+    "a line inside a cell": ({8, 9, 10, 12}, ["text Delete draft"]),
     "a text like a heading": ({9, 10}, ["text $5"]),
     "empty first cell, password": ({10}, ["secure text field Code"]),
 }
@@ -97,7 +99,8 @@ def test_each_shape_of_a_line_is_read_as_listed(name):
     shown = tree_labels(tree).get(10, [])
     assert (tree_elements(tree), shown) == (elements | {0}, labels)
     assert risky_element("\n".join(shown)) is (CONTROL in labels)  # asks for the delete button, and for no other
-    assert not labels or same_element(shown, [alone])  # what the element's own read shows is the same element
+    # What the element's own read shows is the same element, but where only its name is known: the click is refused.
+    assert not labels or same_element(shown, [alone]) is (labels != ["Paid"])
 
 
 @pytest.mark.parametrize(("name", "missing", "last", "asked", "region"), [

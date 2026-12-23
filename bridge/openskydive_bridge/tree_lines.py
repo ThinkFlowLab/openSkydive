@@ -70,14 +70,12 @@ class Columns:
     depth: int  # how much deeper than the heading its rows are, at most
 
     def cells(self, line: str, deeper: int) -> Iterator[tuple[Element, str]]:
-        """Each cell with its column's role; with every role of the heading in a row that has another number of bars, since
-        a cell was left out or a text has a bar of its own."""
+        """Each cell with its column's role; none on a line with another number of columns, such as one inside a cell."""
         bars = [bar.start() for bar in _BAR.finditer(_QUOTED.sub(lambda text: "_" * len(text[0]), line))]
-        for element in elements_on(line) if deeper <= self.depth else []:
-            if element.at is not None:
-                column = bisect(bars, element.at)
-                roles = self.roles[column:column + 1] if len(bars) + 1 == len(self.roles) else dict.fromkeys(self.roles)
-                yield from ((element, role) for role in roles if role)
+        if deeper <= self.depth and len(bars) + 1 == len(self.roles):
+            for element in elements_on(line):
+                if element.at is not None and (role := self.roles[bisect(bars, element.at)]):
+                    yield element, role
 
 
 def columns_of(line: str) -> Columns | None:

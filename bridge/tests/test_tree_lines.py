@@ -172,7 +172,7 @@ TABLE = ("\t8 table\n\t\tRecords: Rows [row] | Price [text (clickable), Width: 5
     (VISUAL + "\t\t\t15 Below\n", 15, ["Below"]),  # not a cell: deeper than the rows
     (VISUAL + "\t16 After\n", 16, ["After"]),
     (TABLE + "\t\t16 After\n", 16, ["After"]),
-    (VISUAL + "\t\t17 A | 18 text B | 19 text C | 20 Beyond\n", 20, ["Beyond", "text Beyond", "button Beyond"]),
+    (VISUAL + "\t\t17 A | 18 text B | 19 text C | 20 Beyond\n", 18, ["text B"]),  # not a row of these columns
     ("\tRecords: Item | Price\n\t\tRow 1: 9 cell Rush | 10 cell Paid\n", 10, ["cell Paid"]),
 ])
 def test_a_cell_written_without_its_role_takes_its_column_s(shown, number, labels):
