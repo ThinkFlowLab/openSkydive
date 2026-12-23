@@ -4,10 +4,10 @@ import asyncio
 import codecs
 import io
 import os
+import queue
 import sys
 import threading
 import time
-from contextlib import suppress
 from typing import Awaitable, Callable, TextIO
 
 
@@ -32,24 +32,22 @@ def stdin_reader(on_end: Callable[[], object] = lambda: None) -> Callable[[], Aw
 
     Commands are UTF-8, as the app writes them, whatever code page or locale this process started with.
     """
-    loop, lines, next_line = asyncio.get_running_loop(), asyncio.Queue(), _line_source()
-
-    def hand(item: str | Exception) -> None:
-        with suppress(RuntimeError):  # the loop is closed: nobody reads any more
-            loop.call_soon_threadsafe(lines.put_nowait, item)
+    lines: queue.SimpleQueue[str | Exception] = queue.SimpleQueue()
+    next_line = _line_source()
 
     def pump() -> None:
         end: str | Exception = ""
         try:
             while line := next_line():
-                hand(line)
+                lines.put(line)
         except Exception as error:  # noqa: BLE001 - raised where the lines are read
             end = error
         on_end()
-        hand(end)
+        lines.put(end)
 
     async def read_line() -> str:
-        item = await lines.get()
+        # Through a thread also when a line waits: a burst of commands must leave the event loop its turns.
+        item = await asyncio.to_thread(lines.get)
         if isinstance(item, Exception):
             raise item
         return item
