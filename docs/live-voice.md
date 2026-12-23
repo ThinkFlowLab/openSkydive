@@ -321,10 +321,12 @@ desktop agent still uses its own model and sharing settings.
   It uses `gpt-realtime-2.1` on OpenAI's Realtime WebSocket with `gpt-4o-mini-transcribe` (GPT-Live-1.2 itself is
   only on the WebRTC session API, refused on the WebSocket: the preview below). Speech goes up at 24 kHz, upsampled
   here from the 16 kHz sentence.
-- A task starts on the first three words of a sentence, while you still speak (v2 only, not with the Qwen brain, and not
-  while something you said before still waits for its answer;
-  `OPENSKYDIVE_EARLY_START=0` turns it off). The agent gets your words as this computer's recognizer hears them. It takes
-  steps that can be corrected. A step that sends, submits, deletes, pays, presses Return or enters digits waits until you
+- A task starts when you have finished the sentence. With **Settings → Privacy and safety → Start while I am still speaking
+  (experimental)** on (off by default), it starts on the first three words, while you still speak (v2 only, not with the
+  Qwen brain, and not while something you said before still waits for its answer). It can then type or click on
+  half-heard words: in a test "type the name Ada, pick Banana" typed "Ada Pi". The switch applies from the next task. A
+  bridge run without the app reads `OPENSKYDIVE_EARLY_START=1` instead. With early start on, the agent gets your words as
+  this computer's recognizer hears them. It takes steps that can be corrected. A step that sends, submits, deletes, pays, presses Return or enters digits waits until you
   have finished. So does any step that would open a question. On macOS the window in front is read when the task starts, and
   its text goes to the model once you have finished ([what is sent](privacy.md#model-providers)). The end of the sentence does not stop the step under way if
   it only goes on from the words the agent already had. It does stop it when the words were heard differently, or when a

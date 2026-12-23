@@ -21,6 +21,7 @@ const DEFAULTS: Settings = {
   voiceSource: "dictation",
   voiceOn: null,
   voicePictures: {},
+  earlyStart: false,
   language: "auto",
   backgroundInput: false,
   privateMode: false,
@@ -1065,6 +1066,20 @@ describe("privacy and safety", () => {
     change(voice, false);
     await flush();
     expect(api.saved.at(-1)).toMatchObject({ voiceApprovals: false });
+  });
+
+  it("starts spoken tasks after the sentence unless early start is turned on, and says what can go wrong", async () => {
+    await open("privacy");
+    const early = byLabel<HTMLInputElement>("Start while I am still speaking (experimental)");
+    expect(early.checked).toBe(false);
+    expect(early.closest("label")?.textContent).toContain("half-heard");
+    change(early, true);
+    await flush();
+    expect(api.saved.at(-1)).toEqual({ ...DEFAULTS, earlyStart: true });
+    await view.show("privacy");
+    change(byLabel("Start while I am still speaking (experimental)"), false);
+    await flush();
+    expect(api.saved.at(-1)).toEqual(DEFAULTS);
   });
 
   it("lets Windows users opt into background input independently of pausing for their own input", async () => {

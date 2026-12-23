@@ -155,6 +155,8 @@ fn invocation_for(settings: &Settings, dir: &std::path::Path, env_fake: bool, wi
     }
     let pause = if settings.pause_on_input { "1" } else { "0" };
     invocation.env.push(("OPENSKYDIVE_PAUSE_ON_INPUT".into(), pause.into()));
+    let early = if settings.early_start { "1" } else { "0" };
+    invocation.env.push(("OPENSKYDIVE_EARLY_START".into(), early.into()));
     invocation
         .env
         .extend(background_input_env(windows, background_input(settings, env_fake)));
@@ -2151,6 +2153,22 @@ mod tests {
         assert_eq!(background(&picked, false, true).as_deref(), Some("1"));
         assert_eq!(background(&picked, true, true).as_deref(), Some("0"));
         assert_eq!(background(&picked, false, false), None);
+    }
+
+    #[test]
+    fn a_spoken_task_starts_early_only_when_settings_turn_it_on() {
+        let early = |settings: &Settings| {
+            invocation_for(settings, std::path::Path::new("/bridge"), false, false)
+                .env
+                .into_iter()
+                .filter(|(name, _)| name == "OPENSKYDIVE_EARLY_START")
+                .map(|(_, value)| value)
+                .collect::<Vec<_>>()
+        };
+        // Always set, so a value the app was started with never overrides the switch.
+        assert_eq!(early(&Settings::default()), ["0"]);
+        let picked: Settings = serde_json::from_str(r#"{"earlyStart":true}"#).unwrap();
+        assert_eq!(early(&picked), ["1"]);
     }
 
     #[test]

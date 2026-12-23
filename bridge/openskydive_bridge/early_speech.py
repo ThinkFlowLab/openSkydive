@@ -47,8 +47,8 @@ _RETURN = re.compile(r"(?:^|[+_\- ])(?:return|enter)$|^AXConfirm$", re.I)
 
 
 def early_start(env: Mapping[str, str]) -> bool:
-    """Whether a spoken task starts on its first words; unless the variable says 0."""
-    return (env.get(EARLY_VARIABLE) or "").strip() != "0" and (env.get(BRAIN_VARIABLE) or "").strip().lower() != ONLY_WHOLE
+    """Whether a spoken task starts on its first words; only when the variable says 1."""
+    return (env.get(EARLY_VARIABLE) or "").strip() == "1" and (env.get(BRAIN_VARIABLE) or "").strip().lower() != ONLY_WHOLE
 
 
 def is_final(title: str, code: str, label: str) -> bool:

@@ -226,7 +226,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     }
   };
 
-  type Switch = "showMascot" | "confirmRisky" | "confirmAll" | "pauseOnInput" | "backgroundInput" | "voiceApprovals" | "keepHistory" | "mcpEnabled" | "micOn" | "showShortcutHints" | "checkUpdates";
+  type Switch = "showMascot" | "confirmRisky" | "confirmAll" | "pauseOnInput" | "backgroundInput" | "voiceApprovals" | "earlyStart" | "keepHistory" | "mcpEnabled" | "micOn" | "showShortcutHints" | "checkUpdates";
   const toggle = (label: string, key: Switch, hint: string, where: HTMLElement) => {
     const input = el("input", { type: "checkbox" });
     input.checked = settings[key];
@@ -439,6 +439,13 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           "voiceApprovals",
           "With cloud voice on, say “yes” or “确认” to approve a step, or “no” or “不要” to decline. “Okay” and “好的” leave the question open. " +
             "Voice can mishear you and cannot identify speakers. Turn off to answer only by clicking. Applies the next time you turn cloud voice on.",
+          into,
+        ),
+        toggle(
+          "Start while I am still speaking (experimental)",
+          "earlyStart",
+          "With cloud voice on, a task starts on your first words, before you finish the sentence. It can type or click on half-heard words, " +
+            "such as part of a name. Your model provider then gets your words as you say them, also words meant for somebody else.",
           into,
         ),
       );

@@ -104,6 +104,8 @@ pub struct Settings {
     /// The picture boxes the person ticked, for each provider.
     #[serde(deserialize_with = "known_or_default")]
     pub voice_pictures: BTreeMap<VoiceSource, VoicePictures>,
+    /// Start a spoken task on the first words of a sentence. Off by default: it can act on half-heard words.
+    pub early_start: bool,
     /// "My language": the language the person speaks and writes in. Automatic (the default) lets each model guess.
     #[serde(deserialize_with = "language_or_auto")]
     pub language: Language,
@@ -187,6 +189,7 @@ impl Default for Settings {
             voice_source: None,
             voice_on: None,
             voice_pictures: BTreeMap::new(),
+            early_start: false,
             language: Language::Auto,
             background_input: false,
             private_mode: false,
@@ -274,6 +277,7 @@ impl Settings {
         self.model != after.model
             || self.custom_address != after.custom_address
             || (self.brain(), self.voice_source) != (after.brain(), after.voice_source)
+            || self.early_start != after.early_start
             || self.confirm_risky != after.confirm_risky
             || self.confirm_all != after.confirm_all
             || self.pause_on_input != after.pause_on_input
@@ -778,6 +782,17 @@ mod tests {
         assert_eq!(serde_json::to_value(&picked).unwrap()["backgroundInput"], true);
         assert_eq!(older.restarts_bridge(&picked), cfg!(windows));
         assert_eq!(picked.restarts_bridge(&older), cfg!(windows));
+    }
+
+    #[test]
+    fn early_start_is_off_in_older_files_and_a_change_restarts_the_bridge() {
+        let older: Settings = serde_json::from_str(r#"{"voiceSource":"gemini"}"#).unwrap();
+        assert_eq!(serde_json::to_value(&older).unwrap()["earlyStart"], false);
+        let picked: Settings = serde_json::from_str(r#"{"voiceSource":"gemini","earlyStart":true}"#).unwrap();
+        assert_eq!(serde_json::to_value(&picked).unwrap()["earlyStart"], true);
+        assert!(older.restarts_bridge(&picked));
+        assert!(picked.restarts_bridge(&older));
+        assert!(!picked.restarts_bridge(&picked));
     }
 
     #[test]
