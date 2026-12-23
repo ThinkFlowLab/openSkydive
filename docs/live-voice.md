@@ -129,6 +129,7 @@ Every change to cloud voice is checked against this rule.
   this machine to have heard the same whole sentence that the ear quotes.
 - **What you say while a task runs:** a change goes to the task; a new request is queued: the panel shows it
   ("Next: …"), and it starts by itself, as a typed task in your words, when the current task ends with its answer.
+  Several queued requests start one after another, in the order you said them.
   The ear's cancel_queued ("那个不要了", "算了", "never mind") and the cancel button beside it drop it; a failure drops it
   too. A pause or a stop keeps it. With nothing queued, cancel_queued pauses the running task and does not end it.
 - **A request can be taken back before it begins.** One that waits for the sentence you are saying does not start when
