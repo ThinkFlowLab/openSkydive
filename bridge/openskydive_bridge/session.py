@@ -16,8 +16,6 @@ from .arbiter import (VOICE, VOICE_HOLDS, VOICE_SOFT, Arbiter, new_instruction, 
 from .app_notes import with_app_notes
 from .authorizer import YOU_MOVED, Authorizer
 from .confirmation import Confirmations
-from .early_speech import STARTED
-from .opening import FEWEST_CALLS, look_code
 from .driver import NO_TASK, Driver, Driving
 from .foreground import Foreground, Shower
 from .gate import Gate
@@ -27,7 +25,7 @@ from .hands import READY_TIMEOUT as HANDS_TIMEOUT
 from .keys import READY_TIMEOUT
 from .protocol import Command, Event, StepAnswer
 from . import live_openai, voice_screen
-from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, WITHDRAWN, LiveVoice, VoiceHands
+from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, LiveVoice, VoiceHands
 from .scope import OneApp, Scope
 from .hands_off import HandsOff
 from .task_outcome import TaskOutcome
@@ -35,7 +33,6 @@ from .textedit_save import TextEditSave
 from .pointer import Box
 from .run import CALL_ENDED, Run
 
-FRONT_WITHIN_S = 0.3  # the most that a task waits for the name of the app in front
 BRAIN_PRIVATE = "Private mode is on, so the realtime model stopped. Run the task again: your own model runs it."
 
 log = logging.getLogger(__name__)
@@ -92,10 +89,6 @@ def _with_notes(command: Command, text: str, scope: Scope) -> str:
     return with_app_notes(scope.notes_for(notes, text, command.fields.get("front_app", "")), text)
 
 
-# How a voice request ends that is over as its task begins (``LiveVoice.held_at_start``).
-ENDS_AT_START: dict[str | None, Callable[[Run], None]] = {"stop": Run.stopped, WITHDRAWN: Run.withdrawn}
-
-
 def _shown_when_refused(mode: str, run: Run) -> Callable[[str, str], None]:
     """How a step the gate refuses still reaches the user: as the plan, as guidance, or not at all."""
     if mode == "dry":
@@ -139,7 +132,6 @@ class Session:
         *,
         scope: Scope,
         foreground: Foreground | None = None,
-        front_title: Callable[[], str | None] | None = None,
         bar_in_front: Callable[[], bool] | None = None,
         show: Shower | None = None,
         hands_timeout: float = HANDS_TIMEOUT,
@@ -170,7 +162,6 @@ class Session:
         self._desktop_bounds = desktop_bounds
         self._driving = driving
         self._foreground = foreground
-        self._front_title = front_title  # the front window's title, where ``foreground`` cannot name its app (Windows)
         self._bar_in_front = bar_in_front  # whether keys would go into the bar, where ``foreground`` is None
         self._show = show  # brings the app a task acts on forward in Act mode; None in the demo
         self._driver: Driver | None = None
@@ -302,82 +293,31 @@ class Session:
     async def _ask(self, command: Command, text: str) -> None:
         """Runs a request; ``text``: its words, with what came before them when the agent has no memory of it."""
         self._asked_for = command.text  # as typed or said: once done, a sentence said while it ran may follow it
-        expect_more = getattr(self._agent, "expect_more", None)
-        early = command.fields.get("early") is True and expect_more is not None
-        if early:
-            await self._halt()  # before the agent is told: ending a run clears what it was listening to
-            text = FEWEST_CALLS + STARTED + text
-        if expect_more is not None:
-            expect_more(command.text if early else None)
-        if early:
-            await self._look_first()
         request = with_preamble(self._mode, _with_notes(command, text, self._scope), command.text,
                                 language=_language_name(command))
         await self._begin(command.task, self._scope.instructions(request), self._agent, pictures=_shows_pictures(command),
                           save=TextEditSave.requested(self._mode, command.text))
 
-    async def _look_first(self) -> None:
-        """Names the app in front to an agent that looks before it asks a model, when the task may see that app."""
-        look_first = getattr(self._agent, "look_first", None)
-        if look_first is None:
-            return
-        if self._foreground is None and self._front_title is not None:
-            try:
-                title = await asyncio.wait_for(asyncio.to_thread(self._front_title), FRONT_WITHIN_S)
-            except TimeoutError:
-                title = None
-            look_first(None, title)
-            return
-        try:
-            app = await asyncio.wait_for(asyncio.to_thread(self._front_app), FRONT_WITHIN_S)
-        except TimeoutError:
-            app = None  # the task goes on without: a stop or a pause waits behind this
-        look_first(app if app is not None and self._scope.refusal(look_code(app)) is None else None)
-
-    def _front_app(self) -> str | None:
-        front = None if self._foreground is None else self._foreground.front()
-        return None if front is None else self._foreground.name(front)
-
-    def _ends_sentence(self, command: Command) -> bool:
-        """Whether this is the whole of the sentence that began the task, from voice; the agent's sentence is then marked
-        so. What the user types meanwhile is a change like any other."""
-        speech = getattr(self._agent, "speech", lambda: None)()
-        said = any(task == command.task and text == command.text.strip() for task, text, _ in self._voice_steers)
-        if speech is None or not said:
-            return False
-        speech.ended = command.text
-        return True
-
     def _steer(self, command: Command) -> bool:
         """A new instruction for the running task (a ``follow_up`` for it), typed or said: whether the agent took it.
         A question open now is withdrawn, answered no; the app hears ``steer`` taken or not_taken."""
         instruction = self._scope.instructions(_with_notes(command, command.text, self._scope))
-        whole = self._ends_sentence(command)
         if self._arbiter.signal(new_instruction(instruction)):
-            goes_on = getattr(self._agent, "goes_on", None)
-            if goes_on is None or self._confirmations.waiting or not goes_on():
-                self._confirmations.withdraw()
-            self._change_checks(command.text, whole)
-            if whole:
-                self._run.asked_for = self._asked_for = command.text
+            self._confirmations.withdraw()
+            self._change_checks(command.text)
             self._run.say("steer", state="taken")
             return True
         self._run.say("steer", state="not_taken")
         return False
 
-    def _change_checks(self, words: str, whole: bool) -> None:
-        """Check the result against the request and every change to it. ``whole``: the words are the request in full."""
+    def _change_checks(self, words: str) -> None:
+        """Check the result against the request and every change to it."""
         authorize = self._authorize
-        if whole:
-            authorize.outcome, authorize.save = self._outcome(words), TextEditSave.requested(self._mode, words)
-        else:
-            authorize.changes.append(words)
-        for change in authorize.changes if whole else [words]:
-            if authorize.outcome is None:  # not on macOS, or not in Act mode: nothing is checked
-                return
-            authorize.outcome = authorize.outcome.after(change)
-            authorize.save = (TextEditSave.requested(self._mode, change) if authorize.save is None else
-                              authorize.save.after(change, saving_forbidden="save" in authorize.outcome.forbidden))
+        if authorize.outcome is None:  # not on macOS, or not in Act mode: nothing is checked
+            return
+        authorize.outcome = authorize.outcome.after(words)
+        authorize.save = (TextEditSave.requested(self._mode, words) if authorize.save is None else
+                          authorize.save.after(words, saving_forbidden="save" in authorize.outcome.forbidden))
 
     async def _follow_up(self, command: Command) -> None:
         # The task is still running. An agent that takes instructions mid-run carries on with this one at
@@ -645,7 +585,7 @@ class Session:
             return f"{n} step{'s' if n != 1 else ''} so far; the last one: {title}"
 
         return VoiceHands(
-            running=self._running, status=status, pause=pause, resume=resume, stop=self._halt, withdraw=self._withdraw, steer=steer,
+            running=self._running, status=status, pause=pause, resume=resume, stop=self._halt, steer=steer,
             last_request=lambda: self._last_request,
             soft_hold=soft_hold,
             release_soft_hold=release_soft_hold,
@@ -666,7 +606,6 @@ class Session:
             answer=answer,
             asking=lambda: self._running() and self._confirmations.waiting,
             soft_held=lambda: self._running() and self._arbiter.holder == VOICE_SOFT,
-            hear=getattr(self._agent, "hear", None),
         )
 
     def _open_question(self) -> tuple[str, str] | None:
@@ -813,8 +752,8 @@ class Session:
         self._authorize = authorize
         authorize.asked_for = asked_for  # the words alone: the request below may gain a preamble and hints
         said_before = self.live.held_at_start(asked_for) if self.live is not None else None  # as said, no preamble
-        if said_before in ENDS_AT_START:  # cancelled by the user, or given up by voice, before it began
-            await self._end_at_start(ENDS_AT_START[said_before])
+        if said_before == "stop":  # the user cancelled it before it began: it ends as it begins
+            await self._end_at_start()
             return
         if self._mode == "act" and asked_for:
             authorize.outcome = self._outcome(asked_for)
@@ -859,12 +798,8 @@ class Session:
         left going would carry on to its next model call and its next input with nobody watching."""
         await self._end_run(Run.stopped)
 
-    async def _withdraw(self) -> None:
-        """``_halt`` for a task that voice began by itself, on words that asked for none."""
-        await self._end_run(Run.withdrawn)
-
-    async def _end_at_start(self, say_ended: Callable[[Run], None]) -> None:
-        await self._end_run(say_ended)
+    async def _end_at_start(self) -> None:
+        await self._halt()
         self.live.forget()
         self.live.task_ended(False)
 

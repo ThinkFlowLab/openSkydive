@@ -1214,20 +1214,6 @@ describe("cloud voice", () => {
     });
   });
 
-  it("marks a task early only when the voice request is a sentence still being said", () => {
-    controller.handle({ type: "open" });
-    transport.deliver({ type: "live_voice", voice_provider: "gemini", on: true, connected: true, spent_usd: 0, reason: "" });
-    transport.deliver({ type: "voice_request", text: "Open Calculator and", heard: "Open Calculator and", submit: true, early: true });
-    expect(transport.sent.at(-1)).toMatchObject({ type: "start", text: "Open Calculator and", early: true });
-    const task = (transport.sent.at(-1) as { task: string }).task;
-    transport.deliver({ type: "done", task, summary: "Opened.", steps: 1 });
-    transport.deliver({ type: "voice_request", text: "Open Mail", heard: "Open Mail", submit: true });
-    expect(transport.sent.at(-1)).not.toHaveProperty("early");
-    transport.deliver({ type: "done", task, summary: "Opened.", steps: 1 });
-    transport.deliver({ type: "voice_request", text: "Archive the old", heard: "Archive the old", submit: true, early: true });
-    expect(transport.sent.at(-1)).toMatchObject({ type: "follow_up", text: "Archive the old", early: true });
-  });
-
   it("lets GPT-Live talk while only the person's typed words can start or change a desktop task", () => {
     controller.handle({ type: "open" });
     transport.deliver({ type: "live_voice", voice_provider: "gpt-live", on: true, connected: true, spent_usd: 0.05, reason: "" });
@@ -1366,30 +1352,6 @@ describe("cloud voice", () => {
     controller.handle({ type: "stop" });
     expect(last().phase).toBe("stopped");
     expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false, why: "overlay_closed" });
-  });
-
-  it("keeps listening in the open panel when a task its own early start began is withdrawn", () => {
-    controller.handle({ type: "open" });
-    on();
-    transport.deliver({ type: "voice_listening" });
-    transport.deliver({ type: "voice_request", text: "All right what", heard: "All right what", submit: true, early: true });
-    const { task } = last();
-    transport.deliver({ type: "stopped", task: task!, withdrawn: true });
-    expect(last()).toMatchObject({ phase: "prompt", view: "panel", focused: false, task: null });
-    expect(last().liveVoice).toMatchObject({ on: true, listening: true });
-    expect(transport.sent.some((c) => c.type === "set_live_voice")).toBe(false);
-    transport.deliver({ type: "voice_request", text: "Open Calculator", heard: "Open Calculator", submit: true });
-    expect(transport.sent.at(-1)).toMatchObject({ type: "start", text: "Open Calculator" });
-    controller.handle({ type: "stop" }); // the person's own stop still turns it off
-    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false, why: "overlay_closed" });
-  });
-
-  it("ignores a withdrawal that comes after the person stopped the task", () => {
-    on();
-    start();
-    controller.handle({ type: "stop" });
-    transport.deliver({ type: "stopped", task: "t1", withdrawn: true });
-    expect(last().phase).toBe("stopped");
   });
 
   it("asks it off again when the bridge says it is on after the overlay closed", () => {

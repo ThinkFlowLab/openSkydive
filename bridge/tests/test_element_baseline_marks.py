@@ -91,17 +91,6 @@ async def test_without_the_patch_nothing_is_marked(kind, monkeypatch):
     assert desk.marks == [("x = 1", None)]
 
 
-async def test_the_opening_s_own_read_held_from_the_model_is_not_marked(monkeypatch, patched):
-    from .test_call_target_check import agent_with_rail
-
-    desk = Marks()
-    agent, _ = agent_with_rail("jiuwen", desk, monkeypatch)
-    agent._opening.look_first("Notes")
-    ((_, _, arguments),) = [call for call in agent._opening.take() if call[1] == "computer_use"]
-    await agent._toolkit.call("computer_use", arguments)
-    assert desk.marks == [(arguments["code"], None)]
-
-
 # ---- the bridge's own reads ----------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -181,7 +170,7 @@ async def test_run_plan_s_judged_look_is_marked_on_the_driver_and_its_other_look
 # ---- reads whose text the model may not get: a live brain's own looks, the outcome's readback ----------------------
 
 def live_brain_agent(monkeypatch, *replies):
-    """The jiuwen agent with a live brain in an early task, the person still speaking (test_opening_live)."""
+    """The jiuwen agent with a live brain in an early task, the person still speaking."""
     import asyncio
 
     from .test_live_brain import gemini
@@ -206,7 +195,7 @@ def test_a_live_brain_s_own_look_kept_back_while_the_person_speaks_is_not_marked
 
     from .test_live_brain import act, png, result
     from .test_live_brain_early import hear, listened
-    from .test_opening_live import LISTED, TREE, started, told
+    from .test_live_brain_controls import LISTED, TREE, started, told
 
     b, desk, run = live_brain_agent(monkeypatch, [act(1, "listen")])
     history = started("IN THE MAIL")
@@ -228,7 +217,7 @@ def test_a_live_brain_s_own_look_is_not_marked_and_the_model_s_own_look_is(monke
 
     from .test_live_brain import act, png, result
     from .test_live_brain_early import hear, listened
-    from .test_opening_live import LISTED, TREE, started
+    from .test_live_brain_controls import LISTED, TREE, started
 
     b, desk, run = live_brain_agent(monkeypatch, [act(1, "look", app=2)], [act(2, "finish", answer="Done")])
     history = started("IN THE MAIL")

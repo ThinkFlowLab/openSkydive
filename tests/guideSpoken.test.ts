@@ -15,7 +15,7 @@ let bar: Controller;
 let shell: [string, unknown][];
 let refusals: (string | null)[];
 
-const says = (more: { submit?: boolean; early?: true } = {}): void =>
+const says = (more: { submit?: boolean } = {}): void =>
   deliver({ type: "voice_request", text: NEXT, heard: NEXT, submit: true, ...more });
 const started = (): unknown[] => sent.flatMap((line) => (line.type === "start" || line.type === "follow_up" ? [[line.type, line.text]] : []));
 const clicksThrough = (): void => {
@@ -147,87 +147,26 @@ it("a request over a guide puts the guide in History once, before the request", 
   expect(recorded()).toEqual([GUIDE_ENTRY, [NEXT, "done", "Opened"]]);
 });
 
-it("a guide that comes back is in History once, when the person is through", () => {
-  explained();
-  says({ early: true });
-  expect(recorded()).toEqual([]);
-  deliver({ type: "stopped", task: "t1", withdrawn: true });
-  expect(recorded()).toEqual([]);
-  clicksThrough();
-  expect(recorded()).toEqual([GUIDE_ENTRY]);
-});
-
-it("a task taken back after a step is in History beside the guide that comes back", () => {
-  explained();
-  says({ early: true });
-  deliver({ type: "step", task: "t1", n: 1, title: "Look at the screen", dry: false });
-  deliver({ type: "stopped", task: "t1", withdrawn: true });
-  expect(recorded()).toEqual([[NEXT, "stopped", ""]]);
-});
-
 it.each<[string, () => void, unknown[]]>([
   ["is done", () => deliver({ type: "done", task: "t1", summary: "Opened", steps: 1 }), [NEXT, "done", "Opened"]],
   ["fails", () => deliver({ type: "failed", task: "t1", reason: "No", detail: "" }), [NEXT, "failed", "No"]],
   ["is stopped", () => bar.handle({ type: "stop" }), [NEXT, "stopped", ""]],
-])("a sentence that was a request puts the guide in History when its task %s", (_, ends, entry) => {
+])("a request over a guide is in History after the guide when its task %s", (_, ends, entry) => {
   explained();
-  says({ early: true });
+  says();
   ends();
-  expect([recorded(), bar.current.guideLeft, bar.current.fresh]).toEqual([[GUIDE_ENTRY, entry], null, true]);
+  expect([recorded(), bar.current.fresh]).toEqual([[GUIDE_ENTRY, entry], true]);
 });
 
-it("a sentence that asked for another guide puts the first in History once the second is explained", () => {
+it("a request for another guide puts the first in History at once, and the second when the person is through", () => {
   explained();
-  says({ early: true });
+  says();
   deliver({ ...MARK, n: 1, title: "Click Notes" });
-  expect(recorded()).toEqual([]);
+  expect(recorded()).toEqual([GUIDE_ENTRY]);
   deliver({ type: "done", task: "t1", summary: "That's Notes", steps: 1 });
   expect([recorded(), bar.current.guide?.title]).toEqual([[GUIDE_ENTRY], "Click Notes"]);
   bar.handle({ type: "guideNext" });
   expect(recorded()).toEqual([GUIDE_ENTRY, [NEXT, "done", "That's Notes"]]);
-});
-
-it("the other windows do not get the guide that is set aside", () => {
-  explained();
-  says({ early: true });
-  expect(bar.current.guideLeft).not.toBeNull();
-  expect(shell.filter(([command]) => command === "forward_state").at(-1)?.[1]).toMatchObject({ state: { guideLeft: null } });
-});
-
-it("the first words of a sentence start the task, and the guide comes back when they were no request", () => {
-  explained();
-  bar.handle({ type: "guideNext" });
-  bar.handle({ type: "open" });
-  const { view, turns, focused } = bar.current;
-  expect(focused).toBe(true);
-  says({ early: true });
-  expect(sent.at(-1)).toMatchObject({ type: "follow_up", text: NEXT, early: true });
-  deliver({ type: "step", task: "t1", n: 1, title: "Look at the screen", dry: false });
-  deliver({ type: "stopped", task: "t1", withdrawn: true });
-  expect(bar.current).toMatchObject({ phase: "guiding", request: "Show me how to export", guide: { title: "Choose PDF" }, message: "That's how you export", view, turns, focused: false, guideLeft: null });
-  expect(bar.current.liveVoice.on).toBe(true);
-  says();
-  expect(started()).toHaveLength(2);
-});
-
-it("the guide does not come back once the person stopped the task, or for a later one", () => {
-  explained();
-  says({ early: true });
-  deliver({ type: "done", task: "t1", summary: "Opened", steps: 1 });
-  says({ early: true });
-  deliver({ type: "stopped", task: "t1", withdrawn: true });
-  expect(bar.current).toMatchObject({ phase: "prompt", guide: null });
-});
-
-it("a task the person stopped does not bring the guide back", () => {
-  explained();
-  says({ early: true });
-  bar.handle({ type: "stop" });
-  deliver({ type: "stopped", task: "t1", withdrawn: true });
-  expect(bar.current).toMatchObject({ phase: "stopped", guide: null });
-  bar.handle({ type: "open" });
-  deliver({ type: "stopped", task: "t1", withdrawn: true });
-  expect(bar.current).toMatchObject({ phase: "prompt", guide: null });
 });
 
 it.each<[string, () => void]>([
@@ -252,57 +191,33 @@ it("while the guide is still being explained, a request does not start", () => {
   expect([started(), bar.current.phase]).toEqual([[], "guiding"]);
 });
 
-const agentsGuide = (): void => {
+const modesRecorded = (): unknown[] => shell.filter(([command]) => command === "record_history").map(([, args]) => (args as { entry: { mode: string } }).entry.mode);
+
+it("another agent's guide is in History as a guide, and what you ask over it in your own mode", () => {
   bar.dispose();
   setUp("act");
   bar.handle({ type: "drive", text: "Show me how to export", mode: "guide" });
   explained();
-  says({ early: true });
-  deliver({ type: "step", task: "t1", n: 1, title: "Look at the screen", dry: false });
-  deliver({ type: "stopped", task: "t1", withdrawn: true });
-};
-const modesRecorded = (): unknown[] => shell.filter(([command]) => command === "record_history").map(([, args]) => (args as { entry: { mode: string } }).entry.mode);
-
-it("another agent's guide that comes back is still a guide: on the bar, in History and when it is tried again", () => {
-  agentsGuide();
-  expect([bar.current.phase, taskMode(bar.current), bar.current.mode]).toEqual(["guiding", "guide", "act"]);
-  clicksThrough();
-  expect(modesRecorded()).toEqual(["act", "guide"]);
-  bar.handle({ type: "retry" });
-  expect(sent.at(-1)).toMatchObject({ type: "start", text: "Show me how to export", mode: "guide" });
-});
-
-it("a guide that comes back takes the settings as they are by now, and the words typed meanwhile", () => {
-  explained();
-  bar.handle({ type: "open" });
-  says({ early: true });
-  bar.handle({ type: "setPreferences", chosen: { defaultView: "panel", sharing: { kind: "all" }, voiceApprovals: false } });
-  bar.handle({ type: "toggleVoiceSound" });
-  bar.handle({ type: "typed", text: "and then" });
-  deliver({ type: "stopped", task: "t1", withdrawn: true });
-  expect(bar.current).toMatchObject({ phase: "guiding", defaultView: "panel", voiceApprovals: false, voiceSound: false, draft: "and then", typed: true, typing: false, view: "panel" });
+  says();
+  deliver({ type: "done", task: "t1", summary: "Opened", steps: 1 });
+  expect(modesRecorded()).toEqual(["guide", "act"]);
 });
 
 it.each<[OverlayMode, Mode, OverlayMode, string | null]>([
   ["act", "dry", "dry", null],
   ["act", "act", "act", null],
   ["dry", "act", "dry", MODE_LOOSER],
-])("another agent's guide, set aside in %s mode of the person: an agent sets %s only once it is over", (mine, asked, then, answer) => {
+])("a request over another agent's guide in %s mode of the person: an agent sets %s only once it is over", (mine, asked, then, answer) => {
   const asks = (): void => bar.handle({ type: "agentSetsMode", mode: asked, request: "m1" });
   bar.dispose();
   setUp(mine);
   bar.handle({ type: "drive", text: "Show me how to export", mode: "guide" });
   explained();
   asks();
-  says({ early: true });
+  says();
   asks();
   expect([taskMode(bar.current), bar.current.mode]).toEqual([mine, mine]);
-  deliver({ type: "stopped", task: "t1", withdrawn: true });
+  deliver({ type: "done", task: "t1", summary: "Opened", steps: 1 });
   asks();
-  expect([taskMode(bar.current), bar.current.mode]).toEqual(["guide", mine]);
-  clicksThrough();
-  asks();
-  expect([bar.current.mode, refusals]).toEqual([then, [MODE_BUSY, MODE_BUSY, MODE_BUSY, answer]]);
-  bar.handle({ type: "retry" });
-  expect(sent.at(-1)).toMatchObject({ type: "start", text: "Show me how to export", mode: "guide" });
+  expect([bar.current.mode, refusals]).toEqual([then, [MODE_BUSY, MODE_BUSY, answer]]);
 });

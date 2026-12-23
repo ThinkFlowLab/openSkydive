@@ -19,8 +19,8 @@ Each reply the server owes belongs to the side that asked for it, kept in order 
 * a brain's reply that talks and does not act is over for the brain at once: the server sends speech only as fast as it
   is spoken. The brain's next turn cuts the rest of it.
 
-With ``OPENSKYDIVE_EARLY_START`` the brain may ask during a sentence that began its task: the activity ends there as the
-brain's, and the voice is told the whole sentence at its end (``SessionVoice._replay``).
+No task begins before its sentence is over any more, so nothing sets ``OneSession.early``; the code for a brain that asks
+during the sentence that began its task (``SessionVoice._replay``) is no longer reached.
 
 Context: compressed past 110,000 tokens back to 60,000. The brain starts again from a record past 100,000: a new start costs
 about a second and the window's controls. A reply bills the whole context: at 24,000 text tokens $0.018, at 100,000 $0.075.
@@ -39,7 +39,6 @@ from typing import TYPE_CHECKING, Any, Callable, Mapping
 
 from . import live_gemini
 from .brain_port import Reply
-from .early_speech import early_start
 from .live_brain import ACTIONS, BRAIN_PROMPT, BRAIN_TOOLS, FINISH, LISTEN, NOTE, PRESS, STEPS
 from .live_gemini import GeminiLive, Sentence
 from .live_port import INTENT, INTENTS, ONE_HEARING, START_TASK, STEER, LiveEvent, OnEvent
@@ -816,7 +815,7 @@ class OneSession:
     def __init__(self, env: Mapping[str, str], url: str = live_gemini.URL):
         self._env, self._url = env, url
         self.model = live_gemini.model_of(env)
-        self.early = early_start(env)
+        self.early = False  # no task starts before its sentence ends, so what this guards is not reached
         self.rules: tuple[str, tuple[dict, ...]] = (BRAIN_PROMPT, BRAIN_TOOLS)
         self.link: _Link | None = None
         self.ear: SessionVoice | None = None

@@ -28,22 +28,6 @@ describe("parseEvent", () => {
     expect(parseEvent(JSON.stringify({ dir: "event", ...status }))).toEqual(status);
   });
 
-  it("keeps the early mark of a voice request only when it is true, and of no other event", () => {
-    const request = { type: "voice_request", text: "open the", heard: "open the", submit: true };
-    const read = (event: object) => parseEvent(JSON.stringify({ dir: "event", ...event }));
-    expect(read({ ...request, early: true })).toEqual({ ...request, early: true });
-    for (const early of [false, "true", 1]) expect(read({ ...request, early })).toEqual(request);
-    expect(read({ type: "resumed", task: "t1", early: true })).toEqual({ type: "resumed", task: "t1" });
-  });
-
-  it("keeps the withdrawn mark of a stopped task only when it is true, and of no other event", () => {
-    const read = (event: object) => parseEvent(JSON.stringify({ dir: "event", ...event }));
-    const stopped = { type: "stopped", task: "t5" };
-    expect(read({ ...stopped, withdrawn: true })).toEqual({ ...stopped, withdrawn: true });
-    for (const withdrawn of [false, "true", 1]) expect(read({ ...stopped, withdrawn })).toEqual(stopped);
-    expect(read({ type: "resumed", task: "t5", withdrawn: true })).toEqual({ type: "resumed", task: "t5" });
-  });
-
   it("returns null for a line that is not JSON", () => {
     expect(parseEvent("Traceback (most recent call last):")).toBeNull();
   });

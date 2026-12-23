@@ -848,7 +848,7 @@ async def test_a_step_asked_about_while_a_new_instruction_came_does_not_run():
     steering.started()
 
     async def answered_yes_after_a_new_instruction(title, code, risky=False):
-        steering.push("make it 9 instead", halts=True)
+        steering.push("make it 9 instead")
         return None
 
     toolkit = Toolkit()
@@ -964,7 +964,7 @@ async def test_a_computer_use_call_after_a_new_instruction_is_not_run_or_asked_a
 
     async def authorize(title, code, risky=False):
         asked.append(title)
-        agent._steering.push("make it 9 instead", halts=True)
+        agent._steering.push("make it 9 instead")
         return None
 
     agent._authorize = authorize
@@ -983,7 +983,7 @@ async def test_a_question_withdrawn_by_a_new_instruction_tells_the_model_of_the_
     from openskydive_bridge.authorizer import NOT_RUN
 
     async def withdrawn(title, code, **options):
-        agent._steering.push("make it 20 instead", halts=True)
+        agent._steering.push("make it 20 instead")
         return NOT_RUN["act"]
 
     agent._authorize = withdrawn
@@ -997,7 +997,7 @@ async def test_another_reason_a_call_did_not_run_stands_after_a_new_instruction(
     outside = "Not run: only TextEdit may be used in this task."
 
     async def out_of_scope(title, code, **options):
-        agent._steering.push("make it 20 instead", halts=True)
+        agent._steering.push("make it 20 instead")
         return outside
 
     agent._authorize = out_of_scope

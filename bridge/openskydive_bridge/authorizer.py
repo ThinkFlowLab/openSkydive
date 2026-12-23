@@ -416,7 +416,6 @@ class Authorizer:
         self._missed = hands_only_taking_over and app_input_takes_over
         self.outcome: TaskOutcome | None = None
         self.save: TextEditSave | None = None
-        self.changes: list[str] = []  # taken from the person while the task runs
         # The user's own words for this task, as typed or said, without what the session puts around them: the
         # agent's first look (first_look.py) names the app from them. Set by the session; "" when there are none.
         self.asked_for = ""
@@ -632,10 +631,6 @@ class Authorizer:
         header, would empty what they know of the app (a Calculator's keys), nor to whether it is an item of a context
         menu (MENU_CLOSES), which a read of the element alone does not show."""
         self._labels.saw(result, element=True)
-
-    def label_of(self, code: str) -> str:
-        """What the app shows on the controls that this code names, from the reads so far."""
-        return self._labels.of(code)
 
     def asks(self, title: str, code: str) -> bool:
         """Whether this step would open a question."""
