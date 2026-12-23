@@ -1,0 +1,62 @@
+"""Speech under 0.6 s over the app's own voice: a hum while "which one?" is asked. Synthetic PCM and a scripted voice, no
+external services."""
+import pytest
+
+from openskydive_bridge.live_port import LiveEvent
+from openskydive_bridge.live_voice import CLARIFY_HELD
+from openskydive_bridge.speech_detect import SpeechDetector
+
+from .test_gpt_live_preview import LOUD, OLD, QUIET
+from .test_live_voice import SLOW, App, Steerable, ear
+from .test_live_voice_clarify import Responds
+from .test_local_words import FakeSpotter
+
+
+async def short_speech(app, spotter, words, blocks=4):
+    """About 0.1 s of speech in which this computer hears ``words``, then the silence that ends the sentence."""
+    spotter.final, spotter.partial = words, ""
+    for block in [LOUD] * blocks + [QUIET] * 25:
+        await app.live.listen(block)
+
+
+async def asking_which():
+    """A task runs, "click that button" was said, and the voice is asking which one."""
+    spotter = FakeSpotter("点那个按钮")
+    app = App(Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW), backend=Responds, spotter=spotter,
+              detector=SpeechDetector())
+    await app.voice_on()
+    await app.start()
+    await app.speak("点那个按钮")
+    await app.backend.says(ear("change", "点那个按钮", needs_which=True), LiveEvent("turn_done"), LiveEvent("audio", data=OLD))
+    return app, spotter
+
+
+@pytest.mark.parametrize("hum", ["嗯", "mm-hmm", "好的"])
+async def test_a_hum_while_which_one_is_asked_leaves_the_task_held(hum):
+    app, spotter = await asking_which()
+    try:
+        cuts = len(app.of("voice_cut"))
+        await short_speech(app, spotter, hum)
+        assert app.session._arbiter.paused
+        await app.backend.says(LiveEvent("audio", data=OLD), LiveEvent("turn_done"))
+        assert app.session._arbiter.paused and len(app.of("voice_cut")) == cuts
+        notes = [e.fields["note"] for e in app.of("voice_intent") if e.fields["intent"] == "pause"]
+        assert notes == [CLARIFY_HELD]
+    finally:
+        await app.session.close()
+
+
+@pytest.mark.parametrize("hum", ["嗯", ""])
+async def test_after_the_hum_a_spoken_continue_goes_on_as_it_does_without_one(hum):
+    app, spotter = await asking_which()
+    try:
+        if hum:
+            await short_speech(app, spotter, hum)
+        await app.backend.says(LiveEvent("turn_done"))
+        app.live._overlap.until = 0.0
+        spotter.final = spotter.partial = "继续"
+        await app.speak("继续")
+        await app.backend.says(ear("resume", "继续"), LiveEvent("turn_done"))
+        assert not app.session._arbiter.paused
+    finally:
+        await app.session.close()
