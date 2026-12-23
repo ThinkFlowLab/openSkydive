@@ -127,29 +127,47 @@ export interface ConfirmRequest {
   seen: AskPart[];
   /** The view the person had before this question opened the panel, to go back to once it is answered. */
   returnTo: View | null;
+  /** The pill has no room for the whole of it. */
+  tall: boolean;
+  /** The person collapsed the panel with it: it stays on the pill until they open the panel. */
+  collapsed: boolean;
+  /** How many spoken yeses came before the whole question was in view: each brings more of it there. */
+  unseenYes: number;
 }
 
-/** What of a picture question must be seen before it may be allowed. */
+/** How the bar's answer to a too early yes begins; no notice of the bridge does. */
+const NOT_ALLOWED = "Not allowed";
+
+/** What a spoken yes gets that came too early: what to do, naming the question's own allow button. */
+export const unseenYes = ({ allow, picture }: ConfirmRequest): string =>
+  picture === "missing"
+    ? `${NOT_ALLOWED}: the question's picture cannot be shown. Say no or press Skip`
+    : `${NOT_ALLOWED} yet: the whole question was not in view. Read it, then say yes again or press ${allow || "Allow"}`;
+
+/** What of a question must be seen in the panel before it may be allowed there. */
 export function partsToSee(confirm: ConfirmRequest): AskPart[] {
+  if (confirm.picture === "none") return ["question"];
   return confirm.screenText.length > 0 ? ["picture", "question", "screenText"] : ["picture", "question"];
 }
 
 /**
- * True when the open question may be allowed now: it needs no picture, or the panel is on screen with its picture
- * drawn and the picture, the question and the window's text have each been within its visible scroll area.
+ * True when the open question may be allowed now. On the pill: one without a picture that the pill shows the whole of.
+ * In the panel: each of its parts, a picture drawn, has been within the panel's scroll area.
  */
 export function canAllow(state: OverlayState): boolean {
   const confirm = state.phase === "confirm" ? state.confirm : null;
   if (confirm === null) return false;
-  if (confirm.picture === "none") return true;
-  return (
-    confirm.picture === "shown" && state.view === "panel" && partsToSee(confirm).every((part) => confirm.seen.includes(part))
-  );
+  if (state.view !== "panel") return !panelOnly(confirm);
+  return drawnInFull(confirm) && partsToSee(confirm).every((part) => confirm.seen.includes(part));
 }
 
-/** True when the open question came with a picture: it is answered in the panel, never in the pill. */
-export const asksWithPicture = (state: OverlayState): boolean =>
-  state.confirm !== null && state.confirm.picture !== "none";
+/** False while a question's picture is still to be drawn, or cannot be. */
+export const drawnInFull = ({ picture }: ConfirmRequest): boolean => picture === "none" || picture === "shown";
+
+/** True when a question is allowed in the panel, never on the pill: it has a picture, or is too long for the pill. */
+const panelOnly = ({ picture, tall }: ConfirmRequest): boolean => picture !== "none" || tall;
+
+export const asksInPanel = ({ confirm }: OverlayState): boolean => confirm !== null && panelOnly(confirm);
 
 /** What opens inside the panel, under the request box. */
 export type Drawer = "voice" | "history";
@@ -285,6 +303,13 @@ type MicAction =
   /** Cloud voice ended by itself: dictation may have the microphone, on the person's own opening or click. */
   | { type: "ui/micBack" };
 
+/** A question may not be allowed where it is, or not yet. */
+type AskAction =
+  /** The pill had no room for the whole question. */
+  | { type: "ui/tallQuestion"; id: string }
+  /** A spoken yes came to a question that may not be allowed yet. */
+  | { type: "ui/unseenYes" };
+
 export type UiAction =
   | { type: "ui/open" }
   | { type: "ui/close" }
@@ -297,6 +322,7 @@ export type UiAction =
   | { type: "ui/dismiss" }
   | MicAction
   | KeptChoice
+  | AskAction
   | { type: "ui/openingVoice"; provider: VoiceProvider | null; note?: string }
   /** The voice that started with the bar was given up: it did not connect. */
   | { type: "ui/voiceNotConnected" }
@@ -640,7 +666,7 @@ function setPreferences(state: OverlayState, { micOn = state.micAtOpen, ...chose
   return { ...(micOn === state.micAtOpen ? state : setMic(state, micOn)), ...chosen, liveVoice };
 }
 
-function reduceKeptChoice(state: OverlayState, action: KeptChoice): OverlayState {
+function reduceKeptChoice(state: OverlayState, action: KeptChoice | AskAction): OverlayState {
   switch (action.type) {
     case "ui/toggleVoiceSound":
       return { ...state, voiceSound: !state.voiceSound };
@@ -650,11 +676,13 @@ function reduceKeptChoice(state: OverlayState, action: KeptChoice): OverlayState
       return { ...state, unsaved: action.reason };
     case "ui/settingsUnread":
       return settingsUnread(state, action.detail);
+    default:
+      return reduceAsk(state, action);
   }
 }
 
 type Work = Extract<UiAction, { type: "ui/submit" | "ui/pickUp" | "ui/steer" }>;
-const isWork = (action: Work | KeptChoice): action is Work => ["ui/submit", "ui/pickUp", "ui/steer"].includes(action.type);
+const isWork = (action: Work | KeptChoice | AskAction): action is Work => ["ui/submit", "ui/pickUp", "ui/steer"].includes(action.type);
 
 /** What gives the bar a task, or the task new words. */
 function reduceWork(state: OverlayState, action: Work): OverlayState {
@@ -666,6 +694,17 @@ function reduceWork(state: OverlayState, action: Work): OverlayState {
     case "ui/steer":
       return steer(state, action.text);
   }
+}
+
+const reduceAsk = (state: OverlayState, action: AskAction): OverlayState =>
+  action.type === "ui/tallQuestion" ? tallQuestion(state, action.id) : tooEarlyYes(state);
+
+/** A spoken yes to a question that may not be allowed yet: the panel opens on it, and the bar says what to do. */
+function tooEarlyYes(state: OverlayState): OverlayState {
+  const { confirm, view, phase } = state;
+  if (confirm === null || phase !== "confirm") return state;
+  const returnTo = view === "panel" ? confirm.returnTo : view;
+  return { ...state, view: "panel", voiceAlert: unseenYes(confirm), confirm: { ...confirm, returnTo, unseenYes: confirm.unseenYes + 1 } };
 }
 
 const isMicAction = (action: UiAction): action is MicAction => action.type === "ui/toggleMic" || action.type === "ui/micBack";
@@ -731,7 +770,7 @@ function reduceUi(state: OverlayState, action: Exclude<UiAction, MicAction>): Ov
 
 /** The person collapsed the panel a question opened: from then on the view is theirs, kept once it is answered. */
 const keepChosenView = (state: OverlayState): OverlayState =>
-  state.confirm?.returnTo == null ? state : { ...state, confirm: { ...state.confirm, returnTo: null } };
+  state.confirm === null ? state : { ...state, confirm: { ...state.confirm, returnTo: null, collapsed: true } };
 
 /** True while the panel is on screen with the open question in it, so its picture can be in the page. */
 const panelShowsQuestion = (state: OverlayState): boolean => state.phase === "confirm" && state.view === "panel";
@@ -744,10 +783,18 @@ function pictureDrawn(state: OverlayState, id: string, picture: "shown" | "missi
   return { ...state, confirm: { ...confirm, picture } };
 }
 
-/** A part counts as seen only for the open question, while the panel shows it with its picture drawn. */
+/** A question too long for the pill opens the panel, as one with a picture does, and goes back to the pill once answered. */
+function tallQuestion(state: OverlayState, id: string): OverlayState {
+  const { confirm, view } = state;
+  if (confirm === null || confirm.id !== id || view === "panel") return state;
+  const known = { ...confirm, tall: true };
+  return confirm.collapsed ? { ...state, confirm: known } : { ...state, view: "panel", confirm: { ...known, returnTo: view } };
+}
+
+/** A part counts as seen only for the open question, while the panel shows it, with its picture drawn if it has one. */
 function partSeen(state: OverlayState, id: string, part: AskPart): OverlayState {
   const { confirm } = state;
-  if (confirm === null || confirm.id !== id || confirm.picture !== "shown" || !panelShowsQuestion(state)) return state;
+  if (confirm === null || confirm.id !== id || !drawnInFull(confirm) || !panelShowsQuestion(state)) return state;
   if (confirm.seen.includes(part)) return state;
   return { ...state, confirm: { ...confirm, seen: [...confirm.seen, part] } };
 }
@@ -780,6 +827,9 @@ function confirmOf(event: Extract<AgentEvent, { type: "confirm" }>, view: View):
     target: isTarget(event.target) ? event.target : null,
     seen: [],
     returnTo: picture !== "none" && view !== "panel" ? view : null,
+    tall: false,
+    collapsed: false,
+    unseenYes: 0,
   };
 }
 
@@ -815,7 +865,7 @@ function reduceTaskEvent(
     case "confirm": {
       const asked = confirmOf(event, state.view);
       // A question that follows one that opened the panel goes back to the same view.
-      const confirm = asked.picture === "none" ? asked : { ...asked, returnTo: asked.returnTo ?? state.confirm?.returnTo ?? null };
+      const confirm = { ...asked, returnTo: asked.returnTo ?? state.confirm?.returnTo ?? null };
       // A question with a picture is answered in the panel, where the picture, its text and the whole question show.
       return { ...state, phase: "confirm", confirm, view: confirm.picture === "none" ? state.view : "panel" };
     }
@@ -873,11 +923,18 @@ function closeDrawer(state: OverlayState): OverlayState {
   return state.drawer === null || (panel && state.phase !== "confirm") ? state : { ...state, drawer: null };
 }
 
+/** "Say yes again" is true only while its question is asked: not once it was answered, withdrawn, replaced or paused on. */
+function dropStaleYes(state: OverlayState): OverlayState {
+  const { confirm, phase, voiceAlert } = state;
+  const asks = phase === "confirm" && confirm !== null && confirm.unseenYes > 0;
+  return asks || !voiceAlert.startsWith(NOT_ALLOWED) ? state : { ...state, voiceAlert: "" };
+}
+
 const letGoOfMic = (state: OverlayState): OverlayState =>
   state.micAtOpen || state.invited || !(state.micOn || state.micTaken) ? state : { ...state, micOn: false, micTaken: false };
 
 /** What must hold after every change of phase or view. */
-const settle = (state: OverlayState): OverlayState => closeDrawer(letGoOfPicture(letGoOfMic(state)));
+const settle = (state: OverlayState): OverlayState => closeDrawer(letGoOfPicture(letGoOfMic(dropStaleYes(state))));
 
 function reduceListening(state: OverlayState): OverlayState {
   if (!state.liveVoice.on || state.sharing.kind !== "all" || state.phase === "idle") return state;

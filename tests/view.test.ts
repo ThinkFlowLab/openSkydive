@@ -301,15 +301,18 @@ describe("the panel", () => {
   });
 
   it("asks a question with the action's name on its button", () => {
-    show(opened([...started, { type: "confirm", task: "t1", id: "c1", question: "Send this reply to Mara?", allow: "Send" }]));
+    const asked = opened([...started, { type: "confirm", task: "t1", id: "c1", question: "Send this reply to Mara?", allow: "Send" }]);
+    show(asked);
     expect(text("[data-part=question]")).toBe("Send this reply to Mara?");
+    expect(button("Send").disabled).toBe(true);
+    show(reduce(asked, { type: "ui/partSeen", id: "c1", part: "question" }));
     button("Send").click();
     expect(intents).toEqual([{ type: "answer", allow: true }]);
   });
 
   it("offers only Dismiss once the task is done", () => {
     show(opened([...started, { type: "done", task: "t1", summary: "Saved it", steps: 1 }]));
-    const result = [...root.querySelectorAll(".result button")].map((b) => b.getAttribute("aria-label") ?? b.textContent);
+    const result = [...root.querySelectorAll("[data-part=ask-foot] button")].map((b) => b.getAttribute("aria-label") ?? b.textContent);
     expect(result).toEqual(["Dismiss"]);
   });
 
@@ -846,7 +849,7 @@ describe("a question's picture", () => {
   const images = (): HTMLImageElement[] => [...root.querySelectorAll("img")];
   /** The question's own buttons, in the panel or the pill. */
   const buttons = (): string[] =>
-    [...root.querySelectorAll("[data-part=ask] .actions button, [data-part=pill] button")].map(
+    [...root.querySelectorAll("[data-part=ask-foot] .actions button, [data-part=pill] button")].map(
       (b) => b.textContent?.trim() || (b.getAttribute("aria-label") ?? ""),
     );
   const missing = (): HTMLElement | null => root.querySelector<HTMLElement>("[data-part=picture-missing]");
@@ -2749,7 +2752,7 @@ describe("a dry run's result", () => {
     { type: "ui/open" },
   ];
   const done: OverlayInput = { type: "done", task: "t1", summary: "Export is top right.", steps: 2 };
-  const labels = (): string[] => [...root.querySelectorAll(".result button")].map((b) => b.textContent || (b.getAttribute("aria-label") ?? ""));
+  const labels = (): string[] => [...root.querySelectorAll("[data-part=ask-foot] button")].map((b) => b.textContent || (b.getAttribute("aria-label") ?? ""));
 
   it("offers to run it for real", () => {
     show(state([...dry, done]));
