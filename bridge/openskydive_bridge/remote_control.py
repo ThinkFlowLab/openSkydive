@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Mapping
 from uuid import uuid4
 
-from .app_link import AppLink, AppUnavailable, is_event, is_reply, is_step_answer
+from .app_link import AppLink, AppUnavailable, is_event, is_mode_reply, is_reply, is_step_answer
 from .local_status import without_paths
 from .protocol import MODES
 from .redact import Redactor, scrub_tree
@@ -49,8 +49,15 @@ class Rejected(RuntimeError):
         super().__init__(f"openSkydive did not take the task: {reason}")
 
 
+class ModeKept(RuntimeError):
+    """The app did not take the mode, for this reason."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(f"openSkydive did not change its mode: {reason}")
+
+
 class NoAnswer(RuntimeError):
-    """The app neither accepted nor rejected the task in time."""
+    """The app did not say in time what became of the request."""
 
     def __init__(self) -> None:
         super().__init__(NO_ANSWER)
@@ -112,6 +119,7 @@ class RemoteControl:
         self._time_is_up = False
         self._link: AppLink | None = None
         self._reply: dict[str, Any] | None = None
+        self._mode_reply: dict[str, Any] | None = None
         self._driven: TaskView | None = None
         self._awaited: dict[str, dict[str, Any] | None] = {}
         self._following: asyncio.Task | None = None
@@ -196,9 +204,18 @@ class RemoteControl:
         return self._status()
 
     async def set_mode(self, mode: str) -> dict[str, Any]:
+        """Ask for this mode for the person's next tasks; the app takes none that clicks over one that does not."""
         _checked_mode(mode)
-        link = await self._called()
-        await link.send({"type": "set_mode", "mode": mode})
+        async with self._starting:
+            link = await self._called()
+            self._mode_reply = None
+            await link.send({"type": "set_mode", "mode": mode})
+            await self._until(lambda: self._mode_reply is not None or link.closed, self._accept_timeout)
+            reply = self._mode_reply
+        if reply is None:
+            raise AppUnavailable() if link.closed else NoAnswer()
+        if reply["type"] == "mode_kept":
+            raise ModeKept(str(reply.get("reason")))
         return {"mode": mode}
 
     async def close(self) -> None:
@@ -313,6 +330,8 @@ class RemoteControl:
         elif is_step_answer(message):
             if message["id"] in self._awaited:
                 self._awaited[message["id"]] = message
+        elif is_mode_reply(message):
+            self._mode_reply = message
         elif is_reply(message) and _usable(message):
             if message["type"] == "accepted":
                 self.state.accepted(message["task"])

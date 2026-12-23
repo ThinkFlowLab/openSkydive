@@ -157,8 +157,12 @@ npx tauri signer generate -w ~/openskydive-keys/update.key
 
 Add what is in `update.key` to the `release` environment as the secret `UPDATE_KEY`
 (`pbcopy < ~/openskydive-keys/update.key` copies it without showing it), and its password as `UPDATE_KEY_PASSWORD`. Two
-maintainers keep both in a password manager. `update.key.pub` is public. If the key is lost, installed apps accept no
-further update, and everyone must install one version by hand.
+maintainers keep both in a password manager. If the key is lost, installed apps accept no further update, and everyone
+must install one version by hand.
+
+`update.key.pub` is public. Put what is in it into `src-tauri/update-key.pub` with a pull request. While that file is
+empty, the app installs no update, and `sign-updates` stops a signed release. An app checks updates with the key it
+was built with, so people install the first version that has the key by hand.
 
 With signing on, a release needs a tag that is `v` and the version in `src-tauri/tauri.conf.json`. Any other tag stops at
 `sign-updates`.

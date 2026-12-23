@@ -5,7 +5,8 @@ import pytest
 from openskydive_bridge.local_status import without_paths
 from openskydive_bridge.app_link import AppLink, AppRefused, AppUnavailable, Endpoint
 from openskydive_bridge.redact import Redactor
-from openskydive_bridge.remote_control import GIVE_UP_AFTER, NO_STEP_ANSWER, BadRequest, Busy, NoAnswer, Rejected, RemoteControl, for_caller
+from openskydive_bridge.remote_control import (GIVE_UP_AFTER, NO_STEP_ANSWER, BadRequest, Busy, ModeKept, NoAnswer, Rejected,
+                                               RemoteControl, for_caller)
 
 from .fake_app import TOKEN, FakeApp, until
 
@@ -290,6 +291,39 @@ async def test_set_mode_tells_the_app():
         assert await remote.set_mode("guide") == {"mode": "guide"}
         await until(lambda: app.received)
         assert app.received == [{"type": "set_mode", "mode": "guide"}]
+        await remote.close()
+
+
+async def test_a_mode_the_app_keeps_fails_with_its_reason_and_the_next_call_works():
+    async with FakeApp() as app:
+        remote = control(app)
+        app.mode_refusal = "it is one that clicks nothing."
+        with pytest.raises(ModeKept) as error:
+            await remote.set_mode("act")
+        assert str(error.value) == "openSkydive did not change its mode: it is one that clicks nothing."
+        app.mode_refusal = None
+        assert await remote.set_mode("dry") == {"mode": "dry"}
+        assert (await remote.run_task("Export this report", mode="act", wait=False))["task"] == "app-1"
+        await remote.close()
+
+
+async def test_a_mode_the_app_never_answers_for_is_not_reported_as_set():
+    async with FakeApp(answers=False) as app:
+        remote = control(app, accept_timeout=0.05)
+        with pytest.raises(NoAnswer):
+            await remote.set_mode("dry")
+        await remote.close()
+
+
+async def test_an_app_that_goes_away_before_it_answers_for_the_mode_is_said_to_be_gone():
+    async with FakeApp(answers=False) as app:
+        remote = control(app)
+        asked = asyncio.create_task(remote.set_mode("dry"))
+        await until(lambda: app.received)
+        await app.drop_clients()
+        with pytest.raises(AppUnavailable):
+            async with asyncio.timeout(1):
+                await asked
         await remote.close()
 
 
@@ -726,6 +760,16 @@ async def test_an_agent_with_no_task_that_is_refused_gives_up_nothing():
         with pytest.raises(Busy):
             await remote.begin("Mail it", "act")
         await asyncio.sleep(2 * SOON)
+        assert not gave_up(app)
+        await remote.close()
+
+
+async def test_asking_for_a_mode_shows_that_the_agent_is_still_there():
+    async with FakeApp() as app:
+        remote = await driving(app, give_up_after=SOON)
+        await cancelled(await looking(app, remote))
+        await remote.set_mode("dry")
+        await asyncio.sleep(3 * SOON)
         assert not gave_up(app)
         await remote.close()
 
