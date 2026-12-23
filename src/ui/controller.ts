@@ -8,6 +8,8 @@ import {
   SETTINGS_UNREAD,
   takesDictation,
   takesSteering,
+  VOICE_GAVE_WAY,
+  VOICE_NOT_CONNECTED,
   type OverlayInput,
   type OverlayState,
   type Phase,
@@ -200,6 +202,11 @@ export class Controller {
 
   /** Words heard so far, shown in the bar before they are run. */
   hear(text: string): void {
+    // Whoever began a sentence finishes it: one that changes listeners loses its start.
+    if (this.state.liveVoice.opening && takesDictation(this.state) && text.trim() !== "") {
+      this.closeVoice("dictating");
+      this.apply({ type: "ui/voiceGivenUp", note: VOICE_GAVE_WAY });
+    }
     this.apply({ type: "heard", task: "", text, final: false });
   }
 
@@ -273,7 +280,7 @@ export class Controller {
   }
 
   private voiceEnded(): void {
-    if (this.barVoice !== null && this.state.micTaken && this.state.phase !== "idle") this.apply({ type: "ui/toggleMic" });
+    if (this.barVoice !== null && this.state.micTaken && this.state.phase !== "idle") this.apply({ type: "ui/micBack" });
     const { reopened } = this;
     this.reopened = false;
     if (reopened) void this.startVoice();
@@ -286,7 +293,7 @@ export class Controller {
 
   private giveUpVoice(): void {
     this.closeVoice("not_connected");
-    this.apply({ type: "ui/voiceNotConnected" });
+    this.apply({ type: "ui/voiceGivenUp", note: VOICE_NOT_CONNECTED });
     this.voiceEnded();
   }
 

@@ -50,6 +50,9 @@ Rules for the turn-based providers:
   the app's own audio; voice only hands it to the overlay
   (``VoiceHands.answer``), which answers it exactly as its button would, with the button's checks (its picture on
   screen, no new instruction on its way). The gate asks as before; only who answers changes.
+* **A sentence runs only if this microphone heard it begin.** Speech before the quiet that ends a sentence was heard
+  once, after voice came on, may have begun while dictation or nobody had the microphone ("do not" lost before "delete
+  it"). It stays on this machine and only a holding word in it does anything. The user is told to say it again.
 * **A spoken task is a typed task.** It goes to the app as a ``voice_request`` and the app submits it
   exactly as if the user had typed it: same mode, same scope, same questions.
 * **Voice resumes only what voice held.** Not the pause button, your hands, a stop or a question.
@@ -168,6 +171,9 @@ LOST_EN = "not passed on: the task ended while you spoke. Say it again"
 LANGUAGE_REFUSED = "Cloud voice could not take My language: it guesses your language until you turn it on again"
 SAY_AGAIN_ZH = "没听清，请再说一遍"  # words with no call and nothing said back, no task running (Windows test, 12-22)
 SAY_AGAIN = "Didn't catch that request: say it again"  # a request or change with no words heard (``voice_alert``)
+# A sentence that may have begun before the microphone was open (``_Turn.cut_in``): it never runs without its start.
+START_MISSED_ZH = "没听到开头，请再说一遍"
+START_MISSED_EN = "The start of that was missed: say it again"
 # A sentence begun this soon after the one whose request started the running task is its rest (a breath split it):
 # that task gets the whole sentence (v8.1 test, turns 2 and 3).
 JOIN_GAP_S = 1.5
@@ -384,6 +390,7 @@ class _Turn:
     slow: bool = False  # the bar was told the line is slow
     overlapped: bool = False  # still check the final words if playback had to stop before recognition
     withheld: bool = False  # the local command model was loading or failed: nothing of this sentence leaves the computer
+    cut_in: bool = False  # it may have begun before this microphone was open, or it is the rest of one that did
     audio_s: float = 0.0  # audio heard on this machine so far: a short command is judged by it, not by the clock
     task_epoch: int = 0  # the task it was said in (``LiveVoice.forget``): its reply never acts on a later one
     asking: bool = False  # the model was asked to say an answer or a question back, in a reply of its own (``respond``)
@@ -404,6 +411,11 @@ class _Turn:
     loss_told: bool = False  # the user was told that this sentence did not get through
     failed: bool = False  # its connection closed with a reason the user was told: no reply is waited for
     hands_paused_at_start: bool = False  # your hands had paused the task before it began: only then may it go on
+
+    @property
+    def kept_here(self) -> bool:
+        """None of it goes to the model: this machine could not hear it, or may have missed its start."""
+        return self.withheld or self.cut_in
 
     @property
     def settled(self) -> bool:
@@ -597,6 +609,8 @@ class LiveVoice:
         self._owed_pause: _Turn | None = None  # a sentence spoken over that delivered nothing (``_handled``)
         self._started_by: tuple[int, float, str, int] | None = None  # (turn, its end, the user's words, task epoch)
         self._last_end: tuple[int, float] | None = None  # the last sentence's (n, end), for the next one to join
+        self._last_cut_in: int | None = None  # the last sentence whose start may be missing: its rest is no request
+        self._quiet_blocks = 0  # heard since the microphone opened (``_hears_starts``)
         self._incomplete: set[int] = set()  # sentences the ear said were cut off mid-request (``complete`` false)
         self._rest_on_start: tuple[str, str, float] | None = None  # (a request on its way, its whole words, when)
         self._rest_task: asyncio.Task | None = None  # that steer, once the task began
@@ -713,7 +727,6 @@ class LiveVoice:
             self._loading = asyncio.get_running_loop().create_task(asyncio.to_thread(self._spotter_factory))
         if self._require_local and self._loading is not None:
             epoch = self._on_epoch
-            self._say_state("Loading local speech recognition…")
             self._loading.add_done_callback(lambda _: self._loaded(epoch))
         else:
             self._say_state()
@@ -783,7 +796,8 @@ class LiveVoice:
                 pcm = await self._frames.get()
                 self._behind = False
                 await self.listen(pcm)
-                self._show_activity()
+                if self._hears_starts() or self._turn is not None:  # "Listening" once a sentence would be heard from its start
+                    self._show_activity()
         except Exception as error:
             log.warning("Voice input stopped: %s", type(error).__name__)
             self._hands.pause()
@@ -995,6 +1009,7 @@ class LiveVoice:
         """Voice off. ``reason`` is shown to the user (empty when they chose it); ``why`` only goes to the run log,
         which always says what turned voice off: the bridge itself, when it gives the user a reason."""
         self.on = False
+        self._quiet_blocks = 0
         self._deferred.clear()  # a request waiting for the next sentence: nobody will say it now
         self._vague = self._unchecked = None  # nor is what is said in a later session the answer to a question of this one
         self._hold_start = None
@@ -1164,6 +1179,8 @@ class LiveVoice:
         self._owed_pause = None
 
     def _say_state(self, reason: str = "") -> None:
+        if self.on and self._require_local and self._loading is not None and self.provider != "gpt-live":
+            return  # not on for the app yet: its dictation keeps the microphone until this one may open
         amount = self._preview_reserve if self.provider == "gpt-live" else self.spent_usd
         self._emit(Event("live_voice", {"voice_provider": self.provider, "on": self.on, "connected": self._backend is not None,
                                         "spent_usd": round(amount, 4), "reason": reason}))
@@ -1175,6 +1192,7 @@ class LiveVoice:
         if not self.on:
             return
         edges = self._detector.feed(pcm16_16k)
+        self._count_quiet(pcm16_16k)
         if not edges and self._detector.speaking:
             await self.audio(pcm16_16k, speech_s=self._detector.speech_s)
             if self._turn is not None and not self._turn.spoken and self._clock() - self._speech_started > MAX_SPEECH_S:
@@ -1183,12 +1201,22 @@ class LiveVoice:
                 return
         for edge in edges:
             if edge.kind == "start":
-                await self.speech_start()
+                await self.speech_start(cut_in=not self._hears_starts())
                 await self.audio(edge.preroll, speech_s=self._detector.speech_s)
             elif edge.kind == "cancel":
                 await self.speech_cancel()
             else:
+                self._quiet_blocks += self._detector.end_blocks  # the quiet that ended it
                 await self.speech_end()
+
+    def _count_quiet(self, pcm: bytes) -> None:
+        if not self._detector.speaking:
+            self._quiet_blocks += len(pcm) // BLOCK_BYTES
+
+    def _hears_starts(self) -> bool:
+        """Whether this microphone has heard as much quiet as ends a sentence, so that what begins now is heard whole.
+        The newest quiet blocks may be the onset of a sentence: only those before them count."""
+        return self._quiet_blocks >= self._detector.end_blocks + self._detector.onset_blocks - 1
 
     async def speech_cancel(self) -> None:
         """The detector takes a start back: it was a click or noise coming on, not speech. A sentence still on this
@@ -1221,7 +1249,7 @@ class LiveVoice:
         if interrupt is not None:
             interrupt()
 
-    async def speech_start(self) -> None:
+    async def speech_start(self, cut_in: bool = False) -> None:
         if not self.on:
             return
         self._last_speech = self._speech_started = self._checked = self._clock()
@@ -1234,6 +1262,7 @@ class LiveVoice:
         last = self._last_end
         if last is not None and last[0] == turn.n - 1 and turn.began - last[1] <= JOIN_GAP_S:
             turn.after = last
+        turn.cut_in = self._lacks_start(turn, cut_in)
         h = self._hands
         turn.hands_paused_at_start = h.running() and h.paused_by_hands()
         turn.paused_at_start = h.running() and (h.paused() or turn.hands_paused_at_start or h.paused_by_other())
@@ -1256,8 +1285,8 @@ class LiveVoice:
             self._cut_reply()
         turn.started = self._speech_started
         self._take_picture(turn)
-        if spotter is None and self._require_local:
-            if self._spotter_factory is None:  # it failed to load: nothing goes to the cloud without it
+        if spotter is None and self._not_without_recognizer(turn):
+            if self._recognizer_failed():  # nothing goes to the cloud without it
                 await self.turn_off(NO_COMMAND_MODEL)
                 return
             # Still loading: this sentence stays here, unheard. It may have been "停": it keeps the task paused.
@@ -1283,6 +1312,15 @@ class LiveVoice:
             return
         if self._backend is not None and not turn.local:
             await self._send(self._backend.speech_start)
+
+    def _lacks_start(self, turn: _Turn, cut_in: bool) -> bool:
+        return cut_in or (turn.after is not None and turn.after[0] == self._last_cut_in)
+
+    def _not_without_recognizer(self, turn: _Turn) -> bool:
+        return self._require_local or turn.cut_in
+
+    def _recognizer_failed(self) -> bool:
+        return self._require_local and self._spotter_factory is None
 
     async def _spot(self, turn: _Turn, pcm: bytes | None) -> str | None:
         """Feeds the spotter (``None``: finish the sentence); its text, or None when it failed (then no spotting)."""
@@ -1384,7 +1422,7 @@ class LiveVoice:
                 (han <= COMMAND_MAX_HAN and words <= COMMAND_MAX_WORDS) or vd.hold(text)
             ):
                 return
-            if self._connecting is not None and not self._connecting.done():
+            if self._waits_here(turn):
                 return  # held locally until connected, bounded by MAX_SPEECH_S
             await self._hand_over(turn)
             return
@@ -1397,6 +1435,9 @@ class LiveVoice:
         if await self._send(self._backend.audio, pcm16_16k):
             await self._offer_picture(turn)
             self._watch_send(turn, self._send_backlog_s())
+
+    def _waits_here(self, turn: _Turn) -> bool:
+        return turn.kept_here or (self._connecting is not None and not self._connecting.done())
 
     def _may_start_early(self) -> bool:
         """Only when nothing the user said before is open: an earlier sentence's request goes first."""
@@ -1416,7 +1457,7 @@ class LiveVoice:
     def _early(self, turn: _Turn, words: str) -> None:
         """Starts the task on a sentence's first words, then hands it each word more. Only a sentence said while
         nothing runs: one said over a task still holds it. The voice model decides at the end whether it was a task."""
-        if turn.faint:
+        if turn.faint or turn.cut_in:
             return  # too quiet to be meant for the computer: it could change nothing at its end either
         if turn.early:
             if turn.task_epoch == self._task_epoch and self._hands.running():
@@ -1491,6 +1532,7 @@ class LiveVoice:
         self._last_end = (turn.n, turn.ended)
         self._mark("live_speech_end", turn=turn.n)
         if turn.withheld:
+            self._tell_start_missed(turn)
             turn.spoken = True
             await self._turn_done()
             return
@@ -1522,10 +1564,11 @@ class LiveVoice:
                     turn.spoken = turn.handled = True
                     await self._turn_done()  # its words stay here: not in the summary a later connection gets
                     return
-        if turn.withheld:  # the recognizer failed as the sentence ended
+        if turn.kept_here:  # the recognizer failed as the sentence ended, or all of it stayed here
             if handed:  # the model heard its start: that sentence is not left open for the next one to join
                 await self._close()
                 self._say_state()
+            self._tell_start_missed(turn)
             turn.spoken = True
             await self._turn_done()
             return
@@ -1534,6 +1577,23 @@ class LiveVoice:
             self._waiting = asyncio.create_task(self._finish_after_open(turn, self._connecting))
             return
         await self._finish_speech(turn)
+
+    def _tell_start_missed(self, turn: _Turn) -> None:
+        """Without its start a sentence may ask for the opposite: nothing runs, a running task stays paused, and the
+        user is told, unless it was a noise with no words."""
+        if not turn.cut_in or not (turn.local_words.strip() or turn.withheld or self._hands.running()):
+            return
+        self._last_cut_in = turn.n
+        self._mark("live_start_missed", turn=turn.n)
+        if self._hands.running():
+            turn.keep_hold = True
+            self._block_continue(turn)
+            self._tell_lost(turn, turn)
+            return
+        note = START_MISSED_ZH if _SYLLABLE.search(turn.local_words) else START_MISSED_EN
+        self._emit(Event("voice_intent", {"intent": START_TASK, "text": "", "heard": turn.local_words, "done": False,
+                                          "note": note}))
+        self._alert(note)
 
     async def _finish_after_open(self, turn: _Turn, opening: asyncio.Task) -> None:
         await asyncio.shield(opening)

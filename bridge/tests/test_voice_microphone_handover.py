@@ -1,0 +1,222 @@
+"""The microphone changes hands: what cloud voice does with a sentence that may have begun before it could hear."""
+
+import asyncio
+import json
+import threading
+
+import pytest
+
+from openskydive_bridge import local_words
+from openskydive_bridge.live_asr_chat import API_BASE_VARIABLE, AsrChatLive
+from openskydive_bridge.live_port import LiveEvent
+from openskydive_bridge.live_voice import START_MISSED_EN, START_MISSED_ZH, UNDELIVERED_EN
+from openskydive_bridge.speech_detect import SpeechDetector
+
+from .test_live_asr_chat import ScriptedAsr, _chat_response, _mock_transport
+from .test_live_voice import SLOW, App, FakeBackend, Steerable, _silero_stand_in, ear
+from .test_local_words import FakeSpotter, to_model
+from .test_voice_activity import LOUD, QUIET, SPEECH_ENDS, activity, hears
+
+TAIL = "delete the second note but open the first one"  # longer than a command: it would go to the model while it is said
+WHOLE = f"do not {TAIL}"
+SENTENCE = [LOUD] * 60 + [QUIET] * SPEECH_ENDS  # 1.2 s: longer than a click or a cough
+
+
+async def opened(words, agent=None, spotter=None, **voice):
+    app = App(agent, spotter=spotter or FakeSpotter(words), detector_factory=SpeechDetector, **voice)
+    await app.voice_on()
+    return app
+
+
+async def answered(app, words):
+    """The ear takes the sentence, if it was given one, for a request."""
+    if app.backends and app.backend.on_event is not None:
+        await app.backend.says(LiveEvent("heard", text=words), ear("request", words), LiveEvent("turn_done"))
+
+
+def requests(app):
+    return [e.fields["text"] for e in app.of("voice_request")]
+
+
+def alerts(app):
+    return [e.fields["text"] for e in app.of("voice_alert")]
+
+
+@pytest.mark.parametrize("quiet", [0, 1, 10, 24])
+async def test_a_sentence_already_under_way_as_the_microphone_opens_never_runs(quiet):
+    app = await opened(TAIL)
+    await hears(app, *[QUIET] * quiet, *SENTENCE)
+    await answered(app, TAIL)
+    assert requests(app) == [] and to_model(app) == []
+    assert alerts(app) == [START_MISSED_EN]
+    assert [e.fields for e in app.of("voice_intent")] == [
+        {"intent": "start_task", "text": "", "heard": TAIL, "done": False, "note": START_MISSED_EN}]
+    await app.session.close()
+
+
+async def test_each_opening_of_the_microphone_starts_anew():
+    app = await opened(TAIL)
+    await hears(app, *[QUIET] * 40)
+    await app.send("set_live_voice", on=False)
+    await app.voice_on()
+    await hears(app, *[QUIET] * 24, *SENTENCE)
+    assert alerts(app) == [START_MISSED_EN]
+    await app.session.close()
+
+
+async def test_it_runs_once_it_is_said_again():
+    app = await opened(TAIL)
+    await hears(app, *SENTENCE)
+    app.live._spotter.final = app.live._spotter.partial = WHOLE
+    app.live._clock = lambda now=app.live._clock: now() + 5  # the person reads the line first
+    await hears(app, *SENTENCE)
+    await answered(app, WHOLE)
+    assert requests(app) == [WHOLE]
+    await app.session.close()
+
+
+async def test_a_sentence_after_a_moment_of_quiet_runs():
+    app = await opened(WHOLE)
+    await hears(app, *[QUIET] * 25, *SENTENCE)
+    await answered(app, WHOLE)
+    assert requests(app) == [WHOLE] and alerts(app) == []
+    await app.session.close()
+
+
+async def test_a_whole_sentence_said_while_the_model_connects_reaches_it_from_its_start():
+    connected = asyncio.Event()
+
+    class Slow(FakeBackend):
+        async def open(self, instructions, tools, on_event):
+            await connected.wait()
+            await super().open(instructions, tools, on_event)
+
+    app = await opened(WHOLE, backend=Slow)
+    await hears(app, *[QUIET] * 25, *[LOUD] * 30)
+    connected.set()
+    await hears(app, *[LOUD] * 30, *[QUIET] * SPEECH_ENDS)
+    said = to_model(app)
+    assert said[0] == ("speech_start",) and sum(piece[1] for piece in said if piece[0] == "audio") >= 60 * len(LOUD)
+    await app.session.close()
+
+
+async def test_the_rest_of_it_after_a_breath_never_runs_either():
+    app = await opened(TAIL)
+    await hears(app, *SENTENCE, *SENTENCE)
+    await answered(app, "but open the first one")
+    assert requests(app) == [] and to_model(app) == []
+    await app.session.close()
+
+
+async def test_the_local_ear_with_a_chat_server_gets_only_the_sentence_heard_from_its_start():
+    asr, asked = ScriptedAsr([WHOLE]), []
+    intent = {"id": "c1", "function": {"name": "intent", "arguments": json.dumps({"kind": "request", "evidence": WHOLE})}}
+    transport = _mock_transport([_chat_response(calls=[intent])], asked)
+    app = await opened(TAIL, backend=lambda: AsrChatLive({API_BASE_VARIABLE: "http://127.0.0.1:8000/v1"},
+                                                         asr_factory=lambda: asr, transport=transport))
+    await hears(app, *SENTENCE)
+    assert (asr.chunks, asked, requests(app), alerts(app)) == ([], [], [], [START_MISSED_EN])
+    app.live._spotter.final = app.live._spotter.partial = WHOLE
+    app.live._clock = lambda now=app.live._clock: now() + 5
+    await hears(app, *SENTENCE)
+    async with asyncio.timeout(2):
+        while not requests(app):
+            await asyncio.sleep(0.01)
+    assert requests(app) == [WHOLE] and len(asked) == 1 and len(asr.chunks[0]) >= 60 * len(LOUD)
+    await app.session.close()
+
+
+async def test_its_first_words_start_no_task_early():
+    app = await opened("delete the second note and the third", early_start=True)
+    app.live._hands.hear = lambda words: None
+    await hears(app, *[LOUD] * 60)
+    assert requests(app) == []
+    await app.session.close()
+
+
+async def test_it_is_told_in_the_language_it_was_said_in():
+    app = await opened("删除第二条备忘录")
+    await hears(app, *SENTENCE)
+    assert alerts(app) == [START_MISSED_ZH]
+    await app.session.close()
+
+
+async def test_a_noise_as_the_microphone_opens_says_nothing():
+    app = await opened("")
+    await hears(app, *[LOUD] * 5, *[QUIET] * 60)
+    assert alerts(app) == [] and app.of("voice_intent") == []
+    await app.session.close()
+
+
+async def test_a_whole_sentence_right_after_that_noise_runs():
+    app = await opened("")
+    await hears(app, *[LOUD] * 5, *[QUIET] * 30)
+    app.live._spotter.final = app.live._spotter.partial = WHOLE
+    await hears(app, *SENTENCE)
+    await answered(app, WHOLE)
+    assert requests(app) == [WHOLE] and alerts(app) == []
+    await app.session.close()
+
+
+@pytest.mark.parametrize("fails_at", ["accept", "finish"])
+async def test_it_is_told_too_when_the_recognizer_fails_on_it(fails_at, monkeypatch):
+    def broken(*_):
+        raise RuntimeError("broken")
+
+    spotter = FakeSpotter(TAIL)
+    monkeypatch.setattr(spotter, fails_at, broken)
+    app = await opened("", spotter=spotter)
+    await hears(app, *SENTENCE)
+    assert alerts(app) == [START_MISSED_EN] and to_model(app) == []
+    await app.session.close()
+
+
+async def test_without_the_recognizer_it_stays_here_too_and_is_told():
+    app = App(detector_factory=SpeechDetector)
+    await app.voice_on()
+    await hears(app, *SENTENCE)
+    assert to_model(app) == [] and alerts(app) == [START_MISSED_EN]
+    await app.session.close()
+
+
+async def test_said_over_a_running_task_it_keeps_the_task_paused():
+    app = await opened("delete the second row", Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW))
+    await app.start()
+    await hears(app, *SENTENCE)
+    assert app.session._arbiter.paused and app.session._agent.steered == [] and to_model(app) == []
+    assert alerts(app) == [UNDELIVERED_EN]
+    await app.session.close()
+
+
+async def test_a_stop_in_it_still_pauses_at_once():
+    app = await opened("stop", Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW))
+    await app.start()
+    await hears(app, *[LOUD] * 5)
+    assert app.session._arbiter.holder == "voice"
+    await app.session.close()
+
+
+async def test_the_bar_hears_listening_only_once_a_sentence_would_be_taken_whole():
+    app = await opened("")
+    await hears(app, *[QUIET] * 25)
+    assert activity(app) == []
+    await hears(app, QUIET)
+    assert activity(app) == [("listening", "")]
+    await app.session.close()
+
+
+async def test_voice_is_not_on_until_its_microphone_may_open(monkeypatch):
+    """The bar's dictation keeps the microphone while the local models load."""
+    monkeypatch.setattr(local_words, "available", lambda: True)
+    ready = threading.Event()
+    app = App(require_local=True, detector=_silero_stand_in(), spotter_factory=lambda: FakeSpotter() if ready.wait(2) else None)
+    app.live.keep_open = frozenset({"gemini"})
+    await app.send("set_live_voice", on=True)
+    await asyncio.sleep(0.05)  # its connection opens meanwhile
+    assert app.backends and [e.fields["on"] for e in app.of("live_voice")] == []
+    ready.set()
+    await app.live._loading
+    await asyncio.sleep(0)
+    said = [e.type for e in app.events if e.type in ("live_voice", "voice_ready")]
+    assert said == ["live_voice", "voice_ready"] and app.of("live_voice")[0].fields["on"] is True
+    await app.session.close()

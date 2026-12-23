@@ -91,13 +91,19 @@ export function tooShortToRun(text: string): boolean {
 export const heldNote = (text: string): string =>
   `Heard \u201c${text}\u201d. That is short for a task: press Run to run it, or say or type more.`;
 
+/** For words that may lack their first ones: Cloud voice may have had the microphone when the person began to speak. */
+export const cutNote = (text: string): string =>
+  `Heard \u201c${text}\u201d. Cloud voice ended just before, so its start may be missing. Say it again, or press Run if it is all there.`;
+
 /**
  * Listens exactly while the bar takes dictation (`takesDictation`); a finished sentence runs, unless it is too short
- * to be a task: then it stays in the entry, with a note, for the person to run or change.
+ * to be a task or its start may be missing (`midSentence`): then it stays in the entry, with a note, for the person to
+ * run or change.
  */
 export class VoiceLink {
   private session: symbol | null = null;
-  private heldText: string | null = null;
+  private note: string | null = null;
+  private midSentence = false;
 
   constructor(
     private readonly source: SpeechSource,
@@ -110,7 +116,7 @@ export class VoiceLink {
 
   /** The note for a spoken task kept in the entry, or null. */
   get held(): string | null {
-    return this.heldText === null ? null : heldNote(this.heldText);
+    return this.note;
   }
 
   /** Listening starts over, if it is wanted: in the language as it is now, and after a stop for the old one. */
@@ -126,7 +132,8 @@ export class VoiceLink {
     // A final result can arrive after stop(), even after cancelling the preview restarted dictation.
     const session = wanted ? Symbol() : null;
     this.session = session;
-    this.heldText = null;
+    this.note = null;
+    this.midSentence = state.midSentence;
     if (session !== null) {
       this.source.start(
         (text, final) => { if (this.session === session) this.onText(text, final); },
@@ -138,12 +145,14 @@ export class VoiceLink {
   }
 
   private onText(text: string, final: boolean): void {
-    this.heldText = null;
+    this.note = null;
     if (!final) return this.sink.heard(text);
     const said = text.trim();
     if (said === "") return;
-    if (!tooShortToRun(said)) return this.sink.submit(said);
-    this.heldText = said;
+    const cut = this.midSentence;
+    this.midSentence = false;
+    if (!cut && !tooShortToRun(said)) return this.sink.submit(said);
+    this.note = cut ? cutNote(said) : heldNote(said);
     this.sink.heard(said);
     this.sink.held?.(said);
   }

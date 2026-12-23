@@ -205,6 +205,8 @@ export interface OverlayState {
   micTaken: boolean;
   /** The person opened the bar, or clicked its mic, since it last began to take requests: dictation may listen. */
   invited: boolean;
+  /** Dictation got the microphone back when Cloud voice ended, maybe in mid-sentence: the first one it hears waits in the box. */
+  midSentence: boolean;
   /** The person typed the draft or was given it back: it outlives a closed bar, and dictation must not replace it. */
   typed: boolean;
   /** The last words dictation put in the draft: they go when the bar closes, also with the microphone off by then. */
@@ -275,6 +277,11 @@ type KeptChoice =
   | { type: "ui/unsaved"; reason: string }
   | { type: "ui/settingsUnread"; detail: string };
 
+type MicAction =
+  | { type: "ui/toggleMic" }
+  /** Cloud voice ended by itself: dictation may have the microphone, on the person's own opening or click. */
+  | { type: "ui/micBack" };
+
 export type UiAction =
   | { type: "ui/open" }
   | { type: "ui/close" }
@@ -283,11 +290,11 @@ export type UiAction =
   | { type: "ui/steer"; text: string }
   | { type: "ui/stop" }
   | { type: "ui/dismiss" }
-  | { type: "ui/toggleMic" }
+  | MicAction
   | KeptChoice
   | { type: "ui/openingVoice"; provider: VoiceProvider | null }
-  /** The voice that started with the bar was given up: it did not connect. */
-  | { type: "ui/voiceNotConnected" }
+  /** The voice that was starting was given up, and why. */
+  | { type: "ui/voiceGivenUp"; note: GivenUp }
   /** Text put in the input box for the person to run: a spoken task that cloud voice did not run by itself. */
   | { type: "ui/draft"; text: string }
   /** The person changed the words in the box to these. */
@@ -362,6 +369,7 @@ export function initialState(preferences: Preferences = {}): OverlayState {
     focused: false,
     micTaken: false,
     invited: false,
+    midSentence: false,
     typed: false,
     heard: "",
     drawer: null,
@@ -571,11 +579,11 @@ function reuse(state: OverlayState, text: string): OverlayState {
 function open(state: OverlayState): OverlayState {
   // While the bar lets clicks through, nothing the person could not click may open over the area.
   if (state.hands !== null) return state;
-  const opened = { view: "panel", focused: true, invited: true } as const;
+  const opened = { view: "panel", focused: true, invited: true, midSentence: false } as const;
   const mic = { micOn: state.micOn || state.micTaken, micTaken: false };
   if (state.phase === "idle") {
     const { liveVoice } = state;
-    const note = liveVoice.note === VOICE_NOT_CONNECTED ? "" : liveVoice.note;
+    const note = GIVEN_UP.includes(liveVoice.note) ? "" : liveVoice.note;
     return { ...state, ...opened, ...mic, phase: "prompt", liveVoice: { ...liveVoice, note } };
   }
   // A stopped task is over, but what the person said stays: the next request follows it up. Closing the prompt forgets it.
@@ -619,7 +627,18 @@ function reduceKeptChoice(state: OverlayState, action: KeptChoice): OverlayState
   }
 }
 
-function reduceUi(state: OverlayState, action: UiAction): OverlayState {
+const isMicAction = (action: UiAction): action is MicAction => action.type === "ui/toggleMic" || action.type === "ui/micBack";
+
+function reduceMic(state: OverlayState, action: MicAction): OverlayState {
+  if (action.type === "ui/micBack") return { ...state, micOn: true, micTaken: false, midSentence: true };
+  // Turned on where a request is taken, the click is also the wish to talk.
+  return { ...state, micOn: !state.micOn, micTaken: false, midSentence: false, invited: takesRequest(state.phase) && state.view === "panel" };
+}
+
+const reduceAction = (state: OverlayState, action: UiAction): OverlayState =>
+  isMicAction(action) ? reduceMic(state, action) : reduceUi(state, action);
+
+function reduceUi(state: OverlayState, action: Exclude<UiAction, MicAction>): OverlayState {
   switch (action.type) {
     case "ui/open":
       return open(state);
@@ -645,13 +664,10 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
       return toIdle(state);
     case "ui/settle":
       return settled(state);
-    case "ui/toggleMic":
-      // Turned on where a request is taken, the click is also the wish to talk.
-      return { ...state, micOn: !state.micOn, micTaken: false, invited: takesRequest(state.phase) && state.view === "panel" };
     case "ui/openingVoice":
       return openingVoice(state, action.provider);
-    case "ui/voiceNotConnected":
-      return { ...state, liveVoice: { ...LIVE_VOICE_OFF, note: VOICE_NOT_CONNECTED } };
+    case "ui/voiceGivenUp":
+      return { ...state, liveVoice: { ...LIVE_VOICE_OFF, note: action.note } };
     case "ui/setMode":
       return isRunning(state.phase) ? state : { ...state, mode: action.mode };
     case "ui/toggleDrawer":
@@ -837,7 +853,7 @@ function reduceActivity(state: OverlayState, { state: now, text, resumes }: Extr
 
 /** The whole behaviour of the overlay: what it shows after each thing that happens. */
 export function reduce(state: OverlayState, input: OverlayInput): OverlayState {
-  if (isUiAction(input)) return settle(reduceUi(state, input));
+  if (isUiAction(input)) return settle(reduceAction(state, input));
   if (input.type === "live_voice") return reduceLiveVoice(state, input);
   if (input.type === "voice_queue") {
     const voiceNext = input.count > 0 && input.text !== "" ? { text: input.text, count: input.count } : null;
@@ -872,11 +888,16 @@ function closeStaleConfirm(before: ConfirmRequest | null, state: OverlayState): 
 // What the app says when the agent goes away with voice on: VOICE_LOST in src-tauri/src/agent.rs, word for word.
 const VOICE_LOST = "Voice stopped with the agent. Turn Cloud voice on again.";
 /** What the bar says when the voice that started with it did not connect. */
-const VOICE_NOT_CONNECTED = "Cloud voice could not connect, so it is off.";
+export const VOICE_NOT_CONNECTED = "Cloud voice could not connect, so it is off.";
+/** What it says when the person spoke to dictation before Cloud voice was on. */
+export const VOICE_GAVE_WAY = "Cloud voice is off: dictation heard you first. Turn it on again for the next request.";
+/** Why this opening has no voice; the next one tries again. */
+const GIVEN_UP: readonly string[] = [VOICE_NOT_CONNECTED, VOICE_GAVE_WAY];
+type GivenUp = typeof VOICE_NOT_CONNECTED | typeof VOICE_GAVE_WAY;
 
 /** The bridge started after voice was lost says "off" without a reason: the loss stays readable. */
 function voiceNote(before: LiveVoice, event: Extract<AgentEvent, { type: "live_voice" }>): string {
-  return !event.on && !event.reason && [VOICE_LOST, VOICE_NOT_CONNECTED].includes(before.note) ? before.note : event.reason;
+  return !event.on && !event.reason && [VOICE_LOST, ...GIVEN_UP].includes(before.note) ? before.note : event.reason;
 }
 
 /** What voice was doing stays while it is on; the next session starts without it. */
