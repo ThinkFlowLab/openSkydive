@@ -27,8 +27,10 @@ most MAX_ELEMENTS ordinary numbers, each label cut to MAX_LABEL characters: it r
 must stay free to pause or stop. Nothing here makes a step run that would otherwise be asked about.
 """
 
+import ast
 import re
 from collections import OrderedDict
+from collections.abc import Iterator
 from typing import Any
 
 from .gate import risky_element
@@ -180,14 +182,41 @@ class ElementLabels:
 
     def of(self, code: str) -> str:
         """Every label the elements this code names had in the trees seen so far, one line each."""
-        numbers = [int(n) for n in dict.fromkeys(_ELEMENT.findall(code))]
-        lines = [w for n in numbers for w in self._risky.get(n, []) + self._words.get(n, [])]
+        lines = [w for n in _numbers_named(code) for w in self._risky.get(n, []) + self._words.get(n, [])]
         return "\n".join(lines)
-
 
     def in_menu(self, code: str) -> bool:
         """Whether this code names an element last seen as an item of a menu or popup that belongs to a window."""
-        return any(int(n) in self._menu for n in _ELEMENT.findall(code))
+        return any(n in self._menu for n in _numbers_named(code))
+
+
+def _numbers_named(code: str) -> list[int]:
+    """The element numbers the code may act on: each written in a call of ``element``, whatever options go with it, and
+    every number in the code when one of those calls is given something else (``app.element(n)``)."""
+    as_text = [int(n) for n in _ELEMENT.findall(code)]  # also in code that does not parse
+    try:
+        nodes = list(ast.walk(ast.parse(code)))
+    except (SyntaxError, ValueError):
+        return list(dict.fromkeys(as_text))
+    targets = {id(node.func): _target(node) for node in nodes if isinstance(node, ast.Call)}
+    named = [targets.get(id(node)) for node in nodes if isinstance(node, ast.Attribute) and node.attr == "element"]
+    if any(target is None or not isinstance(target, ast.Constant) for target in named):
+        named = nodes
+    return list(dict.fromkeys([*as_text, *(n for node in named for n in _written(node))]))
+
+
+def _target(call: ast.Call) -> ast.expr | None:
+    """What a call of ``element`` is given as its element: the first argument, or ``target=``."""
+    given = [*call.args, *(option.value for option in call.keywords if option.arg == "target")]
+    return given[0] if given else None
+
+
+def _written(node: ast.AST) -> Iterator[int]:
+    match node:
+        case ast.Constant(value=int(number)):
+            yield number
+        case ast.Call(func=ast.Name(id="range"), args=[ast.Constant(value=int(first)), ast.Constant(value=int(end)), *_]):
+            yield from range(first, min(end, first + MAX_ELEMENTS))
 
 
 def _menu_items(tree: str) -> dict[int, bool]:
