@@ -403,6 +403,8 @@ desktop agent still uses its own model and sharing settings.
   model is refused, since its spend could not be held to the cap.
 - `OPENSKYDIVE_GEMINI_URL` names another server that speaks the Gemini Live protocol, such as a gateway of yours:
   `wss://`, or `ws://` on this computer. It is given the key. Unset, Google's own server is used.
+  The app does not look this variable up in your login shell, as it does the key: it counts only when the app itself (or a
+  bridge you run on its own) is started with it. **Test connection** uses it too, but does not say which server answered.
 - `OPENSKYDIVE_LIVE_REOPEN_AT` (20000 to 100000, default 100000) is the context in tokens past which a streaming task goes
   on in a new conversation, from a record of its steps, with earlier results only in short. Each reply is billed for the whole
   conversation, but each new one adds a note and the record: a value too low for the windows of a task costs more, not less.
