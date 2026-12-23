@@ -489,7 +489,8 @@ desktop agent still uses its own model and sharing settings.
   Cloud voice is on calls it back, and dictation finishes the sentence. The task that this sentence starts then gets
   Cloud voice, if it was on its way, to change or stop it aloud. Quiet is judged by loudness against the room: a fan
   counts as quiet, talk and music do not. After 10 seconds without such quiet, or where dictation cannot tell what it hears,
-  Cloud voice comes on anyway and first waits for the 1.8 seconds itself.
+  Cloud voice comes on anyway and first waits for the 1.8 seconds itself. It never takes the microphone while dictation has
+  words of a sentence that goes on, however long that is.
   A sentence that Cloud voice hears before that quiet, or before half a second of it otherwise, may lack its start. It
   stays on this computer, and so does what follows within 1.5 seconds. The bar says "没听到开头，请再说一遍" (*The start of
   that was missed: say it again*). The same words said again run at once. A holding word still pauses. The bar says
