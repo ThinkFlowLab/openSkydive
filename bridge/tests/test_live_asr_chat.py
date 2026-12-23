@@ -779,8 +779,13 @@ async def test_a_server_that_only_keeps_the_line_busy_is_given_up_in_time():
 
 async def test_after_a_named_failure_the_sentence_ends_at_once_and_the_task_stays_held():
     events, hands = [], []
+
+    async def refuse(_request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(0.2)  # the wait for the reply has begun
+        return httpx.Response(401)
+
     backend = AsrChatLive({API_BASE_VARIABLE: "http://127.0.0.1:8000/v1"}, asr_factory=lambda: ScriptedAsr(["use the red one"]),
-                          transport=ClosingTransport(httpx.Response(401)))
+                          transport=httpx.MockTransport(refuse))
     live = _voice(backend, events, running=lambda: True, soft_hold=lambda: True,
                   pause=lambda: hands.append("paused") or True, paused=lambda: "paused" in hands,
                   release_soft_hold=lambda: hands.append("speaking hold over") or True)
