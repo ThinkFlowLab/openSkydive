@@ -11,6 +11,7 @@ import ast
 import builtins
 import symtable
 from collections.abc import Iterator
+from typing import NamedTuple
 
 from .gate import input_taken
 
@@ -21,10 +22,18 @@ _COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 _DEFERRED = (*_DEFINITIONS, ast.Lambda, ast.GeneratorExp)
 
 
+class StoredStep(NamedTuple):
+    """A step that left input for later: what the app showed on the controls it names, and the check that let it pass."""
+    code: str
+    labels: str
+    check: object
+
+
 class KeptNames:
     """One worker's names. ``clear`` when, and only when, the driver confirms that it reset that worker."""
 
     def __init__(self) -> None:
+        self._allowed: StoredStep | None = None  # the step allowed last: a reset under way does not undo that
         self.clear()
 
     def clear(self) -> None:
@@ -34,6 +43,7 @@ class KeptNames:
         self._imported: set[str] = set()
         self._attributes_set = False  # an object was given an attribute: any of them may hold a method now
         self._may_send: set[str] = set()
+        self.stored: list[StoredStep] = []
 
     def used_by(self, code: str) -> bool:
         """Whether the code uses one of these names, other than one it first gives a value of its own."""
@@ -43,6 +53,11 @@ class KeptNames:
         if tree is None:
             return True
         return any(name in self._may_send for name in _used(tree.body))
+
+    def allow(self, step: StoredStep) -> None:
+        """Note a step that was just allowed, with what it was allowed with."""
+        self._allowed = step
+        self.note(step.code)
 
     def note(self, code: str) -> None:
         """What this call leaves in the worker. Called for every call that may run, before it does."""
@@ -58,6 +73,13 @@ class KeptNames:
         if sends_later:
             exempt = set() if self._attributes_set else (self._plain | self._imported) - self._other
             self._may_send |= {name for name in self._names - exempt if name in self._other or not hasattr(builtins, name)}
+        if _leaves_input(tree):
+            self._store(code)
+
+    def _store(self, code: str) -> None:
+        step = self._allowed if self._allowed and self._allowed.code == code else StoredStep(code, "", None)
+        if step not in self.stored:
+            self.stored.append(step)
 
     def _bind(self, tree: ast.Module) -> None:
         for name, value in _bindings(tree):

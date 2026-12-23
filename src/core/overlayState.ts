@@ -226,6 +226,8 @@ export interface OverlayState {
   micTaken: boolean;
   /** The person opened the bar, or clicked its mic, since it last began to take requests: dictation may listen. */
   invited: boolean;
+  /** Dictation got the microphone back when Cloud voice ended, maybe in mid-sentence: the first one it hears waits in the box. */
+  midSentence: boolean;
   /** The person typed the draft or was given it back: it outlives a closed bar, and dictation must not replace it. */
   typed: boolean;
   /** The draft has words the person typed since they opened the panel, and no button that lets the agent go on was pressed since. */
@@ -298,6 +300,11 @@ type KeptChoice =
   | { type: "ui/unsaved"; reason: string }
   | { type: "ui/settingsUnread"; detail: string };
 
+type MicAction =
+  | { type: "ui/toggleMic" }
+  /** Cloud voice ended by itself: dictation may have the microphone, on the person's own opening or click. */
+  | { type: "ui/micBack" };
+
 /** A question may not be allowed where it is, or not yet. */
 type AskAction =
   /** The pill had no room for the whole question. */
@@ -317,10 +324,10 @@ export type UiAction =
   | { type: "ui/steer"; text: string }
   | { type: "ui/stop" }
   | { type: "ui/dismiss" }
-  | { type: "ui/toggleMic" }
+  | MicAction
   | KeptChoice
   | AskAction
-  | { type: "ui/openingVoice"; provider: VoiceProvider | null }
+  | { type: "ui/openingVoice"; provider: VoiceProvider | null; note?: string }
   /** The voice that started with the bar was given up: it did not connect. */
   | { type: "ui/voiceNotConnected" }
   /** Text put in the input box for the person to run: a spoken task that cloud voice did not run by itself. */
@@ -400,6 +407,7 @@ export function initialState(preferences: Preferences = {}): OverlayState {
     micAtOpen: preferences.micOn ?? true,
     micTaken: false,
     invited: false,
+    midSentence: false,
     typed: false,
     typing: false,
     heard: "",
@@ -627,7 +635,7 @@ function reuse(state: OverlayState, text: string): OverlayState {
 function open(state: OverlayState): OverlayState {
   // While the bar lets clicks through, nothing the person could not click may open over the area.
   if (state.hands !== null) return state;
-  const opened = { view: "panel", focused: true, invited: true } as const;
+  const opened = { view: "panel", focused: true, invited: true, midSentence: false } as const;
   const mic = { micOn: state.micOn || state.micTaken, micTaken: false };
   if (state.phase === "idle") {
     const { liveVoice } = state;
@@ -659,8 +667,8 @@ const settingsUnread = (state: OverlayState, detail: string): OverlayState => {
   return { ...toIdle(state), phase: "failed", message: SETTINGS_UNREAD, detail, view: "panel", focused, invited, turns };
 };
 
-const openingVoice = (state: OverlayState, opening: VoiceProvider | null): OverlayState =>
-  ({ ...state, liveVoice: opening ? { ...LIVE_VOICE_OFF, opening } : LIVE_VOICE_OFF, voiceNext: null });
+const openingVoice = (state: OverlayState, opening: VoiceProvider | null, note = ""): OverlayState =>
+  ({ ...state, liveVoice: opening ? { ...LIVE_VOICE_OFF, opening, note } : LIVE_VOICE_OFF, voiceNext: null });
 
 /** The Settings switch for the microphone. Turned on, it never begins to listen by itself: the person opens or clicks. */
 const setMic = (state: OverlayState, micOn: boolean): OverlayState =>
@@ -717,7 +725,18 @@ function tooEarlyYes(state: OverlayState): OverlayState {
   return { ...state, view: "panel", voiceAlert: unseenYes(confirm), confirm: { ...confirm, returnTo, unseenYes: confirm.unseenYes + 1 } };
 }
 
-function reduceUi(state: OverlayState, action: UiAction): OverlayState {
+const isMicAction = (action: UiAction): action is MicAction => action.type === "ui/toggleMic" || action.type === "ui/micBack";
+
+function reduceMic(state: OverlayState, action: MicAction): OverlayState {
+  if (action.type === "ui/micBack") return { ...state, micOn: true, micTaken: false, midSentence: true };
+  // Turned on where a request is taken, the click is also the wish to talk.
+  return { ...state, micOn: !state.micOn, micTaken: false, midSentence: false, invited: takesRequest(state.phase) && state.view === "panel" };
+}
+
+const reduceAction = (state: OverlayState, action: UiAction): OverlayState =>
+  isMicAction(action) ? reduceMic(state, action) : reduceUi(state, action);
+
+function reduceUi(state: OverlayState, action: Exclude<UiAction, MicAction>): OverlayState {
   switch (action.type) {
     case "ui/open":
       return open(state);
@@ -740,11 +759,8 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
       return toIdle(state);
     case "ui/settle":
       return settled(state);
-    case "ui/toggleMic":
-      // Turned on where a request is taken, the click is also the wish to talk.
-      return { ...state, micOn: !state.micOn, micTaken: false, invited: takesRequest(state.phase) && state.view === "panel" };
     case "ui/openingVoice":
-      return openingVoice(state, action.provider);
+      return openingVoice(state, action.provider, action.note);
     case "ui/voiceNotConnected":
       return { ...state, liveVoice: { ...LIVE_VOICE_OFF, note: VOICE_NOT_CONNECTED } };
     case "ui/setMode":
@@ -960,7 +976,7 @@ function reduceActivity(state: OverlayState, { state: now, text, resumes }: Extr
 
 /** The whole behaviour of the overlay: what it shows after each thing that happens. */
 export function reduce(state: OverlayState, input: OverlayInput): OverlayState {
-  if (isUiAction(input)) return settle(reduceUi(state, input));
+  if (isUiAction(input)) return settle(reduceAction(state, input));
   if (input.type === "live_voice") return reduceLiveVoice(state, input);
   if (input.type === "voice_queue") {
     const voiceNext = input.count > 0 && input.text !== "" ? { text: input.text, count: input.count } : null;

@@ -271,7 +271,8 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   **Turn off** keeps a voice off, also after a restart, until you turn it on or pick another voice. Private mode forgets
   that a voice was left on and which pictures were ticked. No voice starts with the bar in Demo, in Private mode, on
   Linux, or with **Settings → Appearance → Microphone on when the bar opens** off (or the mic turned off in the panel); dictation is used where it can be.
-  Dictation also takes over when the voice has not connected within 10 seconds of opening, or ends by itself.
+  Dictation listens while the voice starts, and takes over when the voice has not connected within 10 seconds of opening. It also
+  takes over when the voice ends by itself, but never on its own after a finished task: open the panel or click the mic.
 - **GPT-Live-1.2 preview** (macOS, `scripts/start.sh --gpt-live`). The bridge uses `OPENAI_API_KEY` to open a
   session at `https://api.openai.com/v1/live/sessions`. WebRTC negotiation includes local network candidates.
   Once connected, OpenAI receives continuous microphone audio, including silence, background speech and short
