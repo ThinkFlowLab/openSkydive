@@ -30,6 +30,7 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 from enum import Enum
+from itertools import takewhile
 from typing import TYPE_CHECKING, Any, Callable, Mapping
 
 from .live_port import LiveEvent, OnEvent, SetupRefused
@@ -476,8 +477,7 @@ class GeminiLive(TaskRules):
 
     async def speech_start(self) -> None:
         # A reply owed after ``respond`` that has not begun ends unanswered: the new activity's reply is not it.
-        while self.pending and self.pending[-1].continuation and not self.pending[-1].started:
-            stale = self.pending[-1]
+        for stale in list(takewhile(lambda owed: owed.continuation and not owed.started, reversed(self.pending))):
             self._leave_unsaid(stale.read_out)
             if stale is self.pending[0]:
                 await self._end(stale)
