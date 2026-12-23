@@ -14,9 +14,10 @@ https://github.com/user-attachments/assets/86c48cc8-d33d-4a9b-8b21-6c6cd51c13e8
 
 <p align="center">
   <b><a href="#下载">下载</a></b> ·
+  <a href="#快速开始">快速开始</a> ·
+  <a href="#检查安装状态">自检</a> ·
   <a href="#它能做什么">演示</a> ·
   <a href="#openskydive-与传统电脑操作智能体对比">与传统智能体对比</a> ·
-  <a href="#快速开始">快速开始</a> ·
   <a href="#openskydive-与-openai-skydive-对比">与 OpenAI Skydive 对比</a> ·
   <b><a href="#使用指南">使用指南</a></b> ·
   <a href="#常见问题">常见问题</a> ·
@@ -35,7 +36,23 @@ https://github.com/user-attachments/assets/86c48cc8-d33d-4a9b-8b21-6c6cd51c13e8
 
 ## 下载
 
-在下面选择安装包，然后[试用演示或运行第一个任务](#快速开始)。安装包是最新发布版。需要 `main` 上尚未发布的改动时，请[从源码运行](docs/install.md#run-from-source)。
+选择适合你电脑的安装包。包里已包含桌面智能体，**无需克隆仓库或安装开发工具**。安装后按[快速开始](#快速开始)完成配置。
+
+<details>
+<summary><b>交给 AI 助手安装？复制下面这段话。</b></summary>
+
+```text
+请在这台电脑上安装或更新 openSkydive，按这份 README 操作
+https://github.com/ThinkFlowLab/openSkydive/blob/main/README.zh-CN.md#下载
+先检查系统和处理器架构，从 GitHub 最新发布版下载匹配的安装包和 SHA256SUMS。
+打开前校验安装包。如果系统不兼容或校验失败，请停止安装。
+保留已有设置、快捷键和凭据。缺少密钥时让我在应用内填写，系统授权由我确认。不要在聊天中索取密钥。
+保留语音和 MCP 设置。用安装版运行 --doctor --json，即使 healthy 为 true 也要逐项核对。
+报告当前运行的版本、模型、权限和还需完成的步骤。
+调用付费 API 或操作真实桌面测试前先征得我的同意。单独说明 Demo 的结果。
+```
+
+</details>
 
 <p align="center">
   <a href="https://github.com/ThinkFlowLab/openSkydive/releases/latest/download/openSkydive-macOS.dmg"><img src="brand/download-macos.svg" width="260" alt="下载 openSkydive：macOS 14 或更高版本，Apple 芯片（DMG）"></a>
@@ -43,16 +60,30 @@ https://github.com/user-attachments/assets/86c48cc8-d33d-4a9b-8b21-6c6cd51c13e8
   <a href="https://github.com/ThinkFlowLab/openSkydive/releases/latest/download/openSkydive-Linux.deb"><img src="brand/download-linux.svg" width="260" alt="下载 openSkydive：Linux x64（.deb）"></a>
 </p>
 
-| 系统 | 首次启动 |
+**第一步，校验安装包。** 把 [SHA256SUMS](https://github.com/ThinkFlowLab/openSkydive/releases/latest/download/SHA256SUMS) 和安装包放到同一目录。如果要装[指定版本](https://github.com/ThinkFlowLab/openSkydive/releases)，两个文件都从该版本下载。在这个目录打开终端，运行对应命令。
+
+| 系统 | 校验命令 | 通过标准 |
+| --- | --- | --- |
+| macOS | `shasum -a 256 -c --ignore-missing SHA256SUMS` | 显示 `openSkydive-macOS.dmg: OK` |
+| Windows（PowerShell） | `Get-FileHash openSkydive-Windows-setup.exe -Algorithm SHA256` | 与 `SHA256SUMS` 中 `openSkydive-Windows-setup.exe` 那行的哈希值一致，忽略大小写 |
+| Linux | `sha256sum -c --ignore-missing SHA256SUMS` | 显示 `openSkydive-Linux.deb: OK` |
+
+如果找不到对应文件或哈希值不一致，请停止安装，重新下载这两个文件。
+
+**第二步，安装并打开应用。** 如果是升级，请先结束正在运行的任务，从菜单退出 openSkydive，再替换旧版。保留现有设置和密钥。如果旧版是自行编译的，请先备份。
+
+| 系统 | 安装与启动 |
 | --- | --- |
-| macOS 14 或更高版本，Apple 芯片 | 把 openSkydive 拖到“应用程序”并打开。这个应用还没有用 Apple Developer ID 签名，所以 macOS 会拦截首次启动。点击**完成**，然后打开**系统设置 → 隐私与安全性**，点击**仍要打开**。截图步骤在表格下方。 |
-| Windows x64 | 安装包没有签名，所以 SmartScreen 会发出警告。选择**更多信息 → 仍要运行**。如果 Windows 拦截了 openSkydive，又没有显示**仍要运行**，请看[智能应用控制](docs/install.md#smart-app-control-on-windows)。[Windows 步骤（英文）](docs/install.md#windows-smartscreen) |
-| Linux x64 | `sudo apt install ./openSkydive-Linux.deb`。需要 X11 会话，并且系统的 python3 为 3.11 到 3.14，例如 Ubuntu 24.04 或 26.04，或 Debian 12 或 13。[更多 Linux 说明](docs/linux.md) |
+| macOS 14 或更高版本，Apple 芯片 | 打开 DMG，将 **openSkydive** 拖入“应用程序”，再从“应用程序”打开。如果被拦截，点**完成**，再到**系统设置 → 隐私与安全性**点**仍要打开**。下方有截图。 |
+| Windows x64 | 运行安装程序，从“开始”菜单打开 **openSkydive**。如果已校验的安装包触发 SmartScreen 提醒，选**更多信息 → 仍要运行**。没有此选项时，查看[智能应用控制说明](docs/install.md#smart-app-control-on-windows)。 |
+| Linux x64，Debian 或 Ubuntu | 使用 X11 桌面，系统 Python 版本需为 3.11–3.14。运行 `sudo apt install ./openSkydive-Linux.deb`，然后用普通用户运行 `/usr/bin/openskydive`。[Linux 系统要求](docs/linux.md) |
+
+Mac 版尚未经过 Apple 公证，Windows 安装包尚未签名。请保持系统安全保护开启。
 
 <details>
 <summary>macOS 首次启动的截图步骤</summary>
 
-macOS 会提示无法验证 openSkydive，因为这个应用还没有用 Apple Developer ID 签名，也没有经过 Apple 公证。允许它运行之前，请先按下方的说明，用 `SHA256SUMS` 核对下载的文件。
+macOS 会提示无法验证 openSkydive，因为这个应用还没有用 Apple Developer ID 签名，也没有经过 Apple 公证。允许它运行之前，请先按上方的说明，用 `SHA256SUMS` 核对下载的文件。
 
 1. 在“未打开 openSkydive”的提示里点击**完成**。突出显示的按钮**移到废纸篓**会把应用从“应用程序”里移除。
 2. 打开**系统设置 → 隐私与安全性**，向下滚动到**安全性**，在提示 openSkydive 已被阻止以保护 Mac 的那一项旁边，点击**仍要打开**。
@@ -75,11 +106,96 @@ macOS 拦截应用后，设置里的**仍要打开**按钮会显示大约一小�
 
 </details>
 
-打开下载的文件之前，请用最新发布版的 [SHA256SUMS](https://github.com/ThinkFlowLab/openSkydive/releases/latest/download/SHA256SUMS) 核对下载的文件：把它保存在安装包旁边，然后运行 `sha256sum -c --ignore-missing SHA256SUMS`（macOS：`shasum -a 256 -c --ignore-missing SHA256SUMS`）。`--ignore-missing` 会跳过你没有下载的其他系统的安装包。在 Windows 上，请在 PowerShell 里运行 `Get-FileHash openSkydive-Windows-setup.exe -Algorithm SHA256`，把显示的哈希值与 `SHA256SUMS` 里 `openSkydive-Windows-setup.exe` 那一行比较。比较时不区分大小写：`Get-FileHash` 显示大写字母，`SHA256SUMS` 用小写字母。
-
 [更新](docs/install.md#updates) · [所有发布版](https://github.com/ThinkFlowLab/openSkydive/releases) · [自己构建安装包](docs/building.md)
 
-openSkydive 是屏幕顶部的一个小玻璃浮层。按 **⌥Space**（Windows：**Alt+Space**，Linux：**Ctrl+Shift+Space**），说出或输入一个任务，智能体就会在你的应用里点击和打字，把它完成。胶囊条会实时显示每一步。随时按 **Esc Esc** 都能停止。
+## 快速开始
+
+首次打开向导，可以[试用 Demo](#不用密钥先试试面板)，也可以[直接配置模型](#运行第一个桌面任务)。
+
+完成设置后，用快捷键唤出面板。Mac 用 **Option + 空格**，Windows 用 **Alt + 空格**，Linux 用 **Ctrl + Shift + 空格**。如果快捷键无响应或被其他应用占用，从菜单栏或系统托盘选择 **Open openSkydive**，再到 **Settings → Shortcuts** 修改。**连按两次 Esc** 可停止任务。
+
+### 不用密钥，先试试面板
+
+首次安装时，如果看到权限页，选择 **Not now**。在模型页选择 **Use Demo → Start**。输入任意内容，点 **Run**，应看到四步导出演示。演示不会调用模型，也不会操作你的应用。已有可用模型时建议跳过这一步，切换到 Demo 会替换当前模型选择。
+
+### 运行第一个桌面任务
+
+向导会跳过已完成的步骤。Mac 可从菜单栏的 **Permissions and key…** 重新打开向导，Windows 和 Linux 可从托盘的 **Setup and keys…** 打开。用过 Demo 的用户请先在 **Settings → Models** 切换到实际模型。
+
+> 请用不含敏感信息的窗口测试。**Dry run** 只预览步骤，不点击或打字。即使在此模式下，云端模型也可能收到[屏幕内容](#哪些内容会离开你的电脑)并产生费用。
+
+1. **在 Mac 上给 Jiuwen CUA 授权。** 在向导中点 **Open System Settings**，分别在**辅助功能**和**录屏与系统录音**中开启 **Jiuwen CUA**。列表里没有时，把向导中的应用图标拖入列表。每项权限生效后，向导会自动进入下一步。[开关已开启但仍在等待？](#检查安装状态)
+2. **选择桌面模型。** 保留已有的可用配置，或在 **Provider** 中选择下表的服务商。若看到 **How tasks run**，云端服务选 **Cloud model**，本地服务选 **Your model**。
+
+   | 服务商 | 模型 ID | 密钥 |
+   | --- | --- | --- |
+   | OpenRouter（默认） | `qwen/qwen4-35b-a3b` | [OpenRouter API 密钥](https://openrouter.ai/keys) |
+   | OpenAI | 账号可调用的模型，例如 `gpt-4.1-mini` | [OpenAI API 密钥](https://platform.openai.com/api-keys) |
+   | Ollama 或 LM Studio | 启动本地服务，填入已加载模型的完整 ID。模型需支持图像输入和工具调用。 | 无需密钥 |
+
+   例如，打开 [Ollama](https://ollama.com/download)，运行 `ollama pull qwen3.5:9b`（下载约 7 GB）。内存允许时，在 Ollama 中将上下文长度设为 64k。然后在 openSkydive 中选 **Ollama**，填入 `qwen3.5:9b`。[本地模型要求](docs/models.md#run-the-agent-on-a-local-model)
+
+3. **保存模型配置。** 使用云端模型时，在 **API key** 栏填写对应服务商的密钥。若已显示密钥可用，留空即可。点 **Save and continue** 或 **Save**。若询问交互方式，先选 **Dictation** 或 **Typing**，最后点 **Start**。测试前先[检查安装状态](#检查安装状态)。
+4. **核实任务结果。** 打开计算器，在面板选 **Act**，输入“把计算器清零，计算 12 乘以 7，把结果留在屏幕上”，点 **Run**。确认计算器窗口实际显示 **84**。执行期间尽量别动鼠标键盘，否则任务可能暂停。
+
+<details>
+<summary><b>在任务执行期间用语音打断或改令（macOS 和 Windows 预览版）</b></summary>
+
+在面板打开 **Voice**，选择 **Gemini** 或 **GPT Realtime**。点 **Use this key** 使用已有密钥，或输入对应服务商的密钥并点 **Save key**。如有提示，点 **Download** 下载两个本地语音模型。允许麦克风访问，若云端语音尚未开启，点 **Turn on cloud voice**。
+
+配置好 Gemini 后，打开面板可能会自动开始收音。即使桌面模型在本地，云端语音仍会把语音发给对应的服务商。要保持云端语音关闭，选择 **Dictation**。
+
+任务执行时说“等一下”，确认任务暂停后说“继续”。如果修改的指令未送达，请重说修改内容。[语音配置和已知限制](docs/live-voice.md)
+
+</details>
+
+## 检查安装状态
+
+先在 **Settings → Updates** 核对运行版本是否与下载的版本一致。用登录桌面的普通用户运行对应命令。自检不会调用模型。去掉 `--json` 可查看文字报告。
+
+**macOS 终端**
+
+```bash
+/Applications/openSkydive.app/Contents/MacOS/openskydive --doctor --json
+```
+
+**Windows PowerShell（默认安装路径）**
+
+```powershell
+& "$env:LOCALAPPDATA\openSkydive\openskydive.exe" --doctor --json | Out-Host
+```
+
+**Linux 的 X11 桌面终端**
+
+```bash
+/usr/bin/openskydive --doctor --json
+```
+
+准备运行真实任务时，确认 `healthy` 为 `true`，再检查 `checks` 中的各项状态。有警告时退出码仍可能为 0。
+
+- 三个平台的 `model`、`model_key` 和 `agent_runtime` 都应为 `ok`。从 `model` 项的 `text` 核对服务商和模型。如果看到 `demo/scripted`，当前只会播放演示。
+- Mac 的 `accessibility_permission` 和 `screen_recording_permission` 都应为 `ok`。若 `permissions` 显示 `warn`，说明权限尚未验证。
+- Linux 的 `desktop_session` 应为 `ok`。如果当前使用 Wayland，请改用 X11 登录。
+- `local_model` 提示 `Fast local model: off` 仅表示可选的快速定位模型未启用，不影响普通任务。
+
+出现 `missing` 时，先阅读对应的 `fix` 建议，解决问题后再运行自检。要验证模型连接，可在 `--doctor` 后加 `--ping`，这会发送一次可能收费的请求。确认 `model_reply` 的文字包含 `answered`。实际桌面控制请用[计算器任务](#运行第一个桌面任务)验证。
+
+<details>
+<summary><b>Mac 升级后权限开关已开启，自检仍未通过</b></summary>
+
+开关可能仍指向旧版 **Jiuwen CUA**。从菜单栏打开 **Permissions and key…**，在缺权限的页面停留约 15 秒，点 **Reset and ask again**，再把引导中的 **Jiuwen CUA** 拖入对应列表并开启。
+
+如果无法拖入，在引导中点**复制应用路径**。若系统设置中仍有旧的 **Jiuwen CUA** 条目，只选中该条目并点 **−** 移除。点 **+**，按 **Shift + Command + G**，粘贴路径，打开选中的应用。辅助功能和录屏需分别检查。若系统提示重新打开应用，按提示操作后再运行自检。驱动路径可能随版本变化。
+
+</details>
+
+| 现象 | 处理方法 |
+| --- | --- |
+| 任何任务都播放同一段导出演示 | 到 **Settings → Models**，把 Demo 切换为实际使用的服务商并保存。 |
+| 应用要求填写另一家服务商的密钥 | 先选对服务商。OpenAI 使用 `OPENAI_API_KEY`，OpenRouter 使用 `OPENROUTER_API_KEY`。环境变量的优先级高于已保存的密钥。 |
+| 连不上本地模型 | 启动本地服务，核对模型 ID。Ollama 默认端口为 `11434`，LM Studio 为 `1234`。 |
+
+[更多排查方法](docs/setup-check.md) · [其他模型](docs/models.md)
 
 ## openSkydive 与传统电脑操作智能体对比
 
@@ -161,33 +277,17 @@ openSkydive 是屏幕顶部的一个小玻璃浮层。按 **⌥Space**（Windows
   </tr>
 </table>
 
-## 快速开始
+## 从源码运行
 
-### 不用密钥，先试试面板
+要修改代码时，可从源码运行。先安装 Git、[uv](https://docs.astral.sh/uv/)、[Rust](https://rustup.rs) 和 [Node.js](https://nodejs.org) 22.x（至少 22.12）。Mac 如果缺少命令行工具，先运行 `xcode-select --install`。
 
-1. [安装 openSkydive](#下载)并打开。在权限页点 **Not now** 跳过。在模型页选择 **Use Demo → Start**。如果已经完成设置，选择 **Settings → Models → Use Demo**。这会替换当前选择的模型，如果以后想换回来，请先记下它的名称。
-2. 在 macOS 上按 **⌥Space**，在 Windows 上按 **Alt+Space**，在 Linux 上按 **Ctrl+Shift+Space**。也可以从菜单栏或系统托盘选择 **Open openSkydive**。
-3. 输入任意内容，点 **Run**。Demo 会播放四个写好的导出步骤，不调用模型，也不在你的应用里点击。再运行一次，**连按两次 Esc** 停止它。
+运行 `git clone https://github.com/ThinkFlowLab/openSkydive` 下载源码，然后运行 `cd openSkydive`。
 
-### 运行第一个桌面任务
+- **macOS** 运行 `scripts/start.sh`。
+- **Debian 或 Ubuntu（X11）** 先运行 `sudo apt install $(cat scripts/linux-packages.txt)`，再运行 `scripts/start.sh`。
+- **Windows x64** 还需安装 Visual Studio C++ 生成工具和 .NET Framework 4.8。在 PowerShell 中运行 `.\scripts\build-exe.ps1 -Install`，即可构建并为当前用户安装。[Windows 构建说明](docs/install.md#windows)
 
-1. **先选择[模型](docs/models.md)**，在设置向导或 **Settings → Models** 里都可以。选择服务商，填写你有权使用的模型 ID。如果看到 **How tasks run**，保留 **Cloud model**。
-2. **添加服务商的密钥。** 如果页面显示密钥已设置，**API key** 留空即可。否则把密钥粘贴到那里。Ollama 和 LM Studio 不需要密钥。选择 **Save**（设置向导里是 **Save and continue**）。
-3. **在 macOS 上**，退出 Demo 后，从菜单栏打开 **Permissions and key…**。为 **Jiuwen CUA** 打开**辅助功能**和**屏幕录制**权限，它是读取和控制应用的辅助程序。
-4. **打开计算器。** 唤出面板，选择 **Act**，输入*把计算器清零，计算 12 乘以 7，把结果留在屏幕上*，然后点 **Run**。确认计算器显示 **84**。
-
-**Dry run** 会预览步骤，不点击也不打字。云端模型仍可能收到[屏幕内容](#哪些内容会离开你的电脑)，并对请求收费。[检查安装状态](#检查安装状态)。
-
-### 从源码运行
-
-在 macOS 和 Linux 上，先看看[你的系统需要什么](docs/install.md#run-from-source)。在 Linux 上，部分要安装的软件包列在克隆下来的代码里。
-
-```bash
-git clone https://github.com/ThinkFlowLab/openSkydive && cd openSkydive
-scripts/start.sh
-```
-
-在 Windows 上，请按 [PowerShell 步骤](docs/install.md#windows)操作。
+首次启动会自动准备运行环境。然后按[快速开始](#快速开始)配置。Mac 和 Linux 可在仓库根目录运行 `cargo run --manifest-path src-tauri/Cargo.toml --quiet -- --doctor --json` 检查源码版。Windows 使用[安装版自检命令](#检查安装状态)。
 
 ## 使用指南
 
@@ -292,16 +392,6 @@ flowchart TB
 **智能体输入的文字会以明文保存在你的电脑上，包括密码。** computer-use 驱动会把它写到你的用户文件夹下的 `.computer-use/logs`，在 Private mode 下也一样。这份日志还保存每一步的代码，以及智能体从你的窗口读到的标题和文字。openSkydive 没有关闭它的设置，这些文件会一直保留，直到你删除它们。
 
 [隐私详情](docs/privacy.md)对以上各项和 openSkydive 保存的其他文件有更多说明。
-
-## 检查安装状态
-
-如果每个任务都播放同一段导出演示，说明 Demo 还开着：请在 **Settings → Models** 里选择服务商。其他问题请运行安装检查。它会指出缺少什么、怎样解决，并且从不显示密钥。在 macOS 上：
-
-```bash
-/Applications/openSkydive.app/Contents/MacOS/openskydive --doctor
-```
-
-[Windows、Linux 和源码版的命令，以及常见问题](docs/setup-check.md)
 
 ## 常见问题
 
