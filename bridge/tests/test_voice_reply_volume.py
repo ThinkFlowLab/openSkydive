@@ -67,7 +67,7 @@ def test_a_stalled_line_that_catches_up_leaves_each_frame_lowered_at_one_level(s
         assert set(levels(overlap.playback(tone(0.02), now))) == {LEVEL // 8}
 
 
-@pytest.mark.parametrize("ahead", [n / 100 for n in range(0, 60, 3)])
+@pytest.mark.parametrize("ahead", [n / 100 for n in range(60)])
 def test_a_frame_never_has_two_levels(ahead):
     overlap, now = Overlap(), 10.0
     overlap.playback(tone(ahead + 0.01), now)
