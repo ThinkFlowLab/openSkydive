@@ -3,6 +3,7 @@
 import re
 import sys
 
+from .code_check import ALLOWED_MODULES
 from .driver_options import background_input
 from .protocol import MODES
 from .request_language import LATIN, language_of
@@ -77,6 +78,13 @@ _LANGUAGE = (
 )
 # Both agents keep one driver connection, which loses an app that quit or restarted (restart.py).
 _RESTART = " " + RESTART_PROMPT
+# The driver's own guide says to import SDK types from computer_use, which code_check.py refuses, and names
+# computer.list_windows as macOS-only for Windows alone (error retries 12-23).
+_CODE = (
+    " Import nothing from computer_use: computer, ClickOption and ComputerUseError are already there. Code may import "
+    f"only {', '.join(ALLOWED_MODULES)}; put import time before time.sleep."
+)
+_NO_LIST_WINDOWS = " computer.list_windows does not work on this system: use computer.list_apps()."
 _PREAMBLES = {"act": _TITLES + _INPUT + _RESTART + _LANGUAGE, "dry": _DRY + _RESTART + _LANGUAGE,
               "guide": _GUIDE + _RESTART + _LANGUAGE}
 assert set(_PREAMBLES) == set(MODES)
@@ -121,6 +129,8 @@ def mode_preamble(mode: str, language: str | None = None, *, user_language: str 
         text = _TITLES + _VERIFY + _INPUT + _RESTART + _LANGUAGE
     else:
         text = _PREAMBLES[mode]
+    code = _CODE if sys.platform == "darwin" else _CODE + _NO_LIST_WINDOWS
+    text = text.removesuffix(_LANGUAGE) + code + _LANGUAGE
     if user_language is not None:
         return text.removesuffix(_LANGUAGE) + _USER_LANGUAGE.format(language=user_language)
     if language is None:

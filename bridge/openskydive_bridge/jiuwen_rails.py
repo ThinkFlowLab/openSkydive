@@ -7,6 +7,7 @@ from computer_use_agent.history import (compact_observations, compact_screenshot
 from computer_use_agent.rails import ComputerUseRail
 from openjiuwen.core.single_agent.rail.base import AgentRail
 
+from .error_kind import error_kind
 from .failure import is_context_full
 from .plan_runner import APP_NOW
 from .plan_steps import TOOL as RUN_PLAN
@@ -120,7 +121,7 @@ class PlanningRail(AgentRail):
 
 
 class TimingRail(AgentRail):
-    """Each model call and tool call of a run, timed into the run log; names and times only, no content.
+    """Each model call and tool call of a run, timed into the run log; names, times and the kind of an error only, no content.
 
     It runs after the other rails (lowest priority) so that a model call's time is the call's own,
     not the compaction before it.
@@ -155,8 +156,9 @@ class TimingRail(AgentRail):
     async def after_tool_call(self, ctx):
         log = self._log()
         name = getattr(ctx.inputs, "tool_name", "") or ""
+        kind = error_kind(getattr(ctx.inputs, "tool_result", None))  # a fixed word, never the error's text
         log.mark("tool_call", name=name, ms=log.ms_since(self._tool_started),
-                 skipped=bool(ctx.extra.get("_skip_tool")))
+                 skipped=bool(ctx.extra.get("_skip_tool")), **({"error": kind} if kind else {}))
 
 
 def _usage(reply) -> dict:

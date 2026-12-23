@@ -6,6 +6,7 @@ wiring: every decision lives in a module that is tested without it.
 
 import asyncio
 import contextvars
+import json
 import logging
 import sys
 import time
@@ -17,7 +18,7 @@ from .code_loop import Cut, Worker, begin_run, limited, reset_when_held
 from .app_bindings import Bindings
 from .element_check import LOOK_TITLE, RECHECK_AFTER, ElementCheck, aimed, unresolved_note
 from .driver_options import background_input
-from .id_ledger import RENUMBERED_SAID, STALE_IDS, IdLedger, plan_app
+from .id_ledger import READ_FOR_YOU, RENUMBERED_SAID, STALE_IDS, IdLedger, one_app, plan_app, shows_window
 from .model_config import (
     ANTHROPIC_CLIENT,
     DROP_OUTDATED_THINKING,
@@ -391,9 +392,10 @@ class RealAgent:
                             stale=self.ledger.stale, names=lambda: self._bindings.names(self.session),
                             judged_look=judged)
 
-    async def _bridge_look(self, code: str, *, judged: bool = False):
+    async def _bridge_look(self, code: str, *, judged: bool = False, given: bool = False):
         """A read of the bridge's own on the driver connection, not a step: asked only of ``_may_look``. ``judged``:
-        the read of an element the gate judges next, which the driver may then compare that element with (0009). Known
+        the read of an element the gate judges next, which the driver may then compare that element with (0009).
+        ``given``: a read the model is given, so the driver may compare with it as with the model's own. Known
         gap: the call cut here at ``LOOK_TIMEOUT`` is cancelled in the driver, whose cancelled runs set nothing, and the
         connection resets the driver's worker before its next call; but a read the driver finished just before the
         cancel arrived still becomes that baseline, though the gate went on without it."""
@@ -403,7 +405,8 @@ class RealAgent:
         if note is not None:
             return note
         self._driver_renewed()  # this read may be what has the connection reset the worker: counted before it
-        arguments = {"title": LOOK_TITLE, "code": code, **({BASELINE: "judged"} if judged else {})}
+        arguments = {"title": LOOK_TITLE, "code": code, **({BASELINE: "judged"} if judged else {}),
+                     **({BASELINE: "model"} if given and self._marks() else {})}
         result = await asyncio.wait_for(self._toolkit.connection.call(GATED_TOOL, arguments), LOOK_TIMEOUT)
         text = "\n".join(getattr(block, "text", "") for block in getattr(result, "content", None) or []
                          if getattr(block, "type", "") == "text")
@@ -461,7 +464,8 @@ class RealAgent:
             # call (a read in this same code included): run_plan's steps are checked by the plan (plan_runner).
             from openjiuwen.core.foundation.tool.schema import ToolOutput
 
-            return ToolOutput(success=False, data={"content": STALE_IDS}, error=STALE_IDS)
+            said = STALE_IDS + await self._read_again(code)
+            return ToolOutput(success=False, data={"content": said}, error=said)
         session = self.session
         check_step = getattr(self._authorize, "before_dispatch", None)
         outcome = None
@@ -497,6 +501,34 @@ class RealAgent:
 
         note = f"{outcome.note} {RENUMBERED_SAID}" if told else outcome.note
         return ToolOutput(success=False, data={"content": note}, error=note)
+
+    def _rereads(self) -> bool:
+        """Whether a call refused for its numbers is answered with a new read (a live brain looks again itself)."""
+        return True
+
+    async def _read_again(self, code: str) -> str:
+        """After a call refused for its numbers (``STALE_IDS``): the window read once for the model, which otherwise
+        spends its next call on just that; "" when there is none to give. It only reads: nothing of the refused call is
+        run, and the reply's other calls stay refused, as they were planned before this read. A read by name opens an
+        app that is not running, so only one that is running with a window is read."""
+        app = one_app(code) if self._rereads() else None
+        if app is None or getattr(self._authorize, "may_look", None) is None or not self.ledger.reread():
+            return ""
+        try:
+            if not await self._refresher.running(app):
+                return ""
+            look = f"computer.app({json.dumps(app, ensure_ascii=False)}).read(view=\"tree\", full=True)"
+            self._driver_renewed()
+            session = self.session
+            reply = await self._bridge_look(look, given=True)
+        except Exception as error:  # noqa: BLE001 - the refusal stands without it, as before
+            _LOG.info("Reading the window again failed: %s", type(error).__name__)
+            return ""
+        if isinstance(reply, str) or not reply.ok or session != self.session or not shows_window(reply.text):
+            return ""
+        self._given(look, reply.text)
+        self.ledger.notice()  # said by READ_FOR_YOU: told once more after the next call, the model would read again
+        return READ_FOR_YOU + reply.text
 
     def _given(self, code: str, text: str) -> None:
         """A result that the model is given at its next call."""

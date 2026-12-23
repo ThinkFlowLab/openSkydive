@@ -303,3 +303,92 @@ async def test_a4_on_the_brain_path_a_whole_tree_the_brain_kept_from_the_model_i
     # A number ran in the new session only if the model was given that session's whole tree before (this fake model
     # does not use it; a model does).
     assert driver.pressed == ["1"] or "\t12 button 7" in given
+
+
+# ---- a refused call comes with a new read (error retries 12-23) ------------------------------------------------------
+
+class LookingDriver(RenumberingDriver):
+    """The bridge's own reads go straight to the connection, whose answers are MCP results."""
+
+    def __init__(self, running=True):
+        super().__init__()
+        self.running, self.looks = running, []
+
+    async def connection_call(self, name, inputs):
+        if name != "computer_use":
+            return await super().connection_call(name, inputs)
+        if "list_apps" in inputs["code"]:
+            text = f"'Calculator' {int(self.running)} window(s)" if self.running else "'Notes' 1 window(s)"
+            return SimpleNamespace(isError=False, content=[SimpleNamespace(type="text", text=text)])
+        self.looks.append(inputs["code"])
+        self.read, text = True, self.tree()
+        return SimpleNamespace(isError=False, content=[SimpleNamespace(type="text", text=text)])
+
+
+class MayLook:
+    def __init__(self, refuse=None):
+        self.refuse, self.asked = refuse, []
+
+    async def may_look(self, code):
+        self.asked.append(code)
+        return self.refuse
+
+
+def by_name(n):
+    return f'app = computer.app("Calculator")\napp.element({n}).click()'
+
+
+async def looking(driver, refuse=None):
+    agent, toolkit = agent_with(driver)
+    agent._authorize = MayLook(refuse)
+    tree = numbers((await reply(agent, toolkit, 'computer.app("Calculator").read(full=True)'))[0])
+    await agent._worker.clear()
+    return agent, toolkit, tree
+
+
+async def test_a_refused_old_number_comes_with_a_new_read_and_only_the_next_reply_may_use_it():
+    driver = LookingDriver()
+    agent, toolkit, old = await looking(driver)
+    outs = await reply(agent, toolkit, by_name(old["7"]), by_name(old["8"]))
+    assert driver.pressed == []  # refused, and nothing is run in its place
+    assert outs[0].startswith(STALE_IDS) and "Tree: full" in outs[0]
+    assert outs[1] == STALE_IDS and len(driver.looks) == 1  # one read for a reply, whose calls all stay refused
+    new = numbers(outs[0])
+    assert new != old
+    await reply(agent, toolkit, by_name(new["7"]))
+    assert driver.pressed == ["7"]
+
+
+async def test_the_new_read_asks_as_the_bridges_own_look_and_is_left_out_when_refused():
+    driver = LookingDriver()
+    agent, toolkit, old = await looking(driver, refuse="Not run: Private mode")
+    outs = await reply(agent, toolkit, by_name(old["7"]))
+    assert outs == [STALE_IDS] and driver.looks == [] and len(agent._authorize.asked) == 1
+
+
+async def test_the_new_read_does_not_open_an_app_that_is_not_running():
+    driver = LookingDriver(running=False)
+    agent, toolkit, old = await looking(driver)
+    outs = await reply(agent, toolkit, by_name(old["7"]))
+    assert outs == [STALE_IDS] and driver.looks == []
+    assert (await reply(agent, toolkit, by_name(old["7"])))[0].startswith(STALE_IDS) and driver.pressed == []
+
+
+@pytest.mark.parametrize("code", (
+    "app.element(12).click()",
+    "computer.app(1).element(12).click()",  # an app number ends with the session too
+    'computer.app("Calculator").element(12).click()\ncomputer.app("Notes").element(3).click()',
+    'name = "Notes"\ncomputer.app("Calculator").element(12).click()\ncomputer.app(name).element(3).click()'))
+async def test_no_new_read_when_the_code_does_not_name_one_app(code):
+    driver = LookingDriver()
+    agent, toolkit, _ = await looking(driver)
+    assert (await reply(agent, toolkit, code)) == [STALE_IDS] and driver.looks == [] and driver.pressed == []
+
+
+async def test_a_live_brain_gets_no_second_read_as_it_looks_again_itself():
+    from openskydive_bridge.jiuwen_agent import JiuwenAgent
+
+    driver = LookingDriver()
+    agent, toolkit, old = await looking(driver)
+    agent._rereads = JiuwenAgent._rereads.__get__(SimpleNamespace(_brain=object()))
+    assert await reply(agent, toolkit, by_name(old["7"])) == [STALE_IDS] and driver.looks == []

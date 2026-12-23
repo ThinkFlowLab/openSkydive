@@ -31,8 +31,14 @@ RENUMBERED_SAID = ("Discard all element numbers from before the reset. If this r
                    "new full tree, use its numbers directly. Otherwise read it with app.read(full=True). "
                    "Plan only the remaining steps from the current state.")
 
+# After STALE_IDS when openSkydive read the window for the model (real_agent): nothing of the refused call was run.
+READ_FOR_YOU = ("\n(openSkydive made that read for you now, and ran nothing of the call. Only the numbers below are "
+                "current; those of every earlier read, of any app, are not. Check in it what was done already, then "
+                "write the remaining steps.)\n\n")
+
 _ELEMENT_NUMBER = re.compile(r"\.element\(\s*\d+\s*[,)]")
 _APP = re.compile(r"computer\.app\(\s*(?:(\d+)|\"([^\"\n]*)\"|'([^'\n]*)')")
+_ANY_APP = re.compile(r"computer\.app\b")
 _READ = re.compile(r"\.read\(")
 _TREE_WHOLE = re.compile(r"^Tree: full\b", re.M)
 _ERROR_LINE = re.compile(r"^ComputerUseError", re.M)  # the driver's error, not a window's text in the tree
@@ -56,6 +62,15 @@ def apps_of(code: str) -> set:
     for number, double, single in _APP.findall(code):
         keys.add(("n", int(number)) if number else ("s", (double or single).strip().lower()))
     return keys
+
+
+def one_app(code: str) -> str | None:
+    """The app's name when the code names one app, by that name, wherever it calls computer.app; else None."""
+    names = {double or single for _, double, single in _APP.findall(code)}
+    if len(names) != 1 or len(_APP.findall(code)) != len(_ANY_APP.findall(code)):
+        return None
+    name = next(iter(names))
+    return None if "\\" in name else name.strip() or None
 
 
 def plan_app(app: object) -> set:
@@ -82,6 +97,7 @@ class IdLedger:
     _names: dict = field(default_factory=dict)  # ("n", number) -> ("s", name), as a read's header named the app
     _planned: Planned | None = None
     _notice_due: bool = False
+    _reread: bool = False  # a refused call of this reply was answered with a new read
     _alias: dict = field(default_factory=dict)  # ("s", a name of an app) -> ("s", the name it is listed under)
 
     def know_apps(self, apps) -> None:
@@ -103,6 +119,12 @@ class IdLedger:
     def plan(self) -> None:
         """A model call starts: what it is given is what its calls are planned on."""
         self._planned = Planned(self.session, frozenset(self._read))
+        self._reread = False
+
+    def reread(self) -> bool:
+        """Whether a refused call may be answered with a new read: once for a reply, whose other calls are refused too."""
+        due, self._reread = not self._reread, True
+        return due
 
     def _same(self, keys: set) -> set:
         """The keys and the other keys of the same app: its number and its name, where the name is of one app."""
