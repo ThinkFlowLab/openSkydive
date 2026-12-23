@@ -2319,9 +2319,7 @@ class LiveVoice:
                 else:
                     self._mark("live_reply_spoken_over", turn=answered.n, **_lengths(answered))
                     await self._drop_early(answered)
-                    self._keep_spoken_over(answered)
-                    self._settle_number(answered)
-                    self._end_lost(answered, event.reason)
+                    self._end_spoken_over(answered, event)
             case "usage":
                 await self._usage(event)
             case "going_away" | "closed":
