@@ -7,6 +7,7 @@ import base64
 import pytest
 
 from openskydive_bridge.live_port import LiveEvent
+from openskydive_bridge.live_voice import _Turn
 
 from .test_live_voice import SLOW, App, FakeBackend, Steerable, ear
 
@@ -150,6 +151,27 @@ async def test_one_change_said_while_connecting_still_reaches_the_task():
     Line.ready.set()
     await answered(app, CHANGE, ear("change", CHANGE))
     assert agent.steered and not app.session._arbiter.paused and not app.of("voice_alert")
+    await app.session.close()
+
+
+async def test_a_change_lost_in_a_task_that_ended_holds_nothing_in_the_next_one():
+    app, _ = await talking_over_a_task(CHANGE, HUM)
+    await say(app)
+    await app.send("stop", task="t1")
+    await asyncio.sleep(0.02)
+    await app.start()
+    await say(app)
+    Line.ready.set()
+    await answered(app, HUM, REPLIES[HUM])
+    assert not app.session._arbiter.paused and not app.of("voice_alert")
+    await app.session.close()
+
+
+@pytest.mark.parametrize("words, seconds, noise", [("", 0.9, True), ("", 1.0, False), (CHANGE, 0.9, False)])
+async def test_a_sentence_that_stayed_here_is_a_noise_only_when_short_and_wordless(words, seconds, noise):
+    app, _ = await talking_over_a_task()
+    kept = _Turn(1, local=True, local_words=words, began=10.0, ended=10.0 + seconds)
+    assert app.live._handled(kept) is noise
     await app.session.close()
 
 
