@@ -397,71 +397,161 @@ async def test_spoken_calculation_must_match_the_actual_display(expression):
     assert (await replay(request, CALC + "4 text 13×8\n6 text 104"))[0] == "done"
 
 
-# The request, the digit that belongs to it but not to its first two numbers, and what Calculator shows at the end.
+# Requests for more than one sum of two numbers: the keys to press, and the last two lines Calculator then shows.
 LONGER_SUMS = [
-    ("用计算器计算 1+2+3", 3, "1+2+3", "6"),
-    ("用计算器算 12加7再乘3", 3, "19×3", "57"),
-    ("用计算器计算 100-30-25", 5, "100-30-25", "45"),
-    ("用计算器算 18*4，然后再加 9", 9, "72+9", "81"),
-    ("用计算器算 18*4，然后 + 9", 9, "72+9", "81"),
-    ("用计算器计算 (12+3)*4", 4, "(12+3)×4", "60"),
-    ("用计算器计算 4*(12+3)", 4, "4×(12+3)", "60"),
-    ("用计算器计算 12+3/6", 6, "12+3÷6", "12.5"),
-    ("用计算器计算 60/2+3", 6, "60÷2+3", "33"),
-    ("用计算器计算 1+2x3", 3, "1+2×3", "7"),
-    ("用计算器计算十二除以三加四", 2, "12÷3+4", "8"),
-    ("用计算器计算 2加3的和与 4 相乘", 4, "5×4", "20"),
-    ("用计算器计算 12加7，把 5 也加上", 5, "19+5", "24"),
-    ("用计算器计算 12加7，再除 5", 5, "19÷5", "3.8"),
-    ("用计算器把当前显示的数字乘以 3，再减 5", 5, "9-5", "4"),
-    ("用计算器计算 12+3 的平方", 5, "15²", "225"),
-    ("用计算器计算 200+10%", 5, "200+10%", "220"),
-    ("用计算器计算 1.5加2加3", 5, "1.5+2+3", "6.5"),
-    ("用计算器计算 1,250+3", 2, "1250+3", "1253"),
-    ("用计算器计算 3+1,250", 2, "3+1250", "1253"),
-    ("用计算器计算 5加三亿", 0, "5+300000000", "300000005"),
+    ("1+2+3", "1+2+3=", "1+2+3", "6"),
+    ("12加7再乘3", "12+7=×3=", "19×3", "57"),
+    ("100-30-25", "100-30-25=", "100−30−25", "45"),
+    ("18*4，然后再加 9", "18×4=+9=", "72+9", "81"),
+    ("(12+3)*4", "12+3=×4=", "15×4", "60"),
+    ("12+3/6", "12+3÷6=", "12+3÷6", "12.5"),
+    ("60/2+3", "60÷2+3=", "60÷2+3", "33"),
+    ("60/2+3", "60÷2=+3=", "30+3", "33"),
+    ("1+2x3", "2×3=+1=", "6+1", "7"),
+    ("十二除以三加四", "12÷3=+4=", "4+4", "8"),
+    ("一除以二加三", "1÷2+3=", "1÷2+3", "3.5"),
+    ("12加7，把 5 也加上", "12+7+5=", "12+7+5", "24"),
+    ("12+3 的平方", "12+3=", "15²", "225"),
+    ("200+10%", "200+10%=", "200+10%", "220"),
+    ("1.5加2加3", "1.5+2+3=", "1.5+2+3", "6.5"),
+    ("1,250+3", "1250+3=", "1,250+3", "1,253"),
+    ("3+1,250", "3+1250=", "3+1,250", "1,253"),
+    ("1+2，再加个 5", "1+2+5=", "1+2+5", "8"),
+    ("1+2，再加个 5", "1+2=+5=", "3+5", "8"),
+    ("37 加 48，再减掉 5", "37+48-5=", "37+48−5", "80"),
+    ("37加48，扣掉 5", "37+48=-5=", "85−5", "80"),
+    ("37+48+(-5)", "37+48-5=", "37+48+(-5)", "80"),
+    ("37加48加负5", "37+48-5=", "37+48+(-5)", "80"),
+    ("33*(37+48)", "33×(37+48)=", "33×(37+48)", "2,805"),
+    ("3+(37+48)", "3+(37+48)=", "3+(37+48)", "88"),
+    ("2(3+4)", "2×(3+4)=", "2×(3+4)", "14"),
+    ("37 加 48 和 5 的和", "37+48+5=", "37+48+5", "90"),
+    ("从1加2一直加到9", "1+2+3+4+5+6+7+8+9=", "1+2+3+4+5+6+7+8+9", "45"),
+    ("从1加2一直加到9", "1+2=+3=+4=+5=+6=+7=+8=+9=", "36+9", "45"),
+    ("37+48，结果打八折", "37+48=×0.8=", "85×0.8", "68"),
+    ("37+48，结果减半", "37+48=÷2=", "85÷2", "42.5"),
+    ("37+48，对 7 取余", "37+48=7=", "85 mod 7", "1"),
+    ("sin(37+48)", "37+48=", "sin(85)", "0.996"),
+    ("5加3万", "5+30000=", "5+30,000", "30,005"),
+    ("3万加5", "30000+5=", "30,000+5", "30,005"),
+    ("1+2➕3", "1+2+3=", "1+2+3", "6"),
+    ("37+48 减 “5”", "37+48-5=", "37+48-5", "80"),
 ]
+KEYPAD = "\n".join([*(f"\t1{d} button {d}" for d in range(10)), "\t20 button 加", "\t21 button −", "\t22 button 乘", "\t24 button 等于"])
+KEY_IDS = {**{str(d): 10 + d for d in range(10)}, "+": 20, "-": 21, "×": 22, "=": 24}
 
 
-@pytest.mark.parametrize("command,digit,shown,result", LONGER_SUMS)
-async def test_a_longer_calculation_is_not_judged_by_its_first_two_numbers(command, digit, shown, result):
+async def press_and_finish(request, keys, last, *, read_each_time):
+    """Press the keys in Calculator through a session. Return how the task ended and the clicks that were refused."""
+    refused = []
+
+    async def script(emit, authorize):
+        def read(*lines):
+            shown = "\n".join(f"\t{n} text \u200e{line}" for n, line in enumerate(lines, 4))
+            emit("tool_result", {"name": "computer_use", "result": {"content": [{"text": f"{CALC}{shown}\n{KEYPAD}"}]}})
+
+        read("0")
+        entered = ""
+        for key in keys:
+            entered += key
+            if key in KEY_IDS and (why := await authorize(f"点击 {key}", f"app.element({KEY_IDS[key]}).click()")):
+                refused.append((key, why))
+            if read_each_time and key != "=" and "=" not in entered:
+                read(entered)
+        read(*last)
+        return "已完成"
+
+    overlay = Overlay(Scripted(script))
+    await overlay.send("start", task="t", text="用计算器计算 " + request, mode="act")
+    await asyncio.wait_for(overlay.session._worker, 2)
+    await overlay.session.close()
+    return overlay.events[-1].type, refused
+
+
+@pytest.mark.parametrize("read_each_time", [False, True])
+@pytest.mark.parametrize("command,keys,shown,result", LONGER_SUMS)
+async def test_a_longer_calculation_is_not_judged_by_its_first_two_numbers(command, keys, shown, result, read_each_time):
+    assert await press_and_finish(command, keys, (shown, result), read_each_time=read_each_time) == ("done", [])
+
+
+# One sum of two numbers, beside words and numbers that ask for something else.
+ONE_SUM = ["37+48，再加 1 行备注", "37+48，结果写进备忘录加一行", "37+48，然后加一个日历提醒", "37+48，把结果加上单位写进备忘录",
+           "37+48，把两个数相加", "37+48，然后把音量调到 50%", "37+48，然后开 2 倍速播放", "37+48，精确到平方米", "题目 3，37+48",
+           "三十七加四十八等于几？", "一下 37 加 48，清零后再算"]
+
+
+@pytest.mark.parametrize("command", ONE_SUM)
+async def test_a_wrong_result_of_the_requested_sum_always_fails(command):
+    async def ends(*last):
+        return (await press_and_finish(command, "37+48=", last, read_each_time=True))
+
+    assert await ends("37+48", "85") == ("done", [])
+    for wrong in (("37+48", "84"), ("37+48",), ("0",), ("85",), ("37+48+",)):
+        assert (await ends(*wrong))[0] == "failed"
+
+
+@pytest.mark.parametrize("command", ONE_SUM)
+def test_a_digit_that_the_request_never_names_is_refused_until_the_sum_is_entered(command):
     from openskydive_bridge.task_outcome import TaskOutcome
 
-    tree = CALC + f"4 text {shown}\n6 text {result}\n1{digit} button {digit}"
-    ended, refused = await replay(command, tree, code=f"app.element(1{digit}).click()")
-    assert (ended, refused) == ("done", [None])
-    assert not TaskOutcome(command).calculation_hint()
+    check = TaskOutcome("用计算器计算 " + command)
+    check.saw(CALC + "4 text 0\n" + KEYPAD)
+    assert "digit 6" in check.refusal("app.element(16).click()", "")
+    assert "digit 6" in check.refusal("app.element(13).click()\napp.element(16).click()", "")
+    for key in "37+48":
+        assert not check.refusal(f"app.element({KEY_IDS[key]}).click()", "")
+    assert not check.refusal("app.element(16).click()", "")
+    check.saw(CALC + "4 text 37\n" + KEYPAD)
+    assert "digit 6" in check.refusal("app.element(16).click()", "")
+    check.saw(CALC + "4 text 37+48\n" + KEYPAD)
+    assert not check.refusal("app.element(16).click()", "")
 
 
-@pytest.mark.parametrize("words", [
-    "{}，再减去 5", "{}，再减少 5", "{}，结果和 5 相除", "{}，再除以它本身", "{}，加进 5 里", "{}，再被 5 除", "{}，再乘以它本身",
-    "{} 的立方", "{} 的三次方", "{} 开方", "{} 的平方根", "根号 {}", "√({})", "{}²", "{}^2", "{} 的倒数", "{} 的阶乘",
-    "{} 的平均数", "{} 的四分之三", "{} 的一半", "{} 的两倍", "100-({})", "100/({})", "({})-(5)", "({})（÷5）", "5+（{}）", "{}％",
-    "-({})", "负（{}）",
+@pytest.mark.parametrize("command", ["一下 37 加 48", "37+48，再加 1 行备注", "37+48，结果减半"])
+async def test_another_sum_fails_when_the_request_has_no_other_number(command):
+    assert (await press_and_finish(command, "37+48=", ("37+46", "83"), read_each_time=False))[0] == "failed"
+
+
+def test_equals_after_more_keys_does_not_count_as_pressed_twice():
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    check = TaskOutcome("用计算器计算 1+2，再加 2")
+    check.saw(CALC + "4 text 1+2\n5 text 3\n" + KEYPAD)
+    equals = "app.element(24).click()"
+    assert "already" in check.refusal(equals, "")
+    for number in (20, 12):
+        assert not check.refusal(f"app.element({number}).click()", "")
+    assert not check.refusal(equals, "")
+    check.saw(CALC + "4 text 3+2\n5 text 5\n" + KEYPAD)
+    assert not check.refusal(equals, "") and not check.failure()
+
+
+async def test_a_requested_subtraction_is_checked_against_the_minus_sign_on_the_display():
+    assert await press_and_finish("37-12", "37-12=", ("37−12", "25"), read_each_time=True) == ("done", [])
+    assert (await press_and_finish("37-12", "37-12=", ("37−12", "49"), read_each_time=True))[0] == "failed"
+
+
+def test_an_unknown_start_or_an_empty_display_proves_nothing():
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    check = TaskOutcome("用计算器把当前显示的数字乘以 3，按等号")
+    check.saw(CALC + KEYPAD)
+    assert check.failure() and not check.refusal("app.element(24).click()", "")
+    check.saw(CALC + "4 text 0.5\n" + KEYPAD)
+    assert check.failure() and not check.refusal("app.element(24).click()", "")
+
+
+@pytest.mark.parametrize("start,expression,result", [
+    ("40+7\n5 text 47", "47×3", "141"), ("123456789012", "123456789012×3", "370370367036"),
 ])
-def test_every_wording_of_further_arithmetic_leaves_the_sum_unchecked(words):
-    from openskydive_bridge.task_outcome import TaskOutcome
+async def test_the_number_shown_at_the_start_is_the_first_of_the_sum(start, expression, result):
+    request = "用计算器把当前显示的数字乘以 3"
+    assert (await replay(request, CALC + "4 text " + start, CALC + f"4 text {expression}\n5 text {result}"))[0] == "done"
+    assert (await replay(request, CALC + "4 text " + start, CALC + "4 text 3×3\n5 text 9"))[0] == "failed"
 
-    assert TaskOutcome("用计算器计算 " + words.format("37+48")).calc is None
-    assert TaskOutcome("用计算器计算 " + words.format("三十七加四十八")).calc is None
 
-
-@pytest.mark.parametrize("command", [
-    "用计算器算一下 37 加 48。",
-    "用计算器先清除之前的内容，再计算 37 加 48，把结果添加到备忘录第 3 行。",
-    "用计算器计算 37 加 48，看看是不是等于 85，删除 2 条旧记录。",
-    "用计算器计算 37+48，写进 12 月 23 日的日记。",
-    "用计算器计算（37+48），用加法，不要用乘法。",
-    "打开计算器，三十七加四十八等于几？除了计算器什么都别打开。",
-])
-async def test_other_words_and_numbers_do_not_stop_the_check_of_one_sum(command):
-    from openskydive_bridge.task_outcome import TaskOutcome
-
-    assert (await replay(command, CALC + "4 text 37+48\n6 text 85"))[0] == "done"
-    assert (await replay(command, CALC + "4 text 37+48\n6 text 84"))[0] == "failed"
-    check = TaskOutcome(command)
-    check.saw(CALC + "4 text 0\n16 button 6")
-    assert check.refusal("app.element(16).click()", "")
+async def test_a_large_unit_after_a_number_is_no_sum_to_check():
+    assert await press_and_finish("5加三亿", "5+300000000=", ("5+300,000,000", "300,000,005"), read_each_time=True) == ("done", [])
 
 
 async def test_mac_calculator_window_under_app_header():
