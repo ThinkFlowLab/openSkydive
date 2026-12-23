@@ -133,6 +133,8 @@ export interface SettingsApi extends NotesApi {
   clearHistory(): Promise<void>;
   keyStatus(provider: string): Promise<KeyStatus>;
   brainStatus(): Promise<Record<BrainId, BrainStatus>>;
+  /** The voice in use: the one the person picked, or the one their keys decide. */
+  voiceInUse(): Promise<VoiceSource>;
   /** Keeps the key in the system keychain. It is never written to a file. */
   storeKey(variable: string, key: string): Promise<void>;
   updateStatus(): Promise<UpdateStatus>;

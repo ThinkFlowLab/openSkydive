@@ -1633,11 +1633,11 @@ async def test_a_change_said_before_the_user_stopped_the_task_starts_nothing():
 
 async def test_nothing_said_during_a_driven_task_follows_the_typed_task_before_it():
     # Review, 2026-12-21: a driven task has no words of its own; the typed task before it must not be carried.
-    from openskydive_bridge.driver import Driver
+    from openskydive_bridge.driver import Driver, Driving
     app = await _ended_while_speaking("先不说")
     assert app.session._last_request == "打开计算器。"
     app.session._conversations["t2"] = "c2"
-    await app.session._begin("t2", "drive", Driver(None))
+    await app.session._begin("t2", "drive", Driver(Driving(None, lambda answer: None)))
     assert app.session._last_request == "" and app.session._asked_for == ""
     await app.session.close()
 
