@@ -301,15 +301,18 @@ describe("the panel", () => {
   });
 
   it("asks a question with the action's name on its button", () => {
-    show(opened([...started, { type: "confirm", task: "t1", id: "c1", question: "Send this reply to Mara?", allow: "Send" }]));
+    const asked = opened([...started, { type: "confirm", task: "t1", id: "c1", question: "Send this reply to Mara?", allow: "Send" }]);
+    show(asked);
     expect(text("[data-part=question]")).toBe("Send this reply to Mara?");
+    expect(button("Send").disabled).toBe(true);
+    show(reduce(asked, { type: "ui/partSeen", id: "c1", part: "question" }));
     button("Send").click();
     expect(intents).toEqual([{ type: "answer", allow: true }]);
   });
 
   it("offers only Dismiss once the task is done", () => {
     show(opened([...started, { type: "done", task: "t1", summary: "Saved it", steps: 1 }]));
-    const result = [...root.querySelectorAll(".result button")].map((b) => b.getAttribute("aria-label") ?? b.textContent);
+    const result = [...root.querySelectorAll("[data-part=ask-foot] button")].map((b) => b.getAttribute("aria-label") ?? b.textContent);
     expect(result).toEqual(["Dismiss"]);
   });
 
@@ -846,7 +849,7 @@ describe("a question's picture", () => {
   const images = (): HTMLImageElement[] => [...root.querySelectorAll("img")];
   /** The question's own buttons, in the panel or the pill. */
   const buttons = (): string[] =>
-    [...root.querySelectorAll("[data-part=ask] .actions button, [data-part=pill] button")].map(
+    [...root.querySelectorAll("[data-part=ask-foot] .actions button, [data-part=pill] button")].map(
       (b) => b.textContent?.trim() || (b.getAttribute("aria-label") ?? ""),
     );
   const missing = (): HTMLElement | null => root.querySelector<HTMLElement>("[data-part=picture-missing]");
@@ -2528,6 +2531,16 @@ describe("what cloud voice does now", () => {
       Object.defineProperty(line(), "scrollWidth", { value: px, configurable: true });
     };
     const saying = (text: string): OverlayState => state([...working, paused("Holding…"), activity("hearing", text)]);
+    /** Without a direction the line ends at 300 px and the last letter lies here. jsdom lays out no text. */
+    const lastLetter = (left: number, right: number): (() => string) => {
+      let measured = "";
+      line().getBoundingClientRect = () => new DOMRect(100, 0, 200, 20);
+      Range.prototype.getBoundingClientRect = function (this: Range) {
+        measured = this.toString();
+        return new DOMRect(left, 0, right - left, 20);
+      };
+      return () => measured;
+    };
 
     it("lose their start and keep the newest, with the whole sentence on hover and to a screen reader", () => {
       show(state(working));
@@ -2538,6 +2551,49 @@ describe("what cloud voice does now", () => {
       wide(200);
       show(saying(words));
       expect(line().hasAttribute("data-newest")).toBe(false);
+    });
+
+    const arabic = "أرسلها إلى آنا وليس إلى بيتر هذه المرة وأخبرها أننا سنتأخر قليلا لأن القطار لا يعمل اليوم وعليها أن تبدأ";
+    it.each([
+      ["Arabic", "أرسلها إلى آنا وليس إلى بيتر هذه المرة", "rtl"],
+      ["Hebrew", "תשלח את זה לאנה ולא לפיטר הפעם", "rtl"],
+      ["the last 80 characters of a longer sentence", arabic.slice(-80), "rtl"],
+      ["an English title inside an Arabic sentence", "أرسل The Quarterly Finance Report إلى آنا", "rtl"],
+      ["a Latin name first, then Arabic", "Anna أرسل لها التقرير الجديد", "rtl"],
+      ["Arabic with a time last", "أرسلها إلى Anna غدا قبل 9:30", "rtl"],
+      ["Arabic that goes on in English", "أرسل the new quarterly report for the finance team in Berlin to Anna today", ""],
+      ["Hebrew that goes on in English", "תשלח the new quarterly report for the finance team in Berlin to Anna today", ""],
+      ["Arabic-Indic digits before English", "٣٠ copies for the finance team", ""],
+      ["Arabic-Indic digits after English", "copies for the finance team ٣٠", ""],
+      ["English with an Arabic name", "30 copies to أحمد before 9:30 today", ""],
+      ["Chinese", "把 Q3 report 发给 אנה 吧", ""],
+      ["no letters", "30 9:30 …", ""],
+    ])("follow the last letter once it would be out of view, here in %s", (_name, said, dir) => {
+      show(state(working));
+      wide(201);
+      const measured = lastLetter(99, 108);
+      show(saying(said));
+      expect([line().dir, line().hasAttribute("data-newest"), line().textContent]).toEqual([dir, true, `“${said}”`]);
+      expect(measured()).toBe(dir === "" ? "" : said.match(/\p{L}(?=\P{L}*$)/u)?.[0]);
+      wide(200);
+      show(saying(said));
+      expect([line().hasAttribute("dir"), line().hasAttribute("data-newest")]).toEqual([false, false]);
+      wide(201);
+      show(state([...working, { type: "step", task: "t1", n: 2, title: said, dry: false }]));
+      expect(line().hasAttribute("dir")).toBe(false);
+    });
+
+    it.each<[string, number, number, string]>([
+      ["at its right edge", 291, 300, ""],
+      ["at its left edge", 100, 109, ""],
+      ["past its right edge", 292, 301, "rtl"],
+      ["past its left edge", 99, 108, "rtl"],
+    ])("keep the English before a name in Arabic while its last letter is in the line: %s", (_where, left, right, dir) => {
+      show(state(working));
+      wide(201);
+      lastLetter(left, right);
+      show(saying("please send the quarterly report for this year to أحمد"));
+      expect([line().dir, line().hasAttribute("data-newest")]).toEqual([dir, true]);
     });
 
     it("are the only ones that do: a step or a reason keeps its start", () => {
@@ -2749,7 +2805,7 @@ describe("a dry run's result", () => {
     { type: "ui/open" },
   ];
   const done: OverlayInput = { type: "done", task: "t1", summary: "Export is top right.", steps: 2 };
-  const labels = (): string[] => [...root.querySelectorAll(".result button")].map((b) => b.textContent || (b.getAttribute("aria-label") ?? ""));
+  const labels = (): string[] => [...root.querySelectorAll("[data-part=ask-foot] button")].map((b) => b.textContent || (b.getAttribute("aria-label") ?? ""));
 
   it("offers to run it for real", () => {
     show(state([...dry, done]));

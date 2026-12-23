@@ -45,7 +45,8 @@ class Line(FakeBackend):
 async def frames(app, *pcm):
     for piece in pcm:
         await app.send("voice_pcm", pcm=base64.b64encode(piece).decode("ascii"))
-        await asyncio.sleep(0.001)
+        while not app.live._frames.empty():
+            await asyncio.sleep(0)
 
 
 async def say(app, voiced=40):
@@ -135,24 +136,51 @@ async def test_a_lost_request_said_again_waits_its_turn_and_the_task_goes_on():
     await app.session.close()
 
 
-@LOSSES
-@pytest.mark.parametrize("lost, goes_on", [("继续", True), (HUM, True), ("现在继续", True), (CHANGE, False)])
-async def test_continue_works_after_a_lost_word_and_waits_after_a_lost_change(lose, lost, goes_on):
-    app, _ = await talking_over_a_task(lost, "继续")
+async def pause_by_voice(app):
     app.session._voice_hands().pause()
+
+
+async def pause_by_hands(app):
+    app.session._arbiter.signal(user_input("you moved the mouse"), running=True)
+
+
+@LOSSES
+@pytest.mark.parametrize("pause", [pause_by_voice, pause_by_hands])
+@pytest.mark.parametrize("lost, in_the_end", [("继续", True), (HUM, True), ("", True), ("改成七吧", True), (CHANGE, False)])
+async def test_the_first_continue_after_a_loss_is_refused_and_said_and_only_a_lost_change_blocks_the_next(
+        lose, pause, lost, in_the_end):
+    app, _ = await talking_over_a_task(lost, "继续", "继续")
+    await pause(app)
+    if lose is opening and not lost:
+        lose = dropped  # a sound with no words that never left this computer is a noise
     await lose(app)
     await then_said(app, "继续", ear("resume", "继续"))
-    assert app.session._arbiter.paused is not goes_on
-    assert paused_and_told(app) is not goes_on and app.of("voice_alert")
+    assert app.session._arbiter.paused and app.of("voice_alert")[-1].fields["text"].startswith("没听清，任务已暂停")
+    await then_said(app, "继续", ear("resume", "继续"))
+    assert app.session._arbiter.paused is not in_the_end
     await app.session.close()
 
 
-async def test_a_sound_with_no_words_that_was_cut_off_does_not_block_continue():
-    app, _ = await talking_over_a_task("", "继续")
-    app.session._voice_hands().pause()
-    await dropped(app)
-    await then_said(app, "继续", ear("resume", "继续"))
-    assert not app.session._arbiter.paused
+async def test_a_change_the_task_is_just_taking_as_the_line_dies_is_not_said_to_be_lost():
+    app, agent = await talking_over_a_task(CHANGE, HUM)
+    Line.ready.set()
+    taking = asyncio.Event()
+    steer = app.live._hands.steer
+
+    async def takes_a_while(words):
+        await taking.wait()
+        return await steer(words)
+
+    app.live._hands.steer = takes_a_while
+    await say(app)
+    await until(lambda: app.live._pending)
+    call = asyncio.create_task(app.backend.says(LiveEvent("heard", text=CHANGE), ear("change", CHANGE)))
+    await asyncio.sleep(0.01)
+    await frames(app, *[QUIET] * 40, *[LOUD] * 10)
+    await app.backend.says(LiveEvent("closed", reason="ConnectionClosedError"))
+    taking.set()
+    await call
+    assert agent.steered and not app.of("voice_alert")
     await app.session.close()
 
 
