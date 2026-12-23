@@ -5,6 +5,8 @@ Only handle unambiguous forms. Never use an observation to grant permission or r
 import ast
 import re
 import sys
+from collections import Counter
+from typing import NamedTuple
 
 from .element_labels import MAX_TEXT, result_text
 from .voice_numbers import han_digits, joined_signs
@@ -46,6 +48,16 @@ _DIGIT_TITLE = re.compile(r'(?:点击|按下|click|press)\s*(?:数字键?|digit|
 _DISPLAY = re.compile(r'^[+~]?[ \t]*\d+ text ([-+×*0-9,.\u00a0\u202f]+)[ \t]*$', re.M)
 # Only remove separators from complete thousands groups. A comma can be a decimal mark.
 _GROUP = re.compile(r'(?<![\d.,\u00a0\u202f])\d{1,3}([,\u00a0\u202f])\d{3}(?:\1\d{3})*(?![\d.,\u00a0\u202f])')
+_CALC_TEXT = re.compile(r'^[+~]?[ \t]*\d+ text ([^\n]*\d[^\n]*)$', re.M)
+_NUMBER = re.compile(r"\d+(?:\.\d+)?")
+_HAN = "[零〇一二两三四五六七八九十百千万]+"
+_THEN = r"(?:(?:再|然后|接着)\s*)*"
+_SIGN = r"(?:[-+−×*xX÷/]|[加减][上去掉]?|[乘除]以?)[\s(（]*[-−负]?"
+# Digits, or a Chinese numeral that is a number by itself: not the 一 in 一共 or 加一行.
+_FIGURE = (r"(?:\d+(?:[.,]\d+)*|当前(?:显示的)?(?:数字|数值|结果)"
+           rf"|{_HAN}(?:点{_HAN})?(?=$|[^一-龥]|[加减乘除再的是得吧吗呢]|然后|接着|等于))")
+# From the start of a number only, so that the work grows with the length of the request.
+_LONGER = re.compile(rf"(?<![\d零〇一二两三四五六七八九十百千万])(?<!\d[.,]){_FIGURE}[\s)）]*{_SIGN}{_FIGURE}(?:[\s)）]*(?:[,，]\s*)?{_THEN}{_SIGN}{_FIGURE})+")
 _OP = {"加": "+", "减": "-", "乘以": "×", "乘": "×", "*": "×"}
 
 
@@ -58,6 +70,37 @@ _SET = re.compile(r'(?:把|将)?\s*([“"][^”"\n]{1,100}[”"](?:栏|字段|�
                   r'(?:[“"]([^”"\n]{1,400})[”"]|(?:纯)?英文\s+([A-Za-z ]+)(?:（[^）]*）)?|([^“”"\n]{1,400}))')
 _CHECK = re.compile(r'(取消\s*)?(勾选|选中|选择)\s*(.{1,400}?)(?:复选框)?')
 _IF_UNCHECKED = re.compile(r'(?:如果|若)?(.{1,100}?)(?:已选中|已勾选|若未选中|如果没选)')
+
+
+class _Longer(NamedTuple):
+    """A calculation that goes on beside the one sum the check can read, as in 1+2+3 or 3+(37+48)."""
+    digits: str
+    others: frozenset[str]  # its numbers besides the two of the sum
+    starts_elsewhere: bool  # another part can come before the sum, as in 60/2+3 or 1+2×3
+
+
+def _arithmetic(words: str) -> str:
+    # Keep decimals and signed operands out of the unsigned key hint. 点一下 means click.
+    expression = han_digits(words.replace("点一下", "点击"))
+    return joined_signs(re.sub(r"(?<=\d)点(?=\d)", ".", expression))
+
+
+def _ungrouped(text: str) -> str:
+    return _GROUP.sub(lambda m: m[0].replace(m[1], ""), text)
+
+
+def _longer(request: str, calc: tuple[str, str, str] | None) -> _Longer | None:
+    if calc is None:
+        return None
+    for match in _LONGER.finditer(request):
+        expression = _arithmetic(match[0])
+        for found in _CALC.finditer(expression):
+            if found.groups() == calc:
+                before, after = expression[:found.start()].strip(" (（"), expression[found.end():]
+                times_next = calc[1] in "+-加减" and re.match(r"\s*[×*xX÷/乘除]", after) is not None
+                others = Counter(_NUMBER.findall(_ungrouped(expression))) - Counter(calc)
+                return _Longer(expression, frozenset(others), bool(before) or times_next)
+    return None
 
 
 def _clauses(request: str):
@@ -126,11 +169,9 @@ class TaskOutcome:
                            or "计算器" in request)
         calculations = []
         if "计算器" in request:
-            # Keep decimals and signed operands out of the unsigned key hint. 点一下 means click.
-            expression = han_digits(request.replace("点一下", "点击"))
-            expression = re.sub(r"(?<=\d)点(?=\d)", ".", expression)
-            calculations = _CALC.findall(joined_signs(expression))
+            calculations = _CALC.findall(_arithmetic(request))
         self.calc = calculations[0] if len(calculations) == 1 else None
+        self.longer = _longer(request, self.calc)
         self.digits: dict[str, str] = {}
         self.equals: set[str] = set()
         self.operators: set[str] = set()
@@ -203,8 +244,8 @@ class TaskOutcome:
                     self.boxes[number] = label
 
     def _calculator(self, part: str) -> None:
-        values = [_GROUP.sub(lambda m: m[0].replace(m[1], ""), value)
-                  for value in _DISPLAY.findall(part.replace("\u200e", ""))]
+        part = part.replace("\u200e", "")
+        values = [_ungrouped(value) for value in _DISPLAY.findall(part)]
         self.pending = values[0] if len(values) == 1 else ""
         if not values:
             if "Tree: full" in part:
@@ -222,10 +263,28 @@ class TaskOutcome:
         self.expression = left + op + right
         a, b = int(left), int(right)
         answer = {"+": a + b, "-": a - b, "×": a * b}[op]
-        self.targets["calculation"] = values[-2:] == [self.expression, str(answer)]
+        self.targets["calculation"] = any((values[-2:] == [self.expression, str(answer)], self._went_on(part, str(answer))))
+
+    def _went_on(self, part: str, answer: str) -> bool:
+        """Whether Calculator shows another finished calculation that can be the longer one."""
+        if self.longer is None:
+            return False
+        shown = [_ungrouped(line).strip().replace("−", "-") for line in _CALC_TEXT.findall(part)][:-1]
+        return self.expression not in shown and any(
+            self._continues(line, answer) for line in shown if not re.fullmatch(r"-?[\d.,]+", line))
+
+    def _continues(self, line: str, answer: str) -> bool:
+        for known in (self.expression, answer):
+            rest, found = re.subn(rf"(?<![\d.]){re.escape(known)}(?![\d.])", " ", line, count=1)
+            if found:
+                return not self.longer.others.isdisjoint(_NUMBER.findall(rest))
+        # A later step shows a further number of the request and none of the sum's.
+        numbers = set(_NUMBER.findall(line))
+        later = bool(numbers & self.longer.others) and not (numbers - self.longer.others) & set(self.calc)
+        return self.longer.starts_elsewhere or later
 
     def calculation_hint(self) -> str:
-        if (not self.calc or not re.search(r"计算(?!器)|按等号|按下等号", self.request)
+        if (not self.calc or self.longer or not re.search(r"计算(?!器)|按等号|按下等号", self.request)
                 or re.search(r"只读|只看|仅查看|不要点击|不操作|不执行|不要操作|勿点击", self.request)):
             return ""
         left, op, right = self.calc
@@ -236,30 +295,37 @@ class TaskOutcome:
                 "After a partial input, read the display and continue at the next missing key. "
                 "Do not repeat equals.\n")
 
+    def _expected_digits(self) -> str:
+        if self.longer:
+            return self.longer.digits
+        left, _, right = self.calc
+        return (left if left.isdigit() else "") + right
+
     def _wrong_digit(self, calls, title: str) -> str | None:
         """Reject a contradictory literal calculator target. Never rewrite a click or run it here."""
         if not self.calc or len(self.digits) > 20:
             return None
-        left, _, right = self.calc
-        expected = (left if left.isdigit() else "") + right
+        left = self.calc[0]
+        expected = self._expected_digits()
         named = _DIGIT_TITLE.fullmatch(title.strip()) if len(calls) == 1 else None
+        in_turn = len(calls) == 1 and not self.longer  # what the next key of a longer calculation is, is not known
         for call in calls:
             target = call.func.value
             if not (isinstance(target, ast.Call) and isinstance(target.func, ast.Attribute)
                     and target.func.attr == "element" and target.args and isinstance(target.args[0], ast.Constant)):
                 continue
             number = str(target.args[0].value)
-            if len(calls) == 1 and number in self.equals and self.targets.get("calculation"):
+            if in_turn and number in self.equals and self.targets.get("calculation"):
                 return ("Not run: the requested expression and result are already displayed. "
                         "Read the result and finish. Pressing equals again repeats the operation.")
-            if len(calls) == 1 and self.pending and self.expression.startswith(self.pending):
+            if in_turn and self.pending and self.expression.startswith(self.pending):
                 short_left = left.isdigit() and self.pending != left and left.startswith(self.pending)
                 short_expression = self.pending != self.expression and not self.pending.isdigit()
                 if (number in self.operators and short_left) or (number in self.equals and short_expression):
                     return (f"Not run: the requested expression {self.expression} is incomplete. "
                             "Read the display, then enter the missing digits before advancing.")
             digit = self.digits.get(number)
-            if (len(calls) == 1 and digit and self.pending.endswith(digit)
+            if (in_turn and digit and self.pending.endswith(digit)
                     and self.expression.startswith(self.pending)
                     and not self.expression.startswith(self.pending + digit)):
                 return ("Not run: that digit is already present. Re-read the display and continue "
