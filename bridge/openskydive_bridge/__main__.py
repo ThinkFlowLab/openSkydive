@@ -18,7 +18,7 @@ from .early_speech import BRAIN_VARIABLE, early_start
 from .protocol import Event, StepAnswer, encode_event, encode_reply
 from .redact import Redactor, scrub_stderr
 from .scope import EveryApp, OneApp, Scope
-from .server import CLOSE_SECONDS, end_within, serve
+from .server import CLOSE_SECONDS, LET_GO_SECONDS, NOT_LET_GO, end_within, let_go_within, serve
 from .session import Session
 from .stdio import claim_stdout, stdin_reader
 
@@ -243,6 +243,7 @@ async def _run(args, redactor: Redactor) -> None:
         bar_in_front=None if args.fake else bar_in_front_reader(own_app_pid),
         show=_show(args),
         on_app_gone=lambda: end_within(CLOSE_SECONDS),
+        on_run_ending=lambda: let_go_within(LET_GO_SECONDS, lambda: write(Event("restarting", {"reason": NOT_LET_GO}))),
         live_voice=live_voice,
         task_model=_task_model(args, _agent_env(args)),
         bar=os.environ.get(BAR_VARIABLE) == "1",

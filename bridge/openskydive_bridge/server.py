@@ -13,6 +13,10 @@ log = logging.getLogger(__name__)
 
 # How long the bridge may take to let go once its input has ended, before it ends itself.
 CLOSE_SECONDS = 3.0
+# How long a run that was ended may take to let go: more than the clean-ups that have limits of their own, the driver's
+# reset (code_loop.RESET_WAIT) and the agent's abort (jiuwen_agent.ABORT_WAIT).
+LET_GO_SECONDS = 6.0
+NOT_LET_GO = "The last task did not end, so openSkydive restarted its helper"
 # How long what the bridge started may take to end after it: the driver allows its own clean-up 5 s.
 ORPHAN_SECONDS = 5
 
@@ -103,7 +107,29 @@ def end_within(seconds: float, exit: Callable[[int], object] = leave) -> threadi
         logging.shutdown()
         exit(1)
 
-    timer = threading.Timer(seconds, give_up)
+    return _after(seconds, give_up)
+
+
+def let_go_within(
+    seconds: float, say_why: Callable[[], object], exit: Callable[[int], object] = leave
+) -> Callable[[], None]:
+    """End the process, and say why, unless the returned function is called within ``seconds``.
+
+    An agent that ignores its cancellation could act again as soon as the arbiter opens for the next run: only the end of
+    its process rules that out. The app starts a new one with the user's next request, and by nothing else.
+    """
+
+    def give_up() -> None:
+        end_within(1.0, exit)  # whatever saying so does
+        log.error("A run did not let go within %.0f s of its end; ending the bridge", seconds)
+        say_why()
+        exit(1)
+
+    return _after(seconds, give_up).cancel
+
+
+def _after(seconds: float, then: Callable[[], None]) -> threading.Timer:
+    timer = threading.Timer(seconds, then)
     timer.daemon = True
     timer.start()
     return timer

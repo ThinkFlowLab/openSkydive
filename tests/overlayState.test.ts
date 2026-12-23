@@ -1080,6 +1080,13 @@ describe("the voice alert", () => {
       .toBe("Didn't get that change: say it again");
   });
 
+  it("says why the helper restarts, with cloud voice off and also when voice stops with it", () => {
+    const reason = "The last task did not end, so openSkydive restarted its helper";
+    const restarting: OverlayInput = { type: "restarting", reason };
+    expect(run([...started, restarting]).voiceAlert).toBe(reason);
+    expect(run([...started, voiceOn, restarting, { type: "live_voice", on: false, connected: false, spent_usd: 0, reason: "Voice stopped with the agent. Turn Cloud voice on again." }]).voiceAlert).toBe(reason);
+  });
+
   it("is ignored while cloud voice is off", () => {
     expect(run([...started, alert]).voiceAlert).toBe("");
   });

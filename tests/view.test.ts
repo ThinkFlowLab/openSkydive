@@ -763,6 +763,15 @@ describe("who is listening", () => {
     expect(note().textContent).toBe("Not listening while the task runs.");
   });
 
+  it("says on the pill and in the panel why the helper restarts, with cloud voice off", () => {
+    const reason = "The last task did not end, so openSkydive restarted its helper";
+    const pill = state([...started, { type: "restarting", reason } as OverlayInput]);
+    show(pill);
+    expect(root.querySelector("[data-part=pill] [data-part=title]")?.textContent).toBe(reason);
+    show({ ...pill, view: "panel" });
+    expect(root.querySelector("[data-part=panel]")?.textContent).toContain(reason);
+  });
+
   it("says in the panel what voice lost, also after it withdrew the task it had begun", () => {
     const lost = "Didn't catch that request: say it again";
     const running = state(started);

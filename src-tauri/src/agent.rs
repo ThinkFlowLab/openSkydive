@@ -269,7 +269,7 @@ impl Agent {
             if duplex.stop() {
                 sink(VOICE_LOST.to_owned());
             }
-            let failure = tracker.lock().unwrap().failure("The agent stopped unexpectedly");
+            let failure = tracker.lock().unwrap().bridge_ended();
             if let Some(event) = failure {
                 sink(event);
             }
@@ -814,6 +814,20 @@ mod tests {
         app.agent.send(START);
         assert_eq!(app.next(), START, "a second bridge was started");
         assert_eq!(app.in_force.get().mode, OverlayMode::Dry);
+    }
+
+    #[test]
+    fn a_request_lost_with_a_bridge_that_ended_itself_fails_with_its_reason_and_nothing_runs_until_the_next() {
+        let ends = r#"read a; read b; read c; echo '{"dir":"event","type":"restarting","reason":"why"}'; exit 1"#;
+        let (agent, rx) = agent(ends);
+        let next = || rx.recv_timeout(WAIT).unwrap();
+        agent.send(START);
+        agent.send(r#"{"dir":"command","type":"stop","task":"t1"}"#);
+        agent.send(&START.replace("t1", "t2"));
+        assert!(next().contains("restarting"));
+        let lost: serde_json::Value = serde_json::from_str(&next()).unwrap();
+        assert_eq!((&lost["type"], &lost["task"], &lost["reason"]), (&"failed".into(), &"t2".into(), &"why".into()));
+        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err(), "no other bridge starts by itself");
     }
 
     #[test]

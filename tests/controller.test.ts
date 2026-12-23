@@ -1442,6 +1442,18 @@ describe("the voice alert", () => {
     expect(last().voiceAlert).toBe("");
   });
 
+  it("goes after the same time when it says why the helper restarts, and leaves another alert alone", () => {
+    start();
+    voiceOn();
+    transport.deliver({ type: "restarting", reason: "restarts" });
+    vi.advanceTimersByTime(3_000);
+    transport.deliver({ type: "voice_listening" });
+    vi.advanceTimersByTime(VOICE_ALERT_MS - 3_001);
+    expect(last().voiceAlert).toBe("restarts");
+    vi.advanceTimersByTime(1);
+    expect(last().voiceAlert).toBe("");
+  });
+
   it("gives a newer alert with the same words its own full time", () => {
     start();
     voiceOn();

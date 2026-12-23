@@ -9,8 +9,10 @@ import time
 
 import pytest
 
+from openskydive_bridge.code_loop import RESET_WAIT
 from openskydive_bridge.fake_agent import FakeAgent
-from openskydive_bridge.server import end_within, serve
+from openskydive_bridge.jiuwen_agent import ABORT_WAIT
+from openskydive_bridge.server import LET_GO_SECONDS, end_within, let_go_within, serve
 from openskydive_bridge.protocol import parse_command
 from openskydive_bridge.scope import EveryApp
 from openskydive_bridge.session import Session
@@ -210,3 +212,46 @@ def test_a_driver_that_reads_no_input_ends_with_the_bridge_and_the_app_it_opened
 def test_the_bridge_leaves_also_when_it_cannot_look_for_what_it_started():
     program = "import os; from openskydive_bridge import server; os.environ['PATH'] = ''; server.leave(1)"
     assert subprocess.run([sys.executable, "-c", program], capture_output=True, timeout=15).returncode == 1
+
+
+def test_a_run_that_does_not_let_go_ends_the_process_and_says_why():
+    order, exited = [], threading.Event()
+    let_go_within(0.05, lambda: order.append("why"), exit=lambda code: (order.append(code), exited.set()))
+    assert exited.wait(2)
+    assert order == ["why", 1]
+
+
+def test_the_process_ends_also_when_saying_why_does_not_return():
+    exited, blocked = threading.Event(), threading.Event()
+    let_go_within(0.05, lambda: blocked.wait(5), exit=lambda code: exited.set())
+    assert exited.wait(3)
+    blocked.set()
+
+
+def test_a_run_that_lets_go_in_time_leaves_the_process_alone():
+    exited = threading.Event()
+    let_go_within(0.05, lambda: None, exit=lambda code: exited.set())()
+    assert not exited.wait(0.3)
+
+
+def test_the_clean_ups_with_limits_of_their_own_end_before_the_run_counts_as_stuck():
+    assert LET_GO_SECONDS > RESET_WAIT + ABORT_WAIT
+
+
+async def test_the_limit_runs_from_the_end_of_a_run_until_its_agent_has_let_go():
+    agent, limits, events = Holds(), [], []
+
+    def ending():
+        limits.append("runs")
+        return lambda: limits.append("over")
+
+    session = Session(agent, events.append, scope=EveryApp(), on_run_ending=ending)
+    await session.handle(parse_command(START))
+    await asyncio.sleep(0.01)
+    assert limits == []
+    stopping = asyncio.create_task(session.handle(parse_command('{"dir":"command","type":"stop","task":"t1"}')))
+    await until(lambda: events[-1].type == "stopped")  # said at once
+    assert limits == ["runs"] and not stopping.done()
+    agent.let_go.set()
+    await stopping
+    assert limits == ["runs", "over"]

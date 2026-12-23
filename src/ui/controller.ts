@@ -1,5 +1,6 @@
 import {
   adoptedRequest,
+  alertIn,
   canAllow,
   canRunForReal,
   guideFinished,
@@ -133,7 +134,7 @@ export class Controller {
       // The GPT-Live preview is for conversation only, including when a typed task is running.
       if (this.state.liveVoice.provider === "gpt-live" && (event.type === "voice_request" || event.type === "voice_steer")) return;
       this.apply(event);
-      if (event.type === "voice_alert" && this.state.voiceAlert === event.text) this.expireVoiceAlert(event.text);
+      this.expireAlertOf(event);
       if (event.type === "voice_request") this.spoken(event.text, event.submit, event.early);
       if (event.type === "voice_steer") this.spokenSteer(event.task, event.text);
       if (event.type === "voice_answer") this.spokenAnswer(event.task, event.id, event.allow);
@@ -337,6 +338,11 @@ export class Controller {
     this.unsubscribe();
     clearInterval(this.ticker);
     if (this.voiceAlertTimer !== null) clearTimeout(this.voiceAlertTimer);
+  }
+
+  private expireAlertOf(event: AgentEvent): void {
+    const said = alertIn(event);
+    if (said !== "" && this.state.voiceAlert === said) this.expireVoiceAlert(said);
   }
 
   /** The newest alert gets its own full time; an older timer would clear the same words early. */

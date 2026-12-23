@@ -10,6 +10,8 @@ pub struct TaskTracker {
     live: Option<String>,
     /// The task the core ended itself: what its bridge still says of it comes too late.
     gone: Option<String>,
+    /// Why the bridge said it ends itself: the reason for the task that is lost with it.
+    last_words: Option<String>,
 }
 
 const STARTS: [&str; 3] = ["start", "follow_up", "drive"];
@@ -33,7 +35,18 @@ fn steers(line: &str) -> bool {
     serde_json::from_str::<Value>(line).is_ok_and(|value| value.get("steer").and_then(Value::as_bool) == Some(true))
 }
 
+fn last_words(line: &str) -> Option<String> {
+    let value: Value = serde_json::from_str(line).ok()?;
+    (value.get("type")? == "restarting").then_some(value.get("reason")?.as_str()?.to_string())
+}
+
 impl TaskTracker {
+    /// The `failed` event for the live task as its bridge ends, if there is one: with the bridge's reason, when it gave one.
+    pub fn bridge_ended(&mut self) -> Option<String> {
+        let said = self.last_words.take();
+        self.failure(said.as_deref().unwrap_or("The agent stopped unexpectedly"))
+    }
+
     /// Call with every command line handed to the bridge.
     pub fn sent(&mut self, line: &str) {
         if let Some((_, task)) = started_by(line).filter(|_| !steers(line)) {
@@ -45,6 +58,7 @@ impl TaskTracker {
     /// Call with every line the bridge writes. False for one about the task the core ended, and for the answer to a step,
     /// which only that task can have had: nobody is to hear it.
     pub fn received(&mut self, line: &str) -> bool {
+        self.last_words = self.last_words.take().or_else(|| last_words(line));
         let Some((kind, task)) = kind_and_task(line) else { return self.gone.is_none() || reply_id(line).is_none() };
         if ENDINGS.contains(&kind.as_str()) && self.live.as_deref() == Some(task.as_str()) {
             self.live = None;
@@ -206,6 +220,15 @@ mod tests {
         tracker.sent(START);
         assert!(tracker.received(picture));
         assert!(tracker.received(stopped), "followed up, it is a task like any other");
+    }
+
+    #[test]
+    fn the_reason_of_a_bridge_that_ended_itself_is_used_once_also_with_no_task_to_lose() {
+        let mut tracker = TaskTracker::default();
+        assert!(tracker.received(r#"{"dir":"event","type":"restarting","reason":"why"}"#));
+        assert_eq!(tracker.bridge_ended(), None);
+        tracker.sent(START);
+        assert_eq!(failure(&tracker.bridge_ended().unwrap())["reason"], "The agent stopped unexpectedly");
     }
 
     #[test]
