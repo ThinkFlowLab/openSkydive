@@ -51,6 +51,11 @@ def hold(text: str) -> bool:
     return any((word in cjk) if _CJK.search(word) else (f" {word} " in en) for word in HOLD)
 
 
+def only_hold(text: str) -> bool:
+    """Whether the sentence is a ``HOLD`` word and nothing more ("Stop.", "暂停")."""
+    return _plain(text) in {_plain(word) for word in HOLD}
+
+
 # Why, for the run log: fixed codes, never words.
 NO_CALL, NOT_GROUNDED, NO_CARD, CANNOT_RESUME, NOT_PAUSED, NO_TASK = (
     "no_call", "not_grounded", "no_card", "not_voice_paused", "not_paused", "no_task")
