@@ -208,6 +208,20 @@ async def test_a_holding_word_in_a_request_holds_the_next_one_too(words):
     await app.session.close()
 
 
+async def test_a_stop_said_once_the_held_task_runs_is_judged_by_itself():
+    app = await speaking(spotter=FakeSpotter("停"))
+    await app.live.speech_end()
+    await begins(app)
+    await app.send("resume", task="t2")
+    await app.send("pause", task="t2")
+    await app.live.speech_start()
+    await app.live.audio(b"\0" * 3200)
+    await app.live.speech_end()
+    told = app.of("voice_intent")[-1].fields
+    assert (told["intent"], told["done"]) == ("pause", False)  # the button's pause is not the voice's
+    await app.session.close()
+
+
 async def test_a_stop_holds_one_request_and_none_after_it():
     app = await speaking("停")
     await app.live.speech_end()

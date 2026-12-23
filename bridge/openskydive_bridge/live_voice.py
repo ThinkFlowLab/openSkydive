@@ -1074,7 +1074,6 @@ class LiveVoice:
         self._deferred.clear()  # a request waiting for the next sentence: nobody will say it now
         self._vague = self._unchecked = None  # nor is what is said in a later session the answer to a question of this one
         self._hold_start = self._unplaced = self._open_across = None
-        self._next_held = False
         if self._preview_spotting or (self._turn is not None and self._turn.spotting):
             self._spotter = None  # an unfinished decoder may still be processing the first block
         self._preview_words = ""
@@ -1126,7 +1125,6 @@ class LiveVoice:
                 self._emit(Event("voice_intent", {"intent": START_TASK, "text": text, "heard": text, "done": False,
                                                   "note": NOT_STARTED}))
             self._queued.clear()
-            self._next_held = False
             self._say_queue()
 
     def _undecided_now(self) -> "_Turn | None":
