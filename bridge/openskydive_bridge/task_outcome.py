@@ -246,17 +246,22 @@ class TaskOutcome:
         changed.once_forbidden = self.once_forbidden | said.forbidden
         changed.forbidden = self.forbidden - said.named | said.forbidden
         changed.restricted = self.restricted - (said.named - changed.once_forbidden) | said.restricted
-        if self.save_requested or said.save_requested:  # overwriting for that save is asked about each time
-            changed.restricted.add("overwrite")
-        changed.save_requested = (self.save_requested or said.save_requested) and "save" not in changed.forbidden
-        if changed.save_requested and "overwrite" not in changed.forbidden:
-            changed.restricted.discard("overwrite")
+        if self.save_requested or said.save_requested:
+            changed._expect_save()
         changed.skipped, changed.asking = self.skipped - said.named, []
         changed.actions = dict(self.actions)
         changed.blocked_action = self.blocked_action if self.blocked_action in changed.forbidden else ""
         changed.active = True
         changed.chinese = self.chinese or said.chinese
         return changed
+
+    def _expect_save(self) -> None:
+        """A save was asked for: unless the words forbid it now, replacing a file for it is asked about each time."""
+        self.save_requested = "save" not in self.forbidden
+        if self.save_requested and "overwrite" not in self.forbidden:
+            self.restricted.discard("overwrite")
+        else:
+            self.restricted.add("overwrite")
 
     @staticmethod
     def _keeps_values(change: str) -> bool:

@@ -74,9 +74,12 @@ class KeptNames:
             exempt = set() if self._attributes_set else (self._plain | self._imported) - self._other
             self._may_send |= {name for name in self._names - exempt if name in self._other or not hasattr(builtins, name)}
         if _leaves_input(tree):
-            step = self._allowed if self._allowed and self._allowed.code == code else StoredStep(code, "", None)
-            if step not in self.stored:
-                self.stored.append(step)
+            self._store(code)
+
+    def _store(self, code: str) -> None:
+        step = self._allowed if self._allowed and self._allowed.code == code else StoredStep(code, "", None)
+        if step not in self.stored:
+            self.stored.append(step)
 
     def _bind(self, tree: ast.Module) -> None:
         for name, value in _bindings(tree):
