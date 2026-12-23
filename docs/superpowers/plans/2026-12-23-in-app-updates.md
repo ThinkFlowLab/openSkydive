@@ -63,16 +63,17 @@ saved (error -25293). With one certificate it can.
 ```mermaid
 flowchart LR
   T1["1. Check now"] --> T6["6. Install and restart"]
-  T2["2. One Mac identity"] --> T3["3. Update tests in CI"]
+  T2["2. One Mac identity"] --> T5["5. Update files"]
+  T5 --> T3["3. Update tests in CI"]
   T3 --> T4["4. Hand check on a Mac"]
   T4 --> T6
-  T5["5. Update files"] --> T6
+  T5 --> T6
   S["Repository settings"] --> K["Real keys added"]
   T2 --> K
   T5 --> K
 ```
 
-Each task is one pull request, except Task 4. Tasks 1, 2 and 5 can start at the same time.
+Each task is one pull request, except Task 4. Tasks 1 and 2 can start at the same time.
 
 ## Repository settings (a maintainer, before any real key is added)
 
@@ -112,7 +113,7 @@ checkForUpdate(): Promise<UpdateStatus>; // resolves when the check is over
   - `what_check_now_found_stays_and_the_daily_check_stays_off`: one request in 50 hours.
   - `clicks_that_wait_together_make_one_request_and_all_hear_its_end`.
   - `a_failed_check_reports_its_reason_each_time_and_a_working_one_clears_it`.
-  - `switching_checks_off_hides_the_update_and_asks_nothing` keeps passing unchanged.
+  - `switching_checks_off_hides_the_update_and_asks_nothing` also expects `NotYet` as the last result.
 - [ ] **Step 2: Write the failing page tests** in `tests/settingsView.test.ts`. The exact texts are `Checking…`,
   `Up to date`, `Update available: v0.2.0` and `Could not check: <reason>`. The button **Check now** is disabled
   while checking.
