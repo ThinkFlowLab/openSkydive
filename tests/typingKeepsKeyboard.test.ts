@@ -123,7 +123,9 @@ describe("while the person types a change in the panel", () => {
   it("keeps it when a spoken yes comes before the question was seen, and when the question then ends", () => {
     say(ASKED);
     type("not Word but");
-    expect(moves(() => (say(SPOKEN_YES), say(GIVEN_UP)))).toEqual([]);
+    expect(moves(() => say(SPOKEN_YES))).toEqual([]);
+    expect(controller.current.voiceAlert).toContain("Not allowed yet");
+    expect(moves(() => say(GIVEN_UP))).toEqual([]);
     expect(answers()).toEqual([]);
   });
 
@@ -134,6 +136,7 @@ describe("while the person types a change in the panel", () => {
       say({ ...ASKED, preview: PIXEL });
       type("not Word but");
       expect(moves(() => say(line))).toEqual([]);
+      expect(controller.current.phase).toBe("thinking");
       expect(document.contains(box())).toBe(true);
     },
   );
