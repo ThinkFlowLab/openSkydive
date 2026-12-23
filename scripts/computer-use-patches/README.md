@@ -47,6 +47,7 @@ Each patch's note says what it does in full. In short:
 - `0011-find-a-closed-app-by-name.patch`: `computer.list_apps(closed=name)` also gives the closed app of exactly that
   name on Linux and Windows, for the bridge to open the app a spoken request names before the model's first call. On
   Windows a running app that is listed by its file (win32calc) then also has the name of its Start-menu entry.
+  Installed apps with a longer name that holds that one come with it, so that the bridge does not open the wrong one.
 
 ## Adding a patch
 

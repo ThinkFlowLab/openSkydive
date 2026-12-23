@@ -10,7 +10,7 @@ import pytest
 from openskydive_bridge import live_port
 from openskydive_bridge.first_look import look_code
 from openskydive_bridge.open_first import (CLOSED_MARK, ONLY_OPEN, OPEN_APP, OPENED_NOTE, SWITCH, Hints, choose_open,
-                                           enabled, only_answer, split_listing, with_open_fields)
+                                           enabled, only_answer, open_or_why, split_listing, with_open_fields)
 from openskydive_bridge.preamble import with_preamble
 from openskydive_bridge.restart import with_apps
 
@@ -528,8 +528,8 @@ def test_the_ear_is_offered_the_fields_only_where_an_open_can_happen(monkeypatch
 
 
 class NamedDriver:
-    """computer.list_apps(closed=name) as the patched driver answers: the running apps, and the closed one of exactly
-    that name."""
+    """computer.list_apps(closed=name) as the patched driver answers: the running apps, the closed one of exactly
+    that name, and after it the installed ones with a longer name that holds it."""
 
     def __init__(self, installed):
         self.installed, self.asked = installed, []
@@ -538,9 +538,12 @@ class NamedDriver:
         self.asked.append(closed)
         running = [SimpleNamespace(display_name="gnome-terminal", is_running=True, visible_window_count=1,
                                    identifier=None, aliases=("Terminal",))]  # Linux gives a running app no identity
-        return running + [SimpleNamespace(display_name=name, is_running=False, visible_window_count=0, identifier=None,
-                                          aliases=others)
-                          for name, others in self.installed.items() if closed in (name, *others)]
+        rows = {name: SimpleNamespace(display_name=name, is_running=False, visible_window_count=0, identifier=None,
+                                      aliases=others) for name, others in self.installed.items()}
+        called = [name for name, others in self.installed.items() if closed in (name, *others)]
+        longer = [name for name, others in self.installed.items()
+                  if called and name not in called and any(closed in n for n in (name, *others))]
+        return running + [rows[name] for name in called + longer]
 
 
 def _named_listing(capsys, platform, ear, installed):
@@ -561,6 +564,15 @@ def test_elsewhere_the_named_closed_app_is_listed_and_chosen(capsys, platform):
     assert closed == [("计算器", 0, ("Calculator",))]
     assert choose_open("计算器", "打开计算器，算 12*7", running, closed) == "计算器"
     assert choose_open("计算器", "算 12*7", running, closed) is None  # the request's words must name it too
+
+
+@pytest.mark.parametrize("platform", ["linux", "win32"])
+def test_elsewhere_the_words_that_name_an_app_of_a_longer_name_do_not_open_the_shorter_one(capsys, platform):
+    installed = {"Calculator": ("计算器",), "Science": ("科学计算器",)}
+    running, closed = _named_listing(capsys, platform, "计算器", installed)
+    assert closed == [("Calculator", 0, ("计算器",)), ("Science", 0, ("科学计算器",))]
+    assert open_or_why("计算器", "打开科学计算器", running, closed) == (None, "longer_name")
+    assert choose_open("计算器", "打开计算器", running, closed) == "Calculator"
 
 
 @pytest.mark.parametrize("platform", ["linux", "win32"])
@@ -651,8 +663,6 @@ async def test_the_log_of_a_look_that_was_made_has_the_same_counts():
 
 
 def test_an_open_that_is_not_made_has_its_reason():
-    from openskydive_bridge.open_first import open_or_why
-
     running, closed = [("Notes", 1, ())], [("计算器", 0, ()), ("科学计算器", 0, ()), ("openSkydive", 0, ())]
     for said, request, why in (("Notes", "open Notes", "running"), ("微信", "打开微信", "unknown"),
                                ("计算器", "算一下", "not_in_words"), ("计算器", "打开科学计算器", "longer_name"),

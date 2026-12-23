@@ -44,7 +44,10 @@ def test_the_driver_offers_closed_apps_only_with_that_patch_s_file(tmp_path, mon
     monkeypatch.setattr(driver_patches, "_find", lambda name: SimpleNamespace(submodule_search_locations=[tmp_path]))
     assert not driver_patches.offers_closed_apps()
     (tmp_path / "native" / "query").mkdir(parents=True)
-    (tmp_path / "native" / "query" / "closed_apps.py").write_text('"""x"""\nREVISION = 1\n')
+    installed = tmp_path / "native" / "query" / "closed_apps.py"
+    installed.write_text('"""x"""\nREVISION = 1\n')  # does not list the apps of a longer name
+    assert not driver_patches.offers_closed_apps()
+    installed.write_text('"""x"""\nREVISION = 2\n')
     assert driver_patches.offers_closed_apps() and not driver_patches.offers_element_baseline()
 
 

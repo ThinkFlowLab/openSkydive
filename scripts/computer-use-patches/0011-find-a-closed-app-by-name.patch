@@ -17,6 +17,10 @@ What: computer.list_apps(closed="Calculator") gives the running applications and
   back to the same window. An entry that tells a program what to run gives none, and so do two entries with different
   names. When no entry has the asked name ("Google 浏览器"), the applications with a window that are listed by file name or
   ID are looked up by that, for at most 1 s together. The row's own name stays what it was.
+  Beside the closed application come the other installed ones with a longer name that holds one of its names
+  ("Calculator (Beta)" for "Calculator"), whether they run or not, so the host sees when the request means one of those
+  and opens neither. Linux lists them all. Windows' lookup finds by exact name, ID or program, so there only what it
+  happens to find is given.
   Not seen on either system: an application without a window whose launcher ended and whose program has another name
   and lies in another folder (Windows), or was not started by Gio (Linux).
   Linux lists installed entries, but cannot say that one is not running: a process has no link to its entry. The
@@ -178,10 +182,10 @@ index 9190004..abf4d60 100644
          return await self._query({"kind": "applications", "windowTitle": title}, 30000)
 diff --git a/computer_use_engine/native/query/closed_apps.py b/computer_use_engine/native/query/closed_apps.py
 new file mode 100644
-index 0000000..f32556c
+index 0000000..529f20d
 --- /dev/null
 +++ b/computer_use_engine/native/query/closed_apps.py
-@@ -0,0 +1,102 @@
+@@ -0,0 +1,119 @@
 +# coding: utf-8
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
@@ -191,6 +195,11 @@ index 0000000..f32556c
 +surely do not run (``closed``); a Windows one lists running applications
 +only, and has its launch lookup for one name. Its rows are launch entries, which
 +say nothing of what runs, so the processes are asked (``windows_programs``).
++
++Beside a closed application come the other installed ones whose longer name
++holds the asked one ("Text Editor (Beta)" for "Text Editor"), as far as the
++directory lists them: a host can see that a request means one of those.
++Windows' lookup finds little more than the one name.
 +
 +Windows lists a running program without a declared ID by its file's name
 +(win32calc, chrome). The same lookup knows the name the user sees, and a
@@ -212,7 +221,7 @@ index 0000000..f32556c
 +    from computer_use.protocol.records import Record
 +
 +# A host reads this line to see whether list_apps takes closed=. Raise it when what closed= gives changes.
-+REVISION = 1
++REVISION = 2
 +
 +LOOKUP_TIMEOUT_MS = 1500
 +RUNNING_LOOKUP_S = 1.0  # for all the running programs together
@@ -224,9 +233,17 @@ index 0000000..f32556c
 +    return bool(value.strip()) and len(value) <= MAX_NAME and value.isprintable() and not set(value) & set("/\\:")
 +
 +
++def _names(application: Record) -> set[str]:
++    return {value.strip().casefold() for value in (application["displayName"], *application.get("aliases", ()))}
++
++
 +def is_called(application: Record, name: str) -> bool:
-+    names = (application["displayName"], *application.get("aliases", ()))
-+    return name.strip().casefold() in {value.strip().casefold() for value in names}
++    return name.strip().casefold() in _names(application)
++
++
++def _has_longer_name(application: Record, names: set[str]) -> bool:
++    """Whether a name of this application holds one of these names and more."""
++    return any(name and name in own and name != own for own in _names(application) for name in names)
 +
 +
 +async def _look_up(native: NativeDirectory, session: str, name: str, timeout_ms: int) -> list[Record]:
@@ -258,7 +275,8 @@ index 0000000..f32556c
 +
 +
 +async def running_and_closed(native: NativeDirectory, directory: DirectoryFacts, name: str) -> list[Record]:
-+    """The directory's running applications, then the closed one of exactly this name, when there is just one.
++    """The directory's running applications, then the closed one of exactly this name, when there is just one, then
++    the installed ones, closed or not, that have a longer name with one of its names in it.
 +
 +    When the lookup fails, the running applications are still given.
 +    """
@@ -283,7 +301,10 @@ index 0000000..f32556c
 +        installed = [{**item, "closed": not may_run(item, programs)} for item in installed]
 +    called = [item for item in installed if is_called(item, name)]
 +    # With a second of the name, or one that may be running, the name does not say which one is meant.
-+    return running + (called if len(called) == 1 and called[0].get("closed") is True else [])
++    if len(called) != 1 or called[0].get("closed") is not True:
++        return running
++    longer = [item for item in installed if item is not called[0] and _has_longer_name(item, _names(called[0]))]
++    return running + called + longer
 diff --git a/computer_use_engine/native/query/windows_programs.py b/computer_use_engine/native/query/windows_programs.py
 new file mode 100644
 index 0000000..e354192
@@ -623,10 +644,10 @@ index ea26a39..0514698 100644
          apps, members, windows, notes = self.discover(ctx, include_installations=False)
 diff --git a/tests/unit_tests/test_closed_apps_by_name.py b/tests/unit_tests/test_closed_apps_by_name.py
 new file mode 100644
-index 0000000..7e6787b
+index 0000000..a224e96
 --- /dev/null
 +++ b/tests/unit_tests/test_closed_apps_by_name.py
-@@ -0,0 +1,391 @@
+@@ -0,0 +1,404 @@
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
 +"""``list_apps(closed=name)``: the running applications, and the closed one of exactly that name."""
@@ -869,10 +890,23 @@ index 0000000..7e6787b
 +    assert names(Directory("windows", [], [mail, {**mail, "id": "two"}]), "Mail") == []
 +
 +
++def test_apps_whose_longer_name_holds_the_closed_ones_come_after_it():
++    beta = row("Calculator (Beta)", closed=True)
++    science = row("Science", aliases=["科学计算器"])  # holds another name of the closed one, and may be running
++    directory = Directory("linux", [*LINUX, beta, science])
++    given = [("Files", True), ("Calculator", False), ("Calculator (Beta)", False), ("Science", False)]
++    assert names(directory, "Calculator") == names(directory, "计算器") == given
++    # The longer name itself, and a name whose own app is not surely closed, bring no other app.
++    assert names(directory, "Calculator (Beta)") == [("Files", True), ("Calculator (Beta)", False)]
++    assert names(Directory("linux", [*LINUX, row("Notes Pro", closed=True)]), "Notes") == [("Files", True)]
++
++
 +def test_windows_looks_that_one_name_up():
 +    directory = Directory("windows", [row("Files", True)], [NOTEPAD, {**NOTEPAD, "displayName": "Notepad Classic"}])
++    assert names(directory, "notepad") == [("Files", True), ("Notepad", False), ("Notepad Classic", False)]
 +    # What Windows finds by a program's file name is not called that, and is left out.
-+    assert names(directory, "notepad") == [("Files", True), ("Notepad", False)]
++    other = Directory("windows", [row("Files", True)], [NOTEPAD, {**NOTEPAD, "displayName": "Editor"}])
++    assert names(other, "notepad") == [("Files", True), ("Notepad", False)]
 +    assert [name for name, _ in directory.asked] == ["notepad"]
 +
 +

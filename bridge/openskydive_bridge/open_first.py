@@ -8,9 +8,10 @@ reading Calculator, which opens it. With the switch on:
   "别打开计算器", "计算器怎么用", "打开计算器……算了" and an app named inside words to be typed name no app to open.
   ``LiveVoice`` keeps the two fields for the words it sends (``Hints``); nothing else of them leaves this computer.
 * When that task starts, the bridge lists the closed apps with the running ones, in the same driver call
-  (``with_closed``; on Linux and Windows only the closed app of the ear's exact name); only the running ones go to
-  the model, as before. The ear's name must be one closed app's name or another name of it, and the request's words
-  must name that app as it is written (``choose_open``): a name the ear made up or translated opens nothing.
+  (``with_closed``; on Linux and Windows only the closed app of the ear's exact name, with the installed
+  ones whose longer name holds it); only the running ones go to the model, as before. The ear's name must be one
+  closed app's name or another name of it, and the request's words must name that app as it is written, and no app of
+  a longer name (``choose_open``): a name the ear made up or translated opens nothing.
 * The bridge then opens and reads it with the code the model would write (reading a closed app opens it), through
   the model's own path (``RealAgent._take_first_look``): code_check, the run's Authorizer (Private mode, app sharing,
   the gate), pause and stop. The model gets it as its first call with a note saying openSkydive made it.
@@ -61,7 +62,8 @@ CLOSED_LIST = ("\nprint(" + repr(CLOSED_MARK) + ")\n"
 # On Linux and Windows the driver itself (patch 0011) says which app of one name is installed and not running, by what
 # each system can tell: Linux has no identity for a running app, so there it is the processes' and windows' own
 # evidence, and Windows lists running apps only, so there it is a lookup of the name and no process that may be the
-# app's. The rows need no check here.
+# app's. The rows need no check here. After that app come the installed ones whose longer name holds its name; they
+# may be running, and are never opened: they only tell open_or_why that the words name another app.
 NAMED_CLOSED_LIST = ("\nprint(" + repr(CLOSED_MARK) + ")\n"
                      "for a in every:\n"
                      "    if not a.is_running:\n"
