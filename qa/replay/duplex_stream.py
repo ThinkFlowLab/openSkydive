@@ -90,7 +90,9 @@ async def replay(args):
     agent = Rows([])
     agent.read = []
     stats = dict(samples=0, interrupted=False, taken=False, changed=False, cuts=0)
+    stats["packets"] = []
     playing_until = 0.0
+    spoken_over = asyncio.Event()
     tasks = set()
 
     async def send(kind, **fields):
@@ -100,7 +102,11 @@ async def replay(args):
         nonlocal playing_until
         now = time.monotonic()
         if event.type == "voice_audio":
-            samples = len(base64.b64decode(event.fields["pcm"])) // 2
+            pcm = base64.b64decode(event.fields["pcm"])
+            samples = len(pcm) // 2
+            # A long reply is spoken over in its last second, counted from its first packet.
+            asyncio.get_running_loop().call_later(max(args.long_reply_s - 1, 0), spoken_over.set)
+            stats["packets"].append(int.from_bytes(pcm[:2], "little"))
             playing_until = max(playing_until, now) + samples / 24000
             stats["samples"] += samples
         elif event.type == "voice_cut":
@@ -122,7 +128,8 @@ async def replay(args):
     def build(hands, em):
         if args.fake:
             from qwen_script import ScriptedQwen
-            factory = lambda: ScriptedQwen(args.language, args.earlier, native=False, over=args.over)
+            factory = lambda: ScriptedQwen(args.language, args.earlier, native=False, over=args.over,
+                                           long_reply_s=args.long_reply_s)
             live = LiveVoice(factory, hands, em, cap_usd_per_hour=args.cap)
         else:
             env = dict(os.environ, OPENSKYDIVE_LIVE_BACKEND=provider)
@@ -152,7 +159,7 @@ async def replay(args):
         started = time.monotonic()
         change = None
         for n in range(1600):
-            if change is None and playing_until > time.monotonic():
+            if change is None and spoken_over.is_set():
                 change = n
             if change is not None and n-change < len(second):
                 pcm = second[n-change]
@@ -187,6 +194,8 @@ if __name__ == "__main__":
     parser.add_argument("--language", choices=["en", "zh"], default="en")
     parser.add_argument("--earlier", choices=list(PASSES), default="ack",
                         help="the first sentence: a thank you, or a question, after which the task waits for Resume")
+    parser.add_argument("--long-reply-s", type=float, default=0,
+                        help="with --fake: the first reply lasts this long and comes at 4 times its speed")
     parser.add_argument("--over", choices=["change", "cancel_queued"], default="change",
                         help="with --fake, what is said over the reply: a change, or words that take the task back")
     parser.add_argument("--cap", type=float, default=.05)

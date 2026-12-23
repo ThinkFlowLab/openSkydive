@@ -314,7 +314,10 @@ Click **Turn off** or close the overlay to stop listening. Private mode disables
 
 The same AVAudioEngine captures and plays speech with system echo cancellation enabled. Local dictation
 gives up the microphone when Cloud voice is on, which the bridge says once the local models are loaded. The native process sends 20 ms frames of 16 kHz mono PCM
-to the bridge. It plays 24 kHz mono replies and discards queued audio on interruption. Audio stays out of
+to the bridge. It plays 24 kHz mono replies and discards queued audio on interruption. Up to 180 s of a reply wait in
+memory for the speaker (under 10 MB). A reply that would need more ends there, and the run log says so (`live_reply_too_long`,
+with no words). The connection is not closed for being idle, or renewed, while a reply still plays. When the question of a card
+is being read and the card closes, the reading stops, and a new question is read at once. Audio stays out of
 webviews, MCP and history. The live voice stream has no capture of its own and no stream of the screen. Two
 switches on `set_live_voice`, both off unless the overlay sends them, let one small picture (JPEG, fit to 640x360 for the
 task's, 960x540 for the whole screen) go with a sentence the model hears: `voice_screen` while a task runs (the newest screenshot of the task's window
