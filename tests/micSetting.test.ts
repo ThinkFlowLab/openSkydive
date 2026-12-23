@@ -16,7 +16,7 @@ const startWith = (micOn: boolean): void => {
   bar = new Controller({
     transport: { send: (command) => void sent.push(command), onEvent: (listener) => { deliver = listener; return () => {}; } },
     render: () => {}, clock: () => 0, newTaskId: () => "t1", openPane: () => {}, voiceOnOpen: async () => "gemini",
-    keepVoice: { on: async (source) => void kept.push(source), pictures: async () => {} },
+    keepVoice: { on: async (source) => void kept.push(source) },
     preferences: preferencesIn({ ...STORED, micOn }),
   });
 };
