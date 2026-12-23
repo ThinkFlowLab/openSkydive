@@ -8,6 +8,8 @@ from .voice_decide import hold
 # Speech this short while a reply plays does not cut it (RFC v2: a duration, no word list): "嗯", "ok". Longer speech
 # cuts it, and the ear decides what it was.
 ACK_UNDER_S = 0.6
+# The most of a reply that waits to be played: the longest text read aloud (600 characters) takes about 150 s in Chinese.
+PLAYER_MAX_S = 180.0  # the core's player takes a little more (``MAX_QUEUED`` in duplex.rs), so it drops nothing of this
 CONTINUATION_MS = 800  # how long the GPT-Live preview waits for more words it was told to expect
 
 
@@ -28,7 +30,9 @@ class Overlap:
         self.reset()
 
     def reset(self):
-        self.until = 0.0
+        self.until = 0.0  # when the last audible part of what was sent has been heard
+        self.queued_until = 0.0  # when the player has nothing left, silence included
+        self.full = False
         self.checking = False
         self.faint = False
         self.pending_words = False
@@ -49,12 +53,18 @@ class Overlap:
             self.faint = False
 
     def playback(self, data: bytes, now: float) -> bytes:
+        """What of ``data`` goes to the player: nothing once ``PLAYER_MAX_S`` wait, until they are played, so a reply
+        that long ends early and never skips words."""
+        # Providers may send several chunks in a burst. Count what is queued with one jitter margin.
+        ends = max(now + 0.16, self.queued_until) + len(data) / 48000
+        self.full = ends > now + PLAYER_MAX_S or (self.full and now < self.queued_until)
+        if self.full:
+            return b""
+        self.queued_until = ends
         samples = memoryview(data).cast("h")
         if any(abs(s) > 128 for s in samples):
             self.awaiting_until = 0.0
-            # Providers may send several chunks in a burst. Count queued speech with one jitter
-            # margin, bounded by the native player's 32 packets of at most 200 ms each.
-            self.until = min(now + 6.4, max(now + 0.16, self.until) + len(data) / 48000)
+            self.until = ends
         if self.checking:
             # Keep the live playout clock running instead of queueing a burst for an ack.
             # Duck 36 dB on onset, then 18 dB once a possible acknowledgement is heard.

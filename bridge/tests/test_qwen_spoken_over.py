@@ -7,10 +7,12 @@ import json
 import pytest
 
 from openskydive_bridge.arbiter import voice_pause
+from openskydive_bridge.live_port import DROPPED, LiveEvent
 from openskydive_bridge.live_voice import SAY_AGAIN, SAY_AGAIN_ZH, UNDELIVERED_ZH
 
 from .test_live_qwen import Offline
-from .test_live_voice import SLOW, App, Steerable
+from .test_live_voice import SLOW, App, Steerable, ear
+from .test_voice_number_yes import asked_with_nothing_running
 
 
 class Speaker:
@@ -148,6 +150,16 @@ async def test_faint_speech_and_the_apps_own_words_are_not_named(marks):
     await user.ends("a")
     assert alerts(user) == []
     await user.app.session.close()
+
+
+async def test_a_no_that_was_spoken_over_ends_the_offer_of_a_number_read_back():
+    app = await asked_with_nothing_running()
+    await app.speak()
+    await app.speak()
+    await app.backend.says(LiveEvent("turn_done", reason=DROPPED, text="no, wait"), LiveEvent("heard", text="yes"),
+                           ear("ack", "yes"), LiveEvent("turn_done"))
+    assert app.of("voice_request") == []
+    await app.session.close()
 
 
 async def test_a_change_said_with_an_okay_is_named():

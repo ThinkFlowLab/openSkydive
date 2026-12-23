@@ -247,7 +247,7 @@ class Session:
                 return
             if event.type == "confirm" and self.live is not None:
                 read_out = SAY_QUESTION + ("" if self._voice_answers else ON_SCREEN)
-                self.live.say(read_out, self._asked[2], self._asked_for)
+                self.live.say(read_out, self._asked[2], self._asked_for, self._confirmations.pending(self._asked[1]))
 
         return send
 
@@ -837,9 +837,16 @@ class Session:
             run.say("task_model", model=model, brain=brain)  # the panel's label: which model this run asks
         if self._app_is_gone:
             return  # saying so found the app gone: no worker, no model call
-        if said_before == "pause":  # the user said 停 to it before it began: it begins held ("继续" lets it go); after
-            self._voice_hands().pause()  # "thinking", so the panel shows the pause (review), before the first step
+        self._hold_at_start(said_before)  # after "thinking", so the panel shows the pause (review), before the first step
         self._worker = asyncio.create_task(self._drive(agent, run, request, self._conversations[task], authorize))
+
+    def _hold_at_start(self, said_before: str | None) -> None:
+        """The user said 停 to the task before it began: it begins held ("继续" lets it go). Or they are speaking now."""
+        match said_before:
+            case "pause":
+                self._voice_hands().pause()
+            case "speaking":
+                self._voice_hands().soft_hold()
 
     def _resumed(self) -> None:
         if self._hands_off is not None:
@@ -926,5 +933,6 @@ class Session:
                 watcher.cancel()
             if self.live is not None:
                 self.live.forget()  # what was said about this task is not told to a connection for the next
+                self.live.hold_next(self._arbiter.holder in (VOICE, "pause_button"))  # paused, and ended all the same
                 self.live.task_ended(finished)  # a request said while it ran starts now, or goes
                 self.live.say(SAY_RESULT, result, run.asked_for)

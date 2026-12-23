@@ -356,7 +356,22 @@ def quote_differs(quote: str, transcript: str) -> bool:
     return find_quote_conflict(quote, transcript) is not None
 
 
-# ---- the yes to a number read back ----
+# ---- the answer to a number read back ----
+_HAN_ONES = "零〇一幺二两三四五六七八九十"
+# A number in Chinese characters that is surely one: "五十", "一百", "五元"; not "那一行", "两个", "百度", "十分" or "万一".
+_SURE_HAN = re.compile(rf"[{_HAN_ONES}](?:[{_HAN_ONES}百千万]|(?=元|美元|欧元))")
+
+
+def corrects_number(words: str) -> bool:
+    """Whether a sentence says a number, to put in the place of one read back: of two figures or more, or an amount. In
+    doubt it does not: "the blue one", "page 2"."""
+    text = _plain(words)
+    if _SURE_HAN.search(text):
+        return True
+    latin = _SPELLED.sub(_spelled, re.sub(f"[{_HAN_ONES}百千万]", " ", text))
+    return any(value.kind or len(value.digits.lstrip("-")) >= 2 for value in _values(latin))
+
+
 _YES = ("go ahead", "do it", "yes", "allow", "allow it", "approve", "confirm")
 _YES_TOO = ("yeah", "yep", "ok", "okay", "sure", "fine", "alright", "all right")  # beside a yes, never alone
 _YES_ZH = ("没问题", "可以", "确定", "允许", "同意", "确认", "批准", "確認", "確定", "允許")

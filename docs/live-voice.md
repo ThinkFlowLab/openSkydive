@@ -142,6 +142,10 @@ Every change to cloud voice is checked against this rule.
   the ear calls that sentence a stop, a pause or cancel_queued ("算了，不用了", the whole sentence quoted). One already sent
   to start begins paused. After a sentence the ear calls unclear, the request begins paused too and the bar says so: say
   "继续". After an ack, a question, talk in the room or a sentence with no call it starts.
+- **A sentence you are saying as one task ends or the next begins counts for the next one.** A queued request waits until
+  that sentence is decided; a request that has just begun takes no step until then. "停" or "等一下" in it holds that task,
+  and the bar says so; "那个不要了" drops what is queued. A task you had paused and that still ended by itself leaves the next one
+  paused too, unless your mouse or keyboard paused it. Anything else lets it go on. What is queued behind the held task stays.
 - **What you say while a finished guide is on screen:** a new request ends the guide and starts. A request that was queued
   while the guide was prepared stays queued until you are through the pointers, and later requests wait behind it.
 - **Anything else unclear takes one default.** A sentence the ear made no call for, one whose quoted words you did not
@@ -290,7 +294,7 @@ answers without a gap can still confuse playback.
 7. **If a change did not get through**, the task stays paused, and the bar says **没听清，任务已暂停，请再说一遍**
    (in English: *Didn't catch that: paused. Repeat the instruction or press Resume.*). Saying "继续" or "continue"
    alone cannot restart it, and neither can a sentence begun while an earlier one was still undecided.
-   - Repeat the change. Once the agent accepts it, say "继续" or "continue".
+   - Repeat the change. Once the agent accepts it, say "继续" or "continue". The same goes for a request that was lost.
    - To go on with the current plan, press **Resume** (⌘P / Ctrl+P).
    - Say "不做了" (the task is paused, so this ends it), or press **Esc Esc**, to stop the task.
    A short "嗯" or a cough never pauses it. With Gemini, a sentence that gets no answer counts as a cough
@@ -310,7 +314,10 @@ Click **Turn off** or close the overlay to stop listening. Private mode disables
 
 The same AVAudioEngine captures and plays speech with system echo cancellation enabled. Local dictation
 gives up the microphone when Cloud voice is on, which the bridge says once the local models are loaded. The native process sends 20 ms frames of 16 kHz mono PCM
-to the bridge. It plays 24 kHz mono replies and discards queued audio on interruption. Audio stays out of
+to the bridge. It plays 24 kHz mono replies and discards queued audio on interruption. Up to 180 s of a reply wait in
+memory for the speaker (under 10 MB). A reply that would need more ends there, and the run log says so (`live_reply_too_long`,
+with no words). The connection is not closed for being idle, or renewed, while a reply still plays. When the question of a card
+is being read and the card closes, the reading stops, and a new question is read at once. Audio stays out of
 webviews, MCP and history. The live voice stream has no capture of its own and no stream of the screen. Two
 switches on `set_live_voice`, both off unless the overlay sends them, let one small picture (JPEG, fit to 640x360 for the
 task's, 960x540 for the whole screen) go with a sentence the model hears: `voice_screen` while a task runs (the newest screenshot of the task's window
@@ -504,6 +511,11 @@ desktop agent still uses its own model and sharing settings.
   you repeat the app's own words within 0.5 s of its end, they are taken for its echo: say them again. An echo heard
   as words the app did not say, by both the ear and the spotter, is taken as speech; the ear's other checks (a whole
   sentence for a yes, the words it quotes) still apply. An answer to "which one?" also needs more than one syllable.
+- **A yes to a number read back** counts under the same conditions as a yes to a step: loud enough, the whole sentence,
+  and nothing else heard on this computer. In doubt nothing is sent and the bar asks for it again. It ends only the pause
+  that the question made. A sentence with another number ("no, 1900") corrects it and goes with the request. Any other
+  words, a stop, a pause by your hands or the Resume button ends the offer: another request or change goes alone, and the
+  bar says what was not sent.
 - **Faint speech grants nothing** (#294). If the whole sentence is very faint at the microphone, it cannot allow a
   step, go on, start or change a task; a no, a pause and a stop still work. For a request or a change, the bar says
   that it was too quiet, and the run log has the sentence's loudest level (`level_db`; it must reach -34 dBFS). Voice

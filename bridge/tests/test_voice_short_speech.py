@@ -158,7 +158,7 @@ async def test_a_change_after_the_app_has_read_something_aloud_goes_alone():
         await app.backend.says(LiveEvent("turn_done"))
         app.live._overlap.until = 0.0
         await app.send("resume", task="t1")  # pressed: the user goes on without an answer
-        await app.live._say("Read this question to them aloud")
+        await app.live._say("Read this question to them aloud", None)
         await app.backend.says(LiveEvent("audio", data=OLD), LiveEvent("turn_done"))
         await after_the_question(app, spotter, "改成发给李四", "change")
         assert [e.fields["text"] for e in app.of("voice_steer")] == ["改成发给李四"]

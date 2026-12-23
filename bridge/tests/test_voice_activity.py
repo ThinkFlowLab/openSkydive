@@ -4,6 +4,7 @@ import asyncio
 
 from openskydive_bridge.arbiter import voice_pause, voice_soft_hold
 from openskydive_bridge.live_port import LiveEvent
+from openskydive_bridge.live_voice import _Turn
 from openskydive_bridge.speech_detect import SpeechDetector
 
 from .test_live_voice import App
@@ -90,7 +91,7 @@ async def test_it_says_whether_continue_would_resume_a_pause():
     await hears(app, *[LOUD] * 5, *[QUIET] * SPEECH_ENDS)
     said = app.of("voice_activity")
     assert app.session._arbiter.holder == "voice" and said[-1].fields["resumes"] is True
-    app.live._retry_after = app.live._turns  # a change was lost: "continue" alone is refused
+    app.live._unsettled.append(_Turn(app.live._turns, task_epoch=0))  # a change was lost: "continue" alone is refused
     await hears(app, QUIET)
     assert app.of("voice_activity")[-1].fields["resumes"] is False
     await app.session.close()

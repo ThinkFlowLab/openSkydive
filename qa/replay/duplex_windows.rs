@@ -118,7 +118,7 @@ impl Bridge {
         self.duplex.active.lock().unwrap().as_ref().map(|stream| {
             (
                 stream.generation.load(Ordering::Acquire),
-                stream.speaker.queue.lock().unwrap().len(),
+                stream.speaker.queue.lock().unwrap().bytes,
             )
         })
     }
@@ -203,7 +203,7 @@ fn windows_device_with_a_recording_reaches_qwen_and_cuts() {
     (bridge.write)(r#"{"dir":"command","type":"set_live_voice","on":false}"#);
     std::thread::sleep(Duration::from_millis(500));
     assert!(ready.is_some() && request.is_some() && audio > 0 && barge_cut.is_some());
-    assert!(max_queue < MAX_PACKETS, "the device stopped taking reply audio");
+    assert!(max_queue < MAX_QUEUED, "the device stopped taking reply audio");
 }
 
 #[test]

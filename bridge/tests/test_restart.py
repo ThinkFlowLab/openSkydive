@@ -4,8 +4,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from openskydive_bridge.restart import (APPS_NOTE, LIST_APPS, LISTING_CAP, NOT_LISTED_NOTE, OPENING_LIST, RESTART_NOTE,
-                                        Refresher, with_apps)
+from openskydive_bridge.restart import (APPS_NOTE, LIST_APPS, LISTING_CAP, NO_UNIQUE_MATCH_NOTE, NOT_FOUND_NOTE,
+                                        NOT_LISTED_NOTE, OPENING_LIST, RESTART_NOTE, Refresher, with_apps)
 
 STALE = "ComputerUseError: inspect [native request]: target process exited or changed"
 
@@ -360,3 +360,49 @@ def test_a_live_brain_is_given_no_listing_or_first_look(brain):
     from openskydive_bridge.jiuwen_agent import JiuwenAgent
 
     assert not JiuwenAgent({"OPENSKYDIVE_BRAIN": brain})._gives_apps()
+
+
+NOT_FOUND = ("ComputerUseError: [application]: application not found: Photo Studio",
+             "ComputerUseError: No Windows launch entry matches 'Photo Studio'.",
+             "ComputerUseError: No observed running window matches 'Photo Studio'. Discovery scope: running windows.")
+
+
+class Answers:
+    """A driver that gives every call the same answer."""
+
+    def __init__(self, answer):
+        self.answer, self.calls, self.listed = answer, 0, 0
+
+    async def call(self, name, inputs):
+        self.calls += 1
+        return self.answer
+
+    async def connection_call(self, name, inputs):
+        self.listed += 1
+        return SimpleNamespace(isError=False, content=[])
+
+
+@pytest.mark.parametrize("error", NOT_FOUND)
+async def test_an_app_that_is_not_found_ends_the_search_for_it(error):
+    """A live run asked for an app that is not installed. The model then went on looking for it in other
+    ways until it was stopped. It is told to say so instead; the call is not run again and nothing is listed."""
+    driver = Answers(output(False, error))
+    out = await refresher(driver).call("computer_use", {"title": "Open", "code": 'computer.app("Photo Studio").read()'})
+    assert out.data["content"] == error + NOT_FOUND_NOTE
+    assert (driver.calls, driver.listed) == (1, 0)
+
+
+async def test_a_name_the_driver_matches_to_none_or_several_apps_is_told_as_that():
+    """On Linux the driver says the same for no match and for several: the note does not say that the app is missing."""
+    error = "ComputerUseError: [application]: Application selector has no unique match: Photo Studio"
+    out = await refresher(Answers(output(False, error))).call("computer_use", {"title": "Open", "code": "x"})
+    assert out.data["content"] == error + NO_UNIQUE_MATCH_NOTE
+
+
+@pytest.mark.parametrize("answer", (
+    output(True, "Error: application not found: a line in a log window"),
+    output(False, "ComputerUseError: the element is not on screen\n4 text application not found: x")))
+async def test_other_answers_get_no_note_about_a_missing_app(answer):
+    before = answer.data["content"]
+    out = await refresher(Answers(answer)).call("computer_use", {"title": "Read", "code": "x"})
+    assert out.data["content"] == before
