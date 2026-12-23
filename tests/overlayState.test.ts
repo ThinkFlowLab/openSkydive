@@ -629,7 +629,7 @@ describe("a task that ran before the page was loaded", () => {
 
   it("runs on the bar as it did, without taking the keyboard", () => {
     const shown = reduce(initialState({ defaultView: "panel", sharing: { kind: "app", app: "Mail" } }), pickUp);
-    expect(shown).toMatchObject({ phase: "thinking", task: "t1", request: "Export", mode: "background", startedAt: 1_000 });
+    expect(shown).toMatchObject({ phase: "thinking", task: "t1", request: "Export", mode: "act", agentsMode: "background", startedAt: 1_000 });
     expect(shown).toMatchObject({ fromAgent: true, shared: "Mail", focused: false, view: "panel", followUp: false });
     expect(reduce(shown, { type: "step", task: "t1", n: 1, title: "Clicking Export", dry: false }).phase).toBe("working");
   });

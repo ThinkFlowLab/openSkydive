@@ -309,5 +309,5 @@ it("another agent's task leaves the keyboard to the app the person is in, also w
   controller.handle({ type: "open" });
   type("delete the old");
   const request = { type: "run_task", text: "Export the ledger", mode: "act" } as const;
-  expect(moves(() => routeRemote(request, controller.current).forEach((intent) => controller.handle(intent))).at(-1)).toBe("return_focus");
+  expect(moves(() => routeRemote(request, controller.current, false).forEach((intent) => controller.handle(intent))).at(-1)).toBe("return_focus");
 });
