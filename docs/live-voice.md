@@ -491,11 +491,11 @@ desktop agent still uses its own model and sharing settings.
   gets buffered audio in chunks of up to 200 ms. New audio keeps streaming every 20 ms without waiting for a full
   chunk. If the local recognizer fails on a sentence, none of it is sent and the task stays paused.
 - **Words come from you.** A task or an instruction is the transcript of what you said, never the model's text. No
-  transcript, or quoted words that are not in it: nothing starts or changes ("Didn't catch that"). A spoken task or
-  change runs with your words at once and never waits in the input box. Known limit: if the transcript lost the end
-  of a sentence, the part that was heard runs (GPT-Live sends transcripts in pieces, so a call can come
-  before the rest of the sentence; Qwen, Gemini, GPT Realtime and OpenRouter hold the call until its transcript,
-  Gemini and GPT Realtime at most 1.5 s after the reply ended, OpenRouter 3 s).
+  transcript, or quoted words that are not in it: nothing starts or changes ("Didn't catch that"), and the bar asks
+  you to say it again. A spoken task or change runs with your words at once and never waits in the input box. Known
+  limit: if the transcript lost the end of a sentence, the part that was heard runs (GPT-Live sends transcripts in
+  pieces, so a call can come before the rest of the sentence; Qwen, Gemini, GPT Realtime and OpenRouter hold the call
+  until its transcript, Gemini and GPT Realtime at most 1.5 s after the reply ended, OpenRouter 3 s).
 - **A sentence said as a task ends is not lost.** Said while a task ran, and the task ended by itself with its answer
   before the reply, a change or a task starts a new task with the one it followed
   ("接着上一个任务（打开计算器）：算一下三加五"), at once. If you stopped the task, it failed, or
