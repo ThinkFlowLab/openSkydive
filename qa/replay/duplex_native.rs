@@ -180,7 +180,8 @@ fn duplex_native_replay() {
         } else {
             assert!(!matches!(kind, "voice_audio" | "voice_cut"));
             match kind {
-                "voice_listening" => LISTENING.store(true, Ordering::Release),
+                // Its first one comes once the bridge would hear a sentence from its start.
+                "voice_activity" => LISTENING.store(true, Ordering::Release),
                 "voice_request" => spoken = v["submit"] == true,
                 "thinking" if submitted => RUNNING.store(true, Ordering::Release),
                 "paused" => held += 1,
