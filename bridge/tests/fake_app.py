@@ -66,10 +66,6 @@ class FakeApp:
                 self.received.append(message)
                 if message.get("type") in ("run_task", "begin") and self.answers:
                     await self._answer(writer)
-                if message.get("type") == "follow":
-                    follows = self.busy and message["task"] == self.task
-                    reply = {"type": "accepted", "task": self.task} if follows else {"type": "rejected", "reason": "over"}
-                    await self._tell(writer, json.dumps(reply))
                 if message.get("type") == "step":
                     self._step_senders[message["id"]] = writer
                 if message.get("type") == "stop" and self.busy:

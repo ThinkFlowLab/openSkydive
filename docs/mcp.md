@@ -79,9 +79,10 @@ Allow or Skip, using the mouse pauses it, and Esc Esc stops it: the agent's wait
 `stopped_by_user`. Only one task runs at a time, whoever started it.
 
 A task that an agent drives, or waits for with `run_task`, does not outlive that agent. When the agent disconnects, the
-task is ended 30 seconds later, and the bar says why. It goes on if the same agent connects again before that. A task
-started with `run_task` and `wait=False` runs to its end by itself, and so does one you continued yourself in
-openSkydive. An agent that stays connected and sends no more steps keeps its task until you stop it.
+task is ended at once and the bar says why. Turning MCP off in Settings disconnects every agent, so it ends such a task
+too. A task you continued with your own words goes on; Resume or Allow alone does not make it yours. A task started with
+`run_task` and `wait=False` goes on without its agent, as openSkydive's own agent carries it out. An agent that stays
+connected and sends no more steps keeps its task until you stop it.
 
 Of a task you started in openSkydive, a connected agent sees only its id and phase in `task_status` (working, waiting
 for you, paused, over), not its steps, question, summary or failure, and it can stop it. `--tools drive` or

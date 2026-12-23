@@ -19,7 +19,7 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use crate::agent::{bridge_dir, Agent};
 use crate::backend::Invocation;
 use crate::bar_spot::SpotFile;
-use crate::callers::{self, Callers, GRACE};
+use crate::callers::{self, Callers};
 use crate::esc_esc::EscEsc;
 use crate::live_task::LiveTask;
 use crate::focus::{system_focus, SystemFocus};
@@ -290,7 +290,7 @@ fn send_command(app: AppHandle, core: tauri::State<'_, Core>, line: String) {
             return;
         }
     };
-    let taken = hands::from_webview(line, move || reply, &core.live, clock_ms(), &hands_on_main(&app));
+    let taken = callers::from_webview(line, move || reply, &core.callers, &core.live, clock_ms(), &hands_on_main(&app));
     let Some(command) = taken else {
         eprintln!("openSkydive: dropped a hands_ready, or a stop already sent, from the overlay's page");
         return;
@@ -298,8 +298,6 @@ fn send_command(app: AppHandle, core: tauri::State<'_, Core>, line: String) {
     // A task another agent started is followed in full by remote clients; one the person started or continued
     // here is theirs, and remote clients learn only where it stands.
     if let Some(task) = remote::task_taken_up(&command.line) {
-        // Before the task is tied below, when it is another agent's.
-        core.callers.lock().unwrap().taken_over(&task);
         if let Some(hub) = core.remote.lock().unwrap().as_ref() {
             hub.started(&task, command.remote.is_some());
         }
@@ -308,41 +306,31 @@ fn send_command(app: AppHandle, core: tauri::State<'_, Core>, line: String) {
     let line = crate::language::with_language(with_app_notes(&core, command.line), language);
     let _ = core.commands.lock().unwrap().send(line);
     if let Some((task, (reply, stays))) = command.remote {
-        reply.send(&remote::accepted(&task));
-        let left = core.callers.lock().unwrap().began(&task, reply.caller, stays, Instant::now());
-        end_unless_followed(&app, left);
+        reply.send(&serde_json::json!({ "type": "accepted", "task": task }).to_string());
+        core.callers.lock().unwrap().began(&task, reply.caller, stays, Instant::now());
+        end_left_task(&core); // the agent may be gone by now
     }
 }
 
-/// Hands on what other agents ask for, but for what they say of their coming and going (`callers::comes_or_goes`).
+/// Hands on what other agents ask for, but for their leaving, which ends the task of the one that left.
 fn with_callers<F>(app: &AppHandle, next: F) -> impl Fn(RemoteAction, Reply) + Send + Sync
 where
     F: Fn(RemoteAction, Reply) + Send + Sync,
 {
     let app = app.clone();
     move |action, reply| {
-        let core = app.state::<Core>();
-        let follows = |task: &str| core.remote.lock().unwrap().iter().for_each(|hub| hub.followed(task));
-        let left = |task| end_unless_followed(&app, Some(task));
-        if let Some(action) = callers::comes_or_goes(action, &reply, &core.callers, &core.live, follows, left) {
+        if let Some(action) = callers::note_leaving(action, &reply, || end_left_task(&app.state::<Core>())) {
             next(action, reply);
         }
     }
 }
 
-/// Ends a task whose agent left, unless that agent is back for it, or the person took it over, within `GRACE`.
-fn end_unless_followed(app: &AppHandle, task: Option<String>) {
-    let Some(task) = task else { return };
-    let app = app.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(GRACE);
-        let core = app.state::<Core>();
-        let mut callers = core.callers.lock().unwrap();
-        let stop = callers.ending(&task, &mut core.live.lock().unwrap(), Instant::now(), clock_ms());
-        if let Some(stop) = stop {
-            let _ = core.commands.lock().unwrap().send(stop);
-        }
-    });
+fn end_left_task(core: &Core) {
+    let mut callers = core.callers.lock().unwrap();
+    let stop = callers.ending(&mut core.live.lock().unwrap(), Instant::now(), clock_ms());
+    if let Some(stop) = stop {
+        let _ = core.commands.lock().unwrap().send(stop);
+    }
 }
 
 /// The overlay did not take up another agent's task (it was still showing one): that agent hears so now.

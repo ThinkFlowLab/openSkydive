@@ -6,11 +6,11 @@ from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Mapping
 from uuid import uuid4
 
-from .app_link import AppLink, AppRefused, AppUnavailable, is_event, is_reply, is_step_answer
+from .app_link import AppLink, AppUnavailable, is_event, is_reply, is_step_answer
 from .local_status import without_paths
 from .protocol import MODES
 from .redact import Redactor, scrub_tree
-from .remote_state import DONE, FAILED, LOST, STOPPED, RemoteState, TaskView
+from .remote_state import DONE, FAILED, STOPPED, RemoteState, TaskView
 
 ACCEPT_TIMEOUT = 5.0
 WAIT_TIMEOUT = 600.0
@@ -107,7 +107,6 @@ class RemoteControl:
         self._link: AppLink | None = None
         self._reply: dict[str, Any] | None = None
         self._driven: TaskView | None = None
-        self._mine: TaskView | None = None  # the task the app ends when this agent leaves it
         self._awaited: dict[str, dict[str, Any] | None] = {}
         self._following: asyncio.Task | None = None
         self._changed = asyncio.Condition()
@@ -124,10 +123,7 @@ class RemoteControl:
             raise BadRequest(NO_TEXT)
         async with self._starting:
             view = await self._start("run_task", text.strip(), mode, wait)
-        if not wait:
-            return view.as_dict()
-        self._mine = view
-        return await self._outcome(view)
+        return await self._outcome(view) if wait else view.as_dict()
 
     async def begin(self, text: str, mode: str) -> dict[str, Any]:
         """Claim the overlay for a task this agent drives itself, one act at a time."""
@@ -136,17 +132,15 @@ class RemoteControl:
             raise BadRequest(NO_TEXT)
         async with self._starting:
             view = await self._start("begin", text.strip(), mode)
-        self._driven = self._mine = view
+        self._driven = view
         return {"task": view.id, "mode": mode, "phase": view.phase}
 
     async def act(self, title: str, code: str) -> StepResult:
         """Send one step to the driven task and wait for what became of it."""
         view = self._driven_view()
-        if view.phase == LOST:
-            await self._find_again()
         if view.finished:
             return StepResult(self._step_status(view, ENDED_AS.get(view.phase, "failed"), "", is_error=False))
-        link = await self._back()
+        link = await self._linked()
         answer = await self._step_answer(link, view, {"title": title, "code": code})
         if answer is not None:
             return self._answered(view, answer)
@@ -178,13 +172,13 @@ class RemoteControl:
     async def finish(self, summary: str) -> dict[str, Any]:
         """End the driven task with this summary, shown to the user, and return its outcome."""
         view = self._driven_view()
-        link = await self._back()
+        link = await self._linked()
         self._driven = None
         await link.send({"type": "finish", "task": view.id, "summary": summary})
         return await self._outcome(view)
 
     async def task_status(self) -> dict[str, Any]:
-        await self._back()
+        await self._linked()
         return self._status()
 
     async def stop(self) -> dict[str, Any]:
@@ -224,36 +218,14 @@ class RemoteControl:
     def _status(self) -> dict[str, Any]:
         return self.state.current.as_dict() if self.state.current else dict(IDLE)
 
-    async def _back(self) -> AppLink:
-        """The link, on which the app knows that this agent is there for its task, after a break in the connection."""
-        link = await self._linked()
-        async with self._starting:
-            view = self._mine
-            if view is not None and view.phase == LOST:
-                reply = await self._ask(link, {"type": "follow", "task": view.id})
-                if reply is None or reply["type"] == "rejected":
-                    self._mine = None
-        return link
-
-    async def _find_again(self) -> None:
-        try:
-            await self._back()
-        except (AppUnavailable, AppRefused):
-            pass  # the task stays lost, and its status says so
-
-    async def _ask(self, link: AppLink, request: Mapping[str, Any]) -> dict[str, Any] | None:
-        """The app's answer to this request; None when the link closed or time ran out first."""
-        self._reply = None
-        await link.send(request)
-        await self._until(lambda: self._reply is not None or link.closed, self._accept_timeout)
-        reply, self._reply = self._reply, None
-        return reply
-
     async def _start(self, kind: str, text: str, mode: str, waits: bool = False) -> TaskView:
         """Ask the app to start a task; it answers with the task's id or a rejection."""
         link = await self._linked()
+        self._reply = None
         wait = {"wait": int(self._wait_timeout)} if waits else {}
-        reply = await self._ask(link, {"type": kind, "text": text, "mode": mode, **wait})
+        await link.send({"type": kind, "text": text, "mode": mode, **wait})
+        await self._until(lambda: self._reply is not None or link.closed, self._accept_timeout)
+        reply, self._reply = self._reply, None
         if reply is None:
             raise AppUnavailable() if link.closed else NoAnswer()
         if reply["type"] == "rejected":
