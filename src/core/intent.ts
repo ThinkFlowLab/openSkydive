@@ -26,10 +26,10 @@ export type Intent =
   /** `remote`: another agent's request opens the bar, which turns no cloud voice on. */
   | { type: "open"; remote?: true }
   | { type: "close" }
-  /** `remote`: the waiting request of another agent this starts, which only it may name. */
-  | { type: "submit"; text: string; remote?: string }
+  /** `remote`: the waiting request of another agent this starts, which only it may name. `mode`: the one that agent asked for. */
+  | { type: "submit"; text: string; remote?: string; mode?: OverlayMode }
   /** Start a task that another agent carries out step by step, through MCP. */
-  | { type: "drive"; text: string; remote?: string }
+  | { type: "drive"; text: string; remote?: string; mode?: OverlayMode }
   /** The overlay cannot take up another agent's waiting request now. */
   | { type: "declineRemote"; request: string }
   | { type: "stop" }

@@ -9,6 +9,7 @@ import {
   SETTINGS_UNREAD,
   takesDictation,
   takesSteering,
+  taskMode,
   type OverlayInput,
   type OverlayState,
   type Phase,
@@ -184,9 +185,9 @@ export class Controller {
       case "close":
         return this.apply({ type: "ui/close" });
       case "submit":
-        return this.submit(intent.text, false, intent.remote);
+        return this.submit(intent.text, false, intent.remote, {}, intent.remote !== undefined, intent.mode);
       case "drive":
-        return this.submit(intent.text, true, intent.remote);
+        return this.submit(intent.text, true, intent.remote, {}, true, intent.mode);
       case "declineRemote":
         return this.deps.declineRemote?.(intent.request);
       case "stop":
@@ -498,13 +499,15 @@ export class Controller {
   /**
    * A driven task's steps come from another agent through MCP; openSkydive's own agent runs none of them. `remote`:
    * the waiting request of another agent this starts; the start names it, or the core hears it was not taken up.
-   * Only the person's own words change a running task's course; another agent's request never does.
+   * Only the person's own words change a running task's course; another agent's request never does. `agentsMode`: the
+   * mode that agent asked for; without one the task runs in the person's.
    */
-  private submit(text: string, driven: boolean, remote?: string, more: { early?: true; retry_of?: string } = {}, fromAgent = driven || remote !== undefined, taskId = this.deps.newTaskId): void {
+  private submit(text: string, driven: boolean, remote?: string, more: { early?: true; retry_of?: string } = {}, fromAgent = false, agentsMode?: OverlayMode, taskId = this.deps.newTaskId): void {
     if (!driven && remote === undefined && takesSteering(this.state)) return this.steer(text);
     const before = this.state;
-    this.apply({ type: "ui/submit", task: taskId(), text, at: this.deps.clock(), fromAgent });
-    const { task, request, followUp, mode } = this.state;
+    this.apply({ type: "ui/submit", task: taskId(), text, at: this.deps.clock(), fromAgent, agentsMode });
+    const { task, request, followUp } = this.state;
+    const mode = taskMode(this.state);
     const taken = remote !== undefined && this.state !== before && task !== null && !followUp;
     if (remote !== undefined && !taken) this.deps.declineRemote?.(remote);
     if (this.state === before) return;
@@ -672,14 +675,16 @@ export class Controller {
 
   /** Runs the task again as last asked, with the changes the agent read. A follow-up stays one, in its conversation. */
   private tryAgain(): void {
-    const { fromAgent, task, turns } = this.state; // pressing Retry does not make another agent's words the person's
+    const { fromAgent, task, turns, agentsMode } = this.state; // pressing Retry does not make another agent's words the person's
+    // An agent's plan stays a plan. What it asked to do goes by the person's mode, which may only plan.
+    const mode = agentsMode === "dry" || agentsMode === "guide" ? agentsMode : undefined;
     const request = adoptedRequest(this.state);
     const taskId = turns.length === 0 || task === null ? this.deps.newTaskId : (): string => task;
     this.apply({ type: "ui/dismiss" });
     this.apply({ type: "ui/open" });
     this.apply({ type: "ui/followTurns", turns });
     // The core knows whether that task was private, and then keeps this one out of History too.
-    this.submit(request, false, undefined, { retry_of: task === null ? "" : task }, fromAgent, taskId);
+    this.submit(request, false, undefined, { retry_of: task === null ? "" : task }, fromAgent, mode, taskId);
   }
 
   private setPreferences(chosen: Chosen): void {
