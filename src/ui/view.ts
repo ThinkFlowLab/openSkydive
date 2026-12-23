@@ -19,6 +19,8 @@ import {
   isRunning,
   PICTURE_MAX_SIDE,
   takesDictation,
+  talksThrough,
+  voiceActive,
   takesRequest,
   takesSteering,
   taskMode,
@@ -27,12 +29,12 @@ import {
   type Phase,
 } from "../core/overlayState";
 import type { Intent } from "../core/intent";
-import { isPreviewDataUrl, type OverlayMode, type VoiceState } from "../core/protocol";
+import { isPreviewDataUrl, type OverlayMode, type VoiceProvider, type VoiceState } from "../core/protocol";
 import { micIntent } from "../core/shortcutRouter";
 import { forInputMethod, NO_KEY_LABELS, type KeyLabels } from "../core/shortcuts";
 import { MODES, modeInfo } from "./modes";
+import { picturesSeen, TalkLine } from "./talkLine";
 import { billedTo, CLOUD_SOURCES, speechGoes } from "./voiceChecklist";
-import { makerOf, VoiceDrawer, voiceActive } from "./voiceDrawer";
 import { VOICE_UNAVAILABLE, type VoiceInfo } from "./voice";
 
 export type { Intent };
@@ -683,7 +685,12 @@ const NOT_LISTENING_WHY = "Voice is not listening while this task runs. Expand t
 /** What voice could not pass on, first on the open panel's line; the pill has it as its title. */
 const lostWords = (state: OverlayState): string => state.voiceAlert && `${alertText(state.voiceAlert)}. `;
 
-const openingLine = (provider: NonNullable<LiveVoice["opening"]>, waits: string): string => `Starting cloud voice with ${makerOf(provider)}. ${waits}`.trimEnd();
+const openingLine = (provider: NonNullable<LiveVoice["opening"]>, waits: string): string => `Starting cloud voice with ${CLOUD_SOURCES[provider].maker}. ${waits}`.trimEnd();
+
+const picturesToo = (state: OverlayState, provider: VoiceProvider): string => {
+  const seen = picturesSeen(state, provider);
+  return seen === "" ? "" : ` Pictures of ${seen} go too.`;
+};
 
 /** The active destination and the provider's cost or budget reservation. */
 export function cloudLine(state: OverlayState): string {
@@ -696,13 +703,13 @@ export function cloudLine(state: OverlayState): string {
       : liveVoice.connected ? "OpenAI receives all microphone audio."
       : `Microphone on. ${liveVoice.note || "Connecting to OpenAI…"}`;
     const budget = liveVoice.spentUsd > 0 ? ` $${liveVoice.spentUsd.toFixed(2)} reserved in your voice budget.` : "";
-    return `GPT-Live · ${status}${budget}`;
+    return `GPT-Live · ${status}${budget}${picturesToo(state, liveVoice.provider)}`;
   }
   if (!liveVoice.listening) return liveVoice.note || "Please wait for microphone access. Allow it in System Settings if prompted.";
   const spent = `$${liveVoice.spentUsd.toFixed(2)} so far`;
   const { provider = "gemini", note } = liveVoice;
   const source = CLOUD_SOURCES[provider];
-  return `${lostWords(state)}${CLOUD_ON}: your microphone is on. ${speechGoes(source)}${billedTo(source)}, ${spent}.${note && ` ${note}`}`;
+  return `${lostWords(state)}${CLOUD_ON}: your microphone is on. ${speechGoes(source)}${billedTo(source)}, ${spent}.${picturesToo(state, provider)}${note && ` ${note}`}`;
 }
 
 const cloudBadge = (): HTMLElement => el("span", { class: "cloud-badge", "data-part": "cloud-badge" }, [CLOUD_ON]);
@@ -966,12 +973,26 @@ export function steerNote(state: OverlayState): string {
   }
 }
 
-function placeholder(state: OverlayState, voice: boolean, listening: boolean): string {
-  if (isRunning(state.phase)) return takesSteering(state) ? "Change course: type and press Enter" : "Working…";
-  if (state.phase !== "prompt" || state.turns.length > 0) return listening ? "Say or type a follow-up" : "Follow up";
+const cloudOffer = ({ talk }: OverlayState): string => (talk.ready ? "Type what to do, or click the mic to talk" : "Type what to do");
+
+const picksCloud = (state: OverlayState): boolean => talksThrough(state).source !== "dictation";
+
+/** Whether dictation is the voice of this bar now: neither missing, nor in the place of a cloud voice. */
+const mayListen = (state: OverlayState, voice: VoiceInfo): boolean =>
+  voice.available && !blocksDictation(state.liveVoice) && (!picksCloud(state) || takesDictation(state));
+
+/** What the empty box of a bar that has done nothing yet says. */
+function firstWords(state: OverlayState, voice: boolean, listening: boolean): string {
+  if (!listening && picksCloud(state)) return cloudOffer(state);
   if (!voice) return "Type what to do (voice is not available here)";
   if (!state.micOn) return "Type what to do (mic is off, click the mic to turn it on)";
   return listening ? "Say or type what to do" : "Type what to do";
+}
+
+function placeholder(state: OverlayState, voice: boolean, listening: boolean): string {
+  if (isRunning(state.phase)) return takesSteering(state) ? "Change course: type and press Enter" : "Working…";
+  if (state.phase !== "prompt" || state.turns.length > 0) return listening ? "Say or type a follow-up" : "Follow up";
+  return firstWords(state, voice, listening);
 }
 
 /** The key that starts dictation: the mic's own reaches only a panel with the keyboard. */
@@ -983,7 +1004,7 @@ function pressToTalk(state: OverlayState, labels: KeyLabels): string {
 /** Whether dictation listens now and, when it does not, how to talk; "" while something else has the microphone. */
 function dictationLine(state: OverlayState, voice: VoiceInfo, labels: KeyLabels): string {
   const { name = "dictation" } = voice;
-  if (!takesRequest(state.phase) || !voice.available || blocksDictation(state.liveVoice)) return "";
+  if (!takesRequest(state.phase) || !mayListen(state, voice)) return "";
   if (!state.micOn) return "Not listening. The mic is off.";
   if (state.typed) return "Not listening while the box has text you typed.";
   if (awaitsInvite(state)) return `Not listening. Click the mic${pressToTalk(state, labels)} to talk.`;
@@ -996,7 +1017,7 @@ function dictationLine(state: OverlayState, voice: VoiceInfo, labels: KeyLabels)
  */
 function voiceLine(state: OverlayState, voice: VoiceInfo, labels: KeyLabels): string {
   if (isRunning(state.phase))
-    return voice.available && state.micOn && !blocksDictation(state.liveVoice) ? "Not listening while the task runs." : "";
+    return state.micOn && mayListen(state, voice) ? "Not listening while the task runs." : "";
   const line = dictationLine(state, voice, labels);
   return awaitsInvite(state) && line !== "" ? line : (voice.stopped ?? voice.held ?? line);
 }
@@ -1046,12 +1067,10 @@ class Panel {
   private readonly badge = cloudBadge();
   private readonly sound: HTMLButtonElement;
   private readonly historyButton: HTMLButtonElement;
-  private readonly voiceButton: HTMLButtonElement;
-  private readonly voiceDrawer: VoiceDrawer;
+  private readonly talkLine: TalkLine;
   private readonly historyDrawer: HistoryDrawer;
   private readonly cloudStatus: HTMLElement;
   private readonly cloudNote: HTMLElement;
-  private readonly cloudOff: HTMLButtonElement;
   private readonly cloudNext: HTMLElement;
   private readonly cloudNextText: HTMLElement;
   private readonly run: HTMLButtonElement;
@@ -1157,22 +1176,18 @@ class Panel {
       }
       if (event.key === "Escape") emit({ type: "close" });
     });
-    this.mic = el("button", { type: "button", class: "btn icon mic", "aria-label": "Microphone" }, [icon("mic")]);
+    this.mic = el("button", { type: "button", class: "btn icon mic", "aria-label": "Microphone" }, [icon("mic"), icon("wave")]);
     this.mic.addEventListener("click", () => this.pressMic(emit));
     this.hinted.push([this.mic, "mic"]);
     this.voiceNote = el("p", { class: "voice-note", "data-part": "voice-note", role: "status" });
     this.steerNote = el("p", { class: "voice-note", "data-part": "steer-note", role: "status" });
-    this.voiceDrawer = new VoiceDrawer(emit, voice);
-    this.voiceButton = el("button", { type: "button", class: "btn voice-button" }, ["Voice", icon("expand")]);
-    this.voiceButton.addEventListener("click", () => emit({ type: "toggleDrawer", drawer: "voice" }));
+    this.talkLine = new TalkLine(emit);
     this.historyDrawer = new HistoryDrawer(readHistory, (text) => {
       emit({ type: "reuse", text });
       this.focus();
     });
     this.cloudNote = el("p", { class: "cloud-note", "data-part": "cloud-note", role: "status" });
-    this.cloudOff = el("button", { type: "button", class: "btn cloud-off", "data-part": "cloud-off" });
-    this.cloudOff.addEventListener("click", () => emit({ type: "toggleLiveVoice" }));
-    this.cloudStatus = el("div", { class: "cloud-status", "data-part": "cloud-status" }, [this.cloudNote, this.cloudOff]);
+    this.cloudStatus = el("div", { class: "cloud-status", "data-part": "cloud-status" }, [this.cloudNote]);
     this.cloudNextText = el("span", { class: "cloud-next-text", "data-part": "cloud-next-text" });
     const cancelNext = el("button", { type: "button", class: "cloud-next-cancel", "data-part": "cloud-next-cancel", "aria-label": "Cancel next request", title: "Cancel next request" }, ["×"]);
     cancelNext.addEventListener("click", () => emit({ type: "cancelVoiceQueue" }));
@@ -1255,14 +1270,14 @@ class Panel {
       this.input,
       el("div", { class: "tools" }, [
         el("div", { class: "modes", role: "group", "aria-label": "Mode" }, segments),
-        el("div", { class: "tools-end" }, [this.mic, this.voiceButton, this.run]),
+        el("div", { class: "tools-end" }, [this.mic, this.run]),
       ]),
       this.modeHint,
+      this.talkLine.node,
       this.cloudStatus,
       this.cloudNext,
       this.voiceNote,
       this.steerNote,
-      this.voiceDrawer.node,
       this.historyDrawer.node,
       body,
       this.askFoot,
@@ -1355,10 +1370,6 @@ class Panel {
     this.seenParts.forget();
   }
 
-  resetCloudPermissions(): void {
-    this.voiceDrawer.reset();
-  }
-
   private updateModes(state: OverlayState, steers: boolean): void {
     // While a task runs, the mode it runs in; after that, the one the person's next request runs in.
     const shown = isRunning(state.phase) ? taskMode(state) : state.mode;
@@ -1372,18 +1383,14 @@ class Panel {
   }
 
   private updateDrawers(state: OverlayState): void {
-    const asking = state.phase === "confirm";
-    for (const [button, drawer] of [[this.voiceButton, "voice"], [this.historyButton, "history"]] as const) {
-      setAttr(button, "aria-expanded", String(state.drawer === drawer));
-      button.disabled = asking;
-    }
-    setAttr(this.voiceButton, "data-on", String(state.liveVoice.on));
-    this.voiceDrawer.update(state);
+    setAttr(this.historyButton, "aria-expanded", String(state.drawer === "history"));
+    this.historyButton.disabled = state.phase === "confirm";
     this.historyDrawer.update(state.drawer === "history", isRunning(state.phase));
   }
 
-  /** Stays in sight whichever drawer is open: where speech goes, and one click to stop it. */
+  /** Stays in sight whichever drawer is open: where speech goes. The microphone's button stops it. */
   private updateCloudStatus(state: OverlayState): void {
+    this.talkLine.update(state);
     updateBadge(this.badge, state, false);
     const voiceSound = state.voiceSound ? "Mute spoken replies" : "Turn spoken replies on";
     setAttr(this.sound, "aria-label", voiceSound);
@@ -1394,8 +1401,6 @@ class Panel {
     const line = [cloudLine(state), unsaved].filter((part) => part !== "").join(" ");
     setText(this.cloudNote, line);
     setAttr(this.cloudNote, "data-on", String(state.liveVoice.on));
-    setText(this.cloudOff, state.liveVoice.opening === undefined ? "Turn off" : "Cancel");
-    setShown(this.cloudOff, voiceActive(state));
     setShown(this.cloudStatus, line !== "");
     const next = state.liveVoice.on ? state.voiceNext : null;
     setText(this.cloudNextText, next === null ? "" : `Next: ${inSentenceCase(next.text)}${next.count > 1 ? ` (+${next.count - 1})` : ""}`);
@@ -1411,9 +1416,10 @@ class Panel {
     setAttr(this.input, "placeholder", cloud ? cloudPlaceholder(state) : placeholder(state, voice, this.dictates(state)));
     const typing = takes || steers;
     if (this.input.disabled === typing) this.input.disabled = !typing;
-    if (this.run.disabled === typing) this.run.disabled = !typing;
+    const runs = typing && state.draft.trim() !== "";
+    if (this.run.disabled === runs) this.run.disabled = !runs;
     this.updateModes(state, steers);
-    this.updateMic(state, cloud);
+    this.updateMic(state);
     const note = voiceLine(state, this.voice, labels);
     setText(this.voiceNote, note);
     setShown(this.voiceNote, note !== "");
@@ -1429,16 +1435,22 @@ class Panel {
     return this.voice.available && !this.voice.stopped && takesDictation(state);
   }
 
-  /** The mic is lit only while dictation listens. */
-  private updateMic(state: OverlayState, cloud: boolean): void {
-    const voice = this.voice.available && !cloud;
-    const usable = voice && takesRequest(state.phase);
+  /** The one button that starts and stops listening, with the voice picked in Settings. */
+  private updateMic(state: OverlayState): void {
+    const on = voiceActive(state) ? "cloud" : this.dictates(state) ? "dictation" : null;
+    const usable = micIntent(state) !== null && (on === "cloud" || picksCloud(state) || this.voice.available);
     if (this.mic.disabled === usable) this.mic.disabled = !usable;
-    const why = cloud ? "Turn off Cloud voice to use local dictation"
-      : !voice ? (this.voice.reason || VOICE_UNAVAILABLE)
-      : usable ? null : "Dictation waits until the task ends";
-    setAttr(this.mic, "title", why);
-    setAttr(this.mic, "aria-pressed", String(this.dictates(state)));
+    setAttr(this.mic, "title", on === null ? this.talkTitle(state, usable) : "Stop listening");
+    setAttr(this.mic, "aria-pressed", String(on !== null));
+    setAttr(this.mic, "data-on", on);
+  }
+
+  /** What a click on the mic would start, or why it is greyed out. */
+  private talkTitle(state: OverlayState, usable: boolean): string | null {
+    const { source } = talksThrough(state);
+    if (source === "dictation") return usable ? null : this.voice.available ? "Dictation waits until the task ends" : (this.voice.reason || VOICE_UNAVAILABLE);
+    if (usable) return `Talk. ${speechGoes(CLOUD_SOURCES[source])}`;
+    return isRunning(state.phase) ? "Voice is turned on before a task, not while one runs" : `${CLOUD_SOURCES[source].label} is not set up yet`;
   }
 
   private updateSteering(state: OverlayState): void {
@@ -1751,7 +1763,6 @@ export function createView(
     if (state.phase === "idle") {
       if (root.firstChild !== null) root.replaceChildren();
       panel?.dropPreview();
-      panel?.resetCloudPermissions();
       focused = false;
       return;
     }
@@ -1765,7 +1776,6 @@ export function createView(
       put(pill.node);
       pill.update(state, keys());
       panel?.dropPreview();
-      if (state.sharing.kind !== "all") panel?.resetCloudPermissions();
     }
     focused = state.focused;
     finishStop(aim, state, emit);

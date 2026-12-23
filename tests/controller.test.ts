@@ -1936,7 +1936,7 @@ describe("the voice that starts with the bar", () => {
     expect(takesDictation(last())).toBe(false);
     controller.handle({ type: "close" });
     await opens();
-    expect([turnedOn().length, takesDictation(last())]).toEqual([1, true]);
+    expect([turnedOn().length, takesDictation(last())]).toEqual([1, false]);
     controller.handle({ type: "toggleLiveVoice", provider: "gemini" });
     says(true);
     controller.handle({ type: "close" });

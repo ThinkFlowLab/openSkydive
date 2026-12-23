@@ -1196,15 +1196,14 @@ describe("words heard for a follow-up", () => {
 });
 
 describe("the drawers", () => {
-  const toggle = (drawer: "voice" | "history"): OverlayInput => ({ type: "ui/toggleDrawer", drawer });
+  const toggle = (drawer: "history"): OverlayInput => ({ type: "ui/toggleDrawer", drawer });
   const started: OverlayInput[] = [{ type: "ui/open" }, { type: "ui/submit", task: "t1", text: "Export this report", at: 0 }];
   const ask: OverlayInput = { type: "confirm", task: "t1", id: "c1", question: "Send?", allow: "Send" };
 
-  it("open one at a time, and close from the same button", () => {
-    const voice = run([{ type: "ui/open" }, toggle("voice")]);
-    expect(voice.drawer).toBe("voice");
-    expect(reduce(voice, toggle("history")).drawer).toBe("history");
-    expect(reduce(voice, toggle("voice")).drawer).toBeNull();
+  it("open and close from the same button", () => {
+    const open = run([{ type: "ui/open" }, toggle("history")]);
+    expect(open.drawer).toBe("history");
+    expect(reduce(open, toggle("history")).drawer).toBeNull();
   });
 
   it("do not open where no panel shows them", () => {
@@ -1214,7 +1213,7 @@ describe("the drawers", () => {
   });
 
   it("close when a task starts, the panel closes, or a question comes, and stay closed over the question", () => {
-    expect(run([{ type: "ui/open" }, toggle("voice"), ...started.slice(1)]).drawer).toBeNull();
+    expect(run([{ type: "ui/open" }, toggle("history"), ...started.slice(1)]).drawer).toBeNull();
     const running = run([...started, { type: "ui/open" }, toggle("history")]);
     expect(running.drawer).toBe("history");
     expect(reduce(running, { type: "ui/close" }).drawer).toBeNull();
@@ -1224,8 +1223,8 @@ describe("the drawers", () => {
   });
 
   it("close when a pause over a question ends", () => {
-    const paused = run([...started, { type: "ui/open" }, ask, { type: "paused", task: "t1", reason: "Paused", resumable: true }, toggle("voice")]);
-    expect(paused.drawer).toBe("voice");
+    const paused = run([...started, { type: "ui/open" }, ask, { type: "paused", task: "t1", reason: "Paused", resumable: true }, toggle("history")]);
+    expect(paused.drawer).toBe("history");
     const back = reduce(paused, { type: "resumed", task: "t1" });
     expect([back.phase, back.drawer]).toEqual(["confirm", null]);
   });

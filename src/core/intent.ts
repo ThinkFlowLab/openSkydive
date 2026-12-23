@@ -1,19 +1,19 @@
-import type { AskPart, Chosen, Drawer, VoicePictures } from "./overlayState";
-import type { KeptEar, Mode, OverlayMode, VoiceProvider } from "./protocol";
+import type { AskPart, Chosen, Drawer } from "./overlayState";
+import type { Mode, OverlayMode, VoiceProvider } from "./protocol";
 
 /** The Settings panes the overlay opens. */
-export type Pane = "models" | "privacy";
+export type Pane = "models" | "voice" | "privacy";
 
 /** What only the open panel offers. */
 export type PanelIntent =
   /** The person changed the words in the box to these. */
   | { type: "typed"; text: string }
-  /** Opens Voice or History inside the panel, or closes it. */
+  /** Opens History inside the panel, or closes it. */
   | { type: "toggleDrawer"; drawer: Drawer }
+  /** Shows or takes back the question that comes before each GPT-Live session. */
+  | { type: "askGptLive"; asking: boolean }
   /** The speaker button: whether Cloud voice may be heard. */
   | { type: "toggleVoiceSound" }
-  /** The picture boxes for one provider, as the person just ticked them. */
-  | { type: "keepPictures"; provider: KeptEar; pictures: VoicePictures }
   /** Puts a past request back in the box, to edit; it does not run. */
   | { type: "reuse"; text: string }
   /** Runs what a finished dry run planned, in Act mode. */
@@ -37,7 +37,7 @@ export type Intent =
   | { type: "resume" }
   | { type: "toggleMic" }
   /**
-   * The panel's cloud voice switch. Only the person can give consent to continuous audio and to each screen scope.
+   * Turns cloud voice on or off. Only the person can give consent to continuous audio and to each screen scope.
    */
   | { type: "toggleLiveVoice"; provider?: VoiceProvider; continuous?: boolean; screen?: boolean; screenIdle?: boolean }
   /** Drops the request cloud voice has queued to start when the task ends. */

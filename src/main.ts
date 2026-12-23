@@ -1,5 +1,5 @@
 // Starts the view this window was opened for. Wiring only: each part is tested on its own.
-import { chosenIn, initialState, isRunning, preferencesIn, type Chosen, type OverlayState } from "./core/overlayState";
+import { chosenIn, initialState, isRunning, preferencesIn, voiceActive, type Chosen, type OverlayState } from "./core/overlayState";
 import { routeRemote, type RemoteRequest } from "./core/remoteRouter";
 import { routeShortcut } from "./core/shortcutRouter";
 import type { OverlayMode, VoiceProvider } from "./core/protocol";
@@ -23,7 +23,7 @@ import { loadMicOff, saveMicOff } from "./ui/micOff";
 import { createShellSync } from "./ui/shellSync";
 import { keepPage } from "./ui/keepPage";
 import { PanelKeys, previewShortcuts, shellShortcuts, type ShortcutSource } from "./ui/panelKeys";
-import { voiceActive } from "./ui/voiceDrawer";
+import { TalkReader } from "./ui/talk";
 import { createView, PAGE_SEEING } from "./ui/view";
 import { speechLocale, speechSourceFor, VoiceLink, WebSpeechSource, type VoiceSink } from "./ui/voice";
 import type { VoiceSetupApi } from "./ui/voiceChecklist";
@@ -43,7 +43,7 @@ const shortcutSource = (): Promise<ShortcutSource> =>
 const readHistory = async (): Promise<HistoryItem[]> =>
   inTauri() ? ((await tauriShell.invoke("list_history")) as HistoryItem[]) : fakeHistory(Date.now());
 
-/** Cloud voice has no audio device on Linux yet (until it is checked on real hardware), nor in the browser preview. */
+/** Where cloud voice is offered in setup and may start with the bar: not on Linux until it is checked on real hardware, nor in the browser preview. */
 const voiceSetupOn = (platform: string): VoiceSetupApi | null => (["", "linux"].includes(platform) ? null : tauriVoiceSetup);
 
 const voiceOnOpen = async (platform: string): Promise<VoiceProvider | null> =>
@@ -104,7 +104,6 @@ async function startBar(): Promise<void> {
   await endOldDictation(tauri);
   const speech = await speechSourceFor(platform, tauri ? tauriShell : null, locale);
   let voice: VoiceLink | null = null;
-  const tellBusy = busyTeller(tauri);
   const show = createView(
     root,
     (intent) => controller?.handle(intent),
@@ -124,7 +123,6 @@ async function startBar(): Promise<void> {
         return voice?.held ?? null;
       },
       onDevice: speech.onDevice,
-      setup: voiceSetupOn(platform),
     },
     readHistory,
     PAGE_SEEING,
@@ -134,12 +132,15 @@ async function startBar(): Promise<void> {
     if (controller !== null) show(controller.current);
   };
   voice = new VoiceLink(speech, dictationInto(() => controller as Controller, redraw));
+  const tellBusy = busyTeller(tauri);
+  let talk: Pick<TalkReader, "settings" | "drawn"> = { settings: () => {}, drawn: () => {} };
   const render = (state: OverlayState): void => {
     // First, so the panel says what dictation does now.
     voice.update(state);
     show(state);
     sync(state);
     tellBusy(state);
+    talk.drawn(state);
     saveMicOff(sessionStorage, state);
   };
   controller = new Controller({
@@ -153,7 +154,7 @@ async function startBar(): Promise<void> {
     voiceOnOpen: () => voiceOnOpen(platform),
     dictationHears: () => (voice as VoiceLink).hearing,
     keepVoice: voiceKeeperOn(platform),
-    preferences: { ...preferencesIn(settings), voiceSound: loadVoiceSound(localStorage), ...loadMicOff(sessionStorage) },
+    preferences: { talkRead: !tauri, ...preferencesIn(settings), voiceSound: loadVoiceSound(localStorage), ...loadMicOff(sessionStorage) },
     keepMode: modeKeeperOn(tauri),
     saveVoiceSound: (on) => saveVoiceSound(localStorage, on),
     unreadSettings: unreadSettingsOn(tauri),
@@ -162,6 +163,7 @@ async function startBar(): Promise<void> {
   const active = controller;
   if (tauri) {
     void listenJson<null>("voice-wanted", () => active.wantVoice());
+    talk = new TalkReader(tauriVoiceSetup, settings as Settings, voiceSetupOn(platform) !== null, (picked) => active.setTalk(picked));
     listenJson<Settings>("settings-changed", (next) => {
       appearance = next.appearance;
       if (next.language !== language) {
@@ -174,6 +176,7 @@ async function startBar(): Promise<void> {
       }
       markMovable();
       active.handle({ type: "setPreferences", chosen: chosenIn(next) });
+      talk.settings(next);
       void keys.reload().then(() => show(active.current));
       void active.tellUnreadSettings();
     });
