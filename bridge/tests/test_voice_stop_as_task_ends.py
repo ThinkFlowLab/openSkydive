@@ -4,7 +4,7 @@ import asyncio
 
 import pytest
 
-from .test_live_voice import App, LiveEvent, ear
+from .test_live_voice import App, FakeBackend, LiveEvent, ear
 from .test_local_words import FakeSpotter
 from .test_voice_queue_order import OneByOne, until
 
@@ -174,6 +174,70 @@ async def test_the_task_that_was_paused_as_it_ended_leaves_the_next_one_paused()
     await until(lambda: requests(app) == [NEXT])
     await begins(app)
     assert app.session._arbiter.holder == "voice" and "下一个任务先暂停" in alerts(app)[-1]
+    await app.session.close()
+
+
+async def test_a_paused_task_that_ended_with_nothing_queued_holds_nothing_asked_for_later():
+    agent = OneByOne()
+    app = App(agent)
+    await app.voice_on()
+    await app.send("start", task="t1", text="打开计算器", mode="act")
+    await until(lambda: len(agent.ends) == 1)
+    await app.speak("停")
+    await app.backend.says(ear("pause", "停"), DONE)
+    agent.ends[0].set()
+    await until(lambda: not app.session._running())
+    await app.speak(NEXT)
+    await app.backend.says(ear("request", NEXT), DONE)
+    await begins(app)
+    assert requests(app) == [NEXT] and not app.session._arbiter.paused and not alerts(app)
+    await app.session.close()
+
+
+class Opening(FakeBackend):
+    """A voice model whose connection opens when the test lets it."""
+
+    ready: asyncio.Event
+
+    async def open(self, instructions, tools, on_event):
+        await self.ready.wait()
+        await super().open(instructions, tools, on_event)
+
+
+async def said_while_connecting():
+    """The sentence ends while the connection opens, and the task ends before it is open."""
+    agent, Opening.ready = OneByOne(), asyncio.Event()
+    app = App(agent, backend=Opening, spotter=FakeSpotter("别再往下做了行吗"))
+    await app.voice_on()
+    await app.send("start", task="t1", text="打开计算器", mode="act")
+    await until(lambda: len(agent.ends) == 1)
+    app.live._queued.append(NEXT)
+    app.live._input = asyncio.create_task(asyncio.sleep(60))  # the microphone's reader: a connection opens beside it
+    await app.live.speech_start()
+    await app.live.audio(b"\0" * 3200)
+    await app.live.speech_end()
+    agent.ends[0].set()
+    await until(lambda: not app.session._running())
+    assert not requests(app)
+    return app
+
+
+async def test_a_stop_that_waits_for_the_connection_still_holds_the_next_one():
+    app = await said_while_connecting()
+    Opening.ready.set()
+    await until(lambda: app.live._pending)
+    await app.backend.says(LiveEvent("heard", text="别再往下做了行吗"), ear("stop", "别再往下做了行吗"), DONE)
+    await begins(app)
+    assert app.session._arbiter.holder == "voice"
+    await app.session.close()
+
+
+async def test_a_sentence_for_the_ended_task_is_not_sent_once_the_user_says_more():
+    app = await said_while_connecting()
+    await app.live.speech_start()
+    Opening.ready.set()
+    await asyncio.sleep(0.02)
+    assert ("speech_end",) not in app.backend.sent
     await app.session.close()
 
 

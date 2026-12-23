@@ -119,6 +119,26 @@ async def test_a_click_taken_back_as_the_task_begins_lets_it_go_on():
     await app.session.close()
 
 
+async def test_the_request_itself_does_not_hold_the_task_it_starts():
+    app = await listening()
+    app.here.words = ASKED
+    await app.speak()
+    await app.backend.says(LiveEvent("heard", text=ASKED), ear("request", ASKED))  # its reply has not ended yet
+    await begins(app)
+    assert holder(app) is None
+    await app.session.close()
+
+
+async def test_a_sentence_that_was_decided_already_does_not_hold_the_task():
+    app = await asked()
+    await begins_to_say(app, "谢谢你啊朋友")
+    await app.live.speech_end()
+    await app.backend.says(LiveEvent("heard", text="谢谢你啊朋友"), ear("ack", "谢谢你啊朋友"))
+    await begins(app)
+    assert holder(app) is None
+    await app.session.close()
+
+
 async def test_a_task_the_user_typed_is_not_held():
     app = await asked()
     await begins_to_say(app, "停")

@@ -1044,14 +1044,18 @@ class LiveVoice:
         if epoch == self._on_epoch:
             self._say_state(reason)
 
-    def task_ended(self, finished: bool, paused: bool) -> None:
+    def hold_next(self, paused: bool) -> None:
+        """A task that the user had paused ended by itself all the same: the request queued behind it begins held."""
+        self._next_held = paused and bool(self._queued)
+
+    def task_ended(self, finished: bool) -> None:
         """A task ended (Session): the request said while it ran starts now, as a typed task in the user's words, if
         it ended by itself with its answer; after a stop or a failure the queue goes, and the user is told. A sentence
-        still open may be a stop, or drop that request: it is waited for. ``paused``: the user had paused the task."""
+        still open may be a stop, or drop that request: it is waited for."""
         if not self._queued:
             return
         if finished and self.on:
-            self._behind_start, self._next_held = True, paused
+            self._behind_start = True
             if self._turn is None or (self._turn.spoken and self._handled(self._turn)):
                 self._start_next()
             else:
@@ -1061,6 +1065,7 @@ class LiveVoice:
             self._emit(Event("voice_intent", {"intent": START_TASK, "text": text, "heard": text, "done": False,
                                               "note": NOT_STARTED}))
         self._queued.clear()
+        self._next_held = False
         self._say_queue()
 
     def _start_next(self) -> None:
@@ -1300,12 +1305,16 @@ class LiveVoice:
         # Any sentence of this task still waiting for its reply, not only the one in progress, keeps the hold.
         waiting = any(t.task_epoch == self._task_epoch and not self._handled(t) for t in self._pending)
         paid = owed is not None and self._pay_owed(owed, turn)
+        self._was_no_speech(turn)
+        if not paid and turn.held and not (self._turn is not None and self._turn.held) and not waiting:
+            self._hands.release_soft_hold()
+
+    def _was_no_speech(self, turn: _Turn) -> None:
+        """What a queued request waited for was no speech: it waits for the sentence before it, or starts."""
         if self._open_across is turn:
             self._open_across = self._turn
             if self._turn is None:
                 self._start_next()
-        if not paid and turn.held and not (self._turn is not None and self._turn.held) and not waiting:
-            self._hands.release_soft_hold()
 
     def _cut_reply(self) -> None:
         self._overlap.reset()
@@ -1686,11 +1695,14 @@ class LiveVoice:
                 return False, "no task is running"
             await h.stop()
             return True, ""
-        if self._next_held:
-            return True, ""
-        if command == PAUSE:  # already done if the word was heard as it was said (``cut``)
-            return (True, "") if h.pause() or h.paused() else (False, "nothing to pause")
+        if command == PAUSE:
+            return self._pause()
         return (True, "") if h.resume() else (False, VOICE_CANNOT_RESUME)
+
+    def _pause(self) -> tuple[bool, str]:
+        """Already done if the word was heard as it was said (``cut``), or if it holds the request that starts next."""
+        done = self._hands.pause() or self._hands.paused() or self._next_held
+        return (True, "") if done else (False, "nothing to pause")
 
     async def _let_go_without_reply(self, turn: _Turn) -> None:
         """No reply (no connection, or the model is silent): the turn ends, and its hold with it, after a while. The

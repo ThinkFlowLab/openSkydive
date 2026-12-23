@@ -27,7 +27,7 @@ from .hands import READY_TIMEOUT as HANDS_TIMEOUT
 from .keys import READY_TIMEOUT
 from .protocol import Command, Event, StepAnswer
 from . import live_openai, voice_screen
-from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, SPEAKING, WITHDRAWN, LiveVoice, VoiceHands
+from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, WITHDRAWN, LiveVoice, VoiceHands
 from .scope import OneApp, Scope
 from .hands_off import HandsOff
 from .task_outcome import TaskOutcome
@@ -807,11 +807,16 @@ class Session:
             run.say("task_model", model=model, brain=brain)  # the panel's label: which model this run asks
         if self._app_is_gone:
             return  # saying so found the app gone: no worker, no model call
-        if said_before == "pause":  # the user said 停 to it before it began: it begins held ("继续" lets it go); after
-            self._voice_hands().pause()  # "thinking", so the panel shows the pause (review), before the first step
-        elif said_before == SPEAKING:
-            self._voice_hands().soft_hold()
+        self._hold_at_start(said_before)  # after "thinking", so the panel shows the pause (review), before the first step
         self._worker = asyncio.create_task(self._drive(agent, run, request, self._conversations[task], authorize))
+
+    def _hold_at_start(self, said_before: str | None) -> None:
+        """The user said 停 to the task before it began: it begins held ("继续" lets it go). Or they are speaking now."""
+        match said_before:
+            case "pause":
+                self._voice_hands().pause()
+            case "speaking":
+                self._voice_hands().soft_hold()
 
     def _resumed(self) -> None:
         if self._hands_off is not None:
@@ -838,7 +843,7 @@ class Session:
     async def _end_at_start(self, say_ended: Callable[[Run], None]) -> None:
         await self._end_run(say_ended)
         self.live.forget()
-        self.live.task_ended(False, paused=False)
+        self.live.task_ended(False)
 
     async def _end_run(self, say_ended: Callable[[Run], None]) -> None:
         worker, self._worker = self._worker, None
@@ -851,7 +856,7 @@ class Session:
                 worker.cancel()
                 await asyncio.gather(worker, return_exceptions=True)
                 if self.live is not None:  # also when the worker was cancelled before it began: nothing queued starts
-                    self.live.task_ended(False, paused=False)
+                    self.live.task_ended(False)
 
     async def _drive(
         self, agent: AgentPort, run: Run, query: str, conversation_id: str, authorize: Authorizer
@@ -896,6 +901,6 @@ class Session:
                 watcher.cancel()
             if self.live is not None:
                 self.live.forget()  # what was said about this task is not told to a connection for the next
-                # A request said while it ran starts now, or goes.
-                self.live.task_ended(finished, paused=self._arbiter.holder not in (None, VOICE_SOFT))
+                self.live.hold_next(self._arbiter.holder not in (None, VOICE_SOFT))  # paused, and ended all the same
+                self.live.task_ended(finished)  # a request said while it ran starts now, or goes
                 self.live.say(SAY_RESULT, result, run.asked_for)
