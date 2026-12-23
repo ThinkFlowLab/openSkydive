@@ -1215,9 +1215,8 @@ class LiveVoice:
         kind = event.name if event.name != INTENT else event.args.get("kind")
         began, started = self._began_words, self._started_words.strip()
         spoken = self._hands.running() and began == started != ""  # another agent's task has no words
-        # Said across the end of a task it may be for the request queued behind it, and so may one that is not understood.
-        asks = kind in (STOP, PAUSE, "cancel_queued") or (kind == "unclear" and not self._hands.running())
-        if turn is not None and asks and (spoken or turn is self._open_across):
+        across = turn is self._open_across  # said as a task ended: it is for the request queued behind that task
+        if turn is not None and (spoken or across) and kind in (STOP, PAUSE, "cancel_queued"):
             turn.task_epoch = self._task_epoch
 
     def _take_back(self) -> None:
