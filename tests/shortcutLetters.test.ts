@@ -65,6 +65,7 @@ describe("a shortcut stored by an earlier version, by the key's place", () => {
   });
 
   it("wins over a default whose letter is on that key", async () => {
+    expect(await does("windows", key("windows", "KeyZ", "y"), done, { rerun: "Ctrl+Z" })).toEqual({ type: "retry" });
     expect(await does("windows", key("windows", "KeyZ", "y"), working, { pause: "Ctrl+Z" })).toEqual({ type: "pause" });
   });
 
