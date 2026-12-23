@@ -144,6 +144,7 @@ class Session:
         show: Shower | None = None,
         hands_timeout: float = HANDS_TIMEOUT,
         on_app_gone: Callable[[], None] = lambda: None,
+        on_run_ending: Callable[[], Callable[[], None]] = lambda: lambda: None,
         live_voice: Callable[[VoiceHands, Callable[[Event], None]], LiveVoice] | None = None,
         task_model: tuple[str, bool] | None = None,
         bar: bool = False,
@@ -153,7 +154,9 @@ class Session:
         self._brain_stopped = False  # Private mode came on while this bridge's agent is a realtime brain
         self._scope = scope
         self._app_is_gone = False
+        self._input_has_ended = False
         self._on_app_gone = on_app_gone
+        self._on_run_ending = on_run_ending  # as a run is ended; what it returns is called once the agent has let go
         self._asked: tuple[str, str, str] | None = None  # the last question asked: (task, id, words)
         self._emit = self._to_the_app(emit)
         self._confirm = confirm
@@ -247,6 +250,14 @@ class Session:
                 self.live.say(read_out, self._asked[2], self._asked_for)
 
         return send
+
+    def input_ended(self) -> None:
+        """Called from any thread once the app sends nothing more: a request that waits for a run to end does not begin."""
+        self._input_has_ended = True
+
+    @property
+    def _nobody_sees_it(self) -> bool:
+        return self._app_is_gone or self._input_has_ended
 
     def _app_gone(self) -> None:
         if self._run is not None and not self._run.ended:
@@ -764,7 +775,7 @@ class Session:
         asked_for, self._asked_for, self._last_request = ("" if isinstance(agent, Driver) else self._asked_for), "", ""
         if self.live is not None:
             self.live.forget()  # a reply to words said before this task never acts on it, also if the last one never ran
-        if self._app_is_gone:
+        if self._nobody_sees_it:
             return  # nobody would see the run: it does not begin
         if self._brain_stopped and not isinstance(agent, Driver):
             self._emit(Event("failed", {"task": task, "reason": BRAIN_PRIVATE, "detail": "nothing changed"}))
@@ -865,6 +876,8 @@ class Session:
                 say_ended(self._run)
         finally:
             if worker is not None:
+                let_go = self._on_run_ending()
+                worker.add_done_callback(lambda _: let_go())
                 worker.cancel()
                 await asyncio.gather(worker, return_exceptions=True)
                 if self.live is not None:  # also when the worker was cancelled before it began: nothing queued starts

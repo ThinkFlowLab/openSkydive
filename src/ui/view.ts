@@ -1,3 +1,4 @@
+import { starPrompt } from "./starPrompt";
 import { Aim } from "./aim";
 import { el, setAttr, setShown, setText } from "./dom";
 import { HistoryDrawer, type ReadHistory } from "./historyDrawer";
@@ -655,7 +656,7 @@ const openingLine = (provider: NonNullable<LiveVoice["opening"]>, waits: string)
 export function cloudLine(state: OverlayState): string {
   const { liveVoice } = state;
   if (liveVoice.opening) return openingLine(liveVoice.opening, liveVoice.note);
-  if (!liveVoice.on) return liveVoice.note;
+  if (!liveVoice.on) return `${lostWords(state)}${liveVoice.note}`.trim();
   if (liveVoice.provider === "gpt-live") {
     const status = state.sharing.kind !== "all" ? "Turning off cloud voice for Private mode."
       : !liveVoice.listening ? "Waiting for microphone access."
@@ -1087,6 +1088,7 @@ class Panel {
     readHistory: ReadHistory,
     private readonly seeing: Seeing,
     aim: Aim,
+    starRow: HTMLElement,
   ) {
     this.dot = el("span", { class: "dot" });
     this.status = el("span", { class: "status", "data-part": "status" });
@@ -1201,6 +1203,7 @@ class Panel {
       this.stepsMore,
       this.ask,
       this.result,
+      starRow,
     ]);
     const body = el("div", { class: "panel-body", "data-part": "panel-body" }, [this.turns, this.now]);
     this.body = body;
@@ -1695,7 +1698,9 @@ export function createView(
   voice: boolean | VoiceInfo,
   readHistory: ReadHistory,
   seeing: Seeing = PAGE_SEEING,
+  openRepository?: () => Promise<void>,
 ): Show {
+  const stars = starPrompt(openRepository);
   const info: VoiceInfo = typeof voice === "boolean" ? { available: voice } : voice;
   let pill: Pill | null = null;
   let panel: Panel | null = null;
@@ -1708,6 +1713,7 @@ export function createView(
   };
 
   return (state) => {
+    stars.update(state);
     if (root.dataset["phase"] !== state.phase) root.dataset["phase"] = state.phase;
     if (state.phase === "idle") {
       if (root.firstChild !== null) root.replaceChildren();
@@ -1717,7 +1723,7 @@ export function createView(
       return;
     }
     if (state.phase === "prompt" || state.view === "panel") {
-      panel ??= new Panel(emit, info, readHistory, seeing, aim);
+      panel ??= new Panel(emit, info, readHistory, seeing, aim, stars.node);
       put(panel.node);
       panel.update(state, keys());
       if (state.focused && !focused) panel.focus();

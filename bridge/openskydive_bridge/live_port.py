@@ -25,7 +25,9 @@ from typing import Any, Awaitable, Callable, Protocol
 STOP, PAUSE, RESUME, STEER, START_TASK, ANSWER = "stop", "pause", "resume", "steer", "start_task", "answer"
 INTENTS = (STOP, PAUSE, RESUME, STEER, START_TASK, ANSWER)
 TAKES_TEXT = (STEER, START_TASK)
-DROPPED = "dropped"  # the ``reason`` of a ``turn_done``: the user spoke over it, and what it asked for was not passed on (text: it)
+# The ``reason`` of a ``turn_done`` when the user spoke over the sentence and it is lost:
+REPLACED = "replaced"  # no reply was made or billed
+DROPPED = "dropped"  # what the reply asked for was not passed on (``text``: the transcript, if one came)
 ONE_HEARING = "one_hearing"  # the ``reason`` of ``heard`` words that only this computer's recognizer heard
 
 # The one tool the ear is given (RFC v2, 2026-12-21; schema and examples: protocol/voice_intent_tool.json): what kind
@@ -43,8 +45,8 @@ INTENT_TOOL: dict = {
         "kind: request (a new desktop task), change (to the running task), answer (to the question on screen: "
         "answer allow or deny), stop (end or cancel the task), pause, resume (go on after a pause), cancel_queued "
         "(drop the request waiting to start), question (asks you something), chat, ack (a backchannel such as "
-        "\"嗯\", \"ok\"), unclear. evidence: the user's own words this rests on, quoted exactly as said; for answer, resume and stop, the "
-        "whole sentence. complete: "
+        "\"嗯\", \"ok\"), unclear. evidence: the user's own words this rests on, quoted exactly as said; for answer, resume, stop and cancel_queued, "
+        "the whole sentence. complete: "
         "false when the user stopped mid-sentence. needs_which: true when it does not name the thing it acts on, "
         "only points at it (\"click it\", \"open it\", \"press that button\", \"点那个\")."),
     "parameters": {"type": "object", "properties": {
@@ -130,6 +132,19 @@ class LiveEvent:
 
 
 OnEvent = Callable[[LiveEvent], Awaitable[None]]
+
+
+@dataclass
+class HeldCalls:
+    """The calls of a reply that wait for the words of its sentence. ``LiveVoice`` says which of them count."""
+
+    held: LiveEvent | None = None
+    later: list[LiveEvent] = field(default_factory=list)  # the calls after ``held``, in order
+
+    def take(self) -> list[LiveEvent]:
+        calls = [] if self.held is None else [self.held, *self.later]
+        self.held, self.later = None, []
+        return calls
 
 
 class SetupRefused(ConnectionError):

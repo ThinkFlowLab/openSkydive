@@ -1,6 +1,7 @@
 """Qwen: a sentence that the user has spoken over gets no reply. The bar names it, and the next sentence goes on as any
 other. The real adapter and session on a fake socket: no model, sound or network."""
 
+import base64
 import json
 
 import pytest
@@ -146,6 +147,37 @@ async def test_faint_speech_and_the_apps_own_words_are_not_named(marks):
     assert user.app.live._pending[0].heard == []  # its words are passed on at its end only
     await user.ends("a")
     assert alerts(user) == []
+    await user.app.session.close()
+
+
+async def test_a_change_said_with_an_okay_is_named():
+    user = await talking()
+    await user.says("a")
+    await user.begins("a")
+    await user.says("b")
+    await user.writes("a", "好的，打开备忘录")
+    for kind in ("ack", "request", "ack"):
+        await user.calls("a", kind, "好的，打开备忘录")
+    await user.ends("a")
+    assert alerts(user) == [f"{SAY_AGAIN_ZH}: “好的，打开备忘录”"]
+    await user.app.session.close()
+
+
+@pytest.mark.parametrize("running", [False, True])
+async def test_a_question_that_was_being_answered_aloud_is_not_named(running):
+    user = await talking(running=running)
+    await user.says("a")
+    await user.begins("a")
+    await user.writes("a", "法国的首都是哪里")
+    await user.ear.receive({"type": "response.audio.delta", "response_id": "a", "delta": base64.b64encode(bytes(4800)).decode()})
+    await user.says("b")
+    await user.ends("a")
+    await user.begins("b")
+    await user.writes("b", "打开计算器")
+    await user.calls("b", "change" if running else "request", "打开计算器")
+    await user.ends("b")
+    assert not any(text.startswith(SAY_AGAIN_ZH) for text in alerts(user))
+    assert (user.app.session._agent.steered if running else [e.fields["text"] for e in user.app.of("voice_request")]) == ["打开计算器"]
     await user.app.session.close()
 
 

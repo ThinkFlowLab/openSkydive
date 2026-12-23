@@ -135,7 +135,13 @@ Every change to cloud voice is checked against this rule.
   ("Next: …"), and it starts by itself, as a typed task in your words, when the current task ends with its answer.
   Several queued requests start one after another, in the order you said them.
   The ear's cancel_queued ("那个不要了", "算了", "never mind") and the cancel button beside it drop it; a failure drops it
-  too. A pause or a stop keeps it.
+  too. A pause or a stop keeps it. With nothing queued, cancel_queued pauses the running task and does not end it. At an
+  open card the card stays, but its step does not run after the pause, whatever you answer: say "继续", and the agent asks
+  again if it still needs the step.
+- **A request can be taken back before it begins.** One that waits for the sentence you are saying does not start when
+  the ear calls that sentence a stop, a pause or cancel_queued ("算了，不用了", the whole sentence quoted). One already sent
+  to start begins paused. After a sentence the ear calls unclear, the request begins paused too and the bar says so: say
+  "继续". After an ack, a question, talk in the room or a sentence with no call it starts.
 - **What you say while a finished guide is on screen:** a new request ends the guide and starts. A request that was queued
   while the guide was prepared stays queued until you are through the pointers, and later requests wait behind it.
 - **Anything else unclear takes one default.** A sentence the ear made no call for, one whose quoted words you did not
@@ -333,8 +339,8 @@ desktop agent still uses its own model and sharing settings.
   and the local check come from the same recognizer, so one cannot catch the other's mistake. For the same reason a
   misheard "continue", or "yes" to a number read back, is not caught. A reply may take 20 s.
 - Gemini speaks when you ask it a question and no task runs, when it asks you something back (which one you meant, or, with one session for the voice and the actions, whether it heard a number right), when a step needs
-  your OK, and when a task ends with a result. GPT Realtime speaks only to answer a question and to ask which one you meant. To
-  small talk, and next to their calls, they say nothing you hear; the run log keeps only how long that was. The answer
+  your OK, and when a task ends with a result. GPT Realtime speaks only to answer a question and to ask which one you meant.
+  If the model ends its reply without saying "which one?", the bar shows the question. To small talk, and next to their calls, they say nothing you hear; the run log keeps only how long that was. The answer
   comes from what the model knows: it does not look at your screen, and it can start nothing. Whether you asked it or somebody else in
   the room is the model's judgement. A question said while a task runs pauses the task, as before, and is not answered.
 - **The speaker button** by the panel's status mutes spoken replies at once, also during a reply. Cloud voice still hears you.
@@ -414,7 +420,13 @@ desktop agent still uses its own model and sharing settings.
 - **Only your voice asks.** The screen is untrusted. A tool call is taken only in the model's reply to a
   turn the local activity detector marked as you speaking; calls in replies to frames, notes or tool
   results are dropped and logged (`live_intent_dropped`). A sentence gets one call: a call after the first one's
-  tool result is the model answering itself, and is dropped. Replies are matched to sentences in order: a reply to a
+  tool result is the model answering itself, and is dropped. If a dropped call quotes a change or a request
+  of yours ("好的，改成发给李四" as an ack and a change), the task is paused and the bar asks you to say it again; a second
+  call for a pause still pauses. A yes to a step and a "continue" are carried out as the model's reply ends, because a second call may come until
+  then. A change, a request, a pause or a stop of yours in it cancels the yes, and the task is paused; a no cancels it too, and the
+  bar says that it may not have heard all of it. An ack, a question, small talk, an unclear call or the same yes again
+  changes nothing. If the reply never ends, the line drops or you say something more first, the yes does not count and
+  the bar says so. A no, a pause and a stop count at once. Replies are matched to sentences in order: a reply to a
   sentence you have since spoken over may still stop or pause, never steer, resume or start, and its late end or
   transcript never closes or joins the next sentence. A reply that has not come 8 s after the model has the whole sentence
   closes the connection, so the order cannot slip; the next sentence opens a new one. On a slow line a long sentence
@@ -444,8 +456,9 @@ desktop agent still uses its own model and sharing settings.
   begun within 1.5 s of the one whose request just started a task goes to that task as the whole sentence; with
   another task running a request is queued; with none it starts. A late transcript belongs to the sentence the model
   heard, never to one still held on this machine. What cannot be passed on is shown on the bar for a few seconds
-  ("say it again"). With Qwen, a sentence that you spoke over before its reply was complete is lost: the bar names it. "确定",
-  "删除吧", "删吧" answer a question yes.
+  ("say it again"). With Gemini, a sentence that you spoke over before its reply began is lost. The bar names it, and the
+  request, "continue" or answer after it does not run: say all of it again. With Qwen, one that you spoke over before
+  its reply was complete is lost, and the bar names it. "确定", "删除吧", "删吧" answer a question yes.
 - **The run log says why an intent was not done** (`live_intent` field `why`: no_words, not_grounded, not_taken,
   no_task, no_question, question_changed, stopped_after, ...). Never the words. For `numbers_conflict`, `numbers` says
   which check failed (`hearings` or `quote`), `why` (count, digits, sign, operation, kind), `at` which number and how
@@ -473,8 +486,9 @@ desktop agent still uses its own model and sharing settings.
   ("接着上一个任务（打开计算器）：算一下三加五"), at once. If you stopped the task, it failed, or
   another one began meanwhile, nothing starts and the panel says your words were not passed on.
 - **Short speech over an answer does not cut it.** Under 0.6 s, and no holding word ("嗯嗯", "好的", "Mm-hmm"), by its
-  length alone: the answer goes on and the task is left as it was. Longer speech cuts it, and the ear decides what it
-  was.
+  length alone: the answer goes on and the task is left as it was. While the app asks which one you mean over a
+  running task, the question goes on, the task is paused, and the next sentence that is no hum answers it. Longer
+  speech cuts it, and the ear decides what it was.
 - **The app's own voice coming back is not you.** With laptop speakers the app can hear itself (a Windows test,
   2026-12-22: echo heard as "好。" joined a vague request and started it). Speech that begins while the app plays the
   voice model's audio, or within 0.5 s after it seems to end (speakers and Bluetooth play a little later than the app

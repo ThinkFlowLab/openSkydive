@@ -232,6 +232,7 @@ impl Agent {
     }
 
     fn spawn(&self, invocation: &Invocation) -> std::io::Result<Running> {
+        self.tracker.lock().unwrap().bridge_starts();
         let alive = Arc::new(AtomicBool::new(true));
         let mine = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let current = self.generation.clone();
@@ -269,7 +270,7 @@ impl Agent {
             if duplex.stop() {
                 sink(VOICE_LOST.to_owned());
             }
-            let failure = tracker.lock().unwrap().failure("The agent stopped unexpectedly");
+            let failure = tracker.lock().unwrap().bridge_ended();
             if let Some(event) = failure {
                 sink(event);
             }
@@ -814,6 +815,43 @@ mod tests {
         app.agent.send(START);
         assert_eq!(app.next(), START, "a second bridge was started");
         assert_eq!(app.in_force.get().mode, OverlayMode::Dry);
+    }
+
+    #[test]
+    fn a_request_lost_with_a_bridge_that_ended_itself_fails_with_its_reason_and_nothing_runs_until_the_next() {
+        let ends = r#"read a; read b; read c; echo '{"dir":"event","type":"helper_ended","reason":"why"}'; exit 1"#;
+        let (agent, rx) = agent(ends);
+        let next = || rx.recv_timeout(WAIT).unwrap();
+        agent.send(START);
+        agent.send(r#"{"dir":"command","type":"stop","task":"t1"}"#);
+        agent.send(&START.replace("t1", "t2"));
+        assert!(next().contains("helper_ended"));
+        let lost: serde_json::Value = serde_json::from_str(&next()).unwrap();
+        assert_eq!((&lost["type"], &lost["task"], &lost["reason"]), (&"failed".into(), &"t2".into(), &"why".into()));
+        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err(), "no other bridge starts by itself");
+    }
+
+    #[test]
+    fn a_new_bridge_does_not_fail_with_the_reason_of_the_one_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let used = dir.path().join("used");
+        let said = r#"{"dir":"event","type":"helper_ended","reason":"why"}"#;
+        let script = format!("if mkdir '{}'; then echo '{said}'; else echo second; fi; read a; exit 1", used.display());
+        let (tx, rx) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let invocation = move || Invocation {
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), script.clone()],
+            cwd: "/".into(),
+            env: vec![],
+        };
+        let agent = Agent::new(invocation, Arc::new(move |line| tx.lock().unwrap().send(line).unwrap()));
+        agent.start(|_| true);
+        assert_eq!(rx.recv_timeout(WAIT).unwrap(), said);
+        agent.restart(); // settings saved while the first one is ending
+        agent.send(START);
+        assert_eq!(rx.recv_timeout(WAIT).unwrap(), "second");
+        assert!(rx.recv_timeout(WAIT).unwrap().contains("The agent stopped unexpectedly"));
     }
 
     #[test]

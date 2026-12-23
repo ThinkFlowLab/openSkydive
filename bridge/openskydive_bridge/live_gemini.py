@@ -33,7 +33,7 @@ from enum import Enum
 from itertools import takewhile
 from typing import TYPE_CHECKING, Any, Callable, Mapping
 
-from .live_port import LiveEvent, OnEvent, SetupRefused
+from .live_port import REPLACED, HeldCalls, LiveEvent, OnEvent, SetupRefused
 from .live_qwen import (AUDIO_SENT_BYTES_PER_S, NOT_SENT_LOW_BYTES, PROGRESS_NOTE, QUESTION_NOTE, WAITS_FOR_WORDS,
                         WRITE_LIMIT, TaskRules)
 
@@ -169,14 +169,14 @@ async def connect(env: Mapping[str, str], url: str, model: str, setup: Callable[
 
 
 def _decisive(call: LiveEvent) -> bool:
-    """An answer to a card, a resume or a stop: it waits for all of the sentence's words, not the first piece of its
-    transcript ("可以" then "等一下再说吗？"; re-review S-1, 2026-12-22). They are complete when the reply ends."""
+    """An answer to a card, a resume, a stop or a take-back: it waits for all of the sentence's words, not the first
+    piece of its transcript ("可以" then "等一下再说吗？"; re-review S-1, 2026-12-22). They are complete when the reply ends."""
     kind = call.args.get("kind") if call.name == "intent" else call.name
-    return kind in ("answer", "resume", "stop")
+    return kind in ("answer", "resume", "stop", "cancel_queued")
 
 
 @dataclass
-class Sentence:
+class Sentence(HeldCalls):
     """One sentence sent to the model, until its reply ends (``turnComplete``)."""
 
     words: list[str] = field(default_factory=list)  # its transcript, in the pieces Gemini sent
@@ -184,7 +184,6 @@ class Sentence:
     told: int = 0  # pieces already passed on as ``heard``
     interrupted: bool = False  # spoken over: no audio, words or calls but a hold
     audio_started: bool = False
-    held: LiveEvent | None = None  # its one call, waiting for the transcript
     ended: bool = False  # the reply ended while the call waited for the transcript
     words_at: float = 0.0  # when the last piece of its transcript came (time.monotonic)
     gave_up: bool = False  # its words did not come in time: late ones are dropped
@@ -284,13 +283,16 @@ class GeminiLive(TaskRules):
             await self._on_event(event)
 
     async def receive(self, message: Mapping[str, Any]) -> None:
-        """One server message. Every reply ends with ``turnComplete``, a cut one too (``interrupted`` comes first)."""
+        """One server message. Every reply that began ends with ``turnComplete``, a cut one too (``interrupted`` comes
+        first). Of one that had not begun nothing comes (``_skip_replaced``)."""
         content = message.get("serverContent") or {}
         turn = self.pending[0] if self.pending else None
         if self._is_left_over(turn, message, content):
             turn = None
-        if turn is not None and (message.get("toolCall") or REPLY & content.keys()):
-            turn.started = True
+        elif message.get("toolCall") or any(content.get(part) for part in REPLY):
+            turn = await self._skip_replaced(turn, content)
+            if turn is not None:
+                turn.started = True
         activity = (message.get("voiceActivity") or {}).get("type")
         if activity == "ACTIVITY_START":
             # Speech found in an activity: the one being said, else the oldest ended one still without it (the server
@@ -337,6 +339,19 @@ class GeminiLive(TaskRules):
                 await self._end(turn)
         if "goAway" in message:
             await self._emit(LiveEvent("going_away", reason=str((message.get("goAway") or {}).get("timeLeft") or "")))
+
+    async def _skip_replaced(self, turn: Sentence | None, content: Mapping[str, Any]) -> Sentence | None:
+        """The sentence a reply is to. One that a newer sentence replaced before its reply began gets no reply and no end
+        (live, 3 of 3, 2026-12-22). Assumed, not measured: the server cuts at the newer one's start before it says that it
+        hears speech in it. An older reply that comes later than that is taken for the newer one's: both are asked for."""
+        owed = list(self.pending)
+        voiced = max((at for at, sentence in enumerate(owed) if sentence.voiced), default=0)
+        if content.get("interrupted"):
+            return turn
+        for replaced in takewhile(lambda sentence: not sentence.started, owed[:voiced]):
+            await self._pass_on(replaced)  # the words of one that was spoken over wait here
+            await self._end(replaced, REPLACED)
+        return self.pending[0] if self.pending else None
 
     def _is_its_own(self, turn: Sentence, message: Mapping[str, Any], content: Mapping[str, Any]) -> bool:
         """Whether a message shows that the next sentence's own reply came: its transcript, a call, or a cut when nothing
@@ -397,17 +412,15 @@ class GeminiLive(TaskRules):
         # A call for a sentence the user has spoken over goes on too: LiveVoice decides what of it still counts (a
         # request said just before the next sentence is not lost; a resume is), as it does for Qwen.
         if turn.held is not None:
-            await self.tool_result(call.call_id, call.name, "ignored: one call per sentence")
+            turn.later.append(call)
         elif call.name in WAITS_FOR_WORDS and (not turn.heard or _decisive(call)) and not turn.continuation:
             turn.held = call  # the call can beat the transcript: it waits for the words that decide it
         else:
             await self._emit(call)
 
     async def _release(self, turn: Sentence) -> None:
-        call, turn.held = turn.held, None
-        if call is None:
-            return
-        await self._emit(call)  # spoken over or not: LiveVoice decides (``live_voice._call``)
+        for call in turn.take():
+            await self._emit(call)  # spoken over or not: LiveVoice decides (``live_voice._call``)
 
     @staticmethod
     def _unsettled(turn: Sentence) -> float:
@@ -431,14 +444,14 @@ class GeminiLive(TaskRules):
             turn.gave_up = True
             await self._end(turn)  # with no words LiveVoice refuses the call as unheard
 
-    async def _end(self, turn: Sentence) -> None:
+    async def _end(self, turn: Sentence, reason: str = "") -> None:
         if not self.pending or self.pending[0] is not turn:
             return
         await self._release(turn)
         self.pending.popleft()
         if turn.unheard:  # the ear is sure no one spoke in it (a cough, a click): LiveVoice need not hold for it
             await self._emit(LiveEvent("progress", text="no_speech"))
-        await self._emit(LiveEvent("turn_done"))
+        await self._emit(LiveEvent("turn_done", reason=reason))
         if self.pending and self.pending[0].unheard:  # next in line, and nothing of it will come: it ends now
             await self._end(self.pending[0])
             return
