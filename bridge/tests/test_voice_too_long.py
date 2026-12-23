@@ -2,6 +2,8 @@
 user goes on saying stays on this computer: as a sentence of its own it would replace the first part, and Gemini would
 lose both (2026-12-23). A "stop" in it is still heard."""
 
+from dataclasses import replace
+
 import pytest
 
 from openskydive_bridge.arbiter import voice_pause
@@ -153,6 +155,15 @@ async def test_a_task_that_goes_on_in_a_loud_room_can_be_stopped_as_soon_as_befo
     assert app.live._runs_freely()
     await hears(app, clock, talk(3))
     assert app.live._hands.paused()
+    await app.session.close()
+
+
+@pytest.mark.parametrize("source", ["user_input", "button"])
+async def test_a_task_paused_by_hand_leaves_a_sentence_its_full_length(source):
+    app, clock = await listening(running=True)
+    app.session._arbiter.signal(replace(voice_pause(), source=source), running=True)
+    await hears(app, clock, talk(MAX_KEPT_HERE_S + 5))
+    assert app.session._arbiter.holder == source and not app.live._turn.withheld
     await app.session.close()
 
 

@@ -1762,14 +1762,18 @@ class LiveVoice:
             return
         await self._finish_speech(turn)
 
+    def _may_lack_words(self, turn: _Turn) -> bool:
+        """A cut sentence, unless it was a noise with no words and no task runs."""
+        return turn.cut_in and (bool(turn.local_words.strip()) or turn.withheld or self._hands.running())
+
     def _tell_start_missed(self, turn: _Turn) -> None:
         """Without its start a sentence may ask for the opposite: nothing runs, a running task stays paused, and the
         user is told, unless it was a noise with no words."""
-        if not turn.cut_in or not (turn.local_words.strip() or turn.withheld or self._hands.running()):
+        if not self._may_lack_words(turn):
             return
         self._mark("live_start_missed", turn=turn.n)
-        if turn.runs_on and not self._runs_freely() and not turn.held:
-            turn.loss_told = True  # as the sentence before it ended
+        turn.loss_told = turn.runs_on and not (turn.held or self._runs_freely())  # as the sentence before it ended
+        if turn.loss_told:
             return
         if self._hands.running():
             turn.keep_hold = True
