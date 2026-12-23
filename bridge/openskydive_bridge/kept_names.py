@@ -58,15 +58,13 @@ class KeptNames:
             self._may_send |= {name for name in self._names - exempt if name in self._other or not hasattr(builtins, name)}
 
     def _bind(self, tree: ast.Module) -> None:
-        nodes = list(ast.walk(tree))
-        values = {id(target): node.value for node in nodes if isinstance(node, ast.Assign) for target in node.targets}
-        stored = [node for node in nodes if isinstance(node, (ast.Name, ast.Attribute)) and isinstance(node.ctx, ast.Store)]
-        self._attributes_set |= any(isinstance(node, ast.Attribute) for node in stored)
-        self._plain |= {(node.asname or node.name).split(".")[0] for node in nodes if isinstance(node, ast.alias)}
-        self._other |= {node.name for node in nodes if isinstance(node, (*_DEFINITIONS, ast.ExceptHandler)) and node.name}
-        for name in (node for node in stored if isinstance(node, ast.Name)):
-            plain = id(name) in values and self._is_plain(values[id(name)])
-            (self._plain if plain else self._other).add(name.id)
+        for name, value in _bindings(tree):
+            (self._plain if value is not None and self._is_plain(value) else self._other).add(name)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.alias):
+                self._plain.add((node.asname or node.name).split(".")[0])
+            elif isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Store):
+                self._attributes_set = True
 
     def _is_plain(self, value: ast.AST) -> bool:
         """Whether the value is a number, a text, or a chain of looks that starts at ``computer`` or a name for one."""
@@ -86,6 +84,17 @@ def _parsed(code: str) -> ast.Module | None:
         return ast.parse(code)
     except (SyntaxError, ValueError):
         return None
+
+
+def _bindings(tree: ast.Module) -> Iterator[tuple[str, ast.AST | None]]:
+    """Each name the code binds, with its value where a plain assignment gives it one."""
+    nodes = list(ast.walk(tree))
+    values = {id(target): node.value for node in nodes if isinstance(node, ast.Assign) for target in node.targets}
+    for node in nodes:
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            yield node.id, values.get(id(node))
+        elif isinstance(node, (*_DEFINITIONS, ast.ExceptHandler)) and node.name:
+            yield node.name, None
 
 
 def _leaves_input(tree: ast.Module) -> bool:

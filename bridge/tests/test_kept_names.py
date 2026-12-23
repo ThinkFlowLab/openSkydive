@@ -161,6 +161,9 @@ async def test_a_kept_name_marks_the_input_as_the_agent_s_and_the_failure_as_a_p
 
     async def run(on_event, authorize):
         await authorize("Look", APP + PRESS)
+        on_event("tool_call", {"name": "computer_use", "arguments": {"title": "Look", "code": "print(app.read())"}})
+        on_event("tool_result", {"name": "computer_use", "result": {}})
+        assert marks == []
         on_event("tool_call", {"name": "computer_use", "arguments": {"title": "Go on", "code": "press()"}})
         raise RuntimeError("The window closed")
 
