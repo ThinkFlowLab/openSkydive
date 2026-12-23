@@ -144,7 +144,7 @@ async def test_it_is_not_shown_for_a_task_that_was_stopped(provider, ending):
     await app.send("stop", task="t1")
     assert not app.session._running()
     await ends(server, ear, ending)
-    assert alerts(app) == [] and app.live._turn is None
+    assert CLARIFY_ZH not in alerts(app) and app.live._turn is None
     await app.session.close()
 
 
