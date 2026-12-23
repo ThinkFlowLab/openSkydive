@@ -159,6 +159,7 @@ WORD_PAUSED_EN = "Paused: you said stop or wait. Say continue, or press Resume"
 CHANGE_TAKEN_ZH, CHANGE_TAKEN_EN = "已收到修改。", "Change taken. "
 NOTHING_RUNS_ZH, NOTHING_RUNS_EN = "现在没有任务在运行，没有可暂停的", "No task is running, so there is nothing to pause"
 MAX_SPEECH_S = 120.0  # nothing of a sentence longer than this runs, so a loud room cannot send audio for ever
+MAX_KEPT_HERE_S = 30.0  # one that stays on this machine ends sooner: a "stop" is told from the start of a sentence
 TOO_LONG_ZH, TOO_LONG_EN = "这段话太长，没有执行。请分成几段再说。", "That was too long to act on. Say it in shorter parts."
 CLARIFY_ZH = "你指的是哪一个？说说它的名字、颜色或位置。"
 CLARIFY_EN = "Which one do you mean? Say its name, colour or where it is."
@@ -1380,8 +1381,10 @@ class LiveVoice:
         self._count_quiet(pcm16_16k)
         if not edges and self._detector.speaking:
             await self.audio(pcm16_16k, speech_s=self._detector.speech_s)
-            if self._turn is not None and not self._turn.spoken and self._clock() - self._speech_started > MAX_SPEECH_S:
-                await self._too_long(self._turn)
+            turn = self._turn
+            limit = MAX_KEPT_HERE_S if turn is not None and turn.kept_here else MAX_SPEECH_S
+            if turn is not None and not turn.spoken and self._clock() - self._speech_started > limit:
+                await self._past_limit(turn)
         for edge in edges:
             if edge.kind == "start":
                 await self.speech_start(cut_in=self._begins_unheard())
@@ -1393,22 +1396,24 @@ class LiveVoice:
                 self._quiet_blocks += self._detector.end_blocks  # the quiet that ended it
                 await self.speech_end()
 
+    async def _past_limit(self, turn: _Turn) -> None:
+        """The sentence ends here, in the middle of speech. What follows lacks its start: it stays on this machine, which
+        still hears a "stop" in it, and never replaces a sentence that the model has not answered."""
+        if not turn.kept_here:
+            await self._too_long(turn)
+        self._detector = type(self._detector)()
+        self._quiet_blocks = 0
+        await self.speech_end()
+
     async def _too_long(self, turn: _Turn) -> None:
-        """None of the sentence runs. It stays open until the user stops, so that the rest of it is no sentence of its own:
-        that one would replace the first part before the model answered it."""
-        if turn.withheld:
-            return
-        turn.withheld = turn.keep_hold = turn.failed = True
+        """None of the sentence runs: the part that was heard may ask for the opposite of the whole."""
+        turn.withheld = turn.cut_in = turn.failed = True
         turn.why = TOO_LONG_ZH if _SYLLABLE.search(turn.partial) else TOO_LONG_EN
+        turn.cut_since, self._last_cut = self._clock(), turn
         self._mark("live_too_long", turn=turn.n)
-        if self._hands.running():
-            self._hands.pause()
-            self._block_continue(turn)
-            self._tell_lost(turn, turn)
-        else:
-            self._alert(turn.why)
         if not turn.local:  # the model has the start of it: with no end sent, only closing makes it forget that
             await self._close()
+            await self._billed(UNREPORTED_REPLY_USD)
             self._say_state()
 
     def _count_quiet(self, pcm: bytes) -> None:
@@ -1536,10 +1541,11 @@ class LiveVoice:
 
     def _lacks_start(self, turn: _Turn, cut_in: bool) -> bool:
         cut = self._last_cut
-        rest = (cut is not None and cut.cut_in and turn.after is not None and turn.after[0] == cut.n
-                and turn.began - cut.cut_since <= CUT_CHAIN_S)
+        follows = cut is not None and cut.cut_in and turn.after is not None and turn.after[0] == cut.n
+        rest = follows and turn.began - cut.cut_since <= CUT_CHAIN_S
         if not (cut_in or rest):
             return False
+        turn.why = cut.why if follows else ""
         turn.cut_since = cut.cut_since if rest else turn.began
         self._last_cut, turn.repeats = turn, cut.local_words if rest else ""
         return True
@@ -1750,7 +1756,7 @@ class LiveVoice:
             self._block_continue(turn)
             self._tell_lost(turn, turn)
             return
-        note = START_MISSED_ZH if _SYLLABLE.search(turn.local_words) else START_MISSED_EN
+        note = turn.why or (START_MISSED_ZH if _SYLLABLE.search(turn.local_words) else START_MISSED_EN)
         self._emit(Event("voice_intent", {"intent": START_TASK, "text": "", "heard": turn.local_words, "done": False,
                                           "note": note}))
         self._alert(note)

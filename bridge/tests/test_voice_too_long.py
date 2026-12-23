@@ -1,11 +1,12 @@
 """One sentence that goes on: up to ``MAX_SPEECH_S`` it goes to the model whole. Past that none of it runs, and what the
-user goes on saying is no sentence of its own, which would replace the first part and lose both (Gemini, 2026-12-23)."""
+user goes on saying stays on this computer: as a sentence of its own it would replace the first part, and Gemini would
+lose both (2026-12-23). A "stop" in it is still heard."""
 
 import pytest
 
 from openskydive_bridge.arbiter import voice_pause
 from openskydive_bridge.live_gemini import GeminiLive
-from openskydive_bridge.live_voice import MAX_SPEECH_S, TOO_LONG_EN, TOO_LONG_ZH
+from openskydive_bridge.live_voice import MAX_KEPT_HERE_S, MAX_SPEECH_S, TOO_LONG_EN, TOO_LONG_ZH
 from openskydive_bridge.speech_detect import SpeechDetector
 
 from .fake_gemini_live import Call, gemini
@@ -62,18 +63,19 @@ async def test_a_long_request_reaches_gemini_whole_and_runs_once(seconds):
         await app.session.close()
 
 
-async def test_past_the_limit_nothing_runs_and_the_user_is_told_once():
+async def test_past_the_limit_nothing_runs_and_the_bar_says_why():
     app, clock = await listening()
     await hears(app, clock, talk(OVER) + [QUIET] * SPEECH_ENDS)
-    assert ("speech_end",) not in app.backends[0].sent and not app.live._pending
-    assert requests(app) == [] and alerts(app) == [TOO_LONG_EN]
-    assert app.live._turn is None and app.live.on
+    sent = [s for backend in app.backends for s in backend.sent]
+    assert ("speech_end",) not in sent and sent.count(("speech_start",)) == 1, "the rest is no sentence of its own"
+    assert requests(app) == [] and set(alerts(app)) == {TOO_LONG_EN}
+    assert app.live._turn is None and app.live.on and app.live.spent_usd > 0
     await app.session.close()
 
 
-async def test_the_next_sentence_runs():
+async def test_the_next_sentence_goes_to_the_model():
     app, clock = await listening()
-    await hears(app, clock, talk(OVER) + [QUIET] * SPEECH_ENDS + talk(2) + [QUIET] * SPEECH_ENDS)
+    await hears(app, clock, talk(OVER) + [QUIET] * 100 + talk(3) + [QUIET] * SPEECH_ENDS)
     assert app.backend.sent.count(("speech_end",)) == 1
     await app.session.close()
 
@@ -86,9 +88,8 @@ async def test_over_a_running_task_it_stays_paused_and_continue_alone_does_not_g
     await hears(app, clock, talk(2))
     assert app.live._hands.paused(), "held at once, not when the user stops"
     await hears(app, clock, talk(3) + [QUIET] * SPEECH_ENDS)
-    assert app.live._hands.paused() and app.session._agent.steered == []
-    (told,) = alerts(app)
-    assert told.startswith(note) and app.live._unsettled
+    assert app.live._hands.paused() and app.session._agent.steered == [] and app.live._unsettled
+    assert alerts(app) and all(told.startswith(note) for told in alerts(app))
     await app.session.close()
 
 
@@ -96,5 +97,32 @@ async def test_in_a_pause_it_is_told_too():
     app, clock = await listening(running=True)
     app.session._arbiter.signal(voice_pause(), running=True)
     await hears(app, clock, talk(OVER) + [QUIET] * SPEECH_ENDS)
-    assert len(alerts(app)) == 1 and app.live._unsettled
+    assert alerts(app) and app.live._unsettled
+    await app.session.close()
+
+
+async def loud_past_the_limit(app, clock):
+    await hears(app, clock, talk(OVER))
+
+
+async def loud_on_a_slow_line(app, clock):
+    await hears(app, clock, talk(1))
+    app.live._fell_behind()
+    await hears(app, clock, talk(OVER))
+
+
+@pytest.mark.parametrize("loud", [loud_past_the_limit, loud_on_a_slow_line])
+@pytest.mark.parametrize("running", [False, True])
+async def test_in_a_loud_room_a_stop_still_pauses_the_task(loud, running):
+    spotter = FakeSpotter(WORDS)
+    app, clock = await listening(running=running, spotter=spotter)
+    await loud(app, clock)
+    if running:
+        await app.send("resume", task="t1")
+    else:
+        await app.start()
+    assert not app.live._hands.paused()
+    spotter.final = spotter.partial = "stop"
+    await hears(app, clock, talk(MAX_KEPT_HERE_S + 1))
+    assert app.live._hands.paused()
     await app.session.close()
