@@ -7,11 +7,12 @@ import pytest
 
 from openskydive_bridge import live_gemini, one_session
 from openskydive_bridge.live_gemini import GeminiLive
-from openskydive_bridge.live_openai_realtime import OpenAIRealtime
+from openskydive_bridge.live_openai_realtime import OpenAIRealtime, Reply
 from openskydive_bridge.live_openrouter import OpenRouterRealtime, Words
 from openskydive_bridge.live_port import LiveEvent
 from openskydive_bridge.live_qwen import QwenLive
 from openskydive_bridge.live_voice import NOT_CAUGHT, UNREPORTED_REPLY_USD, Ledger
+from openskydive_bridge.voice_refusal import failed_reply
 
 from .test_live_voice import SLOW, App, Steerable
 
@@ -241,3 +242,20 @@ async def test_voice_ends_when_a_reply_twice_as_dear_as_the_hour_s_dearest_would
     await app.voice_on()
     assert await app.live._would_pass_cap() is ends and app.live.on is not ends
     await app.session.close()
+
+
+async def test_closing_while_a_reply_is_still_owed_bills_the_refused_one_behind_it():
+    backend, heard = MADE["openai"](), []
+
+    async def emit(event):
+        heard.append(event)
+
+    backend.ws, backend.emit = Wire(backend, {}), emit
+    backend.pending.extend([Reply(), Reply(done=failed(code="rate_limit_exceeded"), usd=0.001)])
+    await backend.close()
+    assert [e.usd for e in heard] == [0.001]
+
+
+@pytest.mark.parametrize("response", [None, {}, failed(code="something_new"), {"status": "failed", "status_details": None}])
+def test_a_reply_that_names_no_known_reason_is_no_refusal(response):
+    assert failed_reply("openai", response) == ""
