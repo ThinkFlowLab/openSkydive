@@ -26,7 +26,7 @@ import { isPreviewDataUrl, type OverlayMode, type VoiceState } from "../core/pro
 import { micIntent } from "../core/shortcutRouter";
 import { NO_KEY_LABELS, type KeyLabels } from "../core/shortcuts";
 import { MODES, modeInfo } from "./modes";
-import { CLOUD_SOURCES } from "./voiceChecklist";
+import { billedTo, CLOUD_SOURCES, speechGoes } from "./voiceChecklist";
 import { makerOf, VoiceDrawer, voiceActive } from "./voiceDrawer";
 import { VOICE_UNAVAILABLE, type VoiceInfo } from "./voice";
 
@@ -578,8 +578,8 @@ export function cloudLine(state: OverlayState): string {
   if (!liveVoice.listening) return liveVoice.note || "Please wait for microphone access. Allow it in System Settings if prompted.";
   const spent = `$${liveVoice.spentUsd.toFixed(2)} so far`;
   const { provider = "gemini", note } = liveVoice;
-  const { maker, keyName } = CLOUD_SOURCES[provider];
-  return `${lostWords(state)}${CLOUD_ON}: your microphone is on. Speech goes to ${maker}, billed to your ${keyName} key, ${spent}.${note && ` ${note}`}`;
+  const source = CLOUD_SOURCES[provider];
+  return `${lostWords(state)}${CLOUD_ON}: your microphone is on. ${speechGoes(source)}${billedTo(source)}, ${spent}.${note && ` ${note}`}`;
 }
 
 const cloudBadge = (): HTMLElement => el("span", { class: "cloud-badge", "data-part": "cloud-badge" }, [CLOUD_ON]);

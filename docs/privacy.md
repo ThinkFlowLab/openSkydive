@@ -322,6 +322,20 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
     reply, the bridge asks OpenAI to cancel it. The connection stays open while Cloud voice is on: with nothing said,
     the bridge sends the current rules again every 120 s (no audio, nothing the model answers) and replaces the
     connection after 50 minutes (OpenAI ends one at 60).
+  - *Where:* Local ASR + Chat (`voice_provider` `asr-chat`), only when `OPENSKYDIVE_LIVE_BACKEND=asr-chat` and
+    `OPENSKYDIVE_LIVE_CHAT_API_BASE` are set: the chat server you name there, at `/chat/completions`, over HTTPS, or
+    over HTTP for a server on this computer, which is never reached through a proxy. `OPENSKYDIVE_LIVE_CHAT_API_KEY`
+    goes in the Authorization header only. The sound of your voice stays on your computer, where the local speech
+    model writes it down. Each request has the text of what you said, the task state with the rules and tools for it,
+    up to 16 earlier messages of the same connection (your sentences, the model's replies and calls, the answers to
+    those calls, status lines), and, when the connection opens, the task's state and what you said earlier. With
+    `voice_screen` on it also has the task's progress line, which can name what is on your screen. The pictures below
+    go too, unless `OPENSKYDIVE_LIVE_CHAT_VISION=0`; each goes once, if its switch still allows it when the request
+    is sent. It gets no approval questions: approving by voice is off with it. The agent's own `OPENSKYDIVE_API_BASE`
+    and `OPENSKYDIVE_API_KEY` are not used. A server on this computer counts as $0.00; `deepseek-flash` (the default)
+    and `deepseek-v4-pro` at DeepSeek's peak token rates
+    ([its price list](https://api-docs.deepseek.com/quick_start/pricing), read 2026-12-22); any other remote model,
+    and a remote request that brought no usable answer, as $0.05.
   - *Where:* OpenRouter (`voice_provider` `openrouter`), over one WebSocket to `openrouter.ai` (`/api/alpha/realtime`)
     with your `OPENROUTER_API_KEY` in the Authorization header only, billed to that key. OpenRouter passes everything on
     to OpenAI, the only provider the bridge lets it use, and gets what GPT Realtime gets. Each sentence goes there twice:
@@ -337,13 +351,13 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
     speaking is told on your Mac by the Silero VAD model (`silero_vad.onnx`), and short commands by a local speech
     model, both read from `~/.cache/openskydive/voice/` (or `OPENSKYDIVE_VAD_MODEL`, `OPENSKYDIVE_VOICE_MODEL`); the
     app downloads them only when you click **Download** (see [Model providers](#model-providers)).
-  - *Pictures with a sentence while a task runs* (`voice_screen` on `set_live_voice`, Qwen, Gemini, GPT Realtime and OpenRouter, off unless the
+  - *Pictures with a sentence while a task runs* (`voice_screen` on `set_live_voice`, Qwen, Gemini, GPT Realtime, OpenRouter and Local ASR + Chat, off unless the
     overlay sends it): with each sentence that goes to the model, at most one picture: the newest picture the task's
     own model was given (a window the task may see, or a part of one), scaled down to fit 640x360 and sent as a JPEG
     (about 8-40 KB). No new capture is made; with a local task model, this is the first time that picture leaves
     your computer. Not while the task is paused, never in Private mode or while one app is shared, never for a
     holding word kept on your computer, and nothing between sentences.
-  - *Pictures with a sentence while no task runs* (`voice_screen_idle`, a switch of its own, Qwen, Gemini, GPT Realtime and OpenRouter, off unless
+  - *Pictures with a sentence while no task runs* (`voice_screen_idle`, a switch of its own, Qwen, Gemini, GPT Realtime, OpenRouter and Local ASR + Chat, off unless
     the overlay sends it): when you speak with no task running, one read of the whole screen through the computer-use driver,
     made when your Mac hears you start, scaled down to fit 960x540 and sent as a JPEG (about 15-40 KB) with that
     sentence only. It
@@ -354,7 +368,7 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
     boxes under **Voice**, above the cloud voice switch, shown when every app is shared (cleared in Private mode),
     each with a line saying what goes; they are read when cloud voice starts and cannot be
     changed while it is on. What you tick is kept for each provider in `settings.json` and used each time that
-    provider starts, until you untick it or choose Private mode. The GPT-Live-1.2 preview starts unticked each time.
+    provider starts, until you untick it or choose Private mode. The GPT-Live-1.2 preview and Local ASR + Chat start unticked each time.
   - *When:* the microphone stays on while Cloud voice is enabled, including during replies. Audio leaves
     the computer only for detected speech after local command checks. The
     connection stays open while Cloud voice is on (Gemini, Qwen, GPT Realtime and OpenRouter, above) and carries nothing between sentences.

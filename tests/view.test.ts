@@ -2152,7 +2152,7 @@ describe("cloud voice picture switches", () => {
   it("offers GPT-Live as a full voice ear next to the GPT-Live-1.2 preview, and names OpenAI as the destination", () => {
     show(state([{ type: "ui/open" }]));
     expect([...root.querySelectorAll("[data-source]")].map((s) => s.textContent)).toEqual([
-      "Dictation", "Gemini", "GPT Realtime", "OpenRouterGPT Realtime", "QwenVoice only", "GPT-Live-1.2Preview",
+      "Dictation", "Gemini", "GPT Realtime", "OpenRouterGPT Realtime", "QwenVoice only", "GPT-Live-1.2Preview", "Local ASR + ChatNo replies",
     ]);
     expect(source("local").getAttribute("aria-pressed")).toBe("true");
     provider("openai");
@@ -2177,6 +2177,19 @@ describe("cloud voice picture switches", () => {
     const on = { type: "live_voice", voice_provider: "openrouter", on: true, connected: true, spent_usd: 0 } as const;
     show(state([{ type: "ui/open" }, { ...on, reason: "" }, { type: "voice_listening" }, { ...on, reason: "Slow network" }]));
     expect(root.querySelector("[data-part=cloud-note]")?.textContent).toContain("so far. Slow network");
+  });
+
+  it("says that only the text of the speech goes to the person's own chat server, and saves nothing for it", () => {
+    show(state([{ type: "ui/open" }]));
+    provider("asr-chat");
+    expect(panel().textContent).toContain("The text of your speech goes to your chat server");
+    expect(panel().textContent).toContain("one small picture of the task's window goes to your chat server");
+    box("cloud-screen-task").click();
+    expect(intents.filter(({ type }) => type === "keepPictures")).toEqual([]);
+    cloud().click();
+    expect(intents.at(-1)).toEqual({ type: "toggleLiveVoice", provider: "asr-chat", screen: true, screenIdle: false });
+    show(state([{ type: "ui/open" }, { type: "live_voice", voice_provider: "asr-chat", on: true, connected: true, spent_usd: 0, reason: "" }, { type: "voice_listening" }]));
+    expect(root.querySelector("[data-part=cloud-note]")?.textContent).toContain("The text of your speech goes to your chat server, $0.00 so far.");
   });
 
   it("keeps GPT-Live off without explicit consent and describes what OpenAI receives and bills", () => {

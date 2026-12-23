@@ -42,7 +42,7 @@ import logging
 import re
 from typing import Any, Awaitable, Callable
 
-from .gate import is_input
+from .gate import INPUT_METHODS, is_input
 
 _LOG = logging.getLogger(__name__)
 
@@ -68,9 +68,7 @@ _ACTS = frozenset({"click", "double_click", "right_click", "drag", "begin_drag",
 _TRIGGER_KEYS = frozenset({"return", "enter", "kp_enter", "keypad_enter", "space"})
 # Every SDK method that sends input (computer-use 8f79c0b, computer_use_engine/client), and the ways to reach one
 # without writing its name as a method call.
-_INPUT_NAMES = ("click", "double_click", "right_click", "drag", "begin_drag", "drag_point", "release", "move_to",
-                "move_and_observe", "scroll", "paste", "type_text", "press_key", "perform_action", "invoke",
-                "open_menu", "close", "close_window", "focus", "reopen", "create", "send_input", "input_point")
+_INPUT_NAMES = (*INPUT_METHODS, "send_input", "input_point")
 _INPUT_WORD = re.compile(r"(?<![A-Za-z])(?:" + "|".join(_INPUT_NAMES) + r")(?![A-Za-z])")
 _DYNAMIC = frozenset({"getattr", "setattr", "exec", "eval", "compile", "__import__", "import_module", "globals",
                       "locals", "vars", "methodcaller", "attrgetter", "partial", "__getattribute__", "__dict__",

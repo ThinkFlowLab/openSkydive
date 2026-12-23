@@ -247,6 +247,7 @@ answers without a gap can still confuse playback.
    **How tasks run**, **Cloud model** (the default; **Your model** for a local or custom server) uses the model you
    entered. **Streaming** (experimental) uses one Gemini Live session to hear you and to act: it is faster, but it may
    get steps wrong, or say that a step is done when it is not. On Windows, setup offers it too. It is not available on Linux yet. It needs a Gemini API key, and shares one session with your voice only when the ear is **Gemini**.
+   [Agent architecture](architecture.md) compares the two.
    **Qwen Omni (realtime)**, under **Another realtime model**, needs the DashScope variables above. A change applies
    from the next task, and turns Cloud voice off: turn it on again in the panel, or close and open the bar.
 4. **Choose the mode** in the panel: **Act** (⌘1 / Ctrl+1) or **Background** (⌘2 / Ctrl+2). In Act, the app a task
@@ -308,7 +309,18 @@ desktop agent still uses its own model and sharing settings.
 - The ear's key in the bridge's environment (see the table above): `GEMINI_API_KEY` for Gemini. Without it the switch says cloud voice is not set up.
   The key is read only when a connection opens, goes only into the request header, and is scrubbed from
   everything the bridge sends or logs.
-- The `live` extra: `pip install -e "bridge[live]"` (`websockets`).
+- The `live` extra: `pip install -e "bridge[live]"` (`websockets`, `httpx`).
+- Local ASR + Chat (`voice_provider` `asr-chat`, opt-in): requires `OPENSKYDIVE_LIVE_BACKEND=asr-chat`,
+  `OPENSKYDIVE_LIVE_CHAT_API_BASE` (`https://` for remote servers, or `http://` for loopback hosts like Ollama/vLLM),
+  `OPENSKYDIVE_LIVE_CHAT_API_KEY` (required for remote servers; scrubbed from logs), and optionally
+  `OPENSKYDIVE_LIVE_CHAT_MODEL` (default `deepseek-flash`) and `OPENSKYDIVE_LIVE_CHAT_VISION=0` to disable frames
+  (for a model that takes no pictures).
+  Audio stays on this machine via the X-ASR model already required below; the transcript goes to
+  `/chat/completions`, with what [privacy.md](privacy.md) lists. It is picked under **Voice** and turned on by hand
+  each time: its switch and picture boxes are not kept. What the model writes is neither shown nor spoken, so a
+  question gets no answer. Steps are approved by clicking, whatever the setting for voice approvals: its transcript
+  and the local check come from the same recognizer, so one cannot catch the other's mistake. For the same reason a
+  misheard "continue", or "yes" to a number read back, is not caught. A reply may take 20 s.
 - Gemini speaks when you ask it a question and no task runs, when it asks you something back (which one you meant, or, with one session for the voice and the actions, whether it heard a number right), when a step needs
   your OK, and when a task ends with a result. GPT Realtime speaks only to answer a question and to ask which one you meant. To
   small talk, and next to their calls, they say nothing you hear; the run log keeps only how long that was. The answer

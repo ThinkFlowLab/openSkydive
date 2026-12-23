@@ -66,7 +66,7 @@ _PROVIDERS: Mapping[str, tuple[str, str | None]] = {
 }
 CUSTOM = "custom"
 # Every variable that may hold a model key the bridge is given.
-KEY_VARIABLES = ("DASHSCOPE_API_KEY", *(key for listed in _LISTED if (key := listed["keyVariable"]) is not None))
+KEY_VARIABLES = ("DASHSCOPE_API_KEY", "OPENSKYDIVE_LIVE_CHAT_API_KEY", *(key for listed in _LISTED if (key := listed["keyVariable"]) is not None))
 
 
 class ConfigError(ValueError):
