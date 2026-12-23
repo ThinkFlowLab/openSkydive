@@ -372,6 +372,13 @@ fn a_download_that_breaks_off_fails() {
 }
 
 #[test]
+fn a_cancel_before_the_download_starts_ends_it_too() {
+    let installer = Arc::new(Installer::default());
+    installer.cancel();
+    assert_eq!(fetched(GOOD, "2.0.0", PAYLOAD, PAYLOAD.len(), &installer), Err(Stop::Cancelled));
+}
+
+#[test]
 fn cancel_ends_a_download_that_gives_nothing() {
     let installer = Arc::new(Installer::default());
     let click = installer.clone();

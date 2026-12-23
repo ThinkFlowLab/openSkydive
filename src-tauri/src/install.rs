@@ -248,6 +248,9 @@ pub fn download<R: Runtime>(
     });
     let abort = work.inner().abort_handle();
     *installer.abort.lock().unwrap() = Some(Box::new(move || abort.abort()));
+    if installer.cancelled.load(Ordering::SeqCst) {
+        installer.cancel(); // It came before there was a download to end.
+    }
     let ended = tauri::async_runtime::block_on(work);
     installer.abort.lock().unwrap().take();
     match ended {

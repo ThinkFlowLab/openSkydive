@@ -33,6 +33,7 @@ from .gate import (
 )
 from .element_labels import ElementLabels, result_text
 from .hands_off import OWN_SLACK, HandsOff
+from .kept_names import KeptNames
 from .task_outcome import TaskOutcome
 from .textedit_save import TextEditSave
 from .redact import Redactor
@@ -375,6 +376,7 @@ class Authorizer:
         hands_only_taking_over: bool = False,
         app_input_takes_over: bool = False,
         foreground: Foreground | None = None,
+        bar_in_front: Callable[[], bool] | None = None,
         pictures: bool = False,
         scrub: Callable[[str], str] | None = None,
         show: Shower | None = None,
@@ -402,6 +404,7 @@ class Authorizer:
         self._hands_only_taking_over = hands_only_taking_over
         self._bar = bar  # the app's bar is over the screen: a step with the shared mouse asks for its clicks to pass it
         self._foreground = foreground
+        self._bar_in_front = bar_in_front  # where ``foreground`` is None: whether keys would go into openSkydive's bar
         self._user_app: int | None = None  # in front before the first step that took over
         self._agent_app: int | None = None  # in front when the last step that took over ended
         self._aimed = False  # a global click or drag of the agent's has said where keys go
@@ -417,6 +420,9 @@ class Authorizer:
         # agent's first look (first_look.py) names the app from them. Set by the session; "" when there are none.
         self.asked_for = ""
         self._labels = ElementLabels()  # what the trees this run read show on each element
+        # The names earlier steps left that may send input: the driver's worker's own, once the agent gives it.
+        self._kept = KeptNames()
+        run.counts_as_input = self.counts_as_input
         self._drags: set[str] = set()  # names of drags begun through computer in a step that took over
         self._may_still_send = False  # a step that took over was cancelled: its input may still be going
         self._give_back_after_step = False  # paused with Pause while a step that took over ran
@@ -475,7 +481,8 @@ class Authorizer:
                      **({"target": target} if target is not None else {})}
         taking_over = takes_over_input(code) or (self._missed and is_input(code))
         if probe:
-            match self._gate.check(title, code, taking_over, risky=risky, always_ask=always_ask):
+            match self._gate.check(title, code, taking_over, risky=risky, always_ask=always_ask,
+                                        kept=self._kept.used_by(code)):
                 case OutOfScope(note=note):
                     return note
                 case Decision.REFUSE:
@@ -483,11 +490,8 @@ class Authorizer:
             return None
         if self.outcome and (why := self.outcome.refusal(code, self._labels.of(code), title)):
             return why
-        if self.outcome and self.outcome.overwrite:
-            always_ask = True
-            destination = self.save.path if self.save else self.outcome.shared_app or ""
-            title = (f"覆盖已有内容 {destination}" if self.outcome.chinese else
-                     f"Overwrite existing content {destination}").strip()
+        if self.outcome and (question := self.outcome.question(title, self.save.path if self.save else "")):
+            always_ask, title = True, question
         if self.save and (why := self.save.refusal(code)):
             return why
         bridge_only = bridge_only_note(code) if repeat is None else None
@@ -505,8 +509,8 @@ class Authorizer:
             return REPEAT_ENDED
         continuing = continues_drag(code, self._drags)  # the same drag, asked about when it began
         taking_over = takes_over_input(code) or (self._missed and is_input(code) and not continuing)
-        decision = self._gate.check(title, code, taking_over, risky=risky, label=self._labels.of(code),
-                                    always_ask=always_ask)
+        decision = self._gate.check(title, code, taking_over, risky=risky, label=self._labels.to_ask_about(code),
+                                    always_ask=always_ask, kept=self._kept.used_by(code))
         match decision:
             case OutOfScope(note=note):
                 return note
@@ -532,7 +536,7 @@ class Authorizer:
         await self._arbiter.admit()
         if asked and asked_at != self.holds:
             return STEERED_NOTE if self._confirmations.withdrawals != withdrawn else INTERRUPTED
-        if is_input(code) and (taking_over or continuing or not self._hands_only_taking_over):
+        if self.counts_as_input(code) and (taking_over or continuing or not self._hands_only_taking_over):
             await self._hands_off_first()
         if self._confirmations.withdrawals != withdrawn:
             return STEERED_NOTE  # a new instruction came while it waited (a pause, your hands): it never runs
@@ -555,6 +559,7 @@ class Authorizer:
         self._step = code if taking_over or continuing else None
         self._step_repeats = agreed
         self._drags |= drags_held(code) if taking_over else set()
+        self._kept.note(code)
         self._on_allowed(title, code)
         self._listing = _lists_apps(code)
         if repeat is not None:
@@ -591,6 +596,19 @@ class Authorizer:
             self.give_back()
         return STEERED_NOTE if steered else INTERRUPTED
 
+    @property
+    def looks_only(self) -> bool:
+        """Whether nothing this run does may click or type: Dry run and Guide."""
+        return self._gate.mode != "act"
+
+    def keep_names_in(self, kept: KeptNames) -> None:
+        """The driver's worker that runs this run's steps: its names outlive the run when its reset is not confirmed."""
+        self._kept = kept
+
+    def counts_as_input(self, code: str) -> bool:
+        """Whether this step may send input, by its own code or by a name that an earlier step left."""
+        return is_input(code) or self._kept.used_by(code)
+
     def labels_of(self, number: int) -> list[str]:
         """Every label an element number had in the trees this run has seen: what a call on it was planned on."""
         return self._labels.words(number)
@@ -609,9 +627,9 @@ class Authorizer:
     def asks(self, title: str, code: str) -> bool:
         """Whether this step would open a question."""
         taking_over = takes_over_input(code) or (self._missed and is_input(code))
-        overwrites = self.outcome is not None and bool(self.outcome.overwrite)
-        return self._gate.check(title, code, taking_over, label=self._labels.of(code),
-                                always_ask=overwrites) is Decision.CONFIRM
+        unsure = bool(self.outcome and self.outcome.asking)
+        return self._gate.check(title, code, taking_over, label=self._labels.to_ask_about(code),
+                                always_ask=unsure, kept=self._kept.used_by(code)) is Decision.CONFIRM
 
     def saw(self, result) -> None:
         """Observe both the toolkit's results and run_plan's separate verification reads."""
@@ -863,7 +881,7 @@ class Authorizer:
     async def _in_front(self, app: int | None, *, settle: bool) -> bool:
         """Whether this app is in front for keys, bringing it forward if another is there."""
         if self._foreground is None:
-            return True  # nothing can be read or brought back here
+            return await self._bar_let_go()  # no app can be brought back here
         if app is None:
             return False
         if settle:
@@ -882,6 +900,19 @@ class Authorizer:
                 return True
             await asyncio.sleep(0.05)
         return self._front() == app
+
+    async def _bar_let_go(self) -> bool:
+        """Whether openSkydive's bar is not in front, within BRING_LIMIT: it gives the keyboard back only after the
+        event that ends a hold or a question, and keeps it while the person types there."""
+        if self._bar_in_front is None:
+            return True
+        try:
+            async with asyncio.timeout(BRING_LIMIT):
+                while self._bar_in_front():
+                    await asyncio.sleep(0.05)
+        except TimeoutError:
+            return False
+        return True
 
     async def _settled(self) -> None:
         """Wait until the front app has stayed the same for SETTLE seconds, at most SETTLE_LIMIT."""
@@ -942,6 +973,7 @@ class Authorizer:
 
     async def _ask(self, title: str, taking_over: bool, keys: bool, shown: dict | None = None) -> bool:
         request_id, answer = self._confirmations.open()
+        outcome, withdrawn = self.outcome, self._confirmations.withdrawals
         if taking_over:
             into = self._name(self._keys_go_to) if keys else None
             question, allow = take_over_question(title, into), TAKE_OVER_ALLOW
@@ -949,7 +981,10 @@ class Authorizer:
             question, allow = question_for(title), allow_label(title)
         self._run.say("confirm", id=request_id, question=question, allow=allow, **(shown or {}))
         try:
-            return await answer
+            yes = await answer
+            if outcome and self._confirmations.withdrawals == withdrawn:  # a withdrawn question has no answer
+                outcome.answered(yes)
+            return yes
         except asyncio.CancelledError:
             # Given up by whoever asked (a plan out of time) or by a stop. The answer is no longer
             # awaited; while the run goes on, the bar leaves the question for "thinking".

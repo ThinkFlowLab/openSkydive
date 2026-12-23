@@ -1,4 +1,4 @@
-from openskydive_bridge.mapping import EventMapper
+from openskydive_bridge.mapping import MAX_TITLE, EventMapper
 from openskydive_bridge.protocol import Event
 
 
@@ -106,3 +106,10 @@ def test_guidance_steps_count_up_on_their_own():
     m.map(*call("Reading the window"))
     m.guide_step("Click File")
     assert m.guide_step("Click Export").fields["n"] == 2 and m.steps == 1
+
+
+def test_a_note_after_a_guide_step_s_title_is_never_cut():
+    title = mapper().guide_step("x" * 500, note=" (there)").fields["title"]
+    assert title.endswith("… (there)") and len(title) == MAX_TITLE
+    whole = "x" * (MAX_TITLE - len(" (there)"))
+    assert mapper().guide_step(whole, note=" (there)").fields["title"] == whole + " (there)"

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { defaultBindings, type Platform } from "../src/core/shortcuts";
 import { PROVIDER_LIST } from "../src/core/providers";
 import type { AppNotes, BrainId, BrainStatus, HistoryItem, Install, KeyStatus, LocalModelStatus, Settings, SettingsApi, UpdateStatus } from "../src/settings/api";
+import type { VoiceSource } from "../src/ui/voiceChecklist";
 import { createSettingsView, type SettingsView } from "../src/settings/settingsView";
 
 new Date(0).toLocaleString(); // The first call loads the locale's data: on a slow Windows runner that is longer than a test may take.
@@ -81,6 +82,11 @@ class FakeApi implements SettingsApi {
   async brainStatus() {
     if (this.brains instanceof Error) throw this.brains;
     return structuredClone(this.brains);
+  }
+  /** As the core answers `voice_in_use`: the pick, or Gemini without one while Streaming uses its key. */
+  async voiceInUse(): Promise<VoiceSource> {
+    const { voiceSource, taskModel, privateMode } = this.settings;
+    return voiceSource ?? (taskModel === "gemini-live" && !privateMode ? "gemini" : "dictation");
   }
   update: UpdateStatus = { current: "0.1.0", available: null, lastCheck: "done", ...PLAIN };
   /** What Check now finds; an Error when it could not be asked for. */
@@ -776,6 +782,100 @@ describe("how tasks run", () => {
     }
   });
 
+  const inUse = (): string => root.querySelector("[data-part=in-use]")?.textContent ?? "";
+  const savedModel = (): string => root.querySelector(".model-picker ~ [role=status]")?.textContent ?? "";
+  const saveLocal = async (): Promise<void> => {
+    change(byLabel("Provider"), "ollama");
+    change(byLabel("Model"), "qwen3.5:9b");
+    button("Save").click();
+    await flush();
+  };
+
+  it.each([
+    ["gemini-live", "Your tasks are set to run on Streaming: Google gets your request, window text and screenshots."],
+    ["qwen-omni", "Your tasks are set to run on Qwen Omni: Alibaba Cloud Model Studio gets your request, window text and screenshots."],
+  ] as const)("says that %s still runs the tasks after a local model is saved, until that model is picked", async (brain, runs) => {
+    api.settings = { ...api.settings, taskModel: brain };
+    await open("models");
+    await saveLocal();
+    expect(api.saved.at(-1)?.taskModel).toBe(brain);
+    expect(inUse()).toContain(runs);
+    expect(savedModel()).toBe(`Saved ollama/qwen3.5:9b. It is not in use yet. ${runs} To use the saved model, pick “Your model” above.`);
+    await pick("configured");
+    expect(inUse()).toContain("Your tasks are set to run on ollama/qwen3.5:9b.");
+    expect(savedModel()).toBe("Saved ollama/qwen3.5:9b. It applies from the next task.");
+    await pick(brain);
+    expect(savedModel()).toContain("It is not in use yet.");
+  });
+
+  it("says that a saved local model runs the tasks in Private mode, whatever was picked before", async () => {
+    api.settings = { ...api.settings, taskModel: "gemini-live", privateMode: true, voiceSource: "gemini" };
+    await open("models");
+    await saveLocal();
+    expect(inUse()).toBe("Your tasks are set to run on ollama/qwen3.5:9b. Cloud voice is off in Private mode.");
+    expect(savedModel()).toBe("Saved ollama/qwen3.5:9b. It applies from the next task.");
+  });
+
+  it("drops what it said about a saved model once another window saved a different one", async () => {
+    await open("models");
+    await saveLocal();
+    view.update({ ...api.settings, model: DEFAULTS.model });
+    expect(savedModel()).toBe("");
+  });
+
+  it("names the voice that is set, with and without a pick", async () => {
+    for (const [taskModel, voiceSource, said] of [
+      ["configured", "dictation", "Your voice is set to dictation."],
+      ["configured", "openai", "Your voice is set to GPT Realtime."],
+      ["configured", null, "Your voice is set to dictation."],
+      ["gemini-live", null, "Your voice is set to Gemini."],
+    ] as const) {
+      api.settings = { ...api.settings, taskModel, voiceSource };
+      await open("models");
+      expect(inUse()).toContain(said);
+    }
+  });
+
+  it("names no voice where there is no dictation, or while the voice cannot be read", async () => {
+    await openWithVoice("models", false);
+    expect(inUse()).toBe("Your tasks are set to run on openrouter/qwen/qwen4-35b-a3b.");
+    api.voiceInUse = async () => Promise.reject(new Error("no answer"));
+    await open("models");
+    expect(inUse()).toBe("Your tasks are set to run on openrouter/qwen/qwen4-35b-a3b.");
+  });
+
+  it.each([
+    [true, " Your voice is set to dictation."],
+    [false, ""],
+  ])("names no cloud voice on Linux, where none runs (dictation there: %s)", async (dictates, said) => {
+    api.os = "linux";
+    api.settings = { ...api.settings, voiceSource: null };
+    api.voiceInUse = async () => "gemini"; // the core goes by the key alone
+    await openWithVoice("models", dictates);
+    expect(inUse()).toBe(`Your tasks are set to run on openrouter/qwen/qwen4-35b-a3b.${said}`);
+  });
+
+  it("does not show a voice read before a change", async () => {
+    await open("models");
+    let answer: (source: VoiceSource) => void = () => {};
+    api.voiceInUse = () => new Promise((done) => (answer = done));
+    view.update({ ...api.settings, voiceSource: "openai" });
+    await flush();
+    const late = answer;
+    api.voiceInUse = async () => "dictation";
+    view.update({ ...api.settings, voiceSource: "dictation" });
+    await flush();
+    late("openai");
+    await flush();
+    expect(inUse()).toContain("Your voice is set to dictation.");
+  });
+
+  it("says nothing of a model or voice in use while Demo is on", async () => {
+    api.settings.model = { provider: "demo", model: "scripted" };
+    await open("models");
+    expect(inUse()).toBe("");
+  });
+
   it("is not offered on Linux, whose package cannot connect to it, and asks for no key there", async () => {
     api.os = "linux";
     without("gemini-live", ["GEMINI_API_KEY"]);
@@ -1078,6 +1178,133 @@ describe("shortcuts", () => {
     await flush();
     expect(api.saved.at(-1)?.shortcuts).toEqual({ pause: "Cmd+K" });
     expect(recorder("pause").textContent).toBe("⌘K");
+  });
+
+  const typed = async (action: string, code: string, key: string, mods: KeyboardEventInit): Promise<string | undefined> => {
+    recorder(action).click();
+    recorder(action).dispatchEvent(new KeyboardEvent("keydown", { code, key, bubbles: true, ...mods }));
+    await flush();
+    return api.saved.at(-1)?.shortcuts[action];
+  };
+
+  it("records and shows the letter on the key where a US keyboard has another one there", async () => {
+    api.os = "windows";
+    await open("shortcuts");
+    expect(await typed("pause", "KeyQ", "a", { ctrlKey: true })).toBe("Ctrl+letter:A");
+    expect(recorder("pause").textContent).toBe("Ctrl+A");
+  });
+
+  it("refuses a letter that is taken, whatever its place", async () => {
+    await open("shortcuts");
+    expect(await typed("mic", "KeyR", "p", { metaKey: true })).toBeUndefined();
+    expect(root.querySelector("[role=alert]")?.textContent).toBe("⌘P is used by Pause or resume and Microphone");
+  });
+
+  it.each([["allow", "Allow a confirmation"], ["skip", "Skip a confirmation"], ["rerun", "Run again"]])(
+    "refuses a key on which %s was set by its place in an earlier version",
+    async (action, label) => {
+      api.os = "windows";
+      api.settings.shortcuts = { [action]: "Ctrl+Q" };
+      await open("shortcuts");
+      expect(await typed("pause", "KeyQ", "a", { ctrlKey: true })).toBeUndefined();
+      expect(root.querySelector("[role=alert]")?.textContent).toBe(`Ctrl+A is used by ${label}`);
+      expect(await typed(action, "KeyQ", "a", { ctrlKey: true })).toBe("Ctrl+letter:A");
+    },
+  );
+
+  it("refuses the key that opens the panel, which a Mac registers by its place", async () => {
+    api.settings.shortcuts = { toggle: "Shift+Cmd+Q" };
+    await open("shortcuts");
+    expect(await typed("pause", "KeyQ", "A", { metaKey: true, shiftKey: true })).toBeUndefined();
+    expect(root.querySelector("[role=alert]")?.textContent).toBe("⇧⌘A is used by Open or close");
+  });
+
+  it.each([
+    ["Russian K", "KeyK", "л", { metaKey: true }, "Cmd+K"],
+    ["Option and K", "KeyK", "˚", { metaKey: true, altKey: true }, "Alt+Cmd+K"],
+    ["Option and Q on AZERTY", "KeyQ", "a", { metaKey: true, altKey: true }, "Alt+Cmd+Q"],
+    ["the number pad's minus", "NumpadSubtract", "-", { metaKey: true }, "Cmd+NumpadSubtract"],
+    ["a number key that types another character", "Digit6", "-", { metaKey: true }, "Cmd+6"],
+  ])("records %s by its place", async (_, code, key, mods, stored) => {
+    await open("shortcuts");
+    expect(await typed("pause", code, key, mods)).toBe(stored);
+  });
+
+  it.each([["mac", "Shift+Cmd+Q"], ["windows", "Shift+Cmd+A"], ["linux", "Shift+Cmd+A"]] as const)(
+    "records the open key as the system on %s registers it: by place on a Mac, by letter elsewhere",
+    async (os, stored) => {
+      api.os = os;
+      await open("shortcuts");
+      expect(await typed("toggle", "KeyQ", "A", { metaKey: true, shiftKey: true })).toBe(stored);
+    },
+  );
+
+  /** A key goes to what has the focus. As in WebKit on a Mac, a click in jsdom gives a button none. */
+  const typeKey = (code: string, mods: { meta?: boolean; ctrl?: boolean; shift?: boolean } = {}): boolean =>
+    (document.activeElement as HTMLElement).dispatchEvent(
+      new KeyboardEvent("keydown", { code, metaKey: mods.meta === true, ctrlKey: mods.ctrl === true, shiftKey: mods.shift === true, bubbles: true, cancelable: true }),
+    );
+
+  it("hears the keys typed after a click, and Esc", async () => {
+    await open("shortcuts");
+    recorder("pause").click();
+    typeKey("Escape");
+    expect(recorder("pause").textContent).toBe("⌘P");
+    recorder("pause").click();
+    typeKey("KeyK", { meta: true });
+    await flush();
+    expect(api.saved.map(({ shortcuts }) => shortcuts)).toEqual([{ pause: "Cmd+K" }]);
+  });
+
+  it("stops recording when another shortcut is clicked, which then gets the keys", async () => {
+    await open("shortcuts");
+    recorder("pause").click();
+    recorder("mic").click();
+    expect([recorder("pause").textContent, recorder("mic").textContent]).toEqual(["⌘P", "Press keys…"]);
+    typeKey("KeyK", { meta: true });
+    await flush();
+    expect(api.saved.at(-1)?.shortcuts).toEqual({ mic: "Cmd+K" });
+  });
+
+  it("changes nothing when it is left without a key, and does not listen when it is reached again", async () => {
+    await open("shortcuts");
+    recorder("pause").click();
+    recorder("pause").blur();
+    expect(recorder("pause").textContent).toBe("⌘P");
+    recorder("pause").focus();
+    typeKey("KeyK", { meta: true });
+    await flush();
+    expect(api.saved).toEqual([]);
+  });
+
+  // WebKit sends no click when the pressed button's text is replaced between the mouse going down, which takes the focus, and up.
+  it("does not touch its text when it loses the focus while it waits for nothing", async () => {
+    await open("shortcuts");
+    const shown = recorder("pause").firstChild;
+    recorder("pause").focus();
+    recorder("pause").blur();
+    expect(recorder("pause").firstChild).toBe(shown);
+    recorder("pause").click();
+    typeKey("Escape");
+    const restored = recorder("pause").firstChild;
+    recorder("pause").blur();
+    expect(recorder("pause").firstChild).toBe(restored);
+  });
+
+  it.each([false, true])("leaves on Tab and records nothing (Shift: %s)", async (shift) => {
+    await open("shortcuts");
+    recorder("pause").click();
+    expect(typeKey("Tab", { shift })).toBe(true); // not prevented, so the browser moves the focus on
+    await flush();
+    expect([api.saved, recorder("pause").textContent]).toEqual([[], "⌘P"]);
+  });
+
+  it("still records Tab with Ctrl", async () => {
+    await open("shortcuts");
+    recorder("pause").click();
+    expect(typeKey("Tab", { ctrl: true })).toBe(false);
+    await flush();
+    expect(api.saved.at(-1)?.shortcuts).toEqual({ pause: "Ctrl+Tab" });
   });
 
   it("waits while only a modifier is down", async () => {
