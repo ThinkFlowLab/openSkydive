@@ -597,10 +597,6 @@ function guideMeta(state: OverlayState): string {
   return guide.total > 0 ? `Guide · ${guide.n} of ${guide.total}` : `Guide · step ${guide.n}`;
 }
 
-/** The pill has no other line for a request that waits. */
-const pillGuideMeta = (state: OverlayState): string =>
-  guideFinished(state) && state.voiceNext !== null ? "Request waits for Done" : guideMeta(state);
-
 function isLastGuide(state: OverlayState): boolean {
   if (state.guide === null) return true;
   return guideComplete(state) && state.guideIndex >= state.guides.length - 1;
@@ -775,6 +771,8 @@ function pillLine(state: OverlayState): PillLine {
   if (state.voiceAlert !== "") {
     return state.phase === "confirm" ? { ...line, meta: alertText(state.voiceAlert) } : { ...line, title: alertText(state.voiceAlert), meta: "" };
   }
+  // The panel says which one waits.
+  if (guideFinished(state) && state.voiceNext !== null) return { ...line, meta: "Request waits for Done" };
   return line;
 }
 
@@ -793,7 +791,7 @@ function phaseLine(state: OverlayState): PillLine {
         buttons: [EXPAND, PAUSE, STOP],
       };
     case "guiding":
-      return { title: state.guide?.title ?? "", meta: pillGuideMeta(state), tag: "", buttons: [guideButton(state), STOP] };
+      return { title: state.guide?.title ?? "", meta: guideMeta(state), tag: "", buttons: [guideButton(state), STOP] };
     case "paused":
       return { title: pausedLine(state), meta: "", tag: "", buttons: [...(state.resumable ? [RESUME] : []), EXPAND, PAUSED, STOP] };
     case "confirm":

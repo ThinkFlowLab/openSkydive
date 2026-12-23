@@ -351,13 +351,13 @@ export class Controller {
 
   /** The person is through a guide, and the next request may start; or there may be something to say about the settings. */
   private moved(from: Phase, to: Phase): void {
-    if (from === "guiding" && to !== "guiding") this.endGuideWait();
+    if (from === "guiding" && to !== "guiding") this.waitForGuide(false);
     if (from !== to && RESTS.includes(to)) void this.tellUnreadSettings();
   }
 
-  private endGuideWait(): void {
-    if (this.waitsForGuide) this.deps.transport.send({ type: "voice_queue_wait", on: false });
-    this.waitsForGuide = false;
+  private waitForGuide(on: boolean): void {
+    if (on || this.waitsForGuide) this.deps.transport.send({ type: "voice_queue_wait", on });
+    this.waitsForGuide = on;
   }
 
   private open(remote: boolean): void {
@@ -585,15 +585,10 @@ export class Controller {
     else this.apply({ type: "ui/draft", text: words });
   }
 
-  private waitForGuide(): void {
-    this.waitsForGuide = true;
-    this.deps.transport.send({ type: "voice_queue_wait", on: true });
-  }
-
   /** The bridge is done with a guide while the person still goes through its pointers. */
   private spokenOverGuide(words: string, submit: boolean, early?: true): void {
     // The queue's request: starting now would take away pointers the person has not followed yet.
-    if (this.state.voiceNext?.text.trim() === words) return this.waitForGuide();
+    if (this.state.voiceNext?.text.trim() === words) return this.waitForGuide(true);
     this.apply({ type: "ui/endGuide", early: early === true });
     this.takeSpoken(words, submit, early);
   }

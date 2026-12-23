@@ -93,6 +93,11 @@ it.each<[string, () => void, string]>([
   deliver({ type: "voice_queue", text: "", count: 0 });
   leaves();
   expect([waits(), bar.current.phase]).toEqual([[true, false], phase]);
+  bar.handle({ type: "open" });
+  bar.handle({ type: "submit", text: "Show me how to print" });
+  explained();
+  clicksThrough();
+  expect([waits(), bar.current.phase]).toEqual([[true, false], "done"]);
 });
 
 it("a voice that went off took the wait with it: Done tells the bridge nothing", () => {
