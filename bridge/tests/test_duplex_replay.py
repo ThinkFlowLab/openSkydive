@@ -13,7 +13,7 @@ import pytest
 STARTS = {"en": "Read the first row", "zh": "请读第一行"}
 CORRECTIONS = {"en": "Read the second row", "zh": "改成读第二行"}
 REPLAY = Path(__file__).resolve().parents[2] / "qa" / "replay"
-SPEECH = [bytes(640)] * 8 + [b"\x00\x20" * 320] * 16 + [bytes(640)] * 50  # frames of 20 ms
+SPEECH = [bytes(640)] * 26 + [b"\x00\x20" * 320] * 16 + [bytes(640)] * 50  # frames of 20 ms
 
 
 def _replay(language: str, earlier: str) -> dict:
