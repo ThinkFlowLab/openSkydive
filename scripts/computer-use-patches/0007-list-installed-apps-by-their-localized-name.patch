@@ -3,8 +3,8 @@ What: on macOS an app that is not running is listed, and found by computer.app()
   own process's language, and the driver bundle is English-only, so on a Chinese system computer.app("计算器") on a
   closed Calculator failed with "no unique match" while the same name worked once Calculator ran. In openSkydive
   every task that opened a closed Calculator by that name failed once and spent one more model call (about 1.2 s;
-  8 of 8 Mac runs). The fix reads the bundle's own InfoPlist name for the user's preferred languages (macOS 15.4+:
-  Bundle's localization API; macOS 14: the bundle's InfoPlist.strings or .loctable) once per installed bundle, and
+  8 of 8 Mac runs). The fix reads the bundle's own InfoPlist name for the user's preferred languages (the bundle's
+  InfoPlist.strings or .loctable, which works across all macOS 14+ SDKs without requiring the macOS 15.4 SDK) once per installed bundle, and
   uses it as the display name and as a selector match. Measured on a Mac with a Chinese system:
   computer.app("计算器").read() on a closed Calculator succeeded at once in 831 ms, Calculator's start included.
 Default behaviour changed: only the names listed for installed apps that are not running. The English bundle name
@@ -19,7 +19,7 @@ Test: os_adapter/macos/Tests/ApplicationCatalogLocalizedNameTests.swift (needs X
   offline harness and fail on the pinned commit).
 
 diff --git a/os_adapter/macos/Sources/Windowing/ApplicationCatalog.swift b/os_adapter/macos/Sources/Windowing/ApplicationCatalog.swift
-index 4cbcd07..e279cb3 100644
+index 4cbcd07..f17c49a 100644
 --- a/os_adapter/macos/Sources/Windowing/ApplicationCatalog.swift
 +++ b/os_adapter/macos/Sources/Windowing/ApplicationCatalog.swift
 @@ -28,7 +28,13 @@ enum ApplicationCatalog {
@@ -66,7 +66,7 @@ index 4cbcd07..e279cb3 100644
          }
  
          var json: [String: Any] { ["id": id, "displayName": displayName, "isRunning": isRunning] }
-@@ -64,10 +65,74 @@ enum ApplicationCatalog {
+@@ -64,10 +65,64 @@ enum ApplicationCatalog {
          }
      }
  
@@ -79,16 +79,6 @@ index 4cbcd07..e279cb3 100644
 +        func usable(_ value: String?) -> String? {
 +            guard let value, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
 +            return value
-+        }
-+        if #available(macOS 15.4, *) {
-+            let languages = preferences.map { Locale.Language(identifier: $0) }
-+            let missing = "\u{0}"
-+            for key in keys {
-+                let value = bundle.localizedString(
-+                    forKey: key, value: missing, table: "InfoPlist", localizations: languages)
-+                if value != missing, let value = usable(value) { return value }
-+            }
-+            return nil
 +        }
 +        return keys.lazy.compactMap { usable(declaredInfoString(bundle, key: $0, preferences: preferences)) }.first
 +    }
@@ -141,7 +131,7 @@ index 4cbcd07..e279cb3 100644
          let regularUI: Bool?
      }
  
-@@ -140,7 +205,8 @@ enum ApplicationCatalog {
+@@ -140,7 +195,8 @@ enum ApplicationCatalog {
      }
  
      static func list(
@@ -151,7 +141,7 @@ index 4cbcd07..e279cb3 100644
      ) -> [Entry] {
          let exact = path?.standardizedFileURL.resolvingSymlinksInPath()
          let running = running.filter { app in
-@@ -157,12 +223,15 @@ enum ApplicationCatalog {
+@@ -157,12 +213,15 @@ enum ApplicationCatalog {
              let bundle = Bundle(url: canonical)
              guard bundle?.executableURL != nil, candidates[canonical.path] == nil else { return }
              let identifier = nonempty(bundle?.bundleIdentifier)
@@ -168,7 +158,7 @@ index 4cbcd07..e279cb3 100644
          }
          // Explicit paths may lie outside the standard enumeration roots.
          for url in exact.map({ [$0] }) ?? installedURLs(roots: roots, continuing: continuing) {
-@@ -189,7 +258,8 @@ enum ApplicationCatalog {
+@@ -189,7 +248,8 @@ enum ApplicationCatalog {
              let id = app.identifier.flatMap { pathsByIdentifier[$0]?.count == 1 ? $0 : nil } ?? app.url.path
              return (
                  entry: Entry(
