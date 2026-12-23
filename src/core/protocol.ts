@@ -137,9 +137,12 @@ const STEER_STATES: readonly SteerState[] = ["taken", "read", "not_taken"];
 export type UiFeature = "confirm_picture";
 export const OVERLAY_UI: UiFeature[] = ["confirm_picture"];
 
-/** `remote` on a start or drive: the id of the other agent's request it takes up. The core takes it off. */
+/**
+ * `remote` on a start or drive: the id of the other agent's request it takes up. `retry_of`: the task a start tries
+ * again, "" for a request that never became one. The core takes both off.
+ */
 export type AgentCommand =
-  | { type: "start"; task: string; text: string; mode: Mode; background?: boolean; ui: UiFeature[]; remote?: string; early?: true }
+  | { type: "start"; task: string; text: string; mode: Mode; background?: boolean; ui: UiFeature[]; remote?: string; early?: true; retry_of?: string }
   | { type: "drive"; task: string; text: string; mode: Mode; background?: boolean; remote?: string }
   | {
       type: "follow_up";
