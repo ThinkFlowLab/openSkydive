@@ -369,3 +369,35 @@ def test_only_windows_reads_the_front_window_by_title():
     from openskydive_bridge.foreground import front_title_reader
 
     assert front_title_reader("darwin") is None and front_title_reader("linux") is None
+
+
+@pytest.mark.parametrize(("path", "options", "expected"), [
+    ("C:\\Program Files\\openSkydive\\openskydive.exe", {}, True),
+    ("C:\\Word\\winword.exe", {}, False),
+    ("C:\\openskydive.exe", {"window": 0}, False),
+    ("C:\\openskydive.exe", {"fails": OSError(5)}, False),
+])
+def test_on_windows_the_bar_is_known_by_its_program(path, options, expected):
+    assert foreground.WindowsBarInFront(User32(**options), Program(path))() is expected
+
+
+@pytest.mark.parametrize("missing", ["_user32", "_kernel32"])
+def test_nothing_tells_where_a_windows_library_is_missing(monkeypatch, missing):
+    monkeypatch.setattr(foreground, "_user32", object)
+    monkeypatch.setattr(foreground, "_kernel32", object)
+    monkeypatch.setattr(foreground, missing, lambda: None)
+    assert foreground.bar_in_front_reader(lambda: 1, "win32") is None
+
+
+@pytest.mark.parametrize(("own", "expected"), [(4242, True), (7, False)])
+def test_on_x11_the_bar_is_known_by_the_apps_process(monkeypatch, own, expected):
+    monkeypatch.setattr(foreground, "front_reader", lambda system: foreground.X11Front(_x11(), host="desk").front)
+    assert foreground.bar_in_front_reader(lambda: own, "linux")() is expected
+
+
+def test_nothing_tells_on_wayland_without_the_apps_process_or_on_a_mac(monkeypatch):
+    monkeypatch.setattr(foreground, "front_reader", lambda system: None)
+    assert foreground.bar_in_front_reader(lambda: 4242, "linux") is None
+    monkeypatch.setattr(foreground, "front_reader", lambda system: lambda: 4242)
+    assert foreground.bar_in_front_reader(lambda: None, "linux") is None
+    assert foreground.bar_in_front_reader(lambda: 4242, "darwin") is None

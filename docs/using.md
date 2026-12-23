@@ -9,7 +9,7 @@
 | Act | The agent does the task. It brings the app it works in to the front, so you see what it does. It tries to ask first before sending, deleting or paying. |
 | Background | As Act, with the same questions, but the app is left where it is and touching the mouse or keyboard does not pause it: you keep using the computer while it works. A step that needs the real mouse and keyboard, such as a click at a point on the screen, still asks first and brings its app forward, and while that step runs, touching the mouse or keyboard pauses it as in Act. |
 | Dry run | The agent plans and shows each step; nothing is clicked or typed. When it is done, **Run it for real** does the same request in Act mode. A follow-up has no such button. |
-| Guide | The agent shows you each step to do yourself. |
+| Guide | The agent shows you each step to do yourself. It circles spots on your main screen. For a spot on another screen it draws no circle, and the step says so. |
 
 Choose the mode in the panel before you run a task; a task started by voice uses the mode chosen there. The app starts
 in the mode you last picked. A mode another agent sets, or **Run it for real**, lasts until the app closes. Background
@@ -89,6 +89,10 @@ In the panel, a question or a failure scrolls into view by itself. The button th
 work once the whole question has been in view for half a second. A question too long for the pill opens the panel.
 
 While the agent thinks or works without Cloud voice, the pill says **Not listening**. Expand it to type a change.
+
+A panel shortcut goes by the letter, digit or mark on the key. On a layout without Latin letters, and for a shortcut with
+⌥ or Alt, it goes by where a US keyboard has that letter. A shortcut you changed in an earlier version stays on the key you
+pressed for it, until you set it again.
 
 Change any of them in Settings → Shortcuts: click a shortcut and press the new keys. Esc Esc is fixed. Settings →
 Shortcuts → *Show shortcuts on buttons* hides the key caps.

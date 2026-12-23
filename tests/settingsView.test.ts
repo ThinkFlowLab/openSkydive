@@ -994,6 +994,65 @@ describe("shortcuts", () => {
     expect(recorder("pause").textContent).toBe("⌘K");
   });
 
+  const typed = async (action: string, code: string, key: string, mods: KeyboardEventInit): Promise<string | undefined> => {
+    recorder(action).click();
+    recorder(action).dispatchEvent(new KeyboardEvent("keydown", { code, key, bubbles: true, ...mods }));
+    await flush();
+    return api.saved.at(-1)?.shortcuts[action];
+  };
+
+  it("records and shows the letter on the key where a US keyboard has another one there", async () => {
+    api.os = "windows";
+    await open("shortcuts");
+    expect(await typed("pause", "KeyQ", "a", { ctrlKey: true })).toBe("Ctrl+letter:A");
+    expect(recorder("pause").textContent).toBe("Ctrl+A");
+  });
+
+  it("refuses a letter that is taken, whatever its place", async () => {
+    await open("shortcuts");
+    expect(await typed("mic", "KeyR", "p", { metaKey: true })).toBeUndefined();
+    expect(root.querySelector("[role=alert]")?.textContent).toBe("⌘P is used by Pause or resume and Microphone");
+  });
+
+  it.each([["allow", "Allow a confirmation"], ["skip", "Skip a confirmation"], ["rerun", "Run again"]])(
+    "refuses a key on which %s was set by its place in an earlier version",
+    async (action, label) => {
+      api.os = "windows";
+      api.settings.shortcuts = { [action]: "Ctrl+Q" };
+      await open("shortcuts");
+      expect(await typed("pause", "KeyQ", "a", { ctrlKey: true })).toBeUndefined();
+      expect(root.querySelector("[role=alert]")?.textContent).toBe(`Ctrl+A is used by ${label}`);
+      expect(await typed(action, "KeyQ", "a", { ctrlKey: true })).toBe("Ctrl+letter:A");
+    },
+  );
+
+  it("refuses the key that opens the panel, which a Mac registers by its place", async () => {
+    api.settings.shortcuts = { toggle: "Shift+Cmd+Q" };
+    await open("shortcuts");
+    expect(await typed("pause", "KeyQ", "A", { metaKey: true, shiftKey: true })).toBeUndefined();
+    expect(root.querySelector("[role=alert]")?.textContent).toBe("⇧⌘A is used by Open or close");
+  });
+
+  it.each([
+    ["Russian K", "KeyK", "л", { metaKey: true }, "Cmd+K"],
+    ["Option and K", "KeyK", "˚", { metaKey: true, altKey: true }, "Alt+Cmd+K"],
+    ["Option and Q on AZERTY", "KeyQ", "a", { metaKey: true, altKey: true }, "Alt+Cmd+Q"],
+    ["the number pad's minus", "NumpadSubtract", "-", { metaKey: true }, "Cmd+NumpadSubtract"],
+    ["a number key that types another character", "Digit6", "-", { metaKey: true }, "Cmd+6"],
+  ])("records %s by its place", async (_, code, key, mods, stored) => {
+    await open("shortcuts");
+    expect(await typed("pause", code, key, mods)).toBe(stored);
+  });
+
+  it.each([["mac", "Shift+Cmd+Q"], ["windows", "Shift+Cmd+A"], ["linux", "Shift+Cmd+A"]] as const)(
+    "records the open key as the system on %s registers it: by place on a Mac, by letter elsewhere",
+    async (os, stored) => {
+      api.os = os;
+      await open("shortcuts");
+      expect(await typed("toggle", "KeyQ", "A", { metaKey: true, shiftKey: true })).toBe(stored);
+    },
+  );
+
   /** A key goes to what has the focus. As in WebKit on a Mac, a click in jsdom gives a button none. */
   const typeKey = (code: string, mods: { meta?: boolean; ctrl?: boolean; shift?: boolean } = {}): boolean =>
     (document.activeElement as HTMLElement).dispatchEvent(

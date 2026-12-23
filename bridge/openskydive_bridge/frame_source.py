@@ -13,9 +13,10 @@ says why and the area mode reads the driver every cycle, as it always has.
 Every method may block: the loop calls them through its ``run`` (a thread).
 """
 
+import asyncio
 import time
 from dataclasses import dataclass
-from typing import Any, Callable, Protocol
+from typing import Any, Awaitable, Callable, Protocol
 
 
 class WindowChanged(str):
@@ -74,6 +75,30 @@ class FrameSource(Protocol):
 # (driver picture's caption, window title, the window's part of the picture in px, the agreed area in its px:
 # x0, y0, x1, y1) -> a source, or why there is none
 Opener = Callable[[str, str, tuple[int, int], tuple[int, int, int, int]], "FrameSource | str"]
+
+
+async def open_source(run: Callable[..., Awaitable], opener: Opener, *args) -> FrameSource | str:
+    """What the opener gives, through the loop's ``run`` (a thread). A stop during it does not end the thread: the source
+    it still opens is then closed, since nobody else has it and its helper would go on capturing the window."""
+    opening = asyncio.ensure_future(run(opener, *args))
+    try:
+        return await asyncio.shield(opening)
+    except asyncio.CancelledError:
+        opening.add_done_callback(_close_unused)
+        raise
+
+
+def _close_unused(opening: asyncio.Future) -> None:
+    if opening.cancelled() or opening.exception() is not None or isinstance(opening.result(), str):
+        return
+    asyncio.get_running_loop().run_in_executor(None, close_source, opening.result())  # it waits for the helper to end
+
+
+def close_source(source: FrameSource) -> None:
+    try:
+        source.close()
+    except Exception:  # noqa: BLE001 - the helper ends with its own exit
+        pass
 
 
 def missing(system: str | None = None) -> str:
