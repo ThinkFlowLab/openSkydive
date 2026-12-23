@@ -568,19 +568,6 @@ def points_globally(code: str) -> bool:
     return bool(_computer_calls(code, AIMING_METHODS))
 
 
-_AT_POINT = re.compile(r"\.\s*(?:click|scroll)\s*\([^\n]*\bat\s*=|\.\s*drag\s*\(")
-
-
-def points_in_app(code: str) -> bool:
-    """Whether this code clicks, scrolls or drags at a point rather than on an element: ``app.click(at=...)``. Not
-    ``begin_drag``, whose events go to the app's window alone. Code that does not parse is read as text."""
-    tree = _parsed(code)
-    if tree is None:
-        return bool(_AT_POINT.search(code))
-    return any(node.func.attr == "drag" or (node.func.attr in ("click", "scroll") and any(k.arg == "at" for k in node.keywords))
-               for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute))
-
-
 def presses_keys(code: str) -> bool:
     """Whether this code presses keys, which may include the Esc the app holds while a task runs."""
     return bool(_PRESS_KEY.search(code))

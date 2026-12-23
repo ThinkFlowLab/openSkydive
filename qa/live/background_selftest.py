@@ -7,7 +7,7 @@ from background_rules import FORM_GOAL, Evidence, Verdict, judge, scripted_code
 FRONT, TARGET = 10, 20
 GOOD = Evidence(case="task", system="darwin", front_pid=FRONT, target_pid=TARGET, ready=True, ending="done",
                 form=dict(FORM_GOAL), fronts=(FRONT,) * 20, focus_losses=0,
-                pointer_moves=0, typed="", received="", takeovers=0, paused=None)
+                pointer_moves=0, typed="a", received="a", takeovers=0, paused=None)
 
 
 class Rules(unittest.TestCase):
@@ -56,8 +56,8 @@ class Rules(unittest.TestCase):
                          (Verdict.FAIL, ("the front window got 'ac', the script typed 'abc'",)))
 
     def test_text_of_the_agents_in_the_front_window_fails(self):
-        self.assertEqual(self.verdict(received="Ada"),
-                         (Verdict.FAIL, ("the front window got 'Ada', the script typed ''",)))
+        self.assertEqual(self.verdict(received="aAda"),
+                         (Verdict.FAIL, ("the front window got 'aAda', the script typed 'a'",)))
 
     def test_the_typing_case_without_any_typing_proves_nothing(self):
         self.assertEqual(self.verdict(case="typing"), (Verdict.INVALID, ("the script typed nothing",)))
@@ -77,10 +77,13 @@ class Rules(unittest.TestCase):
             self.assertEqual(self.verdict(**act, fronts=moved, focus_losses=1, form={}), (Verdict.PASS, ()))
             self.assertEqual(self.verdict(**act), (Verdict.FAIL, ("Act did not bring the target to the front",)))
 
-    def test_on_linux_the_star_may_not_be_lit_since_that_takes_the_real_mouse(self):
-        asked = dict(system="linux", takeovers=1, form={**FORM_GOAL, "starred": None})
+    def test_on_linux_every_input_is_asked_about_and_nothing_is_done_without(self):
+        asked = dict(system="linux", takeovers=4, form={})
         self.assertEqual(self.verdict(**asked), (Verdict.PASS, ()))
-        self.assertEqual(self.verdict(**{**asked, "form": FORM_GOAL}), (Verdict.FAIL, ("form starred is True, expected None",)))
+        self.assertEqual(self.verdict(**{**asked, "form": {"name": "Ada"}}),
+                         (Verdict.FAIL, ("form name is 'Ada', expected None",)))
+        self.assertEqual(self.verdict(**{**asked, "takeovers": 0}),
+                         (Verdict.FAIL, ("it never asked to take over the mouse and keyboard",)))
 
     def test_scripted_steps_reach_the_app_only_through_app_and_element(self):
         for system in ("darwin", "win32", "linux"):

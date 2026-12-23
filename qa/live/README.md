@@ -166,7 +166,10 @@ Chrome is never the target. It sends real input: hands off the mouse and keyboar
 Gemini Live session hears and acts. It needs `GEMINI_API_KEY`, the local speech models and the bridge's `gpt-live` or
 `local-words` extra. The agent may use the two test windows only ([`locked_bridge.py`](locked_bridge.py)).
 
-On Linux the driver clicks at a point with the real mouse, so the bridge must ask before the star: the star stays off.
+On Linux the driver may use the real mouse and keyboard for any input, so the bridge must ask before every input step:
+all are answered Skip and the form must stay empty. `driver` is skipped there. Before each case the script types one letter
+into the front window, as a person using it has. Without it, Edge came to the front for 0.2 to 0.3 s on a Windows machine
+that nobody had touched.
 
 A takeover question is answered Skip, any other Allow. With `--brain live` the bridge runs in Private mode with the test
 browser only, and the page's text and pictures go to the model's provider. INVALID means that a precondition failed, for

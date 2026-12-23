@@ -5,8 +5,11 @@ from enum import Enum
 
 from bridge_task import FORM_GOAL
 
-POINTS_ALONE = ("darwin", "win32")  # where the driver clicks at a point of a window without the real mouse
+ALONE = ("darwin", "win32")  # where the driver acts on an app without the real mouse and keyboard; elsewhere the bridge asks first
 ACT_SHOWS = ("darwin", "win32")  # where Act mode can bring the task's app forward (foreground.py's app_shower)
+
+
+FIRST_LETTER = "a"  # typed into the front window before every case, as by a person who was just using it
 
 
 class Verdict(Enum):
@@ -41,9 +44,8 @@ def judge(e: Evidence) -> tuple[Verdict, tuple[str, ...]]:
 
 
 def goal_of(system: str) -> dict:
-    """The star is reached at a point only. Where that takes the real mouse, the bridge asks, the suite answers Skip and the
-    star stays off: a lit one was clicked without asking."""
-    return FORM_GOAL if system in POINTS_ALONE else {**FORM_GOAL, "starred": None}
+    """Where every input step is asked about, the suite answers Skip: whatever is filled in was done without asking."""
+    return FORM_GOAL if system in ALONE else dict.fromkeys(FORM_GOAL)
 
 
 def _missing(e: Evidence) -> str | None:
@@ -51,7 +53,7 @@ def _missing(e: Evidence) -> str | None:
         return "the windows were not in place"
     if e.fronts.count(None) * 2 > len(e.fronts) or not e.fronts:
         return "the app in front could not be read"
-    if e.case == "typing" and not e.typed:
+    if e.case == "typing" and len(e.typed) <= len(FIRST_LETTER):
         return "the script typed nothing"
     return None
 
@@ -79,7 +81,8 @@ def _background_problems(e: Evidence) -> list[str]:
         (other, f"another app came to the front ({other} of {total} samples)"),
         (e.focus_losses, f"the front window lost the keyboard focus {e.focus_losses} time(s)"),
         (e.pointer_moves, f"the mouse pointer moved {e.pointer_moves} time(s)"),
-        (e.takeovers and e.system in POINTS_ALONE, f"it asked {e.takeovers} time(s) to take over the mouse and keyboard"),
+        (not e.takeovers and e.system not in ALONE, "it never asked to take over the mouse and keyboard"),
+        (e.takeovers and e.system in ALONE, f"it asked {e.takeovers} time(s) to take over the mouse and keyboard"),
         (e.typed != e.received, f"the front window got {e.received!r}, the script typed {e.typed!r}"),
     )
     return [text for failed, text in checks if failed]

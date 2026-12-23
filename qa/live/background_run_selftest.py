@@ -113,7 +113,7 @@ class Runner(unittest.TestCase):
             worker = threading.Thread(target=watch.type, daemon=True)
             worker.start()
             worker.join(5)
-        self.assertEqual((watch.typed, typed, worker.is_alive()), ("ab", ["a", "b"], False))
+        self.assertEqual((watch.typed, typed, worker.is_alive()), ("abc", ["b", "c"], False))
 
     def test_the_drivers_answers_are_read_from_the_last_request(self):
         messages = [{"role": "user", "content": "x"}, {"role": "tool", "content": "one"},

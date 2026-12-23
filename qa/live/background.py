@@ -24,12 +24,11 @@ from pathlib import Path
 from computer_use import Computer
 from PIL import Image
 
-from background_rules import ACT_SHOWS, POINTS_ALONE, Evidence, Verdict, judge, scripted_code
+from background_rules import ACT_SHOWS, ALONE, FIRST_LETTER, Evidence, Verdict, judge, scripted_code
 from bridge_task import ENDINGS, Bridge
 from form_page import DryPage
 from openskydive_bridge.confirmation import TAKE_OVER_ALLOW
 from openskydive_bridge.foreground import desktop_foreground, front_reader
-from openskydive_bridge.gate import points_in_app
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent / "demo"), str(HERE.parents[1] / "bridge")]
@@ -150,6 +149,11 @@ def desk(case: str, browser: str, front_app: Callable[[], int | None]) -> Iterat
         front = Front(window)
         threading.Thread(target=front.listen, daemon=True).start()
         front_seen = wait_for(lambda: front.focused and front_app() == front.pid, 15)
+        # Windows lets any app come forward until somebody has typed or clicked, which nobody has on a test machine.
+        if front_seen:
+            with Computer() as computer:
+                press(computer, FIRST_LETTER)
+            front_seen = wait_for(lambda: front.text == FIRST_LETTER, 5)
         time.sleep(1.0)
         front.focus_losses = front.pointer_moves = 0
         yield Desk(page, front, target.pid, app, star, target_seen and front_seen)
@@ -161,6 +165,14 @@ def desk(case: str, browser: str, front_app: Callable[[], int | None]) -> Iterat
         shutil.rmtree(scratch, ignore_errors=True)
 
 
+def press(computer: Computer, letter: str) -> None:
+    """Types as a person does: to whatever has the keyboard focus."""
+    if sys.platform.startswith("linux"):
+        subprocess.run(["xdotool", "type", letter], check=True, timeout=5)
+    else:
+        computer.type_text(letter)
+
+
 @dataclass
 class Watch:
     """Samples the app in front, and in the typing case types into the front window as the person would."""
@@ -169,7 +181,7 @@ class Watch:
     front_pid: int
     types: bool
     fronts: list[int | None] = field(default_factory=list)
-    typed: str = ""
+    typed: str = FIRST_LETTER
     over: threading.Event = field(default_factory=threading.Event)
 
     def sample(self) -> None:
@@ -180,10 +192,7 @@ class Watch:
         with Computer() as computer:
             while not self.over.wait(0.25) and self.front_app() == self.front_pid:  # never into another window
                 letter = LETTERS[len(self.typed) % len(LETTERS)]
-                if sys.platform.startswith("linux"):
-                    subprocess.run(["xdotool", "type", letter], check=True, timeout=5)
-                else:
-                    computer.type_text(letter)
+                press(computer, letter)
                 self.typed += letter
 
     @contextmanager
@@ -211,8 +220,6 @@ def by_driver(place: Desk) -> Outcome:
     """The steps straight through the driver: no bridge, no model."""
     with redirect_stdout(io.StringIO()), Computer() as computer:
         for title, code in scripted_code(place.app, place.star, sys.platform):
-            if points_in_app(code) and sys.platform not in POINTS_ALONE:
-                continue  # the driver has no gate: here it would take the real mouse
             try:
                 exec(code, {"computer": computer})  # noqa: S102 - the suite's own four steps
             except Exception as error:  # noqa: BLE001 - whatever the driver refuses is this case's result
@@ -338,9 +345,11 @@ def judged(case: str, args: argparse.Namespace, run: int) -> Verdict:
 
 def main() -> int:
     args = options()
-    cases = [case for case in args.cases if case != "act" or sys.platform in ACT_SHOWS]
-    if len(cases) < len(args.cases):
-        print("SKIP act: Act mode brings no app forward on this system", flush=True)
+    skipped = {**({} if sys.platform in ACT_SHOWS else {"act": "Act mode brings no app forward on this system"}),
+               **({} if sys.platform in ALONE else {"driver": "the driver alone asks nobody before it takes the mouse here"})}
+    cases = [case for case in args.cases if case not in skipped]
+    for case in sorted(skipped.keys() & set(args.cases)):
+        print(f"SKIP {case}: {skipped[case]}", flush=True)
     verdicts = [judged(case, args, run) for case in cases for run in range(1 if case == "driver" else args.runs)]
     return 0 if verdicts and all(verdict is Verdict.PASS for verdict in verdicts) else 1
 
