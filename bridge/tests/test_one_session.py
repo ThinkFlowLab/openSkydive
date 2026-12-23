@@ -9,7 +9,7 @@ import pytest
 
 from openskydive_bridge import live_brain, live_gemini, one_session
 from openskydive_bridge.live_port import INSTRUCTIONS, INTENT, INTENT_TOOL, INTENTS
-from openskydive_bridge.one_session import MARK, REPLAY_NOTE, REPLAY_WORDS, ConnectionClosed, OneSession
+from openskydive_bridge.one_session import MARK, ConnectionClosed, OneSession
 
 from .fake_gemini_live import NOISE, Call, Say, gemini, speech
 from .test_live_voice import App, Steerable
@@ -82,12 +82,6 @@ class Ear:
 
 def session_on(server, **env):
     return OneSession({"GEMINI_API_KEY": KEY, **env}, server.url)
-
-
-def early_session(server):
-    session = session_on(server)
-    session.early = True  # nothing sets it any more: what it guards goes next
-    return session
 
 
 async def hands_on(session):
@@ -540,14 +534,12 @@ async def test_a_note_the_person_speaks_over_is_asked_for_again_as_a_note():
 async def test_a_sentence_does_not_wait_for_a_talking_reply_that_was_ended(monkeypatch):
     monkeypatch.setattr(one_session, "SPEAKS_S", 0.0)
     async with gemini(Model([Say("Well"), asyncio.Event()])) as server:
-        session = early_session(server)
+        session = session_on(server)
         ear, brain = await Ear(session).open(), await hands_on(session)
-        await ear.say(FIRST, end=False)
         await ask(brain, timeout=1.0)
-        await ear.side.audio(speech(REST))
-        async with asyncio.timeout(one_session.REPLAY_WAIT_S / 2):
-            await ear.side.speech_end()
-        await until(lambda: ear.of("turn_done"))
+        async with asyncio.timeout(1.0):
+            await ear.say(WHOLE)
+            await until(lambda: ear.of("turn_done"))
         assert ear.heard == [WHOLE] and not server.wrong
 
 
@@ -668,101 +660,11 @@ async def test_a_note_during_the_voice_s_own_reply_goes_at_once():
         await until(lambda: server.last.context == ["now"])
 
 
-# --- acting while they speak ----------------------------------------------------------------------------------
-async def test_the_brain_asks_during_the_sentence_and_the_voice_still_gets_all_of_it():
-    model = Model([Call("open", {"app_name": "Calculator"})], [Say("listening")], [Say("typed")],
-                  voice=[[Call("start_task", {"text": "x"})]])
-    async with gemini(model) as server:
-        session = early_session(server)
-        ear = await Ear(session).open()
-        await ear.say(FIRST, end=False)
-        await ear.side.frame(b"seen")
-        brain = await hands_on(session)
-        first = await ask(brain, "words so far: Open Calculator, and")
-        assert [c["name"] for c in first.calls] == ["open"]
-        split = server.last.turns[0]
-        assert split.heard == FIRST and split.text.startswith(MARK) and one_session.SPLIT in split.text
-        assert ear.heard == [] and ear.kinds() == []  # its transcript is not the sentence's
-        assert not ear.of("progress")  # nor does its end say that the server has all of it
-        await ear.side.audio(speech(REST[:4]))
-        assert (await ask(brain, "more words")).text == "listening"  # a turn of text: nothing to split again
-        assert server.last.turns[1].heard == "" and one_session.SPLIT not in server.last.turns[1].text
-        await ear.side.audio(speech(REST[4:]))
-        await ear.side.speech_end()
-        await until(lambda: ear.of("turn_done"))
-        whole = server.last.turns[2]
-        assert whole.heard == WHOLE and whole.texts == [REPLAY_NOTE] and not whole.pictures
-        assert ear.heard == [WHOLE] and ear.kinds() == ["heard", "call", "turn_done"]
-        assert ear.of("call")[0].name == "start_task"
-        await ear.side.tool_result(ear.of("call")[0].call_id, "start_task", "started")
-        assert (await ask(brain)).text == "typed"
-        assert server.last.cuts == 0 and not any(server.last.open_calls_at_start) and not server.wrong
-
-
-async def test_the_whole_sentence_goes_as_the_words_this_computer_heard_when_it_has_them():
-    """Live, 2026-12-22: said again as audio, 2 of 4 sentences came back with no transcript and lost their task."""
-    async with gemini(Model([Say("a")])) as server:
-        session = early_session(server)
-        ear, brain = await Ear(session).open(), await hands_on(session)
-        await ear.say(FIRST, end=False)
-        await ask(brain)
-        await ear.side.audio(speech(REST))
-        await ear.side.frame(b"one")
-        ear.side.told_here(WHOLE)
-        await ear.side.speech_end()
-        await until(lambda: ear.of("turn_done"))
-        whole = server.last.turns[1]
-        assert whole.heard == "" and whole.texts == [REPLAY_WORDS.format(words=WHOLE)] and len(whole.pictures) == 1
-        assert ear.heard == [WHOLE] and ear.kinds() == ["heard", "turn_done"]
-
-
-async def test_words_heard_here_are_not_used_for_a_sentence_that_was_not_split_or_for_the_next_one():
-    async with gemini(Model([])) as server:
-        ear = await Ear(early_session(server)).open()
-        await ear.say(FIRST, end=False)
-        ear.side.told_here("words of this computer")
-        await ear.side.speech_end()
-        await until(lambda: ear.of("turn_done"))
-        assert ear.heard == [FIRST] and not server.last.turns[0].texts
-
-
-async def test_a_picture_offered_after_the_split_goes_with_the_whole_sentence_once():
-    async with gemini(Model([Say("a")])) as server:
-        session = early_session(server)
-        ear, brain = await Ear(session).open(), await hands_on(session)
-        await ear.say(FIRST, end=False)
-        await ask(brain)
-        await ear.side.frame(b"one")
-        await ear.side.frame(b"two")
-        await ear.side.speech_end()
-        await until(lambda: ear.of("turn_done"))
-        assert [p["data"] for p in server.last.turns[1].pictures] == ["b25l"]
-
-
-async def test_the_whole_sentence_waits_for_the_brain_s_reply_under_way():
-    thinking = asyncio.Event()
-    async with gemini(Model([Say("a")], [Call("open"), thinking, Call("click")])) as server:
-        session = early_session(server)
-        ear, brain = await Ear(session).open(), await hands_on(session)
-        await ear.say(FIRST, end=False)
-        await ask(brain)
-        asking = asyncio.create_task(ask(brain))
-        await until(lambda: server.last.answers)
-        await ear.side.audio(speech(REST))
-        ending = asyncio.create_task(ear.side.speech_end())
-        await settle()
-        assert len(server.last.turns) == 2 and not session.may_ask()
-        thinking.set()
-        assert [c["name"] for c in (await asking).calls] == ["open", "click"]
-        await ending
-        await until(lambda: ear.of("turn_done"))
-        assert ear.heard == [WHOLE] and server.last.cuts == 0 and not any(server.last.open_calls_at_start)
-
-
+# --- the brain's turn and the person's sentence ----------------------------------------------------------------
 async def test_a_turn_replaced_before_its_reply_began_gets_none_and_the_next_reply_is_the_next_turn_s():
     """Live, 2026-12-22: the person's sentence replaced the brain's first turn, and every later reply went to the wrong side."""
     async with gemini(Model([asyncio.Event()], [Call("open", {"app_name": "Calculator"})])) as server:
-        session = early_session(server)
+        session = session_on(server)
         ear, brain = await Ear(session).open(), await hands_on(session)
         asking = asyncio.create_task(ask(brain))
         await until(lambda: server.last.turns)
@@ -773,55 +675,11 @@ async def test_a_turn_replaced_before_its_reply_began_gets_none_and_the_next_rep
         assert not server.wrong
 
 
-async def test_a_brain_s_reply_that_takes_too_long_is_cut_for_the_whole_sentence(monkeypatch):
-    monkeypatch.setattr(one_session, "REPLAY_WAIT_S", 0.05)
-    async with gemini(Model([asyncio.Event()], [Say("after")])) as server:
-        session = early_session(server)
-        ear, brain = await Ear(session).open(), await hands_on(session)
-        await ear.say(FIRST, end=False)
-        asking = asyncio.create_task(ask(brain))
-        await until(lambda: server.last.turns)
-        await ear.side.audio(speech(REST))
-        await ear.side.speech_end()
-        assert (await asking).text == "after"
-        assert ear.heard == [WHOLE] and ear.kinds() == ["heard", "turn_done"]
-        assert [t.heard for t in server.last.turns] == [FIRST, WHOLE, ""]
-
-
-async def test_the_first_words_transcript_that_comes_late_is_not_taken_for_the_sentence_s():
-    async with gemini(Model([Say("a")]), words_delay=0.15) as server:
-        session = early_session(server)
-        ear, brain = await Ear(session).open(), await hands_on(session)
-        await ear.say(FIRST, end=False)
-        asking = asyncio.create_task(ask(brain))
-        await until(lambda: server.last.turns)
-        await ear.side.audio(speech(REST))
-        await ear.side.speech_end()  # at once: the first words are not transcribed yet
-        await asking
-        await until(lambda: ear.of("turn_done"))
-        assert ear.heard == [WHOLE]
-
-
-async def test_two_split_sentences_in_a_row_keep_their_own_words():
+@pytest.mark.parametrize("running,answered", [(False, False), (False, True), (True, True)])
+async def test_the_brain_waits_for_the_end_of_a_sentence(running, answered):
     async with gemini(Model([Say("a")], [Say("b")])) as server:
-        session = early_session(server)
-        ear = await Ear(session).open()
-        for text in ("Open Notes, and", "Open Mail, and"):
-            brain = await hands_on(session)
-            await ear.say(text, end=False)
-            await ask(brain)
-            await ear.side.audio(speech(" write."))
-            await ear.side.speech_end()
-            await until(ear.side.quiet)
-            await brain.close()
-        assert ear.heard == ["Open Notes, and write.", "Open Mail, and write."] and not server.wrong
-
-
-@pytest.mark.parametrize("early,answered", [(False, False), (True, True)])
-async def test_the_brain_waits_for_the_end_of_a_sentence_that_did_not_begin_its_task(early, answered):
-    async with gemini(Model([Say("a")], [Say("b")])) as server:
-        session = early_session(server) if early else session_on(server)
-        ear, brain = await Ear(session, lambda: early).open(), await hands_on(session)
+        session = session_on(server)
+        ear, brain = await Ear(session, lambda: running).open(), await hands_on(session)
         if answered:
             await ask(brain)
         await ear.say("make it", end=False)
@@ -832,39 +690,6 @@ async def test_the_brain_waits_for_the_end_of_a_sentence_that_did_not_begin_its_
         await ear.side.speech_end()
         await asking
         assert ear.heard == ["make it red"]
-
-
-async def test_a_sentence_said_while_nothing_runs_may_act_early_though_the_last_brain_is_still_there():
-    async with gemini(Model([Say("a")], [Say("b")])) as server:
-        session = early_session(server)
-        ear, brain = await Ear(session).open(), await hands_on(session)
-        await ask(brain)
-        await ear.say(FIRST, end=False)
-        assert (await ask(brain)).text == "b" and server.last.turns[1].heard == FIRST
-
-
-async def test_a_task_already_said_to_run_when_its_sentence_is_handed_over_may_still_act_early():
-    async with gemini(Model([Say("a")])) as server:
-        session = early_session(server)
-        ear = await Ear(session, lambda: True).open()  # LiveVoice starts the task before it hands the sentence over
-        await ear.say(FIRST, end=False)
-        assert (await ask(await hands_on(session))).text == "a"
-        assert server.last.turns[0].heard == FIRST
-
-
-async def test_a_sentence_too_long_to_keep_is_never_split_and_one_already_split_fails(monkeypatch):
-    monkeypatch.setattr(one_session, "KEPT_BYTES", len(speech(FIRST)))
-    async with gemini(Model([Say("a")])) as server:
-        session = early_session(server)
-        ear, brain = await Ear(session).open(), await hands_on(session)
-        await ear.say(FIRST, REST, end=False)
-        assert not session.may_ask()
-        await ear.side.speech_end()
-        await until(lambda: ear.of("turn_done"))
-        await ear.say(FIRST, end=False)
-        await ask(brain)
-        with pytest.raises(ConnectionError):
-            await ear.side.audio(speech(REST))
 
 
 # --- one connection, two users ---------------------------------------------------------------------------------
@@ -999,10 +824,10 @@ async def test_a_task_that_is_over_is_forgotten_before_the_next_sentence(monkeyp
 async def test_nothing_is_forgotten_while_the_person_speaks(monkeypatch):
     monkeypatch.setattr(one_session, "FORGET_AFTER_S", 0.02)
     async with gemini(Model([Say("a")])) as server:
-        session = early_session(server)
+        session = session_on(server)
         ear, brain = await Ear(session).open(), await hands_on(session)
-        await ear.say(FIRST, end=False)
         await ask(brain)
+        await ear.say(FIRST, end=False)
         await settle()
         assert len(server.sessions) == 1
         await ear.side.audio(speech(REST))
@@ -1014,13 +839,16 @@ async def test_nothing_is_forgotten_while_the_person_speaks(monkeypatch):
 
 async def test_a_second_task_during_a_sentence_goes_on_on_the_same_connection_and_says_a_record_starts():
     async with gemini(Model([Say("a")], [Say("b")])) as server:
-        session = early_session(server)
+        session = session_on(server)
         ear, brain = await Ear(session).open(), await hands_on(session)
         await ask(brain)
         await brain.close()
         await ear.say(FIRST, end=False)
-        assert (await ask(await hands_on(session))).text == "b"
-        assert len(server.sessions) == 1 and one_session.NEW_TASK in server.last.turns[1].text
+        asking = asyncio.create_task(ask(await hands_on(session)))
+        await settle()
+        await ear.side.speech_end()
+        assert (await asking).text == "b"
+        assert len(server.sessions) == 1 and one_session.NEW_TASK in server.last.turns[2].text
 
 
 async def test_no_new_connection_to_be_had_goes_on_with_the_old_one():
@@ -1036,7 +864,7 @@ async def test_no_new_connection_to_be_had_goes_on_with_the_old_one():
 
 async def test_a_sentence_begun_while_the_new_connection_opens_stays_on_the_old_one(monkeypatch):
     async with gemini(Model([Say("a")])) as server:
-        session = early_session(server)
+        session = session_on(server)
         ear, brain = await Ear(session).open(), await hands_on(session)
         await ask(brain)
         await brain.close()

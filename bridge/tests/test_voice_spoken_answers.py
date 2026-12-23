@@ -12,7 +12,7 @@ from .fake_gemini_live import Call, Say, gemini, speech
 from .test_live_voice import App, call, ear
 from .test_live_voice_clarify import Responds
 from .test_local_words import FakeSpotter
-from .test_one_session import Model, early_session, hands_on, session_on, until
+from .test_one_session import Model, hands_on, session_on, until
 from .voice_stand_ins import VoiceApp
 
 PARIS = "What is the capital of France"
@@ -161,8 +161,8 @@ async def test_a_question_said_while_a_request_is_starting_is_not_answered():
 async def test_with_one_session_a_typed_task_does_not_wait_for_the_answer_to_end():
     never = asyncio.Event()
     voice = [[Call("intent", {"kind": "question", "evidence": PARIS, "complete": True})], [Say("Paris"), never]]
-    async with gemini(Model([Call("listen")], voice=voice)) as server:
-        session = early_session(server)
+    async with gemini(Model([Call("open")], voice=voice)) as server:
+        session = session_on(server)
         app = VoiceApp(FakeSpotter(""))
         app.live._factory = session.voice
         await app.voice_on()
@@ -206,5 +206,4 @@ async def test_with_one_session_for_voice_and_actions_the_question_is_answered_t
 def test_a_finished_sentence_is_asked_about_as_a_request_or_a_question():
     from openskydive_bridge import one_session
 
-    for told in (one_session.REPLAY_NOTE, one_session.REPLAY_WORDS, one_session.ASK_AGAIN):
-        assert "a request or a question to you" in told
+    assert "a request or a question to you" in one_session.ASK_AGAIN

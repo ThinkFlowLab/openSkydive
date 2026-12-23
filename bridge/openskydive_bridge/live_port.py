@@ -152,7 +152,6 @@ class LiveBackend(Protocol):
       (``LiveVoice.say``). Without it, results and questions are only shown.
     * ``plays_direct_replies = True``: its reply to a sentence is played, so a question is answered already and is not
       asked for again (``LiveVoice._can_answer``).
-    * ``told_here(words)``: what this machine's recognizer heard of the sentence, just before ``speech_end``.
     * ``forgets_pictures = True``: it keeps no picture after its sentence, so an unchanged screen is sent again.
     * ``reply_wait_s``: how long a sentence waits for its reply, in place of ``live_voice.REPLY_TIMEOUT_S``.
     * ``renew_after_s``: a kept-open connection is replaced, between sentences, after this long.

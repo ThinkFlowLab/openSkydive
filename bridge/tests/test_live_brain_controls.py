@@ -5,55 +5,46 @@ import re
 
 import pytest
 
-from openskydive_bridge.id_ledger import RENUMBERED_SAID
-from openskydive_bridge.early_speech import FINISHED, SPEAKING, STARTED
 from openskydive_bridge.live_brain import KEPT_BACK, REDRAWN, TICKED_ONCE, GaveUp
 
-from .test_live_brain import SYSTEM, FakeWire, act, gemini, png, preamble_act, result, sent
-from .test_live_brain_early import hear, listened
+from .test_live_brain import SYSTEM, FakeWire, act, ask, gemini, png, preamble_act, result, sent
 
 MAIL = "Mock Mail"
 TREE = 'App: "Mail".\nTree: full\n0 window Mail\n\t34 button Newsletters'
 
 
-# ---- v2 one session: the brain hands the same opening out itself ---------------------------------
+# ---- v2 one session: the brain hands the start's reads out itself --------------------------------
 def started(words):
-    return [SYSTEM, {"role": "user", "content": preamble_act() + STARTED + words}]
+    return [SYSTEM, {"role": "user", "content": preamble_act() + words}]
 
 
 REFUSED_LIST = "Not run: this test shares only Mail."
-LISTED = "[app=1 'Notes' (running) · 1 window 'Notes']\n[app=2 'Mail' (running) · 1 window 'Mock Mail']"
+LISTED = "[app=1 'Notes' (running) · 0 windows]\n[app=2 'Mail' (running) · 1 window 'Mock Mail']"
 
 
-@pytest.mark.parametrize(("listing", "handle"), [(REFUSED_LIST, 'computer.app("Mail")'), (LISTED, "computer.app(2)")])
-def test_the_brain_looks_at_the_front_app_and_listens_with_no_model_call(listing, handle):
-    b = gemini([[act(1, "click", app=1 if listing == REFUSED_LIST else 2, element=34, title="Open Newsletters")]], start=True)
-    b.front = lambda: "Mail"
-    history = started("IN THE MAIL")
-    apps = hear(b, history).calls[0]
-    history += result(apps["id"], listing)
-    look = hear(b, history).calls[0]
-    assert look["name"] == "computer_use" and handle in look["args"]["code"] and "full=True" in look["args"]["code"]
+def test_the_brain_looks_at_the_one_app_with_a_window_with_no_model_call():
+    b = gemini([[act(1, "click", app=2, element=34, title="Open Newsletters")]], start=True)
+    history = started("In the Mail window open Newsletters")
+    history += result(ask(b, history).calls[0]["id"], LISTED)
+    look = ask(b, history).calls[0]
+    code = look["args"]["code"]
+    assert look["name"] == "computer_use" and "computer.app(2)" in code and "full=True" in code and b.calls == 0
     pic = png(10, 10)
     history += result(look["id"], TREE, pic)
-    listen = hear(b, history).calls
-    assert [c["name"] for c in listen] == ["listen"] and b.calls == 0
-    history += listened(listen[0]["id"], FINISHED.format(words="IN THE MAIL WINDOW OPEN NEWSLETTERS"))
-    click = hear(b, history).calls[0]
-    assert b.calls == 1 and "element(34)" in click["args"]["code"] and handle in click["args"]["code"]
+    click = ask(b, history).calls[0]
+    assert b.calls == 1 and "element(34)" in click["args"]["code"] and "computer.app(2)" in click["args"]["code"]
     texts = [s[1] for s in sent() if s[0] == "text"]
-    assert any("34 button Newsletters" in t for t in texts) and any("OPEN NEWSLETTERS" in t for t in texts)
+    assert any("34 button Newsletters" in t for t in texts) and any("open Newsletters" in t for t in texts)
     assert ("picture", pic) in sent()
 
 
-def opened(*replies):
-    """A brain in an early task of three words, its opening done: the front window read, and more words heard."""
+def stopped(*replies, listing=LISTED, tree=TREE):
+    """A brain whose task was stopped as the start's reads came back, so that the model was told of neither."""
     b, pic = gemini([*replies], start=True), png(10, 10)
-    b.front = lambda: "Mail"
-    history = started("IN THE MAIL")
-    history += result(hear(b, history).calls[0]["id"], LISTED)
-    history += result(hear(b, history).calls[0]["id"], TREE, pic)
-    history += listened(hear(b, history).calls[0]["id"], SPEAKING.format(words="IN THE MAIL WINDOW OPEN THE"))
+    history = started("In the Mail window open the first label")
+    history += result(ask(b, history).calls[0]["id"], listing)
+    history += result(ask(b, history).calls[0]["id"], tree, pic)
+    b.run_over()
     return b, history, pic
 
 
@@ -61,70 +52,35 @@ def told(connection=0):
     return str(sent(connection))
 
 
-def test_the_window_in_front_stays_here_until_the_person_has_asked_for_something():
-    b, history, pic = opened([act(1, "listen")], [act(2, "click", app=2, element=34, title="Open Newsletters")])
-    assert hear(b, history).calls[0]["name"] == "listen"
-    assert KEPT_BACK.format(app=2) in told() and "Newsletters" not in told() and pic not in told()
-    assert "'Mail' (running)" in told() and MAIL not in told()  # the apps by name, their windows without titles
-    history += listened("c1", FINISHED.format(words="IN THE MAIL WINDOW OPEN THE FIRST LABEL"))
-    assert "element(34)" in hear(b, history).calls[0]["args"]["code"]
-    assert "34 button Newsletters" in told() and ("picture", pic) in sent()
-
-
-def test_a_brain_that_read_the_window_itself_does_not_get_the_old_look():
-    b, history, pic = opened([act(1, "look", app=2)], [act(2, "listen")], [act(3, "finish", answer="Done")])
-    history += result(hear(b, history).calls[0]["id"], "Tree: full\n35 button Newer", png(12, 12))
-    hear(b, history)
-    history += listened("c2", FINISHED.format(words="IN THE MAIL WINDOW OPEN THE FIRST LABEL"))
-    hear(b, history)
-    assert "35 button Newer" in told() and "34 button Newsletters" not in told() and pic not in told()
-
-
-@pytest.mark.parametrize("after", ["same words", "another request"])
-def test_a_new_connection_is_not_told_of_a_window_that_was_kept_back(after):
-    b, history, pic = opened([act(1, "listen")], [act(2, "listen")])
-    hear(b, history)
-    asyncio.run(b.close())
-    if after != "same words":
-        b.run_over()  # words for somebody else
-    if after == "same words":
-        history += listened("c1", SPEAKING.format(words="IN THE MAIL WINDOW OPEN THE OTHER"))
-    else:
-        history.append({"role": "user", "content": preamble_act() + "Open Notes"})
-    hear(b, history)
-    assert len(FakeWire.opened) == 2
-    assert "Newsletters" not in told(1) and pic not in told(1) and MAIL not in told(1)
+@pytest.mark.parametrize("reopened", [False, True])
+def test_the_window_that_a_stopped_task_read_is_not_sent_with_the_next_request(reopened):
+    b, history, pic = stopped([act(1, "look", app=2)], [act(2, "finish", answer="Four")])
+    history.append({"role": "user", "content": preamble_act() + "What is two plus two?"})
+    history += result(ask(b, history).calls[0]["id"], "ok")
+    if reopened:  # the record that a new connection starts from
+        asyncio.run(b.close())
+    assert ask(b, history).text == "Four" and len(FakeWire.opened) == 1 + reopened
+    assert KEPT_BACK.format(app=2) in told() and "'Mail' (running) · 1 window" in told()
+    for connection in range(1 + reopened):
+        assert "Newsletters" not in told(connection) and pic not in told(connection) and MAIL not in told(connection)
 
 
 def test_every_task_has_its_opening_not_only_the_first():
     b = gemini([[act(1, "finish", answer="Archived")], [act(2, "finish", answer="Sorted")]], start=True)
-    b.front = lambda: "Mail"
-    for words, call_id in (("IN THE MAIL", "c1"), ("SORT THE MAIL", "c2")):
-        history = started(words)
-        names = []
-        while (reply := hear(b, history)).calls:
-            names.append(reply.calls[0]["args"].get("title", "listen"))
-            said = {"List the running apps": REFUSED_LIST, "Look at the window": TREE}
-            history += (listened(reply.calls[0]["id"], SPEAKING.format(words=words + " NOW")) if names[-1] == "listen"
-                        else result(reply.calls[0]["id"], said[names[-1]]))
-        assert names == ["List the running apps", "Look at the window", "listen"], call_id
+    for words in ("Archive the mail", "Sort the mail"):
+        history, names = started(words), []
+        while (reply := ask(b, history)).calls:
+            names.append(reply.calls[0]["args"]["title"])
+            history += result(reply.calls[0]["id"], {"List the running apps": LISTED, "Look at the window": TREE}[names[-1]])
+        assert names == ["List the running apps", "Look at the window"], words
     assert b.calls == 2
 
 
-def test_the_brain_only_listens_when_no_app_may_be_looked_at():
-    b = gemini([[act(1, "listen")]], start=True)
-    history = started("OPEN CALCULATOR AND")
-    apps = hear(b, history).calls[0]
-    history += result(apps["id"], REFUSED_LIST)
-    assert [c["name"] for c in hear(b, history).calls] == ["listen"] and b.calls == 0
-
-
-def test_the_brain_does_not_listen_for_a_typed_request():
+def test_the_model_is_asked_at_once_when_no_app_may_be_looked_at():
     b = gemini([[act(1, "finish", answer="Done")]], start=True)
-    history = [SYSTEM, {"role": "user", "content": preamble_act() + "Open Newsletters"}]
-    apps = hear(b, history).calls[0]
-    history += result(apps["id"], REFUSED_LIST)
-    assert hear(b, history).text == "Done" and b.calls == 1
+    history = started("Open Newsletters")
+    history += result(ask(b, history).calls[0]["id"], REFUSED_LIST)
+    assert ask(b, history).text == "Done" and b.calls == 1
 
 
 # ---- a calculator's operator keys, by name --------------------------------------------------------
@@ -158,12 +114,12 @@ def test_a_control_the_app_drew_anew_is_looked_for_with_no_model_call(error):
     b = gemini([[act(1, "steps", app=1, actions=[{"do": "click", "element": n, "title": f"Tick {n}"} for n in (249, 258)])],
                 [act(2, "click", app=1, element=322, title="Tick the second")]])
     history = [SYSTEM, {"role": "user", "content": preamble_act() + "Tick both rows"}]
-    first = hear(b, history).calls[0]
+    first = ask(b, history).calls[0]
     history += result(first["id"], error)
-    look = hear(b, history).calls[0]
+    look = ask(b, history).calls[0]
     assert b.calls == 1 and look["name"] == "computer_use" and "full=True" in look["args"]["code"]
     history += result(look["id"], "Window 0\nTree: full\n322 checkbox second", png(9, 9))
-    assert "element(322)" in hear(b, history).calls[0]["args"]["code"] and b.calls == 2
+    assert "element(322)" in ask(b, history).calls[0]["args"]["code"] and b.calls == 2
     assert any(REDRAWN in s[1] and "322 checkbox second" in s[1] for s in sent() if s[0] == "text")
 
 
@@ -173,21 +129,10 @@ def test_a_model_that_keeps_naming_the_old_number_ends_and_does_not_loop():
     looks = clicks = 0
     with pytest.raises(GaveUp):
         for _ in range(9):
-            code = (call := hear(b, history).calls[0])["args"]["code"]
+            code = (call := ask(b, history).calls[0])["args"]["code"]
             looks, clicks = looks + ("full=True" in code), clicks + ("element(249)" in code)
             history += result(call["id"], "Window 0\nTree: full\n249 checkbox x" if "full=True" in code else EXPIRED)
     assert (looks, clicks) == (1, 1)
-
-
-def test_a_group_goes_on_when_only_the_end_of_the_sentence_came():
-    b = gemini([[act(1, "steps", app=1, actions=[{"do": "click", "element": n, "title": f"Tick {n}"} for n in range(1, 7)])],
-                [act(2, "finish", answer="Ticked")]])
-    history = started("TICK ALL")
-    first = hear(b, history).calls[0]
-    history += result(first["id"], "Action [dispatched]: #1 Window 0 / Element 1 / click.")
-    history.append({"role": "user", "content": "[STEERING] " + FINISHED.format(words="Tick all six rows")})
-    second = hear(b, history).calls[0]
-    assert b.calls == 1 and "element(5)" in second["args"]["code"]
 
 
 def test_archive_waits_for_a_scroll_only_where_the_window_scrolls():
@@ -196,8 +141,8 @@ def test_archive_waits_for_a_scroll_only_where_the_window_scrolls():
         b = gemini([[act(1, "steps", app=1, actions=ticks)], [act(2, "click", app=1, element=9, title="Archive selected")],
                     [act(3, "scroll", app=1, direction="down", title="Scroll")]])
         history = [SYSTEM, {"role": "user", "content": preamble_act() + "Archive both"}]
-        history += result(hear(b, history).calls[0]["id"], "Action [dispatched]: #1\n" + tree)
-        assert ("element(9)" in hear(b, history).calls[0]["args"]["code"]) is runs
+        history += result(ask(b, history).calls[0]["id"], "Action [dispatched]: #1\n" + tree)
+        assert ("element(9)" in ask(b, history).calls[0]["args"]["code"]) is runs
 
 
 def test_a_task_of_usual_length_stays_on_one_connection():
@@ -217,7 +162,7 @@ def pressed(tree, *names):
     b._keep_tree(1, tree)
     b._labels.saw(tree)
     history, codes = [SYSTEM, {"role": "user", "content": preamble_act() + "Do it"}], []
-    while (reply := hear(b, history)).calls:
+    while (reply := ask(b, history)).calls:
         codes.append(reply.calls[0]["args"]["code"])
         history += result(reply.calls[0]["id"], "Action [dispatched]: #1 Window 0 / click.")
     return codes
@@ -272,9 +217,9 @@ def test_done_right_after_a_click_that_changed_nothing_is_sent_back_once():
     b = gemini([[act(1, "look", app=1)], [act(2, "click", app=1, title="Tap here", at=[500, 500])],
                 [act(3, "finish", answer="Archived")], [act(4, "finish", answer="It was done before")]])
     history = [SYSTEM, {"role": "user", "content": preamble_act() + "Archive it"}]
-    history += result(hear(b, history).calls[0]["id"], "Tree: full\n1 button Other", same)
-    history += result(hear(b, history).calls[0]["id"], "Action [dispatched]: #1 Window 0 / click.\nTree: unchanged", same)
-    assert hear(b, history).text == "It was done before"
+    history += result(ask(b, history).calls[0]["id"], "Tree: full\n1 button Other", same)
+    history += result(ask(b, history).calls[0]["id"], "Action [dispatched]: #1 Window 0 / click.\nTree: unchanged", same)
+    assert ask(b, history).text == "It was done before"
     assert ("output", "c3", MISSED) in sent()
 
 
@@ -284,12 +229,12 @@ def test_a_box_drawn_anew_is_found_by_its_name_and_ticked_once_with_no_model_cal
                 [act(2, "finish", answer="Ticked")]])
     b._keep_tree(1, rows.format(5, 6))
     history = [SYSTEM, {"role": "user", "content": preamble_act() + "Tick both"}]
-    first = hear(b, history).calls[0]
+    first = ask(b, history).calls[0]
     history += result(first["id"], "Action [dispatched]: #1 Window 0 / Element 5 / click.\n"
                                    "ComputerUseError: click: the original reference was retired")
-    look = hear(b, history).calls[0]
+    look = ask(b, history).calls[0]
     history += result(look["id"], rows.format(15, 16))
-    again = hear(b, history).calls[0]
+    again = ask(b, history).calls[0]
     assert "element(16).click()" in again["args"]["code"] and "element(15)" not in again["args"]["code"] and b.calls == 1
 
 
@@ -318,27 +263,27 @@ def test_press_finds_a_name_that_only_the_latest_change_lists():
     b = gemini([[act(1, "press", app=1, names=["Select Winter routes", "Archive"])], [act(2, "finish", answer="Done")]])
     b._keep_tree(1, INBOX)
     b._keep_tree(1, 'Tree: diff\n~\t177 [ ] Tick box Select Winter routes, Minimum: 0\n~\t186 [ ] Tick box Select City News')
-    code = hear(b, [SYSTEM, {"role": "user", "content": preamble_act() + "Archive it"}]).calls[0]["args"]["code"]
+    code = ask(b, [SYSTEM, {"role": "user", "content": preamble_act() + "Archive it"}]).calls[0]["args"]["code"]
     assert "element(177)" in code and "element(40)" in code
 
 
 def test_press_says_which_name_it_did_not_find():
     b = gemini([[act(1, "press", app=1, names=["Star"])], [act(2, "finish", answer="No")]])
     b._keep_tree(1, INBOX)
-    hear(b, [SYSTEM, {"role": "user", "content": preamble_act() + "Star it"}])
+    ask(b, [SYSTEM, {"role": "user", "content": preamble_act() + "Star it"}])
     assert any('2 controls in the list have exactly the name "Star"' in str(v) for v in sent())
 
 
 def test_press_finds_a_name_that_the_list_quotes():
     b = gemini([[act(1, "press", app=1, names=["Select Newsletter: winter routes"])], [act(2, "finish", answer="Done")]])
     b._keep_tree(1, 'Tree: full\n\t190 [ ] Tick box "Select Newsletter: winter routes", Minimum: 0\n\t191 button "Archive Newsletter: winter routes", Value: ""')
-    assert "element(190)" in hear(b, [SYSTEM, {"role": "user", "content": preamble_act() + "Tick it"}]).calls[0]["args"]["code"]
+    assert "element(190)" in ask(b, [SYSTEM, {"role": "user", "content": preamble_act() + "Tick it"}]).calls[0]["args"]["code"]
 
 
 def test_what_an_earlier_task_tried_does_not_hold_back_the_next():
     b = gemini([[act(1, "finish", answer="Done")]])
     b._banned.add(("x",)), b._objected.append("y")
-    hear(b, [SYSTEM, {"role": "user", "content": preamble_act() + "Open it"}])
+    ask(b, [SYSTEM, {"role": "user", "content": preamble_act() + "Open it"}])
     b._forget_tries()
     assert not b._banned and not b._objected
 
@@ -358,7 +303,7 @@ def ticks(*calls):
     b = gemini([list(calls)])
     b._keep_tree(1, INBOX)
     b._labels.saw(INBOX)
-    return b, hear(b, [SYSTEM, {"role": "user", "content": preamble_act() + "Archive all"}]).calls[0]["args"]["code"]
+    return b, ask(b, [SYSTEM, {"role": "user", "content": preamble_act() + "Archive all"}]).calls[0]["args"]["code"]
 
 
 @pytest.mark.parametrize("again", [{"title": "Select all newsletters", "at": [248, 340]}, {"title": "Select all", "element": 39}])
@@ -375,7 +320,7 @@ def test_a_key_that_one_reply_presses_twice_is_pressed_twice():
     b._keep_tree(1, CALCULATOR)
     history = [SYSTEM, {"role": "user", "content": preamble_act() + "Press 1 twice"}]
     pressed = 0
-    while (reply := hear(b, history)).calls:
+    while (reply := ask(b, history)).calls:
         pressed += reply.calls[0]["args"]["code"].count("element(18)")
         history += result(reply.calls[0]["id"], "Action [dispatched]: #1 Window 0 / click.")
     assert pressed == 2
@@ -386,61 +331,38 @@ def test_two_boxes_are_both_ticked():
     assert re.findall(r"element\((\d+)\)", code) == ["39", "45"]
 
 
-# ---- what was kept back, once its sentence is over ------------------------------------------------------------------
-@pytest.mark.parametrize("asked_before", [True, False])
-def test_the_window_of_words_for_somebody_else_is_not_sent_with_the_next_request(asked_before):
-    b, history, pic = opened([act(1, "listen")], [act(2, "finish", answer="Four")])
-    if asked_before:
-        hear(b, history)
-    b.run_over()
-    history.append({"role": "user", "content": preamble_act() + "What is two plus two?"})
-    hear(b, history)
-    assert "Newsletters" not in told() and pic not in told() and MAIL not in told()
-
-
+# ---- what a stopped task read and the model was not told of --------------------------------------------------------
 def test_a_title_with_a_bracket_in_it_stays_here_too():
-    b = gemini([[act(1, "listen")]], start=True)
-    b.front = lambda: "Mail"
-    history = started("IN THE MAIL")
-    history += result(hear(b, history).calls[0]["id"], "[app=2 'Mail' (running) · 1 window '[EXTERNAL] Salary of Bob']")
-    history += result(hear(b, history).calls[0]["id"], TREE)
-    history += listened(hear(b, history).calls[0]["id"], SPEAKING.format(words="IN THE MAIL WINDOW"))
-    hear(b, history)
+    b, history, _ = stopped([act(1, "finish", answer="Four")], listing="[app=2 'Mail' (running) · 1 window '[EXTERNAL] Salary of Bob']")
+    history.append({"role": "user", "content": preamble_act() + "What is two plus two?"})
+    ask(b, history)
     assert "'Mail' (running) · 1 window" in told() and "Salary" not in told()
 
 
-def test_a_look_made_after_a_driver_reset_stays_here_while_the_person_speaks():
-    b, history, _ = opened([act(1, "open", app_name="Calc", title="Open Calc")], [act(2, "listen")],
-                           [act(3, "finish", answer="Done")])
-    history += result(hear(b, history).calls[0]["id"], RENUMBERED_SAID + "\nWindow 0\nTree: full\n1 button x")
-    while (call := hear(b, history).calls[0])["name"] != "listen":
-        history += result(call["id"], LISTED if "list_apps" in call["args"]["code"] else TREE)
-    assert "Newsletters" not in told()
-    history += listened(call["id"], FINISHED.format(words="IN THE MAIL WINDOW OPEN THE FIRST LABEL"))
-    hear(b, history)
-    assert "34 button Newsletters" in told()
-
-
 def test_an_answer_is_not_corrected_with_numbers_of_a_window_that_is_kept_back():
-    b, history, _ = opened([act(1, "open", app_name="Calc", title="Open Calc")], [act(2, "finish", answer="It is 123456.")],
-                           [act(3, "listen")], [act(4, "listen")])
-    history += result(hear(b, history).calls[0]["id"], RENUMBERED_SAID + "\nWindow 0\nTree: full\n1 button x")
-    kept = TREE + "\n\t35 text Balance 987654"
-    for _ in range(4):
-        reply = hear(b, history)
-        if not reply.calls or reply.calls[0]["name"] == "listen":
-            break
-        call = reply.calls[0]
-        history += result(call["id"], LISTED if "list_apps" in call["args"]["code"] else kept)
-    assert "987654" not in told()
+    # A first answer comes before the number: the first reply of a conversation is never held against a window.
+    b, history, _ = stopped([act(1, "finish", answer="Four")], *[[act(n, "finish", answer="It is 123456.")] for n in range(2, 8)],
+                            tree=TREE + "\n\t35 text Balance 987654")
+    history.append({"role": "user", "content": preamble_act() + "What is two plus two?"})
+    assert ask(b, history).text == "Four"
+    history += [{"role": "assistant", "content": "Four"}, {"role": "user", "content": preamble_act() + "What is the number?"}]
+    ask(b, history)
+    assert b.calls > 1 and "987654" not in told()
 
 
-def test_words_heard_by_the_brain_s_own_listen_stay_in_a_later_record():
-    b, history, _ = opened([act(1, "listen")], [act(2, "finish", answer="Done")])
-    listen = history[-1]["tool_call_id"]
-    b._own_given.discard(listen)
-    b.run_over()
-    assert listen not in b._kept_ids | b._untitled
+def test_a_step_that_was_not_run_runs_when_the_model_asks_for_it_again():
+    kind = {"app": 1, "title": "Type 5", "text": "5"}
+    b = gemini([[act(1, "type", **kind)], [act(2, "type", **kind)]])
+    history = [SYSTEM, {"role": "user", "content": preamble_act() + "Type 5"}]
+    first = ask(b, history).calls[0]
+    history += result(first["id"], "Not run: too early.")
+    assert ask(b, history).calls[0]["args"] == first["args"]
+
+
+def test_a_listen_call_that_the_model_makes_up_is_refused_and_the_task_goes_on():
+    b = gemini([[act(1, "listen")], [act(2, "finish", answer="Four")]])
+    reply = ask(b, [SYSTEM, {"role": "user", "content": preamble_act() + "What is two plus two?"}])
+    assert reply.text == "Four" and not reply.calls
 
 
 def test_a_second_tick_beside_watch_and_click_is_answered():
@@ -454,10 +376,9 @@ def test_a_second_tick_beside_watch_and_click_is_answered():
     assert {"c2", "c3"} <= set(b._unrun)
 
 
-def test_a_right_answer_read_from_the_window_in_front_is_taken_at_once():
-    b, history, _ = opened([act(1, "listen")], [act(2, "finish", answer="The balance is 987654.")])
-    hear(b, history)
-    call_id, app, _, pictures = b._kept
-    b._kept = call_id, app, TREE + "\n\t35 text Balance 987654", pictures
-    history += listened("c1", FINISHED.format(words="WHAT IS THE BALANCE IN THE MAIL"))
-    assert hear(b, history).text == "The balance is 987654." and b.calls == 2
+def test_a_right_answer_read_from_the_window_at_the_start_is_taken_at_once():
+    b = gemini([[act(1, "finish", answer="The balance is 987654.")]], start=True)
+    history = started("What is the balance in the Mail window?")
+    history += result(ask(b, history).calls[0]["id"], LISTED)
+    history += result(ask(b, history).calls[0]["id"], TREE + "\n\t35 text Balance 987654")
+    assert ask(b, history).text == "The balance is 987654." and b.calls == 1
