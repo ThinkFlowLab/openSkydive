@@ -520,6 +520,9 @@ class SessionVoice(GeminiLive):
         if not sentence.continuation and self.link is not None:
             self.link.owed.append(_Owed(sentence=sentence))
 
+    async def _skip_replaced(self) -> None:
+        """The line that the brain shares skips it (``_Link._skip_replaced``)."""
+
     async def unanswered(self, turn: Sentence) -> None:
         """The person's next words replaced this sentence before its reply began: it ends with none."""
         turn.gave_up = True

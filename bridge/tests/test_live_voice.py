@@ -1280,7 +1280,8 @@ async def test_a_late_transcript_stays_with_its_own_sentence():
     await app.backend.says(LiveEvent("heard", text="calculator please"), LiveEvent("turn_done"))
     await app.backend.says(LiveEvent("heard", text="open the notes app"), call("start_task", text="open the notes app"),
                            LiveEvent("turn_done"))
-    assert [e.fields["heard"] for e in app.of("voice_intent")] == ["open the notes app"]
+    assert [(e.fields["heard"], e.fields["done"]) for e in app.of("voice_intent")] == [
+        ("open the calculator please", False), ("open the notes app", True)]  # nothing came of the first: it is told
 
 
 # --- the app's bridge needs both local models ----------------------------------------------------------------

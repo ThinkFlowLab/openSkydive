@@ -69,6 +69,9 @@ RENEW_AFTER_S = 50 * 60.0  # a connection gets goAway at about 57 minutes
 MAX_FRAME_BYTES = 192 * 1024
 
 
+REPLY_CONTENT = frozenset({"modelTurn", "outputTranscription", "turnComplete"})
+
+
 def available(env: Mapping[str, str]) -> bool:
     return bool((env.get(KEY_VARIABLE) or "").strip())
 
@@ -270,8 +273,11 @@ class GeminiLive(TaskRules):
             await self._on_event(event)
 
     async def receive(self, message: Mapping[str, Any]) -> None:
-        """One server message. Every reply ends with ``turnComplete``, a cut one too (``interrupted`` comes first)."""
+        """One server message. Every reply that began ends with ``turnComplete``, a cut one too (``interrupted`` comes
+        first). Of one that had not begun nothing comes (``_skip_replaced``)."""
         content = message.get("serverContent") or {}
+        if not content.get("interrupted") and (message.get("toolCall") or REPLY_CONTENT & content.keys()):
+            await self._skip_replaced()
         turn = self.pending[0] if self.pending else None
         if (self._cut_read_out and turn is not None and not turn.started and not turn.words
                 and (content.get("interrupted") or content.get("turnComplete"))):
@@ -325,6 +331,16 @@ class GeminiLive(TaskRules):
                 await self._end(turn)
         if "goAway" in message:
             await self._emit(LiveEvent("going_away", reason=str((message.get("goAway") or {}).get("timeLeft") or "")))
+
+    async def _skip_replaced(self) -> None:
+        """A sentence that a newer one replaced before its reply began gets no reply and no end (live, 2026-12-22). The
+        server cuts at the newer one's start and says that it hears speech in it only after that: from then on a reply
+        is not the older sentence's."""
+        while self.pending and not self.pending[0].started and any(later.voiced for later in list(self.pending)[1:]):
+            replaced = self.pending[0]
+            replaced.gave_up = True
+            await self._pass_on(replaced)  # the words of one that was spoken over wait here, and the user is told them
+            await self._end(replaced)
 
     async def _words(self, text: str) -> None:
         """A piece of the user's transcript: the newest sentence that has ended is the one it belongs to; while one

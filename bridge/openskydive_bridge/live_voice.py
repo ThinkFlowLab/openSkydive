@@ -1974,6 +1974,8 @@ class LiveVoice:
                     await self._turn_done()
                 else:
                     self._mark("live_reply_spoken_over", turn=answered.n, **_lengths(answered))
+                    if (heard := " ".join(answered.heard).strip()) and self._went_unanswered(answered):
+                        self._tell_unanswered(answered, heard, f": \u201c{heard}\u201d")
                     await self._drop_early(answered)
                     self._keep_spoken_over(answered)
             case "usage":
@@ -2541,11 +2543,7 @@ class LiveVoice:
         if heard and self._went_unanswered(turn):
             # The ear made no call and said nothing aloud (it may have answered in text, which is never played):
             # never silence for words the user said. Any ear; a running task is paused by the default instead.
-            note = SAY_AGAIN_ZH if _SYLLABLE.search(heard) else SAY_AGAIN
-            self._mark("live_no_call", turn=turn.n)
-            self._emit(Event("voice_intent", {"intent": START_TASK, "text": "", "heard": heard, "done": False,
-                                              "note": note}))
-            self._alert(note)
+            self._tell_unanswered(turn, heard, "")
         if turn.task_epoch == self._task_epoch and self._hands.running() and self._more_heard_here(turn, heard):
             # The cloud transcript lost words this machine heard ("禁止继续，改成500" as "禁止继续"): what was lost may
             # be a change, so "继续" alone does not go on until it is said again or Resume is pressed (#289).
@@ -2598,6 +2596,13 @@ class LiveVoice:
         return (turn.intent is None and not turn.intents and not turn.called and not turn.reply_bytes
                 and not turn.handled and not turn.joined and not turn.failed and turn.task_epoch == self._task_epoch
                 and not self._hands.running())
+
+    def _tell_unanswered(self, turn: "_Turn", heard: str, which: str) -> None:
+        """``which``: the words, when the user has said something else since."""
+        note = SAY_AGAIN_ZH if _SYLLABLE.search(heard) else SAY_AGAIN
+        self._mark("live_no_call", turn=turn.n)
+        self._emit(Event("voice_intent", {"intent": START_TASK, "text": "", "heard": heard, "done": False, "note": note}))
+        self._alert(note + which)
 
     def _keep_spoken_over(self, turn: "_Turn") -> None:
         """Its end is never reached (``_turn_done``). What it did not deliver is remembered at once in a pause, and
