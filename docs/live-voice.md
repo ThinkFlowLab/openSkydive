@@ -148,6 +148,11 @@ Every change to cloud voice is checked against this rule.
   paused too, unless your mouse or keyboard paused it. Anything else lets it go on. What is queued behind the held task stays.
 - **What you say while a finished guide is on screen:** a new request ends the guide and starts. A request that was queued
   while the guide was prepared stays queued until you are through the pointers, and later requests wait behind it.
+- **A number that was heard two ways is asked about.** This computer's recognizer and the cloud both hear a request or a
+  change. If they have another whole number in the same place ("SEND FIFTEEN", "Send $50"), nothing starts and the bar asks
+  for the whole sentence again. A number where the other text has a word ("four" for "for") counts as a word misheard. A
+  number that is a part of a time, a decimal, a fraction or a percentage is compared only in a sentence about a payment or
+  an account, where every number must agree.
 - **Anything else unclear takes one default.** A sentence the ear made no call for, one whose quoted words you did not
   say, a question, chat: a running task stays paused and the bar says so ("没听清，任务已暂停，请再说一遍"). Only the ear's
   ack ("嗯", "好的") or the ear's word of no speech lets it go on. A vague change ("点它", the ear's `needs_which`) is
@@ -316,8 +321,10 @@ The same AVAudioEngine captures and plays speech with system echo cancellation e
 gives up the microphone when Cloud voice is on, which the bridge says once the local models are loaded. The native process sends 20 ms frames of 16 kHz mono PCM
 to the bridge. It plays 24 kHz mono replies and discards queued audio on interruption. Up to 180 s of a reply wait in
 memory for the speaker (under 10 MB). A reply that would need more ends there, and the run log says so (`live_reply_too_long`,
-with no words). The connection is not closed for being idle, or renewed, while a reply still plays. When the question of a card
-is being read and the card closes, the reading stops, and a new question is read at once. Audio stays out of
+with no words). The connection is not closed for being idle, or renewed, while a reply still plays. When a new
+question card opens, the voice stops what it is saying, also an answer to a question of yours, and nothing on the screen says
+that it was cut: ask again for the rest. Gemini then reads the new question, unless its last reply is still being made; Qwen,
+GPT Realtime and OpenRouter only show it. The reading of a question also stops when its card closes. Audio stays out of
 webviews, MCP and history. The live voice stream has no capture of its own and no stream of the screen. Two
 switches on `set_live_voice`, both off unless the overlay sends them, let one small picture (JPEG, fit to 640x360 for the
 task's, 960x540 for the whole screen) go with a sentence the model hears: `voice_screen` while a task runs (the newest screenshot of the task's window
