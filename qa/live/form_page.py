@@ -2,8 +2,9 @@
 from the server, never from the agent.
 
 The page (``form_page.html``) polls ``/state`` and re-renders; real clicks on it post operations to
-``/act``, and :meth:`DryPage.apply` changes the state. Standard library only. Taken from the fast
-agent's planner (``openskydive.planner.dry_page``) so that the suite runs on a checkout without it.
+``/act``, and :meth:`DryPage.apply` changes the state. With ``?late=<ms>`` it shows each result that
+much later. Standard library only. Taken from the fast agent's planner
+(``openskydive.planner.dry_page``) so that the suite runs on a checkout without it.
 """
 
 from __future__ import annotations
@@ -38,7 +39,7 @@ class DryPage:
                 if self.path.startswith("/state"):
                     with page._lock:
                         self._send(200, json.dumps(page.state).encode(), "application/json")
-                elif self.path in ("/", "/index.html"):
+                elif self.path.partition("?")[0] in ("/", "/index.html"):
                     self._send(200, page.document(), "text/html; charset=utf-8")
                 else:
                     self._send(404, b"", "text/plain")
