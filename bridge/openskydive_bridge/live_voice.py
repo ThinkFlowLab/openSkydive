@@ -2262,6 +2262,8 @@ class LiveVoice:
 
     @staticmethod
     def _tool_of(event: LiveEvent) -> str:
+        if event.name == INTENT and event.args.get("kind") == "cancel_queued":
+            return PAUSE  # beside another call a take-back holds: it drops and ends nothing by itself
         legacy = as_legacy(event.args) if event.name == INTENT else (event.name, event.args)
         return legacy[0] if legacy else ""
 
@@ -2740,7 +2742,9 @@ class LiveVoice:
     async def _left_out(self, turn: _Turn, name: str) -> None:
         """One sentence asked for two things ("好的，改成发给李四" as an ack and a change). A pause is still made. A change or
         request did not get through, unless the first call took text: that one had the whole sentence."""
-        if name in (PAUSE, STOP) and PAUSE not in turn.done and self._hands.pause():
+        if name in (PAUSE, STOP) and not self._hands.running():
+            self._stop_waiting(turn)  # it takes back the request that has not begun
+        elif name in (PAUSE, STOP) and PAUSE not in turn.done and self._hands.pause():
             await self._did(turn, PAUSE, True, " ".join(turn.heard), STOP_IS_PAUSE if name == STOP else "")
         elif name in TAKES_TEXT and not set(TAKES_TEXT) & set(turn.intents):
             turn.intents.append(name)

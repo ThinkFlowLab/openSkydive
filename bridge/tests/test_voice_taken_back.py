@@ -11,6 +11,7 @@ from openskydive_bridge.voice_decide import CANCEL_QUEUED, DEFAULT, NOTHING, PAU
 
 from .test_live_asr_chat import ScriptedAsr, _chat_response, _intent, _mock_transport
 from .test_live_voice import SLOW, App, EveryApp, FakeAgent, LiveEvent, Steerable, _Clock, ear
+from .test_live_voice_answer import asking
 from .test_local_words import FakeSpotter
 from .test_voice_decide import said
 
@@ -378,6 +379,40 @@ async def test_words_spoken_over_before_voice_went_off_hold_nothing_in_the_next_
     await ask(app, "打开备忘录")
     await begins(app, "打开备忘录")
     assert not app.session._arbiter.paused
+    await app.session.close()
+
+
+# --- as the second call of one reply -------------------------------------------------------------------------------------
+@pytest.mark.parametrize("kind", ["cancel_queued", "stop", "pause"])
+async def test_an_ack_and_a_take_back_in_one_reply_start_nothing(kind):
+    app = idle_app()
+    await app.voice_on()
+    await ask_then_speak_on(app)
+    await end_with(app, "好的，算了", ear("ack", "好的"), ear(kind, "算了"))
+    assert not requests(app)
+    await app.session.close()
+
+
+@pytest.mark.parametrize("kind", ["cancel_queued", "stop"])
+async def test_a_continue_and_a_take_back_in_one_reply_leave_the_task_paused(kind):
+    app = idle_app()
+    await app.voice_on()
+    await app.start()
+    await app.speak("等等")
+    await app.backend.says(ear("pause", "等等"), DONE)
+    await app.speak("继续，算了")
+    await app.backend.says(ear("resume", "继续，算了"), ear(kind, "算了"), DONE)
+    assert holder(app) == "voice"
+    await app.session.close()
+
+
+@pytest.mark.parametrize("kind", ["cancel_queued", "stop"])
+async def test_a_yes_and_a_take_back_in_one_reply_allow_no_step(kind):
+    app = await asking()
+    await app.speak("可以，算了")
+    await app.backend.says(ear("answer", "可以，算了", answer="allow"), ear(kind, "算了"), DONE)
+    await asyncio.sleep(0.05)
+    assert not app.of("voice_answer") and app.session._confirmations.waiting and holder(app) == "voice"
     await app.session.close()
 
 
