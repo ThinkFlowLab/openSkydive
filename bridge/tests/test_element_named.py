@@ -114,10 +114,14 @@ async def test_a_number_that_may_be_a_menu_item_s_does_not_stop_the_step(code, s
 def test_a_number_that_may_be_the_forbidden_button_s_does_not_refuse_the_step(press):
     shown = ElementLabels()
     shown.saw(TREE.replace("button Send", "button Submit"))
-    outcome = TaskOutcome("Fill in the note, do not submit")
-    assert outcome.refusal(APP + press, shown.of(APP + press)) is None
+    assert TaskOutcome("Fill in the note, do not submit").refusal(APP + press, shown.of(APP + press)) is None
+
+
+def test_the_forbidden_button_named_with_an_option_is_refused():
+    shown = ElementLabels()
+    shown.saw(TREE.replace("button Send", "button Submit"))
     named = APP + "app.element(5, window=0).click()"
-    assert outcome.refusal(named, shown.of(named)) is not None
+    assert TaskOutcome("Fill in the note, do not submit").refusal(named, shown.of(named)) is not None
 
 
 def test_a_huge_range_is_read_up_to_a_bound():
