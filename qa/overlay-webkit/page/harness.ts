@@ -152,8 +152,10 @@ const qa = {
       range.setEnd(text, at + 1);
       return range.getBoundingClientRect();
     };
-    const last = letter(text.length - 1);
-    return { end: last.left >= box.left && last.right <= box.right + 1, cut: letter(0).left < box.left - 1, whole: text.data === `“${words}”` && title.title === text.data };
+    // The word said last, without the closing quote, whose side follows the sentence's direction.
+    const last = letter(text.length - 2);
+    const first = letter(0);
+    return { end: last.left >= box.left - 1 && last.right <= box.right + 1, cut: first.left < box.left - 1 || first.right > box.right + 1, whole: text.data === `“${words}”` && title.title === text.data };
   },
   /**
    * What of the question or the failure on screen is not wholly in view: cut off, outside a window `width` wide or the

@@ -435,10 +435,16 @@ return c.toDataURL('image/png');
     qa.line({ type: 'live_voice', on: true, connected: true, spent_usd: 0, reason: '', voice_provider: 'gemini' }); qa.line({ type: 'voice_listening' });
     qa.line({ type: 'paused', task: qa.state().task, reason: 'Holding…', resumable: true }); return 0;
     """)
-    let sentences = [
-        ("6a-english", "please send it to Anna and not to Peter this time and tell her that we will be late".split(separator: " ").map { $0 + " " }),
+    func words(_ said: String) -> [String] { said.split(separator: " ").map { $0 + " " } }
+    let sentences: [(String, [String])] = [
+        ("6a-english", words("please send it to Anna and not to Peter this time and tell her that we will be late")),
         ("6b-chinese", "这次请把它发给小王不要发给小李明天早上再说好不好我还要再看一遍最后的数字".map { String($0) }),
         ("6c-mixed", ["把 ", "Q3 report ", "发给 ", "Anna ", "不要发给 ", "Peter ", "明天早上 ", "before 9:30 ", "再说"]),
+        ("6d-arabic", words("من فضلك أرسلها إلى آنا وليس إلى بيتر هذه المرة وأخبرها أننا سنتأخر قليلا")),
+        ("6e-hebrew", words("בבקשה תשלח את זה לאנה ולא לפיטר הפעם ותגיד לה שאנחנו נאחר קצת היום")),
+        ("6f-arabic-mixed", ["أرسل ", "Q3 report ", "إلى ", "Anna ", "وليس ", "Peter ", "غدا ", "قبل ", "9:30 ", "صباحا"]),
+        ("6g-arabic-then-english", words("أرسل the new quarterly report for the finance team in Berlin to Anna today")),
+        ("6h-english-then-arabic", words("Anna please أرسل لها التقرير الجديد عن الربع الثالث قبل نهاية اليوم من فضلك")),
     ]
     for (step, parts) in sentences {
         var said = ""
