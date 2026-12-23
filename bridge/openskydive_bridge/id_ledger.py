@@ -27,8 +27,9 @@ STALE_IDS = ("Not run: this code names an element number, and no read of its app
              "given to you before you wrote it. The driver's worker was reset since (a pause, a stop or a call cut at "
              "its limit), or the app was not read yet, so the numbers you have may name other elements. Read the window "
              "with app.read(full=True) and use only the numbers of that read.")
-RENUMBERED_SAID = ("Element numbers from before the reset now name other elements: read the window with "
-                   "app.read(full=True) and use only its numbers.")
+RENUMBERED_SAID = ("Discard all element numbers from before the reset. If this result includes the target window's "
+                   "new full tree, use its numbers directly. Otherwise read it with app.read(full=True). "
+                   "Plan only the remaining steps from the current state.")
 
 _ELEMENT_NUMBER = re.compile(r"\.element\(\s*\d+\s*[,)]")
 _APP = re.compile(r"computer\.app\(\s*(?:(\d+)|\"([^\"\n]*)\"|'([^'\n]*)')")
@@ -37,6 +38,11 @@ _TREE_WHOLE = re.compile(r"^Tree: full\b", re.M)
 _ERROR_LINE = re.compile(r"^ComputerUseError", re.M)  # the driver's error, not a window's text in the tree
 _FAILED = ("ComputerUseError", "Not run", "Stopped", "Error")
 _LISTED = re.compile(r"app=(\d+) '([^'\n]*)'")  # an apps list's line: the session's number of an app, and its name
+
+
+def shows_window(text: str) -> bool:
+    """Whether a read's result has the whole tree of a window."""
+    return _TREE_WHOLE.search(text) is not None and _ERROR_LINE.search(text) is None
 
 
 def names_elements(code: str) -> bool:
@@ -76,6 +82,17 @@ class IdLedger:
     _names: dict = field(default_factory=dict)  # ("n", number) -> ("s", name), as a read's header named the app
     _planned: Planned | None = None
     _notice_due: bool = False
+    _alias: dict = field(default_factory=dict)  # ("s", a name of an app) -> ("s", the name it is listed under)
+
+    def know_apps(self, apps) -> None:
+        """The apps running at a task's start, as (name, windows, other names) (first_look.running_apps): any of an
+        app's names then keys the same app, so a read through one name and a click through another agree. A name
+        two apps share joins neither."""
+        owners: dict = {}
+        for name, _windows, *others in apps:
+            for alias in {name, *(others[0] if others else ())}:
+                owners.setdefault(("s", alias.strip().lower()), set()).add(("s", name.strip().lower()))
+        self._alias = {alias: next(iter(apps_)) for alias, apps_ in owners.items() if len(apps_) == 1}
 
     def renew(self) -> None:
         """A new driver session: its worker reset, or its connection replaced or restarted."""
@@ -89,6 +106,7 @@ class IdLedger:
 
     def _same(self, keys: set) -> set:
         """The keys and the other keys of the same app: its number and its name, where the name is of one app."""
+        keys = set(keys) | {self._alias.get(key, key) for key in keys}  # any name of a listed app: the listed one
         out = set(keys)
         for key in keys:
             name = self._names.get(key, key)
@@ -122,7 +140,7 @@ class IdLedger:
         if "list_apps" in code:
             for number, name in _LISTED.findall(text):
                 self._names[("n", int(number))] = ("s", name.strip().lower())
-        if not _READ.search(code) or not _TREE_WHOLE.search(text) or _ERROR_LINE.search(text):
+        if not _READ.search(code) or not shows_window(text):
             return  # only a whole tree the model was given makes the numbers it shows the model's
         apps = apps_of(code)
         header = app_of(text)

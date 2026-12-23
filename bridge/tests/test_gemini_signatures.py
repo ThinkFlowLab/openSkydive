@@ -20,10 +20,11 @@ pytest.importorskip("httpx2")
 import httpx2  # noqa: E402
 import openai  # noqa: E402
 from openjiuwen.core.common.exception.errors import FrameworkError  # noqa: E402
-from openjiuwen.core.foundation.llm import (AssistantMessage, AssistantMessageChunk, BaseMessage, Model,  # noqa: E402
+from openjiuwen.core.foundation.llm import (AssistantMessage, AssistantMessageChunk, BaseMessage, Model, ToolCall,  # noqa: E402
                                            ToolMessage, UserMessage)
 
 from openskydive_bridge import gemini_client  # noqa: E402
+from openskydive_bridge.failure import reason_for  # noqa: E402
 from openskydive_bridge.model_config import CLIENT_PROVIDER, ModelSettings, from_env  # noqa: E402
 from openskydive_bridge.real_agent import RealAgent  # noqa: E402
 
@@ -36,6 +37,7 @@ SIGNATURE = "ErYBCrMBAVjVB3vYhoZmMSFHeqtUsmWa1B9eR8jONhC74x"
 CALL_ID = "call_565537142290554734"
 MISSING = ("Function call is missing a thought_signature in functionCall parts. This is required for tools to work "
            "correctly, and missing thought_signature may lead to degraded model performance.")
+RETIRED = "This model is no longer available to new users. Please use models/gemini-3.5-flash-lite."
 # A JSON object as the fake endpoint reads and writes it.
 JsonObject = dict[str, object]
 
@@ -88,6 +90,13 @@ class FakeGemini:
                  "choices": [{"index": 0, "delta": message, "finish_reason": finish}]}
         return httpx2.Response(200, content=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n".encode(),
                               headers={"content-type": "text/event-stream"})
+
+
+class RetiredGemini(FakeGemini):
+    """Answers as Google did on 2026-12-23 for gemini-2.5-flash-lite and a new key: 404, the error inside a list."""
+
+    def handle(self, request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(404, json=[{"error": {"code": 404, "message": RETIRED, "status": "NOT_FOUND"}}])
 
 
 def _google(env_model: str, key: str) -> dict[str, str]:
@@ -148,6 +157,14 @@ async def test_a_call_google_sent_unsigned_goes_back_unsigned(stream: bool) -> N
     assert ["extra_content" in call for call in fake.sent[1]["messages"][1]["tool_calls"]] == [False]
 
 
+@pytest.mark.parametrize("stream", [False, True], ids=["invoke", "stream"])
+async def test_a_model_google_retired_fails_with_googles_explanation(stream: bool) -> None:
+    fake = RetiredGemini(signs=False, calls=0, checks=False)
+    with pytest.raises(FrameworkError) as failed:
+        await _reply(_model(from_env(_google("gemini-2.5-flash-lite", "k")), fake), [UserMessage(content=ASK)], stream)
+    assert RETIRED in reason_for(failed.value)
+
+
 @pytest.mark.xfail(strict=True, raises=FrameworkError,
                    reason="openJiuwen's own OpenAI client drops Gemini's thought_signature (openJiuwen-ai/agent-core#78), "
                           "and Google's 400 comes back as FrameworkError. When this passes, openJiuwen keeps it: delete "
@@ -169,3 +186,16 @@ async def test_google_answers_after_a_tool_call() -> None:
     for stream in (False, True):
         answer = await _after_tool_calls(model, stream, calls=1)
         assert answer.content or answer.tool_calls
+
+
+async def test_a_call_google_never_made_goes_with_googles_placeholder_signature() -> None:
+    """A call the bridge put in the history itself (first_look.py) has no signature of Google's; Google answers 400
+    for an unsigned call in the current turn and names this placeholder for such calls (thought-signatures FAQ)."""
+    fake = FakeGemini(signs=True, calls=1, checks=False)
+    model = _model(from_env(_google("gemini-3.1-flash-lite", "k")), fake)
+    given = ToolCall(id="look01234", type="function", name="list_apps", arguments="{}")
+    await _reply(model, [UserMessage(content=ASK), AssistantMessage(content="", tool_calls=[given]),
+                         ToolMessage(content="Notepad, Calculator", tool_call_id="look01234")], stream=False)
+    sent = fake.sent[0]["messages"][1]["tool_calls"]
+    assert [call.get("extra_content") for call in sent] == [{"google": {"thought_signature": gemini_client.PLACEHOLDER}}]
+    assert gemini_client.PLACEHOLDER == "skip_thought_signature_validator"

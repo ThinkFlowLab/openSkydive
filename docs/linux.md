@@ -15,17 +15,20 @@ sudo apt install $(cat scripts/linux-packages.txt)
 scripts/start.sh
 ```
 
-The window that opens asks only for a model key. Linux has no permissions for it to request. The key goes to
-the Secret Service keyring (GNOME Keyring or KWallet). The agent reads apps through AT-SPI, the Linux
-accessibility bus. That part runs on the system Python, `/usr/bin/python3`. Set `COMPUTER_USE_PYTHON` to use
-another one. The agent's authors test on Debian 13 and report that listing apps can time out on Debian 12.
+The window that opens asks only for a model key. Cloud voice does not run on Linux yet: it waits to be checked on
+real hardware ([#337](https://github.com/ThinkFlowLab/openSkydive/issues/337)). Linux has no permissions for the
+window to request. Keys go to the Secret Service keyring (GNOME Keyring or KWallet). The agent reads apps through AT-SPI, the Linux accessibility bus.
+That part runs on the system Python, `/usr/bin/python3`. Set `COMPUTER_USE_PYTHON` to use another one. The agent's
+authors test on Debian 13 and report that listing apps can time out on Debian 12.
 
 What differs on Linux:
 
+- In Background mode, openSkydive asks before every step that clicks or types. The Linux driver may bring the app to the
+  front and use the real mouse and keyboard for such a step, and does not say so beforehand.
 - The overlay can appear in the agent's screenshots. Tauri can't hide a window from screen capture on Linux.
 - Voice works only where WebKitGTK, the Linux webview, has speech recognition. Without it, type the task.
-- The menu bar popover opens at the top of the screen, where the pill is. openSkydive can't tell where the tray
-  icon is, because Tauri reports no tray icon clicks on Linux. The tray menu works.
+- With the bar set to open by the tray icon, it opens at the top of the screen. openSkydive can't tell where the
+  tray icon is, because Tauri does not report its position on Linux. The tray menu works.
 - Guide mode places its rings on the whole X screen. With several monitors or display scaling, a ring can land
   off its target.
 

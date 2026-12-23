@@ -1,12 +1,13 @@
-import { historyMeta } from "../core/format";
+import { historyMeta, inSentenceCase } from "../core/format";
 import { DEMO_MODEL, formatModelRef, isDemoModel } from "../core/modelRef";
 import { ACTIONS, findClashes, isGlobal, keysLabel, keysOf, type Action, type Bindings, type Platform } from "../core/shortcuts";
 import { el } from "../ui/dom";
 import { VOICE_UNAVAILABLE } from "../ui/voice";
 import type { View } from "../core/overlayState";
-import type { Appearance, BrainStatus, HistoryItem, Settings, SettingsApi, TaskModel, UpdateStatus } from "./api";
+import type { Appearance, HistoryItem, Language, Settings, SettingsApi, UpdateStatus } from "./api";
 import { createModelPicker, whileLocked } from "./modelPicker";
 import { notesPane } from "./notesPane";
+import { configuredName, createTaskModes } from "./taskModes";
 
 export interface SettingsView {
   /** Settings another window saved: later changes here are made on top of them. */
@@ -41,15 +42,26 @@ const ACTION_LABELS: Record<Action, string> = {
   settings: "Settings",
 };
 
-const VIEWS: [View, string, string][] = [
-  ["pill", "Pill", "One steady line while it works. Press the open shortcut, or Expand, to see everything."],
-  ["panel", "Panel", "The whole task: every step, the full answer and a box to follow up."],
+const VIEWS: [View, string][] = [
+  ["pill", "Current step"],
+  ["panel", "All steps"],
 ];
 
-const APPEARANCES: [Appearance, string, string][] = [
-  ["pill", "Top pill", "A glass pill at the top centre of the screen. The default."],
-  ["popover", "Menu bar popover", "Opens from the menu bar or tray icon, with a small companion while it works."],
-  ["mascot", "Mascot", "Beebou sits in a corner and shows what the agent is doing. Click it to open the bar."],
+const barPlaces = (platform: Platform): [Appearance, string][] => [
+  ["pill", "Top of screen"],
+  ["popover", platform === "mac" ? "Under the menu bar icon" : "By the tray icon"],
+];
+
+/** Each language by its own name, so a person who reads only that one finds it. */
+export const LANGUAGES: [Language, string][] = [
+  ["auto", "Automatic"],
+  ["en", "English"],
+  ["zh-CN", "中文（简体）"],
+  ["ja", "日本語"],
+  ["ko", "한국어"],
+  ["es", "Español"],
+  ["fr", "Français"],
+  ["de", "Deutsch"],
 ];
 
 const isPane = (pane: string): pane is Pane => PANES.some(([id]) => id === pane);
@@ -60,6 +72,21 @@ function field(label: string, control: HTMLElement, hint = ""): HTMLElement {
   const parts: (Node | string)[] = [el("span", { class: "label" }, [label]), control];
   if (hint !== "") parts.push(el("span", { class: "hint" }, [hint]));
   return el("label", { class: "field-row" }, parts);
+}
+
+/** One choice out of a few, side by side in one row. */
+function segments<T extends string>(name: string, label: string, options: [T, string][], chosen: T, pick: (value: T) => void, hint: string): HTMLElement {
+  const buttons = options.map(([value, text]) => {
+    const input = el("input", { type: "radio", name, value });
+    input.checked = value === chosen;
+    input.addEventListener("change", () => input.checked && pick(value));
+    return el("label", {}, [input, el("span", {}, [text])]);
+  });
+  return el("div", { class: "field-row" }, [
+    el("span", { class: "label" }, [label]),
+    el("div", { class: "segments", role: "radiogroup", "aria-label": label, "aria-describedby": `${name}-hint` }, buttons),
+    el("span", { class: "hint", id: `${name}-hint` }, [hint]),
+  ]);
 }
 
 /** The running version, and the newer release with its Download button when there is one. */
@@ -182,8 +209,10 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
   /** Removes the page's own message: the model form keeps its own. */
   const clearAlert = (page: HTMLElement): void => page.querySelector(":scope > [role=alert]")?.remove();
 
-  /** Shows on the open Models page whether Demo is on. */
-  let syncDemo = (): void => {};
+  /** Shows on the open Models page the mode and model in use, and whether Demo is on. */
+  let syncModels = (): void => {};
+  /** Looks again, on the open Models page, which modes can be picked: a key may have been saved elsewhere. */
+  let refreshModes = async (): Promise<void> => {};
 
   const save = async (next: Settings, where: HTMLElement): Promise<boolean> => {
     clearAlert(where);
@@ -197,7 +226,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     }
   };
 
-  type Switch = "confirmRisky" | "confirmAll" | "pauseOnInput" | "backgroundInput" | "voiceApprovals" | "keepHistory" | "mcpEnabled" | "micOn" | "showShortcutHints" | "checkUpdates";
+  type Switch = "showMascot" | "confirmRisky" | "confirmAll" | "pauseOnInput" | "backgroundInput" | "voiceApprovals" | "earlyStart" | "keepHistory" | "mcpEnabled" | "micOn" | "showShortcutHints" | "checkUpdates";
   const toggle = (label: string, key: Switch, hint: string, where: HTMLElement) => {
     const input = el("input", { type: "checkbox" });
     input.checked = settings[key];
@@ -267,56 +296,20 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     return row;
   };
 
-  /**
-   * Which model decides desktop tasks. The Qwen brain is greyed out in Private mode and without its DashScope
-   * variables; the core refuses it there too. A change applies from the next task: a running task keeps its model.
-   */
-  const taskModelRows = async (into: HTMLElement): Promise<HTMLElement[]> => {
-    let brain: BrainStatus;
-    try {
-      brain = await api.brainStatus();
-    } catch (error) {
-      brain = { available: false, missing: [], capUsd: 0 };
-      into.append(alert(`Qwen Omni: not checked (${messageOf(error)})`));
-    }
-    const cap = `$${brain.capUsd.toFixed(2)}`;
-    const needs = brain.missing.length > 0 ? brain.missing.join(", ") : "the DashScope variables";
-    const why = settings.privateMode
-      ? "Off in Private mode: your model above runs every task."
-      : brain.available
-        ? `Sends your request, the window text and screenshots of the apps it works in to your Alibaba Cloud Model Studio workspace, billed to your DashScope key. Stops spending at ${cap} until the agent restarts.`
-        : `Needs ${needs} set in your shell.`;
-    const options: [TaskModel, string, string, boolean][] = [
-      ["configured", "Your model", "The model above decides each step.", true],
-      ["qwen-omni", "Qwen Omni (realtime)", why, brain.available && !settings.privateMode],
-    ];
-    const rows = options.map(([value, label, hint, enabled]) => {
-      const input = el("input", { type: "radio", name: "taskModel", value });
-      input.checked = (settings.privateMode ? "configured" : settings.taskModel) === value;
-      input.disabled = !enabled;
-      input.addEventListener("change", async () => {
-        if (!input.checked || (await save({ ...settings, taskModel: value }, into))) return;
-        // Refused by the core: show the model that is still in effect, not an unsaved pick.
-        for (const other of into.querySelectorAll<HTMLInputElement>("input[name=taskModel]")) {
-          other.checked = other.value === (settings.privateMode ? "configured" : settings.taskModel);
-        }
-      });
-      const row = field(label, input, hint);
-      row.setAttribute("data-part", `task-model-${value}`);
-      return row;
-    });
-    return [
-      el("h3", {}, ["Desktop task model"]),
-      ...rows,
-      el("p", { class: "hint" }, ["A change applies from the next task. The panel shows which model a task uses."]),
-    ];
-  };
-
   const panes: Record<Pane, (into: HTMLElement) => Promise<void>> = {
     async models(into) {
       const demoOn = el("p", { class: "ok" }, ["Demo is on. Save a model to turn it off."]);
       const demo = el("button", { type: "button", class: "btn" }, ["Use Demo"]);
-      syncDemo = () => {
+      const modes = await createTaskModes({
+        api,
+        settings: () => settings,
+        pick: (taskModel) => save({ ...settings, taskModel }, into),
+      });
+      refreshModes = () => modes.refresh();
+      const heading = el("h3");
+      syncModels = () => {
+        modes.sync();
+        heading.textContent = configuredName(settings.model);
         demoOn.hidden = !isDemoModel(settings.model);
         demo.disabled = isDemoModel(settings.model);
       };
@@ -324,12 +317,15 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       const picker = createModelPicker(
         {
           keyStatus: (provider) => api.keyStatus(provider),
-          storeKey: (variable, key) => api.storeKey(variable, key),
+          storeKey: async (variable, key) => {
+            await api.storeKey(variable, key);
+            await modes.refresh();
+          },
           saveModel: async (change) => {
             const next = { ...settings, ...change };
             await api.save(next);
             settings = next;
-            syncDemo();
+            syncModels();
             clearAlert(into);
           },
         },
@@ -346,8 +342,10 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       demo.addEventListener("click", async () => {
         if (await whileLocked(demo, () => save({ ...settings, model: DEMO_MODEL }, into))) await show("models");
       });
-      syncDemo();
+      syncModels();
       into.append(
+        modes.node,
+        heading,
         demoOn,
         picker,
         saved,
@@ -355,26 +353,35 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           "Demo plays a scripted task so you can see openSkydive work with no key. No model runs, nothing is sent over the network, and nothing is clicked or typed.",
         ]),
       );
-      into.append(...(await taskModelRows(into)));
       into.append(el("h3", {}, ["Fast local model"]), localModelLine());
     },
     async appearance(into) {
-      for (const [value, label, hint] of APPEARANCES) {
-        const input = el("input", { type: "radio", name: "appearance", value });
-        input.checked = settings.appearance === value;
-        input.addEventListener("change", () => input.checked && void save({ ...settings, appearance: value }, into));
-        into.append(field(label, input, hint));
-      }
-      into.append(el("h3", {}, ["Open tasks as"]));
-      for (const [value, label, hint] of VIEWS) {
-        const input = el("input", { type: "radio", name: "defaultView", value });
-        input.checked = settings.defaultView === value;
-        input.addEventListener("change", () => input.checked && void save({ ...settings, defaultView: value }, into));
-        into.append(field(label, input, hint));
-      }
+      into.append(
+        toggle("Show mascot", "showMascot", "Glide shows how the task is going. Click it to open the bar, drag it anywhere, or right-click it to hide it until the next start. Turn this off and on to bring it back sooner.", into),
+        segments("appearance", "Bar position", barPlaces(api.platform()), settings.appearance,
+          (appearance) => void save({ ...settings, appearance }, into), api.platform() === "linux" ? "On Linux the bar opens at the top of the screen either way." : "Where the bar opens."),
+        segments("defaultView", "While a task runs", VIEWS, settings.defaultView,
+          (defaultView) => void save({ ...settings, defaultView }, into),
+          "Applies to the next task you send. The open shortcut switches a running task to all steps."),
+      );
       const micLabel = "Microphone on when the bar opens";
       into.append(voice ? toggle(micLabel, "micOn", "You can always type instead.", into) : unavailableToggle(micLabel, voiceUnavailable));
       into.append(await startAtLoginRow(into));
+      const language = el("select", { name: "language" });
+      language.replaceChildren(...LANGUAGES.map(([value, label]) => el("option", { value }, [label])));
+      language.value = settings.language ?? "auto";
+      language.addEventListener("change", async () => {
+        if (!(await save({ ...settings, language: language.value as Language }, into))) language.value = settings.language ?? "auto";
+      });
+      into.append(
+        el("h3", {}, ["Language"]),
+        field(
+          "My language",
+          language,
+          "The language you speak and type in. Speech recognition listens for it, and the agent writes its steps and answers in it. " +
+            "Automatic guesses from what you say and type. Cloud voice takes a change the next time you turn it on.",
+        ),
+      );
     },
     async shortcuts(into) {
       const bindings = (await api.bindings()) as Bindings;
@@ -434,6 +441,14 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
             "Voice can mishear you and cannot identify speakers. Turn off to answer only by clicking. Applies the next time you turn cloud voice on.",
           into,
         ),
+        toggle(
+          "Start while I am still speaking (experimental)",
+          "earlyStart",
+          "With cloud voice on, a task starts on your first words, before you finish the sentence. It can type or click on half-heard words, " +
+            "such as part of a name. Your model provider then gets your words as you say them, also words meant for somebody else. " +
+            "Applies from the next task. If cloud voice was on, turn it on again in the panel, or open the bar again.",
+          into,
+        ),
       );
       if (api.platform() === "windows") {
         into.append(
@@ -465,7 +480,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         list.replaceChildren(
           ...entries.map((entry) =>
             el("li", { "data-outcome": entry.outcome }, [
-              el("span", { class: "request" }, [entry.request]),
+              el("span", { class: "request" }, [inSentenceCase(entry.request)]),
               el("span", { class: "summary" }, [entry.summary || entry.outcome]),
               el("span", { class: "meta" }, [historyMeta(entry.steps, entry.durationMs)]),
               el("span", { class: "when" }, [new Date(entry.atMs).toLocaleString()]),
@@ -518,7 +533,8 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
   await render();
   const update = (next: Settings): void => {
     settings = next;
-    syncDemo();
+    syncModels();
+    if (pane === "models") void refreshModes();
   };
 
   return { show, update };

@@ -16,9 +16,10 @@ https://github.com/user-attachments/assets/86c48cc8-d33d-4a9b-8b21-6c6cd51c13e8
 
 <p align="center">
   <b><a href="#download">Download</a></b> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#check-your-setup">Setup check</a> ·
   <a href="#what-it-can-do">Demos</a> ·
   <a href="#openskydive-vs-traditional-computer-use-agents">vs. traditional agents</a> ·
-  <a href="#quick-start">Quick start</a> ·
   <a href="#openskydive-vs-openai-skydive">Compare with OpenAI Skydive</a> ·
   <b><a href="#guides">Guides</a></b> ·
   <a href="#frequently-asked-questions">FAQ</a> ·
@@ -37,8 +38,25 @@ https://github.com/user-attachments/assets/86c48cc8-d33d-4a9b-8b21-6c6cd51c13e8
 
 ## Download
 
-Choose an installer below, then [try the demo or run your first task](#quick-start). Installers contain
-the latest release. For changes still on `main`, [run from source](docs/install.md#run-from-source).
+Use the installer for your computer. It includes the desktop agent. **You don't need to clone the
+repository or install developer tools.** After installing, follow [Quick start](#quick-start).
+
+<details>
+<summary><b>Installing with an AI assistant? Copy this request.</b></summary>
+
+```text
+Install or update openSkydive on this computer. Use the README at
+https://github.com/ThinkFlowLab/openSkydive#download
+Check the OS and CPU. Download the matching installer and SHA256SUMS from the latest GitHub release.
+Verify the installer before opening it. Stop if the system is unsupported or the checksum fails.
+Preserve existing settings, shortcuts and credentials. Ask me to enter any missing key in the app
+and to approve system prompts. Never ask for secrets in chat. Leave voice and MCP settings unchanged.
+Run the installed app's --doctor --json and inspect each check, even if healthy is true.
+Report the running version, model, permissions and any remaining steps.
+Ask before using a paid API or controlling my desktop for a test. Label Demo results separately.
+```
+
+</details>
 
 <p align="center">
   <a href="https://github.com/ThinkFlowLab/openSkydive/releases/latest/download/openSkydive-macOS.dmg"><img src="brand/download-macos.svg" width="260" alt="Download openSkydive for macOS 14 or later on Apple silicon (DMG)"></a>
@@ -46,54 +64,149 @@ the latest release. For changes still on `main`, [run from source](docs/install.
   <a href="https://github.com/ThinkFlowLab/openSkydive/releases/latest/download/openSkydive-Linux.deb"><img src="brand/download-linux.svg" width="260" alt="Download openSkydive for Linux x64 (.deb)"></a>
 </p>
 
-| System | First launch |
+**1. Verify the download.** Save [SHA256SUMS](https://github.com/ThinkFlowLab/openSkydive/releases/latest/download/SHA256SUMS)
+and the installer in the same folder. For a [specific release](https://github.com/ThinkFlowLab/openSkydive/releases),
+take both files from that release. Run the command in that folder.
+
+| System | Command | Expected result |
+| --- | --- | --- |
+| macOS | `shasum -a 256 -c --ignore-missing SHA256SUMS` | `openSkydive-macOS.dmg: OK` |
+| Windows (PowerShell) | `Get-FileHash openSkydive-Windows-setup.exe -Algorithm SHA256` | Match the `openSkydive-Windows-setup.exe` line in `SHA256SUMS`. The comparison ignores case. |
+| Linux | `sha256sum -c --ignore-missing SHA256SUMS` | `openSkydive-Linux.deb: OK` |
+
+If your file is missing or the hash differs, stop and download both files again.
+
+**2. Install and open the app.** Updating? Finish any running task, quit openSkydive from its menu and
+replace the old app. Keep your settings and saved keys. Back up any local builds first.
+
+| System | Install and launch |
 | --- | --- |
-| macOS 14 or later, Apple silicon | Drag openSkydive to Applications and open it. macOS blocks the first launch because the app is not signed with an Apple Developer ID yet. [Allow it in System Settings](#first-launch-on-macos). |
-| Windows x64 | SmartScreen warns because the installer is unsigned. Choose **More info → Run anyway**. If Windows blocks openSkydive and shows no **Run anyway**, see [Smart App Control](docs/install.md#smart-app-control-on-windows). |
-| Linux x64 | `sudo apt install ./openSkydive-Linux.deb`. It needs an X11 session and a system whose python3 is 3.11 to 3.14, such as Ubuntu 24.04 or 26.04 or Debian 12 or 13. [More on Linux](docs/linux.md) |
+| macOS 14 or later, Apple silicon | Open the DMG, drag **openSkydive** into **Applications**, then open it from there. If macOS blocks this build, click **Done**, then **System Settings → Privacy & Security → Open Anyway**. [Screenshots](docs/install.md#macos-could-not-verify-openskydive) |
+| Windows x64 | Run the setup EXE, then open **openSkydive** from Start. For a SmartScreen warning on the verified installer, choose **More info → Run anyway**. If unavailable, check [Smart App Control](docs/install.md#smart-app-control-on-windows). |
+| Linux x64, Debian or Ubuntu | Use an X11 desktop with system Python 3.11–3.14. Run `sudo apt install ./openSkydive-Linux.deb`, then launch `/usr/bin/openskydive` as your regular user. [Linux requirements](docs/linux.md) |
 
-Check a download against the latest release's
-[SHA256SUMS](https://github.com/ThinkFlowLab/openSkydive/releases/latest/download/SHA256SUMS): save it next to
-the installer and run `sha256sum -c --ignore-missing SHA256SUMS` (macOS:
-`shasum -a 256 -c --ignore-missing SHA256SUMS`). `--ignore-missing` skips the installers for the other systems,
-which you did not download. On Windows, run
-`Get-FileHash openSkydive-Windows-setup.exe -Algorithm SHA256` in PowerShell and compare the hash it prints
-with the `openSkydive-Windows-setup.exe` line in `SHA256SUMS`. The comparison ignores case:
-`Get-FileHash` prints capital letters and `SHA256SUMS` has small letters.
+The Mac build has no Apple notarization and the Windows installer is unsigned. Keep system protections enabled.
 
-[Update](docs/install.md#updates) · [All releases](https://github.com/ThinkFlowLab/openSkydive/releases) · [Build the installers yourself](docs/building.md)
+[Updates](docs/install.md#updates) · [All releases](https://github.com/ThinkFlowLab/openSkydive/releases) · [Build the installers yourself](docs/building.md)
 
-openSkydive is a small glass overlay at the top of your screen. Press **⌥Space** (Windows and Linux: **Ctrl+Shift+Space**),
-say or type a task, and an agent clicks and types through your apps to do it. The pill shows each step as it
-happens. **Esc Esc** stops it at any time.
+## Quick start
 
-### First launch on macOS
+When the setup window opens, choose [Demo](#try-the-panel-without-a-key) or [a real model](#run-your-first-desktop-task).
+After setup, open the bar with **Option + Space** on Mac, **Alt + Space** on Windows or **Ctrl + Shift + Space** on Linux.
+If the shortcut fails or opens another app, choose **Open openSkydive** in the menu bar or system tray, then change
+**Settings → Shortcuts**. **Esc twice** stops a task.
 
-macOS says it could not verify openSkydive because the app is not signed with an Apple Developer ID or notarized by
-Apple yet. Before you allow it, check the download against `SHA256SUMS` as described under [Download](#download).
+### Try the panel without a key
 
-1. In the "openSkydive" Not Opened message, click **Done**. The highlighted button, **Move to Trash**,
-   removes the app from Applications.
-2. Open **System Settings → Privacy & Security**, scroll down to **Security** and click **Open Anyway** next to
-   "openSkydive" was blocked to protect your Mac.
-3. Click **Open Anyway** again (**Open** on some macOS versions), then confirm with your password or Touch ID if macOS
-   asks.
+On a fresh install, choose **Not now** for any permissions, then **Use Demo → Start** on the model page.
+Type anything and press **Run**. Four scripted export steps should play without a model call or desktop input.
+Skip this on an existing setup unless you want to replace the selected model with Demo.
 
-<table>
-  <tr>
-    <th>1. Click Done</th>
-    <th>2. Click Open Anyway in Settings</th>
-    <th>3. Click Open Anyway again</th>
-  </tr>
-  <tr>
-    <td valign="top"><img src="assets/install/macos-1-not-opened.png" width="200" alt="The macOS message 'openSkydive Not Opened', with the buttons Move to Trash and Done."></td>
-    <td valign="top"><img src="assets/install/macos-2-open-anyway.png" width="370" alt="The Security section of Privacy & Security in System Settings, with an Open Anyway button next to 'openSkydive was blocked to protect your Mac'."></td>
-    <td valign="top"><img src="assets/install/macos-3-confirm.png" width="200" alt="The macOS message 'Open openSkydive?', with the buttons Move to Trash, Open Anyway and Done."></td>
-  </tr>
-</table>
+### Run your first desktop task
 
-Settings shows **Open Anyway** for about an hour after macOS blocks the app. If the button is missing, open openSkydive
-again and return to that page. macOS may ask again after you install a new version.
+Setup skips steps you've already completed. Reopen it from **Permissions and key…** on Mac or
+**Setup and keys…** in the Windows or Linux tray. If you tried Demo, switch to a real model in
+**Settings → Models** first.
+
+> Use a test window without private data. Cloud models can receive [screen content](#what-leaves-your-computer)
+> and charge for requests even in **Dry run**, which previews steps without clicking or typing.
+
+1. **On Mac, grant access to Jiuwen CUA.** Click **Open System Settings** in the setup window.
+   Enable **Jiuwen CUA** under both **Accessibility** and **Screen & System Audio Recording**.
+   Drag the app tile from the guide into the list if missing. Wait for the guide to advance.
+   [Already on but still waiting?](#check-your-setup)
+2. **Choose a desktop model.** Keep a working configuration or select a **Provider** below. If you see
+   **How tasks run**, choose **Cloud model** for a cloud provider or **Your model** for a local server.
+
+   | Provider | Model ID | Key |
+   | --- | --- | --- |
+   | OpenRouter (default) | `qwen/qwen4-35b-a3b` | [OpenRouter API key](https://openrouter.ai/keys) |
+   | OpenAI | A model your API account can use, e.g. `gpt-4.1-mini` | [OpenAI API key](https://platform.openai.com/api-keys) |
+   | Ollama or LM Studio | Start the local server and enter the exact ID of a loaded model that accepts images and calls tools. | None |
+
+   For example, open [Ollama](https://ollama.com/download) and run `ollama pull qwen3.5:9b` (about 7 GB).
+   Set Ollama’s context length to 64k if memory allows. In openSkydive, choose **Ollama** and enter
+   `qwen3.5:9b`. [Local model requirements](docs/models.md#run-the-agent-on-a-local-model)
+
+3. **Save the model.** For a cloud provider, enter its key in **API key**. Leave it blank if already set.
+   Choose **Save and continue** or **Save**. If asked how you talk, choose **Dictation** or **Typing**
+   for now, then finish with **Start**. [Check your setup](#check-your-setup) before testing.
+4. **Verify the result.** Open Calculator, choose **Act** in the bar and type
+   *Clear Calculator, multiply 12 by 7 and leave the result on screen.* Click **Run** and check that Calculator itself
+   shows **84**. Keep the mouse and keyboard still while it works. Using them can pause the task.
+
+<details>
+<summary><b>Talk to the agent while it works (macOS and Windows, preview)</b></summary>
+
+Open **Voice** in the bar, choose **Gemini** or **GPT Realtime** and select **Use this key** or
+enter that provider's key and choose **Save key**. Click **Download** if prompted to install both local
+speech models. Allow microphone access and choose **Turn on cloud voice** if it is off.
+Gemini can start listening when the bar opens once configured. Cloud voice sends speech to its provider,
+even with a local desktop model. Choose **Dictation** to keep cloud voice off.
+
+During a task, say “Wait” and check that it pauses. Say “Continue” to resume.
+If a change didn't get through, repeat the change. [Voice setup and limits](docs/live-voice.md)
+
+</details>
+
+## Check your setup
+
+Compare the running version in **Settings → Updates** with the release you downloaded.
+Run the command below as the desktop user. It checks the setup without calling a model.
+Omit `--json` for a text report.
+
+**macOS · Terminal**
+
+```bash
+/Applications/openSkydive.app/Contents/MacOS/openskydive --doctor --json
+```
+
+**Windows · PowerShell** (default install folder)
+
+```powershell
+& "$env:LOCALAPPDATA\openSkydive\openskydive.exe" --doctor --json | Out-Host
+```
+
+**Linux · Terminal in the X11 session**
+
+```bash
+/usr/bin/openskydive --doctor --json
+```
+
+For a real desktop task, confirm `healthy` is `true` **and** inspect `checks`. A warning can still give exit code 0.
+
+- On every system, `model`, `model_key` and `agent_runtime` should be `ok`. Read the `text` of the `model`
+  entry to confirm the provider and model. `demo/scripted` only runs the demo.
+- On a Mac, both `accessibility_permission` and `screen_recording_permission` should be `ok`.
+  A `permissions` warning means access is unverified.
+- On Linux, `desktop_session` should be `ok`. On Wayland, sign in to an X11 session.
+- `Fast local model: off` is a `local_model` warning. This accelerator is optional for ordinary tasks.
+
+If a check says `missing`, review its `fix`, correct the problem and rerun the check. For a real model, adding `--ping` after
+`--doctor` sends one short request that may cost money. Look for `answered` in the `model_reply` text.
+Use the [Calculator task](#run-your-first-desktop-task) to verify actual desktop control.
+
+<details>
+<summary><b>Mac permissions look on but the check fails after an update</b></summary>
+
+The switches can point to an older copy of **Jiuwen CUA**. Open **Permissions and key…** in the menu bar.
+On the affected page, wait about 15 seconds, click **Reset and ask again**, then drag **Jiuwen CUA** from
+the guide into the list and enable it.
+
+If dragging fails, use **Copy App Path** in the guide. In System Settings, remove only the stale **Jiuwen CUA**
+entry with **−** if still present. Click **+**, press **Shift + Command + G**, paste the path and open the selected
+app. Repeat for the other permission if needed. Reopen the app if prompted and rerun the check.
+The helper's path can change with each build.
+
+</details>
+
+| Symptom | What to check |
+| --- | --- |
+| Every task plays the same export | In **Settings → Models**, switch from Demo to a real provider and save. |
+| The app asks for the wrong key | Choose the provider first. OpenAI uses `OPENAI_API_KEY`, OpenRouter uses `OPENROUTER_API_KEY`. An environment variable takes priority over a saved key. |
+| Local model won't connect | Start the server and check the model ID. Default ports are `11434` for Ollama and `1234` for LM Studio. |
+
+[More troubleshooting](docs/setup-check.md) · [Other models](docs/models.md)
 
 ## openSkydive vs. traditional computer-use agents
 
@@ -183,43 +296,22 @@ larger than in the app so it stays readable.
   </tr>
 </table>
 
-## Quick start
+## Run from source
 
-### Try the panel without a key
+Use this route if you want to change the code. Install Git, [uv](https://docs.astral.sh/uv/),
+[Rust](https://rustup.rs) and [Node.js](https://nodejs.org) 22.12 or later in the 22.x series.
+On Mac, install the Command Line Tools with `xcode-select --install` if missing.
 
-1. [Install openSkydive](#download) and open it. Skip permissions with **Not now**. On the model screen,
-   choose **Use Demo → Start**. If setup is complete, choose **Settings → Models → Use Demo**.
-   This replaces the selected model, so note its name if you want to switch back later.
-2. Press **⌥Space** on macOS or **Ctrl+Shift+Space** on Windows and Linux. You can also choose
-   **Open openSkydive** from the menu bar or system tray.
-3. Type anything and press **Run**. Demo plays four scripted export steps without calling a model or
-   clicking in your apps. Run it again and press **Esc twice** to stop it.
+Clone the repository with `git clone https://github.com/ThinkFlowLab/openSkydive`, then `cd openSkydive`.
 
-### Run your first desktop task
+- **macOS** — Run `scripts/start.sh`.
+- **Debian or Ubuntu (X11)** — Run `sudo apt install $(cat scripts/linux-packages.txt)`, then `scripts/start.sh`.
+- **Windows x64** — Install the Visual Studio C++ Build Tools and .NET Framework 4.8. In PowerShell, run
+  `.\scripts\build-exe.ps1 -Install` to build and install for the current user. [Windows build details](docs/install.md#windows)
 
-1. **Choose a [model](docs/models.md) first**, in the setup window or in **Settings → Models**. Pick your provider and
-   enter the ID of a model you can access. Leave **Desktop task model** on **Your model** if shown.
-2. **Add the provider's key.** If the page says the key is set, leave **API key** blank. Otherwise paste the key
-   there. Ollama and LM Studio need no key. Choose **Save** (**Save and continue** during setup).
-3. **On macOS**, open **Permissions and key…** from the menu bar after leaving Demo. Enable **Accessibility**
-   and **Screen Recording** for **Jiuwen CUA**, the helper that reads and controls apps.
-4. **Open Calculator.** Bring up the panel, choose **Act**, type *Clear Calculator, multiply 12 by 7 and
-   leave the result on screen* and press **Run**. Check that Calculator shows **84**.
-
-**Dry run** previews the steps without clicking or typing. Cloud models can still receive
-[screen content](#what-leaves-your-computer) and charge for requests. [Check your setup](#check-your-setup).
-
-### Run from source
-
-On macOS and Linux, check [what your system needs](docs/install.md#run-from-source) first. On Linux, some of the packages
-to install are listed in the checkout.
-
-```bash
-git clone https://github.com/ThinkFlowLab/openSkydive && cd openSkydive
-scripts/start.sh
-```
-
-On Windows, follow [the PowerShell steps](docs/install.md#windows).
+The first launch sets up the agent. Follow [Quick start](#quick-start). To check a Mac or Linux checkout, run
+`cargo run --manifest-path src-tauri/Cargo.toml --quiet -- --doctor --json` from the repository root.
+On Windows, use the [installed app check](#check-your-setup).
 
 ## Guides
 
@@ -258,10 +350,10 @@ Details for OpenAI Skydive are from OpenAI's [access guide](https://learn.chatgp
 
 - **Built for long tasks.** The agent reads each app's accessibility tree as well as screenshots, and its
   harness is made for long work across several apps ([paper](https://arxiv.org/abs/2611.36988)).
-- **Voice or text.** Speak while the bar is open, or type. A finished sentence starts the task. With the opt-in
+- **Voice or text.** Speak while the bar is open, or type. A finished sentence starts the task. With
   [Cloud voice](docs/live-voice.md) (macOS and Windows, experimental), you can talk over a running task to change it.
 - **[Four modes](docs/using.md#modes).** Act does the task with the app in front. Background does it without bringing
-  the app to the front. Dry run shows each step and clicks nothing. Guide shows you each step to do yourself.
+  the app to the front. Dry run shows each step and clicks nothing, then offers to run it for real. Guide shows you each step to do yourself.
 - **Asks before risky steps.** Before sending, deleting or paying, the agent tries to ask and waits for you. It misses
   some. For a hard guarantee, turn on *Ask before every click or keystroke*.
   [How sure is "asks first"?](docs/using.md#how-sure-is-asks-first)
@@ -274,9 +366,10 @@ Details for OpenAI Skydive are from OpenAI's [access guide](https://learn.chatgp
 - **[Any model](docs/models.md).** OpenRouter, Anthropic, OpenAI, Google, DeepSeek, Ollama, LM Studio, or any
   OpenAI-compatible server.
 - **[MCP server](docs/mcp.md).** Claude Code, Codex, Cursor and other MCP clients can start tasks that show in the overlay.
-- **[Three looks](docs/using.md#appearance).** A pill at the top of the screen, a menu bar popover, or Beebou the mascot
-  in a corner.
-- **Local history.** Finished tasks are listed on your computer, with no screenshots.
+- **[Your layout](docs/using.md#appearance).** The bar opens at the top of the screen or under the menu bar icon, and
+  Glide the mascot sits in a corner until you turn it off.
+- **Local history.** Finished tasks are listed on your computer, with no screenshots. **History** in the panel shows
+  each one in full and puts its request back in the box to edit.
 - **[Windows direct input](docs/using.md#windows-direct-input-to-controls-preview) (preview).** The agent can click and
   type in supported controls behind other windows.
 
@@ -336,13 +429,18 @@ Its harness is described in [Towards Hyper Agents for Long-Horizon Computer Use]
 ## What leaves your computer
 
 - **Your model provider** gets your task, and the screenshots and accessibility text of the apps the agent works
-  in. With Ollama or LM Studio, model calls stay on your computer.
+  in. With Ollama or LM Studio, model calls stay on your computer. With **Streaming** picked in Settings, Google gets these
+  instead.
 - **Voice** is turned into text on your Mac on macOS. On Windows, the speech recognition may send your audio to
   Microsoft.
-- **Cloud voice** is off by default. It sends your speech to the provider you choose: Google, OpenAI or Alibaba
-  Cloud. With the opt-in Local ASR + Chat backend, raw audio stays on your computer and only the local transcript goes
-  to the OpenAI-compatible server you configure. Pictures of your screen go with it only if you turn that on. The
-  GPT-Live preview, which you start from a checkout, sends the microphone's sound all the time it is connected.
+- **Cloud voice** with Gemini starts when you open the bar, once you have given the app a Gemini key and downloaded the speech
+  models, unless **Dictation** is picked under **Voice** (settings saved by an earlier version may have it picked). Without them, and with the other providers, it is off until you turn it on. A voice you left on starts again with the bar. It sends your speech to the provider you choose: Google, OpenAI,
+  OpenRouter (which passes it on to OpenAI) or Alibaba Cloud. With **Local ASR + Chat**, which you set up yourself, your speech
+  becomes text on your computer and only the text goes to the chat server you chose. Google also gets a task's result and its approval questions, to read them aloud, unless you mute it.
+  If you turn on **Start while I am still speaking** (off by default), your model provider also gets your words while you
+  speak and no task runs, also words meant for somebody else.
+  Pictures of your screen go with it only if you turn that on. The GPT-Live preview, which you start from a
+  checkout, sends the microphone's sound all the time it is connected.
 - **Other agents through MCP** are off by default. They get step titles, questions and results, which can name what
   is on your screen. An agent that drives also gets the screenshots and text its steps return.
   Whatever they get also goes to their own model provider.
@@ -355,17 +453,6 @@ and text the agent read from your windows. openSkydive has no setting to turn it
 delete them.
 
 [Privacy in detail](docs/privacy.md) has more on each of these, and on the other files openSkydive keeps.
-
-## Check your setup
-
-If every task plays the same export, Demo is on: pick a provider in **Settings → Models**. For anything else, run the
-setup check. It names what is missing and how to fix it, and never prints a key. On macOS:
-
-```bash
-/Applications/openSkydive.app/Contents/MacOS/openskydive --doctor
-```
-
-[Windows, Linux and a checkout, and common problems](docs/setup-check.md)
 
 ## Frequently asked questions
 
@@ -395,13 +482,19 @@ to keep it local. See
 
 ### Can I try it without a key?
 
-Yes. Pick **Demo** in Settings → Models, or in the Permissions and key window when no key is found. It plays a scripted task: no model runs, nothing is sent over the network, and nothing is clicked. From a checkout, `scripts/start.sh --demo` does the same.
+Yes. Pick **Demo** in Settings → Models, or in the setup window. It plays a scripted task: no model runs, nothing is sent over the network, and nothing is clicked. From a checkout, `scripts/start.sh --demo` does the same.
 
 ### Will it click something I did not want?
 
 It can make mistakes. The agent tries to ask before sending, deleting or paying, and that check misses some
 risky steps. For a hard guarantee, turn on *Ask before every click or keystroke*. Dry run shows each step and
 clicks nothing, and **Esc Esc** stops a task at any time. See [How sure is "asks first"?](docs/using.md#how-sure-is-asks-first)
+
+### Which language does it answer in?
+
+By default, the language it hears or reads from you. If it guesses wrong, for example Chinese steps for a short
+English request, pick yours in Settings → Appearance → **My language**. The task model, cloud voice and dictation then
+follow it. See [My language](docs/using.md#my-language).
 
 ### Can Claude Code, Codex or Cursor use it?
 
@@ -453,7 +546,7 @@ from [CITATION.cff](CITATION.cff).
              Tsvirka, Zakhar and Singh, Shashank and Sirata, Aleh},
   title   = {{openSkydive}: An Open-Source Desktop Overlay for Computer-Use Agents},
   year    = {2026},
-  version = {0.2.1},
+  version = {0.3.0},
   url     = {https://github.com/ThinkFlowLab/openSkydive}
 }
 ```

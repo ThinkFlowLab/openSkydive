@@ -60,6 +60,22 @@ def test_background_tells_the_model_to_stay_in_the_app_and_omits_global_repeated
     assert "background input" in local_status.watch_unavailable({SWITCH: "1"}, "win32", True, None)
 
 
+@pytest.mark.parametrize("directed", ["0", "1"])
+def test_windows_act_groups_predictable_input_without_changing_input_policy(monkeypatch, directed):
+    windows = SimpleNamespace(platform="win32")
+    monkeypatch.setattr(preamble, "sys", windows)
+    monkeypatch.setattr(driver_options, "sys", windows)
+    monkeypatch.setenv(SWITCH, directed)
+    prompt = preamble.mode_preamble("act")
+    assert "one run_plan" in prompt and "type and key" in prompt
+    assert "element and label" in prompt and "tree_text" in prompt
+    assert "AXPress" not in prompt
+    assert ("allow_foreground=False" in prompt) == (directed == "1")
+    assert ("computer.click" in prompt) == (directed == "0")
+    for mode in ("dry", "guide"):
+        assert "run_plan" not in preamble.mode_preamble(mode)
+
+
 def test_background_keeps_private_mode_and_dry_run_limits(background):
     click = 'computer.app("Mail").element(5).click()'
     assert Gate("act", OneApp("Mail")).check("Click", click) is Decision.ALLOW

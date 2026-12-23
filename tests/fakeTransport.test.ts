@@ -1,3 +1,4 @@
+import { fakeHistory } from "../src/transport/fakeHistory";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { isPreviewDataUrl, isScreenText, isTarget, type AgentEvent } from "../src/core/protocol";
 import { FakeTransport } from "../src/transport/fakeTransport";
@@ -135,5 +136,14 @@ describe("FakeTransport", () => {
     transport.send({ type: "start", task: "t1", text: "Export", mode: "act", ui: ["confirm_picture"] });
     vi.runAllTimers();
     expect(seen).toEqual([]);
+  });
+});
+
+describe("the preview's history", () => {
+  it("ends at the times a person would expect, newest first", () => {
+    const now = new Date(2026, 9, 14, 12, 0).getTime();
+    expect(fakeHistory(now).map((task) => new Date(task.atMs).toString().slice(4, 21))).toEqual([
+      "Oct 14 2026 11:55", "Oct 13 2026 12:00", "Oct 13 2026 11:00", "Oct 05 2026 12:00",
+    ]);
   });
 });

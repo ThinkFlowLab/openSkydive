@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mock Travel</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.5 -apple-system, "Helvetica Neue", Arial, sans-serif; color: #202124; background: #f6f8fc; }
+  header { padding: 16px 32px; background: #fff; border-bottom: 1px solid #dadce0; font-size: 20px; }
+  nav { display: flex; gap: 12px; padding: 24px 32px 0; }
+  button { font: inherit; padding: 10px 20px; border: 1px solid #dadce0; border-radius: 20px; background: #fff; cursor: pointer; }
+  button[aria-pressed="true"], nav button[aria-current="page"] { background: #d3e3fd; }
+  main { margin: 24px 32px; padding: 24px; background: #fff; border-radius: 12px; min-height: 480px; }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; margin: 8px 0 24px; }
+  table { border-collapse: collapse; width: 100%; } td, th { text-align: left; padding: 8px; border-bottom: 1px solid #eee; }
+</style>
+</head>
+<body>
+<header>Mock Travel</header>
+<nav aria-label="Pages">
+  <button type="button" data-view="home">Home</button>
+  <button type="button" data-view="trains">Train times</button>
+  <button type="button" data-view="hotels">Hotels</button>
+</nav>
+<main id="main"></main>
+<script>
+const CITIES = ["Berlin", "Hamburg", "Munich"], DAYS = /*DAYS*/[];
+const TIMES = ["07:12", "09:42", "13:05", "18:31"];
+let shown = "";
+const post = (op) => fetch("/act", { method: "POST", body: JSON.stringify(op) }).then(poll);
+const button = (text, op, on) => {
+  const b = document.createElement("button");
+  b.type = "button"; b.textContent = text; b.onclick = () => post(op);
+  if (on !== undefined) b.setAttribute("aria-pressed", String(on));
+  return b;
+};
+const row = (label, buttons) => {
+  const h = document.createElement("h2"), d = document.createElement("div");
+  h.textContent = label; h.style.fontSize = "16px"; d.className = "row"; d.append(...buttons);
+  return [h, d];
+};
+function render(s) {
+  const main = document.getElementById("main");
+  document.querySelectorAll("nav button").forEach((b) =>
+    b.dataset.view === s.view ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
+  if (s.view === "home") { main.textContent = "Welcome. Pick a page above."; return; }
+  if (s.view === "hotels") { main.textContent = "No hotels today."; return; }
+  main.replaceChildren(
+    ...row("Destination", CITIES.map((c) => button(c, { op: "city", value: c }, s.city === c))),
+    ...row("Day", DAYS.map((d) => button(d, { op: "day", value: d }, s.day === d))));
+  const p = document.createElement("p");
+  p.setAttribute("role", "status");
+  p.textContent = s.city && s.day ? `Trains to ${s.city}, ${s.day}: ${TIMES.join(", ")}` : "Pick a destination and a day.";
+  main.append(p);
+}
+async function poll() {
+  const text = await (await fetch("/state")).text();
+  if (text !== shown) { shown = text; render(JSON.parse(text)); }
+}
+document.querySelectorAll("nav button").forEach((b) => (b.onclick = () => post({ op: "view", value: b.dataset.view })));
+poll(); setInterval(poll, 100);
+</script>
+</body>
+</html>

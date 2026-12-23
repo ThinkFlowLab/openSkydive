@@ -11,31 +11,37 @@ from uuid import uuid4
 
 from .agent_port import AgentPort
 from .arbiter import (VOICE, VOICE_HOLDS, VOICE_SOFT, Arbiter, new_instruction, pause_button, resume_button, stop, user_input, voice_pause,
-                      voice_resume, voice_soft_hold)
+                      voice_resume, voice_resume_after_hands, voice_soft_hold)
 from .app_notes import with_app_notes
 from .authorizer import YOU_MOVED, Authorizer
 from .confirmation import Confirmations
+from .early_speech import STARTED
+from .opening import FEWEST_CALLS, look_code
 from .driver import NO_TASK, Driver, Driving
 from .foreground import Foreground, Shower
 from .gate import Gate
+from .languages import language as picked_language
 from .preamble import with_preamble
 from .hands import READY_TIMEOUT as HANDS_TIMEOUT
 from .keys import READY_TIMEOUT
 from .protocol import Command, Event, StepAnswer
 from . import live_openai, voice_screen
-from .live_voice import PRIVATE_REFUSAL, LiveVoice, VoiceHands
+from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, WITHDRAWN, LiveVoice, VoiceHands
 from .scope import OneApp, Scope
 from .hands_off import HandsOff
 from .task_outcome import TaskOutcome
 from .textedit_save import TextEditSave
 from .run import CALL_ENDED, Run, sends_input
 
-BRAIN_PRIVATE = "Private mode is on, so the Qwen brain stopped. Run the task again: your own model runs it."
+FRONT_WITHIN_S = 0.3  # the most that a task waits for the name of the app in front
+BRAIN_PRIVATE = "Private mode is on, so the realtime model stopped. Run the task again: your own model runs it."
 
 log = logging.getLogger(__name__)
 
 WATCH_EVERY = 0.25  # how often to look for your mouse and keyboard while the agent works
 
+# The Linux driver may bring an app forward and use the real mouse and keyboard for its input, and its receipt does not say so.
+APP_INPUT_TAKES_OVER = sys.platform.startswith("linux")
 DEFAULT_MODE = "act"
 RECAP = 'Earlier in this task you were asked: "{request}". It ended with: "{summary}". Carry on from there.'
 PAUSED_BY_USER = "Paused"
@@ -44,9 +50,9 @@ NO_LIVE_VOICE = "Cloud voice needs a configured provider outside Demo mode."
 RUNNING_REFUSAL = "Cloud voice is turned on before a task, not while one runs"
 # The voices under the one voice rule (``live_voice``): they start, steer, hold and answer. GPT-Live-1.2 ("gpt-live")
 # is the conversation preview and is none of them.
-EARS = ("qwen", "gemini", "openai", "asr-chat")
+EARS = ("qwen", "gemini", "openai", "openrouter", "asr-chat")
 # The pause your hands made while voice held the task (you spoke, or said 停): yours, so voice cannot let it go.
-YOU_MOVED_WHILE_VOICE = "Paused: you used the mouse or keyboard while voice held the task. Press Resume"
+YOU_MOVED_WHILE_VOICE = "Paused: you used the mouse or keyboard while voice held the task. Say 继续 or press Resume"
 VOICE_STEER_WAIT_S = 3.0  # how long a spoken change waits for the app to send it on
 VOICE_ANSWER_WAIT_S = 2.0  # how long a spoken answer waits for the overlay to answer the question with it
 
@@ -69,10 +75,20 @@ def _shows_pictures(command: Command) -> bool:
     return isinstance(ui, list) and UI_PICTURES in ui
 
 
+def _language_name(command: Command) -> str | None:
+    """The language the person picked as "My language" in Settings, as the preamble names it; None for Automatic."""
+    picked = picked_language(command.fields.get("language"))
+    return picked.name if picked is not None else None
+
+
 def _with_notes(command: Command, text: str, scope: Scope) -> str:
     """The request with the notes of the apps it is for, from those the app sent with it."""
     notes = command.fields.get("notes", {})
     return with_app_notes(scope.notes_for(notes, text, command.fields.get("front_app", "")), text)
+
+
+# How a voice request ends that is over as its task begins (``LiveVoice.held_at_start``).
+ENDS_AT_START: dict[str | None, Callable[[Run], None]] = {"stop": Run.stopped, WITHDRAWN: Run.withdrawn}
 
 
 def _shown_when_refused(mode: str, run: Run) -> Callable[[str, str], None]:
@@ -117,15 +133,17 @@ class Session:
         *,
         scope: Scope,
         foreground: Foreground | None = None,
+        front_title: Callable[[], str | None] | None = None,
         show: Shower | None = None,
         hands_timeout: float = HANDS_TIMEOUT,
         on_app_gone: Callable[[], None] = lambda: None,
         live_voice: Callable[[VoiceHands, Callable[[Event], None]], LiveVoice] | None = None,
         task_model: tuple[str, bool] | None = None,
+        bar: bool = False,
     ):
         self._agent = agent
         self._task_model = task_model
-        self._brain_stopped = False  # Private mode came on while this bridge's agent is the Qwen brain
+        self._brain_stopped = False  # Private mode came on while this bridge's agent is a realtime brain
         self._scope = scope
         self._app_is_gone = False
         self._on_app_gone = on_app_gone
@@ -134,12 +152,14 @@ class Session:
         self._confirm = confirm
         self._confirm_all = confirm_all
         self._keys_timeout = keys_timeout
+        self._bar = bar  # whether the app's bar is over the screen, where a click could land on it
         self._hands_timeout = hands_timeout
         self._hands_off = hands_off
         self._watch_every = watch_every
         self._screen = screen
         self._driving = driving
         self._foreground = foreground
+        self._front_title = front_title  # the front window's title, where ``foreground`` cannot name its app (Windows)
         self._show = show  # brings the app a task acts on forward in Act mode; None in the demo
         self._driver: Driver | None = None
         self._mode = DEFAULT_MODE
@@ -165,6 +185,7 @@ class Session:
             "answer": self._answer,
             "set_mode": self._set_mode,
             "keys_ready": self._keys_ready,
+            "pointer_ready": self._pointer_ready,
             "hands_ready": self._hands_ready,
             "drive": self._drive_task,
             "step": self._step,
@@ -173,6 +194,7 @@ class Session:
             "voice_pcm": self._voice_pcm,
             "voice_device_failed": self._device_failed,
             "voice_queue_cancel": self._voice_queue_cancel,
+            "voice_sound": self._voice_sound,
             "private_mode": self._private_mode,
         }
         # The overlay's switches for pictures to cloud voice (set_live_voice), off until it turns voice on with them.
@@ -209,6 +231,10 @@ class Session:
                 self._app_is_gone = True
                 log.warning("The app no longer reads the bridge (%s): stopping the task", type(error).__name__)
                 self._app_gone()
+                return
+            if event.type == "confirm" and self.live is not None:
+                read_out = SAY_QUESTION + ("" if self._voice_answers else ON_SCREEN)
+                self.live.say(read_out, self._asked[2], self._asked_for)
 
         return send
 
@@ -229,7 +255,10 @@ class Session:
         except OSError as error:
             log.info("Stopped the task; the app could not be told (%s)", type(error).__name__)
         if self.live is not None:
-            await self.live.turn_off(why="bridge_closing")
+            try:
+                await self.live.turn_off(why="bridge_closing")
+            except OSError as error:
+                log.info("Turned cloud voice off; the app could not be told (%s)", type(error).__name__)
         if self._driver is not None:
             await self._driver.close()
 
@@ -247,19 +276,70 @@ class Session:
     async def _start(self, command: Command) -> None:
         self._take_mode(command)
         self._conversations[command.task] = uuid4().hex
+        await self._ask(command, command.text)
+
+    async def _ask(self, command: Command, text: str) -> None:
+        """Runs a request; ``text``: its words, with what came before them when the agent has no memory of it."""
         self._asked_for = command.text  # as typed or said: once done, a sentence said while it ran may follow it
-        request = with_preamble(self._mode, _with_notes(command, command.text, self._scope), command.text)
+        expect_more = getattr(self._agent, "expect_more", None)
+        early = command.fields.get("early") is True and expect_more is not None
+        if early:
+            await self._halt()  # before the agent is told: ending a run clears what it was listening to
+            text = FEWEST_CALLS + STARTED + text
+        if expect_more is not None:
+            expect_more(command.text if early else None)
+        if early:
+            await self._look_first()
+        request = with_preamble(self._mode, _with_notes(command, text, self._scope), command.text,
+                                language=_language_name(command))
         await self._begin(command.task, self._scope.instructions(request), self._agent, pictures=_shows_pictures(command),
                           save=TextEditSave.requested(self._mode, command.text))
+
+    async def _look_first(self) -> None:
+        """Names the app in front to an agent that looks before it asks a model, when the task may see that app."""
+        look_first = getattr(self._agent, "look_first", None)
+        if look_first is None:
+            return
+        if self._foreground is None and self._front_title is not None:
+            try:
+                title = await asyncio.wait_for(asyncio.to_thread(self._front_title), FRONT_WITHIN_S)
+            except TimeoutError:
+                title = None
+            look_first(None, title)
+            return
+        try:
+            app = await asyncio.wait_for(asyncio.to_thread(self._front_app), FRONT_WITHIN_S)
+        except TimeoutError:
+            app = None  # the task goes on without: a stop or a pause waits behind this
+        look_first(app if app is not None and self._scope.refusal(look_code(app)) is None else None)
+
+    def _front_app(self) -> str | None:
+        front = None if self._foreground is None else self._foreground.front()
+        return None if front is None else self._foreground.name(front)
+
+    def _ends_sentence(self, command: Command) -> bool:
+        """Whether this is the whole of the sentence that began the task, from voice; the agent's sentence is then marked
+        so. What the user types meanwhile is a change like any other."""
+        speech = getattr(self._agent, "speech", lambda: None)()
+        said = any(task == command.task and text == command.text.strip() for task, text, _ in self._voice_steers)
+        if speech is None or not said:
+            return False
+        speech.ended = command.text
+        return True
 
     def _steer(self, command: Command) -> bool:
         """A new instruction for the running task (a ``follow_up`` for it), typed or said: whether the agent took it.
         A question open now is withdrawn, answered no; the app hears ``steer`` taken or not_taken."""
         instruction = self._scope.instructions(_with_notes(command, command.text, self._scope))
+        whole = self._ends_sentence(command)
         if self._arbiter.signal(new_instruction(instruction)):
-            self._confirmations.withdraw()
+            goes_on = getattr(self._agent, "goes_on", None)
+            if goes_on is None or self._confirmations.waiting or not goes_on():
+                self._confirmations.withdraw()
             self._authorize.outcome = self._outcome(command.text)
             self._authorize.save = TextEditSave.requested(self._mode, command.text)
+            if whole:
+                self._run.asked_for = self._asked_for = command.text
             self._run.say("steer", state="taken")
             return True
         self._run.say("steer", state="not_taken")
@@ -285,10 +365,7 @@ class Session:
             # has no memory of it, so the app says what came before.
             self._conversations[command.task] = uuid4().hex
             text = _with_recap(command, text)
-        self._asked_for = command.text
-        request = with_preamble(self._mode, _with_notes(command, text, self._scope), command.text)
-        await self._begin(command.task, self._scope.instructions(request), self._agent, pictures=_shows_pictures(command),
-                          save=TextEditSave.requested(self._mode, command.text))
+        await self._ask(command, text)
 
     def _voice_steer_sent(self, command: Command, taken: bool) -> None:
         """The app sent a change on: if it is the one voice handed it, voice hears whether the agent took it."""
@@ -341,7 +418,11 @@ class Session:
             self._authorize.paused(by_your_input=False)
 
     async def _resume(self, command: Command) -> None:
-        if self._arbiter.signal(resume_button(), running=self._running()) and self._authorize is not None:
+        if not self._arbiter.signal(resume_button(), running=self._running()):
+            return
+        if self.live is not None:
+            self.live.resumed_by_button()
+        if self._authorize is not None:
             self._authorize.resumed()
 
     async def _answer(self, command: Command) -> None:
@@ -365,13 +446,17 @@ class Session:
         if self.live is not None:
             self.live.cancel_queue()
 
+    async def _voice_sound(self, command: Command) -> None:
+        if self.live is not None:
+            self.live.set_sound(command.on)
+
     async def _device_failed(self, command: Command) -> None:
         if self.live is not None and self.live.on:
             await self.live.turn_off(device_failure(command.fields.get("reason"), command.fields.get("denied")))
 
     async def _private_mode(self, command: Command) -> None:
         """The app's core says Private mode was chosen or left while this bridge runs: cloud voice goes off at once,
-        and so does the Qwen brain. Its run ends now with why, and this bridge asks it nothing more (the core starts
+        and so does a realtime brain. Its run ends now with why, and this bridge asks it nothing more (the core starts
         another bridge, without the brain, for the next task)."""
         self._private = command.on
         if command.on and self.live is not None and self.live.on:
@@ -402,7 +487,7 @@ class Session:
         return self.live.select_provider(provider) or self.live.missing_local()
 
     async def _set_live_voice(self, command: Command) -> None:
-        """Cloud voice on or off. Only the overlay's own switch sends this: no remote action, MCP tool or
+        """Cloud voice on or off. Only the overlay sends this, for its switch or as the person opens the bar: no remote action, MCP tool or
         voice intent can make the line, and Private mode refuses it."""
         if not command.on:
             self._voice_screen = self._voice_screen_idle = self._voice_answers = False
@@ -424,6 +509,9 @@ class Session:
         # Only the voices under the same rule (EARS) are told of the question and given the answer tool.
         self._voice_answers = self.live.provider in EARS and command.fields.get("voice_answers") is True
         self.live.answers = self._voice_answers
+        self.live.set_sound(command.fields.get("voice_sound") is not False)
+        # "My language" in Settings: each ear's speech recognition is told it, where its API takes a hint.
+        self.live.language = picked_language(command.fields.get("language"))
         self.live.turn_on()
 
     def _voice_hands(self) -> VoiceHands:
@@ -436,7 +524,14 @@ class Session:
             return changed
 
         def resume() -> bool:
-            changed = self._arbiter.signal(voice_resume(), running=self._running())
+            if self._arbiter.holder == "user_input":
+                # Your hands' pause, gone on by your spoken words (the user's decision, 2026-12-21): as strong as
+                # Resume, with the touch that paused it forgiven and no grace after it (``resumed_by_voice``).
+                changed = self._arbiter.signal(voice_resume_after_hands(), running=self._running())
+                if changed and self._hands_off is not None:
+                    self._hands_off.resumed_by_voice()
+            else:
+                changed = self._arbiter.signal(voice_resume(), running=self._running())
             if changed and self._authorize is not None:
                 self._authorize.resumed()
             return changed
@@ -511,7 +606,7 @@ class Session:
             return f"{n} step{'s' if n != 1 else ''} so far; the last one: {title}"
 
         return VoiceHands(
-            running=self._running, status=status, pause=pause, resume=resume, stop=self._halt, steer=steer,
+            running=self._running, status=status, pause=pause, resume=resume, stop=self._halt, withdraw=self._withdraw, steer=steer,
             last_request=lambda: self._last_request,
             soft_hold=soft_hold,
             release_soft_hold=release_soft_hold,
@@ -520,6 +615,9 @@ class Session:
             # user speaks is no pause: they may ask about it).
             may_show=self._may_show_task,
             paused=lambda: self._running() and self._arbiter.holder == VOICE,
+            paused_by_other=lambda: (self._running() and self._arbiter.paused
+                                     and self._arbiter.holder not in (*VOICE_HOLDS, "user_input")),
+            paused_by_hands=lambda: self._running() and self._arbiter.paused and self._arbiter.holder == "user_input",
             # With no task: only with its own switch, and never in Private mode or while one app is shared.
             may_show_idle=self._may_show_idle,
             screen_enabled=self._screen_enabled,
@@ -529,6 +627,7 @@ class Session:
             answer=answer,
             asking=lambda: self._running() and self._confirmations.waiting,
             soft_held=lambda: self._running() and self._arbiter.holder == VOICE_SOFT,
+            hear=getattr(self._agent, "hear", None),
         )
 
     def _open_question(self) -> tuple[str, str] | None:
@@ -590,6 +689,10 @@ class Session:
         if self._running() and self._run.task == command.task:
             self._run.keys.ready()
 
+    async def _pointer_ready(self, command: Command) -> None:
+        if self._running() and self._run.task == command.task:
+            self._run.bar.ready()
+
     async def _hands_ready(self, command: Command) -> None:
         if self._running() and self._run.task == command.task:
             self._run.hands.ready(command.agreement, command.ok)
@@ -609,7 +712,7 @@ class Session:
             await asyncio.sleep(self._watch_every)
             self._hands_off.observe()  # busy or not: input that follows on from a start is traced through
             # Input while voice holds the task (the user speaking, or a spoken pause) turns that hold into your hands'
-            # pause, so nothing voice does can let the task go on under them.
+            # pause. Only a sentence begun after it (a spoken "继续" quoting the whole sentence) lets it go.
             free = (self._arbiter.free or self._arbiter.holder in VOICE_HOLDS) and not self._confirmations.waiting and not run.ended
             if free and self._hands_pause() and self._hands_off.user_active():
                 why = YOU_MOVED_WHILE_VOICE if self._arbiter.holder in VOICE_HOLDS else YOU_MOVED
@@ -641,7 +744,8 @@ class Session:
         self._driver = agent if isinstance(agent, Driver) else None
         run = Run(task, self._emit, self._keys_timeout, screen=self._screen, hands_timeout=self._hands_timeout)
         self._task_hands_off = self._hands_off
-        self._arbiter.begin(run.say, on_resume=self._resumed, steer=getattr(agent, "steer", None))
+        self._arbiter.begin(run.say, on_resume=self._resumed, steer=getattr(agent, "steer", None),
+                            on_change=getattr(agent, "hold_changed", lambda event, by: None))
         authorize = Authorizer(
             run,
             Gate(self._mode, self._scope, self._confirm, self._confirm_all),
@@ -652,19 +756,24 @@ class Session:
             hands_off=self._task_hands_off,
             # Background mode: your mouse and keyboard pause only a step that takes them over (asked first).
             hands_only_taking_over=self._background,
+            app_input_takes_over=APP_INPUT_TAKES_OVER,
             foreground=self._foreground,
             pictures=pictures,
             # Guiding or a dry run acts on no app; Background mode acts on it where it is.
             show=self._show if self._mode == "act" and not self._background else None,
+            acts_on_apps=self._mode == "act",
+            bar=self._bar,
         )
         if self._task_hands_off is not None:
             self._task_hands_off.started()
         self._run = run
+        run.asked_for = asked_for
+        self._asked_for = asked_for  # the user's own words: what is said about this task is in their language
         self._authorize = authorize
+        authorize.asked_for = asked_for  # the words alone: the request below may gain a preamble and hints
         said_before = self.live.held_at_start(asked_for) if self.live is not None else None  # as said, no preamble
-        if said_before == "stop":  # the user cancelled this voice request before it began: it ends as it begins
-            await self._halt()
-            self.live.forget()
+        if said_before in ENDS_AT_START:  # cancelled by the user, or given up by voice, before it began
+            await self._end_at_start(ENDS_AT_START[said_before])
             return
         if self._mode == "act" and asked_for:
             authorize.outcome = self._outcome(asked_for)
@@ -681,8 +790,7 @@ class Session:
             return  # saying so found the app gone: no worker, no model call
         if said_before == "pause":  # the user said 停 to it before it began: it begins held ("继续" lets it go); after
             self._voice_hands().pause()  # "thinking", so the panel shows the pause (review), before the first step
-        self._worker = asyncio.create_task(self._drive(agent, run, request, self._conversations[task], authorize,
-                                                        asked_for))
+        self._worker = asyncio.create_task(self._drive(agent, run, request, self._conversations[task], authorize))
 
     def _resumed(self) -> None:
         if self._hands_off is not None:
@@ -693,11 +801,22 @@ class Session:
 
         The agent is cancelled even when saying "stopped" fails: once the app is gone every event fails, and a run
         left going would carry on to its next model call and its next input with nobody watching."""
+        await self._end_run(Run.stopped)
+
+    async def _withdraw(self) -> None:
+        """``_halt`` for a task that voice began by itself, on words that asked for none."""
+        await self._end_run(Run.withdrawn)
+
+    async def _end_at_start(self, say_ended: Callable[[Run], None]) -> None:
+        await self._end_run(say_ended)
+        self.live.forget()
+
+    async def _end_run(self, say_ended: Callable[[Run], None]) -> None:
         worker, self._worker = self._worker, None
         try:
             if self._run is not None:
                 self._arbiter.signal(stop())
-                self._run.stopped()
+                say_ended(self._run)
         finally:
             if worker is not None:
                 worker.cancel()
@@ -706,7 +825,7 @@ class Session:
                     self.live.task_ended(False)
 
     async def _drive(
-        self, agent: AgentPort, run: Run, query: str, conversation_id: str, authorize: Authorizer, asked_for: str = ""
+        self, agent: AgentPort, run: Run, query: str, conversation_id: str, authorize: Authorizer
     ) -> None:
         worker = asyncio.current_task()
 
@@ -721,6 +840,7 @@ class Session:
 
         watcher = asyncio.create_task(self._watch(run)) if self._task_hands_off and self._mode == "act" else None
         stopped = finished = False
+        result = ""  # of a task that ended by itself, for the voice to say
         try:
             summary = await agent.run(query, conversation_id, heard, authorize)
         except asyncio.CancelledError:
@@ -739,8 +859,8 @@ class Session:
                 return
             run.done(summary)
             if not stopped and not ended_before and run.ended and self._run is run:
-                self._last_request = asked_for  # ended by itself, with its answer
-                finished = True
+                self._last_request = run.asked_for  # ended by itself, with its answer
+                finished, result = True, summary
         finally:
             authorize.ended(stopped)
             if watcher is not None:
@@ -748,3 +868,4 @@ class Session:
             if self.live is not None:
                 self.live.forget()  # what was said about this task is not told to a connection for the next
                 self.live.task_ended(finished)  # a request said while it ran starts now, or goes
+                self.live.say(SAY_RESULT, result, run.asked_for)

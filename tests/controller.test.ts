@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { parseEvent, type AgentCommand, type AgentEvent } from "../src/core/protocol";
-import type { OverlayState, Sharing } from "../src/core/overlayState";
+import { parseEvent, type AgentCommand, type AgentEvent, type VoiceProvider } from "../src/core/protocol";
+import { takesDictation, type OverlayState, type Preferences, type Sharing } from "../src/core/overlayState";
+import type { Intent } from "../src/core/intent";
+import { routeRemote } from "../src/core/remoteRouter";
 import type { AgentTransport, EventListener } from "../src/transport/transport";
-import { Controller, NOTICE_MS, VOICE_ALERT_MS } from "../src/ui/controller";
+import { Controller, NOTICE_MS, VOICE_ALERT_MS, VOICE_CONNECT_MS } from "../src/ui/controller";
 
 class RecordingTransport implements AgentTransport {
   sent: AgentCommand[] = [];
@@ -55,8 +57,8 @@ const REFUSED_LINE =
 describe("Controller", () => {
   it("opens a Settings pane without changing the overlay", () => {
     const before = shown.length;
-    controller.handle({ type: "openPane", pane: "history" });
-    expect(opened).toEqual(["history"]);
+    controller.handle({ type: "openPane", pane: "models" });
+    expect(opened).toEqual(["models"]);
     expect(shown).toHaveLength(before);
   });
 
@@ -179,6 +181,30 @@ describe("Controller", () => {
       expect(JSON.stringify(next)).not.toContain("ledger");
     });
 
+    it.each(["run_task", "drive"] as const)("keeps another agent's stopped %s out of the person's next task", (type) => {
+      for (const intent of routeRemote({ type, text: "Export the ledger", mode: "act", request: "q1" }, remote.current)) remote.handle(intent);
+      for (const intent of routeRemote({ type: "stop" }, remote.current)) remote.handle(intent);
+      expect(last()).toMatchObject({ phase: "stopped", turns: [] });
+      remote.handle({ type: "open" });
+      remote.handle({ type: "submit", text: "Open my calendar" });
+      expect(transport.sent.at(-1)).toMatchObject({ type: "start", text: "Open my calendar" });
+      expect(JSON.stringify(transport.sent.at(-1))).not.toContain("ledger");
+    });
+
+    it("stays another agent's when the person retries it", () => {
+      for (const intent of routeRemote({ type: "run_task", text: "Export the ledger", mode: "act", request: "q1" }, remote.current)) remote.handle(intent);
+      transport.deliver({ type: "failed", task: last().task as string, reason: "No Export button", detail: "" });
+      for (const intent of [{ type: "retry" }, { type: "stop" }, { type: "open" }, { type: "submit", text: "Open my calendar" }] as Intent[]) remote.handle(intent);
+      expect(transport.sent.at(-1)).toMatchObject({ type: "start", text: "Open my calendar" });
+    });
+
+    it("stays out of the task after next too, once the person followed it up", () => {
+      for (const intent of routeRemote({ type: "run_task", text: "Export the ledger", mode: "act", request: "q1" }, remote.current)) remote.handle(intent);
+      transport.deliver({ type: "done", task: last().task as string, summary: "ok", steps: 1 });
+      for (const intent of [{ type: "open" }, { type: "submit", text: "Mail it" }, { type: "stop" }, { type: "open" }] as Intent[]) remote.handle(intent);
+      expect(last()).toMatchObject({ phase: "prompt", turns: [] });
+    });
+
     it("is never named by the person's own start", () => {
       remote.handle({ type: "open" });
       remote.handle({ type: "submit", text: "Reply to Mara" });
@@ -298,12 +324,35 @@ describe("Controller", () => {
     expect(transport.sent.at(-2)).toEqual({ type: "set_mode", mode: "act" });
   });
 
-  it("sends no mode for a follow-up in the same mode", () => {
+  it("says the mode before every follow-up: a bridge restarted since would run it in Act", () => {
     start();
     transport.deliver({ type: "done", task: "t1", summary: "ok", steps: 1 });
     controller.handle({ type: "open" });
     controller.handle({ type: "submit", text: "Now email it" });
-    expect(transport.sent.map((c) => c.type)).toEqual(["start", "follow_up"]);
+    expect(transport.sent.map((c) => c.type)).toEqual(["start", "set_mode", "follow_up"]);
+  });
+
+  it("keeps Dry run for what follows a stopped dry run", () => {
+    controller.handle({ type: "setMode", mode: "dry" });
+    start();
+    controller.handle({ type: "stop" });
+    controller.handle({ type: "open" });
+    controller.handle({ type: "submit", text: "Try the File menu" });
+    expect(transport.sent.slice(-2)).toMatchObject([{ type: "set_mode", mode: "dry" }, { type: "follow_up", task: "t2" }]);
+  });
+
+  it("tells the agent what a stopped task was about when it is followed up", () => {
+    start();
+    controller.handle({ type: "stop" });
+    controller.handle({ type: "open" });
+    controller.handle({ type: "submit", text: "Try the File menu" });
+    expect(transport.sent.at(-1)).toMatchObject({
+      type: "follow_up", task: "t2", text: "Try the File menu", previous_request: "Export this report", previous_summary: "Stopped",
+    });
+    controller.handle({ type: "stop" });
+    controller.handle({ type: "open" });
+    controller.handle({ type: "submit", text: "Leave it open" });
+    expect(transport.sent.at(-1)).toMatchObject({ type: "follow_up", task: "t3", previous_request: "Try the File menu" });
   });
 
   it("stops the task, says so for a few seconds, then goes idle", () => {
@@ -358,6 +407,7 @@ describe("Controller", () => {
     controller.handle({ type: "submit", text: "Now email it" });
     expect(transport.sent.map((c) => [c.type, "ui" in c ? c.ui : undefined])).toEqual([
       ["start", ["confirm_picture"]],
+      ["set_mode", undefined],
       ["follow_up", ["confirm_picture"]],
     ]);
   });
@@ -545,6 +595,20 @@ describe("cloud voice", () => {
     });
   });
 
+  it("marks a task early only when the voice request is a sentence still being said", () => {
+    controller.handle({ type: "open" });
+    transport.deliver({ type: "live_voice", voice_provider: "gemini", on: true, connected: true, spent_usd: 0, reason: "" });
+    transport.deliver({ type: "voice_request", text: "Open Calculator and", heard: "Open Calculator and", submit: true, early: true });
+    expect(transport.sent.at(-1)).toMatchObject({ type: "start", text: "Open Calculator and", early: true });
+    const task = (transport.sent.at(-1) as { task: string }).task;
+    transport.deliver({ type: "done", task, summary: "Opened.", steps: 1 });
+    transport.deliver({ type: "voice_request", text: "Open Mail", heard: "Open Mail", submit: true });
+    expect(transport.sent.at(-1)).not.toHaveProperty("early");
+    transport.deliver({ type: "done", task, summary: "Opened.", steps: 1 });
+    transport.deliver({ type: "voice_request", text: "Archive the old", heard: "Archive the old", submit: true, early: true });
+    expect(transport.sent.at(-1)).toMatchObject({ type: "follow_up", text: "Archive the old", early: true });
+  });
+
   it("lets GPT-Live talk while only the person's typed words can start or change a desktop task", () => {
     controller.handle({ type: "open" });
     transport.deliver({ type: "live_voice", voice_provider: "gpt-live", on: true, connected: true, spent_usd: 0.05, reason: "" });
@@ -683,6 +747,30 @@ describe("cloud voice", () => {
     controller.handle({ type: "stop" });
     expect(last().phase).toBe("stopped");
     expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false, why: "overlay_closed" });
+  });
+
+  it("keeps listening in the open panel when a task its own early start began is withdrawn", () => {
+    controller.handle({ type: "open" });
+    on();
+    transport.deliver({ type: "voice_listening" });
+    transport.deliver({ type: "voice_request", text: "All right what", heard: "All right what", submit: true, early: true });
+    const { task } = last();
+    transport.deliver({ type: "stopped", task: task!, withdrawn: true });
+    expect(last()).toMatchObject({ phase: "prompt", view: "panel", focused: false, task: null });
+    expect(last().liveVoice).toMatchObject({ on: true, listening: true });
+    expect(transport.sent.some((c) => c.type === "set_live_voice")).toBe(false);
+    transport.deliver({ type: "voice_request", text: "Open Calculator", heard: "Open Calculator", submit: true });
+    expect(transport.sent.at(-1)).toMatchObject({ type: "start", text: "Open Calculator" });
+    controller.handle({ type: "stop" }); // the person's own stop still turns it off
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false, why: "overlay_closed" });
+  });
+
+  it("ignores a withdrawal that comes after the person stopped the task", () => {
+    on();
+    start();
+    controller.handle({ type: "stop" });
+    transport.deliver({ type: "stopped", task: "t1", withdrawn: true });
+    expect(last().phase).toBe("stopped");
   });
 
   it("asks it off again when the bridge says it is on after the overlay closed", () => {
@@ -887,6 +975,44 @@ describe("cloud voice", () => {
   });
 });
 
+describe("the speaker button", () => {
+  it("starts with the sound on, which the start of Cloud voice need not say", () => {
+    expect(controller.current.voiceSound).toBe(true);
+    controller.handle({ type: "toggleLiveVoice", provider: "gemini" });
+    expect(transport.sent.at(-1)).not.toHaveProperty("voice_sound");
+  });
+
+  const voiceOn = (): void => transport.deliver({ type: "live_voice", on: true, connected: true, spent_usd: 0, reason: "" });
+
+  it("mutes at once, also while a task runs, and turns the sound back on", () => {
+    voiceOn();
+    controller.handle({ type: "toggleVoiceSound" });
+    expect(transport.sent.at(-1)).toEqual({ type: "voice_sound", on: false });
+    controller.handle({ type: "toggleVoiceSound" });
+    expect(transport.sent.at(-1)).toEqual({ type: "voice_sound", on: true });
+  });
+
+  it("goes with the next start of Cloud voice, and sends nothing while voice is off", () => {
+    controller.handle({ type: "toggleVoiceSound" });
+    expect(transport.sent.some((c) => c.type === "voice_sound")).toBe(false);
+    controller.handle({ type: "toggleLiveVoice", provider: "gemini" });
+    expect(transport.sent.at(-1)).toMatchObject({ type: "set_live_voice", on: true, voice_sound: false });
+    controller.handle({ type: "toggleVoiceSound" }); // it is still opening
+    expect(transport.sent.at(-1)).toEqual({ type: "voice_sound", on: true });
+  });
+
+  it("is kept for the next start, and through the end of a task", () => {
+    const saved: boolean[] = [];
+    const own = new Controller({ transport, render: () => {}, clock: () => 0, newTaskId: () => "t", openPane: () => {},
+      preferences: { voiceSound: false }, saveVoiceSound: (on) => saved.push(on) });
+    expect(own.current.voiceSound).toBe(false);
+    own.handle({ type: "dismiss" });
+    expect(own.current.voiceSound).toBe(false);
+    own.handle({ type: "toggleVoiceSound" });
+    expect(saved).toEqual([true]);
+  });
+});
+
 describe("cancelling the queued voice request", () => {
   it("sends voice_queue_cancel", () => {
     controller.handle({ type: "cancelVoiceQueue" });
@@ -921,5 +1047,349 @@ describe("the voice alert", () => {
     expect(last().voiceAlert).toBe(words);
     vi.advanceTimersByTime(1);
     expect(last().voiceAlert).toBe("");
+  });
+});
+
+describe("the drawers and a dry run's next step", () => {
+  const plan = (): void => {
+    controller.handle({ type: "open" });
+    controller.handle({ type: "setMode", mode: "dry" });
+    controller.handle({ type: "submit", text: "Export this report" });
+    transport.deliver({ type: "step", task: "t1", n: 1, title: "Clicking Export", dry: true });
+  };
+
+  it("opens History in the bar, not the Settings window", () => {
+    controller.handle({ type: "open" });
+    controller.handle({ type: "toggleDrawer", drawer: "history" });
+    expect(last().drawer).toBe("history");
+    expect(opened).toEqual([]);
+  });
+
+  it("puts a past request in the box and sends nothing", () => {
+    controller.handle({ type: "open" });
+    controller.handle({ type: "reuse", text: "Sort it" });
+    expect(last().draft).toBe("Sort it");
+    expect(transport.sent).toEqual([]);
+  });
+
+  it("runs a finished dry run for real: the same request, as a new task, in Act", () => {
+    plan();
+    transport.deliver({ type: "done", task: "t1", summary: "Planned", steps: 1 });
+    controller.handle({ type: "runForReal" });
+    expect(transport.sent.at(-1)).toEqual({ type: "start", task: "t2", text: "Export this report", mode: "act", ui: ["confirm_picture"] });
+    expect(last().mode).toBe("act");
+  });
+
+  it("never runs for real what is not a finished dry run", () => {
+    plan();
+    const before = transport.sent.length;
+    controller.handle({ type: "runForReal" });
+    expect(transport.sent).toHaveLength(before);
+    expect(last().mode).toBe("dry");
+  });
+});
+
+describe("the voice that starts with the bar", () => {
+  let answers: (VoiceProvider | null)[];
+  let asked: number;
+  const settle = async (): Promise<void> => void (await vi.advanceTimersByTimeAsync(0));
+  const turnedOn = (): AgentCommand[] => transport.sent.filter((sent) => sent.type === "set_live_voice" && sent.on);
+  const says = (on: boolean, reason = ""): void => transport.deliver({ type: "live_voice", on, connected: on, spent_usd: 0, reason });
+  const opens = async (): Promise<void> => {
+    controller.handle({ type: "open" });
+    await settle();
+  };
+  const build = (preferences: Preferences = {}, voiceOnOpen?: () => Promise<VoiceProvider | null>): void => {
+    controller.dispose();
+    transport = new RecordingTransport();
+    controller = new Controller({
+      transport, render: (state) => shown.push(state), clock: () => now, newTaskId: () => "t1", openPane: () => {}, preferences,
+      voiceOnOpen: voiceOnOpen ?? (async () => {
+        asked++;
+        return answers.length > 1 ? (answers.shift() as VoiceProvider | null) : (answers[0] as VoiceProvider | null);
+      }),
+    });
+  };
+  beforeEach(() => {
+    answers = ["gemini"];
+    asked = 0;
+    build();
+  });
+
+  it("starts when the person opens the bar, without a picture of the screen", async () => {
+    await opens();
+    expect(turnedOn()).toEqual([{ type: "set_live_voice", on: true, voice_provider: "gemini", voice_answers: true }]);
+    expect(last().liveVoice.opening).toBe("gemini");
+  });
+
+  it("leaves the bar on dictation when no voice starts with it, or that is not known", async () => {
+    answers = [null];
+    await opens();
+    expect([turnedOn(), takesDictation(last())]).toEqual([[], true]);
+    const told = vi.spyOn(console, "error").mockImplementation(() => {});
+    build({}, () => Promise.reject(new Error("no answer")));
+    await opens();
+    expect([turnedOn(), takesDictation(last()), told.mock.calls.length]).toEqual([[], true, 1]);
+    told.mockRestore();
+  });
+
+  it("goes back to dictation when the bridge refuses it", async () => {
+    await opens();
+    says(false, "Cloud voice reached its limit");
+    expect([takesDictation(last()), last().liveVoice.note]).toEqual([true, "Cloud voice reached its limit"]);
+  });
+
+  const online = (on: boolean, connected: boolean, reason = ""): void => transport.deliver({ type: "live_voice", on, connected, spent_usd: 0, reason });
+
+  it("gives the microphone back to dictation when it ends by itself", async () => {
+    await opens();
+    online(true, false);
+    online(true, true);
+    expect(takesDictation(last())).toBe(false);
+    online(false, false, "Voice reached its hourly limit");
+    expect([takesDictation(last()), last().liveVoice.note]).toEqual([true, "Voice reached its hourly limit"]);
+  });
+
+  it("gives up when it does not connect, says so, and dictation listens", async () => {
+    await opens();
+    online(true, false);
+    online(true, false, "Could not reach the cloud voice model");
+    vi.advanceTimersByTime(VOICE_CONNECT_MS - 1);
+    expect(last().liveVoice.on).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false, why: "not_connected" });
+    expect([takesDictation(last()), last().liveVoice.note]).toEqual([true, "Cloud voice could not connect, so it is off."]);
+    online(false, false);
+    expect([takesDictation(last()), last().liveVoice.note]).toEqual([true, "Cloud voice could not connect, so it is off."]);
+    controller.handle({ type: "close" });
+    await opens();
+    expect(turnedOn()).toHaveLength(2);
+  });
+
+  it("gives the microphone back when a slow bridge answers only after it gave up", async () => {
+    await opens();
+    vi.advanceTimersByTime(VOICE_CONNECT_MS);
+    online(true, false);
+    online(false, false);
+    expect(takesDictation(last())).toBe(true);
+    vi.advanceTimersByTime(VOICE_CONNECT_MS);
+    expect(takesDictation(last())).toBe(true);
+  });
+
+  it("limits the last of two openings a slow bridge answers together", async () => {
+    await opens();
+    controller.handle({ type: "close" });
+    await opens();
+    online(true, false);
+    online(false, false);
+    online(true, false);
+    vi.advanceTimersByTime(VOICE_CONNECT_MS);
+    online(false, false);
+    expect([last().liveVoice.on, takesDictation(last())]).toEqual([false, true]);
+  });
+
+  it("forgets that it could not connect once the bar is opened again", async () => {
+    answers = ["gemini", null];
+    await opens();
+    vi.advanceTimersByTime(VOICE_CONNECT_MS);
+    expect(last().liveVoice.note).toContain("could not connect");
+    controller.handle({ type: "close" });
+    await opens();
+    expect(last().liveVoice.note).toBe("");
+  });
+
+  it("stays on once it has connected, also when the connection drops later", async () => {
+    await opens();
+    online(true, true);
+    online(true, false, "Could not reach the cloud voice model");
+    vi.advanceTimersByTime(VOICE_CONNECT_MS * 2);
+    expect(last().liveVoice.on).toBe(true);
+  });
+
+  it("does not cut off a voice turned on by its switch, nor turn dictation on after it", async () => {
+    answers = [null];
+    await opens();
+    controller.handle({ type: "toggleLiveVoice", provider: "openai" });
+    online(true, false);
+    vi.advanceTimersByTime(VOICE_CONNECT_MS * 2);
+    expect(last().liveVoice.on).toBe(true);
+    online(false, false, "limit");
+    expect(takesDictation(last())).toBe(false);
+  });
+
+  it("starts after a quick close and reopen, once the last voice is off", async () => {
+    await opens();
+    online(true, true);
+    controller.handle({ type: "close" });
+    await opens();
+    expect(turnedOn()).toHaveLength(1);
+    online(false, false);
+    await settle();
+    expect(turnedOn()).toHaveLength(2);
+    online(true, true);
+    online(false, false, "limit");
+    await settle();
+    expect(turnedOn()).toHaveLength(2);
+  });
+
+  it("does not start again by itself when a voice of a later opening ends", async () => {
+    await opens();
+    online(true, true);
+    controller.handle({ type: "close" });
+    online(false, false);
+    await opens();
+    online(true, true);
+    online(false, false, "limit");
+    await settle();
+    expect(turnedOn()).toHaveLength(2);
+  });
+
+  it("gives up on a bridge that starts and never answers", async () => {
+    await opens();
+    online(false, false);
+    vi.advanceTimersByTime(VOICE_CONNECT_MS);
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false, why: "not_connected" });
+  });
+
+  it("limits a second opening after the first one's late answer", async () => {
+    await opens();
+    controller.handle({ type: "close" });
+    await opens();
+    online(true, true);
+    online(false, false);
+    online(true, false);
+    vi.advanceTimersByTime(VOICE_CONNECT_MS);
+    expect(takesDictation(last())).toBe(true);
+  });
+
+  it("refuses a voice that comes on after the person cancelled it", async () => {
+    await opens();
+    controller.handle({ type: "toggleLiveVoice" });
+    const before = transport.sent.length;
+    online(true, false);
+    expect(transport.sent.slice(before)).toEqual([{ type: "set_live_voice", on: false, why: "overlay_closed" }]);
+  });
+
+  it("asks for no voice while one is on or a task runs", async () => {
+    await opens();
+    online(true, true);
+    await opens();
+    controller.handle({ type: "submit", text: "Export it" });
+    await opens();
+    expect(asked).toBe(1);
+  });
+
+  it("leaves the microphone off after a past request was put back in the box", async () => {
+    await opens();
+    online(true, true);
+    controller.handle({ type: "reuse", text: "Export it" });
+    online(false, false, "limit");
+    controller.handle({ type: "typed", text: "" });
+    expect([last().micOn, takesDictation(last())]).toEqual([false, false]);
+  });
+
+  it("starts again at the next opening after the bar closed", async () => {
+    await opens();
+    says(true);
+    controller.handle({ type: "close" });
+    says(false);
+    await opens();
+    expect(turnedOn()).toHaveLength(2);
+  });
+
+  it("stays off after the person turned it off, until they turn it on", async () => {
+    await opens();
+    says(true);
+    controller.handle({ type: "toggleLiveVoice" });
+    says(false);
+    expect(takesDictation(last())).toBe(false);
+    controller.handle({ type: "close" });
+    await opens();
+    expect([turnedOn().length, takesDictation(last())]).toEqual([1, true]);
+    controller.handle({ type: "toggleLiveVoice", provider: "gemini" });
+    says(true);
+    controller.handle({ type: "close" });
+    says(false);
+    await opens();
+    expect(turnedOn()).toHaveLength(3);
+  });
+
+  it("leaves a microphone the person turned off as it is, also after cloud voice", async () => {
+    build({ micOn: false });
+    controller.handle({ type: "toggleLiveVoice", provider: "openai" });
+    says(true);
+    says(false);
+    await opens();
+    expect([last().micOn, turnedOn().length]).toEqual([false, 1]);
+  });
+
+  it("does not turn itself off when the bar is opened twice", async () => {
+    controller.handle({ type: "open" });
+    controller.handle({ type: "open" });
+    await settle();
+    says(true);
+    await opens();
+    expect(transport.sent).toEqual(turnedOn());
+    expect(turnedOn()).toHaveLength(1);
+  });
+
+  it("never starts for another agent's request", async () => {
+    for (const intent of routeRemote({ type: "run_task", text: "Export it", mode: "act" }, controller.current)) controller.handle(intent);
+    transport.deliver({ type: "failed", task: "t1", reason: "no", detail: "" });
+    await settle();
+    expect([asked, turnedOn()]).toEqual([0, []]);
+  });
+
+  it.each<[string, Preferences, () => void]>([
+    ["the microphone is off", { micOn: false }, () => {}],
+    ["Private mode is on", { sharing: { kind: "app", app: "Mail" } }, () => {}],
+    ["the bar closed meanwhile", {}, () => controller.handle({ type: "close" })],
+    ["a task was sent meanwhile", {}, () => controller.handle({ type: "submit", text: "Export it" })],
+    ["the person is typing", {}, () => controller.handle({ type: "typed", text: "Expo" })],
+    ["the person is already speaking to dictation", {}, () => controller.hear("open the")],
+  ])("does not start when %s", async (_, preferences, meanwhile) => {
+    build(preferences);
+    controller.handle({ type: "open" });
+    meanwhile();
+    await settle();
+    expect(turnedOn()).toEqual([]);
+  });
+});
+
+describe("the mode kept for the next start", () => {
+  let kept: string[];
+  const build = (keepMode: (mode: string) => Promise<void>): void => {
+    controller.dispose();
+    controller = new Controller({ transport, render: (state) => shown.push(state), clock: () => now, newTaskId: () => "t1", openPane: () => {}, keepMode });
+  };
+  beforeEach(() => {
+    kept = [];
+    build(async (mode) => void kept.push(mode));
+  });
+
+  it("is the one the person picked, and not one refused while a task runs", () => {
+    controller.handle({ type: "setMode", mode: "dry" });
+    start();
+    for (const mode of ["act", "dry"] as const) controller.handle({ type: "setMode", mode });
+    expect([kept, last().mode]).toEqual([["dry"], "dry"]);
+  });
+
+  it("stays as it is when another agent sets a mode, or a dry run is run for real", () => {
+    for (const intent of routeRemote({ type: "set_mode", mode: "guide" }, controller.current)) controller.handle(intent);
+    expect(last().mode).toBe("guide");
+    controller.handle({ type: "setMode", mode: "dry" });
+    start();
+    transport.deliver({ type: "step", task: "t1", n: 1, title: "Clicking Export", dry: true });
+    transport.deliver({ type: "done", task: "t1", summary: "ok", steps: 1 });
+    controller.handle({ type: "runForReal" });
+    expect([kept, last().mode]).toEqual([["dry"], "act"]);
+  });
+
+  it("is still used now when it could not be saved, which the bar says", async () => {
+    build(() => Promise.reject(new Error("The disk is full")));
+    controller.handle({ type: "open" });
+    controller.handle({ type: "setMode", mode: "dry" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect([last().mode, last().unsaved]).toEqual(["dry", "The disk is full"]);
   });
 });

@@ -5,22 +5,28 @@
 {"dir":"event","type":"confirm","task":"t1","id":"c1","question":"Send this reply to Mara?","allow":"Send"}
 {"dir":"event","type":"confirm","task":"t1","id":"c2","question":"Click in Board, again and again, a block of about 40x40 px of colour #2f6bff wherever one shows inside the area outlined in the picture; up to 20 clicks within 30 s.","allow":"Allow","preview":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAAE0lEQVR4nGPUz/7PAANMcBY6BwA66QGfSfzMgAAAAABJRU5ErkJggg==","screen_text":["Score 12"],"target":"the lit cell"}
 {"dir":"event","type":"paused","task":"t1","reason":"You are using the window the agent needs","resumable":true}
+{"dir":"event","type":"paused","task":"t1","reason":"Holding…","resumable":true}
+{"dir":"event","type":"paused","task":"t1","reason":"Paused by voice","resumable":true}
 {"dir":"event","type":"resumed","task":"t1"}
 {"dir":"event","type":"keys","task":"t1","active":true}
+{"dir":"event","type":"pointer","task":"t1","active":true}
 {"dir":"event","type":"hands","task":"t1","state":"busy","agreement":"a1","until_ms":1765900030000}
 {"dir":"event","type":"hands","task":"t1","state":"free","agreement":"a1"}
 {"dir":"event","type":"undone","task":"t1","summary":"Moved 3 files back to Downloads"}
 {"dir":"event","type":"done","task":"t1","summary":"Saved Q3-revenue.pdf to Desktop","steps":4}
 {"dir":"event","type":"failed","task":"t1","reason":"Couldn't find Export in Ledger","detail":"nothing changed"}
 {"dir":"event","type":"stopped","task":"t1"}
+{"dir":"event","type":"stopped","task":"t5","withdrawn":true}
 {"dir":"event","type":"steer","task":"t1","state":"taken"}
 {"dir":"event","type":"steer","task":"t1","state":"read"}
 {"dir":"event","type":"steer","task":"t1","state":"not_taken"}
 {"dir":"command","type":"start","task":"t1","text":"Export this report as a PDF","mode":"act"}
 {"dir":"command","type":"start","task":"t3","text":"Click the lit cells","mode":"act","ui":["confirm_picture"]}
 {"dir":"command","type":"start","task":"t4","text":"Export this report as a PDF","mode":"act","background":true,"ui":["confirm_picture"]}
+{"dir":"command","type":"start","task":"t5","text":"open calculator and","mode":"act","ui":["confirm_picture"],"early":true}
 {"dir":"command","type":"start","task":"t2","text":"Reply to Mara","mode":"act","notes":{"Mail":["Sign emails with 'Best, Sam'"]},"front_app":"Mail"}
 {"dir":"command","type":"follow_up","task":"t1","text":"Now email it","previous_request":"Export this report as a PDF","previous_summary":"Saved Q3-revenue.pdf to Desktop"}
+{"dir":"command","type":"follow_up","task":"t1","text":"now email it to","previous_request":"Export this report as a PDF","previous_summary":"Saved Q3-revenue.pdf to Desktop","early":true}
 {"dir":"command","type":"follow_up","task":"t1","text":"Not 30, make it 20","steer":true,"ui":["confirm_picture"]}
 {"dir":"command","type":"stop","task":"t1"}
 {"dir":"command","type":"pause","task":"t1"}
@@ -29,13 +35,18 @@
 {"dir":"command","type":"set_mode","mode":"guide"}
 {"dir":"command","type":"set_mode","mode":"act","background":true}
 {"dir":"command","type":"keys_ready","task":"t1"}
+{"dir":"command","type":"pointer_ready","task":"t1"}
 {"dir":"command","type":"hands_ready","task":"t1","agreement":"a1","ok":true}
 {"dir":"command","type":"set_live_voice","on":true}
 {"dir":"command","type":"set_live_voice","on":false,"why":"overlay_closed"}
+{"dir":"command","type":"set_live_voice","on":false,"why":"not_connected"}
 {"dir":"command","type":"private_mode","on":true}
+{"dir":"command","type":"voice_sound","on":false}
+{"dir":"command","type":"set_live_voice","on":true,"voice_provider":"gemini","voice_sound":false}
 {"dir":"event","type":"live_voice","on":true,"connected":false,"spent_usd":0.0,"reason":""}
 {"dir":"event","type":"voice_intent","intent":"start_task","text":"Open the calculator","heard":"open the calculator","done":true,"note":""}
 {"dir":"event","type":"voice_request","text":"open the calculator","heard":"open the calculator","submit":true}
+{"dir":"event","type":"voice_request","text":"open calculator and","heard":"open calculator and","submit":true,"early":true}
 {"dir":"event","type":"voice_intent","intent":"start_task","text":"After the last task (\"open the calculator\"): add 3 and 5","heard":"add 3 and 5","done":true,"note":""}
 {"dir":"event","type":"voice_request","text":"After the last task (\"open the calculator\"): add 3 and 5","heard":"add 3 and 5","submit":true}
 {"dir":"event","type":"voice_intent","intent":"steer","text":"add 3 and 5","heard":"add 3 and 5","done":false,"note":"not passed on: the task ended while you spoke. Say it again"}
@@ -49,6 +60,7 @@
 {"dir":"event","type":"voice_cut"}
 {"dir":"event","type":"voice_ready"}
 {"dir":"event","type":"voice_listening"}
+{"dir":"event","type":"voice_activity","state":"hearing","text":"open the calc","resumes":false}
 {"dir":"command","type":"set_live_voice","on":true,"voice_provider":"qwen"}
 {"dir":"event","type":"live_voice","on":true,"connected":false,"spent_usd":0.0,"reason":"","voice_provider":"qwen"}
 {"dir":"command","type":"set_live_voice","on":true,"voice_provider":"qwen","voice_screen":true,"voice_screen_idle":true}
@@ -56,6 +68,7 @@
 {"dir":"event","type":"live_voice","on":true,"connected":true,"spent_usd":0.07,"reason":"","voice_provider":"gpt-live"}
 {"dir":"event","type":"task_model","task":"t1","model":"openrouter/anthropic/claude-haiku-5.5","brain":false}
 {"dir":"event","type":"task_model","task":"t1","model":"qwen3.8-omni-flash-realtime","brain":true}
+{"dir":"event","type":"task_model","task":"t1","model":"gemini-4-live","brain":true}
 {"dir":"command","type":"set_live_voice","on":true,"voice_provider":"qwen","voice_answers":true}
 {"dir":"command","type":"set_live_voice","on":true,"voice_provider":"gemini","voice_screen":true,"voice_screen_idle":true,"voice_answers":true}
 {"dir":"event","type":"voice_intent","intent":"answer","text":"","heard":"可以","done":true,"note":""}
@@ -72,5 +85,10 @@
 {"dir":"event","type":"voice_alert","text":"Didn't get that request: say it again"}
 {"dir":"command","type":"set_live_voice","on":true,"voice_provider":"openai","voice_screen":true,"voice_screen_idle":true,"voice_answers":true}
 {"dir":"event","type":"live_voice","on":true,"connected":true,"spent_usd":0.0031,"reason":"","voice_provider":"openai"}
+{"dir":"command","type":"set_live_voice","on":true,"voice_provider":"openrouter","voice_screen":true,"voice_screen_idle":true,"voice_answers":true}
+{"dir":"event","type":"live_voice","on":true,"connected":true,"spent_usd":0.0031,"reason":"","voice_provider":"openrouter"}
+{"dir":"command","type":"start","task":"t5","text":"Open Notepad and write the date","mode":"act","language":"en"}
+{"dir":"command","type":"follow_up","task":"t5","text":"继续","language":"zh-CN"}
+{"dir":"command","type":"set_live_voice","on":true,"voice_provider":"openai","voice_screen":true,"voice_screen_idle":true,"voice_answers":true,"language":"zh-CN"}
 {"dir":"command","type":"set_live_voice","on":true,"voice_provider":"asr-chat","voice_screen":true,"voice_answers":true}
 {"dir":"event","type":"live_voice","on":true,"connected":true,"spent_usd":0.0005,"reason":"","voice_provider":"asr-chat"}

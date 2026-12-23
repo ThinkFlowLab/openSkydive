@@ -108,9 +108,11 @@ class ScriptedModel:
     async def speech_end(self):
         name = self.REPLIES[self._turn % len(self.REPLIES)]
         self._turn += 1
-        args = {"text": "Open the calculator"} if name == "start_task" else {}
+        # The ear's one tool (RFC v2): the kind, and the user's words it rests on.
+        kind = {"start_task": "request"}.get(name, name)
         await self._on(LiveEvent("heard", text=self.HEARD[name]))
-        await self._on(LiveEvent("call", call_id=f"c{self._turn}", name=name, args=args))
+        await self._on(LiveEvent("call", call_id=f"c{self._turn}", name="intent",
+                                 args={"kind": kind, "evidence": self.HEARD[name], "complete": True}))
         await self._on(LiveEvent("turn_done"))
 
     async def frame(self, jpeg):
@@ -197,7 +199,7 @@ async def main(args) -> dict:
         injected = [e for e in events[before:] if e["type"] in ("voice_intent", "voice_request")]
         await say(args.wait_wav, "pause")
         await say(args.go_on, "resume")
-        await say(args.stop, "stop")
+        await say(args.stop, "pause")  # a stop is a pause (RFC v2): the task ends on an exit said while paused
     finally:
         spent, lines = live.spent_usd, list(live._lines)  # noqa: SLF001 - the transcript, for the record
         await session.close()

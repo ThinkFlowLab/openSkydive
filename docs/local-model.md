@@ -544,9 +544,9 @@ Either way nothing more is clicked. The reasons name no path of this computer. m
 unchanged (without the stream, the driver every cycle). Without RapidOCR (the `local-ocr` extra), Linux does not
 offer `watch_and_click` at all.
 
-In the control mode openSkydive's own bar, question and mascot count as over the control (the area mode asks the
-bar to step aside; the control mode does not): the run then ends with `covered`, and says to move it or use the
-area mode.
+In the control mode openSkydive's own bar, question and mascot count as over the control (in the area mode the bar
+and the mascot step aside; in the control mode they do not): the run then ends with `covered`, and says to move the
+bar, turn the mascot off or use the area mode.
 
 The desktop shell's own UI, on Linux. GNOME Shell draws its Activities overview, top-bar menus, the Alt-Tab
 switcher, the run dialog and the lock screen inside the compositor, not as windows over the target, so the stream

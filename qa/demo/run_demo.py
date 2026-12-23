@@ -42,6 +42,7 @@ LIVE = REPO / "qa" / "live"
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(LIVE))
 
+import run_profile  # noqa: E402
 from server import DemoServer  # noqa: E402
 
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
@@ -406,6 +407,28 @@ def model_check(log: Path, t0: float, t1: float) -> str | None:
             f"served by {c.get('served_by')!r}" + (f", {c['refused']}" if c.get("refused") else ""))
 
 
+def watch_endings(folder: Path, known: set[Path]) -> list[dict] | None:
+    """Each watch_and_click call in the bridge's run logs that are new since `known`: its `ended` code (watch_click._WHY's
+    keys, such as limit_seconds or too_slow; "?" when the line has none, as on the bridge's invalid and unsafe paths)
+    and its `clicks` (None when the line has none), and nothing else of it; None when no run log was written (a
+    bridge without one, or OPENSKYDIVE_RUN_LOGS=off)."""
+    new = set(folder.glob("*.jsonl")) - known
+    if not new:
+        return None
+    ended = []
+    for path in sorted(new):
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(rec, dict) and rec.get("event") == "watch_and_click":
+                clicks = rec.get("clicks")
+                ended.append({"ended": str(rec.get("ended") or "?")[:40],
+                              "clicks": clicks if isinstance(clicks, int) and not isinstance(clicks, bool) else None})
+    return ended
+
+
 VOICE_FRAME = 640  # bytes of one voice_pcm command: 320 mono 16-bit samples, 20 ms at 16 kHz
 
 
@@ -602,6 +625,7 @@ def run_real_once(bt, bridge, server, item, n, seed, out, scratch, confirm) -> d
         bridge.q.get_nowait()
     tag = f"demo-{item}-{n}"  # unique per item and run: a late event of the previous item is not this run's
     events, paused, questions = [], None, []
+    logs_before = set(bridge.logs.glob("*.jsonl"))
     t0 = time.time()
     start = {"type": "start", "task": tag, "text": spec["text"], "mode": "act"}
     ui = os.environ.get("OPENSKYDIVE_AGENT") == "jiuwen" and not os.environ.get("OPENSKYDIVE_LOCATE") \
@@ -673,6 +697,7 @@ def run_real_once(bt, bridge, server, item, n, seed, out, scratch, confirm) -> d
            "end_event": events[-1]["ev"], "n_events": len(events), "reset_ok": reset_ok, "paused": paused,
            "confirm": confirm, "asked": len(questions), "questions": questions, "oracle_ok": bool(page.get("ok")),
            "ok": ok, "valid": valid, "said_why": why, "ax_check": ax, "page": page, "ui": start.get("ui"), "hands": hands}
+    rec["watch_ended"] = watch_endings(bridge.logs, logs_before)
     if voice_dir:
         rec["voice"] = {"plan": plan, "stage": voice_stage, "task_text": start["text"], "log": voice_log}
         if plan == "interrupt":
@@ -686,6 +711,8 @@ def run_real_once(bt, bridge, server, item, n, seed, out, scratch, confirm) -> d
     with open(out / f"{stamp(t0)}_{item}_r{n}.events.jsonl", "w") as f:
         for e in events:
             f.write(json.dumps(e, ensure_ascii=False) + "\n")
+    rec["profile"] = run_profile.save_typed(voice_dir is not None, bridge.logs, logs_before, f"{bridge.label} {item} r{n}",
+                                            events, t0, out / f"{stamp(t0)}_{item}_r{n}.profile.svg")
     return rec
 
 
@@ -839,7 +866,7 @@ def preflight(a, agents) -> list[str]:
 #   a running bridge (python -m openskydive_bridge) and every process under it,
 #   a desk script below run by python, or the openskydive CLI's `run` (qa/live's click benchmark),
 #   the computer-use driver itself (an active driver session).
-DESK_SCRIPTS = ("qa/live/run.py", "qa/live/e2e.py", "qa/live/smoke.py", "qa/live/diag_bridge.py", "qa/live/bridge_task.py",
+DESK_SCRIPTS = ("qa/live/run.py", "qa/live/e2e.py", "qa/live/smoke.py", "qa/live/diag_bridge.py", "qa/live/bridge_task.py", "qa/live/spoken.py",
                 "qa/local-model/locate_bench.py", "qa/local-model/window_read.py", "qa/local-model/click_bench.py",
                 "qa/demo/run_demo.py")
 DRIVER = "/Contents/MacOS/computer-use-driver"
@@ -1098,7 +1125,7 @@ def main() -> int:
                                                                     "quit, nothing else running, you idle)")
     ap.add_argument("--informal", help="a label printed on top of the report (the tonight preset sets one)")
     ap.add_argument("--model", help="the cloud model for every real configuration, as OpenRouter names it, e.g. "
-                                     "anthropic/claude-haiku-5.5 (the bridge's own default). Required, no fallback")
+                                     "anthropic/claude-haiku-5.5. Required, no fallback")
     ap.add_argument("--pin", default="anthropic", help="the OpenRouter upstream every call must be served by "
                                                        "(provider.order, no fallbacks); '' lets OpenRouter choose")
     ap.add_argument("--confirm", choices=("allow", "skip", "off"), default="allow",

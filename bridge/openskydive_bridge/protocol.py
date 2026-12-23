@@ -22,6 +22,7 @@ _REQUIRED: Mapping[str, Mapping[str, tuple]] = {
     "answer": {"task": _STRING, "id": _STRING, "allow": _BOOLEAN},
     "set_mode": {"mode": _STRING},
     "keys_ready": {"task": _STRING},
+    "pointer_ready": {"task": _STRING},
     "hands_ready": {"task": _STRING, "agreement": _STRING, "ok": _BOOLEAN},
     "drive": {"task": _STRING, "text": _STRING, "mode": _STRING},
     "step": {"task": _STRING, "id": _STRING, "title": _STRING, "code": _STRING},
@@ -32,25 +33,31 @@ _REQUIRED: Mapping[str, Mapping[str, tuple]] = {
     "voice_device_failed": {},
     # Only the overlay sends it, on the user's click: drops the requests said while a task ran (``voice_queue``).
     "voice_queue_cancel": {},
+    # Only the overlay sends it: whether voice may be heard. Off, it still listens, and says things on screen only.
+    "voice_sound": {"on": _BOOLEAN},
     "private_mode": {"on": _BOOLEAN},
 }
-# Why the overlay turns cloud voice off: its switch, the overlay closing (it never listens unseen), Private mode, or
-# the overlay going away.
-VOICE_OFF_WHY = ("switch", "overlay_closed", "private", "closing")
+# Why the overlay turns cloud voice off: its switch, the overlay closing (it never listens unseen), Private mode,
+# the overlay going away, or no connection in time after it started with the bar.
+VOICE_OFF_WHY = ("switch", "overlay_closed", "private", "closing", "not_connected")
 # Fields the core may add to a request; a line that has one must have it in this shape.
 _OPTIONAL: Mapping[str, Callable[[object], bool]] = {
-    "voice_provider": lambda value: value in ("gemini", "qwen", "openai", "gpt-live", "asr-chat"),
+    "voice_provider": lambda value: value in ("gemini", "qwen", "openai", "openrouter", "gpt-live", "asr-chat"),
     # The panel asks separately for continuous microphone streaming and the two picture permissions.
     "voice_continuous": lambda value: isinstance(value, bool),
     "voice_screen": lambda value: isinstance(value, bool),
     "voice_screen_idle": lambda value: isinstance(value, bool),
     # The Settings switch "Approve confirmations by voice": a spoken yes or no may answer the question on screen.
     "voice_answers": lambda value: isinstance(value, bool),
+    # The speaker button as it stands when voice is turned on; without it the sound is on.
+    "voice_sound": lambda value: isinstance(value, bool),
     "notes": is_app_notes,
     "front_app": lambda value: isinstance(value, str),
     "ui": lambda value: isinstance(value, list) and all(isinstance(item, str) for item in value),
     # A follow_up typed while the task ran: a new instruction for that run, never a new run.
     "steer": lambda value: isinstance(value, bool),
+    # start or follow_up for a voice_request marked early: the text is a sentence's first words, and the rest follows.
+    "early": lambda value: isinstance(value, bool),
     # start, drive and set_mode in the overlay's Background mode: Act, with the task's app left where it is.
     "background": lambda value: isinstance(value, bool),
     # voice_device_failed: the core's own words for why the microphone or speaker stopped, and whether it was the
@@ -59,6 +66,9 @@ _OPTIONAL: Mapping[str, Callable[[object], bool]] = {
     "denied": lambda value: isinstance(value, bool),
     # set_live_voice off: what the overlay turned voice off for (the run log says it; nothing else reads it).
     "why": lambda value: value in VOICE_OFF_WHY,
+    # start, follow_up and set_live_voice: "My language" in Settings, added by the core; none means Automatic. A tag
+    # this bridge does not know (``languages.TAGS``) is taken as Automatic, not as a broken line.
+    "language": lambda value: isinstance(value, str) and 0 < len(value) <= 16,
 }
 
 

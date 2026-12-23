@@ -1,8 +1,24 @@
 """The jiuwen agent's own rails. They need openJiuwen and computer-use, so import this module only once they load."""
 
-from computer_use_agent.history import compact_observations, compact_screenshots, trim_screenshots, trim_tool_text
+import logging
+
+from computer_use_agent.history import (compact_observations, compact_screenshots, remember_observations, trim_screenshots,
+                                        trim_tool_text)
 from computer_use_agent.rails import ComputerUseRail
 from openjiuwen.core.single_agent.rail.base import AgentRail
+
+from .early_speech import PLANNED_BEFORE
+from .jiuwen_tools import skip
+from .failure import is_context_full
+from .plan_runner import APP_NOW
+from .plan_steps import TOOL as RUN_PLAN
+
+_LOG = logging.getLogger(__name__)
+
+# (screenshots, characters of tool replies) kept of what the model has read, tried in this order when it says that the
+# conversation is too long, until one of them shortens it.
+SHORTER = ((8, 150_000), (4, 75_000), (2, 35_000), (0, 0))
+SHORTEST = (1, 0)  # the last resort, kept of everything: results it has not read count too
 
 
 class HintRail(AgentRail):
@@ -14,6 +30,9 @@ class HintRail(AgentRail):
     passing the framework's events on to a ``ComputerUseRail``. The second is not passed on.
     Instead, the same compactions run once, before a turn's first model call: the turn's own
     messages are not signed yet, and the cached prefix changes at most once a turn.
+
+    The one exception is a model that refuses the conversation as too long. It is then shortened and the same call
+    is made again; what the model signed or cached is lost, and the task goes on.
     """
 
     def __init__(self, toolkit):
@@ -45,6 +64,47 @@ class HintRail(AgentRail):
         if changed:
             ctx.context.set_messages(messages)
             self.compacted_turns += 1
+
+    async def on_model_exception(self, ctx):
+        if ctx.context is None or not is_context_full(ctx.exception):
+            return
+        messages = _shortened(list(ctx.context.get_messages()))
+        if messages is not None:
+            _LOG.info("The model refused the conversation as too long: asking again with a shorter one")
+            ctx.context.set_messages(messages)
+            ctx.request_retry()  # each retry follows a cut, so they end once nothing is left to cut
+
+
+def _shortened(messages: list) -> list | None:
+    """The conversation with less of its old window text and screenshots; None when nothing is left to cut."""
+    _remember_plans(messages)
+    # The results of the model's last reply are new to it. trim_tool_text keeps the last tool reply it is given whole,
+    # so the first of them goes along and stands for them all.
+    asked = [i for i, m in enumerate(messages) if m.role == "assistant"]
+    if not asked:
+        return None  # only the person's own words
+    read, unread = messages[:asked[-1] + 2], messages[asked[-1] + 2:]
+    for images, chars in SHORTER:
+        if _trim(read, images, chars):
+            return read + unread
+    return messages if _trim(messages, *SHORTEST) else None
+
+
+def _trim(messages: list, images: int, chars: int) -> bool:
+    changed = compact_observations(messages)
+    changed |= trim_screenshots(messages, images)
+    return trim_tool_text(messages, chars) or changed
+
+
+def _remember_plans(messages: list) -> None:
+    """Lets only the tree that ends a run_plan report be shortened, never what its steps did."""
+    plans = {call.id for m in messages if m.role == "assistant" for call in m.tool_calls or () if call.name == RUN_PLAN}
+    for message in messages:
+        if message.role != "tool" or message.tool_call_id not in plans:
+            continue
+        steps, found, tree = message.content.partition(f"{APP_NOW}\n\n")
+        parts = [steps + APP_NOW, tree] if found else [message.content]
+        remember_observations(message, {"content": [{"type": "text", "text": part} for part in parts]})
 
 
 class PlanningRail(AgentRail):
@@ -88,7 +148,8 @@ class TimingRail(AgentRail):
 
     async def after_model_call(self, ctx):
         log = self._log()
-        log.mark("model_call_ended", n=self._model_calls, ms=log.ms_since(self._model_started))
+        log.mark("model_call_ended", n=self._model_calls, ms=log.ms_since(self._model_started),
+                 **_usage(getattr(getattr(ctx, "inputs", None), "response", None)))
 
     async def before_tool_call(self, ctx):
         self._tool_started = self._log().now()
@@ -98,6 +159,27 @@ class TimingRail(AgentRail):
         name = getattr(ctx.inputs, "tool_name", "") or ""
         log.mark("tool_call", name=name, ms=log.ms_since(self._tool_started),
                  skipped=bool(ctx.extra.get("_skip_tool")))
+
+
+def _usage(reply) -> dict:
+    """What a model call's reply says about the call, no words: the model that answered, its provider when the
+    client keeps it, the generation id (OpenRouter's gen-..., to look the call up there) and the tokens."""
+    if reply is None:
+        return {}
+    fields = {}
+    for key, value in (("model", getattr(reply, "response_model", None)),
+                       ("provider", (getattr(reply, "provider_metadata", None) or {}).get("provider")),
+                       ("generation", getattr(reply, "response_id", None))):
+        if isinstance(value, str) and value:
+            fields[key] = value
+    usage = getattr(reply, "usage_metadata", None)
+    if usage is not None:
+        for key, name in (("prompt_tokens", "input_tokens"), ("completion_tokens", "output_tokens"),
+                          ("reasoning_tokens", "reasoning_tokens"), ("cached_tokens", "cache_tokens")):
+            value = getattr(usage, name, None)
+            if isinstance(value, int):
+                fields[key] = value
+    return fields
 
 
 class PictureRail(AgentRail):
@@ -171,3 +253,56 @@ class SteeringRail(AgentRail):
 
     async def after_invoke(self, ctx):
         self._steering.unbind()
+
+
+class EarlyRail(AgentRail):
+    """While the person still speaks: an answer does not end the task, the model gets the rest of their words. A call
+    written after ``listen`` in the same reply was planned without the words that it returned, and is not run."""
+
+    def __init__(self, speech):
+        super().__init__()
+        self._speech = speech  # () -> the sentence that began this run, or None
+
+    async def after_model_call(self, ctx):
+        speech = self._speech()
+        if speech is None or ctx.exception is not None:  # it is also told of a call that failed, which gave no answer
+            return
+        speech.listened = False
+        if speech.open and not getattr(getattr(ctx.inputs, "response", None), "tool_calls", None):
+            ctx.push_steering(await speech.more())
+            ctx.request_model_continue()
+
+    async def before_tool_call(self, ctx):
+        speech = self._speech()
+        if speech is not None and speech.listened:
+            skip(ctx, PLANNED_BEFORE)
+
+
+class FirstLookRail(AgentRail):
+    """Gives the model the bridge's first look (first_look.py) as its own computer_use call and that call's reply,
+    after the request, before the turn's first model call: window text stays a tool observation, as any read's is.
+
+    Runs after the other rails' first-call work (lower priority), so the look is the newest call, as a read the model
+    had just made would be, and is compacted with the rest only at a later turn.
+    """
+
+    priority = 10
+
+    def __init__(self, took):
+        super().__init__()
+        self._took = took
+
+    async def before_model_call(self, ctx):
+        if ctx.context is None:  # no request to give it with: it waits for the call that has one
+            return
+        look = self._took()
+        if look is None:
+            return
+        from openjiuwen.core.foundation.llm.schema.message import AssistantMessage, ToolMessage
+        from openjiuwen.core.foundation.llm.schema.tool_call import ToolCall
+
+        call, reply = look
+        messages = list(ctx.context.get_messages())
+        messages.append(AssistantMessage(content="", tool_calls=[ToolCall(type="function", **call)]))
+        messages.append(ToolMessage(**reply))
+        ctx.context.set_messages(messages)

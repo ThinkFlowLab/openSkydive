@@ -2,24 +2,29 @@
 import { chosenIn, initialState, preferencesIn, type OverlayState } from "./core/overlayState";
 import { routeRemote, type RemoteRequest } from "./core/remoteRouter";
 import { routeShortcut } from "./core/shortcutRouter";
+import type { OverlayMode, VoiceProvider } from "./core/protocol";
 import type { Platform } from "./core/shortcuts";
 import { createSettingsView } from "./settings/settingsView";
-import type { Settings } from "./settings/api";
+import type { HistoryItem, Settings } from "./settings/api";
 import { tauriSettingsApi } from "./settings/tauriSettingsApi";
+import { fakeHistory } from "./transport/fakeHistory";
 import { FakeTransport } from "./transport/fakeTransport";
+import { tauriVoiceKeeper, tauriVoiceSetup } from "./transport/tauriVoiceSetup";
 import { inTauri, listenJson, tauriShell } from "./transport/tauriShell";
 import { TauriTransport } from "./transport/tauriTransport";
-import { Controller } from "./ui/controller";
+import { Controller, type VoiceKeeper } from "./ui/controller";
 import { createInkView } from "./ui/inkView";
 import { createMascotView } from "./ui/mascotView";
-import { createWelcomeView, type Permissions } from "./welcome/welcomeView";
+import { createWelcomeView, type Permissions, type StreamingApi } from "./welcome/welcomeView";
 import type { KeyStatus } from "./settings/api";
 import { attachBarDrag } from "./ui/barDrag";
 import { createBarSizer } from "./ui/barSizer";
 import { createShellSync } from "./ui/shellSync";
 import { PanelKeys, previewShortcuts, shellShortcuts, type ShortcutSource } from "./ui/panelKeys";
 import { createView } from "./ui/view";
-import { speechSourceFor, VoiceLink } from "./ui/voice";
+import { speechLocale, speechSourceFor, VoiceLink, WebSpeechSource } from "./ui/voice";
+import type { VoiceSetupApi } from "./ui/voiceChecklist";
+import { loadVoiceSound, saveVoiceSound } from "./ui/voiceSound";
 
 const params = new URLSearchParams(location.search);
 const root = document.getElementById("root") as HTMLElement;
@@ -32,21 +37,39 @@ const newTaskId = (): string => `task-${Date.now().toString(36)}-${++taskCount}`
 const shortcutSource = (): Promise<ShortcutSource> =>
   inTauri() ? shellShortcuts(tauriShell) : Promise.resolve(previewShortcuts());
 
+const readHistory = async (): Promise<HistoryItem[]> =>
+  inTauri() ? ((await tauriShell.invoke("list_history")) as HistoryItem[]) : fakeHistory(Date.now());
+
+/** Cloud voice has no audio device on Linux yet (until it is checked on real hardware), nor in the browser preview. */
+const voiceSetupOn = (platform: string): VoiceSetupApi | null => (["", "linux"].includes(platform) ? null : tauriVoiceSetup);
+
+const voiceOnOpen = async (platform: string): Promise<VoiceProvider | null> =>
+  voiceSetupOn(platform) === null ? null : ((await tauriShell.invoke("voice_on_open")) as VoiceProvider | null);
+
+/** Saves cloud voice as it is left, where it can be set up. */
+const voiceKeeperOn = (platform: string): VoiceKeeper | undefined => (voiceSetupOn(platform) === null ? undefined : tauriVoiceKeeper);
+
+const keepMode = async (mode: OverlayMode): Promise<void> => void (await tauriShell.invoke("keep_mode", { mode }));
+const modeKeeperOn = (tauri: boolean): typeof keepMode | undefined => (tauri ? keepMode : undefined);
+
 async function startBar(): Promise<void> {
   const tauri = inTauri();
   const settings = tauri ? await tauriShell.invoke("get_settings") as Settings : null;
-  // True once, for a person who had Settings' old "Work in the background" switch on (src-tauri/src/settings.rs).
-  const startInBackground = tauri ? (await tauriShell.invoke("take_start_in_background")) === true : false;
   const transport = tauri && params.get("fake") !== "1" ? new TauriTransport(tauriShell) : new FakeTransport();
   let appearance = settings?.appearance ?? "pill";
-  // The popover hangs from the tray icon; the other styles can be dragged.
+  // The popover hangs from the tray icon; a bar at the top can be dragged.
   const movable = (): boolean => appearance !== "popover";
   const markMovable = (): void => void (document.documentElement.dataset["movable"] = String(movable()));
   markMovable();
   const keys = await PanelKeys.load(await shortcutSource());
-  const sync = tauri ? createShellSync(tauriShell, () => ({ quiet: appearance === "mascot" })) : () => {};
+  const sync = tauri ? createShellSync(tauriShell) : () => {};
   let controller: Controller | null = null;
-  const speech = await speechSourceFor(tauri ? ((await tauriShell.invoke("platform")) as string) : "", tauri ? tauriShell : null, navigator.language);
+  const platform = tauri ? ((await tauriShell.invoke("platform")) as string) : "";
+  document.documentElement.dataset["platform"] = platform;
+  // "My language" in Settings, read again when Settings change: listening starts in the language picked then.
+  let language = settings?.language;
+  const locale = (): string => speechLocale(language, navigator.language);
+  const speech = await speechSourceFor(platform, tauri ? tauriShell : null, locale);
   let voice: VoiceLink | null = null;
   const show = createView(
     root,
@@ -56,6 +79,7 @@ async function startBar(): Promise<void> {
       get available() {
         return speech.available;
       },
+      name: speech.name,
       get reason() {
         return speech.reason ?? null;
       },
@@ -65,7 +89,10 @@ async function startBar(): Promise<void> {
       get held() {
         return voice?.held ?? null;
       },
+      onDevice: speech.onDevice,
+      setup: voiceSetupOn(platform),
     },
+    readHistory,
   );
   const redraw = (): void => {
     if (controller !== null) show(controller.current);
@@ -77,9 +104,10 @@ async function startBar(): Promise<void> {
     ended: redraw,
   });
   const render = (state: OverlayState): void => {
+    // First, so the panel says what dictation does now.
+    voice.update(state);
     show(state);
     sync(state);
-    voice.update(state);
   };
   controller = new Controller({
     transport,
@@ -88,12 +116,24 @@ async function startBar(): Promise<void> {
     newTaskId,
     openPane: (pane) => void tauriShell.invoke("open_settings", { pane }),
     declineRemote: (request) => void tauriShell.invoke("remote_declined", { request }),
-    preferences: preferencesIn(settings, startInBackground),
+    voiceOnOpen: () => voiceOnOpen(platform),
+    keepVoice: voiceKeeperOn(platform),
+    preferences: { ...preferencesIn(settings), voiceSound: loadVoiceSound(localStorage) },
+    keepMode: modeKeeperOn(tauri),
+    saveVoiceSound: (on) => saveVoiceSound(localStorage, on),
   });
   const active = controller;
   if (tauri) {
     listenJson<Settings>("settings-changed", (next) => {
       appearance = next.appearance;
+      if (next.language !== language) {
+        language = next.language;
+        // Listening may work in one language and not in another: the mic's state is asked again.
+        void (speech.refresh?.() ?? Promise.resolve()).then(() => {
+          voice?.relisten(active.current);
+          redraw();
+        });
+      }
       markMovable();
       active.handle({ type: "setPreferences", chosen: chosenIn(next) });
       void keys.reload().then(() => show(active.current));
@@ -119,6 +159,8 @@ async function startBar(): Promise<void> {
     // A long answer may use most of the screen before the panel scrolls.
     const bodyMax = Math.max(320, Math.round(screen.availHeight - 300));
     document.documentElement.style.setProperty("--body-max", `${bodyMax}px`);
+    // On a narrow screen the pill's words give way, never its Stop button.
+    document.documentElement.style.setProperty("--bar-max", `${screen.availWidth}px`);
     // One path sizes the window: the root's own box, at most once a frame, only when it changed.
     const measure = createBarSizer(
       (width, height) => void tauriShell.invoke("place_bar", { width, height }),
@@ -145,18 +187,33 @@ function startInk(): void {
 }
 
 function startMascot(): void {
-  const show = createMascotView(root, () => void tauriShell.invoke("mascot_clicked"));
+  const show = createMascotView(root, tauriShell, (run) => requestAnimationFrame(run));
   show(initialState());
   listenJson<OverlayState>("overlay-state", show);
 }
 
 async function startSettings(): Promise<void> {
   const platform = (await tauriShell.invoke("platform")) as Platform;
-  const speech = await speechSourceFor(platform, tauriShell, navigator.language);
+  const settings = (await tauriShell.invoke("get_settings")) as Settings;
+  const speech = await speechSourceFor(platform, tauriShell, () => speechLocale(settings.language, navigator.language));
   const view = await createSettingsView(root, tauriSettingsApi(platform), params.get("pane") ?? "models", speech.available, speech.reason ?? undefined);
   listenJson<string>("show-pane", (pane) => void view.show(pane));
   listenJson<Settings>("settings-changed", (next) => view.update(next));
 }
+
+/** Setup offers Streaming on Windows. Linux cannot run it yet, and on a Mac it is picked in Settings. */
+const streamingSetup: StreamingApi = {
+  chosen: async () => ((await tauriShell.invoke("get_settings")) as Settings).taskModel === "gemini-live",
+  choose: async (voiceSource, on) => {
+    const settings = (await tauriShell.invoke("get_settings")) as Settings;
+    const taskModel = on ? "gemini-live" : settings.taskModel === "gemini-live" ? "configured" : settings.taskModel;
+    try {
+      await tauriShell.invoke("save_settings", { settings: { ...settings, voiceSource, taskModel } });
+    } catch (error) {
+      throw new Error(String(error));
+    }
+  },
+};
 
 async function startWelcome(): Promise<void> {
   const platform = (await tauriShell.invoke("platform")) as Platform;
@@ -195,6 +252,10 @@ async function startWelcome(): Promise<void> {
       }
     },
     openShortcut: async () => ((await tauriShell.invoke("get_bindings")) as Record<string, string>)["toggle"] ?? "Alt+Space",
+    voice: voiceSetupOn(platform),
+    streaming: platform === "windows" ? streamingSetup : null,
+    recheckKeys: async () => void (await tauriShell.invoke("recheck_keys")),
+    dictation: platform === "mac" || new WebSpeechSource().available,
     close: () => void tauriShell.invoke("close_welcome"),
   });
 }

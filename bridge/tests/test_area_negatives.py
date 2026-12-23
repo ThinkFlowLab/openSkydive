@@ -13,6 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from openskydive_bridge import watch_area
 from openskydive_bridge.authorizer import REPEAT_ENDED, agreed_click
 from openskydive_bridge.locate_model import Located
 from openskydive_bridge.watch_area import FIRST_STALE_LIMIT, area_preview, model_view
@@ -27,6 +28,11 @@ APP = "Board"
 GLOBAL = {"result": {"receipts": [{"transport": "globalHID", "state": "invoked"}]}}
 READ_S = 0.03  # a read takes this long on the test clock
 THINK_S = 0.1  # and the model this long, unless a test says otherwise
+
+@pytest.fixture
+def model_decides(monkeypatch):
+    """The model points at every target, as it does where the colour alone does not tell."""
+    monkeypatch.setattr(watch_area, "only", lambda *args: None)
 
 
 class Clock:
@@ -316,7 +322,7 @@ async def test_the_same_cell_lit_twice_in_a_row_is_clicked_both_times(grey_betwe
 
 # --- where: the model's point and the bridge's own hold ----------------------------------------------------------
 
-async def test_a_point_the_model_gives_outside_the_area_is_never_clicked():
+async def test_a_point_the_model_gives_outside_the_area_is_never_clicked(model_decides):
     clock = Clock()
     outside = [(AREA[0] - 30, 100), (AREA[2] + 20, 100), (240, AREA[3] + 15)]
 
@@ -356,7 +362,7 @@ async def test_the_authorizer_itself_refuses_a_click_outside_the_area_and_the_ag
 
 # --- when: each click's age, and a picture too old is not clicked ----------------------------------------------
 
-async def test_each_clicks_time_from_picture_to_click_is_recorded():
+async def test_each_clicks_time_from_picture_to_click_is_recorded(model_decides):
     clock = Clock()
     game = Game(clock, [0, 5, 10, 15])
     done = (await play(game, max_clicks=4)).done
@@ -368,7 +374,7 @@ async def test_each_clicks_time_from_picture_to_click_is_recorded():
 
 
 @pytest.mark.parametrize("think, clicked", [(0.5, True), (0.7, False)])
-async def test_a_picture_older_than_0_6_s_when_the_click_would_be_sent_is_not_clicked(think, clicked):
+async def test_a_picture_older_than_0_6_s_when_the_click_would_be_sent_is_not_clicked(think, clicked, model_decides):
     clock = Clock()
     game = Game(clock, [0, 5])
     done = (await play(game, think=think, max_clicks=2)).done
@@ -381,7 +387,7 @@ async def test_a_picture_older_than_0_6_s_when_the_click_would_be_sent_is_not_cl
         assert len(done.record["cycles"]) == FIRST_STALE_LIMIT  # before the first click: one more look
 
 
-async def test_a_bridge_answer_that_makes_the_picture_too_old_sends_no_click():
+async def test_a_bridge_answer_that_makes_the_picture_too_old_sends_no_click(model_decides):
     clock = Clock()
     game = Game(clock, [0, 5])
     done = (await play(game, think=0.3, slow_bridge=0.4)).done  # 0.03 + 0.3 + 0.4 s from asking for the picture
@@ -399,7 +405,7 @@ async def test_a_question_with_a_preview_picture_reaches_the_bridges_authorizer(
     assert played.done.clicks == 1
 
 
-async def test_reaching_the_time_limit_mid_cycle_ends_it_as_the_time_limit():
+async def test_reaching_the_time_limit_mid_cycle_ends_it_as_the_time_limit(model_decides):
     clock = Clock()
     game = Game(clock, list(range(16)) * 2)
     done = (await play(game, max_seconds=1.0)).done  # a cycle is 0.13 s: the 8th starts at 0.91 s, its click at 1.04 s

@@ -25,6 +25,16 @@ describe("windowEffects", () => {
     expect(types(prompt, thinking)).toContain("returnFocus");
   });
 
+  it("keeps a record of a withdrawn task that had already done something", () => {
+    const effects = windowEffects(working, after(working, [{ type: "stopped", task: "t1", withdrawn: true }]));
+    expect(effects).toContainEqual({ type: "record", entry: expect.objectContaining({ outcome: "stopped", steps: 1 }) });
+  });
+
+  it("keeps no record of a task that was withdrawn before it did anything, and takes no keyboard", () => {
+    const withdrawn = after(thinking, [{ type: "stopped", task: "t1", withdrawn: true }]);
+    expect(windowEffects(thinking, withdrawn)).toEqual([{ type: "escape", on: false }]);
+  });
+
   it("starts listening for Esc twice once a task runs", () => {
     expect(windowEffects(prompt, thinking)).toContainEqual({ type: "escape", on: true });
   });
@@ -149,32 +159,6 @@ describe("windowEffects", () => {
     it("is never taken by the agent's own progress", () => {
       const next = reduce(panelWorking, { type: "step", task: "t1", n: 2, title: "Typing", dry: false });
       expect(types(panelWorking, next)).toEqual([]);
-    });
-  });
-
-  describe("in mascot style, where the bee shows the work", () => {
-    const quiet = { quiet: true };
-
-    it("hides the bar while the agent thinks or acts", () => {
-      expect(windowEffects(prompt, thinking, quiet).map((e) => e.type)).toContain("hide");
-    });
-
-    it("shows the bar again when it needs you", () => {
-      const asked = after(working, [{ type: "confirm", task: "t1", id: "c", question: "Send?", allow: "Send" }]);
-      expect(windowEffects(working, asked, quiet).map((e) => e.type)).toContain("show");
-    });
-
-    it("shows the bar with the result", () => {
-      expect(windowEffects(working, done, quiet).map((e) => e.type)).toContain("show");
-    });
-
-    it("keeps the panel on screen when you opened it", () => {
-      const next = reduce(panelWorking, { type: "step", task: "t1", n: 2, title: "x", dry: false });
-      expect(windowEffects(panelWorking, next, quiet).map((e) => e.type)).not.toContain("hide");
-    });
-
-    it("does nothing between steps", () => {
-      expect(windowEffects(thinking, working, quiet)).toEqual([]);
     });
   });
 });

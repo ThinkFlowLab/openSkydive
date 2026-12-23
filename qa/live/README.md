@@ -53,6 +53,24 @@ two checks that need `openskydive` importable. Where `agent/` is present they ru
 - `fast`: the fast agent, only where `agent/` is present, and only for the `click` task: the bridge has no fast
   agent, so `calc` and `form` refuse it.
 
+## Spoken tasks
+
+```sh
+bridge/.venv/bin/python qa/live/spoken.py --out DIR --browser "/path/to/Google Chrome for Testing.app"
+bridge/.venv/bin/python qa/live/spoken.py --out DIR --tasks sum,open-only --bridge-root ../another-checkout
+```
+
+Eleven sentences ([`spoken_tasks.py`](spoken_tasks.py)), said by macOS `say` and sent to the bridge as microphone frames.
+`--bridge-root` runs another checkout's bridge with the same sentences, to compare two commits. It needs
+`GEMINI_API_KEY` for cloud voice, the brain's key (`OPENROUTER_API_KEY` by default), the local speech models
+([docs/live-voice.md](../../docs/live-voice.md)) and the driver's permissions. The sentences and what the agent reads
+of the test apps go to those two services, as in the app. Quit Calculator, Dictionary and Google Chrome for Testing
+first: a run starts with them closed and closes them at its end.
+
+[`locked_bridge.py`](locked_bridge.py) lets the agent use only Calculator and Dictionary, or for a page Google Chrome for
+Testing. Each run writes its events, a [profile](../../docs/benchmarks.md#run-profiles) and a line in `runs.jsonl`;
+`false_start` says that it did something the sentence does not ask for.
+
 ## Preconditions (checked by the preflight; it stops on any)
 
 - `ANTHROPIC_API_KEY` in the environment. It is passed to the agent, never printed or written.
@@ -118,6 +136,45 @@ The app's phase is read from its buttons (Resume, Retry, Follow up, Pause/Stop).
 is resumed and makes the case UNTRUSTED. `e2e.py` does not answer the app's questions: a step that asks waits in
 the app until the case times out (`--timeout`, 120 s). Results: `results/e2e-*/e2e.json`, with every window read in
 `<case>.timeline.txt`. Exit 0 pass, 1 fail, 2 untrusted or a precondition missing.
+
+## Background mode (macOS, Windows, Linux)
+
+`qa/live/background.py` opens two windows: the form page in a browser (the target) and, over it, a small text window
+that has the keyboard focus (the front window, `background_front.py`). The task runs in the target. The front window
+counts every loss of focus and every pointer move, and the app in front is sampled about 5 to 10 times a second.
+
+```sh
+bridge/.venv/bin/python qa/live/background_selftest.py                          # the verdict rules only: no window
+bridge/.venv/bin/python qa/live/background_run_selftest.py                      # the runner's own logic: no window
+bridge/.venv/bin/python qa/live/background.py --out DIR                         # scripted steps: no model, no key
+bridge/.venv/bin/python qa/live/background.py --out DIR --brain live --runs 3   # the real model: costs a little
+```
+
+On Windows the program is `bridge\.venv\Scripts\python.exe`; set `PYTHONUTF8=1`. On Linux it needs X11, a window manager,
+`xdotool` and Tk (`python3-tk`). On macOS add `--browser` with the program of Google Chrome for Testing, so that your own
+Chrome is never the target. It sends real input: hands off the mouse and keyboard while it runs.
+
+| Case | What runs | Passes when |
+| --- | --- | --- |
+| `driver` | the steps straight through the driver, no bridge | the form is right; the front window kept the focus; the pointer stayed |
+| `task` | the same through the bridge in Background mode | as `driver`, with no question to take over the mouse and keyboard and no pause |
+| `typing` | `task`, while the script types into the front window | as `task`, and the front window got exactly what was typed |
+| `covered` | `task`, with the target fully under the front window | as `task` |
+| `act` | the same steps in Act mode, the control | the target comes to the front (skipped on Linux, where Act brings nothing forward) |
+
+`--cases voice` is asked for by name, on macOS only. It says the sentence to cloud voice with **Streaming** on, where one
+Gemini Live session hears and acts. It needs `GEMINI_API_KEY`, the local speech models and the bridge's `gpt-live` or
+`local-words` extra. The agent may use the two test windows only ([`locked_bridge.py`](locked_bridge.py)).
+
+On Linux the driver may use the real mouse and keyboard for any input, so the bridge must ask before every input step:
+all are answered Skip and the form must stay empty. `driver` is skipped there. Before each case the script types one letter
+into the front window, as a person using it has. Without it, Edge came to the front for 0.2 to 0.3 s on a Windows machine
+that nobody had touched.
+
+A takeover question is answered Skip, any other Allow. With `--brain live` the bridge runs in Private mode with the test
+browser only, and the page's text and pictures go to the model's provider. INVALID means that a precondition failed, for
+example that a window was never seen in front before the task. `runs.jsonl` has the evidence, `*.steps.json` the driver's
+answers. `.github/workflows/background-mode.yml` runs the scripted cases on Linux and Windows.
 
 ## The edge ring on Linux (manual)
 

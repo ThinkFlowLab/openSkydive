@@ -7,7 +7,11 @@ import pytest
 
 from openskydive_bridge import __main__ as bridge_main
 from openskydive_bridge.jiuwen_agent import STEERED_NOTE, JiuwenAgent, area_possible, chosen, driver_env, with_driver_env
+from openskydive_bridge.protocol import Command
 from openskydive_bridge.real_agent import RealAgent, screen
+from openskydive_bridge.restart import OPENING_LIST
+from openskydive_bridge.scope import EveryApp
+from openskydive_bridge.session import Session
 
 from .jiuwen_stand_ins import Connection, ScriptedModel, text_reply, tool_reply
 from .driver_delivery import Delivery
@@ -22,21 +26,21 @@ def _args(argv=()):
 
 def test_the_jiuwen_agent_is_the_default_and_classic_runs_the_previous_one(monkeypatch):
     monkeypatch.delenv("OPENSKYDIVE_AGENT", raising=False)
-    assert type(bridge_main._agent(_args())) is JiuwenAgent
+    assert type(bridge_main._agent(_args(), None)) is JiuwenAgent
     for default in ("", " ", "default", "Default", "jiuwen"):
         monkeypatch.setenv("OPENSKYDIVE_AGENT", default)
-        assert type(bridge_main._agent(_args())) is JiuwenAgent
+        assert type(bridge_main._agent(_args(), None)) is JiuwenAgent
     for classic in ("classic", " Classic "):
         monkeypatch.setenv("OPENSKYDIVE_AGENT", classic)
-        assert type(bridge_main._agent(_args())) is RealAgent
+        assert type(bridge_main._agent(_args(), None)) is RealAgent
     for unknown in ("fast", "jiuwenx", "classicx"):
         # A misspelt choice runs no agent, and each task fails with why (test_a_misspelt_agent_fails_each_task_...).
         monkeypatch.setenv("OPENSKYDIVE_AGENT", unknown)
-        refused = bridge_main._agent(_args())
+        refused = bridge_main._agent(_args(), None)
         assert type(refused) is bridge_main.Refused
         assert refused.reason.startswith(f"OPENSKYDIVE_AGENT='{unknown}' is not an agent")
     monkeypatch.setenv("OPENSKYDIVE_AGENT", " Jiuwen ")
-    assert type(bridge_main._agent(_args())) is JiuwenAgent
+    assert type(bridge_main._agent(_args(), None)) is JiuwenAgent
     assert chosen({"OPENSKYDIVE_AGENT": "jiuwen"}) and chosen({}) and not chosen({"OPENSKYDIVE_AGENT": "classic"})
 
 
@@ -46,7 +50,7 @@ async def test_a_misspelt_agent_fails_each_task_with_why_and_the_bridge_stays_up
     from .test_session import Overlay
 
     monkeypatch.setenv("OPENSKYDIVE_AGENT", "jiuwn")
-    overlay = Overlay(bridge_main._agent(_args()), confirm=False)
+    overlay = Overlay(bridge_main._agent(_args(), None), confirm=False)
     try:
         for task in ("t1", "t2"):
             await overlay.start(task=task)
@@ -62,7 +66,7 @@ async def test_a_misspelt_agent_fails_each_task_with_why_and_the_bridge_stays_up
 
 def test_the_demo_ignores_the_choice(monkeypatch):
     monkeypatch.setenv("OPENSKYDIVE_AGENT", "jiuwen")
-    assert type(bridge_main._agent(_args(argv=["--fake"]))).__name__ == "FakeAgent"
+    assert type(bridge_main._agent(_args(argv=["--fake"]), None)).__name__ == "FakeAgent"
 
 
 @pytest.fixture
@@ -76,7 +80,7 @@ async def test_qwen_desktop_task_needs_only_dashscope(needs_computer_use, monkey
     from .test_live_brain import ENV, FakeWire, act
 
     wire = FakeWire([[act(1, "finish", answer="Ready")]])
-    monkeypatch.setattr(live_brain, "QwenWire", lambda env, url: wire)
+    monkeypatch.setattr(live_brain, "QwenWire", lambda env: wire)
     agent = JiuwenAgent({**ENV, "OPENSKYDIVE_RUN_LOGS": "off", "OPENSKYDIVE_LOCATE": "off"})
     try:
         agent._agent = agent._build()
@@ -137,7 +141,7 @@ async def test_each_model_call_only_adds_to_the_one_before(needs_computer_use):
         model.close()
     assert answer == "It shows 7."
     # The model's three reads, after the apps listed once before the task's first computer_use call.
-    assert [inputs["code"] for _, inputs in connection.calls][0] == "print(computer.list_apps())"
+    assert [inputs["code"] for _, inputs in connection.calls][0] == OPENING_LIST  # listed at the task's start
     assert len(connection.calls) == 4
     assert len(model.requests) == 4
     for before, after in zip(model.requests, model.requests[1:]):
@@ -145,9 +149,65 @@ async def test_each_model_call_only_adds_to_the_one_before(needs_computer_use):
         assert len(_messages(after)) > len(_messages(before))
 
 
-async def test_the_system_prompt_and_tools_are_computer_uses(needs_computer_use):
-    from computer_use_agent.prompt import system_prompt
+async def test_the_app_the_request_names_is_read_first_and_given_as_the_model_s_own_call(needs_computer_use):
+    """The first look (first_look.py): the read is made before the first model call and is in that call's request as
+    an assistant computer_use call and its tool reply, after the request; the request itself carries no window text."""
+    import json
 
+    from openskydive_bridge.first_look import look_code
+    from openskydive_bridge.preamble import with_preamble
+
+    tree = "Window 0: \"Calculator\".\nTree: full\n\t9 button 7"
+
+    def answer(name, inputs):
+        return "'Calculator' 1 window(s)\n'Finder' 0 window(s)" if "list_apps" in inputs["code"] else tree
+
+    model = ScriptedModel([tool_reply(("computer_use", {"title": "Press 7", "code": 'computer.app("Calculator").element(9).click()'})),
+                           text_reply("Pressed 7."), text_reply("Pressed 8.")])
+    connection = Connection(answer)
+    agent = _agent(model, connection)
+    events = []
+    try:
+        for text, answer in (("In Calculator, press 7", "Pressed 7."), ("In Calculator, press 8", "Pressed 8.")):
+            # As the session starts a run: the request with its preamble, the user's own words on the authorizer.
+            # A next task in the same conversation keeps the first's history and takes its own look, under its own id.
+            async def allow(title, code):
+                return None
+
+            allow.may_look, allow.asked_for = _may_look, text
+            assert await agent.run(with_preamble("act", text, text), "f1", lambda kind, data: events.append((kind, data)),
+                                   allow) == answer
+    finally:
+        await agent.close()
+        model.close()
+    codes = [inputs["code"] for _, inputs in connection.calls]
+    assert codes[:3] == [OPENING_LIST, look_code("Calculator"), 'computer.app("Calculator").element(9).click()']
+    first = _messages(model.requests[0])
+    user, call, reply = first[-3:]
+    assert user["role"] == "user" and "Tree: full" not in json.dumps(user)
+    (tool_call,) = call["tool_calls"]
+    assert call["role"] == "assistant" and tool_call["function"]["name"] == "computer_use"
+    assert json.loads(tool_call["function"]["arguments"])["code"] == look_code("Calculator")
+    assert reply["role"] == "tool" and reply["tool_call_id"] == tool_call["id"] and "9 button 7" in reply["content"]
+    second = _messages(model.requests[1])
+    assert second[: len(first)] == first  # the look stays where it was given: later calls only add
+    ids = [call["id"] for message in _messages(model.requests[2]) for call in message.get("tool_calls") or []]
+    assert len(ids) == 3 and len(set(ids)) == 3  # two looks and the click: no id given twice
+    # The look is reported as any call is, so the session's checks learn from it (Authorizer.saw: element labels,
+    # the task outcome) before the model's first call, as they would from the model's own read.
+    kinds = [kind for kind, data in events if kind in ("tool_call", "tool_result")]
+    assert kinds[:4] == ["tool_call", "tool_result", "tool_call", "tool_result"]
+    assert events[[kind for kind, _ in events].index("tool_call")][1]["arguments"]["code"] == look_code("Calculator")
+    assert "9 button 7" in str(next(data for kind, data in events if kind == "tool_result"))
+
+
+@pytest.mark.parametrize("platform", ["win32", "darwin", "linux"])
+async def test_the_system_prompt_and_tools_are_computer_uses(needs_computer_use, platform, monkeypatch):
+    from types import SimpleNamespace
+    from computer_use_agent.prompt import system_prompt
+    from openskydive_bridge import jiuwen_agent
+
+    monkeypatch.setattr(jiuwen_agent, "sys", SimpleNamespace(platform=platform))
     model = ScriptedModel([text_reply("Nothing to do.")])
     agent = _agent(model, Connection())
     try:
@@ -160,6 +220,12 @@ async def test_the_system_prompt_and_tools_are_computer_uses(needs_computer_use)
     assert system.startswith(system_prompt(routing=False)[:200])
     assert [t["function"]["name"] for t in request["tools"]] == ["computer_use", "computer_use_reset", "run_plan"]
     assert "## run_plan" in system
+    if platform != "win32":
+        assert "Do not print a prefix of obs.text" not in system
+        return
+    assert "Do not print a prefix of obs.text" in system
+    assert r'print("\n".join(line for line in obs.text.splitlines() if "download" in line.casefold()))' in system
+    assert "follow the driver's pagination hints" in system
 
 
 async def test_an_agent_built_off_the_event_loop_runs_on_it(needs_computer_use):
@@ -265,7 +331,7 @@ async def test_a_run_after_a_stop_still_works(needs_computer_use):
 # ---- no model call while the run is held ---------------------------------------------------------
 
 from openskydive_bridge.arbiter import (  # noqa: E402
-    Arbiter, pause_button, resume_button, stop, voice_soft_hold,
+    Arbiter, pause_button, resume_button, stop, user_input, voice_soft_hold,
 )
 
 
@@ -426,7 +492,8 @@ def _press(number: int, label: str, shows: str | None = None, **extra) -> dict:
 
 def _acts(connection: Connection) -> list[str]:
     return [inputs["code"] for name, inputs in connection.calls if name == "computer_use"
-            and ".read(" not in inputs["code"] and "computer.list_windows(" not in inputs["code"]]
+            and ".read(" not in inputs["code"] and "computer.list_windows(" not in inputs["code"]
+            and "computer.list_apps(" not in inputs["code"]]
 
 
 async def test_a_plan_that_proves_the_task_done_ends_it_without_another_model_call(needs_computer_use):
@@ -606,11 +673,12 @@ async def test_a_run_writes_its_timings_and_no_content(needs_computer_use, tmp_p
         model.close()
     log = _run_lines(tmp_path)
     assert [line["event"] for line in log] == [
-        "task_received", "agent_built", "driver_connected",
+        "task_received", "agent_built", "apps_listed", "first_look", "driver_connected",
         "model_call_started", "model_call_ended", "plan", "tool_call",
         "model_call_started", "model_call_ended", "run_ended",
     ]
     assert log[0]["query_len"] == len(task) and log[-1]["result"] == "answered"
+    assert log[0]["model"] == "m"  # the configured model, so a run says which brain it was
     assert [line["n"] for line in log if line["event"] == "model_call_ended"] == [1, 2]
     (plan,) = [line for line in log if line["event"] == "plan"]
     assert plan["steps"][0]["text_len"] == len(typed) and "execute_ms" in plan["steps"][0]
@@ -635,6 +703,22 @@ async def test_a_stopped_run_says_so_in_its_log(needs_computer_use, tmp_path):
     log = _run_lines(tmp_path)
     assert log[-1] == {"event": "run_ended", "t_ms": log[-1]["t_ms"], "result": "stopped"}
     assert "model_call_started" in [line["event"] for line in log]
+
+
+async def test_the_run_log_says_what_paused_the_task_and_what_let_it_go_on(needs_computer_use, tmp_path):
+    model, connection = _held_during_a_call("Typed it.")
+    session = Session(_logged_agent(model, connection, tmp_path), lambda event: None, confirm=False, scope=EveryApp())
+    try:
+        await session.handle(Command("start", {"task": "t1", "text": "Type it", "mode": "act"}))
+        await _until(lambda: connection.calls)
+        session._arbiter.signal(user_input("Paused: you used the mouse or keyboard"))
+        await session.handle(Command("resume", {"task": "t1"}))
+        await asyncio.wait_for(session._worker, 5)
+    finally:
+        await session.close()
+        model.close()
+    holds = [(line["event"], line["by"]) for line in _run_lines(tmp_path) if "by" in line]
+    assert holds == [("paused", "user_input"), ("resumed", "resume_button")]
 
 
 async def test_a_new_instruction_mid_plan_stops_it_and_is_read_at_the_next_model_call(needs_computer_use):
@@ -756,7 +840,7 @@ async def test_a_step_asked_about_while_a_new_instruction_came_does_not_run():
     steering.started()
 
     async def answered_yes_after_a_new_instruction(title, code, risky=False):
-        steering.push("make it 9 instead")
+        steering.push("make it 9 instead", halts=True)
         return None
 
     toolkit = Toolkit()
@@ -872,7 +956,7 @@ async def test_a_computer_use_call_after_a_new_instruction_is_not_run_or_asked_a
 
     async def authorize(title, code, risky=False):
         asked.append(title)
-        agent._steering.push("make it 9 instead")
+        agent._steering.push("make it 9 instead", halts=True)
         return None
 
     agent._authorize = authorize
@@ -891,7 +975,7 @@ async def test_a_question_withdrawn_by_a_new_instruction_tells_the_model_of_the_
     from openskydive_bridge.authorizer import NOT_RUN
 
     async def withdrawn(title, code, **options):
-        agent._steering.push("make it 20 instead")
+        agent._steering.push("make it 20 instead", halts=True)
         return NOT_RUN["act"]
 
     agent._authorize = withdrawn
@@ -905,7 +989,7 @@ async def test_another_reason_a_call_did_not_run_stands_after_a_new_instruction(
     outside = "Not run: only TextEdit may be used in this task."
 
     async def out_of_scope(title, code, **options):
-        agent._steering.push("make it 20 instead")
+        agent._steering.push("make it 20 instead", halts=True)
         return outside
 
     agent._authorize = out_of_scope
@@ -1122,3 +1206,16 @@ async def test_once_the_run_has_read_its_last_instruction_it_takes_no_more(monke
     await agent.run("make it 30", "c1", lambda kind, data: None, None)
     assert turns == ["make it 30", change]
     assert late == [False]
+
+
+def test_the_apps_listed_at_a_task_s_start_go_with_its_request_only(monkeypatch):
+    """restart.py: the first run of a task is given the listing; a follow-up instruction (whose words start with
+    the steering marker for the brain) and the Qwen brain, which makes its own first look, are not."""
+    from openskydive_bridge import live_brain
+
+    agent = JiuwenAgent({})
+    assert agent._gives_apps()
+    agent._following = True
+    assert not agent._gives_apps()
+    brain = JiuwenAgent({live_brain.BRAIN_VARIABLE: live_brain.QWEN_OMNI})
+    assert not brain._gives_apps()

@@ -40,6 +40,11 @@ impl Ring {
             Ring::None => None,
         }
     }
+
+    /// Whether the agent may click now, so nothing of ours that takes clicks may be in its way.
+    pub fn agent_clicks(self) -> bool {
+        self == Ring::Blue
+    }
 }
 
 /// A rectangle in physical pixels.
@@ -138,6 +143,14 @@ mod tests {
         assert_ne!(Ring::Dry.color(), Ring::Blue.color());
         assert_eq!(Ring::Amber.color(), Some((255, 176, 50, 255)));
         assert_eq!(Ring::None.color(), None);
+    }
+
+    #[test]
+    fn only_an_agent_that_clicks_needs_the_mascot_out_of_its_way() {
+        assert!(Ring::Blue.agent_clicks());
+        for ring in [Ring::Dry, Ring::Amber, Ring::None] {
+            assert!(!ring.agent_clicks(), "{ring:?}");
+        }
     }
 
     #[test]

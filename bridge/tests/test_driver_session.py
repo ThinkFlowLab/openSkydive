@@ -155,7 +155,7 @@ async def test_the_jiuwen_agent_gives_the_brain_its_run_log_and_checks_its_eleme
            "DASHSCOPE_API_KEY": "k", "DASHSCOPE_REGION": "cn-beijing", "DASHSCOPE_WORKSPACE_ID": "ws-test"}
     made = []
     real = live_brain.model
-    monkeypatch.setattr(live_brain, "model", lambda e: made.append(real(e)) or made[-1])
+    monkeypatch.setattr(live_brain, "model", lambda e, gemini: made.append(real(e, gemini)) or made[-1])
     agent = JiuwenAgent(env)
     try:
         await agent._built()

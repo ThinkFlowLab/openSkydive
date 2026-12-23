@@ -19,9 +19,29 @@ describe("parseEvent", () => {
     expect(new Set(events.map((e) => e.json.type))).toEqual(new Set(EVENT_TYPES));
   });
 
-  it.each(["gemini", "qwen", "openai", "asr-chat", "gpt-live"])("keeps the active %s voice provider from the bridge", (provider) => {
+  it("refuses a voice activity it does not know", () => {
+    expect(parseEvent('{"dir":"event","type":"voice_activity","state":"humming","text":"","resumes":false}')).toBeNull();
+  });
+
+  it.each(["gemini", "qwen", "openai", "openrouter", "gpt-live", "asr-chat"])("keeps the active %s voice provider from the bridge", (provider) => {
     const status = { type: "live_voice", on: true, connected: true, spent_usd: 0.07, reason: "", voice_provider: provider };
     expect(parseEvent(JSON.stringify({ dir: "event", ...status }))).toEqual(status);
+  });
+
+  it("keeps the early mark of a voice request only when it is true, and of no other event", () => {
+    const request = { type: "voice_request", text: "open the", heard: "open the", submit: true };
+    const read = (event: object) => parseEvent(JSON.stringify({ dir: "event", ...event }));
+    expect(read({ ...request, early: true })).toEqual({ ...request, early: true });
+    for (const early of [false, "true", 1]) expect(read({ ...request, early })).toEqual(request);
+    expect(read({ type: "resumed", task: "t1", early: true })).toEqual({ type: "resumed", task: "t1" });
+  });
+
+  it("keeps the withdrawn mark of a stopped task only when it is true, and of no other event", () => {
+    const read = (event: object) => parseEvent(JSON.stringify({ dir: "event", ...event }));
+    const stopped = { type: "stopped", task: "t5" };
+    expect(read({ ...stopped, withdrawn: true })).toEqual({ ...stopped, withdrawn: true });
+    for (const withdrawn of [false, "true", 1]) expect(read({ ...stopped, withdrawn })).toEqual(stopped);
+    expect(read({ type: "resumed", task: "t5", withdrawn: true })).toEqual({ type: "resumed", task: "t5" });
   });
 
   it("returns null for a line that is not JSON", () => {

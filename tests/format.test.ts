@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { elapsed, historyMeta, stepMeta } from "../src/core/format";
+import { alertText, elapsed, historyMeta, historyWhen, inSentenceCase, stepMeta } from "../src/core/format";
+
+new Date(0).toLocaleString(); // The first call loads the locale's data: on a slow Windows runner that is longer than a test may take.
 
 describe("elapsed", () => {
   it.each([
@@ -14,6 +16,35 @@ describe("elapsed", () => {
 
   it("treats a negative duration as zero", () => {
     expect(elapsed(-5)).toBe("0:00");
+  });
+});
+
+describe("alertText", () => {
+  it.each([
+    ["Not sent: “OPEN MY NOTES”", "Not sent: “Open my notes”"],
+    ["Not sent: “BBC”", "Not sent: “BBC”"],
+    ["没听清: “打开 BBC”", "没听清: “打开 BBC”"],
+  ])("writes the quoted capitals of the recognizer as a sentence, and keeps a name: %s", (alert, shown) => {
+    expect(alertText(alert)).toBe(shown);
+  });
+});
+
+describe("inSentenceCase", () => {
+  it.each([
+    ["PLEASE OPEN THE CALCULATOR", "Please open the calculator"],
+    ["OPEN CHROME AND I'LL READ WHAT I WROTE", "Open chrome and I'll read what I wrote"],
+    ["昨天是 MONDAY TODAY IS 礼拜二", "昨天是 monday today is 礼拜二"],
+    ["ĐI CHỢ", "Đi chợ"],
+    ["2 APPLES PLEASE", "2 apples please"],
+    ["ÖFFNE DEN RECHNER", "Öffne den rechner"],
+    ["GO TO MY\n\nChanged while it ran: OPEN THE BBC PAGE\n\nChanged while it ran: Then open BBC.",
+      "Go to my\n\nChanged while it ran: Open the bbc page\n\nChanged while it ran: Then open BBC."],
+  ])("writes the recognizer's capitals as a sentence: %s", (heard, shown) => {
+    expect(inSentenceCase(heard)).toBe(shown);
+  });
+
+  it.each(["Then open BBC NEWS.", "BBC", "继续", "2 + 3", ""])("leaves other words as they are: %j", (words) => {
+    expect(inSentenceCase(words)).toBe(words);
   });
 });
 
@@ -34,5 +65,19 @@ describe("historyMeta", () => {
     [1, null, "1 step"],
   ])("shows %i steps and %s ms as %s", (steps, durationMs, text) => {
     expect(historyMeta(steps, durationMs)).toBe(text);
+  });
+});
+
+describe("historyWhen", () => {
+  const now = new Date(2026, 9, 14, 0, 30).getTime();
+  const at = (month: number, day: number, year = 2026): string => historyWhen(new Date(year, month, day, 23, 5).getTime(), now);
+
+  it("shows the time today, then the day, then the date", () => {
+    expect(historyWhen(new Date(2026, 9, 14, 0, 5).getTime(), now)).toMatch(/05/);
+    expect(at(9, 13)).toBe("Yesterday");
+    expect(at(9, 12)).toBe("Monday");
+    expect(at(9, 8)).toBe("Thursday");
+    expect(at(9, 7)).toBe("Oct 7");
+    expect(at(11, 31, 2025)).toBe("Dec 31, 2025");
   });
 });

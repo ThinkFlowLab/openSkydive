@@ -7,10 +7,13 @@ pub mod dev_home;
 pub mod doctor;
 pub mod esc_esc;
 pub mod focus;
+#[cfg(windows)]
+mod glass;
 pub mod hands;
 pub mod history;
 pub mod key_hold;
 pub mod keys;
+pub mod language;
 pub mod layout;
 pub mod login_env;
 mod login_item;
@@ -27,5 +30,6 @@ pub mod shortcuts;
 pub mod tracker;
 pub mod update;
 pub mod voice;
+pub mod voice_setup;
 
 pub use app::run;

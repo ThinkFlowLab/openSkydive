@@ -8,6 +8,10 @@ from .test_local_words import FakeSpotter, spoken
 from .test_voice_undelivered import Refusing, holder, running, said_while_running
 
 
+def ear(kind, evidence, **more):
+    return LiveEvent("call", call_id="c1", name="intent", args={"kind": kind, "evidence": evidence, **more})
+
+
 @pytest.mark.parametrize("timeout", [False, True])
 async def test_lost_change_cannot_be_released_by_a_local_continue(timeout):
     spotter = FakeSpotter("把金额改成两千元")
@@ -22,6 +26,7 @@ async def test_lost_change_cannot_be_released_by_a_local_continue(timeout):
     assert holder(app) == "voice"
     spotter.final = spotter.partial = "继续"
     await spoken(app)
+    await app.backend.says(LiveEvent("heard", text="继续"), ear("resume", "继续"), LiveEvent("turn_done"))
     assert holder(app) == "voice" and not app.of("resumed")
     await app.send("resume", task="t1")
     assert holder(app) is None
@@ -29,7 +34,8 @@ async def test_lost_change_cannot_be_released_by_a_local_continue(timeout):
     await spoken(app)
     spotter.final = spotter.partial = "继续"
     await spoken(app)
-    assert holder(app) is None
+    await app.backend.says(LiveEvent("heard", text="继续"), ear("resume", "继续"), LiveEvent("turn_done"))
+    assert holder(app) is None  # RFC v2: going on is the ear's resume with the user's words
     await app.session.close()
 
 
@@ -61,6 +67,7 @@ async def test_conflict_stays_paused_until_a_corrected_instruction_is_taken(loca
     assert holder(app) == "voice" and app.of("voice_alert")
     spotter.final = spotter.partial = "继续"
     await spoken(app)
+    await app.backend.says(LiveEvent("heard", text="继续"), ear("resume", "继续"), LiveEvent("turn_done"))
     assert holder(app) == "voice"
     spotter.final = spotter.partial = local
     await spoken(app)
@@ -69,7 +76,8 @@ async def test_conflict_stays_paused_until_a_corrected_instruction_is_taken(loca
     assert holder(app) == "voice"
     spotter.final = spotter.partial = "继续"
     await spoken(app)
-    assert holder(app) is None
+    await app.backend.says(LiveEvent("heard", text="继续"), ear("resume", "继续"), LiveEvent("turn_done"))
+    assert holder(app) is None  # RFC v2: going on is the ear's resume with the user's words
     await app.session.close()
 
 
@@ -123,9 +131,12 @@ async def test_local_words_cannot_release_an_unanswered_change(word):
     assert holder(app) == "voice_soft"
     spotter.final = spotter.partial = word
     await spoken(app)
-    assert holder(app) == "voice" and not app.of("resumed")
-    await app.backend.says(LiveEvent("turn_done"))
+    assert app.session._arbiter.paused and not app.of("resumed")  # RFC v2: the words go to the ear, still held
+    await app.backend.says(LiveEvent("turn_done"))  # the change: nothing done
+    await app.backend.says(LiveEvent("heard", text=word), ear("ack" if word == "好的" else "resume", word),
+                           LiveEvent("turn_done"))  # said over it: it cannot let the lost change go
     spotter.final = spotter.partial = "继续"
     await spoken(app)
+    await app.backend.says(LiveEvent("heard", text="继续"), ear("resume", "继续"), LiveEvent("turn_done"))
     assert holder(app) == "voice" and not app.of("resumed")
     await app.session.close()

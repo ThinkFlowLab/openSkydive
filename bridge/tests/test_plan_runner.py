@@ -440,6 +440,7 @@ class Watch:
     def __init__(self):
         self.instruction = False
         self.pauses = 0
+        self.session = 0
         self.current = True  # whether the plan's element numbers are of the driver session now
 
     def ids_current(self, app):
@@ -538,6 +539,35 @@ async def test_a_plan_written_on_numbers_of_an_earlier_driver_session_runs_nothi
     outcome = await runner(desktop, watch=watch)(plan(press(9, "7"), press(10, "8")))
     assert [kind for kind, _ in desktop.log].count("act") == 0
     assert f"1. Press 7 -> {RENUMBERED}" in outcome.text
+    assert [kind for kind, _ in desktop.log].count("read") == 1
+    assert "Tree: full" in outcome.text and outcome.app == "Calculator"
+
+
+async def test_a_missing_old_number_returns_the_current_tree_without_replaying_the_click():
+    desktop, watch = Calculator(), Watch()
+    watch.current = False
+    outcome = await runner(desktop, watch=watch)(plan(press(999, "7")))
+    assert not outcome.complete and not acts(desktop)
+    assert RENUMBERED in outcome.text and "Tree: full" in outcome.text
+    assert outcome.app == "Calculator" and outcome.records[0]["result"] == "renumbered"
+
+
+async def test_a_second_reset_during_the_read_requires_a_fresh_tree():
+    desktop, watch = Calculator(), Watch()
+    watch.current = False
+    read = desktop.read
+
+    async def reset_once(code):
+        reply = await read(code)
+        if watch.session == 0:
+            watch.session += 1
+            desktop.display = "5"
+        return reply
+
+    desktop.read = reset_once
+    outcome = await runner(desktop, watch=watch)(plan(press(9, "7")))
+    assert not acts(desktop) and RENUMBERED in outcome.text
+    assert f"text {LRM}5" in outcome.text
 
 
 async def test_after_a_reset_steps_without_element_numbers_still_run():

@@ -399,7 +399,7 @@ async def test_repro_a_stop_with_no_task_going_resets_the_worker(leftover, monke
     failing = [True]
 
     async def reset_once_failing(name, inputs):
-        if failing:
+        if failing and name == "computer_use_reset":  # the task's first reset; its start lists the apps first
             failing.clear()
             driver.resets += 1
             return SimpleNamespace(isError=True)
@@ -669,7 +669,7 @@ def test_repro_what_reaches_attributes_or_files_past_the_written_syntax_is_refus
 
 
 def test_every_listed_member_exists_here():
-    """The list is read against the Python and Pillow the agent is set up with (3.12, Pillow 12): a member
+    """The list is read against the Python and Pillow the agent is set up with (3.12, Pillow 13): a member
     renamed or gone fails here rather than in the model's code."""
     import importlib
 

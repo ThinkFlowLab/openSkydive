@@ -8,18 +8,20 @@
 | --- | --- |
 | Act | The agent does the task. It brings the app it works in to the front, so you see what it does. It tries to ask first before sending, deleting or paying. |
 | Background | As Act, with the same questions, but the app is left where it is and touching the mouse or keyboard does not pause it: you keep using the computer while it works. A step that needs the real mouse and keyboard, such as a click at a point on the screen, still asks first and brings its app forward, and while that step runs, touching the mouse or keyboard pauses it as in Act. |
-| Dry run | The agent plans and shows each step; nothing is clicked or typed. |
+| Dry run | The agent plans and shows each step; nothing is clicked or typed. When it is done, **Run it for real** does the same request in Act mode. A follow-up has no such button. |
 | Guide | The agent shows you each step to do yourself. |
 
-Choose the mode in the panel before you run a task; a task started by voice uses the mode chosen there. Background
-replaces the earlier *Work in the background* switch in Settings: if you had it on, the panel starts in Background once
-after the update.
+Choose the mode in the panel before you run a task; a task started by voice uses the mode chosen there. The app starts
+in the mode you last picked. A mode another agent sets, or **Run it for real**, lasts until the app closes. Background
+replaces the earlier *Work in the background* switch in Settings: if you had it on and have picked no mode since, the
+panel starts in Background.
 
 The screen's edge glows blue while the agent works, and amber when it needs you.
 
 If you touch the mouse or keyboard while the agent works in Act mode, it pauses within a moment (in Background
 mode only during a step that took over the mouse and keyboard, and not with *Pause when I use the mouse or keyboard* off). The bar says so, and
-**Resume** (or ⌘P in the panel) continues. What you pressed to start the task or to resume doesn't count, and neither do
+**Resume** (or ⌘P in the panel) continues; with Cloud voice on, so does saying "继续" (it goes on at once, and
+touching the desk again pauses it again). What you pressed to start the task or to resume doesn't count, and neither do
 the agent's own clicks. While the agent is in the middle of one of its own steps, your input cannot be told apart from
 its clicks and keys: if you keep going, it pauses once that step ends; to stop it at once, press **Esc Esc**. Turn it
 off in Settings → Privacy and safety.
@@ -63,30 +65,42 @@ off by default and leaves your confirmation settings unchanged.
 
 | Action | macOS | Windows and Linux | Works |
 | --- | --- | --- | --- |
-| Open the panel / back to the pill | ⌥Space | Ctrl+Shift+Space | anywhere |
+| Open the panel / back to the pill | ⌥Space | Alt+Space (Linux: Ctrl+Shift+Space) | anywhere |
 | Stop | Esc Esc | Esc Esc | anywhere, while a task runs |
 | Pause / resume | ⌘P | Ctrl+P | in the panel |
 | Microphone | ⌘D | Ctrl+D | in the panel |
 | Act / Background / Dry run / Guide | ⌘1 / ⌘2 / ⌘3 / ⌘4 | Ctrl+1 / 2 / 3 / 4 | in the panel |
 | Allow / skip a confirmation | ⌘↩ / ⌘⌫ | Ctrl+Enter / Ctrl+Backspace | in the panel |
 | Run again | ⌘R | Ctrl+R | in the panel |
-| History / Settings | ⌘Y / ⌘, | Ctrl+H / Ctrl+, | in the panel |
+| History / Settings | ⌘Y / ⌘, | Ctrl+Y (Linux: Ctrl+H) / Ctrl+, | in the panel |
 
-Each button in the overlay shows its shortcut. The pill shows only ⌥Space and Esc Esc, because the other keys
+On Windows, Ctrl+Shift+Space opens the panel too, until you set your own key. Use it if another app has taken Alt+Space.
+
+Each button in the overlay shows its shortcut. The pill shows only the open key and Esc Esc, because the other keys
 work only while the panel has the keyboard.
+
+While the agent thinks or works without Cloud voice, the pill says **Not listening**. Expand it to type a change.
 
 Change any of them in Settings → Shortcuts: click a shortcut and press the new keys. Esc Esc is fixed. Settings →
 Shortcuts → *Show shortcuts on buttons* hides the key caps.
 
 ## Appearance
 
-Settings → Appearance: **Top pill** (default), **Menu bar popover** (opens under the tray icon), or **Mascot**
-(Beebou sits in a corner and shows the work; the bar appears only when it needs you).
+Settings → Appearance has three choices, each independent of the others:
 
-While a task runs you see it one of two ways, in whichever of those places:
-
-- **Pill** (default): one steady line with the current step. It never changes width or jumps.
-- **Panel**: the whole task. Every step with a tick, the full answer, earlier turns, and a box to follow up.
+- **Show mascot** (on by default): Glide the owl sits in the bottom-right corner and shows by its pose how the task is
+  going. Click it to open the bar, or drag it anywhere on the screen; it stays there. Right-click it and choose
+  **Hide until next start** to send it away until you open openSkydive again, or until you turn **Show mascot** off
+  and on. While the agent clicks and types, clicks pass through it.
+- **Bar position**: **Top of screen** (default) or **Under the menu bar icon** (**By the tray icon** on Windows). On
+  Linux the bar opens at the top either way. When a step uses the shared mouse, its clicks pass through the bar for
+  up to 3 seconds; the bar's own buttons cannot be clicked meanwhile. **Esc Esc** still stops the task, unless that step
+  presses keys itself.
+- **While a task runs**: what the bar shows, from the next task you send:
+  - **Current step** (default), the pill: one steady line. It never changes width or jumps.
+  - **All steps**, the panel: every step with a tick, the full answer, earlier turns, and a box to follow up. When the
+    task ends, open the panel or click the mic to say the follow-up. A line under the box says whether dictation is
+    listening.
 
 <table>
   <tr>
@@ -100,4 +114,26 @@ While a task runs you see it one of two ways, in whichever of those places:
 </table>
 
 Press **⌥Space** to open the panel and type there, and again to go back to the pill. To start in the panel
-instead, choose it under "Open tasks as".
+instead, choose **All steps** under "While a task runs".
+
+The box grows with your request. **Enter** runs it and **Shift+Enter** starts a new line.
+
+**History** opens your finished tasks inside the panel. Click one to see its whole request and its result. **Edit and
+run again** puts the request back in the box and turns dictation off, so that it does not replace the request. Turn it
+on again with the microphone button: it listens once the box has no text you typed or put back. Cloud voice stays on, and a task you say to it still starts.
+
+### My language
+
+Settings → Appearance → **My language**: Automatic (the default), English, 中文（简体）, 日本語, 한국어, Español,
+Français or Deutsch. Automatic leaves each model to tell your language from what you say and type. Pick yours when it
+guesses wrong, for example when a short English request gets Chinese steps, or when cloud voice writes "继续" as "繼續"
+or hears "click it" as another language. A picked language:
+
+- is named to the task model with each request, which then writes its step titles and answers in it;
+- is given to cloud voice's speech recognition as a hint (GPT Realtime, OpenRouter and Gemini) the next time you turn
+  cloud voice on. Qwen and GPT-Live are not told and still guess ([why](live-voice.md#setup));
+- is named to the Qwen Omni brain too, when it decides the task;
+- is the language the microphone's speech recognition listens in, instead of your system's.
+
+The language's name goes to the model providers you already use, with your request or your speech. A task another
+agent starts through MCP goes without it.

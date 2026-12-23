@@ -48,7 +48,7 @@ def test_only_the_latest_runs_are_kept(tmp_path):
         old.write_text("{}\n")
         os.utime(old, (1000 + n, 1000 + n))
     (tmp_path / "notes.txt").write_text("not a run")
-    log = RunLog.start(tmp_path, keep=3)
+    log = RunLog.start(tmp_path, keep=3, now=lambda: 2000.0)  # within MAX_AGE of them: only the count prunes
     kept = sorted(path.name for path in tmp_path.glob("*.jsonl"))
     assert kept == sorted(["20261201-100003-42-000003.jsonl", "20261201-100004-42-000004.jsonl", log.path.name])
     assert (tmp_path / "notes.txt").exists()
@@ -81,3 +81,20 @@ async def test_a_plan_records_typed_text_by_its_length_only():
     outcome = await PlanRun(Calculator(), sleep=instant)({"app": "Calculator", "steps": [step]})
     assert outcome.records[0]["text_len"] == len(secret)
     assert secret not in json.dumps(outcome.records) and secret not in json.dumps(outcome.before)
+
+
+def test_runs_are_kept_for_seven_days_not_by_count(tmp_path):
+    """(v8.1 Mac runs, 12-21) Twenty runs were less than one evening's tasks: a run is kept for seven days."""
+    from openskydive_bridge.run_log import MAX_AGE
+
+    now = 10_000_000.0
+    for n in range(30):
+        recent = tmp_path / f"20261221-1000{n:02d}-42-0000{n:02d}.jsonl"
+        recent.write_text("{}\n")
+        os.utime(recent, (now - 3600 - n, now - 3600 - n))
+    old = tmp_path / "20261201-100000-42-000099.jsonl"
+    old.write_text("{}\n")
+    os.utime(old, (now - MAX_AGE - 1, now - MAX_AGE - 1))
+    log = RunLog.start(tmp_path, now=lambda: now)
+    assert MAX_AGE == 7 * 24 * 3600
+    assert not old.exists() and len(list(tmp_path.glob("*.jsonl"))) == 31 and log.path.exists()

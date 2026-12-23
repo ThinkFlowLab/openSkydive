@@ -1,22 +1,34 @@
-import type { View } from "../core/overlayState";
+import type { OverlayState, View } from "../core/overlayState";
 import type { ModelRef } from "../core/modelRef";
+import type { OverlayMode } from "../core/protocol";
 import type { Platform } from "../core/shortcuts";
+import type { VoiceSource } from "../ui/voiceChecklist";
 
-export type Appearance = "pill" | "popover" | "mascot";
+/** Where the bar opens: the top of the screen, or under the tray icon. */
+export type Appearance = "pill" | "popover";
 
-/** The model that decides desktop tasks: the configured `model`, or the Qwen Omni realtime brain in its seat. */
-export type TaskModel = "configured" | "qwen-omni";
+/** A realtime model that can take the configured model's seat; `gemini-live` is "Streaming" in the window. */
+export type BrainId = "qwen-omni" | "gemini-live";
+
+/** What decides desktop tasks: the configured `model`, or a realtime model. */
+export type TaskModel = "configured" | BrainId;
+
+/** "My language": the language the person speaks and types in, as a tag; "auto" lets each model guess (src-tauri/src/language.rs). */
+export type Language = "auto" | "en" | "zh-CN" | "ja" | "ko" | "es" | "fr" | "de";
 
 /** Mirrors `Settings` in src-tauri/src/settings.rs. */
 export interface Settings {
   model: ModelRef;
   /** The Custom provider's server; `null` until one is entered. Kept while another provider is in use. */
   customAddress: string | null;
-  /** Off ("configured") until picked here; the core refuses it in Private mode and without DashScope variables. */
+  /** Off ("configured") until picked here; the core refuses a realtime model in Private mode and without its key. */
   taskModel: TaskModel;
   appearance: Appearance;
+  showMascot: boolean;
   /** Where a task goes once it is sent: the steady pill, or the full panel. */
   defaultView: View;
+  /** The mode the person last picked in the overlay, which starts in it. */
+  mode: OverlayMode;
   micOn: boolean;
   confirmRisky: boolean;
   confirmAll: boolean;
@@ -24,6 +36,16 @@ export interface Settings {
   pauseOnInput: boolean;
   /** A spoken yes or no through Qwen cloud voice may answer the question on screen. On by default; can be turned off here. */
   voiceApprovals: boolean;
+  /** The voice the person picked, which may use its key; null until they pick one, and then their keys decide. */
+  voiceSource: VoiceSource | null;
+  /** Where the person left cloud voice's switch; null until they click it. The core resets it with another voice. */
+  voiceOn: boolean | null;
+  /** The picture boxes ticked for each provider. The core forgets them in Private mode. */
+  voicePictures: OverlayState["voicePictures"];
+  /** Start a spoken task on the first words of a sentence. Off by default: it can act on half-heard words. */
+  earlyStart: boolean;
+  /** Sent with each request and with cloud voice turned on; local speech recognition listens for it. */
+  language: Language;
   /** Windows only. Send input directly to supported app controls. */
   backgroundInput: boolean;
   /** The agent sees and acts only in `privateApp`, and nothing is written to History. */
@@ -37,6 +59,8 @@ export interface Settings {
   showShortcutHints: boolean;
   /** Ask GitHub once a day whether a newer release exists. */
   checkUpdates: boolean;
+  /** Whether the setup window was shown. The core never lets a save take it back. */
+  setupSeen: boolean;
 }
 
 export interface HistoryItem {
@@ -54,15 +78,17 @@ export interface HistoryItem {
 export interface KeyStatus {
   variable: string | null;
   found: boolean;
+  /** Where the key is; an environment variable wins over a saved key. Null without a key. */
+  source: "environment" | "keychain" | null;
   /** Whether OPENSKYDIVE_API_BASE gives an address for a provider without one of its own. */
   addressFound: boolean;
 }
 
-/** Whether the Qwen brain can be picked (`brain_status`, src-tauri/src/brain.rs): variable names only, never a value. */
+/** Whether a realtime model can be picked (`brain_status`, src-tauri/src/brain.rs): variable names only, never a value. */
 export interface BrainStatus {
   available: boolean;
   missing: string[];
-  /** What the brain may spend before it stops, in dollars, until the agent restarts. */
+  /** What it may spend before it stops, in dollars, until the agent restarts. */
   capUsd: number;
 }
 
@@ -104,7 +130,7 @@ export interface SettingsApi extends NotesApi {
   history(): Promise<HistoryItem[]>;
   clearHistory(): Promise<void>;
   keyStatus(provider: string): Promise<KeyStatus>;
-  brainStatus(): Promise<BrainStatus>;
+  brainStatus(): Promise<Record<BrainId, BrainStatus>>;
   /** Keeps the key in the system keychain. It is never written to a file. */
   storeKey(variable: string, key: string): Promise<void>;
   updateStatus(): Promise<UpdateStatus>;

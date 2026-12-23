@@ -478,6 +478,16 @@ def test_idle_callbacks_confirm_the_last_frame_is_still_current(helper):
         assert 0 <= later.age_ms() < 1000
 
 
+def test_a_record_the_helper_is_writing_is_never_read_half_written(helper):
+    """Read as fast as this process can, while the helper writes its records as fast as it can."""
+    with stream(helper, "--idle-after", "2", fps=20000, window_id=7, front_own="test.app", cover_area=(0, 0, 10, 10)) as s:
+        assert s.wait_newer(1, timeout=5).seq == 2
+        until = time.monotonic() + 1.5
+        while time.monotonic() < until:
+            read = s.confirmed(), s.front(), s.cover()
+            assert None not in read and all(record.ns for record in read), read
+
+
 def test_after_a_callback_whose_frame_was_not_published_idle_callbacks_vouch_for_nothing(helper):
     """Review: a frame received but not published (no pixels, another status), then idle callbacks: those are idle
     relative to the unpublished frame, so they must not confirm the last published one."""
@@ -1109,3 +1119,21 @@ def test_shared_memory_of_another_layout_or_shorter_than_the_header_is_refused_a
                     {"size": ss._RULES_AT + 7}):
         with pytest.raises(ss.ScreenStreamLayout):
             header(**options)
+
+
+@pytest.mark.skipif(ss.offered() is not None or sys.platform != "darwin", reason="the macOS helper is not built here")
+def test_the_docks_backdrop_is_not_over_the_area_but_its_bar_and_all_else_is(tmp_path):
+    main, room = [0, 0, 1920, 1080], [8, 30, 1904, 960]
+
+    def state(area=(130, 153, 640, 640), rooms=(room,), **window):
+        backdrop = {"id": 18, "pid": 972, "bounds": main, "layer": "dock", "dock": True, **window}
+        return cover_test(tmp_path, {"area": list(area), "displays": [main], "dock_room": list(rooms), "windows": [backdrop]})["state"]
+
+    assert state() == ss.COVER_CLEAR
+    assert state(area=(130, 700, 640, 300)) == ss.COVER_COVERED  # reaches the bar
+    assert state(area=(2, 153, 640, 640)) == ss.COVER_COVERED  # at the edge a hidden Dock comes out of
+    assert state(rooms=()) == ss.COVER_COVERED  # where the bar is cannot be told
+    assert state(dock=False) == ss.COVER_COVERED  # another process at that level
+    assert state(layer=25) == ss.COVER_COVERED  # the Dock's, at another level (Mission Control)
+    assert state(layer=None) == ss.COVER_COVERED
+    assert state(bounds=[100, 100, 800, 800]) == ss.COVER_COVERED  # the Dock's, but a menu or a stack

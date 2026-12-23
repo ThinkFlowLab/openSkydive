@@ -2125,6 +2125,24 @@ async def test_when_the_app_is_gone_mid_question_closing_ends_the_run_and_nothin
     assert agent.made == []
 
 
+async def test_cloud_voice_and_the_driver_close_after_the_app_is_gone():
+    """Windows says a closed pipe as EINVAL: turning voice off then tells nobody, and what comes after it still runs."""
+    closed = []
+
+    class Voice:
+        async def turn_off(self, why=""):
+            raise OSError(22, "Invalid argument")
+
+    class Driver:
+        async def close(self):
+            closed.append("driver")
+
+    session = Session(GoesOn(READ), lambda event: None, scope=EveryApp())
+    session.live, session._driver = Voice(), Driver()
+    await asyncio.wait_for(session.close(), 2)
+    assert closed == ["driver"]
+
+
 async def test_a_write_the_app_does_not_read_stops_the_run_before_its_input_ends():
     agent, gone = GoesOn(READ, SEND, CLICK), False
     events = []
@@ -2223,7 +2241,7 @@ async def test_a_brain_that_gave_up_ends_the_task_as_failed_not_done(monkeypatch
         async def _answer(self, messages, tools, chunk):
             raise live_brain.GaveUp(live_brain.GAVE_UP)
 
-    def model(env):
+    def model(env, gemini):
         shell = Model(model_client_config=ModelClientConfig(client_provider="OpenAI", api_base="http://127.0.0.1:9/v1",
                                                             api_key="not-needed"),
                       model_config=ModelRequestConfig(model="qwen"))
@@ -2258,3 +2276,51 @@ async def test_the_brains_give_up_reaches_the_overlay_as_a_failure_with_retry():
     await overlay.until("failed")
     assert not overlay.of("done")
     assert overlay.events[-1] == event("failed", reason=live_brain.GAVE_UP, detail="nothing changed")
+
+
+async def test_the_language_picked_in_settings_is_named_to_the_task_model():
+    """"My language" in Settings: the core puts it on each request, and the preamble names it, so a short or mixed
+    request is answered in it (an English request was answered in Chinese when the model was left to guess)."""
+    from openskydive_bridge.preamble import mode_preamble
+
+    agent = Scripted(plays(), plays())
+    overlay = Overlay(agent)
+    await overlay.start(language="en")
+    await overlay.until("done")
+    await overlay.send("follow_up", task="t1", text="继续", language="zh-CN")
+    await overlay.until("done", 2)
+    first, second = [query for query, _ in agent.conversations]
+    assert first == mode_preamble("act", user_language="English") + "\n\nExport this report"
+    assert second == mode_preamble("act", user_language="Simplified Chinese") + "\n\n继续"
+    assert "The user's language is English: write every title and reply in English" in first
+
+
+async def test_automatic_or_a_language_this_bridge_does_not_know_keeps_the_same_language_rule():
+    agent = Scripted(plays(), plays())
+    overlay = Overlay(agent)
+    await overlay.start()
+    await overlay.until("done")
+    await overlay.send("follow_up", task="t1", text="Now email it", language="tlh")
+    await overlay.until("done", 2)
+    assert [query for query, _ in agent.conversations] == [acting("Export this report"), acting("Now email it")]
+
+
+async def test_the_run_is_given_the_user_s_own_words_apart_from_what_the_session_puts_around_them():
+    """The first look (first_look.py) names the app from the user's own words. The request the agent gets starts with
+    the mode's preamble, which names the request's language (#292), and in Act mode may start with a calculation hint
+    (#291): the words cannot be cut out of it reliably, so the session gives them on the run's authorizer."""
+    for text in ("打开计算器算 12 乘 7", "Open Calculator and compute twelve times seven"):
+        seen = []
+
+        async def run(on_event, authorize):
+            seen.append(authorize.asked_for)
+            tree = 'Window 0, App: "计算器".\nTree: full\n4 text 12×7\n6 text 84'
+            on_event("tool_result", {"name": "computer_use", "result": {"content": [{"text": tree}]}})
+            return "done"
+
+        agent = Scripted(run)
+        overlay = Overlay(agent)
+        await overlay.send("start", task="t1", text=text, mode="act")
+        await overlay.until("done")
+        (query, _), = agent.conversations
+        assert seen == [text] and query != text and query.endswith(text)

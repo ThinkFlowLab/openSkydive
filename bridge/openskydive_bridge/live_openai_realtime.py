@@ -25,7 +25,8 @@ import socket
 from collections import deque
 from dataclasses import dataclass, field
 
-from .live_port import LiveEvent
+from .live_port import LiveEvent, SetupRefused
+from .live_voice import UNREPORTED_REPLY_USD
 from .live_qwen import NOT_SENT_LOW_BYTES, PROGRESS_NOTE, QUESTION_NOTE, WAITS_FOR_WORDS, WRITE_LIMIT, TaskRules
 
 MODEL = "gpt-realtime-2.1"
@@ -72,6 +73,15 @@ def cost_usd(usage) -> float:
     total += spoken * PRICES_OUT["audio"]
     total += max(0, int(usage.get("output_tokens") or 0) - spoken) * PRICES_OUT["text"]
     return total / 1e6
+
+
+def transcription(language) -> dict:
+    """The transcription settings: the person's language, when picked in Settings, as a prompt that describes the
+    speaker (``languages.py``). No ``language`` code: with it, English said by a person who picked Chinese came back
+    translated into Chinese, and "继续" still came back as "繼續" without the prompt."""
+    if language is None:
+        return {"model": TRANSCRIBE_MODEL}
+    return {"model": TRANSCRIBE_MODEL, "prompt": language.prompt}
 
 
 def transcription_usd(usage) -> float:
@@ -144,9 +154,14 @@ class OpenAIRealtime(TaskRules):
     buffered_audio_bytes = 6400
     keep_alive_s = KEEP_ALIVE_S
     renew_after_s = RENEW_AFTER_S
+    key_variable = "OPENAI_API_KEY"
+    transcription: dict | None = {"model": TRANSCRIBE_MODEL}  # what the session is asked to transcribe with
+    harmless_errors = HARMLESS_ERRORS
+    words_wait_s = WORDS_WAIT_S
 
     def __init__(self, env, url=URL):
         self.env = env
+        self.language = None  # the person's language, when picked in Settings (``LiveVoice.language``)
         self._url = url
         self._configured = None
         self.ws = self.reader = self.emit = None
@@ -158,11 +173,15 @@ class OpenAIRealtime(TaskRules):
         self._up = Upsampler()
 
     # --- connection ---------------------------------------------------------------------------------
+    def _key(self):
+        key = (self.env.get(self.key_variable) or "").strip()
+        if not key:
+            raise ValueError(f"Missing {self.key_variable}")
+        return key
+
     async def _connect(self):
         import websockets
-        key = (self.env.get("OPENAI_API_KEY") or "").strip()
-        if not key:
-            raise ValueError("Missing OpenAI credential")
+        key = self._key()
         ws = await websockets.connect(self._url, additional_headers={"Authorization": "Bearer " + key},
                                       open_timeout=15, max_size=4 << 20, write_limit=WRITE_LIMIT)
         sock = ws.transport.get_extra_info("socket") if getattr(ws, "transport", None) else None
@@ -196,7 +215,7 @@ class OpenAIRealtime(TaskRules):
             await self._send("session.update", session={
                 **self._settings(self._configured), "output_modalities": ["audio"],
                 "audio": {"input": {"format": {"type": "audio/pcm", "rate": RATE}, "turn_detection": None,
-                                    "transcription": {"model": TRANSCRIBE_MODEL}},
+                                    "transcription": None if self.transcription is None else transcription(self.language)},
                           "output": {"format": {"type": "audio/pcm", "rate": RATE}, "voice": VOICE}},
             })
             async with asyncio.timeout(15):
@@ -204,13 +223,14 @@ class OpenAIRealtime(TaskRules):
                     event = json.loads(await self.ws.recv())
                     if event.get("type") == "session.updated":
                         break
-                    if event.get("type") == "error":
-                        raise ConnectionError("setup rejected")
+                    if event.get("type") == "error" and not self._harmless(event):
+                        refused = (event.get("error") or {}).get("type") == "invalid_request_error"
+                        raise (SetupRefused if refused else ConnectionError)("setup rejected")
             self.emit = on_event
             self.reader = asyncio.create_task(self._read())
         except Exception as error:  # noqa: BLE001 - the message may carry the request: only its kind goes on
             await self.close()
-            raise ConnectionError(type(error).__name__) from None
+            raise (SetupRefused if isinstance(error, SetupRefused) else ConnectionError)(type(error).__name__) from None
 
     async def context(self, summary):
         if summary:
@@ -233,10 +253,13 @@ class OpenAIRealtime(TaskRules):
             await self.emit(event)
 
     # --- what the server sends ------------------------------------------------------------------------
+    def _harmless(self, event):
+        return (event.get("error") or {}).get("code") in self.harmless_errors
+
     async def receive(self, event):
         kind = event.get("type")
         if kind == "error":
-            if (event.get("error") or {}).get("code") in HARMLESS_ERRORS:
+            if self._harmless(event):
                 return
             raise ConnectionError("provider error")
         if kind == "conversation.item.input_audio_transcription.delta":
@@ -266,8 +289,7 @@ class OpenAIRealtime(TaskRules):
                 return
             target.done = response
             if target is turn:
-                if turn.held is not None and turn.transcript is None and not turn.gave_up:
-                    # The call waits a little longer for the words that decide it.
+                if self._awaits_words(turn):
                     self._waiting[id(turn)] = asyncio.create_task(self._give_up_on_words(turn))
                 else:
                     await self._end(turn)
@@ -278,7 +300,7 @@ class OpenAIRealtime(TaskRules):
                     await self._call(target, event)  # a pause or stop still holds (``_call``)
                 return
             if kind == "response.output_audio.delta":
-                # Only a reply the user is owed (``respond``: a question back, in a reply of its own) is played, as
+                # Only a reply the user is owed (``respond``: a question back or an answer, in a reply of its own) is played, as
                 # Gemini's: speech to small talk and next to calls never is (the user's decision, 2026-12-21).
                 if target.continuation:
                     target.audio_started = True
@@ -292,18 +314,27 @@ class OpenAIRealtime(TaskRules):
         item = event.get("item_id")
         target = next((p for p in self.pending if item and p.item == item), None)
         if target is None:
-            usd = transcription_usd(event.get("usage"))
-            if usd:
-                await self._emit(LiveEvent("usage", usd=usd, tokens={"transcription": True}))
+            await self._bill_late_words(transcription_usd(event.get("usage")))
             return
-        target.usd += transcription_usd(event.get("usage"))
+        completed = event["type"].endswith("completed")
+        await self._heard(target, (event.get("transcript") or "") if completed else None, transcription_usd(event.get("usage")))
+
+    async def _bill_late_words(self, usd):
+        if usd:
+            await self._emit(LiveEvent("usage", usd=usd, tokens={"transcription": True}))
+
+    async def _heard(self, target, text, usd):
+        """A sentence's final transcript and its cost; ``None`` for one that failed."""
+        if target not in self.pending:
+            await self._bill_late_words(usd)
+            return
+        target.usd += usd
         if target.gave_up or target.ending or target.transcript is not None:
             return  # a given-up sentence's late words decide nothing
-        completed = event["type"].endswith("completed")
-        target.transcript = (event.get("transcript") or "") if completed else ""
+        target.transcript = text or ""
         # An empty final transcript is the positive word that there was no speech in it (measured 2026-12-21: silence,
         # hiss, noise and a knock, 10 of 10; speech always had words). A failed one is no evidence either way.
-        target.no_speech = completed and not target.transcript.strip()
+        target.no_speech = text is not None and not text.strip()
         if target is self.pending[0]:
             await self._pass_on(target)
 
@@ -347,9 +378,16 @@ class OpenAIRealtime(TaskRules):
             return
         await self._emit(call)  # spoken over or not: LiveVoice decides (``live_voice._call``)
 
+    def _awaits_words(self, turn):
+        """Whether a sentence whose reply ended waits a little longer: its call needs the words that decide it."""
+        return turn.held is not None and turn.transcript is None and not turn.gave_up
+
     async def _give_up_on_words(self, turn):
-        await asyncio.sleep(WORDS_WAIT_S)
+        await asyncio.sleep(self.words_wait_s)
         self._waiting.pop(id(turn), None)
+        await self._go_on_without_words(turn)
+
+    async def _go_on_without_words(self, turn):
         if turn in self.pending and turn.transcript is None:
             turn.gave_up = True
             await self._end(turn)  # with no words LiveVoice refuses the call as unheard
@@ -363,21 +401,26 @@ class OpenAIRealtime(TaskRules):
             waiting.cancel()
         await self._release(turn)
         self.pending.popleft()
-        usage = (turn.done or {}).get("usage")
-        if usage or turn.usd:
-            await self._emit(LiveEvent("usage", usd=(cost_usd(usage) if usage else 0.0) + turn.usd, tokens={
-                k: (usage or {}).get(k) for k in ("input_tokens", "output_tokens")}))
+        await self._bill(turn)
         await self._emit(LiveEvent("turn_done"))
         if self.pending:
             following = self.pending[0]
             if following.transcript is not None:
                 await self._pass_on(following)
+            elif following.done is not None and self._awaits_words(following):
+                self._waiting[id(following)] = asyncio.create_task(self._give_up_on_words(following))
             elif following.done is not None and following.held is None:
                 await self._end(following)
-            elif following.done is not None and following.transcript is None and not following.gave_up:
-                self._waiting[id(following)] = asyncio.create_task(self._give_up_on_words(following))
         if self.emit and turn.continue_after and not turn.interrupted and not self.speaking and not self.pending:
             await self._continue()
+
+    async def _bill(self, turn):
+        usage = (turn.done or {}).get("usage")
+        if usage:
+            await self._emit(LiveEvent("usage", usd=cost_usd(usage) + turn.usd, tokens={
+                k: usage.get(k) for k in ("input_tokens", "output_tokens")}))
+        elif turn.usd:  # the transcript's cost alone would pass for the reply's in LiveVoice, which counts one with none
+            await self._emit(LiveEvent("usage", usd=turn.usd + UNREPORTED_REPLY_USD))
 
     # --- what this machine sends ----------------------------------------------------------------------
     def interrupt_playback(self):
@@ -437,7 +480,11 @@ class OpenAIRealtime(TaskRules):
         turn = Reply()
         self.pending.append(turn)
         await self._send("input_audio_buffer.commit")
+        self._committed(turn)
         await self._request_reply(turn)
+
+    def _committed(self, turn):
+        """A sentence went whole: where the session does not transcribe it, its words are asked for here."""
 
     async def _request_reply(self, turn):
         await self._refresh_state()
@@ -503,12 +550,10 @@ class OpenAIRealtime(TaskRules):
     async def close(self):
         if self.emit is not None:  # replies that ended while their call waited for words are billed all the same
             for turn in self.pending:
-                usage = (turn.done or {}).get("usage")
-                if usage or turn.usd:
-                    try:
-                        await self.emit(LiveEvent("usage", usd=(cost_usd(usage) if usage else 0.0) + turn.usd))
-                    except Exception:  # noqa: BLE001 - closing goes on
-                        break
+                try:
+                    await self._bill(turn)
+                except Exception:  # noqa: BLE001 - closing goes on
+                    break
         self.emit = None
         self.speaking = self.has_audio = False
         self.pending.clear()

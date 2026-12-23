@@ -72,3 +72,16 @@ def test_the_language_rule_comes_right_before_the_request():
         before, _, request = text.rpartition("\n\n")
         assert request == "Compute 12 times 7."
         assert before.rstrip().endswith("even where your other instructions use another language.")
+
+
+def test_mac_act_batches_predictable_steps_and_keeps_checks(monkeypatch):
+    import sys
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    prompt = mode_preamble("act")
+    assert "one run_plan" in prompt and "element and label" in prompt
+    assert "tree_text" in prompt and "Check every goal" in prompt
+    for mode in ("dry", "guide"):
+        assert "run_plan" not in mode_preamble(mode)
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert "run_plan" not in mode_preamble("act")

@@ -4,12 +4,20 @@ import { createWelcomeView, STALE_MS, type Permissions, type WelcomeApi } from "
 import { DEMO_MODEL, type ModelRef } from "../src/core/modelRef";
 import { PROVIDER_LIST } from "../src/core/providers";
 import type { KeyStatus } from "../src/settings/api";
+import { FakeVoiceSetup } from "./fakeVoiceSetup";
 import type { ModelChange, ModelChoice } from "../src/settings/modelPicker";
 
 const NONE: Permissions = { accessibility: false, screen: false };
 const ALL: Permissions = { accessibility: true, screen: true };
 
 class FakeApi implements WelcomeApi {
+  voice: FakeVoiceSetup | null = null;
+  dictation = true;
+  streaming: WelcomeApi["streaming"] = null;
+  /** The variables set in the environment, as the app knows them, and as they are set now. */
+  inEnvironment = new Set<string>();
+  setNow: string[] = [];
+  recheckKeys = async (): Promise<void> => void (this.inEnvironment = new Set(this.setNow));
   granted: Permissions = { ...NONE };
   inUse: ModelRef = { provider: "openrouter", model: "anthropic/claude-haiku-5.5" };
   keyFound = false;
@@ -33,7 +41,8 @@ class FakeApi implements WelcomeApi {
   choice = async (): Promise<ModelChoice> => ({ model: this.inUse, customAddress: this.customAddress });
   keyStatus = async (provider: string): Promise<KeyStatus> => {
     const variable = PROVIDER_LIST.find((listed) => listed.id === provider)?.keyVariable ?? null;
-    return { variable, found: variable === null || this.keyFound, addressFound: false };
+    const source = variable === null ? null : this.inEnvironment.has(variable) ? "environment" : this.keyFound ? "keychain" : null;
+    return { variable, found: variable === null || source !== null, source, addressFound: false };
   };
   storeKey = async (variable: string, key: string): Promise<void> => {
     this.stored.push([variable, key]);
@@ -351,5 +360,293 @@ describe("welcome", () => {
     await start();
     expect(title()).toBe("Choose your model");
     expect(root.textContent).toContain("Step 1 of 2");
+  });
+});
+
+describe.each(["windows", "linux"] as const)("setup on %s", (platform) => {
+  const state = (provider: string): string =>
+    root.querySelector(`input[name=provider][value=${provider}]`)?.closest("label")?.querySelector(".hint")?.textContent ?? "";
+  const pick = async (provider: string): Promise<void> => {
+    root.querySelector<HTMLInputElement>(`input[name=provider][value=${provider}]`)!.click();
+    await flush();
+  };
+  const key = (): HTMLInputElement => root.querySelector("input[type=password]") as HTMLInputElement;
+  beforeEach(() => (api.platform = () => platform as "windows"));
+
+  it("shows the model page and the instructions even when the key is found", async () => {
+    api.keyFound = true;
+    await start();
+    expect(title()).toBe("Choose your model");
+    await click("Save and continue");
+    expect(title()).toBe("How it works");
+    expect(api.stored).toEqual([]);
+    expect(root.textContent).toContain("twice to stop it");
+  });
+
+  it("says where each key was found, and never asks for permissions", async () => {
+    api.permissions = async () => Promise.reject(new Error("asked"));
+    api.inEnvironment.add("OPENAI_API_KEY");
+    await start();
+    expect([state("openai"), state("anthropic"), state("ollama"), state("custom")]).toEqual([
+      "From OPENAI_API_KEY", "No key", "No key needed", "Your own server",
+    ]);
+    api.keyFound = true;
+    await start();
+    expect([state("openai"), state("anthropic")]).toEqual(["From OPENAI_API_KEY", "Saved key"]);
+  });
+
+  it("replaces a saved key, and takes none where a variable would win over it", async () => {
+    api.keyFound = true;
+    api.inEnvironment.add("OPENAI_API_KEY");
+    await start();
+    await pick("openai");
+    expect([key().disabled, key().placeholder]).toEqual([true, "Using OPENAI_API_KEY"]);
+    await pick("openrouter");
+    expect(key().disabled).toBe(false);
+    key().value = "sk-new";
+    await click("Save and continue");
+    expect(api.stored).toEqual([["OPENROUTER_API_KEY", "sk-new"]]);
+  });
+
+  it("unfolds the other providers when one of them has its key", async () => {
+    await start();
+    const others = (): boolean => (root.querySelector("details") as HTMLDetailsElement).open;
+    expect(others()).toBe(false);
+    api.inEnvironment.add("GEMINI_API_KEY");
+    await start();
+    expect(others()).toBe(true);
+  });
+
+  it("finds a variable that was set while the app runs, and keeps the typed model", async () => {
+    await start();
+    const model = root.querySelector<HTMLInputElement>("input[type=text]:not([hidden])")!;
+    expect(state("openrouter")).toBe("No key");
+    const typed = [...root.querySelectorAll("label")].find((label) => label.textContent === "Model")!.querySelector("input")!;
+    typed.value = "typed/model";
+    api.setNow = ["OPENROUTER_API_KEY"];
+    await click("Check again");
+    await flush();
+    expect(model.isConnected).toBe(true);
+    expect([state("openrouter"), key().disabled, typed.value]).toEqual(["From OPENROUTER_API_KEY", true, "typed/model"]);
+    await click("Not now");
+    expect(title()).toBe("How it works");
+  });
+
+  it("keeps the list when the variables cannot be read again", async () => {
+    api.recheckKeys = async () => Promise.reject(new Error("no answer"));
+    await start();
+    await click("Check again");
+    await flush();
+    expect([state("openrouter"), button("Check again").disabled]).toEqual(["No key", false]);
+  });
+
+  it("names a missing model, and goes back to it", async () => {
+    await start();
+    await click("Not now");
+    expect(title()).toBe("Almost set");
+    expect(root.textContent).toContain("Setup and keys");
+    expect(root.textContent).toContain("until it has a model");
+    await click("Back");
+    expect(title()).toBe("Choose your model");
+  });
+
+  it("offers a real model again after Demo", async () => {
+    api.inUse = DEMO_MODEL;
+    await start();
+    expect(title()).toBe("Choose your model");
+    await click("Not now");
+    expect(root.textContent).toContain("Demo is on");
+  });
+
+  it("says that Linux has no Cloud voice, and only there", async () => {
+    api.keyFound = true;
+    api.voice = platform === "linux" ? null : new FakeVoiceSetup();
+    await start();
+    await click("Not now");
+    if (platform === "windows") await click("Not now");
+    expect(root.textContent?.includes("not available on Linux")).toBe(platform === "linux");
+  });
+});
+
+describe("Streaming on the voice step", () => {
+  let voice: FakeVoiceSetup;
+  let kept: [string, boolean][];
+  const pick = async (value: string): Promise<void> => {
+    (root.querySelector(`input[value=${value}]`) as HTMLInputElement).click();
+    await flush();
+  };
+  const open = async (on = false): Promise<void> => {
+    api.streaming = { chosen: async () => on, choose: async (source, now) => void kept.push([source, now]) };
+    await start();
+    await click("Not now");
+  };
+  beforeEach(() => {
+    kept = [];
+    api.platform = () => "windows";
+    api.keyFound = true;
+    voice = api.voice = new FakeVoiceSetup();
+    voice.missing = { missingBytes: 0, problem: null };
+  });
+
+  it("needs the Gemini key, says what Google gets, and keeps voice and tasks together", async () => {
+    await open();
+    await pick("streaming");
+    expect(voice.asked).toEqual(["gemini"]);
+    expect(root.textContent).toContain("window text and screenshots");
+    expect(root.querySelector<HTMLElement>("select")?.hidden).toBe(true);
+    expect(button("Save and continue").disabled).toBe(true);
+    await click("Use this key");
+    await click("Save and continue");
+    expect(kept).toEqual([["gemini", true]]);
+    expect(title()).toBe("How it works");
+  });
+
+  it("starts on Streaming when it is in use, and turns it off with another choice", async () => {
+    await open(true);
+    expect(root.querySelector<HTMLInputElement>("input[name=voice]:checked")?.value).toBe("streaming");
+    await pick("dictation");
+    await click("Save and continue");
+    expect(kept).toEqual([["dictation", false]]);
+  });
+
+  it("is not offered where setup leaves it to Settings", async () => {
+    api.streaming = null;
+    await start();
+    await click("Not now");
+    expect(root.textContent).not.toContain("Streaming (experimental)");
+  });
+});
+
+describe("the voice step", () => {
+  const pick = async (value: string): Promise<void> => {
+    (root.querySelector(`input[value=${value}]`) as HTMLInputElement).click();
+    await flush();
+  };
+  const chosen = (): string | undefined => root.querySelector<HTMLInputElement>("input[name=voice]:checked")?.value;
+  let voice: FakeVoiceSetup;
+  beforeEach(() => {
+    api.granted = { ...ALL };
+    api.keyFound = true;
+    voice = api.voice = new FakeVoiceSetup();
+  });
+
+  it("starts on dictation, with nothing to set up, looked for or billed", async () => {
+    await start();
+    expect(title()).toBe("Choose how you talk");
+    expect([voice.asked, chosen()]).toEqual([[], "dictation"]);
+    await click("Save and continue");
+    expect([voice.source, title()]).toEqual(["dictation", "You're set"]);
+  });
+
+  it("offers typing where the computer has no dictation, and keeps cloud voice off", async () => {
+    api.dictation = false;
+    await start();
+    expect(chosen()).toBe("dictation");
+    expect(root.textContent).toContain("TypingThis computer has no dictation. Free.");
+    expect(root.textContent).not.toContain("speech recognition");
+    await click("Save and continue");
+    expect([voice.source, title()]).toEqual(["dictation", "You're set"]);
+  });
+
+  it("keeps a cloud voice once its key and models are there", async () => {
+    await start();
+    await pick("cloud");
+    expect(button("Save and continue").disabled).toBe(true);
+    await click("Use this key");
+    button("Download").click();
+    voice.finish();
+    await flush();
+    expect(button("Save and continue").disabled).toBe(false);
+    await click("Save and continue");
+    expect([voice.source, title()]).toEqual(["gemini", "You're set"]);
+  });
+
+  it("waits for the checks before it keeps a cloud voice", async () => {
+    const answer = voice.holdKey();
+    voice.missing = { missingBytes: 0, problem: null };
+    voice.keys["gemini"] = { state: "ready", variables: ["GEMINI_API_KEY"], demo: false };
+    await start();
+    await pick("cloud");
+    expect(button("Save and continue").disabled).toBe(true);
+    answer();
+    await flush();
+    expect(button("Save and continue").disabled).toBe(false);
+  });
+
+  it("does not put the kept voice over one picked before it was read", async () => {
+    let read: (kept: "gemini") => void = () => {};
+    voice.chosen = () => new Promise((done) => (read = done));
+    await start();
+    await pick("cloud");
+    await pick("dictation");
+    read("gemini");
+    await flush();
+    expect(chosen()).toBe("dictation");
+  });
+
+  it("comes after the permissions, and says who turns speech into text on each system", async () => {
+    api.granted = { accessibility: false, screen: true };
+    await start();
+    api.granted = { ...ALL };
+    await timer.advance(5000);
+    expect(title()).toBe("Choose how you talk");
+    expect(root.textContent).toContain("on this Mac");
+    api.platform = () => "windows";
+    await start();
+    await click("Not now");
+    expect(root.textContent).toContain("may send your audio");
+  });
+
+  it("keeps a choice once, however often the button is clicked", async () => {
+    let kept = 0;
+    voice.choose = () => new Promise(() => void kept++);
+    await start();
+    button("Save and continue").click();
+    button("Save and continue").click();
+    expect(kept).toBe(1);
+  });
+
+  it("checks the provider that is picked and says who gets the speech", async () => {
+    await start();
+    await pick("cloud");
+    const list = root.querySelector("select") as HTMLSelectElement;
+    list.value = "openai";
+    list.dispatchEvent(new Event("change"));
+    await flush();
+    expect(voice.asked).toEqual(["gemini", "openai"]);
+    expect(root.textContent).toContain("When you turn it on, your speech goes to OpenAI");
+    list.value = "gemini";
+    list.dispatchEvent(new Event("change"));
+    expect(root.textContent).toContain("Gemini listens whenever you open the bar, and gets your speech");
+  });
+
+  it("can go back to dictation while something is missing", async () => {
+    await start();
+    await pick("cloud");
+    await pick("dictation");
+    expect(button("Save and continue").disabled).toBe(false);
+  });
+
+  it("changes nothing on Not now, and shows an earlier choice when opened again", async () => {
+    voice.source = "openai";
+    await start();
+    expect([chosen(), (root.querySelector("select") as HTMLSelectElement).value]).toEqual(["cloud", "openai"]);
+    await click("Not now");
+    expect([voice.source, title()]).toEqual(["openai", "You're set"]);
+  });
+
+  it("says why a choice could not be kept, and stays", async () => {
+    voice.refuse = "The disk is full";
+    await start();
+    await click("Save and continue");
+    expect([title(), root.querySelector("[role=alert]")?.textContent]).toEqual(["Choose how you talk", "The disk is full"]);
+    expect(button("Save and continue").disabled).toBe(false);
+  });
+
+  it("is left out after Demo is picked", async () => {
+    api.keyFound = false;
+    await start();
+    await click("Use Demo");
+    expect(title()).toBe("You're set");
   });
 });

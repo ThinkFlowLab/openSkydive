@@ -44,6 +44,20 @@ export async function startServer() {
   return { url: JSON.parse(line).url, close: () => { proc.stdin.end(); proc.kill(); } };
 }
 
+const POSTED_WITHIN_MS = 5000; // the page posts on a timer, and a busy machine delays both the timer and the request
+
+const agrees = (posted, r) => posted.started_at === r.started_at && posted.ok === r.ok;
+
+// The server's copy of the result, once it is the page's own; else the last copy seen.
+export async function postedResult(read, r, withinMs) {
+  const deadline = Date.now() + withinMs;
+  for (;;) {
+    const posted = await read();
+    if (agrees(posted, r) || Date.now() >= deadline) return posted;
+    await sleep(50);
+  }
+}
+
 async function main() {
   const server = await startServer();
   const files = readdirSync(join(HERE, "cases")).filter((f) => f.endsWith(".mjs")).sort();
@@ -85,10 +99,9 @@ async function main() {
           await mod.behaviors[c.behavior](page);
           if (c.settleMs) await sleep(c.settleMs);
           const r = await page.result();
-          await sleep(200);
-          const posted = await (await fetch(server.url + "result?task=" + mod.task)).json();
+          const posted = await postedResult(async () => (await fetch(server.url + "result?task=" + mod.task)).json(), r, POSTED_WITHIN_MS);
           const problems = [...checkFormat(r), ...(c.expect(r) || [])];
-          if (posted.started_at !== r.started_at || posted.ok !== r.ok) problems.push("server's copy differs from the page's");
+          if (!agrees(posted, r)) problems.push("server's copy differs from the page's");
           report(problems.length === 0, name, problems.join("; ") || `ok=${r.ok} ${r.reason}`);
         } catch (e) {
           report(false, name, e.message);

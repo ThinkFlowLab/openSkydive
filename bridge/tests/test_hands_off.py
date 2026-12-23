@@ -213,3 +213,18 @@ def test_a_press_alone_after_a_gap_is_yours_even_inside_the_grace():
     desk.last_input = desk.now
     assert desk.now - 1000.0 < GRACE
     assert hands.user_active()
+
+
+def test_a_spoken_resume_forgives_the_touch_that_paused_but_not_the_next_one():
+    # The user's decision (2026-12-21): no wait after a touch; a later touch pauses again.
+    desk = Desk()
+    hands = watching(desk)
+    desk.now += 10
+    desk.last_input = desk.now - 0.5  # the touch that paused the task
+    assert hands.user_active()
+    hands.resumed_by_voice()
+    assert not hands.user_active()  # that touch, still within ACTIVE_WITHIN, does not pause again
+    desk.now += 1.0
+    assert not hands.user_active()
+    desk.last_input = desk.now - 0.1  # a new touch after the spoken resume
+    assert hands.user_active()

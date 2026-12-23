@@ -1,4 +1,32 @@
-import type { OverlayState } from "../core/overlayState";
+import { takesDictation, type OverlayState } from "../core/overlayState";
+import type { VoiceSetupApi } from "./voiceChecklist";
+import type { Language } from "../settings/api";
+
+/** A locale, or where to read the current one: "My language" can change while the bar is open. */
+export type Locale = string | (() => string);
+const localeNow = (locale: Locale): string => (typeof locale === "string" ? locale : locale());
+
+/** Each picked language's region when the system's own locale is another language. */
+const REGIONS: Record<Exclude<Language, "auto">, string> = {
+  en: "en-US",
+  "zh-CN": "zh-CN",
+  ja: "ja-JP",
+  ko: "ko-KR",
+  es: "es-ES",
+  fr: "fr-FR",
+  de: "de-DE",
+};
+
+/**
+ * The locale speech recognition listens in: the system's for Automatic, as before; for a picked language the system's
+ * own when it is that language (English as in en-GB keeps its region), else the language's usual one. Chinese is
+ * always zh-CN: the pick is Simplified Chinese.
+ */
+export function speechLocale(language: Language | undefined, system: string): string {
+  if (language === undefined || language === "auto") return system;
+  if (language === "zh-CN") return REGIONS[language];
+  return system.split("-")[0]?.toLowerCase() === language ? system : REGIONS[language];
+}
 
 /** Something that turns speech into text. The bar does not care which engine it is. */
 export interface SpeechSource {
@@ -9,6 +37,8 @@ export interface SpeechSource {
    */
   start(onText: (text: string, final: boolean) => void, ended?: (reason: string) => void): void;
   stop(): void;
+  /** Checks again whether it works, after My language changed; a source that does not depend on it has none. */
+  refresh?(): Promise<void>;
 }
 
 /** How `voice-ended` arrives from the app: `lasting` waits for a change in System Settings, `passing` may go away. */
@@ -20,16 +50,20 @@ export interface VoiceStopped {
 /** What the bar shows about voice: whether it works, why not, and why listening stopped on its own. */
 export interface VoiceInfo {
   readonly available: boolean;
+  /** What the bar calls this listener; plain "dictation" without one. */
+  readonly name?: string | undefined;
   readonly reason?: string | null;
   readonly stopped?: string | null;
   /** A spoken task too short to run on its own, kept in the entry: what to do with it. */
   readonly held?: string | null;
+  /** True where speech is turned into text on this computer only; the web view's recogniser may send it to its maker. */
+  readonly onDevice?: boolean | undefined;
+  /** Sets cloud voice up; none where it does not run. */
+  readonly setup?: VoiceSetupApi | null;
 }
 
 export const VOICE_UNAVAILABLE = "Voice is not available here";
-
-/** GPT-Live is conversation only. Stop local task dictation as soon as the user requests it. */
-export const blocksDictation = (voice: OverlayState["liveVoice"]): boolean => voice.on || voice.opening === "gpt-live";
+const NOT_STARTED = "Dictation did not start. Turn the mic off and on to try again. You can type instead.";
 
 export interface VoiceSink {
   heard(text: string): void;
@@ -58,8 +92,8 @@ export const heldNote = (text: string): string =>
   `Heard \u201c${text}\u201d. That is short for a task: press Run to run it, or say or type more.`;
 
 /**
- * Listens exactly while the prompt is open with the mic on; a finished sentence runs, unless it is too short to be a
- * task: then it stays in the entry, with a note, for the person to run or change.
+ * Listens exactly while the bar takes dictation (`takesDictation`); a finished sentence runs, unless it is too short
+ * to be a task: then it stays in the entry, with a note, for the person to run or change.
  */
 export class VoiceLink {
   private session: symbol | null = null;
@@ -79,8 +113,15 @@ export class VoiceLink {
     return this.heldText === null ? null : heldNote(this.heldText);
   }
 
+  /** Listening starts over, if it is wanted: in the language as it is now, and after a stop for the old one. */
+  relisten(state: OverlayState): void {
+    if (this.session !== null) this.source.stop();
+    this.session = null;
+    this.update(state);
+  }
+
   update(state: OverlayState): void {
-    const wanted = !blocksDictation(state.liveVoice) && this.source.available && state.phase === "prompt" && state.micOn;
+    const wanted = this.source.available && takesDictation(state);
     if (wanted === (this.session !== null)) return;
     // A final result can arrive after stop(), even after cancelling the preview restarted dictation.
     const session = wanted ? Symbol() : null;
@@ -89,7 +130,7 @@ export class VoiceLink {
     if (session !== null) {
       this.source.start(
         (text, final) => { if (this.session === session) this.onText(text, final); },
-        // The session stays set: no new start until the prompt closes or the mic is turned off and on, so a
+        // The session stays set: no new start until the panel closes or the mic is turned off and on, so a
         // passing stop is tried again when the person asks, not in a loop. A lasting one makes the source unavailable.
         (reason) => { if (this.session === session) this.sink.ended?.(reason); },
       );
@@ -128,7 +169,10 @@ export class WebSpeechSource implements SpeechSource {
   private recognition: Recognition | null = null;
   private readonly Recognition: RecognitionClass | undefined;
 
-  constructor(scope: Record<string, unknown> = window as unknown as Record<string, unknown>) {
+  constructor(
+    scope: Record<string, unknown> = window as unknown as Record<string, unknown>,
+    private readonly locale: Locale = () => navigator.language,
+  ) {
     this.Recognition = (scope["SpeechRecognition"] ?? scope["webkitSpeechRecognition"]) as RecognitionClass | undefined;
   }
 
@@ -141,7 +185,7 @@ export class WebSpeechSource implements SpeechSource {
     const recognition = new this.Recognition();
     recognition.continuous = false;
     recognition.interimResults = true;
-    recognition.lang = navigator.language;
+    recognition.lang = localeNow(this.locale);
     recognition.onresult = (event) => {
       let text = "";
       let final = false;
@@ -187,13 +231,15 @@ export interface VoiceStatus {
  * WKWebView's speech recognition gives no text inside the app, so on macOS this replaces `WebSpeechSource`.
  */
 export class NativeSpeechSource implements SpeechSource, VoiceInfo {
+  readonly name = "Mac dictation";
+  readonly onDevice = true;
   private unlisten: (() => void)[] = [];
   private stoppedWhy: string | null = null;
 
   constructor(
     private readonly shell: VoiceShell,
     private status: VoiceStatus,
-    private readonly locale: string,
+    private readonly locale: Locale,
   ) {}
 
   get available(): boolean {
@@ -227,9 +273,24 @@ export class NativeSpeechSource implements SpeechSource, VoiceInfo {
         ended?.(reason);
       }),
     ];
-    this.shell.invoke("voice_start", { locale: this.locale }).catch((error: unknown) => {
+    const session = this.unlisten;
+    this.shell.invoke("voice_start", { locale: localeNow(this.locale) }).catch((error: unknown) => {
       console.warn(`Voice did not start: ${String(error)}`);
+      if (this.unlisten !== session) return;
+      this.stoppedWhy = NOT_STARTED;
+      this.stop();
+      ended?.(NOT_STARTED);
     });
+  }
+
+  /** Asks again whether listening works here, in the locale as it is now (My language changed in Settings). */
+  async refresh(): Promise<void> {
+    try {
+      this.status = (await this.shell.invoke("voice_status", { locale: localeNow(this.locale) })) as VoiceStatus;
+    } catch (error) {
+      this.status = { available: false, reason: String(error) };
+    }
+    this.stoppedWhy = null;
   }
 
   stop(): void {
@@ -241,10 +302,10 @@ export class NativeSpeechSource implements SpeechSource, VoiceInfo {
 }
 
 /** The listener for this platform: the app's own on macOS, the webview's elsewhere. */
-export async function speechSourceFor(platform: string, shell: VoiceShell | null, locale: string): Promise<SpeechSource & VoiceInfo> {
-  if (platform !== "mac" || shell === null) return new WebSpeechSource();
+export async function speechSourceFor(platform: string, shell: VoiceShell | null, locale: Locale): Promise<SpeechSource & VoiceInfo> {
+  if (platform !== "mac" || shell === null) return new WebSpeechSource(undefined, locale);
   try {
-    const status = (await shell.invoke("voice_status", { locale })) as VoiceStatus;
+    const status = (await shell.invoke("voice_status", { locale: localeNow(locale) })) as VoiceStatus;
     return new NativeSpeechSource(shell, status, locale);
   } catch (error) {
     return new NativeSpeechSource(shell, { available: false, reason: String(error) }, locale);

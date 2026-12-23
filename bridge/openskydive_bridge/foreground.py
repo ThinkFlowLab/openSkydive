@@ -27,14 +27,19 @@ from typing import Callable, Iterable, Protocol
 
 log = logging.getLogger(__name__)
 
-_PID = re.compile(r'"pid"\s*=\s*(\d+)')
-_BUNDLE = re.compile(r'"LSBundlePath"\s*=\s*"([^"]+)"')
-_NAME = re.compile(r'"LSDisplayName"\s*=\s*"([^"]+)"')
-_BUNDLE_ID = re.compile(r'"CFBundleIdentifier"\s*=\s*"([^"]+)"')
+# Each pattern reads "key"="value" lines (macOS 26 and before) and the record macOS 27 prints for -only queries.
+_PID = re.compile(r'"pid"\s*=\s*(\d+)|^\s*pid = (\d+)', re.M)
+_BUNDLE = re.compile(r'"LSBundlePath"\s*=\s*"([^"]+)"|^\s*bundle path="([^"]+)"', re.M)
+_NAME = re.compile(r'"LSDisplayName"\s*=\s*"([^"]+)"|^"([^"]+)" ASN:', re.M)
+_BUNDLE_ID = re.compile(r'"CFBundleIdentifier"\s*=\s*"([^"]+)"|^\s*bundleID="([^"]+)"', re.M)
 # openSkydive's own bar: clicking it to answer a question brings it to the front, but it is
 # never the app keys should go to or the one to bring back (src-tauri/tauri.conf.json).
 OWN_BUNDLE_ID = "dev.thinkflowlab.openskydive"
 _TIMEOUT = 2.0
+
+
+def _value(match: re.Match[str] | None) -> str | None:
+    return None if match is None else next(group for group in match.groups() if group is not None)
 
 
 class Foreground(Protocol):
@@ -64,20 +69,20 @@ class MacForeground:
             if not asn:
                 return None
             info = _lsappinfo("info", "-only", "pid", "-only", "bundleid", asn)  # one call for both (2 before)
-            found, bundle = _PID.search(info), _BUNDLE_ID.search(info)
+            pid, bundle = _value(_PID.search(info)), _value(_BUNDLE_ID.search(info))
         except (OSError, subprocess.SubprocessError):
             return None
-        if bundle is not None and bundle.group(1) == OWN_BUNDLE_ID:
+        if bundle == OWN_BUNDLE_ID:
             return None
-        return int(found.group(1)) if found else None
+        return int(pid) if pid else None
 
     def bring_back(self, app: int) -> bool:
         try:
             asn = _lsappinfo("find", f"pid={app}").strip()
-            found = _BUNDLE.search(_lsappinfo("info", "-only", "bundlepath", asn)) if asn else None
-            if found is None:
+            path = _value(_BUNDLE.search(_lsappinfo("info", "-only", "bundlepath", asn))) if asn else None
+            if path is None:
                 return False  # it has quit, or has no bundle to open
-            opened = subprocess.run(["/usr/bin/open", "-a", found.group(1)], capture_output=True, timeout=_TIMEOUT)
+            opened = subprocess.run(["/usr/bin/open", "-a", path], capture_output=True, timeout=_TIMEOUT)
         except (OSError, subprocess.SubprocessError):
             return False
         return opened.returncode == 0
@@ -85,10 +90,9 @@ class MacForeground:
     def name(self, app: int) -> str | None:
         try:
             asn = _lsappinfo("find", f"pid={app}").strip()
-            found = _NAME.search(_lsappinfo("info", "-only", "name", asn)) if asn else None
+            return _value(_NAME.search(_lsappinfo("info", "-only", "name", asn))) if asn else None
         except (OSError, subprocess.SubprocessError):
             return None
-        return found.group(1) if found else None
 
 
 def _lsappinfo(*args: str) -> str:
@@ -393,6 +397,43 @@ def _kernel32():
         return loader("kernel32", use_last_error=True)
     except OSError:
         return None
+
+
+OWN_PROGRAM = "openskydive"  # openSkydive's own program on Windows, without .exe
+TITLE_MAX = 1024  # ponytail: a longer title is cut and matches no app, so the model chooses; read its length if that happens
+
+
+class WindowsFrontTitle:
+    """The title of the window in front on Windows, None for openSkydive's own bar or when it cannot be read. The driver
+    names an app its own way there ("Google Chrome" for chrome.exe), so its list of apps is matched by window title."""
+
+    def __init__(self, user32, kernel32):
+        self._user32 = user32
+        self._program = WindowsShow(user32, kernel32, lambda: [])._program
+
+    def __call__(self) -> str | None:
+        import ctypes
+
+        try:
+            window = self._user32.GetForegroundWindow()
+            if not window or self._program(window).casefold() == OWN_PROGRAM:
+                return None
+            text = ctypes.create_unicode_buffer(TITLE_MAX)
+            self._user32.GetWindowTextW(window, text, TITLE_MAX)
+            return text.value or None
+        except (OSError, AttributeError, ValueError, TypeError):
+            return None
+
+
+def front_title_reader(platform: str | None = None) -> Callable[[], str | None] | None:
+    """What reads the front window's title on Windows; None elsewhere (macOS names the app itself: ``MacForeground``)."""
+    if (platform or sys.platform) != "win32":
+        return None
+    user32, kernel32 = _user32(), _kernel32()
+    if user32 is None or kernel32 is None:
+        return None
+    _declare_show(user32, kernel32)
+    return WindowsFrontTitle(user32, kernel32)
 
 
 def app_shower(platform: str | None = None) -> Shower | None:

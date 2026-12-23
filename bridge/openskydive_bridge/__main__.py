@@ -9,10 +9,11 @@ from typing import Mapping
 from .agent_port import AgentPort
 from .driver import Desktop, Driving
 from .fake_agent import DEMO_SCRIPT, DemoDesktop, FakeAgent
-from .foreground import app_shower, desktop_foreground
+from .foreground import app_shower, desktop_foreground, front_title_reader
 from .hands_off import HandsOff, desktop_idle
 from .locate_model import preload_asked
 from .pointer import screen_size
+from .early_speech import BRAIN_VARIABLE, early_start
 from .protocol import Event, StepAnswer, encode_event, encode_reply
 from .redact import Redactor, scrub_stderr
 from .scope import EveryApp, OneApp, Scope
@@ -21,6 +22,7 @@ from .session import Session
 from .stdio import claim_stdout, stdin_reader
 
 PAUSE_VARIABLE = "OPENSKYDIVE_PAUSE_ON_INPUT"
+BAR_VARIABLE = "OPENSKYDIVE_BAR"  # set by the app, whose bar is over the screen and answers ``pointer``
 
 
 def _arguments(argv):
@@ -54,7 +56,24 @@ class Refused:
         return None
 
 
-def _agent(args):
+def _one_session(args):
+    """The Gemini Live session the voice and the brain share, with OPENSKYDIVE_BRAIN=gemini-live and a key; else None."""
+    from . import live_brain, live_gemini
+    from .agent_choice import chosen
+
+    env = _agent_env(args)
+    try:
+        shared = not args.fake and chosen(env) and live_brain.chosen(env) == live_brain.GEMINI_LIVE
+    except ValueError:  # a misspelt choice: each task says so
+        return None
+    if not shared or not live_gemini.available(env):
+        return None
+    from .one_session import OneSession
+
+    return OneSession(env)
+
+
+def _agent(args, session):
     if args.fake:
         return FakeAgent(DEMO_SCRIPT, step_delay=args.step_delay)
     from .jiuwen_agent import JiuwenAgent, chosen
@@ -66,17 +85,14 @@ def _agent(args):
         print(f"openSkydive bridge: {error}", file=sys.stderr, flush=True)
         return Refused(str(error))
     if jiuwen:
-        return JiuwenAgent(_agent_env(args))
+        return JiuwenAgent(_agent_env(args), session.brain if session else None)
     from .real_agent import RealAgent
 
     return RealAgent(os.environ)
 
 
-BRAIN_VARIABLE = "OPENSKYDIVE_BRAIN"
-
-
 def _agent_env(args):
-    """The agent's environment. Private mode never runs the Qwen brain, whatever the environment says: the app
+    """The agent's environment. Private mode never runs a realtime brain, whatever the environment says: the app
     leaves it out there, and the bridge drops it here as well, so the configured model runs."""
     if args.private_app is None or BRAIN_VARIABLE not in os.environ:
         return os.environ
@@ -84,15 +100,15 @@ def _agent_env(args):
 
 
 def _task_model(args, env) -> "tuple[str, bool] | None":
-    """The model each task asks, for the panel's label: the Qwen brain, or the configured provider/model. None for the
+    """The model each task asks, for the panel's label: the live brain's, or the configured provider/model. None for the
     demo, which asks no model, and for an agent choice that runs none."""
     if args.fake:
         return None
-    from . import agent_choice, live_brain, live_qwen, model_config
+    from . import agent_choice, live_brain, model_config
 
     try:
-        if agent_choice.chosen(env) and live_brain.chosen(env):
-            return live_qwen.MODEL, True
+        if agent_choice.chosen(env) and (brain_model := live_brain.model_name(env)) is not None:
+            return brain_model, True
     except ValueError:
         return None
     provider = (env.get(model_config.PROVIDER_VARIABLE) or "").strip() or model_config.DEFAULT_PROVIDER
@@ -108,16 +124,13 @@ def _desktop(args) -> Desktop:
     return ComputerUseDesktop()
 
 
-def _live_voice(args):
-    """Cloud voice, built when the user turns it on: None without a configured provider (the switch then says so), and the
-    demo never has it. The key stays in the environment; only the backend reads it, per connection."""
-    from . import live_asr_chat, live_gemini, live_openai_realtime, live_qwen, realtime_backend
+def _voices(session):
+    """The voices whose keys are here, each built when a connection opens."""
+    from . import live_gemini, live_openai_realtime, live_qwen, realtime_backend
 
-    if args.fake:
-        return None
     providers = {}
     if live_gemini.available(os.environ):
-        providers["gemini"] = lambda: live_gemini.GeminiLive(os.environ)
+        providers["gemini"] = session.voice if session else lambda: live_gemini.GeminiLive(os.environ)
     if os.environ.get("DASHSCOPE_API_KEY"):
         try:
             live_qwen.endpoint(os.environ)
@@ -127,8 +140,24 @@ def _live_voice(args):
             providers["qwen"] = lambda: realtime_backend.create_backend(os.environ, provider="qwen")
     if live_openai_realtime.available(os.environ):
         providers["openai"] = lambda: realtime_backend.create_backend(os.environ, provider="openai")
-    if os.environ.get("OPENSKYDIVE_LIVE_BACKEND") == "asr-chat" and live_asr_chat.available(os.environ):
-        providers["asr-chat"] = lambda: realtime_backend.create_backend(os.environ, provider="asr-chat")
+    if os.environ.get("OPENROUTER_API_KEY", "").strip():
+        providers["openrouter"] = lambda: realtime_backend.create_backend(os.environ, provider="openrouter")
+    if os.environ.get("OPENSKYDIVE_LIVE_BACKEND") == "asr-chat":
+        from . import live_asr_chat  # needs httpx, which the other voices do without
+
+        if live_asr_chat.available(os.environ):
+            providers["asr-chat"] = lambda: realtime_backend.create_backend(os.environ, provider="asr-chat")
+    return providers
+
+
+def _live_voice(args, session):
+    """Cloud voice, built when the user turns it on: None without a configured provider (the switch then says so), and the
+    demo never has it. The key stays in the environment; only the backend reads it, per connection."""
+    from . import realtime_backend
+
+    if args.fake:
+        return None
+    providers = _voices(session)
     openai = bool(os.environ.get("OPENAI_API_KEY", "").strip())
     if not providers and not openai:
         return None
@@ -151,9 +180,9 @@ def _live_voice(args):
         ledger = Ledger(mcp_file(os.environ, sys.platform, Path.home()).parent / "live-voice-spend.jsonl")
         live = LiveVoice(lambda: providers["gemini"](), hands, emit, mark, ledger=ledger,
                          spotter=default_spotter, detector_factory=lambda: speech_detect.default_detector(),
-                         require_local=True)
+                         require_local=True, early_start=early_start(os.environ))
         live.providers = providers.copy()
-        live.keep_open = frozenset({"qwen", "gemini", "openai"})  # while voice is on, the connection stays open, idle or not
+        live.keep_open = frozenset({"qwen", "gemini", "openai", "openrouter"})  # while voice is on, the connection stays open, idle or not
         if openai:
             # Negotiate a video track only if at least one picture permission was granted for this session.
             live.providers["gpt-live"] = lambda: realtime_backend.create_backend(
@@ -194,9 +223,10 @@ async def _run(args, redactor: Redactor) -> None:
     def answer(step: StepAnswer) -> None:
         print(encode_reply(step, redactor.scrub), file=events, flush=True)
 
-    agent = _agent(args)
+    one_session = _one_session(args)
+    agent = _agent(args, one_session)
     desktop = _desktop(args)
-    live_voice = _live_voice(args)
+    live_voice = _live_voice(args, one_session)
     session = Session(
         agent,
         write,
@@ -207,10 +237,12 @@ async def _run(args, redactor: Redactor) -> None:
         driving=Driving(desktop, answer),
         scope=_scope(args),
         foreground=None if args.fake else desktop_foreground(),
+        front_title=None if args.fake else front_title_reader(),
         show=_show(args),
         on_app_gone=lambda: end_within(CLOSE_SECONDS),
         live_voice=live_voice,
         task_model=_task_model(args, _agent_env(args)),
+        bar=os.environ.get(BAR_VARIABLE) == "1",
     )
     if live_voice is not None:
         # A new bridge starts with cloud voice off: the overlay's switch shows what this one says, not the last one.

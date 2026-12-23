@@ -28,7 +28,7 @@ def configured(monkeypatch, tmp_path):
 
 def new_session(scope=EveryApp()):
     events = []
-    build = bridge_main._live_voice(SimpleNamespace(fake=False))
+    build = bridge_main._live_voice(SimpleNamespace(fake=False), None)
     return Session(FakeAgent([]), events.append, scope=scope, live_voice=build), events
 
 
@@ -37,6 +37,14 @@ async def enable(session, **fields):
     command = parse_command(json.dumps(line))
     assert command is not None
     await session.handle(command)
+
+
+@pytest.mark.parametrize("switch", ["1", "0"])
+async def test_cloud_voice_starts_tasks_early_only_with_the_switch_and_needs_the_local_words(configured, switch):
+    configured.update(GEMINI_API_KEY="configured", OPENSKYDIVE_EARLY_START=switch)
+    session, _ = new_session()
+    session.live._hands.hear = lambda words: None
+    assert session.live._may_start_early() is (switch == "1") and session.live._require_local is True
 
 
 @pytest.mark.parametrize("fields", [
@@ -101,7 +109,7 @@ async def test_preview_still_requires_local_speech_detection(configured, monkeyp
 
 
 async def test_preview_stays_off_in_demo_and_private_mode(configured):
-    assert bridge_main._live_voice(SimpleNamespace(fake=True)) is None
+    assert bridge_main._live_voice(SimpleNamespace(fake=True), None) is None
     session, events = new_session(OneApp("Mail"))
     await enable(session, voice_provider="gpt-live", voice_continuous=True)
     assert not session.live.on and "Private mode" in events[-1].fields["reason"]
@@ -125,3 +133,18 @@ async def test_preview_cannot_start_during_a_task_or_take_step_text(configured):
     await session.handle(Command("private_mode", {"on": False}))
     assert not session.live.on and not hands.may_show() and not hands.screen_enabled()
     await session.close()
+
+
+async def test_openrouter_is_a_full_voice_with_its_own_key(configured):
+    configured["OPENROUTER_API_KEY"] = "configured"
+    session, _ = new_session()
+    await enable(session, voice_provider="openrouter", voice_screen=True, voice_answers=True)
+    assert session.live.on and type(session.live.providers["openrouter"]()).__name__ == "OpenRouterRealtime"
+    assert "openrouter" in session.live.keep_open and session._voice_screen and session._voice_answers
+
+
+async def test_a_blank_openrouter_key_is_no_voice(configured):
+    configured["OPENROUTER_API_KEY"] = " "
+    session, events = new_session()
+    await enable(session, voice_provider="openrouter")
+    assert not session.live.on and "openrouter" in events[-1].fields["reason"]

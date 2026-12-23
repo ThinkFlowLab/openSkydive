@@ -1,12 +1,28 @@
-import type { AskPart, Chosen } from "./overlayState";
-import type { OverlayMode, VoiceProvider } from "./protocol";
+import type { AskPart, Chosen, Drawer, VoicePictures } from "./overlayState";
+import type { KeptEar, OverlayMode, VoiceProvider } from "./protocol";
 
 /** The Settings panes the overlay opens. */
-export type Pane = "history" | "models" | "privacy";
+export type Pane = "models" | "privacy";
+
+/** What only the open panel offers. */
+export type PanelIntent =
+  /** The person changed the words in the box to these. */
+  | { type: "typed"; text: string }
+  /** Opens Voice or History inside the panel, or closes it. */
+  | { type: "toggleDrawer"; drawer: Drawer }
+  /** The speaker button: whether Cloud voice may be heard. */
+  | { type: "toggleVoiceSound" }
+  /** The picture boxes for one provider, as the person just ticked them. */
+  | { type: "keepPictures"; provider: KeptEar; pictures: VoicePictures }
+  /** Puts a past request back in the box, to edit; it does not run. */
+  | { type: "reuse"; text: string }
+  /** Runs what a finished dry run planned, in Act mode. */
+  | { type: "runForReal" };
 
 /** What a person asked the overlay to do, by click or by key. */
 export type Intent =
-  | { type: "open" }
+  /** `remote`: another agent's request opens the bar, which turns no cloud voice on. */
+  | { type: "open"; remote?: true }
   | { type: "close" }
   /** `remote`: the waiting request of another agent this starts, which only it may name. */
   | { type: "submit"; text: string; remote?: string }
@@ -24,7 +40,8 @@ export type Intent =
   | { type: "toggleLiveVoice"; provider?: VoiceProvider; continuous?: boolean; screen?: boolean; screenIdle?: boolean }
   /** Drops the request cloud voice has queued to start when the task ends. */
   | { type: "cancelVoiceQueue" }
-  | { type: "setMode"; mode: OverlayMode }
+  /** `remote`: for another agent's request, which leaves the mode kept for the person as it is. */
+  | { type: "setMode"; mode: OverlayMode; remote?: true }
   | { type: "answer"; allow: boolean }
   /** The panel drew the open question's picture (`shown`), or could not. */
   | { type: "picture"; id: string; shown: boolean }
@@ -36,4 +53,5 @@ export type Intent =
   | { type: "dismiss" }
   /** Opens the Settings window on a pane. */
   | { type: "openPane"; pane: Pane }
-  | { type: "retry" };
+  | { type: "retry" }
+  | PanelIntent;

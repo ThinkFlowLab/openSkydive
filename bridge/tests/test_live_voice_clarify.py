@@ -1,32 +1,12 @@
 """Cloud voice: a spoken task or change that does not say what it acts on ("点它", "click it") is answered with a spoken
-question, never passed on (live_voice.which_one). No model, network or key: a fake backend says what the model answers."""
+question, never passed on (the ear's ``needs_which``, RFC v2). No model, network or key: a fake backend says what the model answers."""
 
 import pytest
 
 from openskydive_bridge.live_port import LiveEvent
-from openskydive_bridge.live_voice import CLARIFY_EN, CLARIFY_HELD, CLARIFY_ZH, which_one
+from openskydive_bridge.live_voice import CLARIFY_EN, CLARIFY_HELD, CLARIFY_ZH
 
-from .test_live_voice import SLOW, App, FakeBackend, Steerable, call
-
-
-@pytest.mark.parametrize("heard", [
-    "点它", "点它。", "点那个按钮", "点一下那个按钮", "请点击这个按钮", "把它删掉", "点这里", "那个", "用这个吧", "嗯，点那个",
-    "按那个", "打开它", "选这个选项",
-    "click it", "Click it.", "click that", "click the button", "press that button", "Click on this one, please", "open it",
-    "tap here", "uh, select that", "that one", "this", "the button",
-])
-def test_an_instruction_with_no_thing_named_asks_which(heard):
-    assert which_one(heard) == (CLARIFY_EN if heard[0].isascii() else CLARIFY_ZH)
-
-
-@pytest.mark.parametrize("heard", [
-    "点屏幕上那个红色按钮", "点保存按钮", "改成蓝色", "用上面那个蓝色的圆点画框", "把写着预算的便签拖进框里", "点那个红色的",
-    "打开设置", "继续", "等一下", "现在做到哪一步了", "就这样吧", "这个颜色不对，换成蓝色",
-    "click the save button", "click the blue one", "open the settings", "click it twice and then save", "what is that",
-    "use my work email please", "",
-])
-def test_an_instruction_that_names_what_it_means_goes_on(heard):
-    assert which_one(heard) is None
+from .test_live_voice import SLOW, App, FakeBackend, Steerable, call, ear
 
 
 class Responds(FakeBackend):
@@ -42,7 +22,7 @@ async def test_a_vague_steer_is_not_given_to_the_task_and_the_model_is_asked_to_
     await app.voice_on()
     await app.start()
     await app.speak("点那个按钮")
-    await app.backend.says(call("steer", text="点那个按钮"))
+    await app.backend.says(ear("change", "点那个按钮", needs_which=True))
     assert agent.steered == [] and app.of("voice_steer") == []
     intent = app.of("voice_intent")[-1].fields
     assert intent["intent"] == "steer" and intent["done"] is False and intent["note"] == CLARIFY_ZH
@@ -69,7 +49,7 @@ async def test_a_vague_task_starts_nothing_and_a_backend_without_respond_gets_th
     app = App()
     await app.voice_on()
     await app.speak("click it")
-    await app.backend.says(call("start_task", text="Click it"), LiveEvent("turn_done"))
+    await app.backend.says(ear("request", "click it", needs_which=True), LiveEvent("turn_done"))
     assert app.of("voice_request") == []
     assert app.of("voice_intent")[-1].fields["note"] == CLARIFY_EN
     results = [s for s in app.backend.sent if s[0] == "tool_result"]
@@ -96,8 +76,7 @@ async def test_a_vague_sentence_the_model_answers_without_a_call_keeps_the_task_
     await app.start()
     await app.speak("点它")
     await app.backend.says(LiveEvent("said", text="你指的是哪个？"), LiveEvent("turn_done"))
-    assert agent.steered == [] and app.session._arbiter.paused
-    assert app.of("voice_intent")[-1].fields["note"] == CLARIFY_HELD
+    assert agent.steered == [] and app.session._arbiter.paused  # no call: the default pause (RFC v2)
     await app.session.close()
 
 
@@ -113,7 +92,7 @@ async def test_the_backend_learns_whether_voice_paused_the_task():
     await app.backend.says(call("pause"), LiveEvent("turn_done"))
     assert app.backend.running() and app.backend.paused()
     await app.speak("go on please")
-    await app.backend.says(call("resume"), LiveEvent("turn_done"))
+    await app.backend.says(LiveEvent("call", call_id="c1", name="intent", args={"kind": "resume", "evidence": "go on please"}), LiveEvent("turn_done"))
     assert not app.backend.paused()
     await app.session.close()
 
@@ -131,7 +110,7 @@ async def test_saying_which_after_the_question_changes_the_task_and_it_stays_pau
     await app.backend.says(call("steer", text="点屏幕上那个红色按钮"), LiveEvent("turn_done"))
     assert len(agent.steered) == 1 and app.session._arbiter.paused
     await app.speak("好了，继续吧")
-    await app.backend.says(call("resume"), LiveEvent("turn_done"))
+    await app.backend.says(LiveEvent("call", call_id="c1", name="intent", args={"kind": "resume", "evidence": "好了，继续吧"}), LiveEvent("turn_done"))
     assert not app.session._arbiter.paused
     await app.session.close()
 
@@ -142,7 +121,7 @@ async def test_the_answer_to_the_question_goes_on_with_the_sentence_it_answers()
     await app.voice_on()
     await app.start()
     await app.speak("点那个按钮")
-    await app.backend.says(call("steer", text="点那个按钮"), LiveEvent("turn_done"), LiveEvent("turn_done"))
+    await app.backend.says(ear("change", "点那个按钮", needs_which=True), LiveEvent("turn_done"), LiveEvent("turn_done"))
     # "红色那个" alone is short but answers the question: the task gets both sentences, the model's text matched to the answer.
     await app.speak("红色那个")
     await app.backend.says(call("steer", text="红色那个"), LiveEvent("turn_done"))
@@ -159,7 +138,7 @@ async def test_an_answer_after_another_sentence_or_another_task_goes_alone():
     app = App()
     await app.voice_on()
     await app.speak("click it")
-    await app.backend.says(call("start_task", text="Click it"), LiveEvent("turn_done"))
+    await app.backend.says(ear("request", "click it", needs_which=True), LiveEvent("turn_done"))
     await app.speak("what can you do")
     await app.backend.says(LiveEvent("turn_done"))
     await app.speak("open the settings please")
@@ -171,9 +150,9 @@ async def test_a_still_vague_answer_is_asked_again_and_a_clear_one_after_it_join
     app = App()
     await app.voice_on()
     await app.speak("click it")
-    await app.backend.says(call("start_task", text="Click it"), LiveEvent("turn_done"))
+    await app.backend.says(ear("request", "click it", needs_which=True), LiveEvent("turn_done"))
     await app.speak("that one")
-    await app.backend.says(call("start_task", text="That one"), LiveEvent("turn_done"))
+    await app.backend.says(ear("request", "that one", needs_which=True), LiveEvent("turn_done"))
     assert app.of("voice_request") == [] and app.of("voice_intent")[-1].fields["note"] == CLARIFY_EN
     await app.speak("the blue save button")
     await app.backend.says(call("start_task", text="the blue save button"), LiveEvent("turn_done"))
@@ -195,7 +174,7 @@ async def test_the_backend_learns_that_the_user_was_asked_which_until_the_next_s
     await app.voice_on()
     await app.start()
     await app.speak("点那个按钮")
-    await app.backend.says(call("steer", text="点那个按钮"), LiveEvent("turn_done"), LiveEvent("turn_done"))
+    await app.backend.says(ear("change", "点那个按钮", needs_which=True), LiveEvent("turn_done"), LiveEvent("turn_done"))
     assert app.backend.asked()
     await app.speak("现在做到哪一步了")
     await app.backend.says(LiveEvent("turn_done"))

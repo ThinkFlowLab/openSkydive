@@ -373,15 +373,23 @@ class Authorizer:
         on_allowed: Callable[[str, str], None] = lambda title, code: None,
         hands_off: HandsOff | None = None,
         hands_only_taking_over: bool = False,
+        app_input_takes_over: bool = False,
         foreground: Foreground | None = None,
         pictures: bool = False,
         scrub: Callable[[str], str] | None = None,
         show: Shower | None = None,
+        acts_on_apps: bool = False,
+        bar: bool = False,
     ):
         """``pictures``: the overlay that asks shows a question's picture, and allows nothing without it.
         ``scrub``: what every line sent goes through (by default the bridge's own, ``sent_scrub``).
-        ``hands_only_taking_over``: your mouse and keyboard pause only a step that takes them over (Background mode)."""
+        ``hands_only_taking_over``: your mouse and keyboard pause only a step that takes them over (Background mode).
+        ``app_input_takes_over``: the driver may use them for any input to an app, unsaid; in Background mode every
+        input step then counts as taking over."""
         self.pictures = pictures
+        # The session's word that this run acts on the user's apps (Act mode): only then may the bridge open an app
+        # before the model's first call (open_first.py). A dry run or a guide does nothing to an app itself.
+        self.acts_on_apps = acts_on_apps
         self.scrub = scrub if scrub is not None else sent_scrub()
         self._run = run
         self._gate = gate
@@ -392,6 +400,7 @@ class Authorizer:
         self._on_allowed = on_allowed
         self._hands_off = hands_off
         self._hands_only_taking_over = hands_only_taking_over
+        self._bar = bar  # the app's bar is over the screen: a step with the shared mouse asks for its clicks to pass it
         self._foreground = foreground
         self._user_app: int | None = None  # in front before the first step that took over
         self._agent_app: int | None = None  # in front when the last step that took over ended
@@ -400,9 +409,13 @@ class Authorizer:
         self._step: str | None = None  # the code of the step that took over and is running
         self._takeover_until = float("-inf")  # the end of the tail after the last takeover step (TAKEOVER_TAIL_S)
         self._step_repeats = False  # that step is a click of repeated clicking the user agreed to
-        self._missed = False  # a step used global input that the gate did not see
+        # Global input that the gate does not see, used by a step or to be expected here: every later input step counts.
+        self._missed = hands_only_taking_over and app_input_takes_over
         self.outcome: TaskOutcome | None = None
         self.save: TextEditSave | None = None
+        # The user's own words for this task, as typed or said, without what the session puts around them: the
+        # agent's first look (first_look.py) names the app from them. Set by the session; "" when there are none.
+        self.asked_for = ""
         self._labels = ElementLabels()  # what the trees this run read show on each element
         self._drags: set[str] = set()  # names of drags begun through computer in a step that took over
         self._may_still_send = False  # a step that took over was cancelled: its input may still be going
@@ -536,8 +549,7 @@ class Authorizer:
         if asked and self._agent_app is not None and points_at_screen(code):
             if not await self._in_front(self._agent_app, settle=True):
                 return self._pointer_not_run(self._front())
-        if presses_keys(code):
-            await self._run.keys.hold()
+        await self._make_way(code, taking_over or continuing, repeat)
         if note := self.before_dispatch():
             return note
         self._step = code if taking_over or continuing else None
@@ -552,6 +564,14 @@ class Authorizer:
                 repeat.used += 1
         return None
 
+    async def _make_way(self, code: str, shared_mouse: bool, repeat: Agreement | None) -> None:
+        """The app lets go of Esc for a step that presses it, and lets the step's clicks through its bar."""
+        if presses_keys(code):
+            await self._run.keys.hold()
+        # Repeated clicking has the bar aside for the whole agreement (``hands_busy``).
+        if self._bar and shared_mouse and repeat is None:
+            await self._run.bar.hold()
+
     @property
     def taking_over_now(self) -> bool:
         """Whether a step that took over the mouse and keyboard runs, or ended within TAKEOVER_TAIL_S."""
@@ -564,12 +584,23 @@ class Authorizer:
         if not cancelled and not steered and self._arbiter.free and self.holds == epoch:
             return None
         # No tool result will arrive to return Esc for a step we never dispatched.
-        self._run.keys.release()
+        self._run.step_over()
         self._step = None
         self._drags.clear()
         if self._give_back_after_step:
             self.give_back()
         return STEERED_NOTE if steered else INTERRUPTED
+
+    def label_of(self, code: str) -> str:
+        """What the app shows on the controls that this code names, from the reads so far."""
+        return self._labels.of(code)
+
+    def asks(self, title: str, code: str) -> bool:
+        """Whether this step would open a question."""
+        taking_over = takes_over_input(code) or (self._missed and is_input(code))
+        overwrites = self.outcome is not None and bool(self.outcome.overwrite)
+        return self._gate.check(title, code, taking_over, label=self._labels.of(code),
+                                always_ask=overwrites) is Decision.CONFIRM
 
     def saw(self, result) -> None:
         """Observe both the toolkit's results and run_plan's separate verification reads."""
@@ -601,7 +632,8 @@ class Authorizer:
                 return None
             name, titles = listed[0], listed[1]
         elif isinstance(bound, str) and bound.strip():
-            name, titles = bound, ()
+            titles = next((shown for name, shown, _ in self._listed.values() if name.casefold() == bound.casefold()), ())
+            name = bound
         else:
             return None
         if self._gate.check("", f"computer.app({name!r}).read()") is not Decision.ALLOW:

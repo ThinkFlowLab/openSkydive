@@ -469,3 +469,44 @@ class AdaptedTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EmbeddedTest(unittest.TestCase):
+    """Code compiled into a Python distribution's binaries, which its own licence files do not cover (OpenCC). These
+    call the script's functions directly: they need no cargo."""
+
+    def setUp(self) -> None:
+        sys.path.insert(0, str(SCRIPT.parent))
+        import third_party_licenses
+        self.t = third_party_licenses
+        self.tmp = tempfile.TemporaryDirectory()
+        self.texts = Path(self.tmp.name)
+        write(self.texts / "BSD-2-Clause.txt", "BSD two clause text\n")
+        self.lic = write(Path(self.tmp.name) / "LICENSE", "Apache text\n")
+        self.entry = {"name": "marisa-trie", "version": "0.3.1", "license": "BSD-2-Clause",
+                      "copyright": "Copyright (c) Susumu Yata", "source": "https://github.com/s-yata/marisa-trie"}
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+        sys.path.remove(str(SCRIPT.parent))
+
+    def package(self, version: str = "1.4.2"):
+        return self.t.Package("OpenCC", version, "Apache License 2.0", (), (self.lic,))
+
+    def test_the_compiled_in_code_and_its_standard_text_are_listed(self) -> None:
+        packages = self.t.with_embedded((self.package(),), {"OpenCC 1.4.2": [self.entry]})
+        self.assertEqual(self.t.embedded_problems(packages, {"OpenCC 1.4.2": [self.entry]}, self.texts), [])
+        text = self.t.render([self.t.Section("Python", packages, None)], self.texts)
+        self.assertIn("- marisa-trie 0.3.1 (BSD-2-Clause), Copyright (c) Susumu Yata", text)
+        self.assertIn("BSD two clause text", text)
+
+    def test_another_version_of_the_package_needs_a_new_review(self) -> None:
+        embedded = {"OpenCC 1.4.2": [self.entry]}
+        packages = self.t.with_embedded((self.package("1.5.0"),), embedded)
+        self.assertEqual(self.t.embedded_problems(packages, embedded, self.texts),
+                         ["OpenCC 1.5.0: its compiled-in code was reviewed for 1.4.2 only"])
+
+    def test_a_compiled_in_licence_needs_its_standard_text(self) -> None:
+        embedded = {"OpenCC 1.4.2": [{**self.entry, "license": "LGPL-2.1-or-later"}]}
+        packages = self.t.with_embedded((self.package(),), embedded)
+        self.assertEqual(len(self.t.embedded_problems(packages, embedded, self.texts)), 1)

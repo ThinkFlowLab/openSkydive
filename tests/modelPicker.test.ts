@@ -18,7 +18,8 @@ class FakeApi implements ModelPickerApi {
   keyStatus = async (provider: string): Promise<KeyStatus> => {
     if (this.failStatus) throw new Error("unavailable");
     const variable = PROVIDER_LIST.find((listed) => listed.id === provider)?.keyVariable ?? null;
-    return { variable, found: variable === null || this.found.has(variable), addressFound: this.addressFound };
+    const saved = variable !== null && this.found.has(variable);
+    return { variable, found: variable === null || saved, source: saved ? "keychain" : null, addressFound: this.addressFound };
   };
   storeKey = async (variable: string, key: string): Promise<void> => {
     if (this.failStore) throw new Error(`backend said ${key}`);
@@ -93,7 +94,7 @@ describe("model picker", () => {
     expect(control("Provider").value).toBe("openai");
     expect(control("Model").value).toBe("my-model");
     await pick("openrouter");
-    expect(control("Model").value).toBe("anthropic/claude-haiku-5.5");
+    expect(control("Model").value).toBe("qwen/qwen4-35b-a3b");
     await pick("openai");
     expect(control("Model").value).toBe("my-model");
   });
@@ -101,7 +102,7 @@ describe("model picker", () => {
   it("starts at the first provider and its suggested model when Demo is on", async () => {
     await open({ provider: "demo", model: "scripted" });
     expect(control("Provider").value).toBe("openrouter");
-    expect(control("Model").value).toBe("anthropic/claude-haiku-5.5");
+    expect(control("Model").value).toBe("qwen/qwen4-35b-a3b");
   });
 
   it("leaves the model empty with an example when none was tested", async () => {
@@ -257,7 +258,7 @@ describe("model picker", () => {
     await open();
     await pick("openai");
     await pick("anthropic");
-    answerFirst({ variable: "OPENAI_API_KEY", found: true, addressFound: false });
+    answerFirst({ variable: "OPENAI_API_KEY", found: true, source: "keychain", addressFound: false });
     await flush();
     expect(root.textContent).not.toContain("OPENAI_API_KEY");
     expect(root.textContent).toContain("console.anthropic.com");
@@ -281,7 +282,7 @@ describe("model picker", () => {
 
 describe("isReady", () => {
   const custom: ModelRef = { provider: "custom", model: "my-model" };
-  const status = (found: boolean, addressFound: boolean): KeyStatus => ({ variable: "KEY", found, addressFound });
+  const status = (found: boolean, addressFound: boolean): KeyStatus => ({ variable: "KEY", found, source: found ? "keychain" : null, addressFound });
 
   it("asks for the key of a listed service, whatever address is saved", () => {
     expect(isReady({ model: OPENROUTER, customAddress: "https://my-server/v1" }, status(false, true))).toBe(false);

@@ -7,7 +7,7 @@ import pytest
 
 
 
-from .test_live_voice import SLOW, App, FakeAgent, LiveEvent, Steerable, call
+from .test_live_voice import SLOW, App, FakeAgent, LiveEvent, Steerable, call, ear
 
 UNDELIVERED = "没听清，任务已暂停，请再说一遍"
 
@@ -50,22 +50,20 @@ async def test_a_change_the_task_did_not_take_leaves_it_paused():
 
 
 # --- (b) a change or request whose words were not caught -------------------------------------------------------
-@pytest.mark.parametrize("heard", ["", "发", "听一下"])  # nothing heard; too short; sounds like a hold
-@pytest.mark.parametrize("intent", ["steer", "start_task"])
-async def test_a_change_with_no_words_caught_leaves_the_task_paused(heard, intent):
+# RFC v2: the ear's words for it were not said (nothing heard, or only part of them): nothing runs.
+@pytest.mark.parametrize("heard", ["", "发", "听一下"])
+@pytest.mark.parametrize("kind", ["change", "request"])
+async def test_a_change_with_no_words_caught_leaves_the_task_paused(heard, kind):
     app = running()
-    await said_while_running(app, heard, call(intent, text="改成发给李四"))
-    if heard == "听一下":  # taken for "停一下": paused as asked, which the panel shows
-        assert holder(app) == "voice"
-    else:
-        paused_and_told(app)
+    await said_while_running(app, heard, ear(kind, "改成发给李四"))
+    paused_and_told(app)
     await app.session.close()
 
 
 # --- what lets go -----------------------------------------------------------------------------------------------
 async def test_a_backchannel_lets_the_task_go_on():
     app = running()
-    await said_while_running(app, "嗯")
+    await said_while_running(app, "嗯", ear("ack", "嗯"))
     assert holder(app) is None
     await app.session.close()
 
@@ -231,3 +229,141 @@ async def test_a_no_speech_word_does_not_release_a_sentence_with_words():
     await asyncio.sleep(0.02)
     paused_and_told(app)
     await app.session.close()
+
+
+# Ported from #278 (Codex's fix for the same P0), in RFC v2 terms: the change and the resume are the ear's intents.
+@pytest.mark.parametrize("reason", ["refused", "timeout"])
+async def test_a_failed_spoken_change_blocks_the_next_old_step_until_resume(monkeypatch, reason):
+    from openskydive_bridge import session as session_module
+
+    monkeypatch.setattr(session_module, "VOICE_STEER_WAIT_S", 0.02)
+    # FakeAgent cannot take a change. No real desktop input occurs.
+    app = App(FakeAgent([("Reading", "app.read()"), ("Scrolling", "app.scroll('down')")], step_delay=0.06),
+              overlay=reason != "timeout")
+    try:
+        await app.voice_on()
+        await app.start()
+        await asyncio.sleep(0)
+        assert len(app.of("step")) == 1
+        await app.speak("改成读取最后两行")
+        await app.backend.says(ear("change", "改成读取最后两行"), LiveEvent("turn_done"))
+        await asyncio.sleep(0.1)
+        assert len(app.of("step")) == 1  # the old plan's scroll never came
+        assert not app.of("resumed") and not app.of("done")
+        assert app.session._arbiter.holder == "voice"
+        await app.speak("继续")
+        await app.backend.says(ear("resume", "继续"), LiveEvent("turn_done"))
+        assert app.session._arbiter.paused  # #287: after a lost change "继续" alone is not enough
+        await app.send("resume", task="t1")  # Resume keeps the old plan, by the user's hand
+        assert not app.session._arbiter.paused
+    finally:
+        await app.session.close()
+
+
+async def test_losing_voice_during_a_change_does_not_release_the_old_plan(monkeypatch):
+    from openskydive_bridge import session as session_module
+
+    monkeypatch.setattr(session_module, "VOICE_STEER_WAIT_S", 0.1)
+    app = App(overlay=False)
+    await app.voice_on()
+    await app.start()
+    await app.speak("改成读取最后两行")
+    sending = asyncio.create_task(app.backend.says(ear("change", "改成读取最后两行")))
+    try:
+        await asyncio.sleep(0)
+        assert app.of("voice_steer")
+        await app.send("set_live_voice", on=False)
+        assert app.session._arbiter.holder == "voice"
+        assert not app.of("resumed")
+    finally:
+        await sending
+        await app.session.close()
+
+
+@pytest.mark.parametrize("cancel", [True, False])
+async def test_an_unacknowledged_change_survives_a_second_sentence(monkeypatch, cancel):
+    from openskydive_bridge import session as session_module
+
+    monkeypatch.setattr(session_module, "VOICE_STEER_WAIT_S", 0.05)
+    app = App(overlay=False)
+    await app.voice_on()
+    await app.start()
+    await app.speak("改成读取最后两行")
+    sending = asyncio.create_task(app.backend.says(ear("change", "改成读取最后两行")))
+    try:
+        await asyncio.sleep(0)
+        assert app.of("voice_steer")
+        await app.speak("现在进度怎么样")
+        if cancel:
+            sending.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await sending
+        else:
+            await sending
+        await app.backend.says(LiveEvent("turn_done"), LiveEvent("turn_done"))
+        assert not app.of("resumed")
+        assert app.session._arbiter.holder == "voice"
+    finally:
+        await app.session.close()
+
+
+async def test_a_late_change_never_lands_on_a_new_run_of_the_same_task(monkeypatch):
+    # Ported from #278: the change was on its way when voice went off and the task was stopped; a new run under the
+    # same task id must not take it, nor be paused or let go by its late result.
+    from openskydive_bridge import session as session_module
+
+    monkeypatch.setattr(session_module, "VOICE_STEER_WAIT_S", 0.1)
+    app = App(overlay=False)
+    await app.voice_on()
+    await app.start()
+    await app.speak("改成读取最后两行")
+    sending = asyncio.create_task(app.backend.says(ear("change", "改成读取最后两行")))
+    try:
+        await asyncio.sleep(0)
+        await app.send("set_live_voice", on=False)
+        await app.send("stop", task="t1")
+        await app.voice_on()
+        await app.start()  # same task id, a new run
+        await app.speak("现在进度怎么样")
+        await sending
+        assert app.session._arbiter.holder == "voice_soft"  # only the new sentence's hold
+        assert not [e for e in app.of("voice_intent") if e.fields.get("intent") == "steer" and e.fields["done"]]
+    finally:
+        await sending
+        await app.session.close()
+
+
+async def test_a_noise_taken_back_lets_nothing_go_while_a_sentence_still_waits_for_its_reply():
+    # Coordinator's review of the same code on #282: a retracted onset let the hold go though an earlier sentence
+    # (a change) was still waiting for its reply, so the task went on with the old plan.
+    from .test_local_words import FakeSpotter
+
+    app = App(Steerable([("Reading", "app.read()")] * 30, step_delay=SLOW), spotter=FakeSpotter("改成读取最后两行，然后保存"))
+    try:
+        await app.voice_on()
+        await app.start()
+        await app.speak("改成读取最后两行，然后保存")  # its reply has not come
+        assert app.session._arbiter.paused
+        await app.live.speech_start()  # a click coming on
+        assert app.live._turn.local and app.live._pending  # on this machine only; the change waits for its reply
+        await app.live.speech_cancel()  # taken back: it was no speech
+        assert app.session._arbiter.paused  # the change is still owed its reply: nothing goes on
+    finally:
+        await app.session.close()
+
+
+async def test_a_noise_taken_back_pays_a_pause_owed_by_a_sentence_spoken_over():
+    app = running()
+    try:
+        await app.voice_on()
+        await app.start()
+        await app.speak("改成读取最后两行")
+        await app.live.speech_start()  # the next sentence begins before the change's reply
+        app.live._turn.local = True  # still on this machine
+        await app.backend.says(LiveEvent("turn_done"))  # the change's reply ends with nothing done: owed a pause
+        assert app.live._owed_pause is not None
+        await app.live.speech_cancel()  # the second was no speech after all
+        assert holder(app) == "voice"
+        assert app.of("voice_intent")[-1].fields["note"] == UNDELIVERED
+    finally:
+        await app.session.close()

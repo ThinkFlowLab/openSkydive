@@ -142,7 +142,7 @@ def test_the_environment_picks_the_provider_and_model():
 
 
 def test_the_default_is_a_small_model_on_openrouter():
-    assert from_env(KEYS) == resolve("openrouter", "anthropic/claude-haiku-5.5", KEYS)
+    assert from_env(KEYS) == resolve("openrouter", "qwen/qwen4-35b-a3b", KEYS)
 
 
 def test_each_call_asks_for_a_bounded_number_of_output_tokens():

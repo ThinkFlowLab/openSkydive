@@ -3,7 +3,7 @@
 Each recording is fed as LiveVoice feeds it: 20 ms pieces through the speech detector, and from the start edge on
 through the spotter; at the end edge the sentence is finished and matched. Reported per command and overall:
 recognition (the right command), false commands (an ordinary sentence taken as one), misses that still keep the
-task held (``sounds_like_a_hold``), and the time from the end of speech to the decision: the detector's wait for
+task held (``voice_decide.hold``, the one word table), and the time from the end of speech to the decision: the detector's wait for
 quiet (``end_ms``) plus the spotter's own work at the end, measured on this machine.
 
     bridge/.venv/bin/python qa/replay/local_words_eval.py --index syn/index.json [--samples DIR] [--noise-db 20] --out DIR
@@ -26,7 +26,8 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "bridge"))
-from openskydive_bridge.local_words import command_of, default_spotter, sounds_like_a_hold  # noqa: E402
+from openskydive_bridge.local_words import default_spotter  # noqa: E402
+from openskydive_bridge.voice_decide import hold  # noqa: E402
 from openskydive_bridge import speech_detect  # noqa: E402
 from openskydive_bridge.speech_detect import BLOCK_BYTES, BLOCK_MS, SpeechDetector  # noqa: E402
 
@@ -75,14 +76,14 @@ def run_one(spotter, audio: bytes, make_detector=SpeechDetector) -> dict:
                 t = time.perf_counter()
                 text = spotter.finish()
                 finish_ms = (time.perf_counter() - t) * 1000
-                segments.append({"heard": text, "command": command_of(text), "wait_ms": fed_ms - edge.at_ms,
+                segments.append({"heard": text, "command": "pause" if hold(text) else None, "wait_ms": fed_ms - edge.at_ms,
                                  "finish_ms": finish_ms})
                 speaking = False
     if speaking:  # the recording ran out while speaking
         spotter.finish()
     first = segments[0] if segments else None
     return {"heard": first["heard"] if first else "", "command": first["command"] if first else None,
-            "held": sounds_like_a_hold(first["heard"] if first else ""),
+            "held": hold(first["heard"] if first else ""),
             "end": {"wait_ms": first["wait_ms"], "finish_ms": first["finish_ms"]} if first else None,
             "segments": [{"heard": g["heard"], "command": g["command"]} for g in segments],
             "accept_ms_max": max(accept_ms, default=0.0), "accept_ms_mean": statistics.fmean(accept_ms) if accept_ms else 0.0}

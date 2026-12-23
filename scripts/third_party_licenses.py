@@ -5,7 +5,9 @@
 #          (--python-site DIR --python-site-label PATH_IN_APP | --no-python)
 # Exits non-zero, writing nothing, when a package has no licence identifier or no text for it.
 # --overrides maps "name version" to an identifier per ecosystem (cargo, npm, python), for packages whose
-# metadata states none; keying by version makes each upgrade need a fresh review.
+# metadata states none; keying by version makes each upgrade need a fresh review. Its optional "embedded" part lists,
+# per Python distribution ("name version"), the code compiled into its binaries that its own licence files do not
+# cover (OpenCC's wheel links marisa-trie, darts-clone, RapidJSON and pybind11, its command-line tools TCLAP).
 # --adapted lists code from other projects adapted into openSkydive's own files: its source, licence, copyright
 # line and the files it is in. Each file must exist and say where it comes from.
 
@@ -68,6 +70,14 @@ class Overrides(TypedDict):
     python: dict[str, str]
 
 
+class Embedded(TypedDict):
+    name: str
+    version: str
+    license: str
+    copyright: str
+    source: str
+
+
 class Adapted(TypedDict):
     name: str
     source: str
@@ -88,6 +98,7 @@ class Package:
     license: str
     authors: tuple[str, ...]
     files: tuple[Path, ...]
+    embedded: tuple[Embedded, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -209,6 +220,29 @@ def overridden(packages: list[Package], overrides: dict[str, str]) -> tuple[Pack
     return tuple(replace(p, license=overrides.get(f"{p.name} {p.version}", p.license)) for p in packages)
 
 
+def with_embedded(packages: tuple[Package, ...], embedded: dict[str, list[Embedded]]) -> tuple[Package, ...]:
+    """Each package with the code compiled into it, as listed for its exact version."""
+    return tuple(replace(p, embedded=tuple(embedded.get(f"{p.name} {p.version}", ()))) for p in packages)
+
+
+def embedded_problems(packages: tuple[Package, ...], embedded: dict[str, list[Embedded]],
+                      standard_texts: Path) -> list[str]:
+    """A listed package installed at another version (its compiled-in code was reviewed for that one only), and a
+    compiled-in licence with no standard text."""
+    problems = []
+    installed = {p.name: p.version for p in packages}
+    for key in embedded:
+        name, _, version = key.rpartition(" ")
+        if name in installed and installed[name] != version:
+            problems.append(f"{name} {installed[name]}: its compiled-in code was reviewed for {version} only")
+    for package in packages:
+        for entry in package.embedded:
+            if not (standard_texts / f"{entry['license']}.txt").is_file():
+                problems.append(f"{package.name} {package.version}: no standard text for {entry['license']} "
+                                f"({entry['name']})")
+    return problems
+
+
 def problem(package: Package, standard_texts: Path) -> str:
     label = f"{package.name} {package.version}"
     if not package.license:
@@ -230,6 +264,12 @@ def package_entry(package: Package, shipped_at: tuple[Path, str] | None) -> list
     else:
         for file in package.files:
             lines += [f"{file.name}:", "", file.read_text(encoding="utf-8").strip(), ""]
+    if package.embedded:
+        lines += ["Compiled into it, under their own licences (texts under Standard licence texts):", ""]
+        for entry in package.embedded:
+            lines += [f"- {entry['name']} {entry['version']} ({entry['license']}), {entry['copyright']}, "
+                      f"{entry['source']}"]
+        lines += [""]
     return lines
 
 
@@ -281,6 +321,7 @@ def render(sections: list[Section], standard_texts: Path, adapted: list[Adapted]
             lines += package_entry(package, section.shipped_at)
             if not package.files:
                 standard.update(spdx_identifiers(package.license))
+            standard.update(entry["license"] for entry in package.embedded)
     if adapted:
         lines += adapted_lines(adapted)
         standard.update(entry["license"] for entry in adapted)
@@ -322,7 +363,10 @@ def main(argv: list[str]) -> None:
         Section("npm packages bundled into the app's interface", npm, None),
     ]
     if args.python_site:
-        python = overridden(python_packages(args.python_site), overrides["python"])
+        embedded: dict[str, list[Embedded]] = overrides.get("embedded", {}).get("python", {})  # type: ignore[attr-defined]
+        python = with_embedded(overridden(python_packages(args.python_site), overrides["python"]), embedded)
+        if problems := embedded_problems(python, embedded, args.standard_texts):
+            sys.exit(f"Cannot write {args.out}: these packages need a licence decision:\n" + "\n".join(problems))
         shipped_at = (args.python_site, args.python_site_label)
         sections.append(Section("Python packages in the agent runtime", python, shipped_at))
     try:
