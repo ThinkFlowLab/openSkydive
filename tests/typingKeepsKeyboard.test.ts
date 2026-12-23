@@ -130,6 +130,18 @@ it("keeps the keyboard of a person typing in the box when a spoken request start
   expect(moves(() => say({ type: "voice_request", text: "Export this report", heard: "Export this report", submit: true }))).toEqual([]);
   expect(sent.at(-1)).toMatchObject({ type: "start", text: "Export this report" });
   expect(document.activeElement).toBe(box());
+  controller.handle({ type: "stop" });
+  controller.handle({ type: "open" });
+  expect(box().value).toBe("and then");
+});
+
+it("listens for no request in a bar closed again after the task ended", () => {
+  watching();
+  say({ type: "done", task: "t1", summary: "Saved it", steps: 1 });
+  controller.handle({ type: "open" });
+  expect(controller.current.invited).toBe(true);
+  controller.handle({ type: "close" });
+  expect(controller.current.invited).toBe(false);
 });
 
 describe("the keyboard goes back", () => {

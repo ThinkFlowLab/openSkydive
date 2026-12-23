@@ -45,6 +45,10 @@ const YOUR_MOVE: readonly Phase[] = ["prompt", "paused", "confirm"];
 /** True while the bar holds the keyboard: the prompt, or a panel the person opened. */
 const holdsKeyboard = (state: OverlayState): boolean => state.phase !== "idle" && state.focused;
 
+/** The agent goes on after the person's move, unless they are in the middle of words in the bar. */
+const handsBack = (prev: OverlayState, next: OverlayState): boolean =>
+  YOUR_MOVE.includes(prev.phase) && isRunning(next.phase) && !YOUR_MOVE.includes(next.phase) && !isTyping(next);
+
 /** The shell's side of a state change. Pure, so the rules can be tested without windows. */
 export function windowEffects(prev: OverlayState, next: OverlayState): WindowEffect[] {
   if (prev === next) return [];
@@ -53,11 +57,10 @@ export function windowEffects(prev: OverlayState, next: OverlayState): WindowEff
   const running = isRunning(next.phase);
   if (prev.phase === "idle" && next.phase !== "idle") effects.push({ type: "show" });
   if (holdsKeyboard(next) && !holdsKeyboard(prev)) effects.push({ type: "takeFocus" });
-  const handedBack = YOUR_MOVE.includes(prev.phase) && running && !YOUR_MOVE.includes(next.phase) && !isTyping(next);
   const letGo = holdsKeyboard(prev) && !holdsKeyboard(next) && next.phase !== "idle";
   // A stopped task's notice stays on screen a few seconds, but the keyboard goes back at once, as when the bar hid.
   const stoppedNow = next.phase === "stopped" && prev.phase !== "stopped";
-  if (handedBack || letGo || stoppedNow) effects.push({ type: "returnFocus" });
+  if (handsBack(prev, next) || letGo || stoppedNow) effects.push({ type: "returnFocus" });
   if (running !== wasRunning) effects.push({ type: "escape", on: running });
   effects.push(...record(prev, next));
   if (next.phase === "idle" && prev.phase !== "idle") effects.push({ type: "hide" }, { type: "returnFocus" });

@@ -665,7 +665,7 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
         { ...state.liveVoice, listening: false, note: "" } };
     case "ui/draft":
       // The prompt, or a finished task's box, where words run as its follow-up.
-      return takesRequest(state.phase) ? { ...state, draft: boxed(action.text), typed: false, typing: false } : state;
+      return takesRequest(state.phase) ? { ...state, draft: boxed(action.text), typed: false } : state;
     case "ui/typed":
       return { ...state, draft: action.text, typed: action.text.trim() !== "", typing: action.text.trim() !== "" };
     case "ui/goOn":
@@ -716,7 +716,7 @@ const keepChosenView = (state: OverlayState): OverlayState =>
 
 /** Once a question is over, the panel it opened goes back to the view before, unless the person is typing in it. */
 const viewAfterQuestion = (state: OverlayState, asked: ConfirmRequest | null): View =>
-  isTyping(state) ? state.view : (asked?.returnTo ?? state.view);
+  isTyping(state) || asked?.returnTo == null ? state.view : asked.returnTo;
 
 /** True while the panel is on screen with the open question in it, so its picture can be in the page. */
 const panelShowsQuestion = (state: OverlayState): boolean => state.phase === "confirm" && state.view === "panel";
