@@ -19,7 +19,7 @@ import unicodedata
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
-from .voice_numbers import joined_signs, quote_differs, to_compare
+from .voice_numbers import is_english_yes, joined_signs, quote_differs, to_compare
 
 # What a sentence does: the actions ``LiveVoice`` carries out.
 PAUSE, EXIT, RESUME, STEER, REQUEST, QUEUE, ANSWER = "pause", "exit", "resume", "steer", "request", "queue", "answer"
@@ -31,6 +31,7 @@ CANCEL_QUEUED, RELEASE, ASK_WHICH, DEFAULT, NOTHING = "cancel_queued", "release"
 HOLD = ("停", "等一下", "暂停", "stop", "wait", "hold on", "pause")
 HOLD_MAX_SYLLABLES = 4  # "停一下", "请暂停": a hold; "停车场在哪里": a sentence
 _CJK = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")  # kana, Han, hangul: a syllable each
+_KANA_OR_HANGUL = re.compile(r"[\u3040-\u30ff\uac00-\ud7af]")
 _EN = re.compile(r"[^\W\d_]+(?:'[^\W\d_]+)?")
 
 
@@ -67,10 +68,17 @@ def accounts_for(words: str, speech_s: float) -> bool:
                         + SPEECH_PER_PAUSE_S * len(_PAUSE.findall(text)))
 
 
+def recognizer_knows(words: str) -> bool:
+    """Whether a yes is in Chinese or English, the two languages of this computer's recognizer. An English yes that is not
+    in the list counts as another language, where the recognizer is not asked for (``heard_out``)."""
+    return _KANA_OR_HANGUL.search(words) is None and is_english_yes(words)
+
+
 def heard_out(words: str, local: str, speech_s: float) -> bool:
-    """Whether a transcript that comes in pieces is taken as whole: this computer's recognizer, which hears all of the
-    sentence, wrote something down (``decide`` compares it), and the words fill the time it was spoken for."""
-    return bool(local.strip()) and accounts_for(words, speech_s)
+    """Whether a transcript that comes in pieces is taken as whole: the words fill the time it was spoken for, and this
+    computer's recognizer, which hears all of the sentence, wrote something down where it knows the language (``decide``
+    compares what it wrote, whatever the language)."""
+    return accounts_for(words, speech_s) and (bool(local.strip()) or not recognizer_knows(words))
 
 
 # Why, for the run log: fixed codes, never words.

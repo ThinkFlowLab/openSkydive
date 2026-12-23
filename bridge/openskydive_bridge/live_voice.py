@@ -212,8 +212,8 @@ ANSWERS_OFF = "approving by voice is off"
 # its buttons). Voice never sends the user to the mouse (user's rule).
 ANSWER_AGAIN = "say yes or no: the question is still open"
 # An answer or "continue" that may have had more to it (``voice_decide.UNFINISHED``, ``LOCAL_DIFFERS``).
-UNFINISHED_ZH = "可能没听全。请再说一遍，或点按钮"
-UNFINISHED_EN = "I may not have heard all of that. Say it again, or use the button"
+UNFINISHED_ZH = "可能没听全。请再说一遍"
+UNFINISHED_EN = "I may not have heard all of that. Say it again"
 PRIVATE_REFUSAL = "Cloud voice is off in Private mode"
 NO_VAD_MODEL = "Cloud voice needs the Silero speech model on this computer (docs/live-voice.md)"
 NO_COMMAND_MODEL = "Cloud voice needs the local command model on this computer (docs/live-voice.md)"
@@ -2368,8 +2368,8 @@ class LiveVoice:
         return VOICE_CANNOT_RESUME if reason == vd.CANNOT_RESUME else NOT_CAUGHT if kind == RESUME else ""
 
     def _not_heard_out(self, heard: str) -> str:
-        """Says on the bar why an answer or "continue" did not count, with the button as the way out."""
-        note = UNFINISHED_ZH if _SYLLABLE.search(heard) else UNFINISHED_EN
+        """Says on the bar why an answer or "continue" did not count; Japanese and Korean speakers get the English."""
+        note = UNFINISHED_ZH if language_of(heard) == "Chinese" else UNFINISHED_EN
         self._alert(note)
         return note
 

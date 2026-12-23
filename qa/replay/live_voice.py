@@ -35,7 +35,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "bridge"))
 
-from openskydive_bridge import live_gemini  # noqa: E402
+from openskydive_bridge import live_gemini, local_words  # noqa: E402
 from openskydive_bridge.fake_agent import FakeAgent  # noqa: E402
 from openskydive_bridge.live_port import LiveEvent  # noqa: E402
 from openskydive_bridge.live_voice import LiveVoice  # noqa: E402
@@ -159,7 +159,8 @@ async def main(args) -> dict:
     trace: list = []
     factory = ScriptedModel if args.fake else (lambda: Traced(trace, t0))
     session = Session(SteerableAgent([("Reading", "app.read()")] * 50, step_delay=1.0), emit, scope=EveryApp(),
-                      live_voice=lambda hands, em: LiveVoice(factory, hands, em, log.mark, cap_usd_per_hour=args.cap))
+                      live_voice=lambda hands, em: LiveVoice(factory, hands, em, log.mark, cap_usd_per_hour=args.cap,
+                                                                spotter=local_words.default_spotter))
 
     async def send(kind, **fields):
         await session.handle(parse_command(json.dumps({"dir": "command", "type": kind, **fields})))
@@ -186,6 +187,8 @@ async def main(args) -> dict:
         await asyncio.sleep(args.gap)
 
     await send("set_live_voice", on=True)
+    if live._loading is not None:  # noqa: SLF001 - a sentence said before the recognizer is ready stays here
+        await live._loading  # noqa: SLF001
     try:
         await say(args.open, "start_task")
         await send("start", task="t1", text="Export this report", mode="act")

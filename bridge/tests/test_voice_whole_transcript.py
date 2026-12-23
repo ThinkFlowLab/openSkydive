@@ -8,10 +8,12 @@ import pytest
 
 from openskydive_bridge import live_gemini
 from openskydive_bridge.arbiter import voice_pause
+from openskydive_bridge.languages import language
 from openskydive_bridge.live_gemini import GeminiLive
 from openskydive_bridge.live_port import LiveEvent
 from openskydive_bridge.live_voice import UNFINISHED_EN, UNFINISHED_ZH, VOICE_CANNOT_RESUME
-from openskydive_bridge.voice_decide import ANSWER, DEFAULT, RESUME, Heard, State, accounts_for, decide, heard_out
+from openskydive_bridge.voice_decide import (ANSWER, DEFAULT, RESUME, Heard, State, accounts_for, decide, heard_out,
+                                             recognizer_knows)
 
 from .test_live_gemini import DONE, SPEECH, WORDS, Sink, backend, say
 from .test_live_gemini import call as calls
@@ -190,6 +192,65 @@ def test_nothing_heard_here_is_no_second_hearing():
     assert heard_out("Yes", "YES", 0.6)
     assert not heard_out("Yes", " ", 0.6)
     assert not heard_out("Yes", "YES", 1.9)
+
+
+@pytest.mark.parametrize("words", ["Yes, go ahead.", "OK", "All right, do it.", "Keep going.", "可以", "OK，可以", "Continue."])
+def test_the_recognizer_here_knows_chinese_and_english(words):
+    assert recognizer_knows(words)
+
+
+@pytest.mark.parametrize("words", ["Sí.", "Vale.", "Sí, OK", "D’accord.", "Ja, bitte.", "はい。", "はい、OK", "네.", "네, 좋아요.", "可以です"])
+def test_it_knows_no_other_language(words):
+    assert not recognizer_knows(words)
+
+
+OTHER_LANGUAGES = [("es", "Sí", "pero espera a mañana", 0.4), ("fr", "D'accord", "mais pas à Paul", 0.7),
+                   ("ja", "どうぞ", "あしたにしてください", 0.5), ("ko", "네", "내일까지 기다려요", 0.3)]
+
+
+@pytest.mark.parametrize("picked", [True, False], ids=["my language", "automatic"])
+@pytest.mark.parametrize("tag, yes, rest, seconds", OTHER_LANGUAGES)
+async def test_a_yes_in_another_language_counts_though_the_recognizer_here_writes_nothing(
+        monkeypatch, picked, tag, yes, rest, seconds):
+    monkeypatch.setattr(live_gemini, "WORDS_SETTLE_S", 0.0)
+    app, gemini = await at_a_card("")
+    app.live.language = language(tag) if picked else None
+    await speak(app, gemini, seconds)
+    await gemini.receive(WORDS(yes))
+    await gemini.receive(calls("intent", {**CARD_YES, "evidence": yes}))
+    await gemini.receive(DONE)
+    assert allowed(app) == [True]
+    await app.session.close()
+
+
+@pytest.mark.parametrize("picked", [True, False], ids=["my language", "automatic"])
+@pytest.mark.parametrize("tag, yes, rest, seconds", OTHER_LANGUAGES)
+async def test_the_first_words_of_a_longer_sentence_in_another_language_allow_nothing(
+        monkeypatch, picked, tag, yes, rest, seconds):
+    monkeypatch.setattr(live_gemini, "WORDS_SETTLE_S", 0.02)
+    app, gemini = await at_a_card("")
+    app.live.language = language(tag) if picked else None
+    await speak(app, gemini, seconds + 1.2)
+    await gemini.receive(WORDS(yes))
+    await gemini.receive(calls("intent", {**CARD_YES, "evidence": yes}))
+    await gemini.receive(DONE)
+    await asyncio.sleep(0.1)
+    await gemini.receive(WORDS(f" {rest}"))
+    await asyncio.sleep(0.02)
+    assert allowed(app) == [] and app.of("done") == []
+    assert app.of("voice_alert")[-1].fields["text"] == UNFINISHED_EN  # never in Chinese to a Japanese or Korean speaker
+    await app.session.close()
+
+
+async def test_another_reading_of_the_recognizer_here_still_refuses_a_yes_in_another_language(monkeypatch):
+    monkeypatch.setattr(live_gemini, "WORDS_SETTLE_S", 0.0)
+    app, gemini = await at_a_card("SEE BUT WAIT")
+    await speak(app, gemini, 0.4)
+    await gemini.receive(WORDS("Sí"))
+    await gemini.receive(calls("intent", {**CARD_YES, "evidence": "Sí"}))
+    await gemini.receive(DONE)
+    assert allowed(app) == []
+    await app.session.close()
 
 
 def test_an_unfinished_transcript_allows_nothing_and_goes_on_with_nothing_but_still_denies():
