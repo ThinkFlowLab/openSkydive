@@ -4,6 +4,7 @@ import pytest
 
 from openskydive_bridge.element_labels import ElementLabels
 from openskydive_bridge.gate import needs_confirmation
+from openskydive_bridge.plan_runner import PlanRun, Reply
 from openskydive_bridge.plan_steps import (
     InvalidStep,
     count_shown,
@@ -16,6 +17,9 @@ from openskydive_bridge.plan_steps import (
 )
 from openskydive_bridge.tree_lines import Element, elements_on, shared_roles
 
+from .test_plan_runner import instant, press
+from .test_plan_runner import plan as calculator_plan
+from .test_plan_target_check import Changing
 from .test_session import Overlay, Scripted
 
 # Element 10 is what each test puts at @; the writer of the form is named beside it.
@@ -112,7 +116,8 @@ def test_a_checkbox_is_a_toggle(form):
 
 def test_rows_columns_and_records_say_for_certain_which_number_is_an_element():
     assert {"numbered row, known column", "numbered row, unknown column", "sparse logical row, later", "cell on its own line",
-            "right-aligned column", "record's entry", "the record itself", "alike controls"} <= set(CERTAIN)
+            "right-aligned column", "record's entry", "the record itself", "alike controls",
+            "cell under a quoted column"} <= set(CERTAIN)
 
 
 @pytest.mark.parametrize("form", CERTAIN)
@@ -205,3 +210,25 @@ async def test_a_delete_button_in_a_table_row_opens_the_question():
     await overlay.start()
     await overlay.until("confirm")
     await overlay.session.close()
+
+
+class InRows(Changing):
+    """The Calculator with its keys 7 and 8 in a numbered row, one of them outside the columns the driver found."""
+
+    def tree(self) -> str:
+        return super().tree().replace("9 button 7 | 10 ", "Row 1: C1 9 button 7 | (column unknown) 10 ")
+
+    def words(self, number: int) -> str:
+        return {9: "button 7", 10: "button 8"}[number]
+
+    async def read(self, code: str):
+        if ".element(" in code:  # the driver's read of one element writes it at the start of a line
+            number = int(code.split(".element(")[1].split(")")[0])
+            return Reply(True, f"Element {number}:\nTree: full\n{number} {self.words(number)}\n")
+        return await super().read(code)
+
+
+async def test_run_plan_presses_keys_that_stand_in_a_row():
+    desktop = InRows("never", None)
+    outcome = await PlanRun(desktop, sleep=instant)(calculator_plan(press(9, "7", "7"), press(10, "8", "78")))
+    assert [number for number, _, _ in desktop.clicked] == [9, 10] and outcome.complete, outcome.text
