@@ -48,30 +48,30 @@ class ConnectionTest {
   readonly node = el("div", { "data-part": "voice-check" }, [
     this.button, this.said, el("p", { class: "hint" }, ["The test opens a connection and closes it. It sends no sound."]),
   ]);
-  /** The voice being asked; null when none is. */
-  private asked: VoiceSource | null = null;
+  /** The test that runs, by what `forget` makes stale; null when none does. */
+  private running: object | null = null;
 
   constructor(private readonly check: VoiceSetupApi["check"], private readonly source: () => VoiceSource, private readonly changed: () => void) {
     this.button.addEventListener("click", () => void this.run());
   }
 
   draw(usable: boolean): void {
-    this.button.disabled = !usable || this.asked !== null;
+    this.button.disabled = !usable || this.running !== null;
   }
 
-  /** Another voice was picked: what is known of the last one says nothing about it. */
+  /** Another voice or key: what is known of the last one says nothing about it. */
   forget(): void {
-    this.asked = null;
+    this.running = null;
     this.say("hint", "");
   }
 
   private async run(): Promise<void> {
-    const asked = (this.asked = this.source());
+    const mine = (this.running = {});
     this.say("hint", "Connecting…");
     this.changed();
-    const problem = await this.check(asked).then(() => null, reasonOf);
-    if (this.asked !== asked) return;
-    this.asked = null;
+    const problem = await this.check(this.source()).then(() => null, reasonOf);
+    if (this.running !== mine) return;
+    this.running = null;
     if (problem === null) this.say("ok", "Connected. The connection is closed again.");
     else this.say("warn", problem);
     this.changed();
@@ -126,6 +126,8 @@ export class VoicePane {
 
   /** Looks again at what is set up, as the page opens, unless something typed there waits to be saved. */
   open(): void {
+    this.test.forget();
+    this.redraw();
     const typed = [...this.checklist.node.querySelectorAll("input")].some(({ value }) => value !== "");
     if (!typed) this.checklist.show(this.source);
   }

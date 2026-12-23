@@ -269,6 +269,31 @@ describe("the connection test", () => {
     expect(said()).toBe("");
   });
 
+  it("forgets an answer when the page opens again: a key may have been changed on another page", async () => {
+    button("Test connection").click();
+    setup.endCheck("Gemini refused the key.");
+    await settle();
+    pane.open();
+    await settle();
+    expect(said()).toBe("");
+  });
+
+  it("drops the answer to an earlier test of the same voice", async () => {
+    button("Test connection").click();
+    const endFirst = setup.endCheck;
+    button("Change").click();
+    fill("Gemini key", "sk-new");
+    button("Save key").click();
+    await settle();
+    button("Test connection").click();
+    endFirst("Gemini refused the key.");
+    await settle();
+    expect(said()).toBe("Connecting…");
+    setup.endCheck();
+    await settle();
+    expect(said()).toBe("Connected. The connection is closed again.");
+  });
+
   it("says nothing of the last voice once another is saved elsewhere", async () => {
     button("Test connection").click();
     setup.endCheck();
