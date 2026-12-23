@@ -384,7 +384,8 @@ class Authorizer:
         """``pictures``: the overlay that asks shows a question's picture, and allows nothing without it.
         ``scrub``: what every line sent goes through (by default the bridge's own, ``sent_scrub``).
         ``hands_only_taking_over``: your mouse and keyboard pause only a step that takes them over (Background mode).
-        ``app_points_take_over``: input at a point of an app takes them over too, as the driver does it here."""
+        ``app_points_take_over``: the driver uses them for input at a point of an app; in Background mode that is
+        asked about as a takeover."""
         self.pictures = pictures
         self.scrub = scrub if scrub is not None else sent_scrub()
         self._run = run
@@ -396,7 +397,7 @@ class Authorizer:
         self._on_allowed = on_allowed
         self._hands_off = hands_off
         self._hands_only_taking_over = hands_only_taking_over
-        self._app_points_take_over = app_points_take_over
+        self._app_points_take_over = hands_only_taking_over and app_points_take_over
         self._bar = bar  # the app's bar is over the screen: a step with the shared mouse asks for its clicks to pass it
         self._foreground = foreground
         self._user_app: int | None = None  # in front before the first step that took over
