@@ -103,6 +103,7 @@ from . import voice_decide as vd
 from .voice_numbers import (Conflict, corrects_number, find_quote_conflict, find_request_conflict, heard_once, in_digits, is_yes,
                             needs_checking, read_back)
 from .voice_overlap import PLAYER_MAX_S, Overlap, faint_audio, possible_ack
+from .voice_refusal import REFUSALS, in_chinese
 
 log = logging.getLogger(__name__)
 
@@ -454,7 +455,8 @@ class _Turn:
     near_playback: bool = False  # it began while the app played audio, or within ECHO_TAIL_S: it may be its echo
     silent: bool = False  # its reply came before a new card, or read out a closed one: no more of it is played
     loss_told: bool = False  # the user was told that this sentence did not get through
-    failed: bool = False  # its connection closed with a reason the user was told: no reply is waited for
+    failed: bool = False  # it got no answer, for a reason the user was told: none is waited for
+    why: str = ""  # that reason
     sending: bool = False  # it ended, and is on its way to the model (``_finish_speech``)
     cut_off: bool = False  # no connection has it, so no reply to it can come (``_cut_off``)
     hands_paused_at_start: bool = False  # your hands had paused the task before it began: only then may it go on
@@ -584,10 +586,9 @@ class Ledger:
             self._prune()
         return True
 
-    def last(self) -> float:
-        """The cost of the last reply in the hour, from any bridge: about what the next one costs."""
-        recent = self._recent()
-        return recent[-1][2] if recent else 0.0
+    def dearest(self) -> float:
+        """The most that one reply in the hour cost, from any bridge: what the next one may cost."""
+        return max((usd for _, _, usd in self._recent()), default=0.0)
 
 
 def _lock(file) -> None:
@@ -690,6 +691,7 @@ class LiveVoice:
         # order on one socket, so a reply belongs to the oldest. One that is not ``_turn`` the user spoke over.
         self._pending: deque[_Turn] = deque()
         self._before: _Turn | None = None  # the sentence in progress when the latest one began
+        self._told_why = ""  # why the provider refused last: "" once a reply came
         self._reported = False  # a usage report came since the last reply ended
         self._ledger = ledger or Ledger(None)
         self._speech_started = clock()
@@ -1752,8 +1754,8 @@ class LiveVoice:
             self._vague = (self._vague[0], self._task_epoch, self._vague[2])
 
     async def _would_pass_cap(self) -> bool:
-        """Turns voice off when the next reply, judged by the last (twice it, to be safe), would pass the cap."""
-        if self._ledger.hour() + 2 * self._ledger.last() < self._cap:
+        """Turns voice off when the next reply, judged by the dearest of the hour (twice it, to be safe), would pass the cap."""
+        if self._ledger.hour() + 2 * self._ledger.dearest() < self._cap:
             return False
         log.warning("Cloud voice would pass its cap of $%.2f an hour", self._cap)
         await self.turn_off(CAPPED.format(cap=self._cap))
@@ -2308,6 +2310,7 @@ class LiveVoice:
                 if not await self._reply_ended():
                     return  # no sentence is owed a reply: nothing of it ends a turn
                 answered = self._pending.popleft()
+                self._refused(answered, event)
                 if answered is self._turn and answered.asking and getattr(source, "respond", None) is not None:
                     # The question is said in the next reply: the sentence is owed that one too, and waits for it.
                     answered.asking, answered.unsaid, source.waits_for_more = False, True, True
@@ -2330,11 +2333,33 @@ class LiveVoice:
                 self._say_closed(event.text)
 
     def _say_closed(self, why: str) -> None:
+        why = self._in_their_words(self._turn, why)
         self._say_state(why)
-        if why:
+        if not why:
+            return
+        if self._turn is not None or why != self._told_why:  # a connection tried again and again says it once
             self._alert(why)
-            if self._turn is not None:
-                self._turn.failed = self._turn.loss_told = True
+        self._told_why = why
+        if self._turn is not None:
+            self._turn.failed = self._turn.loss_told = True
+            self._turn.why = why
+
+    def _refused(self, turn: _Turn, end: LiveEvent) -> None:
+        """The provider refused this sentence its reply, for a reason the user can act on. Voice stays on."""
+        self._told_why = turn.why = why = self._in_their_words(turn, end.text) if end.reason in REFUSALS else ""
+        if not why:
+            return
+        self._mark("live_reply_refused", turn=turn.n, why=end.reason)
+        self._say_state(why)
+        if not turn.no_speech:  # a cough asked for nothing
+            self._alert(why)
+        turn.failed = turn.loss_told = True
+        turn.unsaid = False  # "which one?" would replace the reason on the bar; the next sentence can still answer it
+
+    def _in_their_words(self, turn: _Turn | None, why: str) -> str:
+        """A reason in the language of what they said last: in this sentence, or else before it."""
+        said = (" ".join(turn.heard) or turn.local_words) if turn is not None else ""
+        return in_chinese(why) if _SYLLABLE.search(said or " ".join(self._lines)) else why
 
     async def _take_call(self, event: LiveEvent) -> None:
         """A call of the model's. A yes to a step or a "continue" waits for the end of the reply: a second call may say that
@@ -3457,6 +3482,11 @@ class LiveVoice:
 
     def _tell_lost(self, said: "_Turn", ended: "_Turn") -> str:
         said.loss_told = True
+        if said.why:
+            note = said.why + ("任务已暂停。" if _SYLLABLE.search(said.why) else " The task is paused.")
+            self._mark("live_kept_held", turn=ended.n, undelivered=True)
+            self._alert(note)
+            return note
         heard = " ".join(said.heard).strip()
         words = heard or said.local_words
         zh, en = (QUIET_PAUSED_ZH, QUIET_PAUSED_EN) if said.faint else (UNDELIVERED_ZH, UNDELIVERED_EN)

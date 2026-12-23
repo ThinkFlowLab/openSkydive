@@ -324,7 +324,8 @@ memory for the speaker (under 10 MB). A reply that would need more ends there, a
 with no words). The connection is not closed for being idle, or renewed, while a reply still plays. When a new
 question card opens, the voice stops what it is saying, also an answer to a question of yours, and nothing on the screen says
 that it was cut: ask again for the rest. Gemini then reads the new question, unless its last reply is still being made; Qwen,
-GPT Realtime and OpenRouter only show it. The reading of a question also stops when its card closes. Audio stays out of
+GPT Realtime and OpenRouter only show it. The reading of a question also stops when its card closes. A number being read back is
+heard to its end also when a card opens, and a yes then counts for the number. Audio stays out of
 webviews, MCP and history. The live voice stream has no capture of its own and no stream of the screen. Two
 switches on `set_live_voice`, both off unless the overlay sends them, let one small picture (JPEG, fit to 640x360 for the
 task's, 960x540 for the whole screen) go with a sentence the model hears: `voice_screen` while a task runs (the newest screenshot of the task's window
@@ -561,7 +562,7 @@ desktop agent still uses its own model and sharing settings.
   overlay is closed there is no microphone and no cloud connection to see or forget about, and nothing is billed.
   To speak again, open the panel: a voice you left on starts by itself unless a task runs.
 - **Cost.** The cap is checked before each sentence and each second of it, against this hour's spend and twice the
-  last reply's cost; a sentence ends after 30 s. Spend is kept in `live-voice-spend.jsonl` next to the app's MCP
+  cost of its dearest reply; a sentence ends after 30 s. Spend is kept in `live-voice-spend.jsonl` next to the app's MCP
   file, appended under a lock (shared by every bridge), timed by the monotonic clock within a boot; old lines are
   dropped under the same lock; an unreadable file counts as the cap reached for an hour, and spend that could not be
   written still counts in memory.
@@ -592,7 +593,7 @@ the next one starts from a summary kept on this machine. Measured on 2026-12-18:
   voices only (`qa/replay/local_words_eval.py`), not on people.
 - **The decision comes when the sentence ends**: the detector's 0.5 s of quiet, then some 40 ms of decoding.
 - **A call can be missing.** In 1 run of 9, "继续吧" and "Stop the task." got no tool call at all.
-- **Usage is billed per reply, when it ends**, so the cap is checked before each turn against the last reply's cost.
+- **Usage is billed per reply, when it ends**, so the cap is checked before each turn against the cost of the hour's dearest reply.
 - Measured offline only: speech onset to hands held 17-63 ms in the replay bench, without a real microphone's buffer.
 
 ## Replay
