@@ -108,6 +108,47 @@ def test_a_line_written_in_pieces_is_read_once_it_is_complete():
         child.wait(timeout=30)
 
 
+def test_a_character_that_arrives_in_two_pieces_is_read_whole():
+    child = _child(ECHO)
+    try:
+        for piece in ("✓\n".encode()[:2], "✓\n".encode()[2:]):
+            child.stdin.write(piece)
+            child.stdin.flush()
+            time.sleep(0.2)  # so that the reader gets each piece by itself
+        assert _read_line_within(child, seconds=30) == repr("✓\n")
+    finally:
+        child.stdin.close()
+        child.wait(timeout=30)
+
+
+def test_the_process_can_end_by_itself_while_its_input_is_open():
+    child = _child(FINISH_UTF8)
+    try:
+        child.stdin.write(b'{"dir":"command","type":"finish","task":"t1","summary":"ok"}\n')
+        child.stdin.flush()
+        assert child.wait(timeout=20) == 0
+    finally:
+        child.kill()
+        child.wait(timeout=30)
+        child.stdin.close()
+
+
+def test_the_windows_reader_reads_only_bytes_that_wait(monkeypatch):
+    from openskydive_bridge import stdio
+
+    incoming, outgoing = os.pipe()
+    waiting = iter([0, 5, 0, None])
+    monkeypatch.setattr(stdio._WindowsPipeLines, "_waiting", lambda self: next(waiting))
+    reader = stdio._WindowsPipeLines(incoming, 0, None)
+    try:
+        os.write(outgoing, b"go\r\nx")
+        assert reader.read_line() == "go\n"
+        assert reader.read_line() == "x"  # the writer has closed the pipe
+    finally:
+        os.close(incoming)
+        os.close(outgoing)
+
+
 def test_importing_numpy_while_the_reader_waits_does_not_hang():
     pytest.importorskip("numpy")
     child = _child(IMPORT_WHILE_READING)

@@ -109,8 +109,8 @@ class _WindowsPipeLines(_Lines):
     _FILE_TYPE_PIPE = 3
     _ERROR_BROKEN_PIPE = 109
 
-    def __init__(self, fd: int, handle: int, kernel32, decoder) -> None:
-        super().__init__(fd, decoder)
+    def __init__(self, fd: int, handle: int, kernel32) -> None:
+        super().__init__(fd, io.IncrementalNewlineDecoder(_utf8(), translate=True))  # as sys.stdin on Windows
         self._handle = handle
         self._kernel32 = kernel32
 
@@ -135,8 +135,7 @@ class _WindowsPipeLines(_Lines):
         handle = msvcrt.get_osfhandle(fd)
         if kernel32.GetFileType(handle) != cls._FILE_TYPE_PIPE:
             return None
-        # Commands are UTF-8, as the app writes them; universal newlines as sys.stdin.readline.
-        return cls(fd, handle, kernel32, io.IncrementalNewlineDecoder(_utf8(), translate=True))
+        return cls(fd, handle, kernel32)
 
     def _read(self) -> bytes:
         while (waiting := self._waiting()) == 0:
