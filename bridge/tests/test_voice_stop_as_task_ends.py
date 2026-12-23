@@ -208,6 +208,20 @@ async def test_a_holding_word_in_a_request_holds_the_next_one_too(words):
     await app.session.close()
 
 
+async def test_a_stop_holds_one_request_and_none_after_it():
+    app = await speaking("停")
+    await app.live.speech_end()
+    await app.backend.says(ear("pause", "停"), DONE)
+    await begins(app)
+    await app.send("stop", task="t2")
+    later = "再打开日历看看"
+    await app.speak(later)
+    await app.backend.says(ear("request", later), DONE)
+    await app.send("start", task="t3", text=later, mode="act")
+    assert requests(app) == [NEXT, later] and not app.session._arbiter.paused
+    await app.session.close()
+
+
 async def test_a_stop_still_holds_the_next_one_when_it_waits_for_the_end_of_a_guide():
     app = await speaking("停")
     await app.live.speech_end()
