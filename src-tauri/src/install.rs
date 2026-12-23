@@ -4,7 +4,7 @@ use std::future::{poll_fn, Future};
 use std::path::Path;
 use std::pin::pin;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::task::Poll;
 use std::time::Duration;
@@ -19,7 +19,8 @@ use crate::update::Os;
 /// app then offers only the browser download.
 pub const UPDATE_KEY: &str = include_str!("../update-key.pub");
 pub const TASK_RUNS: &str = "Finish or stop the running task, then install.";
-pub const OTHERS_OPEN: &str = "Close the other openSkydive, or the agent that uses it, then install.";
+pub const OTHERS_OPEN: &str = "Something still uses openSkydive's files. Close the other openSkydive or the agent that \
+    uses it, or let a speech model finish downloading, then install.";
 
 const WHOLE_DOWNLOAD: Duration = Duration::from_secs(30 * 60);
 const SILENCE: Duration = Duration::from_secs(60);
@@ -50,10 +51,12 @@ pub trait Host {
     type Package;
     fn show(&self, state: Install);
     fn download(&self) -> Result<Self::Package, Stop>;
+    /// The last moment a cancel counts: shows that the install begins, or gives false when it was cancelled.
+    fn commit(&self) -> bool;
     /// Ends the agent and refuses new tasks; false while a task runs.
     fn close(&self) -> bool;
     /// Whether another program still runs from the app's folder.
-    fn others_open(&self) -> bool;
+    fn others_open(&self) -> Result<bool, String>;
     /// Replaces the app and starts the new one. Returns only when that failed, or as this app ends.
     fn install(&self, package: &Self::Package) -> Result<(), String>;
     /// Takes tasks again.
@@ -70,17 +73,24 @@ pub fn run<H: Host>(host: &H, kept: Option<H::Package>) -> Option<H::Package> {
             return None;
         }
     };
+    if !host.commit() {
+        host.show(Install::Idle);
+        return None;
+    }
     if !host.close() {
         host.show(Install::Ready { why: TASK_RUNS });
         return Some(package);
     }
-    if host.others_open() {
-        host.reopen();
-        host.show(Install::Ready { why: OTHERS_OPEN });
-        return Some(package);
-    }
-    host.show(Install::Installing);
-    if let Err(why) = host.install(&package) {
+    let failed = match host.others_open() {
+        Ok(true) => {
+            host.reopen();
+            host.show(Install::Ready { why: OTHERS_OPEN });
+            return Some(package);
+        }
+        Ok(false) => host.install(&package).err(),
+        Err(why) => Some(why),
+    };
+    if let Some(why) = failed {
         host.reopen();
         host.show(Install::Failed { why });
     }
@@ -115,6 +125,8 @@ pub fn can_install(os: Os, exe: &Path, key: &str) -> bool {
 #[derive(Default)]
 pub struct Installer {
     state: Mutex<Install>,
+    /// Read and written with `state` locked, so that a cancel either counts or comes after `commit`.
+    cancelled: AtomicBool,
     abort: Mutex<Option<Box<dyn Fn() + Send>>>,
 }
 
@@ -134,11 +146,26 @@ impl Installer {
             return false;
         }
         *state = Install::Downloading { percent: None };
+        self.cancelled.store(false, Ordering::SeqCst);
         true
     }
 
-    /// Ends the download that runs now, if one does.
+    /// Goes from downloading to installing, unless it was cancelled.
+    pub fn commit(&self) -> bool {
+        let mut state = self.state.lock().unwrap();
+        let go = !self.cancelled.load(Ordering::SeqCst);
+        if go {
+            *state = Install::Installing;
+        }
+        go
+    }
+
+    /// Ends the download that runs now. Once it installs, this does nothing.
     pub fn cancel(&self) {
+        {
+            let _state = self.state.lock().unwrap();
+            self.cancelled.store(true, Ordering::SeqCst);
+        }
         if let Some(abort) = self.abort.lock().unwrap().take() {
             abort();
         }
@@ -191,6 +218,15 @@ pub fn download<R: Runtime>(
     }
 }
 
+/// None for a download that names no size.
+pub fn percent_of(got: u64, whole: u64) -> Option<u8> {
+    Some((got * 100).checked_div(whole)?.min(100) as u8)
+}
+
+pub fn too_large(got: u64) -> bool {
+    got > LARGEST
+}
+
 type AnyError = Box<dyn std::error::Error + Send + Sync>;
 
 async fn fetch<R: Runtime>(
@@ -213,7 +249,7 @@ async fn fetch<R: Runtime>(
     let mut last = None;
     let count = move |chunk: usize, whole: Option<u64>| {
         let sum = got.fetch_add(chunk as u64, Ordering::Relaxed) + chunk as u64;
-        let percent = whole.filter(|whole| *whole > 0).map(|whole| (sum * 100 / whole).min(100) as u8);
+        let percent = whole.and_then(|whole| percent_of(sum, whole));
         if percent != last {
             last = percent;
             progress(percent);
@@ -223,7 +259,7 @@ async fn fetch<R: Runtime>(
         let mut download = pin!(update.download(count, || ()));
         // The file is held in memory, and only its end tells whether it is ours.
         poll_fn(|context| match download.as_mut().poll(context) {
-            Poll::Pending if got.load(Ordering::Relaxed) > LARGEST => Poll::Ready(Err(AnyError::from("the file is too large"))),
+            Poll::Pending if too_large(got.load(Ordering::Relaxed)) => Poll::Ready(Err(AnyError::from("the file is too large"))),
             polled => polled.map_err(Into::into),
         })
         .await?
