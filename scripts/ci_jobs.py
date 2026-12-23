@@ -41,7 +41,7 @@ READS = {
     "overlay-macos": OVERLAY,
     "overlay-windows": OVERLAY,
     "core": (*CORE, "scripts/", "bridge/openskydive_bridge/", "README.md", ".github/pull_request_template.md",
-             ".github/workflows/build.yml"),
+             ".github/workflows/build.yml", "qa/update/in_app.py"),
     "core-windows": CORE,
     "bridge": (*SCREEN_STREAM, "scripts/computer-use-patches/", "src-tauri/src/app.rs", "qa/live/", "qa/replay/"),
     "bridge-jiuwen": (*BRIDGE, *DRIVER, ".github/workflows/bridge-jiuwen.yml"),

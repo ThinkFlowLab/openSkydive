@@ -93,7 +93,9 @@ Each of these builds is also installed over the last release (`qa/update/`), on 
   made for the test;
 - on Windows, a file differs from a clean install, a saved credential is gone, or the app does not start again. Files
   that only the old version had are counted and do not fail it;
-- on Linux, a file is not the new package's, or the app does not start.
+- on Linux, a file is not the new package's, or the app does not start;
+- on a Mac or on Windows, the installed app does not replace itself with the new build and open again, or does it while
+  another agent uses it (`qa/update/in_app.py`, with a key and a server made for the test).
 
 They do not see the warnings of Gatekeeper, SmartScreen or Smart App Control, nor a permission dialog: check those by
 hand.
@@ -147,7 +149,7 @@ certificate for tests.
 
 A second key signs the files that an installed app can update itself with: `openSkydive-macOS.app.tar.gz` and the
 Windows installer. With `SIGN_RELEASES` on, a release also gets `latest.json`, which has the version, the addresses and
-the signatures. No released version of the app reads them yet.
+the signatures. **Install and restart** in Settings reads them.
 
 One maintainer makes the key once, in a checkout after `npm ci`. The command asks for a password:
 
@@ -161,7 +163,7 @@ maintainers keep both in a password manager. If the key is lost, installed apps 
 must install one version by hand.
 
 `update.key.pub` is public. Put what is in it into `src-tauri/update-key.pub` with a pull request. While that file is
-empty, the app installs no update, and `sign-updates` stops a signed release. An app checks updates with the key it
+empty, the app shows only **Download**, and `sign-updates` stops a signed release. An app checks updates with the key it
 was built with, so people install the first version that has the key by hand.
 
 With signing on, a release needs a tag that is `v` and the version in `src-tauri/tauri.conf.json`. Any other tag stops at

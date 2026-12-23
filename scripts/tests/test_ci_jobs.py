@@ -65,6 +65,7 @@ class CiJobsTest(unittest.TestCase):
         cases = {
             "docs/using.md": set(),
             "qa/update/macos.sh": set(),
+            "qa/update/in_app.py": {"core"},
             "bridge/tests/fixtures/driver/README.md": set(),
             "assets/demo/clip.gif": set(),
             "README.md": {"core"},

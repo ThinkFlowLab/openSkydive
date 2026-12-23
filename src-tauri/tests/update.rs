@@ -70,6 +70,18 @@ fn each_system_gets_its_own_installer() {
 }
 
 #[test]
+fn only_a_release_with_signed_update_files_can_be_installed_from_the_app() {
+    let found = |assets: &[&str]| newer(v("0.1.0"), &release("v0.2.0", assets), Os::MacOs).unwrap().unwrap();
+    assert!(!found(&ALL).signed);
+    let signed = found(&["openSkydive-macOS.dmg", "latest.json"]);
+    assert!(signed.signed);
+    assert_eq!(
+        signed.manifest(),
+        "https://github.com/ThinkFlowLab/openSkydive/releases/download/v0.2.0/latest.json"
+    );
+}
+
+#[test]
 fn a_release_without_this_systems_installer_links_to_its_page() {
     let newest = release("v0.2.0", &["openSkydive-Linux.deb"]);
     let update = newer(v("0.1.0"), &newest, Os::MacOs).unwrap().unwrap();
@@ -77,7 +89,8 @@ fn a_release_without_this_systems_installer_links_to_its_page() {
         update,
         Update {
             version: "v0.2.0".into(),
-            url: "https://github.com/ThinkFlowLab/openSkydive/releases/tag/v0.2.0".into()
+            url: "https://github.com/ThinkFlowLab/openSkydive/releases/tag/v0.2.0".into(),
+            signed: false
         }
     );
 }

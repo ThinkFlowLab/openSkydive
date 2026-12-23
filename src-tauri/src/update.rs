@@ -1,4 +1,4 @@
-//! Whether a newer release exists, and where this system downloads it. It never installs anything.
+//! Whether a newer release exists, and where this system downloads it. `install.rs` installs it.
 
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SendError, Sender};
@@ -20,6 +20,7 @@ pub const DAILY: Timing = Timing {
     tick: Duration::from_secs(3_600),
 };
 pub(crate) const LINK_PREFIX: &str = "https://github.com/ThinkFlowLab/openSkydive/";
+const MANIFEST: &str = "latest.json";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Version {
@@ -87,6 +88,16 @@ pub struct Release {
 pub struct Update {
     pub version: String,
     pub url: String,
+    /// Whether the release has the signed files the app can install itself.
+    #[serde(skip)]
+    pub signed: bool,
+}
+
+impl Update {
+    /// The release's list of signed files, which `scripts/update_manifest.py` writes.
+    pub fn manifest(&self) -> String {
+        format!("{LINK_PREFIX}releases/download/{}/{MANIFEST}", self.version)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -160,6 +171,7 @@ pub fn newer(current: Version, release: &Release, os: Os) -> Result<Option<Updat
     Ok(Some(Update {
         version: release.tag_name.clone(),
         url: url.clone(),
+        signed: release.assets.iter().any(|asset| asset.name == MANIFEST),
     }))
 }
 

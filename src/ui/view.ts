@@ -656,7 +656,7 @@ const openingLine = (provider: NonNullable<LiveVoice["opening"]>, waits: string)
 export function cloudLine(state: OverlayState): string {
   const { liveVoice } = state;
   if (liveVoice.opening) return openingLine(liveVoice.opening, liveVoice.note);
-  if (!liveVoice.on) return liveVoice.note;
+  if (!liveVoice.on) return `${lostWords(state)}${liveVoice.note}`.trim();
   if (liveVoice.provider === "gpt-live") {
     const status = state.sharing.kind !== "all" ? "Turning off cloud voice for Private mode."
       : !liveVoice.listening ? "Waiting for microphone access."
