@@ -68,6 +68,7 @@ def test_a_sum_is_the_same_in_words_and_in_signs(quote, transcript):
     # 3万 would be compared as 310000, and 五六百 (500 or 600) as 5600
     ("算3万加2", "算 310000 + 2"), ("算2百加3", "算 2100 + 3"), ("算12乘以7千米", "算 12 * 71000 米"),
     ("算五六百加3", "算 5600 + 3"), ("算三四十加2", "算 340 + 2"), ("算二十三十加2", "算 50 + 2"),
+    ("算二百三百加3", "算 500 + 3"), ("算一千二百三百加3", "算 1500 + 3"), ("算十二三加3", "算 33 + 3"),
     # a negation in a question ("能不能", or "不要…？") is not told apart: as before, neither runs
     ("不要算12加7", "不要算 12 + 7？"), ("别算12乘以7?", "别算 12 * 7"), ("不要算 12 × 7？", "不要算 12 × 7？")])
 def test_another_sum_is_still_not_what_was_said(quote, transcript):
