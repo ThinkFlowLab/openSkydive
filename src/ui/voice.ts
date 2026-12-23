@@ -35,9 +35,9 @@ export interface SpeechSource {
    * `ended` hears listening that stopped on its own, with why. A lasting stop leaves the source unavailable; after a
    * passing one it stays available, and the next `start` tries again. `onSound` hears that the microphone is open and
    * quiet (false), when sound that may be speech begins (true) and ends, before there are words for it, and that nothing
-   * is heard now (null).
+   * is heard now (null). `resumed` hears that it listens again after a stop that it got over by itself.
    */
-  start(onText: (text: string, final: boolean) => void, ended?: (reason: string) => void, onSound?: (on: boolean | null) => void): void;
+  start(onText: (text: string, final: boolean) => void, ended?: (reason: string) => void, onSound?: (on: boolean | null) => void, resumed?: () => void): void;
   /** Whether it calls `onSound`. */
   readonly tellsSound?: boolean;
   stop(): void;
@@ -81,6 +81,8 @@ export interface VoiceSink {
   held?(text: string): void;
   /** Listening stopped on its own: draw the bar again so it shows why. */
   ended?(reason: string): void;
+  /** It listens again by itself: draw the bar again. */
+  resumed?(): void;
 }
 
 const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
@@ -106,6 +108,14 @@ export const cutNote = (text: string): string =>
 
 export const erasedNote = (text: string): string =>
   `Heard \u201c${text}\u201d. You erased words just before, so its start may be missing. Say it again, or press Run if it is all there.`;
+
+/** For the first words after dictation stopped and got over it by itself. */
+export const deafNote = (text: string): string =>
+  `Heard \u201c${text}\u201d. Dictation did not listen just before, so its start may be missing. Say it again, or press Run if it is all there.`;
+
+/** Passes on what comes while `live` holds: a stopped listener may still say something. */
+const onlyWhile = <Said extends unknown[]>(live: () => boolean, then: (...said: Said) => void) =>
+  (...said: Said): void => { if (live()) then(...said); };
 
 /** What dictation last put in the box, and whether more of that sentence may come. */
 interface Sentence {
@@ -162,12 +172,14 @@ export class VoiceLink {
     this.lacksStart = state.midSentence ? cutNote : null;
     this.hears = this.hearsAtFirst(wanted);
     if (session !== null) {
+      const live = (): boolean => this.session === session;
       this.source.start(
-        (text, final) => { if (this.session === session) this.onText(text, final); },
-        // The session stays set: no new start until the panel closes or the mic is turned off and on, so a
+        onlyWhile(live, (text, final) => this.onText(text, final)),
+        // The session stays set: no new start from here until the panel closes or the mic is turned off and on, so a
         // passing stop is tried again when the person asks, not in a loop. A lasting one makes the source unavailable.
-        (reason) => { if (this.session === session) this.ended(reason); },
-        (on) => { if (this.session === session) this.onSound(on); },
+        onlyWhile(live, (reason) => this.ended(reason)),
+        onlyWhile(live, (on) => this.onSound(on)),
+        onlyWhile(live, () => this.sink.resumed?.()),
       );
     } else this.source.stop();
   }
@@ -190,6 +202,7 @@ export class VoiceLink {
 
   private ended(reason: string): void {
     if (this.sentence !== null) this.sentence.open = false;
+    this.lacksStart = deafNote;
     this.onSound(null);
     this.sink.ended?.(reason);
   }
@@ -227,22 +240,89 @@ interface Recognition {
   interimResults: boolean;
   lang: string;
   onresult: ((event: { resultIndex: number; results: ArrayLike<RecognitionResult> }) => void) | null;
+  /** It listens now. */
+  onstart: (() => void) | null;
   onend: (() => void) | null;
   onaudiostart: (() => void) | null;
   onsoundstart: (() => void) | null;
   onspeechstart: (() => void) | null;
   onsoundend: (() => void) | null;
   onspeechend: (() => void) | null;
+  /** Comes before `onend` when the recogniser failed. */
   onerror: ((event: { error: string }) => void) | null;
   start(): void;
   stop(): void;
 }
 type RecognitionClass = new () => Recognition;
 
+const TRY_AGAIN = "Turn the mic off and on, or reopen the bar, to try again. You can type instead.";
+const WINDOWS_MIC = "On Windows, turn on \u201cLet desktop apps access your microphone\u201d in Settings \u2192 Privacy & security \u2192 Microphone";
+const KEEPS_STOPPING = "Dictation keeps stopping.";
+/** What the person reads for each error of the web view's recogniser. */
+const WEB_ERRORS: ReadonlyMap<string, string> = new Map([
+  ["not-allowed", `Dictation may not use the microphone. ${WINDOWS_MIC}, and allow the microphone if openSkydive asks for it.`],
+  ["service-not-allowed", "The speech service of this system refused dictation."],
+  ["language-not-supported", "Dictation does not know this language. Pick another one under My language in Settings."],
+  ["network", "Dictation could not reach its speech service. Check the internet connection."],
+  ["audio-capture", `Dictation could not open a microphone. Check that one is connected. ${WINDOWS_MIC}.`],
+]);
+/** Trying these again would only ask the person, or the service, the same question. */
+const REFUSALS: readonly string[] = ["not-allowed", "service-not-allowed", "language-not-supported"];
+/** Shorter than a sound and the pause that ends it: a run this short without words did not listen. */
+const QUICK_END_MS = 500;
+/** The waits after the first and the second failed run in a row; the third ends listening. */
+const WAITS_MS: readonly number[] = [1000, 3000];
+
+const webReason = (error: string): string => {
+  const known = WEB_ERRORS.get(error);
+  return known === undefined ? KEEPS_STOPPING : known;
+};
+
+/** The runs of one recogniser, each from a start to its end, and how many failed in a row. */
+class WebRuns {
+  private began = 0;
+  private heard = false;
+  private failures = 0;
+  error = "";
+
+  begins(): void {
+    this.began = Date.now();
+    this.heard = false;
+    this.error = "";
+  }
+
+  hears(): void {
+    this.heard = true;
+  }
+
+  fails(error: string): void {
+    this.error = error;
+  }
+
+  /** The run is over: how many failed in a row by now. */
+  ends(): number {
+    this.failures = this.failed() ? this.failures + 1 : 0;
+    return this.failures;
+  }
+
+  /** Silence is no failure, and neither is an error after words were heard. */
+  private failed(): boolean {
+    if (this.heard) return false;
+    return (this.error !== "" && this.error !== "no-speech") || Date.now() - this.began < QUICK_END_MS;
+  }
+}
+
 /** The web view's own speech recognition, where the platform provides it. */
-export class WebSpeechSource implements SpeechSource {
+export class WebSpeechSource implements SpeechSource, VoiceInfo {
   readonly tellsSound = true;
   private recognition: Recognition | null = null;
+  private stoppedWhy: string | null = null;
+  private retry: ReturnType<typeof setTimeout> | undefined;
+  private tell: {
+    ended?: ((reason: string) => void) | undefined;
+    resumed?: (() => void) | undefined;
+  } = {};
+  private sounds: (on: boolean | null) => void = () => {};
   private readonly Recognition: RecognitionClass | undefined;
 
   constructor(
@@ -256,13 +336,23 @@ export class WebSpeechSource implements SpeechSource {
     return this.Recognition !== undefined;
   }
 
-  start(onText: (text: string, final: boolean) => void, _ended?: (reason: string) => void, onSound: (on: boolean | null) => void = () => {}): void {
+  /** Why listening last stopped on its own, or null since it listens again. */
+  get stopped(): string | null {
+    return this.stoppedWhy;
+  }
+
+  start(onText: (text: string, final: boolean) => void, ended?: (reason: string) => void, onSound: (on: boolean | null) => void = () => {}, resumed?: () => void): void {
     if (this.Recognition === undefined) return;
+    this.stoppedWhy = null;
+    this.tell = { ended, resumed };
+    this.sounds = onSound;
+    const runs = new WebRuns();
     const recognition = new this.Recognition();
     recognition.continuous = false;
     recognition.interimResults = true;
     recognition.lang = localeNow(this.locale);
     recognition.onresult = (event) => {
+      runs.hears();
       let text = "";
       let final = false;
       for (let i = 0; i < event.results.length; i++) {
@@ -272,24 +362,64 @@ export class WebSpeechSource implements SpeechSource {
       }
       onText(text, final);
     };
-    recognition.onaudiostart = recognition.onsoundend = recognition.onspeechend = () => onSound(false);
-    recognition.onsoundstart = recognition.onspeechstart = () => onSound(true);
-    // It ends without speech every few seconds and starts anew; after any other error it is deaf.
-    recognition.onerror = ({ error }) => { if (error !== "no-speech") onSound(null); };
-    recognition.onend = () => {
-      if (this.recognition === recognition) recognition.start();
-    };
+    const live = (): boolean => this.recognition === recognition;
+    recognition.onaudiostart = recognition.onsoundend = recognition.onspeechend = onlyWhile(live, () => this.sounds(false));
+    recognition.onsoundstart = recognition.onspeechstart = onlyWhile(live, () => this.sounds(true));
+    recognition.onstart = onlyWhile(live, () => this.listens());
+    recognition.onerror = onlyWhile(live, ({ error }) => this.runFails(runs, error));
+    recognition.onend = onlyWhile(live, () => this.runEnds(recognition, runs));
     this.recognition = recognition;
+    this.begin(recognition, runs);
+  }
+
+  private begin(recognition: Recognition, runs: WebRuns): void {
+    runs.begins();
     try {
       recognition.start();
-    } catch {
+    } catch (error) {
+      console.warn(`Voice did not start: ${String(error)}`);
       this.recognition = null;
+      this.stops(NOT_STARTED);
     }
+  }
+
+  private runFails(runs: WebRuns, error: string): void {
+    runs.fails(error);
+    // It ends without speech every few seconds and starts anew; after any other error it is deaf.
+    if (error !== "no-speech") this.sounds(null);
+    if (REFUSALS.includes(error)) this.giveUp(error);
+  }
+
+  private runEnds(recognition: Recognition, runs: WebRuns): void {
+    const failures = runs.ends();
+    if (failures === 0) return this.begin(recognition, runs);
+    const wait = WAITS_MS[failures - 1];
+    if (wait === undefined) return this.giveUp(runs.error);
+    this.retry = setTimeout(() => this.begin(recognition, runs), wait);
+    this.stops(`${webReason(runs.error)} Not listening, trying again\u2026`);
+  }
+
+  private giveUp(error: string): void {
+    this.recognition = null;
+    this.stops(`${webReason(error)} ${TRY_AGAIN}`);
+  }
+
+  private stops(reason: string): void {
+    this.stoppedWhy = reason;
+    this.tell.ended?.(reason);
+  }
+
+  private listens(): void {
+    if (this.stoppedWhy === null) return;
+    this.stoppedWhy = null;
+    this.tell.resumed?.();
   }
 
   stop(): void {
     const recognition = this.recognition;
     this.recognition = null;
+    this.stoppedWhy = null;
+    clearTimeout(this.retry);
     recognition?.stop();
   }
 }
