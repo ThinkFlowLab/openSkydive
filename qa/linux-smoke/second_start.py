@@ -107,7 +107,7 @@ def main() -> int:
     ap.add_argument("--out", default=tempfile.mkdtemp(prefix="second-start-"), help="where the app's output goes")
     a = ap.parse_args()
     out = Path(a.out)
-    out.mkdir(parents=True, exist_ok=True)
+    os.makedirs(out, exist_ok=True)
     desk = Desk([a.app], out, ring.X())
     try:
         results = check(desk)

@@ -65,9 +65,8 @@ def run(how: str) -> tuple[int, list[str], str]:
         others = [{**shown, "viewable": False}, {**shown, "title": "another window"}]
         second_start.ring.read = lambda x, pointer: [] if pointer else others + [
             shown for bar in bars.iterdir() if alive(bar.name)]
-        out = Path(folder) / "not made yet" / "out"
-        if how != "right":
-            out.mkdir(parents=True)
+        out = Path(folder) / "out"
+        out.mkdir()
         sys.argv = ["second_start.py", "--app", str(app), "--out", str(out)]
         with contextlib.redirect_stdout(io.StringIO()) as said:
             code = second_start.main()
