@@ -12,7 +12,7 @@ function app(platform: string, asked: string[], answer: (command: string, args: 
     if (own !== undefined) return own;
     switch (command) {
       case "platform": return platform;
-      case "get_settings": return { model: MODEL, customAddress: null, voiceSource: "gemini", appearance: "pill", micOn: true };
+      case "get_settings": return { model: MODEL, taskModel: "configured", customAddress: null, voiceSource: "gemini", appearance: "pill", micOn: true };
       case "key_status": return { variable: "OPENROUTER_API_KEY", found: true, addressFound: false };
       case "permission_status": return { accessibility: true, screen: true };
       case "get_bindings": return { toggle: "Alt+Space" };
