@@ -99,6 +99,25 @@ it("a task the person stopped does not bring the guide back", () => {
   bar.handle({ type: "stop" });
   deliver({ type: "stopped", task: "t1", withdrawn: true });
   expect(bar.current).toMatchObject({ phase: "stopped", guide: null });
+  bar.handle({ type: "open" });
+  deliver({ type: "stopped", task: "t1", withdrawn: true });
+  expect(bar.current).toMatchObject({ phase: "prompt", guide: null });
+});
+
+it.each<[string, () => void]>([
+  ["Cloud voice is off", () => deliver({ type: "live_voice", on: false, connected: false, spent_usd: 0, reason: "" })],
+  ["Private mode is on", () => bar.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "app", app: "Mail" } } })],
+])("a late request leaves the guide as it is once %s", (_, change) => {
+  explained();
+  change();
+  says();
+  expect([started(), bar.current.phase, bar.current.guide?.title]).toEqual([[], "guiding", "Click Export"]);
+});
+
+it("blank words leave the guide as it is", () => {
+  explained();
+  deliver({ type: "voice_request", text: "  ", heard: "", submit: true });
+  expect([started(), bar.current.phase]).toEqual([[], "guiding"]);
 });
 
 it("while the guide is still being explained, a request does not start", () => {

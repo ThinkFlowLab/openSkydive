@@ -118,7 +118,6 @@ export class Controller {
       if (event.type === "voice_steer") this.spokenSteer(event.task, event.text);
       if (event.type === "voice_answer") this.spokenAnswer(event.task, event.id, event.allow);
       if (event.type === "live_voice") this.followVoice(event);
-      if (event.type === "stopped" && event.withdrawn) this.backToGuide();
     });
     this.ticker = setInterval(() => this.tick(), TICK_MS);
     deps.render(this.state);
@@ -259,8 +258,11 @@ export class Controller {
     this.moved(before, next.phase);
   }
 
-  /** The bar closed or opened, and there may be something to say about the settings. */
+  /** The bar closed or opened, and there may be something to say about the settings, or a guide to go back to. */
   private moved(from: Phase, to: Phase): void {
+    // Only a task that voice took back leaves the prompt open.
+    if (this.guideLeft !== null && isRunning(from) && to === "prompt") return this.backToGuide(this.guideLeft);
+    if (!isRunning(to)) this.guideLeft = null;
     if (from !== to && RESTS.includes(to)) void this.tellUnreadSettings();
   }
 
@@ -464,7 +466,6 @@ export class Controller {
   }
 
   private takeSpoken(words: string, submit: boolean, early?: true): void {
-    this.guideLeft = null;
     this.apply({ type: "ui/open" });
     if (submit) this.submit(words, false, undefined, early ? { early } : {});
     else this.apply({ type: "ui/draft", text: words });
@@ -486,10 +487,9 @@ export class Controller {
     this.expireVoiceAlert(AFTER_GUIDE);
   }
 
-  private backToGuide(): void {
-    const { guideLeft } = this;
+  private backToGuide(guide: OverlayState): void {
     this.guideLeft = null;
-    if (guideLeft !== null && this.state.phase === "prompt") this.apply({ type: "ui/backToGuide", guide: guideLeft });
+    this.apply({ type: "ui/backToGuide", guide });
   }
 
   /** A change said aloud while the task runs: the same path as typed words, so one at a time, kept with the task. */

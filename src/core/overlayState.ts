@@ -698,6 +698,9 @@ function reduceWork(state: OverlayState, action: Work): OverlayState {
   }
 }
 
+const reduceAction = (state: OverlayState, action: UiAction): OverlayState =>
+  isGuideAction(action) ? reduceGuide(state, action) : reduceUi(state, action);
+
 function reduceUi(state: OverlayState, action: Exclude<UiAction, GuideAction>): OverlayState {
   switch (action.type) {
     case "ui/open":
@@ -910,7 +913,7 @@ function reduceActivity(state: OverlayState, { state: now, text, resumes }: Extr
 
 /** The whole behaviour of the overlay: what it shows after each thing that happens. */
 export function reduce(state: OverlayState, input: OverlayInput): OverlayState {
-  if (isUiAction(input)) return settle(isGuideAction(input) ? reduceGuide(state, input) : reduceUi(state, input));
+  if (isUiAction(input)) return settle(reduceAction(state, input));
   if (input.type === "live_voice") return reduceLiveVoice(state, input);
   if (input.type === "voice_queue") {
     const voiceNext = input.count > 0 && input.text !== "" ? { text: input.text, count: input.count } : null;
