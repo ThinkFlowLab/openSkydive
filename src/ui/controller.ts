@@ -309,10 +309,10 @@ export class Controller {
     this.voiceEnded();
   }
 
-  /** Whether cloud voice may take over from dictation: it listens, and nothing was said to it yet. */
+  /** Whether cloud voice may take over from dictation: the bar starts it, it listens, and nothing was said to it yet. */
   private awaitsVoice(): boolean {
     const { liveVoice, sharing, draft } = this.state;
-    return !this.voiceDeclined && takesDictation(this.state) && liveVoice.opening === undefined && sharing.kind === "all" && draft === "";
+    return this.state.micAtOpen && !this.voiceDeclined && takesDictation(this.state) && liveVoice.opening === undefined && sharing.kind === "all" && draft === "";
   }
 
   /** Turns on the voice that starts with the bar, if there is one and dictation still waits for the first word. */
@@ -503,10 +503,15 @@ export class Controller {
   }
 
   private setPreferences(chosen: Chosen): void {
+    const { micAtOpen: before } = this.state;
     this.apply({ type: "ui/setPreferences", chosen });
+    const { micAtOpen } = this.state;
+    // The switch ended the bar's voice: late answers about it give an open bar no microphone.
+    if (micAtOpen && !before) this.barVoice = null;
     // Private mode: the core tells the bridge that runs now itself (`private_mode`); this asks too, when voice shows
     // on. Not always: a line to no bridge would start one.
     if (chosen.sharing.kind !== "all") this.closeVoice("private");
+    else if (before && !micAtOpen) this.closeVoice("switch");
   }
 
   private runForReal(): void {
