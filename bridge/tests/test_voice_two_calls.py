@@ -332,3 +332,44 @@ async def test_each_voice_s_messages_for_a_yes_and_a_change_allow_nothing(voice,
     await app.backend.says(*await VOICES[voice](YES_CHANGE))
     assert not app.of("voice_answer") and app.session._confirmations.waiting and len(alerts(app)) == 1
     await app.session.close()
+
+
+@pytest.mark.parametrize("voice", VOICES)
+async def test_each_voice_passes_the_second_call_on_before_the_reply_ends(voice, monkeypatch):
+    monkeypatch.setattr(live_gemini, "WORDS_SETTLE_S", 0.0)
+    got = await VOICES[voice](ACK_CHANGE)
+    assert [(e.kind, e.args.get("kind")) for e in got if e.kind in ("call", "turn_done")] == [
+        ("call", "ack"), ("call", "change"), ("turn_done", None)]
+
+
+async def test_qwen_passes_on_only_a_pause_of_a_reply_that_was_cut():
+    voice, got = QwenLive({"DASHSCOPE_REGION": "beijing"}), []
+
+    async def take(event):
+        got.append(event.name)
+
+    voice.emit = take
+    turn = Reply(interrupted=True, held=LiveEvent("call", name="steer"), later=[LiveEvent("call", name="pause")])
+    await voice._finish_steer(turn)
+    assert got == ["pause"]
+    voice.emit = None  # closed meanwhile
+    await voice._finish_steer(Reply(held=LiveEvent("call", name="pause")))
+    assert got == ["pause"]
+
+
+async def test_a_reply_that_ends_once_voice_is_off_ends_no_sentence():
+    app = await asking()
+    await app.speak("可以")
+    app.live.on = False
+    await app.backend.says(LiveEvent("turn_done"))
+    assert len(app.live._pending) == 1
+    app.live.on = True
+    await app.session.close()
+
+
+async def test_a_change_with_a_stray_allow_in_it_is_carried_out_at_once():
+    app, agent = await running_task()
+    await app.speak("改成发给李四")
+    await app.backend.says(ear("change", "改成发给李四", answer="allow"))
+    assert agent.steered
+    await app.session.close()
