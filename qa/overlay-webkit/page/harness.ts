@@ -5,7 +5,7 @@ import { routeShortcut } from "../../../src/core/shortcutRouter";
 import { NO_KEY_LABELS } from "../../../src/core/shortcuts";
 import type { AgentTransport, EventListener } from "../../../src/transport/transport";
 import { Controller } from "../../../src/ui/controller";
-import { createView } from "../../../src/ui/view";
+import { createView, SEEN_AFTER_MS } from "../../../src/ui/view";
 
 class QaTransport implements AgentTransport {
   readonly sent: string[] = [];
@@ -85,8 +85,19 @@ const qa = {
     return { phase: s.phase, view: s.view, task: s.task, picture: s.confirm?.picture ?? null, seen: s.confirm?.seen ?? null };
   },
   scroller: () => root.querySelector<HTMLElement>('[data-part="panel-body"]'),
+  /**
+   * Stays where the panel is until the view has counted what is in view: it looks at the start and at the end, as on a
+   * scroll event. A hidden page's own scroll events and timers can come a second late.
+   */
+  dwell: async () => {
+    const look = (): void => void qa.scroller()?.dispatchEvent(new Event("scroll"));
+    look();
+    const from = performance.now();
+    while (performance.now() - from < SEEN_AFTER_MS + 50) await new Promise((done) => setTimeout(done, 50));
+    look();
+  },
   /** The Allow button, as drawn: present, enabled, and in the panel's visible area below nothing. */
-  buttons: () => [...root.querySelectorAll<HTMLButtonElement>('[data-part="ask"] .actions button')].map((b) => ({
+  buttons: () => [...root.querySelectorAll<HTMLButtonElement>('[data-part="ask-foot"] .actions button')].map((b) => ({
     label: b.textContent ?? "",
     disabled: b.disabled,
   })),
@@ -118,7 +129,7 @@ const qa = {
       const { left, top, right, bottom } = n.getBoundingClientRect();
       return { left: Math.round(left), top: Math.round(top), right: Math.round(right), bottom: Math.round(bottom) };
     };
-    const allow = [...root.querySelectorAll<HTMLButtonElement>('[data-part="ask"] .actions button')].find((b) =>
+    const allow = [...root.querySelectorAll<HTMLButtonElement>('[data-part="ask-foot"] .actions button')].find((b) =>
       b.classList.contains("primary"),
     );
     return {
@@ -143,6 +154,24 @@ const qa = {
     };
     const last = letter(text.length - 1);
     return { end: last.left >= box.left && last.right <= box.right + 1, cut: letter(0).left < box.left - 1, whole: text.data === `“${words}”` && title.title === text.data };
+  },
+  /**
+   * What of the question or the failure on screen is not wholly in view: cut off, outside a window `width` wide or the
+   * panel's scroll area. The pill's text and buttons, or the panel's.
+   */
+  outOfView: (width: number) => {
+    const inPanel = root.querySelector('[data-part="panel"]') !== null;
+    const parts = inPanel
+      ? ['[data-part="question"]', '.result:not([hidden]) .answer', '.result:not([hidden]) .detail', '.ask-foot button']
+      : ['[data-part="title"]', '[data-part="meta"]', '.actions button'];
+    const area = qa.scroller()?.getBoundingClientRect();
+    const start = root.getBoundingClientRect().left;
+    return parts.flatMap((selector) => [...root.querySelectorAll<HTMLElement>(selector)]).filter((n) => n.getClientRects().length > 0).filter((n) => {
+      const { left, right, top, bottom } = n.getBoundingClientRect();
+      const cut = n.scrollWidth > n.clientWidth + 1 || n.scrollHeight > n.clientHeight + 2;
+      const inside = n.closest(".panel-body") === null || area === undefined || (top >= area.top - 1 && bottom <= area.bottom + 1);
+      return cut || !inside || right - left < 5 || left < start || right > start + width;
+    }).map((n) => n.getAttribute("aria-label") ?? n.textContent ?? "");
   },
   /** Where the keyboard focus is: the focused element's data-part, or its tag when it has none. */
   focused: () => {

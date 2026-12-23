@@ -171,6 +171,7 @@ async function startBar(): Promise<void> {
     // A long answer may use most of the screen before the panel scrolls.
     const bodyMax = Math.max(320, Math.round(screen.availHeight - 300));
     document.documentElement.style.setProperty("--body-max", `${bodyMax}px`);
+    document.documentElement.style.setProperty("--bar-height", `${screen.availHeight}px`);
     // On a narrow screen the pill's words give way, never its Stop button.
     document.documentElement.style.setProperty("--bar-max", `${screen.availWidth}px`);
     // One path sizes the window: the root's own box, at most once a frame, only when it changed.

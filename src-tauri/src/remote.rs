@@ -353,12 +353,17 @@ pub fn asker<R>(line: &str, asked: Option<&str>, waiting: &Waiting<R>, now: Inst
 }
 
 /// A command line from the overlay without the id of the request it answers (`remote`), and that id. The id
-/// is the core's alone: it never reaches the bridge. A `remote` that is not text is an id no request has.
+/// is the core's alone: it never reaches the bridge.
 pub fn without_request(line: String) -> (String, Option<String>) {
+    take_field(line, "remote")
+}
+
+/// Takes a field that is the core's alone off a command line. One that is not text counts as empty, an id nothing has.
+pub fn take_field(line: String, name: &str) -> (String, Option<String>) {
     let Ok(Value::Object(mut command)) = serde_json::from_str::<Value>(&line) else {
         return (line, None);
     };
-    match command.remove("remote") {
+    match command.remove(name) {
         None => (line, None),
         Some(id) => (Value::Object(command).to_string(), Some(id.as_str().unwrap_or_default().to_string())),
     }
