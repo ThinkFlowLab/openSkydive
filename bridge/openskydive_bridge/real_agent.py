@@ -389,6 +389,7 @@ class RealAgent:
                                                                "before_dispatch")]
         if getattr(self._toolkit, "connection", None) is None or any(part is None for part in parts):
             return None
+        self._driver_renewed()  # a reset still to come makes the call's numbers stale before any read is spent on them
         known, saw_element, saw, _, before_dispatch = parts
         judged = (lambda code: self._bridge_look(code, judged=True)) if self._marks() else None
         return ElementCheck(self._bridge_look, known, saw_element=saw_element, saw=saw,
@@ -407,6 +408,7 @@ class RealAgent:
         note = await self._may_look(code)
         if note is not None:
             return note
+        self._driver_renewed()  # this read may be what has the connection reset the worker: counted before it
         arguments = {"title": LOOK_TITLE, "code": code, **({BASELINE: "judged"} if judged else {})}
         result = await asyncio.wait_for(self._toolkit.connection.call(GATED_TOOL, arguments), LOOK_TIMEOUT)
         text = "\n".join(getattr(block, "text", "") for block in getattr(result, "content", None) or []

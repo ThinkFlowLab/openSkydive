@@ -430,7 +430,7 @@ class JiuwenAgent(RealAgent):
         bounded_call = lambda name, inputs: self._limited_call(plain_call, name, inputs, plan_step=True)  # noqa: E731
         return ToolkitDesktop(toolkit, self._gated, self.holds, self.steered, call=bounded_call, saw=self._saw,
                               saw_element=self._saw_element, look=self._looked, undispatched=self._not_dispatched,
-                              judges=self._marks())
+                              judges=self._marks(), renewed=self._driver_renewed)
 
     def _waits(self, risky: bool, title: str, code: str) -> str | None:
         """Why a step planned on part of a sentence does not run yet, if it is one that waits for the whole."""
@@ -530,8 +530,11 @@ class ToolkitDesktop:
     """
 
     def __init__(self, toolkit: Any, authorize, holds=lambda: 0, steered=lambda: False, call=None, saw=None,
-                 look=None, undispatched=None, saw_element=None, judges=False):
+                 look=None, undispatched=None, saw_element=None, judges=False, renewed=None):
         self._toolkit = toolkit
+        # Counts a driver session that the connection is about to replace (RealAgent._driver_renewed): a read here may
+        # be the call that sets the reset off.
+        self._renewed = renewed or (lambda: None)
         self._judges = judges  # the driver keeps what was seen of each element (patch 0009): mark the judged reads
         # Told when a step the bridge said yes to is not sent (JiuwenAgent._not_dispatched): its Esc is given back.
         self._undispatched = undispatched or (lambda: None)
@@ -588,6 +591,7 @@ class ToolkitDesktop:
         note = await gate(title, code)
         if note is not None:
             return note
+        self._renewed()
         arguments = {"title": title, "code": code, **({BASELINE: "judged"} if judged else {})}
         result = await asyncio.wait_for(self._toolkit.connection.call("computer_use", arguments), DRIVER_TIMEOUT)
         text = "\n".join(block.text for block in result.content if getattr(block, "type", "") == "text")
