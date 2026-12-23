@@ -119,10 +119,6 @@ class OpenRouterRealtime(OpenAIRealtime):
         async with self._one_at_a_time:
             await super()._go_on_without_words(turn)
 
-    def _awaits_words(self, turn: Reply) -> bool:
-        """Every sentence, call or none: its words come later than OpenAI's, and a "stop" may be in them alone."""
-        return not turn.continuation and turn.transcript is None and not turn.gave_up
-
     async def _words_of(self, turn: Reply, pcm: bytes):
         try:
             if self.language is None:

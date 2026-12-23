@@ -379,8 +379,9 @@ class OpenAIRealtime(TaskRules):
         await self._emit(call)  # spoken over or not: LiveVoice decides (``live_voice._call``)
 
     def _awaits_words(self, turn):
-        """Whether a sentence whose reply ended waits a little longer: its call needs the words that decide it."""
-        return turn.held is not None and turn.transcript is None and not turn.gave_up
+        """Whether a sentence whose reply ended waits a little longer for its words, call or none: they decide the call, a
+        "stop" may be in them alone, and an empty transcript is the word that nobody spoke."""
+        return not turn.continuation and turn.transcript is None and not turn.gave_up
 
     async def _give_up_on_words(self, turn):
         await asyncio.sleep(self.words_wait_s)

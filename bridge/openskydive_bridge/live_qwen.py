@@ -49,6 +49,7 @@ ACT_FIRST = (
 IDLE_NOT = ("change", "stop", "pause", "resume", "cancel_queued")
 
 # Calls judged with the user's words (``voice_decide``: the evidence must be in the transcript): held until the transcript of the sentence has come.
+WORDS_WAIT_S = 1.5  # as the other voices': a sentence waits this long after its reply ended for its words
 WAITS_FOR_WORDS = (INTENT, STEER, START_TASK, PAUSE, RESUME, STOP, ANSWER)
 
 RELAY_VARIABLE = "OPENSKYDIVE_QWEN_URL"  # QA: a loopback relay (ws://127.0.0.1:PORT/api-ws/...), nothing else
@@ -87,6 +88,7 @@ class Reply:
     transcript: str | None = None
     audio_started: bool = False
     waiting_steer: LiveEvent | None = None
+    done: dict | None = None  # the reply's ``response.done``, kept while the sentence waits for its words
     call_ids: set[str] = field(default_factory=set)
 
 
@@ -214,6 +216,7 @@ class QwenLive(TaskRules):
         self._configured = None
         self.ws = self.reader = self.emit = None
         self._cancelling = None
+        self._waiting = None  # the wait for the words of a sentence whose reply has ended
         self.pending = deque()
         self.speaking = self.has_audio = False
         self.sent_frame = False
@@ -321,31 +324,19 @@ class QwenLive(TaskRules):
                 if target is turn:
                     await self._say_heard(target)
                     await self._finish_steer(turn)
+                    if turn.done is not None:
+                        await self._end(turn)
         elif kind == "response.created":
-            if turn.response:
-                raise RuntimeError("overlapping replies")
-            turn.response = event["response"]["id"]
+            await self._begin(event["response"]["id"])
         elif kind == "response.done":
             response = event["response"]
             if not turn.response or response["id"] != turn.response:
                 return
-            # With no transcript LiveVoice rejects the change as unheard before ending the turn.
-            await self._finish_steer(turn)
-            if not self.emit:
-                return
-            self.pending.popleft()
-            usage = response.get("usage")
-            if usage and "input_tokens" in usage and "output_tokens" in usage:
-                await self.emit(LiveEvent("usage", usd=price(usage, self.env["DASHSCOPE_REGION"]),
-                                          tokens={k: usage[k] for k in ("input_tokens", "output_tokens")}))
-            if self.emit:
-                await self.emit(LiveEvent("turn_done"))
-            if self.emit and self.pending:
-                following = self.pending[0]
-                if not following.interrupted and following.transcript is not None:
-                    await self._say_heard(following)
-            if self.emit and turn.continue_after and not turn.interrupted and not self.speaking and not self.pending:
-                await self._continue()
+            turn.done = response
+            if turn.transcript is None and turn.item != "continuation" and not turn.interrupted:
+                self._waiting = asyncio.create_task(self._give_up_on_words(turn))
+            else:
+                await self._end(turn)
         elif turn.response and event.get("response_id") == turn.response and not turn.interrupted:
             if kind == "response.audio.delta":
                 turn.audio_started = True
@@ -366,6 +357,41 @@ class QwenLive(TaskRules):
                         turn.waiting_steer = call
                     else:
                         await self.emit(call)
+
+    async def _begin(self, response):
+        """A reply begins: the oldest sentence's still without one. One that only waited for its words is over then."""
+        if self.pending[0].done is not None:
+            await self._end(self.pending[0])
+        turn = self.pending[0] if self.pending else None
+        if turn is None:
+            return
+        if turn.response:
+            raise RuntimeError("overlapping replies")
+        turn.response = response
+
+    async def _give_up_on_words(self, turn):
+        await asyncio.sleep(WORDS_WAIT_S)
+        if self.pending and self.pending[0] is turn:
+            await self._end(turn)
+
+    async def _end(self, turn):
+        # With no transcript LiveVoice rejects the change as unheard before ending the turn.
+        await self._finish_steer(turn)
+        if not self.emit:
+            return
+        self.pending.popleft()
+        usage = turn.done.get("usage")
+        if usage and "input_tokens" in usage and "output_tokens" in usage:
+            await self.emit(LiveEvent("usage", usd=price(usage, self.env["DASHSCOPE_REGION"]),
+                                      tokens={k: usage[k] for k in ("input_tokens", "output_tokens")}))
+        if self.emit:
+            await self.emit(LiveEvent("turn_done"))
+        if self.emit and self.pending:
+            following = self.pending[0]
+            if not following.interrupted and following.transcript is not None:
+                await self._say_heard(following)
+        if self.emit and turn.continue_after and not turn.interrupted and not self.speaking and not self.pending:
+            await self._continue()
 
     async def _finish_steer(self, turn):
         call, turn.waiting_steer = turn.waiting_steer, None
@@ -499,6 +525,9 @@ class QwenLive(TaskRules):
         self.emit = None
         self.speaking = self.has_audio = False
         self.pending.clear()
+        waiting, self._waiting = self._waiting, None
+        if waiting is not None and waiting is not asyncio.current_task():
+            waiting.cancel()
         cancelling, self._cancelling = self._cancelling, None
         if cancelling is not None and cancelling is not asyncio.current_task():
             cancelling.cancel()
