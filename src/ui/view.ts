@@ -129,13 +129,15 @@ interface ButtonSpec {
   answers?: string;
   /** Greyed out: it keeps its place and does nothing. */
   off?: boolean;
+  /** It takes a pointer's click however short it has been there (`Aim`). */
+  atOnce?: true;
 }
 
 const EXPAND: ButtonSpec = { label: "Expand", intent: { type: "open" }, icon: "expand", key: "toggle" };
 const PAUSE: ButtonSpec = { label: "Pause", intent: { type: "pause" }, key: "pause" };
 /** Pause while the task is paused already, often by the hand on its way to press it: Resume never takes its place. */
 const PAUSED: ButtonSpec = { ...PAUSE, off: true };
-const STOP: ButtonSpec = { label: "Stop", intent: { type: "stop" }, key: "stop" };
+const STOP: ButtonSpec = { label: "Stop", intent: { type: "stop" }, key: "stop", atOnce: true };
 const RESUME: ButtonSpec = { label: "Resume", intent: { type: "resume" }, primary: true, key: "pause" };
 const DISMISS: ButtonSpec = { label: "Dismiss", intent: { type: "dismiss" }, icon: "dismiss" };
 const RETRY: ButtonSpec = { label: "Retry", intent: { type: "retry" }, key: "rerun" };
@@ -190,11 +192,12 @@ function buttonFor(spec: ButtonSpec, emit: Emit, hint: string): HTMLButtonElemen
   if (spec.icon !== undefined) button.classList.add("icon");
   setHint(button, hint);
   button.disabled = spec.off === true;
+  setAttr(button, "data-at-once", spec.atOnce === true ? "true" : null);
   button.addEventListener("click", () => emit(spec.intent));
   return button;
 }
 
-/** A button in the page: `spot` is what decides where it is, and `since` when it came there. */
+/** A button in the page: `spot` is what decides where in its row it is, and `since` when it came there. */
 interface PlacedButton {
   key: string;
   node: HTMLButtonElement;
@@ -204,13 +207,13 @@ interface PlacedButton {
 
 /**
  * A row of buttons. A button that stays keeps its element, so a press on it is not lost when others come or go, and
- * one that comes where another was takes no pointer's click until it could have been aimed at (`Aim`).
+ * one that comes or moves takes no pointer's click until it could have been aimed at (`Aim`).
  */
 class ButtonRow {
   readonly node = el("span", { class: "actions" });
   private placed: PlacedButton[] = [];
-  /** When this row last had other buttons than now. */
-  private changedAt = -Infinity;
+  /** Where the row's fixed end was last seen, from the corner of the pill or panel. */
+  private at = { x: 0, y: 0 };
 
   /** `fixed`: the end of the row that stays where it is as buttons come and go. */
   constructor(
@@ -223,15 +226,26 @@ class ButtonRow {
     const before = this.placed;
     const keys = specs.map((spec) => JSON.stringify([spec, hintOf(spec, labels)]));
     if (keys.join() === before.map(({ key }) => key).join()) return;
-    if (before.length > 0) this.changedAt = this.aim.now();
     const spots = this.spots(specs, labels);
-    const since = spots.map((spot) => before.find((button) => button.spot === spot)?.since ?? this.changedAt);
+    const since = spots.map((spot) => before.find((button) => button.spot === spot)?.since ?? this.aim.now());
     this.placed = specs.map((spec, i) => {
       const key = keys[i] as string;
+      const now = { spot: spots[i] as string, since: since[i] as number };
       const kept = before.find((button) => button.key === key);
-      return Object.assign(kept === undefined ? this.draw(spec, key, hintOf(spec, labels)) : kept, { spot: spots[i], since: since[i] });
+      return kept === undefined ? this.draw(spec, key, hintOf(spec, labels), now) : Object.assign(kept, now);
     });
     this.place(before);
+  }
+
+  /** Looks where the row is now, once the page around it is drawn: if it moved, its buttons came there just now. */
+  look(): void {
+    const from = (this.node.closest(".glass") as HTMLElement).getBoundingClientRect();
+    const { left, right, top } = this.node.getBoundingClientRect();
+    const at = { x: (this.fixed === "right" ? right : left) - from.left, y: top - from.top };
+    // Less than two pixels is rounding, as while the bar's opening animation runs.
+    if (Math.hypot(at.x - this.at.x, at.y - this.at.y) < 2) return;
+    this.at = at;
+    for (const button of this.placed) button.since = this.aim.now();
   }
 
   /** Where each button is: it stays there while it and all between it and the fixed end stay the same. */
@@ -240,11 +254,11 @@ class ButtonRow {
     return shown.map((_, i) => JSON.stringify(this.fixed === "right" ? shown.slice(i) : shown.slice(0, i + 1)));
   }
 
-  private draw(spec: ButtonSpec, key: string, hint: string): PlacedButton {
+  private draw(spec: ButtonSpec, key: string, hint: string, now: Pick<PlacedButton, "spot" | "since">): PlacedButton {
     const send: Emit = (intent) => {
       if (this.aim.meantFor(button.since)) this.emit(intent);
     };
-    const button: PlacedButton = { key, node: buttonFor(spec, send, hint), spot: "", since: this.changedAt };
+    const button: PlacedButton = { key, node: buttonFor(spec, send, hint), ...now };
     return button;
   }
 
@@ -372,6 +386,8 @@ class SeenParts {
     private readonly seeing: Seeing,
     private readonly report: (id: string, part: AskPart) => void,
     private readonly checked: () => void,
+    /** Content may have moved, whether or not a part is watched. */
+    private readonly moved: () => void,
   ) {
     scroller.addEventListener("scroll", () => this.check(), { passive: true });
     if (typeof ResizeObserver === "function") {
@@ -480,6 +496,7 @@ class SeenParts {
   }
 
   private check(): void {
+    this.moved();
     if (this.id === "" || this.wanted.length === 0) return;
     // Nothing on a page that cannot be seen has been looked at, however it is laid out, and no wait goes on.
     if (this.seeing.hidden?.() === true) {
@@ -829,6 +846,7 @@ class Pill {
     this.tag.update(line.tag);
     this.meta.update(line.meta);
     this.buttons.update(line.buttons, { ...NO_KEY_LABELS, toggle: labels.toggle, stop: labels.stop });
+    this.buttons.look();
   }
 }
 
@@ -1125,6 +1143,7 @@ class Panel {
       seeing,
       (id, part) => emit({ type: "seen", id, part }),
       () => this.updateScrollHint(),
+      () => this.askButtons.look(),
     );
     body.addEventListener("scroll", () => this.updateScrollHint(), { passive: true });
 
@@ -1157,6 +1176,7 @@ class Panel {
     this.updateDrawers(state);
     this.updateTurns(state);
     this.updateNow(state, labels);
+    this.askButtons.look();
   }
 
   focus(): void {
@@ -1172,6 +1192,7 @@ class Panel {
   private fitInput(): void {
     this.input.style.height = "auto";
     this.input.style.height = `${this.input.scrollHeight}px`;
+    this.askButtons.look();
   }
 
   /** Lets go of a question's picture while the panel is not on screen. */
@@ -1333,6 +1354,7 @@ class Panel {
       setAttr(request, "data-overflows", request.scrollHeight > request.clientHeight + 1 ? "true" : null);
     }
     if (this.last !== null) this.foldTurns(this.last);
+    this.askButtons.look();
   }
 
   private updateNow(state: OverlayState, labels: KeyLabels): void {
@@ -1526,6 +1548,12 @@ class Panel {
   }
 }
 
+/** A press on Stop whose button this draw took away stops the task: the browser drops the rest of that press. */
+function finishStop(aim: Aim, state: OverlayState, emit: Emit): void {
+  // After this draw, so the state it changes is not drawn over by this one.
+  if (aim.lostStop() && isRunning(state.phase)) queueMicrotask(() => emit({ type: "stop" }));
+}
+
 /**
  * Draws the overlay for a state. All behaviour lives in the reducer; this only shows it. `keys` is read on every draw;
  * `voice` says whether speech recognition works here, read on every draw: without it the mic is greyed out, its
@@ -1572,5 +1600,6 @@ export function createView(
       if (state.sharing.kind !== "all") panel?.resetCloudPermissions();
     }
     focused = state.focused;
+    finishStop(aim, state, emit);
   };
 }

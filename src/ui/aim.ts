@@ -1,18 +1,33 @@
 /** How long a button must have been in its place before a pointer's press there counts as meant for it. */
 export const AIMED_AFTER_MS = 500;
 
+/** An ordinary double-click: its second press comes no later than this after its first. */
+export const DOUBLE_CLICK_MS = 500;
+
+/** The longest gap a system can be set to allow between two presses of one burst. */
+const BURST_GAP_MS = 1000;
+
+const buttonAt = (target: EventTarget | null): HTMLElement | null => (target instanceof Element ? target.closest("button") : null);
+
+/** Stop: a press nobody meant is cheap there, a lost one is not. */
+const actsAtOnce = (button: HTMLElement | null): boolean => button?.dataset["atOnce"] === "true";
+
 /**
  * Tells a press meant for a button from one that was on its way to what the button replaced. It judges only a
  * pointer's click: the keyboard and screen readers name the button they press, and their click counts no presses.
  */
 export class Aim {
   private downAt = -Infinity;
-  /** When the first press of this double-click went down; its later ones were aimed no later than that. */
-  private firstDownAt = -Infinity;
-  private presses = 0;
+  private downOn: HTMLElement | null = null;
+  /** When the first press of this burst went down; its later ones were aimed no later than that. */
+  private burstAt = -Infinity;
   private swappedAt = -Infinity;
   /** What came later than this was not in its place yet when the click being handled was aimed. */
   private aimedAt = Infinity;
+  /** The press is the second of a double-click that began on another button: the only one Stop does not take. */
+  private strays = false;
+  /** The Stop button held down now. */
+  private held: HTMLElement | null = null;
 
   constructor(
     root: HTMLElement,
@@ -20,6 +35,7 @@ export class Aim {
   ) {
     root.addEventListener("mousedown", (event) => this.pressed(event));
     root.addEventListener("click", (event) => this.clicked(event), true);
+    root.ownerDocument.addEventListener("mouseup", () => (this.held = null));
   }
 
   /** The pill took the panel's place or the panel the pill's, so every button is in another's place. */
@@ -32,16 +48,29 @@ export class Aim {
     return since <= this.aimedAt;
   }
 
-  private pressed({ detail }: MouseEvent): void {
-    this.downAt = this.now();
-    // Earlier presses the page did not see (they went through the bar to the app behind it) do not date this one.
-    const goesOn = detail > 1 && detail === this.presses + 1;
-    if (!goesOn) this.firstDownAt = this.downAt;
-    this.presses = detail;
+  /** Whether Stop left the page while it was held down: the browser sends no click for that press. Asked once. */
+  lostStop(): boolean {
+    if (this.held === null || this.held.isConnected) return false;
+    this.held = null;
+    return true;
+  }
+
+  private pressed({ button, detail, target }: MouseEvent): void {
+    if (button !== 0) return;
+    const now = this.now();
+    const gap = now - this.downAt;
+    const on = buttonAt(target);
+    this.strays = detail === 2 && gap <= DOUBLE_CLICK_MS && this.downOn !== null && !actsAtOnce(this.downOn);
+    if (detail === 1 || gap > BURST_GAP_MS) this.burstAt = now;
+    this.downAt = now;
+    this.downOn = on;
+    this.held = actsAtOnce(on) && !this.strays ? on : null;
   }
 
   private clicked(event: MouseEvent): void {
-    this.aimedAt = event.detail === 0 ? Infinity : Math.min(this.downAt - AIMED_AFTER_MS, this.firstDownAt);
-    if (!this.meantFor(this.swappedAt)) event.stopPropagation();
+    const stops = actsAtOnce(buttonAt(event.target));
+    this.aimedAt = event.detail === 0 || stops ? Infinity : Math.min(this.downAt - AIMED_AFTER_MS, this.burstAt);
+    const strays = stops && this.strays && event.detail !== 0;
+    if (strays || !this.meantFor(this.swappedAt)) event.stopPropagation();
   }
 }
