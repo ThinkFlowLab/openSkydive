@@ -187,8 +187,7 @@ async def main(args) -> dict:
         await asyncio.sleep(args.gap)
 
     await send("set_live_voice", on=True)
-    if live._loading is not None:  # noqa: SLF001 - a sentence said before the recognizer is ready stays here
-        await live._loading  # noqa: SLF001
+    await live._loading  # noqa: SLF001 - a sentence said before the recognizer is ready stays on this computer
     try:
         await say(args.open, "start_task")
         await send("start", task="t1", text="Export this report", mode="act")

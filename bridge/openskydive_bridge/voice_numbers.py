@@ -295,7 +295,7 @@ _HAN = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
 def is_english_yes(words: str) -> bool:
     """Whether every Latin word belongs to an English yes or go-on ("OK", "Yes, go ahead"); "sí" and "vale" do not."""
     text = _plain(words).replace("\u2019", "'")
-    return set(re.findall(r"[^\W\d_]+", _HAN.sub(" ", text))) <= _ENGLISH_YES
+    return _ENGLISH_YES.issuperset(re.findall(r"[^\W\d_]+", _HAN.sub(" ", text)))
 
 
 def is_yes(words: str) -> bool:
