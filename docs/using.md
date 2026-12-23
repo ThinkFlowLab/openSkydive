@@ -105,7 +105,7 @@ Settings → Appearance has three choices, each independent of the others:
   - **Current step** (default), the pill: one steady line. It never changes width or jumps.
   - **All steps**, the panel: every step with a tick, the full answer, earlier turns, and a box to follow up. When the
     task ends, open the panel or click the mic to say the follow-up. A line under the box says whether dictation is
-    listening.
+    listening. Empty the box while it listens to drop what you said. The next sentence then waits in the box for **Run**.
 
 <table>
   <tr>
