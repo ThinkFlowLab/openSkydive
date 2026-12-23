@@ -345,7 +345,9 @@ jobs:
           python -m venv bridge/.venv
           bridge/.venv/bin/python -m pip install --quiet -e "bridge[dev]"
       - name: Smoke test's own checks, offline
-        run: bridge/.venv/bin/python qa/linux-smoke/selftest_smoke.py
+        run: |
+          bridge/.venv/bin/python qa/linux-smoke/selftest_smoke.py
+          bridge/.venv/bin/python qa/linux-smoke/selftest_second_start.py
       - name: Smoke test
         run: |
           xvfb-run -a -s "-screen 0 1920x1080x24" dbus-run-session -- sh -c \

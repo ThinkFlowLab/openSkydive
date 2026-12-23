@@ -105,9 +105,10 @@ fn once_free(running: File, patience: Duration) -> io::Result<File> {
 fn listen(contact: &mut File, lock: File) -> io::Result<Start> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     let here = Contact { port: listener.local_addr()?.port(), token: new_token() };
-    contact.set_len(0)?;
+    let text = serde_json::to_string(&here)?;
     contact.rewind()?;
-    contact.write_all(serde_json::to_string(&here)?.as_bytes())?;
+    contact.write_all(text.as_bytes())?;
+    contact.set_len(text.len() as u64)?;
     let (ask, asks) = mpsc::channel();
     let ending = Arc::new(AtomicBool::new(false));
     let ended = ending.clone();

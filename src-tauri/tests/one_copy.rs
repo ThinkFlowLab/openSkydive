@@ -38,6 +38,23 @@ fn each_later_start_opens_the_bar_of_the_first_copy() {
 }
 
 #[test]
+fn what_an_earlier_copy_or_a_damaged_file_left_does_not_mislead_a_later_start() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(home.path().join("running.json"), "x".repeat(500)).unwrap();
+    let (_running, asks) = first(home.path());
+    assert!(is_second(home.path()));
+    assert_eq!(asks.try_recv(), Ok(()));
+}
+
+#[test]
+fn a_lock_without_a_word_on_where_its_copy_listens_is_an_error() {
+    let home = tempfile::tempdir().unwrap();
+    let lock = std::fs::File::create(home.path().join("running.lock")).unwrap();
+    lock.lock().unwrap();
+    assert!(start(home.path(), Duration::from_millis(50)).is_err());
+}
+
+#[test]
 fn copies_on_other_folders_run_side_by_side() {
     let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let (_first, asks) = first(one.path());

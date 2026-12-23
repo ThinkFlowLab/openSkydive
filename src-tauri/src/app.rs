@@ -1958,33 +1958,31 @@ fn check_setup_if_asked(context: &tauri::Context) {
 fn config_folder(context: &tauri::Context) -> PathBuf {
     let platform = dirs::config_dir().unwrap_or_default().join(&context.config().identifier);
     let home = std::env::var(crate::dev_home::VARIABLE).ok();
-    crate::dev_home::folders(home.as_deref(), platform.clone(), platform).0
+    let (config, _) = crate::dev_home::folders(home.as_deref(), platform.clone(), platform);
+    config
 }
 
 /// How long a copy that does not answer gets to end, such as one that an installer has just closed.
 const ENDS_WITHIN: Duration = Duration::from_secs(5);
 
 /// Claims the settings folder for this copy. When another copy runs on it, that one opens its bar and this one ends.
-/// None on macOS, which itself opens an installed app once, and when it cannot be told whether another copy runs.
-fn only_copy(context: &tauri::Context) -> Option<(Running, mpsc::Receiver<()>)> {
+/// No claim on macOS, which itself opens an installed app once, and when it cannot be told whether another copy runs.
+fn only_copy(context: &tauri::Context) -> Result<Option<(Running, mpsc::Receiver<()>)>, String> {
     if cfg!(target_os = "macos") {
-        return None;
+        return Ok(None);
     }
     let folder = config_folder(context);
     match one_copy::start(&folder, ENDS_WITHIN) {
-        Ok(Start::First(running, asks)) => Some((running, asks)),
-        Ok(Start::Second) => {
-            eprintln!(
-                "openSkydive already runs with the settings in {}, and opens its bar. To run another copy beside it, \
-                 set {} to another folder.",
-                folder.display(),
-                crate::dev_home::VARIABLE,
-            );
-            std::process::exit(0);
-        }
+        Ok(Start::First(running, asks)) => Ok(Some((running, asks))),
+        Ok(Start::Second) => Err(format!(
+            "openSkydive already runs with the settings in {}, and opens its bar. To run another copy beside it, \
+             set {} to another folder.",
+            folder.display(),
+            crate::dev_home::VARIABLE,
+        )),
         Err(error) => {
             eprintln!("openSkydive: could not tell whether it already runs, so it starts: {error}");
-            None
+            Ok(None)
         }
     }
 }
@@ -1993,7 +1991,10 @@ pub fn run() {
     let context = tauri::generate_context!();
     serve_mcp_if_asked(context.package_info());
     check_setup_if_asked(&context);
-    let (running, asks) = only_copy(&context).unzip();
+    let (running, asks) = match only_copy(&context) {
+        Ok(claim) => claim.unzip(),
+        Err(already_runs) => return eprintln!("{already_runs}"),
+    };
     let shortcut_plugin = tauri_plugin_global_shortcut::Builder::new()
         .with_handler(|app, shortcut, event| {
             if event.state() != ShortcutState::Pressed {
