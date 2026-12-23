@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 NO_CREDIT, TOO_MANY = "no_credit", "too_many_requests"  # also what the run log says
+REFUSALS = frozenset({NO_CREDIT, TOO_MANY})
 _WAIT = "is limiting your requests. Wait a minute, then say it again."
 _WHY = {
     ("openai", NO_CREDIT): "Your OpenAI account has no credit left or reached its spending limit. Check Billing on platform.openai.com.",

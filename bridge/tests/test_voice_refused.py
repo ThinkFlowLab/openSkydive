@@ -331,3 +331,17 @@ def test_every_reason_has_its_chinese_sentence():
     for reason in voice_refusal._WHY.values():
         assert voice_refusal.in_chinese(reason) != reason
     assert voice_refusal.in_chinese("Your chat server gave no usable answer") == "Your chat server gave no usable answer"
+
+
+@pytest.mark.parametrize("reason", ["dropped", "replaced"])  # live_port.DROPPED and REPLACED: the text is what the user said
+async def test_a_reply_that_ended_for_another_reason_than_a_refusal_shows_none(reason):
+    app = App()
+    await app.voice_on()
+    await app.speak()
+    turn = app.live._turn
+    await app.backend.says(LiveEvent("turn_done", reason=reason, text="open the calculator"))
+    assert not turn.failed and turn.why == ""
+    assert not any(event == "live_reply_refused" for event, _ in app.marks)
+    assert all(e.fields["reason"] == "" for e in app.of("live_voice"))
+    assert all(e.fields["text"] != "open the calculator" for e in app.of("voice_alert"))
+    await app.session.close()

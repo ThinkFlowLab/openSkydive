@@ -103,7 +103,7 @@ from . import voice_decide as vd
 from .voice_numbers import (Conflict, corrects_number, find_quote_conflict, find_request_conflict, heard_once, in_digits, is_yes,
                             needs_checking, read_back)
 from .voice_overlap import PLAYER_MAX_S, Overlap, faint_audio, possible_ack
-from .voice_refusal import in_chinese
+from .voice_refusal import REFUSALS, in_chinese
 
 log = logging.getLogger(__name__)
 
@@ -2346,7 +2346,7 @@ class LiveVoice:
 
     def _refused(self, turn: _Turn, end: LiveEvent) -> None:
         """The provider refused this sentence its reply, for a reason the user can act on. Voice stays on."""
-        self._told_why = turn.why = why = self._in_their_words(turn, end.text)
+        self._told_why = turn.why = why = self._in_their_words(turn, end.text) if end.reason in REFUSALS else ""
         if not why:
             return
         self._mark("live_reply_refused", turn=turn.n, why=end.reason)
