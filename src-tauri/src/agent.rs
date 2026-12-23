@@ -19,6 +19,8 @@ const SEES_LESS: &str = "You changed what the agent may see, so this task was en
 struct Running {
     backend: ProcessBackend,
     alive: Arc<AtomicBool>,
+    /// The one app this process was started for; none when it may see every app.
+    shared_app: Option<String>,
     /// Whether cloud voice was turned on in this process, so that it can hear a sentence to its end.
     listens: bool,
 }
@@ -31,6 +33,11 @@ impl Running {
     fn hears(&self) -> bool {
         self.listens && self.is_up()
     }
+}
+
+/// The first words of a sentence that is still being said.
+fn is_early(line: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(line).is_ok_and(|command| command["early"] == true)
 }
 
 fn turns_voice_on(command: &serde_json::Value) -> bool {
@@ -85,9 +92,18 @@ impl Agent {
             self.replace(opening);
         }
         self.tracker.lock().unwrap().sent(line);
+        self.deliver(line, opening);
+    }
+
+    /// Writes a line to the bridge, which is started for it if none runs. Not for a task that `end_task` ended since `send`
+    /// noted it: its stop is out already, and the task would run unseen.
+    fn deliver(&self, line: &str, opening: bool) {
         let mut running = self.running.lock().unwrap();
+        if self.tracker.lock().unwrap().is_too_late(line) {
+            return;
+        }
         // Only the bridge that heard a sentence's first words gets the rest of it.
-        if command["early"] == true && !running.as_ref().is_some_and(Running::hears) {
+        if is_early(line) && !running.as_ref().is_some_and(Running::hears) {
             drop(running);
             return self.withdraw();
         }
@@ -167,11 +183,17 @@ impl Agent {
             let line = serde_json::json!({ "dir": "command", "type": "private_mode", "on": settings.private_mode });
             self.tell_if_running(&line.to_string());
         }
-        let ended = before.sees_less(settings) && self.end_task(SEES_LESS);
+        let ended = self.sees_more_than(settings) && self.end_task(SEES_LESS);
         if !ended && before.restarts_bridge(settings) {
             self.restart();
         }
         before
+    }
+
+    /// Whether the bridge that runs was started with more in sight than `settings` allow.
+    fn sees_more_than(&self, settings: &Settings) -> bool {
+        let running = self.running.lock().unwrap();
+        running.as_ref().is_some_and(|bridge| !settings.allows(bridge.shared_app.as_deref()))
     }
 
     /// Ends the task that runs, if there is one, and says why. The bridge is told to stop, so that a step under way lets
@@ -256,7 +278,8 @@ impl Agent {
             }
         };
         let backend = ProcessBackend::spawn(invocation, on_line, on_exit)?;
-        Ok(Running { backend, alive, listens: false })
+        let shared_app = invocation.shared_app().map(String::from);
+        Ok(Running { backend, alive, shared_app, listens: false })
     }
 }
 
@@ -359,6 +382,7 @@ mod bridge_dir_tests {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use crate::backend::PRIVATE_APP;
     use crate::settings::{FileStore, OverlayMode, SettingsStore};
     use std::sync::mpsc;
     use std::time::Duration;
@@ -674,6 +698,7 @@ mod tests {
         let invocation = move || {
             let mut invocation = shell("echo \"sees $0\"; while read line; do echo \"$line\" >> \"$1\"; echo \"$line\"; done")();
             invocation.args.extend([seen.get().shared_app().unwrap_or("all").into(), log.clone()]);
+            invocation.args.extend(seen.get().shared_app().into_iter().flat_map(|app| [PRIVATE_APP.into(), app.into()]));
             invocation
         };
         let agent = Agent::new(invocation, Arc::new(move |line| tx.lock().unwrap().send(line).unwrap()));
@@ -738,6 +763,32 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert_eq!(app.starts("t2")[0], "sees Mail");
+    }
+
+    #[test]
+    fn private_mode_off_and_on_again_does_not_end_a_task_that_only_ever_saw_the_shared_app() {
+        let app = app(&json(&mail()));
+        assert_eq!(app.starts("t1")[0], "sees Mail");
+        app.agent.adopt(&app.in_force, &Settings::default());
+        app.agent.adopt(&app.in_force, &mail());
+        assert!(app.agent.is_busy(), "it sees Mail, as the bar says");
+        app.agent.adopt(&app.in_force, &Settings { private_app: Some("Notes".into()), ..mail() });
+        assert!(!app.agent.is_busy(), "it sees Mail, and the bar says Notes");
+    }
+
+    #[test]
+    fn a_task_ended_before_its_line_went_out_never_starts() {
+        let app = app(&json(&Settings::default()));
+        app.agent.start(|_| true);
+        assert_eq!(app.next(), "sees all");
+        // As in `send`, with the change landing between the note of the task and its line.
+        app.agent.tracker.lock().unwrap().sent(START);
+        app.agent.adopt(&app.in_force, &mail());
+        app.agent.deliver(START, false);
+        app.agent.tell_if_running("last");
+        let said: Vec<String> = std::iter::from_fn(|| Some(app.next())).take(8).take_while(|line| line != "last").collect();
+        assert!(!said.iter().any(|line| line == START), "{said:?}");
+        assert!(!std::fs::read_to_string(&app.heard).unwrap().contains(START));
     }
 
     #[test]

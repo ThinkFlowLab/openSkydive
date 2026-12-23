@@ -333,9 +333,10 @@ impl Settings {
         }
     }
 
-    /// Whether something the agent may see now is out of its sight in `after`: another app is shared, or one instead of all.
-    pub fn sees_less(&self, after: &Settings) -> bool {
-        after.shared_app().is_some() && self.shared_app() != after.shared_app()
+    /// Whether an agent that was started with this shared app, or with none and so all of them, sees no more than these
+    /// settings allow.
+    pub fn allows(&self, started_with: Option<&str>) -> bool {
+        self.shared_app().is_none() || self.shared_app() == started_with
     }
 
     /// Whether going to `after` needs a new bridge, which reads these settings only when it starts. A bridge running
@@ -1540,19 +1541,19 @@ mod tests {
     }
 
     #[test]
-    fn the_agent_sees_less_with_private_mode_on_or_with_another_app_and_not_with_it_off() {
+    fn private_mode_allows_an_agent_of_its_one_app_only_and_without_it_any_is_allowed() {
         let all = Settings::default();
         let share = |app: Option<&str>| Settings { private_mode: true, private_app: app.map(String::from), ..all.clone() };
-        for (before, after, less) in [
-            (all.clone(), share(Some("Mail")), true),
-            (all.clone(), share(None), true),
-            (share(Some("Mail")), share(Some("Notes")), true),
-            (share(Some("Mail")), share(None), true),
-            (share(Some("Mail")), share(Some("Mail")), false),
-            (share(Some("Mail")), all.clone(), false),
-            (all.clone(), all.clone(), false),
+        for (started_with, settings, allowed) in [
+            (None, share(Some("Mail")), false),
+            (None, share(None), false),
+            (Some("Mail"), share(Some("Notes")), false),
+            (Some("Mail"), share(None), false),
+            (Some("Mail"), share(Some("Mail")), true),
+            (Some("Mail"), all.clone(), true),
+            (None, all.clone(), true),
         ] {
-            assert_eq!(before.sees_less(&after), less, "{:?} to {:?}", before.shared_app(), after.shared_app());
+            assert_eq!(settings.allows(started_with), allowed, "{started_with:?} with {:?}", settings.shared_app());
         }
     }
 

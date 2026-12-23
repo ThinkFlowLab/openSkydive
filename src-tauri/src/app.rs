@@ -17,7 +17,7 @@ use tauri::{
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 use crate::agent::{bridge_dir, Agent};
-use crate::backend::Invocation;
+use crate::backend::{Invocation, PRIVATE_APP};
 use crate::bar_spot::SpotFile;
 use crate::esc_esc::EscEsc;
 use crate::live_task::LiveTask;
@@ -153,7 +153,7 @@ fn invocation_for(settings: &Settings, dir: &std::path::Path, env_fake: bool, wi
         invocation.args.push("--confirm-all".into());
     }
     if let Some(app) = settings.shared_app() {
-        invocation.args.extend(["--private-app".into(), app.into()]);
+        invocation.args.extend([PRIVATE_APP.into(), app.into()]);
     }
     let pause = if settings.pause_on_input { "1" } else { "0" };
     invocation.env.push(("OPENSKYDIVE_PAUSE_ON_INPUT".into(), pause.into()));
@@ -466,6 +466,7 @@ fn show_bar(app: AppHandle) {
 #[tauri::command]
 fn bar_listening(app: AppHandle, core: tauri::State<'_, Core>) {
     show_live_task(&app, &core);
+    catch_up(&app, &core);
     let now = Instant::now();
     let mut inbox = core.bar_inbox.lock().unwrap();
     let (fresh, old) = inbox.listening(now);
@@ -796,6 +797,22 @@ fn catch_up(app: &AppHandle, core: &Core) -> Settings {
         put_into_effect(app, core, &settings);
     }
     settings
+}
+
+/// `catch_up` from another thread, which waits for it: the bar hears the change before what this thread sends it next.
+fn catch_up_on_main(app: &AppHandle) {
+    let (done, caught_up) = mpsc::channel::<()>();
+    let handle = app.clone();
+    let queued = app.run_on_main_thread(move || {
+        catch_up(&handle, &handle.state::<Core>());
+        drop(done);
+    });
+    if let Err(error) = queued {
+        eprintln!("openSkydive: could not look at the settings file before a task: {error}");
+        return;
+    }
+    // It ends as `done` is dropped: when the settings are in force, or with the app.
+    let _ = caught_up.recv();
 }
 
 /// What the bar has yet to say about a settings file that could not be read; asked when the bar can show it.
@@ -1808,6 +1825,9 @@ fn set_remote(app: &AppHandle, on: bool) {
     let token = remote::new_token();
     let handle = app.clone();
     let hub = RemoteHub::start(token.clone(), move |action, reply| {
+        if action.starts_task() {
+            catch_up_on_main(&handle);
+        }
         let core = handle.state::<Core>();
         if core.remote.lock().unwrap().is_none() {
             return;

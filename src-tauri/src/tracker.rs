@@ -3,6 +3,8 @@
 
 use serde_json::{json, Value};
 
+use crate::remote::reply_id;
+
 #[derive(Debug, Default)]
 pub struct TaskTracker {
     live: Option<String>,
@@ -40,13 +42,19 @@ impl TaskTracker {
         }
     }
 
-    /// Call with every line the bridge writes. False for one about the task the core ended: nobody is to hear it.
+    /// Call with every line the bridge writes. False for one about the task the core ended, and for the answer to a step,
+    /// which only that task can have had: nobody is to hear it.
     pub fn received(&mut self, line: &str) -> bool {
-        let Some((kind, task)) = kind_and_task(line) else { return true };
+        let Some((kind, task)) = kind_and_task(line) else { return self.gone.is_none() || reply_id(line).is_none() };
         if ENDINGS.contains(&kind.as_str()) && self.live.as_deref() == Some(task.as_str()) {
             self.live = None;
         }
         self.gone.as_deref() != Some(task.as_str())
+    }
+
+    /// Whether a command is for the task the core ended after it was noted here.
+    pub fn is_too_late(&self, line: &str) -> bool {
+        self.gone.is_some() && self.gone == kind_and_task(line).map(|(_, task)| task)
     }
 
     pub fn is_busy(&self) -> bool {
@@ -190,8 +198,11 @@ mod tests {
         assert!(!tracker.is_busy());
         let stopped = r#"{"dir":"event","type":"stopped","task":"t1"}"#;
         assert!(!tracker.received(stopped));
+        let picture = r#"{"dir":"reply","type":"step_result","id":"s1","outcome":"ran","content":[{"type":"image"}]}"#;
+        assert!(!tracker.received(picture), "the driving agent does not get what the bar says it may not see");
         assert!(tracker.received(r#"{"dir":"event","type":"live_voice","on":false}"#));
         tracker.sent(START);
+        assert!(tracker.received(picture));
         assert!(tracker.received(stopped), "followed up, it is a task like any other");
     }
 

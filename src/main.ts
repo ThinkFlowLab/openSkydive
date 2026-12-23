@@ -1,5 +1,5 @@
 // Starts the view this window was opened for. Wiring only: each part is tested on its own.
-import { chosenIn, initialState, preferencesIn, type OverlayState } from "./core/overlayState";
+import { chosenIn, initialState, preferencesIn, type Chosen, type OverlayState } from "./core/overlayState";
 import { routeRemote, type RemoteRequest } from "./core/remoteRouter";
 import { routeShortcut } from "./core/shortcutRouter";
 import type { OverlayMode, VoiceProvider } from "./core/protocol";
@@ -55,6 +55,9 @@ const modeKeeperOn = (tauri: boolean): typeof keepMode | undefined => (tauri ? k
 
 const unreadSettings = async (): Promise<string | null> => (await tauriShell.invoke("unread_settings")) as string | null;
 const unreadSettingsOn = (tauri: boolean): typeof unreadSettings | undefined => (tauri ? unreadSettings : undefined);
+
+const settingsNow = async (): Promise<Chosen> => chosenIn((await tauriShell.invoke("get_settings")) as Settings);
+const settingsNowOn = (tauri: boolean): typeof settingsNow | undefined => (tauri ? settingsNow : undefined);
 
 async function startBar(): Promise<void> {
   const tauri = inTauri();
@@ -126,6 +129,7 @@ async function startBar(): Promise<void> {
     keepMode: modeKeeperOn(tauri),
     saveVoiceSound: (on) => saveVoiceSound(localStorage, on),
     unreadSettings: unreadSettingsOn(tauri),
+    settingsNow: settingsNowOn(tauri),
   });
   const active = controller;
   if (tauri) {
