@@ -3,6 +3,7 @@
 Nothing here can run without the computer-use library, so it is kept to wiring.
 """
 
+import asyncio
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator, Mapping
 
@@ -24,6 +25,7 @@ class ComputerUseDesktop:
 
     @asynccontextmanager
     async def turn(self) -> AsyncIterator[None]:
+        await self._driver_checked()
         async with self._connected().activity_turn() as turn:
             self._turn = turn
             try:
@@ -32,6 +34,7 @@ class ComputerUseDesktop:
                 self._turn = None
 
     async def call(self, title: str, code: str) -> Mapping[str, Any]:
+        await self._driver_checked()
         connection = self._connected()
         calling = connection.call(GATED_TOOL, {"title": title, "code": code})
         result = await (self._turn.run(calling) if self._turn is not None else calling)
@@ -39,12 +42,17 @@ class ComputerUseDesktop:
 
     async def reset(self) -> Any:
         """Kill the worker running the code of a call that was cancelled (code_loop.py): the driver is not told."""
+        await self._driver_checked()
         return await self._connected().call(RESET_TOOL, {})
 
     async def close(self) -> None:
         connection, self._connection = self._connection, None
         if connection is not None:
             await connection.close()
+
+    async def _driver_checked(self) -> None:
+        if self._connection is None and driver_patches.driver_python() is not None:
+            await asyncio.to_thread(driver_patches.require)
 
     def _connected(self):
         if self._connection is None:

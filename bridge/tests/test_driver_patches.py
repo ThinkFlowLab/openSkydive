@@ -1,6 +1,8 @@
 """The bridge runs nothing on a driver that lacks a patch it relies on (review 12-18), and says what to do."""
 
+import asyncio
 import sys
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
@@ -183,3 +185,40 @@ def test_the_driver_python_changes_the_program_only(monkeypatch, tmp_path):
         other = agent({driver_patches.DRIVER_PYTHON: "/opt/driver/python"})._config().mcp_config()
         assert plain.command == sys.executable and other.command == "/opt/driver/python"
         assert (other.args, other.env, other.cwd) == (plain.args, plain.env, plain.cwd)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a shell script stands in for the other Python")
+@pytest.mark.parametrize("use", ["turn", "call", "reset"])
+async def test_a_slow_driver_python_holds_up_nothing_else(monkeypatch, tmp_path, use):
+    connection = pytest.importorskip("computer_use_agent.connection")
+    from openskydive_bridge.real_desktop import ComputerUseDesktop
+
+    class Connection:
+        def __init__(self, config):
+            started.append(config.command)
+
+        @asynccontextmanager
+        async def activity_turn(self):
+            yield None
+
+        async def call(self, tool, arguments):
+            return SimpleNamespace(model_dump=lambda **options: {})
+
+    started, ticks, desktop = [], 0, ComputerUseDesktop()
+    monkeypatch.setattr(connection, "McpConnection", Connection)
+    python = _other_python(tmp_path, PATCHED, says="sleep 1")
+    monkeypatch.setenv(driver_patches.DRIVER_PYTHON, python)
+
+    async def using():
+        if use == "turn":
+            async with desktop.turn():
+                pass
+        else:
+            await (desktop.call("Look", "1") if use == "call" else desktop.reset())
+
+    waiting = asyncio.ensure_future(using())
+    while not waiting.done():
+        ticks += 1
+        await asyncio.sleep(0.05)
+    await waiting
+    assert ticks > 10 and started == [python]
