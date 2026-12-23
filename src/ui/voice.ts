@@ -166,13 +166,6 @@ interface Recognition {
 }
 type RecognitionClass = new () => Recognition;
 
-/** One run of the web view's recogniser, from its start to its end. */
-interface Run {
-  began: number;
-  heard: boolean;
-  error: string | null;
-}
-
 const TRY_AGAIN = "Turn the mic off and on, or reopen the bar, to try again. You can type instead.";
 const KEEPS_STOPPING = "Dictation keeps stopping.";
 /** What the person reads for each error of the web view's recogniser. */
@@ -189,9 +182,44 @@ const REFUSALS: readonly string[] = ["not-allowed", "service-not-allowed", "lang
 const QUICK_END_MS = 500;
 const MAX_FAILED_RUNS = 3;
 
-/** Silence is no failure, and neither is an error after words were heard. */
-const failed = ({ began, heard, error }: Run): boolean =>
-  !heard && ((error !== null && error !== "no-speech") || Date.now() - began < QUICK_END_MS);
+const webReason = (error: string): string => {
+  const known = WEB_ERRORS.get(error);
+  return `${known === undefined ? KEEPS_STOPPING : known} ${TRY_AGAIN}`;
+};
+
+/** The runs of one recogniser, each from a start to its end, and how many failed in a row. */
+class WebRuns {
+  private began = 0;
+  private heard = false;
+  private error = "";
+  private failures = 0;
+
+  begins(): void {
+    this.began = Date.now();
+    this.heard = false;
+    this.error = "";
+  }
+
+  hears(): void {
+    this.heard = true;
+  }
+
+  fails(error: string): void {
+    this.error = error;
+  }
+
+  /** The run is over: why to stop listening, or null to go on. */
+  ends(): string | null {
+    this.failures = this.failed() ? this.failures + 1 : 0;
+    return REFUSALS.includes(this.error) || this.failures >= MAX_FAILED_RUNS ? webReason(this.error) : null;
+  }
+
+  /** Silence is no failure, and neither is an error after words were heard. */
+  private failed(): boolean {
+    if (this.heard) return false;
+    return (this.error !== "" && this.error !== "no-speech") || Date.now() - this.began < QUICK_END_MS;
+  }
+}
 
 /** The web view's own speech recognition, where the platform provides it. */
 export class WebSpeechSource implements SpeechSource, VoiceInfo {
@@ -218,15 +246,14 @@ export class WebSpeechSource implements SpeechSource, VoiceInfo {
   start(onText: (text: string, final: boolean) => void, ended?: (reason: string) => void): void {
     if (this.Recognition === undefined) return;
     this.stoppedWhy = null;
-    let run: Run;
-    let failures = 0;
+    const runs = new WebRuns();
     const giveUp = (reason: string): void => {
       this.recognition = null;
       this.stoppedWhy = reason;
       ended?.(reason);
     };
     const begin = (): void => {
-      run = { began: Date.now(), heard: false, error: null };
+      runs.begins();
       try {
         recognition.start();
       } catch (error) {
@@ -239,7 +266,7 @@ export class WebSpeechSource implements SpeechSource, VoiceInfo {
     recognition.interimResults = true;
     recognition.lang = localeNow(this.locale);
     recognition.onresult = (event) => {
-      run.heard = true;
+      runs.hears();
       let text = "";
       let final = false;
       for (let i = 0; i < event.results.length; i++) {
@@ -249,15 +276,12 @@ export class WebSpeechSource implements SpeechSource, VoiceInfo {
       }
       onText(text, final);
     };
-    recognition.onerror = ({ error }) => {
-      run.error = error;
-    };
+    recognition.onerror = ({ error }) => runs.fails(error);
     recognition.onend = () => {
       if (this.recognition !== recognition) return;
-      const error = run.error ?? "";
-      failures = failed(run) ? failures + 1 : 0;
-      if (failures < MAX_FAILED_RUNS && !REFUSALS.includes(error)) return begin();
-      giveUp(`${WEB_ERRORS.get(error) ?? KEEPS_STOPPING} ${TRY_AGAIN}`);
+      const why = runs.ends();
+      if (why === null) begin();
+      else giveUp(why);
     };
     this.recognition = recognition;
     begin();

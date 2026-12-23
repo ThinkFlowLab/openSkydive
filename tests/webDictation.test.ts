@@ -88,7 +88,7 @@ describe("dictation in the web view", () => {
 
   it.each([
     ["silence", { error: "no-speech", after: 8000 }],
-    ["a noise without words", { after: 600 }],
+    ["a noise without words", { after: 500 }],
     ["words", { hears: "open", after: 100 }],
     ["words and then an error", { hears: "open", error: "network" }],
   ])("goes on listening after %s", (_, ending) => {
@@ -120,6 +120,12 @@ describe("dictation in the web view", () => {
     voice.update(open);
     expect(told).toEqual([source.stopped]);
     expect(source.stopped).toContain("Dictation did not start");
+  });
+
+  it("keeps the reason also for a caller that does not ask to be told", () => {
+    source.start(() => {});
+    ends(ROUNDS, { error: "not-allowed" });
+    expect([source.stopped, told]).toEqual([expect.stringContaining("may not use the microphone"), []]);
   });
 
   it("says nothing about an error that comes after the person stopped it", () => {
