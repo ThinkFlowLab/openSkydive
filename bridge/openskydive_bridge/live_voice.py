@@ -2754,42 +2754,50 @@ class LiveVoice:
         not" ... "delete the second note"). When nothing came of the words just before, both are decided as one, in the
         user's words. When those words are not known, nothing runs."""
         first, turn.first_half = turn.first_half, None
-        if first is None or not self._goes_with_words_before(turn) or not self._came_to_nothing(first):
+        if first is None or not self._came_to_nothing(first) or self._stands_alone(turn, first):
             return
-        words = " ".join(first.heard).strip() or first.local_words.strip()
-        if says_again(" ".join(turn.heard), words) or (turn.near_playback and not first.near_playback):
-            return  # said again whole, or the app spoke in between
-        if not (self._hands.running() and (turn.intent or {}).get("kind") == "request"):
-            self._settle_half(first)  # a request waits for the running task, which may have needed these words: it is held
-        if not words:
+        self._settle_half(first, turn)
+        if words := self._words_of(first):
+            self._put_before(turn, first, words)
+        else:
             self._ask_for_all(turn)
-            return
-        turn.one_hearing = turn.one_hearing or first.one_hearing or not first.heard
+
+    @staticmethod
+    def _words_of(turn: "_Turn") -> str:
+        """The cloud's transcript, or what this machine's recognizer wrote when none came."""
+        return " ".join(turn.heard).strip() or turn.local_words.strip()
+
+    @staticmethod
+    def _put_before(turn: "_Turn", first: "_Turn", words: str) -> None:
+        turn.one_hearing = any((turn.one_hearing, first.one_hearing, not first.heard))
         turn.heard = [joined(words, " ".join(turn.heard))]
         turn.local_words = joined(first.local_words, turn.local_words) if first.local_words else turn.local_words
 
-    def _settle_half(self, first: "_Turn") -> None:
-        first.handled = True  # its words go on with the sentence after it, or are asked for with it
-        if self._owed_pause is first:
+    def _settle_half(self, first: "_Turn", turn: "_Turn") -> None:
+        """Its words go on with the sentence after it, or are asked for with it. A new request waits for the running task,
+        which may have needed the lost words: the pause owed for them stays."""
+        waits = self._hands.running() and (turn.intent or {}).get("kind") == "request"
+        if self._owed_pause is first and not waits:
             self._owed_pause = None
 
-    @staticmethod
-    def _goes_with_words_before(turn: "_Turn") -> bool:
-        kind = (turn.intent or {}).get("kind")
-        said = bool(" ".join(turn.heard).strip()) and not turn.kept_here
-        return said and kind not in STANDS_ALONE and PAUSE not in turn.intents
+    def _stands_alone(self, turn: "_Turn", first: "_Turn") -> bool:
+        """Whether a sentence is no second half: it is silent or stayed on this machine, holds, drops or asks, says the
+        words before again, or was said over the app's voice, which spoke in between."""
+        said = " ".join(turn.heard).strip()
+        return any((not said, turn.kept_here, (turn.intent or {}).get("kind") in STANDS_ALONE, PAUSE in turn.intents,
+                    says_again(said, self._words_of(first)), turn.near_playback and not first.near_playback))
 
     def _came_to_nothing(self, turn: "_Turn") -> bool:
         """Whether words were left over: the model could not place them, called them incomplete, made no call or never
-        answered. Not a request that it took as a whole and that was refused, a sound in which nobody found words, speech
-        too faint to count, or a sentence whose start this microphone missed (``cut_in``)."""
+        answered. Not a request that it took as a whole and that was refused, words it asked or spoke back to, a hum, a
+        sound in which nobody found words, the app's own echo, or speech too faint to count."""
         ear = turn.intent or {}
         whole_request = ear.get("complete") is not False and ear.get("kind") not in (None, "chat", "unclear")
-        settled = (whole_request or turn.asked or turn.cut_in or turn.joined or turn.faint or turn.reply_bytes
-                   or PAUSE in turn.intents)
+        placed = ear.get("kind") not in ("chat", "unclear") and self._handled(turn)
         words = {" ".join(re.findall(r"[^\W_]+", _normal(text))) for text in (" ".join(turn.heard), turn.local_words)} - {""}
-        left_over = ear.get("kind") in ("chat", "unclear") or not self._handled(turn)
-        return not settled and left_over and not self._echo(turn) and (bool(words) or not turn.listened) and not (words and words <= HUMS)
+        said_something = bool(words - HUMS) or not (words or turn.listened)
+        return said_something and not any((whole_request, placed, turn.asked, turn.faint, turn.reply_bytes > 0,
+                                           PAUSE in turn.intents, self._echo(turn)))
 
     def _ask_for_all(self, turn: "_Turn") -> None:
         note = HALF_MISSED_ZH if _SYLLABLE.search(" ".join(turn.heard)) else HALF_MISSED_EN

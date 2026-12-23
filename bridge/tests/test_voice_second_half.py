@@ -46,8 +46,9 @@ class Talk:
         if running:
             await self.app.start()
 
-    async def says(self, words, kind, here=None, transcript=True, **more):
-        """One sentence and all of the model's reply to it. ``here``: what this computer's recognizer writes."""
+    async def says(self, words, kind, here=None, transcript=True, speech_s=None, **more):
+        """One sentence and all of the model's reply to it. ``here``: what this computer's recognizer writes. With
+        ``speech_s`` its sound is measured: it is silence, so too faint."""
         self.spotter.final = words if here is None else here
         args = {"kind": kind, "evidence": words, **more}
         if self.provider == "asr-chat":
@@ -57,8 +58,10 @@ class Talk:
         elif self.server:
             self.server.words.append(words)
         await self.app.live.speech_start()
-        await self.app.live.audio(bytes(3200))
+        await self.app.live.audio(bytes(24000), speech_s=speech_s)  # 0.75 s: too long to pass for a hum over a reply
         await self.app.live.speech_end()
+        if not self.app.live._pending:
+            return  # it stayed on this computer
         if self.provider == "gemini":
             await self.ear.receive(SPEECH)
             for message in ([WORDS(words)] if transcript else []) + ([gemini_call("intent", args, words)] if kind else []) + [DONE]:
@@ -215,4 +218,97 @@ async def test_a_long_number_in_a_half_that_only_this_computer_heard_is_read_bac
     await talk.says("for account 12345678", "", transcript=False)
     await talk.says("transfer it to Anna", "request")
     assert talk.requests() == [] and "12345678" in talk.alerts()[-1]
+    await talk.app.session.close()
+
+
+FIRST, NOTES = "what a nice day", "open notes"
+
+
+async def alone_after(first, kind="unclear", running=False, before_second=lambda live: None, **how):
+    """What is sent to the app and the task when ``NOTES`` is said right after ``first``."""
+    talk = Talk("openai")
+    await talk.on(running=running)
+    await talk.says(first, kind, **how)
+    before_second(talk.app.live)
+    await talk.says(NOTES, "request")
+    sent = talk.sent() + talk.app.live._queued
+    await talk.app.session.close()
+    return sent
+
+
+async def test_faint_words_before_a_request_are_no_half_of_it():
+    assert await alone_after(FIRST, speech_s=0.5) == [NOTES]
+
+
+async def test_a_hold_word_before_a_request_is_no_half_of_it():
+    assert await alone_after("停一下", "unclear", running=True) == [NOTES]
+
+
+async def test_words_the_app_spoke_back_to_are_no_half():
+    def replied(live):
+        live._last_said.reply_bytes = 4800
+
+    assert await alone_after(FIRST, before_second=replied) == [NOTES]
+
+
+async def test_a_request_said_over_the_apps_voice_after_words_that_were_not_is_no_half():
+    def speaks(live):
+        live._overlap.until = live._clock() + 5
+
+    assert await alone_after(FIRST, before_second=speaks) == [NOTES]
+
+
+async def test_the_apps_own_words_before_a_request_are_no_half():
+    def echoed(live):
+        live._app_said["read out"] = FIRST
+        live._last_said.near_playback = True
+
+    assert await alone_after(FIRST, before_second=echoed) == [NOTES]
+
+
+async def test_the_same_request_said_again_is_not_doubled():
+    assert await alone_after(NOTES) == [NOTES]
+
+
+async def test_the_answer_to_which_one_is_joined_once():
+    talk = Talk("openai")
+    await talk.on()
+    talk.app.live.sound = False  # the question is only shown
+    await talk.says("click it", "unclear", needs_which=True)
+    await talk.says("the blue one", "request")
+    assert talk.requests() == ["click it, the blue one"]
+    await talk.app.session.close()
+
+
+async def test_an_incomplete_request_that_was_refused_is_a_first_half():
+    talk = Talk("openai")
+    await talk.on()
+    await talk.says("do not", "answer", complete=False)
+    await talk.says("delete the second note", "request")
+    assert talk.requests() == ["do not, delete the second note"]
+    await talk.app.session.close()
+
+
+@pytest.mark.parametrize("kind, words", [("question", "what is the weather like"), ("cancel_queued", "never mind"), ("ack", "okay then")])
+async def test_what_asks_drops_or_agrees_does_not_take_the_words_before_along(kind, words):
+    talk = Talk("openai")
+    await talk.on()
+    talk.app.live.sound = False
+    await talk.says("open the", "unclear")
+    await talk.says(words, kind)
+    assert talk.app.live._last_said.heard == [words]
+    await talk.app.session.close()
+
+
+async def test_a_lost_change_that_the_next_change_took_along_leaves_no_pause():
+    talk = Talk("openai")
+    await talk.on(running=True)
+    await talk.app.live.speech_start()
+    await talk.app.live.audio(bytes(3200))
+    await talk.app.live.speech_end()
+    lost = talk.app.live._pending[0]
+    lost.local_words = "make it blue"
+    await talk.app.live._close()  # the connection drops before the reply
+    await talk.says("and larger", "change")
+    assert talk.app.session._agent.steered == ["make it blue, and larger"] and talk.app.live._owed_pause is None
     await talk.app.session.close()
