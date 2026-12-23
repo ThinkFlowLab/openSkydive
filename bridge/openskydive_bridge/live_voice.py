@@ -2077,13 +2077,13 @@ class LiveVoice:
                 if not self._reported:  # the server said nothing of what this reply cost: count the most it may be
                     self._mark("live_usage_unreported")
                     await self._billed(UNREPORTED_REPLY_USD)
-                self._reported = False
+                self._reported = source.waits_for_more = False
                 if not self.on or not self._pending:
                     return  # no sentence is owed a reply: nothing of it ends a turn
                 answered = self._pending.popleft()
                 if answered is self._turn and answered.asking and getattr(source, "respond", None) is not None:
                     # The question is said in the next reply: the sentence is owed that one too, and waits for it.
-                    answered.asking = False
+                    answered.asking, source.waits_for_more = False, True
                     self._pending.appendleft(answered)
                     if self._waiting is not None and self._waiting is not asyncio.current_task():
                         self._waiting.cancel()
@@ -2312,7 +2312,7 @@ class LiveVoice:
                 open_first.HINTS.remember(words, event.args.get("open_app"), event.args.get("only_open"))
             self._request(words, heard, submit, by=(turn, said))
         if question is not None:
-            await self._answer(event, instruction.format(question=question, name=name), speak=self.sound)
+            await self._answer(event, instruction.format(question=question, name=name), speak=turn.asking)
             return
         if note == QUEUED:
             await self._answer(event, QUEUED)
@@ -2365,7 +2365,8 @@ class LiveVoice:
         if not self.sound:
             self._alert(heard_once(in_digits(heard)))
             return False
-        turn.asking = turn.asked = turn.keep_hold = turn.checking = True
+        turn.asked = turn.keep_hold = turn.checking = True
+        turn.asking = self._asks_aloud(turn)
         self._unchecked = (turn.n, turn.task_epoch, name, words)
         self._alert(read_back(in_digits(heard)))
         if self._hands.running():
@@ -2375,19 +2376,20 @@ class LiveVoice:
 
     def _ask_which(self, turn: _Turn, heard: str, question: str) -> None:
         turn.asked = turn.keep_hold = True
-        turn.asking = self._asks_aloud()
+        turn.asking = self._asks_aloud(turn)
         if not turn.asking:
             self._alert(question)
         self._vague = (turn.n, turn.task_epoch, heard)
 
-    def _asks_aloud(self) -> bool:
-        """Whether a question back is heard: the sound is on, and this voice can say something after a tool result."""
-        return self.sound and getattr(self._backend, "respond", None) is not None
+    def _asks_aloud(self, turn: _Turn) -> bool:
+        """Whether a question back to this sentence is said aloud: the sound is on, this voice can say something after a
+        tool result, and the user is not talking again."""
+        return self.sound and getattr(self._backend, "respond", None) is not None and turn is self._turn
 
     def _show_unsaid_question(self) -> None:
         """The connection went before "which one?" was said to its end. It stays open, so the bar asks it."""
         turn = self._turn
-        if self._asks_aloud() and self._vague is not None and turn is not None and turn.n == self._vague[0]:
+        if self._vague is not None and turn is not None and turn.n == self._vague[0] and self._asks_aloud(turn):
             self._alert(which_one(self._vague[2]))
 
     def _drop_questions_before(self, turn: _Turn) -> None:
