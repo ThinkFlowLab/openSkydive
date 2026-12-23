@@ -374,6 +374,15 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn what_a_program_printed_just_before_it_ended_is_read() {
+        let mut child = Command::new("/bin/sh").args(["-c", "sleep 3 & printf hi"]).stdout(Stdio::piped()).spawn().unwrap();
+        let printed = Printed::new(child.stdout.take().unwrap());
+        child.wait().unwrap();
+        assert_eq!(printed.text().as_deref(), Some("hi"));
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn output_longer_than_a_pipe_holds_is_read_whole() {
         let (output, _) = timed("head -c 300000 /dev/zero | tr '\\0' x", &[], Duration::from_secs(10));
         assert_eq!(output.map(|text| text.len()), Some(300_000));
