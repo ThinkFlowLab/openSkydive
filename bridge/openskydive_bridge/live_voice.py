@@ -210,6 +210,9 @@ ANSWERS_OFF = "approving by voice is off"
 # No clear yes or no in the user's words: nothing is answered, and the question stays open for the next sentence (or
 # its buttons). Voice never sends the user to the mouse (user's rule).
 ANSWER_AGAIN = "say yes or no: the question is still open"
+# A yes or "continue" that may have had more after it (``voice_decide.UNFINISHED``).
+UNFINISHED_ZH = "可能没听全。请再说一遍，或点按钮"
+UNFINISHED_EN = "I may not have heard all of that. Say it again, or use the button"
 PRIVATE_REFUSAL = "Cloud voice is off in Private mode"
 NO_VAD_MODEL = "Cloud voice needs the Silero speech model on this computer (docs/live-voice.md)"
 NO_COMMAND_MODEL = "Cloud voice needs the local command model on this computer (docs/live-voice.md)"
@@ -2311,6 +2314,8 @@ class LiveVoice:
                                             local=turn.local_words),
                                    self._state(turn))
         done, note = False, ANSWER_AGAIN if turn.question and self._hands.question() is not None else "no question is open"
+        if reason == vd.UNFINISHED:
+            note = self._not_heard_out(heard)
         if action == vd.ANSWER:
             check = self.answer_check
             if check is not None and not check(turn.question, evidence):
@@ -2326,6 +2331,12 @@ class LiveVoice:
                    **({} if done else {"why": reason or why_not(note)}))
         self._emit(Event("voice_intent", {"intent": ANSWER, "text": "", "heard": heard, "done": done, "note": note}))
         await self._answer(event, note if done else f"not done: {note}")
+
+    def _not_heard_out(self, heard: str) -> str:
+        """Tells why a yes or "continue" did not count, with the button as the way out."""
+        note = UNFINISHED_ZH if _SYLLABLE.search(heard) else UNFINISHED_EN
+        self._alert(note)
+        return note
 
     async def _answer_question(self, turn: _Turn, allow: object) -> tuple[bool, str]:
         """(done, note): the user's spoken yes or no, handed to the overlay for the question that was on screen when
@@ -2361,7 +2372,7 @@ class LiveVoice:
                         queued=bool(self._queued), paused_at_start=turn.paused_at_start,
                         echo=self._echo(turn), overtaken=turn is not self._turn,
                         unfinished=getattr(self._backend, "transcript_in_pieces", False)
-                        and not vd.accounts_for(" ".join(turn.heard) or turn.local_words, turn.speech_s),
+                        and not vd.heard_out(" ".join(turn.heard) or turn.local_words, turn.local_words, turn.speech_s),
                         quiet=turn.clear_frames is not None and turn.clear_frames < 2)
 
     async def _ear_said(self, turn: _Turn, event: LiveEvent) -> None:
@@ -2434,6 +2445,7 @@ class LiveVoice:
             turn.intents.append(kind)
             # A go-on not done is said why on the bar; anything else is the pause the end of the sentence says.
             note = (VOICE_CANNOT_RESUME if reason == vd.CANNOT_RESUME
+                    else self._not_heard_out(heard) if reason == vd.UNFINISHED
                     else (SAY_AGAIN_ZH if _SYLLABLE.search(heard) else SAY_AGAIN) if reason == vd.ECHO
                     else NOT_CAUGHT if kind == RESUME else "")
             if reason == vd.ECHO:

@@ -63,6 +63,12 @@ def accounts_for(words: str, speech_s: float) -> bool:
     return speech_s <= SPEECH_BASE_S + SPEECH_PER_CJK_S * cjk + SPEECH_PER_WORD_S * others
 
 
+def heard_out(words: str, local: str, speech_s: float) -> bool:
+    """Whether a transcript that comes in pieces is taken as whole: this computer's recognizer, which hears all of the
+    sentence, wrote something down (``decide`` compares it), and the words fill the time it was spoken for."""
+    return bool(local.strip()) and accounts_for(words, speech_s)
+
+
 # Why, for the run log: fixed codes, never words.
 NO_CALL, NOT_GROUNDED, NO_CARD, CANNOT_RESUME, NOT_PAUSED, NO_TASK = (
     "no_call", "not_grounded", "no_card", "not_voice_paused", "not_paused", "no_task")
