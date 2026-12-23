@@ -261,10 +261,7 @@ fn send_command(app: AppHandle, core: tauri::State<'_, Core>, line: String) {
     // started by the overlay while that agent's request waits, and gets no agreement. It is that agent's task only
     // when the overlay's start names the waiting request's id, and the person's when it names none. A start that
     // names a request no longer waited for is neither: it is not made, and the overlay hears so.
-    if !voice_line_allowed(&line, core.store.load().private_mode) {
-        eprintln!("openSkydive: dropped a cloud voice line from the overlay's page");
-        return;
-    }
+    let Some(line) = line_from_page(line, core.store.load().private_mode, &core.history) else { return };
     if line.contains("set_live_voice") {
         if let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) {
             if value["type"] == "set_live_voice" {
@@ -311,6 +308,17 @@ fn remote_declined(core: tauri::State<'_, Core>, request: String) {
     if let Some(reply) = core.pending_remote.take(&request, Instant::now()) {
         reply.send(&remote::rejected(remote::NOT_TAKEN));
     }
+}
+
+/// A line from the overlay's page that may go on to the bridge. History learns of a task it starts, and whether Private
+/// mode is on as it does.
+fn line_from_page(line: String, private_mode: bool, history: &History) -> Option<String> {
+    if !voice_line_allowed(&line, private_mode) {
+        eprintln!("openSkydive: dropped a cloud voice line from the overlay's page");
+        return None;
+    }
+    history.begun(&line, private_mode);
+    Some(line)
 }
 
 /// Whether a line from the overlay's page may go to the bridge as far as cloud voice goes: Private mode is the core's
@@ -817,6 +825,7 @@ fn platform() -> &'static str {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct NewEntry {
+    task: String,
     request: String,
     mode: String,
     outcome: String,
@@ -832,7 +841,7 @@ fn record_history(core: tauri::State<'_, Core>, entry: NewEntry) {
     if !settings.keep_history || settings.private_mode {
         return;
     }
-    let entry = HistoryEntry {
+    let ended = HistoryEntry {
         at_ms: now_ms(),
         request: entry.request,
         mode: entry.mode,
@@ -841,7 +850,7 @@ fn record_history(core: tauri::State<'_, Core>, entry: NewEntry) {
         steps: entry.steps,
         duration_ms: entry.duration_ms,
     };
-    let _ = core.history.append(&entry);
+    let _ = core.history.record(&entry.task, &ended);
 }
 
 #[tauri::command]
@@ -2075,6 +2084,25 @@ mod tests {
     fn only_its_own_menu_choice_hides_the_mascot() {
         assert!(hides_mascot(HIDE_MASCOT));
         assert!(!hides_mascot("quit"));
+    }
+
+    #[test]
+    fn a_task_the_page_starts_reaches_the_bridge_and_only_one_begun_outside_private_mode_reaches_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let history = super::History::new(dir.path().join("history.jsonl"));
+        let start = |task: &str| format!(r#"{{"dir":"command","type":"start","task":"{task}","text":"x","mode":"act"}}"#);
+        for (task, private) in [("t1", true), ("t2", false)] {
+            assert_eq!(super::line_from_page(start(task), private, &history), Some(start(task)));
+            let entry = serde_json::json!({
+                "atMs": 1, "request": task, "mode": "act", "outcome": "done", "summary": "ok", "steps": 1
+            });
+            history.record(task, &serde_json::from_value(entry).unwrap()).unwrap();
+        }
+        let requests: Vec<_> = history.list(10).into_iter().map(|entry| entry.request).collect();
+        assert_eq!(requests, ["t2"]);
+        let voice = r#"{"dir":"command","type":"set_live_voice","on":true}"#;
+        assert_eq!(super::line_from_page(voice.into(), true, &history), None);
+        assert!(super::line_from_page(voice.into(), false, &history).is_some());
     }
 
     #[test]

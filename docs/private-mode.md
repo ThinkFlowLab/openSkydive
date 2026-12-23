@@ -3,10 +3,10 @@
 # Private mode
 
 Turn on Settings → Privacy and safety → *Private mode*, then pick the app to share from the list of running
-apps. The agent then works in that app only. The task is not written to History. While a task runs, the
-pill and the panel show the app, for example "Sharing: Mail". With Private mode on and no app picked, a task
-does not start. The bar says to pick an app, and Settings opens at Privacy and safety. A task from another agent
-through MCP is turned down with the same reason.
+apps. The agent then works in that app only. The task is not written to History, also when you turn Private mode
+off before it ends or follow it up later. While a task runs, the pill and the panel show the app, for example
+"Sharing: Mail". With Private mode on and no app picked, a task does not start. The bar says to pick an app, and
+Settings opens at Privacy and safety. A task from another agent through MCP is turned down with the same reason.
 
 Before each step runs, openSkydive checks the step's Python code. The check passes a step only if every use of
 the desktop is `computer.app("Mail")`, with the name of the app you picked. It refuses:
