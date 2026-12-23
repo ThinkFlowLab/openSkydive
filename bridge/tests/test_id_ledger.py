@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from openskydive_bridge import live_brain
-from openskydive_bridge.id_ledger import (PLANNED_BEFORE, RENUMBERED_SAID, STALE_IDS, UNREAD_READ, IdLedger, apps_of,
+from openskydive_bridge.id_ledger import (PLANNED_BEFORE, READ_FOR_YOU, RENUMBERED_SAID, STALE_IDS, UNREAD_READ, IdLedger, apps_of,
                                           planning)
 from openskydive_bridge.real_agent import RealAgent
 
@@ -315,6 +315,7 @@ class LookingDriver(RenumberingDriver):
     def __init__(self, running=True):
         super().__init__()
         self.running, self.looks, self.keys = running, [], []
+        self.shown = None  # in place of the window's tree, for the bridge's own read
 
     async def call(self, name, inputs):
         if ".press_key(" in inputs["code"]:
@@ -331,7 +332,7 @@ class LookingDriver(RenumberingDriver):
             text = f"'Calculator' {int(self.running)} window(s)" if self.running else "'Notes' 1 window(s)"
             return SimpleNamespace(isError=False, content=[SimpleNamespace(type="text", text=text)])
         self.looks.append(inputs["code"])
-        self.read, text = True, self.tree()
+        self.read, text = True, self.shown or self.tree()
         return SimpleNamespace(isError=False, content=[SimpleNamespace(type="text", text=text)])
 
 
@@ -489,6 +490,26 @@ async def test_a_pause_ends_the_new_read_and_the_app_is_not_read_after_it():
         return None
 
     agent._authorize.held, agent._authorize.may_look = held, may_look
-    assert await reply(agent, toolkit, by_name(old["7"])) == [STALE_IDS]
+    (out,) = await reply(agent, toolkit, by_name(old["7"]))
+    assert out.startswith(STALE_IDS) and "paused" in out and READ_FOR_YOU not in out
     await asyncio.sleep(0.1)
     assert driver.looks == []
+
+
+async def test_a_new_read_that_is_not_given_still_holds_back_the_replys_other_calls():
+    """The driver's refusal is lifted by the read itself, whether or not the model gets its text."""
+    driver = LookingDriver()
+    agent, toolkit, old = await looking(driver)
+    driver.shown = "App: Calculator\nno tree"
+    outs = await reply(agent, toolkit, by_name(old["7"]), KEY)
+    assert len(driver.looks) == 1 and driver.keys == []
+    assert outs == [STALE_IDS, PLANNED_BEFORE]
+
+
+async def test_a_new_task_is_not_held_back_by_the_last_ones_reply():
+    agent, _, _ = await looking(LookingDriver())
+    agent.ledger.plan()
+    agent.ledger.reread_started()
+    assert agent.ledger.superseded()
+    agent.ledger.new_task()
+    assert not agent.ledger.superseded()

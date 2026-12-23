@@ -201,6 +201,7 @@ class RealAgent:
             self._mark("first_look", ok=None, windowed=sum(1 for _, windows, _ in apps if windows > 0),
                        request=request is not None)
             return None
+        self.ledger.new_task()
         code, title = look_code(app), f"{'Open' if opening else 'Read'} {app}"
         started = time.monotonic()
         call = await screen({"title": title, "code": code}, self._look_authorize(), self._offers_watch,
@@ -528,7 +529,10 @@ class RealAgent:
         look = f"computer.app({json.dumps(app, ensure_ascii=False)}).read(view=\"tree\", full=True)"
 
         async def read():
-            return await self._bridge_look(look, given=True) if await self._refresher.running(app) else None
+            if not await self._refresher.running(app):
+                return None
+            self.ledger.reread_started()
+            return await self._bridge_look(look, given=True)
 
         self._driver_renewed()
         session = self.session
@@ -537,13 +541,14 @@ class RealAgent:
         except Exception as error:  # noqa: BLE001 - the refusal stands without it, as before
             _LOG.info("Reading the window again failed: %s", type(error).__name__)
             return ""
+        if isinstance(reply, Cut):
+            return f"\n{reply.note}"  # the names of the model's code are gone, or the run was paused
         if not isinstance(reply, Reply) or not reply.ok or session != self.session or not shows_window(reply.text):
             return ""
         saw = getattr(self._authorize, "saw", None)
         if saw is not None:
             saw(reply.text)  # the gate judges the model's next numbers by what the model saw
         self._given(look, reply.text)
-        self.ledger.reread_given()
         self.ledger.notice()  # said by ``said``: told once more after the next call, the model would read again
         return said + reply.text
 
