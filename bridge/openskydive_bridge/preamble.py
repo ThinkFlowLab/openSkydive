@@ -41,6 +41,10 @@ _BACKGROUND = (
 _VERIFY = (
     "Read the full tree before input. Use element IDs from that read, never line numbers. "
     "If lookup fails, refresh the tree and retry by current ID. Never repeat uncertain input blindly. "
+    "When run_plan is available, put all predictable button clicks in the same window in one run_plan. "
+    "Give each tree click both element and label from the latest tree, plus title and expect. "
+    "After a pause, use the refreshed tree to plan only the remaining steps. "
+    "Set done and summary only when the final tree_text check proves the result. "
     "Read each requested value back with app.read(view='tree', full=True) before claiming success. "
     "Check every goal, including both calculator expression and result. If not verified, say what remains. "
     "For checkboxes isolate the control before the next |. [ ] means off and [x] means on. "
