@@ -51,7 +51,8 @@ On Windows, in PowerShell: `scripts\setup-agent.ps1`, then `npm install` and `np
 ## Check your change
 
 `scripts/test.sh` runs every suite. Run `scripts/start.sh --demo` once before it, so that the environments it
-uses exist. Continuous integration runs the same suites, one job each. `overlay`, `core`, `bridge` and `actionlint` must
+uses exist. In a git worktree, or when the app is not to be set up again, run `scripts/test-env.sh` instead: it makes
+them inside that checkout, opens nothing, and leaves the driver the app uses, and its macOS permissions, as they are. Continuous integration runs the same suites, one job each. `overlay`, `core`, `bridge` and `actionlint` must
 pass or be skipped before a pull request can merge:
 
 | CI job | What it runs | One file at a time |
