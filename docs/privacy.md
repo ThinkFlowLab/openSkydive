@@ -254,6 +254,8 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
 - **Cloud voice** starts in two ways, both yours: the switch under **Voice**, before a task, or opening the bar, with a voice you left on or with Gemini as your voice.
   Another agent's request never starts it. Closing the overlay or choosing Private mode stops it. The microphone and
   both picture permissions require separate choices.
+  Turning the mic off in the panel calls off a voice that is still starting. No microphone opens until you turn the mic or
+  a voice on again, also when the bar is closed, opened or loaded again.
   Turning **Microphone on when the bar opens** off in Settings stops dictation and Cloud voice at once, and the
   next opening starts neither. While it is off, a click on the mic in the panel starts dictation until the bar closes or a
   task starts. A running task goes on. openSkydive keeps which voice you picked. Turned on again, the switch starts nothing in an open bar.
