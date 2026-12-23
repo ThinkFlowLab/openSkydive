@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { elapsed, historyMeta, historyWhen, inSentenceCase, stepMeta } from "../src/core/format";
+import { alertText, elapsed, historyMeta, historyWhen, inSentenceCase, stepMeta } from "../src/core/format";
 
 new Date(0).toLocaleString(); // The first call loads the locale's data: on a slow Windows runner that is longer than a test may take.
 
@@ -19,11 +19,23 @@ describe("elapsed", () => {
   });
 });
 
+describe("alertText", () => {
+  it.each([
+    ["Not sent: “OPEN MY NOTES”", "Not sent: “Open my notes”"],
+    ["Not sent: “BBC”", "Not sent: “BBC”"],
+    ["没听清: “打开 BBC”", "没听清: “打开 BBC”"],
+  ])("writes the quoted capitals of the recognizer as a sentence, and keeps a name: %s", (alert, shown) => {
+    expect(alertText(alert)).toBe(shown);
+  });
+});
+
 describe("inSentenceCase", () => {
   it.each([
     ["PLEASE OPEN THE CALCULATOR", "Please open the calculator"],
     ["OPEN CHROME AND I'LL READ WHAT I WROTE", "Open chrome and I'll read what I wrote"],
     ["昨天是 MONDAY TODAY IS 礼拜二", "昨天是 monday today is 礼拜二"],
+    ["ĐI CHỢ", "Đi chợ"],
+    ["2 APPLES PLEASE", "2 apples please"],
     ["ÖFFNE DEN RECHNER", "Öffne den rechner"],
     ["GO TO MY\n\nChanged while it ran: OPEN THE BBC PAGE\n\nChanged while it ran: Then open BBC.",
       "Go to my\n\nChanged while it ran: Open the bbc page\n\nChanged while it ran: Then open BBC."],

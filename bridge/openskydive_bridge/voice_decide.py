@@ -181,7 +181,8 @@ def _meant(heard: Heard, agrees: bool) -> bool:
     hearing of the same whole sentence: two hearings agree (the user's decision, 2026-12-23)."""
     if heard.transcript.strip():
         return agrees and whole(heard.evidence, heard.transcript)
-    return heard.kind == "resume" and whole(heard.evidence, heard.local)
+    # The recognizer on this computer writes no question mark: the quote says whether it was asked.
+    return heard.kind == "resume" and whole(heard.evidence, heard.local) and not _asks(heard.evidence)
 
 
 def decide(heard: Heard, state: State) -> tuple[str, str]:

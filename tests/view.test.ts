@@ -759,6 +759,8 @@ describe("who is listening", () => {
     expect(line().startsWith(`${lost}. Cloud voice on:`)).toBe(true);
     show(reduce(alerted, { type: "ui/voiceAlertExpired", text: lost }));
     expect(line().startsWith("Cloud voice on:")).toBe(true);
+    show(reduce(listening, { type: "voice_alert", text: "Not sent: “OPEN MY NOTES”" }));
+    expect(root.querySelector("[data-part=pill] [data-part=title]")?.textContent).toBe("Not sent: “Open my notes”");
   });
 
   it("leaves the line to Cloud voice while that has the microphone", () => {
@@ -2839,14 +2841,14 @@ describe("the History drawer", () => {
     show = createView(root, (intent) => intents.push(intent), () => NO_KEY_LABELS, true, read);
   });
 
-  it("shows a spoken request as a sentence, and puts that in the box to run again", async () => {
+  it("shows a spoken request as a sentence, and keeps the words as they came to run again", async () => {
     read.mockResolvedValue([entry({ request: "GO TO MY CALENDAR" })]);
     show(state(open));
     await settle();
     expect(root.querySelector(".past-request")?.textContent).toBe("Go to my calendar");
     head(0).click();
     (root.querySelector(".past-reuse") as HTMLElement).click();
-    expect(JSON.stringify(intents.at(-1))).toContain("Go to my calendar");
+    expect(JSON.stringify(intents.at(-1))).toContain("GO TO MY CALENDAR");
   });
 
   it("reads the finished tasks each time it opens, not while it stays open", async () => {

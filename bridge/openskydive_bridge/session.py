@@ -418,7 +418,11 @@ class Session:
             self._authorize.paused(by_your_input=False)
 
     async def _resume(self, command: Command) -> None:
-        if self._arbiter.signal(resume_button(), running=self._running()) and self._authorize is not None:
+        if not self._arbiter.signal(resume_button(), running=self._running()):
+            return
+        if self.live is not None:
+            self.live.resumed_by_button()
+        if self._authorize is not None:
             self._authorize.resumed()
 
     async def _answer(self, command: Command) -> None:

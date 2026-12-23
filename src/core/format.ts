@@ -7,7 +7,9 @@ export function elapsed(ms: number): string {
 /** Words from the recognizer on this computer, which writes Latin letters in capitals only, as a sentence. */
 export function heardWords(words: string): string {
   if (/\p{Ll}/u.test(words)) return words;
-  return words.toLowerCase().replace(/^\P{L}*\p{L}/u, (start) => start.toUpperCase()).replace(/\bi\b/g, "I");
+  return words.toLowerCase()
+    .replace(/^[^\p{L}\p{N}]*\p{L}/u, (start) => start.toUpperCase())
+    .replace(/\p{L}+/gu, (word) => (word === "i" ? "I" : word));
 }
 
 const CHANGED = "Changed while it ran: "; // as adoptedRequest writes it
@@ -21,6 +23,9 @@ export function inSentenceCase(request: string): string {
     .map((line) => (line.startsWith(CHANGED) ? CHANGED + part(line.slice(CHANGED.length)) : part(line)))
     .join("\n");
 }
+
+/** What voice could not pass on, with the words it quotes as a sentence. */
+export const alertText = (alert: string): string => alert.replace(/“[^”]*”/g, inSentenceCase);
 
 /** The quiet detail beside the step title. */
 export function stepMeta(step: number, ms: number): string {
