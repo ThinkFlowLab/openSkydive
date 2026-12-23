@@ -3,7 +3,9 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
-use std::process::{Command, Stdio};
+#[cfg(unix)]
+use std::os::fd::AsRawFd;
+use std::process::{ChildStdout, Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -100,6 +102,61 @@ fn text_of(mut output: impl Read) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
+/// What a program prints. One it leaves in the background can hold the same pipe open for ever: only what is in the pipe
+/// is read, and the rest goes nowhere, on a thread of its own. A closed pipe would end that program at its next line.
+#[cfg(unix)]
+struct Printed {
+    pipe: ChildStdout,
+    bytes: Vec<u8>,
+}
+
+#[cfg(unix)]
+impl Printed {
+    fn new(pipe: ChildStdout) -> Self {
+        Self { pipe, bytes: Vec::new() }
+    }
+
+    fn read_ready(&mut self) {
+        let mut ready = libc::c_int::default();
+        // SAFETY: the pipe is open, and FIONREAD writes one int.
+        unsafe { libc::ioctl(self.pipe.as_raw_fd(), libc::FIONREAD, &mut ready) };
+        let _ = self.pipe.by_ref().take(u64::try_from(ready).unwrap_or_default()).read_to_end(&mut self.bytes);
+    }
+
+    /// Call once the program has ended: all it printed is in the pipe by then.
+    fn text(mut self) -> Option<String> {
+        self.read_ready();
+        let text = text_of(self.bytes.as_slice());
+        self.let_go();
+        Some(text)
+    }
+
+    fn let_go(mut self) {
+        std::thread::spawn(move || std::io::copy(&mut self.pipe, &mut std::io::sink()));
+    }
+}
+
+/// What a program prints, read to its end. Windows has no login shell to ask.
+#[cfg(not(unix))]
+struct Printed {
+    reader: std::thread::JoinHandle<String>,
+}
+
+#[cfg(not(unix))]
+impl Printed {
+    fn new(pipe: ChildStdout) -> Self {
+        Self { reader: std::thread::spawn(move || text_of(pipe)) }
+    }
+
+    fn read_ready(&mut self) {}
+
+    fn text(self) -> Option<String> {
+        self.reader.join().ok()
+    }
+
+    fn let_go(self) {}
+}
+
 /// Runs `command` and returns what it printed, or `None` if it fails or outlives the timeout.
 pub fn output_within(mut command: Command, timeout: Duration) -> Option<String> {
     let mut child = command
@@ -108,14 +165,15 @@ pub fn output_within(mut command: Command, timeout: Duration) -> Option<String> 
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
-    let stdout = child.stdout.take()?;
-    let reader = std::thread::spawn(move || text_of(stdout));
+    let mut printed = Printed::new(child.stdout.take()?);
     let deadline = Instant::now() + timeout;
     loop {
+        printed.read_ready();
         match child.try_wait() {
-            Ok(Some(_)) => return reader.join().ok(),
+            Ok(Some(_)) => return printed.text(),
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
             _ => {
+                printed.let_go();
                 let _ = child.kill();
                 let _ = child.wait();
                 return None;
@@ -273,6 +331,52 @@ mod tests {
     fn returns_what_a_quick_shell_printed() {
         let output = run_with_timeout("/bin/sh", &["-c", "printf hi"], std::time::Duration::from_secs(5));
         assert_eq!(output.as_deref(), Some("hi"));
+    }
+
+    #[cfg(unix)]
+    fn timed(script: &str, args: &[&str], limit: Duration) -> (Option<String>, Duration) {
+        let started = Instant::now();
+        let output = run_with_timeout("/bin/sh", &[&["-c", script, "sh"], args].concat(), limit);
+        (output, started.elapsed())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_left_in_the_background_delays_no_value() {
+        let profile = format!("sleep 3 & printf '%s%s' {MARKER} abc123");
+        let (output, took) = timed(&profile, &[], Duration::from_secs(10));
+        assert_eq!(output.as_deref().and_then(value_after_marker).as_deref(), Some("abc123"));
+        assert!(took < Duration::from_millis(1500), "{took:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_left_in_the_background_goes_on_and_can_still_print() {
+        let dir = tempfile::tempdir().unwrap();
+        let done = dir.path().join("done");
+        let script = "(sleep 1; echo late; echo later; touch \"$1\") & printf hi";
+        assert_eq!(timed(script, &[done.to_str().unwrap()], Duration::from_secs(10)).0.as_deref(), Some("hi"));
+        assert!(!done.exists());
+        let until = Instant::now() + Duration::from_secs(5);
+        while !done.exists() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(done.exists(), "its output went nowhere and ended it");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_limit_holds_with_a_program_in_the_background_and_a_shell_that_waits() {
+        let (output, took) = timed("sleep 3 & printf hi; sleep 3", &[], Duration::from_millis(200));
+        assert_eq!(output, None);
+        assert!(took < Duration::from_millis(1500), "{took:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn output_longer_than_a_pipe_holds_is_read_whole() {
+        let (output, _) = timed("head -c 300000 /dev/zero | tr '\\0' x", &[], Duration::from_secs(10));
+        assert_eq!(output.map(|text| text.len()), Some(300_000));
     }
 
     #[test]
