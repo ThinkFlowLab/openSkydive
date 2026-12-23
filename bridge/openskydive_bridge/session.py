@@ -144,6 +144,7 @@ class Session:
         show: Shower | None = None,
         hands_timeout: float = HANDS_TIMEOUT,
         on_app_gone: Callable[[], None] = lambda: None,
+        on_run_ending: Callable[[], Callable[[], None]] = lambda: lambda: None,
         live_voice: Callable[[VoiceHands, Callable[[Event], None]], LiveVoice] | None = None,
         task_model: tuple[str, bool] | None = None,
         bar: bool = False,
@@ -155,6 +156,7 @@ class Session:
         self._app_is_gone = False
         self._input_has_ended = False
         self._on_app_gone = on_app_gone
+        self._on_run_ending = on_run_ending  # as a run is ended; what it returns is called once the agent has let go
         self._asked: tuple[str, str, str] | None = None  # the last question asked: (task, id, words)
         self._emit = self._to_the_app(emit)
         self._confirm = confirm
@@ -881,6 +883,8 @@ class Session:
                 say_ended(self._run)
         finally:
             if worker is not None:
+                let_go = self._on_run_ending()
+                worker.add_done_callback(lambda _: let_go())
                 worker.cancel()
                 await asyncio.gather(worker, return_exceptions=True)
                 if self.live is not None:  # also when the worker was cancelled before it began: nothing queued starts
