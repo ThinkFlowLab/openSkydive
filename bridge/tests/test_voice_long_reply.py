@@ -290,3 +290,14 @@ async def test_the_app_s_own_words_late_in_a_waiting_reply_allow_no_card(at_s, a
     await app.backend.says(ear("answer", "可以的没问题", answer="allow"), LiveEvent("turn_done"))
     assert len(app.of("voice_answer")) == allowed
     await app.session.close()
+
+
+async def test_a_card_that_closes_once_its_question_was_heard_out_cuts_nothing():
+    clock = Clock()
+    app = await reading(clock)
+    await more(app, clock, SPEECH * 1000, packet_ms=200)
+    await app.backend.says(LiveEvent("turn_done"))
+    clock.now, cuts = app.live._overlap.until, len(app.of("voice_cut"))
+    await closes(app, "allow")
+    assert len(app.of("voice_cut")) == cuts
+    await app.session.close()
