@@ -8,7 +8,7 @@ import { createView } from "../src/ui/view";
 
 const PROMPT: OverlayInput[] = [{ type: "ui/open" }];
 const WORKING: OverlayInput[] = [...PROMPT, { type: "ui/submit", task: "t1", text: "Export", at: 0 }, { type: "step", task: "t1", n: 1, title: "Open", dry: false }, { type: "ui/open" }];
-const ASKING: OverlayInput[] = [...WORKING, { type: "confirm", task: "t1", id: "c1", question: "Send it?", allow: "Send" }];
+const ASKING: OverlayInput[] = [...WORKING, { type: "confirm", task: "t1", id: "c1", question: "Send it?", allow: "Send" }, { type: "ui/partSeen", id: "c1", part: "question" }];
 
 let page: AbortController;
 let intents: Intent[];
