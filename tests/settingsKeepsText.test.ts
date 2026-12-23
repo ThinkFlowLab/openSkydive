@@ -9,7 +9,7 @@ const KEY = "fake-key-for-a-test";
 const STORED: Settings = {
   model: { provider: "openrouter", model: "qwen/qwen4-35b-a3b" }, customAddress: null, qwenWorkspace: null, taskModel: "configured",
   appearance: "pill", showMascot: true, defaultView: "pill", mode: "act", micOn: true, confirmRisky: true, confirmAll: false,
-  pauseOnInput: true, voiceApprovals: true, voiceSource: "dictation", voiceOn: null, voicePictures: {}, earlyStart: false,
+  pauseOnInput: true, voiceApprovals: true, voiceSource: "dictation", voiceOn: null, voicePictures: {},
   language: "auto", backgroundInput: false, privateMode: false, privateApp: null, keepHistory: true, mcpEnabled: false,
   shortcuts: {}, showShortcutHints: true, checkUpdates: true, setupSeen: true,
 };

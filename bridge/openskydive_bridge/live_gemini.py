@@ -204,7 +204,6 @@ class Sentence(HeldCalls):
     started: bool = False  # something of its reply came (audio, words, a call)
     call_ids: set[str] = field(default_factory=set)
     voiced: bool = False  # the server found speech in it (``ACTIVITY_START``)
-    words_here: str = ""  # what this computer heard of it, for when no transcript comes (``one_session``)
     sent_bytes: int = 0  # its audio
     unheard: bool = False  # it never did: nothing of it will come, and it ends with no reply
     aloud: bool = False  # only said, and no task waits for it: the brain's next turn may cut it

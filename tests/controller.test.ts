@@ -189,7 +189,7 @@ describe("Controller", () => {
       for (const intent of routeRemote({ type, text: "Export the ledger", mode: "act", request: "q1" }, remote.current, false)) remote.handle(intent);
       for (const intent of routeRemote({ type: "stop" }, remote.current, false)) remote.handle(intent);
       expect(last()).toMatchObject({ phase: "stopped", turns: [] });
-      remote.handle({ type: "open" });
+      remote.handle({ type: "open", followUp: true });
       remote.handle({ type: "submit", text: "Open my calendar" });
       expect(transport.sent.at(-1)).toMatchObject({ type: "start", text: "Open my calendar" });
       expect(JSON.stringify(transport.sent.at(-1))).not.toContain("ledger");
@@ -198,14 +198,14 @@ describe("Controller", () => {
     it("stays another agent's when the person retries it", () => {
       for (const intent of routeRemote({ type: "run_task", text: "Export the ledger", mode: "act", request: "q1" }, remote.current, false)) remote.handle(intent);
       transport.deliver({ type: "failed", task: last().task as string, reason: "No Export button", detail: "" });
-      for (const intent of [{ type: "retry" }, { type: "stop" }, { type: "open" }, { type: "submit", text: "Open my calendar" }] as Intent[]) remote.handle(intent);
+      for (const intent of [{ type: "retry" }, { type: "stop" }, { type: "open", followUp: true }, { type: "submit", text: "Open my calendar" }] as Intent[]) remote.handle(intent);
       expect(transport.sent.at(-1)).toMatchObject({ type: "start", text: "Open my calendar" });
     });
 
     it("stays out of the task after next too, once the person followed it up", () => {
       for (const intent of routeRemote({ type: "run_task", text: "Export the ledger", mode: "act", request: "q1" }, remote.current, false)) remote.handle(intent);
       transport.deliver({ type: "done", task: last().task as string, summary: "ok", steps: 1 });
-      for (const intent of [{ type: "open" }, { type: "submit", text: "Mail it" }, { type: "stop" }, { type: "open" }] as Intent[]) remote.handle(intent);
+      for (const intent of [{ type: "open" }, { type: "submit", text: "Mail it" }, { type: "stop" }, { type: "open", followUp: true }] as Intent[]) remote.handle(intent);
       expect(last()).toMatchObject({ phase: "prompt", turns: [] });
     });
 
@@ -487,21 +487,33 @@ describe("Controller", () => {
     controller.handle({ type: "setMode", mode: "dry" });
     start();
     controller.handle({ type: "stop" });
-    controller.handle({ type: "open" });
+    controller.handle({ type: "open", followUp: true });
     controller.handle({ type: "submit", text: "Try the File menu" });
     expect(transport.sent.slice(-2)).toMatchObject([{ type: "set_mode", mode: "dry" }, { type: "follow_up", task: "t2" }]);
+  });
+
+  it.each<[string, (bar: Controller) => void]>([
+    ["shortcut", (bar) => bar.toggle()],
+    ["open", (bar) => bar.handle({ type: "open" })],
+  ])("says nothing of a stopped task in a request made after opening the bar by %s", (_, openBar) => {
+    start();
+    controller.handle({ type: "stop" });
+    openBar(controller);
+    controller.handle({ type: "submit", text: "Open my calendar" });
+    expect(transport.sent.at(-1)).toMatchObject({ type: "start", task: "t2", text: "Open my calendar" });
+    expect(JSON.stringify(transport.sent.at(-1))).not.toContain("Export this report");
   });
 
   it("tells the agent what a stopped task was about when it is followed up", () => {
     start();
     controller.handle({ type: "stop" });
-    controller.handle({ type: "open" });
+    controller.handle({ type: "open", followUp: true });
     controller.handle({ type: "submit", text: "Try the File menu" });
     expect(transport.sent.at(-1)).toMatchObject({
       type: "follow_up", task: "t2", text: "Try the File menu", previous_request: "Export this report", previous_summary: "Stopped",
     });
     controller.handle({ type: "stop" });
-    controller.handle({ type: "open" });
+    controller.handle({ type: "open", followUp: true });
     controller.handle({ type: "submit", text: "Leave it open" });
     expect(transport.sent.at(-1)).toMatchObject({ type: "follow_up", task: "t3", previous_request: "Try the File menu" });
   });
@@ -881,7 +893,7 @@ describe("a request lost with a helper that restarted", () => {
     lost(sharing, ask);
     expect(last()).toMatchObject({ phase: "failed", task: "t2", message: reason });
     controller.handle({ type: "retry" });
-    expect(transport.sent.at(-1)).toMatchObject({ type: "follow_up", text: "Open my calendar", previous_request: "Export this report", retry_of: "t2" });
+    expect(transport.sent.at(-1)).toMatchObject({ type: "start", text: "Open my calendar", retry_of: "t2" });
   });
 });
 
@@ -1104,7 +1116,7 @@ describe("a task tried again", () => {
   it("follows up a stopped task again, with what that was asked", () => {
     start();
     controller.handle({ type: "stop" });
-    controller.handle({ type: "open" });
+    controller.handle({ type: "open", followUp: true });
     controller.handle({ type: "submit", text: "only page 2" });
     const { task } = last();
     if (task === null) throw new Error("no task");
@@ -1121,7 +1133,7 @@ describe("a task tried again", () => {
     controller.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "all" } } });
     controller.handle({ type: "submit", text: "Mine" });
     controller.handle({ type: "stop" });
-    controller.handle({ type: "open" });
+    controller.handle({ type: "open", followUp: true });
     controller.handle({ type: "submit", text: "only page 2" });
     expect(transport.sent.at(-1)).toMatchObject({ type: "follow_up", text: "only page 2", previous_request: "Mine" });
   });
@@ -1212,20 +1224,6 @@ describe("cloud voice", () => {
       ...(screen ? { voice_screen: true } : {}),
       ...(screenIdle ? { voice_screen_idle: true } : {}),
     });
-  });
-
-  it("marks a task early only when the voice request is a sentence still being said", () => {
-    controller.handle({ type: "open" });
-    transport.deliver({ type: "live_voice", voice_provider: "gemini", on: true, connected: true, spent_usd: 0, reason: "" });
-    transport.deliver({ type: "voice_request", text: "Open Calculator and", heard: "Open Calculator and", submit: true, early: true });
-    expect(transport.sent.at(-1)).toMatchObject({ type: "start", text: "Open Calculator and", early: true });
-    const task = (transport.sent.at(-1) as { task: string }).task;
-    transport.deliver({ type: "done", task, summary: "Opened.", steps: 1 });
-    transport.deliver({ type: "voice_request", text: "Open Mail", heard: "Open Mail", submit: true });
-    expect(transport.sent.at(-1)).not.toHaveProperty("early");
-    transport.deliver({ type: "done", task, summary: "Opened.", steps: 1 });
-    transport.deliver({ type: "voice_request", text: "Archive the old", heard: "Archive the old", submit: true, early: true });
-    expect(transport.sent.at(-1)).toMatchObject({ type: "follow_up", text: "Archive the old", early: true });
   });
 
   it("lets GPT-Live talk while only the person's typed words can start or change a desktop task", () => {
@@ -1366,30 +1364,6 @@ describe("cloud voice", () => {
     controller.handle({ type: "stop" });
     expect(last().phase).toBe("stopped");
     expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false, why: "overlay_closed" });
-  });
-
-  it("keeps listening in the open panel when a task its own early start began is withdrawn", () => {
-    controller.handle({ type: "open" });
-    on();
-    transport.deliver({ type: "voice_listening" });
-    transport.deliver({ type: "voice_request", text: "All right what", heard: "All right what", submit: true, early: true });
-    const { task } = last();
-    transport.deliver({ type: "stopped", task: task!, withdrawn: true });
-    expect(last()).toMatchObject({ phase: "prompt", view: "panel", focused: false, task: null });
-    expect(last().liveVoice).toMatchObject({ on: true, listening: true });
-    expect(transport.sent.some((c) => c.type === "set_live_voice")).toBe(false);
-    transport.deliver({ type: "voice_request", text: "Open Calculator", heard: "Open Calculator", submit: true });
-    expect(transport.sent.at(-1)).toMatchObject({ type: "start", text: "Open Calculator" });
-    controller.handle({ type: "stop" }); // the person's own stop still turns it off
-    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false, why: "overlay_closed" });
-  });
-
-  it("ignores a withdrawal that comes after the person stopped the task", () => {
-    on();
-    start();
-    controller.handle({ type: "stop" });
-    transport.deliver({ type: "stopped", task: "t1", withdrawn: true });
-    expect(last().phase).toBe("stopped");
   });
 
   it("asks it off again when the bridge says it is on after the overlay closed", () => {
