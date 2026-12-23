@@ -14,7 +14,11 @@ _ANY_DIGIT = _ONES + "十百千万"
 _NUMBER = re.compile(rf"(?:负|(?<![{_ANY_DIGIT}])-)?(?:[0-9]{{1,3}}(?:,[0-9]{{3}})+|[{_ANY_DIGIT}]+)(?:[.点][{_ONES}]+)?")
 # "零下五度" is -5. In "归零下一步" the 一 stands alone with no degrees after it: no temperature.
 _BELOW_ZERO = re.compile(rf"零下(?=(?!一)[{_ANY_DIGIT}]|一[{_ANY_DIGIT}.点度°摄华])")
-_NOT_MINUS = re.compile(r"\s*(?:[+×÷*x]|加上?|乘以?|除以?|plus|times|divided by)\s*")  # what a hyphen never stands for
+# All that a hyphen between two numbers may stand for in the other hearing, after a unit or not: a minus, a "to", the
+# parts of a date, a dash or a pause. Any other words between them ("加", "块再加", "改成") are a difference.
+_AS_HYPHEN = re.compile(r"\s*(?:元|块钱?|美元|欧元|人民币|度|dollars?|degrees?)?\s*"
+                        r"(?:再?减[去掉]?|到|至|年|月|杠|[-−–~]|minus|to|through|dash)?\s*")
+_ONE_MINUS = str.maketrans("負−", "负-")
 _LARGE_EN = re.compile(r"\b(?:hundred|thousand|million|billion)\b")  # a recognizer may write a number out
 _DIGITS = str.maketrans("零〇一幺二两三四五六七八九点负", "0011223456789.-")
 
@@ -40,7 +44,7 @@ class _Value(NamedTuple):
     kind: str  # "account", "amount" or ""
     digits: str  # with a "-" when it has a sign
     hyphen: bool = False  # a hyphen joins it to the number before it
-    other_sum: bool = False  # it is added to, multiplied with or divided into the number before it
+    as_hyphen: bool = False  # what stands between it and the number before it may be written as a hyphen
     said_negative: bool = False  # its sign is a word: 负 or 零下
 
 
@@ -63,7 +67,7 @@ def _values(text: str) -> list[_Value]:
             whole = raw.lstrip("-").partition(".")[0]
             if len(whole) <= 16 and not whole.isdigit():  # keep unit parsing bounded
                 raw = raw.replace(whole, str(_whole(whole)), 1)
-        values.append(_Value(kind, raw, between == "-", _NOT_MINUS.fullmatch(between) is not None,
+        values.append(_Value(kind, raw, between == "-", bool(values) and _AS_HYPHEN.fullmatch(between) is not None,
                              match[0].startswith("负")))
     return values
 
@@ -74,13 +78,13 @@ def _matters(values: list[_Value]) -> bool:
 
 
 def _clash(a: _Value, b: _Value) -> str:
-    """How two hearings of one number differ, or "". A hyphen between numbers agrees with a minus, a "to" and a sign,
-    never with another operation."""
+    """How two hearings of one number differ, or "". A hyphen between numbers agrees with a sign and with what it may
+    stand for (``_AS_HYPHEN``), never with other words."""
     if a.digits != b.digits:
         if (a.hyphen and b.digits == f"-{a.digits}") or (b.hyphen and a.digits == f"-{b.digits}"):
             return ""
         return "sign" if a.digits.lstrip("-") == b.digits.lstrip("-") else "digits"
-    return "operation" if (a.hyphen and b.other_sum) or (b.hyphen and a.other_sum) else ""
+    return "operation" if (a.hyphen and not b.as_hyphen) or (b.hyphen and not a.as_hyphen) else ""
 
 
 class Conflict(NamedTuple):
@@ -104,9 +108,15 @@ def needs_checking(text: str) -> bool:
     return _matters(_values(text)) or _LARGE_EN.search(text) is not None
 
 
+def _shown(text: str) -> list[str]:
+    """The numbers to tell the person, each with the minus or hyphen right before it."""
+    text = _BELOW_ZERO.sub("负", _plain(text))
+    return ["-" * (match[0][0] != "-" and text[:match.start()].endswith("-")) + match[0] for match in _numbers(text)]
+
+
 def read_back(text: str) -> str:
     """The question that says the numbers heard in ``text``, in its language; the whole text when none is in figures."""
-    numbers = [match[0] for match in _numbers(_plain(text))]
+    numbers = _shown(text)
     if re.search(r"[\u3400-\u9fff]", text):
         return f"我听到的是{'、'.join(numbers)}，对吗？"
     return f"I heard {', '.join(numbers) or f'“{text.strip()}”'}. Is that right?"
@@ -114,7 +124,7 @@ def read_back(text: str) -> str:
 
 def heard_once(text: str) -> str:
     """The numbers heard in ``text``, to show; the whole text when none is in figures."""
-    numbers = [match[0] for match in _numbers(_plain(text))]
+    numbers = _shown(text)
     if re.search(r"[\u3400-\u9fff]", text):
         return f"听到的是{'、'.join(numbers) or text.strip()}"
     return f"Heard: {', '.join(numbers) or text.strip()}"
@@ -124,7 +134,7 @@ def find_conflict(*texts: str) -> Conflict | None:
     """Compare corresponding values in order. Skip missing sources and generic summaries."""
     readings = []
     for text in texts:
-        text = _plain(text)
+        text = _plain(text).translate(_ONE_MINUS)
         values = _values(text)
         if values or _FIELD.search(text):
             readings.append(values)

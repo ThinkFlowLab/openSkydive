@@ -2,7 +2,8 @@
 
 import pytest
 
-from openskydive_bridge.voice_numbers import find_conflict, find_quote_conflict, numbers_conflict, quote_differs
+from openskydive_bridge.voice_numbers import (find_conflict, find_quote_conflict, heard_once, numbers_conflict,
+                                               quote_differs, read_back)
 
 
 @pytest.mark.parametrize("texts", [
@@ -65,6 +66,8 @@ HEARD_THERE = "打开计算器，依次算一下12乘以7，再算25加18，最�
     ("二零二六年十二月二十三日", "2026-12-23"),  # a date
     ("138 0013 8000", "138-0013-8000"),  # a phone number in the same groups
     ("零下四十二度", "-42°C"),
+    ("一百块减五十块", "100-50块"), ("一百度到两百度", "100-200度"),
+    ("负五度", "負5度"), ("零下五度", "−5度"),
     ("99 -42", "99-42"),  # as before: the hyphen may still be a sign
 ])
 def test_a_hyphen_between_two_numbers_is_no_sign(texts):
@@ -76,6 +79,9 @@ def test_a_hyphen_between_two_numbers_is_no_sign(texts):
     ("零下五度", "5度"), ("零下五度", "5"), ("负五", "5"), ("零下四十二度", "42度"),
     ("改成-500", "改成500"), ("100加-200", "100加200"), ("100 -200", "100 200"),
     ("九十九加四十二", "99-42"), ("99 PLUS 142", "99-142"), ("九十九乘以四十二", "99-42"),  # another operation
+    ("一百块加五十块", "100-50块"), ("一百再加五十", "100-50"), ("一百加个五十", "100-50"), ("一百乘上五十", "100-50"),
+    ("一百元乘以三", "100-3"), ("500 DOLLARS PLUS 200", "500-200"), ("500 MULTIPLIED BY 200", "500-200"),
+    ("500/200", "500-200"), ("500 add 200", "500-200"), ("B二改成五百", "B2-500"),  # no list of operations
     ("九十九减二十四", "99-42"), ("一百二百三百", "100-200"),
     ("13800138000", "138-0013-8001"),
     (HEARD_HERE, HEARD_THERE.replace("12乘以7", "127")),
@@ -116,3 +122,9 @@ def test_a_conflict_says_which_number_differs_and_how(texts, why, at, counts):
 def test_a_quote_s_conflict_says_where_it_agrees_the_longest():
     assert find_quote_conflict("25加18，99-24", HEARD_THERE) == ("digits", 3, (4, 6))
     assert find_quote_conflict("1，2", "1") == ("count", 1, (2, 1))
+
+
+def test_the_numbers_told_to_the_person_keep_their_minus():
+    assert read_back("99-142") == "I heard 99, -142. Is that right?"
+    assert heard_once("把B2-500改了") == "听到的是2、-500"
+    assert read_back("零下十五度") == "我听到的是负十五，对吗？"
