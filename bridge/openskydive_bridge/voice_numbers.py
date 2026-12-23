@@ -1,6 +1,7 @@
 """Cross-check numbers before a spoken request or change reaches the desktop agent."""
 
 import itertools
+import math
 import re
 import unicodedata
 from typing import NamedTuple
@@ -244,29 +245,37 @@ def find_hearing_conflict(*texts: str) -> Conflict | None:
     return None if all(words == read[0] for words in read) else found
 
 
+def _of_next(scale: int, group: int, smallest: float) -> int | None:
+    """What a scale word leaves of the number being said for the next one, "three" in "two thousand three thousand"; None
+    when it goes on with the same number."""
+    if scale == 100:
+        return group % 100 if group >= 100 else None
+    return group if scale >= smallest else None
+
+
 def _spelled(match: re.Match) -> str:
     """An English number in digits; words that make no one number ("five five", "one two") stay apart, in order."""
-    said, total, group, last, top = [], 0, 0, 0, 0
-    begun = False
+    said, total, group = [], 0, 0
+    last = 100  # any word may begin a number
+    smallest = math.inf  # the smallest scale over a hundred said in this number
     for word in re.findall(r"[a-z]+", match[0]):
         if word in _SCALE_OF:
             scale = _SCALE_OF[word]
-            if (scale == 100 and group >= 100) or scale >= top > 100:  # "two thousand three thousand": the next number
-                new = group % 100 if scale == 100 else group
-                said.append(total + group - new)
-                total, group, top = 0, new, 0
+            if (rest := _of_next(scale, group, smallest)) is not None:
+                said.append(total + group - rest)
+                total, group = 0, rest
             if scale == 100:
                 group = (group or 1) * 100
             else:
-                total, group, top = total + (group or 1) * scale, 0, scale
-            last, begun = scale, True
+                total, group, smallest = total + (group or 1) * scale, 0, scale
+            last = scale
         elif word in _UNITS:
             value = _UNITS[word]
-            fits = not begun or last >= 100 or (20 <= last < 100 and 0 < value < 10)
+            fits = last >= 100 or (20 <= last < 100 and 0 < value < 10)
             if not fits:
                 said.append(total + group)
-                total = group = top = 0
-            group, last, begun = group + value, value or 1, True
+                total, group, smallest = 0, 0, math.inf
+            group, last = group + value, value or 1
     return " ".join(str(n) for n in [*said, total + group])
 
 
