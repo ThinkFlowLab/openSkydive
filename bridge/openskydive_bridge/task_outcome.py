@@ -5,8 +5,13 @@ Only handle unambiguous forms. Never use an observation to grant permission or r
 import ast
 import re
 import sys
+from collections import Counter
+from collections.abc import Iterator
+from typing import NamedTuple
 
-from .element_labels import MAX_TEXT, result_text
+from .element_labels import MAX_TEXT, result_text, without_element_reads
+from .plan_steps import caption_fields
+from .quoted_text import closed_quotes
 from .voice_numbers import han_digits, joined_signs
 
 _BOX = re.compile(r'\b(\d{1,8}) \[([ xX✓])\] checkbox ([^,|\n]{1,100})')
@@ -28,7 +33,8 @@ _CLICK = r'\s*(?:点击?|按下|click)?\s*[“"]?'
 _NEGATIVE = (r"(?:不(?:要|用|能|必|需要|允许)?|别|禁止|勿|不要再|do not|don['’]t|without|never)"
              + r'(?:' + _CLICK + _VERB + r'[”"]?\s*(?:、|或者|或|以及|和|与|and|or)){0,3}' + _CLICK)
 _SAVE_KEY = re.compile(r'(?:cmd|command|ctrl|control)\+(?:shift\+)?s\b', re.I)
-_ENTERED_TEXT = re.compile(r'(改成|改为|替换为|换成|填成|填为|填写为|输入|填写|填入|写入|type|fill)\s*[“"][^”"\n]*[”"]', re.I)
+_ENTERS = re.compile(r'(改成|改为|替换为|换成|填成|填为|填写为|输入|填写|填入|写入|type|fill)\s*(?=[“"])', re.I)
+_QUOTE = re.compile(r'[“"][^”"\n]*(?P<closed>[”"]?)')
 
 
 def _actions(label: str, saving: bool) -> set[str]:
@@ -46,26 +52,82 @@ _DIGIT_TITLE = re.compile(r'(?:点击|按下|click|press)\s*(?:数字键?|digit|
 _DISPLAY = re.compile(r'^[+~]?[ \t]*\d+ text ([-+×*0-9,.\u00a0\u202f]+)[ \t]*$', re.M)
 # Only remove separators from complete thousands groups. A comma can be a decimal mark.
 _GROUP = re.compile(r'(?<![\d.,\u00a0\u202f])\d{1,3}([,\u00a0\u202f])\d{3}(?:\1\d{3})*(?![\d.,\u00a0\u202f])')
+_CALC_TEXT = re.compile(r'^[+~]?[ \t]*\d+ text ([^\n]*\d[^\n]*)$', re.M)
+_NUMBER = re.compile(r"\d+(?:\.\d+)?")
+_HAN = "[零〇一二两三四五六七八九十百千万]+"
+_THEN = r"(?:(?:再|然后|接着)\s*)*"
+_SIGN = r"(?:[-+−×*xX÷/]|[加减][上去掉]?|[乘除]以?)[\s(（]*[-−负]?"
+# Digits, or a Chinese numeral that is a number by itself: not the 一 in 一共 or 加一行.
+_FIGURE = (r"(?:\d+(?:[.,]\d+)*|当前(?:显示的)?(?:数字|数值|结果)"
+           rf"|{_HAN}(?:点{_HAN})?(?=$|[^一-龥]|[加减乘除再的是得吧吗呢]|然后|接着|等于))")
+# From the start of a number only, so that the work grows with the length of the request.
+_LONGER = re.compile(rf"(?<![\d零〇一二两三四五六七八九十百千万])(?<!\d[.,]){_FIGURE}[\s)）]*{_SIGN}{_FIGURE}(?:[\s)）]*(?:[,，]\s*)?{_THEN}{_SIGN}{_FIGURE})+")
 _OP = {"加": "+", "减": "-", "乘以": "×", "乘": "×", "*": "×"}
 
 
 # Don't split quoted text (which can itself look like an instruction) or a number like 1,000.
-_BOUNDARY = re.compile(r'[“"][^”"\n]*[”"]|[。；;！？!?\n]|(?<!\d)[,，]|[,，](?!\d)'
-                       r'|(?:并且?|然后|后再?|再)(?=把|将|取消|勾选|选中|点击|保存|提交|发送)')
+_BREAK = re.compile(r'[。；;！？!?\n]|(?<!\d)[,，]|[,，](?!\d)'
+                    r'|(?:并且?|然后|后再?|再)(?=把|将|取消|勾选|选中|点击|保存|提交|发送)')
+_BOUNDARY = re.compile(_QUOTE.pattern + '|' + _BREAK.pattern)
 _SET = re.compile(r'(?:把|将)?\s*([“"][^”"\n]{1,100}[”"](?:栏|字段|输入框)?|[^“”"\n]{1,100}?)'
                   r'(?:里?的(?:原有?|旧)?(?:内容|值|文字))?(?:全部)?\s*'
-                  r'(替换为|改为|改成|换成|填写为|填成|填为|填入|切换到|设为)\s*'
+                  r'(替换为|改为|改成|换成|填写为|填成|填为|填入|填(?=\s)|切换到|设为)\s*'
                   r'(?:[“"]([^”"\n]{1,400})[”"]|(?:纯)?英文\s+([A-Za-z ]+)(?:（[^）]*）)?|([^“”"\n]{1,400}))')
 _CHECK = re.compile(r'(取消\s*)?(勾选|选中|选择)\s*(.{1,400}?)(?:复选框)?')
 _IF_UNCHECKED = re.compile(r'(?:如果|若)?(.{1,100}?)(?:已选中|已勾选|若未选中|如果没选)')
 
 
+class _Longer(NamedTuple):
+    """A calculation that goes on beside the one sum the check can read, as in 1+2+3 or 3+(37+48)."""
+    digits: str
+    others: frozenset[str]  # its numbers besides the two of the sum
+    starts_elsewhere: bool  # another part can come before the sum, as in 60/2+3 or 1+2×3
+
+
+def _arithmetic(words: str) -> str:
+    # Keep decimals and signed operands out of the unsigned key hint. 点一下 means click.
+    expression = han_digits(words.replace("点一下", "点击"))
+    return joined_signs(re.sub(r"(?<=\d)点(?=\d)", ".", expression))
+
+
+def _ungrouped(text: str) -> str:
+    return _GROUP.sub(lambda m: m[0].replace(m[1], ""), text)
+
+
+def _longer(request: str, calc: tuple[str, str, str] | None) -> _Longer | None:
+    if calc is None:
+        return None
+    for match in _LONGER.finditer(request):
+        expression = _arithmetic(match[0])
+        for found in _CALC.finditer(expression):
+            if found.groups() == calc:
+                before, after = expression[:found.start()].strip(" (（"), expression[found.end():]
+                times_next = calc[1] in "+-加减" and re.match(r"\s*[×*xX÷/乘除]", after) is not None
+                others = Counter(_NUMBER.findall(_ungrouped(expression))) - Counter(calc)
+                return _Longer(expression, frozenset(others), bool(before) or times_next)
+    return None
+
+
+def _without_entered_text(request: str) -> str:
+    kept, at = "", 0
+    for verb, quote in closed_quotes(_ENTERS, _QUOTE, request, 0):
+        kept, at = kept + request[at:verb.end(1)], quote.end()
+    return kept + request[at:]
+
+
+def _breaks(request: str) -> Iterator[re.Match[str]]:
+    for match in _BOUNDARY.finditer(request):
+        if match["closed"] is None:
+            yield match
+        elif not match["closed"]:  # no quote: the text after its mark is read like any other
+            yield from _BREAK.finditer(request, match.start(), match.end())
+
+
 def _clauses(request: str):
     start = 0
-    for match in _BOUNDARY.finditer(request):
-        if match[0][0] not in '“"':
-            yield request[start:match.start()].strip()
-            start = match.end()
+    for match in _breaks(request):
+        yield request[start:match.start()].strip()
+        start = match.end()
     yield request[start:].strip()
 
 
@@ -105,7 +167,7 @@ class TaskOutcome:
         self.shared_app = shared_app
         self.request = request
         # Text being entered (for example “保存”) is not an instruction to press a button.
-        instruction = _ENTERED_TEXT.sub(r'\1', request)
+        instruction = _without_entered_text(request)
         denied = {name for name, pattern in _ACTIONS.items()
                   if re.search(_NEGATIVE + f"(?:{pattern})", instruction, re.I)}
         self.restricted = denied.copy()
@@ -118,6 +180,7 @@ class TaskOutcome:
         self.edits, self.checks, required = _form_goals(request)
         self.targets: dict[str, bool] = dict.fromkeys(required, False)
         self._owners: dict[str, str] = {}
+        self.captions: dict[int, int] = {}
         self.boxes: dict[str, str] = {}
         self.actions: dict[str, set[str]] = {}
         self.blocked_action = ""
@@ -126,11 +189,20 @@ class TaskOutcome:
                            or "计算器" in request)
         calculations = []
         if "计算器" in request:
-            # Keep decimals and signed operands out of the unsigned key hint. 点一下 means click.
-            expression = han_digits(request.replace("点一下", "点击"))
-            expression = re.sub(r"(?<=\d)点(?=\d)", ".", expression)
-            calculations = _CALC.findall(joined_signs(expression))
+            calculations = _CALC.findall(_arithmetic(request))
         self.calc = calculations[0] if len(calculations) == 1 else None
+        self.longer = _longer(request, self.calc)
+        # A keypad in an explicitly shared app can have a single "expression=result"
+        # display. Do not infer the destination from the model or the window title.
+        self.sum_display = ""
+        if (shared_app and shared_app not in ("计算器", "Calculator") and shared_app in request
+                and "按等号" in request):
+            sums = re.findall(r"计算\s*([0-9]{1,10}(?:\s*\+\s*[0-9]{1,10}){1,11})(?=\s*[,，。;；]|$)", request)
+            if len(sums) == 1:
+                expression = "".join(sums[0].split())
+                self.sum_display = f"{expression}={sum(map(int, expression.split('+')))}"
+                self.targets["calculation"] = False
+                self.active = True
         self.digits: dict[str, str] = {}
         self.equals: set[str] = set()
         self.operators: set[str] = set()
@@ -152,6 +224,12 @@ class TaskOutcome:
             self.targets = dict.fromkeys(self.targets, False)
         if len(text) > MAX_TEXT:
             return
+        # A read of one element (the model's ``app.element(N).read()``, or the bridge's look) shows no window: read as
+        # one, it emptied what is known of the app (a Calculator's keys, so a wrong digit was no longer refused). Only
+        # the parts that show whole windows are read; a result may hold both.
+        text = without_element_reads(text)
+        if "Tree:" not in text:
+            return
         # Keep the first member window with its tree. Later windows still start separate parts.
         text = re.sub(r'(?m)^(Tree: (?:full|diff)\n)Window \d+:.*; window=\d+\n', r'\1', text)
         refreshed = set()
@@ -170,6 +248,7 @@ class TaskOutcome:
                 self.equals.clear()
                 self.operators.clear()
                 self.boxes.clear()
+                self.captions = caption_fields(part) if self.edits and app == self.shared_app else {}
                 self.actions.clear()
             if self.restricted or self.save_requested:
                 for number, name in _BUTTON.findall(part):
@@ -188,7 +267,14 @@ class TaskOutcome:
                     if label in values:
                         self._owners["edit:" + name] = app
                         self.targets["edit:" + name] = values[label] == expected
-            if self.calc and re.search(r'App: "(?:计算器|Calculator)"', part):
+            if self.sum_display:
+                if app == self.shared_app and "Tree: full" in part:
+                    self._owners["calculation"] = app
+                    self.targets["calculation"] = self.sum_display in _CALC_TEXT.findall(part)
+                    self.digits.update(_DIGIT.findall(part))
+                    values = _DISPLAY.findall(part)
+                    self.pending = values[0] if len(values) == 1 else ""
+            elif self.calc and re.search(r'App: "(?:计算器|Calculator)"', part):
                 self.digits.update(_DIGIT.findall(part))
                 self.equals.update(_EQUALS.findall(part))
                 self.operators.update(_OPERATOR.findall(part))
@@ -203,8 +289,8 @@ class TaskOutcome:
                     self.boxes[number] = label
 
     def _calculator(self, part: str) -> None:
-        values = [_GROUP.sub(lambda m: m[0].replace(m[1], ""), value)
-                  for value in _DISPLAY.findall(part.replace("\u200e", ""))]
+        part = part.replace("\u200e", "")
+        values = [_ungrouped(value) for value in _DISPLAY.findall(part)]
         self.pending = values[0] if len(values) == 1 else ""
         if not values:
             if "Tree: full" in part:
@@ -222,44 +308,91 @@ class TaskOutcome:
         self.expression = left + op + right
         a, b = int(left), int(right)
         answer = {"+": a + b, "-": a - b, "×": a * b}[op]
-        self.targets["calculation"] = values[-2:] == [self.expression, str(answer)]
+        self.targets["calculation"] = any((values[-2:] == [self.expression, str(answer)], self._went_on(part, str(answer))))
+
+    def _went_on(self, part: str, answer: str) -> bool:
+        """Whether Calculator shows another finished calculation that can be the longer one."""
+        if self.longer is None:
+            return False
+        shown = [_ungrouped(line).strip().replace("−", "-") for line in _CALC_TEXT.findall(part)][:-1]
+        return self.expression not in shown and any(
+            self._continues(line, answer) for line in shown if not re.fullmatch(r"-?[\d.,]+", line))
+
+    def _continues(self, line: str, answer: str) -> bool:
+        for known in (self.expression, answer):
+            rest, found = re.subn(rf"(?<![\d.]){re.escape(known)}(?![\d.])", " ", line, count=1)
+            if found:
+                return not self.longer.others.isdisjoint(_NUMBER.findall(rest))
+        # A later step shows a further number of the request and none of the sum's.
+        numbers = set(_NUMBER.findall(line))
+        later = bool(numbers & self.longer.others) and not (numbers - self.longer.others) & set(self.calc)
+        return self.longer.starts_elsewhere or later
 
     def calculation_hint(self) -> str:
-        if (not self.calc or not re.search(r"计算(?!器)|按等号|按下等号", self.request)
-                or re.search(r"只读|只看|仅查看|不要点击|不操作|不执行|不要操作|勿点击", self.request)):
+        if re.search(r"只读|只看|仅查看|不要点击|不操作|不执行|不要操作|勿点击", self.request):
             return ""
-        left, op, right = self.calc
-        sequence = [*left] if left.isdigit() else ["current display"]
-        sequence.extend([_OP.get(op, op), *right, "="])
+        if self.sum_display:
+            sequence = list(self.sum_display.partition("=")[0] + "=")
+        elif self.calc and not self.longer and re.search(r"计算(?!器)|按等号|按下等号", self.request):
+            left, op, right = self.calc
+            sequence = [*left] if left.isdigit() else ["current display"]
+            sequence.extend([_OP.get(op, op), *right, "="])
+        else:
+            return ""
         return ("Only if the user requested calculation input, the key order is " + " → ".join(sequence)
                 + ". Match button labels to IDs in the latest tree. Check each operand before advancing. "
                 "After a partial input, read the display and continue at the next missing key. "
-                "Do not repeat equals.\n")
+                "Do not repeat equals."
+                + (" On a stable keypad use one run_plan per operand, including its following operator. "
+                   "Match each digit to the button ID. Check the cumulative display after each batch "
+                   "in the tree's exact format. For a text display, after the first plus expect "
+                   f"'text {self.sum_display.partition('+')[0]}+'. Do not invent a 'Value:' field."
+                   if self.sum_display else "") + "\n")
+
+    def _expected_digits(self) -> str:
+        if self.longer:
+            return self.longer.digits
+        left, _, right = self.calc
+        return (left if left.isdigit() else "") + right
 
     def _wrong_digit(self, calls, title: str) -> str | None:
         """Reject a contradictory literal calculator target. Never rewrite a click or run it here."""
-        if not self.calc or len(self.digits) > 20:
+        if not (self.calc or self.sum_display) or len(self.digits) > 20:
             return None
-        left, _, right = self.calc
-        expected = (left if left.isdigit() else "") + right
+        left = self.calc[0] if self.calc else ""
+        expected = self.sum_display or self._expected_digits()
         named = _DIGIT_TITLE.fullmatch(title.strip()) if len(calls) == 1 else None
+        in_turn = len(calls) == 1 and not self.longer  # what the next key of a longer calculation is, is not known
         for call in calls:
             target = call.func.value
             if not (isinstance(target, ast.Call) and isinstance(target.func, ast.Attribute)
                     and target.func.attr == "element" and target.args and isinstance(target.args[0], ast.Constant)):
                 continue
             number = str(target.args[0].value)
-            if len(calls) == 1 and number in self.equals and self.targets.get("calculation"):
+            if self.sum_display:
+                pending = self.pending
+                digit = self.digits.get(number)
+                if (len(calls) == 1 and digit and pending and self.sum_display.startswith(pending)
+                        and not self.sum_display.startswith(pending + digit)):
+                    remaining = self.sum_display[len(pending):].partition("=")[0] + "="
+                    matches = [n for n, value in self.digits.items() if value == remaining[0]]
+                    hint = (f"The last tree showed digit {remaining[0]} at element {matches[0]}. "
+                            if len(matches) == 1 else "")
+                    return (f"Not run: the display shows {pending}. Continue with {remaining}. "
+                            f"{hint}Check the latest tree and retry only the next key.")
+                self.pending = ""  # wait for a fresh observation before checking another click
+                continue
+            if in_turn and number in self.equals and self.targets.get("calculation"):
                 return ("Not run: the requested expression and result are already displayed. "
                         "Read the result and finish. Pressing equals again repeats the operation.")
-            if len(calls) == 1 and self.pending and self.expression.startswith(self.pending):
+            if in_turn and self.pending and self.expression.startswith(self.pending):
                 short_left = left.isdigit() and self.pending != left and left.startswith(self.pending)
                 short_expression = self.pending != self.expression and not self.pending.isdigit()
                 if (number in self.operators and short_left) or (number in self.equals and short_expression):
                     return (f"Not run: the requested expression {self.expression} is incomplete. "
                             "Read the display, then enter the missing digits before advancing.")
             digit = self.digits.get(number)
-            if (len(calls) == 1 and digit and self.pending.endswith(digit)
+            if (in_turn and digit and self.pending.endswith(digit)
                     and self.expression.startswith(self.pending)
                     and not self.expression.startswith(self.pending + digit)):
                 return ("Not run: that digit is already present. Re-read the display and continue "
@@ -273,9 +406,9 @@ class TaskOutcome:
     def refusal(self, code: str, labels: str, title: str = "") -> str | None:
         self.overwrite = False
         if len(code) > 16000 or not (self.restricted or self.save_requested or self.boxes
-                                     or self.digits or self.equals or self.operators):
+                                     or self.digits or self.equals or self.operators or self.captions):
             return None
-        if not re.search(r'\.(?:click|perform_action|press_key)\s*\(', code):
+        if not re.search(r'\.(?:click|perform_action|press_key|type_text)\s*\(', code):
             return None
         try:
             tree = ast.parse(code)
@@ -283,6 +416,19 @@ class TaskOutcome:
             return None
         calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)
                  and isinstance(node.func, ast.Attribute) and node.func.attr in ("click", "perform_action", "press_key")]
+        if self.captions:
+            for call in ast.walk(tree):
+                if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
+                        and call.func.attr == "type_text"):
+                    continue
+                node = call.func.value
+                if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                        and node.func.attr == "element" and node.args and isinstance(node.args[0], ast.Constant)):
+                    continue
+                number = node.args[0].value
+                if type(number) is int and number in self.captions:
+                    return (f"Not run: element {number} is a caption. Check the current tree and type "
+                            f"into the adjacent text field (element {self.captions[number]}).")
         if reason := self._wrong_digit(calls, title):
             return reason
         if calls and (self.restricted or self.save_requested):
@@ -329,7 +475,7 @@ class TaskOutcome:
             action = {"save": "保存", "submit": "提交", "send": "发送", "overwrite": "覆盖"}[self.blocked_action]
             return (f"已阻止未要求的{action}，请核对编辑内容。" if self.chinese else
                     f"An unrequested {self.blocked_action} was blocked. Check the edited text.")
-        if self.calc and not self.targets.get("calculation"):
+        if (self.calc or self.sum_display) and not self.targets.get("calculation"):
             return "未能核实计算器中的算式和结果。"
         if not all(self.targets.values()):
             return "未能核实所有字段和选项都已按要求设置。"

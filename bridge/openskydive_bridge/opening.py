@@ -122,6 +122,11 @@ class Opening:
             self._made[calls[-1][0]] = None
         return calls
 
+    def owns(self, code: str) -> bool:
+        """Whether this code is the opening's own read of the window, not yet run."""
+        look = self._look
+        return look is not None and not look.closed and not look.ran and code == look_code(look.app)
+
     def keeps(self, code: str, text: str, show: Callable[[], None]) -> bool:
         """Whether this result is the opening's own read of a window. ``show`` is called when the model gets its text."""
         look = self._look

@@ -70,18 +70,19 @@ export function preferencesIn(
   settings: (Pick<Settings, "micOn" | "defaultView" | "privateMode" | "privateApp"> & VoiceSettings & Partial<Pick<Settings, "mode">>) | null,
 ): Preferences {
   if (settings === null) return {};
-  const { micOn, mode = "act" } = settings;
-  return { micOn, mode, ...chosenIn(settings) };
+  const { mode = "act" } = settings;
+  return { mode, ...chosenIn(settings) };
 }
 
 /** The overlay's part of the settings, which can change while it is open. */
-export type Chosen = Pick<OverlayState, "defaultView" | "sharing"> & Partial<Pick<OverlayState, "voiceApprovals" | "voicePictures">>;
+export type Chosen = Pick<OverlayState, "defaultView" | "sharing"> & Partial<Pick<OverlayState, "micOn" | "voiceApprovals" | "voicePictures">>;
 
-export function chosenIn(settings: Pick<Settings, "defaultView" | "privateMode" | "privateApp"> & VoiceSettings): Chosen {
-  const { defaultView, privateMode, privateApp, voicePictures = {} } = settings;
+export function chosenIn(settings: Pick<Settings, "micOn" | "defaultView" | "privateMode" | "privateApp"> & VoiceSettings): Chosen {
+  const { micOn, defaultView, privateMode, privateApp, voicePictures = {} } = settings;
   const voiceApprovals = settings.voiceApprovals !== false; // on unless turned off (settings from before it: on)
-  if (!privateMode) return { defaultView, sharing: { kind: "all" }, voiceApprovals, voicePictures };
+  if (!privateMode) return { micOn, defaultView, sharing: { kind: "all" }, voiceApprovals, voicePictures };
   return {
+    micOn,
     defaultView,
     sharing: privateApp === null || privateApp === "" ? { kind: "unpicked" } : { kind: "app", app: privateApp },
     voiceApprovals,
@@ -157,6 +158,8 @@ export interface OverlayState {
   phase: Phase;
   mode: OverlayMode;
   micOn: boolean;
+  /** The Settings switch "Microphone on when the bar opens". Off, a click on the mic counts until the bar closes or a task starts. */
+  micAtOpen: boolean;
   /**
    * The Settings switch "Approve confirmations by voice": a spoken yes or no through Qwen cloud voice may answer the
    * open question, as its buttons do (`Controller`). On unless the person turned it off.
@@ -279,6 +282,8 @@ export type UiAction =
   | { type: "ui/open" }
   | { type: "ui/close" }
   | { type: "ui/submit"; task: string; text: string; at: number; fromAgent?: boolean }
+  /** A task that ran before this page was loaded; `mode` is absent for a follow-up, which has none of its own. */
+  | { type: "ui/pickUp"; task: string; text: string; at: number; fromAgent: boolean; mode?: OverlayMode }
   /** A new instruction for the task that runs, typed while it works. */
   | { type: "ui/steer"; text: string }
   | { type: "ui/stop" }
@@ -360,6 +365,7 @@ export function initialState(preferences: Preferences = {}): OverlayState {
     view: defaultView,
     defaultView,
     focused: false,
+    micAtOpen: preferences.micOn ?? true,
     micTaken: false,
     invited: false,
     typed: false,
@@ -380,6 +386,7 @@ const toIdle = (state: OverlayState): OverlayState => ({
     voiceSound: state.voiceSound,
     voicePictures: state.voicePictures,
   }),
+  micAtOpen: state.micAtOpen,
   micTaken: state.micTaken,
   liveVoice: { ...state.liveVoice, listening: false },
   voiceAlert: state.voiceAlert,
@@ -461,6 +468,13 @@ function submit(state: OverlayState, action: Extract<UiAction, { type: "ui/submi
     startedAt: action.at,
     shared: sharing.kind === "app" ? sharing.app : null,
   };
+}
+
+/** The page was loaded again in the middle of a task: it shows the task without the earlier turns, and takes no keyboard. */
+function pickUp(state: OverlayState, { task, text, at, fromAgent, mode = state.mode }: Extract<UiAction, { type: "ui/pickUp" }>): OverlayState {
+  if (state.task !== null) return state;
+  const shared = state.sharing.kind === "app" ? state.sharing.app : null;
+  return { ...toIdle(state), phase: "thinking", mode, task, request: text, startedAt: at, fromAgent, shared };
 }
 
 /** A guide the agent has finished explaining, its pointers still on screen while the person goes through them. */
@@ -606,6 +620,18 @@ const settingsUnread = (state: OverlayState, detail: string): OverlayState => {
 const openingVoice = (state: OverlayState, opening: VoiceProvider | null): OverlayState =>
   ({ ...state, liveVoice: opening ? { ...LIVE_VOICE_OFF, opening } : LIVE_VOICE_OFF, voiceNext: null });
 
+/** The Settings switch for the microphone. Turned on, it never begins to listen by itself: the person opens or clicks. */
+const setMic = (state: OverlayState, micOn: boolean): OverlayState =>
+  ({ ...state, micOn, micAtOpen: micOn, micTaken: false, invited: state.invited && state.micOn });
+
+/** `micOn` counts only when it changed: any other saved setting leaves the mic as the person set it in the panel. */
+function setPreferences(state: OverlayState, { micOn = state.micAtOpen, ...chosen }: Chosen): OverlayState {
+  // Cloud voice stays as the bridge says it is: the controller asks it off for Private mode, and the line and badge
+  // go off when the bridge says it is off, never before.
+  const liveVoice = chosen.sharing.kind === "all" ? state.liveVoice : { ...state.liveVoice, listening: false, note: "" };
+  return { ...(micOn === state.micAtOpen ? state : setMic(state, micOn)), ...chosen, liveVoice };
+}
+
 function reduceKeptChoice(state: OverlayState, action: KeptChoice): OverlayState {
   switch (action.type) {
     case "ui/toggleVoiceSound":
@@ -619,6 +645,21 @@ function reduceKeptChoice(state: OverlayState, action: KeptChoice): OverlayState
   }
 }
 
+type Work = Extract<UiAction, { type: "ui/submit" | "ui/pickUp" | "ui/steer" }>;
+const isWork = (action: Work | KeptChoice): action is Work => ["ui/submit", "ui/pickUp", "ui/steer"].includes(action.type);
+
+/** What gives the bar a task, or the task new words. */
+function reduceWork(state: OverlayState, action: Work): OverlayState {
+  switch (action.type) {
+    case "ui/submit":
+      return submit(state, action);
+    case "ui/pickUp":
+      return pickUp(state, action);
+    case "ui/steer":
+      return steer(state, action.text);
+  }
+}
+
 function reduceUi(state: OverlayState, action: UiAction): OverlayState {
   switch (action.type) {
     case "ui/open":
@@ -626,19 +667,12 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
     case "ui/close":
       return close(state);
     case "ui/setPreferences":
-      // Cloud voice stays as the bridge says it is: the controller asks it off for Private mode, and the line and badge
-      // go off when the bridge says it is off, never before.
-      return { ...state, ...action.chosen, liveVoice: action.chosen.sharing.kind === "all" ? state.liveVoice :
-        { ...state.liveVoice, listening: false, note: "" } };
+      return setPreferences(state, action.chosen);
     case "ui/draft":
       // The prompt, or a finished task's box, where words run as its follow-up.
       return takesRequest(state.phase) ? { ...state, draft: boxed(action.text), typed: false } : state;
     case "ui/typed":
       return { ...state, draft: action.text, typed: action.text.trim() !== "" };
-    case "ui/submit":
-      return submit(state, action);
-    case "ui/steer":
-      return steer(state, action.text);
     case "ui/stop":
       return stopped(state);
     case "ui/dismiss":
@@ -675,7 +709,7 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
         ? { ...state, elapsedMs: Math.max(0, action.at - state.startedAt) }
         : state;
     default:
-      return reduceKeptChoice(state, action);
+      return isWork(action) ? reduceWork(state, action) : reduceKeptChoice(state, action);
   }
 }
 
@@ -823,8 +857,11 @@ function closeDrawer(state: OverlayState): OverlayState {
   return state.drawer === null || (panel && state.phase !== "confirm") ? state : { ...state, drawer: null };
 }
 
+const letGoOfMic = (state: OverlayState): OverlayState =>
+  state.micAtOpen || state.invited || !(state.micOn || state.micTaken) ? state : { ...state, micOn: false, micTaken: false };
+
 /** What must hold after every change of phase or view. */
-const settle = (state: OverlayState): OverlayState => closeDrawer(letGoOfPicture(state));
+const settle = (state: OverlayState): OverlayState => closeDrawer(letGoOfPicture(letGoOfMic(state)));
 
 function reduceListening(state: OverlayState): OverlayState {
   if (!state.liveVoice.on || state.sharing.kind !== "all" || state.phase === "idle") return state;

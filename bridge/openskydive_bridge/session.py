@@ -4,6 +4,7 @@ import asyncio
 import base64
 import binascii
 import inspect
+import json
 import logging
 import sys
 from typing import Callable
@@ -785,7 +786,15 @@ class Session:
         if self._mode == "act" and asked_for:
             authorize.outcome = self._outcome(asked_for)
             if authorize.outcome:
-                request = authorize.outcome.calculation_hint() + request
+                outcome = authorize.outcome
+                request = outcome.calculation_hint() + request
+                if outcome.shared_app and (outcome.sum_display or len(outcome.edits) > 1):
+                    request = ("For run_plan use the shared app name as the app argument: "
+                               f'{json.dumps(outcome.shared_app)}, never an instance ID from the tree.\n' + request)
+                if outcome.shared_app and len(outcome.edits) > 1:
+                    request = ("For requested edits, read the tree and use each text field's own ID, not "
+                               "the caption beside it. If available, use one run_plan with a type step "
+                               "per field. Check each value before any requested save.\n" + request)
         authorize.save = save
         if save is not None:
             request = save.guidance + "\n\n" + request

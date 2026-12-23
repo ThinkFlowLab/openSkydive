@@ -36,7 +36,8 @@ class RunPlanTool(Tool):
 
     async def invoke(self, inputs, **kwargs):
         try:
-            outcome = await PlanRun(self._desktop(), watch=self._watch(), frames=self._frames())(inputs)
+            outcome = await PlanRun(self._desktop(), watch=self._watch(), frames=self._frames(),
+                                    state=self._state)(inputs)
         except BaseException:
             # Cut off from outside (a stop, the framework's hard limit): the reply's later calls were
             # written before it, so they do not run.
@@ -100,6 +101,8 @@ class PlanRail(AgentRail):
 
     async def before_invoke(self, ctx):
         self._state.halted = self._state.finished = None
+        self._state.invalid = False
+        self._state.failed_click = None
 
     async def after_model_call(self, ctx):
         self._state.halted = None  # a new reply, written after the model saw every result

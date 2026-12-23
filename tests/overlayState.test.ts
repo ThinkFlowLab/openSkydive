@@ -624,6 +624,28 @@ describe("preferences from settings", () => {
   });
 });
 
+describe("a task that ran before the page was loaded", () => {
+  const pickUp = { type: "ui/pickUp", task: "t1", text: "Export", at: 1_000, fromAgent: true, mode: "background" } as const;
+
+  it("runs on the bar as it did, without taking the keyboard", () => {
+    const shown = reduce(initialState({ defaultView: "panel", sharing: { kind: "app", app: "Mail" } }), pickUp);
+    expect(shown).toMatchObject({ phase: "thinking", task: "t1", request: "Export", mode: "background", startedAt: 1_000 });
+    expect(shown).toMatchObject({ fromAgent: true, shared: "Mail", focused: false, view: "panel", followUp: false });
+    expect(reduce(shown, { type: "step", task: "t1", n: 1, title: "Clicking Export", dry: false }).phase).toBe("working");
+  });
+
+  it("is shown while Private mode has no app picked, and keeps the mode when it names none", () => {
+    const { mode: _none, ...followUp } = pickUp;
+    const shown = reduce(initialState({ mode: "dry", sharing: { kind: "unpicked" } }), followUp);
+    expect(shown).toMatchObject({ phase: "thinking", mode: "dry", shared: null });
+  });
+
+  it("does not replace a task the page knows", () => {
+    const running = reduce(reduce(initialState(), { type: "ui/open" }), { type: "ui/submit", task: "t2", text: "x", at: 0 });
+    expect(reduce(running, pickUp)).toBe(running);
+  });
+});
+
 describe("private mode", () => {
   const mail: Sharing = { kind: "app", app: "Mail" };
   const submit = (state: OverlayState): OverlayState =>
@@ -685,12 +707,12 @@ describe("private mode", () => {
 
   it("reads the setting: off shares every app, on with no pick shares none yet", () => {
     const sharing = (privateMode: boolean, privateApp: string | null) =>
-      chosenIn({ defaultView: "panel", privateMode, privateApp }).sharing;
+      chosenIn({ micOn: true, defaultView: "panel", privateMode, privateApp }).sharing;
     expect(sharing(false, "Mail")).toEqual({ kind: "all" });
     expect(sharing(true, null)).toEqual({ kind: "unpicked" });
     expect(sharing(true, "")).toEqual({ kind: "unpicked" });
     expect(sharing(true, "Mail")).toEqual(mail);
-    expect(chosenIn({ defaultView: "panel", privateMode: true, privateApp: "Mail" }).defaultView).toBe("panel");
+    expect(chosenIn({ micOn: true, defaultView: "panel", privateMode: true, privateApp: "Mail" }).defaultView).toBe("panel");
   });
 });
 

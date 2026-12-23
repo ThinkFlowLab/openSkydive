@@ -3,6 +3,7 @@ import { parseEvent, type AgentCommand, type AgentEvent, type VoiceProvider } fr
 import { takesDictation, type OverlayState, type Preferences, type Sharing } from "../src/core/overlayState";
 import type { Intent } from "../src/core/intent";
 import { routeRemote } from "../src/core/remoteRouter";
+import { routeShortcut } from "../src/core/shortcutRouter";
 import type { AgentTransport, EventListener } from "../src/transport/transport";
 import { Controller, NOTICE_MS, VOICE_ALERT_MS, VOICE_CONNECT_MS } from "../src/ui/controller";
 
@@ -456,7 +457,7 @@ describe("Controller", () => {
     start("Export this report");
     transport.deliver({ type: "failed", task: "t1", reason: "no", detail: "" });
     controller.handle({ type: "retry" });
-    expect(transport.sent.at(-1)).toEqual({ type: "start", task: "t2", text: "Export this report", mode: "act", ui: ["confirm_picture"] });
+    expect(transport.sent.at(-1)).toEqual({ type: "start", task: "t2", text: "Export this report", mode: "act", ui: ["confirm_picture"], retry_of: "t1" });
   });
 
   it("retries with the change the agent read, not the request it changed, and recalls it in a follow-up", () => {
@@ -524,6 +525,30 @@ describe("Controller", () => {
     const count = shown.length;
     vi.advanceTimersByTime(5_000);
     expect(shown).toHaveLength(count);
+  });
+});
+
+describe("a page loaded in the middle of a task", () => {
+  const step = { dir: "event", type: "step", task: "t1", n: 1, title: "Clicking Export", dry: false };
+  const confirm = { dir: "event", type: "confirm", task: "t1", id: "c1", question: "Send it?", allow: "Send" };
+  const live = { command: { task: "t1", text: "Export", mode: "act" as const }, fromAgent: false, elapsedMs: 400, events: [step, confirm, { type: "unknown" }] };
+
+  it("shows the task, its steps and the open question, and Stop and the answer reach that task", () => {
+    controller.pickUp(live);
+    expect(last()).toMatchObject({ phase: "confirm", request: "Export", mode: "act", startedAt: 600, confirm: { id: "c1", question: "Send it?" } });
+    expect(last().steps.map((shownStep) => shownStep.title)).toEqual(["Clicking Export"]);
+    controller.handle({ type: "answer", allow: false });
+    controller.handle({ type: "stop" });
+    expect(transport.sent).toEqual([{ type: "answer", task: "t1", id: "c1", allow: false }, { type: "stop", task: "t1" }]);
+  });
+
+  it("shows a Background task and a follow-up in their mode", () => {
+    controller.pickUp({ ...live, command: { task: "t1", text: "Export", mode: "act", background: true }, events: [] });
+    expect(last().mode).toBe("background");
+    transport.deliver({ type: "stopped", task: "t1" });
+    controller.handle({ type: "dismiss" });
+    controller.pickUp({ ...live, command: { task: "t2", text: "Now mail it" }, events: [] });
+    expect(last()).toMatchObject({ task: "t2", mode: "background" });
   });
 });
 
@@ -677,6 +702,53 @@ describe("settings that could not be read", () => {
     expect(last().phase).toBe("idle");
     expect(said).toHaveBeenCalledOnce();
     said.mockRestore();
+  });
+});
+
+describe("a task tried again", () => {
+  const done = { type: "done", task: "t1", summary: "ok", steps: 1 } as const;
+  const starts = (): object[] => transport.sent.filter((command) => command.type === "start");
+
+  it("names the task it tries again, by the button and by the shortcut, also when that was a try itself", () => {
+    start();
+    transport.deliver(done);
+    controller.handle({ type: "retry" });
+    transport.deliver({ ...done, task: "t2" });
+    const byKey = routeShortcut("rerun", last());
+    if (byKey !== null) controller.handle(byKey);
+    expect(starts()).toEqual([
+      expect.not.objectContaining({ retry_of: expect.anything() }),
+      expect.objectContaining({ task: "t2", retry_of: "t1" }),
+      expect.objectContaining({ task: "t3", retry_of: "t2" }),
+    ]);
+  });
+
+  it("names the dry run it does for real", () => {
+    controller.handle({ type: "open" });
+    controller.handle({ type: "setMode", mode: "dry" });
+    controller.handle({ type: "submit", text: "Export" });
+    transport.deliver({ type: "step", task: "t1", n: 1, title: "Export", dry: true });
+    transport.deliver(done);
+    controller.handle({ type: "runForReal" });
+    expect(starts().at(-1)).toMatchObject({ task: "t2", mode: "act", retry_of: "t1" });
+  });
+
+  it("names no task for a request that Private mode held back, so that the core is not sure of it", () => {
+    controller.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "unpicked" } } });
+    start();
+    controller.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "all" } } });
+    controller.handle({ type: "retry" });
+    expect(starts()).toEqual([expect.objectContaining({ text: "Export this report", retry_of: "" })]);
+  });
+
+  it("is not a new request typed after it", () => {
+    start();
+    transport.deliver(done);
+    controller.handle({ type: "retry" });
+    transport.deliver({ ...done, task: "t2" });
+    controller.handle({ type: "dismiss" });
+    start("Something else");
+    expect(starts().at(-1)).not.toHaveProperty("retry_of");
   });
 });
 
@@ -1229,7 +1301,7 @@ describe("the drawers and a dry run's next step", () => {
     plan();
     transport.deliver({ type: "done", task: "t1", summary: "Planned", steps: 1 });
     controller.handle({ type: "runForReal" });
-    expect(transport.sent.at(-1)).toEqual({ type: "start", task: "t2", text: "Export this report", mode: "act", ui: ["confirm_picture"] });
+    expect(transport.sent.at(-1)).toEqual({ type: "start", task: "t2", text: "Export this report", mode: "act", ui: ["confirm_picture"], retry_of: "t1" });
     expect(last().mode).toBe("act");
   });
 
