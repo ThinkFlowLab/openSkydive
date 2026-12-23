@@ -272,3 +272,20 @@ async def test_the_echo_of_a_reading_that_was_stopped_is_no_yes_to_the_next_card
     await app.backend.says(ear("answer", "可以的没问题", answer="allow"), LiveEvent("turn_done"))
     assert len(app.of("voice_answer")) == allowed
     await app.session.close()
+
+
+@pytest.mark.parametrize("at_s, allowed", [(4, 0), (15, 0), (20.4, 0), (21, 1)])
+async def test_the_app_s_own_words_late_in_a_waiting_reply_allow_no_card(at_s, allowed):
+    clock = Clock()
+    app = await reading(clock)  # the card stays open while the user asks about it
+    await app.backend.says(LiveEvent("turn_done"))
+    await app.speak("what is in this message?")
+    await app.backend.says(LiveEvent("said", text="这是给安娜的回复，内容可以的没问题"))
+    began = clock.now
+    await more(app, clock, SPEECH * 20_000, packet_ms=100)
+    await app.backend.says(LiveEvent("turn_done"))
+    clock.now = began + at_s
+    await app.speak("可以的没问题")
+    await app.backend.says(ear("answer", "可以的没问题", answer="allow"), LiveEvent("turn_done"))
+    assert len(app.of("voice_answer")) == allowed
+    await app.session.close()
