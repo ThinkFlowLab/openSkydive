@@ -117,6 +117,19 @@ async def test_a_line_that_stalls_once_the_server_has_the_sentence_holds_the_tas
         await until(lambda: agent.steered)
 
 
+async def test_speech_reported_a_moment_after_a_late_sentence_arrived_is_waited_for():
+    async with talking_over_a_task() as (app, agent, line, server):
+        line.up.clear()
+        await app.speak(pcm=speech(CHANGE))
+        await asyncio.sleep(2 * UNHEARD_WAIT_S)
+        server.last.reading.clear()  # its pongs come at once; it takes a moment over the sentence
+        line.up.set()
+        await asyncio.sleep(UNHEARD_WAIT_S / 2)
+        server.last.reading.set()
+        await until(lambda: agent.steered)
+        assert not app.of("voice_alert")
+
+
 async def test_a_line_that_never_comes_back_ends_in_a_pause_that_is_said():
     async with talking_over_a_task() as (app, _, line, _):
         app.live._reply_timeout_s = 3 * UNHEARD_WAIT_S

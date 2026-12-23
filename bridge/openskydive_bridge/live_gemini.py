@@ -489,7 +489,7 @@ class GeminiLive(TaskRules):
         """A sentence in which the server found no speech (no ``ACTIVITY_START`` in the ``UNHEARD_WAIT_S`` after it had all
         of it) gets nothing back: no end, transcript or reply. It ends here with no reply, in its place in the line, and
         the next sentence's reply is not taken for it (v8.1 test, 2026-12-21). A silent line says nothing of the sentence:
-        each pong shows that the server has what was sent before it, and that what it had sent by then is here."""
+        a pong shows that Google's end of it got what was sent before, and that what it had sent by then is here."""
         ws = self._ws
         try:
             await (await ws.ping())
