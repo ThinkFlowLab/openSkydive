@@ -1056,10 +1056,9 @@ class LiveVoice:
             return
         if finished and self.on:
             self._behind_start = True
-            if self._turn is None or (self._turn.spoken and self._handled(self._turn)):
+            self._open_across = self._undecided_now()
+            if self._open_across is None:
                 self._start_next()
-            else:
-                self._open_across = self._turn
             return
         for text in self._queued:
             self._emit(Event("voice_intent", {"intent": START_TASK, "text": text, "heard": text, "done": False,
@@ -1067,6 +1066,11 @@ class LiveVoice:
         self._queued.clear()
         self._next_held = False
         self._say_queue()
+
+    def _undecided_now(self) -> "_Turn | None":
+        """The sentence being said, or waiting for the voice model's word on it."""
+        turn = self._turn
+        return None if turn is None or turn.early or turn.handled or turn.intents else turn
 
     def _start_next(self) -> None:
         """The head of the queue starts, held if a sentence said before now asks for that."""
@@ -1218,10 +1222,8 @@ class LiveVoice:
 
     def _begins_under_speech(self, request: str) -> bool:
         """Whether a request asked for by voice begins while a sentence said after it is still open."""
-        turn, asked_in = self._turn, self._started_by[0] if self._started_by is not None else 0
-        if turn is None or turn.n <= asked_in or turn.early or request.strip() != self._started_words.strip():
-            return False
-        if turn.spoken and self._handled(turn):
+        turn, asked_in = self._undecided_now(), self._started_by[0] if self._started_by is not None else 0
+        if turn is None or turn.n <= asked_in or request.strip() != self._started_words.strip():
             return False
         self._open_across, turn.held = turn, True
         return True
