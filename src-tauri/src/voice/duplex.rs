@@ -48,6 +48,7 @@ struct Queue {
 }
 
 impl Queue {
+    #[cfg(any(test, target_os = "macos", windows))]
     fn is_empty(&self) -> bool {
         self.packets.is_empty()
     }
@@ -68,6 +69,12 @@ impl Playback {
     fn clear(&self) {
         *self.queue.lock().unwrap() = Queue::default();
         self.ready.notify_one();
+    }
+
+    fn take(&self, packet: Packet) {
+        if self.push(packet) {
+            eprintln!("openSkydive: too much of a voice reply waits for the speaker: the rest of it is not played");
+        }
     }
 
     /// Whether this is the first packet left out. Once full, nothing is taken until what waits has been played: a
@@ -192,9 +199,7 @@ impl Duplex {
                     if let Some(data) = value["pcm"].as_str().filter(|s| s.len() <= 12800) {
                         if let Ok(bytes) = STANDARD.decode(data) {
                             if !bytes.is_empty() && bytes.len() % 2 == 0 {
-                                if stream.speaker.push((seq, bytes)) {
-                                    eprintln!("openSkydive: too much of a voice reply waits for the speaker: the rest of it is not played");
-                                }
+                                stream.speaker.take((seq, bytes));
                             }
                         }
                     }

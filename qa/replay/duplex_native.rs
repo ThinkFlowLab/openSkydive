@@ -54,7 +54,9 @@ fn synthetic(
         t_ns: 0,
     };
     let mut second = None;
-    let later = std::env::var(LONG_REPLY_S).map_or(0, |s| (s.parse::<usize>().unwrap() - 1) * 50);
+    let later = std::env::var(LONG_REPLY_S)
+        .map(|s| (s.parse::<usize>().unwrap() - 1) * 50)
+        .unwrap_or_default();
     let start = Instant::now();
     let mut end = start;
     let mut epoch = 0;
@@ -115,6 +117,15 @@ fn synthetic(
         );
     }
     Err("No response before timeout".into())
+}
+
+/// Ten packets a second, and only the last second may be cut.
+fn check_long_reply() {
+    let Ok(seconds) = std::env::var(LONG_REPLY_S) else { return };
+    let played = PLAYED.lock().unwrap();
+    println!("long_reply_s={seconds} packets_played={}", played.len());
+    assert!(played.iter().copied().eq((1000..).take(played.len())), "packets missing or out of order: {played:?}");
+    assert!(played.len() >= seconds.parse::<usize>().unwrap() * 10 - 10);
 }
 
 #[test]
@@ -217,12 +228,7 @@ fn duplex_native_replay() {
     }
     std::thread::sleep(Duration::from_millis(100));
     let cut = CUT_MS.load(Ordering::Acquire);
-    if let Ok(seconds) = std::env::var(LONG_REPLY_S) {
-        let played = PLAYED.lock().unwrap();
-        println!("long_reply_s={seconds} packets_played={}", played.len());
-        assert!(played.iter().copied().eq((1000..).take(played.len())), "packets missing or out of order: {played:?}");
-        assert!(played.len() >= (seconds.parse::<usize>().unwrap() - 1) * 10);
-    }
+    check_long_reply();
     println!("held={held} cut_remaining_ms={cut} follow_up={correction} taken={taken} changed={changed}");
     assert!(
         spoken && submitted && cut > 0 && held >= 1 && correction && taken && changed && ENDED.load(Ordering::Acquire)

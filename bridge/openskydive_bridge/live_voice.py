@@ -1828,8 +1828,7 @@ class LiveVoice:
                 if backend is not watched:
                     watched, opened, pinged = backend, loop.time(), loop.time()
                 idle = self._turn is None and not self._pending
-                playing = self._clock() < self._overlap.until  # closing the connection would cut the reply being heard
-                renew = None if playing else getattr(backend, "renew_after_s", None)
+                renew = self._renew_after_s(backend)
                 if renew is not None and loop.time() - opened >= renew and idle:
                     self._mark("live_renew", after_s=round(loop.time() - opened))
                     await self._close()
@@ -1860,6 +1859,10 @@ class LiveVoice:
             await asyncio.sleep(KEEP_TICK_S)
         if not self.on and epoch == self._on_epoch and self._backend is not None:
             await self._close()  # voice went off without turn_off (the local recognizer failed to load)
+
+    def _renew_after_s(self, backend: LiveBackend) -> float | None:
+        """None while a reply is still heard: closing the connection would cut it."""
+        return None if self._clock() < self._overlap.until else getattr(backend, "renew_after_s", None)
 
     async def _close_when_idle(self) -> None:
         if self.provider in self.keep_open:

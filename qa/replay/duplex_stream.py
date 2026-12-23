@@ -75,7 +75,8 @@ async def resume_after_pause(args, session, agent, send, stats):
 async def replay(args):
     agent = Rows([])
     agent.read = []
-    stats = dict(samples=0, interrupted=False, taken=False, changed=False, cuts=0, packets=[])
+    stats = dict(samples=0, interrupted=False, taken=False, changed=False, cuts=0)
+    stats["packets"] = []
     playing_until = 0.0
     spoken_over = asyncio.Event()
     tasks = set()
@@ -89,8 +90,8 @@ async def replay(args):
         if event.type == "voice_audio":
             pcm = base64.b64decode(event.fields["pcm"])
             samples = len(pcm) // 2
-            if not stats["packets"]:  # a long reply is spoken over in its last second
-                asyncio.get_running_loop().call_later(max(args.long_reply_s - 1, 0), spoken_over.set)
+            # A long reply is spoken over in its last second, counted from its first packet.
+            asyncio.get_running_loop().call_later(max(args.long_reply_s - 1, 0), spoken_over.set)
             stats["packets"].append(int.from_bytes(pcm[:2], "little"))
             playing_until = max(playing_until, now) + samples / 24000
             stats["samples"] += samples
