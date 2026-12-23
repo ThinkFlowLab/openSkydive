@@ -2384,11 +2384,17 @@ class LiveVoice:
             self._alert(which_one(self._vague[2]))
 
     def _drop_questions_before(self, turn: _Turn) -> None:
-        """Only the sentence right after "which one?" answers it, and only the first with words a number read back."""
+        """Only the sentence right after "which one?" answers it, a hum aside, and only the first with words a number read
+        back."""
         if self._vague is not None and turn.n > self._vague[0]:
-            self._vague = None
+            self._vague = (turn.n, *self._vague[1:]) if self._is_hum(turn) else None
         if self._unchecked is not None and turn.n > self._unchecked[0] and turn.heard and not self._echo(turn):
             self._unchecked = None
+
+    @staticmethod
+    def _is_hum(turn: _Turn) -> bool:
+        """It asked for nothing: short speech over a reply, or what the ear calls an ack."""
+        return turn.handled and not turn.intents and (turn.intent or {}).get("kind") in (None, "ack")
 
     def _answers_check(self, turn: _Turn) -> bool:
         """Whether this sentence is the first with words after a number was read back, in the same task."""

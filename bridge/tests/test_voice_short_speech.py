@@ -19,15 +19,18 @@ async def short_speech(app, spotter, words, blocks=4):
         await app.live.listen(block)
 
 
-async def asking_which():
-    """A task runs, "click that button" was said, and the voice is asking which one."""
+async def asking_which(running=True):
+    """"Click that button" was said, over a running task or not, and the voice is asking which one."""
     spotter = FakeSpotter("点那个按钮")
     app = App(Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW), backend=Responds, spotter=spotter,
               detector=SpeechDetector())
     await app.voice_on()
-    await app.start()
+    for block in [QUIET] * 100:  # the microphone has heard the room before anybody speaks
+        await app.live.listen(block)
+    if running:
+        await app.start()
     await app.speak("点那个按钮")
-    await app.backend.says(ear("change", "点那个按钮", needs_which=True), LiveEvent("turn_done"), LiveEvent("audio", data=OLD))
+    await app.backend.says(ear("change" if running else "request", "点那个按钮", needs_which=True), LiveEvent("turn_done"), LiveEvent("audio", data=OLD))
     return app, spotter
 
 
@@ -80,5 +83,64 @@ async def test_only_an_open_question_of_this_task_holds_it_under_a_hum(changed, 
         live._keep_held_for(asked)
         live._keep_held_for(None)
         assert app.session._arbiter.holder == ("voice" if paused else "voice_soft")
+    finally:
+        await app.session.close()
+
+
+async def after_the_question(app, spotter, words, kind):
+    """The question is over; the user says ``words``, which the voice takes for ``kind``."""
+    app.live._overlap.until = 0.0
+    spotter.final = spotter.partial = words
+    await app.speak(words)
+    await app.backend.says(ear(kind, words), LiveEvent("turn_done"))
+
+
+@pytest.mark.parametrize("hums", [["嗯"], ["嗯", "mm-hmm"]])
+@pytest.mark.parametrize("running", [True, False])
+async def test_the_answer_after_a_hum_goes_with_what_it_answers(running, hums):
+    app, spotter = await asking_which(running)
+    try:
+        for hum in hums:
+            await short_speech(app, spotter, hum)
+        await app.backend.says(LiveEvent("turn_done"))
+        await after_the_question(app, spotter, "红色那个", "change" if running else "request")
+        (sent,) = app.of("voice_steer" if running else "voice_request")
+        assert sent.fields["text"] == "点那个按钮，红色那个"
+    finally:
+        await app.session.close()
+
+
+async def test_a_hum_after_the_question_that_the_voice_calls_one_keeps_it_open_too():
+    app, spotter = await asking_which()
+    try:
+        await app.backend.says(LiveEvent("turn_done"))
+        await after_the_question(app, spotter, "嗯", "ack")
+        await after_the_question(app, spotter, "红色那个", "change")
+        assert [e.fields["text"] for e in app.of("voice_steer")] == ["点那个按钮，红色那个"]
+    finally:
+        await app.session.close()
+
+
+@pytest.mark.parametrize("word", ["停", "wait"])
+async def test_a_holding_word_over_the_question_acts_at_once_and_closes_it(word):
+    app, spotter = await asking_which()
+    try:
+        cuts = len(app.of("voice_cut"))
+        await short_speech(app, spotter, word)
+        assert app.session._arbiter.paused and len(app.of("voice_cut")) == cuts + 1
+        await app.backend.says(LiveEvent("turn_done"))
+        await after_the_question(app, spotter, "把它保存一下", "change")
+        assert [e.fields["text"] for e in app.of("voice_steer")] == ["把它保存一下"]
+    finally:
+        await app.session.close()
+
+
+async def test_another_sentence_after_the_question_still_closes_it():
+    app, spotter = await asking_which()
+    try:
+        await app.backend.says(LiveEvent("turn_done"))
+        await after_the_question(app, spotter, "今天天气不错", "chat")
+        await after_the_question(app, spotter, "把它保存一下", "change")
+        assert [e.fields["text"] for e in app.of("voice_steer")] == ["把它保存一下"]
     finally:
         await app.session.close()
