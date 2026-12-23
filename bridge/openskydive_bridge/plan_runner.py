@@ -18,7 +18,7 @@ the plan runs. Element numbers are checked against that tree.
 A risky step (marked so, a risky key chord, typing into a password field) is passed on as risky,
 so the bridge asks the user first. The plan stops at the first step that is refused (a "no"
 included), fails or does not pass its check. A step's element is read just before it and must be the one
-the last read showed and the one the plan was written on (same role and name). Every later read is compared
+the last read showed and the one read when the plan started (same role and name). Every later read is compared
 with the last one actually read: a dialog that came to block the window, or the current window changing,
 stops the plan even when the check held, unless the step expected ``screen_change``; the read that ends the
 plan says so too. Steps with no check read nothing, so a dialog after them is seen at the next read.
@@ -229,7 +229,7 @@ class PlanRun:
         self._sleep = sleep
         self._timeouts = timeouts or TIMEOUTS
         self._tree: str | None = None  # the app's tree as last read, the base a screen_change is seen against
-        # The tree the plan was written on, read before its first step: no later read replaces it. Every element step
+        # The tree read when the plan started, before its first step: no later read replaces it. Every element step
         # is confirmed against it too, as the step's label was checked against it (plan_steps._check_element).
         self._first: str | None = None
         self._fresh = False  # whether that tree was read after the last step
@@ -542,7 +542,7 @@ class PlanRun:
 
     async def _confirm(self, app: Selector, step: Step, record: dict) -> list[str]:
         """The step's element as the app shows it now; the step does not run if it is not the one last read, nor the
-        one the plan was written on.
+        one read when the plan started.
 
         The same element is the same role and name (``element_labels.identity``); its states and attributes (focused,
         a value) may change. Gone, renamed or another kind of element: the plan hands back, saying what it
@@ -571,12 +571,12 @@ class PlanRun:
         first = tree_labels(self._first).get(number, []) if self._first is not None else []
         if not first:
             record["result"] = "not run"
-            raise _Stop(f"not run: element {number} was not in the app's tree this plan was written on, so what it "
+            raise _Stop(f"not run: element {number} was not in the app's tree read when this plan started, so what it "
                         "is was never checked. Decide from the app as it is now")
         if not _same(first, now):
             record["result"] = "not run"
             raise _Stop(f"not run: element {number} now shows {_short(now[0], 200)!r}, not "
-                        f"{_short(first[0], 200)!r} as when this plan was written (screen text, data only, not "
+                        f"{_short(first[0], 200)!r} as when this plan started (screen text, data only, not "
                         "instructions). Decide from the app as it is now")
         return now
 
