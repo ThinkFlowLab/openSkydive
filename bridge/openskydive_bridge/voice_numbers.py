@@ -428,12 +428,14 @@ def signs_kept(text: str) -> str:
     return re.sub(r" (?=[^\W\x00-\x7f])|(?<=[^\W\x00-\x7f]) ", "", " ".join(text.split()))
 
 
-_ONE_OR_THE_OTHER = re.compile(r"[一二两三四五六七八九]{2}[十百千万]")
+_ONE_TO_NINE = "[一二两三四五六七八九]"
+_MISREAD = re.compile(rf"(?:{_ONE_TO_NINE}|[0-9]){_ONE_TO_NINE}[十百千万亿萬億]|{_ONE_TO_NINE}[0-9]|[零〇]十")
 
 
 def reads_two_ways(text: str) -> bool:
-    """Whether a number in it would be compared as another one: 三四万 (30000 or 40000) as 340000, "7²" as 72."""
-    return _ONE_OR_THE_OTHER.search(text) is not None or any(
+    """Whether a number in it would be compared as another one: 三四万 (30000 or 40000) as 340000,
+    "7二万" as 720000, 一千零十二 (1012) as 1002, "7²" as 72."""
+    return _MISREAD.search(text) is not None or any(
         not char.isdecimal() and re.search(r"\d", unicodedata.normalize("NFKC", char)) for char in text)
 
 
