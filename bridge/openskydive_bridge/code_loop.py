@@ -43,6 +43,7 @@ import re
 from typing import Any, Awaitable, Callable
 
 from .gate import INPUT_METHODS, is_input
+from .kept_names import KeptNames
 
 _LOG = logging.getLogger(__name__)
 
@@ -418,6 +419,11 @@ def may_send_input(code: str) -> bool:
     return False
 
 
+def kept_may_send(code: str, kept: KeptNames) -> bool:
+    """``may_send_input``, or a name that an earlier call left in the worker may send it."""
+    return may_send_input(code) or kept.used_by(code)
+
+
 CLEARED_SAID = ("Note: the computer_use worker was reset before this call (after a pause, a stop or the end of a "
                 "task): Python variables, functions and imports from earlier calls are gone; define again what the "
                 "code uses.")
@@ -512,6 +518,10 @@ async def _reset_and_drain(call: asyncio.Future, reset: Callable[[], Awaitable[A
         await asyncio.gather(call, return_exceptions=True)
 
 
+def _names_in(worker: "Worker | None") -> KeptNames:
+    return worker.kept if worker is not None else KeptNames()
+
+
 async def limited(start: Callable[[], Awaitable[Any]], code: str, held: Callable[[], Awaitable[Any]] | None,
                   *, offers_watch: bool = False, reset: Callable[[], Awaitable[Any]] | None = None,
                   plan_step: bool = False, worker: "Worker | None" = None,
@@ -523,7 +533,8 @@ async def limited(start: Callable[[], Awaitable[Any]], code: str, held: Callable
     for when a dispatched call is cancelled here, including on stop. With a worker, check the authorization
     after it is ready, and use its reset. ``plan_step``: the call is a run_plan step, and its notes say so.
     """
-    limit = INPUT_CALL_LIMIT if may_send_input(code) else READ_CALL_LIMIT
+    kept = _names_in(worker)
+    limit = INPUT_CALL_LIMIT if kept_may_send(code, kept) else READ_CALL_LIMIT
     started = False
 
     async def dispatch():
@@ -533,6 +544,7 @@ async def limited(start: Callable[[], Awaitable[Any]], code: str, held: Callable
         if before_dispatch is not None and (note := before_dispatch()):
             return Cut(note, started=False)
         started = True
+        kept.note(code)  # noted when it was allowed too, but a reset under way then has cleared that since
         return await start()
 
     if worker is not None:
@@ -589,6 +601,7 @@ class Worker:
 
     def __init__(self, reset: Callable[[], Awaitable[Any]] | None = None):
         self._reset = reset
+        self.kept = KeptNames()
         self.calls = 0
         self.fresh = False  # nothing has run in the worker since it was last reset; unknown at first
         self._clearing: asyncio.Future | None = None
@@ -603,7 +616,8 @@ class Worker:
 
     async def reset(self) -> Any:
         """The driver's reset, as ``limited`` asks for it: a worker it reset is fresh, and the imports earlier calls
-        made are gone from it (code_check.KNOWN); one it did not confirm is said (``cleared_note``, ``told``).
+        made are gone from it (code_check.KNOWN), and so are the names they left (``kept``); one it did not confirm is
+        said (``cleared_note``, ``told``).
 
         The reset counts as not confirmed from the moment it is asked for, so one that outlasts the bridge's wait
         (``RESET_WAIT``) is said and tried again before the next call, as a failed one is (review 12-18: it was
@@ -623,6 +637,7 @@ class Worker:
             from .code_check import KNOWN  # code_check imports this module
 
             KNOWN.clear()
+            self.kept.clear()
             self.fresh = True
         self.unconfirmed = False
         return result
@@ -685,6 +700,13 @@ class Worker:
         """``clear`` without waiting for it, for a stop: the stop does not wait on the driver (it is logged if it
         fails, as any reset). The task is kept: the event loop keeps only weak references to tasks."""
         self._soon = asyncio.ensure_future(self.clear())
+
+
+def share_kept_names(authorize: Any, worker: Worker) -> None:
+    """Judge the run's steps by the names this worker has. An authorize that cannot take them (a stand-in) keeps none."""
+    keep = getattr(authorize, "keep_names_in", None)
+    if keep is not None:
+        keep(worker.kept)
 
 
 async def reset_when_held(authorize: Any, worker: Worker) -> None:

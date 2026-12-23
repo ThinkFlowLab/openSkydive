@@ -33,7 +33,7 @@ from .hands_off import HandsOff
 from .task_outcome import TaskOutcome
 from .textedit_save import TextEditSave
 from .pointer import Box
-from .run import CALL_ENDED, Run, sends_input
+from .run import CALL_ENDED, Run
 
 FRONT_WITHIN_S = 0.3  # the most that a task waits for the name of the app in front
 BRAIN_PRIVATE = "Private mode is on, so the realtime model stopped. Run the task again: your own model runs it."
@@ -704,11 +704,11 @@ class Session:
         if self._running() and self._run.task == command.task:
             self._run.hands.ready(command.agreement, command.ok)
 
-    def _note_own_input(self, kind: str, data: dict) -> None:
+    def _note_own_input(self, run: Run, kind: str, data: dict) -> None:
         """The agent's own clicks and keys are not yours: they must not pause it."""
         if self._hands_off is None:
             return
-        if kind == "tool_call" and sends_input(data):
+        if kind == "tool_call" and run.sends_input(data):
             self._hands_off.acting()
         elif kind in CALL_ENDED:
             self._hands_off.acted()
@@ -846,7 +846,7 @@ class Session:
         worker = asyncio.current_task()
 
         def heard(kind: str, data: dict) -> None:
-            self._note_own_input(kind, data)
+            self._note_own_input(run, kind, data)
             was_live = not run.ended
             run.heard(kind, data)
             if kind in CALL_ENDED:

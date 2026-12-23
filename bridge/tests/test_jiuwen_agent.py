@@ -6,6 +6,7 @@ import time
 import pytest
 
 from openskydive_bridge import __main__ as bridge_main
+from openskydive_bridge.gate import is_input
 from openskydive_bridge.jiuwen_agent import STEERED_NOTE, JiuwenAgent, area_possible, chosen, driver_env, with_driver_env
 from openskydive_bridge.protocol import Command
 from openskydive_bridge.real_agent import RealAgent, screen
@@ -455,7 +456,6 @@ async def test_a_new_instruction_during_a_pause_is_read_by_the_first_model_call_
 
 # ---- run_plan inside the agent ------------------------------------------------------------------
 
-from openskydive_bridge.run import sends_input  # noqa: E402
 
 # Header as the driver at 8f79c0b wrote it on a real desktop (macOS, 2026-12-16), instance id replaced.
 # Calculator as the driver at 8f79c0b wrote it on a real desktop (tests/fixtures/driver-8f79c0b).
@@ -532,7 +532,7 @@ async def test_a_plan_that_proves_the_task_done_ends_it_without_another_model_ca
                      "Check the app"]
     steps = [data for kind, data in events if kind == "tool_call"]
     assert [d["arguments"]["title"] for d in steps] == ["Press 7", "Press 乘", "Press 8", "Press 等于"]
-    assert all(sends_input(d) for d in steps)
+    assert all(is_input(d["arguments"]["code"]) for d in steps)
 
 
 async def test_a_plan_that_fails_its_check_skips_the_rest_of_the_reply(needs_computer_use, monkeypatch):
