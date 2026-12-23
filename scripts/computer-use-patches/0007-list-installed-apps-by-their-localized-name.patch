@@ -3,23 +3,24 @@ What: on macOS an app that is not running is listed, and found by computer.app()
   own process's language, and the driver bundle is English-only, so on a Chinese system computer.app("计算器") on a
   closed Calculator failed with "no unique match" while the same name worked once Calculator ran. In openSkydive
   every task that opened a closed Calculator by that name failed once and spent one more model call (about 1.2 s;
-  8 of 8 Mac runs). The fix reads the bundle's own InfoPlist name for the user's preferred languages (the bundle's
-  InfoPlist.strings or .loctable, which works across all macOS 14+ SDKs without requiring the macOS 15.4 SDK) once per installed bundle, and
-  uses it as the display name and as a selector match. Measured on a Mac with a Chinese system:
-  computer.app("计算器").read() on a closed Calculator succeeded at once in 831 ms, Calculator's start included.
+  8 of 8 Mac runs). The fix reads the bundle's own InfoPlist name for the user's preferred languages (its
+  InfoPlist.strings or .loctable, in the best-matching language that declares a name; this builds with SDKs older
+  than macOS 15.4) once per installed bundle, and uses it as the display name and as a selector match. Measured on
+  a Mac with a Chinese system: computer.app("计算器").read() on a closed Calculator succeeded at once in 831 ms,
+  Calculator's start included.
 Default behaviour changed: only the names listed for installed apps that are not running. The English bundle name
   and file name stay as aliases, so a selector that worked before still matches. Running apps are unchanged. No
-  rule for any one app. Listing 224 installed apps took 36 ms instead of 24 ms (median of 7).
+  rule for any one app. Listing 105 installed apps took 22 ms instead of 7 ms (median of 7).
 Systems: macOS only (os_adapter/macos); applied on all three.
 Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
 Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0006)
 Upstream: TODO
 Remove when: the pinned commit lists installed apps by their localized names upstream.
-Test: os_adapter/macos/Tests/ApplicationCatalogLocalizedNameTests.swift (needs Xcode; the same 9 cases pass in an
-  offline harness and fail on the pinned commit).
+Test: os_adapter/macos/Tests/ApplicationCatalogLocalizedNameTests.swift (needs Xcode; its 6 tests also pass without it,
+  compiled with a small stand-in for XCTest).
 
 diff --git a/os_adapter/macos/Sources/Windowing/ApplicationCatalog.swift b/os_adapter/macos/Sources/Windowing/ApplicationCatalog.swift
-index 4cbcd07..f17c49a 100644
+index 4cbcd07..7f4f5d2 100644
 --- a/os_adapter/macos/Sources/Windowing/ApplicationCatalog.swift
 +++ b/os_adapter/macos/Sources/Windowing/ApplicationCatalog.swift
 @@ -28,7 +28,13 @@ enum ApplicationCatalog {
@@ -66,7 +67,7 @@ index 4cbcd07..f17c49a 100644
          }
  
          var json: [String: Any] { ["id": id, "displayName": displayName, "isRunning": isRunning] }
-@@ -64,10 +65,64 @@ enum ApplicationCatalog {
+@@ -64,10 +65,62 @@ enum ApplicationCatalog {
          }
      }
  
@@ -83,24 +84,22 @@ index 4cbcd07..f17c49a 100644
 +        return keys.lazy.compactMap { usable(declaredInfoString(bundle, key: $0, preferences: preferences)) }.first
 +    }
 +
-+    /// The InfoPlist string table for the user's best-matching localization of
-+    /// this bundle: a per-language .strings file or a combined .loctable.
++    /// The InfoPlist string for the user's best-matching localization of this
++    /// bundle that declares it: a per-language .strings file or a combined .loctable.
 +    static func declaredInfoString(_ bundle: Bundle, key: String, preferences: [String]) -> String? {
-+        guard let localization = Bundle.preferredLocalizations(
-+            from: bundle.localizations, forPreferences: preferences).first
-+        else { return nil }
-+        if let path = bundle.path(forResource: "InfoPlist", ofType: "strings", inDirectory: nil,
-+                                  forLocalization: localization),
-+            let table = NSDictionary(contentsOfFile: path) as? [String: Any],
-+            let value = table[key] as? String
-+        {
-+            return value
-+        }
-+        if let path = bundle.path(forResource: "InfoPlist", ofType: "loctable"),
-+            let tables = NSDictionary(contentsOfFile: path) as? [String: Any],
-+            let table = tables[localization] as? [String: Any]
-+        {
-+            return table[key] as? String
++        let combined = bundle.path(forResource: "InfoPlist", ofType: "loctable")
++            .flatMap { NSDictionary(contentsOfFile: $0) as? [String: Any] }
++        for localization in Bundle.preferredLocalizations(from: bundle.localizations, forPreferences: preferences) {
++            if let path = bundle.path(forResource: "InfoPlist", ofType: "strings", inDirectory: nil,
++                                      forLocalization: localization),
++                let table = NSDictionary(contentsOfFile: path) as? [String: Any],
++                let value = table[key] as? String
++            {
++                return value
++            }
++            if let table = combined?[localization] as? [String: Any], let value = table[key] as? String {
++                return value
++            }
 +        }
 +        return nil
 +    }
@@ -131,7 +130,7 @@ index 4cbcd07..f17c49a 100644
          let regularUI: Bool?
      }
  
-@@ -140,7 +195,8 @@ enum ApplicationCatalog {
+@@ -140,7 +193,8 @@ enum ApplicationCatalog {
      }
  
      static func list(
@@ -141,7 +140,7 @@ index 4cbcd07..f17c49a 100644
      ) -> [Entry] {
          let exact = path?.standardizedFileURL.resolvingSymlinksInPath()
          let running = running.filter { app in
-@@ -157,12 +213,15 @@ enum ApplicationCatalog {
+@@ -157,12 +211,15 @@ enum ApplicationCatalog {
              let bundle = Bundle(url: canonical)
              guard bundle?.executableURL != nil, candidates[canonical.path] == nil else { return }
              let identifier = nonempty(bundle?.bundleIdentifier)
@@ -158,7 +157,7 @@ index 4cbcd07..f17c49a 100644
          }
          // Explicit paths may lie outside the standard enumeration roots.
          for url in exact.map({ [$0] }) ?? installedURLs(roots: roots, continuing: continuing) {
-@@ -189,7 +248,8 @@ enum ApplicationCatalog {
+@@ -189,7 +246,8 @@ enum ApplicationCatalog {
              let id = app.identifier.flatMap { pathsByIdentifier[$0]?.count == 1 ? $0 : nil } ?? app.url.path
              return (
                  entry: Entry(
@@ -186,10 +185,10 @@ index ee591b4..2a7ecea 100644
              }
 diff --git a/os_adapter/macos/Tests/ApplicationCatalogLocalizedNameTests.swift b/os_adapter/macos/Tests/ApplicationCatalogLocalizedNameTests.swift
 new file mode 100644
-index 0000000..3d5a0de
+index 0000000..b4d11f8
 --- /dev/null
 +++ b/os_adapter/macos/Tests/ApplicationCatalogLocalizedNameTests.swift
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,92 @@
 +// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
 +import Foundation
@@ -244,7 +243,6 @@ index 0000000..3d5a0de
 +        XCTAssertTrue(ApplicationCatalog.names(bundle, preferences: ["zh-Hans"]).contains("Probe"))
 +    }
 +
-+    /// The macOS 14 path reads the bundle's own InfoPlist table directly.
 +    func testDeclaredInfoStringFollowsTheUsersLanguage() throws {
 +        let bundle = try XCTUnwrap(Bundle(url: root.appendingPathComponent("Probe.app")))
 +        func name(_ language: String) -> String? {
@@ -252,5 +250,34 @@ index 0000000..3d5a0de
 +        }
 +        XCTAssertEqual(name("zh-Hans"), "探针")
 +        XCTAssertEqual(name("de-DE"), "Probe")
++    }
++
++    /// Hong Kong Chinese falls back to Traditional Chinese when only that one declares a name.
++    func testLanguageWithoutANameFallsBackToTheNextBestOne() throws {
++        let resources = root.appendingPathComponent("Probe.app/Contents/Resources", isDirectory: true)
++        for (language, table, line) in [
++            ("zh-Hant", "InfoPlist", "\"CFBundleName\" = \"探針\";\n"), ("zh-HK", "Localizable", "\"a\" = \"b\";\n"),
++        ] {
++            let folder = resources.appendingPathComponent("\(language).lproj", isDirectory: true)
++            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
++            try line.write(
++                to: folder.appendingPathComponent("\(table).strings"), atomically: true, encoding: .utf8)
++        }
++        let entries = ApplicationCatalog.list(roots: [root], running: [], preferences: ["zh-Hant-HK"])
++        let entry = try XCTUnwrap(entries.first { $0.identifier == "test.localized.probe" })
++        XCTAssertEqual(entry.displayName, "探針")
++    }
++
++    func testCombinedTableFallsBackToTheNextBestLanguage() throws {
++        let resources = root.appendingPathComponent("Probe.app/Contents/Resources", isDirectory: true)
++        for language in ["es", "es_MX"] {
++            try FileManager.default.createDirectory(
++                at: resources.appendingPathComponent("\(language).lproj"), withIntermediateDirectories: true)
++        }
++        let tables = ["es": ["CFBundleName": "Sonda"], "es_MX": ["NSHumanReadableCopyright": "2026"]]
++        try PropertyListSerialization.data(fromPropertyList: tables, format: .binary, options: 0)
++            .write(to: resources.appendingPathComponent("InfoPlist.loctable"))
++        let bundle = try XCTUnwrap(Bundle(url: root.appendingPathComponent("Probe.app")))
++        XCTAssertEqual(ApplicationCatalog.userLocalizedName(bundle, preferences: ["es-MX"]), "Sonda")
 +    }
 +}
