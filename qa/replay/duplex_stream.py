@@ -29,6 +29,11 @@ PASSES = {"ack": CHANGED, "question": (*CHANGED, "paused", "waited_s")}
 TAKEN_BACK = ("interrupted", "held", "paused", "waited_s")
 
 
+def taken_back(args, stats):
+    """The end of a replay with no change in it: the task stayed paused for the second it is watched."""
+    return args.passes == TAKEN_BACK and "waited_s" in stats
+
+
 def clip(path):
     with wave.open(str(path), "rb") as wav:
         if (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) != (16000, 1, 2):
@@ -63,7 +68,7 @@ class Rows(FakeAgent):
 async def resume_after_pause(args, session, agent, send, stats):
     """Where a pause is due: waits for voice to pause the task, checks for a second that no row is read, and presses
     Resume (not after a cancel)."""
-    if args.earlier != "question" and args.over != "cancel_queued":
+    if "paused" not in args.passes:
         return
     while session._arbiter.holder != VOICE:
         await asyncio.sleep(.02)
@@ -71,7 +76,7 @@ async def resume_after_pause(args, session, agent, send, stats):
     await asyncio.sleep(1)
     if len(agent.read) == rows_read:
         stats["waited_s"] = round(time.monotonic() - paused_at)
-    if args.over == "change":
+    if args.passes != TAKEN_BACK:
         await send("resume", task="rows")
 
 
@@ -152,7 +157,7 @@ async def replay(args):
             await asyncio.sleep(max(0, started+(n+1)*.02-time.monotonic()))
             if change is not None and session._arbiter.paused and stats["cuts"] >= 2:
                 stats["held"] = True
-            if not live.on or 2 in agent.read or (args.over == "cancel_queued" and "waited_s" in stats):
+            if not live.on or 2 in agent.read or taken_back(args, stats):
                 break
         await asyncio.sleep(1)
         stats["changed"] = agent.changed
@@ -162,7 +167,7 @@ async def replay(args):
         await asyncio.gather(*tasks)
         stats["usd"] = live._ledger.hour()
         print(json.dumps(stats))
-    return all(stats.get(k) for k in (PASSES[args.earlier] if args.over == "change" else TAKEN_BACK))
+    return all(stats.get(k) for k in args.passes)
 
 
 if __name__ == "__main__":
@@ -178,6 +183,7 @@ if __name__ == "__main__":
                         help="with --fake, what is said over the reply: a change, or words that take the task back")
     parser.add_argument("--cap", type=float, default=.05)
     args = parser.parse_args()
+    args.passes = PASSES[args.earlier] if args.over == "change" else TAKEN_BACK
     if not args.fake and not (args.first and args.second):
         parser.error("two WAVs required for a live replay")
     raise SystemExit(0 if asyncio.run(replay(args)) else 1)

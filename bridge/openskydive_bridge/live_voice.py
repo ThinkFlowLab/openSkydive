@@ -1123,6 +1123,11 @@ class LiveVoice:
             self._queued.clear()
             self._say_queue()
 
+    def _stop_waiting(self, turn: "_Turn") -> None:
+        self._drop_waiting()
+        if not self._echo(turn):
+            self._stop_said = max(self._stop_said, turn.n)  # now: a sentence spoken over never reaches ``_turn_done``
+
     def _take_back(self) -> None:
         """The user takes back what waits to start; with nothing waiting, the request on its way begins held."""
         if not (self._queued or self._deferred):
@@ -2438,9 +2443,7 @@ class LiveVoice:
                                    self._state(turn))
         h = self._hands
         if action == vd.NOTHING and kind in (PAUSE, STOP) and not h.running():
-            self._drop_waiting()  # said before a request's task began: it begins held, and what waits behind it goes
-            if not self._echo(turn):
-                self._stop_said = max(self._stop_said, turn.n)  # a sentence spoken over never reaches ``_turn_done``
+            self._stop_waiting(turn)  # said before a request's task began: it begins held, and what waits behind it goes
         if action == vd.PAUSE:
             done = PAUSE in turn.done or h.pause() or h.paused()
             note = "" if kind == PAUSE else STOP_IS_PAUSE

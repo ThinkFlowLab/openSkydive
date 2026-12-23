@@ -76,6 +76,11 @@ class State:
     paused_at_start: bool | None = None  # it was paused when the sentence began (None: as now). An exit needs it:
     # a stop said while the task ran is a pause, though a hold word paused it before the ear's call came (review)
 
+    @property
+    def waits(self) -> bool:
+        """Whether there is a request the user may still take back before it begins."""
+        return self.queued or self.starting
+
 
 @dataclass(frozen=True)
 class Heard:
@@ -195,11 +200,24 @@ def _meant(heard: Heard, agrees: bool) -> bool:
     return heard.kind == "resume" and whole(heard.evidence, heard.local) and not _asks(heard.evidence)
 
 
+def _unsaid(state: State) -> str:
+    """What words that may be a no do: a running task pauses, a request that has not begun begins paused."""
+    return DEFAULT if state.running or state.waits else NOTHING
+
+
+def _taken_back(state: State, proven: bool) -> tuple[str, str]:
+    """"算了", "never mind": what waits to start goes; with nothing waiting the running task pauses, and never ends."""
+    if state.echo:  # the app's own echo drops nothing (the user's rule; delta review S-B)
+        return (DEFAULT, ECHO) if state.running else (NOTHING, ECHO)
+    if state.waits:
+        return (CANCEL_QUEUED, "") if proven else (DEFAULT, NOT_GROUNDED)
+    return (PAUSE, "") if state.running else (NOTHING, "nothing_queued")
+
+
 def decide(heard: Heard, state: State) -> tuple[str, str]:
     """(action, reason): the one table. The reason is a fixed code, "" when it does what was asked."""
     kind = heard.kind
     said = bool(heard.transcript.strip())
-    waits = state.queued or state.starting  # a request the user may still take back
     paused = state.voice_paused or state.hands_paused or state.other_paused
     if kind is None:  # the ear made no call
         if not said and (heard.no_speech or heard.unsent_noise):
@@ -255,15 +273,13 @@ def decide(heard: Heard, state: State) -> tuple[str, str]:
             return (RELEASE, "") if meant else (DEFAULT, unmeant)
         return NOTHING, NOT_PAUSED
     if kind == "cancel_queued":
-        if state.echo:  # the app's own echo drops nothing (the user's rule; delta review S-B)
-            return (DEFAULT, ECHO) if state.running else (NOTHING, ECHO)
-        if waits:
-            return (CANCEL_QUEUED, "") if proven else (DEFAULT, NOT_GROUNDED)
-        return (PAUSE, "") if state.running else (NOTHING, "nothing_queued")  # it takes back the running task: a pause
+        return _taken_back(state, proven)
     if kind == "ack":  # the user's words, as for anything that lets a task go on (review: a change taken for an ack)
         if proven:
             return RELEASE, ""
-        return (DEFAULT, NOT_GROUNDED) if state.running or waits else (NOTHING, NOT_GROUNDED)
+        return (_unsaid(state), NOT_GROUNDED)
     # question, chat, unclear: the ear answers aloud; a running task stays paused (P0) until the user goes on. Chat and
     # unclear may take back a request that has not begun: it begins paused.
-    return (DEFAULT, kind) if state.running or (waits and kind != "question") else (NOTHING, kind)
+    if kind == "question":
+        return (DEFAULT, kind) if state.running else (NOTHING, kind)
+    return (_unsaid(state), kind)

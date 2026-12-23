@@ -61,7 +61,8 @@ async def test_a_request_taken_back_in_the_next_sentence_never_starts(words, kin
     await ask_then_speak_on(app)
     await end_with(app, words, ear(kind, words))
     assert not requests(app) and not app.live._deferred
-    assert [e.fields["text"] for e in app.of("voice_intent") if e.fields["note"].startswith("not started")] == [ASKED]
+    told = [e.fields for e in app.of("voice_intent") if e.fields["note"].startswith("not started")]
+    assert [(e["text"], e["done"]) for e in told] == [(ASKED, False)]
     await app.session.close()
 
 
@@ -135,6 +136,20 @@ async def test_the_cancel_drops_every_request_that_waits():
     assert app.live._deferred and app.live._queued
     await end_with(app, "算了", ear("cancel_queued", "算了"))
     assert not requests(app) and not app.live._queued and app.of("voice_queue")[-1].fields["count"] == 0
+    await app.session.close()
+
+
+async def test_the_cancel_drops_what_waits_behind_a_request_on_its_way_and_not_that_one():
+    app = idle_app()
+    await app.voice_on()
+    await ask(app)
+    await ask(app, "然后打开备忘录")
+    assert app.live._queued and not app.live._deferred
+    await app.speak("算了")
+    await app.backend.says(ear("cancel_queued", "算了"), DONE)
+    assert not app.live._queued
+    await begins(app)
+    assert not app.session._arbiter.paused
     await app.session.close()
 
 
