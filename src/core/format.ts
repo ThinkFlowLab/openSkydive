@@ -12,9 +12,6 @@ export function heardWords(words: string): string {
     .replace(/\p{L}+/gu, (word) => (word === "i" ? "I" : word));
 }
 
-/** What voice could not pass on, with the words it quotes as a sentence. */
-export const alertText = (alert: string): string => alert.replace(/“[^”]*”/g, heardWords);
-
 const CHANGED = "Changed while it ran: "; // as adoptedRequest writes it
 
 // ponytail: a request typed in capitals is shown as a sentence too; mark spoken requests in the state if that matters.
@@ -26,6 +23,9 @@ export function inSentenceCase(request: string): string {
     .map((line) => (line.startsWith(CHANGED) ? CHANGED + part(line.slice(CHANGED.length)) : part(line)))
     .join("\n");
 }
+
+/** What voice could not pass on, with the words it quotes as a sentence. */
+export const alertText = (alert: string): string => alert.replace(/“[^”]*”/g, inSentenceCase);
 
 /** The quiet detail beside the step title. */
 export function stepMeta(step: number, ms: number): string {

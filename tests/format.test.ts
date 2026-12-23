@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { elapsed, historyMeta, historyWhen, inSentenceCase, stepMeta } from "../src/core/format";
+import { alertText, elapsed, historyMeta, historyWhen, inSentenceCase, stepMeta } from "../src/core/format";
 
 new Date(0).toLocaleString(); // The first call loads the locale's data: on a slow Windows runner that is longer than a test may take.
 
@@ -16,6 +16,16 @@ describe("elapsed", () => {
 
   it("treats a negative duration as zero", () => {
     expect(elapsed(-5)).toBe("0:00");
+  });
+});
+
+describe("alertText", () => {
+  it.each([
+    ["Not sent: “OPEN MY NOTES”", "Not sent: “Open my notes”"],
+    ["Not sent: “BBC”", "Not sent: “BBC”"],
+    ["没听清: “打开 BBC”", "没听清: “打开 BBC”"],
+  ])("writes the quoted capitals of the recognizer as a sentence, and keeps a name: %s", (alert, shown) => {
+    expect(alertText(alert)).toBe(shown);
   });
 });
 

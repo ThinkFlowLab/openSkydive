@@ -6,7 +6,7 @@ import pytest
 
 
 
-from openskydive_bridge.live_voice import NUMBERS_EN, RESUME, STOPPED_AFTER
+from openskydive_bridge.live_voice import NUMBERS_EN, RESUME, SAY_AGAIN, STOPPED_AFTER, UNDELIVERED_EN
 from openskydive_bridge.arbiter import user_input
 
 from .test_live_voice import App, FakeBackend, LiveEvent, call
@@ -308,8 +308,10 @@ async def test_a_mouse_pause_with_nothing_lost_goes_on():
 
 
 @pytest.mark.parametrize("not_the_users", ["echo", "faint"])
-async def test_the_apps_echo_or_a_faint_sentence_is_no_lost_change(not_the_users, monkeypatch):
-    app = await paused_app()
+@pytest.mark.parametrize("paused_by", [paused_app, hands_paused_app])
+@pytest.mark.parametrize("called", [True, False])
+async def test_the_apps_echo_or_a_faint_sentence_is_no_lost_change(not_the_users, paused_by, called, monkeypatch):
+    app = await paused_by()
     try:
         said = "I opened the second row"
         if not_the_users == "echo":
@@ -317,7 +319,8 @@ async def test_the_apps_echo_or_a_faint_sentence_is_no_lost_change(not_the_users
         app.live._spotter = FakeSpotter(said.upper())
         await spoken(app)
         app.live._pending[0].faint = not_the_users == "faint"
-        await app.backend.says(LiveEvent("heard", text=said), ear("change", said), LiveEvent("turn_done"))
+        await app.backend.says(LiveEvent("heard", text=said), *([ear("change", said)] if called else []),
+                               LiveEvent("turn_done"))
         await sentence(app, "CONTINUE", LiveEvent("heard", text="Continue."), ear("resume", "Continue."))
         assert holder(app) is None
     finally:
@@ -379,5 +382,159 @@ async def test_a_change_given_up_for_a_pause_said_after_it_is_told_once():
         await app.backend.says(ear("change", CHANGE), LiveEvent("turn_done"))
         alerts = [e.fields["text"] for e in app.of("voice_alert")[before:]]
         assert len(alerts) == 1 and alerts[0].startswith(STOPPED_AFTER)
+    finally:
+        await app.session.close()
+
+
+MOUSE = "Paused: you used the mouse or keyboard"
+CLEAR_CONTINUE = ("CONTINUE", LiveEvent("heard", text="Continue."), ear("resume", "Continue."))
+
+
+@pytest.mark.parametrize("paused_by", [paused_app, hands_paused_app])
+async def test_the_resume_button_settles_a_lost_change_also_for_the_next_pause(paused_by):
+    app = await paused_by()
+    try:
+        await sentence(app, CHANGE.upper(), ear("change", CHANGE))
+        await app.send("resume", task="t1")
+        assert holder(app) is None and app.session._arbiter.signal(user_input(MOUSE))
+        await sentence(app, *CLEAR_CONTINUE)
+        assert holder(app) is None
+    finally:
+        await app.session.close()
+
+
+async def test_a_resume_button_that_does_nothing_settles_nothing():
+    app = await paused_app()
+    try:
+        await sentence(app, CHANGE.upper(), ear("change", CHANGE))
+        app.session._arbiter._stopped = True
+        await app.send("resume", task="t1")
+        app.session._arbiter._stopped = False
+        await sentence(app, *CLEAR_CONTINUE)
+        assert holder(app) == "voice"
+    finally:
+        await app.session.close()
+
+
+@pytest.mark.parametrize("paused_by", [paused_app, hands_paused_app])
+@pytest.mark.parametrize("transcript", [(), (LiveEvent("heard", text=CHANGE),)])
+@pytest.mark.parametrize("over, call", [("okay thanks", "ack"), ("continue", "resume")])
+async def test_a_change_with_no_call_that_was_spoken_over_is_not_forgotten(paused_by, transcript, over, call):
+    app = await paused_by()
+    try:
+        app.live._spotter = FakeSpotter(CHANGE.upper())
+        await spoken(app)
+        app.live._spotter = FakeSpotter(over.upper())
+        await spoken(app)
+        await app.backend.says(*transcript, LiveEvent("turn_done"))
+        await app.backend.says(LiveEvent("heard", text=over), ear(call, over), LiveEvent("turn_done"))
+        await sentence(app, *CLEAR_CONTINUE)
+        assert holder(app) is not None and not app.of("resumed")
+    finally:
+        await app.session.close()
+
+
+async def running_and_changed():
+    app = App(spotter=FakeSpotter(CHANGE.upper()), backend=CommittedBackend)
+    await app.voice_on()
+    await app.start()
+    await spoken(app)
+    return app
+
+
+@pytest.mark.parametrize("calls", [(ear("change", CHANGE),), ()])
+@pytest.mark.parametrize("decided_here", [True, False])
+async def test_a_lost_change_followed_by_pause_is_told_and_not_forgotten(calls, decided_here):
+    app = await running_and_changed()
+    try:
+        pause = "暂停" if decided_here else "please pause the task right now"
+        app.live._spotter = FakeSpotter(pause.upper())
+        await spoken(app)
+        await app.backend.says(*calls, LiveEvent("turn_done"))
+        if not decided_here:
+            await app.backend.says(LiveEvent("heard", text=pause), ear("pause", "please pause"), LiveEvent("turn_done"))
+        assert holder(app) == "voice" and app.of("voice_alert")
+        await sentence(app, *CLEAR_CONTINUE)
+        assert holder(app) == "voice" and not app.of("resumed")
+    finally:
+        await app.session.close()
+
+
+@pytest.mark.parametrize("mouse_first", [True, False])
+async def test_a_lost_change_followed_by_a_knock_is_not_forgotten_in_a_mouse_pause(mouse_first):
+    app = await running_and_changed()
+    try:
+        if mouse_first:
+            app.session._arbiter.signal(user_input(MOUSE))
+        await app.live.speech_start()
+        await app.backend.says(ear("change", CHANGE), LiveEvent("turn_done"))
+        if not mouse_first:
+            app.session._arbiter.signal(user_input(MOUSE))
+        await app.live.speech_cancel()
+        await sentence(app, *CLEAR_CONTINUE)
+        assert holder(app) == "user_input" and not app.of("resumed")
+    finally:
+        await app.session.close()
+
+
+@pytest.mark.parametrize("local, quote, goes_on", [
+    ("YES PLEASE CONTINUE", "continue", True), ("好的继续", "继续", True), ("CAN TIN YOU", "continue", True),
+    ("DON'T CONTINUE CLICK SAVE", "continue", False), ("不要继续点保存", "继续", False),
+])
+async def test_only_clearly_more_words_than_the_quoted_continue_are_kept_as_a_change(local, quote, goes_on):
+    app = await paused_app()
+    try:
+        await sentence(app, local, ear("resume", quote))
+        assert holder(app) == "voice"
+        await sentence(app, *CLEAR_CONTINUE)
+        assert (holder(app) is None) is goes_on
+    finally:
+        await app.session.close()
+
+
+async def test_a_vague_change_with_no_words_is_told_once():
+    app = await paused_app()
+    try:
+        before = len(app.of("voice_alert"))
+        await sentence(app, "CLICK THE THING OVER THERE", ear("change", "click the thing", needs_which=True))
+        assert [e.fields["text"] for e in app.of("voice_alert")[before:]] == [SAY_AGAIN]
+        await sentence(app, *CLEAR_CONTINUE)
+        assert holder(app) == "voice"
+    finally:
+        await app.session.close()
+
+
+async def test_a_lost_english_sentence_with_no_transcript_is_told_in_english():
+    app = await paused_app()
+    try:
+        await sentence(app, CHANGE.upper(), ear("change", CHANGE))
+        assert app.of("voice_alert")[-1].fields["text"] == UNDELIVERED_EN
+    finally:
+        await app.session.close()
+
+
+@pytest.mark.parametrize("paused_by", [paused_app, hands_paused_app])
+@pytest.mark.parametrize("words, kind", [("what is the weather like today", "chat"),
+                                         ("what are you doing now my friend", "question")])
+@pytest.mark.parametrize("transcript", [True, False])
+async def test_a_question_or_chat_in_a_pause_is_no_lost_change(paused_by, words, kind, transcript):
+    app = await paused_by()
+    try:
+        before = len(app.of("voice_alert"))
+        await sentence(app, words.upper(), *([LiveEvent("heard", text=words)] if transcript else []), ear(kind, words))
+        assert len(app.of("voice_alert")) == before
+        await sentence(app, *CLEAR_CONTINUE)
+        assert holder(app) is None
+    finally:
+        await app.session.close()
+
+
+async def test_a_change_lost_while_the_task_runs_pauses_it_and_the_panel_shows_the_pause():
+    app = await running_and_changed()
+    try:
+        await app.backend.says(LiveEvent("heard", text=CHANGE), LiveEvent("turn_done"))
+        shown = app.of("voice_intent")[-1].fields
+        assert holder(app) == "voice"
+        assert shown == {"intent": "pause", "text": "", "heard": CHANGE, "done": True, "note": UNDELIVERED_EN}
     finally:
         await app.session.close()

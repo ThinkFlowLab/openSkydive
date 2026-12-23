@@ -1144,6 +1144,11 @@ class LiveVoice:
         self._started_at = None  # a task began (or ended): no request is on its way any more
         self._behind_start = False
 
+    def resumed_by_button(self) -> None:
+        """Resume was pressed: the user goes on with the plan as it is, whatever was lost before."""
+        self._retry_after = 0
+        self._owed_pause = None
+
     def _say_state(self, reason: str = "") -> None:
         amount = self._preview_reserve if self.provider == "gpt-live" else self.spent_usd
         self._emit(Event("live_voice", {"voice_provider": self.provider, "on": self.on, "connected": self._backend is not None,
@@ -1191,7 +1196,7 @@ class LiveVoice:
         owed, self._owed_pause = self._owed_pause, None
         # Any sentence of this task still waiting for its reply, not only the one in progress, keeps the hold.
         waiting = any(t.task_epoch == self._task_epoch and not self._handled(t) for t in self._pending)
-        if owed is not None and owed.task_epoch == self._task_epoch and self._hands.pause():
+        if owed is not None and owed.task_epoch == self._task_epoch and self._pause_stands():
             # A sentence spoken over that delivered nothing is owed a pause (review of the stay-paused rule): the knock
             # taken back is where it ends, so it is paid here, not let go with the old plan.
             self._undelivered(owed, turn)
@@ -2075,7 +2080,7 @@ class LiveVoice:
             note = SAY_AGAIN_ZH if _SYLLABLE.search(str(ear.get("evidence") or "")) else SAY_AGAIN
             done, submit = False, False
             self._alert(note)
-            turn.keep_hold = True
+            turn.keep_hold = turn.loss_told = True
             question, said = None, heard
         elif question is not None:  # nothing is passed on: the user is asked which one, and a running task stays held
             done, note, submit = False, question, False
@@ -2554,50 +2559,59 @@ class LiveVoice:
         self._mark("live_turn_done", turn=turn.n, intents=turn.intents, **_lengths(turn))
 
     def _keep_spoken_over(self, turn: "_Turn") -> None:
-        """Its end is never reached (``_turn_done``): what it did not deliver keeps the task paused at the end of the
-        sentence said over it, whatever that one says (review of the P0 fix)."""
-        if turn.held and turn.task_epoch == self._task_epoch and not self._handled(turn):
-            self._owed_pause = turn
-        elif self._refused_words(turn):
+        """Its end is never reached (``_turn_done``). What it did not deliver is remembered at once in a pause, and
+        otherwise pauses the task at the end of the sentence said over it, whatever that one says (review of the P0
+        fix)."""
+        if turn.task_epoch != self._task_epoch or self._handled(turn):
+            return
+        if not self._voice_can_resume():
+            self._owed_pause = turn if turn.held else self._owed_pause
+        elif self._is_lost(turn):
             self._remember_lost(turn)
 
+    def _voice_can_resume(self) -> bool:
+        """Whether the task is in a pause that a spoken "continue" can end: a spoken one, or your hands'."""
+        return self._hands.paused() or self._hands.paused_by_hands()
+
+    def _pause_stands(self) -> bool:
+        """Pauses the task, unless it is paused already: whether it is now in a pause that voice can end."""
+        return self._hands.pause() or self._voice_can_resume()
+
     def _lost_while_paused(self, turn: "_Turn") -> "_Turn | None":
-        """The sentence that reached nobody during a pause voice can undo (a spoken one, or your hands'): this one, or
-        one it was said over. "continue" alone does not go on after it."""
-        by_hands = self._hands.paused_by_hands()
-        if not by_hands and (turn.held or not self._hands.paused()):
+        """The sentence that reached nobody, once this one ended in a pause voice can undo: this one, or one it was
+        said over. "continue" alone does not go on after it."""
+        if not self._voice_can_resume():
             return None
-        if self._refused_words(turn) or self._no_call_made(turn, by_hands):
-            return turn
-        return self._owed_pause if by_hands else None
+        # With a hold of its own this sentence may be what paused the task: ``_turn_done`` settles that one.
+        settled_here = turn.held and self._hands.paused()
+        return turn if not settled_here and self._is_lost(turn) else self._owed_pause
 
-    def _no_call_made(self, turn: "_Turn", by_hands: bool) -> bool:
-        """Whether the ear left it undecided. In your hands' pause a few transcribed words ("hmm") are no loss: they
-        paused nothing."""
-        if turn.intents or self._handled(turn):
+    def _is_lost(self, turn: "_Turn") -> bool:
+        """Whether it asked for something that was not taken, or the ear made no call for it. The app's own echo and
+        faint speech lose nothing, and a refused "continue" may simply be said again. In your hands' pause a few
+        transcribed words with no call ("hmm") are no loss: they paused nothing."""
+        if turn.asked or turn.faint or self._echo(turn):
             return False
-        return not (by_hands and 0 < vd.syllables(" ".join(turn.heard)) <= vd.HOLD_MAX_SYLLABLES)
-
-    def _refused_words(self, turn: "_Turn") -> bool:
-        """Whether a request or change in it was not taken. The app's own echo and faint speech lose nothing, and a
-        refused "continue" may simply be said again."""
-        refused = any(i in TAKES_TEXT and i not in turn.done for i in turn.intents)
-        ours = turn.asked or turn.faint or turn.task_epoch != self._task_epoch or self._echo(turn)
-        return refused and not ours
+        if turn.intents:
+            return any(i in TAKES_TEXT and i not in turn.done for i in turn.intents)
+        short = 0 < vd.syllables(" ".join(turn.heard)) <= vd.HOLD_MAX_SYLLABLES
+        return not self._handled(turn) and not (short and self._hands.paused_by_hands())
 
     def _remember_lost(self, turn: "_Turn") -> None:
-        if turn.loss_told:
-            self._retry_after = max(self._retry_after, turn.n)
-        else:
-            self._undelivered(turn, turn)
+        """The task is paused already: nothing pauses it again, and the bar says what was lost, once."""
+        self._retry_after = max(self._retry_after, turn.n)
+        if not turn.loss_told:
+            self._tell_lost(turn, turn)
 
     @staticmethod
     def _more_heard_here(turn: "_Turn", heard: str) -> bool:
         """Whether this machine heard clearly more than the cloud did: its transcript or, with none, the quote that a
-        resume rests on."""
+        resume rests on. The quote may leave out a polite word or two ("yes please continue")."""
+        if heard:
+            return vd.syllables(turn.local_words) >= vd.syllables(heard) + 2
         ear = turn.intent or {}
-        cloud = heard or (str(ear.get("evidence") or "") if ear.get("kind") == RESUME else "")
-        return bool(cloud) and vd.syllables(turn.local_words) >= vd.syllables(cloud) + 2
+        quote = str(ear.get("evidence") or "") if ear.get("kind") == RESUME else ""
+        return bool(quote) and vd.syllables(turn.local_words) >= vd.syllables(quote) + 3
 
     def _undelivered(self, said: "_Turn", ended: "_Turn") -> None:
         """The task was paused because ``said`` delivered nothing: the panel and the bar say so, with its words. A task
@@ -2605,15 +2619,21 @@ class LiveVoice:
         if said.early:
             self._alert(SAY_AGAIN)
             return
-        said.loss_told = True
-        heard = " ".join(said.heard).strip()
         if STEER in said.intents or (said.intent or {}).get("kind") != "question":
             self._retry_after = max(self._retry_after, said.n)
+        note = self._tell_lost(said, ended)
+        self._emit(Event("voice_intent", {"intent": PAUSE, "text": "", "heard": " ".join(said.heard).strip(), "done": True,
+                                          "note": note}))
+
+    def _tell_lost(self, said: "_Turn", ended: "_Turn") -> str:
+        said.loss_told = True
+        heard = " ".join(said.heard).strip()
+        words = heard or said.local_words
         zh, en = (QUIET_PAUSED_ZH, QUIET_PAUSED_EN) if said.faint else (UNDELIVERED_ZH, UNDELIVERED_EN)
-        note = zh if _SYLLABLE.search(heard) or not heard else en
+        note = zh if _SYLLABLE.search(words) or not words else en
         self._mark("live_kept_held", turn=ended.n, undelivered=True)
-        self._emit(Event("voice_intent", {"intent": PAUSE, "text": "", "heard": heard, "done": True, "note": note}))
         self._alert(f"{note}: \u201c{heard}\u201d" if heard else note)
+        return note
 
     def _join_target(self, turn: "_Turn") -> str | None:
         """What the sentence is the rest of (RFC v2 step 5): begun within ``JOIN_GAP_S`` of the end of the one before,
