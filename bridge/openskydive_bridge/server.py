@@ -13,8 +13,8 @@ log = logging.getLogger(__name__)
 
 # How long the bridge may take to let go once its input has ended, before it ends itself.
 CLOSE_SECONDS = 3.0
-# How long what the bridge started may take to end after it: the driver allows its own clean-up 5 s.
-ORPHAN_SECONDS = 5
+# How long what the bridge started may take to end after it: longer than the 5 s the driver allows its own clean-up.
+ORPHAN_SECONDS = 6
 
 
 class CommandHandler(Protocol):
@@ -54,7 +54,7 @@ async def serve(
 _KILL_LATER = """
 sleep "$1"; shift
 while [ $# -gt 1 ]; do
-  [ "$(echo $(ps -o lstart= -p "$1"))" = "$2" ] && kill -9 "$1"
+  [ "$(echo $(LC_ALL=C ps -o lstart= -p "$1"))" = "$2" ] && kill -9 "$1"
   shift 2
 done
 """
@@ -63,8 +63,10 @@ done
 def _own_programs(parent: int) -> list[str]:
     """The id and the start of each program ``parent`` started, and of what runs below them on this Python: the driver's
     workers. Anything else below them may be an app the driver opened for the user, which stays."""
-    table = subprocess.run(["ps", "-axo", "pid=,ppid=,lstart=,args="], capture_output=True, text=True, timeout=1).stdout
-    rows = [line.split(None, 7) for line in table.splitlines()]
+    english = {**os.environ, "LC_ALL": "C"}  # five words for the start, whatever the user's language
+    table = subprocess.run(["ps", "-axo", "pid=,ppid=,lstart=,args="], capture_output=True, encoding="utf-8", errors="replace",
+                           timeout=1, env=english)
+    rows = [line.split(None, 7) for line in table.stdout.splitlines()]
     found: list[str] = []
     parents = {str(parent)}
     while parents:
