@@ -31,7 +31,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable, Mapping
 
-from .live_port import LiveEvent, OnEvent, SetupRefused
+from .live_port import HeldCalls, LiveEvent, OnEvent, SetupRefused
 from .live_qwen import (AUDIO_SENT_BYTES_PER_S, NOT_SENT_LOW_BYTES, PROGRESS_NOTE, QUESTION_NOTE, WAITS_FOR_WORDS,
                         WRITE_LIMIT, TaskRules)
 
@@ -175,7 +175,7 @@ def _decisive(call: LiveEvent) -> bool:
 
 
 @dataclass
-class Sentence:
+class Sentence(HeldCalls):
     """One sentence sent to the model, until its reply ends (``turnComplete``)."""
 
     words: list[str] = field(default_factory=list)  # its transcript, in the pieces Gemini sent
@@ -183,8 +183,6 @@ class Sentence:
     told: int = 0  # pieces already passed on as ``heard``
     interrupted: bool = False  # spoken over: no audio, words or calls but a hold
     audio_started: bool = False
-    held: LiveEvent | None = None  # its first call, waiting for the transcript
-    later: list[LiveEvent] = field(default_factory=list)  # the calls after it: LiveVoice says what of them counts
     ended: bool = False  # the reply ended while the call waited for the transcript
     words_at: float = 0.0  # when the last piece of its transcript came (time.monotonic)
     gave_up: bool = False  # its words did not come in time: late ones are dropped
@@ -372,12 +370,8 @@ class GeminiLive(TaskRules):
             await self._emit(call)
 
     async def _release(self, turn: Sentence) -> None:
-        call, turn.held = turn.held, None
-        if call is None:
-            return
-        later, turn.later = turn.later, []
-        for event in (call, *later):
-            await self._emit(event)  # spoken over or not: LiveVoice decides (``live_voice._call``)
+        for call in turn.take():
+            await self._emit(call)  # spoken over or not: LiveVoice decides (``live_voice._call``)
 
     @staticmethod
     def _unsettled(turn: Sentence) -> float:

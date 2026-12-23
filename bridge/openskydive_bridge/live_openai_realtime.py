@@ -25,7 +25,7 @@ import socket
 from collections import deque
 from dataclasses import dataclass, field
 
-from .live_port import LiveEvent, SetupRefused
+from .live_port import HeldCalls, LiveEvent, SetupRefused
 from .live_voice import UNREPORTED_REPLY_USD
 from .live_qwen import NOT_SENT_LOW_BYTES, PROGRESS_NOTE, QUESTION_NOTE, WAITS_FOR_WORDS, WRITE_LIMIT, TaskRules
 
@@ -123,7 +123,7 @@ class Upsampler:
 
 
 @dataclass
-class Reply:
+class Reply(HeldCalls):
     """One sentence sent to the model, until its reply ends and the call that waits on its words is settled."""
 
     interrupted: bool = False
@@ -132,8 +132,6 @@ class Reply:
     continue_after: bool = False
     transcript: str | None = None
     audio_started: bool = False
-    held: LiveEvent | None = None
-    later: list[LiveEvent] = field(default_factory=list)  # the calls after it: LiveVoice says what of them counts
     done: dict | None = None  # the reply's ``response.done``, kept while its call waits for the words
     gave_up: bool = False
     no_speech: bool = False  # its final transcript came, empty: the server found no speech in it
@@ -374,12 +372,8 @@ class OpenAIRealtime(TaskRules):
             turn.held = call  # a later sentence's call waits until the ones before it are answered
 
     async def _release(self, turn):
-        call, turn.held = turn.held, None
-        if call is None:
-            return
-        later, turn.later = turn.later, []
-        for event in (call, *later):
-            await self._emit(event)  # spoken over or not: LiveVoice decides (``live_voice._call``)
+        for call in turn.take():
+            await self._emit(call)  # spoken over or not: LiveVoice decides (``live_voice._call``)
 
     def _awaits_words(self, turn):
         """Whether a sentence whose reply ended waits a little longer: its call needs the words that decide it."""

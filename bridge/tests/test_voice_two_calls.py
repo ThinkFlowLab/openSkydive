@@ -10,7 +10,8 @@ from openskydive_bridge.arbiter import user_input
 from openskydive_bridge.live_gemini import GeminiLive
 from openskydive_bridge.live_openai_realtime import OpenAIRealtime
 from openskydive_bridge.live_port import LiveEvent
-from openskydive_bridge.live_qwen import QwenLive
+from openskydive_bridge.live_qwen import QwenLive, Reply
+from openskydive_bridge.live_voice import STOP_IS_PAUSE
 
 from .test_live_voice import SLOW, App, Steerable, ear
 from .test_live_voice_answer import asking
@@ -41,6 +42,7 @@ async def test_a_change_after_an_ack_pauses_the_task_and_is_said_to_be_lost(seco
     app, agent = await running_task()
     await said(app, ACK_THEN_CHANGE, ear("ack", "好的"), ear(second, "改成发给李四"))
     assert app.session._arbiter.holder == "voice" and not agent.steered
+    assert ("tool_result", "intent", "ignored: one call per sentence") in app.backend.sent
     assert alerts(app) == [f"{UNDELIVERED}: “{ACK_THEN_CHANGE}”"]
     await app.session.close()
 
@@ -63,6 +65,8 @@ async def test_a_pause_after_a_change_still_pauses(second):
     app, agent = await running_task()
     await said(app, "改成红色，先停一下看看", ear("change", "改成红色"), ear(second, "先停一下看看"))
     assert agent.steered and app.session._arbiter.holder == "voice" and not alerts(app)
+    paused = app.of("voice_intent")[-1].fields
+    assert (paused["intent"], paused["done"], paused["note"]) == ("pause", True, STOP_IS_PAUSE if second == "stop" else "")
     await app.session.close()
 
 
@@ -118,6 +122,17 @@ async def test_a_lost_change_is_said_once_in_a_pause_the_user_made(who, told):
     await app.session.close()
 
 
+async def test_a_second_call_that_comes_after_its_task_ended_touches_no_later_one():
+    app, _ = await running_task()
+    await app.speak(ACK_THEN_CHANGE)
+    await app.backend.says(ear("ack", "好的"))
+    await app.send("stop", task="t1")
+    await app.send("start", task="t2", text="Write the summary", mode="act")
+    await app.backend.says(ear("pause", "改成发给李四"), LiveEvent("turn_done"))
+    assert not app.session._arbiter.paused
+    await app.session.close()
+
+
 async def test_a_pause_in_a_reply_to_nobody_s_words_pauses_nothing():
     app, _ = await running_task()
     await said(app, "你好", ear("ack", "你好"))
@@ -167,6 +182,18 @@ async def openai_shape(voice):
                "arguments": json.dumps(args)}
     yield {"type": "conversation.item.input_audio_transcription.completed", "item_id": "i", "transcript": ACK_THEN_CHANGE}
     yield {"type": "response.done", "response": {"id": "r"}}
+
+
+async def test_qwen_passes_on_only_a_pause_of_a_reply_that_was_cut():
+    voice, got = QwenLive({"DASHSCOPE_REGION": "beijing"}), []
+
+    async def take(event):
+        got.append(event.name)
+
+    voice.emit = take
+    turn = Reply(interrupted=True, held=LiveEvent("call", name="steer"), later=[LiveEvent("call", name="pause")])
+    await voice._finish_steer(turn)
+    assert got == ["pause"]
 
 
 @pytest.mark.parametrize("script", [
