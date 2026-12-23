@@ -8,7 +8,9 @@ use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
 use openskydive_lib::install::*;
-use openskydive_lib::programs::{another_in, runs_from};
+use openskydive_lib::programs::another_in;
+#[cfg(any(windows, target_os = "macos"))]
+use openskydive_lib::programs::runs_from;
 use openskydive_lib::update::Os;
 
 /// Plays the app: each step answers as told, and every state shown is kept.
@@ -234,6 +236,7 @@ fn sleeper() {
     std::thread::sleep(Duration::from_secs(30));
 }
 
+#[cfg(any(windows, target_os = "macos"))]
 #[test]
 fn a_program_that_runs_from_the_folder_is_found_and_this_one_is_not() {
     let own = std::env::current_exe().unwrap();
