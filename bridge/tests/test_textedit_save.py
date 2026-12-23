@@ -2,6 +2,7 @@
 import asyncio
 import re
 import sys
+import time
 
 import pytest
 
@@ -346,3 +347,29 @@ async def test_every_request_that_main_checks_stays_checked(monkeypatch, request
     end, refused, _ = await replay(monkeypatch, DENIED.replace("demo.txt", name), request=request_text)
     assert end.type == "failed" and ("权限" in end.fields["reason"] or "permission" in end.fields["reason"])
     assert "denied this save" in refused
+
+
+@pytest.mark.parametrize("pasted", ["“", "「", "写入“", "写入“a", "“，", " ", "\t", "\n", "/a ", "~/a", "/a.txtx ", "/a/", "桌面/", "/a.txt "])
+def test_long_pasted_quotes_and_paths_are_read_once(monkeypatch, pasted):
+    from openskydive_bridge.textedit_save import TextEditSave
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    text = (pasted * 50_000)[:50_000]
+    started = time.process_time()
+    TextEditSave.requested("act", 'write "x" and save /a.txt ' + text)
+    TextEditSave.requested("act", "保存 /b.txt 写入" + text)
+    assert time.process_time() - started < 4  # reading on from each mark needs over 10 s
+
+
+@pytest.mark.parametrize("words,path,shown", [
+    ("“不闭合\n写入“hello”并保存到 /Users/kai/a.txt", "/Users/kai/a.txt", "hello"),
+    ("写入“不闭合\n写入“hello”并保存到 /Users/kai/a.txt", "/Users/kai/a.txt", "hello"),
+    ("写入“不闭合，内容为\n“hello”，保存到 /Users/kai/a.txt", "/Users/kai/a.txt", "hello"),
+    ("写入“hello”，保存到 /Users/kai/a.txt。/b.txtx /c 之后“结束", "/Users/kai/a.txt", "hello"),
+    ("写入“hello”，保存到 /Users/kai/a.TXT", "/Users/kai/a.TXT", "hello"),
+    ("写入“hello”，保存到 /Users/kai/a.txtx/b.txt", "/Users/kai/a.txtx/b.txt", "hello"),
+])
+async def test_an_open_quote_or_a_near_path_hides_nothing(monkeypatch, words, path, shown):
+    assert (await ends(monkeypatch, words, path, shown)).type == "done"
+    assert (await ends(monkeypatch, words, path, "bye")).type == "failed"
+    assert (await ends(monkeypatch, words, "/Users/kai/z.txt", shown)).type == "failed"
