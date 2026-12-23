@@ -1514,13 +1514,7 @@ class LiveVoice:
                     if turn.picture is not None:
                         turn.picture.cancel()
                     turn.buffer.clear()
-                    previous = self._before  # an earlier sentence still undecided keeps the task held (#287)
-                    if (previous is not None and previous.held and previous.task_epoch == self._task_epoch
-                            and previous in self._pending and not self._handled(previous)):
-                        if previous.asked:  # its reply is the question back, not an answer: the task waits for theirs
-                            self._hold_for(previous, CLARIFY_HELD)
-                        elif not previous.reply_bytes:
-                            self._owed_pause = previous
+                    self._keep_held_for(self._before)
                     turn.spoken = turn.handled = True
                     await self._turn_done(hold_note="Task paused. Say continue or press Resume.")
                     return
@@ -2591,9 +2585,8 @@ class LiveVoice:
             # Speech during a pause has no soft hold of its own, and your hands' pause takes the place of one.
             self._remember_lost(lost)
         elif turn.held and not ({PAUSE, STOP} & set(turn.intents)):
-            # It may have been "停", misheard; or vague
-            if turn.keep_hold and not turn.done and self._hold_for(turn, CLARIFY_HELD if turn.asked else hold_note):
-                pass
+            if turn.keep_hold and not turn.done and self._hands.pause():  # it may have been "停", misheard; or vague
+                self._say_held(turn, CLARIFY_HELD if turn.asked else hold_note)
             elif (not self._handled(turn) or self._owed_pause is not None) and self._hands.pause():
                 owed = self._owed_pause if self._handled(turn) else None
                 self._undelivered(owed or turn, turn)
@@ -2623,14 +2616,21 @@ class LiveVoice:
         self._start_queue_head()  # one stuck behind a request that never began goes once that one is given up
         self._mark("live_turn_done", turn=turn.n, intents=turn.intents, **_lengths(turn))
 
-    def _hold_for(self, turn: "_Turn", note: str) -> bool:
-        """The speaking hold becomes a pause, and the bar says why; False when it was one already."""
-        if not self._hands.pause():
-            return False
+    def _say_held(self, turn: "_Turn", note: str) -> None:
+        """Says on the bar why the speaking hold just became a pause."""
         self._mark("live_kept_held", turn=turn.n)
         self._emit(Event("voice_intent", {"intent": PAUSE, "text": "", "heard": " ".join(turn.heard), "done": True,
                                           "note": note}))
-        return True
+
+    def _keep_held_for(self, previous: "_Turn | None") -> None:
+        """A sentence still undecided keeps the task held when a hum is said over its reply (#287)."""
+        if (previous is None or not previous.held or previous.task_epoch != self._task_epoch
+                or previous not in self._pending or self._handled(previous)):
+            return
+        if not previous.asked:
+            self._owed_pause = self._owed_pause if previous.reply_bytes else previous
+        elif self._hands.pause():  # its reply is the question back, not an answer: the task waits for the user's
+            self._say_held(previous, CLARIFY_HELD)
 
     def _went_unanswered(self, turn: "_Turn") -> bool:
         """Whether nothing came of a sentence said while no task runs, and the user was not told why."""
