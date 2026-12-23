@@ -817,10 +817,12 @@ function closeStaleConfirm(before: ConfirmRequest | null, state: OverlayState): 
 
 // What the app says when the agent goes away with voice on: VOICE_LOST in src-tauri/src/agent.rs, word for word.
 const VOICE_LOST = "Voice stopped with the agent. Turn Cloud voice on again.";
+/** What the bar says when the voice that started with it did not connect. */
+export const VOICE_NOT_CONNECTED = "Gemini voice could not connect, so it is off.";
 
 /** The bridge started after voice was lost says "off" without a reason: the loss stays readable. */
 function voiceNote(before: LiveVoice, event: Extract<AgentEvent, { type: "live_voice" }>): string {
-  return !event.on && !event.reason && before.note === VOICE_LOST ? before.note : event.reason;
+  return !event.on && !event.reason && [VOICE_LOST, VOICE_NOT_CONNECTED].includes(before.note) ? before.note : event.reason;
 }
 
 /** What voice was doing stays while it is on; the next session starts without it. */

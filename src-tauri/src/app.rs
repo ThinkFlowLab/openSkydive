@@ -963,7 +963,10 @@ async fn voice_on_open(app: AppHandle) -> Result<Option<VoiceSource>, String> {
     let settings = app.state::<Core>().store.load();
     let dir = bridge_dir(app.path().resource_dir().ok());
     tauri::async_runtime::spawn_blocking(move || {
-        voice_setup::on_open(&settings, &login_env::lookup, &SystemVault, || voice_setup::models(&dir))
+        let found = voice_setup::on_open(&settings, &login_env::lookup, &SystemVault, || voice_setup::models(&dir))?;
+        // Looking for the models takes a moment, in which the person may have picked another voice.
+        let now = app.state::<Core>().store.load();
+        Ok(found.filter(|voice| voice_setup::in_use(&now, &login_env::lookup, &SystemVault) == *voice))
     })
     .await
     .map_err(|error| error.to_string())?

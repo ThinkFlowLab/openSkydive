@@ -4,7 +4,7 @@ import { takesDictation, type OverlayState, type Preferences, type Sharing } fro
 import type { Intent } from "../src/core/intent";
 import { routeRemote } from "../src/core/remoteRouter";
 import type { AgentTransport, EventListener } from "../src/transport/transport";
-import { Controller, NOTICE_MS, VOICE_ALERT_MS } from "../src/ui/controller";
+import { Controller, NOTICE_MS, VOICE_ALERT_MS, VOICE_CONNECT_MS } from "../src/ui/controller";
 
 class RecordingTransport implements AgentTransport {
   sent: AgentCommand[] = [];
@@ -1137,6 +1137,63 @@ describe("the voice that starts with the bar", () => {
     await opens();
     says(false, "Cloud voice reached its limit");
     expect([takesDictation(last()), last().liveVoice.note]).toEqual([true, "Cloud voice reached its limit"]);
+  });
+
+  const online = (on: boolean, connected: boolean, reason = ""): void => transport.deliver({ type: "live_voice", on, connected, spent_usd: 0, reason });
+
+  it("gives the microphone back to dictation when it ends by itself", async () => {
+    await opens();
+    online(true, false);
+    online(true, true);
+    expect(takesDictation(last())).toBe(false);
+    online(false, false, "Voice reached its hourly limit");
+    expect([takesDictation(last()), last().liveVoice.note]).toEqual([true, "Voice reached its hourly limit"]);
+  });
+
+  it("gives up when it does not connect, says so, and dictation listens", async () => {
+    await opens();
+    online(true, false);
+    online(true, false, "Could not reach the cloud voice model");
+    vi.advanceTimersByTime(VOICE_CONNECT_MS - 1);
+    expect(last().liveVoice.on).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false, why: "switch" });
+    expect([takesDictation(last()), last().liveVoice.note]).toEqual([true, "Gemini voice could not connect, so it is off."]);
+    online(false, false);
+    expect([takesDictation(last()), last().liveVoice.note]).toEqual([true, "Gemini voice could not connect, so it is off."]);
+    controller.handle({ type: "close" });
+    await opens();
+    expect(turnedOn()).toHaveLength(2);
+  });
+
+  it("stays on once it has connected, also when the connection drops later", async () => {
+    await opens();
+    online(true, true);
+    online(true, false, "Could not reach the cloud voice model");
+    vi.advanceTimersByTime(VOICE_CONNECT_MS * 2);
+    expect(last().liveVoice.on).toBe(true);
+  });
+
+  it("does not cut off a voice turned on by its switch, nor turn dictation on after it", async () => {
+    answers = [null];
+    await opens();
+    controller.handle({ type: "toggleLiveVoice", provider: "openai" });
+    online(true, false);
+    vi.advanceTimersByTime(VOICE_CONNECT_MS * 2);
+    expect(last().liveVoice.on).toBe(true);
+    online(false, false, "limit");
+    expect(takesDictation(last())).toBe(false);
+  });
+
+  it("starts after a quick close and reopen, once the last voice is off", async () => {
+    await opens();
+    online(true, true);
+    controller.handle({ type: "close" });
+    await opens();
+    expect(turnedOn()).toHaveLength(1);
+    online(false, false);
+    await settle();
+    expect(turnedOn()).toHaveLength(2);
   });
 
   it("starts again at the next opening after the bar closed", async () => {

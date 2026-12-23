@@ -481,7 +481,7 @@ class Session:
         return self.live.select_provider(provider) or self.live.missing_local()
 
     async def _set_live_voice(self, command: Command) -> None:
-        """Cloud voice on or off. Only the overlay's own switch sends this: no remote action, MCP tool or
+        """Cloud voice on or off. Only the overlay sends this, for its switch or as the person opens the bar: no remote action, MCP tool or
         voice intent can make the line, and Private mode refuses it."""
         if not command.on:
             self._voice_screen = self._voice_screen_idle = self._voice_answers = False

@@ -7,6 +7,7 @@ import {
   reduce,
   takesDictation,
   takesSteering,
+  VOICE_NOT_CONNECTED,
   type OverlayInput,
   type OverlayState,
   type Preferences,
@@ -22,6 +23,8 @@ const TICK_MS = 1000;
 export const NOTICE_MS = 4000;
 /** How long the pill shows what voice could not pass on. */
 export const VOICE_ALERT_MS = 4000;
+/** How long a voice that started with the bar may take to connect before dictation gets the microphone back. */
+export const VOICE_CONNECT_MS = 10_000;
 
 export interface ControllerDeps {
   transport: AgentTransport;
@@ -54,6 +57,12 @@ export class Controller {
   private closingVoice = false;
   /** The person turned cloud voice off with its switch: opening the bar does not turn it on until they do. */
   private voiceDeclined = false;
+  /** Cloud voice started with the bar, not by its switch: when it ends by itself, dictation listens again. */
+  private startedWithBar = false;
+  /** Runs from that start until the voice connects. */
+  private connectTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The bar was opened again before the bridge said the last voice is off: the voice starts once it is. */
+  private reopened = false;
   /** When the task shown last ended, while the bar still shows it fresh. */
   private endedAt: number | null = null;
   private readonly unsubscribe: () => void;
@@ -75,6 +84,7 @@ export class Controller {
       if (event.type === "live_voice" && event.on && (this.state.phase === "idle" || this.closingVoice)) {
         this.deps.transport.send({ type: "set_live_voice", on: false, why: "overlay_closed" });
       }
+      if (event.type === "live_voice" && (event.connected || !event.on)) this.voiceSettled(event.on);
     });
     this.ticker = setInterval(() => this.tick(), TICK_MS);
     deps.render(this.state);
@@ -188,7 +198,33 @@ export class Controller {
 
   private open(remote: boolean): void {
     this.apply({ type: "ui/open" });
-    if (!remote && this.awaitsVoice()) void this.startVoice();
+    if (remote) return;
+    this.reopened = this.closingVoice && this.state.liveVoice.on;
+    if (this.awaitsVoice()) void this.startVoice();
+  }
+
+  /** The bridge says the voice is connected, or off. */
+  private voiceSettled(on: boolean): void {
+    // A cold bridge says "off" before it takes the request up: the voice is still opening then.
+    if (this.state.liveVoice.opening) return;
+    this.stopConnectTimer();
+    if (on) return;
+    if (this.startedWithBar && this.state.micTaken && this.state.phase !== "idle") this.apply({ type: "ui/toggleMic" });
+    this.startedWithBar = false;
+    const reopened = this.reopened;
+    this.reopened = false;
+    if (reopened && this.awaitsVoice()) void this.startVoice();
+  }
+
+  private stopConnectTimer(): void {
+    if (this.connectTimer !== null) clearTimeout(this.connectTimer);
+    this.connectTimer = null;
+  }
+
+  private giveUpVoice(): void {
+    this.closeVoice("switch");
+    this.apply({ type: "live_voice", on: false, connected: false, spent_usd: this.state.liveVoice.spentUsd, reason: VOICE_NOT_CONNECTED });
+    this.voiceSettled(false);
   }
 
   /** Whether cloud voice may take over from dictation: it listens, and nothing was said to it yet. */
@@ -200,13 +236,17 @@ export class Controller {
   private async startVoice(): Promise<void> {
     try {
       const provider = (await this.deps.voiceOnOpen?.()) ?? null;
-      if (provider !== null && this.awaitsVoice()) this.toggleLiveVoice({ type: "toggleLiveVoice", provider });
+      if (provider === null || !this.awaitsVoice()) return;
+      this.toggleLiveVoice({ type: "toggleLiveVoice", provider });
+      this.startedWithBar = true;
+      this.connectTimer = setTimeout(() => this.giveUpVoice(), VOICE_CONNECT_MS);
     } catch (error) {
       console.error("openSkydive: could not tell whether cloud voice starts with the bar", error);
     }
   }
 
   private closeVoice(why: VoiceOffWhy): void {
+    this.stopConnectTimer();
     if (!this.state.liveVoice.opening && !this.state.liveVoice.on) return;
     if (this.state.liveVoice.opening) this.apply({ type: "ui/openingVoice", provider: null });
     // Keep rejecting delayed actions until the person explicitly switches on again.
@@ -265,6 +305,7 @@ export class Controller {
   private toggleLiveVoice({ provider, continuous, screen, screenIdle }: Extract<Intent, { type: "toggleLiveVoice" }>): void {
     if (this.state.liveVoice.opening || this.state.liveVoice.on) {
       this.voiceDeclined = true;
+      this.startedWithBar = false;
       return this.closeVoice("switch");
     }
     if (this.state.sharing.kind !== "all" || isRunning(this.state.phase)) return;

@@ -247,8 +247,11 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   openSkydive a Gemini key: one saved in the app, or the one your Google task model or Streaming uses. A
   `GEMINI_API_KEY` that is only in your environment does not count until you click **Use this key**. From then on Google
   gets what you say while the bar is open, billed to your key, with no picture of your screen. Pick **Dictation** under **Voice** to stop this for good.
+  A key given to the app changes nothing if a version from before this default saved your settings, or if setup saved
+  **Dictation**: pick Gemini under **Voice** once.
   **Turn off** keeps it off until you turn it on or restart the app. It does not start in Demo, in Private mode, on
   Linux, or with **Settings → Appearance → Microphone on when the bar opens** off; dictation is used where it can be.
+  Dictation also takes over when Gemini has not connected within 10 seconds of opening, or ends by itself.
 - **GPT-Live-1.2 preview** (macOS, `scripts/start.sh --gpt-live`). The bridge uses `OPENAI_API_KEY` to open a
   session at `https://api.openai.com/v1/live/sessions`. WebRTC negotiation includes local network candidates.
   Once connected, OpenAI receives continuous microphone audio, including silence, background speech and short
