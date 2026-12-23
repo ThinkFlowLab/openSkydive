@@ -86,7 +86,7 @@ const qa = {
   },
   scroller: () => root.querySelector<HTMLElement>('[data-part="panel-body"]'),
   /** The Allow button, as drawn: present, enabled, and in the panel's visible area below nothing. */
-  buttons: () => [...root.querySelectorAll<HTMLButtonElement>('[data-part="ask"] .actions button')].map((b) => ({
+  buttons: () => [...root.querySelectorAll<HTMLButtonElement>('[data-part="ask-foot"] .actions button')].map((b) => ({
     label: b.textContent ?? "",
     disabled: b.disabled,
   })),
@@ -118,7 +118,7 @@ const qa = {
       const { left, top, right, bottom } = n.getBoundingClientRect();
       return { left: Math.round(left), top: Math.round(top), right: Math.round(right), bottom: Math.round(bottom) };
     };
-    const allow = [...root.querySelectorAll<HTMLButtonElement>('[data-part="ask"] .actions button')].find((b) =>
+    const allow = [...root.querySelectorAll<HTMLButtonElement>('[data-part="ask-foot"] .actions button')].find((b) =>
       b.classList.contains("primary"),
     );
     return {
@@ -146,21 +146,20 @@ const qa = {
   },
   /**
    * What of the question or the failure on screen is not wholly in view: cut off, outside a window `width` wide or the
-   * panel's scroll area, or under its pinned buttons. The pill's text and buttons, or the panel's.
+   * panel's scroll area. The pill's text and buttons, or the panel's.
    */
   outOfView: (width: number) => {
     const inPanel = root.querySelector('[data-part="panel"]') !== null;
     const parts = inPanel
-      ? ['[data-part="question"]', '.result:not([hidden]) .answer', '.result:not([hidden]) .detail', '.ask .actions button', '.result .actions button']
+      ? ['[data-part="question"]', '.result:not([hidden]) .answer', '.result:not([hidden]) .detail', '.ask-foot button']
       : ['[data-part="title"]', '[data-part="meta"]', '.actions button'];
     const area = qa.scroller()?.getBoundingClientRect();
     const start = root.getBoundingClientRect().left;
     return parts.flatMap((selector) => [...root.querySelectorAll<HTMLElement>(selector)]).filter((n) => n.getClientRects().length > 0).filter((n) => {
       const { left, right, top, bottom } = n.getBoundingClientRect();
-      const foot = n.closest(".actions") === null ? [...root.querySelectorAll('.ask-foot, .result > .actions')].map((each) => each.getBoundingClientRect()).find(({ height }) => height > 0) : undefined;
       const cut = n.scrollWidth > n.clientWidth + 1 || n.scrollHeight > n.clientHeight + 2;
-      const lowest = Math.min(area?.bottom ?? Infinity, foot?.top ?? Infinity);
-      return cut || right - left < 5 || left < start || right > start + width || top < (area?.top ?? 0) - 1 || bottom > lowest + 1;
+      const inside = n.closest(".panel-body") === null || area === undefined || (top >= area.top - 1 && bottom <= area.bottom + 1);
+      return cut || !inside || right - left < 5 || left < start || right > start + width;
     }).map((n) => n.getAttribute("aria-label") ?? n.textContent ?? "");
   },
   /** Where the keyboard focus is: the focused element's data-part, or its tag when it has none. */

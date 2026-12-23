@@ -1,10 +1,28 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initialState, reduce, type OverlayInput, type OverlayState } from "../src/core/overlayState";
+import type { AgentCommand, AgentEvent } from "../src/core/protocol";
 import { routeShortcut } from "../src/core/shortcutRouter";
 import { NO_KEY_LABELS } from "../src/core/shortcuts";
+import type { AgentTransport, EventListener } from "../src/transport/transport";
+import { Controller, VOICE_ALERT_MS } from "../src/ui/controller";
 import { createView, SEEN_AFTER_MS, type Seeing } from "../src/ui/view";
+
+class FakeTransport implements AgentTransport {
+  readonly sent: AgentCommand[] = [];
+  private readonly listeners = new Set<EventListener>();
+  onEvent(listener: EventListener): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+  send(command: AgentCommand): void {
+    this.sent.push(command);
+  }
+  deliver(event: AgentEvent): void {
+    for (const listener of this.listeners) listener(event);
+  }
+}
 
 const css = readFileSync(resolve(__dirname, "../src/styles/glass.css"), "utf8");
 const AREA = 300;
@@ -69,7 +87,10 @@ beforeEach(() => {
   current = initialState();
   draw = createView(
     root,
-    (intent) => intent.type === "seen" && handle({ type: "ui/partSeen", id: intent.id, part: intent.part }),
+    (intent) => {
+      if (intent.type === "seen") handle({ type: "ui/partSeen", id: intent.id, part: intent.part });
+      if (intent.type === "tallQuestion") handle({ type: "ui/tallQuestion", id: intent.id });
+    },
     () => NO_KEY_LABELS,
     true,
     async () => [],
@@ -92,7 +113,7 @@ describe("a question under a long answer in the panel", () => {
   });
 
   it("cannot be allowed by its key or its button until it has been in view for half a second", () => {
-    const send = (): HTMLButtonElement => [...part("[data-part=ask]").querySelectorAll("button")].find((each) => each.textContent === "Send") as HTMLButtonElement;
+    const send = (): HTMLButtonElement => [...part("[data-part=ask-foot]").querySelectorAll("button")].find((each) => each.textContent === "Send") as HTMLButtonElement;
     expect([allowKey(), send().disabled]).toEqual([null, true]);
     pass(SEEN_AFTER_MS - 1);
     expect([allowKey(), send().disabled]).toEqual([null, true]);
@@ -141,16 +162,30 @@ describe("a question's place in the panel", () => {
     expect(openAt({ top: 100, height: 120 }, 10)).toBe(10);
   });
 
+  it("is brought up from the lower edge, no further than its buttons need", () => {
+    expect(openAt({ top: 250, height: 120 }, 0)).toBe(70);
+  });
+
+  it("does not move the panel once the question has gone", () => {
+    block = { top: 800, height: 120 };
+    handle(...working, { type: "ui/open" });
+    body().scrollTop = 597;
+    handle(question);
+    handle({ type: "ui/answer", allow: false });
+    pass(0);
+    expect(body().scrollTop).toBe(597);
+  });
+
   it("is scrolled up to when the person is further down", () => {
     expect(openAt({ top: 100, height: 120 }, 400)).toBe(100);
   });
 
   it("starts at its first line when it is taller than the panel, and says how to read the rest", () => {
     expect(openAt({ top: 800, height: 900 }, 0)).toBe(800);
-    Object.defineProperty(body(), "scrollHeight", { value: 1700 });
+    Object.defineProperty(body(), "scrollHeight", { value: 1700, configurable: true });
     pass(SEEN_AFTER_MS);
     expect(allowKey()).toBeNull();
-    expect(part("[data-part=scroll-hint]").textContent).toContain("Scroll down to see the whole question; Send works once you have.");
+    expect(part("[data-part=scroll-hint]").textContent).toContain("Scroll to the end to turn on Send.");
     body().scrollTop = 800 + 850 - (AREA - PINNED);
     pass(SEEN_AFTER_MS);
     pass(SEEN_AFTER_MS);
@@ -180,20 +215,227 @@ describe("a failure under a long answer in the panel", () => {
 });
 
 describe("the buttons in the panel", () => {
-  const pinned = (selector: string, ...inputs: OverlayInput[]): boolean => {
-    document.head.innerHTML = `<style>${css}</style>`;
-    handle(...working, { type: "ui/open" }, ...inputs);
-    return getComputedStyle(part(selector)).position === "sticky";
-  };
-
-  it("stay in view under a question and under a failure, however long", () => {
-    expect(pinned("[data-part=ask-foot]", question)).toBe(true);
-    expect(pinned(".result .actions", failure)).toBe(true);
+  it.each<[string, string, OverlayInput]>([["a question", "Skip", question], ["a failure", "Retry", failure]])("of %s are outside what scrolls, so they stay in view and nothing passes behind them", (_name, label, input) => {
+    handle(...working, { type: "ui/open" }, input);
+    const button = [...root.querySelectorAll("button")].find((each) => each.textContent === label) as HTMLButtonElement;
+    expect(body().contains(button)).toBe(false);
+    expect(button.closest("[hidden]")).toBeNull();
   });
 
-  it("are not pinned under a pause or a good result", () => {
-    expect(pinned("[data-part=ask-foot]", { type: "paused", task: "t1", reason: "Paused", resumable: true })).toBe(false);
-    expect(pinned(".result .actions", { type: "done", task: "t1", summary: "Sent", steps: 1 })).toBe(false);
+  it("go with the task", () => {
+    handle(...working, { type: "ui/open" }, question);
+    handle({ type: "ui/dismiss" }, { type: "ui/open" });
+    expect(part("[data-part=ask-foot]").hidden).toBe(true);
+  });
+});
+
+describe("the hint of a question longer than the panel", () => {
+  const hint = (): string => part("[data-part=scroll-hint-said]").textContent ?? "";
+
+  it.each([["Send", "Send"], ["发送", "发送"], ["", "Allow"]])("says how to turn on the button that says “%s”", (allow, label) => {
+    block = { top: 800, height: 900 };
+    handle(...working, { type: "ui/open" }, { ...question, allow } as OverlayInput);
+    Object.defineProperty(body(), "scrollHeight", { value: 1700, configurable: true });
+    pass(0);
+    pass(SEEN_AFTER_MS);
+    expect(hint()).toBe(`Scroll to the end to turn on ${label}.`);
+    Object.defineProperty(body(), "scrollHeight", { value: 801, configurable: true });
+    pass(0);
+    expect(hint()).toBe(`Scroll to the end to turn on ${label}.`); // one pixel left to scroll
+    body().scrollTop = 1690;
+    pass(0);
+    expect(hint()).toBe(`Scroll up to turn on ${label}.`);
+    body().scrollTop = 800;
+    pass(0);
+    Object.defineProperty(body(), "scrollHeight", { value: 0, configurable: true });
+    pass(0);
+    expect(hint()).toBe(`See the whole question to turn on ${label}.`);
+  });
+});
+
+describe("a spoken yes to a question in the panel", () => {
+  const TOO_EARLY = "Not allowed yet: the whole question was not in view. Read it, then say yes again or press Send";
+  let transport: FakeTransport;
+  let controller: Controller;
+  const yes = (): void => transport.deliver({ type: "voice_answer", task: "t1", id: "c1", allow: true });
+  const answers = (): unknown[] => transport.sent.filter(({ type }) => type === "answer");
+  const ask = (more: Record<string, unknown> = {}): void => {
+    controller.handle({ type: "open" });
+    controller.handle({ type: "submit", text: "Send the totals" });
+    transport.deliver({ type: "live_voice", voice_provider: "gemini", on: true, connected: true, spent_usd: 0, reason: "" });
+    transport.deliver({ type: "voice_listening" });
+    controller.handle({ type: "open" });
+    transport.deliver({ ...question, ...more } as AgentEvent);
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    transport = new FakeTransport();
+    const show = createView(root, (intent) => controller.handle(intent), () => NO_KEY_LABELS, true, async () => [], seeing);
+    controller = new Controller({ transport, clock: () => 0, newTaskId: () => "t1", openPane: () => {}, render: (state) => {
+      current = state;
+      show(state);
+    } });
+  });
+
+  afterEach(() => {
+    controller.dispose();
+    vi.useRealTimers();
+  });
+
+  it("is not taken while the question is out of view: the bar says so, brings it there, and takes the same yes then", () => {
+    block = { top: 800, height: 120 };
+    ask();
+    pass(0);
+    body().scrollTop = 0;
+    pass(0);
+    yes();
+    expect(answers()).toEqual([]);
+    expect(part("[data-part=cloud-note]").textContent).toContain(TOO_EARLY);
+    pass(0);
+    expect(body().scrollTop).toBe(620);
+    pass(SEEN_AFTER_MS);
+    pass(SEEN_AFTER_MS);
+    yes();
+    expect(answers()).toEqual([{ type: "answer", task: "t1", id: "c1", allow: true }]);
+  });
+
+  it("shows the next page of a question longer than the panel each time, and allows it after the last", () => {
+    block = { top: 800, height: 900 };
+    ask();
+    Object.defineProperty(body(), "scrollHeight", { value: 1700, configurable: true });
+    const places: number[] = [];
+    for (let said = 0; said < 10 && answers().length === 0; said += 1) {
+      pass(0);
+      pass(SEEN_AFTER_MS);
+      pass(SEEN_AFTER_MS);
+      places.push(body().scrollTop);
+      yes();
+    }
+    // A page is the 260 px over the buttons, less the 24 px kept in view.
+    expect(places).toEqual([800, 1036, 1272, 1398]);
+    expect(answers()).toEqual([{ type: "answer", task: "t1", id: "c1", allow: true }]);
+  });
+
+  it.each([[500, 620], [920, 800]])("brings back a question that is just out of view, from %d px", (from, to) => {
+    block = { top: 800, height: 120 };
+    ask();
+    pass(0);
+    body().scrollTop = from;
+    yes();
+    pass(0);
+    expect(body().scrollTop).toBe(to);
+  });
+
+  it("is told at once each time, for its own full time", () => {
+    block = { top: 800, height: 120 };
+    ask();
+    yes();
+    vi.advanceTimersByTime(VOICE_ALERT_MS - 1);
+    yes();
+    vi.advanceTimersByTime(VOICE_ALERT_MS - 1);
+    expect(current.voiceAlert).toBe(TOO_EARLY);
+    vi.advanceTimersByTime(1);
+    expect(current.voiceAlert).toBe("");
+  });
+
+  it("opens the panel again on a picture question that was put away", () => {
+    block = { top: 0, height: 120 };
+    ask({ preview: "data:image/png;base64,iVBORw0KGgo=" });
+    controller.handle({ type: "close" });
+    expect([...root.querySelectorAll("[data-part=pill] button")].map((each) => each.getAttribute("aria-label") ?? each.textContent)).toEqual(["Expand", "Skip"]);
+    yes();
+    expect(answers()).toEqual([]);
+    expect(root.querySelector("[data-part=panel]")).not.toBeNull();
+    expect(current.voiceAlert).toBe(TOO_EARLY);
+  });
+
+  it("is told that it cannot be, when the question's picture cannot be shown", () => {
+    block = { top: 0, height: 120 };
+    ask({ preview: "" });
+    yes();
+    expect(current.voiceAlert).toBe("Not allowed: the question's picture cannot be shown. Say no or press Skip");
+    expect(answers()).toEqual([]);
+  });
+
+  it("a spoken no is taken wherever the question is", () => {
+    block = { top: 800, height: 120 };
+    ask();
+    transport.deliver({ type: "voice_answer", task: "t1", id: "c1", allow: false });
+    expect(answers()).toEqual([{ type: "answer", task: "t1", id: "c1", allow: false }]);
+  });
+});
+
+describe("a question too long for the pill", () => {
+  const nothing = async (): Promise<void> => void (await Promise.resolve());
+  /** The question's words are `px` high, on a pill that shows 160 px of them. */
+  const height = (px: number): void => {
+    Object.defineProperty(HTMLElement.prototype, "scrollHeight", { configurable: true, get: () => px });
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 160 });
+  };
+  const restore = [Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollHeight"), Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight")];
+  const names = (): (string | null)[] => [...root.querySelectorAll("[data-part=pill] button")].map((each) => each.getAttribute("aria-label") ?? each.textContent);
+
+  beforeEach(() => {
+    block = { top: 0, height: 900 };
+  });
+
+  afterEach(() => {
+    for (const [i, name] of (["scrollHeight", "clientHeight"] as const).entries()) {
+      Reflect.deleteProperty(HTMLElement.prototype, name);
+      if (restore[i] !== undefined) Object.defineProperty(HTMLElement.prototype, name, restore[i]);
+    }
+  });
+
+  it("opens the panel, which allows it once all of it was in view, and goes back to the pill once answered", async () => {
+    height(162);
+    handle(...working, question);
+    await nothing();
+    expect(current.view).toBe("panel");
+    expect(allowKey()).toBeNull();
+    handle({ type: "ui/answer", allow: false });
+    expect(current.view).toBe("pill");
+  });
+
+  it("stays collapsed when the person puts it away, and is not allowed there", async () => {
+    height(162);
+    handle(...working, { type: "ui/open" }, question);
+    await nothing();
+    handle({ type: "ui/close" });
+    await nothing();
+    expect(current.view).toBe("pill");
+    expect(allowKey()).toBeNull();
+    expect(names()).toEqual(["Expand", "Skip"]);
+    handle({ type: "ui/open" }, { type: "ui/close" });
+    await nothing();
+    expect([current.view, allowKey()]).toEqual(["pill", null]);
+  });
+
+  it("does not hold back one that the pill shows whole, nor the question after it", async () => {
+    height(161);
+    handle(...working, question);
+    await nothing();
+    expect([current.view, allowKey()]).toEqual(["pill", ALLOWS]);
+    handle({ type: "ui/tallQuestion", id: "c0" });
+    expect(allowKey()).toEqual(ALLOWS);
+  });
+
+  it("does not open the panel for a long step or failure", async () => {
+    height(900);
+    handle(...working);
+    handle(failure);
+    await nothing();
+    expect(current.view).toBe("pill");
+  });
+});
+
+describe("an answer button whose label is a whole sentence", () => {
+  it("keeps the whole label for a screen reader and on hover", () => {
+    const label = "把第三季度的销售报告和所有附件一起发送给财务部的全体同事并且抄送给上海和北京两个分公司的负责人";
+    handle(...working, { ...question, allow: label } as OverlayInput);
+    const allow = part("[data-part=pill] .btn.primary");
+    expect([allow.textContent, allow.title]).toEqual([label, label]);
+    expect(part("[data-part=pill] .actions").lastElementChild?.textContent).toBe("Skip");
   });
 });
 
@@ -207,6 +449,13 @@ describe("the pill", () => {
 
   it.each<[string, OverlayInput[]]>([["a question", [question]], ["a failure", [failure]], ["the click-through notice", [busy]]])("shows the whole of %s, on as many lines as it takes", (_name, inputs) => {
     expect(wrapsTitle(...inputs)).toBe(true);
+  });
+
+  it.each([["Your chat server gave no usable answer (HTTP 500)", "asr-chat"], ["Cloud voice could not take My language: it guesses your language until you turn it on again", "gemini"]] as const)("gives the notice “%s” lines of its own, under a question", (notice, voice_provider) => {
+    expect(wrapsTitle(question, { type: "live_voice", voice_provider, on: true, connected: true, spent_usd: 0, reason: "" }, { type: "voice_alert", text: notice })).toBe(true);
+    const { order, flexBasis, whiteSpace } = getComputedStyle(part("[data-part=pill] [data-part=meta]"));
+    expect(part("[data-part=pill] [data-part=meta]").textContent).toBe(notice);
+    expect([order, flexBasis, whiteSpace]).toEqual(["1", "100%", "pre-wrap"]);
   });
 
   it("keeps a step on one line", () => {

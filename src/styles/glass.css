@@ -75,8 +75,9 @@ body {
 /* A question or a failure shows in full: its title takes the lines it needs, and a notice or a detail has its own
    lines under it. The buttons stay where they are on one line. */
 .pill[data-full] .pill-row { flex-wrap: wrap; row-gap: 4px; height: auto; min-height: 32px; padding-block: 7px; }
-.pill[data-full] .actions { align-self: flex-start; }
-.pill[data-full] .title { max-height: var(--body-max, 560px); overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pill[data-full] .actions { align-self: flex-start; margin-left: auto; }
+/* A question longer than this opens the panel. */
+.pill[data-full] .title { min-width: 200px; max-height: 160px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .pill[data-full] .meta {
   order: 1;
   flex: 1 1 100%;
@@ -178,6 +179,9 @@ body {
   cursor: default;
   flex: none;
 }
+/* A label too long for its button is cut; the question beside it keeps its room and Skip its place. */
+.pill[data-full] .btn:not(.icon), .ask-foot .btn { display: inline-flex; align-items: center; justify-content: center; max-width: 200px; }
+.btn-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .btn:hover { background: rgba(255, 255, 255, 0.2); }
 .btn:disabled { opacity: 0.45; }
 .btn:disabled:hover { background: rgba(255, 255, 255, 0.12); }
@@ -208,7 +212,7 @@ body {
   max-height: calc(var(--body-max, 560px) + 180px);
   scrollbar-color: rgba(255, 255, 255, 0.4) transparent;
   box-sizing: border-box;
-  width: 680px;
+  width: min(680px, var(--bar-max, 680px));
   border-radius: var(--radius);
   padding: 8px;
   animation: drop 220ms ease-out;
@@ -322,18 +326,23 @@ body {
   border-radius: 6px;
   border: 1px solid rgba(255, 255, 255, 0.18);
 }
-/* The question's footer: the scroll hint, when there is one, on its own line over the answer buttons. */
-.ask-foot { flex: 1 1 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
-.ask-foot:not(:has(> .scroll-hint)):has(> .actions:empty) { display: none; }
-/* A question or a failure may be taller than the panel: its buttons stay in view as the panel scrolls. */
-.result[data-outcome="failed"] > .actions { flex: 1 1 100%; background: rgba(82, 36, 36, 0.92); }
-.ask[data-asks] > .ask-foot { background: rgba(28, 28, 32, 0.92); }
-.result[data-outcome="failed"] > .actions,
-.ask[data-asks] > .ask-foot {
-  position: sticky;
-  bottom: 0;
-  padding: 6px 0;
+/* Under the scrolling body, so nothing passes behind it and every button stays in view: the scroll hint, when there is
+   one, on its own line over the buttons. The panel's own tint, to its edges and fading in, a little stronger so that
+   the amber hint reads over a white window. */
+.ask-foot {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0 -8px -8px;
+  padding: 12px 8px 14px 18px;
+  border-radius: 0 0 var(--radius) var(--radius);
+  background: linear-gradient(180deg, rgba(18, 20, 30, 0), rgba(18, 20, 30, 0.5) 12px);
 }
+.ask-foot:not(:has(.btn)) { display: none; }
+/* A greyed out Allow keeps its label readable over any desktop. */
+.ask-foot .btn.primary:disabled { opacity: 1; background: rgba(255, 255, 255, 0.08); color: rgba(255, 255, 255, 0.8); }
+.ask-foot .btn.primary:disabled .key-hint { color: inherit; border-color: rgba(255, 255, 255, 0.22); }
 /* Text on the left, "Show the rest" at the right end: never where Allow, the first answer button, appears below. */
 .scroll-hint { align-self: stretch; display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--amber); }
 .scroll-hint-text { flex: 1; min-width: 0; }

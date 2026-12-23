@@ -140,14 +140,14 @@ describe("a press aimed at a button that another one replaced", () => {
   it.each(["Send", "Skip"])("does not answer with %s in the panel, where another part of the panel was before the question", (name) => {
     settle(...started, step, inPanel);
     show(state([...started, step, inPanel, question("c1"), seen]));
-    click(button(name, "[data-part=ask]"));
+    click(button(name, "[data-part=ask-foot]"));
     expect(intents).toEqual([]);
   });
 
   it("does not approve when the question's buttons move under it, as Show less does", () => {
     const steps = [1, 2, 3].map((n): OverlayInput => ({ type: "step", task: "t1", n, title: `Step ${n}`, dry: false }));
     settle(...started, ...steps, inPanel);
-    const row = root.querySelector("[data-part=ask] .actions") as HTMLElement;
+    const row = root.querySelector("[data-part=ask-foot] .actions") as HTMLElement;
     // Each step takes 25 px over the buttons.
     row.getBoundingClientRect = () => new DOMRect(20, 25 * root.querySelectorAll("[data-part=steps] li:not([hidden])").length, 100, 32);
     settle(...started, ...steps, inPanel, question("c1"), seen);
@@ -155,10 +155,10 @@ describe("a press aimed at a button that another one replaced", () => {
     now += 1000;
     click(button("Show less", "[data-part=now]"));
     now += 50;
-    click(button("Send", "[data-part=ask]"), 2);
+    click(button("Send", "[data-part=ask-foot]"), 2);
     expect(intents).toEqual([]);
     now += 1500;
-    click(button("Send", "[data-part=ask]"));
+    click(button("Send", "[data-part=ask-foot]"));
     expect(intents).toEqual([{ type: "answer", allow: true }]);
   });
 
@@ -172,7 +172,7 @@ describe("a press aimed at a button that another one replaced", () => {
   });
 
   it("does not approve in the panel, where Allow comes in Skip's place", () => {
-    const ask = "[data-part=ask] .actions";
+    const ask = "[data-part=ask-foot] .actions";
     settle(...started, step, inPanel, paused(true));
     show(state([...started, step, inPanel, question("c1")]));
     click(button("Send", ask));
@@ -186,7 +186,7 @@ describe("a press aimed at a button that another one replaced", () => {
   });
 
   it("does not skip in the panel, where Skip slides into Allow's place", () => {
-    const ask = "[data-part=ask] .actions";
+    const ask = "[data-part=ask-foot] .actions";
     settle(...started, question("c1"), inPanel);
     const open = state([...started, question("c1"), inPanel]);
     show({ ...open, confirm: { ...open.confirm!, picture: "pending" } });

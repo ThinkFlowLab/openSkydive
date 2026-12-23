@@ -2,7 +2,7 @@
 
 Checks, in Apple's WebKit (the engine Tauri uses on macOS), that a picture question's Allow button appears
 only once the picture, the question and the screen-text block have each been inside the panel body's visible
-area (above the question's buttons, which stay pinned at its bottom), and that collapsing to the pill drops it.
+area (the question's buttons are under it, outside what scrolls), and that collapsing to the pill drops it.
 
 CI runs it in the `overlay-macos` job. `npx tsc --noEmit` type-checks `page/harness.ts` with the app, so a change
 to `createView` or the controller that the harness does not follow fails there, not only here.

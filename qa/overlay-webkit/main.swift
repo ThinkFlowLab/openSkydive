@@ -417,17 +417,22 @@ return c.toDataURL('image/png');
     _ = await js("""
     qa.handle({ type: 'stop' }); qa.handle({ type: 'dismiss' });
     document.documentElement.style.setProperty('--bar-max', '700px');
-    qa.toggle(); qa.handle({ type: 'submit', text: 'send the totals' });
+    qa.line({ type: 'live_voice', on: false, connected: false, spent_usd: 0, reason: '' }); // stopping the task before asked for it
+    qa.toggle(); qa.handle({ type: 'toggleLiveVoice', provider: 'asr-chat' }); qa.handle({ type: 'submit', text: 'send the totals' });
     qa.line({ type: 'step', task: qa.state().task, n: 1, title: 'Opening Mail', dry: false }); return 0;
     """)
     let long = "Take over your mouse and keyboard to click the Export button in the toolbar of Numbers? The keys go to TextEdit, the app in front now."
     let chinese = "把第三季度的销售报告和所有附件一起发送给财务部的全体同事并且抄送给上海和北京两个分公司的负责人以及外部审计师?"
-    for (step, text) in [("7a-pill-long-question", long), ("7b-pill-chinese-question", chinese)] {
-        _ = await js("qa.line({ type: 'confirm', task: qa.state().task, id: '\(step)', question: '\(text)', allow: 'Allow' }); return 0;")
+    // The bridge names the button by the title's first word, which is all of a Chinese title.
+    for (step, text, allow) in [("7a-pill-long-question", long, "Take over"), ("7b-pill-chinese-question", chinese, String(chinese.dropLast()))] {
+        _ = await js("qa.line({ type: 'confirm', task: qa.state().task, id: '\(step)', question: '\(text)', allow: '\(allow)' }); return 0;")
         await inView(step)
     }
-    _ = await js("qa.line({ type: 'live_voice', on: true, connected: true, spent_usd: 0, reason: '', voice_provider: 'gemini' }); qa.line({ type: 'voice_alert', text: 'Cloud voice could not take My language: it guesses your language until you turn it on again' }); return 0;")
-    await inView("7c-pill-question-with-notice")
+    _ = await js("qa.line({ type: 'live_voice', on: true, connected: true, spent_usd: 0, reason: '', voice_provider: 'asr-chat' }); return 0;")
+    for notice in ["Your chat server gave no usable answer (HTTP 500)", "Cloud voice could not take My language: it guesses your language until you turn it on again"] {
+        let meta = await json("qa.line({ type: 'voice_alert', text: '\(notice)' }); return document.querySelector('[data-part=meta]')?.textContent ?? '';")
+        await inView("7c-pill-question-with-notice", alsoOk: meta == "\"\(notice)\"", note: "(notice \(meta))")
+    }
     _ = await js("qa.line({ type: 'failed', task: qa.state().task, reason: 'The model did not answer', detail: 'HTTP 401 from https://openrouter.ai/api/v1/chat/completions: '.repeat(3) }); return 0;")
     await inView("7d-pill-failure")
 

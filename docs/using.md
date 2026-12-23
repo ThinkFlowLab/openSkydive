@@ -85,7 +85,7 @@ second click of a double-click on another button. Shortcuts do not have this wai
 place, greyed out, and **Resume** is at the left of the other buttons.
 
 In the panel, a question or a failure scrolls into view by itself. The button that allows a question, and its key,
-work once the whole question has been in view for half a second.
+work once the whole question has been in view for half a second. A question too long for the pill opens the panel.
 
 While the agent thinks or works without Cloud voice, the pill says **Not listening**. Expand it to type a change.
 

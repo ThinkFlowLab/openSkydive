@@ -126,7 +126,19 @@ export interface ConfirmRequest {
   seen: AskPart[];
   /** The view the person had before this question opened the panel, to go back to once it is answered. */
   returnTo: View | null;
+  /** The pill has no room for the whole of it. */
+  tall: boolean;
+  /** The person collapsed the panel with it: it stays on the pill until they open the panel. */
+  collapsed: boolean;
+  /** How many spoken yeses came before the whole question was in view: each brings more of it there. */
+  unseenYes: number;
 }
+
+/** What a spoken yes gets that came too early: what to do, naming the question's own allow button. */
+export const unseenYes = ({ allow, picture }: ConfirmRequest): string =>
+  picture === "missing"
+    ? "Not allowed: the question's picture cannot be shown. Say no or press Skip"
+    : `Not allowed yet: the whole question was not in view. Read it, then say yes again or press ${allow || "Allow"}`;
 
 /** What of a question must be seen in the panel before it may be allowed there. */
 export function partsToSee(confirm: ConfirmRequest): AskPart[] {
@@ -135,22 +147,23 @@ export function partsToSee(confirm: ConfirmRequest): AskPart[] {
 }
 
 /**
- * True when the open question may be allowed now. The pill shows the whole of one without a picture. In the panel each
- * of its parts, a picture drawn, has been within the visible scroll area.
+ * True when the open question may be allowed now. On the pill: one without a picture that the pill shows the whole of.
+ * In the panel: each of its parts, a picture drawn, has been within the panel's scroll area.
  */
 export function canAllow(state: OverlayState): boolean {
   const confirm = state.phase === "confirm" ? state.confirm : null;
   if (confirm === null) return false;
-  if (state.view !== "panel") return confirm.picture === "none";
+  if (state.view !== "panel") return !panelOnly(confirm);
   return drawnInFull(confirm) && partsToSee(confirm).every((part) => confirm.seen.includes(part));
 }
 
 /** False while a question's picture is still to be drawn, or cannot be. */
 export const drawnInFull = ({ picture }: ConfirmRequest): boolean => picture === "none" || picture === "shown";
 
-/** True when the open question came with a picture: it is answered in the panel, never in the pill. */
-export const asksWithPicture = (state: OverlayState): boolean =>
-  state.confirm !== null && state.confirm.picture !== "none";
+/** True when a question is allowed in the panel, never on the pill: it has a picture, or is too long for the pill. */
+const panelOnly = ({ picture, tall }: ConfirmRequest): boolean => picture !== "none" || tall;
+
+export const asksInPanel = ({ confirm }: OverlayState): boolean => confirm !== null && panelOnly(confirm);
 
 /** What opens inside the panel, under the request box. */
 export type Drawer = "voice" | "history";
@@ -277,6 +290,13 @@ type KeptChoice =
   | { type: "ui/unsaved"; reason: string }
   | { type: "ui/settingsUnread"; detail: string };
 
+/** A question may not be allowed where it is, or not yet. */
+type AskAction =
+  /** The pill had no room for the whole question. */
+  | { type: "ui/tallQuestion"; id: string }
+  /** A spoken yes came to a question that may not be allowed yet. */
+  | { type: "ui/unseenYes" };
+
 export type UiAction =
   | { type: "ui/open" }
   | { type: "ui/close" }
@@ -287,6 +307,7 @@ export type UiAction =
   | { type: "ui/dismiss" }
   | { type: "ui/toggleMic" }
   | KeptChoice
+  | AskAction
   | { type: "ui/openingVoice"; provider: VoiceProvider | null }
   /** The voice that started with the bar was given up: it did not connect. */
   | { type: "ui/voiceNotConnected" }
@@ -608,7 +629,7 @@ const settingsUnread = (state: OverlayState, detail: string): OverlayState => {
 const openingVoice = (state: OverlayState, opening: VoiceProvider | null): OverlayState =>
   ({ ...state, liveVoice: opening ? { ...LIVE_VOICE_OFF, opening } : LIVE_VOICE_OFF, voiceNext: null });
 
-function reduceKeptChoice(state: OverlayState, action: KeptChoice): OverlayState {
+function reduceKeptChoice(state: OverlayState, action: KeptChoice | AskAction): OverlayState {
   switch (action.type) {
     case "ui/toggleVoiceSound":
       return { ...state, voiceSound: !state.voiceSound };
@@ -618,7 +639,19 @@ function reduceKeptChoice(state: OverlayState, action: KeptChoice): OverlayState
       return { ...state, unsaved: action.reason };
     case "ui/settingsUnread":
       return settingsUnread(state, action.detail);
+    default:
+      return reduceAsk(state, action);
   }
+}
+
+const reduceAsk = (state: OverlayState, action: AskAction): OverlayState =>
+  action.type === "ui/tallQuestion" ? tallQuestion(state, action.id) : tooEarlyYes(state);
+
+/** A spoken yes to a question that may not be allowed yet: the panel opens on it, and the bar says what to do. */
+function tooEarlyYes(state: OverlayState): OverlayState {
+  const { confirm } = state;
+  if (confirm === null) return state;
+  return { ...state, view: "panel", voiceAlert: unseenYes(confirm), confirm: { ...confirm, unseenYes: confirm.unseenYes + 1 } };
 }
 
 function reduceUi(state: OverlayState, action: UiAction): OverlayState {
@@ -683,7 +716,7 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
 
 /** The person collapsed the panel a question opened: from then on the view is theirs, kept once it is answered. */
 const keepChosenView = (state: OverlayState): OverlayState =>
-  state.confirm?.returnTo == null ? state : { ...state, confirm: { ...state.confirm, returnTo: null } };
+  state.confirm === null ? state : { ...state, confirm: { ...state.confirm, returnTo: null, collapsed: true } };
 
 /** True while the panel is on screen with the open question in it, so its picture can be in the page. */
 const panelShowsQuestion = (state: OverlayState): boolean => state.phase === "confirm" && state.view === "panel";
@@ -694,6 +727,14 @@ function pictureDrawn(state: OverlayState, id: string, picture: "shown" | "missi
   if (confirm === null || confirm.id !== id || confirm.picture === "none" || confirm.picture === "missing") return state;
   if (!panelShowsQuestion(state) || confirm.picture === picture) return state;
   return { ...state, confirm: { ...confirm, picture } };
+}
+
+/** A question too long for the pill opens the panel, as one with a picture does, and goes back to the pill once answered. */
+function tallQuestion(state: OverlayState, id: string): OverlayState {
+  const { confirm, view } = state;
+  if (confirm === null || confirm.id !== id || view === "panel") return state;
+  const known = { ...confirm, tall: true };
+  return confirm.collapsed ? { ...state, confirm: known } : { ...state, view: "panel", confirm: { ...known, returnTo: view } };
 }
 
 /** A part counts as seen only for the open question, while the panel shows it, with its picture drawn if it has one. */
@@ -732,6 +773,9 @@ function confirmOf(event: Extract<AgentEvent, { type: "confirm" }>, view: View):
     target: isTarget(event.target) ? event.target : null,
     seen: [],
     returnTo: picture !== "none" && view !== "panel" ? view : null,
+    tall: false,
+    collapsed: false,
+    unseenYes: 0,
   };
 }
 

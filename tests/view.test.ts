@@ -312,7 +312,7 @@ describe("the panel", () => {
 
   it("offers only Dismiss once the task is done", () => {
     show(opened([...started, { type: "done", task: "t1", summary: "Saved it", steps: 1 }]));
-    const result = [...root.querySelectorAll(".result button")].map((b) => b.getAttribute("aria-label") ?? b.textContent);
+    const result = [...root.querySelectorAll("[data-part=ask-foot] button")].map((b) => b.getAttribute("aria-label") ?? b.textContent);
     expect(result).toEqual(["Dismiss"]);
   });
 
@@ -849,7 +849,7 @@ describe("a question's picture", () => {
   const images = (): HTMLImageElement[] => [...root.querySelectorAll("img")];
   /** The question's own buttons, in the panel or the pill. */
   const buttons = (): string[] =>
-    [...root.querySelectorAll("[data-part=ask] .actions button, [data-part=pill] button")].map(
+    [...root.querySelectorAll("[data-part=ask-foot] .actions button, [data-part=pill] button")].map(
       (b) => b.textContent?.trim() || (b.getAttribute("aria-label") ?? ""),
     );
   const missing = (): HTMLElement | null => root.querySelector<HTMLElement>("[data-part=picture-missing]");
@@ -1227,7 +1227,7 @@ describe("a question's picture", () => {
 
   describe("taller than the panel: the scroll hint and Show the rest", () => {
     const SCREEN = ["Invoices", "Row 3 · Paid"];
-    const HINT = "Scroll down to see the whole question; Take over works once you have.";
+    const HINT = "Scroll down to see the whole question; Take over appears once you have.";
     const takeOver = (extra: Record<string, unknown> = {}): OverlayInput =>
       ask(PNG, { allow: "Take over", screen_text: SCREEN, ...extra });
     const hint = (): HTMLElement | null => root.querySelector<HTMLElement>("[data-part=scroll-hint]");
@@ -1292,7 +1292,7 @@ describe("a question's picture", () => {
     it("names the question's own allow button, not Take over", () => {
       tall(560, { allow: "Start clicking" });
       expect(buttons()).toEqual(["Skip"]);
-      expect(hint()?.textContent).toContain("Scroll down to see the whole question; Start clicking works once you have.");
+      expect(hint()?.textContent).toContain("Scroll down to see the whole question; Start clicking appears once you have.");
       expect(hint()?.textContent).not.toContain("Take over");
     });
 
@@ -1368,7 +1368,7 @@ describe("a question's picture", () => {
       expect(area.body.scrollTop).toBe(820);
       expect(view.current().confirm?.seen).toEqual(["screenText"]);
       expect(buttons()).toEqual(["Skip"]);
-      expect(hint()?.textContent).toContain("Scroll up to see the whole question; Take over works once you have.");
+      expect(hint()?.textContent).toContain("Scroll up to see the whole question; Take over appears once you have.");
       expect(showRest()?.disabled).toBe(false);
       const tops: number[] = [];
       for (let i = 0; i < 10 && showRest() !== null; i += 1) {
@@ -2752,7 +2752,7 @@ describe("a dry run's result", () => {
     { type: "ui/open" },
   ];
   const done: OverlayInput = { type: "done", task: "t1", summary: "Export is top right.", steps: 2 };
-  const labels = (): string[] => [...root.querySelectorAll(".result button")].map((b) => b.textContent || (b.getAttribute("aria-label") ?? ""));
+  const labels = (): string[] => [...root.querySelectorAll("[data-part=ask-foot] button")].map((b) => b.textContent || (b.getAttribute("aria-label") ?? ""));
 
   it("offers to run it for real", () => {
     show(state([...dry, done]));
