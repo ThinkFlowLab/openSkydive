@@ -107,6 +107,26 @@ REACHES = {
 }
 
 
+# A name that a comprehension of the same step uses for itself, bound around it in each way a step can bind one.
+SAME_NAME = "\nprint([go for go in range(3)])"
+REACHES |= {
+    "a function and a comprehension's name": (["def go(n=5):\n    app.element(n).click()" + SAME_NAME], "go()"),
+    "a class and a comprehension's name": (["class go:\n    act = app.click" + SAME_NAME], "go.act(at=(1, 1))"),
+    "an import and a comprehension's name": (["from collections import deque as go" + SAME_NAME, "go.act = app.click"],
+                                             "go.act(at=(1, 1))"),
+    "an exception and a comprehension's name": (
+        ["try:\n    raise ValueError(app.click)\nexcept ValueError as go:\n    print([go for go in range(3)])\n    kept = go"],
+        "kept.args[0](at=(1, 1))"),
+    "with and a comprehension's name": (["with app.begin_drag((1, 2)) as go:\n    pass" + SAME_NAME], "print(go.status())"),
+    "a match and a comprehension's name": (["match app.click:\n    case go:\n        pass" + SAME_NAME], "go(at=(1, 1))"),
+    "a match over a name for the app": (["go = app", "match app.click:\n    case go:\n        pass"], "go(at=(1, 1))"),
+    "a match of a list": (["match [app.click, 5]:\n    case [*go]:\n        pass" + SAME_NAME], "go[0](at=(1, 1))"),
+    "a match of a dictionary": (["match {'a': app.click}:\n    case {**go}:\n        pass" + SAME_NAME], "go['a'](at=(1, 1))"),
+    "a walrus inside a comprehension": (["print([(go := app.click) for n in range(1)])" + SAME_NAME], "go(at=(1, 1))"),
+    "a function bound before a later stored click": (["def go(n=5):\n    app.element(n).click()" + SAME_NAME, PRESS], "go()"),
+}
+
+
 @pytest.fixture(params=REACHES)
 def reached(request):
     """The steps that keep a name, and the last one, whose text does not name an input method."""
