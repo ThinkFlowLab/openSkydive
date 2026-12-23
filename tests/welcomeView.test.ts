@@ -450,6 +450,14 @@ describe.each(["windows", "linux"] as const)("setup on %s", (platform) => {
     expect(title()).toBe("Choose your model");
   });
 
+  it("opens each page at its top, also after the one before was scrolled down", async () => {
+    await start();
+    document.documentElement.scrollTop = 139;
+    await click("Not now");
+    expect(title()).toBe("Almost set");
+    expect(document.documentElement.scrollTop).toBe(0);
+  });
+
   it("offers a real model again after Demo", async () => {
     api.inUse = DEMO_MODEL;
     await start();

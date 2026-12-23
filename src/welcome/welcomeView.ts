@@ -247,6 +247,7 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
   function render(): void {
     const step = steps[index] ?? "ready";
     root.replaceChildren(el("main", { class: "welcome" }, [progress(), ...pages[step]()]));
+    document.documentElement.scrollTop = 0;
     root.querySelector<HTMLElement>("select")?.focus();
   }
 

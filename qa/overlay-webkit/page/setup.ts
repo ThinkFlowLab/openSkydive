@@ -1,0 +1,64 @@
+// The product's setup window over a scripted core. The driver opens each page of it and turns the wheel.
+import "../../../src/styles/glass.css";
+import { PROVIDER_LIST } from "../../../src/core/providers";
+import { createWelcomeView, type WelcomeApi } from "../../../src/welcome/welcomeView";
+import { FakeVoiceSetup } from "../../../tests/fakeVoiceSetup";
+
+const DOWNLOAD_FAILED =
+  "Couldn't download the models: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: unable to get local issuer certificate (_ssl.c:1028)>";
+
+const platform = new URLSearchParams(location.search).get("platform") === "mac" ? "mac" : "windows";
+const voice = new FakeVoiceSetup();
+const api: WelcomeApi = {
+  voice,
+  streaming: platform === "mac" ? null : { chosen: async () => false, choose: async () => {} },
+  dictation: true,
+  platform: () => platform,
+  permissions: async () => ({ accessibility: true, screen: true }),
+  openGuide: async () => {},
+  resetPermission: async () => {},
+  choice: async () => ({ model: { provider: "openrouter", model: "" }, customAddress: null }),
+  openShortcut: async () => "Alt+Space",
+  recheckKeys: async () => {},
+  keyStatus: async (provider) => {
+    const variable = PROVIDER_LIST.find(({ id }) => id === provider)?.keyVariable ?? null;
+    return { variable, found: variable === null, source: null, addressFound: false };
+  },
+  storeKey: async () => {},
+  saveModel: async () => {},
+  close: () => {},
+};
+
+const press = (selector: string): void => (document.querySelector(selector) as HTMLElement).click();
+const pressNamed = (name: string): void => [...document.querySelectorAll("button")].find(({ textContent }) => textContent === name)?.click();
+const nextTurn = (): Promise<void> => new Promise((done) => setTimeout(done, 0));
+
+const setup = {
+  /** The model page on Windows with a server of the person's own picked. */
+  custom: (): void => press("input[value=custom]"),
+  /** The voice page after the speech models could not be downloaded. */
+  async downloadFailed(): Promise<void> {
+    pressNamed("Not now");
+    await nextTurn();
+    press("input[value=cloud]");
+    await nextTurn();
+    pressNamed("Download");
+    voice.fail(DOWNLOAD_FAILED);
+    await nextTurn();
+  },
+  /** The buttons that lead on from this page, and whether each is whole inside the window. */
+  buttons: (): { label: string | null; inside: boolean }[] =>
+    [...document.querySelectorAll("button")].filter((button) => ["Save and continue", "Use Demo", "Not now", "Back"].includes(button.textContent ?? "")).map((button) => {
+      const { top, bottom } = button.getBoundingClientRect();
+      return { label: button.textContent, inside: top >= 0 && bottom <= innerHeight };
+    }),
+  size: (): { page: number; window: number; scrolled: number } => ({ page: document.documentElement.scrollHeight, window: innerHeight, scrolled: scrollY }),
+};
+
+declare global {
+  interface Window {
+    setup: typeof setup;
+  }
+}
+
+void createWelcomeView(document.getElementById("root") as HTMLElement, api).then(() => (window.setup = setup));

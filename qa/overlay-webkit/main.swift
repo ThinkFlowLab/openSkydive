@@ -247,6 +247,37 @@ return c.toDataURL('image/png');
     print("    \(verdict)")
 }
 
+/// Opens a page of setup in a window of its real size and turns the wheel over it, as a person does: a page whose root
+/// is `overflow: hidden` still moves by script, never by wheel. The buttons that lead on must then be whole inside it.
+@MainActor func setupPage(_ step: String, platform: String, height: Int, open: String) async {
+    let frame = NSRect(x: 0, y: 0, width: 520, height: height)
+    let page = WKWebView(frame: frame, configuration: config)
+    page.navigationDelegate = loaded
+    let holder = useWindow ? NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false) : nil
+    holder?.isReleasedWhenClosed = false
+    holder?.contentView = page
+    await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+        loaded.done = cont
+        page.load(URLRequest(url: URL(string: "qa://app/setup.html?platform=\(platform)")!))
+    }
+    func ask(_ body: String) async -> String {
+        let answer = try? await page.callAsyncJavaScript(body, arguments: [:], in: nil, contentWorld: .page)
+        return (answer as? String) ?? "null"
+    }
+    let before = await ask("while (!window.setup) await new Promise(r => setTimeout(r, 20)); await setup.\(open)(); return JSON.stringify(setup.size());")
+    for _ in 0..<10 {
+        if let turn = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -100, wheel2: 0, wheel3: 0) {
+            turn.location = CGPoint(x: 260, y: 200)
+            if let event = NSEvent(cgEvent: turn) { page.scrollWheel(with: event) }
+        }
+        try? await Task.sleep(nanoseconds: 50_000_000)
+    }
+    let after = await ask("return JSON.stringify([setup.size(), setup.buttons()]);")
+    let ok = after.contains("\"Save and continue\"") && !after.contains("\"inside\":false")
+    if !ok { failures += 1 }
+    print("[\(ok ? "PASS" : "FAIL")] \(step): its buttons inside the window after the wheel (before \(before), after \(after))")
+}
+
 @MainActor func run() async {
     await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
         loaded.done = cont
@@ -403,6 +434,11 @@ return c.toDataURL('image/png');
         if !lost.isEmpty || !cut { failures += 1 }
         print("[\(lost.isEmpty && cut ? "PASS" : "FAIL")] \(step): newest words out of view after \(lost) of \(parts.count) updates (start cut at the end: \(cut))")
     }
+
+    // 7. Setup at its window's height on each system (src-tauri/src/app.rs, `show_welcome`), on pages taller than it.
+    await setupPage("7a-setup-windows-custom-server", platform: "windows", height: 680, open: "custom")
+    await setupPage("7b-setup-windows-download-failed", platform: "windows", height: 680, open: "downloadFailed")
+    await setupPage("7c-setup-mac-download-failed", platform: "mac", height: 590, open: "downloadFailed")
 
     print("timing log:")
     for line in (await js("return qa.log") as? [String]) ?? [] { print("    \(line)") }
