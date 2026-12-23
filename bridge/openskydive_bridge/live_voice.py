@@ -1290,7 +1290,7 @@ class LiveVoice:
         self._task_epoch += 1
         if self._early_turn is not None and self._early_turn.early and self._starting():
             self._keep_said(self._early_turn, self._task_epoch - 1)
-        self._unsettled = []
+        self._settle_all()
         self._owed_pause = self._unplaced = None
         self._lost_at = "", []
         self._started_at = None  # a task began (or ended): no request is on its way any more
@@ -1299,7 +1299,7 @@ class LiveVoice:
 
     def resumed_by_button(self) -> None:
         """Resume was pressed: the user goes on with the plan as it is, whatever was lost before."""
-        self._unsettled = []
+        self._settle_all()
         self._owed_pause = None
 
     def _say_state(self, reason: str = "") -> None:
@@ -1400,7 +1400,7 @@ class LiveVoice:
         turn.hands_paused_at_start = h.running() and h.paused_by_hands()
         turn.paused_at_start = h.running() and (h.paused() or turn.hands_paused_at_start or h.paused_by_other())
         if not any((h.paused(), h.soft_held(), turn.hands_paused_at_start)):
-            self._unsettled = []
+            self._settle_all()
         else:
             # Begun over an earlier sentence of this task still undecided ("不要" … "继续" split in two, or a change
             # still waiting): this one alone cannot resume the task (#289).
@@ -2519,7 +2519,7 @@ class LiveVoice:
         return "read_back" if turn.checking else why_not(note, said)
 
     def _goes_on(self, corrects: tuple[int, int, str, str] | None) -> None:
-        self._unsettled = []
+        self._settle_all()
         if corrects is not None:  # the task was paused for the number
             self._hands.resume()
 
@@ -2630,7 +2630,7 @@ class LiveVoice:
         self._mark("live_number_confirmed", turn=turn.n, intent=name, done=done)
         self._emit(Event("voice_intent", {"intent": name, "text": words, "heard": heard, "done": done, "note": note}))
         if name == STEER and done:
-            self._unsettled = []
+            self._settle_all()
             self._hands.resume()
         elif note == QUEUED:
             self._queued.append(words)
@@ -3183,6 +3183,10 @@ class LiveVoice:
         note = self._tell_lost(said, ended)
         self._emit(Event("voice_intent", {"intent": PAUSE, "text": "", "heard": " ".join(said.heard).strip(), "done": True,
                                           "note": note}))
+
+    def _settle_all(self) -> None:
+        """Nothing the user said waits to be said again: a spoken "continue" goes on."""
+        self._unsettled = []
 
     def _keep_owed(self) -> None:
         """Another sentence takes its place: what this one lost stays open."""
