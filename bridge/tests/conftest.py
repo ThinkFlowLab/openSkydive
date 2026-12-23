@@ -43,13 +43,16 @@ def model_server() -> Iterator[tuple[str, list[dict]]]:
 
 
 @pytest.fixture(autouse=True)
-def _no_earlier_imports():
-    """code_check.KNOWN holds what earlier calls imported, process-wide: each test starts with none."""
-    from openskydive_bridge import code_check
+def _no_earlier_calls():
+    """code_check.KNOWN and input_names.KEPT hold what earlier calls left in the worker, process-wide: each test starts
+    with none."""
+    from openskydive_bridge import code_check, input_names
 
     code_check.KNOWN.clear()
+    input_names.KEPT.clear()
     yield
     code_check.KNOWN.clear()
+    input_names.KEPT.clear()
 
 
 @pytest.fixture(autouse=True)

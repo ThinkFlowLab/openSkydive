@@ -434,9 +434,9 @@ REACHED = [
     APP + 'name = "click"\ngetattr(app, name)(at=(1, 1))',
     APP + 'getattr(*(app, "click"), "read")(at=(1, 1))',
     APP + 'find = getattr\nfind(app, "click")(at=(1, 1))',
-    # This Python cannot read it, but the driver's may be newer.
-    APP + "press = app.element(5).click\ntry:\n    press()\nexcept ValueError, TypeError as e:\n    pass",
-    APP + 'press = getattr(app, "cli" + "ck")\ntry:\n    press()\nexcept ValueError, TypeError as e:\n    pass',
+    # Python before 3.14 cannot read it; the driver's may be newer.
+    APP + "press = app.element(5).click\ntry:\n    press()\nexcept ValueError, TypeError:\n    pass",
+    APP + 'press = getattr(app, "cli" + "ck")\ntry:\n    press()\nexcept ValueError, TypeError:\n    pass',
 ]
 
 
