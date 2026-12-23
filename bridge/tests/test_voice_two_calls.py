@@ -13,7 +13,7 @@ from openskydive_bridge.live_port import LiveEvent
 from openskydive_bridge.live_qwen import QwenLive, Reply
 from openskydive_bridge.live_voice import STOP_IS_PAUSE
 
-from .test_live_voice import SLOW, App, Steerable, ear
+from .test_live_voice import SLOW, App, Steerable, call, ear
 from .test_live_voice_answer import asking
 
 ACK_THEN_CHANGE = "好的，改成发给李四"
@@ -44,6 +44,21 @@ async def test_a_change_after_an_ack_pauses_the_task_and_is_said_to_be_lost(seco
     assert app.session._arbiter.holder == "voice" and not agent.steered
     assert ("tool_result", "intent", "ignored: one call per sentence") in app.backend.sent
     assert alerts(app) == [f"{UNDELIVERED}: “{ACK_THEN_CHANGE}”"]
+    await app.session.close()
+
+
+async def test_a_change_from_the_older_tools_is_said_to_be_lost_too():
+    app, _ = await running_task()
+    await said(app, ACK_THEN_CHANGE, ear("ack", "好的"), call("steer", text="改成发给李四"))
+    assert app.session._arbiter.holder == "voice" and len(alerts(app)) == 1
+    await app.session.close()
+
+
+async def test_a_call_when_nobody_spoke_says_nothing():
+    app, _ = await running_task()
+    await said(app, "好的", ear("ack", "好的"))
+    await app.backend.says(ear("change", "改成发给李四"))
+    assert not app.session._arbiter.paused and not alerts(app)
     await app.session.close()
 
 

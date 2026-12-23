@@ -2403,7 +2403,6 @@ class LiveVoice:
         if name in (PAUSE, STOP) and PAUSE not in turn.done and self._hands.pause():
             await self._did(turn, PAUSE, True, " ".join(turn.heard), STOP_IS_PAUSE if name == STOP else "")
         elif name in TAKES_TEXT and not set(TAKES_TEXT) & set(turn.intents):
-            turn.handled = False
             turn.intents.append(name)
             self._tell_left_out(turn)
 
