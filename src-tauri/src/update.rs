@@ -219,36 +219,55 @@ pub trait Host {
 /// Checks at once, when a check is due and on every wake, until the wake sender is dropped.
 /// With the switch off it checks only for Check now, and what that found stays shown.
 pub fn watch(host: &dyn Host, fetch: &dyn Fetch, current: Version, os: Os, wakes: &Receiver<Wake>, timing: Timing) {
-    let mut failures = Failures::default();
-    let mut shown = None;
-    let mut last = None;
+    let mut watcher = Watcher::default();
     let mut woken = Woken::default();
     loop {
-        let now = host.now();
-        let on = host.checks_on();
-        let found = if !woken.clicks.is_empty() || (on && due(last, now, timing.every)) {
-            last = Some(now);
-            let result = check(fetch, current, os);
-            failures.log_new(host, &result);
-            host.checked(LastCheck::from(&result));
-            result.unwrap_or_else(|_| shown.clone())
-        } else if woken.switched && !on {
-            None
-        } else {
-            shown.clone()
-        };
-        if found != shown {
-            host.show(found.clone());
-            shown = found;
+        if watcher.must_check(host, &woken, timing.every) {
+            watcher.note(host, check(fetch, current, os));
+        } else if woken.switched && !host.checks_on() {
+            watcher.show(host, None);
         }
         woken.answer();
         woken = match wakes.recv_timeout(timing.tick) {
-            Ok(first) => Woken::from_iter(std::iter::once(first).chain(wakes.try_iter())),
+            Ok(first) => std::iter::once(first).chain(wakes.try_iter()).collect(),
             Err(RecvTimeoutError::Timeout) => Woken::default(),
             Err(RecvTimeoutError::Disconnected) => return,
         };
-        if woken.switched {
-            last = None;
+    }
+}
+
+/// What the watcher remembers from one check to the next.
+#[derive(Default)]
+struct Watcher {
+    failures: Failures,
+    shown: Option<Update>,
+    last: Option<SystemTime>,
+}
+
+impl Watcher {
+    /// A click checks always; the switch, turned on, checks at once and then when a check is due.
+    fn must_check(&mut self, host: &dyn Host, woken: &Woken, every: Duration) -> bool {
+        let now = host.now();
+        let last = self.last.filter(|_| !woken.switched);
+        let must = !woken.clicks.is_empty() || (host.checks_on() && due(last, now, every));
+        if must {
+            self.last = Some(now);
+        }
+        must
+    }
+
+    fn note(&mut self, host: &dyn Host, result: Result<Option<Update>, CheckError>) {
+        self.failures.log_new(host, &result);
+        host.checked(LastCheck::from(&result));
+        if let Ok(found) = result {
+            self.show(host, found);
+        }
+    }
+
+    fn show(&mut self, host: &dyn Host, found: Option<Update>) {
+        if found != self.shown {
+            host.show(found.clone());
+            self.shown = found;
         }
     }
 }
