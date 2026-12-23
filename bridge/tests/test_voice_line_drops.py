@@ -45,7 +45,8 @@ class Line(FakeBackend):
 async def frames(app, *pcm):
     for piece in pcm:
         await app.send("voice_pcm", pcm=base64.b64encode(piece).decode("ascii"))
-        await asyncio.sleep(0.001)
+        while not app.live._frames.empty():
+            await asyncio.sleep(0)
 
 
 async def say(app, voiced=40):
