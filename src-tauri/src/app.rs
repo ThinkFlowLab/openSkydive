@@ -41,7 +41,7 @@ use crate::providers::{required_variable, ADDRESS_VARIABLE, PROVIDERS};
 use crate::remote::{self, BarInbox, RemoteAction, RemoteHub, Reply};
 use crate::ring::{self, Marks, Ring};
 use crate::running_apps;
-use crate::settings::{Appearance, FileStore, InForce, OverlayMode, QwenWorkspace, SavedBy, Settings, SettingsStore, VoicePictures, VoiceSource};
+use crate::settings::{Appearance, FileStore, InForce, OverlayMode, QwenWorkspace, Settings, SettingsStore, VoicePictures, VoiceSource};
 use crate::shortcuts::{self, Platform};
 use crate::install::{self, Installer, Install};
 use crate::update::{self, CheckError, Curl, LastCheck, Os, Update, Version, Wake};
@@ -966,10 +966,6 @@ fn save_settings(app: AppHandle, core: tauri::State<'_, Core>, settings: Setting
 
 /// Saves the settings and puts what changed into effect.
 fn keep_settings(app: AppHandle, core: tauri::State<'_, Core>, settings: Settings) -> Result<(), String> {
-    keep_settings_by(SavedBy::Settings, app, core, settings)
-}
-
-fn keep_settings_by(by: SavedBy, app: AppHandle, core: tauri::State<'_, Core>, settings: Settings) -> Result<(), String> {
     let clashes = shortcuts::find_clashes(&shortcuts::resolve(Platform::current(), &settings.shortcuts));
     if let Some(clash) = clashes.first() {
         return Err(format!("{} is used by {}", clash.keys, clash.actions.join(" and ")));
@@ -980,9 +976,6 @@ fn keep_settings_by(by: SavedBy, app: AppHandle, core: tauri::State<'_, Core>, s
     crate::brain::check(&before, &settings, cfg!(target_os = "linux"), &key_lookup(&login_env::lookup, &SystemVault))?;
     core.store.save(&settings).map_err(|e| e.to_string())?;
     put_into_effect(&app, &core, &settings);
-    if settings.wants_voice_since(&before, by) {
-        let _ = app.emit_to(BAR, "voice-wanted", ());
-    }
     Ok(())
 }
 
@@ -1328,6 +1321,13 @@ fn choose_voice(app: AppHandle, core: tauri::State<'_, Core>, source: VoiceSourc
     change_settings(app, core, |settings| settings.voice_source = Some(source))
 }
 
+/// Tells the bar that the person picked a voice, or ticked one to start with the bar: that ends an earlier stop. A window says
+/// so itself, because the app also saves a voice nobody asked for.
+#[tauri::command]
+fn want_voice(app: AppHandle) {
+    let _ = app.emit_to(BAR, "voice-wanted", ());
+}
+
 /// Opens one session with the voice in use and closes it. Rejects with why none opened.
 #[tauri::command]
 async fn check_voice(app: AppHandle, source: VoiceSource) -> Result<(), String> {
@@ -1361,15 +1361,9 @@ fn voice_busy(core: tauri::State<'_, Core>) -> bool {
 
 /// Keeps where the person left cloud voice's switch, for the next time they open the bar: on with `source`, or off.
 #[tauri::command]
-fn keep_voice_on(
-    window: WebviewWindow,
-    app: AppHandle,
-    core: tauri::State<'_, Core>,
-    source: Option<VoiceSource>,
-) -> Result<(), String> {
+fn keep_voice_on(app: AppHandle, core: tauri::State<'_, Core>, source: Option<VoiceSource>) -> Result<(), String> {
     let settings = core.store.load().with_voice_on(source)?;
-    let by = if window.label() == BAR { SavedBy::Bar } else { SavedBy::Settings };
-    keep_settings_by(by, app, core, settings)
+    keep_settings(app, core, settings)
 }
 
 /// Keeps the mode the person picked in the overlay, for the next start.
@@ -2435,7 +2429,7 @@ pub fn run() {
                 agent,
                 commands: Mutex::new(commands),
                 escape_on: AtomicBool::new(false),
-                voice_busy: AtomicBool::new(false),
+                voice_busy: AtomicBool::default(),
                 agent_keys: AtomicBool::new(false),
                 hands_esc: AtomicBool::new(false),
                 mascot_away: Mutex::default(),
@@ -2545,6 +2539,7 @@ pub fn run() {
             store_key,
             voice_key,
             choose_voice,
+            want_voice,
             check_voice,
             save_qwen_workspace,
             set_voice_busy,

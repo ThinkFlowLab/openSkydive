@@ -59,25 +59,34 @@ def _closing_kind(error: BaseException) -> str:
     return next((kind for words, kind in CLOSING_WORDS if words in said), "")
 
 
-def why(provider: str, error: Exception) -> str:
-    name, causes = NAMES[provider], list(_causes(error))
-    code = next(filter(None, map(_code, causes)), "")
+def _refused(provider: str, code: str, causes: list[BaseException]) -> str:
+    """What is said of a refusal whose reason is known; "" for any other."""
+    name = NAMES[provider]
     named = refusal(provider, {"code": code}) if provider != "gemini" else ""  # Gemini has no codes
-    kind = KINDS.get(code) or named or next(filter(None, map(_closing_kind, causes)), "")
-    match kind:
-        case "bad_key":
-            return f"{name} refused the key. Paste a new one, or check that it may use this voice."
-        case "no_credit":
-            return refused_because(provider, NO_CREDIT) or f"Your {name} account has no credit left."
-        case "too_many_requests":
-            return f"{name} is limiting your requests. Wait a minute and try again."
-    if code:
-        shown = f" ({code})" if re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", code) else ""
-        return f"{name} refused the connection{shown}."
+    said = {
+        BAD_KEY: f"{name} refused the key. Paste a new one, or check that it may use this voice.",
+        NO_CREDIT: refused_because(provider, NO_CREDIT) or f"Your {name} account has no credit left.",
+        TOO_MANY: f"{name} is limiting your requests. Wait a minute and try again.",
+    }
+    return said.get(KINDS.get(code) or named or next(filter(None, map(_closing_kind, causes)), ""), "")
+
+
+def _unanswered(provider: str, causes: list[BaseException]) -> str:
     if any(isinstance(cause, TimeoutError) for cause in causes):
-        return f"{name} did not answer in time. Check the network and try again."
+        return f"{NAMES[provider]} did not answer in time. Check the network and try again."
     where = "the network, the region and the workspace ID" if provider == "qwen" else "the network"
-    return f"Could not reach {name}. Check {where}."
+    return f"Could not reach {NAMES[provider]}. Check {where}."
+
+
+def why(provider: str, error: Exception) -> str:
+    causes = list(_causes(error))
+    code = next(filter(None, map(_code, causes)), "")
+    if known := _refused(provider, code, causes):
+        return known
+    if not code:
+        return _unanswered(provider, causes)
+    shown = f" ({code})" if re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", code) else ""
+    return f"{NAMES[provider]} refused the connection{shown}."
 
 
 def main(argv: list[str]) -> int:
