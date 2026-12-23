@@ -1,0 +1,151 @@
+"""A sentence lost while the agent asks to allow a step: the user is told, and their spoken yes after it does not allow the
+step until what was lost is settled. Its buttons, and a spoken no, work as ever."""
+
+import asyncio
+
+import pytest
+
+from openskydive_bridge.live_port import LiveEvent
+from openskydive_bridge.live_voice import LOST_AT_QUESTION_ZH, SAY_AGAIN_ZH
+
+from .test_live_voice import ear as intent
+from .test_live_voice_answer import asking, ear, until
+
+CHANGE = "改成发给李四，不要发给张三"
+
+
+class Here:
+    """This computer's recognizer: the test says what it hears of the sentence being said."""
+
+    words = ""
+
+    def begin(self):
+        pass
+
+    def accept(self, _pcm):
+        return self.words
+
+    def finish(self):
+        return self.words
+
+
+async def at_a_question(**voice):
+    app = await asking(**voice)
+    app.live._spotter = Here()
+    return app
+
+
+async def said(app, words, *calls):
+    app.live._spotter.words = words
+    await app.speak()
+    await app.backend.says(LiveEvent("heard", text=words), *calls, LiveEvent("turn_done"))
+
+
+async def lost(app, words, how="dropped"):
+    app.live._spotter.words = words
+    await app.speak()
+    if how == "dropped":
+        await app.backend.says(LiveEvent("closed", reason="ConnectionClosedError"))
+    else:
+        async with asyncio.timeout(3):
+            while app.live._pending:
+                await asyncio.sleep(0.005)
+
+
+def alerts(app):
+    return [e.fields["text"] for e in app.of("voice_alert")]
+
+
+def allowed(app):
+    return [e.fields["allow"] for e in app.of("voice_answer")]
+
+
+@pytest.mark.parametrize("how", ["dropped", "no reply"])
+async def test_a_yes_after_a_lost_change_does_not_allow_the_step(how):
+    app = await at_a_question()
+    app.live._reply_timeout_s = 0.02 if how == "no reply" else 8.0
+    await lost(app, CHANGE, how)
+    for _ in range(2):
+        await said(app, "可以", ear(True, "可以"))
+    assert alerts(app)[0] == f"{SAY_AGAIN_ZH}: “{CHANGE}”" and alerts(app)[1:] == [LOST_AT_QUESTION_ZH] * 2
+    assert not allowed(app) and app.session._open_question() is not None
+    await app.session.close()
+
+
+async def test_the_question_read_aloud_coming_back_with_no_reply_is_nothing_lost():
+    app = await at_a_question()
+    app.live._reply_timeout_s = 0.02
+    app.live._app_said[0], app.live._overlap.until = "要发送这封回复给张三吗？", app.live._clock() + 5
+    await lost(app, "发送这封回复给张三", "no reply")
+    app.live._overlap.until = 0.0
+    await said(app, "可以", ear(True, "可以"))
+    assert allowed(app) == [True] and not alerts(app)
+    await app.session.close()
+
+
+async def test_speech_too_faint_to_count_is_nothing_lost():
+    app = await at_a_question()
+    app.live._spotter.words = CHANGE
+    await app.live.speech_start()
+    await app.live.audio(b"\0" * 3200, speech_s=0.5)
+    await app.live.speech_end()
+    await app.backend.says(LiveEvent("closed", reason="ConnectionClosedError"))
+    await said(app, "可以", ear(True, "可以"))
+    assert allowed(app) == [True]
+    await app.session.close()
+
+
+async def test_a_no_after_a_lost_change_still_skips_the_step():
+    app = await at_a_question()
+    await lost(app, CHANGE)
+    await said(app, "不要", ear(False, "不要"))
+    assert allowed(app) == [False]
+    await app.session.close()
+
+
+async def test_the_button_still_allows_the_step_after_a_lost_change():
+    app = await at_a_question()
+    await lost(app, CHANGE)
+    await said(app, "可以", ear(True, "可以"))
+    await app.send("answer", task="t1", id="c1", allow=True)
+    await until(app, "done")
+    assert app.of("done")[0].fields["steps"] == 1
+    await app.session.close()
+
+
+@pytest.mark.parametrize("word, answers", [("可以", [True]), ("嗯", []), ("", [True])])
+async def test_a_yes_said_again_after_it_was_lost_allows_the_step(word, answers):
+    app = await at_a_question()
+    await lost(app, word)
+    await said(app, "可以", ear(True, "可以"))
+    assert allowed(app) == answers
+    await app.session.close()
+
+
+async def test_a_short_word_lost_holds_back_one_yes_only():
+    app = await at_a_question()
+    await lost(app, "嗯")
+    await said(app, "可以", ear(True, "可以"))
+    await said(app, "可以", ear(True, "可以"))
+    assert allowed(app) == [True] and alerts(app).count(LOST_AT_QUESTION_ZH) == 1
+    await app.session.close()
+
+
+async def test_a_lost_request_said_again_and_queued_settles_it():
+    app = await at_a_question()
+    await lost(app, "然后打开备忘录")
+    await said(app, "然后打开备忘录", intent("request", "然后打开备忘录"))
+    await said(app, "可以", ear(True, "可以"))
+    assert allowed(app) == [True]
+    await app.session.close()
+
+
+async def test_the_next_question_takes_a_yes_again():
+    app = await at_a_question(steps=(("Send the reply", "app.element(5).click()"), ("Send it again", "app.element(5).click()")))
+    await lost(app, CHANGE)
+    await said(app, "可以", ear(True, "可以"))
+    await app.send("answer", task="t1", id="c1", allow=True)
+    await until(app, "confirm", 2)
+    await said(app, "可以", ear(True, "可以"))
+    assert allowed(app) == [True]
+    await app.session.close()

@@ -211,6 +211,9 @@ ANSWERS_OFF = "approving by voice is off"
 # No clear yes or no in the user's words: nothing is answered, and the question stays open for the next sentence (or
 # its buttons). Voice never sends the user to the mouse (user's rule).
 ANSWER_AGAIN = "say yes or no: the question is still open"
+# A yes to the question on screen, after a sentence that was lost while it was open (``_lost_at``).
+LOST_AT_QUESTION_ZH = "你刚才说的一句话没有收到。请再说一遍，或点按钮"
+LOST_AT_QUESTION_EN = "Something you said was lost. Say it again, or use the buttons"
 PRIVATE_REFUSAL = "Cloud voice is off in Private mode"
 NO_VAD_MODEL = "Cloud voice needs the Silero speech model on this computer (docs/live-voice.md)"
 NO_COMMAND_MODEL = "Cloud voice needs the local command model on this computer (docs/live-voice.md)"
@@ -269,7 +272,8 @@ _WHY = ((NOT_CAUGHT, "not_caught"), (STEER_NOT_TAKEN, "not_taken"), (QUEUED, "qu
         (NUMBERS_ZH, "numbers_conflict"), (NUMBERS_EN, "numbers_conflict"),
         (UNDELIVERED_ZH, "undelivered"), (UNDELIVERED_EN, "undelivered"),
         (TOO_QUIET_ZH, "too_quiet"), (TOO_QUIET_EN, "too_quiet"),
-        (LOST_ZH, "other_task"), (LOST_EN, "other_task"))
+        (LOST_ZH, "other_task"), (LOST_EN, "other_task"),
+        (LOST_AT_QUESTION_ZH, "after_loss"), (LOST_AT_QUESTION_EN, "after_loss"))
 
 
 def which_one(words: str) -> str:
@@ -598,6 +602,7 @@ class LiveVoice:
         self._started_words = ""
         self._began_words = ""  # the words of the task that began last (``held_at_start``)
         self._owed_pause: _Turn | None = None  # a sentence spoken over that delivered nothing (``_handled``)
+        self._lost_at: tuple[str, _Turn] | None = None  # the question that was open when a sentence was lost, and it
         self._started_by: tuple[int, float, str, int] | None = None  # (turn, its end, the user's words, task epoch)
         self._last_end: tuple[int, float] | None = None  # the last sentence's (n, end), for the next one to join
         self._incomplete: set[int] = set()  # sentences the ear said were cut off mid-request (``complete`` false)
@@ -1157,7 +1162,7 @@ class LiveVoice:
         if self._early_turn is not None and self._early_turn.early and self._starting():
             self._keep_said(self._early_turn, self._task_epoch - 1)
         self._retry_after = 0
-        self._owed_pause = None
+        self._owed_pause = self._lost_at = None
         self._started_at = None  # a task began (or ended): no request is on its way any more
         self._behind_start = False
 
@@ -2366,6 +2371,10 @@ class LiveVoice:
             return False, "no question is open"
         if asked[0] != turn.question:
             return False, "the question changed: answer the one on the screen"
+        if allow and self._yes_after_loss(turn):
+            note = LOST_AT_QUESTION_ZH if _SYLLABLE.search(" ".join(turn.heard)) else LOST_AT_QUESTION_EN
+            self._alert(note)
+            return False, note
         if self._hands.answer is None or not await self._hands.answer(asked[0], allow):
             return False, "answer it on the screen"
         return True, "allowed" if allow else "denied"
@@ -2628,6 +2637,7 @@ class LiveVoice:
         turn.cut_off = True
         if self._hands.running() and not (self._voice_can_resume() or turn.asked or turn.loss_told):
             self._tell_cut_off(turn)
+        self._lost_at_question(turn)
         self._keep_spoken_over(turn)
 
     def _unreachable(self, turn: "_Turn") -> bool:
@@ -2640,12 +2650,36 @@ class LiveVoice:
         note = SAY_AGAIN_ZH if _SYLLABLE.search(words) or not words else SAY_AGAIN
         self._alert(f"{note}: \u201c{words}\u201d" if words else note)
 
+    def _lost_at_question(self, turn: "_Turn") -> None:
+        """A sentence with words was lost while the agent asks to allow a step: the user is told, and it may have been a
+        change to that step (``_yes_after_loss``)."""
+        asked = self._hands.question()
+        if asked is None or turn.faint or not turn.local_words.strip() or self._echo(turn):
+            return
+        self._lost_at = (asked[0], turn)
+        if not turn.loss_told:
+            self._tell_cut_off(turn)
+
+    def _yes_after_loss(self, turn: "_Turn") -> bool:
+        """Whether a sentence lost at this question holds back the user's yes to it. A yes that says the lost words again
+        settles it, and a short one is settled once the user was told: "嗯", or the yes itself misheard."""
+        if self._lost_at is None or self._lost_at[0] != turn.question:
+            return False
+        lost = self._lost_at[1]
+        if self._a_word_or_two(lost):
+            self._lost_at = None
+        return not vd.whole(turn.local_words, lost.local_words)
+
     def _settle_cut_off(self, turn: "_Turn") -> None:
         """A change taken after a sentence that was cut off settles it, and so do its own words said again and taken."""
-        lost = self._owed_pause
-        if lost is not None and lost.cut_off and (STEER in turn.done or (
-                START_TASK in turn.done and vd.whole(turn.local_words, lost.local_words))):
+        if self._owed_pause is not None and self._owed_pause.cut_off and self._settles(turn, self._owed_pause):
             self._owed_pause = None
+        if self._lost_at is not None and self._settles(turn, self._lost_at[1]):
+            self._lost_at = None
+
+    @staticmethod
+    def _settles(turn: "_Turn", lost: "_Turn") -> bool:
+        return STEER in turn.done or (START_TASK in turn.done and vd.whole(turn.local_words, lost.local_words))
 
     def _voice_can_resume(self) -> bool:
         """Whether the task is in a pause that a spoken "continue" can end: a spoken one, or your hands'."""
@@ -2666,6 +2700,7 @@ class LiveVoice:
         """What the user said is unknown to the ear. In your hands' pause a short sentence is no loss (``_is_lost``)."""
         if not self._hands.paused_by_hands() or self._is_lost(turn):
             self._block_continue(turn)
+        self._lost_at_question(turn)
 
     def _block_continue(self, turn: "_Turn") -> None:
         """"continue" alone does not go on until what this sentence said is said again and taken, or Resume is pressed.
