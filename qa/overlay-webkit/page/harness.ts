@@ -129,6 +129,21 @@ const qa = {
       allow: box(allow ?? null),
     };
   },
+  /** Says `words` while the task is held: whether the pill shows their end, whether it cut their start, and its whole text. */
+  say: (words: string) => {
+    qa.line({ type: "voice_activity", state: "hearing", text: words, resumes: true });
+    const title = root.querySelector<HTMLElement>('[data-part="pill"] [data-part="title"]') as HTMLElement;
+    const text = title.firstChild as Text;
+    const box = title.getBoundingClientRect();
+    const letter = (at: number): DOMRect => {
+      const range = document.createRange();
+      range.setStart(text, at);
+      range.setEnd(text, at + 1);
+      return range.getBoundingClientRect();
+    };
+    const last = letter(text.length - 1);
+    return { end: last.left >= box.left && last.right <= box.right + 1, cut: letter(0).left < box.left - 1, whole: text.data === `“${words}”` && title.title === text.data };
+  },
   /** Where the keyboard focus is: the focused element's data-part, or its tag when it has none. */
   focused: () => {
     const at = document.activeElement;

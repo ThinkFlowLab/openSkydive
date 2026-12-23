@@ -14,4 +14,8 @@ def create_backend(env, *, provider=None, video=False):
         return live_openrouter.OpenRouterRealtime(env)
     if name == "gpt-live":
         return live_openai.GPTLive(env, video=video)
+    if name == "asr-chat":
+        from . import live_asr_chat  # needs httpx, which the other voices do without
+
+        return live_asr_chat.AsrChatLive(env)
     raise ValueError("Unknown live voice provider")

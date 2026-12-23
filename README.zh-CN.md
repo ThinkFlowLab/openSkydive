@@ -297,6 +297,7 @@ macOS 拦截应用后，设置里的**仍要打开**按钮会显示大约一小�
 | 选择模式，修改快捷键或外观 | [使用 openSkydive](docs/using.md) |
 | 设置服务商、自定义服务器或本地模型 | [模型](docs/models.md) |
 | 在智能体工作时跟它说话（实验功能） | [云端语音](docs/live-voice.md) |
+| 了解智能体怎样工作，以及我们的测试结果 | [智能体架构](docs/architecture.md) |
 | 只让智能体操作一个应用 | [Private mode](docs/private-mode.md) |
 | 了解发送了什么、发给谁，以及保存了什么 | [隐私](docs/privacy.md) |
 | 连接 Claude Code、Codex 或 Cursor | [MCP](docs/mcp.md) |
@@ -314,7 +315,7 @@ macOS 拦截应用后，设置里的**仍要打开**按钮会显示大约一小�
 | 使用条件 | 按 [Apache-2.0](LICENSE) 许可免费使用，不需要账号。你向模型服务商付费；在自己电脑上运行的模型不花钱。 | ChatGPT Pro（欧洲经济区、英国和瑞士除外），或 Business Premium 席位。ChatGPT Plus 不包含。 |
 | 模型 | 任意：OpenRouter、Anthropic、OpenAI、Google、DeepSeek、Ollama、LM Studio 或兼容 OpenAI 接口的服务器 | OpenAI 的模型 |
 | 源代码 | 开放。你可以阅读、修改和复刻。 | 不开放 |
-| 模型得到什么 | 你的任务，以及智能体所操作应用的无障碍文本和截图；在 [Private mode](docs/private-mode.md) 下只有一个应用的 | 语音模式下的实时屏幕视频和麦克风声音 |
+| 模型得到什么 | 你的任务，以及智能体所操作应用的无障碍文本和截图；在 [Private mode](docs/private-mode.md) 下只有一个应用的。打开云端语音时，语音服务商会收到你说的话。 | 语音模式下的实时屏幕视频和麦克风声音 |
 | 有风险的步骤之前 | 在发送、删除或付款前会尽量先问你。Dry run、Guide 和 *Ask before every click or keystroke* 可以进一步限制它。 | 在发送消息或分享敏感信息前会先问你 |
 
 OpenAI Skydive 的信息来自 OpenAI 的[使用条件说明](https://learn.chatgpt.com/docs/features/skydive)、[Mac 指南](https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac)和[发布公告](https://openai.com/index/meet-skydive/)，截至 2026 年 12 月。
@@ -323,6 +324,7 @@ OpenAI Skydive 的信息来自 OpenAI 的[使用条件说明](https://learn.chat
 
 - **为长任务设计。** 智能体除了看截图，还会读取每个应用的无障碍树。它的运行框架是为跨多个应用的长时间工作设计的（[论文](https://arxiv.org/abs/2611.36988)）。
 - **语音或文字。** 面板条打开时直接说话，或者打字。说完一句话，任务就开始。打开[云端语音](docs/live-voice.md)（macOS 和 Windows，实验功能）后，可以在任务运行时说话来修改它。
+- **[两种智能体架构](#两种智能体架构)。** 你说的话转成文字，交给你选择的大脑模型；或者由一个 Gemini Live 会话直接听你说话并操作（**Streaming**，实验功能）。
 - **[四种模式](docs/using.md#modes)。** Act 会把所操作的应用切到前台来完成任务。Background 完成任务时不把应用切到前台。Dry run 显示每一步，不点击任何东西，完成后可以选择真正执行。Guide 显示每一步，由你自己操作。
 - **有风险的步骤先问你。** 在发送、删除或付款前，智能体会尽量先问你，并等你回答。它会漏掉一些。如果需要严格保证，请打开 *Ask before every click or keystroke*。[“先问你”有多可靠？](docs/using.md#how-sure-is-asks-first)
 - **停止和暂停。** Esc Esc 停止任务。在 Act 模式下，动鼠标或键盘会让它暂停，除非你关掉了这个设置。智能体正在点击或打字时，短暂碰一下可能不算。如果你继续操作，它会在这一步结束时暂停。
@@ -350,10 +352,10 @@ flowchart TB
         O["<b>浮层</b><br/>TypeScript"]
         R["<b>Rust 核心</b><br/>Tauri 2"]
         B["<b>Python 桥接程序</b>"]
-        A["<b>openJiuwen</b><br/>computer-use 智能体"]
+        A["<b>智能体</b><br/>基于 openJiuwen"]
     end
 
-    M[("模型服务商")]
+    M[("模型，<br/>云端或本地")]
     P[["你的应用"]]
 
     U --> O
@@ -378,15 +380,61 @@ flowchart TB
 
 浮层发送命令（`start`、`stop`、`pause`、`answer`），并绘制返回的事件（`step`、`confirm`、`done`、`failed`）。Rust 核心启动桥接程序，注册全局快捷键，并从钥匙串读取密钥。TypeScript、Rust 和 Python 的测试都检查同一份协议 `protocol/fixtures.jsonl`。
 
-智能体是 openSkydive 自己的（v2），基于 openJiuwen 的 `DeepAgent` 和 [openJiuwen computer-use](https://github.com/openJiuwen-ai/computer-use) 的原生驱动。它读取每个应用的无障碍树和截图，然后通过这些驱动点击和打字。模型由你选择。它的运行框架见论文 [Towards Hyper Agents for Long-Horizon Computer Use](https://arxiv.org/abs/2611.36988)（Yu 等，2026）。
+智能体是 openSkydive 自己的，基于 openJiuwen 的 `DeepAgent` 和 [openJiuwen computer-use](https://github.com/openJiuwen-ai/computer-use) 的原生驱动。它读取每个应用的无障碍树和截图，然后通过这些驱动点击和打字。运行框架见论文 [Towards Hyper Agents for Long-Horizon Computer Use](https://arxiv.org/abs/2611.36988)（Yu 等，2026）。
+
+### 两种智能体架构
+
+智能体可以用两种方式接收你的请求。在 **Settings → Models → How tasks run** 里选择。
+
+```mermaid
+flowchart TB
+    subgraph cascaded ["级联流式（默认）"]
+        direction LR
+        U1(["你"]) -->|"语音"| V1["语音模型<br/>或听写"]
+        V1 -->|"文字"| M1["大脑模型<br/>云端或本地"]
+        M1 -->|"操作"| H1["先检查，再<br/>点击和按键"]
+        H1 -.->|"窗口文字，<br/>需要时附截图"| M1
+    end
+
+    subgraph endtoend ["端到端流式（实验功能）"]
+        direction LR
+        U2(["你"]) -->|"语音"| L2["一个实时模型<br/>Gemini Live"]
+        L2 -->|"操作"| H2["先检查，再<br/>点击和按键"]
+        H2 -.->|"窗口文字<br/>和截图"| L2
+    end
+
+    cascaded ~~~ endtoend
+
+    classDef person fill:#dbeafe,stroke:#2563eb,stroke-width:2px,color:#1e3a8a
+    classDef model fill:#ede9fe,stroke:#7c3aed,stroke-width:2px,color:#3b0764
+    classDef hands fill:#dcfce7,stroke:#16a34a,stroke-width:2px,color:#14532d
+    class U1,U2 person
+    class V1,M1,L2 model
+    class H1,H2 hands
+    style cascaded fill:transparent,stroke:#a78bfa,stroke-width:2px,stroke-dasharray:6 4
+    style endtoend fill:transparent,stroke:#a78bfa,stroke-width:2px,stroke-dasharray:6 4
+```
+
+| | 级联流式（cascaded streaming） | 端到端流式（end-to-end streaming） |
+| --- | --- | --- |
+| 设置里的名称 | **Cloud model** 或 **Your model** | **Streaming** |
+| 由哪个模型操作 | 你选择的模型，在云端或你的电脑上 | 只有 Gemini Live |
+| Private mode | 可用，用听写或打字 | 不可用 |
+| Linux | 打字输入的任务，[部分系统](docs/linux.md)也支持听写 | 不可用 |
+| 邮件任务，3 次运行的中位数 | 4.8 秒 | 3.1 秒 |
+| 计算器求和，正确的运行 | 7.0、7.1 和 14.6 秒 | 10.0 和 13.7 秒，另一次出错 |
+| 正确完成的语音任务 | 21 次中 17 次 | 21 次中 17 次 |
+| 出错却说“已完成”的运行 | 4 次出错中 1 次 | 4 次出错中 3 次 |
+
+这些是 2026 年 12 月 22 日在一台 Mac 上的测试结果，我们预计实际应用会更慢。测试时打开了提前开始（early start），而它默认关闭。端到端流式在应用里每次操作后会等待 0.5 秒，测试时没有这段等待。[智能体架构](docs/architecture.md)（英文）说明了两种设计、它们的局限，以及一个完全在 Mac 上运行的实验。
 
 ## 哪些内容会离开你的电脑
 
 - **你的模型服务商**会收到你的任务，以及智能体所操作应用的截图和无障碍文本。使用 Ollama 或 LM Studio 时，模型调用留在你的电脑上。如果在设置里选了 **Streaming**，这些内容会改为发送给 Google。
-- **语音**在 macOS 上由你的 Mac 转成文字。在 Windows 上，语音识别可能会把你的声音发送给 Microsoft。
-- **云端语音**：给应用提供 Gemini 密钥并下载语音模型后，打开面板条时 Gemini 就会开始听，除非 **Voice** 里选中了 **Dictation**（旧版本保存的设置可能已选中它）。没有这些条件时，或使用其他服务商时，它默认关闭，由你打开。你没有关掉的云端语音，会在下次打开面板条时重新开始。它会把你说的话发送给你选择的服务商：Google、OpenAI、OpenRouter（它会转发给 OpenAI）或阿里云。除非你静音，任务结果和需要你确认的问题也会发送给 Google，用来朗读。如果你打开 **Start while I am still speaking**（默认关闭），在你说话且没有任务运行时，模型服务商也会收到你说的话，包括你对别人说的话。只有你打开相应选项时，屏幕图片才会一起发送。GPT-Live 预览需要从源码启动，它在连接期间会一直发送麦克风的声音。
+- **听写**（Dictation）在 macOS 上由你的 Mac 把语音转成文字。在 Windows 上，语音识别可能会把你的声音发送给 Microsoft。
+- **云端语音**：给应用提供 Gemini 密钥并下载语音模型后，打开面板条时 Gemini 就会开始听，除非 **Voice** 里选中了 **Dictation**（旧版本保存的设置可能已选中它）。没有这些条件时，或使用其他服务商时，它默认关闭，由你打开。你没有关掉的云端语音，会在下次打开面板条时重新开始。它会把你说的话发送给你选择的服务商：Google、OpenAI、OpenRouter（它会转发给 OpenAI）或阿里云。使用需要你自行配置的 **Local ASR + Chat** 时，语音在你的电脑上转成文字，发送给你选择的聊天服务器的是文字，不是声音。除非你静音，任务结果和需要你确认的问题也会发送给 Google，用来朗读。如果你打开 **Start while I am still speaking**（默认关闭），在你说话且没有任务运行时，模型服务商也会收到你说的话，包括你对别人说的话。只有你打开相应选项时，屏幕图片才会一起发送。GPT-Live 预览需要从源码启动，它在连接期间会一直发送麦克风的声音。
 - **其他智能体通过 MCP 连接**的功能默认关闭。它们会得到步骤标题、问题和结果，其中可能提到你屏幕上的内容。自己驱动操作的智能体还会得到它的步骤返回的截图和文字。它们得到的内容也会发送给它们自己的模型服务商。
-- **GitHub** 会在应用启动时和之后每天收到一次请求，用来检查更新。你可以关掉它。
+- **GitHub** 会在应用启动时和之后每天收到一次请求，用来检查更新；你点击 **Check now** 时也会收到一次。每天的检查可以关掉。
 - **你的密钥**只会发送给它所属的服务商。
 
 **智能体输入的文字会以明文保存在你的电脑上，包括密码。** computer-use 驱动会把它写到你的用户文件夹下的 `.computer-use/logs`，在 Private mode 下也一样。这份日志还保存每一步的代码，以及智能体从你的窗口读到的标题和文字。openSkydive 没有关闭它的设置，这些文件会一直保留，直到你删除它们。
@@ -409,11 +457,11 @@ flowchart TB
 
 ### 能用本地模型吗？
 
-可以。在 Settings → Models 里选择 Ollama 或 LM Studio，模型调用就会留在你的电脑上。见[我们测试过什么，以及有哪些限制](docs/models.md#run-the-agent-on-a-local-model)。语音是另一回事：在 macOS 上它留在你的 Mac 上；在 Windows 上，语音识别可能会把你的声音发送给 Microsoft。想留在本地，请打字输入任务。见[哪些内容会离开你的电脑](#哪些内容会离开你的电脑)。
+可以。在 Settings → Models 里选择 Ollama 或 LM Studio，模型调用就会留在你的电脑上。见[我们测试过什么，以及有哪些限制](docs/models.md#run-the-agent-on-a-local-model)。模型设置不影响语音。使用 **Dictation**（听写）时，在 macOS 上语音留在你的 Mac 上；在 Windows 上，语音识别可能会把你的声音发送给 Microsoft。云端语音会把你的声音发送给语音服务商，使用本地模型时也一样；**Local ASR + Chat** 只把文字发送给你配置的聊天服务器。想留在本地，请打字输入任务。见[哪些内容会离开你的电脑](#哪些内容会离开你的电脑)。
 
 ### 没有密钥能试用吗？
 
-可以。在 Settings → Models 里选择 **Demo**，或者在找不到密钥时，从权限和密钥窗口里选择。它会播放一个写好的任务：不运行模型，不通过网络发送任何内容，也不点击任何东西。在源码版里，`scripts/start.sh --demo` 的效果相同。
+可以。在 Settings → Models 里选择 **Demo**，或者在设置向导里选择。它会播放一个写好的任务：不运行模型，不通过网络发送任何内容，也不点击任何东西。在源码版里，`scripts/start.sh --demo` 的效果相同。
 
 ### 它会点到我不想点的东西吗？
 
@@ -429,7 +477,7 @@ flowchart TB
 
 ### openSkydive 用的是什么智能体？
 
-openJiuwen computer-use。它除了看截图，还会读取每个应用的无障碍树，是为跨多个应用的长任务设计的。openSkydive 增加了浮层、三个系统的安装包、MCP 服务器、只操作一个应用的 Private mode，以及 Dry run 和 Guide 模式。见[致谢](#致谢)。
+openSkydive 自己的智能体，基于 openJiuwen 的 `DeepAgent` 和 openJiuwen computer-use 的原生驱动。它除了看截图，还会读取每个应用的无障碍树，是为跨多个应用的长任务设计的。openSkydive 增加了浮层、三个系统的安装包、MCP 服务器、只操作一个应用的 Private mode，以及 Dry run 和 Guide 模式。见[工作原理](#工作原理)和[致谢](#致谢)。
 
 ### openSkydive 与 OpenAI 有关联吗？
 
@@ -446,7 +494,7 @@ scripts/test.sh          # 全部测试：TypeScript、Rust 和 Python
 
 ## 致谢
 
-- [openJiuwen computer-use](https://github.com/openJiuwen-ai/computer-use)（Apache-2.0），智能体和它的原生驱动。它的运行框架机制见 Yu 等人的论文，[arXiv:2611.36988](https://arxiv.org/abs/2611.36988)。
+- [openJiuwen computer-use](https://github.com/openJiuwen-ai/computer-use)（Apache-2.0），提供原生驱动和经典智能体；以及 openJiuwen 的 `DeepAgent`，openSkydive 的智能体以它为基础。运行框架的机制见 Yu 等人的论文，[arXiv:2611.36988](https://arxiv.org/abs/2611.36988)。
 - [Tauri](https://tauri.app)，桌面应用的外壳。
 - [GUI-Actor](https://github.com/microsoft/GUI-Actor)（MIT，Copyright (c) 2025 Microsoft），`locate` 的本地模型代码改编了它的指针头（`bridge/openskydive_bridge/gui_actor*.py`）；以及这段代码运行的 [GUI-Actor-2B-Qwen2-VL](https://huggingface.co/microsoft/GUI-Actor-2B-Qwen2-VL) 权重（MIT；基于 [Qwen2-VL-2B-Instruct](https://huggingface.co/Qwen/Qwen2-VL-2B-Instruct)，Apache-2.0），权重不随应用提供。
 

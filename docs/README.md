@@ -21,6 +21,7 @@ New here? Start with the [quick start](../README.md#quick-start).
 ## Connect and extend
 
 - [MCP](mcp.md): use openSkydive from Claude Code, Codex, Cursor and other clients
+- [Agent architecture](architecture.md): cascaded and end-to-end streaming, how each works and what we measured
 - [The agent](jiuwen-agent.md): the current agent (v2) and the classic one (v1)
 - [The local click model](local-model.md): `locate` and `watch_and_click`
 

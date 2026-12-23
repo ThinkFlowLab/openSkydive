@@ -6,6 +6,8 @@ Every task runs with openSkydive's agent, the jiuwen agent (v2), assembled on op
 computer-use driver's tools. Nothing needs to be set for it. The agent openSkydive used before it (v1, the
 classic agent) is still there as an option: see [The classic agent (v1)](#the-classic-agent-v1).
 
+How your speech reaches it, and which model picks its actions: [Agent architecture](architecture.md).
+
 It has two tools:
 
 - `computer_use`, which runs a few lines of code against the driver: read an app's tree or picture, click,

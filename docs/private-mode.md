@@ -3,10 +3,10 @@
 # Private mode
 
 Turn on Settings → Privacy and safety → *Private mode*, then pick the app to share from the list of running
-apps. The agent then works in that app only. The task is not written to History. While a task runs, the
-pill and the panel show the app, for example "Sharing: Mail". With Private mode on and no app picked, a task
-does not start. The bar says to pick an app, and Settings opens at Privacy and safety. A task from another agent
-through MCP is turned down with the same reason.
+apps. The agent then works in that app only. The task is not written to History, also when you turn Private mode
+off before it ends or follow it up later. While a task runs, the pill and the panel show the app, for example
+"Sharing: Mail". With Private mode on and no app picked, a task does not start. The bar says to pick an app, and
+Settings opens at Privacy and safety. A task from another agent through MCP is turned down with the same reason.
 
 Before each step runs, openSkydive checks the step's Python code. The check passes a step only if every use of
 the desktop is `computer.app("Mail")`, with the name of the app you picked. It refuses:
@@ -26,6 +26,31 @@ steps that click or type never run, and they are shown as before. Steps from ano
 Windows on top of the shared app stay out of its screenshots. openJiuwen captures one window's own pixels:
 ScreenCaptureKit on macOS, Windows.Graphics.Capture or PrintWindow on Windows, XComposite on X11. This is from
 reading openJiuwen's source. It was not tested on each system.
+
+## When the settings file cannot be read
+
+An edit by hand that leaves out a brace, for example, makes `settings.json` unreadable. openSkydive then keeps a copy of
+the file as `settings-unreadable.json` in the same folder. The bar says so when openSkydive starts, when you open the bar,
+and after a change in Settings. While a task or its result is on the bar, that waits until you dismiss the result.
+
+- **When openSkydive starts**, Private mode is on with no app picked, and nothing is written to History. The values that
+  can still be read are kept. Where the switches for asking cannot be read, it asks before every step. Choose again in
+  Settings → Privacy and safety; that save replaces the file.
+- **While openSkydive runs**, it goes on with the choices it had before, also when the file is deleted. The next change
+  you save replaces the file.
+- **When openSkydive may not read or replace the file**, no change can be saved. Give your account access to the file and
+  its folder, then start openSkydive again. Or move the file away and choose again in Settings, which makes a new file.
+  If you start openSkydive again before that, it uses its defaults: Private mode off, "Ask before every click" off and
+  History on.
+
+After you repair the file by hand, start openSkydive again. It reads the repaired file at once, but the bar keeps the
+choices from before until the next change is saved. An agent that already started keeps them until openSkydive starts again
+or a setting it starts with is changed, such as Private mode or the model. If openSkydive started with the damaged file, that
+agent shares no app and refuses every step on the screen.
+
+The first change you save after the damage replaces the repaired file, which is then kept as `settings-unreadable.json`.
+There is one such copy: a later one takes its place. openSkydive never reads it. To use it again, repair it, put it back as
+`settings.json`, then start openSkydive again.
 
 ## What Private mode does not guarantee
 

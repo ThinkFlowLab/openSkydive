@@ -19,6 +19,11 @@ fn kind_and_task(line: &str) -> Option<(String, String)> {
     ))
 }
 
+/// The kind and the task of a command line that gives a task work, words typed while it runs included.
+pub(crate) fn started_by(line: &str) -> Option<(String, String)> {
+    kind_and_task(line).filter(|(kind, _)| STARTS.contains(&kind.as_str()))
+}
+
 /// A `follow_up` typed while the task ran: an instruction for that run, which the bridge never starts a run for.
 fn steers(line: &str) -> bool {
     serde_json::from_str::<Value>(line).is_ok_and(|value| value.get("steer").and_then(Value::as_bool) == Some(true))
@@ -27,10 +32,8 @@ fn steers(line: &str) -> bool {
 impl TaskTracker {
     /// Call with every command line handed to the bridge.
     pub fn sent(&mut self, line: &str) {
-        if let Some((kind, task)) = kind_and_task(line) {
-            if STARTS.contains(&kind.as_str()) && !steers(line) {
-                self.live = Some(task);
-            }
+        if let Some((_, task)) = started_by(line).filter(|_| !steers(line)) {
+            self.live = Some(task);
         }
     }
 
