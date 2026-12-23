@@ -72,6 +72,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import hashlib
 import json
 import logging
@@ -1509,10 +1510,22 @@ class LiveVoice:
             said = await self._spot(turn, None)
             if said is not None:
                 turn.local_words = said
-                if self._is_short_over_reply(turn, said):
-                    if not turn.question:
-                        await self._pass_over(turn)
-                        return
+                short = self._is_short_over_reply(turn, said)
+                if short and not turn.question:
+                    # Short speech over a reply ("嗯", by its length: RFC v2) never cuts it, nor submits the audio or
+                    # picture, grants a tool call or resumes a task; the task is left as it was before the user spoke.
+                    self._overlap.checking = False
+                    if turn.picture is not None:
+                        turn.picture.cancel()
+                    turn.buffer.clear()
+                    previous = self._before  # an earlier sentence still undecided keeps the task held (#287)
+                    if (previous is not None and previous.held and previous.task_epoch == self._task_epoch
+                            and previous in self._pending and not self._handled(previous) and not previous.reply_bytes):
+                        self._owed_pause = previous
+                    turn.spoken = turn.handled = True
+                    await self._turn_done(hold_note="Task paused. Say continue or press Resume.")
+                    return
+                if short:
                     turn.over_card, self._overlap.checking = True, False  # the reading goes on until the card is answered
                 if self._overlap.checking:
                     self._cut_reply()
@@ -1541,35 +1554,32 @@ class LiveVoice:
         return (turn.overlapped and turn.local and not self._answers_check(turn)
                 and possible_ack(said, turn.audio_s, final=True))
 
-    async def _pass_over(self, turn: _Turn) -> None:
-        """Short speech over a reply ("嗯", by its length: RFC v2) never cuts it, nor submits the audio or picture, grants
-        a tool call or resumes a task; the task is left as it was before the user spoke."""
-        self._overlap.checking = False
-        if turn.picture is not None:
-            turn.picture.cancel()
-        turn.buffer.clear()
-        previous = self._before  # an earlier sentence still undecided keeps the task held (#287)
-        if (previous is not None and previous.held and previous.task_epoch == self._task_epoch
-                and previous in self._pending and not self._handled(previous) and not previous.reply_bytes):
-            self._owed_pause = previous
-        turn.spoken = turn.handled = True
-        await self._turn_done(hold_note="Task paused. Say continue or press Resume.")
-
     async def _finish_after_reading(self, turn: _Turn) -> None:
         """Hands a short answer over once the voice has made all of the card's reading: a new sentence stops what is not
         made yet, and a hum would cost the user a part of the question."""
-        until = self._clock() + READING_WAIT_S
-        while self._turn is turn and self._pending and self._clock() < until:
-            await asyncio.sleep(0.02)
-        if self.on and self._turn is turn and turn.task_epoch == self._task_epoch:
-            await self._finish_speech(turn)
-        elif self.on:
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(READING_WAIT_S):
+                while self._turn is turn and self._pending:
+                    await asyncio.sleep(0.02)
+        if self._turn is not turn:  # the user began another sentence, or voice went off
             self._say_unanswered(turn, turn.local_words)
+        elif turn.task_epoch == self._task_epoch:
+            await self._finish_speech(turn)
+        else:  # the task ended, and its card with it
+            turn.spoken = turn.handled = True
+            await self._turn_done()
+
+    def _stop_reading(self, turn: _Turn) -> None:
+        """The card is answered: the rest of its reading is of no use."""
+        if turn.over_card:
+            self._overlap.reset()
+            self._emit(Event("voice_cut"))
 
     def _say_unanswered(self, turn: _Turn, heard: str) -> None:
         """Short words over the card that did not answer it: the bar says so while the card is open."""
-        asked = self._hands.question()
-        if turn.over_card and heard and asked is not None and asked[0] == turn.question:
+        asked = self._hands.question() if self.on and turn.over_card and heard and not self._handled(turn) else None
+        # Any other note is on the bar already.
+        if asked is not None and asked[0] == turn.question and turn.answer_note in ("", ANSWER_AGAIN):
             self._alert(ANSWER_AGAIN)
 
     async def _finish_after_open(self, turn: _Turn, opening: asyncio.Task) -> None:
@@ -2378,9 +2388,7 @@ class LiveVoice:
         turn.answer_note = note
         if done:
             turn.done.append(ANSWER)
-            if turn.over_card:  # the rest of its reading is of no use
-                self._overlap.reset()
-                self._emit(Event("voice_cut"))
+            self._stop_reading(turn)
         self._mark("live_intent", intent=ANSWER, turn=turn.n, done=done, text_len=0, heard_len=len(heard),
                    **({} if done else {"why": reason or why_not(note)}))
         self._emit(Event("voice_intent", {"intent": ANSWER, "text": "", "heard": heard, "done": done, "note": note}))
@@ -2616,8 +2624,7 @@ class LiveVoice:
         if turn.heard and turn.task_epoch == self._task_epoch:  # an ended task's words are not told again
             self._lines.append(" ".join(turn.heard))
         self._drop_questions_before(turn)
-        if not self._handled(turn) and turn.answer_note in ("", ANSWER_AGAIN):  # any other note is on the bar already
-            self._say_unanswered(turn, heard)
+        self._say_unanswered(turn, heard)
         if turn.task_epoch != self._task_epoch:  # said during a task that has ended: it holds nothing now
             self._hands.release_soft_hold()
         elif (lost := self._lost_while_paused(turn)) is not None:

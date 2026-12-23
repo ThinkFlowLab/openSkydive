@@ -130,6 +130,31 @@ async def test_a_short_answer_overtaken_by_the_next_sentence_is_said_to_be_lost(
         await app.session.close()
 
 
+async def test_a_task_that_ends_while_a_short_answer_waits_leaves_nothing_open():
+    app, spotter = await reading_the_card()
+    try:
+        sent = len(to_model(app))
+        await say(app, spotter, "yes")
+        await app.send("stop", task="t1")
+        await handed_over(app)
+        assert app.live._turn is None and len(to_model(app)) == sent
+        assert not app.of("voice_answer") and not app.of("voice_alert")
+    finally:
+        await app.session.close()
+
+
+async def test_voice_turned_off_while_a_short_answer_waits_says_and_sends_nothing():
+    app, spotter = await reading_the_card()
+    try:
+        await say(app, spotter, "yes")
+        backend, sent = app.backend, len(app.backend.sent)
+        await app.live.turn_off()
+        await handed_over(app)
+        assert len(backend.sent) == sent and not app.of("voice_alert") and not app.of("voice_answer")
+    finally:
+        await app.session.close()
+
+
 async def test_a_reading_that_never_ends_holds_the_answer_back_no_longer_than_the_wait(monkeypatch):
     monkeypatch.setattr(live_voice, "READING_WAIT_S", 0.05)
     app, spotter = await reading_the_card()
