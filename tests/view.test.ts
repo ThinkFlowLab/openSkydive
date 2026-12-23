@@ -2515,9 +2515,20 @@ describe("how a task ended", () => {
     expect([...pill().querySelectorAll("button")].map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["Dismiss"]);
   });
 
-  it("asks for a follow-up in the prompt opened after a stop", () => {
+  it("asks for a follow-up after a stop only once Follow up was pressed", () => {
+    const placeholder = (): string | undefined => root.querySelector("textarea")?.placeholder;
+    show(state([...started, { type: "ui/stop" }, { type: "ui/open", followUp: true }]));
+    expect(placeholder()).toMatch(/follow.up/i);
     show(state([...started, { type: "ui/stop" }, { type: "ui/open" }]));
-    expect(root.querySelector("textarea")?.placeholder).toMatch(/follow.up/i);
+    expect(placeholder()).toMatch(/what to do/i);
+  });
+
+  it("follows a stopped task up by its button, which shows no shortcut: the bar's own starts afresh", () => {
+    const keys = keyLabels(defaultBindings("windows"), "windows");
+    createView(root, (intent) => intents.push(intent), () => keys, true, noHistory)(state([...started, { type: "ui/stop" }]));
+    expect(button("Follow up").querySelector("kbd")).toBeNull();
+    button("Follow up").click();
+    expect(intents).toEqual([{ type: "open", followUp: true }]);
   });
 
   it("says Stopped in a neutral pill with Follow up and Dismiss", () => {

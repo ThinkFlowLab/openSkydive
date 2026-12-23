@@ -73,6 +73,9 @@ to the box. Retry, a follow-up and the history keep the changes it read. Retry a
 its conversation, so "now delete it" still knows what "it" is. The classic agent cannot do this and
 says so: stop it and start again.
 
+After you stop a task, opening the bar starts a new one that knows nothing of it. To go on from the stopped task,
+press **Follow up** while the bar says **Stopped**.
+
 ## Windows direct input to controls (preview)
 
 Turn on **Settings → Privacy and safety → Send input directly to controls (Windows)**

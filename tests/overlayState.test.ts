@@ -508,8 +508,15 @@ describe("stopping", () => {
     expect(reduce(done, { type: "ui/stop" }).phase).toBe("idle");
   });
 
-  it("follows up a stopped task opened from its notice, as a new task that the old one cannot reach", () => {
+  it("starts afresh when the bar is opened over a stopped task's notice", () => {
     const opened = reduce(reduce(submitted(), { type: "ui/stop" }), { type: "ui/open" });
+    expect(opened).toMatchObject({ phase: "prompt", view: "panel", focused: true, task: null, turns: [] });
+    const next = reduce(opened, { type: "ui/submit", task: "t2", text: "Sort it", at: 1 });
+    expect(next).toMatchObject({ phase: "thinking", task: "t2", request: "Sort it", followUp: false, turns: [] });
+  });
+
+  it("follows up a stopped task by its Follow up, as a new task that the old one cannot reach", () => {
+    const opened = reduce(reduce(submitted(), { type: "ui/stop" }), { type: "ui/open", followUp: true });
     const turns = [{ request: "Export this report", summary: "Stopped" }];
     expect(opened).toMatchObject({ phase: "prompt", view: "panel", focused: true, task: null, request: "", turns });
     const next = reduce(opened, { type: "ui/submit", task: "t2", text: "Try the File menu", at: 1 });
@@ -519,7 +526,7 @@ describe("stopping", () => {
 
   it("forgets a stopped task once its notice goes, is dismissed, or its prompt is closed", () => {
     const stopped = reduce(submitted(), { type: "ui/stop" });
-    for (const end of [[{ type: "ui/settle" }], [{ type: "ui/dismiss" }], [{ type: "ui/open" }, { type: "ui/close" }]] as OverlayInput[][]) {
+    for (const end of [[{ type: "ui/settle" }], [{ type: "ui/dismiss" }], [{ type: "ui/open", followUp: true }, { type: "ui/close" }]] as OverlayInput[][]) {
       const state = run([...end, { type: "ui/open" }, { type: "ui/submit", task: "t2", text: "Sort it", at: 1 }], stopped);
       expect(state).toMatchObject({ task: "t2", followUp: false, turns: [] });
     }
@@ -710,7 +717,7 @@ describe("private mode", () => {
     });
 
     it("keeps the conversation a stopped task left to follow up", () => {
-      const stopped = reduce(reduce(submit(initialState()), { type: "ui/stop" }), { type: "ui/open" });
+      const stopped = reduce(reduce(submit(initialState()), { type: "ui/stop" }), { type: "ui/open", followUp: true });
       expect(stopped.turns).toHaveLength(1);
       expect(submit(reduce(stopped, unread))).toMatchObject({ phase: "thinking", followUp: true });
     });

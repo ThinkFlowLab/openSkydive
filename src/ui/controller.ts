@@ -186,7 +186,7 @@ export class Controller {
   handle(intent: Intent): void {
     switch (intent.type) {
       case "open":
-        return this.open(intent.remote === true);
+        return this.open(intent.remote === true, intent.followUp);
       case "close":
         return this.apply({ type: "ui/close" });
       case "submit":
@@ -383,8 +383,8 @@ export class Controller {
     this.waitsForGuide = on;
   }
 
-  private open(remote: boolean): void {
-    this.apply({ type: "ui/open" });
+  private open(remote: boolean, followUp?: true): void {
+    this.apply({ type: "ui/open", ...(followUp && { followUp }) });
     if (remote) return;
     this.reopened = this.closingVoice && this.state.liveVoice.on;
     void this.startVoice();
