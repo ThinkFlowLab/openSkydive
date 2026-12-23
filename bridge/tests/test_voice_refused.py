@@ -291,6 +291,7 @@ async def test_a_connection_refused_again_and_again_with_nobody_speaking_says_so
     assert app.of("live_voice")[-1].fields["reason"] == why  # the panel keeps it
     await app.speak("open the calculator")  # the user speaks: they are told why nothing comes of it
     await app.backend.says(LiveEvent("closed", reason="too_many_requests", text=why))
+    await until(lambda: app.live._turn is None)  # told why, the sentence waits for nothing more
     assert len(app.of("voice_alert")) == 2
     await app.speak("open the calculator")
     await app.backend.says(ear("ack", "open the calculator"), LiveEvent("turn_done"))  # a reply works again
@@ -316,6 +317,14 @@ async def test_details_in_another_form_end_the_reply_as_on_main(provider, detail
     await sentence(app)
     assert app.live.on and app.live._turn is None and app.live.spent_usd == pytest.approx(UNREPORTED_REPLY_USD)
     await app.session.close()
+
+
+async def test_a_piece_of_a_reply_belongs_to_its_own_sentence_alone():
+    backend = MADE["openai"]()
+    first, second = Reply(response="r1"), Reply(response="r2")
+    backend.pending.extend([Reply(), first, second])
+    await backend.receive({"type": "response.output_item.added", "response_id": "r2"})
+    assert [reply.made for reply in backend.pending] == [False, False, True]
 
 
 def test_every_reason_has_its_chinese_sentence():
