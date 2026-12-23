@@ -2,7 +2,8 @@
 
 The companion of plan_quick_clicks.py (OPENSKYDIVE_PLAN_QUICK_CLICKS, driver patch 0013) for what Calculator never does.
 Windows only, no model and no key. Real clicks on a local page in a browser window of its own: a plan clicks Alpha, then
-Bravo, with no check. The click on Alpha changes the page at once, which is what the driver waits for. Some time after the click on Alpha the page renames Bravo, swaps it with another button, or opens
+Bravo, with no check. The click on Alpha changes a text of the page at once: that is a change the window reports, so the
+early picture is taken. Some time after the click on Alpha the page renames Bravo, swaps it with another button, or opens
 a dialog of the page over it. The page itself reports what each click hit. Every case runs with and without the setting.
 What a second click may turn out to be:
   right   Bravo, still named Bravo, after the change (or in the control, which changes nothing)

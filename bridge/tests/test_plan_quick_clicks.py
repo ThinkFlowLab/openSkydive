@@ -109,6 +109,20 @@ async def test_a_next_button_that_changed_is_seen_before_its_click_or_found_afte
         assert desktop.quick == [True, True] and "which step 2 pressed" in outcome.text
 
 
+async def test_a_pressed_button_whose_new_name_is_reported_late_is_found_at_the_end():
+    """A quick click makes the look at the pressed button come sooner too, maybe before the app reports its new name."""
+
+    class Late(QuickCalculator):
+        def tree(self):
+            shown = super().tree()
+            return shown.replace("9 button 7", "9 button Archive") if len(self.quick) == 3 else shown
+
+    desktop = Late()
+    outcome = await runner(desktop)(plan(press(9, "7"), press(10, "8"), press(11, "9")))
+    assert desktop.quick == [True, True, False]
+    assert not outcome.complete and "which step 1 pressed" in outcome.text, outcome.text
+
+
 async def test_without_the_setting_or_the_patch_every_step_is_as_before():
     desktop = Calculator()  # no quick_clicks, and an act that does not take ``quick``
     outcome = await runner(desktop)(plan(press(9, "7"), press(10, "8"), press(11, "9")))

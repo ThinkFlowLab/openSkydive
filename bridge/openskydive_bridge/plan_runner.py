@@ -662,7 +662,10 @@ class PlanRun:
         that press. Changed, and not as that step said it would, no later step runs: the press may have landed on
         the element as it is now. Words not read (gone, refused, failed) are no finding: the end looks again.
         Read and found as confirmed, the press is settled: a later step may change the element itself (a tab
-        "Inbox (3)" that "Mark all read" makes "Inbox"), and the end does not take that for where this press landed."""
+        "Inbox (3)" that "Mark all read" makes "Inbox"), and the end does not take that for where this press landed.
+
+        After a quick click this look comes sooner, maybe before the app reports the element's new name. So it settles
+        nothing then, and the end looks again, even if a later step may have changed the element."""
         if not self._pressed or self._pressed[-1][0] != number - 1 or self._renumbered(app):
             return
         pressed = self._pressed[-1]
@@ -672,8 +675,9 @@ class PlanRun:
             return  # the driver did not answer: not read, as any read that failed, and the step's own reads say so
         if now is None:
             return  # not read: the end looks again
-        self._pressed.pop()  # said here, or settled; the report does not look at it again
         said = self._finding(pressed, now)
+        if said is not None or not pressed[4].get("quick"):
+            self._pressed.pop()  # said here, or settled; the report does not look at it again
         if said is not None:
             record["result"] = "pressed changed"
             raise _Stop(f"not run: {said[0].lower()}{said[1:]} Decide from the app as it is now")
@@ -681,8 +685,9 @@ class PlanRun:
     async def _pressed_changed(self, app: Selector, tree: str | None) -> str | None:
         """At the plan's end, in the tree it has then anyway: the first element a step pressed that is no longer the
         one confirmed before the press, said; None when there is none. Only the presses not settled before the next
-        step (_pressed_still) are looked at: the last one, and any whose look then was not answered. Each is weighed,
-        not only the first: a later one may have become something hard to take back (``_pressed_risky``).
+        step (_pressed_still) are looked at: the last one, any after a quick click, and any whose look then was not
+        answered. Each is weighed, not only the first: a later one may have become something hard to take back
+        (``_pressed_risky``).
 
         An element the tree does not show is read alone before it is taken as gone: a tree may be cut short (on
         Windows a read stops at about 2000 nodes) and leave out an element still on screen. One the tree shows
