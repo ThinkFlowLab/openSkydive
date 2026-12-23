@@ -143,13 +143,37 @@ fn a_line_that_comes_bit_by_bit_is_cut_off_after_one_second() {
     assert!(took > Duration::from_millis(700) && took < Duration::from_secs(3), "{took:?}");
 }
 
+/// What the running copy answers to its own token in a line of `length` bytes that has no end.
+fn answer_to_a_line_of(length: usize) -> (String, usize) {
+    use std::io::{Read, Write};
+    let home = tempfile::tempdir().unwrap();
+    let (_running, asks) = first(home.path());
+    let contact = std::fs::read_to_string(home.path().join("running.json")).unwrap();
+    let port = serde_json::from_str::<serde_json::Value>(&contact).unwrap()["port"].as_u64().unwrap() as u16;
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    write!(stream, "{contact:>length$}").unwrap();
+    stream.set_read_timeout(Some(SOON)).unwrap();
+    let mut answer = String::new();
+    // A connection closed with a byte left unread may end in an error.
+    let _ = stream.read_to_string(&mut answer);
+    (answer, asks.waiting.try_iter().count())
+}
+
+#[test]
+fn a_line_is_read_up_to_4096_bytes_and_no_further() {
+    assert_eq!(answer_to_a_line_of(4096), ("opened\n".into(), 1));
+    assert_eq!(answer_to_a_line_of(4097), (String::new(), 0));
+}
+
 #[test]
 fn at_most_sixteen_connections_are_read_at_once_and_later_starts_are_heard_again() {
     let home = tempfile::tempdir().unwrap();
     let (running, _asks) = first(home.path());
     let port = port_in(home.path(), &running);
     let connect = || std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
-    let silent: Vec<_> = (0..16).map(|_| connect()).collect();
+    let mut silent: Vec<_> = (0..15).map(|_| connect()).collect();
+    assert!(is_second(home.path()));
+    silent.push(connect());
     let took = closed_after(connect());
     assert!(took < Duration::from_millis(700), "{took:?}");
     let last = silent.into_iter().map(closed_after).max().unwrap();

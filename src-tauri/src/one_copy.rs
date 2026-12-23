@@ -136,16 +136,15 @@ fn opened_by(contact: &mut File) -> io::Result<bool> {
 }
 
 /// The other side's line, when all of it comes within `timeout`.
-fn line_from(mut stream: &TcpStream, timeout: Duration) -> io::Result<String> {
+fn line_from(stream: &TcpStream, timeout: Duration) -> io::Result<String> {
     let until = Instant::now() + timeout;
-    let (mut line, mut byte) = (Vec::new(), [0]);
+    let mut line = Vec::new();
     while line.len() < MAX_LINE && !line.ends_with(b"\n") {
         // With no time left this is an error: a limit of zero is refused.
         stream.set_read_timeout(Some(until.saturating_duration_since(Instant::now())))?;
-        if stream.read(&mut byte)? == 0 {
+        if stream.take(1).read_to_end(&mut line)? == 0 {
             break;
         }
-        line.extend(byte);
     }
     Ok(String::from_utf8_lossy(&line).trim_end().to_string())
 }
