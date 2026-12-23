@@ -10,6 +10,13 @@ What: computer.list_apps(closed="Calculator") gives the running applications and
   the Windows folder) and none of its package. An entry with neither a program nor a package, or an unreadable process
   list, gives none. The processes' names, paths and package IDs are read in Python (kernel32) and go no further. No C#
   code changes.
+  Windows lists a running program whose window declares no application ID by its file's name: "win32calc" for the
+  classic Calculator, "chrome" for Google Chrome. When the lookup finds the launch entry that a running application
+  surely is, the running row now has the entry's name as an alias. The proof is the driver's own launch's: the same
+  application ID, or else the same program file for every process of that name; so opening the entry by that name comes
+  back to the same window. An entry that tells a program what to run gives none, and so do two entries with different
+  names. When no entry has the asked name ("Google 浏览器"), the applications with a window that are listed by file name or
+  ID are looked up by that, for at most 1 s together. The row's own name stays what it was.
   Not seen on either system: an application without a window whose launcher ended and whose program has another name
   and lies in another folder (Windows), or was not started by Gio (Linux).
   Linux lists installed entries, but cannot say that one is not running: a process has no link to its entry. The
@@ -19,7 +26,7 @@ What: computer.list_apps(closed="Calculator") gives the running applications and
   command's first word, GIO_LAUNCHED_DESKTOP_FILE from the environment (nothing else of it is kept), and four bytes of
   each installed program; none of it leaves the provider. When a window's program cannot be told or a window is
   missing from the list, no entry is marked.
-Default behaviour changed: no. Without closed= the call gives what it gave.
+Default behaviour changed: no. Without closed= the call gives what it gave, aliases too.
 Systems: Linux and Windows use it; on macOS closed= gives the running applications only. It is applied on all three.
 Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
 Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
@@ -171,10 +178,10 @@ index 9190004..abf4d60 100644
          return await self._query({"kind": "applications", "windowTitle": title}, 30000)
 diff --git a/computer_use_engine/native/query/closed_apps.py b/computer_use_engine/native/query/closed_apps.py
 new file mode 100644
-index 0000000..b3ff426
+index 0000000..f32556c
 --- /dev/null
 +++ b/computer_use_engine/native/query/closed_apps.py
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,102 @@
 +# coding: utf-8
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
@@ -184,15 +191,20 @@ index 0000000..b3ff426
 +surely do not run (``closed``); a Windows one lists running applications
 +only, and has its launch lookup for one name. Its rows are launch entries, which
 +say nothing of what runs, so the processes are asked (``windows_programs``).
++
++Windows lists a running program without a declared ID by its file's name
++(win32calc, chrome). The same lookup knows the name the user sees, and a
++running row that surely is the entry gets it as one more alias.
 +"""
 +
 +from __future__ import annotations
 +
++from time import monotonic
 +from typing import TYPE_CHECKING
 +
 +from computer_use.errors import ComputerUseError
 +from computer_use.native.query.directory import WINDOWS_APPLICATION_LOOKUP
-+from computer_use.native.query.windows_programs import may_run, running_programs
++from computer_use.native.query.windows_programs import is_entry, may_run, running_programs
 +
 +if TYPE_CHECKING:
 +    from computer_use.interaction.read.acquisition.directory.service import NativeDirectory
@@ -203,6 +215,7 @@ index 0000000..b3ff426
 +REVISION = 1
 +
 +LOOKUP_TIMEOUT_MS = 1500
++RUNNING_LOOKUP_S = 1.0  # for all the running programs together
 +MAX_NAME = 128
 +
 +
@@ -216,6 +229,34 @@ index 0000000..b3ff426
 +    return name.strip().casefold() in {value.strip().casefold() for value in names}
 +
 +
++async def _look_up(native: NativeDirectory, session: str, name: str, timeout_ms: int) -> list[Record]:
++    """The launch entries Windows finds by this name, ID or program; none when the lookup fails."""
++    try:
++        found = await native.launchable(name, timeout_ms=timeout_ms)
++    except ComputerUseError as error:
++        if error.code == "cancelled":
++            raise
++        return []
++    except TimeoutError:  # the lookup's own clock
++        return []
++    return found["applications"] if found["session"] == session else []
++
++
++def _unnamed(application: Record) -> bool:
++    """Whether a Windows application with a window is listed by its program's name, or its ID, for want of its own."""
++    summary = application.get("windowSummary")
++    return (summary is None or summary["count"] > 0) and application["identifier"] in (None, application["displayName"])
++
++
++def _with_entry_name(application: Record, entries: list[Record], name: str, programs) -> Record:
++    """The running application, with its launch entry's name as an alias when just one name surely is its own."""
++    own = [entry for entry in entries if is_entry(application, entry, programs)]
++    own = {entry["displayName"] for entry in [entry for entry in own if is_called(entry, name)] or own}
++    if len(own) != 1 or is_called(application, *own):
++        return application
++    return {**application, "aliases": [*application.get("aliases", ()), *own]}
++
++
 +async def running_and_closed(native: NativeDirectory, directory: DirectoryFacts, name: str) -> list[Record]:
 +    """The directory's running applications, then the closed one of exactly this name, when there is just one.
 +
@@ -226,30 +267,33 @@ index 0000000..b3ff426
 +        return running
 +    installed = [item for item in directory["applications"] if not item["isRunning"]]
 +    if directory["platform"] == "windows" and WINDOWS_APPLICATION_LOOKUP in native.port.connection.capabilities:
-+        try:
-+            found = await native.launchable(name.strip(), timeout_ms=LOOKUP_TIMEOUT_MS)
-+        except ComputerUseError as error:
-+            if error.code == "cancelled":
-+                raise
-+        except TimeoutError:  # the lookup's own clock
-+            pass
-+        else:
-+            if found["session"] == directory["session"]:
-+                programs = running_programs()
-+                installed = [{**item, "closed": not may_run(item, programs)} for item in found["applications"]]
++        session = directory["session"]
++        installed = await _look_up(native, session, name.strip(), LOOKUP_TIMEOUT_MS)
++        entries = list(installed)
++        if not any(is_called(item, name) for item in installed):
++            # The user may call a running application otherwise than its Start-menu entry does.
++            until = monotonic() + RUNNING_LOOKUP_S
++            for item in filter(_unnamed, running):
++                left = round((until - monotonic()) * 1000)
++                if left <= 0:
++                    break
++                entries += await _look_up(native, session, item["displayName"], left)
++        programs = running_programs()
++        running = [_with_entry_name(item, entries, name, programs) for item in running]
++        installed = [{**item, "closed": not may_run(item, programs)} for item in installed]
 +    called = [item for item in installed if is_called(item, name)]
 +    # With a second of the name, or one that may be running, the name does not say which one is meant.
 +    return running + (called if len(called) == 1 and called[0].get("closed") is True else [])
 diff --git a/computer_use_engine/native/query/windows_programs.py b/computer_use_engine/native/query/windows_programs.py
 new file mode 100644
-index 0000000..c01f65e
+index 0000000..e354192
 --- /dev/null
 +++ b/computer_use_engine/native/query/windows_programs.py
-@@ -0,0 +1,126 @@
+@@ -0,0 +1,154 @@
 +# coding: utf-8
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
-+"""Whether an application Windows can start may already run, with or without a window.
++"""Which running programs are an application Windows can start: surely (``is_entry``) or perhaps (``may_run``).
 +
 +The driver's own launch looks for a visible window only, so an application in
 +the notification area, or a window that declares another ID, would be started
@@ -372,6 +416,34 @@ index 0000000..c01f65e
 +        return ntpath.basename(identifier) != name
 +    # A launcher (Update.exe, chrome_proxy.exe) runs another program of its folder.
 +    return any(program.path and _inside(ntpath.normpath(program.path).casefold(), folder) for program in programs)
++
++
++def is_entry(running: Record, application: Record, programs: list[Program] | None) -> bool:
++    """Whether a running application is surely this launch entry's, by identity and never by a likeness of names.
++
++    The rule is the driver's own launch's (NativeApplicationLaunch.Matches), so opening the entry by its name comes
++    back to this window: its ID where it declares one, or else its program. The window's process is known here by its
++    file's name only, so every process of that name must be the entry's.
++    """
++    identifier = (application["identifier"] or "").casefold()
++    if running["identifier"] and identifier:
++        return running["identifier"].casefold() == identifier
++    # A provider's alias for a Windows application is its process's name.
++    name = (running.get("aliases") or [running["displayName"]])[0].casefold() + ".exe"
++    own = [program for program in programs or () if program.name.casefold() == name]
++    return bool(own) and all(_is_program(program, application["path"], identifier) for program in own)
++
++
++def _is_program(program, path, identifier):
++    if program.identifier:
++        return program.identifier.casefold() == identifier
++    if not path or not program.path or identifier.startswith("microsoft.autogenerated."):
++        return False  # Windows makes such an ID for a shortcut that tells the program what to run
++    path = ntpath.normpath(path).casefold()
++    windows = ntpath.normpath(os.environ.get("SYSTEMROOT") or "C:\\Windows").casefold()
++    if _inside(path, windows) and ntpath.basename(identifier) != ntpath.basename(path):
++        return False  # as in may_run: cmd.exe is not the application it is told to run
++    return ntpath.normpath(program.path).casefold() == path
 diff --git a/computer_use_engine/protocol/directory.py b/computer_use_engine/protocol/directory.py
 index e91614d..17194fc 100644
 --- a/computer_use_engine/protocol/directory.py
@@ -551,10 +623,10 @@ index ea26a39..0514698 100644
          apps, members, windows, notes = self.discover(ctx, include_installations=False)
 diff --git a/tests/unit_tests/test_closed_apps_by_name.py b/tests/unit_tests/test_closed_apps_by_name.py
 new file mode 100644
-index 0000000..b640eeb
+index 0000000..7e6787b
 --- /dev/null
 +++ b/tests/unit_tests/test_closed_apps_by_name.py
-@@ -0,0 +1,286 @@
+@@ -0,0 +1,391 @@
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
 +"""``list_apps(closed=name)``: the running applications, and the closed one of exactly that name."""
@@ -662,6 +734,111 @@ index 0000000..b640eeb
 +    assert may_run(NOTEPAD, None) and not may_run(NOTEPAD, [])
 +    monkeypatch.setattr(windows_programs, "_kernel", lambda: (_ for _ in ()).throw(OSError()))
 +    assert windows_programs.running_programs() is None
++
++
++# --- a running Windows app that is listed without the name the user knows it by ---
++
++
++def listed(directory, closed):
++    """The rows a host gets: each one's name, whether it runs, and its other names."""
++    references = SimpleNamespace(publish=lambda entry: entry.display_name)
++    windows = SimpleNamespace(retire_applications=lambda *_: None)
++    found = asyncio.run(ApplicationDiscoveryPipeline(directory, references, windows).run(closed))
++    return [(app.display_name, app.is_running, app.aliases) for app in found]
++
++
++WIN32CALC = r"C:\Windows\System32\win32calc.exe"
++CLASSIC = start_entry("计算器", WIN32CALC, r"{1AC14E77}\win32calc.exe")
++CHROME_RUNS = Program("chrome.exe", CHROME["path"].upper())
++SHOWN = {"windowSummary": {"count": 1, "titles": []}}
++
++
++def window(name, identifier=None, **more):
++    return row(name, True, **{**SHOWN, "identifier": identifier, **more})
++
++
++def test_a_running_program_gets_the_name_its_start_entry_has(programs):
++    programs.append(Program("win32calc.exe", WIN32CALC.lower()))
++    directory = Directory("windows", [window("win32calc"), window("other")], [CLASSIC])
++    assert listed(directory, "计算器") == [("win32calc", True, ("计算器",)), ("other", True, ())]
++    assert [name for name, _ in directory.asked] == ["计算器"]  # found by the user's name: nothing more is asked
++
++
++@pytest.mark.parametrize("entry, program", [
++    (CLASSIC, Program("win32calc.exe", r"D:\copy\win32calc.exe")),  # another file of the same name
++    (CLASSIC, Program("win32calc.exe")),  # its file cannot be read
++    (CLASSIC, Program("win32calc.exe", WIN32CALC, "Some.Package!App")),  # a package's, and not the entry's
++    ({**CLASSIC, "identifier": "Microsoft.AutoGenerated.{1}"}, Program("win32calc.exe", WIN32CALC)),  # told what to run
++    ({**CLASSIC, "path": r"D:\Shell\win32calc.exe", "identifier": "Microsoft.AutoGenerated.{1}"},
++     Program("win32calc.exe", r"D:\Shell\win32calc.exe")),
++    ({**CLASSIC, "path": None}, Program("win32calc.exe", WIN32CALC)),
++])
++def test_a_running_program_that_may_not_be_the_entrys_gets_no_name(programs, entry, program):
++    programs.append(program)
++    assert listed(Directory("windows", [window("win32calc")], [entry]), "计算器") == [("win32calc", True, ())]
++
++
++def test_one_of_two_programs_of_a_name_gives_neither_the_entrys_name(programs):
++    programs += [Program("win32calc.exe", WIN32CALC), Program("win32calc.exe", r"D:\copy\win32calc.exe")]
++    assert listed(Directory("windows", [window("win32calc")], [CLASSIC]), "计算器") == [("win32calc", True, ())]
++
++
++def test_two_entries_of_other_names_give_none(programs):
++    programs.append(Program("win32calc.exe", WIN32CALC))
++    entries = [{**CLASSIC, "displayName": name} for name in ("One", "Two")]
++    assert listed(Directory("windows", [window("win32calc")], entries), "计算器") == [("win32calc", True, ())]
++
++
++def test_a_window_with_an_id_is_matched_by_that_id_only(programs):
++    programs.append(CHROME_RUNS)
++    same = window("Chrome", "chrome", aliases=["chrome"])
++    assert listed(Directory("windows", [same], [CHROME]), "Google Chrome") == [
++        ("Chrome", True, ("chrome", "Google Chrome"))]
++    # The driver would start Google Chrome beside a window of another ID, so that window is not called so.
++    other = window("Chrome.Profile 1", "Chrome.Profile 1", aliases=["chrome"])
++    assert listed(Directory("windows", [other], [CHROME]), "Google Chrome") == [("Chrome.Profile 1", True, ("chrome",))]
++
++
++class Lookup(Directory):
++    """A lookup that finds an entry by its name, its ID or its program's, as the driver does."""
++
++    async def launchable(self, name, *, timeout_ms):
++        found = await super().launchable(name, timeout_ms=timeout_ms)
++        keys = {name.casefold(), f"{name}.exe".casefold()}
++        return {**found, "applications": [each for each in self.found if keys & {
++            each["displayName"].casefold(), (each["identifier"] or "").casefold(),
++            (each["path"] or "").rpartition("\\")[2].casefold()}]}
++
++
++def test_when_the_users_name_is_no_entrys_a_program_shown_by_its_file_is_looked_up(programs):
++    """"Google 浏览器" is no Start-menu name, and a Chrome window that declares no ID is listed as "chrome"."""
++    programs.append(CHROME_RUNS)
++    rows = [window("chrome"), window("Files", "Files.Id", aliases=["files"]),
++            window("hidden", windowSummary={"count": 0, "titles": []})]
++    directory = Lookup("windows", rows, [CHROME])
++    assert listed(directory, "Google 浏览器") == [
++        ("chrome", True, ("Google Chrome",)), ("Files", True, ("files",)), ("hidden", True, ())]
++    assert [name for name, _ in directory.asked] == ["Google 浏览器", "chrome"]  # not one that has its name
++
++
++def test_a_window_whose_name_came_too_late_is_looked_up_by_its_id():
++    late = window(CALCULATOR["identifier"], CALCULATOR["identifier"], aliases=["ApplicationFrameHost"])
++    directory = Lookup("windows", [late], [CALCULATOR])
++    assert listed(directory, "计算")[0][2] == ("ApplicationFrameHost", "Calculator")
++    assert directory.asked[1][0] == CALCULATOR["identifier"]
++
++
++def test_looking_running_programs_up_ends_with_its_time(monkeypatch, programs):
++    clock = iter([0.0, 0.0, 0.4, 5.0])
++    monkeypatch.setattr(closed_apps, "monotonic", lambda: next(clock))
++    directory = Lookup("windows", [window(name) for name in ("a", "b", "c", "d")])
++    assert [name for name, *_ in listed(directory, "Notes")] == ["a", "b", "c", "d"]
++    assert directory.asked == [("Notes", 1500), ("a", 1000), ("b", 600)]
++
++
++def test_no_name_is_given_when_processes_cannot_be_listed(monkeypatch):
++    monkeypatch.setattr(closed_apps, "running_programs", lambda: None)
++    assert listed(Directory("windows", [window("win32calc")], [CLASSIC]), "计算器") == [("win32calc", True, ())]
 +
 +
 +LINUX = [row("Files", True), row("Calculator", closed=True, aliases=["计算器"]), row("Notes"), row("Mail", closed=True)]
