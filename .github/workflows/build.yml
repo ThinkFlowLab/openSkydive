@@ -151,18 +151,51 @@ jobs:
         env:
           MAC_CERT_P12: ${{ secrets.MAC_CERT_P12 }}
           MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
-        run: scripts/sign-mac-release.sh built/*.dmg signed/openSkydive-macOS.dmg
+        run: scripts/sign-mac-release.sh built/*.dmg signed
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: macos-dmg-signed
-          path: signed/openSkydive-macOS.dmg
+          name: macos-signed
+          path: signed/*
+          if-no-files-found: error
+
+  # Signs the files an installed app updates itself with and writes latest.json, which names them. The app refuses a file
+  # the update key did not sign for that version. npm ci runs no package's own script.
+  sign-updates:
+    needs: sign-macos
+    runs-on: ubuntu-latest
+    environment: release
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: artifacts
+      - name: Sign the update files
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.UPDATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.UPDATE_KEY_PASSWORD }}
+        run: |
+          mkdir updates
+          cp artifacts/macos-signed/openSkydive-macOS.app.tar.gz updates/
+          cp artifacts/windows-exe/*-setup.exe updates/openSkydive-Windows-setup.exe
+          scripts/sign-updates.sh "$GITHUB_REF_NAME" updates
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: update-manifest
+          path: updates/latest.json
           if-no-files-found: error
 
   release:
     if: >-
       !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.build.result == 'success' &&
-      (needs.sign-macos.result == 'success' || (needs.sign-macos.result == 'skipped' && vars.SIGN_RELEASES != 'on'))
-    needs: [build, sign-macos]
+      (needs.sign-updates.result == 'success' || (needs.sign-updates.result == 'skipped' && vars.SIGN_RELEASES != 'on'))
+    needs: [build, sign-updates]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -185,11 +218,15 @@ jobs:
             exit 1
           fi
           mac=artifacts/macos-dmg
-          [ "$SIGN_RELEASES" != on ] || mac=artifacts/macos-dmg-signed
+          updates=()
+          if [ "$SIGN_RELEASES" = on ]; then
+            mac=artifacts/macos-signed
+            updates=("$mac/openSkydive-macOS.app.tar.gz" artifacts/update-manifest/latest.json)
+          fi
           cp "$mac"/*.dmg openSkydive-macOS.dmg
           cp artifacts/windows-exe/*-setup.exe openSkydive-Windows-setup.exe
           cp artifacts/linux-deb/*.deb openSkydive-Linux.deb
           sha256sum openSkydive-macOS.dmg openSkydive-Windows-setup.exe openSkydive-Linux.deb > SHA256SUMS
           gh release create "$GITHUB_REF_NAME" openSkydive-macOS.dmg openSkydive-Windows-setup.exe \
-            openSkydive-Linux.deb SHA256SUMS \
+            openSkydive-Linux.deb SHA256SUMS "${updates[@]}" \
             --repo "$GITHUB_REPOSITORY" --title "openSkydive $GITHUB_REF_NAME" --generate-notes --draft

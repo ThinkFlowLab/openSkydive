@@ -112,7 +112,25 @@ Then, on GitHub:
 1. **Settings → Environments**: make `release`, limit it to `v*` tags, require a reviewer and prevent self-review.
 2. In that environment, add the secret `MAC_CERT_P12` (what `base64 -i mac-cert.p12` prints) and the secret
    `MAC_CERT_PASSWORD`.
-3. **Settings → Secrets and variables → Actions → Variables**: set `SIGN_RELEASES` to `on`.
+3. Add the update key, described below, to the same environment.
+4. **Settings → Secrets and variables → Actions → Variables**: set `SIGN_RELEASES` to `on`.
 
-From the next `v*` tag on, the `sign-macos` job waits for a reviewer and signs the app. Say in that release's notes
-that Mac users grant both permissions once more. `scripts/throwaway-mac-certificate.sh` makes a certificate for tests.
+From the next `v*` tag on, the jobs `sign-macos` and `sign-updates` wait for a reviewer and then sign the release. Say
+in that release's notes that Mac users grant both permissions once more. `scripts/throwaway-mac-certificate.sh` makes a
+certificate for tests.
+
+### The update key
+
+A second key signs the files that an installed app can update itself with: `openSkydive-macOS.app.tar.gz` and the
+Windows installer. With `SIGN_RELEASES` on, a release also gets `latest.json`, which has the version, the addresses and
+the signatures. No released version of the app reads them yet.
+
+One maintainer makes the key once, in a checkout after `npm ci`. The command asks for a password:
+
+```bash
+npx tauri signer generate -w ~/openskydive-keys/update.key
+```
+
+Add what is in `update.key` to the `release` environment as the secret `UPDATE_KEY`, and its password as
+`UPDATE_KEY_PASSWORD`. Two maintainers keep both in a password manager. `update.key.pub` is public. If the key is lost,
+installed apps accept no further update, and everyone must install one version by hand.
