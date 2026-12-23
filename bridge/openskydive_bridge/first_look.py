@@ -98,7 +98,7 @@ def choose_app(apps: list[tuple], request: str) -> str | None:
 
 def look_code(app: str) -> str:
     """A whole-tree read of the app's window: the driver shows the tree itself (printing it would give it twice)."""
-    return f"app = computer.app({json.dumps(app)})\napp.read(view=\"tree\", full=True)"
+    return f"app = computer.app({json.dumps(app, ensure_ascii=False)})\napp.read(view=\"tree\", full=True)"
 
 
 def exchange(code: str, title: str, content: str) -> tuple[dict, dict]:
