@@ -77,11 +77,17 @@ class Rules(unittest.TestCase):
             self.assertEqual(self.verdict(**act, fronts=moved, focus_losses=1, form={}), (Verdict.PASS, ()))
             self.assertEqual(self.verdict(**act), (Verdict.FAIL, ("Act did not bring the target to the front",)))
 
+    def test_on_linux_the_star_may_not_be_lit_since_that_takes_the_real_mouse(self):
+        asked = dict(system="linux", takeovers=1, form={**FORM_GOAL, "starred": None})
+        self.assertEqual(self.verdict(**asked), (Verdict.PASS, ()))
+        self.assertEqual(self.verdict(**{**asked, "form": FORM_GOAL}), (Verdict.FAIL, ("form starred is True, expected None",)))
+
     def test_scripted_steps_reach_the_app_only_through_app_and_element(self):
-        steps = scripted_code("O'Hara \"Browser\"", (12, 34))
-        for _, code in steps:
-            compile(code, "step", "exec")
-            self.assertNotRegex(code, r"computer\.(?!app\()")
+        for system in ("darwin", "win32", "linux"):
+            steps = scripted_code("O'Hara \"Browser\"", (12, 34), system)
+            for _, code in steps:
+                compile(code, "step", "exec")
+                self.assertNotRegex(code, r"computer\.(?!app\()")
         self.assertIn("app.click(at=(12, 34), window=0)", steps[3][1])
 
 

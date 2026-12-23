@@ -5,6 +5,7 @@ its keyboard focus and the mouse pointer. Tk, so it is the same on macOS, Window
 """
 import json
 import os
+import socket
 import sys
 import tkinter
 
@@ -12,6 +13,8 @@ import tkinter
 def main() -> None:
     root = tkinter.Tk()
     root.title("Background test: front window")
+    if root.tk.call("tk", "windowingsystem") == "x11":
+        root.wm_client(socket.gethostname())  # only with it does Tk name the window's process, which the front reader needs
     root.geometry(sys.argv[1])
     text = tkinter.StringVar(root)
     entry = tkinter.Entry(root, textvariable=text, font=("TkDefaultFont", 18))

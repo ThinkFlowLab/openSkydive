@@ -24,11 +24,12 @@ from pathlib import Path
 from computer_use import Computer
 from PIL import Image
 
-from background_rules import ACT_SHOWS, Evidence, Verdict, judge, scripted_code
+from background_rules import ACT_SHOWS, POINTS_ALONE, Evidence, Verdict, judge, scripted_code
 from bridge_task import ENDINGS, Bridge
 from form_page import DryPage
 from openskydive_bridge.confirmation import TAKE_OVER_ALLOW
 from openskydive_bridge.foreground import desktop_foreground, front_reader
+from openskydive_bridge.gate import points_in_app
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent / "demo"), str(HERE.parents[1] / "bridge")]
@@ -209,7 +210,9 @@ class Outcome:
 def by_driver(place: Desk) -> Outcome:
     """The steps straight through the driver: no bridge, no model."""
     with redirect_stdout(io.StringIO()), Computer() as computer:
-        for title, code in scripted_code(place.app, place.star):
+        for title, code in scripted_code(place.app, place.star, sys.platform):
+            if points_in_app(code) and sys.platform not in POINTS_ALONE:
+                continue  # the driver has no gate: here it would take the real mouse
             try:
                 exec(code, {"computer": computer})  # noqa: S102 - the suite's own four steps
             except Exception as error:  # noqa: BLE001 - whatever the driver refuses is this case's result
@@ -260,10 +263,11 @@ def step_replies(requests: list[dict]) -> list[str]:
 def through_bridge(place: Desk, case: str, brain: str, timeout: float, out: Path, label: str) -> Outcome:
     model = None
     if brain == "scripted":
-        steps = scripted_code(place.app, place.star)
+        steps = [("List the running apps", "print(computer.list_apps())"),  # Act brings a window forward by its listed title
+                 *scripted_code(place.app, place.star, sys.platform)]
         model = ScriptedModel([*(tool_reply(("computer_use", {"title": t, "code": c})) for t, c in steps), text_reply("Done.")])
         os.environ.update(model.env)
-    bridge = Bridge(out, label, private_app=place.app)
+    bridge = Bridge(out, label, private_app=place.app if brain == "live" else None)  # it refuses the list
     command = {"type": "start", "task": label, "text": TASK, "mode": "act", **({} if case == "act" else {"background": True})}
     try:
         return by_bridge(bridge, command, timeout, out / f"{label}.events.jsonl")

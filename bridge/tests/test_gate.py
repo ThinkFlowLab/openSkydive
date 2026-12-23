@@ -1,6 +1,7 @@
 import pytest
 
 from openskydive_bridge.gate import (
+    points_in_app,
     points_globally,
     continues_drag,
     drags_held,
@@ -400,3 +401,19 @@ def test_a_price_in_a_title_or_code_alone_does_not_ask(text):
 def test_a_paid_button_inside_a_row_still_asks(label):
     """The row's own price does not ask, but a button in it with a price is a pay button."""
     assert risky_element(label)
+
+
+@pytest.mark.parametrize("code, points", [
+    ("app.click(at=(1, 2))", True),
+    ("app.click(ClickOption(count=2), at=app.point((1, 2), window=0))", True),
+    ("app.scroll('down', at=(1, 2))", True),
+    ("app.drag((1, 2), (3, 4))", True),
+    ("app.click(at=(1, 2)", True),  # does not parse
+    ("app.element(3).click()", False),
+    ("app.element(3).scroll('down')", False),
+    ("app.begin_drag((1, 2))", False),  # sent to the app's window alone, also on Linux
+    ("app.element(3).type_text('meet at=noon')", False),
+    ("app.read(view='image')", False),
+])
+def test_input_at_a_point_of_an_app_is_told_from_input_to_an_element(code, points):
+    assert points_in_app(code) is points

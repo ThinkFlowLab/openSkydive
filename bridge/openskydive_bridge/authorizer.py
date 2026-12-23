@@ -27,6 +27,7 @@ from .gate import (
     keys_to_front,
     points_at_screen,
     points_globally,
+    points_in_app,
     presses_keys,
     takes_over_input,
     used_global_input,
@@ -373,6 +374,7 @@ class Authorizer:
         on_allowed: Callable[[str, str], None] = lambda title, code: None,
         hands_off: HandsOff | None = None,
         hands_only_taking_over: bool = False,
+        app_points_take_over: bool = False,
         foreground: Foreground | None = None,
         pictures: bool = False,
         scrub: Callable[[str], str] | None = None,
@@ -381,7 +383,8 @@ class Authorizer:
     ):
         """``pictures``: the overlay that asks shows a question's picture, and allows nothing without it.
         ``scrub``: what every line sent goes through (by default the bridge's own, ``sent_scrub``).
-        ``hands_only_taking_over``: your mouse and keyboard pause only a step that takes them over (Background mode)."""
+        ``hands_only_taking_over``: your mouse and keyboard pause only a step that takes them over (Background mode).
+        ``app_points_take_over``: input at a point of an app takes them over too, as the driver does it here."""
         self.pictures = pictures
         self.scrub = scrub if scrub is not None else sent_scrub()
         self._run = run
@@ -393,6 +396,7 @@ class Authorizer:
         self._on_allowed = on_allowed
         self._hands_off = hands_off
         self._hands_only_taking_over = hands_only_taking_over
+        self._app_points_take_over = app_points_take_over
         self._bar = bar  # the app's bar is over the screen: a step with the shared mouse asks for its clicks to pass it
         self._foreground = foreground
         self._user_app: int | None = None  # in front before the first step that took over
@@ -462,7 +466,7 @@ class Authorizer:
                 return PICTURE_NOT_SHOWN
             shown = {"preview": preview, **({"screen_text": screen_text} if screen_text is not None else {}),
                      **({"target": target} if target is not None else {})}
-        taking_over = takes_over_input(code) or (self._missed and is_input(code))
+        taking_over = self._takes_over(code)
         if probe:
             match self._gate.check(title, code, taking_over, risky=risky, always_ask=always_ask):
                 case OutOfScope(note=note):
@@ -493,7 +497,7 @@ class Authorizer:
         if agreed and not self._agreed(repeat):
             return REPEAT_ENDED
         continuing = continues_drag(code, self._drags)  # the same drag, asked about when it began
-        taking_over = takes_over_input(code) or (self._missed and is_input(code) and not continuing)
+        taking_over = self._takes_over(code, continuing)
         decision = self._gate.check(title, code, taking_over, risky=risky, label=self._labels.of(code),
                                     always_ask=always_ask)
         match decision:
@@ -553,6 +557,11 @@ class Authorizer:
                 repeat.used += 1
         return None
 
+    def _takes_over(self, code: str, continuing: bool = False) -> bool:
+        """Whether this step may use your mouse and keyboard. ``continuing``: a drag asked about when it began."""
+        return (takes_over_input(code) or (self._app_points_take_over and points_in_app(code))
+                or (self._missed and is_input(code) and not continuing))
+
     async def _make_way(self, code: str, shared_mouse: bool, repeat: Agreement | None) -> None:
         """The app lets go of Esc for a step that presses it, and lets the step's clicks through its bar."""
         if presses_keys(code):
@@ -586,7 +595,7 @@ class Authorizer:
 
     def asks(self, title: str, code: str) -> bool:
         """Whether this step would open a question."""
-        taking_over = takes_over_input(code) or (self._missed and is_input(code))
+        taking_over = self._takes_over(code)
         overwrites = self.outcome is not None and bool(self.outcome.overwrite)
         return self._gate.check(title, code, taking_over, label=self._labels.of(code),
                                 always_ask=overwrites) is Decision.CONFIRM

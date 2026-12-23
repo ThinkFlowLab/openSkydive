@@ -674,3 +674,28 @@ async def test_paused_after_you_moved_to_a_third_app_your_focus_is_left_alone():
     release.set()
     assert await step is not None
     assert front.brought == []
+
+
+POINT_CLICK = ("Light the star", 'app = computer.app("Notes")\napp.click(at=(75, 386), window=0)')
+
+
+@pytest.mark.parametrize("background", [True, False])
+@pytest.mark.parametrize("shared", [True, False])
+async def test_in_background_mode_a_click_at_a_point_asks_where_the_driver_does_it_with_the_real_mouse(
+        monkeypatch, background, shared):
+    """On Linux the driver brings the app forward and moves the pointer for it, and its receipt does not say so."""
+    from .test_session import Overlay
+
+    from openskydive_bridge import session
+    from openskydive_bridge.fake_agent import FakeAgent
+
+    monkeypatch.setattr(session, "APP_POINTS_USE_THE_MOUSE", shared)
+    overlay = Overlay(FakeAgent([POINT_CLICK]), show=Shown())
+    await overlay.start(background=background)
+    if background and shared:
+        await overlay.until("confirm")
+        assert overlay.of("confirm")[0].fields["allow"] == "Take over"
+        await overlay.send("answer", task="t1", id="c1", allow=False)
+    await overlay.until("done")
+    assert len(overlay.of("confirm")) == (background and shared)
+    await overlay.session.close()
