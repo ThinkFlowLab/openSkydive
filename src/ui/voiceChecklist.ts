@@ -32,6 +32,8 @@ export interface VoiceSetupApi {
   key(source: VoiceSource): Promise<VoiceKey>;
   /** Keeps the voice, and with it the consent to use its key. It turns nothing on now. */
   choose(source: VoiceSource): Promise<void>;
+  /** Saves dictation for a person who picked no voice, so that a key they give changes nothing. It ends no stop. */
+  keepDictation(): Promise<void>;
   /** Keeps the key in the system keychain. It is never written to a file. */
   storeKey(variable: string, key: string): Promise<void>;
   /** The Qwen workspace saved in Settings, or null while the shell's variables decide. */

@@ -33,6 +33,7 @@ export class FakeVoiceSetup implements VoiceSetupApi {
     if (this.refuse !== null) throw new Error(this.refuse);
     this.source = source;
   };
+  keepDictation = async (): Promise<void> => void (this.source = "dictation");
   storeKey = async (variable: string, key: string): Promise<void> => {
     if (this.refuse !== null) throw new Error(this.refuse);
     this.stored.push([variable, key]);
