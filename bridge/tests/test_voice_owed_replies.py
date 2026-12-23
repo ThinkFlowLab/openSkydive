@@ -10,7 +10,10 @@ from openskydive_bridge.live_gemini import GeminiLive
 from openskydive_bridge.live_openai_realtime import OpenAIRealtime
 from openskydive_bridge.live_openrouter import OpenRouterRealtime, Words
 from openskydive_bridge.live_qwen import QwenLive
+from openskydive_bridge.live_voice import CLARIFY_ZH
+from openskydive_bridge.one_session import OneSession
 
+from .fake_gemini_live import Call, Say, gemini, speech
 from .test_live_gemini import AUDIO, DONE, SPEECH, WORDS, Sink
 from .test_live_gemini import call as gemini_call
 from .test_live_voice import SLOW, App, Steerable
@@ -19,6 +22,7 @@ from .test_local_words import FakeSpotter
 VAGUE, WHICH = "点那个按钮", "红色的那个"
 ASKED, REQUEST = "法国的首都是哪里", "打开计算器"
 CUT = {"serverContent": {"interrupted": True}}
+GENERATED = {"serverContent": {"generationComplete": True}}
 
 
 class RealtimeServer:
@@ -177,8 +181,10 @@ async def gemini_reply(ear, words, call_id, kind, ends=True, **more):
 @pytest.mark.parametrize("begun", ["before the reply", "before the reply ends", "after it, before the question"])
 @pytest.mark.parametrize("while_said, once_sent", [
     ([], []), ([], [CUT, DONE]), ([], [AUDIO, CUT, DONE]), ([AUDIO], [CUT, DONE]), ([AUDIO], [CUT, AUDIO, DONE]),
-    ([AUDIO, DONE], []), ([AUDIO, gemini_call("intent", {"kind": "chat", "evidence": "?"}, "c9")], [CUT, DONE])],
+    ([AUDIO, DONE], []), ([], [AUDIO, DONE]), ([AUDIO], [DONE]), ([], [GENERATED, DONE]), ([GENERATED], [DONE]), ([AUDIO, gemini_call("intent", {"kind": "chat", "evidence": "?"}, "c9")], [CUT, DONE])],
     ids=["never begun", "cut before it began", "begun and cut", "cut while said", "audio after the cut", "said to its end",
+         "said to its end late", "its end late", "generated and not said",
+         "generated while said",
          "with a call of its own"])
 async def test_what_is_left_of_a_question_never_ends_the_sentence_said_over_it(
         running, first, kind, second, taken, begun, while_said, once_sent):
@@ -238,3 +244,77 @@ async def test_a_reply_with_nothing_in_it_still_ends_the_next_sentence(before_th
     await ear.receive(DONE)
     assert not ear.pending and not app.live._pending and app.live._turn is None
     await app.session.close()
+
+
+@pytest.mark.parametrize("running", [False, True])
+@pytest.mark.parametrize("provider", [*REALTIME, "gemini"])
+async def test_a_click_taken_back_during_the_reply_shows_which_one_and_loses_no_sentence(provider, running):
+    server = None if provider == "gemini" else RealtimeServer(REALTIME[provider])
+    ear = server.ear if server else Offline({"GEMINI_API_KEY": "k"})
+    if server:
+        server.words = [VAGUE, WHICH]
+    app = await voice(provider, ear, running)
+    await begin(app, VAGUE)
+    await app.live.speech_end()
+    if server:
+        await server.catch_up()
+    await begin(app, "")  # a click
+    if server:
+        await server.answer(VAGUE, "request", needs_which=True)
+    else:
+        await gemini_reply(ear, VAGUE, "c1", "request", ends=False, needs_which=True)
+    await app.live.speech_cancel()
+    await (server.finish() if server else ear.receive(DONE))
+    assert not app.live._pending and not ear.pending  # no reply is waited for that nobody asked for
+    assert app.of("voice_alert")[0].fields["text"] == CLARIFY_ZH
+    await begin(app, WHICH)
+    await app.live.speech_end()
+    kind = "change" if running else "request"
+    if server:
+        await server.answer(WHICH, kind)
+        await server.finish()
+    else:
+        await gemini_reply(ear, WHICH, "c2", kind)
+    await asyncio.sleep(0.02)
+    assert [words.endswith(WHICH) for words in started(app, running)] == [True]
+    await app.session.close()
+
+
+@pytest.mark.parametrize("before_the_reply_ends", [False, True])
+async def test_the_cut_of_a_sentence_after_an_unsaid_question_is_its_own(before_the_reply_ends):
+    app, ear = await unsaid_question(before_the_reply_ends)
+    await begin(app, REQUEST)
+    await app.live.speech_end()  # the second sentence was replaced before its words came
+    await ear.receive(CUT)
+    await ear.receive(DONE)
+    await gemini_reply(ear, REQUEST, "c3", "request")
+    assert started(app, False)[-1].endswith(REQUEST) and not ear.pending and not app.live._pending
+    await app.session.close()
+
+
+async def test_with_one_session_for_voice_and_actions_a_sentence_over_the_question_answers_it():
+    def model(turn):
+        if turn.texts:
+            return [Say("Which one?"), asyncio.Event()]  # still being said when the user goes on
+        more = {"needs_which": True} if turn.heard == VAGUE else {}
+        return [Call("intent", {"kind": "request", "evidence": turn.heard, **more})]
+
+    async def until(ready):
+        async with asyncio.timeout(3):
+            while not ready():
+                await asyncio.sleep(0.01)
+
+    async with gemini(model) as server:
+        session = OneSession({"GEMINI_API_KEY": "k"}, url=server.url)
+        app = App()
+        app.live.providers = {"gemini": session.voice}
+        await app.voice_on(voice_provider="gemini")
+        for words, ready in ((VAGUE, lambda: app.of("voice_audio")), (WHICH, lambda: app.of("voice_request"))):
+            await app.live.speech_start()
+            await app.live.audio(speech(words))
+            await app.live.speech_end()
+            await until(ready)
+        await until(lambda: not app.live._pending)
+        assert started(app, False) == [f"{VAGUE}，{WHICH}"]
+        assert not server.wrong
+        await app.session.close()

@@ -2194,7 +2194,7 @@ class LiveVoice:
                 open_first.HINTS.remember(words, event.args.get("open_app"), event.args.get("only_open"))
             self._request(words, heard, submit, by=(turn, said))
         if question is not None:
-            await self._answer(event, instruction.format(question=question, name=name), speak=self._still_heard(turn))
+            await self._answer(event, instruction.format(question=question, name=name), speak=turn.asking)
             return
         if note == QUEUED:
             await self._answer(event, QUEUED)
@@ -2247,7 +2247,8 @@ class LiveVoice:
         if not self.sound:
             self._alert(heard_once(in_digits(heard)))
             return False
-        turn.asking = turn.asked = turn.keep_hold = turn.checking = True
+        turn.asked = turn.keep_hold = turn.checking = True
+        turn.asking = self._asks_aloud(turn)
         self._unchecked = (turn.n, turn.task_epoch, name, words)
         self._alert(read_back(in_digits(heard)))
         if self._hands.running():
@@ -2257,23 +2258,20 @@ class LiveVoice:
 
     def _ask_which(self, turn: _Turn, heard: str, question: str) -> None:
         turn.asked = turn.keep_hold = True
-        turn.asking = self._asks_aloud()
+        turn.asking = self._asks_aloud(turn)
         if not turn.asking:
             self._alert(question)
         self._vague = (turn.n, turn.task_epoch, heard)
 
-    def _asks_aloud(self) -> bool:
-        """Whether a question back is heard: the sound is on, and this voice can say something after a tool result."""
-        return self.sound and getattr(self._backend, "respond", None) is not None
-
-    def _still_heard(self, turn: _Turn) -> bool:
-        """Whether a question back to this sentence is said aloud: not once the user goes on talking."""
-        return self.sound and turn is self._turn
+    def _asks_aloud(self, turn: _Turn) -> bool:
+        """Whether a question back to this sentence is said aloud: the sound is on, this voice can say something after a
+        tool result, and the user is not talking again."""
+        return self.sound and getattr(self._backend, "respond", None) is not None and turn is self._turn
 
     def _show_unsaid_question(self) -> None:
         """The connection went before "which one?" was said to its end. It stays open, so the bar asks it."""
         turn = self._turn
-        if self._asks_aloud() and self._vague is not None and turn is not None and turn.n == self._vague[0]:
+        if self._vague is not None and turn is not None and turn.n == self._vague[0] and self._asks_aloud(turn):
             self._alert(which_one(self._vague[2]))
 
     def _drop_questions_before(self, turn: _Turn) -> None:

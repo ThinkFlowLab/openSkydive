@@ -200,6 +200,9 @@ class Sentence:
     asked_again: bool = False  # the model was asked about it a second time (``one_session``)
 
 
+BEGUN = frozenset({"interrupted", "modelTurn", "outputTranscription", "generationComplete"})  # a reply's end follows
+
+
 class Leftover(Enum):
     """A reply that no sentence waits for: the server was asked to speak, and the user spoke before it had begun."""
 
@@ -284,8 +287,7 @@ class GeminiLive(TaskRules):
         turn = self.pending[0] if self.pending else None
         if self._is_left_over(turn, message, content):
             turn = None
-        if turn is not None and (message.get("toolCall") or content.get("modelTurn") or content.get("outputTranscription")
-                                 or content.get("turnComplete") or content.get("interrupted")):
+        if turn is not None and (message.get("toolCall") or content.get("turnComplete") or BEGUN & content.keys()):
             turn.started = True
         activity = (message.get("voiceActivity") or {}).get("type")
         if activity == "ACTIVITY_START":
@@ -342,7 +344,10 @@ class GeminiLive(TaskRules):
         if turn is not None and (content.get("inputTranscription") or message.get("toolCall")):
             self._leftover = Leftover.NONE
             return False
-        if content.get("interrupted"):
+        if self._leftover is Leftover.MAYBE and content.get("interrupted") and turn is not None and turn.interrupted:
+            self._leftover = Leftover.NONE  # nothing of the question came, and the next sentence was spoken over too
+            return False
+        if BEGUN & content.keys():
             self._leftover = Leftover.ENDS
         if content.get("turnComplete"):
             ends, self._leftover = self._leftover is Leftover.ENDS, Leftover.NONE
