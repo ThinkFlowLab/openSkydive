@@ -28,9 +28,3 @@ def test_a_number_with_a_hundred_or_more_is_written_in_digits(words, digits):
 ])
 def test_words_that_are_not_surely_one_number_stay_as_they_are(words):
     assert in_digits(words) == words
-
-
-def test_the_last_number_of_words_still_coming_stays_in_words():
-    words = "ADD ONE THOUSAND TWO HUNDRED PLUS ONE HUNDRED TWENTY"
-    assert in_digits(words, more_to_come=True) == "ADD 1200 PLUS ONE HUNDRED TWENTY"
-    assert in_digits(f'so far: "{words}". Go on', more_to_come=True) == 'so far: "ADD 1200 PLUS ONE HUNDRED TWENTY". Go on'

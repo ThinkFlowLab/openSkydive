@@ -125,7 +125,7 @@ Each also heard "Don't open Calculator" six times and words meant for somebody e
 End-to-end saves its time in the model calls. The likely reason for its longer reading time is the screenshot that
 comes with its results.
 
-Early start was on in these runs, and it is off by default in the app. The end-to-end runs also left out the 0.5 s
+These runs started a task before the sentence was over (early start), which the app no longer does. The end-to-end runs also left out the 0.5 s
 that the app waits after each action. We expect the app to be slower than these runs, with a smaller lead for
 end-to-end. Every run, the models and the other limits are in
 [Benchmarks](benchmarks.md#spoken-round-22-december-2026).

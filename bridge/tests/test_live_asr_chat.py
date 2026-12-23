@@ -310,7 +310,7 @@ def _voice(backend: AsrChatLive, events: list, **hands) -> LiveVoice:
         return None
 
     held = VoiceHands(**{"running": lambda: False, "status": lambda: "No task running.", "pause": lambda: False,
-                         "resume": lambda: False, "stop": stop, "steer": steer, "withdraw": stop, "soft_hold": lambda: False,
+                         "resume": lambda: False, "stop": stop, "steer": steer, "soft_hold": lambda: False,
                          "release_soft_hold": lambda: False, "paused": lambda: False, "may_show": lambda: False,
                          "may_show_idle": lambda: False, **hands})
     live = LiveVoice(lambda: backend, held, events.append, lambda *_a, **_k: None, require_local=False)
