@@ -5,5 +5,10 @@ export default defineConfig({
   root: new URL("./page", import.meta.url).pathname,
   base: "./",
   logLevel: "warn",
-  build: { target: "es2022", outDir: process.env["QA_OUT"] ?? "../../../dist/qa-overlay-webkit", emptyOutDir: true },
+  build: {
+    target: "es2022",
+    outDir: process.env["QA_OUT"] ?? "../../../dist/qa-overlay-webkit",
+    emptyOutDir: true,
+    rolldownOptions: { input: ["index.html", "setup.html"].map((page) => new URL(`./page/${page}`, import.meta.url).pathname) },
+  },
 });

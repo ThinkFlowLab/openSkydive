@@ -490,11 +490,8 @@ class Authorizer:
             return None
         if self.outcome and (why := self.outcome.refusal(code, self._labels.of(code), title)):
             return why
-        if self.outcome and self.outcome.overwrite:
-            always_ask = True
-            destination = self.save.path if self.save else self.outcome.shared_app or ""
-            title = (f"覆盖已有内容 {destination}" if self.outcome.chinese else
-                     f"Overwrite existing content {destination}").strip()
+        if self.outcome and (question := self.outcome.question(title, self.save.path if self.save else "")):
+            always_ask, title = True, question
         if self.save and (why := self.save.refusal(code)):
             return why
         bridge_only = bridge_only_note(code) if repeat is None else None
@@ -630,9 +627,9 @@ class Authorizer:
     def asks(self, title: str, code: str) -> bool:
         """Whether this step would open a question."""
         taking_over = takes_over_input(code) or (self._missed and is_input(code))
-        overwrites = self.outcome is not None and bool(self.outcome.overwrite)
+        unsure = bool(self.outcome and self.outcome.asking)
         return self._gate.check(title, code, taking_over, label=self._labels.to_ask_about(code),
-                                always_ask=overwrites, kept=self._kept.used_by(code)) is Decision.CONFIRM
+                                always_ask=unsure, kept=self._kept.used_by(code)) is Decision.CONFIRM
 
     def saw(self, result) -> None:
         """Observe both the toolkit's results and run_plan's separate verification reads."""
@@ -976,6 +973,7 @@ class Authorizer:
 
     async def _ask(self, title: str, taking_over: bool, keys: bool, shown: dict | None = None) -> bool:
         request_id, answer = self._confirmations.open()
+        outcome, withdrawn = self.outcome, self._confirmations.withdrawals
         if taking_over:
             into = self._name(self._keys_go_to) if keys else None
             question, allow = take_over_question(title, into), TAKE_OVER_ALLOW
@@ -983,7 +981,10 @@ class Authorizer:
             question, allow = question_for(title), allow_label(title)
         self._run.say("confirm", id=request_id, question=question, allow=allow, **(shown or {}))
         try:
-            return await answer
+            yes = await answer
+            if outcome and self._confirmations.withdrawals == withdrawn:  # a withdrawn question has no answer
+                outcome.answered(yes)
+            return yes
         except asyncio.CancelledError:
             # Given up by whoever asked (a plan out of time) or by a stop. The answer is no longer
             # awaited; while the run goes on, the bar leaves the question for "thinking".
