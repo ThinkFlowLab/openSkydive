@@ -10,7 +10,7 @@ from openskydive_bridge.arbiter import voice_pause
 from openskydive_bridge.live_gemini import GeminiLive
 from openskydive_bridge.live_port import LiveEvent
 from openskydive_bridge.live_voice import (MAX_KEPT_HERE_S, MAX_SPEECH_S, START_MISSED_EN, TOO_LONG_EN, TOO_LONG_ZH,
-                                           UNREPORTED_REPLY_USD)
+                                           UNREPORTED_REPLY_USD, _Turn)
 from openskydive_bridge.speech_detect import SpeechDetector
 
 from .fake_gemini_live import Call, gemini
@@ -210,6 +210,13 @@ async def test_a_sentence_after_a_pause_at_the_limit_is_never_dropped_in_silence
     app, clock = await listening()
     await hears(app, clock, talk(MAX_SPEECH_S - 0.2) + [QUIET] * 40 + talk(3) + [QUIET] * SPEECH_ENDS)
     assert alerts(app) == [TOO_LONG_EN, START_MISSED_EN]
+    await app.session.close()
+
+
+@pytest.mark.parametrize("pause, runs_on", [(0.48, True), (0.5, False)])  # half a second of quiet ends a sentence
+async def test_only_what_follows_with_no_pause_is_the_rest_of_it(pause, runs_on):
+    app, _ = await listening()
+    assert app.live._runs_on(_Turn(2, began=1.0 + pause), _Turn(1, broken_off=True, ended=1.0)) is runs_on
     await app.session.close()
 
 

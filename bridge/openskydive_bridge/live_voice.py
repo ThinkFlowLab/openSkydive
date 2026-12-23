@@ -1766,11 +1766,6 @@ class LiveVoice:
             return
         await self._finish_speech(turn)
 
-    def _hold_again(self, turn: _Turn) -> None:
-        """Resume was pressed during it, or the task began: it has no hold of its own that could become a pause."""
-        if turn.runs_on and self._runs_freely():
-            self._hands.pause()
-
     def _may_lack_words(self, turn: _Turn) -> bool:
         """A cut sentence, unless it was a noise with no words and no task runs."""
         return turn.cut_in and (bool(turn.local_words.strip()) or turn.withheld or self._hands.running())
@@ -1785,7 +1780,8 @@ class LiveVoice:
         if turn.loss_told:
             return
         if self._hands.running():
-            self._hold_again(turn)
+            if self._runs_freely():
+                self._hands.pause()  # Resume was pressed during it, or the task began: it has no hold to keep
             turn.keep_hold = True
             self._block_continue(turn)
             self._tell_lost(turn, turn)
