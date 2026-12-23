@@ -151,7 +151,7 @@ async def test_a_reply_that_never_came_costs_nothing():
 async def test_a_request_after_a_lost_one_is_asked_for_too_when_it_is_spoken_over_itself():
     app = App()
     await app.voice_on()
-    for words in ("open the calculator", "open notes", "what a nice day"):
+    for words in ("open the calculator", "", ""):  # the server transcribes the later ones once the first has ended
         await app.speak(words)
     await app.backend.says(LiveEvent("turn_done", reason=REPLACED), LiveEvent("heard", text="open notes"),
                            ear("request", "open notes"), ear("request", "open notes"), LiveEvent("turn_done"))
