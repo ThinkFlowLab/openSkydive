@@ -15,7 +15,7 @@ from openskydive_bridge.plan_steps import (
     tree_elements,
     words_of,
 )
-from openskydive_bridge.tree_lines import elements_on, shared_roles
+from openskydive_bridge.tree_lines import Element, elements_on, shared_roles
 
 from .test_session import Overlay, Scripted
 
@@ -121,7 +121,7 @@ def test_a_number_in_the_shared_role_is_not_a_member():
 
 def test_text_parts_are_elements_of_their_own():
     shown = HEAD + '\tText parts [static text]: 5 "Total, 7", 10 "Paid"\n'  # line_layout.rs text_part_line
-    assert {5, 10} <= tree_elements(shown) and element_label(shown, 5) == '"Total, 7"'
+    assert {5, 10} <= tree_elements(shown) and [element_label(shown, n) for n in (5, 10)] == ['"Total, 7"', '"Paid"']
 
 
 @pytest.mark.parametrize("line", [
@@ -137,6 +137,14 @@ def test_each_element_of_a_line_has_its_own_words():
     assert [(e.number, e.words) for e in elements_on(line)] == [
         (5, 'text field City [6 button Clear [x]], Value: "a; 9 button b"'), (6, "button Clear [x]"), (7, "row Bob"),
         (8, "button More")]
+
+
+def test_a_chain_of_containers_shows_each_of_them():
+    assert [e.number for e in elements_on("\t7 > 8 (expanded) > 9 > 10 button Open")] == [7, 8, 9, 10]
+
+
+def test_alike_controls_share_their_words():
+    assert elements_on("Elements [button Delete]: 3, 4, 9")[2] == Element(9, "button Delete", "button Delete", True, None)
 
 
 def test_a_set_of_numbers_is_read_up_to_a_bound():
