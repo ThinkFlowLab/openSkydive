@@ -1,0 +1,261 @@
+//! The task that runs, as the core knows it: its command and the bridge's lines a page needs to show it again. A bar
+//! whose page was loaded again in the middle of a task picks the task up from here, and a stop goes to the bridge once.
+
+use serde_json::{json, Value};
+
+/// The oldest steps go first; only the panel's list of steps gets shorter by it.
+const KEPT_LINES: usize = 200;
+const ENDINGS: [&str; 3] = ["done", "failed", "stopped"];
+const BEGINNINGS: [&str; 3] = ["start", "follow_up", "drive"];
+
+struct Task {
+    id: String,
+    begin: Value,
+    from_agent: bool,
+    begun_ms: u64,
+    /// What the page would show now: every step and pointer, and the question or the pause that holds.
+    lines: Vec<Value>,
+}
+
+#[derive(Default)]
+pub struct LiveTask {
+    task: Option<Task>,
+    /// The bridge's last word on cloud voice, while it is on: the microphone must not listen unseen.
+    voice: Option<Value>,
+    /// The task last told to stop: neither the overlay's page nor the core tells it twice.
+    stopped: Option<String>,
+}
+
+fn field<'a>(value: &'a Value, name: &str) -> Option<&'a str> {
+    value.get(name).and_then(Value::as_str)
+}
+
+impl LiveTask {
+    /// Call with each command line before it goes to the bridge. False for a stop that must not go: its task was told
+    /// already, or another one runs by now.
+    pub fn sent(&mut self, line: &str, now_ms: u64) -> bool {
+        let Ok(command) = serde_json::from_str::<Value>(line) else { return true };
+        let (Some(kind), Some(id)) = (field(&command, "type"), field(&command, "task")) else { return true };
+        match kind {
+            "stop" => return self.stops(id),
+            "answer" => self.drop_lines(&["confirm"]),
+            _ if BEGINNINGS.contains(&kind) && command.get("steer") != Some(&Value::Bool(true)) => {
+                let id = id.to_string();
+                self.stopped = None;
+                self.task = Some(Task { id, begin: command, from_agent: false, begun_ms: now_ms, lines: Vec::new() });
+            }
+            _ => {}
+        }
+        true
+    }
+
+    /// The task just begun came from another agent over the remote door.
+    pub fn started_remotely(&mut self, id: &str) {
+        if let Some(task) = self.task.as_mut().filter(|task| task.id == id) {
+            task.from_agent = true;
+        }
+    }
+
+    fn stops(&mut self, id: &str) -> bool {
+        let other_runs = self.task.as_ref().is_some_and(|task| task.id != id);
+        if other_runs || self.stopped.as_deref() == Some(id) {
+            return false;
+        }
+        self.task = None;
+        self.stopped = Some(id.to_string());
+        true
+    }
+
+    /// Call with each line the bridge writes, before the overlay gets it.
+    pub fn received(&mut self, line: &str) {
+        let Ok(event) = serde_json::from_str::<Value>(line) else { return };
+        let Some(kind) = field(&event, "type") else { return };
+        if kind == "live_voice" {
+            self.voice = Some(event).filter(|voice| voice["on"] == true);
+            return;
+        }
+        if self.task.as_ref().is_none_or(|task| Some(task.id.as_str()) != field(&event, "task")) {
+            return;
+        }
+        match kind {
+            _ if ENDINGS.contains(&kind) => self.task = None,
+            // Each says that what held before is over.
+            "resumed" => self.drop_lines(&["paused"]),
+            "steer" if field(&event, "state") == Some("taken") => self.drop_lines(&["confirm"]),
+            "confirm" | "paused" => {
+                self.drop_lines(&[kind]);
+                self.keep(event);
+            }
+            "step" | "guide" => self.keep(event),
+            _ => {}
+        }
+    }
+
+    pub fn runs(&self) -> bool {
+        self.task.is_some()
+    }
+
+    /// What a page that knows nothing of the task needs to show it.
+    pub fn picked_up(&self, now_ms: u64) -> Option<Value> {
+        let task = self.task.as_ref()?;
+        let events: Vec<&Value> = self.voice.iter().chain(&task.lines).collect();
+        let elapsed_ms = now_ms.saturating_sub(task.begun_ms);
+        Some(json!({ "command": task.begin, "fromAgent": task.from_agent, "elapsedMs": elapsed_ms, "events": events }))
+    }
+
+    fn keep(&mut self, event: Value) {
+        if let Some(task) = &mut self.task {
+            task.lines.push(event);
+            if task.lines.len() > KEPT_LINES {
+                task.lines.remove(0);
+            }
+        }
+    }
+
+    fn drop_lines(&mut self, kinds: &[&str]) {
+        if let Some(task) = &mut self.task {
+            task.lines.retain(|line| field(line, "type").is_none_or(|kind| !kinds.contains(&kind)));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn command(kind: &str, task: &str) -> String {
+        json!({ "dir": "command", "type": kind, "task": task, "text": "Export", "mode": "act" }).to_string()
+    }
+
+    fn event(kind: &str, task: &str) -> String {
+        json!({ "dir": "event", "type": kind, "task": task, "id": "c1", "n": 1 }).to_string()
+    }
+
+    fn running() -> LiveTask {
+        let mut live = LiveTask::default();
+        assert!(live.sent(&command("start", "t1"), 1_000));
+        live
+    }
+
+    fn shown(live: &LiveTask) -> Vec<String> {
+        let picked = live.picked_up(1_000).unwrap();
+        picked["events"].as_array().unwrap().iter().map(|line| line["type"].as_str().unwrap().into()).collect()
+    }
+
+    #[test]
+    fn a_stop_reaches_the_bridge_once_whoever_says_it_first() {
+        let mut live = running();
+        assert!(live.sent(&command("stop", "t1"), 0));
+        assert!(!live.runs());
+        assert!(!live.sent(&command("stop", "t1"), 0));
+        live.received(&event("stopped", "t1"));
+        assert!(!live.sent(&command("stop", "t1"), 0));
+    }
+
+    #[test]
+    fn a_late_stop_does_not_reach_a_newer_task() {
+        let mut live = running();
+        live.sent(&command("stop", "t1"), 0);
+        live.sent(&command("start", "t2"), 0);
+        assert!(!live.sent(&command("stop", "t1"), 0));
+        assert!(live.runs());
+        assert!(live.sent(&command("stop", "t2"), 0));
+    }
+
+    #[test]
+    fn a_task_followed_up_after_a_stop_can_be_stopped_again() {
+        let mut live = running();
+        live.sent(&command("stop", "t1"), 0);
+        live.sent(&command("follow_up", "t1"), 0);
+        assert!(live.sent(&command("stop", "t1"), 0));
+    }
+
+    #[test]
+    fn a_stop_after_the_task_ended_still_goes_to_the_bridge() {
+        let mut live = running();
+        live.received(&event("done", "t1"));
+        assert!(live.sent(&command("stop", "t1"), 0), "a guide on screen outlives its task");
+    }
+
+    #[test]
+    fn a_page_gets_the_task_with_its_request_its_age_and_what_it_did() {
+        let mut live = LiveTask::default();
+        assert_eq!(live.picked_up(0), None);
+        live.sent(&command("drive", "t1"), 1_000);
+        assert_eq!(live.picked_up(1_000).unwrap()["fromAgent"], false);
+        live.started_remotely("another");
+        assert_eq!(live.picked_up(1_000).unwrap()["fromAgent"], false);
+        live.started_remotely("t1");
+        live.received(&event("thinking", "t1"));
+        live.received(&event("step", "t1"));
+        live.received(&event("step", "another"));
+        let picked = live.picked_up(6_000).unwrap();
+        assert_eq!((&picked["command"]["text"], &picked["command"]["task"]), (&json!("Export"), &json!("t1")));
+        assert_eq!((&picked["fromAgent"], &picked["elapsedMs"]), (&json!(true), &json!(5_000)));
+        assert_eq!(picked["events"], json!([serde_json::from_str::<Value>(&event("step", "t1")).unwrap()]));
+    }
+
+    #[test]
+    fn a_page_gets_the_open_question_or_pause_and_not_one_that_is_over() {
+        let mut live = running();
+        live.received(&event("confirm", "t1"));
+        live.received(&event("confirm", "t1"));
+        assert_eq!(shown(&live), ["confirm"]);
+        live.sent(&command("answer", "t1"), 0);
+        assert!(shown(&live).is_empty());
+        live.received(&event("confirm", "t1"));
+        let steer = |state: &str| json!({ "dir": "event", "type": "steer", "task": "t1", "state": state }).to_string();
+        live.received(&steer("not_taken"));
+        assert_eq!(shown(&live), ["confirm"]);
+        live.received(&steer("taken"));
+        assert!(shown(&live).is_empty(), "words typed over a question withdraw it");
+        live.received(&event("paused", "t1"));
+        assert_eq!(shown(&live), ["paused"]);
+        live.received(&event("resumed", "t1"));
+        assert!(shown(&live).is_empty());
+    }
+
+    #[test]
+    fn a_page_is_told_that_cloud_voice_listens_only_while_it_does() {
+        let mut live = running();
+        let voice = |on: bool| json!({ "dir": "event", "type": "live_voice", "on": on }).to_string();
+        live.received(&voice(true));
+        live.received(&event("step", "t1"));
+        assert_eq!(shown(&live), ["live_voice", "step"]);
+        live.received(&voice(false));
+        assert_eq!(shown(&live), ["step"]);
+    }
+
+    #[test]
+    fn a_change_typed_while_the_task_runs_leaves_it_as_it_is_and_an_ending_ends_it() {
+        for ending in ENDINGS {
+            let mut live = running();
+            live.received(&event("step", "t1"));
+            let steer = json!({ "dir": "command", "type": "follow_up", "task": "t1", "text": "PDF", "steer": true });
+            assert!(live.sent(&steer.to_string(), 9_000));
+            assert_eq!(live.picked_up(1_000).unwrap()["command"]["text"], "Export");
+            assert_eq!(shown(&live), ["step"]);
+            live.received(&event(ending, "another"));
+            assert!(live.runs());
+            live.received(&event(ending, "t1"));
+            assert!(!live.runs(), "{ending}");
+        }
+    }
+
+    #[test]
+    fn a_long_task_keeps_its_last_steps_and_lines_that_are_no_task_change_nothing() {
+        let mut live = running();
+        for n in 1..=KEPT_LINES + 50 {
+            live.received(&json!({ "dir": "event", "type": "step", "task": "t1", "n": n }).to_string());
+        }
+        assert_eq!(live.picked_up(0).unwrap()["events"][0]["n"], 51);
+        live.received(&event("confirm", "t1"));
+        assert_eq!(shown(&live).len(), KEPT_LINES);
+        assert_eq!(shown(&live).last().unwrap(), "confirm");
+        for line in ["not json", r#"{"dir":"command","type":"set_mode","mode":"dry"}"#] {
+            assert!(live.sent(line, 0));
+            live.received(line);
+        }
+        assert!(live.runs());
+    }
+}

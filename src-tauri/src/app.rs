@@ -20,6 +20,7 @@ use crate::agent::{bridge_dir, Agent};
 use crate::backend::Invocation;
 use crate::bar_spot::SpotFile;
 use crate::esc_esc::EscEsc;
+use crate::live_task::LiveTask;
 use crate::focus::{system_focus, SystemFocus};
 use crate::doctor::Options;
 use crate::hands::{self, Hands, Received};
@@ -65,6 +66,7 @@ struct Core {
     /// The area agreement, while the bar lets the agent's clicks through. Used on the main thread only.
     hands: Mutex<Hands>,
     store: FileStore,
+    live: Mutex<LiveTask>,
     history: History,
     notes: NotesFile,
     focus: Mutex<SystemFocus>,
@@ -283,8 +285,9 @@ fn send_command(app: AppHandle, core: tauri::State<'_, Core>, line: String) {
             return;
         }
     };
-    let Some(command) = hands::from_webview(line, move || reply, &hands_on_main(&app)) else {
-        eprintln!("openSkydive: dropped a hands_ready from the overlay's page");
+    let taken = hands::from_webview(line, move || reply, &core.live, clock_ms(), &hands_on_main(&app));
+    let Some(command) = taken else {
+        eprintln!("openSkydive: dropped a hands_ready, or a stop already sent, from the overlay's page");
         return;
     };
     // A task another agent started is followed in full by remote clients; one the person started or continued
@@ -459,6 +462,7 @@ fn show_bar(app: AppHandle) {
 /// its arrival: the app may have become busy, or Private mode been turned on, while it was held.
 #[tauri::command]
 fn bar_listening(app: AppHandle, core: tauri::State<'_, Core>) {
+    show_live_task(&app, &core);
     let now = Instant::now();
     let mut inbox = core.bar_inbox.lock().unwrap();
     let (fresh, old) = inbox.listening(now);
@@ -475,6 +479,19 @@ fn bar_listening(app: AppHandle, core: tauri::State<'_, Core>) {
         }
         let _ = app.emit_to(BAR, "remote", held.request);
     }
+}
+
+/// A page loaded in the middle of a task gets that task, before any event that follows, and Esc is held as that needs:
+/// the page before it may have left it held for a task that is over.
+fn show_live_task(app: &AppHandle, core: &Core) {
+    let live = core.live.lock().unwrap();
+    let task = live.picked_up(clock_ms());
+    core.escape_on.store(task.is_some(), Ordering::SeqCst);
+    if let Some(task) = task {
+        let _ = app.emit_to(BAR, "live-task", task);
+    }
+    drop(live);
+    sync_escape(app);
 }
 
 /// Turns down the starts with these ids that still wait: the overlay will not see them.
@@ -606,7 +623,10 @@ impl hands::Host for HandsHost<'_> {
     }
 
     fn send(&mut self, line: &str) {
-        let _ = self.0.state::<Core>().commands.lock().unwrap().send(line.to_string());
+        let core = self.0.state::<Core>();
+        if core.live.lock().unwrap().sent(line, clock_ms()) {
+            let _ = core.commands.lock().unwrap().send(line.to_string());
+        }
     }
 
     fn log(&mut self, message: &str) {
@@ -1184,6 +1204,7 @@ fn show_welcome(app: &AppHandle) {
     let height = if cfg!(target_os = "macos") { 590.0 } else { 680.0 };
     let shown = WebviewWindowBuilder::new(app, WELCOME, url)
         .title("Welcome to openSkydive")
+        .browser_accelerator_keys(RELOADS)
         .inner_size(520.0, height)
         .resizable(false)
         .center()
@@ -1205,6 +1226,10 @@ async fn open_settings(app: AppHandle, pane: Option<String>) {
 
 // ---- windows, tray, shortcuts ---------------------------------------------
 
+/// Whether the browser's own keys, F5 and Ctrl+R among them, work in our windows on Windows: only while developing. A
+/// page loaded again loses what it shows. `keepPage` (src/ui/keepPage.ts) does the same for the menu, on every system.
+const RELOADS: bool = cfg!(debug_assertions);
+
 fn show_settings(app: &AppHandle, pane: &str) {
     if let Some(existing) = window(app, SETTINGS) {
         let _ = existing.emit("show-pane", pane);
@@ -1215,6 +1240,7 @@ fn show_settings(app: &AppHandle, pane: &str) {
     let url = WebviewUrl::App(format!("index.html?view=settings&pane={pane}").into());
     let _ = WebviewWindowBuilder::new(app, SETTINGS, url)
         .title("openSkydive Settings")
+        .browser_accelerator_keys(RELOADS)
         .inner_size(860.0, 620.0)
         .min_inner_size(720.0, 520.0)
         .build()
@@ -1264,6 +1290,7 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
         // Kept out of screen captures, so the agent never sees the overlay in its screenshots.
         .content_protected(hidden_from_capture())
         .accept_first_mouse(true)
+        .browser_accelerator_keys(RELOADS)
         .inner_size(600.0, 92.0);
     #[cfg(target_os = "macos")]
     let bar = bar.effects(glass_effect());
@@ -1946,7 +1973,12 @@ pub fn run() {
                     // Cut down to what remote clients may learn; see remote::for_remote.
                     hub.relay(&line);
                 }
+                let core = sink_handle.state::<Core>();
+                // Held until the line is on its way, so a page loading now gets it once: with the task, or after it.
+                let mut live = core.live.lock().unwrap();
+                live.received(&line);
                 if hands::concerns(&line) {
+                    drop(live);
                     // The bar takes clicks again before the overlay shows what ended the agreement. Both this and
                     // a direct emit go through the event loop's one queue, so the order of lines is kept.
                     let shown = sink_handle.clone();
@@ -1980,6 +2012,7 @@ pub fn run() {
                 mascot_away: Mutex::default(),
                 hands: Mutex::new(Hands::new()),
                 store,
+                live: Mutex::default(),
                 history: History::new(data.join("history.jsonl")),
                 notes: NotesFile::new(data.join("app-notes.json")),
                 focus: Mutex::new(system_focus()),

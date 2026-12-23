@@ -855,7 +855,7 @@ mod tests {
             Asker::Lapsed(to_overlay) => return Sent::Refused(to_overlay),
         };
         let on_main: crate::hands::OnMain = Arc::new(|_| {});
-        let command = crate::hands::from_webview(line, move || reply, &on_main).unwrap();
+        let command = crate::hands::from_webview(line, move || reply, &std::sync::Mutex::default(), 0, &on_main).unwrap();
         assert!(!command.line.contains("\"remote\""), "the request id reached the bridge: {}", command.line);
         if let Some(task) = task_taken_up(&command.line) {
             hub.started(&task, command.remote.is_some());
