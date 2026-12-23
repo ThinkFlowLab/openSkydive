@@ -783,3 +783,18 @@ async def test_a_press_whose_answer_never_came_is_looked_at_too():
     outcome = await run(desktop)(plan(press(9, "7", "7"), press(EIGHT, "8"), press(9, "7")))
     assert "2. Press 8 -> failed: the driver did not answer in time" in outcome.text
     assert "which step 2 pressed" in outcome.text and "Foxtrot" in outcome.text, outcome.text
+
+
+async def test_a_failed_check_stays_a_failed_check_when_its_press_is_found_changed():
+    """The step's check failed and its element was renamed as it was pressed: both are said, and the record keeps
+    the failed check, which the next plan's guard against repeating that input goes by (PlanState.ran)."""
+    from openskydive_bridge.plan_runner import PlanState
+
+    desktop, state = Changing("at_click", FOXTROT), PlanState()
+    quick = {"tree_text": 0.05, "screen_change": 0.05, "none": 0}
+    outcome = await PlanRun(desktop, sleep=instant, timeouts=quick, state=state)(
+        plan(press(9, "7", "7"), press(EIGHT, "8", "no such text")))
+    assert "2. Press 8 -> ran, but the check failed" in outcome.text and "which step 2 pressed" in outcome.text
+    assert outcome.records[-1]["result"] == "check failed" and not outcome.complete
+    state.ran(outcome)
+    assert state.invalid and "The action ran. Check what changed" in outcome.text

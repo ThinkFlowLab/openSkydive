@@ -672,7 +672,8 @@ class PlanRun:
                     now = None  # the driver or the plan's time ran out: not read, as any read that failed
             said = self._finding(pressed, now)
             if said is not None:
-                pressed[4]["result"] = "pressed changed"
+                if pressed[4].get("result") == "ok":  # a failed check stays one: PlanState.ran goes by it
+                    pressed[4]["result"] = "pressed changed"
                 break
         self._end = (tree, said)
         return said
