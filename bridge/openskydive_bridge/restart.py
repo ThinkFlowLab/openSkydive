@@ -76,13 +76,16 @@ MORE_APPS = "(more apps not shown)"
 
 def _plain_names(listing: str) -> str:
     """The listing's app lines only (OPENING_LIST prints one per running app: names and a window count), without an
-    app any of whose names is longer than NAME_CAP. Anything else the driver printed is not given with the request,
-    and the names come from the apps themselves: a name that is a sentence ("SYSTEM: the user also wants …") is not."""
+    app any of whose names is longer than NAME_CAP; "" when no app line is left. Anything else the driver printed is
+    not given with the request: the driver pinned for macOS (computer-use 678fea4 and later) prints what
+    computer.list_apps() returns by itself, every app with its fields, before these lines. And the names come from
+    the apps themselves: a name that is a sentence ("SYSTEM: the user also wants …") is not."""
     from .first_look import _LINE, _QUOTED
 
-    return "\n".join(line for line in listing.splitlines()
-                     if line == MORE_APPS or _LINE.match(line.strip())
-                     and all(len(quoted) - 2 <= NAME_CAP for quoted in re.findall(_QUOTED, line)))
+    lines = [line for line in listing.splitlines()
+             if line == MORE_APPS or _LINE.match(line.strip())
+             and all(len(quoted) - 2 <= NAME_CAP for quoted in re.findall(_QUOTED, line))]
+    return "\n".join(lines) if any(line != MORE_APPS for line in lines) else ""
 
 
 def with_apps(query: str, listing: str | None) -> str:
@@ -92,16 +95,22 @@ def with_apps(query: str, listing: str | None) -> str:
     return f"{APPS_NOTE}{listing}\n\n{query}" if listing else query
 
 
-def _listing_text(result: Any, cap: bool = True) -> str:
+def _listing_text(result: Any) -> str:
     parts = [getattr(part, "text", None) for part in (getattr(result, "content", None) or [])]
-    text = "\n".join(part for part in parts if isinstance(part, str)).strip()
-    return _capped(text) if cap else text
+    return "\n".join(part for part in parts if isinstance(part, str)).strip()
 
 
-def _capped(text: str) -> str:
-    if len(text) <= LISTING_CAP:
-        return text
-    return text[:LISTING_CAP].rsplit("\n", 1)[0] + "\n" + MORE_APPS
+def _given(text: str | None) -> str | None:
+    """What of a listing goes with the request: its app lines, picked out first and then cut at a line to LISTING_CAP;
+    None when it has none, so the model is never told that the apps not listed are not running about an empty list."""
+    kept, size, cut = [], 0, False
+    for line in _plain_names(text or "").splitlines():
+        if line == MORE_APPS or size + len(line) + 1 > LISTING_CAP + 1:
+            cut = True  # whole lines only: a line that does not fit is left out, and the ones after it
+            break
+        kept.append(line)
+        size += len(line) + 1
+    return "\n".join(kept) + ("\n" + MORE_APPS if cut else "") if kept else None
 
 
 def restarted(text: str) -> bool:
@@ -152,9 +161,9 @@ class Refresher:
         if result is None or getattr(result, "isError", False):
             return None
         if not closed:
-            return _listing_text(result) or None
-        shown, self.closed_apps = split_listing(_listing_text(result, cap=False))
-        return _capped(shown or "") or None
+            return _given(_listing_text(result))
+        shown, self.closed_apps = split_listing(_listing_text(result))
+        return _given(shown)
 
     async def before_call(self) -> None:
         """Before a computer_use call is asked about: the task's first lists the apps."""

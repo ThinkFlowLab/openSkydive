@@ -164,10 +164,10 @@ async def test_the_default_agent_s_toolkit_gets_the_same_refresh():
 # read and list_apps in 4 of 5 recorded demo runs, and in two of four warm live runs).
 
 async def test_the_task_s_listing_is_given_with_the_request_and_not_made_again_before_the_first_call():
-    driver, marks = Driver(stale=False, listing="0 Google Chrome for Testing (1 window)\n1 Calculator (1 window)"), []
+    driver, marks = Driver(stale=False, listing="'Google Chrome for Testing' 1 window(s)\n'Calculator' 1 window(s)"), []
     r = refresher(driver, marks=marks)
     listing = await r.opening()
-    assert listing == "0 Google Chrome for Testing (1 window)\n1 Calculator (1 window)"
+    assert listing == "'Google Chrome for Testing' 1 window(s)\n'Calculator' 1 window(s)"
     await r.before_call()
     assert driver.listed == 1
     assert marks[0][0] == "apps_listed" and marks[0][1]["why"] == "before_task" and marks[0][1]["shared"] is True
