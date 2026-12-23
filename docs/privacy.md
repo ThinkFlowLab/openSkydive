@@ -224,6 +224,10 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   started yourself, an agent learns only that the task is working, waiting for you, paused or over. No agent gets
   the picture or window text shown with a question, where a guide mark sits on your screen, what voice heard, or
   the keys you use.
+- **Star on GitHub** opens the project page in your browser when you click it. The app never asks for a GitHub
+  login or checks your stars. The overlay stores a local count of up to three successful Act or Background tasks
+  that you started with a model. After it shows the link in an expanded result or you click it in Settings, it
+  stores only `shown` in that preference. Clearing the app’s web storage resets the preference.
 - **The update check** is one GET request to `api.github.com` for the latest release, at launch, once a day, when you
   turn the check on and when you click **Check now**. It has the user agent `openSkydive-update-check` and nothing else about you. GitHub sees your IP
   address, as any server you connect to does. Turn it off in Settings → Updates; **Check now** still asks when you click it. openSkydive installs nothing itself:
