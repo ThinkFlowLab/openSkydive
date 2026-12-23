@@ -33,6 +33,7 @@ from .gate import (
 )
 from .element_labels import ElementLabels, result_text
 from .hands_off import OWN_SLACK, HandsOff
+from .kept_names import KeptNames
 from .task_outcome import TaskOutcome
 from .textedit_save import TextEditSave
 from .redact import Redactor
@@ -419,6 +420,9 @@ class Authorizer:
         # agent's first look (first_look.py) names the app from them. Set by the session; "" when there are none.
         self.asked_for = ""
         self._labels = ElementLabels()  # what the trees this run read show on each element
+        # The names earlier steps left that may send input: the driver's worker's own, once the agent gives it.
+        self._kept = KeptNames()
+        run.counts_as_input = self.counts_as_input
         self._drags: set[str] = set()  # names of drags begun through computer in a step that took over
         self._may_still_send = False  # a step that took over was cancelled: its input may still be going
         self._give_back_after_step = False  # paused with Pause while a step that took over ran
@@ -477,7 +481,8 @@ class Authorizer:
                      **({"target": target} if target is not None else {})}
         taking_over = takes_over_input(code) or (self._missed and is_input(code))
         if probe:
-            match self._gate.check(title, code, taking_over, risky=risky, always_ask=always_ask):
+            match self._gate.check(title, code, taking_over, risky=risky, always_ask=always_ask,
+                                        kept=self._kept.used_by(code)):
                 case OutOfScope(note=note):
                     return note
                 case Decision.REFUSE:
@@ -508,7 +513,7 @@ class Authorizer:
         continuing = continues_drag(code, self._drags)  # the same drag, asked about when it began
         taking_over = takes_over_input(code) or (self._missed and is_input(code) and not continuing)
         decision = self._gate.check(title, code, taking_over, risky=risky, label=self._labels.of(code),
-                                    always_ask=always_ask)
+                                    always_ask=always_ask, kept=self._kept.used_by(code))
         match decision:
             case OutOfScope(note=note):
                 return note
@@ -534,7 +539,7 @@ class Authorizer:
         await self._arbiter.admit()
         if asked and asked_at != self.holds:
             return STEERED_NOTE if self._confirmations.withdrawals != withdrawn else INTERRUPTED
-        if is_input(code) and (taking_over or continuing or not self._hands_only_taking_over):
+        if self.counts_as_input(code) and (taking_over or continuing or not self._hands_only_taking_over):
             await self._hands_off_first()
         if self._confirmations.withdrawals != withdrawn:
             return STEERED_NOTE  # a new instruction came while it waited (a pause, your hands): it never runs
@@ -557,6 +562,7 @@ class Authorizer:
         self._step = code if taking_over or continuing else None
         self._step_repeats = agreed
         self._drags |= drags_held(code) if taking_over else set()
+        self._kept.note(code)
         self._on_allowed(title, code)
         self._listing = _lists_apps(code)
         if repeat is not None:
@@ -593,6 +599,14 @@ class Authorizer:
             self.give_back()
         return STEERED_NOTE if steered else INTERRUPTED
 
+    def keep_names_in(self, kept: KeptNames) -> None:
+        """The driver's worker that runs this run's steps: its names outlive the run when its reset is not confirmed."""
+        self._kept = kept
+
+    def counts_as_input(self, code: str) -> bool:
+        """Whether this step may send input, by its own code or by a name that an earlier step left."""
+        return is_input(code) or self._kept.used_by(code)
+
     def labels_of(self, number: int) -> list[str]:
         """Every label an element number had in the trees this run has seen: what a call on it was planned on."""
         return self._labels.words(number)
@@ -613,7 +627,7 @@ class Authorizer:
         taking_over = takes_over_input(code) or (self._missed and is_input(code))
         overwrites = self.outcome is not None and bool(self.outcome.overwrite)
         return self._gate.check(title, code, taking_over, label=self._labels.of(code),
-                                always_ask=overwrites) is Decision.CONFIRM
+                                always_ask=overwrites, kept=self._kept.used_by(code)) is Decision.CONFIRM
 
     def saw(self, result) -> None:
         """Observe both the toolkit's results and run_plan's separate verification reads."""

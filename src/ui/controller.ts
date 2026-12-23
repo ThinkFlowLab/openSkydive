@@ -214,6 +214,8 @@ export class Controller {
         return this.apply({ type: "ui/reuse", text: intent.text });
       case "runForReal":
         return this.runForReal();
+      case "tallQuestion":
+        return this.apply({ type: "ui/tallQuestion", id: intent.id });
     }
   }
 
@@ -467,14 +469,22 @@ export class Controller {
 
   /**
    * A yes or no said aloud to the open question, with "Approve confirmations by voice" on: the same path as its
-   * buttons, so the same checks (its picture on screen, no new instruction on its way), and only for that question.
+   * buttons, so the same checks (all of it seen, no new instruction on its way), and only for that question. A yes that
+   * comes too early shows the person more of the question and says so: they may talk and not look.
    */
   private spokenAnswer(task: string, id: string, allow: boolean): void {
     const { provider } = this.state.liveVoice;
     if (this.closingVoice || !this.state.liveVoice.on || !isVoiceEar(provider)) return;
     if (!this.state.voiceApprovals || this.state.sharing.kind !== "all") return;
     if (this.state.task !== task || this.state.confirm?.id !== id) return;
-    this.answer(allow);
+    this.answerAloud(allow);
+  }
+
+  private answerAloud(allow: boolean): void {
+    if (!allow || canAllow(this.state)) return this.answer(allow);
+    const before = this.state;
+    this.apply({ type: "ui/unseenYes" });
+    if (this.state !== before) this.expireVoiceAlert(this.state.voiceAlert);
   }
 
   /** The person's own press, unlike a spoken one, also says that they are done typing. */
