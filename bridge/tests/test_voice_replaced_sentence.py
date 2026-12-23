@@ -6,11 +6,12 @@ import asyncio
 import pytest
 
 from openskydive_bridge.live_gemini import GeminiLive
+from openskydive_bridge.live_port import LiveEvent
 from openskydive_bridge.live_voice import SAY_AGAIN, SAY_AGAIN_ZH, UNDELIVERED_EN
 
 from .fake_gemini_live import Call, gemini, speech
 from .test_live_gemini import DONE, SPEECH, WORDS, backend, call, say
-from .test_live_voice import SLOW, App, Steerable
+from .test_live_voice import SLOW, App, Steerable, ear
 
 NEVER = [asyncio.Event()]  # the model is still thinking when the next sentence comes
 CUT = {"serverContent": {"interrupted": True}}
@@ -122,3 +123,15 @@ async def test_the_cut_of_a_reply_ends_the_sentence_it_belongs_to():
     await g.receive(DONE)
     assert sink.kinds() == ["heard", "turn_done"] and len(g.pending) == 1
     await g.close()
+
+
+async def test_a_request_that_was_taken_is_not_told_as_lost_when_it_is_spoken_over():
+    app = App()
+    await app.voice_on()
+    await app.speak("open the calculator")
+    await app.backend.says(ear("request", "open the calculator"))
+    await app.live.speech_start()  # before that reply has ended
+    await app.backend.says(LiveEvent("turn_done"))
+    assert [event.fields["text"] for event in app.of("voice_request")] == ["open the calculator"]
+    assert app.of("voice_alert") == []
+    await app.session.close()
