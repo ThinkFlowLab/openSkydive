@@ -12,7 +12,8 @@ const TIMEOUT: Duration = Duration::from_secs(20);
 const LIST: &str = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; \
     Get-Process | Where-Object Path | ForEach-Object { \"$($_.Id) $($_.Path)\" }";
 
-/// Whether a program other than this one runs from `place`: a folder with what is in it, or one program's file.
+/// Whether a program other than this one runs from `place`: a folder with what is in it, or one program's file. Not for
+/// Linux, where `ps` cuts names short and the app does not install its updates.
 pub fn runs_from(place: &Path) -> Result<bool, String> {
     let list = output_within(lister(), TIMEOUT).ok_or("could not list the running programs")?;
     // The system may name a program by the path it was started with, or by the one without links.
