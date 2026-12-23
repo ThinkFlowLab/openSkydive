@@ -888,11 +888,14 @@ class Authorizer:
     async def _bar_let_go(self) -> bool:
         """Whether openSkydive's bar is not in front, within BRING_LIMIT: it gives the keyboard back only after the
         event that ends a hold or a question, and keeps it while the person types there."""
-        deadline = time.monotonic() + BRING_LIMIT
-        while self._bar_in_front is not None and self._bar_in_front():
-            if time.monotonic() >= deadline:
-                return False
-            await asyncio.sleep(0.05)
+        if self._bar_in_front is None:
+            return True
+        try:
+            async with asyncio.timeout(BRING_LIMIT):
+                while self._bar_in_front():
+                    await asyncio.sleep(0.05)
+        except TimeoutError:
+            return False
         return True
 
     async def _settled(self) -> None:
