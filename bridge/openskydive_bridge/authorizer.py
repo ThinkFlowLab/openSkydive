@@ -610,6 +610,17 @@ class Authorizer:
         """Whether this step may send input, by its own code or by a name that an earlier step left."""
         return is_input(code) or self._kept.used_by(code)
 
+    def labels_of(self, number: int) -> list[str]:
+        """Every label an element number had in the trees this run has seen: what a call on it was planned on."""
+        return self._labels.words(number)
+
+    def saw_element(self, result) -> None:
+        """A look of the bridge's own at one element, just before a step acts on it: its words go to the labels the
+        gate judges. Not to the task's result checks, which read whole windows: a read of one element, with no app
+        header, would empty what they know of the app (a Calculator's keys), nor to whether it is an item of a context
+        menu (MENU_CLOSES), which a read of the element alone does not show."""
+        self._labels.saw(result, element=True)
+
     def label_of(self, code: str) -> str:
         """What the app shows on the controls that this code names, from the reads so far."""
         return self._labels.of(code)
