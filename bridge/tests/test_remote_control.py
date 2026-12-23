@@ -691,6 +691,23 @@ async def test_a_time_that_is_up_while_a_start_is_asked_for_counts_once_that_one
         await remote.close()
 
 
+async def test_a_start_that_is_cancelled_too_does_not_move_the_time():
+    async with FakeApp() as app:
+        remote = await driving(app, give_up_after=4 * SOON)
+        await cancelled(await looking(app, remote))
+        began = asyncio.get_running_loop().time()
+        app.answers = False
+        await asyncio.sleep(2 * SOON)
+        asking = asyncio.create_task(remote.begin("Another way", "act"))
+        await until(lambda: app.received[-1]["type"] == "begin" and app.received[-1]["text"] == "Another way")
+        await cancelled(asking)
+        await until(lambda: gave_up(app))
+        assert asyncio.get_running_loop().time() - began < 5.5 * SOON
+        await asyncio.sleep(3 * SOON)
+        assert len(gave_up(app)) == 1
+        await remote.close()
+
+
 async def test_a_start_that_is_accepted_ends_the_time_of_the_task_before():
     async with FakeApp() as app:
         remote = await driving(app, give_up_after=2 * SOON)
