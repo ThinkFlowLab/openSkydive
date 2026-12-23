@@ -119,9 +119,6 @@ predict (a page loads, a menu or dialog opens, a list scrolls).
 - `app` is the exact selector you passed to computer.app(...); element numbers are that App's.
 - Each step: `kind` ({", ".join(KINDS)}), `title`, and its place: `element` with `label` (the words
   after the number in the tree), or `at`, a point in the app's latest screenshot.
-- In a row like `7 City | 8 text field (text-input) City`, type directly into the field, not its caption:
-  {{"kind":"type","title":"Fill City","element":8,"label":"City","text":"Paris","expect":{{"kind":"tree_text","text":"Value: Paris"}}}}.
-  Use each field's own number and check the values before saving.
 - `expect` is checked right after the step: `tree_text` with `text` (the tree will then contain
   exactly this text: a display value, a field's new value, a checkbox's new state; write enough of the
   line, as the tree writes it, that it cannot match something already there: for a display line
