@@ -414,7 +414,8 @@ class Session:
         return self._driver
 
     async def _stop(self, command: Command) -> None:
-        await self._halt()
+        reason = command.fields.get("reason")
+        await self._end_run(Run.stopped if reason is None else lambda run: run.incomplete(reason))
         # With no task going too: what an earlier task's code left running in the driver's worker ends.
         clear = getattr(self._agent, "clear", None)
         if callable(clear):
