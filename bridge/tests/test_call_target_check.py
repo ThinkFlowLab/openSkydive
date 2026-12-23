@@ -271,6 +271,8 @@ async def test_private_mode_reads_nothing_of_another_app(kind, monkeypatch):
 async def test_the_task_s_result_checks_keep_what_they_know_after_the_element_read(kind, monkeypatch):
     # A Calculator task: the bridge knows its keys from the model's read (task_outcome). The element read before
     # the call is one element with no app header: it must not empty them.
+    # A session makes these checks on macOS only (Session._outcome), so it is told it runs there, on every platform.
+    monkeypatch.setattr("openskydive_bridge.session.sys", SimpleNamespace(platform="darwin"))
     desk = Desk()
     seen = {}
     agent, rail = agent_with_rail(kind, desk, monkeypatch)
