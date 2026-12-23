@@ -57,7 +57,7 @@ from typing import Awaitable, Callable, Protocol
 from .app_selector import Selector, ambiguity_note, ambiguous, candidates, candidates_code
 from .authorizer import NOT_RUN
 from .element_labels import same_element as _same, tree_labels
-from .gate import risky_element
+from .gate import risky_element, risky_words
 from .pixel_check import KIND as REGION_CHANGE
 from .pixel_check import READ_TIMEOUT as REGION_READ_TIMEOUT
 from .pixel_check import TIMEOUT as REGION_TIMEOUT
@@ -119,9 +119,11 @@ HELD = Held()
 
 
 class Desktop(Protocol):
+    # Optional, off without it: ``quick_clicks``, whether the picture after a click may be taken early (PlanRun._quick).
     # risky: the step is hard to take back, so the bridge asks the user first (when confirmations are on).
+    # quick: the code is such a click, written by the plan (passed only then).
     async def act(self, title: str, code: str, *, risky: bool = False,
-                  ready: Callable[[], Awaitable[None]] | None = None) -> Reply | str | Held:
+                  ready: Callable[[], Awaitable[None]] | None = None, quick: bool = False) -> Reply | str | Held:
         """Ask the bridge, then (only on a yes, not paused or steered meanwhile) await ``ready`` and run it."""
         ...
 
@@ -475,8 +477,12 @@ class PlanRun:
                         await ready()
 
                 hook = confirmed if step.expect.kind == REGION_CHANGE or seen is not None else None
+                quick = not asked and self._quick(step)
+                record.pop("quick", None)  # from an attempt that a pause held back
+                if quick:
+                    record["quick"] = True
                 try:
-                    reply = await self._act(step, step_code(app, step), asked, record, hook)
+                    reply = await self._act(step, step_code(app, step, quick=quick), asked, record, hook, quick=quick)
                 except _Stop:
                     if seen and record.get("result") in ("timed out", "error") and self._deadline > self._clock():
                         # (With the plan's own time used up nothing more can be read, and the tree it has is given.)
@@ -555,7 +561,26 @@ class PlanRun:
 
         return await asyncio.wait_for(own(), left)
 
-    async def _act(self, step: Step, code: str, risky: bool, record: dict, ready=None) -> Reply | str | Held:
+    def _quick(self, step: Step) -> bool:
+        """Whether the driver may take its picture after this click as soon as the window has reported a change and is
+        quiet (at most half a second, as always), not always half a second after the click: nobody looks at that
+        picture (only the plan's report goes to the model, from a read of its own).
+
+        Taken so early, the picture can show a state on the way to the click's result. So only a click of an element
+        that has no check, right before one of another element: that step looks at this element again, and reads its
+        own just before it acts (``_pressed_still``, ``_confirm``). A click whose title or element reads as risky,
+        which often opens a dialog, keeps the whole wait, and so does one whose element is clicked again next, which
+        often becomes another button (a "Next" that turns into "Pay"). A key, text or a point has no such look; nor
+        has the last step.
+        """
+        following = self._rest[1] if len(self._rest) > 1 else None
+        return (getattr(self._desktop, "quick_clicks", False) and step.expect.kind == "none"
+                and following is not None
+                and all(s.kind == "click" and s.element is not None for s in (step, following))
+                and following.element != step.element and not risky_words(step.title))
+
+    async def _act(self, step: Step, code: str, risky: bool, record: dict, ready=None, *,
+                   quick: bool = False) -> Reply | str | Held:
         """The step through the bridge; a failure of any kind ends the plan here, saying so."""
         title = f"{step.title} ({self._named})" if self._named else step.title
         if step.kind == "key" and step.text and unreadable_chord(step.text):
@@ -564,6 +589,8 @@ class PlanRun:
         options: dict = {"risky": True} if risky else {}
         if ready is not None:
             options["ready"] = ready
+        if quick:
+            options["quick"] = True
         act = self._desktop.act(title, code, **options)
         try:
             return await self._within_budget(act)

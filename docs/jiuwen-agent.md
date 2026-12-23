@@ -20,6 +20,11 @@ It has two tools:
   name is something hard to take back, the task pauses so you can look before it goes on. A step the plan counts
   as risky (one the gate would ask about, a shortcut not known to be harmless, keys it cannot read, typing into
   whatever has the focus) is asked about first. In a dry run and in Guide mode each step is shown in turn and none runs.
+  On Windows a picture after a click waits half a second for the app to react. The picture after a plan's click is
+  taken sooner, once the window has reported a change and is quiet, when nobody looks at it: the click has no check
+  and needs no question, and the next step clicks another numbered element. Every picture the model sees waits the
+  half second. `OPENSKYDIVE_PLAN_QUICK_CLICKS=0` in the bridge's environment brings the half second back after every
+  click, as does a driver without patch 0013.
 
 With the local model installed it has two more, `locate` and `watch_and_click` (below).
 

@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Late change page</title>
+<style>
+  body { font: 20px sans-serif; margin: 0; background: #fafafa; color: #222; }
+  h1 { font-size: 20px; margin: 20px 40px; }
+  button { position: fixed; box-sizing: border-box; width: 180px; height: 80px; font-size: 20px; }
+  dialog { position: fixed; margin: 0; padding: 0; border: 0; width: 180px; height: 80px; }
+  dialog button { position: static; }
+  #block { position: fixed; left: 40px; top: 360px; width: 460px; height: 60px; margin: 0; background: #3060c0; }
+</style>
+</head>
+<body>
+<h1 id="trial">Loading</h1>
+<p id="block"></p>
+<button data-id="alpha">Alpha</button>
+<button data-id="bravo">Bravo</button>
+<button data-id="charlie">Charlie</button>
+<dialog><button data-id="delta">Delta</button></dialog>
+<script>
+// One trial at a time, from /state: {n, kind, delay}. `delay` ms after the click on Alpha, the page changes by `kind`.
+const find = id => document.querySelector(`[data-id=${id}]`);
+const dialog = document.querySelector("dialog");
+const LEFT = ["40px", "240px"], RIGHT = ["320px", "240px"];
+let trial = {}, clickedAt = null, changed = false;
+
+const post = op => fetch("/act", {method: "POST", body: JSON.stringify({...op, n: trial.n})});
+const put = (element, [left, top]) => Object.assign(element.style, {left, top});
+
+function reset(next) {
+  trial = next;
+  clickedAt = null;
+  changed = false;
+  // A reload, not close(): Edge keeps a second copy of the buttons in its tree once a modal dialog was closed.
+  if (dialog.open) { location.reload(); return; }
+  find("bravo").textContent = "Bravo";
+  put(find("alpha"), ["40px", "100px"]);
+  put(find("bravo"), LEFT);
+  put(find("charlie"), RIGHT);
+  put(dialog, LEFT);
+  document.getElementById("block").style.background = "";
+  document.getElementById("trial").textContent = `Trial ${trial.n}`;
+}
+
+function change() {
+  changed = true;
+  if (trial.kind === "rename") find("bravo").textContent = "Foxtrot";
+  if (trial.kind === "move") { put(find("bravo"), RIGHT); put(find("charlie"), LEFT); }
+  if (trial.kind === "dialog") dialog.showModal();
+}
+
+document.addEventListener("click", event => {
+  const id = event.target.closest("button")?.dataset.id ?? "nothing";
+  const first = id === "alpha" && clickedAt === null;
+  if (first) {
+    clickedAt = performance.now();
+    document.getElementById("block").style.background = "#30a050";  // seen at once: the window reports a change
+    const n = trial.n;
+    if (trial.kind !== "none") setTimeout(() => { if (trial.n === n) change(); }, trial.delay);
+  }
+  post({op: "click", id, changed, ms: clickedAt === null ? null : Math.round(performance.now() - clickedAt)});
+}, true);
+
+setInterval(async () => {
+  const next = await (await fetch("/state")).json();
+  if (next.n !== undefined && next.n !== trial.n) reset(next);
+}, 100);
+</script>
+</body>
+</html>

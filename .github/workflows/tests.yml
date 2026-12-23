@@ -437,6 +437,7 @@ jobs:
             tests/unit_tests/test_windows_background_keyboard.py \
             tests/unit_tests/test_capture_settle_scope.py \
             tests/unit_tests/test_click_observe_none.py \
+            tests/unit_tests/test_element_click_settle.py \
             tests/regression/test_windows_native_build.py \
             tests/regression/test_windows_input_guard.py \
             tests/regression/test_windows_virtual_input.py \

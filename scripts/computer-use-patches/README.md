@@ -41,6 +41,9 @@ Each patch's note says what it does in full. In short:
 - `0009-check-an-element-before-acting-on-it-by-number.patch`: with `COMPUTER_USE_ELEMENT_BASELINE=1`, an action on an
   element by number is not sent when its role or name changed since the host's model last saw it. Off otherwise; the
   bridge turns it on where the driver has it and marks the calls whose reads count.
+- `0013-let-a-click-end-the-wait-on-the-windows-report-on-windows.patch`: `Element.click(settle="reported")`. On
+  Windows the picture after that click is taken once the window has reported a change and is quiet, at most the 500 ms
+  that every other picture waits. For a click whose picture nobody looks at.
 
 ## Adding a patch
 
