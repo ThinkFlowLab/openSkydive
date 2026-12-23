@@ -49,7 +49,8 @@ Type in the panel while it works ("not 30, make it 20") and press Enter: the age
 reads it before its next step. Clicking and typing in the panel is using the mouse and keyboard, so the agent
 usually pauses meanwhile: press Resume once you have sent it. A question open then is withdrawn and asked again
 only if still needed, and so is a guide's pointers. Words the agent did not get to before it finished come back
-to the box. Retry, a follow-up and the history keep the changes it read. The classic agent cannot do this and
+to the box. Retry, a follow-up and the history keep the changes it read. Retry and Run again on a follow-up go on with
+its conversation, so "now delete it" still knows what "it" is. The classic agent cannot do this and
 says so: stop it and start again.
 
 ## Windows direct input to controls (preview)
@@ -88,6 +89,10 @@ In the panel, a question or a failure scrolls into view by itself. The button th
 work once the whole question has been in view for half a second. A question too long for the pill opens the panel.
 
 While the agent thinks or works without Cloud voice, the pill says **Not listening**. Expand it to type a change.
+
+A panel shortcut goes by the letter, digit or mark on the key. On a layout without Latin letters, and for a shortcut with
+⌥ or Alt, it goes by where a US keyboard has that letter. A shortcut you changed in an earlier version stays on the key you
+pressed for it, until you set it again.
 
 Change any of them in Settings → Shortcuts: click a shortcut and press the new keys. Esc Esc is fixed. Settings →
 Shortcuts → *Show shortcuts on buttons* hides the key caps.

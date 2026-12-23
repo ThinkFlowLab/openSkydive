@@ -207,6 +207,7 @@ class GeminiLive(TaskRules):
     # With manual activity, Gemini transcribes a sentence once its end is sent (measured 2026-12-21: one piece,
     # 30-250 ms after activityEnd, always before the call): like Qwen's committed transcript.
     transcribes_committed_audio_only = True
+    transcript_in_pieces = True  # sent in no guaranteed order and with no last-piece marker (Live API reference)
     reports_committed = True  # ``progress`` "committed": the server's ACTIVITY_END, it has all of a sentence
     buffered_audio_bytes = 6400
     # The server closes a connection that carried nothing for 120 s (measured 2026-12-21; pings do not count), and a
@@ -391,7 +392,7 @@ class GeminiLive(TaskRules):
 
     async def _give_up_on_words(self, turn: Sentence) -> None:
         await asyncio.sleep(WORDS_WAIT_S)
-        if turn.ended and turn in self.pending:
+        if turn.ended and turn in self.pending and not turn.heard:  # with words, ``_after_settling`` ends it
             turn.gave_up = True
             await self._end(turn)  # with no words LiveVoice refuses the call as unheard
 
