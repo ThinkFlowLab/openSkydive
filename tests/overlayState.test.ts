@@ -181,6 +181,36 @@ describe("pause, confirm and undo", () => {
   });
 });
 
+describe("a question that holds a command", () => {
+  const ask: OverlayInput = { type: "confirm", task: "t1", id: "c3", question: 'Run in Terminal: "ls"?', allow: "Run", whole: true };
+  const seen: OverlayInput = { type: "ui/partSeen", id: "c3", part: "question" };
+  const working = (): OverlayState => reduce(submitted(), { type: "step", task: "t1", n: 1, title: "Look", dry: false });
+
+  it("opens the panel and cannot be allowed until all of it was in view there", () => {
+    const pill = { ...working(), view: "pill" as const };
+    const open = reduce(pill, ask);
+    expect(open.view).toBe("panel");
+    expect(canAllow(open)).toBe(false);
+    expect(reduce(open, { type: "ui/answer", allow: true })).toBe(open);
+    const read = reduce(open, seen);
+    expect(canAllow(read)).toBe(true);
+    expect(reduce(read, { type: "ui/answer", allow: true })).toMatchObject({ confirm: null, view: "pill" });
+    expect(reduce(open, { type: "ui/answer", allow: false })).toMatchObject({ confirm: null, view: "pill" });
+  });
+
+  it("must be read again after the panel was closed", () => {
+    const closed = run([seen, { type: "ui/close" }], reduce(working(), ask));
+    expect(canAllow(closed)).toBe(false);
+    expect(canAllow(reduce(closed, { type: "ui/open" }))).toBe(false);
+  });
+
+  it("leaves a plain question as it was: allowed in the pill", () => {
+    const plain = reduce({ ...working(), view: "pill" }, { type: "confirm", task: "t1", id: "c1", question: "Send?", allow: "Send" });
+    expect(plain.view).toBe("pill");
+    expect(canAllow(plain)).toBe(true);
+  });
+});
+
 describe("a question's picture", () => {
   const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
   const working = (): OverlayState =>

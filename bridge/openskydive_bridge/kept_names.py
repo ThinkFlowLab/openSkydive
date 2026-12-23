@@ -45,6 +45,10 @@ class KeptNames:
         self._may_send: set[str] = set()
         self.stored: list[StoredStep] = []
 
+    @property
+    def may_send(self) -> frozenset[str]:
+        return frozenset(self._may_send)
+
     def used_by(self, code: str) -> bool:
         """Whether the code uses one of these names, other than one it first gives a value of its own."""
         if not self._may_send:

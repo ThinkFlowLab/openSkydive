@@ -51,6 +51,8 @@ export type AgentEvent =
    * overlay can refuse to allow it. `screen_text` is text read from the person's window in the area, and
    * `target` the assistant's own words for what it will click; each is left out when it breaks its limits, and
    * `preview` is then the empty string too, so the question cannot be allowed without what it says is shown.
+   * `whole` marks a question that names a command the step would run: all of it must have been on screen, in the
+   * panel, before it can be allowed. Anything but `false` counts as true, so a broken value asks for more.
    */
   | {
       type: "confirm";
@@ -61,6 +63,7 @@ export type AgentEvent =
       preview?: string;
       screen_text?: string[];
       target?: string;
+      whole?: boolean;
     }
   | { type: "paused"; task: string; reason: string; resumable: boolean }
   | { type: "resumed"; task: string }
@@ -326,6 +329,7 @@ export function parseEvent(line: string): AgentEvent | null {
     if (textBroken || targetBroken) event["preview"] = "";
     if (isScreenText(json["screen_text"])) event["screen_text"] = [...json["screen_text"]];
     if (isTarget(json["target"])) event["target"] = json["target"];
+    if ("whole" in json) event["whole"] = json["whole"] !== false;
   }
   keepMarks(event, json);
   const known = KNOWN_STATES[event["type"] as string];

@@ -66,7 +66,7 @@ async def test_a_no_means_it_does_not_run():
 CLICK = 'computer.click(target=computer.app("Wizard").point((195, 214), window=0))'
 
 
-def authorizer_for(confirm=False, pictures=True, foreground=None):
+def authorizer_for(confirm=False, pictures=True, foreground=None, runs_commands=None):
     from openskydive_bridge.arbiter import Arbiter
     from openskydive_bridge.authorizer import Authorizer
     from openskydive_bridge.confirmation import Confirmations
@@ -83,7 +83,8 @@ def authorizer_for(confirm=False, pictures=True, foreground=None):
     arbiter = Arbiter(lambda: confirmations.waiting)
     arbiter.begin(run.say)
     authorizer = Authorizer(run, Gate("act", EveryApp(), confirm=confirm), confirmations, arbiter,
-                            on_refused=lambda title, code: None, pictures=pictures, foreground=foreground)
+                            on_refused=lambda title, code: None, pictures=pictures, foreground=foreground,
+                            runs_commands=runs_commands)
     return authorizer, arbiter, questions
 
 

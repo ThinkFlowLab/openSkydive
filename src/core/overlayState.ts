@@ -123,11 +123,11 @@ export interface ConfirmRequest {
   screenText: string[];
   /** What the assistant says it will click, in its own words. */
   target: string | null;
-  /** The parts of a picture question that have been within the panel's visible scroll area while it was open. */
+  /** The parts to see that have been within the panel's visible scroll area while it was open. */
   seen: AskPart[];
   /** The view the person had before this question opened the panel, to go back to once it is answered. */
   returnTo: View | null;
-  /** The pill has no room for the whole of it. */
+  /** The pill has no room for the whole of it, or it holds a command to be run (`whole`), which is read in the panel. */
   tall: boolean;
   /** The person collapsed the panel with it: it stays on the pill until they open the panel. */
   collapsed: boolean;
@@ -899,6 +899,7 @@ function confirmOf(event: Extract<AgentEvent, { type: "confirm" }>, view: View):
     (event.screen_text !== undefined && !isScreenText(event.screen_text)) || (event.target !== undefined && !isTarget(event.target));
   const sent = event.preview !== undefined || broken;
   const preview = sent && !broken && isPreviewDataUrl(event.preview) ? event.preview : null;
+  const whole = event.whole === true;
   const picture = !sent ? "none" : preview === null ? "missing" : "pending";
   return {
     id: event.id,
@@ -909,8 +910,8 @@ function confirmOf(event: Extract<AgentEvent, { type: "confirm" }>, view: View):
     screenText: isScreenText(event.screen_text) ? [...event.screen_text] : [],
     target: isTarget(event.target) ? event.target : null,
     seen: [],
-    returnTo: picture !== "none" && view !== "panel" ? view : null,
-    tall: false,
+    returnTo: (picture !== "none" || whole) && view !== "panel" ? view : null,
+    tall: whole,
     collapsed: false,
     unseenYes: 0,
   };
@@ -949,8 +950,8 @@ function reduceTaskEvent(
       const asked = confirmOf(event, state.view);
       // A question that follows one that opened the panel goes back to the same view.
       const confirm = { ...asked, returnTo: asked.returnTo ?? state.confirm?.returnTo ?? null };
-      // A question with a picture is answered in the panel, where the picture, its text and the whole question show.
-      return { ...state, phase: "confirm", confirm, view: confirm.picture === "none" ? state.view : "panel" };
+      // One with a picture or a command is answered in the panel, where the picture, its text and the whole question show.
+      return { ...state, phase: "confirm", confirm, view: panelOnly(confirm) ? "panel" : state.view };
     }
     case "paused":
       return {

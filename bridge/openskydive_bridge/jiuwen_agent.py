@@ -75,6 +75,11 @@ AUTHORIZER_PARTS = ("revoke", "revoke_all", "user_moved", "hands_busy", "hands_f
 POINTER = "COMPUTER_USE_POINTER"  # the driver's switch for its agent cursor (SHOW-02), read once when it starts
 
 
+async def _asks_nothing(title: str, code: str) -> bool:
+    """For an authorize without ``asks`` (a stand-in)."""
+    return False
+
+
 def driver_env(env, area_possible: bool) -> dict[str, str]:
     """What the bridge adds to the driver's launch environment: its agent cursor off where watch_and_click's area
     mode can run, unless ``COMPUTER_USE_POINTER`` is set (the driver then gets that value, as it always has).
@@ -432,19 +437,19 @@ class JiuwenAgent(RealAgent):
                               saw_element=self._saw_element, look=self._looked, undispatched=self._not_dispatched,
                               judges=self._marks(), renewed=self._driver_renewed)
 
-    def _waits(self, risky: bool, title: str, code: str) -> str | None:
+    async def _waits(self, risky: bool, title: str, code: str) -> str | None:
         """Why a step planned on part of a sentence does not run yet, if it is one that waits for the whole."""
         if self._speech is not None and self._speech.listened:
             return PLANNED_BEFORE
         speaking = self.speech() is not None
         if not speaking and not self._steering.pending():
             return None
-        note = self._waits_for_whole(risky, title, code)
+        note = await self._waits_for_whole(risky, title, code)
         return note if speaking or note is None else STEERED_NOTE
 
-    def _waits_for_whole(self, risky: bool, title: str, code: str) -> str | None:
+    async def _waits_for_whole(self, risky: bool, title: str, code: str) -> str | None:
         label = self._part("label_of", lambda code: "")(code)
-        if risky or self._part("asks", lambda title, code: False)(title, code) or is_final(title, code, label):
+        if risky or is_final(title, code, label) or await self._part("asks", _asks_nothing)(title, code):
             return NOT_YET
         return NUMBER_NOT_YET if enters_number(title, code, label) else None
 
@@ -464,8 +469,10 @@ class JiuwenAgent(RealAgent):
             return blocked
         if self.steered():
             return STEERED_NOTE
-        if waits := self._waits(risky or always_ask, title, code):
+        if waits := await self._waits(risky or always_ask, title, code):
             return waits
+        if self.steered():  # while the check above read which apps run commands
+            return STEERED_NOTE
         options: dict = {name: True for name, value in
                          (("risky", risky), ("always_ask", always_ask), ("probe", probe)) if value}
         options |= {name: value for name, value in

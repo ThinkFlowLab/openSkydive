@@ -17,6 +17,7 @@ from .pointer import desktop_bounds, screen_size
 from .early_speech import BRAIN_VARIABLE, early_start
 from .protocol import Event, StepAnswer, encode_event, encode_reply
 from .redact import Redactor, scrub_stderr
+from .runs_commands import command_apps_reader
 from .scope import EveryApp, OneApp, Scope
 from .server import CLOSE_SECONDS, LET_GO_SECONDS, NOT_LET_GO, end_within, let_go_within, serve
 from .session import Session
@@ -239,6 +240,7 @@ async def _run(args, redactor: Redactor) -> None:
         driving=Driving(desktop, answer),
         scope=_scope(args),
         foreground=None if args.fake else desktop_foreground(),
+        runs_commands=None if args.fake else command_apps_reader(),
         front_title=None if args.fake else front_title_reader(),
         bar_in_front=None if args.fake else bar_in_front_reader(own_app_pid),
         show=_show(args),
