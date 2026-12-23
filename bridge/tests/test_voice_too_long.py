@@ -73,6 +73,29 @@ async def test_past_the_limit_nothing_runs_and_the_bar_says_why():
     await app.session.close()
 
 
+async def test_a_sentence_of_just_the_limit_goes_on():
+    app, clock = await listening()
+    await hears(app, clock, talk(1))
+    turn, clock[0] = app.live._turn, app.live._speech_started + MAX_SPEECH_S
+    await app.live.listen(LOUD)
+    assert app.live._turn is turn and not turn.withheld
+    clock[0] += 0.01
+    await app.live.listen(LOUD)
+    assert turn.withheld and turn.spoken
+    await app.session.close()
+
+
+@pytest.mark.parametrize("quiet, sent", [(24, 0), (25, 1)])
+async def test_after_a_loud_slow_line_only_a_sentence_heard_from_its_start_is_sent(quiet, sent):
+    app, clock = await listening()
+    await hears(app, clock, talk(1))
+    app.live._fell_behind()
+    clock[0] = app.live._speech_started + MAX_KEPT_HERE_S + 0.01
+    await hears(app, clock, [LOUD] + [QUIET] * quiet + talk(3) + [QUIET] * SPEECH_ENDS)
+    assert [s for backend in app.backends for s in backend.sent].count(("speech_end",)) == sent
+    await app.session.close()
+
+
 async def test_the_next_sentence_goes_to_the_model():
     app, clock = await listening()
     await hears(app, clock, talk(OVER) + [QUIET] * 100 + talk(3) + [QUIET] * SPEECH_ENDS)

@@ -1381,10 +1381,8 @@ class LiveVoice:
         self._count_quiet(pcm16_16k)
         if not edges and self._detector.speaking:
             await self.audio(pcm16_16k, speech_s=self._detector.speech_s)
-            turn = self._turn
-            limit = MAX_KEPT_HERE_S if turn is not None and turn.kept_here else MAX_SPEECH_S
-            if turn is not None and not turn.spoken and self._clock() - self._speech_started > limit:
-                await self._past_limit(turn)
+            if self._turn is not None and not self._turn.spoken and self._past_limit(self._turn):
+                await self._end_in_speech(self._turn)
         for edge in edges:
             if edge.kind == "start":
                 await self.speech_start(cut_in=self._begins_unheard())
@@ -1396,7 +1394,10 @@ class LiveVoice:
                 self._quiet_blocks += self._detector.end_blocks  # the quiet that ended it
                 await self.speech_end()
 
-    async def _past_limit(self, turn: _Turn) -> None:
+    def _past_limit(self, turn: _Turn) -> bool:
+        return self._clock() - self._speech_started > (MAX_KEPT_HERE_S if turn.kept_here else MAX_SPEECH_S)
+
+    async def _end_in_speech(self, turn: _Turn) -> None:
         """The sentence ends here, in the middle of speech. What follows lacks its start: it stays on this machine, which
         still hears a "stop" in it, and never replaces a sentence that the model has not answered."""
         if not turn.kept_here:
@@ -1539,13 +1540,17 @@ class LiveVoice:
         if self._backend is not None and not turn.local:
             await self._send(self._backend.speech_start)
 
-    def _lacks_start(self, turn: _Turn, cut_in: bool) -> bool:
+    def _cut_before(self, turn: _Turn) -> _Turn | None:
+        """The sentence that it began right after, if that one was cut."""
         cut = self._last_cut
-        follows = cut is not None and cut.cut_in and turn.after is not None and turn.after[0] == cut.n
-        rest = follows and turn.began - cut.cut_since <= CUT_CHAIN_S
+        return cut if cut is not None and cut.cut_in and turn.after is not None and turn.after[0] == cut.n else None
+
+    def _lacks_start(self, turn: _Turn, cut_in: bool) -> bool:
+        cut = self._cut_before(turn)
+        rest = cut is not None and turn.began - cut.cut_since <= CUT_CHAIN_S
         if not (cut_in or rest):
             return False
-        turn.why = cut.why if follows else ""
+        turn.why = cut.why if cut is not None else ""
         turn.cut_since = cut.cut_since if rest else turn.began
         self._last_cut, turn.repeats = turn, cut.local_words if rest else ""
         return True
