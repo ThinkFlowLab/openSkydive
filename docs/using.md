@@ -71,7 +71,10 @@ usually pauses meanwhile: press Resume once you have sent it. A question open th
 only if still needed, and so is a guide's pointers. Words the agent did not get to before it finished come back
 to the box. Retry, a follow-up and the history keep the changes it read. Retry and Run again on a follow-up go on with
 its conversation, so "now delete it" still knows what "it" is. The classic agent cannot do this and
-says so: stop it and start again.
+says so: stop it, press **Follow up** and send the change.
+
+After you stop a task, opening the bar starts a new one that knows nothing of it. To go on from the stopped task,
+press **Follow up** while the bar says **Stopped**.
 
 ## Windows direct input to controls (preview)
 

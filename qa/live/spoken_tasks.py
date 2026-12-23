@@ -25,8 +25,8 @@ class Seen(BaseModel, frozen=True):
     opened: tuple[str, ...]  # the test apps that showed a window
     display: str  # Calculator's at the end, "" when it is closed
     page: dict[str, str | bool]  # the test page's state at the end
-    started: bool  # a task began on a whole sentence; one that began early is judged by what it did
-    ending: str  # done, failed, stopped, timeout, or none: of the last request that was not dropped as none
+    started: bool  # a task began
+    ending: str  # done, failed, stopped, timeout, or none: of the last request
     passed_on: tuple[str, ...]  # the whole sentences that were taken for requests or changes
 
 
