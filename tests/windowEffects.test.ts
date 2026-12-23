@@ -80,6 +80,15 @@ describe("windowEffects", () => {
     });
   });
 
+  it("records another agent's task in the mode it ran in", () => {
+    const theirs = after(prompt, [
+      { type: "ui/setMode", mode: "dry" },
+      { type: "ui/submit", task: "t1", text: "Export the ledger", at: 0, fromAgent: true, agentsMode: "act" },
+    ]);
+    const ended = after(theirs, [{ type: "done", task: "t1", summary: "ok", steps: 0 }]);
+    expect(windowEffects(theirs, ended)).toContainEqual({ type: "record", entry: expect.objectContaining({ mode: "act" }) });
+  });
+
   it("records a failure", () => {
     const failed = after(working, [{ type: "failed", task: "t1", reason: "Couldn't find it", detail: "" }]);
     expect(windowEffects(working, failed)).toContainEqual({

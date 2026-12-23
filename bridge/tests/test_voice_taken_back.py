@@ -230,6 +230,20 @@ async def test_an_unclear_sentence_with_a_holding_word_over_a_task_holds_no_late
     await app.session.close()
 
 
+async def test_a_task_that_begins_forgets_what_was_said_before_it():
+    app = idle_app()
+    await app.voice_on()
+    await ask_then_speak_on(app)
+    await app.live.speech_end()
+    await app.live.speech_start()
+    await app.backend.says(ear("unclear", "呃那个"), DONE)  # spoken over: it would hold the request that waits
+    app.live._lost_at = "q1", [app.live._turn]
+    assert app.live._unplaced is not None
+    await app.start()  # typed
+    assert app.live._unplaced is None and app.live._lost_at == ("", [])
+    await app.session.close()
+
+
 # --- a request sent to the app whose task has not begun -------------------------------------------------------------
 @pytest.mark.parametrize("kind, paused", [("cancel_queued", True), ("stop", True), ("unclear", True), ("chat", False)])
 async def test_a_request_on_its_way_begins_paused_after_the_words(kind, paused):
