@@ -570,3 +570,68 @@ async def test_faint_noise_in_a_mouse_pause_says_nothing():
         assert not app.of("voice_alert")
     finally:
         await app.session.close()
+
+
+async def running_app():
+    app = App(spotter=FakeSpotter(""), backend=CommittedBackend)
+    await app.voice_on()
+    await app.start()
+    return app
+
+
+@pytest.mark.parametrize("make", [paused_app, hands_paused_app, running_app])
+@pytest.mark.parametrize("not_the_users", ["echo", "faint"])
+@pytest.mark.parametrize("events", [(ear("resume", "continue"),), (LiveEvent("heard", text="continue"), ear("resume", "continue")),
+                                    (LiveEvent("heard", text="task paused say continue or press resume"),),
+                                    (ear("change", "press resume"),)])
+async def test_nothing_the_apps_echo_or_faint_speech_says_blocks_a_later_continue(make, not_the_users, events, monkeypatch):
+    app = await make()
+    try:
+        if not_the_users == "echo":
+            monkeypatch.setattr(app.live, "_echo", lambda turn: "PRESS" in turn.local_words)
+        app.live._spotter = FakeSpotter("TASK PAUSED SAY CONTINUE OR PRESS RESUME")
+        await spoken(app)
+        app.live._pending[0].faint = not_the_users == "faint"
+        await app.backend.says(*events, LiveEvent("turn_done"))
+        await sentence(app, *CLEAR_CONTINUE)
+        assert holder(app) is None
+    finally:
+        await app.session.close()
+
+
+@pytest.mark.parametrize("make, local, transcript, goes_on", [
+    (hands_paused_app, "CONTINUE", "", True), (hands_paused_app, "HMM", "hmm", True),
+    (hands_paused_app, CHANGE.upper(), "", False), (hands_paused_app, CHANGE.upper(), CHANGE, False),
+    (paused_app, CHANGE.upper(), CHANGE, False), (running_app, CHANGE.upper(), CHANGE, False),
+])
+async def test_a_sentence_that_got_no_reply_blocks_continue_only_when_it_may_be_a_change(make, local, transcript, goes_on):
+    app = await make()
+    try:
+        app.live._reply_timeout_s = 0.02
+        app.live._spotter = FakeSpotter(local)
+        await spoken(app)
+        if transcript:
+            await app.backend.says(LiveEvent("heard", text=transcript))
+        async with asyncio.timeout(3):
+            while app.live._pending or app.live._turn is not None:
+                await asyncio.sleep(0.01)
+        await sentence(app, *CLEAR_CONTINUE)
+        assert (holder(app) is None) is goes_on
+    finally:
+        await app.session.close()
+
+
+@pytest.mark.parametrize("faint", [True, False])
+async def test_a_knock_in_a_mouse_pause_adds_no_second_pause_to_the_panel(faint):
+    app = await running_and_changed()
+    try:
+        app.live._pending[0].faint = faint
+        await app.live.speech_start()
+        await app.backend.says(ear("change", CHANGE), LiveEvent("turn_done"))
+        app.session._arbiter.signal(user_input(MOUSE))
+        await app.live.speech_cancel()
+        assert not [e for e in app.of("voice_intent") if e.fields["intent"] == "pause"]
+        await sentence(app, *CLEAR_CONTINUE)
+        assert (holder(app) is None) is faint
+    finally:
+        await app.session.close()
