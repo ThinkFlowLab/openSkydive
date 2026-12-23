@@ -1,7 +1,10 @@
 """Asking the user before a risky step, and matching answers to questions."""
 
 import asyncio
+import re
 from itertools import count
+
+from .gate import risky_verb
 
 PLAIN_QUESTION = "Continue?"
 PLAIN_ALLOW = "Allow"
@@ -25,6 +28,10 @@ _INSTRUCTIONS = {
     "transferring": "Transfer",
     "confirming": "Confirm",
 }
+
+
+# These are written without spaces between words, or with the verb last: a title's first word need not be its verb.
+_CJK = re.compile("[\u3005-\u30ff\u3400-\u9fff\uac00-\ud7af\uff66-\uff9f\U00020000-\U0003ffff]")
 
 
 def _verb_and_rest(title: str) -> tuple[str, str]:
@@ -51,10 +58,16 @@ def take_over_question(title: str, keys_into: str | None = None) -> str:
     return question
 
 
+def _known_verb(word: str) -> bool:
+    return word.capitalize() in _INSTRUCTIONS.values() or risky_verb(word)
+
+
 def allow_label(title: str) -> str:
-    """The word on the button that lets the step run: its verb."""
+    """The word on the button that lets the step run: its verb, or a plain word when the first one may be no verb."""
     verb, _ = _verb_and_rest(title)
-    return verb.capitalize() if verb else PLAIN_ALLOW
+    if not verb or (_CJK.search(title) and not _known_verb(verb)):
+        return PLAIN_ALLOW
+    return verb.capitalize()
 
 
 # What the model is told of a call a new instruction withdrew, in every mode: not run, and why.
