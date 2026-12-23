@@ -69,6 +69,7 @@ const dictationInto = (bar: () => Controller, redraw: () => void): VoiceSink => 
   submit: (text) => bar().handle({ type: "submit", text }),
   held: redraw,
   ended: redraw,
+  resumed: redraw,
 });
 
 async function startBar(): Promise<void> {

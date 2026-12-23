@@ -171,6 +171,8 @@ export type AgentCommand =
   | { type: "set_live_voice"; on: false; why: VoiceOffWhy }
   /** Drops the request cloud voice queued to start when the task ends. */
   | { type: "voice_queue_cancel" }
+  /** On: the queued request that came now waits, as the person still goes through a guide. Off: they are through. */
+  | { type: "voice_queue_wait"; on: boolean }
   /** The speaker button: off, Cloud voice still listens and says things on screen only. */
   | { type: "voice_sound"; on: boolean }
   | ({
