@@ -72,6 +72,22 @@ body {
   padding: 0 8px 0 12px;
 }
 
+/* A question or a failure shows in full: its title takes the lines it needs, and a notice or a detail has its own
+   lines under it. The buttons stay where they are on one line. */
+.pill[data-full] .pill-row { flex-wrap: wrap; row-gap: 4px; height: auto; min-height: 32px; padding-block: 7px; }
+.pill[data-full] .actions { align-self: flex-start; margin-left: auto; }
+/* A question longer than this opens the panel. */
+.pill[data-full] .title { min-width: 200px; max-height: 160px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pill[data-full] .meta {
+  order: 1;
+  flex: 1 1 100%;
+  max-height: 6em;
+  overflow-y: auto;
+  padding: 0 4px 4px 20px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* Six dots that say the bar can be dragged; any empty part of it drags too. */
 .grip {
   flex: none;
@@ -122,13 +138,17 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* Words being said that are too wide: their end shows, and their start fades out at the left. */
+/* Words being said that are too wide: their end shows, and their start fades out on the other side. */
 .title[data-newest] {
   display: flex;
   justify-content: flex-end;
   text-overflow: clip;
   -webkit-mask-image: linear-gradient(90deg, transparent, #000 28px);
   mask-image: linear-gradient(90deg, transparent, #000 28px);
+}
+.title[data-newest][dir="rtl"] {
+  -webkit-mask-image: linear-gradient(270deg, transparent, #000 28px);
+  mask-image: linear-gradient(270deg, transparent, #000 28px);
 }
 .actions { display: inline-flex; gap: 8px; flex: none; }
 .actions:empty { display: none; }
@@ -163,6 +183,9 @@ body {
   cursor: default;
   flex: none;
 }
+/* A label too long for its button is cut; the question beside it keeps its room and Skip its place. */
+.pill[data-full] .btn:not(.icon), .ask-foot .btn { display: inline-flex; align-items: center; justify-content: center; max-width: 200px; }
+.btn-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .btn:hover { background: rgba(255, 255, 255, 0.2); }
 .btn:disabled { opacity: 0.45; }
 .btn:disabled:hover { background: rgba(255, 255, 255, 0.12); }
@@ -190,10 +213,11 @@ body {
 .panel {
   display: flex;
   flex-direction: column;
-  max-height: calc(var(--body-max, 560px) + 180px);
+  /* The part that scrolls and the rows around it, within the window. */
+  max-height: min(calc(var(--body-max, 560px) + 260px), var(--bar-height, calc(100vh - 16px)));
   scrollbar-color: rgba(255, 255, 255, 0.4) transparent;
   box-sizing: border-box;
-  width: 680px;
+  width: min(680px, var(--bar-max, 680px));
   border-radius: var(--radius);
   padding: 8px;
   animation: drop 220ms ease-out;
@@ -211,7 +235,7 @@ body {
 .field:disabled { opacity: 0.55; }
 
 .panel-body {
-  /* Set from the screen's height at start-up, so a long answer gets most of the screen. */
+  /* Set from the room the bar has on its screen, so a long answer gets most of it. */
   max-height: var(--body-max, 560px);
   overflow-y: auto;
   margin-top: 8px;
@@ -239,6 +263,9 @@ body {
 
 .now { padding: 10px 0 6px 10px; }
 .now-head { display: flex; align-items: center; gap: 10px; min-height: 32px; }
+/* Over the part that scrolls, a long request gives its room to the question; all of it is on hover. */
+.panel > .now-head { padding: 8px 0 2px 10px; }
+.panel > .now-head > .request { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 .request { flex: 1; min-width: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
 .elapsed { font-size: 12px; color: var(--meta); font-variant-numeric: tabular-nums; }
 .model-tag { max-width: 14em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -307,16 +334,23 @@ body {
   border-radius: 6px;
   border: 1px solid rgba(255, 255, 255, 0.18);
 }
-/* The question's footer: the scroll hint, when there is one, on its own line over the answer buttons. */
-.ask-foot { flex: 1 1 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
-.ask-foot:not(:has(> .scroll-hint)):has(> .actions:empty) { display: none; }
-/* With a picture the question may be taller than the panel: its footer stays in view as the panel scrolls. */
-.ask[data-picture] > .ask-foot {
-  position: sticky;
-  bottom: 0;
-  padding: 6px 0;
-  background: rgba(28, 28, 32, 0.92);
+/* Under the scrolling body, so nothing passes behind it and every button stays in view: the scroll hint, when there is
+   one, on its own line over the buttons. The panel's own tint, to its edges and fading in, a little stronger so that
+   the amber hint reads over a white window. */
+.ask-foot {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0 -8px -8px;
+  padding: 12px 8px 14px 18px;
+  border-radius: 0 0 var(--radius) var(--radius);
+  background: linear-gradient(180deg, rgba(18, 20, 30, 0), rgba(18, 20, 30, 0.5) 12px);
 }
+.ask-foot:not(:has(.btn)) { display: none; }
+/* A greyed out Allow keeps its label readable over any desktop. */
+.ask-foot .btn.primary:disabled { opacity: 1; background: rgba(255, 255, 255, 0.08); color: rgba(255, 255, 255, 0.8); }
+.ask-foot .btn.primary:disabled .key-hint { color: inherit; border-color: rgba(255, 255, 255, 0.22); }
 /* Text on the left, "Show the rest" at the right end: never where Allow, the first answer button, appears below. */
 .scroll-hint { align-self: stretch; display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--amber); }
 .scroll-hint-text { flex: 1; min-width: 0; }
@@ -333,7 +367,8 @@ body {
   box-sizing: border-box;
   width: 100%;
   min-height: 40px;
-  max-height: 208px;
+  /* On a low screen a long text gives up lines to the task under it. */
+  max-height: min(208px, calc(var(--bar-height, 100vh) - 300px));
   padding: 8px 10px;
   resize: none;
   font: inherit;
@@ -548,8 +583,9 @@ body {
 .welcome .how li { margin: 8px 0; }
 
 /* ---- the welcome window --------------------------------------------------- */
-[data-view="welcome"] body { overflow: hidden auto; background: #f5f6f8; color: #1c1e24; user-select: text; -webkit-user-select: text; }
-[data-view="welcome"] { color: #1c1e24; }
+[data-view="welcome"] body { background: #f5f6f8; color: #1c1e24; user-select: text; -webkit-user-select: text; }
+/* The root scrolls, as in the settings window: the window has a fixed height and some pages are taller. */
+[data-view="welcome"] { color: #1c1e24; overflow-y: auto; }
 .welcome { padding: 32px 36px; display: flex; flex-direction: column; gap: 4px; min-height: 100vh; box-sizing: border-box; }
 .welcome h1 { font-size: 22px; letter-spacing: -0.3px; margin: 10px 0 6px; }
 .welcome p { font-size: 13px; line-height: 1.5; margin: 6px 0; color: #3d4250; }

@@ -1,6 +1,6 @@
 import type { Intent } from "./intent";
 import { awaitsInvite, blocksDictation, canAllow, isRunning, type OverlayState } from "./overlayState";
-import { ACTIONS, isGlobal, sameKeys, type Bindings } from "./shortcuts";
+import { actionFor, type Bindings, type Platform, type PressedKeys } from "./shortcuts";
 
 /** How much of the keyboard the overlay claims: more shortcuts are live the more is going on. */
 export type Activity = "idle" | "prompt" | "running";
@@ -54,7 +54,7 @@ export function routeShortcut(action: string, state: OverlayState): Intent | nul
 }
 
 /** Turns keys pressed in the focused panel into what they mean right now, or `null`. */
-export function routeKey(keys: string, bindings: Bindings, state: OverlayState): Intent | null {
-  const action = ACTIONS.find((candidate) => !isGlobal(candidate) && sameKeys(bindings[candidate], keys));
+export function routeKey(pressed: PressedKeys, bindings: Bindings, platform: Platform, state: OverlayState): Intent | null {
+  const action = actionFor(pressed, bindings, platform);
   return action === undefined ? null : routeShortcut(action, state);
 }

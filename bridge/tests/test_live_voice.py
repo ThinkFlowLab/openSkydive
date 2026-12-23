@@ -1147,8 +1147,8 @@ async def test_a_sentence_cannot_last_for_ever():
     app.live._detector = SpeechDetector()  # a steady tone is speech to it; the floor detector takes it for noise
     await app.voice_on()
     loud = (b"\x00\x40" * 320)
-    for _ in range(3):
-        await app.live.listen(loud)
+    for block in [silence(20)] * 25 + [loud] * 3:
+        await app.live.listen(block)
     assert app.live._turn is not None and not app.live._turn.spoken
     clock[0] = lv.MAX_SPEECH_S + 1
     await app.live.listen(loud)
@@ -1633,11 +1633,11 @@ async def test_a_change_said_before_the_user_stopped_the_task_starts_nothing():
 
 async def test_nothing_said_during_a_driven_task_follows_the_typed_task_before_it():
     # Review, 2026-12-21: a driven task has no words of its own; the typed task before it must not be carried.
-    from openskydive_bridge.driver import Driver
+    from openskydive_bridge.driver import Driver, Driving
     app = await _ended_while_speaking("先不说")
     assert app.session._last_request == "打开计算器。"
     app.session._conversations["t2"] = "c2"
-    await app.session._begin("t2", "drive", Driver(None))
+    await app.session._begin("t2", "drive", Driver(Driving(None, lambda answer: None)))
     assert app.session._last_request == "" and app.session._asked_for == ""
     await app.session.close()
 
@@ -2000,7 +2000,7 @@ async def test_a_send_stuck_on_a_slow_line_never_turns_voice_off():
     app = App(detector=SpeechDetector(end_ms=100), backend=Stalled)
     await app.voice_on()
     await app.start()
-    frames = [tone(20)] * 120 + [silence(20)] * 20  # 2.4 s of speech, then its end
+    frames = [silence(20)] * 25 + [tone(20)] * 120 + [silence(20)] * 20  # quiet, 2.4 s of speech, then its end
     for chunk in frames:
         await app.send("voice_pcm", pcm=base64.b64encode(chunk).decode())
         await asyncio.sleep(0)
