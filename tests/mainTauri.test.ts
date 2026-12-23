@@ -6,20 +6,23 @@ type Handler = (message: { payload: unknown }) => void;
 function fakeCore(answers: Record<string, unknown>) {
   const callbacks: Handler[] = [];
   const listeners = new Map<string, Handler>();
+  /** What the page listened for each time it said that it listens. */
+  const heardBy: string[][] = [];
   const invoke = async (command: string, args?: { event?: string; handler?: number }): Promise<unknown> => {
     if (command === "plugin:event|listen") listeners.set(args?.event ?? "", callbacks[args?.handler ?? 0] as Handler);
+    if (command === "bar_listening") heardBy.push([...listeners.keys()]);
     const answer = answers[command] ?? null;
     if (command === "unread_settings") answers[command] = null;
     return answer;
   };
   const transformCallback = (handler: Handler): number => callbacks.push(handler) - 1;
   Object.assign(window, { __TAURI_INTERNALS__: { invoke, transformCallback } });
-  return { answers, emit: (event: string, payload: unknown) => listeners.get(event)?.({ payload }) };
+  return { answers, heardBy, emit: (event: string, payload: unknown) => listeners.get(event)?.({ payload }) };
 }
 
 const text = (part: string): string | undefined => document.querySelector(`[data-part=${part}]`)?.textContent ?? undefined;
 
-it("asks the core at the start and after a change of settings whether the file could be read, and shows the answer", async () => {
+it("asks the core about the settings file, says when it listens, and shows a task that runs already", async () => {
   document.body.innerHTML = '<div id="root"></div>';
   Object.assign(globalThis, { ResizeObserver: class { observe(): void {} } });
   const settings = { micOn: false, defaultView: "pill", privateMode: true, privateApp: null, appearance: "pill", language: "auto" };
@@ -36,4 +39,9 @@ it("asks the core at the start and after a change of settings whether the file c
   core.answers["unread_settings"] = "Your last change replaced it.";
   core.emit("settings-changed", settings);
   await expect.poll(() => text("detail")).toBe("Your last change replaced it.");
+  expect(core.heardBy).toHaveLength(1);
+  expect(core.heardBy[0]).toEqual(expect.arrayContaining(["remote", "live-task", "agent-event"]));
+  core.emit("live-task", { command: { task: "t1", text: "Export", mode: "act" }, fromAgent: false, elapsedMs: 0, events: [] });
+  expect(document.getElementById("root")?.dataset["phase"]).toBe("thinking");
+  expect(document.querySelector('#root [aria-label="Stop"], #root button')).not.toBeNull();
 });

@@ -2251,6 +2251,14 @@ class LiveBrain:
         self._untitled |= {call_id for call_id in untold if self._names.get(call_id) == "apps"}
         self._kept_ids |= {call_id for call_id in untold if self._names.get(call_id) == "look"}
 
+    def hands_over(self) -> bool:
+        """Whether the result of the call handed out last goes to the model as the driver returns it, when it ends: not
+        a call of the brain's own (its look may be kept back while the person speaks, ``_keeps_back``, and never given,
+        ``run_over``), nor an earlier action of a group (said as done). What the driver may compare an element with
+        (patch 0009) is set only by such a call."""
+        handed = self._handed
+        return handed is not None and handed not in self._own and handed not in self._quiet
+
     def _keeps_back(self, call_id: str) -> bool:
         """Whether this look of the brain's own shows an app that only it has read, while the person still speaks."""
         return self._speaking and (call_id == self._first_look or self._acting.get(call_id) in self._kept_trees)

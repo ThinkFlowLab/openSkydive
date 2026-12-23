@@ -58,6 +58,9 @@ def _driver_patched(monkeypatch, request):
     test_driver_patches.py's to test."""
     if request.node.get_closest_marker("driver_patches") is None:
         monkeypatch.setattr("openskydive_bridge.driver_patches.REQUIRED", {})
+        # Nor does a test depend on whether the driver installed here has patch 0009, which adds a mark to each call: one
+        # about the marks says so itself (test_element_baseline_marks.py).
+        monkeypatch.setattr("openskydive_bridge.driver_patches.offers_element_baseline", lambda: False)
 
 
 @pytest.fixture(autouse=True)
