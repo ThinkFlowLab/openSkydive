@@ -71,10 +71,10 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   from a turn about the screen. The actions stop at `OPENSKYDIVE_BRAIN_CAP_USD`, and the voice has the hourly limit
   described below. With early start on, Google gets the names of the running apps with your
   first words, and the text and picture of the window in front only after the sentence proved to be a request. Up to 35
-  seconds of the sentence you are saying are kept in memory.
-  When it ends, Google gets the text that your computer's recognizer heard. The audio is sent a second time only when
+  seconds of the sentence you are saying are then kept in memory.
+  When a sentence that started a task early ends, Google gets the text that your computer's recognizer heard. The audio is sent a second time only when
   that recognizer heard nothing, or when the sentence has an amount, an account or a number of three or more digits. If
-  Google returns no transcript of such a sentence, the task pauses, reads the number back and waits for your yes.
+  Google returns no transcript of a sentence with such a number, the task pauses, reads the number back and waits for your yes.
 - **Local Qwen4 with a short prompt** (experimental) is off by default, and there is no switch for it in the app: a
   bridge is started with `OPENSKYDIVE_BRAIN=qwen4-local`. It sends the request, window text and screenshots to the
   model server at `OPENSKYDIVE_API_BASE`, and only an address on this computer is accepted. Cloud voice, when it is on,

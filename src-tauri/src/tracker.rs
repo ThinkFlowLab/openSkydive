@@ -59,6 +59,12 @@ impl TaskTracker {
         });
         Some(event.to_string())
     }
+
+    /// The `stopped` event for a live task that nobody asked for in full, if there is one. The task is then over.
+    pub fn withdrawal(&mut self) -> Option<String> {
+        let task = self.live.take()?;
+        Some(json!({"dir": "event", "type": "stopped", "task": task, "withdrawn": true}).to_string())
+    }
 }
 
 #[cfg(test)]

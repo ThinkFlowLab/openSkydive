@@ -752,7 +752,7 @@ def test_a_step_that_would_ask_for_another_reason_waits_too():
     assert authorize.asks(*step)
 
 
-# ---- a slow overlay, with early start on for everyone ---------------------------------------------
+# ---- a slow overlay, with early start on ---------------------------------------------
 async def test_a_request_after_words_for_somebody_else_starts_also_when_the_overlay_is_slow():
     app = await slow_app()
     await app.say("Mum I will call you")

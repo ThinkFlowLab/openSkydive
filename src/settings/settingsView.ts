@@ -445,7 +445,8 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           "Start while I am still speaking (experimental)",
           "earlyStart",
           "With cloud voice on, a task starts on your first words, before you finish the sentence. It can type or click on half-heard words, " +
-            "such as part of a name. Your model provider then gets your words as you say them, also words meant for somebody else.",
+            "such as part of a name. Your model provider then gets your words as you say them, also words meant for somebody else. " +
+            "Applies from the next task. If cloud voice was on, turn it on again in the panel, or open the bar again.",
           into,
         ),
       );

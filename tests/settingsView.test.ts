@@ -1073,6 +1073,7 @@ describe("privacy and safety", () => {
     const early = byLabel<HTMLInputElement>("Start while I am still speaking (experimental)");
     expect(early.checked).toBe(false);
     expect(early.closest("label")?.textContent).toContain("half-heard");
+    expect(early.closest("label")?.textContent).toContain("If cloud voice was on, turn it on again");
     change(early, true);
     await flush();
     expect(api.saved.at(-1)).toEqual({ ...DEFAULTS, earlyStart: true });
