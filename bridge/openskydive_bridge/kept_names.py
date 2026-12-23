@@ -96,8 +96,13 @@ def _bindings(tree: ast.Module) -> Iterator[tuple[str, ast.AST | None]]:
         if isinstance(name.ctx, ast.Store):
             yield name.id, values.get(id(name))
     for node in ast.walk(tree):
-        if isinstance(node, (*_DEFINITIONS, ast.ExceptHandler)) and node.name:
-            yield node.name, None
+        match node:
+            case ast.MatchMapping(rest=str(name)):
+                yield name, None
+            case ast.FunctionDef(name=str(name)) | ast.AsyncFunctionDef(name=str(name)) | ast.ClassDef(name=str(name)):
+                yield name, None
+            case ast.ExceptHandler(name=str(name)) | ast.MatchAs(name=str(name)) | ast.MatchStar(name=str(name)):
+                yield name, None
 
 
 def _outer_names(node: ast.AST, own: frozenset[str] = frozenset()) -> Iterator[ast.Name]:
@@ -142,9 +147,7 @@ def _globals(code: str) -> set[str]:
         table = tables.pop()
         names |= {symbol.get_name() for symbol in table.get_symbols() if symbol.is_global()}
         tables += table.get_children()
-    tree = ast.parse(code)
-    own = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)} - {name.id for name in _outer_names(tree)}
-    return names - own  # Python 3.12 lists a comprehension's own names with those around it
+    return names
 
 
 def _used(body: list[ast.stmt]) -> Iterator[str]:
