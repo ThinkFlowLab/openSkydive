@@ -419,6 +419,7 @@ class _Turn:
     audio_s: float = 0.0  # audio heard on this machine so far: a short command is judged by it, not by the clock
     task_epoch: int = 0  # the task it was said in (``LiveVoice.forget``): its reply never acts on a later one
     asking: bool = False  # the model was asked to say an answer or a question back, in a reply of its own (``respond``)
+    unsaid: bool = False  # that reply is owed, and no sound of it has come
     asked: bool = False  # it was too vague (``needs_which``): a running task stays held
     early: bool = False  # its first words started the task: the rest of it belongs to that task
     handed: bool = False  # the whole sentence is on its way to the task it started, or arrived
@@ -1954,7 +1955,7 @@ class LiveVoice:
 
     async def _close(self) -> None:
         self._overlap.reset()
-        self._show_unsaid_question()
+        self._show_unsaid_question(True)
         backend, self._backend = self._backend, None
         if backend is not None:
             self._emit(Event("voice_cut"))
@@ -2058,6 +2059,7 @@ class LiveVoice:
                 turn = self._pending[0] if self._pending else None
                 if turn is not None:
                     turn.reply_bytes += len(event.data)
+                    turn.unsaid = False
                     turn.speaking = asyncio.get_running_loop().time()
                 if (self.on and turn is not None and turn.task_epoch == self._task_epoch
                         and (turn is self._turn or turn.n == self._overlap.reply)):
@@ -2123,12 +2125,13 @@ class LiveVoice:
                 answered = self._pending.popleft()
                 if answered is self._turn and answered.asking and getattr(source, "respond", None) is not None:
                     # The question is said in the next reply: the sentence is owed that one too, and waits for it.
-                    answered.asking, source.waits_for_more = False, True
+                    answered.asking, answered.unsaid, source.waits_for_more = False, True, True
                     self._pending.appendleft(answered)
                     if self._waiting is not None and self._waiting is not asyncio.current_task():
                         self._waiting.cancel()
                     self._waiting = asyncio.create_task(self._let_go_without_reply(answered))
                 elif answered is self._turn:
+                    self._show_unsaid_question(answered.unsaid)
                     await self._turn_done()
                 else:
                     self._mark("live_reply_spoken_over", turn=answered.n, **_lengths(answered))
@@ -2426,10 +2429,11 @@ class LiveVoice:
         tool result, and the user is not talking again."""
         return self.sound and getattr(self._backend, "respond", None) is not None and turn is self._turn
 
-    def _show_unsaid_question(self) -> None:
-        """The connection went before "which one?" was said to its end. It stays open, so the bar asks it."""
+    def _show_unsaid_question(self, unsaid: bool) -> None:
+        """The connection went before "which one?" was said to its end, or the reply that owed it ended without a sound.
+        The question stays open, so the bar asks it."""
         turn = self._turn
-        if self._vague is not None and turn is not None and turn.n == self._vague[0] and self._asks_aloud(turn):
+        if unsaid and self._vague is not None and turn is not None and turn.n == self._vague[0] and self._asks_aloud(turn):
             self._alert(which_one(self._vague[2]))
 
     def _drop_questions_before(self, turn: _Turn) -> None:
