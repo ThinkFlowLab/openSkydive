@@ -321,7 +321,8 @@ type AskAction =
   | { type: "ui/unseenYes" };
 
 export type UiAction =
-  | { type: "ui/open" }
+  /** `followUp`: a stopped task's turns stay, for the next request to go on from. */
+  | { type: "ui/open"; followUp?: true }
   | { type: "ui/close" }
   | { type: "ui/submit"; task: string; text: string; at: number; fromAgent?: boolean; agentsMode?: OverlayMode | undefined }
   /** The next request goes on after these turns: a follow-up is tried again. */
@@ -453,7 +454,7 @@ export const STOPPED_WITH_VOICE = "Stopped. Cloud voice is off";
 
 /**
  * A running task that was stopped says so; anything else just closes. The task itself is over, but the person's own can
- * be followed up as a new task while the notice shows (`open`). Another agent's keeps nothing, whoever stopped it.
+ * be followed up as a new task by the notice's Follow up (`open`). Another agent's keeps nothing, whoever stopped it.
  */
 const stopped = (state: OverlayState): OverlayState =>
   isRunning(state.phase)
@@ -526,8 +527,8 @@ function submit(state: OverlayState, action: Extract<UiAction, { type: "ui/submi
   const text = action.text.trim();
   if (!takesRequest(state.phase) || text === "") return state;
   const { sharing } = state;
-  // After a stop the task is gone but its turns are kept: the follow-up runs as a new task, so nothing the stopped one
-  // still says can reach it.
+  // After a stop the task is gone, and Follow up keeps its turns: the follow-up runs as a new task, so nothing the
+  // stopped one still says can reach it.
   const turns = state.task === null ? state.turns : [...state.turns, { request: adoptedRequest(state), summary: state.message }];
   const fromAgent = action.fromAgent === true || (state.fromAgent && turns.length > 0);
   if (sharing.kind === "unpicked") {
@@ -670,7 +671,7 @@ function reuse(state: OverlayState, text: string): OverlayState {
   return { ...toIdle(state), ...box, liveVoice: state.liveVoice, micOn: false, micTaken: false, phase: "prompt", view: "panel", focused: true };
 }
 
-function open(state: OverlayState): OverlayState {
+function open(state: OverlayState, followUp: boolean): OverlayState {
   // While the bar lets clicks through, nothing the person could not click may open over the area.
   if (state.hands !== null) return state;
   const opened = { view: "panel", focused: true, invited: true, midSentence: false } as const;
@@ -680,8 +681,8 @@ function open(state: OverlayState): OverlayState {
     const note = liveVoice.note === VOICE_NOT_CONNECTED ? "" : liveVoice.note;
     return { ...state, ...opened, ...mic, phase: "prompt", liveVoice: { ...liveVoice, note } };
   }
-  // A stopped task is over, but what the person said stays: the next request follows it up. Closing the prompt forgets it.
-  if (state.phase === "stopped") return { ...toIdle(state), ...opened, ...mic, phase: "prompt", turns: state.turns };
+  // A stopped task is over: only its Follow up keeps what the person said for the next request, until the prompt closes.
+  if (state.phase === "stopped") return { ...toIdle(state), ...opened, ...mic, phase: "prompt", turns: followUp ? state.turns : [] };
   // Opened while the task runs, it is to watch or steer: dictation waits for an opening after the end.
   return { ...state, ...opened, invited: takesRequest(state.phase) };
 }
@@ -778,7 +779,7 @@ const reduceAction = (state: OverlayState, action: UiAction): OverlayState =>
 function reduceUi(state: OverlayState, action: Exclude<UiAction, MicAction | GuideAction>): OverlayState {
   switch (action.type) {
     case "ui/open":
-      return open(state);
+      return open(state, action.followUp === true);
     case "ui/close":
       return close(state);
     case "ui/setPreferences":

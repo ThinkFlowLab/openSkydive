@@ -189,7 +189,7 @@ describe("Controller", () => {
       for (const intent of routeRemote({ type, text: "Export the ledger", mode: "act", request: "q1" }, remote.current, false)) remote.handle(intent);
       for (const intent of routeRemote({ type: "stop" }, remote.current, false)) remote.handle(intent);
       expect(last()).toMatchObject({ phase: "stopped", turns: [] });
-      remote.handle({ type: "open" });
+      remote.handle({ type: "open", followUp: true });
       remote.handle({ type: "submit", text: "Open my calendar" });
       expect(transport.sent.at(-1)).toMatchObject({ type: "start", text: "Open my calendar" });
       expect(JSON.stringify(transport.sent.at(-1))).not.toContain("ledger");
@@ -198,14 +198,14 @@ describe("Controller", () => {
     it("stays another agent's when the person retries it", () => {
       for (const intent of routeRemote({ type: "run_task", text: "Export the ledger", mode: "act", request: "q1" }, remote.current, false)) remote.handle(intent);
       transport.deliver({ type: "failed", task: last().task as string, reason: "No Export button", detail: "" });
-      for (const intent of [{ type: "retry" }, { type: "stop" }, { type: "open" }, { type: "submit", text: "Open my calendar" }] as Intent[]) remote.handle(intent);
+      for (const intent of [{ type: "retry" }, { type: "stop" }, { type: "open", followUp: true }, { type: "submit", text: "Open my calendar" }] as Intent[]) remote.handle(intent);
       expect(transport.sent.at(-1)).toMatchObject({ type: "start", text: "Open my calendar" });
     });
 
     it("stays out of the task after next too, once the person followed it up", () => {
       for (const intent of routeRemote({ type: "run_task", text: "Export the ledger", mode: "act", request: "q1" }, remote.current, false)) remote.handle(intent);
       transport.deliver({ type: "done", task: last().task as string, summary: "ok", steps: 1 });
-      for (const intent of [{ type: "open" }, { type: "submit", text: "Mail it" }, { type: "stop" }, { type: "open" }] as Intent[]) remote.handle(intent);
+      for (const intent of [{ type: "open" }, { type: "submit", text: "Mail it" }, { type: "stop" }, { type: "open", followUp: true }] as Intent[]) remote.handle(intent);
       expect(last()).toMatchObject({ phase: "prompt", turns: [] });
     });
 
@@ -487,21 +487,33 @@ describe("Controller", () => {
     controller.handle({ type: "setMode", mode: "dry" });
     start();
     controller.handle({ type: "stop" });
-    controller.handle({ type: "open" });
+    controller.handle({ type: "open", followUp: true });
     controller.handle({ type: "submit", text: "Try the File menu" });
     expect(transport.sent.slice(-2)).toMatchObject([{ type: "set_mode", mode: "dry" }, { type: "follow_up", task: "t2" }]);
+  });
+
+  it.each<[string, (bar: Controller) => void]>([
+    ["shortcut", (bar) => bar.toggle()],
+    ["open", (bar) => bar.handle({ type: "open" })],
+  ])("says nothing of a stopped task in a request made after opening the bar by %s", (_, openBar) => {
+    start();
+    controller.handle({ type: "stop" });
+    openBar(controller);
+    controller.handle({ type: "submit", text: "Open my calendar" });
+    expect(transport.sent.at(-1)).toMatchObject({ type: "start", task: "t2", text: "Open my calendar" });
+    expect(JSON.stringify(transport.sent.at(-1))).not.toContain("Export this report");
   });
 
   it("tells the agent what a stopped task was about when it is followed up", () => {
     start();
     controller.handle({ type: "stop" });
-    controller.handle({ type: "open" });
+    controller.handle({ type: "open", followUp: true });
     controller.handle({ type: "submit", text: "Try the File menu" });
     expect(transport.sent.at(-1)).toMatchObject({
       type: "follow_up", task: "t2", text: "Try the File menu", previous_request: "Export this report", previous_summary: "Stopped",
     });
     controller.handle({ type: "stop" });
-    controller.handle({ type: "open" });
+    controller.handle({ type: "open", followUp: true });
     controller.handle({ type: "submit", text: "Leave it open" });
     expect(transport.sent.at(-1)).toMatchObject({ type: "follow_up", task: "t3", previous_request: "Try the File menu" });
   });
@@ -881,7 +893,7 @@ describe("a request lost with a helper that restarted", () => {
     lost(sharing, ask);
     expect(last()).toMatchObject({ phase: "failed", task: "t2", message: reason });
     controller.handle({ type: "retry" });
-    expect(transport.sent.at(-1)).toMatchObject({ type: "follow_up", text: "Open my calendar", previous_request: "Export this report", retry_of: "t2" });
+    expect(transport.sent.at(-1)).toMatchObject({ type: "start", text: "Open my calendar", retry_of: "t2" });
   });
 });
 
@@ -1104,7 +1116,7 @@ describe("a task tried again", () => {
   it("follows up a stopped task again, with what that was asked", () => {
     start();
     controller.handle({ type: "stop" });
-    controller.handle({ type: "open" });
+    controller.handle({ type: "open", followUp: true });
     controller.handle({ type: "submit", text: "only page 2" });
     const { task } = last();
     if (task === null) throw new Error("no task");
@@ -1121,7 +1133,7 @@ describe("a task tried again", () => {
     controller.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "all" } } });
     controller.handle({ type: "submit", text: "Mine" });
     controller.handle({ type: "stop" });
-    controller.handle({ type: "open" });
+    controller.handle({ type: "open", followUp: true });
     controller.handle({ type: "submit", text: "only page 2" });
     expect(transport.sent.at(-1)).toMatchObject({ type: "follow_up", text: "only page 2", previous_request: "Mine" });
   });
