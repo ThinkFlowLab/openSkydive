@@ -355,3 +355,48 @@ describe("a bar whose page is loaded again while a task runs", () => {
     expect(dictation.starts).toBe(1);
   });
 });
+
+describe("the Settings switch for the microphone", () => {
+  const setting = (micOn: boolean): void => bar.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "all" }, micOn } });
+  const nothing = (): void => {
+    vi.advanceTimersByTime(QUIET_WAIT_MS * 2);
+    expect([switches().filter((what) => what === "on"), dictation.listening]).toEqual([[], false]);
+  };
+
+  it("turned off while Cloud voice waits for quiet, ends the wait and dictation", async () => {
+    bar.handle({ type: "open" });
+    await settle();
+    dictation.hears(false);
+    setting(false);
+    nothing();
+  });
+
+  it("off, lets no opening and no task begin to listen", async () => {
+    setting(false);
+    await opens();
+    nothing();
+    bar.handle({ type: "submit", text: "export the sheet" });
+    deliver({ type: "done", task: "t1", summary: "Exported", steps: 1 });
+    await opens();
+    nothing();
+  });
+
+  it("off, a click on the mic listens for that opening, and brings no Cloud voice", async () => {
+    setting(false);
+    await opens();
+    bar.handle({ type: "toggleMic" });
+    quiet();
+    expect([dictation.listening, switches()]).toEqual([true, []]);
+    dictation.says(WHOLE, true);
+    expect([ran(), switches()]).toEqual([[WHOLE], []]);
+  });
+
+  it("off, a voice that the person switched on and that ends gives dictation nothing", async () => {
+    setting(false);
+    await opens();
+    bar.handle({ type: "toggleLiveVoice", provider: "qwen" });
+    cloud(true, true);
+    cloud(false, false, "limit");
+    expect(dictation.starts).toBe(0);
+  });
+});
