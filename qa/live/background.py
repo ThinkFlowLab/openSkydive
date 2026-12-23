@@ -28,7 +28,7 @@ from background_rules import ACT_SHOWS, Evidence, Verdict, judge, scripted_code
 from bridge_task import ENDINGS, Bridge
 from form_page import DryPage
 from openskydive_bridge.confirmation import TAKE_OVER_ALLOW
-from openskydive_bridge.foreground import front_reader
+from openskydive_bridge.foreground import desktop_foreground, front_reader
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent / "demo"), str(HERE.parents[1] / "bridge")]
@@ -36,6 +36,7 @@ import demo_platform  # noqa: E402
 from tests.jiuwen_stand_ins import ScriptedModel, text_reply, tool_reply  # noqa: E402
 
 CASES = ("driver", "task", "typing", "covered", "act")
+SPOKEN = "voice"  # asked for by name: it needs GEMINI_API_KEY, the local speech models and macOS
 TITLE = "Planner test page"
 TASK = f'In the "{TITLE}" window, type the name Ada, pick Banana, light the star, then submit the form.'
 TARGET_AT = (80, 60, 700, 700)  # x, y, width, height
@@ -274,6 +275,14 @@ def through_bridge(place: Desk, case: str, brain: str, timeout: float, out: Path
                                                      encoding="utf-8")
 
 
+def spoken(place: Desk, args: argparse.Namespace, label: str) -> Outcome:
+    from background_voice import by_voice  # its parts exist on macOS only
+
+    # The front window's app is shared too: a spoken task looks at the app in front first, as it does for a person.
+    front_name = desktop_foreground().name(place.front.pid)
+    return Outcome(*by_voice((place.app, front_name), label, args.timeout, args.out))
+
+
 def run_case(case: str, args: argparse.Namespace, label: str) -> Evidence:
     front_app = front_reader()
     if front_app is None:
@@ -281,8 +290,13 @@ def run_case(case: str, args: argparse.Namespace, label: str) -> Evidence:
     with desk(case, args.browser, front_app) as place:
         watch = Watch(front_app, place.front.pid, case == "typing")
         with watch.running():
-            outcome = (by_driver(place) if case == "driver" else
-                       through_bridge(place, case, args.brain, args.timeout, args.out, label))
+            match case:
+                case "driver":
+                    outcome = by_driver(place)
+                case _ if case == SPOKEN:
+                    outcome = spoken(place, args, label)
+                case _:
+                    outcome = through_bridge(place, case, args.brain, args.timeout, args.out, label)
             time.sleep(0.5)  # an app that comes forward just after the last step counts
         return Evidence(case=case, system=sys.platform, front_pid=watch.front_pid, target_pid=place.target_pid,
                         ready=place.ready, form=dict(place.page.state), fronts=tuple(watch.fronts),
@@ -293,7 +307,7 @@ def run_case(case: str, args: argparse.Namespace, label: str) -> Evidence:
 def options() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--cases", nargs="+", choices=CASES, default=CASES)
+    parser.add_argument("--cases", nargs="+", choices=(*CASES, SPOKEN), default=CASES)
     parser.add_argument("--brain", choices=("scripted", "live"), default="scripted")
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--timeout", type=float, default=120)
@@ -309,7 +323,7 @@ def options() -> argparse.Namespace:
 
 
 def judged(case: str, args: argparse.Namespace, run: int) -> Verdict:
-    label = f"{case}-{args.brain}-{run}"
+    label = f"{case}-{'live' if case == SPOKEN else args.brain}-{run}"
     evidence = run_case(case, args, label)
     verdict, why = judge(evidence)
     with (args.out / "runs.jsonl").open("a", encoding="utf-8") as log:

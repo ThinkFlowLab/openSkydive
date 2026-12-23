@@ -145,6 +145,7 @@ counts every loss of focus and every pointer move, and the app in front is sampl
 
 ```sh
 bridge/.venv/bin/python qa/live/background_selftest.py                          # the verdict rules only: no window
+bridge/.venv/bin/python qa/live/background_run_selftest.py                      # the runner's own logic: no window
 bridge/.venv/bin/python qa/live/background.py --out DIR                         # scripted steps: no model, no key
 bridge/.venv/bin/python qa/live/background.py --out DIR --brain live --runs 3   # the real model: costs a little
 ```
@@ -160,6 +161,10 @@ Chrome is never the target. It sends real input: hands off the mouse and keyboar
 | `typing` | `task`, while the script types into the front window | as `task`, and the front window got exactly what was typed |
 | `covered` | `task`, with the target fully under the front window | as `task` |
 | `act` | the same steps in Act mode, the control | the target comes to the front (skipped on Linux, where Act brings nothing forward) |
+
+`--cases voice` is asked for by name, on macOS only. It says the sentence to cloud voice with **Streaming** on, where one
+Gemini Live session hears and acts. It needs `GEMINI_API_KEY`, the local speech models and the bridge's `gpt-live` or
+`local-words` extra. The agent may use the two test windows only ([`locked_bridge.py`](locked_bridge.py)).
 
 A takeover question is answered Skip, any other Allow. With `--brain live` the bridge runs in Private mode with the test
 browser only, and the page's text and pictures go to the model's provider. INVALID means that a precondition failed, for
