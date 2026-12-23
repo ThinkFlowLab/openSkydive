@@ -130,9 +130,9 @@ impl Printed {
     /// Whether `end` came, or nothing more can: every program that could write to the pipe has let go of it. Call once
     /// the program has ended: all it printed is in the pipe by then, unless a filter of the shell still has it.
     fn is_whole(&mut self, end: Option<&str>) -> bool {
-        let mut pipe = libc::pollfd { fd: self.pipe.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        let mut pipe = libc::pollfd { fd: self.pipe.as_raw_fd(), events: libc::POLLIN, revents: Default::default() };
         // SAFETY: one open descriptor, and no wait.
-        unsafe { libc::poll(&mut pipe, 1, 0) };
+        unsafe { libc::poll(&mut pipe, 1, Default::default()) };
         self.read_ready();
         let closed = pipe.revents & libc::POLLHUP != 0;
         closed || end.is_none_or(|end| self.bytes.windows(end.len()).any(|part| part == end.as_bytes()))
@@ -163,8 +163,9 @@ impl Printed {
 
     fn read_ready(&mut self) {}
 
-    fn is_whole(&mut self, _end: Option<&str>) -> bool {
-        true
+    /// Only a login shell is asked for an end.
+    fn is_whole(&mut self, end: Option<&str>) -> bool {
+        end.is_none()
     }
 
     fn text(self) -> Option<String> {
@@ -191,9 +192,9 @@ fn output_until(mut command: Command, timeout: Duration, end: Option<&str>) -> O
     let deadline = Instant::now() + timeout;
     loop {
         printed.read_ready();
-        match child.try_wait() {
-            Ok(Some(_)) if printed.is_whole(end) => return printed.text(),
-            Ok(_) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
+        match child.try_wait().map(|ended| ended.filter(|_| printed.is_whole(end))) {
+            Ok(Some(_)) => return printed.text(),
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
             _ => {
                 printed.let_go();
                 let _ = child.kill();
