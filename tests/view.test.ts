@@ -361,13 +361,13 @@ describe("your move", () => {
       state([...working, { type: "paused", task: "t1", reason: "Paused", resumable: true }]),
     );
     const names = [...root.querySelectorAll("[data-part=pill] button")].map((b) => b.getAttribute("aria-label") ?? b.firstChild?.textContent);
-    expect(names).toEqual(["Expand", "Resume", "Stop"]);
+    expect(names).toEqual(["Resume", "Expand", "Pause", "Stop"]);
     expect(root.querySelector("[aria-label=Expand] kbd")?.textContent).toBe(keys.toggle);
     button("Expand").click();
     expect(intents).toEqual([{ type: "open" }]);
   });
 
-  it("offers only Stop while the agent waits for you to let go of the mouse, since Resume could not end that wait", () => {
+  it("offers no Resume while the agent waits for you to let go of the mouse, since it could not end that wait", () => {
     const waiting: OverlayInput = { type: "paused", task: "t1", reason: "Waiting until you stop using the mouse and keyboard", resumable: false };
     show(state([...working, waiting]));
     expect(text("[data-part=title]")).toBe("Waiting until you stop using the mouse and keyboard");
@@ -2140,7 +2140,7 @@ describe("cloud voice picture switches", () => {
   it("offers GPT-Live as a full voice ear next to the GPT-Live-1.2 preview, and names OpenAI as the destination", () => {
     show(state([{ type: "ui/open" }]));
     expect([...root.querySelectorAll("[data-source]")].map((s) => s.textContent)).toEqual([
-      "Dictation", "Gemini", "GPT Realtime", "OpenRouterGPT Realtime", "QwenVoice only", "GPT-Live-1.2Preview",
+      "Dictation", "Gemini", "GPT Realtime", "OpenRouterGPT Realtime", "QwenVoice only", "GPT-Live-1.2Preview", "Local ASR + ChatNo replies",
     ]);
     expect(source("local").getAttribute("aria-pressed")).toBe("true");
     provider("openai");
@@ -2165,6 +2165,19 @@ describe("cloud voice picture switches", () => {
     const on = { type: "live_voice", voice_provider: "openrouter", on: true, connected: true, spent_usd: 0 } as const;
     show(state([{ type: "ui/open" }, { ...on, reason: "" }, { type: "voice_listening" }, { ...on, reason: "Slow network" }]));
     expect(root.querySelector("[data-part=cloud-note]")?.textContent).toContain("so far. Slow network");
+  });
+
+  it("says that only the text of the speech goes to the person's own chat server, and saves nothing for it", () => {
+    show(state([{ type: "ui/open" }]));
+    provider("asr-chat");
+    expect(panel().textContent).toContain("The text of your speech goes to your chat server");
+    expect(panel().textContent).toContain("one small picture of the task's window goes to your chat server");
+    box("cloud-screen-task").click();
+    expect(intents.filter(({ type }) => type === "keepPictures")).toEqual([]);
+    cloud().click();
+    expect(intents.at(-1)).toEqual({ type: "toggleLiveVoice", provider: "asr-chat", screen: true, screenIdle: false });
+    show(state([{ type: "ui/open" }, { type: "live_voice", voice_provider: "asr-chat", on: true, connected: true, spent_usd: 0, reason: "" }, { type: "voice_listening" }]));
+    expect(root.querySelector("[data-part=cloud-note]")?.textContent).toContain("The text of your speech goes to your chat server, $0.00 so far.");
   });
 
   it("keeps GPT-Live off without explicit consent and describes what OpenAI receives and bills", () => {
@@ -2494,11 +2507,43 @@ describe("what cloud voice does now", () => {
     }
   });
 
+  describe("wider than their room", () => {
+    const words = "no, use the second row of the table instead please";
+    const line = (): HTMLElement => root.querySelector("[data-part=pill] [data-part=title]") as HTMLElement;
+    /** The text is this wide in a line 200 px wide. */
+    const wide = (px: number): void => {
+      Object.defineProperty(line(), "clientWidth", { value: 200, configurable: true });
+      Object.defineProperty(line(), "scrollWidth", { value: px, configurable: true });
+    };
+    const saying = (text: string): OverlayState => state([...working, paused("Holding…"), activity("hearing", text)]);
+
+    it("lose their start and keep the newest, with the whole sentence on hover and to a screen reader", () => {
+      show(state(working));
+      wide(201);
+      show(saying(words));
+      expect(line().hasAttribute("data-newest")).toBe(true);
+      expect([line().textContent, line().title]).toEqual([`“${words}”`, `“${words}”`]);
+      wide(200);
+      show(saying(words));
+      expect(line().hasAttribute("data-newest")).toBe(false);
+    });
+
+    it("are the only ones that do: a step or a reason keeps its start", () => {
+      show(state(working));
+      wide(400);
+      show(state([...working, paused("Holding…")]));
+      expect(line().hasAttribute("data-newest")).toBe(false);
+      show(saying(words));
+      show(state(working));
+      expect(line().hasAttribute("data-newest")).toBe(false);
+    });
+  });
+
   it("shows the words over a held task, and keeps Resume and Stop", () => {
     show(state([...working, paused("Holding…"), activity("hearing", "no, the other one")]));
     expect(title()).toBe("“no, the other one”");
     show(state([...working, paused("Holding…"), activity("hearing", "no, use the second row of the table instead please")]));
-    expect(title()).toBe("“…row of the table instead please”");
+    expect(title()).toBe("“no, use the second row of the table instead please”");
     expect(button("Resume")).toBeDefined();
     expect(button("Stop")).toBeDefined();
   });

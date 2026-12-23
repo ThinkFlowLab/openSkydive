@@ -1,3 +1,4 @@
+import { Aim } from "./aim";
 import { el, setAttr, setShown, setText } from "./dom";
 import { HistoryDrawer, type ReadHistory } from "./historyDrawer";
 import { icon, type IconName } from "./icons";
@@ -26,7 +27,7 @@ import { isPreviewDataUrl, type OverlayMode, type VoiceState } from "../core/pro
 import { micIntent } from "../core/shortcutRouter";
 import { NO_KEY_LABELS, type KeyLabels } from "../core/shortcuts";
 import { MODES, modeInfo } from "./modes";
-import { CLOUD_SOURCES } from "./voiceChecklist";
+import { billedTo, CLOUD_SOURCES, speechGoes } from "./voiceChecklist";
 import { makerOf, VoiceDrawer, voiceActive } from "./voiceDrawer";
 import { VOICE_UNAVAILABLE, type VoiceInfo } from "./voice";
 
@@ -124,11 +125,19 @@ interface ButtonSpec {
   icon?: IconName;
   /** The shortcut drawn on the button as a key cap. */
   key?: keyof KeyLabels;
+  /** The question it answers: the same words under another question are another button. */
+  answers?: string;
+  /** Greyed out: it keeps its place and does nothing. */
+  off?: boolean;
+  /** It takes a pointer's click however short it has been there (`Aim`). */
+  atOnce?: true;
 }
 
 const EXPAND: ButtonSpec = { label: "Expand", intent: { type: "open" }, icon: "expand", key: "toggle" };
 const PAUSE: ButtonSpec = { label: "Pause", intent: { type: "pause" }, key: "pause" };
-const STOP: ButtonSpec = { label: "Stop", intent: { type: "stop" }, key: "stop" };
+/** Pause while the task is paused already, often by the hand on its way to press it: Resume never takes its place. */
+const PAUSED: ButtonSpec = { ...PAUSE, off: true };
+const STOP: ButtonSpec = { label: "Stop", intent: { type: "stop" }, key: "stop", atOnce: true };
 const RESUME: ButtonSpec = { label: "Resume", intent: { type: "resume" }, primary: true, key: "pause" };
 const DISMISS: ButtonSpec = { label: "Dismiss", intent: { type: "dismiss" }, icon: "dismiss" };
 const RETRY: ButtonSpec = { label: "Retry", intent: { type: "retry" }, key: "rerun" };
@@ -182,27 +191,84 @@ function buttonFor(spec: ButtonSpec, emit: Emit, hint: string): HTMLButtonElemen
   const button = el("button", attrs, [spec.icon === undefined ? spec.label : icon(spec.icon)]);
   if (spec.icon !== undefined) button.classList.add("icon");
   setHint(button, hint);
+  button.disabled = spec.off === true;
+  setAttr(button, "data-at-once", spec.atOnce === true ? "true" : null);
   button.addEventListener("click", () => emit(spec.intent));
   return button;
 }
 
-/** A row of buttons that is redrawn only when the buttons or their keys change, never on a tick. */
-class ButtonRow {
-  readonly node: HTMLElement;
-  private shown = "";
+/** A button in the page: `spot` is what decides where in its row it is, and `since` when it came there. */
+interface PlacedButton {
+  key: string;
+  node: HTMLButtonElement;
+  spot: string;
+  since: number;
+}
 
+/**
+ * A row of buttons. A button that stays keeps its element, so a press on it is not lost when others come or go, and
+ * one that comes or moves takes no pointer's click until it could have been aimed at (`Aim`).
+ */
+class ButtonRow {
+  readonly node = el("span", { class: "actions" });
+  private placed: PlacedButton[] = [];
+  /** Where the row's fixed end was last seen, from the corner of the pill or panel. */
+  private at = { x: 0, y: 0 };
+
+  /** `fixed`: the end of the row that stays where it is as buttons come and go. */
   constructor(
     private readonly emit: Emit,
-    className: string,
-  ) {
-    this.node = el("span", { class: className });
-  }
+    private readonly aim: Aim,
+    private readonly fixed: "left" | "right",
+  ) {}
 
   update(specs: ButtonSpec[], labels: KeyLabels): void {
-    const key = JSON.stringify(specs.map((spec) => [spec, hintOf(spec, labels)]));
-    if (key === this.shown) return;
-    this.shown = key;
-    this.node.replaceChildren(...specs.map((spec) => buttonFor(spec, this.emit, hintOf(spec, labels))));
+    const before = this.placed;
+    const keys = specs.map((spec) => JSON.stringify([spec, hintOf(spec, labels)]));
+    if (keys.join() === before.map(({ key }) => key).join()) return;
+    const spots = this.spots(specs, labels);
+    const since = spots.map((spot) => before.find((button) => button.spot === spot)?.since ?? this.aim.now());
+    this.placed = specs.map((spec, i) => {
+      const key = keys[i] as string;
+      const now = { spot: spots[i] as string, since: since[i] as number };
+      const kept = before.find((button) => button.key === key);
+      return kept === undefined ? this.draw(spec, key, hintOf(spec, labels), now) : Object.assign(kept, now);
+    });
+    this.place(before);
+  }
+
+  /** Looks where the row is now, once the page around it is drawn: if it moved, its buttons came there just now. */
+  look(): void {
+    const from = (this.node.closest(".glass") as HTMLElement).getBoundingClientRect();
+    const { left, right, top } = this.node.getBoundingClientRect();
+    const at = { x: (this.fixed === "right" ? right : left) - from.left, y: top - from.top };
+    // Less than two pixels is rounding, as while the bar's opening animation runs.
+    if (Math.hypot(at.x - this.at.x, at.y - this.at.y) < 2) return;
+    this.at = at;
+    for (const button of this.placed) button.since = this.aim.now();
+  }
+
+  /** Where each button is: it stays there while it and all between it and the fixed end stay the same. */
+  private spots(specs: ButtonSpec[], labels: KeyLabels): string[] {
+    const shown = specs.map((spec) => [spec.label, hintOf(spec, labels), spec.answers]);
+    return shown.map((_, i) => JSON.stringify(this.fixed === "right" ? shown.slice(i) : shown.slice(0, i + 1)));
+  }
+
+  private draw(spec: ButtonSpec, key: string, hint: string, now: Pick<PlacedButton, "spot" | "since">): PlacedButton {
+    const send: Emit = (intent) => {
+      if (this.aim.meantFor(button.since)) this.emit(intent);
+    };
+    const button: PlacedButton = { key, node: buttonFor(spec, send, hint), ...now };
+    return button;
+  }
+
+  /** Puts new buttons around those that stay, which never leave the page: a browser drops the press on one that does. */
+  private place(before: PlacedButton[]): void {
+    for (const button of before) if (!this.placed.includes(button)) button.node.remove();
+    this.placed.forEach(({ node }, i) => {
+      const at = this.node.children.item(i);
+      if (at !== node) this.node.insertBefore(node, at);
+    });
   }
 }
 
@@ -320,6 +386,8 @@ class SeenParts {
     private readonly seeing: Seeing,
     private readonly report: (id: string, part: AskPart) => void,
     private readonly checked: () => void,
+    /** Content may have moved, whether or not a part is watched. */
+    private readonly moved: () => void,
   ) {
     scroller.addEventListener("scroll", () => this.check(), { passive: true });
     if (typeof ResizeObserver === "function") {
@@ -428,6 +496,7 @@ class SeenParts {
   }
 
   private check(): void {
+    this.moved();
     if (this.id === "" || this.wanted.length === 0) return;
     // Nothing on a page that cannot be seen has been looked at, however it is laid out, and no wait goes on.
     if (this.seeing.hidden?.() === true) {
@@ -524,13 +593,14 @@ const guideButton = (state: OverlayState): ButtonSpec => ({
   primary: true,
 });
 
-const SKIP: ButtonSpec = { label: "Skip", intent: { type: "answer", allow: false }, key: "skip" };
-
 /** Allow is offered only when the question may be allowed now: a picture question waits for its picture. */
-const answerButtons = (state: OverlayState): ButtonSpec[] =>
-  canAllow(state)
-    ? [{ label: state.confirm?.allow ?? "Allow", intent: { type: "answer", allow: true }, primary: true, key: "allow" }, SKIP]
-    : [SKIP];
+function answerButtons(state: OverlayState): ButtonSpec[] {
+  const { confirm } = state;
+  if (confirm === null) return [];
+  const skip: ButtonSpec = { label: "Skip", intent: { type: "answer", allow: false }, key: "skip", answers: confirm.id };
+  if (!canAllow(state)) return [skip];
+  return [{ label: confirm.allow, intent: { type: "answer", allow: true }, primary: true, key: "allow", answers: confirm.id }, skip];
+}
 
 // ---- task model ----------------------------------------------------------------------------------
 
@@ -578,8 +648,8 @@ export function cloudLine(state: OverlayState): string {
   if (!liveVoice.listening) return liveVoice.note || "Please wait for microphone access. Allow it in System Settings if prompted.";
   const spent = `$${liveVoice.spentUsd.toFixed(2)} so far`;
   const { provider = "gemini", note } = liveVoice;
-  const { maker, keyName } = CLOUD_SOURCES[provider];
-  return `${lostWords(state)}${CLOUD_ON}: your microphone is on. Speech goes to ${maker}, billed to your ${keyName} key, ${spent}.${note && ` ${note}`}`;
+  const source = CLOUD_SOURCES[provider];
+  return `${lostWords(state)}${CLOUD_ON}: your microphone is on. ${speechGoes(source)}${billedTo(source)}, ${spent}.${note && ` ${note}`}`;
 }
 
 const cloudBadge = (): HTMLElement => el("span", { class: "cloud-badge", "data-part": "cloud-badge" }, [CLOUD_ON]);
@@ -624,16 +694,13 @@ function updatePillBadge(badge: HTMLElement, state: OverlayState): void {
 export const SPEAKING_HOLD = "Holding…";
 export const VOICE_PAUSE = "Paused by voice";
 
-const WORDS_SHOWN = 32; // the newest characters of a sentence being said: what fits beside the buttons
-
-const newestWords = (text: string): string => (text.length > WORDS_SHOWN ? `…${text.slice(-WORDS_SHOWN).trimStart()}` : text);
-
 /** The sentence being said so far; "" when none is, or no word was heard yet. */
 const wordsSaid = ({ liveVoice: { activity } }: OverlayState): string => (activity?.state === "hearing" ? heardWords(activity.text) : "");
 
 /** A line about the work gives way to the words being said: a task may start on a sentence's first words. */
-const orWordsSaid = (state: OverlayState, title: string): string =>
-  wordsSaid(state) === "" ? title : `“${newestWords(wordsSaid(state))}”`;
+const orWordsSaid = (state: OverlayState, title: string): string => (wordsSaid(state) === "" ? title : quoted(wordsSaid(state)));
+
+const quoted = (words: string): string => `“${words}”`;
 
 /** What the agent was last asked, on one line: the newest change, unless it was given back, else the request. */
 function lastAsked({ request, steering, instructions }: OverlayState): string {
@@ -691,7 +758,7 @@ function phaseLine(state: OverlayState): PillLine {
     case "idle":
     case "prompt":
     case "thinking":
-      return { title: orWordsSaid(state, thinkingLine(state)), meta: "", tag: "", buttons: [EXPAND, STOP] };
+      return { title: orWordsSaid(state, thinkingLine(state)), meta: "", tag: "", buttons: [EXPAND, PAUSE, STOP] };
     case "working":
       return {
         title: orWordsSaid(state, state.step?.title ?? "Working"),
@@ -702,10 +769,10 @@ function phaseLine(state: OverlayState): PillLine {
     case "guiding":
       return { title: state.guide?.title ?? "", meta: guideMeta(state), tag: "", buttons: [guideButton(state), STOP] };
     case "paused":
-      return { title: pausedLine(state), meta: "", tag: "", buttons: state.resumable ? [EXPAND, RESUME, STOP] : [EXPAND, STOP] };
+      return { title: pausedLine(state), meta: "", tag: "", buttons: [...(state.resumable ? [RESUME] : []), EXPAND, PAUSED, STOP] };
     case "confirm":
       // A question with a picture is answered in the panel only: the pill can show neither it nor its allow.
-      if (asksWithPicture(state)) return { title: OPEN_TO_REVIEW, meta: "", tag: "", buttons: [EXPAND, SKIP] };
+      if (asksWithPicture(state)) return { title: OPEN_TO_REVIEW, meta: "", tag: "", buttons: [EXPAND, ...answerButtons(state)] };
       return { title: state.confirm?.question ?? "", meta: "", tag: "", buttons: answerButtons(state) };
     case "undone":
       return { title: state.message, meta: "Undone", tag: "", buttons: [EXPAND, STOP] };
@@ -750,12 +817,12 @@ class Pill {
   private readonly buttons: ButtonRow;
   private readonly cloud: HTMLElement;
 
-  constructor(emit: Emit) {
+  constructor(emit: Emit, aim: Aim) {
     this.cloud = cloudBadge();
     this.cloud.setAttribute("role", "status");
     this.dot = el("span", { class: "dot" });
     this.title = el("span", { class: "title", "data-part": "title" });
-    this.buttons = new ButtonRow(emit, "actions");
+    this.buttons = new ButtonRow(emit, aim, "right");
     const grip = el("span", { class: "grip", "aria-hidden": "true" });
     this.row = el("div", { class: "pill-row" }, [grip, this.cloud, this.dot, this.title, this.buttons.node]);
     this.tag = new Optional(this.row, el("span", { class: "tag", "data-part": "tag" }), () => this.title);
@@ -776,6 +843,14 @@ class Pill {
     this.tag.update(line.tag);
     this.meta.update(line.meta);
     this.buttons.update(line.buttons, { ...NO_KEY_LABELS, toggle: labels.toggle, stop: labels.stop });
+    this.buttons.look();
+    this.showNewest(line.title === quoted(wordsSaid(state)));
+  }
+
+  /** Words being said that are wider than their room lose their start, not their newest. Measured once all else is drawn. */
+  private showNewest(saying: boolean): void {
+    setAttr(this.title, "data-newest", null);
+    if (saying && this.title.scrollWidth > this.title.clientWidth) setAttr(this.title, "data-newest", "true");
   }
 }
 
@@ -947,6 +1022,7 @@ class Panel {
     private readonly voice: VoiceInfo,
     readHistory: ReadHistory,
     private readonly seeing: Seeing,
+    aim: Aim,
   ) {
     this.dot = el("span", { class: "dot" });
     this.status = el("span", { class: "status", "data-part": "status" });
@@ -1019,7 +1095,7 @@ class Panel {
     this.elapsed = el("span", { class: "elapsed", "data-part": "elapsed" });
     this.sharing = el("span", { class: "tag", "data-part": "sharing" });
     this.model = el("span", { class: "tag model-tag", "data-part": "task-model" });
-    this.nowButtons = new ButtonRow(emit, "actions");
+    this.nowButtons = new ButtonRow(emit, aim, "right");
     this.steps = el("ol", { class: "steps", "data-part": "steps" });
     this.stepsMore = el("button", { type: "button", class: "turn-more steps-more", "data-part": "steps-more", "aria-expanded": "false" });
     this.stepsMore.addEventListener("click", () => {
@@ -1034,7 +1110,7 @@ class Panel {
     this.pictureMissing = el("p", { class: "picture-missing", "data-part": "picture-missing", role: "alert" }, [PICTURE_MISSING]);
     this.screenText = new AskBlock("screen-text", SCREEN_TEXT_LABEL, el("ul", { class: "screen-lines" }));
     this.target = new AskBlock("target", TARGET_LABEL, el("p", { class: "target-text" }));
-    this.askButtons = new ButtonRow(emit, "actions");
+    this.askButtons = new ButtonRow(emit, aim, "left");
     // "Show the rest" only scrolls: it sits in the hint's own line, above the answer buttons and at the opposite
     // end from where Allow appears, and the line goes when Allow comes, so pressing it again never lands on Allow.
     this.showRest = el("button", { type: "button", class: "btn show-rest", "data-part": "show-rest" }, [SHOW_REST]);
@@ -1054,7 +1130,7 @@ class Panel {
     this.askPreview = new Preview(this.ask, () => this.pictureMissing, (id, shown) => emit({ type: "picture", id, shown }));
     this.answer = el("p", { class: "answer", "data-part": "answer" });
     this.detail = el("p", { class: "detail", "data-part": "detail" });
-    this.resultButtons = new ButtonRow(emit, "actions");
+    this.resultButtons = new ButtonRow(emit, aim, "left");
     this.result = el("div", { class: "result" }, [this.answer, this.detail, this.resultButtons.node]);
     this.now = el("section", { class: "now", "data-part": "now" }, [
       el("div", { class: "now-head" }, [this.request, this.sharing, this.model, this.elapsed, this.nowButtons.node]),
@@ -1071,6 +1147,7 @@ class Panel {
       seeing,
       (id, part) => emit({ type: "seen", id, part }),
       () => this.updateScrollHint(),
+      () => this.askButtons.look(),
     );
     body.addEventListener("scroll", () => this.updateScrollHint(), { passive: true });
 
@@ -1103,6 +1180,7 @@ class Panel {
     this.updateDrawers(state);
     this.updateTurns(state);
     this.updateNow(state, labels);
+    this.askButtons.look();
   }
 
   focus(): void {
@@ -1118,6 +1196,7 @@ class Panel {
   private fitInput(): void {
     this.input.style.height = "auto";
     this.input.style.height = `${this.input.scrollHeight}px`;
+    this.askButtons.look();
   }
 
   /** Lets go of a question's picture while the panel is not on screen. */
@@ -1279,6 +1358,7 @@ class Panel {
       setAttr(request, "data-overflows", request.scrollHeight > request.clientHeight + 1 ? "true" : null);
     }
     if (this.last !== null) this.foldTurns(this.last);
+    this.askButtons.look();
   }
 
   private updateNow(state: OverlayState, labels: KeyLabels): void {
@@ -1472,6 +1552,12 @@ class Panel {
   }
 }
 
+/** A press on Stop whose button this draw took away stops the task: the browser drops the rest of that press. */
+function finishStop(aim: Aim, state: OverlayState, emit: Emit): void {
+  // After this draw, so the state it changes is not drawn over by this one.
+  if (aim.lostStop() && isRunning(state.phase)) queueMicrotask(() => emit({ type: "stop" }));
+}
+
 /**
  * Draws the overlay for a state. All behaviour lives in the reducer; this only shows it. `keys` is read on every draw;
  * `voice` says whether speech recognition works here, read on every draw: without it the mic is greyed out, its
@@ -1489,6 +1575,12 @@ export function createView(
   let pill: Pill | null = null;
   let panel: Panel | null = null;
   let focused = false;
+  const aim = new Aim(root, () => seeing.now());
+  const put = (node: HTMLElement): void => {
+    if (root.firstChild === node) return;
+    if (root.firstChild !== null) aim.swapped();
+    root.replaceChildren(node);
+  };
 
   return (state) => {
     if (root.dataset["phase"] !== state.phase) root.dataset["phase"] = state.phase;
@@ -1500,17 +1592,18 @@ export function createView(
       return;
     }
     if (state.phase === "prompt" || state.view === "panel") {
-      panel ??= new Panel(emit, info, readHistory, seeing);
-      if (root.firstChild !== panel.node) root.replaceChildren(panel.node);
+      panel ??= new Panel(emit, info, readHistory, seeing, aim);
+      put(panel.node);
       panel.update(state, keys());
       if (state.focused && !focused) panel.focus();
     } else {
-      pill ??= new Pill(emit);
-      if (root.firstChild !== pill.node) root.replaceChildren(pill.node);
+      pill ??= new Pill(emit, aim);
+      put(pill.node);
       pill.update(state, keys());
       panel?.dropPreview();
       if (state.sharing.kind !== "all") panel?.resetCloudPermissions();
     }
     focused = state.focused;
+    finishStop(aim, state, emit);
   };
 }

@@ -486,7 +486,8 @@ fully on the Mac.
   to Microsoft.
 - **Cloud voice** with Gemini starts when you open the bar, once you have given the app a Gemini key and downloaded the speech
   models, unless **Dictation** is picked under **Voice** (settings saved by an earlier version may have it picked). Without them, and with the other providers, it is off until you turn it on. A voice you left on starts again with the bar. It sends your speech to the provider you choose: Google, OpenAI,
-  OpenRouter (which passes it on to OpenAI) or Alibaba Cloud. Google also gets a task's result and its approval questions, to read them aloud, unless you mute it.
+  OpenRouter (which passes it on to OpenAI) or Alibaba Cloud. With **Local ASR + Chat**, which you set up yourself, your speech
+  becomes text on your computer and the text goes to the chat server you chose, not the sound. Google also gets a task's result and its approval questions, to read them aloud, unless you mute it.
   If you turn on **Start while I am still speaking** (off by default), your model provider also gets your words while you
   speak and no task runs, also words meant for somebody else.
   Pictures of your screen go with it only if you turn that on. The GPT-Live preview, which you start from a
@@ -527,8 +528,8 @@ your own computer with no key. See [Models](docs/models.md).
 Yes. Pick Ollama or LM Studio in Settings → Models, and model calls stay on your computer. See
 [what we tested and the limits](docs/models.md#run-the-agent-on-a-local-model). The model setting
 does not cover your voice. With **Dictation** it stays on your Mac on macOS, and on Windows the speech recognition may
-send it to Microsoft. Cloud voice sends it to the voice provider, even with a local model. Type the task to keep it
-local. See [What leaves your computer](#what-leaves-your-computer).
+send it to Microsoft. Cloud voice sends it to the voice provider, even with a local model; **Local ASR + Chat** sends only
+its text, to the chat server you set up. Type the task to keep it local. See [What leaves your computer](#what-leaves-your-computer).
 
 ### Can I try it without a key?
 

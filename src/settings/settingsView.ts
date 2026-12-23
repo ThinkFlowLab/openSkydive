@@ -7,7 +7,8 @@ import type { View } from "../core/overlayState";
 import type { Appearance, HistoryItem, Language, Settings, SettingsApi, UpdateStatus } from "./api";
 import { createModelPicker, whileLocked } from "./modelPicker";
 import { notesPane } from "./notesPane";
-import { configuredName, createTaskModes } from "./taskModes";
+import { StoredSettings, type Change, type Draw } from "./storedSettings";
+import { configuredName, createTaskModes, type TaskModes } from "./taskModes";
 
 export interface SettingsView {
   /** Settings another window saved: later changes here are made on top of them. */
@@ -74,12 +75,71 @@ function field(label: string, control: HTMLElement, hint = ""): HTMLElement {
   return el("label", { class: "field-row" }, parts);
 }
 
+interface Saving {
+  follow: (draw: Draw) => void;
+  /** Saves one change; when it is refused, the reason shows under the control's row and the answer is false. */
+  save: (change: Change, control: HTMLElement) => Promise<boolean>;
+}
+
+/** Says in view why a change was refused: under the control's row, or on top of the page now open when that row is gone. */
+function explain(reason: string, control: HTMLElement, page: HTMLElement): HTMLElement {
+  const around = control.closest(".field-row");
+  const row = around === null ? control : around;
+  const said = alert(row.isConnected ? reason : `Your last change was not saved: ${reason}`);
+  if (row.isConnected) row.after(said);
+  else page.prepend(said);
+  said.scrollIntoView({ block: "nearest" });
+  return said;
+}
+
+/** Why changes were refused, said where the person looks. */
+class Refusals {
+  private said: HTMLElement[] = [];
+  /** Those said on a page that another one is about to replace. */
+  private late: [string, HTMLElement][] = [];
+  private loading = 0;
+
+  constructor(private readonly page: HTMLElement) {}
+
+  clear(): void {
+    for (const said of this.said) said.remove();
+    this.said = [];
+    this.late = [];
+  }
+
+  say(reason: string, control: HTMLElement): void {
+    this.sayAgainIfReplaced(reason, control);
+    this.said.push(explain(reason, control, this.page));
+  }
+
+  /** The model form says its own reasons, which are lost with its page. */
+  sayForForm(reason: string, form: HTMLElement): void {
+    if (form.isConnected) this.sayAgainIfReplaced(reason, form);
+    else this.say(reason, form);
+  }
+
+  /** Replaces the page once `load` is done, and says again there what was refused meanwhile. */
+  async whileLoading(load: () => Promise<void>): Promise<void> {
+    this.loading += 1;
+    try {
+      await load();
+    } finally {
+      this.loading -= 1;
+    }
+    for (const [reason, control] of this.late.splice(0)) this.say(reason, control);
+  }
+
+  private sayAgainIfReplaced(reason: string, control: HTMLElement): void {
+    if (this.loading > 0) this.late.push([reason, control]);
+  }
+}
+
 /** One choice out of a few, side by side in one row. */
-function segments<T extends string>(name: string, label: string, options: [T, string][], chosen: T, pick: (value: T) => void, hint: string): HTMLElement {
+function segments<K extends "appearance" | "defaultView">(name: K, label: string, options: [Settings[K], string][], { follow, save }: Saving, hint: string): HTMLElement {
   const buttons = options.map(([value, text]) => {
     const input = el("input", { type: "radio", name, value });
-    input.checked = value === chosen;
-    input.addEventListener("change", () => input.checked && pick(value));
+    follow((stored) => (input.checked = value === stored[name]));
+    input.addEventListener("change", () => input.checked && void save(() => ({ [name]: value }), input));
     return el("label", {}, [input, el("span", {}, [text])]);
   });
   return el("div", { class: "field-row" }, [
@@ -153,45 +213,55 @@ function shortcutRow(
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-interface PrivateModeDeps {
-  settings: Settings;
+interface PrivateModeDeps extends Saving {
   running: () => Promise<string[]>;
-  /** Saves these settings on top of the current ones; false when the save failed. */
-  change: (patch: Partial<Settings>) => Promise<boolean>;
-  reshow: () => void;
-  failed: (message: string) => void;
 }
 
 /** The Private mode switch and, while it is on, the app it shares. */
-function privateModeRows(deps: PrivateModeDeps): HTMLElement[] {
+function privateModeRows({ follow, save, running }: PrivateModeDeps): HTMLElement[] {
   const input = el("input", { type: "checkbox" });
-  input.checked = deps.settings.privateMode;
-  input.addEventListener("change", async () => {
-    if (await deps.change({ privateMode: input.checked })) deps.reshow();
-  });
   const row = field("Private mode", input, "The agent sees and acts in only the app you pick. Nothing is written to History.");
-  if (!deps.settings.privateMode) return [row];
-  const choose = (app: string | null): void => void deps.change({ privateApp: app });
-  return [row, sharedAppField(deps.settings.privateApp, deps.running(), choose, deps.failed)];
+  const shared = el("div", { "data-part": "shared-app" });
+  let drawShared: Draw = () => {};
+  input.addEventListener("change", () => {
+    const privateMode = input.checked;
+    void save(() => ({ privateMode }), input);
+  });
+  follow((stored) => {
+    input.checked = stored.privateMode;
+    if (!stored.privateMode) shared.replaceChildren();
+    else if (!shared.hasChildNodes()) drawShared = addSharedApp(shared, stored, running(), save);
+    drawShared(stored);
+  });
+  return [row, shared];
 }
 
-/** The running apps to share, with the app picked earlier on top when it is not running now. */
-function sharedAppField(
-  picked: string | null,
-  running: Promise<string[]>,
-  choose: (app: string | null) => void,
-  failed: (message: string) => void,
-): HTMLElement {
+/** Adds the choice of the running app to share, with the app picked earlier on top when it is not running now. */
+function addSharedApp(into: HTMLElement, initial: Settings, running: Promise<string[]>, save: Saving["save"]): Draw {
   const select = el("select");
-  const fill = (apps: string[]): void => {
+  const row = field("Shared app", select, "Running apps are listed. Steps that reach another app or the whole screen are refused.");
+  let stored = initial;
+  let apps: string[] = [];
+  const draw: Draw = (next) => {
+    stored = next;
+    const picked = stored.privateApp;
     const names = picked === null || apps.includes(picked) ? apps : [picked, ...apps];
     select.replaceChildren(el("option", { value: "" }, ["Pick an app…"]), ...names.map((name) => el("option", { value: name }, [name])));
     select.value = picked === null ? "" : picked;
   };
-  fill([]);
-  running.then(fill, (error: unknown) => failed(messageOf(error)));
-  select.addEventListener("change", () => choose(select.value === "" ? null : select.value));
-  return field("Shared app", select, "Running apps are listed. Steps that reach another app or the whole screen are refused.");
+  running.then(
+    (found) => {
+      apps = found;
+      draw(stored);
+    },
+    (error: unknown) => row.after(alert(messageOf(error))),
+  );
+  select.addEventListener("change", () => {
+    const privateApp = select.value === "" ? null : select.value;
+    void save(() => ({ privateApp }), select);
+  });
+  into.append(row);
+  return draw;
 }
 
 /**
@@ -200,37 +270,36 @@ function sharedAppField(
  * (`voiceWhy`, when known).
  */
 export async function createSettingsView(root: HTMLElement, api: SettingsApi, initial: string, voice: boolean, voiceWhy?: string): Promise<SettingsView> {
-  let settings = await api.load();
+  const stored = new StoredSettings(await api.load(), (next) => api.save(next));
+  const follow = (draw: Draw): void => stored.follow(draw);
   let pane: Pane = isPane(initial) ? initial : "models";
   const body = el("section", { class: "pane" });
   const nav = el("nav", { "aria-label": "Settings" });
   root.replaceChildren(el("div", { class: "settings" }, [nav, body]));
 
-  /** Removes the page's own message: the model form keeps its own. */
-  const clearAlert = (page: HTMLElement): void => page.querySelector(":scope > [role=alert]")?.remove();
-
-  /** Shows on the open Models page the mode and model in use, and whether Demo is on. */
-  let syncModels = (): void => {};
   /** Looks again, on the open Models page, which modes can be picked: a key may have been saved elsewhere. */
   let refreshModes = async (): Promise<void> => {};
 
-  const save = async (next: Settings, where: HTMLElement): Promise<boolean> => {
-    clearAlert(where);
+  const refusals = new Refusals(body);
+  const save = async (change: Change, control: HTMLElement): Promise<boolean> => {
+    refusals.clear();
     try {
-      await api.save(next);
-      settings = next;
+      await stored.change(change);
       return true;
     } catch (error) {
-      where.append(alert(messageOf(error)));
+      refusals.say(messageOf(error), control);
       return false;
     }
   };
 
   type Switch = "showMascot" | "confirmRisky" | "confirmAll" | "pauseOnInput" | "backgroundInput" | "voiceApprovals" | "earlyStart" | "keepHistory" | "mcpEnabled" | "micOn" | "showShortcutHints" | "checkUpdates";
-  const toggle = (label: string, key: Switch, hint: string, where: HTMLElement) => {
+  const toggle = (label: string, key: Switch, hint: string) => {
     const input = el("input", { type: "checkbox" });
-    input.checked = settings[key];
-    input.addEventListener("change", () => void save({ ...settings, [key]: input.checked }, where));
+    follow((now) => (input.checked = now[key]));
+    input.addEventListener("change", () => {
+      const on = input.checked;
+      void save(() => ({ [key]: on }), input);
+    });
     return field(label, input, hint);
   };
 
@@ -257,7 +326,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
   };
 
   /** The Start at login switch. The system's login item is its only state, so it asks the system each time it is drawn. */
-  const startAtLoginRow = async (where: HTMLElement): Promise<HTMLElement> => {
+  const startAtLoginRow = async (): Promise<HTMLElement> => {
     const label = "Start at login";
     const row = el("div", { "data-part": "start-at-login" });
     /** Draws what the system says and returns it, or null when the system cannot be read. */
@@ -272,21 +341,21 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       const input = el("input", { type: "checkbox" });
       input.checked = on;
       input.addEventListener("change", async () => {
-        where.querySelector("[role=alert]")?.remove();
+        refusals.clear();
         const asked = input.checked;
         // Locked until fill() draws a fresh switch, so a second change cannot be compared with the first one's answer.
         input.disabled = true;
         try {
           await api.setStartAtLogin(asked);
         } catch (error) {
-          where.append(alert(messageOf(error)));
           await fill();
+          refusals.say(messageOf(error), row);
           return;
         }
         // The system can accept a change and keep the item as it was, for example one it cannot remove.
         const now = await fill();
         if (now !== null && now !== asked) {
-          where.append(alert(`The system did not change Start at login. It is still ${now ? "on" : "off"}.`));
+          refusals.say(`The system did not change Start at login. It is still ${now ? "on" : "off"}.`, row);
         }
       });
       row.replaceChildren(field(label, input, "Opens openSkydive when you sign in. The microphone stays off and no task starts."));
@@ -300,19 +369,19 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     async models(into) {
       const demoOn = el("p", { class: "ok" }, ["Demo is on. Save a model to turn it off."]);
       const demo = el("button", { type: "button", class: "btn" }, ["Use Demo"]);
-      const modes = await createTaskModes({
+      const modes: TaskModes = await createTaskModes({
         api,
-        settings: () => settings,
-        pick: (taskModel) => save({ ...settings, taskModel }, into),
+        settings: () => stored.now,
+        pick: (taskModel) => save(() => ({ taskModel }), modes.node),
       });
       refreshModes = () => modes.refresh();
       const heading = el("h3");
-      syncModels = () => {
+      follow(({ model }) => {
         modes.sync();
-        heading.textContent = configuredName(settings.model);
-        demoOn.hidden = !isDemoModel(settings.model);
-        demo.disabled = isDemoModel(settings.model);
-      };
+        heading.textContent = configuredName(model);
+        demoOn.hidden = !isDemoModel(model);
+        demo.disabled = isDemoModel(model);
+      });
       const saved = el("p", { class: "ok", role: "status" });
       const picker = createModelPicker(
         {
@@ -322,27 +391,24 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
             await modes.refresh();
           },
           saveModel: async (change) => {
-            const next = { ...settings, ...change };
-            await api.save(next);
-            settings = next;
-            syncModels();
-            clearAlert(into);
+            await stored.change(() => change);
+            refusals.clear();
           },
         },
         {
-          inUse: settings,
+          inUse: stored.now,
           saveLabel: "Save",
           actions: [demo],
           saved: ({ model }) => {
             saved.textContent = `Saved ${formatModelRef(model)}. It applies from the next task.`;
           },
+          refused: (reason) => refusals.sayForForm(reason, picker),
         },
       );
       picker.addEventListener("input", () => (saved.textContent = ""));
       demo.addEventListener("click", async () => {
-        if (await whileLocked(demo, () => save({ ...settings, model: DEMO_MODEL }, into))) await show("models");
+        if (await whileLocked(demo, () => save(() => ({ model: DEMO_MODEL }), picker))) await show("models");
       });
-      syncModels();
       into.append(
         modes.node,
         heading,
@@ -357,21 +423,21 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     },
     async appearance(into) {
       into.append(
-        toggle("Show mascot", "showMascot", "Glide shows how the task is going. Click it to open the bar, drag it anywhere, or right-click it to hide it until the next start. Turn this off and on to bring it back sooner.", into),
-        segments("appearance", "Bar position", barPlaces(api.platform()), settings.appearance,
-          (appearance) => void save({ ...settings, appearance }, into), api.platform() === "linux" ? "On Linux the bar opens at the top of the screen either way." : "Where the bar opens."),
-        segments("defaultView", "While a task runs", VIEWS, settings.defaultView,
-          (defaultView) => void save({ ...settings, defaultView }, into),
+        toggle("Show mascot", "showMascot", "Glide shows how the task is going. Click it to open the bar, drag it anywhere, or right-click it to hide it until the next start. Turn this off and on to bring it back sooner."),
+        segments("appearance", "Bar position", barPlaces(api.platform()), { follow, save },
+          api.platform() === "linux" ? "On Linux the bar opens at the top of the screen either way." : "Where the bar opens."),
+        segments("defaultView", "While a task runs", VIEWS, { follow, save },
           "Applies to the next task you send. The open shortcut switches a running task to all steps."),
       );
       const micLabel = "Microphone on when the bar opens";
-      into.append(voice ? toggle(micLabel, "micOn", "You can always type instead.", into) : unavailableToggle(micLabel, voiceUnavailable));
-      into.append(await startAtLoginRow(into));
+      into.append(voice ? toggle(micLabel, "micOn", "You can always type instead.") : unavailableToggle(micLabel, voiceUnavailable));
+      into.append(await startAtLoginRow());
       const language = el("select", { name: "language" });
       language.replaceChildren(...LANGUAGES.map(([value, label]) => el("option", { value }, [label])));
-      language.value = settings.language ?? "auto";
-      language.addEventListener("change", async () => {
-        if (!(await save({ ...settings, language: language.value as Language }, into))) language.value = settings.language ?? "auto";
+      follow((now) => (language.value = now.language));
+      language.addEventListener("change", () => {
+        const picked = language.value as Language;
+        void save(() => ({ language: picked }), language);
       });
       into.append(
         el("h3", {}, ["Language"]),
@@ -386,24 +452,22 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     async shortcuts(into) {
       const bindings = (await api.bindings()) as Bindings;
       const platform = api.platform();
-      const store = async (shortcuts: Record<string, string>): Promise<void> => {
-        if (await save({ ...settings, shortcuts }, into)) await show("shortcuts");
+      const recorderOf = (action: Action): HTMLElement => into.querySelector(`[data-action="${action}"]`) as HTMLElement;
+      const store = async (action: Action, change: (shortcuts: Record<string, string>) => Record<string, string>): Promise<void> => {
+        if (await save((now) => ({ shortcuts: change(now.shortcuts) }), recorderOf(action))) await show("shortcuts");
       };
       const record = (action: Action, pressed: string): void => {
-        into.querySelector("[role=alert]")?.remove();
+        refusals.clear();
         const refused = refusal(action, pressed, bindings, platform);
-        if (refused !== null) return void into.append(alert(refused));
-        void store({ ...settings.shortcuts, [action]: pressed });
+        if (refused !== null) return refusals.say(refused, recorderOf(action));
+        void store(action, (shortcuts) => ({ ...shortcuts, [action]: pressed }));
       };
-      const reset = (action: Action): void => {
-        const { [action]: _dropped, ...rest } = settings.shortcuts;
-        void store(rest);
-      };
+      const reset = (action: Action): void => void store(action, ({ [action]: _dropped, ...rest }) => rest);
       const row = (action: Action): HTMLElement =>
         shortcutRow(
           action,
           bindings[action] === "" ? NOT_SET : keysLabel(bindings[action], platform),
-          action in settings.shortcuts,
+          action in stored.now.shortcuts,
           action === "mic" && !voice ? voiceUnavailable : null,
           record,
           reset,
@@ -415,7 +479,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         el("h3", {}, ["In the panel"]),
         ...ACTIONS.filter((action) => !isGlobal(action)).map(row),
         el("p", { class: "hint" }, ["These work while the panel is open and has the keyboard. Click a shortcut, then press the new keys."]),
-        toggle("Show shortcuts on buttons", "showShortcutHints", "Each button in the overlay shows its key.", into),
+        toggle("Show shortcuts on buttons", "showShortcutHints", "Each button in the overlay shows its key."),
       );
     },
     async privacy(into) {
@@ -424,22 +488,19 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           "Ask before sending, deleting or paying",
           "confirmRisky",
           "The agent asks before steps that look like these. This is best effort: it goes by how the agent names each step.",
-          into,
         ),
-        toggle("Ask before every click or keystroke", "confirmAll", "The sure way: the agent asks before each step that changes anything.", into),
+        toggle("Ask before every click or keystroke", "confirmAll", "The sure way: the agent asks before each step that changes anything."),
         toggle(
           "Pause when I use the mouse or keyboard",
           "pauseOnInput",
           "Act mode only: if you touch the mouse or keyboard just before the agent clicks or types, it pauses. Resume carries on. " +
             "In Background mode they pause it only during a step that takes over the mouse and keyboard.",
-          into,
         ),
         toggle(
           "Approve confirmations by voice",
           "voiceApprovals",
           "With cloud voice on, say “yes” or “确认” to approve a step, or “no” or “不要” to decline. “Okay” and “好的” leave the question open. " +
             "Voice can mishear you and cannot identify speakers. Turn off to answer only by clicking. Applies the next time you turn cloud voice on.",
-          into,
         ),
         toggle(
           "Start while I am still speaking (experimental)",
@@ -447,7 +508,6 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           "With cloud voice on, a task starts on your first words, before you finish the sentence. It can type or click on half-heard words, " +
             "such as part of a name. Your model provider then gets your words as you say them, also words meant for somebody else. " +
             "Applies from the next task. If cloud voice was on, turn it on again in the panel, or open the bar again.",
-          into,
         ),
       );
       if (api.platform() === "windows") {
@@ -456,20 +516,17 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
             "Send input directly to controls (Windows)",
             "backgroundInput",
             "Click and type in supported windows without using global input. Apps may still come forward. Your pause setting above still applies in Act mode.",
-            into,
           ),
         );
       }
       into.append(
         ...privateModeRows({
-          settings,
+          follow,
+          save,
           running: () => api.runningApps(),
-          change: (patch) => save({ ...settings, ...patch }, into),
-          reshow: () => void show("privacy"),
-          failed: (message) => into.append(alert(message)),
         }),
-        toggle("Keep history", "keepHistory", "What you asked and how it ended. No screenshots.", into),
-        toggle("Let other agents use openSkydive (MCP)", "mcpEnabled", "Lets tools like Claude Code start tasks here.", into),
+        toggle("Keep history", "keepHistory", "What you asked and how it ended. No screenshots."),
+        toggle("Let other agents use openSkydive (MCP)", "mcpEnabled", "Lets tools like Claude Code start tasks here."),
       );
     },
     notes: (into) => notesPane(into, api),
@@ -499,7 +556,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     async updates(into) {
       into.append(
         updateLine(await api.updateStatus(), () => api.openUpdate()),
-        toggle("Check for updates", "checkUpdates", "Asks GitHub once a day for the latest release. It never installs anything.", into),
+        toggle("Check for updates", "checkUpdates", "Asks GitHub once a day for the latest release. It never installs anything."),
       );
     },
   };
@@ -521,8 +578,12 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     );
     const label = PANES.find(([id]) => id === pane)?.[1] ?? "";
     const content = el("div", { class: "pane-body" });
-    await panes[pane](content);
-    body.replaceChildren(el("h1", {}, [label]), content);
+    const shown = stored.startPage();
+    await refusals.whileLoading(async () => {
+      await panes[pane](content);
+      body.replaceChildren(el("h1", {}, [label]), content);
+    });
+    shown();
   };
 
   const show = async (next: string): Promise<void> => {
@@ -532,8 +593,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
 
   await render();
   const update = (next: Settings): void => {
-    settings = next;
-    syncModels();
+    stored.update(next);
     if (pane === "models") void refreshModes();
   };
 

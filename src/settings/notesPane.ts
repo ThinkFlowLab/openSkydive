@@ -25,7 +25,9 @@ export async function notesPane(into: HTMLElement, api: NotesApi): Promise<void>
       return true;
     } catch (error) {
       if (shown !== null) fill(shown);
-      into.append(el("p", { role: "alert", class: "alert" }, [error instanceof Error ? error.message : String(error)]));
+      const reason = el("p", { role: "alert", class: "alert" }, [error instanceof Error ? error.message : String(error)]);
+      into.append(reason);
+      reason.scrollIntoView({ block: "nearest" });
       return false;
     }
   };

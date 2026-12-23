@@ -1,4 +1,4 @@
-import { isPreviewDataUrl, isScreenText, isTarget, type AgentEvent, type OverlayMode, type SteerState, type VoiceEar, type VoiceProvider, type VoiceState } from "./protocol";
+import { isPreviewDataUrl, isScreenText, isTarget, type AgentEvent, type OverlayMode, type SteerState, type KeptEar, type VoiceProvider, type VoiceState } from "./protocol";
 import type { Settings } from "../settings/api";
 import { heardWords, inSentenceCase } from "./format";
 
@@ -164,7 +164,7 @@ export interface OverlayState {
   /** The speaker button: whether Cloud voice may be heard. */
   voiceSound: boolean;
   /** The picture boxes ticked for each provider. */
-  voicePictures: Partial<Record<VoiceEar, VoicePictures>>;
+  voicePictures: Partial<Record<KeptEar, VoicePictures>>;
   /** Why the last choice about the mode or cloud voice could not be saved; "" when it was. */
   unsaved: string;
   /** The task whose events are accepted. `null` means none is live. */
@@ -270,7 +270,7 @@ export const LIVE_VOICE_OFF: LiveVoice = { listening: false, on: false, connecte
 /** What the person chose about cloud voice, which outlives a session, and whether a choice was saved. */
 type VoiceChoice =
   | { type: "ui/toggleVoiceSound" }
-  | { type: "ui/keepPictures"; provider: VoiceEar; pictures: VoicePictures }
+  | { type: "ui/keepPictures"; provider: KeptEar; pictures: VoicePictures }
   | { type: "ui/unsaved"; reason: string };
 
 export type UiAction =

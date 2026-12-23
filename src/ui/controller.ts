@@ -13,7 +13,7 @@ import {
   type Chosen,
   type VoicePictures,
 } from "../core/overlayState";
-import { OVERLAY_UI, agentMode, isVoiceEar, type AgentCommand, type AgentEvent, type OverlayMode, type VoiceEar, type VoiceOffWhy, type VoiceProvider } from "../core/protocol";
+import { OVERLAY_UI, agentMode, isKeptEar, isVoiceEar, type AgentCommand, type AgentEvent, type OverlayMode, type KeptEar, type VoiceOffWhy, type VoiceProvider } from "../core/protocol";
 import type { AgentTransport } from "../transport/transport";
 import type { Intent, Pane, PanelIntent } from "../core/intent";
 import { routeShortcut } from "../core/shortcutRouter";
@@ -29,8 +29,8 @@ export const VOICE_CONNECT_MS = 10_000;
 
 /** Saves cloud voice as the person leaves it. `on(null)`: turned off, so it does not start with the bar. */
 export interface VoiceKeeper {
-  on: (source: VoiceEar | null) => Promise<void>;
-  pictures: (source: VoiceEar, pictures: VoicePictures) => Promise<void>;
+  on: (source: KeptEar | null) => Promise<void>;
+  pictures: (source: KeptEar, pictures: VoicePictures) => Promise<void>;
 }
 
 export interface ControllerDeps {
@@ -277,7 +277,7 @@ export class Controller {
   }
 
   private picturesFor(provider: VoiceProvider): VoicePictures {
-    return { task: false, idle: false, ...(isVoiceEar(provider) ? this.state.voicePictures[provider] : {}) };
+    return { task: false, idle: false, ...(isKeptEar(provider) ? this.state.voicePictures[provider] : {}) };
   }
 
   /** The person's pick is kept for the next start. While a task runs, none is taken. */
@@ -287,16 +287,16 @@ export class Controller {
     if (!remote) this.saved(this.deps.keepMode?.(mode));
   }
 
-  /** The person's own switch, which is kept, but not for the GPT-Live preview; a voice that started with the bar changes nothing kept. */
+  /** The person's own switch, which is kept, but not for the voices set up on the command line; a voice that started with the bar changes nothing kept. */
   private switchVoice(intent: Extract<Intent, { type: "toggleLiveVoice" }>): void {
     const { on, opening: before = on ? this.state.liveVoice.provider : undefined } = this.state.liveVoice;
     this.toggleLiveVoice(intent);
     const { opening } = this.state.liveVoice;
-    if (isVoiceEar(before)) this.saved(this.deps.keepVoice?.on(null));
-    if (isVoiceEar(opening)) this.saved(this.deps.keepVoice?.on(opening));
+    if (isKeptEar(before)) this.saved(this.deps.keepVoice?.on(null));
+    if (isKeptEar(opening)) this.saved(this.deps.keepVoice?.on(opening));
   }
 
-  private keepPictures(provider: VoiceEar, pictures: VoicePictures): void {
+  private keepPictures(provider: KeptEar, pictures: VoicePictures): void {
     this.apply({ type: "ui/keepPictures", provider, pictures });
     this.saved(this.deps.keepVoice?.pictures(provider, pictures));
   }

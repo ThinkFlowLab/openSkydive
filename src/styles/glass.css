@@ -122,6 +122,14 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* Words being said that are too wide: their end shows, and their start fades out at the left. */
+.title[data-newest] {
+  display: flex;
+  justify-content: flex-end;
+  text-overflow: clip;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 28px);
+  mask-image: linear-gradient(90deg, transparent, #000 28px);
+}
 .actions { display: inline-flex; gap: 8px; flex: none; }
 .actions:empty { display: none; }
 
@@ -496,7 +504,7 @@ body {
 .mode-key .alert { flex-basis: 100%; margin: 0; }
 .mode-key .alert:empty, .pane section > p:empty { display: none; }
 .mode-other { padding: 10px 0 0; }
-.alert { color: #b42318; font-weight: 500; }
+.alert { color: #b42318; font-weight: 500; scroll-margin: 16px; }
 .ok { color: #1a7f37; }
 .warn { color: #9a6700; }
 .checklist li { margin: 8px 0; font-size: 13px; }

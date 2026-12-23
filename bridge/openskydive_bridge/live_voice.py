@@ -398,6 +398,7 @@ class _Turn:
     paused_at_start: bool = False  # the task was paused when it began: only then can a stop in it end the task
     near_playback: bool = False  # it began while the app played audio, or within ECHO_TAIL_S: it may be its echo
     loss_told: bool = False  # the user was told that this sentence did not get through
+    failed: bool = False  # its connection closed with a reason the user was told: no reply is waited for
     hands_paused_at_start: bool = False  # your hands had paused the task before it began: only then may it go on
 
     @property
@@ -526,6 +527,13 @@ def _lock(file) -> None:
     except ImportError:  # Windows: lines are short appends, which do not interleave
         return
     fcntl.flock(file.fileno(), fcntl.LOCK_EX)  # let go when the file closes
+
+
+def _bind_pictures(backend: LiveBackend, hands: VoiceHands) -> None:
+    """Gives a backend that sends a picture later than it gets it the switches to check again then."""
+    bind = getattr(backend, "bind_may_show", None)
+    if bind is not None:
+        bind(hands.may_show, hands.may_show_idle)
 
 
 class LiveVoice:
@@ -1594,8 +1602,9 @@ class LiveVoice:
         else:
             loop = asyncio.get_running_loop()
             start = loop.time()
-            cap = start + max(REPLY_CAP_S, self._reply_timeout_s)
-            while True:
+            wait_s = getattr(self._backend, "reply_wait_s", self._reply_timeout_s)
+            cap = start + max(REPLY_CAP_S, wait_s)
+            while not turn.failed:
                 now = loop.time()
                 start = max(start, turn.speaking)
                 if not turn.committed:
@@ -1604,7 +1613,7 @@ class LiveVoice:
                         turn.progress = now
                     if getattr(self._backend, "reports_committed", False):
                         self._watch_send(turn, max(backlog, now - start))
-                until = min(max(start, turn.committed or turn.progress) + self._reply_timeout_s, cap)
+                until = min(max(start, turn.committed or turn.progress) + wait_s, cap)
                 if now >= until:
                     break
                 await asyncio.sleep(min(until - now, 0.5))
@@ -1681,7 +1690,7 @@ class LiveVoice:
         if accepts is not None and not accepts():
             return
         digest = hashlib.sha256(jpeg).digest()
-        if digest == self._last_frame:
+        if digest == self._last_frame and not getattr(self._backend, "forgets_pictures", False):
             return
         self._last_frame = digest
         await self._backend.frame(jpeg)
@@ -1758,6 +1767,7 @@ class LiveVoice:
         bind_card = getattr(backend, "bind_card", None)
         if bind_card is not None:
             bind_card(self._hands.asking)
+        _bind_pictures(backend, self._hands)
         bind_question = getattr(backend, "bind_question", None)
         answers = self.answers and bind_question is not None  # only a backend that is told of the question
         if answers:
@@ -1965,7 +1975,14 @@ class LiveVoice:
             case "going_away" | "closed":
                 self._mark("live_" + event.kind, reason=event.reason[:120])
                 await self._close()
-                self._say_state()
+                self._say_closed(event.text)
+
+    def _say_closed(self, why: str) -> None:
+        self._say_state(why)
+        if why:
+            self._alert(why)
+            if self._turn is not None:
+                self._turn.failed = self._turn.loss_told = True
 
     async def _call(self, event: LiveEvent) -> None:
         if event.name == INTENT:
@@ -2503,9 +2520,7 @@ class LiveVoice:
         if (not turn.done and heard and PAUSE not in turn.intents and not vd.hold(heard)
                 and (kind in ("unclear", "chat") if turn.intent is not None else not turn.intents)):
             await self._join(turn, heard)  # the rest of a request still in flight, whatever the ear made of it alone
-        if (heard and turn.intent is None and not turn.intents and not turn.called and not turn.reply_bytes
-                and not turn.handled and not turn.joined and turn.task_epoch == self._task_epoch
-                and not self._hands.running()):
+        if heard and self._went_unanswered(turn):
             # The ear made no call and said nothing aloud (it may have answered in text, which is never played):
             # never silence for words the user said. Any ear; a running task is paused by the default instead.
             note = SAY_AGAIN_ZH if _SYLLABLE.search(heard) else SAY_AGAIN
@@ -2559,6 +2574,12 @@ class LiveVoice:
                 self._request(words, heard, True)
         self._start_queue_head()  # one stuck behind a request that never began goes once that one is given up
         self._mark("live_turn_done", turn=turn.n, intents=turn.intents, **_lengths(turn))
+
+    def _went_unanswered(self, turn: "_Turn") -> bool:
+        """Whether nothing came of a sentence said while no task runs, and the user was not told why."""
+        return (turn.intent is None and not turn.intents and not turn.called and not turn.reply_bytes
+                and not turn.handled and not turn.joined and not turn.failed and turn.task_epoch == self._task_epoch
+                and not self._hands.running())
 
     def _keep_spoken_over(self, turn: "_Turn") -> None:
         """Its end is never reached (``_turn_done``). What it did not deliver is remembered at once in a pause, and
