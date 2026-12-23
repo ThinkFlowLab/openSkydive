@@ -12,6 +12,7 @@ export const makerOf = (id: VoiceProvider): string => CLOUD_SOURCES[id].maker;
 
 /** The source to keep for a cloud provider; the ones set up on the command line are never kept from here. */
 const keptSource = (source: CloudSource): KeptEar | null => (isKeptEar(source.id) ? source.id : null);
+const checked = (source: CloudSource | null): CloudSource | null => (isKeptEar(source?.id) ? source : null);
 
 /** True from the click that turns cloud voice on until it is off again. */
 export const voiceActive = ({ liveVoice }: OverlayState): boolean => liveVoice.on || liveVoice.opening !== undefined;
@@ -137,18 +138,13 @@ export class VoiceDrawer {
     if (this.ear !== null) this.emit({ type: "keepPictures", provider: this.ear, pictures: { task: this.task.box.checked, idle: this.idle.box.checked } });
   }
 
-  /** The voices the checklist looks at here. */
-  private checked(source: CloudSource | null): CloudSource | null {
-    return source === null || keptSource(source) === null ? null : source;
-  }
-
   private noticeOpening(before: OverlayState | null, state: OverlayState): void {
     if (state.drawer === "voice" && before?.drawer !== "voice") this.checkSetup();
   }
 
   /** Looks at the setup only for an open drawer: finding a key may ask the keychain. */
   private checkSetup(): void {
-    this.checklist?.show(this.checked(this.picked));
+    this.checklist?.show(checked(this.picked));
     const picks = this.picks;
     void this.voice.setup?.chosen().then((kept) => {
       if (this.picks === picks && kept !== this.saved && !(this.last !== null && voiceActive(this.last))) this.showSaved(kept);
@@ -198,7 +194,7 @@ export class VoiceDrawer {
     this.reset();
     setText(this.unsaved, "");
     this.picked = source;
-    if (this.last?.drawer === "voice") this.checklist?.show(this.checked(source));
+    if (this.last?.drawer === "voice") this.checklist?.show(checked(source));
   }
 
   /** The GPT-Live preview asks for consent for each session, also after one that failed to start. */
