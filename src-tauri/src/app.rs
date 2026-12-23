@@ -40,7 +40,7 @@ use crate::ring::{self, Marks, Ring};
 use crate::running_apps;
 use crate::settings::{Appearance, FileStore, OverlayMode, Settings, SettingsStore, VoicePictures, VoiceSource};
 use crate::shortcuts::{self, Platform};
-use crate::update::{self, CheckError, Curl, Os, Update, Version};
+use crate::update::{self, CheckError, Curl, LastCheck, Os, Update, Version, Wake};
 use crate::voice_setup;
 
 const BAR: &str = "bar";
@@ -94,8 +94,9 @@ struct Core {
     mascot_spot_file: SpotFile,
     /// The newer release the last check found, for the tray and Settings.
     update: Mutex<Option<Update>>,
-    /// Wakes the update watcher early, when its switch in Settings changes.
-    update_nudge: mpsc::Sender<()>,
+    last_check: Mutex<LastCheck>,
+    /// Wakes the update watcher early: its switch in Settings changed, or a click asks for a check.
+    update_nudge: mpsc::Sender<Wake>,
     /// The edge ring and whether the guide ink is up, as last asked by the overlay. Used on the main thread only.
     marks: Mutex<Marks>,
 }
@@ -261,10 +262,7 @@ fn send_command(app: AppHandle, core: tauri::State<'_, Core>, line: String) {
     // started by the overlay while that agent's request waits, and gets no agreement. It is that agent's task only
     // when the overlay's start names the waiting request's id, and the person's when it names none. A start that
     // names a request no longer waited for is neither: it is not made, and the overlay hears so.
-    if !voice_line_allowed(&line, core.store.load().private_mode) {
-        eprintln!("openSkydive: dropped a cloud voice line from the overlay's page");
-        return;
-    }
+    let Some(line) = line_from_page(line, core.store.load().private_mode, &core.history) else { return };
     if line.contains("set_live_voice") {
         if let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) {
             if value["type"] == "set_live_voice" {
@@ -311,6 +309,17 @@ fn remote_declined(core: tauri::State<'_, Core>, request: String) {
     if let Some(reply) = core.pending_remote.take(&request, Instant::now()) {
         reply.send(&remote::rejected(remote::NOT_TAKEN));
     }
+}
+
+/// A line from the overlay's page that may go on to the bridge. History learns of a task it starts, and whether Private
+/// mode is on as it does.
+fn line_from_page(line: String, private_mode: bool, history: &History) -> Option<String> {
+    if !voice_line_allowed(&line, private_mode) {
+        eprintln!("openSkydive: dropped a cloud voice line from the overlay's page");
+        return None;
+    }
+    history.begun(&line, private_mode);
+    Some(line)
 }
 
 /// Whether a line from the overlay's page may go to the bridge as far as cloud voice goes: Private mode is the core's
@@ -752,6 +761,12 @@ fn get_settings(core: tauri::State<'_, Core>) -> Settings {
     core.store.load()
 }
 
+/// What the bar has yet to say about a settings file that could not be read; asked when the bar can show it.
+#[tauri::command]
+fn unread_settings(core: tauri::State<'_, Core>) -> Option<String> {
+    core.store.untold_problem().inspect(|problem| eprintln!("openSkydive: {problem}"))
+}
+
 #[tauri::command]
 fn save_settings(app: AppHandle, core: tauri::State<'_, Core>, settings: Settings) -> Result<(), String> {
     let settings = settings.from_window(&core.store.load());
@@ -798,8 +813,23 @@ fn get_bindings(core: tauri::State<'_, Core>) -> shortcuts::Bindings {
 /// The running version, and the newer release the last check found.
 #[tauri::command]
 fn update_status(app: AppHandle) -> serde_json::Value {
-    let available = app.state::<Core>().update.lock().unwrap().clone();
-    serde_json::json!({ "current": app.package_info().version.to_string(), "available": available })
+    let core = app.state::<Core>();
+    let available = core.update.lock().unwrap().clone();
+    let last_check = core.last_check.lock().unwrap().clone();
+    serde_json::json!({
+        "current": app.package_info().version.to_string(),
+        "available": available,
+        "lastCheck": last_check,
+    })
+}
+
+/// Checks now, also with the daily check off, and returns what the check found.
+#[tauri::command]
+async fn check_for_update(app: AppHandle) -> Result<serde_json::Value, String> {
+    let wake = app.state::<Core>().update_nudge.clone();
+    let checked = tauri::async_runtime::spawn_blocking(move || update::check_now(&wake)).await;
+    checked.map_err(|error| error.to_string())??;
+    Ok(update_status(app))
 }
 
 #[tauri::command]
@@ -817,6 +847,7 @@ fn platform() -> &'static str {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct NewEntry {
+    task: String,
     request: String,
     mode: String,
     outcome: String,
@@ -832,7 +863,7 @@ fn record_history(core: tauri::State<'_, Core>, entry: NewEntry) {
     if !settings.keep_history || settings.private_mode {
         return;
     }
-    let entry = HistoryEntry {
+    let ended = HistoryEntry {
         at_ms: now_ms(),
         request: entry.request,
         mode: entry.mode,
@@ -841,7 +872,7 @@ fn record_history(core: tauri::State<'_, Core>, entry: NewEntry) {
         steps: entry.steps,
         duration_ms: entry.duration_ms,
     };
-    let _ = core.history.append(&entry);
+    let _ = core.history.record(&entry.task, &ended);
 }
 
 #[tauri::command]
@@ -1695,13 +1726,16 @@ impl update::Host for UpdateHost {
     fn show(&self, update: Option<Update>) {
         set_update(&self.0, update);
     }
+    fn checked(&self, outcome: LastCheck) {
+        *self.0.state::<Core>().last_check.lock().unwrap() = outcome;
+    }
     fn log(&self, error: &CheckError) {
         eprintln!("openSkydive: update check: {error}");
     }
 }
 
 /// Checks for a newer release at launch and every day after, while the Settings switch is on.
-fn watch_updates(app: AppHandle, nudges: mpsc::Receiver<()>) {
+fn watch_updates(app: AppHandle, nudges: mpsc::Receiver<Wake>) {
     let running = app.package_info().version.to_string();
     match Version::parse(&running) {
         Some(current) => update::watch(&UpdateHost(app), &Curl, current, Os::current(), &nudges, update::DAILY),
@@ -1863,7 +1897,11 @@ fn check_setup_if_asked(context: &tauri::Context) {
     let platform = dirs::config_dir().unwrap_or_default().join(&context.config().identifier);
     let home = std::env::var(crate::dev_home::VARIABLE).ok();
     let (config, _) = crate::dev_home::folders(home.as_deref(), platform.clone(), platform);
-    let settings = FileStore::new(config.join("settings.json")).load();
+    let store = FileStore::new(config.join("settings.json"));
+    let settings = store.load();
+    if let Some(place) = store.problem() {
+        eprintln!("openSkydive --doctor: settings.json could not be read in full ({place}). These checks may not use your model.");
+    }
     let resources = tauri::utils::platform::resource_dir(context.package_info(), &tauri::Env::default());
     let background = background_input(&settings, demo_from_env());
     std::process::exit(crate::doctor::check(
@@ -1948,7 +1986,7 @@ pub fn run() {
             std::thread::spawn(move || queue.iter().for_each(|line| worker.send(&line)));
             let spot_file = SpotFile::new(config.join("bar-spot.json"));
             let mascot_spot_file = SpotFile::new(config.join("mascot-spot.json"));
-            let (nudge, nudges) = mpsc::channel::<()>();
+            let (nudge, nudges) = mpsc::channel();
             app.manage(crate::voice::Voice::default());
             let store = FileStore::new(config.join("settings.json"));
             store.move_work_in_background();
@@ -1978,6 +2016,7 @@ pub fn run() {
                 mascot_drag_from: Mutex::new(None),
                 mascot_spot_file,
                 update: Mutex::new(None),
+                last_check: Mutex::new(LastCheck::NotYet),
                 update_nudge: nudge,
                 mcp_file: std::env::var_os("OPENSKYDIVE_MCP_FILE")
                     .map(PathBuf::from)
@@ -2035,6 +2074,7 @@ pub fn run() {
             drag_mascot,
             end_mascot_drag,
             get_settings,
+            unread_settings,
             keep_mode,
             save_settings,
             get_bindings,
@@ -2060,6 +2100,7 @@ pub fn run() {
             download_voice_models,
             open_settings,
             update_status,
+            check_for_update,
             open_update,
             crate::voice::voice_status,
             crate::voice::voice_start,
@@ -2075,6 +2116,25 @@ mod tests {
     fn only_its_own_menu_choice_hides_the_mascot() {
         assert!(hides_mascot(HIDE_MASCOT));
         assert!(!hides_mascot("quit"));
+    }
+
+    #[test]
+    fn a_task_the_page_starts_reaches_the_bridge_and_only_one_begun_outside_private_mode_reaches_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let history = super::History::new(dir.path().join("history.jsonl"));
+        let start = |task: &str| format!(r#"{{"dir":"command","type":"start","task":"{task}","text":"x","mode":"act"}}"#);
+        for (task, private) in [("t1", true), ("t2", false)] {
+            assert_eq!(super::line_from_page(start(task), private, &history), Some(start(task)));
+            let entry = serde_json::json!({
+                "atMs": 1, "request": task, "mode": "act", "outcome": "done", "summary": "ok", "steps": 1
+            });
+            history.record(task, &serde_json::from_value(entry).unwrap()).unwrap();
+        }
+        let requests: Vec<_> = history.list(10).into_iter().map(|entry| entry.request).collect();
+        assert_eq!(requests, ["t2"]);
+        let voice = r#"{"dir":"command","type":"set_live_voice","on":true}"#;
+        assert_eq!(super::line_from_page(voice.into(), true, &history), None);
+        assert!(super::line_from_page(voice.into(), false, &history).is_some());
     }
 
     #[test]

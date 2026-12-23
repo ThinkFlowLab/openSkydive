@@ -378,6 +378,32 @@ return c.toDataURL('image/png');
     await check("5a-jumped-to-bottom-hint-says-up", expectAllow: false, note: "(hint says up, button enabled: \(upOk ? "yes" : "NO"))")
     await pressShowTheRest("5b-show-the-rest-scrolls-up", way: "up")
 
+    // 6. Words being said on the pill, update by update, in a row with every button: the newest always show whole.
+    _ = await js("""
+    qa.handle({ type: 'stop' }); qa.handle({ type: 'dismiss' }); document.documentElement.style.setProperty('--bar-max', '700px');
+    qa.toggle(); qa.handle({ type: 'submit', text: 'send the totals' });
+    qa.line({ type: 'live_voice', on: true, connected: true, spent_usd: 0, reason: '', voice_provider: 'gemini' }); qa.line({ type: 'voice_listening' });
+    qa.line({ type: 'paused', task: qa.state().task, reason: 'Holding…', resumable: true }); return 0;
+    """)
+    let sentences = [
+        ("6a-english", "please send it to Anna and not to Peter this time and tell her that we will be late".split(separator: " ").map { $0 + " " }),
+        ("6b-chinese", "这次请把它发给小王不要发给小李明天早上再说好不好我还要再看一遍最后的数字".map { String($0) }),
+        ("6c-mixed", ["把 ", "Q3 report ", "发给 ", "Anna ", "不要发给 ", "Peter ", "明天早上 ", "before 9:30 ", "再说"]),
+    ]
+    for (step, parts) in sentences {
+        var said = ""
+        var lost: [String] = []
+        var cut = false
+        for part in parts {
+            said += part
+            let shown = await json("return qa.say('\(said.trimmingCharacters(in: .whitespaces))');")
+            if !shown.contains("\"end\":true") || !shown.contains("\"whole\":true") { lost.append(part) }
+            cut = shown.contains("\"cut\":true")
+        }
+        if !lost.isEmpty || !cut { failures += 1 }
+        print("[\(lost.isEmpty && cut ? "PASS" : "FAIL")] \(step): newest words out of view after \(lost) of \(parts.count) updates (start cut at the end: \(cut))")
+    }
+
     print("timing log:")
     for line in (await js("return qa.log") as? [String]) ?? [] { print("    \(line)") }
     print("final counts=\(await json("return window.qaCounts"))")

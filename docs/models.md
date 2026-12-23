@@ -7,6 +7,9 @@ setup window offers the same providers. Choose a model that supports tool calls 
 default is OpenRouter with `qwen/qwen4-35b-a3b`. For Ollama or LM Studio, enter a model you have loaded, such
 as `qwen3.5:9b` in Ollama; see [what we tested](#run-the-agent-on-a-local-model).
 
+With **Streaming** picked under **How tasks run**, Gemini Live runs your tasks, except in Private mode, which uses the
+model you set here. [Agent architecture](architecture.md) compares the two.
+
 | Setup | Settings → Models |
 | --- | --- |
 | ![Setup asks for a provider, a model and a key](../assets/appearance/setup-model.png) | ![Settings has the same three fields, and says that the Anthropic key is set](../assets/appearance/settings-models.png) |

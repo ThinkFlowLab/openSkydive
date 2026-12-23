@@ -1,6 +1,6 @@
 # Replay bench and clock rows
 
-Two tools that need no desktop, no driver, no cloud model and no key.
+Three tools that need no desktop, no driver, no cloud model and no key.
 
 ## Replay bench: `bench.py`
 
@@ -58,3 +58,26 @@ clicks  ||||||||||||||||||| |||||||||||||||||||||
 ```
 
 The offline tests are `bridge/tests/test_replay_bench.py`.
+
+## Duplex replay: `duplex_stream.py --fake`
+
+Plays synthetic speech into the bridge's own `Session` and `LiveVoice` on the real clock. A scripted model
+(`qwen_script.py`) answers the first sentence aloud. The second sentence interrupts that answer to change the running
+task from row one to row two.
+
+```sh
+bridge/.venv/bin/python qa/replay/duplex_stream.py --fake --language zh                      # after a thank you
+bridge/.venv/bin/python qa/replay/duplex_stream.py --fake --language zh --earlier question   # after a question
+```
+
+After a thank you, the task goes on with row two by itself. After a question, it takes the change and stays paused; the
+replay checks for one second that no row is read, then sends Resume. Exit code 0 means that all of this happened.
+`bridge/tests/test_duplex_replay.py` runs both cases in English and Chinese.
+
+The same script plays through the Rust voice device, the overlay's controller and a bridge process, on a Mac:
+
+```sh
+(cd src-tauri && OPENSKYDIVE_QA_QWEN_SCRIPT=zh cargo test --lib duplex_native_replay -- --ignored --nocapture)
+```
+
+Neither run measures speech recognition, a real model or echo.

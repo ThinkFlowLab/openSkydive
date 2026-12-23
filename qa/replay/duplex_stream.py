@@ -16,11 +16,16 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "bridge"))
 from openskydive_bridge import realtime_backend, local_words, speech_detect
+from openskydive_bridge.arbiter import VOICE
 from openskydive_bridge.fake_agent import FakeAgent
 from openskydive_bridge.live_voice import LiveVoice
 from openskydive_bridge.protocol import parse_command
 from openskydive_bridge.scope import EveryApp
 from openskydive_bridge.session import Session
+
+
+CHANGED = ("interrupted", "held", "taken", "changed")
+PASSES = {"ack": CHANGED, "question": (*CHANGED, "paused", "waited_s")}
 
 
 def clip(path):
@@ -33,6 +38,7 @@ def clip(path):
 
 class Rows(FakeAgent):
     row = 1
+    changed = False
 
     def steer(self, text):
         if "second row" not in text.lower() and "第二行" not in text:
@@ -48,8 +54,22 @@ class Rows(FakeAgent):
                 if self.row == 2 and len(self.read) >= self.at_change + 5:
                     assert 1 in self.read[:self.at_change]
                     assert self.read[self.at_change:] == [2] * 5
+                    self.changed = True
                     return "Read row two"
             await asyncio.sleep(.05)
+
+
+async def resume_after_pause(args, session, agent, send, stats):
+    """After a question: waits for voice to pause the task, checks for a second that no row is read, presses Resume."""
+    if args.earlier != "question":
+        return
+    while session._arbiter.holder != VOICE:
+        await asyncio.sleep(.02)
+    stats["paused"], paused_at, rows_read = True, time.monotonic(), len(agent.read)
+    await asyncio.sleep(1)
+    if len(agent.read) == rows_read:
+        stats["waited_s"] = round(time.monotonic() - paused_at)
+    await send("resume", task="rows")
 
 
 async def replay(args):
@@ -76,6 +96,7 @@ async def replay(args):
                 stats["cut_ms_remaining"] = round((playing_until-now)*1000)
             playing_until = 0
         elif event.type == "voice_steer":
+            stats["correction"] = event.fields["text"]
             tasks.add(asyncio.create_task(send("follow_up", task="rows", text=event.fields["text"], steer=True)))
         elif event.type == "steer":
             stats["taken"] = event.fields["state"] == "taken"
@@ -87,7 +108,7 @@ async def replay(args):
     def build(hands, em):
         if args.fake:
             from qwen_script import ScriptedQwen
-            factory = lambda: ScriptedQwen(args.language)
+            factory = lambda: ScriptedQwen(args.language, args.earlier, native=False)
             live = LiveVoice(factory, hands, em, cap_usd_per_hour=args.cap)
         else:
             env = dict(os.environ, OPENSKYDIVE_LIVE_BACKEND=provider)
@@ -105,6 +126,7 @@ async def replay(args):
         stats.update(scripted=True, language=args.language)
     else:
         first, second = clip(args.first), clip(args.second)
+    resume = asyncio.create_task(resume_after_pause(args, session, agent, send, stats))
     try:
         await send("set_live_voice", on=True, voice_provider=provider)
         if not live.on:
@@ -129,14 +151,15 @@ async def replay(args):
                 stats["held"] = True
             if not live.on or 2 in agent.read:
                 break
-        stats["changed"] = 2 in agent.read
         await asyncio.sleep(1)
+        stats["changed"] = agent.changed
     finally:
+        resume.cancel()
         await session.close()
         await asyncio.gather(*tasks)
         stats["usd"] = live._ledger.hour()
         print(json.dumps(stats))
-    return all(stats.get(k) for k in ("interrupted", "held", "taken", "changed"))
+    return all(stats.get(k) for k in PASSES[args.earlier])
 
 
 if __name__ == "__main__":
@@ -146,6 +169,8 @@ if __name__ == "__main__":
     parser.add_argument("--backend", choices=["gemini", "qwen"], default="gemini")
     parser.add_argument("--fake", action="store_true", help="scripted Qwen events and synthetic PCM only")
     parser.add_argument("--language", choices=["en", "zh"], default="en")
+    parser.add_argument("--earlier", choices=list(PASSES), default="ack",
+                        help="the first sentence: a thank you, or a question, after which the task waits for Resume")
     parser.add_argument("--cap", type=float, default=.05)
     args = parser.parse_args()
     if not args.fake and not (args.first and args.second):
