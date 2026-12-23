@@ -409,8 +409,10 @@ desktop agent still uses its own model and sharing settings.
   turn the local activity detector marked as you speaking; calls in replies to frames, notes or tool
   results are dropped and logged (`live_intent_dropped`). A sentence gets one call: a call after the first one's
   tool result is the model answering itself, and is dropped. If a dropped call quotes a change or a request
-  of yours that the first one did not have ("好的，改成发给李四" as an ack and a change), the task is paused and the bar
-  asks you to say it again; a second call for a pause still pauses. Replies are matched to sentences in order: a reply to a
+  of yours ("好的，改成发给李四" as an ack and a change), the task is paused and the bar asks you to say it again; a second
+  call for a pause still pauses. A yes to a step and a "continue" are carried out as the model's reply ends, because a
+  second call may come until then: with one, the step is not allowed and nothing goes on. A no, a pause and a stop count
+  at once. Replies are matched to sentences in order: a reply to a
   sentence you have since spoken over may still stop or pause, never steer, resume or start, and its late end or
   transcript never closes or joins the next sentence. A reply that has not come 8 s after the model has the whole sentence
   closes the connection, so the order cannot slip; the next sentence opens a new one. On a slow line a long sentence
