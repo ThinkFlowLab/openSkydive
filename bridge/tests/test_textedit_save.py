@@ -167,41 +167,82 @@ async def test_a_folder_named_in_words_is_not_taken_for_the_root_folder(monkeypa
     assert (await ends(monkeypatch, request, "/Users/kai/Desktop/demo.txt", "hello")).type == "done"
 
 
+LIST = "/Users/kai/list.txt"
+
+
 @pytest.mark.parametrize("words", [
     'write "Milk" and "Eggs" on two lines and save it as /Users/kai/list.txt',
-    'write "Milk", then on the next line "Eggs", and save it as "/Users/kai/list.txt"',
-    'write "Milk" on line 1 and "Eggs" on line 2 and save it as ~/list.txt',
+    'write "Milk", "Eggs" and save it as "/Users/kai/list.txt"',
+    'write "Milk", then on the next line "Eggs", and save it as ~/list.txt',
+    "写入“Milk”和“Eggs”，保存为 /Users/kai/list.txt",
     "写入“Milk”，换行后写入“Eggs”，保存为 /Users/kai/list.txt",
-    "第一行写入“Milk”，第二行写入“Eggs”，保存为 /Users/kai/list.txt",
 ])
-async def test_every_quoted_line_is_needed(monkeypatch, words):
-    path = "/Users/kai/list.txt"
-    for right in (["Milk", "Eggs"], ["Milk", "Eggs", ""], ["Milk", "", "Eggs"], ["- Milk", "- Eggs"], ["1. Milk", "2. Eggs"]):
-        assert (await ends(monkeypatch, words, path, *right)).type == "done"
+async def test_every_text_of_a_plain_list_is_needed(monkeypatch, words):
+    assert (await ends(monkeypatch, words, LIST, "Milk", "Eggs")).type == "done"
+    assert (await ends(monkeypatch, words, LIST, "Milk", "", "Eggs")).type == "done"
     for wrong in (["Milk"], ["Eggs"], ["MilkEggs"], ["Eggs", "Milk"], ["Milk", "eggs"], ["Milk", "Bread", "Eggs"],
-                  ["Milk", "Eggs", "Bread"], ["Oat Milk", "Eggs"]):
-        end = await ends(monkeypatch, words, path, *wrong)
+                  ["Milk", "Eggs", "Bread"], ["Oat Milk", "Eggs"], ["Milk", "Eggs and more"]):
+        end = await ends(monkeypatch, words, LIST, *wrong)
         assert end.type == "failed" and ("exact text" in end.fields["reason"] or "正文" in end.fields["reason"])
     assert (await ends(monkeypatch, words, "/Users/kai/other.txt", "Milk", "Eggs")).type == "failed"
 
 
-async def test_quoted_texts_on_one_line_may_be_joined_as_a_list(monkeypatch):
-    words, path = 'write "Milk" and "Eggs" and save it as /Users/kai/list.txt', "/Users/kai/list.txt"
-    for right in (["Milk and Eggs"], ["Milk, Eggs"], ["Milk Eggs"], ["Milk", "Eggs"]):
-        assert (await ends(monkeypatch, words, path, *right)).type == "done"
-    for wrong in (["Milk"], ["Milk or Eggs"], ["Milk and Eggs and Bread"]):
-        assert (await ends(monkeypatch, words, path, *wrong)).type == "failed"
+async def test_a_requested_line_break_is_needed_and_a_list_may_be_on_one_line(monkeypatch):
+    listed = 'write "Milk" and "Eggs" and save it as /Users/kai/list.txt'
+    for right in ("Milk and Eggs", "Milk, Eggs", "Milk Eggs"):
+        assert (await ends(monkeypatch, listed, LIST, right)).type == "done"
+    assert (await ends(monkeypatch, listed, LIST, "Milk or Eggs")).type == "failed"
+    lines = 'write "Milk", on the next line "Eggs" and save it as /Users/kai/list.txt'
+    assert (await ends(monkeypatch, lines, LIST, "Milk Eggs")).type == "failed"
 
 
-async def test_a_quote_with_another_purpose_does_not_hide_wrong_text(monkeypatch):
-    font = 'write "hello", set the font to "Arial" and save it as /Users/kai/a.txt'
-    assert (await ends(monkeypatch, font, "/Users/kai/a.txt", "hello")).type == "done"
-    assert (await ends(monkeypatch, font, "/Users/kai/a.txt", "hello there")).type == "failed"
-    ends_with = 'write "Dear Kai" as the greeting, close with "Thanks" and save it as /Users/kai/a.txt'
-    assert (await ends(monkeypatch, ends_with, "/Users/kai/a.txt", "Dear Kai", "", "Thanks")).type == "done"
-    assert (await ends(monkeypatch, ends_with, "/Users/kai/a.txt", "Thanks", "Dear Kai")).type == "failed"
-    twice = 'write "Hi" as the greeting, close with "Hi" and save it as /Users/kai/a.txt'
-    assert (await ends(monkeypatch, twice, "/Users/kai/a.txt", "Oh Hi")).type == "failed"
+@pytest.mark.parametrize("words,shown,on_main", [
+    ('write "Eggs" below "Milk" and save it as /Users/kai/list.txt', ["Eggs", "Milk"], "failed"),
+    ('write "Eggs" below "Milk" and save it as /Users/kai/list.txt', ["Eggs"], "done"),
+    ('write "Eggs" on line 2 and "Milk" on line 1 and save it as /Users/kai/list.txt', ["Eggs", "Milk"], "failed"),
+    ('write "Milk" or "Eggs" and save it as /Users/kai/list.txt', ["Milk", "Eggs"], "failed"),
+    ("写入“hello”，然后“存储”为 /Users/kai/list.txt", ["hello"], "done"),
+    ("写入“hello”，然后“存储”为 /Users/kai/list.txt", ["hello存储"], "failed"),
+    ("写入“hello”，在“文稿”文件夹里保存为 /Users/kai/list.txt", ["hello"], "done"),
+    ("写入“hello”，然后输入“a.txt”作为文件名，保存为 /Users/kai/list.txt", ["hello"], "done"),
+    ('write "Hello", do not add "World", save it as /Users/kai/list.txt', ["Hello", "World"], "failed"),
+    ('write "Hello", do not add "World", save it as /Users/kai/list.txt', ["Hello"], "done"),
+    ('write "hello" in the font "Arial" and save it as /Users/kai/list.txt', ["oh hello there Arial bla"], "failed"),
+    ('write "hello" in the font "Arial" and save it as /Users/kai/list.txt', ["hello"], "done"),
+    ('write "Milk" and "Eggs" in the font "Arial" and save it as /Users/kai/list.txt', ["Milk"], "done"),
+    ('write "Milk" and "Eggs", not "Bread", and save it as /Users/kai/list.txt', ["Milk", "Eggs"], "failed"),
+    ('write "Saved at /Users/kai/list.txt" and save it as /Users/kai/list.txt', ["garbage"], "failed"),
+    ('write "Saved at /Users/kai/list.txt" and save it as /Users/kai/list.txt', ["Saved at /Users/kai/list.txt"], "done"),
+    ('open "TextEdit", write "hello" and save it as "/Users/kai/list.txt"', ["hello"], "done"),
+    ('open "TextEdit", write "hello" and save it as "/Users/kai/list.txt"', ["hello hello"], "failed"),
+    ("新建 /Users/kai/list.txt，写入 hello 并保存", ["Hello"], "failed"),
+])
+async def test_any_other_sentence_with_quotes_ends_as_on_main(monkeypatch, words, shown, on_main):
+    assert (await ends(monkeypatch, words, LIST, *shown)).type == on_main
+
+
+@pytest.mark.parametrize("folder", ["文稿", "文档", "下载", "桌面", "图片"])
+async def test_a_full_path_right_after_a_word_for_document_is_checked(monkeypatch, folder):
+    for path in ("/Users/kai/a.txt", "~/a.txt"):  # main fails the wrong ends of the first
+        words = f"新建{folder}{path}，写入“hello”并保存"
+        assert (await ends(monkeypatch, words, "/Users/kai/a.txt", "hello")).type == "done"
+        assert (await ends(monkeypatch, words, "/Users/kai/b.txt", "hello")).type == "failed"
+        assert (await ends(monkeypatch, words, "/Users/kai/a.txt", "Hello")).type == "failed"
+        end, refused, _ = await replay(monkeypatch, DENIED.replace("demo.txt", "a.txt"), request=words)
+        assert end.type == "failed" and "权限" in end.fields["reason"] and refused
+
+
+@pytest.mark.parametrize("mark", ["~", "+"])
+async def test_changed_rows_of_a_two_line_text_are_read(monkeypatch, mark):
+    monkeypatch.setenv("HOME", "/Users/kai")
+    words = 'write "Milk" and "Eggs" and save it as ~/list.txt'
+
+    def changed(*lines):
+        tree = saved(LIST, *lines).replace("Tree: full", "Tree: diff").replace("\t2 text area", mark + "\t2 text area")
+        return tree.replace("\t\tValue:", mark + "\t\tValue:").replace("\t\t| ", mark + "\t\t| ")
+
+    assert (await replay(monkeypatch, changed("Milk", "Eggs"), request=words))[0].type == "done"
+    assert (await replay(monkeypatch, changed("Milk", "Bread"), request=words))[0].type == "failed"
 
 
 async def test_text_that_the_driver_puts_in_quotes(monkeypatch):
@@ -224,17 +265,6 @@ def test_the_whole_home_path_is_no_filename(monkeypatch, typed):
     flat = TextEditSave.requested("act", "Write “hello” and save it as ~/Desktop/demo.txt")
     flat.saw(saved("/Users/kai/Downloads/" + typed.replace("/", ":") + ".rtf", "hello"))
     assert "location" in flat.failure()
-
-
-@pytest.mark.parametrize("words", [
-    "写入“hello”，在“文稿”文件夹里保存为 /Users/kai/a.txt", 'write "hello" and in "Plain Text" format save it as /Users/kai/a.txt',
-    'open "TextEdit", write "hello" and save it as "/Users/kai/a.txt"', "新建 /Users/kai/a.txt，写入 hello 并保存",
-    "写入“hello”，然后输入“a.txt”作为文件名，保存为 /Users/kai/a.txt",
-])
-async def test_one_text_stays_exact_beside_other_quoted_names(monkeypatch, words):
-    assert (await ends(monkeypatch, words, "/Users/kai/a.txt", "hello")).type == "done"
-    for wrong in ("Hello", "hello there", "- hello", "hello hello"):
-        assert (await ends(monkeypatch, words, "/Users/kai/a.txt", wrong)).type == "failed"
 
 
 @pytest.mark.parametrize("value,right", [

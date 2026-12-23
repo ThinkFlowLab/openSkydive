@@ -21,8 +21,8 @@ _GUIDANCE = (
     "A title or a changed screen alone proves nothing. On permission denial stop and ask for a writable "
     "folder. Never retry, elevate privileges or choose a different destination on your own."
 )
-# From the root or the home folder. In 桌面/demo.txt the slash is inside a path that starts with a folder's name.
-_PATH = re.compile(r"""(?<![a-zA-Z0-9_.:/~])(?<!桌面|文稿|文档|下载|图片)~?/(?:[^/\n"'`<>，。；！？]+/)*?[^/\n"'`<>，。；！？]+?\.txt(?![a-zA-Z0-9_/]|\.\w)""", re.I)
+# From the root or the home folder. In 桌面/demo.txt the slash is inside a path; 新建文稿/Users/a.txt has a full path.
+_PATH = re.compile(r"""(?<![a-zA-Z0-9_.:/~])(?:(?<!桌面|文稿|文档|下载|图片)|(?=~|/(?:Users|Library|Volumes|tmp|private)/))~?/(?:[^/\n"'`<>，。；！？]+/)*?[^/\n"'`<>，。；！？]+?\.txt(?![a-zA-Z0-9_/]|\.\w)""", re.I)
 _WRITE = re.compile(r"新建|创建|写入|保存|存储|另存|\b(?:save|write|create)\b", re.I)
 _APP = re.compile(r"""App: ["'](?:文本编辑|TextEdit)["']""")
 _SHEET = re.compile(r"(?m)^[+~]?[ \t]*\d+ (?:表单|sheet) (?:保存|存储|Save)(?:,|$)")
@@ -34,38 +34,28 @@ _DOCUMENT = re.compile(r"(?m)^[+~]?[ \t]*\d+ standard window .*?, Document: file
 _QUOTED = r"[“\"`「](?P<words>[^”\"`」\n]+)[”\"`」]"
 _BODY = re.compile(r"(?:写入|内容为|\bwrite)\s*[：:]?\s*" + _QUOTED, re.I)
 _PLAIN = re.compile(r"写入[ \t]+(?P<words>[a-zA-Z0-9]+(?: [a-zA-Z0-9]+)*)[ \t]*(?:并保存|[。！]|$)")
-# Only words that go on writing: with any other word between them, the next quote may be a name or a font.
-_NEXT = re.compile(r"(?:[\s,，、;；.。&+]|and|then|write|below(?: it)?|under it"
-                   r"|(?:on )?(?:the |a )?(?:(?:new|next|first|second|third|last) )?line(?: \d+)?"
-                   r"|和|与|以及|然后|再|接着|后|写入|在?(?:换行|另起一行|下一行|第[一二三四五六七八九十\d]+行))*" + _QUOTED, re.I)
-_MARKER = r"(?:(?:[-*•]|\d{1,2}[.)、])\s*)?"
+# A plain list goes on with the next quote: a comma, "and" or the next line, and no other word.
+_NEXT = re.compile(r"[\s,，、]*(?:(?:and|和|与|以及)\s*)?(?P<line>(?:then |然后)?(?:on (?:the|a) (?:next|new) line|在?下一行|换行|另起一行)"
+                   r"(?:[\s,，:：后再]|write|写入)*)?" + _QUOTED, re.I)
+_LINE_BREAK = r"[ \t,，、;；.。]*\n\s*"
+_GAP = r"[\s,，、;；.。]*(?:(?:and|和|与|以及)\s*)?(?:(?<![a-zA-Z0-9])|(?![a-zA-Z0-9]))"
 # The driver quotes a value with a comma, and writes several lines as a block under the element.
 _EDITOR = re.compile(r"(?m)^[+~]?[ \t]*\d+ (?:文本输入区|text area) \([^\n)]*text-input[^\n)]*\)"
-                     r"(?: Value: (\"(?:[^\"\\\n]|\\.)*\"|[^\"\n][^\n]*?(?=, [A-Z][A-Za-z ]*: |$))|[^\n]*\n[ \t]*Value:((?:\n[ \t]*\| [^\n]*)+))")
+                     r"(?: Value: (\"(?:[^\"\\\n]|\\.)*\"|[^\"\n][^\n]*?(?=, [A-Z][A-Za-z ]*: |$))|[^\n]*\n[+~]?[ \t]*Value:((?:\n[+~]?[ \t]*\| [^\n]*)+))")
 
 
-def _literal_body(text: str) -> tuple[str, ...]:
-    """The literal, single-line texts to write, in order. Free-form descriptions are for the model to check."""
-    match = _BODY.search(text) or _PLAIN.search(text)
-    parts = []
-    while match and not _PATH.search(match["words"]):
-        parts.append(match["words"])
-        match = _NEXT.match(text, match.end())
-    return tuple(parts)
-
-
-def _quoted_from_the_body(request: str) -> list[str]:
-    start = _BODY.search(request)
-    quoted = re.findall(_QUOTED, request[start.start():]) if start else []
-    return [words for words in quoted if not _PATH.search(words)]
-
-
-def _body_pattern(parts: tuple[str, ...]) -> re.Pattern[str]:
-    """One text exactly as asked; several in order, with only spaces, list marks or a word like "and" between them."""
-    if len(parts) < 2:
-        return re.compile("".join(map(re.escape, parts)))
-    gap = r"[\s,，、;；.。]*(?:(?:and|和)\s*)?" + _MARKER + r"(?:(?<![a-zA-Z0-9])|(?![a-zA-Z0-9]))"
-    return re.compile(_MARKER + gap.join(map(re.escape, parts)) + r"\s*")
+def _literal_body(request: str) -> re.Pattern[str] | None:
+    """The text to write: a plain list of quotes whole and in order, in any other sentence the first quote alone."""
+    first = _BODY.search(request) or _PLAIN.search(request)
+    if first is None:
+        return None
+    listed, end = re.escape(first["words"]), first.end()
+    while (more := _NEXT.match(request, end)) and not _PATH.fullmatch(more["words"]):
+        listed += (_LINE_BREAK if more["line"] else _GAP) + re.escape(more["words"])
+        end = more.end()
+    # A quote left over can be a name, a font or text to leave out.
+    unread = any(not _PATH.fullmatch(words) for words in re.findall(_QUOTED, request[end:]))
+    return re.compile(re.escape(first["words"]) if unread else listed)
 
 
 def _shown(value: str) -> str:
@@ -86,16 +76,6 @@ def _editor_text(tree: str) -> str | None:
     return "\n".join(_shown(line.split("| ", 1)[1]) for line in match[2].splitlines()[1:])
 
 
-def _has_in_order(text: str, parts: list[str]) -> bool:
-    at = 0
-    for part in parts:
-        found = text.find(part, at)
-        if found < 0:
-            return False
-        at = found + len(part)
-    return True
-
-
 class TextEditSave:
     guidance = _GUIDANCE
 
@@ -113,8 +93,6 @@ class TextEditSave:
         self.target = posixpath.expanduser(path)
         self.chinese = chinese
         self.body = _literal_body(request)
-        self.quoted = _quoted_from_the_body(request)
-        self.pattern = _body_pattern(self.body)
         self.shown: str | None = None  # the editor's text beside the last document path
         self.sheet = False
         self.verified = False
@@ -143,13 +121,7 @@ class TextEditSave:
                 self.shown = _editor_text(text)
 
     def _written(self) -> bool:
-        if not self.body:
-            return True
-        if self.shown is None:
-            return False
-        # A later quote can be more text, or a name such as a font: then either reading is right.
-        more = len(self.quoted) > len(self.body)
-        return self.pattern.fullmatch(self.shown) is not None or (more and _has_in_order(self.shown, self.quoted))
+        return self.body is None or (self.shown is not None and self.body.fullmatch(self.shown) is not None)
 
     def refusal(self, code: str) -> str | None:
         if self.blocked:
