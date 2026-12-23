@@ -40,8 +40,8 @@ def test_a_correction_spoken_over_the_answer_to_a_question_waits_for_resume(lang
 
 
 def test_a_twelve_second_reply_goes_out_whole_before_a_correction_cuts_its_last_second():
-    result = _replay("en", "ack", "--reply-s", "12")
-    assert result["whole"] and result["samples"] == 12 * 24000
+    result = _replay("en", "ack", "--long-reply-s", "12")
+    assert result["packets"] == list(range(1000, 1120)) and result["samples"] == 12 * 24000
     assert 0 < result["cut_ms_remaining"] < 1000
 
 

@@ -47,6 +47,12 @@ struct Queue {
     full: bool,
 }
 
+impl Queue {
+    fn is_empty(&self) -> bool {
+        self.packets.is_empty()
+    }
+}
+
 fn cost(packet: &Packet) -> usize {
     packet.1.len() + std::mem::size_of::<Packet>()
 }
@@ -64,31 +70,30 @@ impl Playback {
         self.ready.notify_one();
     }
 
-    /// Once full, nothing is taken until what waits has been played: a reply ends early and never skips words.
-    fn push(&self, packet: Packet) {
+    /// Whether this is the first packet left out. Once full, nothing is taken until what waits has been played: a
+    /// reply ends early and never skips words.
+    fn push(&self, packet: Packet) -> bool {
         let mut queue = self.queue.lock().unwrap();
         let size = queue.bytes + cost(&packet);
-        if size > MAX_QUEUED && !queue.full {
-            eprintln!("openSkydive: the voice reply waiting for the speaker is full; the rest of it is not played");
-            queue.full = true;
+        if queue.full || size > MAX_QUEUED {
+            return !std::mem::replace(&mut queue.full, true);
         }
-        if !queue.full {
-            queue.bytes = size;
-            queue.packets.push_back(packet);
-            self.ready.notify_one();
-        }
+        queue.bytes = size;
+        queue.packets.push_back(packet);
+        self.ready.notify_one();
+        false
     }
 
     #[cfg(any(test, target_os = "macos", windows))]
     pub(super) fn recv_timeout(&self, timeout: std::time::Duration) -> Option<Packet> {
         let mut queue = self.queue.lock().unwrap();
-        if queue.packets.is_empty() && !timeout.is_zero() {
+        if queue.is_empty() && !timeout.is_zero() {
             // A cut may wake us without a packet so the player can stop immediately.
             queue = self.ready.wait_timeout(queue, timeout).unwrap().0;
         }
         let packet = queue.packets.pop_front()?;
         queue.bytes -= cost(&packet);
-        queue.full &= !queue.packets.is_empty();
+        queue.full &= !queue.is_empty();
         Some(packet)
     }
 
@@ -187,7 +192,9 @@ impl Duplex {
                     if let Some(data) = value["pcm"].as_str().filter(|s| s.len() <= 12800) {
                         if let Ok(bytes) = STANDARD.decode(data) {
                             if !bytes.is_empty() && bytes.len() % 2 == 0 {
-                                stream.speaker.push((seq, bytes));
+                                if stream.speaker.push((seq, bytes)) {
+                                    eprintln!("openSkydive: too much of a voice reply waits for the speaker: the rest of it is not played");
+                                }
                             }
                         }
                     }
@@ -350,18 +357,20 @@ mod tests {
 
     #[test]
     fn a_full_queue_ends_the_reply_there_and_takes_the_next_one_once_it_is_played() {
-        for packet in [2, 960, 9600] {
+        for packet in [2, 960, 9568] {
             let device = Duplex::default();
             let (rx, _) = waiting(&device);
             let fits = MAX_QUEUED / (packet + std::mem::size_of::<Packet>());
             let sound = vec![1; packet];
-            for _ in 0..fits + 3 {
-                rx.push((0, sound.clone()));
+            for _ in 0..fits {
+                assert!(!rx.push((0, sound.clone())));
             }
+            assert!(rx.push((0, sound.clone())), "the first one left out is told");
+            assert!(!rx.push((0, sound.clone())), "and only that one");
             assert_eq!(rx.queue.lock().unwrap().packets.len(), fits);
             // Room for one packet is not taken by the rest of the reply that was cut short.
             assert!(rx.try_recv().is_ok());
-            rx.push((0, sound.clone()));
+            assert!(!rx.push((0, sound.clone())));
             assert_eq!(rx.queue.lock().unwrap().packets.len(), fits - 1);
             for _ in 1..fits {
                 assert!(rx.try_recv().is_ok());

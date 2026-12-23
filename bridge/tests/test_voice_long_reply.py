@@ -4,11 +4,12 @@ import base64
 
 import pytest
 
+from openskydive_bridge import live_voice
 from openskydive_bridge.live_port import LiveEvent
 from openskydive_bridge.speech_detect import SpeechDetector
-from openskydive_bridge.voice_overlap import PLAYER_MAX_S
+from openskydive_bridge.voice_overlap import PLAYER_MAX_S, Overlap
 
-from .test_live_voice import App, ear
+from .test_live_voice import App, FakeBackend, ear, kept_open
 from .test_local_words import FakeSpotter
 from .test_voice_activity import LOUD, QUIET, activity, hears
 
@@ -102,7 +103,8 @@ async def test_a_reply_too_long_to_wait_ends_early_is_logged_once_and_the_next_o
     await app.session.close()
 
 
-async def test_a_connection_is_not_closed_as_idle_while_its_reply_still_plays():
+async def test_a_connection_is_not_closed_as_idle_while_its_reply_still_plays(monkeypatch):
+    monkeypatch.setattr(live_voice, "KEEP_TICK_S", 0.01)
     clock = Clock()
     app = await replies(clock, SPEECH * 90_000, packet_ms=200, speed=10, idle=60.0)
     await app.backend.says(LiveEvent("turn_done"))
@@ -112,7 +114,40 @@ async def test_a_connection_is_not_closed_as_idle_while_its_reply_still_plays():
     app.live._idle = asyncio.create_task(app.live._close_when_idle())
     await asyncio.sleep(0.12)
     assert not app.backend.closed and len(app.of("voice_cut")) == cuts
-    clock.now = 100 + 91
+    clock.now = app.live._overlap.until
     await asyncio.sleep(0.12)
     assert app.backend.closed
+    await app.session.close()
+
+
+async def test_a_kept_open_connection_is_renewed_only_once_its_reply_was_heard(monkeypatch):
+    class Limited(FakeBackend):
+        renew_after_s = 0.05
+
+    clock = Clock()
+    app = await kept_open(monkeypatch, backend=Limited)
+    app.live._clock = clock
+    first = app.backend
+    app.live._overlap.until = clock.now + 1
+    await asyncio.sleep(0.2)
+    assert not first.closed and app.backend is first
+    clock.now = app.live._overlap.until
+    await asyncio.sleep(0.1)
+    assert first.closed
+    await app.session.close()
+
+
+def test_exactly_the_limit_waits_and_one_packet_more_waits_for_the_rest_to_be_played():
+    overlap, second = Overlap(), SPEECH * 1000
+    room = PLAYER_MAX_S - 0.16  # the margin before the first sound
+    assert overlap.playback(SPEECH * round(room * 1000), 0.0) and not overlap.full
+    assert overlap.until == overlap.queued_until == PLAYER_MAX_S
+    assert overlap.playback(second, 0.5) == b"" and overlap.full
+    assert overlap.playback(PAUSE, 100.0) == b"" and overlap.full  # there is room, but words in between are gone
+    assert overlap.playback(second, PLAYER_MAX_S) == second and not overlap.full
+
+
+async def test_one_packet_longer_than_the_limit_is_left_out_and_logged():
+    app = await replies(Clock(), SPEECH * 200_000, packet_ms=200_000)
+    assert not app.of("voice_audio") and [event for event, _ in app.marks].count("live_reply_too_long") == 1
     await app.session.close()

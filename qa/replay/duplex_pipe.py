@@ -28,7 +28,8 @@ async def run():
         if language:
             from qwen_script import ScriptedQwen
             provider = "qwen"
-            factory = lambda: ScriptedQwen(language, "ack", native=True, reply_s=float(os.environ.get("OPENSKYDIVE_QA_REPLY_S", "1")))
+            long_reply_s = float(os.environ.get("OPENSKYDIVE_QA_LONG_REPLY_S", "0"))
+            factory = lambda: ScriptedQwen(language, "ack", native=True, long_reply_s=long_reply_s)
             live = LiveVoice(factory, hands, em)
         else:
             factory = lambda: realtime_backend.create_backend(os.environ)

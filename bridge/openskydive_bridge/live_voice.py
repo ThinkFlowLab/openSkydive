@@ -1828,8 +1828,9 @@ class LiveVoice:
                 if backend is not watched:
                     watched, opened, pinged = backend, loop.time(), loop.time()
                 idle = self._turn is None and not self._pending
-                renew = getattr(backend, "renew_after_s", None)
-                if renew is not None and loop.time() - opened >= renew and idle and not self._playing():
+                playing = self._clock() < self._overlap.until  # closing the connection would cut the reply being heard
+                renew = None if playing else getattr(backend, "renew_after_s", None)
+                if renew is not None and loop.time() - opened >= renew and idle:
                     self._mark("live_renew", after_s=round(loop.time() - opened))
                     await self._close()
                     delay = 0.0
@@ -1864,8 +1865,11 @@ class LiveVoice:
         if self.provider in self.keep_open:
             return  # kept open while voice is on (``_keep_connected``)
         while self._backend is not None:
+            if self._clock() < self._overlap.until:  # closing would cut the reply being heard
+                await asyncio.sleep(KEEP_TICK_S)
+                continue
             left = self._idle_close_s - (self._clock() - self._last_speech)
-            if left <= 0 and self._turn is None and not self._playing():  # no turn open: a reply that never came timed out already
+            if left <= 0 and self._turn is None:  # no turn open: a reply that never came timed out already
                 self._mark("live_idle_close")
                 await self._close()
                 self._say_state()
@@ -1881,10 +1885,6 @@ class LiveVoice:
         return "\n".join(lines)
 
     # --- what the model sends ---------------------------------------------------------------------------
-    def _playing(self) -> bool:
-        """Whether a reply is still being heard: closing the connection would cut it."""
-        return self._clock() < self._overlap.until
-
     def _play_audio(self, data: bytes) -> None:
         if not self.sound:
             return
