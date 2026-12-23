@@ -1642,7 +1642,7 @@ class LiveVoice:
         made yet, and a hum would cost the user a part of the question."""
         with contextlib.suppress(TimeoutError):
             async with asyncio.timeout(READING_WAIT_S):
-                while self._turn is turn and self._pending:
+                while self._turn is turn and turn.task_epoch == self._task_epoch and self._pending:
                     await asyncio.sleep(0.02)
         if self._turn is not turn:  # the user began another sentence, or voice went off
             self._say_unanswered(turn, turn.local_words)
