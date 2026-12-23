@@ -51,6 +51,8 @@ _OPTIONAL: Mapping[str, Callable[[object], bool]] = {
     "voice_answers": lambda value: isinstance(value, bool),
     # The speaker button as it stands when voice is turned on; without it the sound is on.
     "voice_sound": lambda value: isinstance(value, bool),
+    # set_live_voice on: nobody heard quiet at the microphone before this, so a sentence may be under way.
+    "voice_unheard": lambda value: isinstance(value, bool),
     "notes": is_app_notes,
     "front_app": lambda value: isinstance(value, str),
     "ui": lambda value: isinstance(value, list) and all(isinstance(item, str) for item in value),

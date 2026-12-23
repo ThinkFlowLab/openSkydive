@@ -94,7 +94,7 @@ export type AgentEvent =
   /**
    * GPT-Live reports a budget reservation in spent_usd. Other providers report usage so far.
    */
-  | { type: "live_voice"; voice_provider?: VoiceProvider; on: boolean; connected: boolean; spent_usd: number; reason: string }
+  | { type: "live_voice"; voice_provider?: VoiceProvider; on: boolean; connected: boolean; spent_usd: number; reason: string; loading?: true }
   /** What cloud voice heard and did: the intent, the words it passed on (the user's) and the transcript of the user. */
   | { type: "voice_intent"; intent: string; text: string; heard: string; done: boolean; note: string }
   /**
@@ -178,6 +178,8 @@ export type AgentCommand =
       voice_screen_idle?: boolean;
       /** "Approve confirmations by voice" is on in Settings. The bridge heeds it for every ear but `asr-chat`. */
       voice_answers?: boolean;
+      /** Dictation could not vouch for quiet before this: a sentence may be under way. */
+      voice_unheard?: true;
       /** The speaker button is off; without it the sound is on. */
       voice_sound?: false;
     } & (
@@ -279,7 +281,7 @@ export function isTarget(value: unknown): value is string {
 }
 
 /** The one event type each optional mark belongs to; anything but `true` is left out. */
-const MARKS = { early: "voice_request", withdrawn: "stopped" } as const;
+const MARKS = { early: "voice_request", withdrawn: "stopped", loading: "live_voice" } as const;
 
 function keepMarks(event: Record<string, unknown>, json: Record<string, unknown>): void {
   for (const [mark, type] of Object.entries(MARKS)) if (event["type"] === type && json[mark] === true) event[mark] = true;

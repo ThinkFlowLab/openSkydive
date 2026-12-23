@@ -1,23 +1,28 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type OverlayState } from "../src/core/overlayState";
 import type { AgentCommand, AgentEvent } from "../src/core/protocol";
-import { Controller, VOICE_CONNECT_MS } from "../src/ui/controller";
+import { Controller, QUIET_MS, QUIET_WAIT_MS, VOICE_CONNECT_MS } from "../src/ui/controller";
+import { cloudLine } from "../src/ui/view";
 import { VoiceLink, type SpeechSource } from "../src/ui/voice";
 
 /** Dictation as the bar drives it: `says` reaches the bar only while it listens. */
 class FakeDictation implements SpeechSource {
   readonly available = true;
+  tellsSound = true;
   starts = 0;
+  hears: (on: boolean | null) => void = () => {};
+  ends: (reason: string) => void = () => {};
   private onText: ((text: string, final: boolean) => void) | null = null;
   get listening(): boolean {
     return this.onText !== null;
   }
-  start(onText: (text: string, final: boolean) => void): void {
+  start(onText: (text: string, final: boolean) => void, ended = this.ends, onSound: (on: boolean | null) => void = this.hears): void {
     this.starts++;
-    this.onText = onText;
+    [this.onText, this.ends, this.hears] = [onText, ended, onSound];
   }
   stop(): void {
     this.onText = null;
+    this.hears = () => {};
   }
   says(text: string, final: boolean): void {
     this.onText?.(text, final);
@@ -37,9 +42,15 @@ const settle = async (): Promise<void> => void (await vi.advanceTimersByTimeAsyn
 const cloud = (on: boolean, connected: boolean, reason = ""): void => deliver({ type: "live_voice", on, connected, spent_usd: 0, reason });
 const ran = (): string[] => sent.flatMap((line) => (line.type === "start" || line.type === "follow_up" ? [line.text] : []));
 const switches = (): unknown[] => sent.flatMap((line) => (line.type === "set_live_voice" ? [line.on ? "on" : line.why] : []));
+/** Dictation hears nothing for as long as Cloud voice waits for. */
+const quiet = (): void => {
+  dictation.hears(false);
+  vi.advanceTimersByTime(QUIET_MS);
+};
 const opens = async (): Promise<void> => {
   bar.handle({ type: "open" });
   await settle();
+  quiet();
 };
 /** Cloud voice took the microphone from dictation and hears. */
 const cloudListens = async (): Promise<void> => {
@@ -48,64 +59,188 @@ const cloudListens = async (): Promise<void> => {
   deliver({ type: "voice_listening" });
 };
 
-beforeEach(() => {
-  vi.useFakeTimers();
+const build = (): void => {
   sent = [];
   dictation = new FakeDictation();
-  voice = new VoiceLink(dictation, { heard: (text) => bar.hear(text), submit: (text) => bar.handle({ type: "submit", text }) });
+  voice = new VoiceLink(dictation, { heard: (text) => bar.hear(text), submit: (text) => bar.handle({ type: "submit", text }), sound: () => bar.awaitQuiet() });
   bar = new Controller({
     transport: { send: (command) => void sent.push(command), onEvent: (listener) => { deliver = listener; return () => {}; } },
     render: (state: OverlayState) => voice.update(state),
     clock: () => 0, newTaskId: () => "t1", openPane: () => {}, voiceOnOpen: async () => "gemini",
+    dictationHears: () => voice.hearing,
   });
+};
+beforeEach(() => {
+  vi.useFakeTimers();
+  build();
 });
 afterEach(() => {
   bar.dispose();
   vi.useRealTimers();
 });
 
-describe("a sentence dictation has begun while Cloud voice starts", () => {
-  it("is finished by dictation, and Cloud voice does not start for this opening", async () => {
-    await opens();
-    dictation.says("do not", false);
-    expect(switches()).toEqual(["on", "dictating"]);
-    cloud(false, false);
-    expect([dictation.starts, dictation.listening, bar.current.liveVoice.note]).toEqual([1, true, expect.stringContaining("dictation")]);
-    dictation.says(WHOLE, false);
-    dictation.says(WHOLE, true);
-    expect([ran(), switches()]).toEqual([[WHOLE], ["on", "dictating"]]);
+describe("Cloud voice that starts while dictation has the microphone", () => {
+  const waits = (): [unknown[], boolean] => [switches(), bar.current.liveVoice.opening !== undefined];
+  beforeEach(async () => {
+    bar.handle({ type: "open" });
+    await settle();
   });
 
-  it("is not run when the bridge had already turned voice on: what dictation hears next waits for a look", async () => {
-    await opens();
+  it("is asked for once dictation has heard quiet for longer than a pause, counted from when its microphone is open", () => {
+    vi.advanceTimersByTime(QUIET_MS * 2);
+    expect(waits()).toEqual([[], true]);
+    dictation.hears(false);
+    vi.advanceTimersByTime(QUIET_MS - 1);
+    expect(waits()).toEqual([[], true]);
+    vi.advanceTimersByTime(1);
+    expect(sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "gemini", voice_answers: true });
+  });
+
+  it("says what it waits for, until it is asked for", () => {
+    expect(cloudLine(bar.current)).toContain("once it is quiet");
+    quiet();
+    expect(cloudLine(bar.current)).toBe("Starting cloud voice with Gemini.");
+  });
+
+  it("waits again after a sound, with or without words", () => {
+    dictation.hears(false);
+    vi.advanceTimersByTime(QUIET_MS - 1);
+    dictation.hears(true);
+    vi.advanceTimersByTime(QUIET_MS);
+    dictation.hears(false);
+    vi.advanceTimersByTime(QUIET_MS - 1);
+    expect(switches()).toEqual([]);
+    dictation.says("do", false); // words it had no sound for
+    vi.advanceTimersByTime(QUIET_MS - 1);
+    expect(switches()).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(switches()).toEqual(["on"]);
+  });
+
+  it.each<[string, () => void]>([
+    ["a sound", () => dictation.hears(true)],
+    ["a word", () => dictation.says("do", false)],
+  ])("is called back by %s before it is on, and asked for again in quiet", (_, speaks) => {
+    quiet();
+    speaks();
+    cloud(false, false);
+    expect([waits(), dictation.listening, dictation.starts]).toEqual([[["on", "dictating"], true], true, 1]);
+    quiet();
+    expect(switches()).toEqual(["on", "dictating", "on"]);
+  });
+
+  it("comes on with the task that the dictated sentence starts, before it", () => {
+    dictation.hears(false);
+    dictation.hears(true);
+    dictation.says(WHOLE, false);
+    dictation.hears(false);
+    vi.advanceTimersByTime(1500);
+    dictation.says(WHOLE, true);
+    expect(sent.map((line) => line.type)).toEqual(["set_live_voice", "start"]);
+    expect([ran(), sent[0]]).toEqual([[WHOLE], expect.objectContaining({ on: true, voice_unheard: true })]);
+  });
+
+  it("does not come on with another agent's task", () => {
+    dictation.hears(false);
+    bar.handle({ type: "submit", text: "Export", remote: "r1" });
+    vi.advanceTimersByTime(QUIET_WAIT_MS * 2);
+    expect(waits()).toEqual([[], false]);
+  });
+
+  it("is not switched on with a task when no voice was on its way", () => {
+    bar.handle({ type: "toggleLiveVoice" });
+    dictation.says(WHOLE, true);
+    expect([ran(), switches()]).toEqual([[WHOLE], []]);
+  });
+
+  it("stops waiting in a room that is never quiet, and then takes no sentence that is under way", () => {
+    for (let n = 0; n < 12; n++) {
+      dictation.hears(n % 2 === 0);
+      vi.advanceTimersByTime(QUIET_WAIT_MS / 10);
+    }
+    expect(sent).toEqual([expect.objectContaining({ on: true, voice_unheard: true })]);
+    dictation.hears(true);
+    expect(switches()).toEqual(["on"]);
+  });
+
+  it("stops waiting after one such time in all, however often it was called back", () => {
+    for (let n = 0; n < 3; n++) {
+      quiet();
+      vi.advanceTimersByTime(1400);
+      dictation.hears(true);
+      vi.advanceTimersByTime(200);
+    }
+    expect(sent.at(-1)).toMatchObject({ on: true, voice_unheard: true });
+  });
+
+  it("does not wait for a dictation that stopped on its own", () => {
+    dictation.ends("No microphone was found.");
+    expect(sent).toEqual([expect.objectContaining({ on: true, voice_unheard: true })]);
+  });
+
+  it.each<[string, () => void]>([
+    ["closes the bar", () => bar.handle({ type: "close" })],
+    ["clicks Cancel", () => bar.handle({ type: "toggleLiveVoice" })],
+    ["turns the mic off", () => bar.handle({ type: "toggleMic" })],
+  ])("is never asked for when the person %s first, and the bridge hears nothing of it", (_, act) => {
+    dictation.hears(false);
+    act();
+    vi.advanceTimersByTime(QUIET_WAIT_MS * 2);
+    expect(waits()).toEqual([[], false]);
+  });
+
+  it("may load its models for longer than the limit for connecting, and is limited once it is on", () => {
+    quiet();
+    deliver({ type: "live_voice", on: false, connected: false, spent_usd: 0, reason: "", loading: true });
+    vi.advanceTimersByTime(VOICE_CONNECT_MS * 3);
+    expect(waits()).toEqual([["on"], true]);
+    cloud(true, false);
+    vi.advanceTimersByTime(VOICE_CONNECT_MS);
+    expect(switches()).toEqual(["on", "not_connected"]);
+  });
+
+  it("does not hear a refused late answer as its own", () => {
+    quiet();
     dictation.says("do not", false);
     cloud(true, false);
     cloud(false, false);
     dictation.says(TAIL, true);
     expect([ran(), bar.current.draft]).toEqual([[], TAIL]);
   });
+});
 
-  it("leaves Cloud voice for the next opening", async () => {
-    await opens();
-    dictation.says("do not", false);
-    cloud(false, false);
-    bar.handle({ type: "close" });
-    await opens();
-    expect([switches(), bar.current.liveVoice.note]).toEqual([["on", "dictating", "on"], ""]);
-  });
+it("a dictation that cannot tell what it hears is not waited for, and vouches for nothing", async () => {
+  dictation.tellsSound = false;
+  await opens();
+  expect(sent).toEqual([expect.objectContaining({ on: true, voice_unheard: true })]);
+});
 
-  it("gives way as well when the person used the switch", async () => {
-    await opens();
-    cloud(false, false, "No key");
-    bar.handle({ type: "toggleLiveVoice", provider: "qwen" });
-    dictation.says("do not", false);
-    expect(switches()).toEqual(["on", "on", "dictating"]);
-  });
-
-  it("is not begun by silence", async () => {
-    await opens();
-    dictation.says(" ", false);
-    expect(switches()).toEqual(["on"]);
+describe("a sentence with a pause after its start, begun at any moment of the opening", () => {
+  // The bridge answers 0.2 s after it is asked; from "on" the microphone is Cloud voice's.
+  const ANSWERS_MS = 200;
+  it.each([300, 700, 1000, 1500])("is dictation's whole or not at all, with a pause of %i ms", async (pause) => {
+    const split: number[] = [];
+    for (let begins = 0; begins <= 4000; begins += 50) {
+      bar.dispose();
+      build();
+      bar.handle({ type: "open" });
+      await settle();
+      dictation.hears(false);
+      const said = [begins, begins + 350, begins + 350 + pause, begins + 1550 + pause]; // on, off, on, off
+      let asked: number | null = null;
+      const listened: boolean[] = [];
+      for (let t = 0; t <= 8000; t += 50) {
+        const at = said.indexOf(t);
+        if (at >= 0) dictation.hears(at % 2 === 0);
+        if (at === 0 || at === 2) listened.push(dictation.listening);
+        if (switches().at(-1) === "on") asked ??= t;
+        else asked = null;
+        if (asked !== null && t - asked === ANSWERS_MS) cloud(true, true);
+        await vi.advanceTimersByTimeAsync(50);
+      }
+      if (listened[0] && !listened[1]) split.push(begins);
+    }
+    expect(split).toEqual([]);
   });
 });
 

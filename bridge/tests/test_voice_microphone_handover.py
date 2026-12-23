@@ -9,7 +9,7 @@ import pytest
 from openskydive_bridge import local_words
 from openskydive_bridge.live_asr_chat import API_BASE_VARIABLE, AsrChatLive
 from openskydive_bridge.live_port import LiveEvent
-from openskydive_bridge.live_voice import START_MISSED_EN, START_MISSED_ZH, UNDELIVERED_EN
+from openskydive_bridge.live_voice import HANDOVER_GAP_S, START_MISSED_EN, START_MISSED_ZH, UNDELIVERED_EN, says_again
 from openskydive_bridge.speech_detect import SpeechDetector
 
 from .test_live_asr_chat import ScriptedAsr, _chat_response, _mock_transport
@@ -25,7 +25,12 @@ SENTENCE = [LOUD] * 60 + [QUIET] * SPEECH_ENDS  # 1.2 s: longer than a click or 
 async def opened(words, agent=None, spotter=None, **voice):
     app = App(agent, spotter=spotter or FakeSpotter(words), detector_factory=SpeechDetector, **voice)
     await app.voice_on()
+    assert app.live._ready_spotter() is not None
     return app
+
+
+def says(app, words):
+    app.live._spotter.final = app.live._spotter.partial = words
 
 
 async def answered(app, words):
@@ -64,15 +69,73 @@ async def test_each_opening_of_the_microphone_starts_anew():
     await app.session.close()
 
 
-async def test_it_runs_once_it_is_said_again():
+@pytest.mark.parametrize("again", [WHOLE, TAIL])
+async def test_it_runs_once_it_is_said_again_however_soon(again):
     app = await opened(TAIL)
     await hears(app, *SENTENCE)
-    app.live._spotter.final = app.live._spotter.partial = WHOLE
-    app.live._clock = lambda now=app.live._clock: now() + 5  # the person reads the line first
+    says(app, again)
     await hears(app, *SENTENCE)
-    await answered(app, WHOLE)
-    assert requests(app) == [WHOLE]
+    await answered(app, again)
+    assert requests(app) == [again]
     await app.session.close()
+
+
+@pytest.mark.parametrize("before, words, again", [
+    ("delete the second note", "do not delete the second note", True), ("Delete the second note.", "delete the second note", True),
+    ("删除第二条", "不要删除第二条", True), ("open row 2", "please open row 2 now", True),
+    ("send", "send it tomorrow", False), ("", "send it tomorrow", False), ("not", "delete it, not the other", False),
+    ("delete the note", "delete the second note", False), ("the second note", "note the second", False), ("open row 2", "open row 3", False),
+])
+def test_only_the_same_words_together_and_in_order_are_a_repeat(before, words, again):
+    assert says_again(words, before) is again
+
+
+async def test_talk_in_the_room_does_not_keep_refusing_for_ever():
+    app = await opened("and then she said")
+    now = app.live._clock()
+    app.live._clock = lambda: now
+    for n in range(20):
+        says(app, f"and then she said {n} things more")
+        await hears(app, *[LOUD] * 60)
+        now += 1.2
+        await hears(app, *[QUIET] * SPEECH_ENDS)
+        now += 0.6
+    refused = [text for text in alerts(app) if text == START_MISSED_EN]
+    assert 1 <= len(refused) <= 7
+    await app.session.close()
+
+
+# How long each start is, spoken; what follows it is the request that must not run alone.
+STARTS = {"do not": 0.35, "please don't": 0.5, "whatever you do, do not": 1.2}
+
+
+@pytest.mark.parametrize("start", STARTS)
+@pytest.mark.parametrize("pause", [0.3, 0.7, 1.0, 1.5])
+async def test_a_paused_sentence_never_runs_without_its_start_whenever_the_microphone_opens(start, pause):
+    """Dictation lets go in silence, and this microphone opens ``gap`` seconds later. The start is said from then on."""
+    ran = []
+    for gap in (0.1, 0.3, 0.5, 0.6, 1.0, 2.0):
+        for begins in (n / 10 for n in range(round((gap + 0.6) * 10))):
+            ends = begins + STARTS[start]
+            if ends <= gap <= HANDOVER_GAP_S:
+                continue  # all of it in a gap this short: neither microphone was open, and the bridge cannot know
+            app = await opened("")  # a start without its first sounds has no words
+            opening = app.live._clock()
+            app.live._ready_at = opening - gap
+            sound = [LOUD if begins <= t < ends or ends + pause <= t < ends + pause + 1.2 else QUIET
+                     for t in (gap + 0.02 * n for n in range(round((ends + pause + 2.4) * 50)))]
+            for n, block in enumerate(sound):
+                if gap + 0.02 * n > ends + pause:
+                    says(app, TAIL)
+                app.live._clock = lambda at=opening + 0.02 * n: at
+                app.live.feed(block)
+                while not app.live._frames.empty():
+                    await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            if len(to_model(app)) and begins < gap + 0.5:
+                ran.append((gap, begins))
+            await app.session.close()
+    assert ran == []
 
 
 async def test_a_sentence_after_a_moment_of_quiet_runs():
@@ -101,8 +164,10 @@ async def test_a_whole_sentence_said_while_the_model_connects_reaches_it_from_it
 
 
 async def test_the_rest_of_it_after_a_breath_never_runs_either():
-    app = await opened(TAIL)
-    await hears(app, *SENTENCE, *SENTENCE)
+    app = await opened("delete the second note")
+    await hears(app, *SENTENCE)
+    says(app, "but open the first one")
+    await hears(app, *SENTENCE)
     await answered(app, "but open the first one")
     assert requests(app) == [] and to_model(app) == []
     await app.session.close()
@@ -116,8 +181,7 @@ async def test_the_local_ear_with_a_chat_server_gets_only_the_sentence_heard_fro
                                                          asr_factory=lambda: asr, transport=transport))
     await hears(app, *SENTENCE)
     assert (asr.chunks, asked, requests(app), alerts(app)) == ([], [], [], [START_MISSED_EN])
-    app.live._spotter.final = app.live._spotter.partial = WHOLE
-    app.live._clock = lambda now=app.live._clock: now() + 5
+    says(app, WHOLE)
     await hears(app, *SENTENCE)
     async with asyncio.timeout(2):
         while not requests(app):
@@ -148,13 +212,18 @@ async def test_a_noise_as_the_microphone_opens_says_nothing():
     await app.session.close()
 
 
-async def test_a_whole_sentence_right_after_that_noise_runs():
+async def test_a_sentence_right_after_a_sound_with_no_words_may_be_its_rest_and_is_refused_once():
+    """The recognizer has no words for a cut "do not", as it has none for a cough."""
     app = await opened("")
-    await hears(app, *[LOUD] * 5, *[QUIET] * 30)
-    app.live._spotter.final = app.live._spotter.partial = WHOLE
+    await hears(app, *[LOUD] * 15, *[QUIET] * 35)
+    says(app, TAIL)
+    await hears(app, *SENTENCE)
+    await answered(app, TAIL)
+    assert requests(app) == [] and alerts(app) == [START_MISSED_EN]
+    says(app, WHOLE)
     await hears(app, *SENTENCE)
     await answered(app, WHOLE)
-    assert requests(app) == [WHOLE] and alerts(app) == []
+    assert requests(app) == [WHOLE]
     await app.session.close()
 
 
@@ -213,10 +282,10 @@ async def test_voice_is_not_on_until_its_microphone_may_open(monkeypatch):
     app.live.keep_open = frozenset({"gemini"})
     await app.send("set_live_voice", on=True)
     await asyncio.sleep(0.05)  # its connection opens meanwhile
-    assert app.backends and [e.fields["on"] for e in app.of("live_voice")] == []
+    assert app.backends and [(e.fields["on"], e.fields["loading"]) for e in app.of("live_voice")] == [(False, True)]
     ready.set()
     await app.live._loading
     await asyncio.sleep(0)
     said = [e.type for e in app.events if e.type in ("live_voice", "voice_ready")]
-    assert said == ["live_voice", "voice_ready"] and app.of("live_voice")[0].fields["on"] is True
+    assert said == ["live_voice", "live_voice", "voice_ready"] and app.of("live_voice")[1].fields["on"] is True
     await app.session.close()

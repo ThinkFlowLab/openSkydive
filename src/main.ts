@@ -105,6 +105,7 @@ async function startBar(): Promise<void> {
   };
   voice = new VoiceLink(speech, {
     heard: (text) => controller?.hear(text),
+    sound: () => controller?.awaitQuiet(),
     submit: (text) => controller?.handle({ type: "submit", text }),
     held: redraw,
     ended: redraw,
@@ -123,6 +124,7 @@ async function startBar(): Promise<void> {
     openPane: (pane) => void tauriShell.invoke("open_settings", { pane }),
     declineRemote: (request) => void tauriShell.invoke("remote_declined", { request }),
     voiceOnOpen: () => voiceOnOpen(platform),
+    dictationHears: () => voice?.hearing ?? "nothing",
     keepVoice: voiceKeeperOn(platform),
     preferences: { ...preferencesIn(settings), voiceSound: loadVoiceSound(localStorage) },
     keepMode: modeKeeperOn(tauri),

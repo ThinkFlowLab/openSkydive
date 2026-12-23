@@ -294,9 +294,9 @@ export type UiAction =
   | { type: "ui/dismiss" }
   | MicAction
   | KeptChoice
-  | { type: "ui/openingVoice"; provider: VoiceProvider | null }
-  /** The voice that was starting was given up, and why. */
-  | { type: "ui/voiceGivenUp"; note: GivenUp }
+  | { type: "ui/openingVoice"; provider: VoiceProvider | null; note?: string }
+  /** The voice that started with the bar was given up: it did not connect. */
+  | { type: "ui/voiceNotConnected" }
   /** Text put in the input box for the person to run: a spoken task that cloud voice did not run by itself. */
   | { type: "ui/draft"; text: string }
   /** The person changed the words in the box to these. */
@@ -592,7 +592,7 @@ function open(state: OverlayState): OverlayState {
   const mic = { micOn: state.micOn || state.micTaken, micTaken: false };
   if (state.phase === "idle") {
     const { liveVoice } = state;
-    const note = GIVEN_UP.includes(liveVoice.note) ? "" : liveVoice.note;
+    const note = liveVoice.note === VOICE_NOT_CONNECTED ? "" : liveVoice.note;
     return { ...state, ...opened, ...mic, phase: "prompt", liveVoice: { ...liveVoice, note } };
   }
   // A stopped task is over, but what the person said stays: the next request follows it up. Closing the prompt forgets it.
@@ -620,8 +620,8 @@ const settingsUnread = (state: OverlayState, detail: string): OverlayState => {
   return { ...toIdle(state), phase: "failed", message: SETTINGS_UNREAD, detail, view: "panel", focused, invited, turns };
 };
 
-const openingVoice = (state: OverlayState, opening: VoiceProvider | null): OverlayState =>
-  ({ ...state, liveVoice: opening ? { ...LIVE_VOICE_OFF, opening } : LIVE_VOICE_OFF, voiceNext: null });
+const openingVoice = (state: OverlayState, opening: VoiceProvider | null, note = ""): OverlayState =>
+  ({ ...state, liveVoice: opening ? { ...LIVE_VOICE_OFF, opening, note } : LIVE_VOICE_OFF, voiceNext: null });
 
 function reduceKeptChoice(state: OverlayState, action: KeptChoice): OverlayState {
   switch (action.type) {
@@ -685,9 +685,9 @@ function reduceUi(state: OverlayState, action: Exclude<UiAction, MicAction>): Ov
     case "ui/settle":
       return settled(state);
     case "ui/openingVoice":
-      return openingVoice(state, action.provider);
-    case "ui/voiceGivenUp":
-      return { ...state, liveVoice: { ...LIVE_VOICE_OFF, note: action.note } };
+      return openingVoice(state, action.provider, action.note);
+    case "ui/voiceNotConnected":
+      return { ...state, liveVoice: { ...LIVE_VOICE_OFF, note: VOICE_NOT_CONNECTED } };
     case "ui/setMode":
       return isRunning(state.phase) ? state : { ...state, mode: action.mode };
     case "ui/toggleDrawer":
@@ -908,16 +908,11 @@ function closeStaleConfirm(before: ConfirmRequest | null, state: OverlayState): 
 // What the app says when the agent goes away with voice on: VOICE_LOST in src-tauri/src/agent.rs, word for word.
 const VOICE_LOST = "Voice stopped with the agent. Turn Cloud voice on again.";
 /** What the bar says when the voice that started with it did not connect. */
-export const VOICE_NOT_CONNECTED = "Cloud voice could not connect, so it is off.";
-/** What it says when the person spoke to dictation before Cloud voice was on. */
-export const VOICE_GAVE_WAY = "Cloud voice is off: dictation heard you first. Turn it on again for the next request.";
-/** Why this opening has no voice; the next one tries again. */
-const GIVEN_UP: readonly string[] = [VOICE_NOT_CONNECTED, VOICE_GAVE_WAY];
-type GivenUp = typeof VOICE_NOT_CONNECTED | typeof VOICE_GAVE_WAY;
+const VOICE_NOT_CONNECTED = "Cloud voice could not connect, so it is off.";
 
 /** The bridge started after voice was lost says "off" without a reason: the loss stays readable. */
 function voiceNote(before: LiveVoice, event: Extract<AgentEvent, { type: "live_voice" }>): string {
-  return !event.on && !event.reason && [VOICE_LOST, ...GIVEN_UP].includes(before.note) ? before.note : event.reason;
+  return !event.on && !event.reason && [VOICE_LOST, VOICE_NOT_CONNECTED].includes(before.note) ? before.note : event.reason;
 }
 
 /** What voice was doing stays while it is on; the next session starts without it. */

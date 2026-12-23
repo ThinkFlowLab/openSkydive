@@ -307,6 +307,26 @@ describe("WebSpeechSource", () => {
   });
 
 
+  it("tells what the recognizer hears before it has words, and that it is deaf after an error", async () => {
+    const { WebSpeechSource } = await import("../src/ui/voice");
+    type Events = Record<"onaudiostart" | "onsoundstart" | "onsoundend" | "onspeechstart" | "onspeechend", () => void> & { onerror: (event: { error: string }) => void };
+    const made: Events[] = [];
+    class Recognition {
+      constructor() {
+        made.push(this as unknown as Events);
+      }
+      start(): void {}
+      stop(): void {}
+    }
+    const heard: (boolean | null)[] = [];
+    new WebSpeechSource({ webkitSpeechRecognition: Recognition }).start(() => {}, undefined, (on) => heard.push(on));
+    const recognizer = made[0] as Events;
+    for (const event of ["onaudiostart", "onsoundstart", "onsoundend", "onspeechstart", "onspeechend"] as const) recognizer[event]();
+    recognizer.onerror({ error: "no-speech" });
+    recognizer.onerror({ error: "network" });
+    expect(heard).toEqual([false, true, false, true, false, null]);
+  });
+
   it("is unavailable where the web view has no speech recognition", async () => {
     const { WebSpeechSource } = await import("../src/ui/voice");
     expect(new WebSpeechSource({}).available).toBe(false);
@@ -442,6 +462,17 @@ describe("NativeSpeechSource", () => {
     voice.update(promptMicOff);
     voice.update(prompt);
     expect(shell.calls.map(([command]) => command)).toEqual(["voice_start", "voice_stop"]);
+  });
+
+  it("passes on what the microphone hears, until it is stopped", async () => {
+    const shell = new FakeShell();
+    const source = new NativeSpeechSource(shell, { available: true, reason: null }, "en-US");
+    const heard: (boolean | null)[] = [];
+    source.start(() => {}, undefined, (on) => heard.push(on));
+    for (const on of [false, true, false]) shell.emit("voice-sound", on);
+    source.stop();
+    shell.emit("voice-sound", true);
+    expect(heard).toEqual([false, true, false]);
   });
 
   it("after a passing stop, keeps the mic, says why, and tries again only when asked", async () => {

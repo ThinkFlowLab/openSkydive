@@ -52,7 +52,9 @@ Rules for the turn-based providers:
   screen, no new instruction on its way). The gate asks as before; only who answers changes.
 * **A sentence runs only if this microphone heard it begin.** Speech before the quiet that ends a sentence was heard
   once, after voice came on, may have begun while dictation or nobody had the microphone ("do not" lost before "delete
-  it"). It stays on this machine and only a holding word in it does anything. The user is told to say it again.
+  it"). With no quiet heard before this microphone opened (``unheard``), it must be longer than a pause in a sentence.
+  Such speech and what follows it within ``JOIN_GAP_S`` stay on this machine and only a holding word in them does
+  anything. The user is told to say it again, and the same words again are taken (``says_again``).
 * **A spoken task is a typed task.** It goes to the app as a ``voice_request`` and the app submits it
   exactly as if the user had typed it: same mode, same scope, same questions.
 * **Voice resumes only what voice held.** Not the pause button, your hands, a stop or a question.
@@ -178,6 +180,10 @@ START_MISSED_EN = "The start of that was missed: say it again"
 # A sentence begun this soon after the one whose request started the running task is its rest (a breath split it):
 # that task gets the whole sentence (v8.1 test, turns 2 and 3).
 JOIN_GAP_S = 1.5
+# From dictation's microphone to this one nobody listens. A gap longer than this can hide whole words.
+HANDOVER_GAP_S = 0.5
+PAUSE_OVER_S = 1.8  # longer than a pause inside a sentence (``QUIET_MS`` in the overlay's controller.ts)
+CUT_CHAIN_S = 10.0  # talk in the room makes nothing the rest of a cut sentence for longer than this
 WITHDRAWN = "withdrawn"  # a start that voice gave up before its task began (``held_at_start``)
 STEER_NOT_TAKEN = "not taken: repeat the instruction or press Resume"
 # A change or request said mid-task that was not delivered: the task stays paused, never goes on with the old plan
@@ -239,6 +245,13 @@ def enough_to_start(words: str) -> bool:
     syllables = [ch for ch in _SYLLABLE.findall(text) if ch not in FILLER_CHARS]
     latin = [w for w in _WORD.findall(_SYLLABLE.sub(" ", text)) if w not in FILLERS]
     return len(syllables) + 2 * len(latin) >= EARLY_HAN_CHARS if syllables else len(latin) >= EARLY_WORDS
+
+
+def says_again(words: str, before: str) -> bool:
+    """Whether ``words`` hold all of the words said before, together and in order: a repeat, maybe with the start that was
+    missing. One word proves nothing: "don't send ... send it tomorrow"."""
+    now, then = (re.findall(r"[^\W_]+(?:'[^\W_]+)?", _SYLLABLE.sub(r" \g<0> ", _normal(text))) for text in (words, before))
+    return len(then) > 1 and any(now[i:i + len(then)] == then for i in range(len(now)))
 
 
 def joined(first: str, then: str) -> str:
@@ -392,6 +405,8 @@ class _Turn:
     overlapped: bool = False  # still check the final words if playback had to stop before recognition
     withheld: bool = False  # the local command model was loading or failed: nothing of this sentence leaves the computer
     cut_in: bool = False  # it may have begun before this microphone was open, or it is the rest of one that did
+    repeats: str = ""  # the words of the cut sentence just before it: said again whole, they are no rest of it
+    cut_since: float = 0.0  # when the first sentence of that kind began
     audio_s: float = 0.0  # audio heard on this machine so far: a short command is judged by it, not by the clock
     task_epoch: int = 0  # the task it was said in (``LiveVoice.forget``): its reply never acts on a later one
     asking: bool = False  # the model was asked to say an answer or a question back, in a reply of its own (``respond``)
@@ -610,7 +625,9 @@ class LiveVoice:
         self._owed_pause: _Turn | None = None  # a sentence spoken over that delivered nothing (``_handled``)
         self._started_by: tuple[int, float, str, int] | None = None  # (turn, its end, the user's words, task epoch)
         self._last_end: tuple[int, float] | None = None  # the last sentence's (n, end), for the next one to join
-        self._last_cut_in: int | None = None  # the last sentence whose start may be missing: its rest is no request
+        self._last_cut: _Turn | None = None  # the last sentence whose start may be missing: its rest is no request
+        self.unheard = False  # nobody heard quiet before this microphone opened: a sentence may be under way
+        self._ready_at = clock()  # when the app was told to open the microphone
         self._quiet_blocks = 0  # heard since the microphone opened (``_hears_starts``)
         self._incomplete: set[int] = set()  # sentences the ear said were cut off mid-request (``complete`` false)
         self._rest_on_start: tuple[str, str, float] | None = None  # (a request on its way, its whole words, when)
@@ -729,9 +746,10 @@ class LiveVoice:
         if self._require_local and self._loading is not None:
             epoch = self._on_epoch
             self._loading.add_done_callback(lambda _: self._loaded(epoch))
+            self._emit(Event("live_voice", {"voice_provider": self.provider, "on": False, "connected": False,
+                                            "spent_usd": round(self.spent_usd, 4), "reason": "", "loading": True}))
         else:
-            self._say_state()
-            self._emit(Event("voice_ready"))
+            self._open_microphone()
         if self.provider in self.keep_open:
             if self._keeper is not None:
                 self._keeper.cancel()
@@ -744,7 +762,11 @@ class LiveVoice:
             self.on = False
             self._say_state(NO_COMMAND_MODEL)
             return
+        self._open_microphone()
+
+    def _open_microphone(self) -> None:
         self._say_state()
+        self._ready_at = self._clock()
         self._emit(Event("voice_ready"))
 
     def _ready_spotter(self) -> Spotter | None:
@@ -763,6 +785,7 @@ class LiveVoice:
             return
         if self._input is None or self._input.done():
             self._input = asyncio.create_task(self._pump())
+            self.unheard |= self._clock() - self._ready_at > HANDOVER_GAP_S
             self._emit(Event("voice_listening"))
         if self._frames.full():
             self._fell_behind()
@@ -1202,11 +1225,12 @@ class LiveVoice:
                 return
         for edge in edges:
             if edge.kind == "start":
-                await self.speech_start(cut_in=not self._hears_starts())
+                await self.speech_start(cut_in=self._begins_unheard())
                 await self.audio(edge.preroll, speech_s=self._detector.speech_s)
             elif edge.kind == "cancel":
                 await self.speech_cancel()
             else:
+                self.unheard = False
                 self._quiet_blocks += self._detector.end_blocks  # the quiet that ended it
                 await self.speech_end()
 
@@ -1216,8 +1240,15 @@ class LiveVoice:
 
     def _hears_starts(self) -> bool:
         """Whether this microphone has heard as much quiet as ends a sentence, so that what begins now is heard whole.
-        The newest quiet blocks may be the onset of a sentence: only those before them count."""
-        return self._quiet_blocks >= self._detector.end_blocks + self._detector.onset_blocks - 1
+        With nobody to hear before it, a pause inside a sentence (``PAUSE_OVER_S``) must be over too. The newest quiet
+        blocks may be the onset of a sentence: only those before them count."""
+        quiet = round(PAUSE_OVER_S * 1000 / BLOCK_MS) if self.unheard else self._detector.end_blocks
+        return self._quiet_blocks >= quiet + self._detector.onset_blocks - 1
+
+    def _begins_unheard(self) -> bool:
+        heard = self._hears_starts()
+        self._quiet_blocks *= heard  # until it is enough, the quiet counts in one piece
+        return not heard
 
     async def speech_cancel(self) -> None:
         """The detector takes a start back: it was a click or noise coming on, not speech. A sentence still on this
@@ -1315,7 +1346,14 @@ class LiveVoice:
             await self._send(self._backend.speech_start)
 
     def _lacks_start(self, turn: _Turn, cut_in: bool) -> bool:
-        return cut_in or (turn.after is not None and turn.after[0] == self._last_cut_in)
+        cut = self._last_cut
+        rest = (cut is not None and cut.cut_in and turn.after is not None and turn.after[0] == cut.n
+                and turn.began - cut.cut_since <= CUT_CHAIN_S)
+        if not (cut_in or rest):
+            return False
+        turn.cut_since = cut.cut_since if rest else turn.began
+        self._last_cut, turn.repeats = turn, cut.local_words if rest else ""
+        return True
 
     def _not_without_recognizer(self, turn: _Turn) -> bool:
         return self._require_local or turn.cut_in
@@ -1543,6 +1581,7 @@ class LiveVoice:
             said = await self._spot(turn, None)
             if said is not None:
                 turn.local_words = said
+                turn.cut_in &= not says_again(said, turn.repeats)
                 if (turn.overlapped and turn.local and not self._answers_check(turn)
                         and possible_ack(said, turn.audio_s, final=True)):
                     # Short speech over a reply ("嗯", by its length: RFC v2) never cuts it, nor submits the audio or
@@ -1584,7 +1623,6 @@ class LiveVoice:
         user is told, unless it was a noise with no words."""
         if not turn.cut_in or not (turn.local_words.strip() or turn.withheld or self._hands.running()):
             return
-        self._last_cut_in = turn.n
         self._mark("live_start_missed", turn=turn.n)
         if self._hands.running():
             turn.keep_hold = True

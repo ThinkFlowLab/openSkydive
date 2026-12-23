@@ -481,13 +481,19 @@ desktop agent still uses its own model and sharing settings.
   does not identify speakers: a louder bystander can still be heard, and on Windows gain control also raises quiet
   speech nearby. Turn off voice approvals in shared spaces to require a click. A late reply to a sentence you spoke
   over, or a transcript cut off by a timeout, cannot allow a step either.
-- **A sentence does not run when the microphone changed hands in it.** While Cloud voice starts, dictation listens. Once
-  dictation has heard a word, it finishes the sentence, and Cloud voice stays off until you turn it on or open
-  the bar again. A sentence that Cloud
-  voice hears before half a second of quiet may have begun before its microphone was open. It stays on this computer,
-  and the bar says "没听到开头，请再说一遍" (*The start of that was missed: say it again*). A holding word in it still
-  pauses. The bar says **Listening** once that half second is over. When Cloud voice ends by itself and dictation takes
-  over, the first sentence waits in the box: press Run if it is all there, or say it again.
+- **A sentence does not run when the microphone changed hands in it.** Dictation has the microphone first. Cloud voice
+  asks for it once dictation has heard 1.8 seconds of quiet, which is longer than a pause inside a sentence. A sound before
+  Cloud voice is on calls it back, and dictation finishes the sentence. The task that this sentence starts then gets
+  Cloud voice, if it was on its way, to change or stop it aloud. Quiet is judged by loudness against the room: a fan
+  counts as quiet, talk and music do not. After 10 seconds without such quiet, or where dictation cannot tell what it hears,
+  Cloud voice comes on anyway and first waits for the 1.8 seconds itself.
+  A sentence that Cloud voice hears before that quiet, or before half a second of it otherwise, may lack its start. It
+  stays on this computer, and so does what follows within 1.5 seconds. The bar says "没听到开头，请再说一遍" (*The start of
+  that was missed: say it again*). The same words said again run at once. A holding word still pauses. The bar says
+  **Listening** when a sentence would be taken. When Cloud voice ends by itself and dictation takes over, the first
+  sentence waits in the box: press Run if it is all there, or say it again.
+  One gap stays: between the two microphones nobody listens. Words said wholly inside it are lost. Cloud voice asks for
+  1.8 seconds of quiet when the gap was longer than half a second, but it cannot notice a "don't" lost in a shorter one.
 - **Words never meet silence.** With no task running, a sentence the voice model made no call for, or could not
   place, and did not answer aloud, gets "没听清，请再说一遍" (*Didn't catch that request: say it again*) on the bar.
 - **Qwen acts first and says no confirmation.** For anything that operates the computer it calls start_task, steer,

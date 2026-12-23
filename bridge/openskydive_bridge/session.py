@@ -516,6 +516,7 @@ class Session:
         self.live.set_sound(command.fields.get("voice_sound") is not False)
         # "My language" in Settings: each ear's speech recognition is told it, where its API takes a hint.
         self.live.language = picked_language(command.fields.get("language"))
+        self.live.unheard = command.fields.get("voice_unheard") is True
         self.live.turn_on()
 
     def _voice_hands(self) -> VoiceHands:
