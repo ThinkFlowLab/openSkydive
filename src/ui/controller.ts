@@ -20,6 +20,7 @@ import { OVERLAY_UI, agentMode, isKeptEar, isVoiceEar, parseEvent, type AgentCom
 import type { AgentTransport } from "../transport/transport";
 import type { Intent, Pane, PanelIntent } from "../core/intent";
 import { routeShortcut } from "../core/shortcutRouter";
+import type { Hearing } from "./voice";
 import { reasonOf } from "./voiceChecklist";
 
 const TICK_MS = 1000;
@@ -29,6 +30,13 @@ export const NOTICE_MS = 4000;
 export const VOICE_ALERT_MS = 4000;
 /** How long a voice that started with the bar may take to connect before dictation gets the microphone back. */
 export const VOICE_CONNECT_MS = 10_000;
+/** How long dictation must hear quiet before Cloud voice takes its microphone: longer than a pause inside a sentence. */
+export const QUIET_MS = 1800;
+/** How long Cloud voice waits for that in a room that is never quiet. It then takes no sentence that may be under way. */
+export const QUIET_WAIT_MS = 10_000;
+const WAITS_FOR_QUIET = "It takes over once it is quiet. Until then dictation listens.";
+
+type VoiceStart = Extract<AgentCommand, { type: "set_live_voice"; on: true }>;
 
 /** The task that runs, as the core tells a page that was loaded again (src-tauri/src/live_task.rs). */
 export interface LiveTask {
@@ -57,6 +65,8 @@ export interface ControllerDeps {
   saveVoiceSound?: (on: boolean) => void;
   /** The cloud voice that starts when the person opens the bar, or null for dictation. */
   voiceOnOpen?: () => Promise<VoiceProvider | null>;
+  /** What dictation hears, which has the microphone before Cloud voice does. */
+  dictationHears?: () => Hearing;
   keepVoice?: VoiceKeeper | undefined;
   /** Saves the mode the person picked, for the next start. */
   keepMode?: ((mode: OverlayMode) => Promise<void>) | undefined;
@@ -93,8 +103,15 @@ export class Controller {
   private barVoice: "connecting" | "connected" | null = null;
   /** Runs from that start until the voice connects. */
   private connectTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The voice asked for, from then until the bridge says it is on; `sent` once the bridge was told, and how. */
+  private voiceStart: { command: VoiceStart; provider: VoiceProvider; sent: false | "quiet" | "unheard" } | null = null;
+  private quietTimer: ReturnType<typeof setTimeout> | undefined;
+  private waitTimer: ReturnType<typeof setTimeout> | undefined;
+  private waitedLong = false;
   /** The bar was opened again before the bridge said the last voice is off: the voice starts once it is. */
   private reopened = false;
+  /** The bridge was told to keep the queue's request until the guide on screen is over, and not yet that it is. */
+  private waitsForGuide = false;
   /** When the task shown last ended, while the bar still shows it fresh. */
   private endedAt: number | null = null;
   /** What the core said about the settings, until the person dismisses the card or sends a request from it. */
@@ -171,9 +188,9 @@ export class Controller {
       case "pause":
         return this.sendForTask((task) => ({ type: "pause", task }));
       case "resume":
-        return this.sendForTask((task) => ({ type: "resume", task }));
+        return this.resume();
       case "toggleMic":
-        return this.apply({ type: "ui/toggleMic" });
+        return this.toggleMic();
       case "toggleLiveVoice":
         return this.switchVoice(intent);
       case "cancelVoiceQueue":
@@ -181,7 +198,7 @@ export class Controller {
       case "setMode":
         return this.setMode(intent.mode, intent.remote === true);
       case "answer":
-        return this.answer(intent.allow);
+        return this.answer(intent.allow, "pressed");
       case "picture":
         return this.apply({ type: intent.shown ? "ui/pictureShown" : "ui/pictureFailed", id: intent.id });
       case "seen":
@@ -223,6 +240,81 @@ export class Controller {
   /** Words heard so far, shown in the bar before they are run. */
   hear(text: string): void {
     this.apply({ type: "heard", task: "", text, final: false });
+    this.awaitQuiet();
+  }
+
+  /**
+   * Whoever began a sentence finishes it: one that changes listeners loses its start. Dictation has the microphone first,
+   * so the voice that starts is asked for once dictation has heard quiet for longer than a pause. Call again whenever what
+   * dictation hears is told.
+   */
+  awaitQuiet(): void {
+    clearTimeout(this.quietTimer);
+    const hears = this.dictationHears();
+    // A voice asked for whatever is heard gives way to a sentence only.
+    if (hears === "words" || (hears === "sound" && this.voiceStart?.sent === "quiet")) this.recallVoice();
+    if (this.voiceStart?.sent === false) this.waitWhile(hears);
+  }
+
+  private dictationHears(): Hearing | undefined {
+    return this.deps.dictationHears?.();
+  }
+
+  private waitWhile(hears: Hearing | undefined): void {
+    if (hears === undefined) return this.sendVoiceStart(true);
+    // The end of the sentence calls again, or sends the task and the voice with it. A recognizer may never tell it.
+    if (hears === "words") return void (this.quietTimer = setTimeout(() => this.sendVoiceStart(false), QUIET_WAIT_MS));
+    if (hears === "nothing" || this.waitedLong) return this.sendVoiceStart(false);
+    this.waitTimer ??= setTimeout(() => this.stopWaitingForQuiet(), QUIET_WAIT_MS);
+    if (hears === "quiet") this.quietTimer = setTimeout(() => this.afterQuiet(), QUIET_MS);
+  }
+
+  /** Dictation may have started over meanwhile, when the person erased its words: it then heard no such quiet. */
+  private afterQuiet(): void {
+    if (this.dictationHears() === "quiet") this.sendVoiceStart(true);
+  }
+
+  /** The person speaks before the bridge has said that voice is on: dictation keeps the microphone, and voice waits again. */
+  private recallVoice(): void {
+    const { opening } = this.state.liveVoice;
+    if (!this.voiceStart?.sent || !opening) return;
+    this.stopConnectTimer();
+    this.voiceStart.sent = false;
+    this.closingVoice = true;
+    this.deps.transport.send({ type: "set_live_voice", on: false, why: "dictating" });
+    this.apply({ type: "ui/openingVoice", provider: opening, note: WAITS_FOR_QUIET });
+  }
+
+  /** `heardQuiet`: nothing was being said. Without it the bridge waits for quiet itself, and a sound does not call voice back. */
+  private sendVoiceStart(heardQuiet: boolean): void {
+    if (this.voiceStart === null) return;
+    const { command, provider } = this.voiceStart;
+    this.voiceStart.sent = heardQuiet ? "quiet" : "unheard";
+    this.closingVoice = false;
+    this.apply({ type: "ui/openingVoice", provider });
+    this.deps.transport.send(heardQuiet ? command : { ...command, voice_unheard: true });
+    this.limitConnecting();
+  }
+
+  private stopWaitingForQuiet(): void {
+    this.waitedLong = true;
+    if (this.dictationHears() !== "words") this.awaitQuiet();
+  }
+
+  /** The bridge said that voice is on, or it was given up. */
+  private forgetVoiceStart(): void {
+    clearTimeout(this.quietTimer);
+    clearTimeout(this.waitTimer);
+    this.waitTimer = undefined;
+    this.waitedLong = false;
+    this.voiceStart = null;
+  }
+
+  /** Turned off, the mic is not for a Cloud voice that waits for quiet either. */
+  private toggleMic(): void {
+    this.apply({ type: "ui/toggleMic" });
+    if (this.state.micOn) return;
+    if (this.voiceStart?.sent === false) this.closeVoice("switch");
   }
 
   dispose(): void {
@@ -259,8 +351,13 @@ export class Controller {
 
   /** The person is through a guide, and the next request may start; or there may be something to say about the settings. */
   private moved(from: Phase, to: Phase): void {
-    if (from === "guiding" && to === "done" && this.state.voiceNext !== null) this.deps.transport.send({ type: "voice_queue_wait", on: false });
+    if (from === "guiding" && to !== "guiding") this.endGuideWait();
     if (from !== to && RESTS.includes(to)) void this.tellUnreadSettings();
+  }
+
+  private endGuideWait(): void {
+    if (this.waitsForGuide) this.deps.transport.send({ type: "voice_queue_wait", on: false });
+    this.waitsForGuide = false;
   }
 
   private open(remote: boolean): void {
@@ -274,8 +371,13 @@ export class Controller {
    * What the bridge says of the voice. A slow bridge may still answer for an earlier opening ("on", then "off") before
    * the last one, so only the switch ends `barVoice`.
    */
-  private followVoice({ on, connected }: Extract<AgentEvent, { type: "live_voice" }>): void {
-    if (on) this.refuseLateVoice();
+  private followVoice({ on, connected, loading }: Extract<AgentEvent, { type: "live_voice" }>): void {
+    // Loading the speech models is no part of connecting: the limit begins once voice is on.
+    if (loading) return this.stopConnectTimer();
+    if (on) {
+      this.refuseLateVoice();
+      this.forgetVoiceStart();
+    }
     // A cold bridge says "off" before it takes the request up: the voice is still opening then.
     if (this.state.liveVoice.opening) return;
     if (on && !connected) return this.limitConnecting();
@@ -291,12 +393,13 @@ export class Controller {
   }
 
   private limitConnecting(): void {
-    if (this.barVoice !== "connecting" || this.connectTimer !== null) return;
+    if (this.barVoice !== "connecting" || this.connectTimer !== null || this.voiceStart?.sent === false) return;
     this.connectTimer = setTimeout(() => this.giveUpVoice(), VOICE_CONNECT_MS);
   }
 
   private voiceEnded(): void {
-    if (this.barVoice !== null && this.state.micTaken && this.state.phase !== "idle") this.apply({ type: "ui/toggleMic" });
+    this.waitsForGuide = false; // the bridge dropped its queue
+    if (this.barVoice !== null && this.state.micTaken && this.state.phase !== "idle") this.apply({ type: "ui/micBack" });
     const { reopened } = this;
     this.reopened = false;
     if (reopened) void this.startVoice();
@@ -367,8 +470,11 @@ export class Controller {
 
   private closeVoice(why: VoiceOffWhy): void {
     this.stopConnectTimer();
+    const untold = this.voiceStart?.sent === false;
+    this.forgetVoiceStart();
     if (!this.state.liveVoice.opening && !this.state.liveVoice.on) return;
     if (this.state.liveVoice.opening) this.apply({ type: "ui/openingVoice", provider: null });
+    if (untold) return; // the bridge knows of no voice, and a line to no bridge would start one
     // Keep rejecting delayed actions until the person explicitly switches on again.
     this.closingVoice = true;
     this.deps.transport.send({ type: "set_live_voice", on: false, why });
@@ -379,10 +485,10 @@ export class Controller {
    * the waiting request of another agent this starts; the start names it, or the core hears it was not taken up.
    * Only the person's own words change a running task's course; another agent's request never does.
    */
-  private submit(text: string, driven: boolean, remote?: string, more: { early?: true; retry_of?: string } = {}, fromAgent = driven || remote !== undefined): void {
+  private submit(text: string, driven: boolean, remote?: string, more: { early?: true; retry_of?: string } = {}, fromAgent = driven || remote !== undefined, taskId = this.deps.newTaskId): void {
     if (!driven && remote === undefined && takesSteering(this.state)) return this.steer(text);
     const before = this.state;
-    this.apply({ type: "ui/submit", task: this.deps.newTaskId(), text, at: this.deps.clock(), fromAgent });
+    this.apply({ type: "ui/submit", task: taskId(), text, at: this.deps.clock(), fromAgent });
     const { task, request, followUp, mode } = this.state;
     const taken = remote !== undefined && this.state !== before && task !== null && !followUp;
     if (remote !== undefined && !taken) this.deps.declineRemote?.(remote);
@@ -391,6 +497,7 @@ export class Controller {
     if (task === null) return this.deps.openPane("privacy");
     // Background goes as Act that leaves the app where it is (`agentMode`): the bridge's gate and pauses are Act's.
     // Said before every follow-up, which has no mode of its own: a bridge restarted since would run it in Act.
+    this.voiceBeforeTask(fromAgent);
     if (followUp) this.deps.transport.send({ type: "set_mode", ...agentMode(mode) });
     const asked = taken ? { remote } : {};
     this.deps.transport.send(
@@ -409,6 +516,13 @@ export class Controller {
     );
   }
 
+  /** A voice that waited for quiet comes on with the person's task, to steer and stop it. Never with another agent's. */
+  private voiceBeforeTask(fromAgent: boolean): void {
+    if (this.voiceStart?.sent !== false) return;
+    if (fromAgent) this.closeVoice("switch");
+    else this.sendVoiceStart(false);
+  }
+
   /** Words typed while the task works: the agent takes them as its new instruction, in the same run. */
   private steer(text: string): void {
     const before = this.state;
@@ -422,7 +536,9 @@ export class Controller {
    * Turning cloud voice on is for the person alone, with its switch or by opening the bar: never in Private mode, and
    * never while a task runs, when the agent's own clicks could reach the switch. Turning it off works at any time.
    */
-  private toggleLiveVoice({ provider, continuous, screen, screenIdle }: Extract<Intent, { type: "toggleLiveVoice" }>): void {
+  private toggleLiveVoice(intent: Extract<Intent, { type: "toggleLiveVoice" }>): void {
+    const { provider, continuous, screen, screenIdle } = intent;
+    const { provider: opening = "gemini" } = intent;
     if (this.state.liveVoice.opening || this.state.liveVoice.on) {
       this.voiceDeclined = true;
       this.barVoice = null;
@@ -430,12 +546,11 @@ export class Controller {
     }
     if (this.state.sharing.kind !== "all" || isRunning(this.state.phase)) return;
     if (provider === "gpt-live" && (continuous !== true || this.state.phase === "idle")) return;
-    this.closingVoice = false;
     this.voiceDeclined = false;
     this.barVoice = null;
-    this.apply({ type: "ui/openingVoice", provider: provider ?? "gemini" });
+    this.apply({ type: "ui/openingVoice", provider: opening, note: WAITS_FOR_QUIET });
     const pictures = isVoiceEar(provider) || provider === "gpt-live";
-    this.deps.transport.send({
+    const command: VoiceStart = {
       type: "set_live_voice",
       on: true,
       ...(provider === "gpt-live" ? { voice_provider: provider, voice_continuous: true } : provider ? { voice_provider: provider } : {}),
@@ -443,7 +558,9 @@ export class Controller {
       ...(pictures && screenIdle === true ? { voice_screen_idle: true } : {}),
       ...(isVoiceEar(provider) && this.state.voiceApprovals ? { voice_answers: true } : {}),
       ...soundField(this.state),
-    });
+    };
+    this.voiceStart = { command, provider: opening, sent: false };
+    this.awaitQuiet();
   }
 
   /** Works at any time, also while a task runs. A line to no bridge would start one, so it goes only while voice is on. */
@@ -468,10 +585,15 @@ export class Controller {
     else this.apply({ type: "ui/draft", text: words });
   }
 
+  private waitForGuide(): void {
+    this.waitsForGuide = true;
+    this.deps.transport.send({ type: "voice_queue_wait", on: true });
+  }
+
   /** The bridge is done with a guide while the person still goes through its pointers. */
   private spokenOverGuide(words: string, submit: boolean, early?: true): void {
     // The queue's request: starting now would take away pointers the person has not followed yet.
-    if (this.state.voiceNext?.text.trim() === words) return this.deps.transport.send({ type: "voice_queue_wait", on: true });
+    if (this.state.voiceNext?.text.trim() === words) return this.waitForGuide();
     this.apply({ type: "ui/endGuide", early: early === true });
     this.takeSpoken(words, submit, early);
   }
@@ -496,10 +618,15 @@ export class Controller {
   }
 
   private answerAloud(allow: boolean): void {
-    if (!allow || canAllow(this.state)) return this.answer(allow);
+    if (!allow || canAllow(this.state)) return this.answer(allow, "spoken");
     const before = this.state;
     this.apply({ type: "ui/unseenYes" });
     if (this.state !== before) this.expireVoiceAlert(this.state.voiceAlert);
+  }
+
+  private resume(): void {
+    this.apply({ type: "ui/goOn" });
+    this.sendForTask((task) => ({ type: "resume", task }));
   }
 
   private stop(): void {
@@ -507,25 +634,29 @@ export class Controller {
     this.apply({ type: "ui/stop" });
   }
 
-  private answer(allow: boolean): void {
+  /** A press, unlike a spoken answer, also says that the person is done typing. */
+  private answer(allow: boolean, by: "pressed" | "spoken"): void {
     const { confirm } = this.state;
     if (confirm === null) return;
     // No allow goes out for a question whose picture is not on screen, whoever asks.
     if (allow && !canAllow(this.state)) return;
     // A new instruction is on its way: the question it may withdraw is not allowed meanwhile.
     if (allow && this.state.steering?.state === "sending") return;
+    if (by === "pressed") this.apply({ type: "ui/goOn" });
     this.sendForTask((task) => ({ type: "answer", task, id: confirm.id, allow }));
     this.apply({ type: "ui/answer", allow });
   }
 
-  /** Runs the task again as it was last asked: with the changes the agent read while it ran. */
+  /** Runs the task again as last asked, with the changes the agent read. A follow-up stays one, in its conversation. */
   private retry(): void {
-    const { fromAgent, task } = this.state; // pressing Retry does not make another agent's words the person's
+    const { fromAgent, task, turns } = this.state; // pressing Retry does not make another agent's words the person's
     const request = adoptedRequest(this.state);
+    const taskId = turns.length === 0 || task === null ? this.deps.newTaskId : (): string => task;
     this.apply({ type: "ui/dismiss" });
     this.apply({ type: "ui/open" });
+    this.apply({ type: "ui/followTurns", turns });
     // The core knows whether that task was private, and then keeps this one out of History too.
-    this.submit(request, false, undefined, { retry_of: task === null ? "" : task }, fromAgent);
+    this.submit(request, false, undefined, { retry_of: task === null ? "" : task }, fromAgent, taskId);
   }
 
   private setPreferences(chosen: Chosen): void {

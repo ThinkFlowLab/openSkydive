@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { AgentCommand, AgentEvent } from "../src/core/protocol";
+import { NO_KEY_LABELS } from "../src/core/shortcuts";
 import { Controller } from "../src/ui/controller";
 import { createShellSync } from "../src/ui/shellSync";
+import { createView } from "../src/ui/view";
 
 const MARK = { type: "guide", task: "t1", total: 0, shape: "circle", x: 1, y: 2, w: 3, h: 4, label: "" } as const;
 const NEXT = "Open the notes app";
@@ -79,6 +81,43 @@ it("a request that waited for the guide leaves its pointers, stays the next one,
   expect([waits(), bar.current.phase]).toEqual([[true, false], "done"]);
   says();
   expect([started(), bar.current.draft]).toEqual([[["follow_up", NEXT]], ""]);
+});
+
+it.each<[string, () => void, string]>([
+  ["Done", clicksThrough, "done"],
+  ["Stop", () => bar.handle({ type: "stop" }), "stopped"],
+])("%s ends the wait also before the bridge has said that the request is queued again", (_, leaves, phase) => {
+  deliver({ type: "voice_queue", text: NEXT, count: 1 });
+  explained();
+  says();
+  deliver({ type: "voice_queue", text: "", count: 0 });
+  leaves();
+  expect([waits(), bar.current.phase]).toEqual([[true, false], phase]);
+});
+
+it("a voice that went off took the wait with it: Done tells the bridge nothing", () => {
+  deliver({ type: "voice_queue", text: NEXT, count: 1 });
+  explained();
+  says();
+  deliver({ type: "live_voice", on: false, connected: false, spent_usd: 0, reason: "limit" });
+  clicksThrough();
+  expect([waits(), bar.current.phase]).toEqual([[true], "done"]);
+});
+
+it("the pill says that a request waits and that Done starts it, once the guide is explained", () => {
+  document.body.innerHTML = '<div id="root"></div>';
+  const show = createView(document.getElementById("root")!, () => {}, () => NO_KEY_LABELS, true, async () => []);
+  const meta = (): string | null | undefined => {
+    show(bar.current);
+    return document.querySelector(".pill .meta")?.textContent;
+  };
+  deliver({ type: "voice_queue", text: NEXT, count: 1 });
+  deliver({ ...MARK, n: 1, title: "Click Export" });
+  expect(meta()).toBe("Guide · step 1");
+  deliver({ type: "done", task: "t1", summary: "That's how you export", steps: 1 });
+  expect(meta()).toBe("Request waits for Done");
+  deliver({ type: "voice_queue", text: "", count: 0 });
+  expect(meta()).toBe("Guide · step 1");
 });
 
 it("ending a guide tells the bridge nothing when no request waits", () => {

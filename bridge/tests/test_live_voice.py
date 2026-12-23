@@ -1147,8 +1147,8 @@ async def test_a_sentence_cannot_last_for_ever():
     app.live._detector = SpeechDetector()  # a steady tone is speech to it; the floor detector takes it for noise
     await app.voice_on()
     loud = (b"\x00\x40" * 320)
-    for _ in range(3):
-        await app.live.listen(loud)
+    for block in [silence(20)] * 25 + [loud] * 3:
+        await app.live.listen(block)
     assert app.live._turn is not None and not app.live._turn.spoken
     clock[0] = lv.MAX_SPEECH_S + 1
     await app.live.listen(loud)
@@ -1838,6 +1838,17 @@ def _requests(app):
     return [e.fields["text"] for e in app.of("voice_request")]
 
 
+async def _app_runs(app, text):
+    """The app sends the request as the guide's follow-up, and the task ends by itself."""
+    ended = len(app.of("done"))
+    await app.send("follow_up", task="t1", text=text, mode="guide", previous_request="Export this report", previous_summary="Done")
+    for _ in range(100):
+        if len(app.of("done")) > ended:
+            break
+        await asyncio.sleep(0.01)
+    await asyncio.sleep(0.01)
+
+
 FIRST, SECOND = "然后帮我打开备忘录写下明天开会", "然后打开计算器算一下九加一"
 
 
@@ -1852,9 +1863,8 @@ async def test_requests_wait_until_the_user_is_through_a_guide_and_start_one_by_
     assert _requests(app) == [FIRST] and app.of("voice_queue")[-1].fields == {"text": FIRST, "count": 2}
     await app.send("voice_queue_wait", on=False)
     assert _requests(app) == [FIRST, FIRST] and app.of("voice_queue")[-1].fields == {"text": SECOND, "count": 1}
-    app.live.forget()  # the first one ran
-    app.live.task_ended(True)
-    assert _requests(app) == [FIRST, FIRST, SECOND]
+    await _app_runs(app, FIRST)
+    assert _requests(app) == [FIRST, FIRST, SECOND] and app.of("voice_queue")[-1].fields == {"text": "", "count": 0}
     await app.session.close()
 
 
@@ -1879,9 +1889,8 @@ async def test_a_request_said_after_the_waiting_one_was_dropped_starts_at_once()
 
 async def test_a_task_that_begins_over_the_guide_ends_the_wait():
     app = await _behind_a_guide()
-    app.live.forget()
-    app.live.task_ended(True)
-    assert _requests(app) == [FIRST, FIRST]
+    await _app_runs(app, SECOND)  # said now, or typed: not the one that waits
+    assert app.live._behind_guide is False
     await app.session.close()
 
 
@@ -2082,7 +2091,7 @@ async def test_a_send_stuck_on_a_slow_line_never_turns_voice_off():
     app = App(detector=SpeechDetector(end_ms=100), backend=Stalled)
     await app.voice_on()
     await app.start()
-    frames = [tone(20)] * 120 + [silence(20)] * 20  # 2.4 s of speech, then its end
+    frames = [silence(20)] * 25 + [tone(20)] * 120 + [silence(20)] * 20  # quiet, 2.4 s of speech, then its end
     for chunk in frames:
         await app.send("voice_pcm", pcm=base64.b64encode(chunk).decode())
         await asyncio.sleep(0)

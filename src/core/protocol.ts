@@ -5,7 +5,7 @@
  */
 
 /** What the overlay turned cloud voice off for: its switch, the overlay closing, Private mode, going away, or no connection. */
-export type VoiceOffWhy = "switch" | "overlay_closed" | "private" | "closing" | "not_connected";
+export type VoiceOffWhy = "switch" | "overlay_closed" | "private" | "closing" | "not_connected" | "dictating";
 
 /** The agent's mode, as the bridge takes it. */
 export type Mode = "act" | "dry" | "guide";
@@ -94,7 +94,7 @@ export type AgentEvent =
   /**
    * GPT-Live reports a budget reservation in spent_usd. Other providers report usage so far.
    */
-  | { type: "live_voice"; voice_provider?: VoiceProvider; on: boolean; connected: boolean; spent_usd: number; reason: string }
+  | { type: "live_voice"; voice_provider?: VoiceProvider; on: boolean; connected: boolean; spent_usd: number; reason: string; loading?: true }
   /** What cloud voice heard and did: the intent, the words it passed on (the user's) and the transcript of the user. */
   | { type: "voice_intent"; intent: string; text: string; heard: string; done: boolean; note: string }
   /**
@@ -138,7 +138,7 @@ export type UiFeature = "confirm_picture";
 export const OVERLAY_UI: UiFeature[] = ["confirm_picture"];
 
 /**
- * `remote` on a start or drive: the id of the other agent's request it takes up. `retry_of`: the task a start tries
+ * `remote` on a start or drive: the id of the other agent's request it takes up. `retry_of`: the task a request tries
  * again, "" for a request that never became one. The core takes both off.
  */
 export type AgentCommand =
@@ -155,6 +155,7 @@ export type AgentCommand =
       steer?: true;
       /** As on `start`: the first words of a sentence still being said. */
       early?: true;
+      retry_of?: string;
       ui: UiFeature[];
     }
   | { type: "stop"; task: string }
@@ -183,6 +184,8 @@ export type AgentCommand =
       voice_screen_idle?: boolean;
       /** "Approve confirmations by voice" is on in Settings. The bridge heeds it for every ear but `asr-chat`. */
       voice_answers?: boolean;
+      /** Dictation could not vouch for quiet before this: a sentence may be under way. */
+      voice_unheard?: true;
       /** The speaker button is off; without it the sound is on. */
       voice_sound?: false;
     } & (
@@ -284,7 +287,7 @@ export function isTarget(value: unknown): value is string {
 }
 
 /** The one event type each optional mark belongs to; anything but `true` is left out. */
-const MARKS = { early: "voice_request", withdrawn: "stopped" } as const;
+const MARKS = { early: "voice_request", withdrawn: "stopped", loading: "live_voice" } as const;
 
 function keepMarks(event: Record<string, unknown>, json: Record<string, unknown>): void {
   for (const [mark, type] of Object.entries(MARKS)) if (event["type"] === type && json[mark] === true) event[mark] = true;

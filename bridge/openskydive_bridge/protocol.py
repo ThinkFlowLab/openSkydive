@@ -40,8 +40,8 @@ _REQUIRED: Mapping[str, Mapping[str, tuple]] = {
     "private_mode": {"on": _BOOLEAN},
 }
 # Why the overlay turns cloud voice off: its switch, the overlay closing (it never listens unseen), Private mode,
-# the overlay going away, or no connection in time after it started with the bar.
-VOICE_OFF_WHY = ("switch", "overlay_closed", "private", "closing", "not_connected")
+# the overlay going away, no connection in time after it started with the bar, or a sentence that dictation had begun.
+VOICE_OFF_WHY = ("switch", "overlay_closed", "private", "closing", "not_connected", "dictating")
 # Fields the core may add to a request; a line that has one must have it in this shape.
 _OPTIONAL: Mapping[str, Callable[[object], bool]] = {
     "voice_provider": lambda value: value in ("gemini", "qwen", "openai", "openrouter", "gpt-live", "asr-chat"),
@@ -53,6 +53,8 @@ _OPTIONAL: Mapping[str, Callable[[object], bool]] = {
     "voice_answers": lambda value: isinstance(value, bool),
     # The speaker button as it stands when voice is turned on; without it the sound is on.
     "voice_sound": lambda value: isinstance(value, bool),
+    # set_live_voice on: nobody heard quiet at the microphone before this, so a sentence may be under way.
+    "voice_unheard": lambda value: isinstance(value, bool),
     "notes": is_app_notes,
     "front_app": lambda value: isinstance(value, str),
     "ui": lambda value: isinstance(value, list) and all(isinstance(item, str) for item in value),
@@ -62,8 +64,9 @@ _OPTIONAL: Mapping[str, Callable[[object], bool]] = {
     "early": lambda value: isinstance(value, bool),
     # start, drive and set_mode in the overlay's Background mode: Act, with the task's app left where it is.
     "background": lambda value: isinstance(value, bool),
-    # voice_device_failed: the core's own words for why the microphone or speaker stopped, and whether it was the
-    # microphone permission (only then does the panel point to System Settings).
+    # The core's own words. stop: why the core ends the task, which then says so (``failed``); none for a stop by the
+    # user. voice_device_failed: why the microphone or speaker stopped, and whether it was the microphone permission
+    # (only then does the panel point to System Settings).
     "reason": lambda value: isinstance(value, str) and len(value) <= 300,
     "denied": lambda value: isinstance(value, bool),
     # set_live_voice off: what the overlay turned voice off for (the run log says it; nothing else reads it).

@@ -433,8 +433,8 @@ VOICE_FRAME = 640  # bytes of one voice_pcm command: 320 mono 16-bit samples, 20
 
 
 def speak(bridge, wav: Path, log: list) -> None:
-    """A recording said into Cloud voice as the app's microphone would send it: 20 ms frames in real time, then a
-    second of quiet so the local detector hears the sentence end."""
+    """A recording said into Cloud voice as the app's microphone would send it: 20 ms frames in real time, after half a
+    second of quiet, which tells the bridge that it hears the start, and before a second of it, which ends the sentence."""
     import base64
     import wave
 
@@ -442,7 +442,7 @@ def speak(bridge, wav: Path, log: list) -> None:
         if (w.getframerate(), w.getnchannels(), w.getsampwidth()) != (16000, 1, 2):
             raise SystemExit(f"{wav}: needs 16 kHz mono 16-bit")
         pcm = w.readframes(w.getnframes())
-    pcm = bytes(VOICE_FRAME * 10) + pcm + bytes(VOICE_FRAME * 50)
+    pcm = bytes(VOICE_FRAME * 25) + pcm + bytes(VOICE_FRAME * 50)
     log.append({"t": time.time(), "said": wav.name})
     start = time.monotonic()
     onset = None
