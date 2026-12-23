@@ -77,6 +77,7 @@ it("the first words of a sentence start the task, and the guide comes back when 
   const { view, turns } = bar.current;
   says({ early: true });
   expect(sent.at(-1)).toMatchObject({ type: "follow_up", text: NEXT, early: true });
+  deliver({ type: "step", task: "t1", n: 1, title: "Look at the screen", dry: false });
   deliver({ type: "stopped", task: "t1", withdrawn: true });
   expect(bar.current).toMatchObject({ phase: "guiding", request: "Show me how to export", guide: { title: "Choose PDF" }, message: "That's how you export", view, turns });
   expect(bar.current.liveVoice.on).toBe(true);
