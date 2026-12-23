@@ -1420,6 +1420,7 @@ describe("private mode", () => {
   it("says what it shares and that it keeps History off", async () => {
     await open("privacy");
     expect(text()).toContain("only the app you pick");
+    expect(text()).toContain("Turning this on, or picking another app, ends a task that runs.");
     expect(text()).toContain("Nothing is written to History");
   });
 
