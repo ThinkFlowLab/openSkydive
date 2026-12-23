@@ -300,7 +300,7 @@ mod tests {
     fn music_and_talk_rise_and_fall_so_they_stay_sound() {
         let bars: Vec<(usize, f32)> = (0..60).flat_map(|_| [(8, 0.01), (12, 0.08)]).collect();
         let said = levels(&bars);
-        assert_eq!(said.last().unwrap().1, true);
+        assert!(said.last().unwrap().1);
         assert!(said.len() <= 3, "{said:?}");
     }
 
