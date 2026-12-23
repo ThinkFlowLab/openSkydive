@@ -5,6 +5,7 @@ on a runtime that does not import.
 """
 
 AGENT_VARIABLE = "OPENSKYDIVE_AGENT"
+BRAIN_VARIABLE = "OPENSKYDIVE_BRAIN"  # a realtime model as the agent's model (live_brain.BRAINS)
 CHOICE = "jiuwen"
 # The agent that was the default until the jiuwen agent became it (real_agent.RealAgent).
 CLASSIC = "classic"

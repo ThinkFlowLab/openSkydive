@@ -23,9 +23,8 @@ def as_overlay(event: dict, task: str, asked: bool) -> dict | None:
     to take over the mouse and keyboard is answered Skip, any other Allow."""
     match event:
         case {"type": "voice_request", "submit": True, "text": str(text)} if text.strip():
-            early = {"early": True} if event.get("early") is True else {}
             how = {"type": "follow_up"} if asked else {"type": "start", "mode": "act", "background": True}
-            return {**how, "task": task, "text": text.strip(), "ui": ["confirm_picture"], **early}
+            return {**how, "task": task, "text": text.strip(), "ui": ["confirm_picture"]}
         case {"type": "voice_steer", "task": str(steered), "text": str(text)}:
             return {"type": "follow_up", "task": steered, "text": text, "steer": True, "ui": ["confirm_picture"]}
         case {"type": "confirm", "id": str(question)}:

@@ -42,8 +42,6 @@ export interface Settings {
   voiceOn: boolean | null;
   /** The picture boxes ticked for each provider. The core forgets them in Private mode. */
   voicePictures: OverlayState["voicePictures"];
-  /** Start a spoken task on the first words of a sentence. Off by default: it can act on half-heard words. */
-  earlyStart: boolean;
   /** Sent with each request and with cloud voice turned on; local speech recognition listens for it. */
   language: Language;
   /** Windows only. Send input directly to supported app controls. */

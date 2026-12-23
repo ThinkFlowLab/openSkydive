@@ -31,12 +31,12 @@ function call(shell: Invoker, effect: WindowEffect): void {
 
 /**
  * The state as the other windows (the screen ink, the mascot) get it: without the words in the input or being said, a
- * question's picture or the text read from the person's window, which only the bar shows, and without the guide set aside, which has the same.
+ * question's picture or the text read from the person's window, which only the bar shows.
  */
 export function forwardedState(state: OverlayState): OverlayState {
   const confirm = state.confirm && { ...state.confirm, preview: null, screenText: [] };
   const { activity, ...liveVoice } = state.liveVoice;
-  return { ...state, draft: "", guideLeft: null, confirm, liveVoice: activity ? { ...liveVoice, activity: { ...activity, text: "" } } : liveVoice };
+  return { ...state, draft: "", confirm, liveVoice: activity ? { ...liveVoice, activity: { ...activity, text: "" } } : liveVoice };
 }
 
 const sameMarks = (a: Marks | null, b: Marks): boolean => a !== null && a.ring === b.ring && a.ink === b.ink;
