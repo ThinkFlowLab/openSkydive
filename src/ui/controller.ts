@@ -9,6 +9,7 @@ import {
   SETTINGS_UNREAD,
   takesDictation,
   takesSteering,
+  taskMode,
   type OverlayInput,
   type OverlayState,
   type Phase,
@@ -101,6 +102,8 @@ const soundField = (state: OverlayState): { voice_sound?: false } => (state.voic
 export class Controller {
   private state: OverlayState;
   private closingVoice = false;
+  /** The mic was turned off while a voice was on its way: nothing the bridge says of that voice concerns the bar. */
+  private micTurnedOff = false;
   /** The person turned cloud voice off with its switch: opening the bar does not turn it on until they do. */
   private voiceDeclined = false;
   /** Set while cloud voice was last started by the bar, not by its switch: when it ends, dictation listens again. */
@@ -127,7 +130,7 @@ export class Controller {
   constructor(private readonly deps: ControllerDeps) {
     this.state = initialState(deps.preferences ?? {});
     this.unsubscribe = deps.transport.onEvent((event) => {
-      if (this.closingVoice && event.type.startsWith("voice_")) return;
+      if (this.saidOfVoiceCalledOff(event)) return;
       // The GPT-Live preview is for conversation only, including when a typed task is running.
       if (this.state.liveVoice.provider === "gpt-live" && (event.type === "voice_request" || event.type === "voice_steer")) return;
       this.apply(event);
@@ -182,9 +185,9 @@ export class Controller {
       case "close":
         return this.apply({ type: "ui/close" });
       case "submit":
-        return this.submit(intent.text, false, intent.remote);
+        return this.submit(intent.text, false, intent.remote, {}, intent.remote !== undefined, intent.mode);
       case "drive":
-        return this.submit(intent.text, true, intent.remote);
+        return this.submit(intent.text, true, intent.remote, {}, true, intent.mode);
       case "declineRemote":
         return this.deps.declineRemote?.(intent.request);
       case "stop":
@@ -294,7 +297,7 @@ export class Controller {
     if (this.voiceStart === null) return;
     const { command, provider } = this.voiceStart;
     this.voiceStart.sent = heardQuiet ? "quiet" : "unheard";
-    this.closingVoice = false;
+    this.closingVoice = this.micTurnedOff = false;
     this.apply({ type: "ui/openingVoice", provider });
     this.deps.transport.send(heardQuiet ? command : { ...command, voice_unheard: true });
     this.limitConnecting();
@@ -314,11 +317,20 @@ export class Controller {
     this.voiceStart = null;
   }
 
-  /** Turned off, the mic is not for a Cloud voice that waits for quiet either. */
+  /** Turned off, no microphone opens: a Cloud voice on its way is called off, and what it still says is not followed. */
   private toggleMic(): void {
     this.apply({ type: "ui/toggleMic" });
     if (this.state.micOn) return;
-    if (this.voiceStart?.sent === false) this.closeVoice("switch");
+    this.closingVoice = this.micTurnedOff = true;
+    this.barVoice = null;
+    this.closeVoice("switch");
+  }
+
+  /** Whether a line is about a voice that was called off. One that comes on all the same is refused. */
+  private saidOfVoiceCalledOff(event: AgentEvent): boolean {
+    if (event.type !== "live_voice") return this.closingVoice && event.type.startsWith("voice_");
+    if (this.micTurnedOff) this.refuseLateVoice(event.on);
+    return this.micTurnedOff;
   }
 
   dispose(): void {
@@ -379,7 +391,7 @@ export class Controller {
     // Loading the speech models is no part of connecting: the limit begins once voice is on.
     if (loading) return this.stopConnectTimer();
     if (on) {
-      this.refuseLateVoice();
+      this.refuseLateVoice(on);
       this.forgetVoiceStart();
     }
     // A cold bridge says "off" before it takes the request up: the voice is still opening then.
@@ -391,8 +403,8 @@ export class Controller {
   }
 
   /** Turned on just before the overlay closed: it does not listen unseen either. */
-  private refuseLateVoice(): void {
-    if (this.state.phase !== "idle" && !this.closingVoice) return;
+  private refuseLateVoice(on: boolean): void {
+    if (!on || (this.state.phase !== "idle" && !this.closingVoice)) return;
     this.deps.transport.send({ type: "set_live_voice", on: false, why: "overlay_closed" });
   }
 
@@ -487,13 +499,15 @@ export class Controller {
   /**
    * A driven task's steps come from another agent through MCP; openSkydive's own agent runs none of them. `remote`:
    * the waiting request of another agent this starts; the start names it, or the core hears it was not taken up.
-   * Only the person's own words change a running task's course; another agent's request never does.
+   * Only the person's own words change a running task's course; another agent's request never does. `agentsMode`: the
+   * mode that agent asked for; without one the task runs in the person's.
    */
-  private submit(text: string, driven: boolean, remote?: string, more: { early?: true; retry_of?: string } = {}, fromAgent = driven || remote !== undefined, taskId = this.deps.newTaskId): void {
+  private submit(text: string, driven: boolean, remote?: string, more: { early?: true; retry_of?: string } = {}, fromAgent = false, agentsMode?: OverlayMode, taskId = this.deps.newTaskId): void {
     if (!driven && remote === undefined && takesSteering(this.state)) return this.steer(text);
     const before = this.state;
-    this.apply({ type: "ui/submit", task: taskId(), text, at: this.deps.clock(), fromAgent });
-    const { task, request, followUp, mode } = this.state;
+    this.apply({ type: "ui/submit", task: taskId(), text, at: this.deps.clock(), fromAgent, agentsMode });
+    const { task, request, followUp } = this.state;
+    const mode = taskMode(this.state);
     const taken = remote !== undefined && this.state !== before && task !== null && !followUp;
     if (remote !== undefined && !taken) this.deps.declineRemote?.(remote);
     if (this.state === before) return;
@@ -661,14 +675,16 @@ export class Controller {
 
   /** Runs the task again as last asked, with the changes the agent read. A follow-up stays one, in its conversation. */
   private tryAgain(): void {
-    const { fromAgent, task, turns } = this.state; // pressing Retry does not make another agent's words the person's
+    const { fromAgent, task, turns, agentsMode } = this.state; // pressing Retry does not make another agent's words the person's
+    // An agent's plan stays a plan. What it asked to do goes by the person's mode, which may only plan.
+    const mode = agentsMode === "dry" || agentsMode === "guide" ? agentsMode : undefined;
     const request = adoptedRequest(this.state);
     const taskId = turns.length === 0 || task === null ? this.deps.newTaskId : (): string => task;
     this.apply({ type: "ui/dismiss" });
     this.apply({ type: "ui/open" });
     this.apply({ type: "ui/followTurns", turns });
     // The core knows whether that task was private, and then keeps this one out of History too.
-    this.submit(request, false, undefined, { retry_of: task === null ? "" : task }, fromAgent, taskId);
+    this.submit(request, false, undefined, { retry_of: task === null ? "" : task }, fromAgent, mode, taskId);
   }
 
   private setPreferences(chosen: Chosen): void {

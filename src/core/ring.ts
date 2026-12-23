@@ -1,4 +1,4 @@
-import type { GuideMark, OverlayState, Phase } from "./overlayState";
+import { taskMode, type GuideMark, type OverlayState, type Phase } from "./overlayState";
 
 /** What the edge of the screen shows: the shell draws it with four thin windows (src-tauri/src/ring.rs). */
 export type Ring = "blue" | "dry" | "amber" | "none";
@@ -17,7 +17,7 @@ export function ringFor(state: OverlayState): Ring {
   const acting =
     state.phase === "working" ||
     // While it works out the next step too, from the moment the task is sent; a guide leaves the clicking to you.
-    (state.phase === "thinking" && state.mode !== "guide");
+    (state.phase === "thinking" && taskMode(state) !== "guide");
   if (!acting) return "none";
   // A dry run touches nothing: a paler edge.
   return state.step?.dry === true ? "dry" : "blue";

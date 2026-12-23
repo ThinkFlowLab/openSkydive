@@ -1,5 +1,5 @@
 import type { Intent } from "./intent";
-import { isRunning, type OverlayState } from "./overlayState";
+import { isRunning, takesRequest, type OverlayState } from "./overlayState";
 import type { Mode } from "./protocol";
 
 /**
@@ -12,20 +12,28 @@ export type RemoteRequest =
   | { type: "stop" }
   | { type: "set_mode"; mode: Mode };
 
-/** What a remote request means for the overlay: the same intents a person would make. */
-export function routeRemote(request: RemoteRequest, state: OverlayState): Intent[] {
+/** Whether the bar's box is the person's now: it is open to type in, or has words under an earlier answer. */
+const boxInUse = ({ phase, view, draft }: OverlayState): boolean =>
+  view === "panel" && (phase === "prompt" || (takesRequest(phase) && draft !== ""));
+
+type TaskRequest = Extract<RemoteRequest, { type: "run_task" | "drive" }>;
+
+function startOf({ type: asked, text, mode, request: remote }: TaskRequest): Intent {
+  const type = asked === "run_task" ? "submit" : "drive";
+  return remote === undefined ? { type, text, mode } : { type, text, mode, remote };
+}
+
+/**
+ * What a remote request means for the overlay: the same intents a person would make. `atKeyboard`: the bar has the
+ * keyboard now, so what the person types goes to its box; a task is turned down then.
+ */
+export function routeRemote(request: RemoteRequest, state: OverlayState, atKeyboard: boolean): Intent[] {
   switch (request.type) {
     case "run_task":
     case "drive": {
       const remote = request.request;
-      if (isRunning(state.phase)) return remote === undefined ? [] : [{ type: "declineRemote", request: remote }];
-      const start = request.type === "run_task" ? "submit" : "drive";
-      return [
-        { type: "dismiss" },
-        { type: "setMode", mode: request.mode, remote: true },
-        { type: "open", remote: true },
-        remote === undefined ? { type: start, text: request.text } : { type: start, text: request.text, remote },
-      ];
+      if (isRunning(state.phase) || (atKeyboard && boxInUse(state))) return remote === undefined ? [] : [{ type: "declineRemote", request: remote }];
+      return [{ type: "dismiss" }, { type: "open", remote: true }, startOf(request)];
     }
     case "stop":
       return [{ type: "stop" }];
