@@ -22,13 +22,13 @@ _RUN_LATER = (*_DEFINITIONS, ast.Lambda, ast.GeneratorExp)
 
 def takes_input_method(code: str) -> bool:
     """Whether the code takes an input method from an object, as an attribute or through ``getattr``."""
-    tree = _parsed(code)
+    tree = parsed(code)
     if tree is None:
         return bool(_NAMED.search(code))  # the driver's Python may read what this one cannot
     return any(_methods(tree))
 
 
-def _parsed(code: str) -> ast.Module | None:
+def parsed(code: str) -> ast.Module | None:
     try:
         return ast.parse(code)
     except (SyntaxError, ValueError):
@@ -90,6 +90,22 @@ def _bindings(tree: ast.AST) -> Iterator[tuple[ast.AST, ast.AST]]:
                 yield target, value
 
 
+Binding = tuple[str, ast.AST]  # a name, and what it is bound to or given
+
+
+def _bound(tree: ast.AST) -> tuple[list[Binding], list[Binding]]:
+    """The names the code binds, and the ones whose value it changes (``acts["go"] = x``)."""
+    bound: list[Binding] = [(node.name, node) for node in ast.walk(tree) if isinstance(node, _DEFINITIONS)]
+    changed: list[Binding] = []
+    for target, value in _bindings(tree):
+        for part in ast.walk(target):
+            if isinstance(part, ast.Name) and isinstance(part.ctx, ast.Store):
+                bound.append((part.id, value))
+            elif isinstance(part, (ast.Attribute, ast.Subscript)) and (root := _root(part)):
+                changed.append((root, value))
+    return bound, changed
+
+
 class KeptNames:
     """The names calls bound in the driver's worker that can reach an input method."""
 
@@ -105,7 +121,7 @@ class KeptNames:
         """Whether the code uses a kept name, other than one it first binds to something else itself."""
         if not self._kept:
             return False
-        tree = _parsed(code)
+        tree = parsed(code)
         if tree is None:
             return any(re.search(rf"\b{re.escape(name)}\b", code) for name in self._kept)
         fresh: set[str] = set()
@@ -121,46 +137,41 @@ class KeptNames:
 
     def note(self, code: str) -> None:
         """Remember what this call leaves behind in the worker. It is called for every call that may run."""
-        tree = _parsed(code)
+        tree = parsed(code)
         if tree is None:
             return
-        bound: list[tuple[str, ast.AST]] = [(n.name, n) for n in ast.walk(tree) if isinstance(n, _DEFINITIONS)]
-        changed: list[tuple[str, ast.AST]] = []  # a container or an object that is given something
-        for target, value in _bindings(tree):
-            for part in ast.walk(target):
-                if isinstance(part, ast.Name) and isinstance(part.ctx, ast.Store):
-                    bound.append((part.id, value))
-                elif isinstance(part, (ast.Attribute, ast.Subscript)) and (root := _root(part)):
-                    changed.append((root, value))
-        for call in (n for n in ast.walk(tree) if isinstance(n, ast.Call)):
-            root = _root(call.func)
-            if root and (root in self._uses or not hasattr(builtins, root)) and _name(call.func) not in INPUT_METHODS:
-                changed += [(root, argument) for argument in (*call.args, *(k.value for k in call.keywords))]
+        bound, changed = _bound(tree)
         for name, value in bound:
             self._uses.setdefault(name, set()).update(_shared(value))
-        self._spread(bound, changed)
-
-    def _spread(self, bound: list[tuple[str, ast.AST]], changed: list[tuple[str, ast.AST]]) -> None:
-        """Mark names until nothing changes: a name bound later in the code may be used in a loop or a function before."""
+        changed += self._handed_over(tree)
         before = None
-        while before != self._kept:
+        while before != self._kept:  # a name bound late in the code may be used in a loop or a function before
             before = dict(self._kept)
-            for name, value in bound:
-                if self._reaches(value):
-                    self._keep(name, self._hands_back(value))
-            for name, value in changed:
-                if name != "computer" and self._reaches(value):
-                    for shared in self._shared_with(name):
-                        self._keep(shared, self._hands_back(value))
-            for name, uses in self._uses.items():
-                for used in uses & self._kept.keys():
-                    self._keep(name, self._kept[used])
+            self._spread(bound, changed)
+
+    def _handed_over(self, tree: ast.AST) -> list[Binding]:
+        """What the code passes to a call that may keep it: ``steps.append(x)``, or a function of the code's own."""
+        found: list[Binding] = []
+        for call in (node for node in ast.walk(tree) if isinstance(node, ast.Call)):
+            root = _root(call.func)
+            if root and (root in self._uses or not hasattr(builtins, root)) and _name(call.func) not in INPUT_METHODS:
+                found += [(root, argument) for argument in (*call.args, *(k.value for k in call.keywords))]
+        return found
+
+    def _spread(self, bound: list[Binding], changed: list[Binding]) -> None:
+        given = [(shared, value) for name, value in changed for shared in self._shared_with(name)]
+        for name, value in bound + given:
+            if self._reaches(value):
+                self._keep(name, self._hands_back(value))
+        for name, uses in self._uses.items():
+            for used in uses & self._kept.keys():
+                self._keep(name, self._kept[used])
 
     def _keep(self, name: str, hands_back: bool) -> None:
         self._kept[name] = self._kept.get(name, False) or hands_back
 
     def _shared_with(self, name: str) -> set[str]:
-        """The name and every name its value may share: ``b.append(...)`` changes ``a`` after ``b = a``."""
+        """The name (but ``computer``) and every name its value may share: ``b.append(...)`` changes ``a`` after ``b = a``."""
         found, open_names = set(), [name]
         while open_names:
             if (at := open_names.pop()) not in found:

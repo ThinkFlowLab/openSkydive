@@ -47,6 +47,8 @@ REACHES = {
     "a function that calls a kept name": ([PRESS, "def go():\n    press()"], "go()"),
     "a function whose name gets a method later": (["def go():\n    press()", PRESS], "go()"),
     "a function that returns a method": (["def give():\n    f = app.click\n    return f", "f = give()"], "f(at=(1, 1))"),
+    "a function that returns a method, in a dictionary": (
+        ["def give():\n    return app.click", "acts = {}", 'acts["give"] = give', 'f = acts["give"]()'], "f(at=(1, 1))"),
     "code that does not parse": ([PRESS], "press("),
 }
 

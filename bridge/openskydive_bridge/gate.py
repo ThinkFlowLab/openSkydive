@@ -8,7 +8,7 @@ from functools import lru_cache
 from typing import Any
 
 from .driver_options import background_input
-from .input_names import INPUT_METHODS, KEPT, takes_input_method
+from .input_names import INPUT_METHODS, KEPT, parsed, takes_input_method
 from .protocol import MODES
 from .scope import Scope
 
@@ -495,17 +495,10 @@ def _computer_call_nodes(tree: ast.AST, methods: frozenset[str]) -> list[ast.Cal
     return found
 
 
-def _parsed(code: str) -> ast.AST | None:
-    try:
-        return ast.parse(code)
-    except (SyntaxError, ValueError):
-        return None
-
-
 def points_at_screen(code: str) -> bool:
     """Whether the code clicks, scrolls or drags through ``computer`` at whatever is at a point now:
     every such call but ``click(target=...)``, which exposes its target's window first."""
-    tree = _parsed(code)
+    tree = parsed(code)
     if tree is None:
         return False
     for call in _computer_call_nodes(tree, POINTER_METHODS | {"scroll"}):
@@ -516,7 +509,7 @@ def points_at_screen(code: str) -> bool:
 
 def drags_held(code: str) -> set[str]:
     """Names this code binds to a drag it starts through ``computer`` (``g = computer.begin_drag(p)``)."""
-    tree = _parsed(code)
+    tree = parsed(code)
     if tree is None:
         return set()
     starts = set(map(id, _computer_call_nodes(tree, frozenset(("begin_drag",)))))
@@ -532,7 +525,7 @@ def drags_held(code: str) -> set[str]:
 def continues_drag(code: str, held: set[str]) -> bool:
     """Whether this code calls a method of a drag an earlier step started (``g.release()``), as the driver
     teaches: the same take-over, already asked about, going on."""
-    tree = _parsed(code)
+    tree = parsed(code)
     if tree is None or not held:
         return False
     return any(
