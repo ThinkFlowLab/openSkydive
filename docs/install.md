@@ -61,6 +61,9 @@ installer for your system in the browser, or the release page if that installer 
 installs anything itself: download the new version and install it as you did the first one. Turn the check off
 in Settings → Updates → *Check for updates*.
 
+**Settings → Updates → Check now** asks GitHub at once, also when the daily check is off. It says whether you are up to
+date, which release is newer, or why it could not check.
+
 What stays on Windows after you uninstall openSkydive: [Privacy](privacy.md#files-openskydive-keeps-on-your-computer).
 
 ## Run from source

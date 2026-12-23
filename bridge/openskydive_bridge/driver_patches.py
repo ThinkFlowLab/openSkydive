@@ -46,6 +46,24 @@ def _revision(path: Path) -> int:
     return int(found.group(1)) if found else 0
 
 
+# Patch 0009, which the bridge uses where the driver has it and does without where it does not: the driver keeps what
+# the model last saw of each element number and refuses an action on one whose role or name changed since. Its file in
+# the driver's engine package (``computer_use``), and the lowest revision the bridge's marks fit.
+ELEMENT_BASELINE = ("session/element_baseline.py", 1)
+ELEMENT_BASELINE_ENV = {"COMPUTER_USE_ELEMENT_BASELINE": "1"}
+
+
+def offers_element_baseline() -> bool:
+    """Whether the installed driver has patch 0009 (read from its files, not by importing it)."""
+    try:
+        spec = _find("computer_use")
+    except (ImportError, ValueError):
+        return False
+    marker, revision = ELEMENT_BASELINE
+    folders = [Path(folder) for folder in (spec.submodule_search_locations or ())] if spec is not None else []
+    return any(_revision(folder / marker) >= revision for folder in folders)
+
+
 def require() -> None:
     """Raise AgentFailed, saying which patch and what to do, when the installed driver lacks one."""
     gone = missing()
