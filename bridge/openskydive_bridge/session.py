@@ -32,6 +32,7 @@ from .scope import OneApp, Scope
 from .hands_off import HandsOff
 from .task_outcome import TaskOutcome
 from .textedit_save import TextEditSave
+from .pointer import Box
 from .run import CALL_ENDED, Run
 
 FRONT_WITHIN_S = 0.3  # the most that a task waits for the name of the app in front
@@ -133,6 +134,7 @@ class Session:
         hands_off: HandsOff | None = None,
         watch_every: float = WATCH_EVERY,
         screen: tuple[float, float] | None = None,
+        desktop_bounds: Callable[[], Box | None] = lambda: None,
         driving: Driving | None = None,
         *,
         scope: Scope,
@@ -162,6 +164,7 @@ class Session:
         self._hands_off = hands_off
         self._watch_every = watch_every
         self._screen = screen
+        self._desktop_bounds = desktop_bounds
         self._driving = driving
         self._foreground = foreground
         self._front_title = front_title  # the front window's title, where ``foreground`` cannot name its app (Windows)
@@ -761,7 +764,8 @@ class Session:
             self._emit(Event("failed", {"task": task, "reason": BRAIN_PRIVATE, "detail": "nothing changed"}))
             return
         self._driver = agent if isinstance(agent, Driver) else None
-        run = Run(task, self._emit, self._keys_timeout, screen=self._screen, hands_timeout=self._hands_timeout)
+        run = Run(task, self._emit, self._keys_timeout, screen=self._screen, hands_timeout=self._hands_timeout,
+                  desktop=self._desktop_bounds)
         self._task_hands_off = self._hands_off
         self._arbiter.begin(run.say, on_resume=self._resumed, steer=getattr(agent, "steer", None),
                             on_change=getattr(agent, "hold_changed", lambda event, by: None))

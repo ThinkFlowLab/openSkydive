@@ -13,7 +13,7 @@ from .fake_agent import DEMO_SCRIPT, DemoDesktop, FakeAgent
 from .foreground import app_shower, bar_in_front_reader, desktop_foreground, front_title_reader
 from .hands_off import HandsOff, desktop_idle
 from .locate_model import preload_asked
-from .pointer import screen_size
+from .pointer import desktop_bounds, screen_size
 from .early_speech import BRAIN_VARIABLE, early_start
 from .protocol import Event, StepAnswer, encode_event, encode_reply
 from .redact import Redactor, scrub_stderr
@@ -235,6 +235,7 @@ async def _run(args, redactor: Redactor) -> None:
         confirm_all=args.confirm_all,
         hands_off=_hands_off(args),
         screen=screen_size(),
+        desktop_bounds=desktop_bounds,
         driving=Driving(desktop, answer),
         scope=_scope(args),
         foreground=None if args.fake else desktop_foreground(),

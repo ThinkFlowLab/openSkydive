@@ -2390,3 +2390,45 @@ async def test_the_run_is_given_the_user_s_own_words_apart_from_what_the_session
         await overlay.until("done")
         (query, _), = agent.conversations
         assert seen == [text] and query != text and query.endswith(text)
+
+
+@pytest.mark.parametrize(("asked", "title"), [
+    ("Show me how to export this", "Click Export (on your other screen)"), ("", "Click Export (on your other screen)"),
+    ("教我怎么导出这个文件", "Click Export（在另一块屏幕上）"),
+])
+def test_a_guide_step_on_the_other_screen_says_so_once_and_draws_no_circle(asked, title):
+    from openskydive_bridge.run import Run
+    from tests.test_pointer import RIGHT, WINDOWS, two_displays
+
+    seen = []
+    run = Run("t1", seen.append, screen=(1920, 1080), desktop=lambda: RIGHT)
+    run.asked_for = asked
+    read = two_displays(WINDOWS, "(0, 0, 1920, 1080)", "(1920, 0, 1920, 1080)")
+    run.heard("tool_call", {"name": "computer_use", "arguments": {"code": "computer.read()", "title": "Look"}})
+    run.heard("tool_result", {"name": "computer_use", "result": read})
+    run.pointed("Click Export", "computer.point((2880, 540)).preview()")
+    run.guided("Click Export", "computer.click(at=computer.point((2880, 540)))")
+    run.guided("Click OK", "computer.click(at=computer.point((960, 540)))")
+    guides = [e.fields for e in seen if e.type == "guide"]
+    assert [(g["title"], g["shape"]) for g in guides] == [(title, "none"), ("Click OK", "circle")]
+
+
+async def test_a_session_places_the_circle_by_the_desktop_it_is_given():
+    from tests.test_pointer import LEFT, WINDOWS, two_displays
+
+    read = two_displays(WINDOWS, "(0, 0, 1920, 1080)", "(1920, 0, 1920, 1080)")
+
+    async def run(on_event, authorize):
+        on_event("tool_call", {"name": "computer_use", "arguments": {"code": "computer.read()", "title": "Look"}})
+        on_event("tool_result", {"name": "computer_use", "result": read})
+        await authorize("Click Export", "computer.click(at=computer.point((2880, 540)))")
+        return "ok"
+
+    events = []
+    session = Session(Scripted(run), events.append, scope=EveryApp(), screen=(1920, 1080), desktop_bounds=lambda: LEFT)
+    await session.handle(command("start", task="t1", text="Show me", mode="guide"))
+    async with asyncio.timeout(2):
+        while not (guides := [e.fields for e in events if e.type == "guide"]):
+            await asyncio.sleep(0.001)
+    assert (guides[0]["x"] + guides[0]["w"] / 2, guides[0]["y"] + guides[0]["h"] / 2) == (960, 540)
+    await session.close()
