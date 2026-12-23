@@ -1,5 +1,5 @@
 // Starts the view this window was opened for. Wiring only: each part is tested on its own.
-import { chosenIn, initialState, preferencesIn, type OverlayState } from "./core/overlayState";
+import { chosenIn, initialState, preferencesIn, type Chosen, type OverlayState } from "./core/overlayState";
 import { routeRemote, type RemoteRequest } from "./core/remoteRouter";
 import { routeShortcut } from "./core/shortcutRouter";
 import type { OverlayMode, VoiceProvider } from "./core/protocol";
@@ -19,6 +19,7 @@ import { createWelcomeView, type Permissions, type StreamingApi } from "./welcom
 import type { KeyStatus } from "./settings/api";
 import { attachBarDrag } from "./ui/barDrag";
 import { keepBarSized, type Room } from "./ui/barRoom";
+import { loadMicOff, saveMicOff } from "./ui/micOff";
 import { createShellSync } from "./ui/shellSync";
 import { keepPage } from "./ui/keepPage";
 import { PanelKeys, previewShortcuts, shellShortcuts, type ShortcutSource } from "./ui/panelKeys";
@@ -56,6 +57,9 @@ const modeKeeperOn = (tauri: boolean): typeof keepMode | undefined => (tauri ? k
 const unreadSettings = async (): Promise<string | null> => (await tauriShell.invoke("unread_settings")) as string | null;
 const unreadSettingsOn = (tauri: boolean): typeof unreadSettings | undefined => (tauri ? unreadSettings : undefined);
 
+const settingsNow = async (): Promise<Chosen> => chosenIn((await tauriShell.invoke("get_settings")) as Settings);
+const settingsNowOn = (tauri: boolean): typeof settingsNow | undefined => (tauri ? settingsNow : undefined);
+
 /** A page before this one may have left the app's own dictation listening, and nothing would show it. */
 const endOldDictation = async (tauri: boolean): Promise<void> => void (tauri && (await tauriShell.invoke("voice_stop")));
 
@@ -66,6 +70,7 @@ const dictationInto = (bar: () => Controller, redraw: () => void): VoiceSink => 
   submit: (text) => bar().handle({ type: "submit", text }),
   held: redraw,
   ended: redraw,
+  resumed: redraw,
 });
 
 async function startBar(): Promise<void> {
@@ -120,6 +125,7 @@ async function startBar(): Promise<void> {
     voice.update(state);
     show(state);
     sync(state);
+    saveMicOff(sessionStorage, state);
   };
   controller = new Controller({
     transport,
@@ -131,10 +137,11 @@ async function startBar(): Promise<void> {
     voiceOnOpen: () => voiceOnOpen(platform),
     dictationHears: () => (voice as VoiceLink).hearing,
     keepVoice: voiceKeeperOn(platform),
-    preferences: { ...preferencesIn(settings), voiceSound: loadVoiceSound(localStorage) },
+    preferences: { ...preferencesIn(settings), voiceSound: loadVoiceSound(localStorage), ...loadMicOff(sessionStorage) },
     keepMode: modeKeeperOn(tauri),
     saveVoiceSound: (on) => saveVoiceSound(localStorage, on),
     unreadSettings: unreadSettingsOn(tauri),
+    settingsNow: settingsNowOn(tauri),
   });
   const active = controller;
   if (tauri) {

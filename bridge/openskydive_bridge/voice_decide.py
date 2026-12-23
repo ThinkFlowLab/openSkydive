@@ -52,6 +52,11 @@ def hold(text: str) -> bool:
     return any((word in cjk) if _CJK.search(word) else (f" {word} " in en) for word in HOLD)
 
 
+def only_hold(text: str) -> bool:
+    """Whether the sentence is a ``HOLD`` word and nothing more ("Stop.", "暂停")."""
+    return _plain(text) in {_plain(word) for word in HOLD}
+
+
 # The longest a sentence may take to say, from its first voiced sound to its last: a base, then for each letter, each Chinese,
 # Japanese or Korean character, and each pause its punctuation marks. Set on five synthetic voices at 120 to 260 words a
 # minute (2026-12-23), so a slow speaker may be asked again.

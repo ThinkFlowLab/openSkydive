@@ -6,11 +6,12 @@ import pytest
 
 from openskydive_bridge.arbiter import user_input
 from openskydive_bridge.live_asr_chat import API_BASE_VARIABLE, AsrChatLive
-from openskydive_bridge.live_voice import START_WAIT_S
+from openskydive_bridge.live_voice import NOTHING_RUNS_ZH, START_WAIT_S
 from openskydive_bridge.voice_decide import CANCEL_QUEUED, DEFAULT, NOTHING, PAUSE, State, decide
 
 from .test_live_asr_chat import ScriptedAsr, _chat_response, _intent, _mock_transport
 from .test_live_voice import SLOW, App, EveryApp, FakeAgent, LiveEvent, Steerable, _Clock, ear
+from .test_local_words import FakeSpotter
 from .test_voice_decide import said
 
 ASKED = "打开计算器算一下三加五"
@@ -166,6 +167,64 @@ async def test_the_cancel_drops_what_waits_behind_a_request_on_its_way_and_not_t
     await app.speak("算了")
     await app.backend.says(ear("cancel_queued", "算了"), DONE)
     assert not app.live._queued
+    await begins(app)
+    assert not app.session._arbiter.paused
+    await app.session.close()
+
+
+# --- with the holding words of a sentence that may be a request ("Stop the timer") ---------------------------------------
+def alerts(app):
+    return [e.fields["text"] for e in app.of("voice_alert")]
+
+
+@pytest.mark.parametrize("waits", ["for the sentence", "for its task"])
+async def test_a_stop_that_drops_or_holds_a_request_does_not_say_that_nothing_runs(waits):
+    app = idle_app()
+    await app.voice_on()
+    if waits == "for the sentence":
+        await ask_then_speak_on(app)
+    else:
+        await ask(app)
+        await app.live.speech_start()
+        await app.live.audio(b"\0" * 3200)
+    await end_with(app, "取消", ear("stop", "取消"))
+    assert not alerts(app)
+    await app.session.close()
+
+
+async def test_a_stop_with_nothing_there_says_so():
+    app = idle_app()
+    await app.voice_on()
+    await app.speak("取消")
+    await app.backend.says(ear("stop", "取消"), DONE)
+    assert alerts(app) == [NOTHING_RUNS_ZH]
+    await app.session.close()
+
+
+async def test_a_held_request_that_has_not_begun_is_something_to_hold():
+    app = idle_app()
+    await app.voice_on()
+    await ask_then_speak_on(app)
+    await end_with(app, "呃那个", ear("unclear", "呃那个"))
+    app.live._spotter = FakeSpotter("Stop the timer", "Stop the timer")
+    await app.speak()
+    assert app.of("voice_intent")[-1].fields["intent"] == "pause"  # a hold, as while a task runs: no new request
+    await begins(app)
+    assert holder(app) == "voice"
+    await app.session.close()
+
+
+async def test_an_unclear_sentence_with_a_holding_word_over_a_task_holds_no_later_request():
+    words = "Wait for the thing over there to be done"
+    app = idle_app(spotter=FakeSpotter(words, "wait for"))
+    await app.voice_on()
+    await app.start()
+    await app.speak()
+    await app.backend.says(LiveEvent("heard", text=words), ear("unclear", words), DONE)
+    assert holder(app) == "voice" and app.live._unplaced is None
+    await app.send("stop", task="t1")
+    app.live._spotter = FakeSpotter(ASKED, ASKED)
+    await ask(app)
     await begins(app)
     assert not app.session._arbiter.paused
     await app.session.close()
