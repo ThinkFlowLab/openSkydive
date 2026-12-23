@@ -240,11 +240,13 @@ it("a dictation that ends in the middle of a sentence hears nothing", async () =
 });
 
 it("a sound means nothing where no Cloud voice is on its way", async () => {
-  bar.handle({ type: "open" });
+  await opens();
+  cloud(false, false, "No key");
   bar.handle({ type: "toggleLiveVoice" });
-  await settle();
+  bar.handle({ type: "toggleLiveVoice" });
+  const before = sent.length;
   dictation.hears(true);
-  expect(sent).toEqual([]);
+  expect([dictation.listening, sent.length]).toEqual([true, before]);
 });
 
 it("a dictation that cannot tell what it hears is not waited for, and vouches for nothing", async () => {
