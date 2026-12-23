@@ -103,6 +103,26 @@ it("starts with the bar again once Settings says that a voice is wanted", async 
   await vi.waitFor(() => expect(starts()).toBe(2));
 });
 
+it("starts with the bar again once Settings says that a voice is wanted", async () => {
+  const bar = barWith("qwen");
+  const starts = (): number => sent.filter((line) => line.type === "set_live_voice" && line.on).length;
+  const reopen = (): void => {
+    bar.handle({ type: "close" });
+    bar.handle({ type: "open" });
+  };
+  bar.handle({ type: "open" });
+  await vi.waitFor(() => expect(starts()).toBe(1));
+  says(true);
+  bar.handle({ type: "toggleLiveVoice" });
+  says(false);
+  reopen();
+  await new Promise((done) => setTimeout(done, 20));
+  expect(starts()).toBe(1);
+  bar.wantVoice();
+  reopen();
+  await vi.waitFor(() => expect(starts()).toBe(2));
+});
+
 describe("the switch", () => {
   it("is kept on with its provider, and off", () => {
     const bar = barWith(null);
