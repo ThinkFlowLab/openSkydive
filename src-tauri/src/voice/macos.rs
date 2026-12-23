@@ -95,6 +95,9 @@ impl MacVoice {
                 events(VoiceEvent::Ended(Stopped::lasting(reason)));
                 return;
             }
+            if super::stopped_since(&turns, turn) {
+                return; // stopped while the permission prompt waited: the microphone never opens
+            }
             let opened = Active::open(recognizer.0, on_device, file, events.clone());
             let mut slot = active.lock().unwrap();
             match opened {
