@@ -1,6 +1,6 @@
 import { historyMeta, inSentenceCase } from "../core/format";
 import { DEMO_MODEL, formatModelRef, isDemoModel } from "../core/modelRef";
-import { ACTIONS, findClashes, isGlobal, keysLabel, keysOf, type Action, type Bindings, type Platform } from "../core/shortcuts";
+import { ACTIONS, findClashes, isGlobal, keysLabel, keysOf, recordedKeys, type Action, type Bindings, type Platform } from "../core/shortcuts";
 import { el } from "../ui/dom";
 import { VOICE_UNAVAILABLE } from "../ui/voice";
 import type { View } from "../core/overlayState";
@@ -205,7 +205,7 @@ function refusal(action: Action, keys: string, bindings: Bindings, platform: Pla
 }
 
 /** A button that shows an action's keys; click it, then press new keys. Esc cancels. */
-function keyRecorder(action: Action, shown: string, pressed: (keys: string) => void): HTMLButtonElement {
+function keyRecorder(action: Action, shown: string, platform: Platform, pressed: (keys: string) => void): HTMLButtonElement {
   const button = el("button", { type: "button", class: "btn key-recorder", "data-action": action }, [shown]);
   let recording = false;
   const showKeys = (text: string, listening: boolean): void => {
@@ -218,7 +218,7 @@ function keyRecorder(action: Action, shown: string, pressed: (keys: string) => v
     if (keys === null) return;
     event.preventDefault();
     showKeys(shown, false);
-    if (keys !== "Escape") pressed(keys);
+    if (keys.place !== "Escape") pressed(recordedKeys(action, keys, platform));
   });
   return button;
 }
@@ -227,12 +227,13 @@ function keyRecorder(action: Action, shown: string, pressed: (keys: string) => v
 function shortcutRow(
   action: Action,
   shown: string,
+  platform: Platform,
   changed: boolean,
   note: string | null,
   record: (action: Action, keys: string) => void,
   reset: (action: Action) => void,
 ): HTMLElement {
-  const parts: HTMLElement[] = [el("span", { class: "label" }, [ACTION_LABELS[action]]), keyRecorder(action, shown, (keys) => record(action, keys))];
+  const parts: HTMLElement[] = [el("span", { class: "label" }, [ACTION_LABELS[action]]), keyRecorder(action, shown, platform, (keys) => record(action, keys))];
   if (changed) {
     const button = el("button", { type: "button", class: "btn link" }, ["Reset"]);
     button.addEventListener("click", () => reset(action));
@@ -505,6 +506,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         shortcutRow(
           action,
           bindings[action] === "" ? NOT_SET : keysLabel(bindings[action], platform),
+          platform,
           action in stored.now.shortcuts,
           action === "mic" && !voice ? voiceUnavailable : null,
           record,

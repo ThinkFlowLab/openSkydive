@@ -68,8 +68,11 @@ export function defaultBindings(platform: Platform): Bindings {
 /** Global keys work from any app; the rest work only while the panel has the keyboard. */
 export const isGlobal = (action: Action): boolean => action === "toggle";
 
+/** Before a recorded key that is named by its letter; one recorded by an earlier version has its place on a US keyboard. */
+const BY_LETTER = "letter:";
+
 const normalize = (keys: string): string => {
-  const parts = keys.split("+").map((part) => part.trim().toLowerCase());
+  const parts = keys.replace(BY_LETTER, "").split("+").map((part) => part.trim().toLowerCase());
   const key = parts.pop() ?? "";
   return [...parts.sort(), key].join("+");
 };
@@ -89,7 +92,7 @@ export function findClashes(bindings: Bindings): Clash[] {
   return [...byKeys.values()].filter((clash) => clash.actions.length > 1);
 }
 
-export type KeyPress = Pick<KeyboardEvent, "code" | "ctrlKey" | "altKey" | "shiftKey" | "metaKey">;
+export type KeyPress = Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "altKey" | "shiftKey" | "metaKey">;
 
 export type ComposingKey = Pick<KeyboardEvent, "key" | "keyCode" | "isComposing" | "ctrlKey" | "metaKey">;
 
@@ -100,14 +103,42 @@ export const forInputMethod = ({ key, keyCode, isComposing, ctrlKey, metaKey }: 
 const CODE_NAMES: Record<string, string> = { Comma: ",", Period: ".", Slash: "/", Semicolon: ";", Quote: "'", Minus: "-", Equal: "=" };
 const MODIFIER_CODE = /^(Control|Alt|Shift|Meta|OS)(Left|Right)?$/;
 
-/**
- * A key press written as bindings are stored, such as "Cmd+P". Reads the key's place
- * (`code`), because ⌥ changes the character a Mac key types. Null while only modifiers are down.
- */
-export function keysOf(press: KeyPress): string | null {
+interface PressedKeys {
+  /** Named by the key's place on a US keyboard. */
+  place: string;
+  /** Named by the letter, digit or mark on the key. */
+  letter: string;
+}
+
+/** A key press written as bindings are stored, such as "Cmd+P". Null while only modifiers are down. */
+export function keysOf(press: KeyPress): PressedKeys | null {
   if (MODIFIER_CODE.test(press.code)) return null;
   const mods = [press.ctrlKey && "Ctrl", press.altKey && "Alt", press.shiftKey && "Shift", press.metaKey && "Cmd"];
-  return [...mods.filter((mod) => mod !== false), keyName(press.code)].join("+");
+  const withMods = (key: string): string => [...mods.filter((mod) => mod !== false), key].join("+");
+  return { place: withMods(keyName(press.code)), letter: withMods(letterOf(press)) };
+}
+
+/** ⌥ changes the character, number keys may type another one, and other scripts have the Latin letters by place. */
+function letterOf({ key, code, altKey }: KeyPress): string {
+  const typed = key.toUpperCase();
+  const byPlace = altKey || /^(Digit|Numpad)/.test(code) || !/^[A-Z,./;'=-]$/.test(typed);
+  return byPlace ? keyName(code) : typed;
+}
+
+/** The binding this press means, or null. One a person recorded by place comes before a default with that letter. */
+export function bindingFor({ place, letter }: PressedKeys, bindings: Bindings, platform: Platform): string | null {
+  const defaults = defaultBindings(platform);
+  const inPanel = ACTIONS.filter((action) => !isGlobal(action));
+  const byPlace = (action: Action): boolean => bindings[action] !== defaults[action] && !bindings[action].includes(BY_LETTER);
+  const inOrder = [...inPanel.filter(byPlace), ...inPanel.filter((action) => !byPlace(action))];
+  const found = inOrder.find((action) => sameKeys(bindings[action], byPlace(action) ? place : letter));
+  return found === undefined ? null : bindings[found];
+}
+
+/** What to store for keys recorded for an action. The system registers the open key by place on a Mac, by letter elsewhere. */
+export function recordedKeys(action: Action, { place, letter }: PressedKeys, platform: Platform): string {
+  if (isGlobal(action)) return platform === "mac" ? place : letter;
+  return letter === place ? place : letter.replace(/[^+]+$/, (key) => BY_LETTER + key);
 }
 
 /** "KeyP" is "P", "Digit1" is "1", "Comma" is ","; other codes such as "Enter" keep their name. */
@@ -120,8 +151,9 @@ const MAC_LAST_KEY = /(?<=^|\+)(Enter|Backspace)$/;
 
 /** Keys as each system writes them: ⌘↩ on a Mac, Ctrl+Enter elsewhere. An unknown modifier keeps its "+". */
 export function keysLabel(keys: string, platform: Platform): string {
-  if (platform !== "mac") return keys;
-  return keys
+  const plain = keys.replace(BY_LETTER, "");
+  if (platform !== "mac") return plain;
+  return plain
     .replace(MAC_LAST_KEY, (key: string) => (key === "Enter" ? "↩" : "⌫"))
     // The pattern matches only the table's names, so the lookup always finds one.
     .replace(MAC_MODIFIER, (_: string, mod: string) => MAC_SYMBOLS[mod as keyof typeof MAC_SYMBOLS]);
