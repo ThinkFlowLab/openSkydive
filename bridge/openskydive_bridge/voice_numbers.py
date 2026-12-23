@@ -28,7 +28,8 @@ def _whole(text: str) -> int:
     for unit, scale in (("万", 10000), ("千", 1000), ("百", 100), ("十", 10)):
         if unit in text:
             left, right = text.split(unit, 1)
-            return _whole(left or "1") * scale + _whole(right)
+            last = scale // 10 if len(right) == 1 else 1  # "一万二" is 12000, "一万零二" is 10002
+            return _whole(left or "1") * scale + _whole(right) * last
     return int(text or "0")
 
 
@@ -214,6 +215,21 @@ _NAME = "|".join([*_UNITS, *_SCALE_OF])
 _SPELLED = re.compile(rf"\b(?:a (?=hundred|thousand|million))?(?:{_NAME})(?:(?:[\s-]+|\s+and\s+)(?:{_NAME}))*\b")
 _HAN_NUMBER = re.compile(r"[零〇一幺二两三四五六七八九十百千万]{1,16}")
 _SIGNS = {"+": " plus ", "=": " equals ", "×": " times ", "÷": " divided by ", "%": " percent ", "&": " and "}
+
+
+def _in_figures(text: str) -> str:
+    """``text`` with its English numbers in digits, and three or more digits said one by one as one number."""
+    def figures(number: re.Match) -> str:
+        found = _spelled(number)
+        return found.replace(" ", "") if re.fullmatch(r"\d(?: \d){2,}", found) else found
+    return _SPELLED.sub(figures, _plain(text))
+
+
+def find_hearing_conflict(*texts: str) -> Conflict | None:
+    """Where the hearings of one sentence differ in a number, or None when they agree once each is read in digits: this
+    computer's recognizer writes "FIFTY" where the other writes "50"."""
+    found = find_conflict(*map(in_digits, texts))
+    return None if found is None or find_conflict(*map(_in_figures, texts)) is None else found
 
 
 def _spelled(match: re.Match) -> str:
