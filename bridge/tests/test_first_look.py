@@ -84,6 +84,16 @@ def test_the_end_of_an_app_s_name_names_it_when_its_program_is_called_so_too():
     assert choose_app([edge], "In Edges, look") is None
 
 
+def test_the_end_of_another_of_its_names_names_it_the_same_way():
+    """Windows may list the program (chrome) and have the Start menu's name beside it (driver patch 0011)."""
+    chrome, edge = ("chrome", 1, ("Google Chrome",)), ("msedge", 1, ("Microsoft Edge",))
+    assert choose_app([chrome, edge], "In Chrome, reload") == "chrome"
+    assert choose_app([chrome, edge], "打开 Google 浏览器，搜索手机的价格") == "chrome"
+    assert choose_app([chrome, edge], "用 Edge 打开 example.com") == "msedge"
+    assert choose_app([chrome, edge], "Copy from Edge into Chrome") is None  # two named
+    assert choose_app([edge], "Move it to the edge") is None  # a word, not the name as written
+
+
 @pytest.mark.parametrize("request_, app", [
     ("Clean up my Desktop", ("Telegram Desktop", 1, ("Telegram",))),  # the program is not called Desktop
     ("In My view this is fine", ("Find My", 1, ("FindMy",))),  # the program has the whole name, not its end

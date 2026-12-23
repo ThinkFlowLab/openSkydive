@@ -72,17 +72,17 @@ def _starts(name: str) -> list[str]:
     return [name[:end].rstrip() for end in ends[:-1]]
 
 
-def _ends(listed: str, others: tuple[str, ...]) -> list[str]:
-    """The listed name's ends that start at a word's start and that the app's program is called by too: "Edge" for
+def _ends(name: str, others: tuple[str, ...]) -> list[str]:
+    """The ends of one of an app's names (``others``: all its names) that start at a word's start and that the app's program is called by too: "Edge" for
     "Microsoft Edge" with "msedge" beside it, "Word" for "Microsoft Word" with "WINWORD". The end alone is not enough:
     many names end in a plain word ("Telegram Desktop"). So a program's name (one run of letters and digits: not
     "Microsoft.Media.Player") must end with it, and have none of the words before it ("FindMy" is the whole name
     again). Nor is an end in lower case one: Linux lists programs ("gnome-photos"), and "photos" is a word."""
-    words = list(_WORD.finditer(listed))
+    words = list(_WORD.finditer(name))
     programs = [each.casefold() for each in others if each.isalnum()]
     ends = []
     for at in range(1, len(words)):
-        end = listed[words[at].start():]
+        end = name[words[at].start():]
         last = "".join(each for each in end.casefold() if each.isalnum())
         before = [word.group().casefold() for word in words[:at]]
         if last and end[0].isalnum() and not end[0].islower() and any(
@@ -114,7 +114,7 @@ def choose_app(apps: list[tuple], request: str) -> str | None:
         return whole[0] if len(whole) == 1 else None
     partly = [name for name, names in windowed.items()
               if any(_names(request, part)
-                     for part in (*(start for each in names for start in _starts(each)), *_ends(name, names[1:])))]
+                     for each in names for part in (*_starts(each), *_ends(each, names)))]
     return partly[0] if len(partly) == 1 else None
 
 
