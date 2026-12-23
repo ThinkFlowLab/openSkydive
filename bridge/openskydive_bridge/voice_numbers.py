@@ -272,7 +272,7 @@ def find_hearing_conflict(*texts: str) -> Conflict | None:
 
 
 _ORDINALS = "zeroth first second third fourth fifth sixth seventh eighth ninth".split()
-_ORDINAL_END = re.compile(rf"\b([2-9]0)[ -]({'|'.join(_ORDINALS)})\b")
+_ORDINAL_END = re.compile(rf"\b(?P<tens>[2-9])0[ -](?P<last>{'|'.join(_ORDINALS)})\b")
 
 
 def _figures_of(words: list[str]) -> str:
@@ -283,7 +283,7 @@ def _figures_of(words: list[str]) -> str:
 def _said_in(text: str) -> list[str]:
     """``one_form`` with "twenty first" as 21, "two point five" as 2.5 and "one oh five" as 1 0 5: ways to say one number.
     An empty word stands before the first one and after the last."""
-    said = _ORDINAL_END.sub(lambda day: day[1][0] + str(_ORDINALS.index(day[2])), " ".join(one_form(text)))
+    said = _ORDINAL_END.sub(lambda day: day["tens"] + str(_ORDINALS.index(day["last"])), " ".join(one_form(text)))
     said = re.sub(r"(?<=\d) (?:point|点) (?=\d)", ".", re.sub(r"(?<=\d) oh (?=\d)", " 0 ", said))
     return ["", *said.split(), ""]
 
