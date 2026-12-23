@@ -119,7 +119,10 @@ Every change to cloud voice is checked against this rule.
 - **One word table, for a hard pause only.** 停, 等一下, 暂停, stop, wait, hold on, pause, in a sentence of at most four
   syllables ("停一下", "请暂停"), pause the task the moment this machine's recognizer hears them, before any model does.
   They never end a task and never go on. In a task that is already paused there is nothing to hold, so these words go to
-  the ear like any sentence: "stop" said then ends the task. No other word list reads what you mean.
+  the ear like any sentence: "stop" said then ends the task. With no task running, starting or waiting, only one of these
+  words alone ("Stop.") stays here; "Stop the timer" or "暂停音乐" goes to the ear, as a request. A longer sentence that
+  begins with one ("Wait for the page to load and then click submit") pauses the task at once, and it stays paused also
+  when the change is taken: the bar says so, and "继续" or Resume goes on. No other word list reads what you mean.
 - **A stop is a pause.** "取消", "不做了", "stop the task": the ear's stop pauses the task, as the hard pause does. The
   task ends only on an exit said while it is paused (the ear's stop, your words quoted), or the overlay's button.
 - **Going on and answering a card are the ear's.** "继续" (or "好了，没问题了，你继续做吧") goes on only by the ear's resume
@@ -284,7 +287,8 @@ answers without a gap can still confuse playback.
    - Repeat the change. Once the agent accepts it, say "继续" or "continue".
    - To go on with the current plan, press **Resume** (⌘P / Ctrl+P).
    - Say "不做了" (the task is paused, so this ends it), or press **Esc Esc**, to stop the task.
-   A short "嗯" or a cough never pauses it. If this computer heard more than the cloud transcript has ("不要继续"
+   A short "嗯" or a cough never pauses it. With Gemini, a sentence that gets no answer counts as a cough
+   only once Google's server has answered a ping sent after it: on a line that stalls, the task stays held. If this computer heard more than the cloud transcript has ("不要继续"
    heard as "继续"), the task stays paused too.
 8. **Turn it off** with **Turn off** beside the cloud voice line, or close the panel: Cloud voice never listens while the panel is closed.
    A voice you left on starts again when you open the panel, also after a restart of the app, with the picture boxes you
@@ -311,8 +315,8 @@ desktop agent still uses its own model and sharing settings.
 ### Setup
 
 - Both local models below (Silero VAD and the command model, with the `local-words` extra). Without either, the
-  switch says which is missing and stays off, so speech onset is never loudness alone and a short command is never
-  sent to the cloud. (The test harness may run without them; the app's bridge may not.)
+  switch says which is missing and stays off, so speech onset is never loudness alone and a short command said
+  over a task is never sent to the cloud. (The test harness may run without them; the app's bridge may not.)
 - The ear's key in the bridge's environment (see the table above): `GEMINI_API_KEY` for Gemini. Without it the switch says cloud voice is not set up.
   The key is read only when a connection opens, goes only into the request header, and is scrubbed from
   everything the bridge sends or logs.
@@ -452,7 +456,7 @@ desktop agent still uses its own model and sharing settings.
   turns the hold into your hands' pause: say "继续" or press Resume.
 - **A hard pause is told on this machine** (`local_words.py` writes the sentence down; `voice_decide.hold` reads it).
   A short sentence with one of the seven holding words pauses at once, and the model hears nothing of it, unless you had
-  paused the task before you said it. Everything
+  paused the task before you said it, or there was nothing to pause and it is more than the word alone. Everything
   else goes to the model like any sentence, with the hands still held. Audio waits on this machine until the sentence
   is longer than a command (2 s, 6 Chinese characters or 4 English words), then goes from its first syllable. Qwen
   gets buffered audio in chunks of up to 200 ms. New audio keeps streaming every 20 ms without waiting for a full
