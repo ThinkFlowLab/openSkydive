@@ -66,17 +66,25 @@ def with_driver_python(config, env: Mapping[str, str] | None = None):
     return dataclasses.replace(config, mcp=dataclasses.replace(config.mcp_config(), command=python))
 
 
-def _run(python: str, *args: str) -> str:
+def _run(python: str, *args: str, more: Mapping[str, str] | None = None) -> str:
     from mcp.client.stdio import get_default_environment
 
     done = subprocess.run([python, "-c", *args], stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                          encoding="utf-8", timeout=_ASK_SECONDS, check=True, env=get_default_environment())
+                          encoding="utf-8", timeout=_ASK_SECONDS, check=True,
+                          env={**get_default_environment(), **(more or {})})
     return done.stdout
+
+
+def _of_the_desktop() -> dict[str, str]:
+    from computer_use_agent import connection
+
+    names = getattr(connection, "_DESKTOP_ENV", ())
+    return {name: value for name, value in os.environ.items() if name.startswith("COMPUTER_USE_") or name in names}
 
 
 def helper_problem(python: str) -> str | None:
     try:
-        return json.loads(_run(python, _ASK_HELPER).splitlines()[-1])
+        return json.loads(_run(python, _ASK_HELPER, more=_of_the_desktop()).splitlines()[-1])
     except (OSError, subprocess.SubprocessError, ValueError, IndexError) as error:
         return UNREADABLE.format(why=type(error).__name__)
 

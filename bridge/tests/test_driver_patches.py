@@ -156,9 +156,15 @@ def test_the_setup_check_asks_the_other_python(monkeypatch, tmp_path):
     monkeypatch.setattr(doctor, "import_failures", lambda packages, load: {})
     monkeypatch.setattr(doctor, "_check_gemini_base", lambda load, failures: None)
     monkeypatch.setattr(doctor, "JIUWEN_BUILD", ())
+    pytest.importorskip("computer_use_agent")
+    monkeypatch.setenv("DISPLAY", ":7")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-secret")
     reason = "def installed_backend_unavailable_reason(): return "
+    desktop = ("import os\n" + reason + "None if os.environ.get('DISPLAY') == ':7' and "
+               "'OPENROUTER_API_KEY' not in os.environ else 'backend_missing'")
     works = {**PATCHED, "computer_use/__init__.py": "", "computer_use/paths.py": reason + "None"}
-    for change, said in (({}, None), ({"computer_use_mcp/leftover.py": ""}, "lacks openSkydive's patch"),
+    for change, said in (({}, None), ({"computer_use/paths.py": desktop}, None),
+                         ({"computer_use_mcp/leftover.py": ""}, "lacks openSkydive's patch"),
                          ({"computer_use/paths.py": reason + "'backend_missing'"}, "not usable: backend_missing"),
                          ({"computer_use/paths.py": ""}, "OPENSKYDIVE_DRIVER_PYTHON")):
         monkeypatch.setenv(driver_patches.DRIVER_PYTHON, _other_python(tmp_path, {**works, **change}))
