@@ -57,7 +57,7 @@ on Windows.
 
    The pictures go to the ear's provider. With neither box ticked, the ear hears you but sees nothing; Cloud voice
    works either way.
-7. Click **Turn on cloud voice** (Gemini, once set up, turns on by itself the next time you open the bar, with both boxes off). Allow the microphone if asked, and wait a second while the local models load. While a
+7. Click **Turn on cloud voice** (Gemini, once set up, turns on by itself the next time you open the bar, with the boxes you ticked). Allow the microphone if asked, and wait a second while the local models load. While a
    model or the key is missing, the panel lists it with a button that gets it, and this button stays off.
 8. Say a task, then talk while it works: change it, pause it ("停", "wait"), go on ("继续"), or stop it ("取消").
    A stop always pauses first; to end the task, say so again while it is paused, or use the panel's button. When
@@ -239,7 +239,7 @@ answers without a gap can still confuse playback.
    entered. **Streaming** (experimental) uses one Gemini Live session to hear you and to act: it is faster, but it may
    get steps wrong, or say that a step is done when it is not. On Windows, setup offers it too. It is not available on Linux yet. It needs a Gemini API key, and shares one session with your voice only when the ear is **Gemini**.
    **Qwen Omni (realtime)**, under **Another realtime model**, needs the DashScope variables above. A change applies
-   from the next task, and turns Cloud voice off: turn it on again in the panel, or with Gemini, close and open the bar.
+   from the next task, and turns Cloud voice off: turn it on again in the panel, or close and open the bar.
 4. **Choose the mode** in the panel: **Act** (⌘1 / Ctrl+1) or **Background** (⌘2 / Ctrl+2). In Act, the app a task
    works in comes to the front, and touching the mouse or keyboard pauses the task: say "继续" or press ⌘P. In Background, the app stays
    where it is and your mouse and keyboard don't pause it, except during a step that takes them over (asked
@@ -270,7 +270,9 @@ answers without a gap can still confuse playback.
    A short "嗯" or a cough never pauses it. If this computer heard more than the cloud transcript has ("不要继续"
    heard as "继续"), the task stays paused too.
 8. **Turn it off** with **Turn off** beside the cloud voice line, or close the panel: Cloud voice never listens while the panel is closed.
-   Private mode turns it off.
+   A voice you left on starts again when you open the panel, also after a restart of the app, with the picture boxes you
+   ticked for it. **Turn off** keeps it off until you turn it on or pick another voice. Private mode turns it off and
+   clears the boxes. Another agent's request never starts it.
 
 ### How it works
 
@@ -458,13 +460,14 @@ desktop agent still uses its own model and sharing settings.
 - **Hands and voice.** Mouse or keyboard input during a spoken pause turns it into your hands' pause, which "继续"
   or Resume ends. In Guide and Dry
   run, where your hands do the work, and while a question is open, the end of a sentence just lets go.
-- **On only by your click, before a task.** The switch cannot be turned on while a task runs or in Private mode;
+- **On only by you, before a task:** with the switch, or by opening the panel
+  ([when it starts](privacy.md#cloud-voice)). The switch cannot be turned on while a task runs or in Private mode;
   choosing Private mode turns it off: the app's core tells a bridge that runs a task (`private_mode`), which turns
   voice off at once and refuses it until Private mode is left. The overlay's page can neither send `private_mode` nor turn
   voice on in Private mode. Its events never reach remote (MCP) clients. When the overlay closes (nothing of it on
   screen), it asks voice off: voice never listens unseen. This is decided (2026-12-19), not a stopgap: while the
   overlay is closed there is no microphone and no cloud connection to see or forget about, and nothing is billed.
-  To speak to a task again, open the panel and turn the switch on.
+  To speak again, open the panel: a voice you left on starts by itself unless a task runs.
 - **Cost.** The cap is checked before each sentence and each second of it, against this hour's spend and twice the
   last reply's cost; a sentence ends after 30 s. Spend is kept in `live-voice-spend.jsonl` next to the app's MCP
   file, appended under a lock (shared by every bridge), timed by the monotonic clock within a boot; old lines are

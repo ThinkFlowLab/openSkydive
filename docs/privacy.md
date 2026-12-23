@@ -121,7 +121,7 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
 
 | File | What it has |
 | --- | --- |
-| `settings.json` | Your choices in Settings, the custom server's address and the name of the app Private mode shares, and whether setup was shown. No keys. |
+| `settings.json` | Your choices in Settings, where you left the Cloud voice switch and the picture boxes ticked for each provider, the custom server's address and the name of the app Private mode shares, and whether setup was shown. No keys. |
 | `bar-spot.json` | Where you dragged the bar to. |
 | `mascot-spot.json` | Where you dragged the mascot to. |
 | `app-notes.json` | The notes you wrote for each app. |
@@ -239,19 +239,22 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
 
 ## Cloud voice
 
-- **Cloud voice** starts in two ways, both yours: the switch under **Voice**, before a task, or, with Gemini as your voice, opening the bar.
+- **Cloud voice** starts in two ways, both yours: the switch under **Voice**, before a task, or opening the bar, with a voice you left on or with Gemini as your voice.
   Another agent's request never starts it. Closing the overlay or choosing Private mode stops it. The microphone and
   both picture permissions require separate choices.
 - **Gemini starts with the bar** when it is your voice, its key is there and both speech models are downloaded. It is your
   voice if you picked it under **Voice** or in setup. If you never picked a voice, it is also yours once you gave
   openSkydive a Gemini key: one saved in the app, or the one your Google task model or Streaming uses. A
   `GEMINI_API_KEY` that is only in your environment does not count until you click **Use this key**. From then on Google
-  gets what you say while the bar is open, billed to your key, with no picture of your screen. Pick **Dictation** under **Voice** to stop this for good.
+  gets what you say while the bar is open, billed to your key, with the pictures you ticked for Gemini and none otherwise. Pick **Dictation** under **Voice** to stop this for good.
   A key given to the app changes nothing if a version from before this default saved your settings, or if setup saved
   **Dictation**: pick Gemini under **Voice** once.
-  **Turn off** keeps it off until you turn it on or restart the app. It does not start in Demo, in Private mode, on
+- **A voice you left on** (Gemini, GPT Realtime, OpenRouter or Qwen) starts when you open the bar, also after a restart of the app, with
+  the pictures you ticked for it. It is on while you have not clicked **Turn off** since you turned it on.
+  **Turn off** keeps a voice off, also after a restart, until you turn it on or pick another voice. Private mode forgets
+  that a voice was left on and which pictures were ticked. No voice starts with the bar in Demo, in Private mode, on
   Linux, or with **Settings → Appearance → Microphone on when the bar opens** off (or the mic turned off in the panel); dictation is used where it can be.
-  Dictation also takes over when Gemini has not connected within 10 seconds of opening, or ends by itself.
+  Dictation also takes over when the voice has not connected within 10 seconds of opening, or ends by itself.
 - **GPT-Live-1.2 preview** (macOS, `scripts/start.sh --gpt-live`). The bridge uses `OPENAI_API_KEY` to open a
   session at `https://api.openai.com/v1/live/sessions`. WebRTC negotiation includes local network candidates.
   Once connected, OpenAI receives continuous microphone audio, including silence, background speech and short
@@ -272,7 +275,7 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   stops during Cloud voice. On macOS an AVAudioEngine with voice processing enabled records and plays replies
   together; on Windows the system's Voice Capture DSP records with echo cancellation while WASAPI plays replies.
   Speech detected locally cuts off playback and holds the task. By default this voice stream sends no desktop
-  pictures; the two picture switches below are off unless you tick them before turning voice on.
+  pictures; the two picture switches below are off until you tick them.
   A desktop task still uses its own configured model and sharing rules.
   - *Where:* Qwen sends speech to the selected Alibaba Cloud workspace at
     `{workspace}.{region}.maas.aliyuncs.com` over WebSocket with `DASHSCOPE_API_KEY` in the Authorization header.
@@ -341,10 +344,11 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
     shows whatever is on your screen, other apps included. Never in Private mode or while one app is shared (Cloud
     voice cannot be on then), never for a holding word, nothing between sentences, nothing while the microphone is
     off. Only the overlay's own switch line carries either switch; no remote action, MCP tool or voice intent can
-    turn them on, and turning Cloud voice off forgets both. With the GPT-Live-1.2 preview they work as its preview describes. In the panel they are two
+    turn them on, and the bridge forgets both when Cloud voice goes off. With the GPT-Live-1.2 preview they work as its preview describes. In the panel they are two
     boxes under **Voice**, above the cloud voice switch, shown when every app is shared (cleared in Private mode),
-    unticked each time, each with a line saying what goes; they are read when you turn cloud voice on and cannot be
-    changed while it is on.
+    each with a line saying what goes; they are read when cloud voice starts and cannot be
+    changed while it is on. What you tick is kept for each provider in `settings.json` and used each time that
+    provider starts, until you untick it or choose Private mode. The GPT-Live-1.2 preview starts unticked each time.
   - *When:* the microphone stays on while Cloud voice is enabled, including during replies. Audio leaves
     the computer only for detected speech after local command checks. The
     connection stays open while Cloud voice is on (Gemini, Qwen, GPT Realtime and OpenRouter, above) and carries nothing between sentences.

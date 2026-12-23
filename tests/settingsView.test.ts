@@ -19,6 +19,8 @@ const DEFAULTS: Settings = {
   pauseOnInput: true,
   voiceApprovals: true,
   voiceSource: "dictation",
+  voiceOn: null,
+  voicePictures: {},
   language: "auto",
   backgroundInput: false,
   privateMode: false,

@@ -5,9 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const MODEL = { provider: "openrouter", model: "anthropic/claude-haiku-5.5" };
 
 /** The app's commands as the windows call them, on this platform. */
-function app(platform: string, asked: string[]): void {
-  mockIPC((command) => {
+function app(platform: string, asked: string[], answer: (command: string, args: unknown) => unknown = () => undefined): void {
+  mockIPC((command, args) => {
     asked.push(command);
+    const own = answer(command, args);
+    if (own !== undefined) return own;
     switch (command) {
       case "platform": return platform;
       case "get_settings": return { model: MODEL, customAddress: null, voiceSource: "gemini", appearance: "pill", micOn: true };
@@ -147,4 +149,34 @@ it.each(["windows"])("offers dictation in setup on %s where the web view has spe
   await skipModel();
   await expect.poll(page).toContain("DictationThe system's speech recognition may send your audio to its maker.");
   expect(page()).not.toContain("Typing");
+});
+
+it.each(["windows", "mac"])("on %s, starts the voice left on with its ticked pictures, and saves the next change", async (platform) => {
+  vi.stubGlobal("ResizeObserver", class { observe(): void {} });
+  const calls: { command: string; args: unknown }[] = [];
+  app(platform, [], (command, args) => {
+    calls.push({ command, args });
+    switch (command) {
+      case "get_settings": return { model: MODEL, micOn: true, defaultView: "pill", privateMode: false, privateApp: null, appearance: "pill",
+        voiceSource: "qwen", voiceOn: true, voicePictures: { qwen: { task: true, idle: true } } };
+      case "voice_in_use": case "voice_on_open": return "qwen";
+      case "voice_key": return { state: "ready", variables: [], demo: false };
+      case "voice_models": return { missingBytes: 0, problem: null };
+      default: return undefined;
+    }
+  });
+  const args = (command: string): unknown[] => calls.filter((call) => call.command === command).map((call) => call.args);
+  const lines = (): unknown[] => args("send_command").map((sent) => JSON.parse((sent as { line: string }).line));
+  await open("bar");
+  await expect.poll(() => args("bar_listening").length).toBe(1);
+  expect(lines()).toEqual([]);
+  await emit("shortcut", "toggle");
+  await expect.poll(lines).toEqual([
+    { dir: "command", type: "set_live_voice", on: true, voice_provider: "qwen", voice_screen: true, voice_screen_idle: true, voice_answers: true },
+  ]);
+  button("Cancel")?.click();
+  await expect.poll(() => args("keep_voice_on")).toEqual([{ source: null }]);
+  button("Voice")?.click();
+  (document.querySelector("[data-part=cloud-screen-idle]") as HTMLInputElement).click();
+  await expect.poll(() => args("keep_voice_pictures")).toEqual([{ source: "qwen", pictures: { task: true, idle: false } }]);
 });

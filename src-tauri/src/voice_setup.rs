@@ -50,7 +50,14 @@ pub fn in_use(settings: &Settings, shell: &dyn Fn(&str) -> Option<String>, vault
     }
 }
 
-/// The cloud voice that starts when the person opens the bar: Gemini, with its key and the speech models there.
+/// The voice in use, where it may start with the bar: one whose switch was left on, or Gemini until its switch is clicked.
+fn starting(settings: &Settings, shell: &dyn Fn(&str) -> Option<String>, vault: &dyn KeyVault) -> Option<VoiceSource> {
+    let source = in_use(settings, shell, vault);
+    let starts = settings.voice_on.unwrap_or(source == VoiceSource::Gemini) && source != VoiceSource::Dictation;
+    (starts && credentials(settings, shell, vault).len() == needs(source).len()).then_some(source)
+}
+
+/// The cloud voice that starts when the person opens the bar (`starting`), with its key and the speech models there.
 /// Looking for the models takes a moment in which the person may pick another voice, so `settings` is read again after.
 pub fn on_open(
     settings: impl Fn() -> Settings,
@@ -58,15 +65,10 @@ pub fn on_open(
     vault: &dyn KeyVault,
     models: impl FnOnce() -> Result<Models, String>,
 ) -> Result<Option<VoiceSource>, String> {
-    let gemini = || {
-        let now = settings();
-        in_use(&now, shell, vault) == VoiceSource::Gemini && !credentials(&now, shell, vault).is_empty()
-    };
-    if !gemini() {
-        return Ok(None);
-    }
+    let Some(source) = starting(&settings(), shell, vault) else { return Ok(None) };
     let Models { missing_bytes, problem } = models()?;
-    Ok((missing_bytes == 0 && problem.is_none() && gemini()).then_some(VoiceSource::Gemini))
+    let still = starting(&settings(), shell, vault) == Some(source);
+    Ok((missing_bytes == 0 && problem.is_none() && still).then_some(source))
 }
 
 /// The variables of the voice in use for the bridge, where they were found; none in Private mode or Demo, which keep voice off.

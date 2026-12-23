@@ -9,10 +9,10 @@ import type { HistoryItem, Settings } from "./settings/api";
 import { tauriSettingsApi } from "./settings/tauriSettingsApi";
 import { fakeHistory } from "./transport/fakeHistory";
 import { FakeTransport } from "./transport/fakeTransport";
-import { tauriVoiceSetup } from "./transport/tauriVoiceSetup";
+import { tauriVoiceKeeper, tauriVoiceSetup } from "./transport/tauriVoiceSetup";
 import { inTauri, listenJson, tauriShell } from "./transport/tauriShell";
 import { TauriTransport } from "./transport/tauriTransport";
-import { Controller } from "./ui/controller";
+import { Controller, type VoiceKeeper } from "./ui/controller";
 import { createInkView } from "./ui/inkView";
 import { createMascotView } from "./ui/mascotView";
 import { createWelcomeView, type Permissions, type StreamingApi } from "./welcome/welcomeView";
@@ -45,6 +45,9 @@ const voiceSetupOn = (platform: string): VoiceSetupApi | null => (["", "linux"].
 
 const voiceOnOpen = async (platform: string): Promise<VoiceProvider | null> =>
   voiceSetupOn(platform) === null ? null : ((await tauriShell.invoke("voice_on_open")) as VoiceProvider | null);
+
+/** Saves cloud voice as it is left; the browser preview has no settings file. */
+const voiceKeeperOn = (tauri: boolean): VoiceKeeper | undefined => (tauri ? tauriVoiceKeeper : undefined);
 
 async function startBar(): Promise<void> {
   const tauri = inTauri();
@@ -113,6 +116,7 @@ async function startBar(): Promise<void> {
     openPane: (pane) => void tauriShell.invoke("open_settings", { pane }),
     declineRemote: (request) => void tauriShell.invoke("remote_declined", { request }),
     voiceOnOpen: () => voiceOnOpen(platform),
+    keepVoice: voiceKeeperOn(tauri),
     preferences: { ...preferencesIn(settings, startInBackground), voiceSound: loadVoiceSound(localStorage) },
     saveVoiceSound: (on) => saveVoiceSound(localStorage, on),
   });

@@ -164,7 +164,7 @@ export async function createTaskModes({ api, settings, pick }: TaskModesDeps): P
     setText(saved, "");
     const done = await pick(value);
     sync(); // after a refusal this shows the mode still in effect
-    if (done) setText(saved, "Saved. It applies from the next task. If Cloud voice was on, turn it on again in the panel, or open the bar again for Gemini.");
+    if (done) setText(saved, "Saved. It applies from the next task. If Cloud voice was on, turn it on again in the panel, or open the bar again.");
   };
   for (const { value, input } of [configured, streaming, qwen]) {
     input.addEventListener("change", () => input.checked && void picked(value));

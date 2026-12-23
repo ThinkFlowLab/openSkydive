@@ -1158,9 +1158,9 @@ describe("the voice that starts with the bar", () => {
     expect(last().liveVoice.on).toBe(true);
     vi.advanceTimersByTime(1);
     expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false, why: "not_connected" });
-    expect([takesDictation(last()), last().liveVoice.note]).toEqual([true, "Gemini voice could not connect, so it is off."]);
+    expect([takesDictation(last()), last().liveVoice.note]).toEqual([true, "Cloud voice could not connect, so it is off."]);
     online(false, false);
-    expect([takesDictation(last()), last().liveVoice.note]).toEqual([true, "Gemini voice could not connect, so it is off."]);
+    expect([takesDictation(last()), last().liveVoice.note]).toEqual([true, "Cloud voice could not connect, so it is off."]);
     controller.handle({ type: "close" });
     await opens();
     expect(turnedOn()).toHaveLength(2);

@@ -194,6 +194,22 @@ fn only_gemini_with_its_key_and_the_models_starts_with_the_bar() {
 }
 
 #[test]
+fn a_voice_left_on_starts_with_the_bar_and_one_turned_off_does_not() {
+    let starts = |settings: &Settings, vault: &Vault| {
+        on_open(|| settings.clone(), &nothing, vault, || Ok(Models { missing_bytes: 0, problem: None })).unwrap()
+    };
+    let left = |on, settings| Settings { voice_on: Some(on), ..settings };
+    let keys = Vault(&["GEMINI_API_KEY", "OPENAI_API_KEY", "DASHSCOPE_API_KEY"]);
+    assert_eq!(starts(&left(true, picked(VoiceSource::OpenAi)), &keys), Some(VoiceSource::OpenAi));
+    assert_eq!(starts(&left(true, Settings::default()), &keys), Some(VoiceSource::Gemini));
+    assert_eq!(starts(&left(false, picked(VoiceSource::OpenAi)), &keys), None);
+    assert_eq!(starts(&left(false, Settings::default()), &keys), None);
+    assert_eq!(starts(&left(true, picked(VoiceSource::Dictation)), &keys), None);
+    assert_eq!(starts(&left(true, picked(VoiceSource::Qwen)), &keys), None, "its workspace is missing");
+    assert_eq!(starts(&Settings { private_mode: true, ..left(true, picked(VoiceSource::OpenAi)) }, &keys), None);
+}
+
+#[test]
 fn gemini_does_not_start_with_the_bar_without_the_speech_models() {
     let with = |models: Result<Models, String>| on_open(Settings::default, &nothing, &PASTED, || models);
     assert_eq!(with(Ok(Models { missing_bytes: 5, problem: None })), Ok(None));

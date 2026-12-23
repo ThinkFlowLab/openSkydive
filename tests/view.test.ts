@@ -2678,10 +2678,11 @@ describe("the Voice drawer", () => {
     expect(text("[data-part=voice-local] p")).toBe(words);
   });
 
-  it("asks again about the screen after every session, also one that failed to start", () => {
-    for (const during of [voiceOn, { type: "ui/openingVoice", provider: "gemini" } as OverlayInput]) {
+  it("asks again for the GPT-Live preview after every session, also one that failed to start", () => {
+    const talking = { ...voiceOn, voice_provider: "gpt-live" } as OverlayInput;
+    for (const during of [talking, { type: "ui/openingVoice", provider: "gpt-live" } as OverlayInput]) {
       show(state(open));
-      (root.querySelector("[data-source=gemini]") as HTMLButtonElement).click();
+      (root.querySelector("[data-source=gpt-live]") as HTMLButtonElement).click();
       part("cloud-screen-idle").click();
       show(state([...open, during]));
       expect((part("cloud-screen-idle") as HTMLInputElement).checked).toBe(true);
@@ -2737,7 +2738,8 @@ describe("the Voice drawer", () => {
     expect(text("[data-part=cloud-switch]")).toBe("Turn off cloud voice");
     show(state(open));
     part("cloud-screen-task").click();
-    show(state([...open, voiceOn]));
+    const { provider, pictures } = intents.at(-1) as Extract<Intent, { type: "keepPictures" }>;
+    show(state([...open, { type: "ui/keepPictures", provider, pictures }, voiceOn]));
     expect((part("cloud-screen-task") as HTMLInputElement).checked).toBe(true);
   });
 
