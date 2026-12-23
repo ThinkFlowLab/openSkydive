@@ -188,6 +188,7 @@ class TaskOutcome:
         denied = {name for name, pattern in _ACTIONS.items()
                   if re.search(_NEGATIVE + f"(?:{pattern})", instruction, re.I)}
         self.forbidden = denied
+        self.once_forbidden = denied.copy()
         self.named = _named_in(instruction)
         self.restricted = denied.copy()
         if _EDIT.search(instruction):
@@ -235,9 +236,10 @@ class TaskOutcome:
         """The check of the same task once the person has changed it. The change is read as a request is."""
         said = TaskOutcome(change, self.shared_app)
         changed = self._with_values_of(said) if self._keeps_values(change) else said
-        # Named again without a ban, a forbidden action is a question; a change that does not name it leaves it forbidden.
+        # Named without a ban, an action that was once forbidden is a question, and any other one runs.
+        changed.once_forbidden = self.once_forbidden | said.forbidden
         changed.forbidden = self.forbidden - said.named | said.forbidden
-        changed.restricted = self.restricted | said.restricted
+        changed.restricted = self.restricted - (said.named - changed.once_forbidden) | said.restricted
         changed.save_requested = self.save_requested or said.save_requested
         if changed.save_requested and "overwrite" not in changed.forbidden:
             changed.restricted.discard("overwrite")

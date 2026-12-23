@@ -113,12 +113,30 @@ async def test_a_change_that_names_a_forbidden_action_makes_it_a_question(reques
     assert ended != "failed" and notes == [None] and len(cards) == 1
 
 
-async def test_a_skipped_action_is_asked_about_again_once_the_person_names_it():
+@pytest.mark.parametrize("request_text,changes,action", [
+    ("Edit the note", ["now save it"], "save"), ("修改备注", ["现在保存"], "save"), ("修改备注", ["现在保存", "快一点"], "save"),
+    ("Edit the draft to Bob", ["send it", "do not save"], "send"), ("Send Bob a mail that says 30 people", ["replace 30 with 20", "send it"], "send"),
+])
+async def test_an_unnamed_action_runs_once_a_change_names_it(request_text, changes, action):
+    ended, notes, cards = await run(request_text, changes, FORM + BUTTONS, click=action)
+    assert ended != "failed" and notes == [None] and not cards
+
+
+@pytest.mark.parametrize("request_text,changes,action", [
+    ("Edit the note, do not save it", ["save it", "save it"], "save"), ("修改备注，不要保存", ["现在保存", "快一点", "保存吧"], "save"),
+    ("Edit the note", ["do not save it", "now save it", "now save it"], "save"), ("Edit the note", ["now save it", "replace 30 with 20"], "save"),
+])
+async def test_an_action_that_was_once_forbidden_or_is_left_out_of_a_later_edit_still_asks(request_text, changes, action):
+    ended, notes, cards = await run(request_text, changes, FORM + BUTTONS, click=action)
+    assert ended != "failed" and notes == [None] and len(cards) == 1
+
+
+async def test_a_skipped_action_runs_once_the_person_names_it():
     first = {"before": FORM + BUTTONS, "between": "save", "click": "save", "allow": False}
     ended, notes, cards = await run("修改备注", ["快一点"], **first)
     assert ended != "failed" and "skipped save" in notes[1] and len(cards) == 1
     ended, notes, cards = await run("修改备注", ["现在保存"], **first)
-    assert ended != "failed" and "Skip" in notes[1] and len(cards) == 2
+    assert ended != "failed" and notes[1] is None and len(cards) == 1
 
 
 async def test_a_blocked_action_fails_the_task_only_while_it_is_forbidden():
