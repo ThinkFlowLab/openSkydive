@@ -5,6 +5,7 @@ import { el } from "../ui/dom";
 import { VOICE_UNAVAILABLE } from "../ui/voice";
 import type { View } from "../core/overlayState";
 import type { Appearance, HistoryItem, Install, Language, Settings, SettingsApi, UpdateStatus } from "./api";
+import { Drafts } from "./drafts";
 import { taskModelInUse, tasksInUse } from "./inUse";
 import { createModelPicker, whileLocked } from "./modelPicker";
 import { notesPane } from "./notesPane";
@@ -28,6 +29,7 @@ const PANES = [
 ] as const;
 
 type Pane = (typeof PANES)[number][0];
+const LABELS = Object.fromEntries(PANES) as Record<Pane, string>;
 
 const ACTION_LABELS: Record<Action, string> = {
   toggle: "Open or close",
@@ -127,6 +129,7 @@ class Refusals {
     } finally {
       this.loading -= 1;
     }
+    if (this.loading > 0) return;
     for (const [reason, control] of this.late.splice(0)) this.say(reason, control);
   }
 
@@ -334,7 +337,7 @@ interface PrivateModeDeps extends Saving {
 /** The Private mode switch and, while it is on, the app it shares. */
 function privateModeRows({ follow, save, running }: PrivateModeDeps): HTMLElement[] {
   const input = el("input", { type: "checkbox" });
-  const row = field("Private mode", input, "The agent sees and acts in only the app you pick. Nothing is written to History.");
+  const row = field("Private mode", input, "The agent sees and acts in only the app you pick. Nothing is written to History. Turning this on, or picking another app, ends a task that runs.");
   const shared = el("div", { "data-part": "shared-app" });
   let drawShared: Draw = () => {};
   input.addEventListener("change", () => {
@@ -395,6 +398,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
   let refreshModes = async (): Promise<void> => {};
 
   const refusals = new Refusals(body);
+  const drafts = new Drafts<Pane>(body);
   const save = async (change: Change, control: HTMLElement): Promise<boolean> => {
     refusals.clear();
     try {
@@ -502,6 +506,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       const modes: TaskModes = await createTaskModes({
         api,
         dictates: voice,
+        keyStored: () => refreshModes(),
         settings: () => stored.now,
         pick: (taskModel) => save(() => ({ taskModel }), modes.node),
       });
@@ -530,13 +535,20 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           inUse: stored.now,
           saveLabel: "Save",
           actions: [demo],
-          saved: ({ model }) => saved.say(model, stored.now),
+          saved: ({ model }) => {
+            saved.say(model, stored.now);
+            drafts.forget("models", picker, () => void render());
+          },
           refused: (reason) => refusals.sayForForm(reason, picker),
         },
       );
+      picker.dataset["draft"] = "model";
       picker.addEventListener("input", saved.clear);
       demo.addEventListener("click", async () => {
-        if (await whileLocked(demo, () => save(() => ({ model: DEMO_MODEL }), picker))) await show("models");
+        if (!(await whileLocked(demo, () => save(() => ({ model: DEMO_MODEL }), picker)))) return;
+        picker.reset();
+        drafts.forget("models", picker, () => {});
+        await show("models");
       });
       into.append(
         modes.node,
@@ -707,14 +719,15 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         return item;
       }),
     );
-    const label = PANES.find(([id]) => id === pane)?.[1] ?? "";
+    const drawn = pane;
     const content = el("div", { class: "pane-body" });
     const shown = stored.startPage();
     await refusals.whileLoading(async () => {
-      await panes[pane](content);
-      body.replaceChildren(el("h1", {}, [label]), content);
+      await panes[drawn](content);
+      if (drawn !== pane) return; // another page was asked for meanwhile
+      drafts.show(drawn, [el("h1", {}, [LABELS[drawn]]), content]);
+      shown();
     });
-    shown();
   };
 
   const show = async (next: string): Promise<void> => {

@@ -8,7 +8,9 @@ the time between them. So while the area mode clicks (``AreaInput``):
    check, a pointer more than ``POINTER_TOLERANCE`` px from there is yours. The loop starts from where the
    pointer is once the overlay has stepped aside, after your answer.
 2. **Keys, the scroll wheel, the right and other mouse buttons, by their own idle time.** The loop sends
-   none of these, so any one of them since the loop began is yours, with no grace.
+   none of these, so any one of them since the loop began is yours, with no grace. One exception, on macOS, where a key
+   coming up is a key event too: the keys of the shortcut that said yes (Cmd+Enter) come up after it. They are told by
+   what is counted and what is down, not by time: only keys that were down at the yes came up, each once.
 3. **The left button held down.** The loop's clicks press and let go at once, so the left button down at a
    check (never inside the loop's own click) is yours.
 4. **The desktop's idle time** (``hands_off``), as before, the third line.
@@ -28,7 +30,7 @@ import ctypes.util
 import logging
 import sys
 import time
-from typing import Callable, Protocol
+from typing import Callable, NamedTuple, Protocol
 
 log = logging.getLogger(__name__)
 
@@ -39,6 +41,27 @@ POINTER_TOLERANCE = 0.0
 KINDS = ("key", "scroll", "other_button")  # input the loop never sends, read by its own idle time
 SAID = {"key": "a key was pressed", "scroll": "the scroll wheel turned",
         "other_button": "the right or another mouse button was pressed"}
+LATE = "the mouse or keyboard was used, or the shortcut that you answered with was held too long"
+
+
+MODIFIERS = frozenset((54, 55, 56, 57, 58, 59, 60, 61, 62, 63))  # macOS's key codes: Cmd, Shift, Caps Lock, Option, Ctrl, Fn
+LOCKS = frozenset((57,))  # Caps Lock: "down" may mean that the lock is on, so leaving that set may be a press
+
+
+class Keys(NamedTuple):
+    """The keyboard so far: how many keys went down and came up, how often a modifier did either, and what is down now."""
+
+    downs: int
+    ups: int
+    modifiers: int
+    down: frozenset[int]
+
+    def only_let_go_since(self, start: "Keys") -> bool:
+        """Whether keys down at ``start`` came up since, at least one, and nothing else happened."""
+        let_go = start.down - self.down - LOCKS
+        after = Keys(start.downs, start.ups + len(let_go - MODIFIERS), start.modifiers + len(let_go & MODIFIERS),
+                     start.down - let_go)
+        return bool(let_go) and self == after
 
 
 class DeskInput(Protocol):
@@ -50,6 +73,9 @@ class DeskInput(Protocol):
 
     def left_down(self) -> bool | None:
         """Whether the left mouse button is down now; None where it cannot be read."""
+
+    def keys(self) -> Keys | None:
+        """The keyboard's counts and the keys down now; None where a key coming up is no key input, or cannot be told."""
 
 
 class AreaInput:
@@ -64,6 +90,7 @@ class AreaInput:
         self._since = clock()
         self._at = desk.pointer()
         self._acting = False
+        self._keys: Keys | None = None
 
     def readable(self) -> bool:
         return self._idle.readable() and self._desk.pointer() is not None
@@ -71,6 +98,7 @@ class AreaInput:
     def started(self, grace: float | None = None) -> None:
         """The loop begins: input from now on is yours, and the pointer belongs where it is."""
         self._idle.started(grace=grace)
+        self._keys = self._desk.keys()
         self._since = self._clock()
         self._at = self._desk.pointer()
         self._acting = False
@@ -95,16 +123,26 @@ class AreaInput:
             return "the pointer could not be read"
         if max(abs(at[0] - self._at[0]), abs(at[1] - self._at[1])) > self._tolerance:
             return "the pointer moved"
-        elapsed = self._clock() - self._since
-        for kind in KINDS:
-            idle = self._desk.since(kind)
-            if idle is not None and idle < elapsed:
-                return SAID[kind]
+        if (kind := self._by_kind()) is not None:
+            return SAID[kind]
         if not self._acting and self._desk.left_down():
             return "the left mouse button is held down"
         if self._idle.user_active():
-            return "the mouse or keyboard was used"
+            return LATE if self._answer_let_go() else "the mouse or keyboard was used"
         return None
+
+    def _by_kind(self) -> str | None:
+        elapsed = self._clock() - self._since
+        for kind in KINDS:
+            idle = self._desk.since(kind)
+            if idle is not None and idle < elapsed and not (kind == "key" and self._answer_let_go()):
+                return kind
+        return None
+
+    def _answer_let_go(self) -> bool:
+        """Whether every key event since the start is a key of the answer coming up."""
+        now = self._desk.keys()
+        return now is not None and self._keys is not None and now.only_let_go_since(self._keys)
 
 
 # --- macOS: CoreGraphics ------------------------------------------------------------------------------------------
@@ -132,6 +170,10 @@ class MacDesk:
         graphics.CGEventSourceSecondsSinceLastEventType.argtypes = [ctypes.c_int32, ctypes.c_uint32]
         graphics.CGEventSourceButtonState.restype = ctypes.c_bool
         graphics.CGEventSourceButtonState.argtypes = [ctypes.c_int32, ctypes.c_uint32]
+        graphics.CGEventSourceCounterForEventType.restype = ctypes.c_uint32
+        graphics.CGEventSourceCounterForEventType.argtypes = [ctypes.c_int32, ctypes.c_uint32]
+        graphics.CGEventSourceKeyState.restype = ctypes.c_bool
+        graphics.CGEventSourceKeyState.argtypes = [ctypes.c_int32, ctypes.c_uint16]
         foundation.CFRelease.restype = None
         foundation.CFRelease.argtypes = [ctypes.c_void_p]
         self._cg = graphics
@@ -153,6 +195,10 @@ class MacDesk:
 
     def left_down(self) -> bool | None:
         return bool(self._cg.CGEventSourceButtonState(HID_SYSTEM_STATE, LEFT_BUTTON))
+
+    def keys(self) -> Keys | None:
+        counts = (self._cg.CGEventSourceCounterForEventType(HID_SYSTEM_STATE, event) for event in MAC_EVENT_TYPES["key"])
+        return Keys(*counts, down=frozenset(key for key in range(128) if self._cg.CGEventSourceKeyState(HID_SYSTEM_STATE, key)))
 
 
 def _mac() -> DeskInput | None:
@@ -192,6 +238,9 @@ class WindowsDesk:
     def left_down(self) -> bool | None:
         return bool(self._user32.GetAsyncKeyState(VK_LBUTTON) & 0x8000)
 
+    def keys(self) -> Keys | None:
+        return None
+
 
 def _windows() -> DeskInput | None:
     desk = WindowsDesk(ctypes.WinDLL("user32"))  # type: ignore[attr-defined]
@@ -222,6 +271,9 @@ class X11Desk:
 
         found = self._x.pointer()
         return None if found is None else bool(found[2] & BUTTON1_MASK)
+
+    def keys(self) -> Keys | None:
+        return None  # its raw events are presses alone
 
 
 def _linux() -> DeskInput | None:

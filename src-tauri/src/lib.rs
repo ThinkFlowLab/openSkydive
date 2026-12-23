@@ -3,6 +3,7 @@ mod app;
 pub mod backend;
 pub mod bar_spot;
 pub mod brain;
+pub mod callers;
 pub mod dev_home;
 pub mod doctor;
 pub mod esc_esc;
