@@ -472,7 +472,7 @@ describe("Controller", () => {
     expect(transport.sent.at(-1)).toMatchObject({ type: "follow_up", previous_request: asked });
     transport.deliver({ type: "failed", task: "t1", reason: "Timed out", detail: "" });
     controller.handle({ type: "retry" });
-    expect(transport.sent.at(-1)).toMatchObject({ type: "start", text: "Try once more" });
+    expect(transport.sent.at(-1)).toMatchObject({ type: "follow_up", text: "Try once more", previous_request: asked });
 
     controller.handle({ type: "dismiss" });
     start("Enter 30");
@@ -739,6 +739,106 @@ describe("a task tried again", () => {
     controller.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "all" } } });
     controller.handle({ type: "retry" });
     expect(starts()).toEqual([expect.objectContaining({ text: "Export this report", retry_of: "" })]);
+  });
+
+  describe("after a follow-up", () => {
+    const failed = { type: "failed", task: "t1", reason: "Timed out", detail: "" } as const;
+    const followUp = (text: string, ending: AgentEvent): void => {
+      controller.handle({ type: "submit", text });
+      transport.deliver(ending);
+    };
+    const again = { type: "follow_up", task: "t1", text: "now delete it", previous_request: "open it", previous_summary: "ok", ui: ["confirm_picture"], retry_of: "t1" };
+
+    beforeEach(() => {
+      start("Find Ana's invoice in Downloads");
+      transport.deliver({ ...done, summary: "Found it" });
+      followUp("open it", done);
+    });
+
+    it.each([["failed", failed], ["ended", done]])("that %s, goes on with the same conversation", (_, ending) => {
+      controller.handle({ type: "setMode", mode: "background" });
+      followUp("now delete it", ending);
+      const before = transport.sent.length;
+      controller.handle({ type: "retry" });
+      expect(transport.sent.slice(before)).toEqual([{ type: "set_mode", mode: "act", background: true }, again]);
+      expect(last()).toMatchObject({ phase: "thinking", task: "t1", request: "now delete it" });
+      expect(last().turns.map(({ request }) => request)).toEqual(["Find Ana's invoice in Downloads", "open it"]);
+    });
+
+    it("does so each time it is tried, also by its key", () => {
+      followUp("now delete it", failed);
+      controller.handle({ type: "retry" });
+      transport.deliver(failed);
+      const byKey = routeShortcut("rerun", last());
+      if (byKey !== null) controller.handle(byKey);
+      expect(transport.sent.at(-1)).toEqual(again);
+      expect(last().turns).toHaveLength(2);
+    });
+
+    it("keeps the change the agent read in what it tries again", () => {
+      controller.handle({ type: "submit", text: "now delete it" });
+      transport.deliver({ type: "step", task: "t1", n: 1, title: "Deleting", dry: false });
+      followUp("to the bin", { type: "steer", task: "t1", state: "taken" });
+      transport.deliver({ type: "steer", task: "t1", state: "read" });
+      transport.deliver(failed);
+      controller.handle({ type: "retry" });
+      expect(transport.sent.at(-1)).toEqual({ ...again, text: "now delete it\n\nChanged while it ran: to the bin" });
+    });
+
+    it("that Private mode held back, keeps what it follows, and the core is not sure of it", () => {
+      const share = (sharing: Sharing): void => controller.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing } });
+      share({ kind: "unpicked" });
+      controller.handle({ type: "submit", text: "now delete it" });
+      expect(last().phase).toBe("failed");
+      share({ kind: "app", app: "Finder" });
+      controller.handle({ type: "retry" });
+      expect(transport.sent.at(-1)).toEqual({ ...again, task: last().task, retry_of: "" });
+      expect(last().task).not.toBe("t1");
+    });
+
+    it("that Private mode holds back when it is tried again, keeps what it follows", () => {
+      followUp("now delete it", failed);
+      controller.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "unpicked" } } });
+      controller.handle({ type: "retry" });
+      expect(last().turns.map(({ request }) => request)).toEqual(["Find Ana's invoice in Downloads", "open it"]);
+      controller.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "all" } } });
+      controller.handle({ type: "retry" });
+      expect(transport.sent.at(-1)).toMatchObject({ type: "follow_up", text: "now delete it", previous_request: "open it", retry_of: "" });
+    });
+  });
+
+  it("follows up a stopped task again, with what that was asked", () => {
+    start();
+    controller.handle({ type: "stop" });
+    controller.handle({ type: "open" });
+    controller.handle({ type: "submit", text: "only page 2" });
+    const { task } = last();
+    if (task === null) throw new Error("no task");
+    transport.deliver({ type: "failed", task, reason: "no", detail: "" });
+    controller.handle({ type: "retry" });
+    expect(transport.sent.at(-1)).toMatchObject({ type: "follow_up", task, text: "only page 2", previous_request: "Export this report", previous_summary: "Stopped", retry_of: task });
+  });
+
+  it("lets the person follow up their own request after Private mode held another agent's back", () => {
+    controller.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "unpicked" } } });
+    controller.handle({ type: "open" });
+    controller.handle({ type: "submit", text: "From an agent", remote: "r1" });
+    expect(last().phase).toBe("failed");
+    controller.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "all" } } });
+    controller.handle({ type: "submit", text: "Mine" });
+    controller.handle({ type: "stop" });
+    controller.handle({ type: "open" });
+    controller.handle({ type: "submit", text: "only page 2" });
+    expect(transport.sent.at(-1)).toMatchObject({ type: "follow_up", text: "only page 2", previous_request: "Mine" });
+  });
+
+  it("does not make another agent's conversation the person's when Private mode holds a follow-up back", () => {
+    controller.handle({ type: "open" });
+    controller.handle({ type: "submit", text: "From an agent", remote: "r1" });
+    transport.deliver(done);
+    controller.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "unpicked" } } });
+    controller.handle({ type: "submit", text: "and send it" });
+    expect(last()).toMatchObject({ phase: "failed", fromAgent: true });
   });
 
   it("is not a new request typed after it", () => {
