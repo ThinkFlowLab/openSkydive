@@ -276,8 +276,7 @@ impl Settings {
     pub fn restarts_bridge(&self, after: &Settings) -> bool {
         self.model != after.model
             || self.custom_address != after.custom_address
-            || (self.brain(), self.voice_source) != (after.brain(), after.voice_source)
-            || self.early_start != after.early_start
+            || (self.brain(), self.voice_source, self.early_start) != (after.brain(), after.voice_source, after.early_start)
             || self.confirm_risky != after.confirm_risky
             || self.confirm_all != after.confirm_all
             || self.pause_on_input != after.pause_on_input
