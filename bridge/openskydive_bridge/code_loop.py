@@ -616,7 +616,8 @@ class Worker:
         self.unconfirmed = False  # the last reset was not confirmed by the driver (yet): earlier code may still run
         self._told_model = self._told_user = True
         self.looks_only = False  # the run going on must not click: Dry run or Guide (``begin_run``)
-        self.withheld = False  # this run's last call was not run, since the driver confirmed no reset
+        self.task: Any = None  # the authorize of the task going on (``begin_run``)
+        self.withheld = False  # this task's last call was not run, since the driver confirmed no reset
         self._newest: object | None = None  # the newest reset asked for: only it can confirm that the worker is a new one
         self._started = 0  # calls started in this worker, to tell whether one ran while a reset was under way
 
@@ -723,8 +724,10 @@ class Worker:
 
 def begin_run(authorize: Any, worker: Worker) -> None:
     """Tell the worker whether this run may click, and judge its steps by the names the worker has. An authorize that
-    knows neither (a stand-in) may click and keeps no names."""
-    worker.withheld = False
+    knows neither (a stand-in) may click and keeps no names. A task may begin several runs, one for each instruction, with
+    the same authorize: what it could not do is told at its end."""
+    if authorize is not worker.task:
+        worker.task, worker.withheld = authorize, False
     worker.looks_only = getattr(authorize, "looks_only", False)
     keep = getattr(authorize, "keep_names_in", None)
     if keep is not None:

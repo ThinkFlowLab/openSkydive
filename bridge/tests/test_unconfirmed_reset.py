@@ -166,6 +166,23 @@ async def test_the_built_in_agent_s_run_does_not_click_either(leftover, monkeypa
     await overlay.session.close()
 
 
+async def test_what_the_first_instruction_could_not_do_is_told_when_the_next_one_makes_no_call():
+    """The built-in agent begins a run for each instruction of a task, all with the task's one authorize."""
+    async def reset():
+        return SimpleNamespace(isError=True)
+
+    worker, task = Worker(reset), SimpleNamespace(looks_only=True)
+    await worker.running(lambda: asyncio.sleep(0))
+    await worker.clear()
+    begin_run(task, worker)
+    assert isinstance(await worker.running(lambda: asyncio.sleep(0)), Cut)
+    begin_run(task, worker)  # a new instruction
+    assert worker.told("Done.") == f"Done.\n\n{WITHHELD_TOLD}"
+    assert isinstance(await worker.running(lambda: asyncio.sleep(0)), Cut)
+    begin_run(SimpleNamespace(looks_only=True), worker)  # another task
+    assert WITHHELD_TOLD not in worker.told("Done.")
+
+
 async def test_the_worker_withholds_only_in_a_run_that_must_not_click_and_says_so_once():
     async def reset():
         return SimpleNamespace(isError=True)
