@@ -353,7 +353,8 @@ describe("welcome", () => {
     expect(inUse()).toBe("Your tasks are set to run on Streaming: Google gets your request, window text and screenshots. Your voice is set to Gemini.");
   });
 
-  it("says on the last page which model runs the tasks, and names none while it is missing", async () => {
+  it.each(["mac", "windows"] as const)("says on the last page on %s which model runs the tasks, and names none while it is missing", async (platform) => {
+    api.platform = () => platform;
     api.granted = ALL;
     await start();
     await click("Not now");
@@ -362,7 +363,8 @@ describe("welcome", () => {
     api.keyFound = true;
     api.dictation = false;
     await start();
-    expect(title()).toBe("You're set");
+    if (platform === "windows") await click("Not now");
+    expect(title()).toBe(platform === "mac" ? "You're set" : "How it works");
     expect(inUse()).toBe("Your tasks are set to run on openrouter/anthropic/claude-haiku-5.5.");
   });
 
