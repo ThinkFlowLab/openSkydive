@@ -10,7 +10,7 @@ export type RemoteRequest =
   | { type: "run_task"; text: string; mode: Mode; request?: string }
   | { type: "drive"; text: string; mode: Mode; request?: string }
   | { type: "stop" }
-  | { type: "set_mode"; mode: Mode };
+  | { type: "set_mode"; mode: Mode; request?: string };
 
 /** Whether the bar's box is the person's now: it is open to type in, or has words under an earlier answer. */
 const boxInUse = ({ phase, view, draft }: OverlayState): boolean =>
@@ -38,7 +38,7 @@ export function routeRemote(request: RemoteRequest, state: OverlayState, atKeybo
     case "stop":
       return [{ type: "stop" }];
     case "set_mode":
-      return [{ type: "setMode", mode: request.mode, remote: true }];
+      return [{ ...request, type: "agentSetsMode" }];
     default:
       return [];
   }
