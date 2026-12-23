@@ -13,6 +13,8 @@ mod macos;
 mod windows;
 
 use std::collections::VecDeque;
+#[cfg(any(target_os = "macos", test))]
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -155,6 +157,12 @@ impl Utterance {
     }
 }
 
+/// Whether listening was stopped, or started again, since `turn` began.
+#[cfg(any(target_os = "macos", test))]
+fn stopped_since(turns: &AtomicU64, turn: u64) -> bool {
+    turns.load(Ordering::SeqCst) != turn
+}
+
 /// Whether there is sound above the room's own, by loudness alone, from 20 ms blocks: the quietest tenth of the last
 /// seconds is the room (`FloorDetector` in the bridge's speech_detect.py). It is heard before the recogniser has words.
 #[derive(Debug, Default)]
@@ -273,6 +281,14 @@ mod tests {
         let mut level = Level::default();
         let blocks = stretches.iter().flat_map(|(n, loudness)| std::iter::repeat_n(*loudness, *n));
         blocks.enumerate().filter_map(|(n, loudness)| level.block(&[loudness; 320]).map(|on| (n, on))).collect()
+    }
+
+    #[test]
+    fn a_later_stop_ends_the_turn() {
+        let turns = AtomicU64::new(3);
+        assert!(!stopped_since(&turns, 3));
+        turns.fetch_add(1, Ordering::SeqCst);
+        assert!(stopped_since(&turns, 3));
     }
 
     #[test]
