@@ -2395,7 +2395,8 @@ class LiveVoice:
         if turn.task_epoch != self._task_epoch or turn.playback_only or {ANSWER, RESUME} & set(turn.done):
             return False  # an answer or "continue" that was taken was the whole sentence
         first = str((turn.intent or {}).get("evidence") or "")
-        return vd.grounded(quote, " ".join(turn.heard)) and not vd.whole(quote, first)
+        users = vd.grounded(quote, " ".join(turn.heard)) and not self._echo(turn)
+        return users and not vd.whole(quote, first)
 
     async def _left_out(self, turn: _Turn, name: str) -> None:
         """One sentence asked for two things ("好的，改成发给李四" as an ack and a change). A pause is still made. A change or

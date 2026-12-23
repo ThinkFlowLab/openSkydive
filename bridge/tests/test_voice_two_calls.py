@@ -110,6 +110,14 @@ async def test_a_request_after_small_talk_is_said_to_be_lost_when_no_task_runs()
     await app.session.close()
 
 
+async def test_the_app_s_own_words_coming_back_in_two_calls_lose_nothing():
+    app, _ = await running_task()
+    app.live._app_said[0], app.live._overlap.until = ACK_THEN_CHANGE, app.live._clock() + 5
+    await said(app, ACK_THEN_CHANGE, ear("ack", "好的"), ear("change", "改成发给李四"))
+    assert not app.session._arbiter.paused and not alerts(app)
+    await app.session.close()
+
+
 async def test_a_continue_that_was_taken_leaves_nothing_out():
     app, _ = await running_task()
     await said(app, "停一下", ear("pause", "停一下"))
