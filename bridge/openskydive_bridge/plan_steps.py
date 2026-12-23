@@ -119,6 +119,9 @@ predict (a page loads, a menu or dialog opens, a list scrolls).
 - `app` is the exact selector you passed to computer.app(...); element numbers are that App's.
 - Each step: `kind` ({", ".join(KINDS)}), `title`, and its place: `element` with `label` (the words
   after the number in the tree), or `at`, a point in the app's latest screenshot.
+- In a row like `7 City | 8 text field (text-input) City`, type directly into the field, not its caption:
+  {{"kind":"type","title":"Fill City","element":8,"label":"City","text":"Paris","expect":{{"kind":"tree_text","text":"Value: Paris"}}}}.
+  Use each field's own number and check the values before saving.
 - `expect` is checked right after the step: `tree_text` with `text` (the tree will then contain
   exactly this text: a display value, a field's new value, a checkbox's new state; write enough of the
   line, as the tree writes it, that it cannot match something already there: for a display line
@@ -334,6 +337,13 @@ def _element(tree: str, number: int) -> tuple[str, str]:
             if match and int(match.group(1)) == number:
                 return line.strip(), match.group(2).strip()
     return "", ""
+
+
+def caption_fields(tree: str) -> dict[int, int]:
+    """macOS can put a numbered caption and its identically named input on one row."""
+    pairs = re.finditer(r"(?m)^[ \t]*(\d{1,8}) ([^|\n]{1,100}?) +\| (\d{1,8}) text field "
+                        r"(?:\([^\n)]*\) )?\2(?=,|$)", tree)
+    return {int(m[1]): int(m[3]) for m in pairs}
 
 
 def element_line(tree: str, number: int) -> str:
@@ -732,6 +742,13 @@ def labels_match(label: str, shown: str, number: str | None = None) -> bool:
     want, have = _name(label, number), _name(shown)
     if not want or not have:
         return True
+    # The tree quotes some button names, e.g. button "+". Compare the whole
+    # name before the substring rules so "+" cannot match a quoted "++".
+    def unquote(name):
+        return re.sub(r'^((?:button|按钮) )"([^"]+)"$', r'\1\2', name)
+
+    if unquote(want) == unquote(have):
+        return True
     if _within(want, have) or _within(have, want):
         return True
     if " " in want and " " in have and want.split(" ", 1)[1] == have.split(" ", 1)[1]:
@@ -776,6 +793,8 @@ def read_step(data: object, tree: str | None) -> Step:
         raise InvalidStep(f"kind must be one of {list(KINDS)}")
     title = _text(data, "title") or kind
     element = data.get("element")
+    if isinstance(element, str) and re.fullmatch(r"0|[1-9][0-9]{0,7}", element):
+        element = int(element)
     if element is not None and (isinstance(element, bool) or not isinstance(element, int) or element < 0):
         raise InvalidStep("element must be a whole number from the tree")
     # Typed text is typed as given, spaces included; a key name is read as written around them.
@@ -822,6 +841,9 @@ def read_step(data: object, tree: str | None) -> Step:
         raise InvalidStep(f"wait takes no element and needs seconds in (0, {MAX_WAIT:g}]")
     if element is not None:
         _check_element(element, label, tree)
+        if kind == "type" and tree is not None:
+            if (field := caption_fields(tree).get(element)) is not None:
+                raise InvalidStep(f"type needs the text field (element {field}), not its caption")
     if kind in ("click", "double_click") and tree is not None and is_toggle(tree, element) and expect.kind != "tree_text":
         raise InvalidStep("a click on a checkbox, switch or radio button flips it each time: check it with tree_text "
                           "showing its new state")
@@ -831,8 +853,11 @@ def read_step(data: object, tree: str | None) -> Step:
 
 
 def _expect(data: object) -> Expect:
+    if isinstance(data, str):
+        data = {"kind": data}
     if not isinstance(data, dict) or data.get("kind") not in EXPECT_KINDS:
-        raise InvalidStep(f"expect.kind must be one of {list(EXPECT_KINDS)}")
+        raise InvalidStep(f"expect.kind must be one of {list(EXPECT_KINDS)}"
+                          ' (example: "expect":{"kind":"tree_text","text":"text 42"})')
     text = data.get("text")
     if data["kind"] == "tree_text":
         if not isinstance(text, str) or not text.strip():

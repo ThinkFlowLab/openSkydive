@@ -1466,3 +1466,13 @@ async def test_results_the_search_found_still_end_the_task():
         {"kind": "click", "title": "Search", "element": 6, "label": "button Go",
          "expect": {"kind": "tree_text", "text": "3 results"}}], "done": True, "summary": "3 results."})
     assert outcome.finished, outcome.text
+
+
+def test_repeated_failed_checks_request_a_single_step_until_recovered():
+    state = PlanState()
+    for _ in range(2):
+        result = Outcome("ran", records=[{"result": "check failed"}])
+        state.ran(result)
+    assert "one step" in result.text
+    state.ran(Outcome("ok", complete=True))
+    assert not state.invalid

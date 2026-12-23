@@ -1227,3 +1227,47 @@ def test_the_apps_listed_at_a_task_s_start_go_with_its_request_only(monkeypatch)
     assert not agent._gives_apps()
     brain = JiuwenAgent({live_brain.BRAIN_VARIABLE: live_brain.QWEN_OMNI})
     assert not brain._gives_apps()
+
+
+async def test_retry_does_not_replay_the_valid_prefix_of_an_invalid_plan(needs_computer_use):
+    from openskydive_bridge.jiuwen_tools import RunPlanTool, PlanRail
+    from openskydive_bridge.plan_runner import PlanState
+    from .test_plan_runner import Calculator
+
+    desktop, state = Calculator(), PlanState()
+    tool = RunPlanTool(lambda: desktop, state)
+    rail = PlanRail(state)
+    inputs = {"app": "Calculator", "steps": [_press(9, "7"), _press(10, "7")]}
+    assert not (await tool.invoke(inputs)).success
+    assert desktop.display == "7"
+    await rail.after_model_call(None)
+    again = await tool.invoke(inputs)
+    assert not again.success and desktop.display == "7"
+    assert "one step" in again.error
+    await rail.after_model_call(None)
+    assert (await tool.invoke({"app": "Calculator", "steps": [_press(10, "8")]})).success
+    assert desktop.display == "78"
+
+
+async def test_a_click_that_changed_the_display_is_not_replayed_on_a_failed_check(needs_computer_use, monkeypatch):
+    from openskydive_bridge.jiuwen_tools import RunPlanTool, PlanRail
+    from openskydive_bridge.plan_runner import PlanState, TIMEOUTS
+    from .test_plan_runner import Calculator
+
+    monkeypatch.setitem(TIMEOUTS, "tree_text", 0)
+    desktop, state = Calculator(), PlanState()
+    tool = RunPlanTool(lambda: desktop, state)
+    rail = PlanRail(state)
+    inputs = {"app": "Calculator", "steps": [_press(9, "7", "9")]}
+    assert not (await tool.invoke(inputs)).success
+    assert desktop.display == "7"
+    await rail.after_model_call(None)
+    again = await tool.invoke(inputs)
+    assert not again.success and "The app now:" in again.error
+    assert desktop.display == "7"
+    await rail.after_model_call(None)
+    already = await tool.invoke({"app": "Calculator", "steps": [_press(9, "7", "7")]})
+    assert not already.success and desktop.display == "7"
+    await rail.after_model_call(None)
+    assert (await tool.invoke({"app": "Calculator", "steps": [_press(9, "7", "77")]})).success
+    assert desktop.display == "77"

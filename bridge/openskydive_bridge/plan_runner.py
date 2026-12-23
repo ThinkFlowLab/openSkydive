@@ -215,8 +215,10 @@ class PlanRun:
         watch: Watch | None = None,
         budget: float = PLAN_BUDGET,
         frames: FrameSource | None = None,
+        state: "PlanState | None" = None,
     ):
         self._desktop = desktop
+        self._state = state or PlanState()
         self._deadline = clock() + budget
         self._budget = budget
         self._frames = frames  # pictures of the window, for region_change
@@ -251,6 +253,19 @@ class PlanRun:
             return Outcome(f"Not run: {stop}. Nothing was done.", before=self._before,
                            refused=refusal_kind(str(stop)))
         self._done = plan.done
+        # A previous plan may already have run its valid prefix. Never run
+        # another prefix on a malformed retry, even if the labels still match.
+        if self._state.invalid and plan.cut:
+            return Outcome(f"Not run: {plan.cut}. Nothing was done this time.", before=self._before,
+                           refused=refusal_kind(plan.cut))
+        first = plan.steps[0]
+        if self._state.repeats(plan.app, first, self._tree):
+            note = (f"Not run: element {first.element} was already clicked and changed the app. "
+                    "Only the check failed. If the input is visible below, continue with the next "
+                    "missing input. Do not start over.")
+            return Outcome(await self._report(plan.app, [], note), app=plan.app, before=self._before,
+                           refused="repeated_click")
+        self._state.failed_click = None
         records: list[dict] = []
         lines: list[str] = []
         end, stopped = "", False
@@ -461,6 +476,7 @@ class PlanRun:
             record["result"] = "cannot tell"
             raise _Stop("ran; whether it took effect cannot be told: no picture was taken before it. Do not "
                         "repeat this step because of this: read the app once to see what it did.")
+        before = self._tree
         try:
             if step.expect.kind == REGION_CHANGE:
                 held, detail = await self._region_check(app, step, picture_before, record)
@@ -473,6 +489,9 @@ class PlanRun:
             raise _Stop(f"ran, but its check could not read the app: {stop}") from None
         record.update(check_ms=round((self._clock() - started) * 1000, 1), result="ok" if held else "check failed")
         if not held:
+            if (step.kind == "click" and step.element is not None and step.expect.kind == "tree_text"
+                    and before and self._tree and _changed(before, self._tree)):
+                self._state.failed_click = (hash((app, step.element, _body(self._tree))), hash(step.expect))
             raise _Stop(f"ran, but the check failed: {detail}")
         return f"ok: {detail} (run {record['execute_ms']:.0f} ms, check {record['check_ms']:.0f} ms)"
 
@@ -861,6 +880,17 @@ class PlanState:
     halted: str | None = None  # why the reply's later calls are not run
     finished: str | None = None  # the summary, once a plan finished the task
 
+    failed_click: tuple[int, int] | None = None  # retain neither the tree nor expected text
+    invalid: bool = False  # survives the next model call, unlike halted
+
+    def repeats(self, app: Selector, first: Step, tree: str) -> bool:
+        if not self.failed_click or first.kind != "click" or first.expect.kind != "tree_text":
+            return False
+        previous, check = self.failed_click
+        # A corrected check may describe a result that is already on screen.
+        return previous == hash((app, first.element, _body(tree))) and (
+            check == hash(first.expect) or count_shown(first.expect.text, tree) > 0)
+
     def blocked(self) -> str | None:
         if self.finished is not None:
             return "Not run: the task is already done."
@@ -869,6 +899,16 @@ class PlanState:
         return None
 
     def ran(self, outcome: Outcome) -> None:
+        invalid = bool(outcome.cut) or outcome.refused in {
+            "steps", "element_label", "element_missing", "label_missing", "step_fields", "repeated_click"
+        }
+        if outcome.records and outcome.records[-1].get("result") == "check failed":
+            invalid = True
+            outcome.text += "\nThe action ran. Check what changed before trying any more input."
+        if invalid and self.invalid:
+            outcome.text += ("\nRead the current tree. Do not repeat completed actions. Retry just one step "
+                             "using the exact element number and label and an expect object.")
+        self.invalid = invalid
         if outcome.finished:
             self.finished = outcome.summary or "Done"
         elif not outcome.complete:
