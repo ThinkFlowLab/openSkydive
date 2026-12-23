@@ -1135,11 +1135,12 @@ class LiveVoice:
         return None if turn is None or turn.early or turn.handled or turn.intents else turn
 
     def _start_next(self) -> None:
-        """The head of the queue starts, held if a sentence said before now asks for that."""
-        self._start_queue_head()
+        """The head of the queue starts, held if a sentence said before now asks for that. Only that one: a request the
+        user has dropped meanwhile leaves no hold for another."""
+        self._next_held = self._start_queue_head() and self._next_held
         self._hold_started()
         self._unplaced = self._open_across = None
-        self._next_held = self._next_held and self._behind_guide
+        self._next_held = False
 
     def _said_in_time(self, turn: "_Turn") -> bool:
         """Whether a sentence may act now: its task is the current one, or it was still open as the last one ended or this
@@ -1188,11 +1189,10 @@ class LiveVoice:
         if on and self.on and self._starting():
             self._queued.insert(0, self._started_words)
             self._started_at, self._behind_guide = None, True
-            self._next_held = self._hold_start is not None
             self._say_queue()
         elif not on and self._behind_guide:
             self._behind_guide, self._behind_start = False, True
-            self._start_next()
+            self._start_queue_head()
 
     def _alert(self, text: str) -> None:
         """What voice could not pass on, on the bar for a few seconds (the panel's note row went unseen, v8.1 test)."""
@@ -1225,7 +1225,7 @@ class LiveVoice:
     def _drop_waiting(self, kind: str = PAUSE) -> None:
         """A pause or stop said while no task runs: queued requests go, with the user told (review of bc724b2e: one
         queued behind a request still starting started after the "停")."""
-        if self._open_across is not None:  # the stop was for the task that ended as it was said: the next one is held
+        if self._open_across is not None and self._queued:  # the stop was for the task that ended as it was said: the next one is held
             self._next_held = True
             return
         if self._starting():  # already sent to the app: it may still begin, and is held (or ends) when it does

@@ -222,17 +222,46 @@ async def test_a_stop_holds_one_request_and_none_after_it():
     await app.session.close()
 
 
-async def test_a_stop_still_holds_the_next_one_when_it_waits_for_the_end_of_a_guide():
-    app = await speaking("停")
+LATER = "再打开日历看看"
+
+
+async def dropped_by_the_button(app):
+    await app.send("voice_queue_cancel")
+
+
+async def typed_task(app):
+    await app.send("start", task="t9", text="打开设置", mode="act")
+    await app.send("stop", task="t9")
+
+
+@pytest.mark.parametrize("paused_before", [True, False])
+@pytest.mark.parametrize("meanwhile", [dropped_by_the_button, typed_task])
+async def test_once_the_queued_request_is_gone_a_stop_holds_nothing_asked_for_later(meanwhile, paused_before):
+    async def pause(app):
+        await app.send("pause", task="t1")
+
+    app = await speaking("停", before_end=pause if paused_before else None)
+    await meanwhile(app)
     await app.live.speech_end()
     await app.backend.says(ear("pause", "停"), DONE)
-    app.live.wait_for_guide(True)
-    await app.speak("谢谢")
-    await app.backend.says(ear("ack", "谢谢"), DONE)
-    assert app.live._queued == [NEXT]
-    app.live.wait_for_guide(False)
-    await begins(app)
-    assert requests(app) == [NEXT, NEXT] and app.session._arbiter.holder == "voice"
+    await app.speak(LATER)
+    await app.backend.says(ear("request", LATER), DONE)
+    await app.send("start", task="t3", text=LATER, mode="act")
+    assert requests(app) == [LATER] and not app.session._arbiter.paused
+    await app.session.close()
+
+
+async def test_a_request_said_across_the_end_is_not_held_once_the_queued_one_was_dropped():
+    async def pause(app):
+        await app.send("pause", task="t1")
+
+    app = await speaking(LATER, before_end=pause)
+    await app.send("voice_queue_cancel")
+    await app.live.speech_end()
+    await app.backend.says(ear("request", LATER), DONE)
+    (words,) = requests(app)
+    await app.send("start", task="t3", text=words, mode="act")
+    assert LATER in words and not app.session._arbiter.paused
     await app.session.close()
 
 
