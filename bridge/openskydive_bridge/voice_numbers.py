@@ -275,46 +275,60 @@ _ORDINALS = "zeroth first second third fourth fifth sixth seventh eighth ninth".
 _ORDINAL_END = re.compile(rf"\b(?P<tens>[2-9])0[ -](?P<last>{'|'.join(_ORDINALS)})\b")
 
 
-def _figures_of(words: list[str]) -> str:
-    """The digits of some words in a row: "four two" and "42" are said the same way."""
-    return "".join(word for word in words if word[:1].isdigit())
+# Beside a number, these make it a part of a time, a fraction, a version, a percentage or a decade, as a sign does (":").
+_PART_OF_MORE = {"half", "quarter", "point", "oh", "percent", "s", "点", "半", "刻", "之"}
 
 
 def _said_in(text: str) -> list[str]:
-    """``one_form`` with "twenty first" as 21, "two point five" as 2.5 and "one oh five" as 1 0 5: ways to say one number.
-    An empty word stands before the first one and after the last."""
+    """``one_form`` with "twenty first" as 21, and "一个" before a number left out. An empty word stands at each end."""
     said = _ORDINAL_END.sub(lambda day: day["tens"] + str(_ORDINALS.index(day["last"])), " ".join(one_form(text)))
-    said = re.sub(r"(?<=\d) (?:point|点) (?=\d)", ".", re.sub(r"(?<=\d) oh (?=\d)", " 0 ", said))
-    return ["", *said.split(), ""]
+    return ["", *re.sub(r"\b1 个 (?=\d)", "", said).split(), ""]
 
 
-def _beside_a_number(words: list[str], start: int, end: int) -> bool:
-    """Whether these words are a number, or have one, right beside another number."""
-    return bool(_figures_of(words[start:end])) and bool(_figures_of([words[start - 1], words[end]]))
+def _more(word: str) -> bool:
+    return word in _PART_OF_MORE or (word != "" and not any(sign.isalnum() for sign in word))
+
+
+def _whole_numbers(words: list[str], start: int, end: int) -> str:
+    """The digits of the numbers in this stretch, one after another ("four two" is said as 42), or "" when there is none, one
+    of them is no whole number by itself, or a word stands between them ("1 to 3")."""
+    found = [at for at in range(start, end) if words[at][:1].isdigit()]
+    together = [at for at in found if at - 1 not in found]  # where a run of numbers begins
+    if len(together) != 1 or any(not words[at].isdigit() or _more(words[at - 1]) or _more(words[at + 1]) for at in found):
+        return ""
+    return "".join(words[at] for at in found)
+
+
+def _left_out(words: list[str], start: int, end: int) -> bool:
+    """Whether a number at the edge of these words stands right beside another one: "one" in "one fifty". A number said twice
+    ("five five minutes") is one number."""
+    edges = ((start, start - 1), (end - 1, end))
+    pairs = [[_whole_numbers(words, at, at + 1) for at in edge] for edge in edges]
+    return any(one and other and one != other for one, other in pairs)
 
 
 def _another_number(a: list[str], b: list[str], place: tuple[str, int, int, int, int]) -> bool:
-    """Whether two texts differ in a number at this place. A number where the other text has a word is a word misheard
+    """Whether two texts differ in a whole number at this place. A number where the other text has a word is a word misheard
     ("four" for "for"). One beside another number with nothing in its place is not ("ONE FIFTY", "50")."""
     kind, i, j, k, m = place
     if kind == "delete":
-        return _beside_a_number(a, i, j)
+        return _left_out(a, i, j)
     if kind == "insert":
-        return _beside_a_number(b, k, m)
-    one, other = _figures_of(a[i:j]), _figures_of(b[k:m])
-    return bool(one and other) and one != other
+        return _left_out(b, k, m)
+    one, other = _whole_numbers(a, i, j), _whole_numbers(b, k, m)
+    return one != "" and other != "" and one != other
 
 
 def find_request_conflict(here: str, *cloud: str) -> Conflict | None:
     """Where this computer and the cloud heard another number, for any request: as ``find_hearing_conflict``, and also
-    where the two have another number in the same place. With nothing heard here there is nothing to compare."""
+    where the two have another whole number in the same place. With nothing heard here there is nothing to compare."""
     if (found := find_hearing_conflict(here, *cloud)) is not None:
         return found
     a, b = _said_in(here), _said_in(cloud[0])
     place = next((place for place in SequenceMatcher(None, a, b).get_opcodes() if _another_number(a, b, place)), None)
     if place is None:
         return None
-    before, *counts = (sum(bool(_figures_of([word])) for word in words) for words in (b[:place[3]], a, b))
+    before, *counts = (sum(word[:1].isdigit() for word in words) for words in (b[:place[3]], a, b))
     return Conflict("digits", before, tuple(counts))
 
 

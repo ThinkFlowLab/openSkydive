@@ -145,9 +145,10 @@ Every change to cloud voice is checked against this rule.
 - **What you say while a finished guide is on screen:** a new request ends the guide and starts. A request that was queued
   while the guide was prepared stays queued until you are through the pointers, and later requests wait behind it.
 - **A number that was heard two ways is asked about.** This computer's recognizer and the cloud both hear a request or a
-  change. If they have another number in the same place ("SEND FIFTEEN", "Send $50"), nothing starts and the bar asks for
-  the whole sentence again. A number where the other text has a word ("four" for "for") counts as a word misheard. In a
-  sentence about a payment or an account every number must agree.
+  change. If they have another whole number in the same place ("SEND FIFTEEN", "Send $50"), nothing starts and the bar asks
+  for the whole sentence again. A number where the other text has a word ("four" for "for") counts as a word misheard. A
+  number that is a part of a time, a decimal, a fraction or a percentage is compared only in a sentence about a payment or
+  an account, where every number must agree.
 - **Anything else unclear takes one default.** A sentence the ear made no call for, one whose quoted words you did not
   say, a question, chat: a running task stays paused and the bar says so ("没听清，任务已暂停，请再说一遍"). Only the ear's
   ack ("嗯", "好的") or the ear's word of no speech lets it go on. A vague change ("点它", the ear's `needs_which`) is
