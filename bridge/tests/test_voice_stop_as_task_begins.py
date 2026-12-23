@@ -64,7 +64,7 @@ def holder(app):
 
 
 @pytest.mark.parametrize("words, calls", [
-    ("停", ()), ("等一下", ()), ("你先别做这个了", (ear("pause", "你先别做这个了"),)),
+    ("停", ()), ("等一下", ()), ("Stop the timer", ()), ("你先别做这个了", (ear("pause", "你先别做这个了"),)),
     ("算了吧不用做了", (ear("cancel_queued", "算了吧不用做了"),)), ("取消这个好不好", (ear("stop", "取消这个好不好"),))])
 async def test_a_stop_being_said_as_the_task_begins_holds_it(words, calls):
     app = await asked()

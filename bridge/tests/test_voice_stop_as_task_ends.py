@@ -4,6 +4,8 @@ import asyncio
 
 import pytest
 
+from openskydive_bridge.arbiter import user_input
+
 from .test_live_voice import App, FakeBackend, LiveEvent, ear
 from .test_local_words import FakeSpotter
 from .test_voice_queue_order import OneByOne, until
@@ -174,6 +176,49 @@ async def test_the_task_that_was_paused_as_it_ended_leaves_the_next_one_paused()
     await until(lambda: requests(app) == [NEXT])
     await begins(app)
     assert app.session._arbiter.holder == "voice" and "下一个任务先暂停" in alerts(app)[-1]
+    await app.session.close()
+
+
+@pytest.mark.parametrize("by, held", [("button", True), ("mouse", False)])
+async def test_only_a_pause_the_user_asked_for_leaves_the_next_one_paused(by, held):
+    agent = OneByOne()
+    app = App(agent)
+    await app.voice_on()
+    await app.send("start", task="t1", text="打开计算器", mode="act")
+    await until(lambda: len(agent.ends) == 1)
+    app.live._queued.append(NEXT)
+    if by == "button":
+        await app.send("pause", task="t1")
+    else:
+        assert app.session._arbiter.signal(user_input("you moved the mouse"))
+    agent.ends[0].set()
+    await until(lambda: requests(app) == [NEXT])
+    await begins(app)
+    assert app.session._arbiter.paused is held
+    await app.session.close()
+
+
+@pytest.mark.parametrize("words", ["Stop the timer", "停"])
+async def test_a_holding_word_in_a_request_holds_the_next_one_too(words):
+    app = await speaking(spotter=FakeSpotter(words))
+    await app.live.speech_end()
+    assert requests(app) == [NEXT] and "下一个任务先暂停" in alerts(app)[-1]
+    await begins(app)
+    assert app.session._arbiter.holder == "voice"
+    await app.session.close()
+
+
+async def test_a_stop_still_holds_the_next_one_when_it_waits_for_the_end_of_a_guide():
+    app = await speaking("停")
+    await app.live.speech_end()
+    await app.backend.says(ear("pause", "停"), DONE)
+    app.live.wait_for_guide(True)
+    await app.speak("谢谢")
+    await app.backend.says(ear("ack", "谢谢"), DONE)
+    assert app.live._queued == [NEXT]
+    app.live.wait_for_guide(False)
+    await begins(app)
+    assert requests(app) == [NEXT, NEXT] and app.session._arbiter.holder == "voice"
     await app.session.close()
 
 

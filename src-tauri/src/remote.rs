@@ -378,6 +378,15 @@ pub fn take_field(line: String, name: &str) -> (String, Option<String>) {
     }
 }
 
+/// Judges a task another agent asks for. The settings are looked at first (`catch_up` gives the app shared by then), but
+/// not while a task runs: they could end it, for a request that is turned down anyway.
+pub fn judged(busy: bool, catch_up: impl FnOnce() -> Option<String>) -> Option<String> {
+    if busy {
+        return Some(rejected("busy"));
+    }
+    rejection(false, catch_up().as_deref())
+}
+
 /// The reply that turns a task from another agent down before the overlay sees it; none when it may start.
 pub fn rejection(busy: bool, shared_app: Option<&str>) -> Option<String> {
     let reason = match (shared_app, busy) {
@@ -1450,6 +1459,19 @@ mod tests {
             (value["port"].as_u64(), value["token"].as_str()),
             (Some(4242), Some("secret"))
         );
+    }
+
+    #[test]
+    fn another_agents_request_brings_an_edit_by_hand_into_force_only_while_no_task_runs() {
+        let mut looked = 0;
+        let turned_down = judged(true, || {
+            looked += 1;
+            None
+        });
+        assert_eq!((turned_down, looked), (Some(rejected("busy")), 0), "the person's own task goes on");
+        let judge = |shared: Option<&str>| judged(false, || shared.map(String::from));
+        assert_eq!(judge(Some("")), Some(rejected(NO_SHARED_APP)));
+        assert_eq!((judge(Some("Mail")), judge(None)), (None, None));
     }
 
     #[test]

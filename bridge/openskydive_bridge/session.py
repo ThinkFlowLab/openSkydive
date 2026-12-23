@@ -203,6 +203,7 @@ class Session:
             "voice_pcm": self._voice_pcm,
             "voice_device_failed": self._device_failed,
             "voice_queue_cancel": self._voice_queue_cancel,
+            "voice_queue_wait": self._voice_queue_wait,
             "voice_sound": self._voice_sound,
             "private_mode": self._private_mode,
         }
@@ -468,6 +469,10 @@ class Session:
     async def _voice_queue_cancel(self, command: Command) -> None:
         if self.live is not None:
             self.live.cancel_queue()
+
+    async def _voice_queue_wait(self, command: Command) -> None:
+        if self.live is not None:
+            self.live.wait_for_guide(command.on)
 
     async def _voice_sound(self, command: Command) -> None:
         if self.live is not None:
@@ -915,6 +920,6 @@ class Session:
                 watcher.cancel()
             if self.live is not None:
                 self.live.forget()  # what was said about this task is not told to a connection for the next
-                self.live.hold_next(self._arbiter.holder not in (None, VOICE_SOFT))  # paused, and ended all the same
+                self.live.hold_next(self._arbiter.holder in (VOICE, "pause_button"))  # paused, and ended all the same
                 self.live.task_ended(finished)  # a request said while it ran starts now, or goes
                 self.live.say(SAY_RESULT, result, run.asked_for)
