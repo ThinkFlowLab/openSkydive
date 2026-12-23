@@ -217,9 +217,10 @@ describe("the rest of a page with typed text", () => {
     view.update({ ...settings, taskModel: "gemini-live" });
     expect(streaming().checked).toBe(true);
     await press("History");
-    view.update({ ...settings, taskModel: "gemini-live", privateMode: true });
+    view.update({ ...settings, taskModel: "gemini-live", privateMode: true, model: { provider: "demo", model: "scripted" } });
     await returnToSettings();
     expect([streaming().checked, streaming().disabled]).toEqual([false, true]);
+    expect(find<HTMLElement>(".pane-body > p.ok").hidden).toBe(false); // "Demo is on"
     expect(form()).toEqual(["anthropic", "claude-haiku-5-5", KEY]);
   });
 

@@ -7,8 +7,8 @@ const ABOUT =
   "or one you send while you are in it. Up to 10 apps, 5 notes each, 200 characters a note. " +
   "The check before risky steps never reads notes.";
 
-/** The Settings pane that adds and removes notes for one app, and turns sending them off. Returns what reads the notes again. */
-export async function notesPane(into: HTMLElement, api: NotesApi): Promise<() => void> {
+/** The Settings pane that adds and removes notes for one app, and turns sending them off. */
+export async function notesPane(into: HTMLElement, api: NotesApi, whenBack: (look: () => void) => void): Promise<void> {
   const list = el("ul", { "data-part": "app-notes", class: "history" });
   const never = el("input", { type: "checkbox" });
   const app = el("input", { type: "text" });
@@ -71,6 +71,6 @@ export async function notesPane(into: HTMLElement, api: NotesApi): Promise<() =>
     const readable = await apply(api.appNotes());
     never.disabled = add.disabled = !readable;
   };
+  whenBack(() => void read());
   await read();
-  return () => void read();
 }
