@@ -163,6 +163,7 @@ CLARIFY = ("not done: it does not say which one, and the task is paused. Ask the
 CLARIFY_HELD = "Asked which one you mean: paused. Say which, then say continue"
 DROPPED_NOT_SPOKEN = "not in reply to the user speaking"
 ONE_CALL = "one call per sentence"
+ACK_SYLLABLES = 2  # a sentence this short asks for one thing ("好的", "ok thanks")
 OTHER_TASK = "said while another task ran"
 # Said while a task ran, and it ended before the reply: a change to it or a task becomes a new task, with the one it
 # followed ("打开计算器" ended while "算一下三加五" was said: the sum was lost, real Mac 2026-12-21).
@@ -400,6 +401,7 @@ class _Turn:
     handled: bool = False  # decided here (a control, or a backchannel / "继续" letting a soft hold go)
     began: float = 0.0  # this machine's clock at its speech start and end
     ended: float = 0.0
+    go_on: LiveEvent | None = None  # a yes to a step or a "continue", until its reply ends (``_take_call``)
     called: bool = False  # the model made its one call for this sentence: any later call came after a tool result
     playback_only: bool = False  # a reply kept audible through an acknowledgement has no more authority
     progress: float = 0.0  # event-loop time the model last heard more of this sentence
@@ -2072,7 +2074,7 @@ class LiveVoice:
                     self._mark("live_usage_unreported")
                     await self._billed(UNREPORTED_REPLY_USD)
                 self._reported = source.waits_for_more = False
-                if not self.on or not self._pending:
+                if not await self._reply_ended():
                     return  # no sentence is owed a reply: nothing of it ends a turn
                 answered = self._pending.popleft()
                 if answered is self._turn and answered.asking and getattr(source, "respond", None) is not None:
@@ -2103,12 +2105,40 @@ class LiveVoice:
                 self._turn.failed = self._turn.loss_told = True
 
     async def _take_call(self, event: LiveEvent) -> None:
+        """A call of the model's. A yes to a step or a "continue" waits for the end of the reply: a second call may say that
+        the user asked for something more ("好的，改成发给李四" as a yes and a change), and then nothing goes on."""
         turn = self._pending[0] if self._pending else None
+        if turn is not None and not turn.called and self._lets_go_on(event):
+            turn.go_on, turn.called = event, True
+            turn.intent = dict(event.args) if event.name == INTENT else turn.intent
+            return
         after_the_first = turn is not None and turn.called
         await self._call(event)
         if after_the_first and self._asks_more(turn, str(event.args.get("evidence") or event.args.get("text") or "")):
-            legacy = as_legacy(event.args) if event.name == INTENT else (event.name, event.args)
-            await self._left_out(turn, legacy[0] if legacy else "")
+            await self._give_up_going_on(turn)
+            await self._left_out(turn, self._tool_of(event))
+
+    @staticmethod
+    def _tool_of(event: LiveEvent) -> str:
+        legacy = as_legacy(event.args) if event.name == INTENT else (event.name, event.args)
+        return legacy[0] if legacy else ""
+
+    def _lets_go_on(self, event: LiveEvent) -> bool:
+        return self._tool_of(event) == RESUME or (event.name == INTENT and event.args.get("answer") == "allow")
+
+    async def _give_up_going_on(self, turn: _Turn) -> None:
+        event, turn.go_on = turn.go_on, None
+        if event is not None:
+            turn.intents.append(self._tool_of(event))
+            await self._answer(event, "not done: the user asked for something more in the same sentence")
+
+    async def _reply_ended(self) -> bool:
+        """Carries out the yes or "continue" that waited for the end of its reply. Whether a sentence is still owed one."""
+        turn = self._pending[0] if self.on and self._pending else None
+        if turn is not None and turn.go_on is not None:
+            event, turn.go_on, turn.called = turn.go_on, None, False
+            await self._call(event)
+        return self.on and bool(self._pending)
 
     async def _call(self, event: LiveEvent) -> None:
         if event.name == INTENT:
@@ -2533,12 +2563,13 @@ class LiveVoice:
                         quiet=turn.clear_frames is not None and turn.clear_frames < 2)
 
     def _asks_more(self, turn: _Turn, quote: str) -> bool:
-        """Whether a call after the sentence's one call rests on words of the user's that the first did not act on."""
-        if turn.task_epoch != self._task_epoch or turn.playback_only or {ANSWER, RESUME} & set(turn.done):
-            return False  # an answer or "continue" that was taken was the whole sentence
-        first = str((turn.intent or {}).get("evidence") or "")
-        users = vd.grounded(quote, " ".join(turn.heard)) and not self._echo(turn)
-        return users and not vd.whole(quote, first)
+        """Whether a call after the sentence's one call rests on words of the user's. The same quote twice for a word or two
+        ("好的" as an ack and a change) is the model's mistake; a longer sentence quoted whole twice asks for two things."""
+        if turn.task_epoch != self._task_epoch or turn.playback_only or self._echo(turn):
+            return False
+        heard, first = " ".join(turn.heard), str((turn.intent or {}).get("evidence") or "")
+        twice = vd.whole(quote, first) and vd.syllables(heard) <= ACK_SYLLABLES
+        return vd.grounded(quote, heard) and not twice
 
     async def _left_out(self, turn: _Turn, name: str) -> None:
         """One sentence asked for two things ("好的，改成发给李四" as an ack and a change). A pause is still made. A change or

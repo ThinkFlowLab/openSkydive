@@ -1,14 +1,18 @@
 """One sentence that asks for two things comes from the voice model as two calls. The second is not carried out, and the task
 never goes on with the old plan without a word about it. Through each backend's own message shapes; no network."""
 
+import asyncio
 import json
 
 import pytest
 
 from openskydive_bridge import live_gemini
 from openskydive_bridge.arbiter import user_input
+from openskydive_bridge.live_asr_chat import API_BASE_VARIABLE, Server
+from openskydive_bridge.live_asr_chat import Reply as ChatReply
 from openskydive_bridge.live_gemini import GeminiLive
 from openskydive_bridge.live_openai_realtime import OpenAIRealtime
+from openskydive_bridge.live_openrouter import OpenRouterRealtime
 from openskydive_bridge.live_port import LiveEvent
 from openskydive_bridge.live_qwen import QwenLive, Reply
 from openskydive_bridge.live_voice import STOP_IS_PAUSE
@@ -118,11 +122,76 @@ async def test_the_app_s_own_words_coming_back_in_two_calls_lose_nothing():
     await app.session.close()
 
 
-async def test_a_continue_that_was_taken_leaves_nothing_out():
+async def test_a_continue_with_a_change_in_it_goes_on_with_nothing():
+    app, agent = await running_task()
+    await said(app, "停一下", ear("pause", "停一下"))
+    words = "继续，不过改成发给李四"
+    await said(app, words, ear("resume", words), ear("change", words))
+    assert app.session._arbiter.paused and not agent.steered
+    assert alerts(app)[-1].startswith(UNDELIVERED)
+    await app.session.close()
+
+
+async def test_a_continue_goes_on_as_its_reply_ends():
     app, _ = await running_task()
     await said(app, "停一下", ear("pause", "停一下"))
-    await said(app, "继续播放", ear("resume", "继续播放"), ear("change", "播放"), ear("pause", "播放"))
-    assert not app.session._arbiter.paused and not alerts(app)
+    await app.speak("继续")
+    await app.backend.says(ear("resume", "继续"))
+    assert app.session._arbiter.paused
+    await app.backend.says(LiveEvent("turn_done"))
+    assert not app.session._arbiter.paused
+    await app.session.close()
+
+
+@pytest.mark.parametrize("words", ["好的，改成发给李四", "Yes, but send it to Anna"])
+@pytest.mark.parametrize("second", ["change", "request", "pause"])
+async def test_a_yes_with_more_in_the_sentence_allows_nothing_and_the_card_stays(words, second):
+    app = await asking()
+    await said(app, words, ear("answer", words, answer="allow"), ear(second, words))
+    assert not app.of("voice_answer") and app.session._confirmations.waiting
+    assert app.session._arbiter.holder == "voice" and len(alerts(app)) == (second != "pause")
+    assert any(s[0] == "tool_result" and s[2].startswith("not done") for s in app.backend.sent)
+    await app.session.close()
+
+
+async def test_a_yes_is_given_as_its_reply_ends_and_a_no_at_once():
+    for words, allow in (("可以", True), ("不要", False)):
+        app = await asking()
+        await app.speak(words)
+        await app.backend.says(ear("answer", words, answer="allow" if allow else "deny"))
+        assert len(app.of("voice_answer")) == (not allow)
+        await app.backend.says(LiveEvent("turn_done"))
+        assert [e.fields["allow"] for e in app.of("voice_answer")] == [allow]
+        await app.session.close()
+
+
+async def test_a_yes_whose_reply_never_ends_allows_nothing():
+    app = await asking()
+    app.live._reply_timeout_s = 0.02
+    await app.speak("可以")
+    await app.backend.says(ear("answer", "可以", answer="allow"))
+    async with asyncio.timeout(3):
+        while app.live._pending:
+            await asyncio.sleep(0.005)
+    assert not app.of("voice_answer") and app.session._open_question() is not None
+    await app.session.close()
+
+
+async def test_a_yes_spoken_over_before_its_reply_ended_allows_nothing():
+    app = await asking()
+    await app.speak("可以")
+    await app.backend.says(ear("answer", "可以", answer="allow"))
+    await app.live.speech_start()
+    await app.backend.says(LiveEvent("turn_done"))
+    assert not app.of("voice_answer")
+    await app.session.close()
+
+
+@pytest.mark.parametrize("words, lost", [("好的，改成发给李四", True), ("用红色", True), ("好的", False), ("ok thanks", False)])
+async def test_an_ack_and_a_change_that_both_quote_the_whole_sentence(words, lost):
+    app, agent = await running_task()
+    await said(app, words, ear("ack", words), ear("change", words))
+    assert app.session._arbiter.paused is lost and len(alerts(app)) == lost and not agent.steered
     await app.session.close()
 
 
@@ -181,52 +250,35 @@ class Wire:
         pass
 
 
-CALLS = [("a", {"kind": "ack", "evidence": "好的"}), ("b", {"kind": "change", "evidence": "改成发给李四"})]
+ACK_CHANGE = [("a", {"kind": "ack", "evidence": "好的"}), ("b", {"kind": "change", "evidence": "改成发给李四"})]
+YES_CHANGE = [("a", {"kind": "answer", "answer": "allow", "evidence": ACK_THEN_CHANGE}),
+              ("b", {"kind": "change", "evidence": ACK_THEN_CHANGE})]
 
 
-async def gemini_hears_two():
+async def gemini_shape(calls):
     voice = GeminiLive({"GEMINI_API_KEY": "k"})
     voice._ws = Wire()
     yield voice
     yield {"voiceActivity": {"type": "ACTIVITY_START"}}
-    for call_id, args in CALLS:
+    for call_id, args in calls:
         yield {"toolCall": {"functionCalls": [{"id": call_id, "name": "intent", "args": args}]}}
     yield {"serverContent": {"inputTranscription": {"text": ACK_THEN_CHANGE}}}
     yield {"serverContent": {"turnComplete": True}}
 
 
-async def openai_shape(voice):
+async def openai_shape(voice, calls):
     voice.ws = Wire()
     yield voice
     yield {"type": "input_audio_buffer.committed", "item_id": "i"}
     yield {"type": "response.created", "response": {"id": "r"}}
-    for call_id, args in CALLS:
+    for call_id, args in calls:
         yield {"type": "response.function_call_arguments.done", "response_id": "r", "call_id": call_id, "name": "intent",
                "arguments": json.dumps(args)}
     yield {"type": "conversation.item.input_audio_transcription.completed", "item_id": "i", "transcript": ACK_THEN_CHANGE}
     yield {"type": "response.done", "response": {"id": "r"}}
 
 
-async def test_qwen_passes_on_only_a_pause_of_a_reply_that_was_cut():
-    voice, got = QwenLive({"DASHSCOPE_REGION": "beijing"}), []
-
-    async def take(event):
-        got.append(event.name)
-
-    voice.emit = take
-    turn = Reply(interrupted=True, held=LiveEvent("call", name="steer"), later=[LiveEvent("call", name="pause")])
-    await voice._finish_steer(turn)
-    assert got == ["pause"]
-
-
-@pytest.mark.parametrize("script", [
-    gemini_hears_two,
-    lambda: openai_shape(OpenAIRealtime({"OPENAI_API_KEY": "k"})),
-    lambda: openai_shape(QwenLive({"DASHSCOPE_REGION": "beijing"})),
-], ids=["gemini", "openai", "qwen"])
-async def test_each_voice_passes_the_second_call_on(script, monkeypatch):
-    monkeypatch.setattr(live_gemini, "WORDS_SETTLE_S", 0.0)
-    events = script()
+async def from_a_socket(events):
     voice, got = await anext(events), []
 
     async def take(event):
@@ -238,5 +290,45 @@ async def test_each_voice_passes_the_second_call_on(script, monkeypatch):
     await voice.speech_end()
     async for message in events:
         await voice.receive(message)
-    assert [(e.kind, e.args.get("kind")) for e in got if e.kind in ("call", "turn_done")] == [
-        ("call", "ack"), ("call", "change"), ("turn_done", None)]
+    return got
+
+
+async def from_a_chat_server(calls):
+    server = Server.of({API_BASE_VARIABLE: "http://127.0.0.1:1/v1"})
+    message = {"content": "", "tool_calls": [{"id": i, "function": {"name": "intent", "arguments": json.dumps(args)}}
+                                             for i, args in calls]}
+    return [LiveEvent("heard", text=ACK_THEN_CHANGE), *ChatReply.of({"choices": [{"message": message}]}, server).events()]
+
+
+VOICES = {
+    "gemini": lambda calls: from_a_socket(gemini_shape(calls)),
+    "openai": lambda calls: from_a_socket(openai_shape(OpenAIRealtime({"OPENAI_API_KEY": "k"}), calls)),
+    "openrouter": lambda calls: from_a_socket(openai_shape(
+        OpenRouterRealtime({"OPENROUTER_API_KEY": "k"}, write_down=never_written), calls)),
+    "qwen": lambda calls: from_a_socket(openai_shape(QwenLive({"DASHSCOPE_REGION": "beijing"}), calls)),
+    "asr-chat": from_a_chat_server,
+}
+
+
+async def never_written(*_args, **_more):
+    await asyncio.sleep(60)
+
+
+@pytest.mark.parametrize("voice", VOICES)
+async def test_each_voice_s_messages_for_an_ack_and_a_change_pause_the_task(voice, monkeypatch):
+    monkeypatch.setattr(live_gemini, "WORDS_SETTLE_S", 0.0)
+    app, agent = await running_task()
+    await app.speak()
+    await app.backend.says(*await VOICES[voice](ACK_CHANGE))
+    assert app.session._arbiter.holder == "voice" and not agent.steered and len(alerts(app)) == 1
+    await app.session.close()
+
+
+@pytest.mark.parametrize("voice", VOICES)
+async def test_each_voice_s_messages_for_a_yes_and_a_change_allow_nothing(voice, monkeypatch):
+    monkeypatch.setattr(live_gemini, "WORDS_SETTLE_S", 0.0)
+    app = await asking()
+    await app.speak()
+    await app.backend.says(*await VOICES[voice](YES_CHANGE))
+    assert not app.of("voice_answer") and app.session._confirmations.waiting and len(alerts(app)) == 1
+    await app.session.close()
