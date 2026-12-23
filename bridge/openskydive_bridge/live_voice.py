@@ -418,6 +418,8 @@ class _Turn:
     overlapped: bool = False  # still check the final words if playback had to stop before recognition
     withheld: bool = False  # no more of it leaves the computer: no local command model, a slow line, or it is too long
     cut_in: bool = False  # it may have begun before this microphone was open, or it is the rest of one that did
+    broken_off: bool = False  # it was ended here, in the middle of speech
+    runs_on: bool = False  # it began as such a one ended, with no pause between them
     repeats: str = ""  # the words of the cut sentence just before it: said again whole, they are no rest of it
     cut_since: float = 0.0  # when the first sentence of that kind began
     audio_s: float = 0.0  # audio heard on this machine so far: a short command is judged by it, not by the clock
@@ -1395,7 +1397,13 @@ class LiveVoice:
                 await self.speech_end()
 
     def _past_limit(self, turn: _Turn) -> bool:
-        return self._clock() - self._speech_started > (MAX_KEPT_HERE_S if turn.kept_here else MAX_SPEECH_S)
+        """A task that nothing holds (it began, or Resume was pressed, during this sentence) needs a "stop" to be heard."""
+        soon = turn.kept_here or self._runs_freely()
+        return self._clock() - self._speech_started > (MAX_KEPT_HERE_S if soon else MAX_SPEECH_S)
+
+    def _runs_freely(self) -> bool:
+        h = self._hands
+        return h.running() and not (h.paused() or h.soft_held() or h.paused_by_hands() or h.paused_by_other())
 
     async def _end_in_speech(self, turn: _Turn) -> None:
         """The sentence ends here, in the middle of speech. What follows lacks its start: it stays on this machine, which
@@ -1404,6 +1412,7 @@ class LiveVoice:
             await self._too_long(turn)
         self._detector = type(self._detector)()
         self._quiet_blocks = 0
+        turn.broken_off = True
         await self.speech_end()
 
     async def _too_long(self, turn: _Turn) -> None:
@@ -1412,9 +1421,12 @@ class LiveVoice:
         turn.why = TOO_LONG_ZH if _SYLLABLE.search(turn.partial) else TOO_LONG_EN
         turn.cut_since, self._last_cut = self._clock(), turn
         self._mark("live_too_long", turn=turn.n)
+        if self._hands.running():
+            self._hands.pause()  # first: reaching the cap below turns voice off, which lets go of the hold
         if not turn.local:  # the model has the start of it: with no end sent, only closing makes it forget that
             await self._close()
             await self._billed(UNREPORTED_REPLY_USD)
+            self._reported = False  # it was no reply: the next one is billed by itself
             self._say_state()
 
     def _count_quiet(self, pcm: bytes) -> None:
@@ -1550,7 +1562,7 @@ class LiveVoice:
         rest = cut is not None and turn.began - cut.cut_since <= CUT_CHAIN_S
         if not (cut_in or rest):
             return False
-        turn.why = cut.why if cut is not None else ""
+        turn.runs_on = cut is not None and cut.broken_off
         turn.cut_since = cut.cut_since if rest else turn.began
         self._last_cut, turn.repeats = turn, cut.local_words if rest else ""
         return True
@@ -1756,6 +1768,9 @@ class LiveVoice:
         if not turn.cut_in or not (turn.local_words.strip() or turn.withheld or self._hands.running()):
             return
         self._mark("live_start_missed", turn=turn.n)
+        if turn.runs_on and not self._runs_freely() and not turn.held:
+            turn.loss_told = True  # as the sentence before it ended
+            return
         if self._hands.running():
             turn.keep_hold = True
             self._block_continue(turn)

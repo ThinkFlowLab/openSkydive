@@ -6,7 +6,9 @@ import pytest
 
 from openskydive_bridge.arbiter import voice_pause
 from openskydive_bridge.live_gemini import GeminiLive
-from openskydive_bridge.live_voice import MAX_KEPT_HERE_S, MAX_SPEECH_S, TOO_LONG_EN, TOO_LONG_ZH
+from openskydive_bridge.live_port import LiveEvent
+from openskydive_bridge.live_voice import (MAX_KEPT_HERE_S, MAX_SPEECH_S, START_MISSED_EN, TOO_LONG_EN, TOO_LONG_ZH,
+                                           UNREPORTED_REPLY_USD)
 from openskydive_bridge.speech_detect import SpeechDetector
 
 from .fake_gemini_live import Call, gemini
@@ -68,7 +70,7 @@ async def test_past_the_limit_nothing_runs_and_the_bar_says_why():
     await hears(app, clock, talk(OVER) + [QUIET] * SPEECH_ENDS)
     sent = [s for backend in app.backends for s in backend.sent]
     assert ("speech_end",) not in sent and sent.count(("speech_start",)) == 1, "the rest is no sentence of its own"
-    assert requests(app) == [] and set(alerts(app)) == {TOO_LONG_EN}
+    assert requests(app) == [] and alerts(app) == [TOO_LONG_EN]
     assert app.live._turn is None and app.live.on and app.live.spent_usd > 0
     await app.session.close()
 
@@ -112,7 +114,8 @@ async def test_over_a_running_task_it_stays_paused_and_continue_alone_does_not_g
     assert app.live._hands.paused(), "held at once, not when the user stops"
     await hears(app, clock, talk(3) + [QUIET] * SPEECH_ENDS)
     assert app.live._hands.paused() and app.session._agent.steered == [] and app.live._unsettled
-    assert alerts(app) and all(told.startswith(note) for told in alerts(app))
+    (told,) = alerts(app)
+    assert told.startswith(note)
     await app.session.close()
 
 
@@ -120,7 +123,51 @@ async def test_in_a_pause_it_is_told_too():
     app, clock = await listening(running=True)
     app.session._arbiter.signal(voice_pause(), running=True)
     await hears(app, clock, talk(OVER) + [QUIET] * SPEECH_ENDS)
-    assert alerts(app) and app.live._unsettled
+    assert len(alerts(app)) == 1 and app.live._unsettled
+    await app.session.close()
+
+
+async def test_the_bar_says_it_once_however_long_the_room_is_loud():
+    app, clock = await listening()
+    await hears(app, clock, talk(OVER + 2 * MAX_KEPT_HERE_S + 5))
+    assert alerts(app) == [TOO_LONG_EN]
+    await app.session.close()
+
+
+async def test_a_short_sentence_just_after_it_is_not_called_too_long():
+    app, clock = await listening()
+    await hears(app, clock, talk(OVER) + [QUIET] * 30 + talk(3) + [QUIET] * SPEECH_ENDS)
+    assert alerts(app) == [TOO_LONG_EN, START_MISSED_EN]
+    await app.session.close()
+
+
+@pytest.mark.parametrize("resumed", [False, True])
+async def test_a_task_that_goes_on_in_a_loud_room_can_be_stopped_as_soon_as_before(resumed):
+    spotter = FakeSpotter(WORDS)
+    app, clock = await listening(running=resumed, spotter=spotter)
+    await hears(app, clock, talk(5))
+    await (app.send("resume", task="t1") if resumed else app.start())
+    assert app.live._runs_freely()
+    spotter.final = spotter.partial = f"{WORDS} stop"  # in one sentence with the talk, it is no command
+    await hears(app, clock, talk(MAX_KEPT_HERE_S - 6))
+    assert app.live._runs_freely()
+    await hears(app, clock, talk(3))
+    assert app.live._hands.paused()
+    await app.session.close()
+
+
+async def test_reaching_the_spending_cap_with_it_leaves_the_task_paused():
+    app, clock = await listening(running=True, cap=UNREPORTED_REPLY_USD)
+    await hears(app, clock, talk(OVER))
+    assert not app.live.on and app.live._hands.paused()
+    await app.session.close()
+
+
+async def test_a_reply_after_it_is_billed_when_the_model_does_not_say_its_cost():
+    app, clock = await listening()
+    await hears(app, clock, talk(OVER) + [QUIET] * 100 + talk(3) + [QUIET] * SPEECH_ENDS)
+    await app.backend.says(LiveEvent("turn_done"))
+    assert app.live.spent_usd == pytest.approx(2 * UNREPORTED_REPLY_USD)
     await app.session.close()
 
 
