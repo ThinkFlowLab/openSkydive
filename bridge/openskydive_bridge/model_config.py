@@ -157,8 +157,8 @@ REASONING_VARIABLE = "OPENSKYDIVE_REASONING"
 # OpenRouter's one reasoning setting for every model it serves (its "reasoning" request field).
 REASONING_EFFORTS = frozenset({"none", "minimal", "low", "medium", "high", "xhigh"})
 # What an OpenRouter model is asked with nothing set, where that was measured to be faster and as good: the effort, and the
-# hosts to try first. Every other model has its own defaults. A bare "PrimeIntellect" lets OpenRouter pick among its flex
-# (half price, slower), standard and fast tiers call by call; "primeintellect/fp8" is the standard one.
+# hosts to try first. Every other model has its own defaults. A bare "PrimeIntellect" leaves its price tier to OpenRouter,
+# in practice mostly flex (half price, slower); "primeintellect/fp8" is the standard one.
 FAST: Mapping[str, tuple[str, str]] = {"qwen/qwen4-35b-a3b": ("minimal", "primeintellect/fp8,Inworld,DeepInfra")}
 NOTHING_ASKED = ("", "")
 
