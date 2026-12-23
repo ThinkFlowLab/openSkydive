@@ -7,7 +7,7 @@ import json
 import pytest
 
 from openskydive_bridge.live_asr_chat import API_BASE_VARIABLE, AsrChatLive
-from openskydive_bridge.live_voice import HALF_MISSED_EN, HALF_MISSED_ZH, JOIN_GAP_S
+from openskydive_bridge.live_voice import HALF_MISSED_EN, HALF_MISSED_ZH, JOIN_GAP_S, joined
 from openskydive_bridge.voice_numbers import needs_checking
 
 from .test_live_asr_chat import ScriptedAsr, _chat_response, _mock_transport
@@ -178,13 +178,24 @@ async def test_two_whole_requests_stay_two():
     await talk.app.session.close()
 
 
-@pytest.mark.parametrize("kind, words", [("ack", "嗯"), ("ack", "okay"), ("", "")])
+@pytest.mark.parametrize("kind, words", [("ack", "嗯"), ("ack", "okay"), ("", ""), ("unclear", "嗯。"), ("chat", "Mm-hmm."),
+                                         ("", "Um…"), ("unclear", "呃")])
 async def test_a_hum_is_no_first_half(kind, words):
     talk = Talk("openai")
     await talk.on()
     await talk.says(words, kind, transcript=bool(words))
     await talk.says("open notes", "request")
     assert talk.requests() == ["open notes"]
+    await talk.app.session.close()
+
+
+@pytest.mark.parametrize("words", ["uh-uh", "mm-mm", "不", "no", "um no", "don't"])
+async def test_a_short_no_is_a_first_half(words):
+    talk = Talk("openai")
+    await talk.on()
+    await talk.says(words, "unclear")
+    await talk.says("delete the second note", "request")
+    assert talk.requests() == [joined(words, "delete the second note")]
     await talk.app.session.close()
 
 

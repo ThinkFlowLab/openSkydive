@@ -258,6 +258,11 @@ def enough_to_start(words: str) -> bool:
 STANDS_ALONE = (STOP, PAUSE, RESUME, vd.CANCEL_QUEUED, "ack", "question")
 
 
+# Sounds that say nothing, as whole sentences: one that is missing here only makes the app ask again. Not "uh-uh" and
+# "mm-mm", which mean no.
+HUMS = frozenset({"嗯", "呃", "额", "啊", "um", "uh", "er", "erm", "hm", "hmm", "mm", "mhm", "mm hmm"})
+
+
 def says_again(words: str, before: str) -> bool:
     """Whether ``words`` hold all of the words said before, together and in order: a repeat, maybe with the start that was
     missing. One word proves nothing: "don't send ... send it tomorrow"."""
@@ -2782,9 +2787,9 @@ class LiveVoice:
         whole_request = ear.get("complete") is not False and ear.get("kind") not in (None, "chat", "unclear")
         settled = (whole_request or turn.asked or turn.cut_in or turn.joined or turn.faint or turn.reply_bytes
                    or PAUSE in turn.intents)
-        words = " ".join(turn.heard) + turn.local_words
+        words = {" ".join(re.findall(r"[^\W_]+", _normal(text))) for text in (" ".join(turn.heard), turn.local_words)} - {""}
         left_over = ear.get("kind") in ("chat", "unclear") or not self._handled(turn)
-        return not settled and left_over and not self._echo(turn) and (bool(words.strip()) or not turn.listened)
+        return not settled and left_over and not self._echo(turn) and (bool(words) or not turn.listened) and not (words and words <= HUMS)
 
     def _ask_for_all(self, turn: "_Turn") -> None:
         note = HALF_MISSED_ZH if _SYLLABLE.search(" ".join(turn.heard)) else HALF_MISSED_EN

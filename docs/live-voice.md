@@ -439,6 +439,10 @@ desktop agent still uses its own model and sharing settings.
   another task running a request is queued; with none it starts. A late transcript belongs to the sentence the model
   heard, never to one still held on this machine. What cannot be passed on is shown on the bar for a few seconds
   ("say it again"). "确定", "删除吧", "删吧" answer a question yes.
+- **The second half of a sentence never runs without its first.** A breath can split "whatever you do, do not" from
+  "delete the second note". When you go on within 1.5 s of words that the model could not place, called incomplete or
+  did not answer, both count as one sentence, in the order you said them. When nobody has the first words, nothing runs
+  and the bar asks for all of it again. A yes right after such words is refused, a yes after a hum ("嗯", "um") is not.
 - **The run log says why an intent was not done** (`live_intent` field `why`: no_words, not_grounded, not_taken,
   no_task, no_question, question_changed, stopped_after, ...). Never the words. For `numbers_conflict`, `numbers` says
   which check failed (`hearings` or `quote`), `why` (count, digits, sign, operation, kind), `at` which number and how
