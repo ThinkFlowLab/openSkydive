@@ -82,6 +82,7 @@ async def test_the_app_s_own_words_near_the_end_of_a_long_reply_are_its_echo():
 async def test_nothing_of_the_old_reply_is_sent_to_the_player_after_a_cut():
     clock = Clock()
     app = await replies(clock, SPEECH * 10_000, packet_ms=100)
+    await hears(app, *[QUIET] * 100)
     app.live._spotter.final = app.live._spotter.partial = "换成上个月的记录"
     await hears(app, *[LOUD] * 40)
     await more(app, clock, SPEECH * 10_000, packet_ms=100)
