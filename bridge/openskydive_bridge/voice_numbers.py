@@ -28,7 +28,7 @@ def _whole(text: str) -> int:
     for unit, scale in (("万", 10000), ("千", 1000), ("百", 100), ("十", 10)):
         if unit in text:
             left, right = text.split(unit, 1)
-            last = scale // 10 if len(right) == 1 else 1  # "一万二" is 12000, "一万零二" is 10002
+            last = scale // 10 if len(right) == 1 and right.isdigit() else 1  # "一万二" is 12000, "一万零二" is 10002
             return _whole(left or "1") * scale + _whole(right) * last
     return int(text or "0")
 
@@ -217,39 +217,55 @@ _HAN_NUMBER = re.compile(r"[零〇一幺二两三四五六七八九十百千万]
 _SIGNS = {"+": " plus ", "=": " equals ", "×": " times ", "÷": " divided by ", "%": " percent ", "&": " and "}
 
 
+_FIGURE = r"\d[\d,]*(?:\.\d+)?"
+_SIGNED_PRICE = re.compile(rf"([$€£¥]) ?({_FIGURE})")
+_CURRENCY = {"$": "dollars", "€": "euros", "£": "pounds", "¥": "元"}
+# A number, a Chinese, Japanese or Korean character, a word, or a sign that is no sentence punctuation ("%", "-").
+_TOKEN = re.compile(rf"{_FIGURE}|[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]|[^\W\d_]+(?:'[^\W\d_]+)?|[^\w\s.,!?;:。、\"“”']")
+
+
 def _in_figures(text: str) -> str:
-    """``text`` with its English numbers in digits, and three or more digits said one by one as one number."""
+    """``text`` with its numbers in digits, three or more digits said one by one as one number, and "$50" as "50 dollars"."""
     def figures(number: re.Match) -> str:
         found = _spelled(number)
         return found.replace(" ", "") if re.fullmatch(r"\d(?: \d){2,}", found) else found
-    return _SPELLED.sub(figures, _plain(text))
+    said = re.sub(r"(?<=\d),(?=\d{3}\b)", "", han_digits(_SPELLED.sub(figures, _plain(text))))
+    return _SIGNED_PRICE.sub(lambda price: f"{price[2]} {_CURRENCY[price[1]]}", said)
 
 
 def find_hearing_conflict(*texts: str) -> Conflict | None:
-    """Where the hearings of one sentence differ in a number, or None when they agree once each is read in digits: this
-    computer's recognizer writes "FIFTY" where the other writes "50"."""
+    """Where the hearings of one sentence differ in a number, or None. This computer's recognizer writes "FIFTY DOLLARS"
+    where the other writes "$50": they agree if the whole sentences are the same once their numbers are in digits. Any
+    other word may change an amount ("cents", "half", "twice"), so a difference in one keeps the conflict."""
     found = find_conflict(*map(in_digits, texts))
-    return None if found is None or find_conflict(*map(_in_figures, texts)) is None else found
+    if found is None:
+        return None
+    read = [_TOKEN.findall(_in_figures(text)) for text in texts if text.strip()]
+    return None if all(words == read[0] for words in read) else found
 
 
 def _spelled(match: re.Match) -> str:
     """An English number in digits; words that make no one number ("five five", "one two") stay apart, in order."""
-    said, total, group, last = [], 0, 0, 0
+    said, total, group, last, top = [], 0, 0, 0, 0
     begun = False
     for word in re.findall(r"[a-z]+", match[0]):
         if word in _SCALE_OF:
             scale = _SCALE_OF[word]
+            if (scale == 100 and group >= 100) or scale >= top > 100:  # "two thousand three thousand": the next number
+                new = group % 100 if scale == 100 else group
+                said.append(total + group - new)
+                total, group, top = 0, new, 0
             if scale == 100:
                 group = (group or 1) * 100
             else:
-                total, group = total + (group or 1) * scale, 0
+                total, group, top = total + (group or 1) * scale, 0, scale
             last, begun = scale, True
         elif word in _UNITS:
             value = _UNITS[word]
             fits = not begun or last >= 100 or (20 <= last < 100 and 0 < value < 10)
             if not fits:
                 said.append(total + group)
-                total = group = 0
+                total = group = top = 0
             group, last, begun = group + value, value or 1, True
     return " ".join(str(n) for n in [*said, total + group])
 
