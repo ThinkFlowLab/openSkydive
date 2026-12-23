@@ -6,6 +6,7 @@ import base64
 
 import pytest
 
+from openskydive_bridge.arbiter import user_input
 from openskydive_bridge.live_port import LiveEvent
 from openskydive_bridge.live_voice import _Turn
 
@@ -135,7 +136,7 @@ async def test_a_lost_request_said_again_waits_its_turn_and_the_task_goes_on():
 
 
 @LOSSES
-@pytest.mark.parametrize("lost, goes_on", [("继续", True), (HUM, True), (CHANGE, False)])
+@pytest.mark.parametrize("lost, goes_on", [("继续", True), (HUM, True), ("现在继续", True), (CHANGE, False)])
 async def test_continue_works_after_a_lost_word_and_waits_after_a_lost_change(lose, lost, goes_on):
     app, _ = await talking_over_a_task(lost, "继续")
     app.session._voice_hands().pause()
@@ -143,6 +144,67 @@ async def test_continue_works_after_a_lost_word_and_waits_after_a_lost_change(lo
     await then_said(app, "继续", ear("resume", "继续"))
     assert app.session._arbiter.paused is not goes_on
     assert paused_and_told(app) is not goes_on and app.of("voice_alert")
+    await app.session.close()
+
+
+async def test_a_sound_with_no_words_that_was_cut_off_does_not_block_continue():
+    app, _ = await talking_over_a_task("", "继续")
+    app.session._voice_hands().pause()
+    await dropped(app)
+    await then_said(app, "继续", ear("resume", "继续"))
+    assert not app.session._arbiter.paused
+    await app.session.close()
+
+
+async def test_a_lost_sentence_with_no_words_is_said_without_any():
+    app, _ = await talking_over_a_task("", HUM)
+    await dropped(app)
+    await say(app)
+    assert [e.fields["text"] for e in app.of("voice_alert")] == ["没听清，请再说一遍"]
+    await app.session.close()
+
+
+async def test_a_noise_while_connecting_is_no_lost_sentence():
+    app, _ = await talking_over_a_task("", HUM)
+    await opening(app)
+    await then_said(app, HUM, REPLIES[HUM])
+    assert not app.session._arbiter.paused and not app.of("voice_alert")
+    await app.session.close()
+
+
+async def test_the_app_s_own_echo_is_no_lost_sentence():
+    app, _ = await talking_over_a_task("名字或位置", HUM)
+    app.live._app_said[0] = "说说它的名字或位置。"
+    app.live._overlap.until = app.live._clock() + 5
+    await dropped(app)
+    app.live._overlap.until = 0.0
+    await then_said(app, HUM, REPLIES[HUM])
+    assert not app.session._arbiter.paused and not app.of("voice_alert")
+    await app.session.close()
+
+
+async def test_a_lost_change_is_said_once_when_the_user_s_hands_pause_the_task_meanwhile():
+    app, _ = await talking_over_a_task(CHANGE, HUM)
+    await opening(app)
+    await frames(app, *[QUIET] * 40, *[LOUD] * 40)
+    app.session._arbiter.signal(user_input("you moved the mouse"), running=True)
+    await frames(app, *[QUIET] * 50)
+    Line.ready.set()
+    await answered(app, HUM, REPLIES[HUM])
+    assert app.session._arbiter.paused and told_at_once(app, CHANGE) and len(app.of("voice_alert")) == 1
+    await app.session.close()
+
+
+async def test_a_change_the_voice_asked_about_is_not_said_to_be_lost_when_the_line_drops():
+    app, agent = await talking_over_a_task("点那个按钮", "红色那个")
+    Line.ready.set()
+    await say(app)
+    await until(lambda: app.live._pending)
+    await app.backend.says(LiveEvent("heard", text="点那个按钮"), ear("change", "点那个按钮", needs_which=True),
+                           LiveEvent("closed", reason="ConnectionClosedError"))
+    asked = len(app.of("voice_alert"))
+    await then_said(app, "红色那个", ear("change", "红色那个"))
+    assert agent.steered and len(app.of("voice_alert")) == asked
     await app.session.close()
 
 

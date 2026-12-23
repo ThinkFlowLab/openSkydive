@@ -1237,8 +1237,7 @@ class LiveVoice:
         last = self._last_end
         if last is not None and last[0] == turn.n - 1 and turn.began - last[1] <= JOIN_GAP_S:
             turn.after = last
-        if self._before is not None:
-            self._cut_off(self._before)
+        self._cut_off(self._before)
         h = self._hands
         turn.hands_paused_at_start = h.running() and h.paused_by_hands()
         turn.paused_at_start = h.running() and (h.paused() or turn.hands_paused_at_start or h.paused_by_other())
@@ -2621,10 +2620,10 @@ class LiveVoice:
         elif self._is_lost(turn):
             self._remember_lost(turn)
 
-    def _cut_off(self, turn: "_Turn") -> None:
+    def _cut_off(self, turn: "_Turn | None") -> None:
         """An older sentence that no connection has, nor will: no reply to it can come. The user is told at once, and what
         it did not deliver holds the task."""
-        if not self._unreachable(turn) or self._handled(turn) or self._echo(turn):
+        if turn is None or not self._unreachable(turn) or self._handled(turn) or self._echo(turn):
             return
         turn.cut_off = True
         if self._hands.running() and not (self._voice_can_resume() or turn.asked or turn.loss_told):
@@ -2671,8 +2670,13 @@ class LiveVoice:
     def _block_continue(self, turn: "_Turn") -> None:
         """"continue" alone does not go on until what this sentence said is said again and taken, or Resume is pressed.
         The app's own echo and speech too faint to count block nothing (the user's decision, 2026-12-23)."""
-        if not (turn.faint or self._echo(turn) or (turn.cut_off and self._slight(turn))):
+        if not (turn.faint or self._echo(turn) or (turn.cut_off and self._a_word_or_two(turn))):
             self._retry_after = max(self._retry_after, turn.n)
+
+    @staticmethod
+    def _a_word_or_two(turn: "_Turn") -> bool:
+        """Too short for a change to say again, such as "继续", or a sound with no words."""
+        return vd.syllables(" ".join(turn.heard) or turn.local_words) <= vd.HOLD_MAX_SYLLABLES
 
     def _lost_while_paused(self, turn: "_Turn") -> "_Turn | None":
         """The sentence that reached nobody, once this one ended in a pause voice can undo: this one, or one it was
@@ -2691,11 +2695,8 @@ class LiveVoice:
             return False
         if turn.intents:
             return any(i in TAKES_TEXT and i not in turn.done for i in turn.intents)
-        return not self._handled(turn) and not (self._slight(turn) and self._hands.paused_by_hands())
-
-    @staticmethod
-    def _slight(turn: "_Turn") -> bool:
-        return turn.faint or 0 < vd.syllables(" ".join(turn.heard) or turn.local_words) <= vd.HOLD_MAX_SYLLABLES
+        slight = turn.faint or 0 < vd.syllables(" ".join(turn.heard) or turn.local_words) <= vd.HOLD_MAX_SYLLABLES
+        return not self._handled(turn) and not (slight and self._hands.paused_by_hands())
 
     def _remember_lost(self, turn: "_Turn") -> None:
         """The task is paused already: nothing pauses it again, and the bar says what was lost, once."""
