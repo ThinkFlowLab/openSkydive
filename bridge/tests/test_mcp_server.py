@@ -133,7 +133,7 @@ async def test_run_task_waits_and_acts_unless_told_otherwise():
             "task": "app-1", "outcome": "done", "steps": ["Clicking Export"],
             "summary": "Saved Q3-revenue.pdf to Desktop",
         }
-        assert app.received == [{"type": "run_task", "text": "Export this report", "mode": "act"}]
+        assert app.received == [{"type": "run_task", "text": "Export this report", "mode": "act", "wait": 600}]
         await remote.close()
 
 

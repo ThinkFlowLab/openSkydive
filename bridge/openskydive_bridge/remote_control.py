@@ -130,7 +130,7 @@ class RemoteControl:
         if not text.strip():
             raise BadRequest(NO_TEXT)
         async with self._starting:
-            view = await self._start("run_task", text.strip(), mode)
+            view = await self._start("run_task", text.strip(), mode, wait)
         return await self._outcome(view) if wait else view.as_dict()
 
     async def begin(self, text: str, mode: str) -> dict[str, Any]:
@@ -235,11 +235,12 @@ class RemoteControl:
     def _status(self) -> dict[str, Any]:
         return self.state.current.as_dict() if self.state.current else dict(IDLE)
 
-    async def _start(self, kind: str, text: str, mode: str) -> TaskView:
+    async def _start(self, kind: str, text: str, mode: str, waits: bool = False) -> TaskView:
         """Ask the app to start a task; it answers with the task's id or a rejection."""
         link = await self._linked()
         self._reply = None
-        await link.send({"type": kind, "text": text, "mode": mode})
+        wait = {"wait": int(self._wait_timeout)} if waits else {}
+        await link.send({"type": kind, "text": text, "mode": mode, **wait})
         await self._until(lambda: self._reply is not None or link.closed, self._accept_timeout)
         reply, self._reply = self._reply, None
         if reply is None:
