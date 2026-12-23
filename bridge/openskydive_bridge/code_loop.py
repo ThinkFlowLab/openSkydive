@@ -419,6 +419,11 @@ def may_send_input(code: str) -> bool:
     return False
 
 
+def kept_may_send(code: str, kept: KeptNames) -> bool:
+    """``may_send_input``, or a name that an earlier call left in the worker may send it."""
+    return may_send_input(code) or kept.used_by(code)
+
+
 CLEARED_SAID = ("Note: the computer_use worker was reset before this call (after a pause, a stop or the end of a "
                 "task): Python variables, functions and imports from earlier calls are gone; define again what the "
                 "code uses.")
@@ -513,6 +518,10 @@ async def _reset_and_drain(call: asyncio.Future, reset: Callable[[], Awaitable[A
         await asyncio.gather(call, return_exceptions=True)
 
 
+def _names_in(worker: "Worker | None") -> KeptNames:
+    return worker.kept if worker is not None else KeptNames()
+
+
 async def limited(start: Callable[[], Awaitable[Any]], code: str, held: Callable[[], Awaitable[Any]] | None,
                   *, offers_watch: bool = False, reset: Callable[[], Awaitable[Any]] | None = None,
                   plan_step: bool = False, worker: "Worker | None" = None,
@@ -524,8 +533,8 @@ async def limited(start: Callable[[], Awaitable[Any]], code: str, held: Callable
     for when a dispatched call is cancelled here, including on stop. With a worker, check the authorization
     after it is ready, and use its reset. ``plan_step``: the call is a run_plan step, and its notes say so.
     """
-    kept = worker.kept if worker is not None else KeptNames()
-    limit = INPUT_CALL_LIMIT if may_send_input(code) or kept.used_by(code) else READ_CALL_LIMIT
+    kept = _names_in(worker)
+    limit = INPUT_CALL_LIMIT if kept_may_send(code, kept) else READ_CALL_LIMIT
     started = False
 
     async def dispatch():

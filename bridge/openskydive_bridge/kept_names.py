@@ -16,7 +16,8 @@ from .gate import input_taken
 
 # What a chain from ``computer`` may go through and still give a handle, a read or its text: nothing that can hold a method.
 _LOOKS = frozenset(("app", "element", "window", "point", "read", "read_text", "text", "screenshot"))
-_DEFERRED = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda, ast.GeneratorExp)
+_DEFINITIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+_DEFERRED = (*_DEFINITIONS, ast.Lambda, ast.GeneratorExp)
 
 
 class KeptNames:
@@ -62,17 +63,12 @@ class KeptNames:
             match node:
                 case ast.alias():
                     self._plain.add((node.asname or node.name).split(".")[0])
-                case ast.Name(id=name, ctx=ast.Store()):
-                    if id(node) in values and self._is_plain(values[id(node)]):
-                        self._plain.add(name)
-                    else:
-                        self._other.add(name)
-                case ast.FunctionDef(name=name) | ast.AsyncFunctionDef(name=name) | ast.ClassDef(name=name):
-                    self._other.add(name)
-                case ast.ExceptHandler(name=str(name)):
-                    self._other.add(name)
+                case ast.Name(ctx=ast.Store()):
+                    plain = id(node) in values and self._is_plain(values[id(node)])
+                    (self._plain if plain else self._other).add(node.id)
                 case ast.Attribute(ctx=ast.Store()):
                     self._attributes_set = True
+        self._other |= {node.name for node in ast.walk(tree) if isinstance(node, (*_DEFINITIONS, ast.ExceptHandler)) and node.name}
 
     def _is_plain(self, value: ast.AST) -> bool:
         """Whether the value is a number, a text, or a chain of looks that starts at ``computer`` or a name for one."""

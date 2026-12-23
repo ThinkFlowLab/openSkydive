@@ -301,6 +301,10 @@ def _takes_input_method(code: str) -> bool:
     return any(input_taken(tree))
 
 
+def _sends(code: str, kept: bool) -> bool:
+    return kept or is_input(code)
+
+
 def input_taken(tree: ast.AST) -> Iterator[ast.AST]:
     """Each place under ``tree`` that takes an input method: the attribute, or the ``getattr`` that may give one."""
     nodes = list(ast.walk(tree))
@@ -618,7 +622,7 @@ def needs_confirmation(title: str, code: str, takes_over: bool = False, label: s
     takes_over: the caller already counts this step as taking over (see Authorizer).
     kept: the code uses a name an earlier step left that may send input (kept_names.py).
     """
-    if not (kept or is_input(code)):
+    if not _sends(code, kept):
         return False
     return takes_over or takes_over_input(code) or risky_words(title) or risky_words(code) or risky_element(label)
 
@@ -648,7 +652,7 @@ class Gate:
               label: str = "", always_ask: bool = False, kept: bool = False) -> Decision | OutOfScope:
         """``always_ask``: ask even with confirmations off (repeated clicking that holds your mouse a while).
         ``kept``: the code uses a name an earlier step left that may send input (kept_names.py)."""
-        sends = kept or is_input(code)
+        sends = _sends(code, kept)
         # Input never runs outside act mode, so it is shown as the plan or the guide whatever it reaches.
         if sends and self._mode != "act":
             return Decision.REFUSE

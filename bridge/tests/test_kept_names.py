@@ -270,19 +270,20 @@ async def test_a_step_that_uses_a_kept_name_gets_the_limit_of_input(monkeypatch)
     assert isinstance(await limited(slow, "press()", None, worker=at), Cut)
 
 
+class Desktop:
+    async def call(self, title, code):
+        return {"content": []}
+
+    async def reset(self):
+        return SimpleNamespace(isError=True)
+
+    @contextlib.asynccontextmanager
+    async def turn(self):
+        yield
+
+
 async def test_the_next_task_is_judged_by_the_names_a_failed_reset_left():
     """The real Driver: its worker's names, not the run's, decide."""
-    class Desktop:
-        async def call(self, title, code):
-            return {"content": []}
-
-        async def reset(self):
-            return SimpleNamespace(isError=True)
-
-        @contextlib.asynccontextmanager
-        async def turn(self):
-            yield
-
     answers = []
     agent = Driver(SimpleNamespace(desktop=Desktop(), answer=answers.append))
     overlay = Overlay(agent, confirm=False)
@@ -291,10 +292,13 @@ async def test_the_next_task_is_judged_by_the_names_a_failed_reset_left():
     agent.finish("done")
     await overlay.until("done")
     await overlay.start(task="t2", mode="dry")
+    agent.step("late", "Go on", "press()", holds=-1)  # queued before an interruption
+    agent.step("look", "Look", "print(app.read().text)", holds=-1)
     agent.step("s2", "Go on", "press()", holds=overlay.session._arbiter.epoch)
     agent.finish("done")
     await overlay.until("done", 2)
-    assert [(a.id, a.outcome) for a in answers] == [("s1", "ran"), ("s2", "not_run")]
+    assert [(a.id, a.outcome) for a in answers] == [("s1", "ran"), ("late", "not_run"), ("look", "ran"), ("s2", "not_run")]
+    assert "interrupted while queued" in answers[1].note
     assert overlay.of("step")[-1].fields["dry"] is True
     await overlay.session.close()
 
@@ -361,3 +365,15 @@ def test_no_step_judged_a_read_ever_clicks():
             assert computer.clicks == before or judged or is_input(code), code
             unseen += computer.clicks > before and not is_input(code)
     assert unseen > 300  # steps that clicked with no input method in their own code
+
+
+async def test_an_authorizer_that_counts_no_interruptions_lets_a_queued_step_run():
+    async def authorize(title, code):
+        return None
+
+    answers = []
+    agent = Driver(SimpleNamespace(desktop=Desktop(), answer=answers.append))
+    agent.step("s1", "Look", APP + PRESS)
+    agent.finish("done")
+    await agent.run("", "", lambda kind, data: None, authorize)
+    assert [a.outcome for a in answers] == ["ran"]
