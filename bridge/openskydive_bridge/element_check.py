@@ -77,7 +77,8 @@ Look = Callable[[str], Awaitable["Reply | str"]]
 class ElementCheck:
     """The elements of one run's calls, read just before the question and again after a slow yes.
 
-    ``look``: the bridge's own read (a Reply), or the note why it may not look. ``known``: every label a number had
+    ``look``: the bridge's own read (a Reply), or the note why it may not look; ``judged_look``: the same, for the read
+    of an element the gate judges next, which a driver with patch 0009 may compare the element with at the action. ``known``: every label a number had
     in the trees seen so far (``Authorizer.labels_of``). ``saw_element`` / ``saw``: where a read of one element and a
     read of the whole tree go (the gate's labels). ``given_back``: what a yes held, given back when its call is not
     sent (``Authorizer.before_dispatch(cancelled=True)``). ``mark``: the run log, if any. ``stale``: whether the
@@ -87,8 +88,10 @@ class ElementCheck:
     def __init__(self, look: Look, known: Callable[[int], list[str]], *, saw_element: Callable[[Any], None],
                  saw: Callable[[Any], None], given_back: Callable[[], Any],
                  mark: Callable[..., None] = lambda event, **fields: None, clock: Callable[[], float] = time.monotonic,
-                 stale: Callable[[str], bool] = lambda code: False, names: Callable[[], dict] = dict):
+                 stale: Callable[[str], bool] = lambda code: False, names: Callable[[], dict] = dict,
+                 judged_look: Look | None = None):
         self._look, self._known, self._saw_element, self._saw = look, known, saw_element, saw
+        self._judged_look = judged_look or look
         self.given_back, self._mark, self.clock, self.stale, self.names = given_back, mark, clock, stale, names
 
     async def before(self, aims: list[Target]) -> tuple[str | None, dict[Target, list[str]]]:
@@ -99,7 +102,7 @@ class ElementCheck:
         note = None
         for target in aims:
             known = self._known(target.number)  # before this read adds its words
-            now = await self._now(target, deadline)
+            now = await self._now(target, deadline, judged=True)
             if isinstance(now, str):
                 note = now
             elif not now:
@@ -130,9 +133,11 @@ class ElementCheck:
                         "again and decide from what it shows now.")
         return None
 
-    async def _now(self, target: Target, deadline: float) -> list[str] | str:
-        """The element's words now (empty: not in the app), or the note why the call does not run."""
-        reply = await self._read(element_code(target), deadline)
+    async def _now(self, target: Target, deadline: float, *, judged: bool = False) -> list[str] | str:
+        """The element's words now (empty: not in the app), or the note why the call does not run. ``judged``: the read
+        of the element before the question, which the gate judges (``judged_look``); not its fallback, nor a read after
+        the yes."""
+        reply = await self._read(element_code(target), deadline, self._judged_look if judged else self._look)
         if isinstance(reply, str):
             return reply
         if reply is not None and reply.ok and "Tree: full" in reply.text:
@@ -155,12 +160,12 @@ class ElementCheck:
         self._saw(whole.text)
         return tree_labels(whole.text).get(target.number, [])
 
-    async def _read(self, code: str, deadline: float) -> "Reply | str | None":
+    async def _read(self, code: str, deadline: float, look: Look | None = None) -> "Reply | str | None":
         left = deadline - time.monotonic()
         if left <= 0:
             return None
         try:
-            return await asyncio.wait_for(self._look(code), left)
+            return await asyncio.wait_for((look or self._look)(code), left)
         except Exception:  # noqa: BLE001 - a read that failed or ran out of time: the whole tree, or no call
             return None
 

@@ -39,7 +39,7 @@ from .confirmation import STEERED_NOTE
 from .openjiuwen_shapes import AgentFailed
 from .plan_runner import HELD, Held, PlanState, Reply
 from .plan_steps import PROMPT_SECTION, is_element_read
-from .real_agent import NOT_INSTALLED, RealAgent, _authorize_rail, send_openjiuwen_logs_to_root
+from .real_agent import BASELINE, NOT_INSTALLED, RealAgent, _authorize_rail, send_openjiuwen_logs_to_root
 from .run_log import RunLog, folder
 from .steering import Steering
 from .window_frames import DeliveredFrames
@@ -307,6 +307,13 @@ class JiuwenAgent(RealAgent):
         if not self._opening.keeps(code, text, shown):
             super()._given(code, text)
 
+    def _model_sees(self, code: str) -> bool:
+        """The opening's own read of the window is kept from the model while the person speaks (opening.HELD), and may
+        never reach it; so may a live brain's own look, and an earlier action of its groups is said as done
+        (``LiveBrain.hands_over``): none of them sets what the driver compares an element with (patch 0009)."""
+        brain = getattr(self, "_brain", None)
+        return not self._opening.owns(code) and (brain is None or brain.hands_over())
+
     def _record_local(self, tool: str, record: dict) -> None:
         self._run_log.mark(tool, **record)
 
@@ -422,7 +429,8 @@ class JiuwenAgent(RealAgent):
         # which is what ends the step's input.
         bounded_call = lambda name, inputs: self._limited_call(plain_call, name, inputs, plan_step=True)  # noqa: E731
         return ToolkitDesktop(toolkit, self._gated, self.holds, self.steered, call=bounded_call, saw=self._saw,
-                              saw_element=self._saw_element, look=self._looked, undispatched=self._not_dispatched)
+                              saw_element=self._saw_element, look=self._looked, undispatched=self._not_dispatched,
+                              judges=self._marks())
 
     def _waits(self, risky: bool, title: str, code: str) -> str | None:
         """Why a step planned on part of a sentence does not run yet, if it is one that waits for the whole."""
@@ -522,8 +530,9 @@ class ToolkitDesktop:
     """
 
     def __init__(self, toolkit: Any, authorize, holds=lambda: 0, steered=lambda: False, call=None, saw=None,
-                 look=None, undispatched=None, saw_element=None):
+                 look=None, undispatched=None, saw_element=None, judges=False):
         self._toolkit = toolkit
+        self._judges = judges  # the driver keeps what was seen of each element (patch 0009): mark the judged reads
         # Told when a step the bridge said yes to is not sent (JiuwenAgent._not_dispatched): its Esc is given back.
         self._undispatched = undispatched or (lambda: None)
         self._look = look  # the bridge's answer for a look of its own (JiuwenAgent._looked), if any
@@ -569,13 +578,18 @@ class ToolkitDesktop:
         only (``Authorizer.may_look``), since one comes between a step's yes and its end."""
         return await self._read(code, self._look or self._authorize)
 
-    async def _read(self, code: str, gate) -> Reply | str:
+    async def judged_look(self, code: str) -> Reply | str:
+        """run_plan's confirmation of a step's element, which the gate judges: a driver with patch 0009 may compare the
+        element with it when the step acts. Any other look of the plan's leaves that as it was."""
+        return await self._read(code, self._look or self._authorize, judged=self._judges)
+
+    async def _read(self, code: str, gate, *, judged: bool = False) -> Reply | str:
         title = "Check the app"
         note = await gate(title, code)
         if note is not None:
             return note
-        result = await asyncio.wait_for(self._toolkit.connection.call("computer_use", {"title": title, "code": code}),
-                                        DRIVER_TIMEOUT)
+        arguments = {"title": title, "code": code, **({BASELINE: "judged"} if judged else {})}
+        result = await asyncio.wait_for(self._toolkit.connection.call("computer_use", arguments), DRIVER_TIMEOUT)
         text = "\n".join(block.text for block in result.content if getattr(block, "type", "") == "text")
         if not result.isError:
             (self._saw_element if is_element_read(code) else self._saw)(text)
