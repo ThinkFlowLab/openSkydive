@@ -2775,6 +2775,12 @@ describe("the microphone in the panel", () => {
     expect(intents).toEqual([{ type: "toggleLiveVoice" }]);
   });
 
+  it("names who will get the speech and the pictures while it waits for microphone access", () => {
+    show(state([open, talk("openai"), pictures("openai", true, false), on("openai")[0]!]));
+    expect(text("[data-part=cloud-note]")).toContain("Please wait for microphone access.");
+    expect(text("[data-part=cloud-note]")).toContain("Speech goes to OpenAI. Pictures of the task's window go too.");
+  });
+
   it.each(["gemini", "gpt-live"] as const)("lets the person cancel while %s starts", (provider) => {
     show(state([open, talk(provider), { type: "ui/openingVoice", provider }]));
     expect(text("[data-part=cloud-note]")).toBe(`Starting cloud voice with ${provider === "gemini" ? "Gemini" : "OpenAI"}.`);

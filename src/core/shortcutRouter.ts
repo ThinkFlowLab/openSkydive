@@ -1,5 +1,5 @@
 import type { Intent } from "./intent";
-import { awaitsInvite, canAllow, isRunning, picturesOf, takesDictation, talksThrough, voiceActive, type OverlayState } from "./overlayState";
+import { awaitsInvite, canAllow, isRunning, picturesOf, takesDictation, takesRequest, talksThrough, voiceActive, type OverlayState } from "./overlayState";
 import { actionFor, type Bindings, type Platform, type PressedKeys } from "./shortcuts";
 
 /** How much of the keyboard the overlay claims: more shortcuts are live the more is going on. */
@@ -17,7 +17,7 @@ export function micIntent(state: OverlayState): Intent | null {
   const { source, ready } = talksThrough(state);
   if (source === "dictation") return { type: awaitsInvite(state) ? "open" : "toggleMic" };
   if (takesDictation(state)) return { type: "toggleMic" };
-  if (!ready) return null;
+  if (!ready || !takesRequest(state.phase)) return null;
   if (source === "gpt-live") return { type: "askGptLive", asking: !state.asksGptLive };
   const { task, idle } = picturesOf(state, source);
   return { type: "toggleLiveVoice", provider: source, screen: task, screenIdle: idle };

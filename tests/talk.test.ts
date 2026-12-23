@@ -52,6 +52,11 @@ describe("the microphone", () => {
     expect([micIntent(unset), takesDictation(unset)]).toEqual([null, false]);
   });
 
+  it("starts no cloud voice in the seconds after a stopped task, when the bar is about to close", () => {
+    const stopped = bar(READY, { type: "ui/submit", task: "t1", text: "Open Notes", at: 0 }, { type: "ui/stop" });
+    expect([stopped.phase, micIntent(stopped)]).toEqual(["stopped", null]);
+  });
+
   it("stops the dictation that bridges the start of a voice, or replaces one that did not connect", () => {
     const state = bar({ ...READY, startsWithBar: true });
     expect(takesDictation(state)).toBe(true);
