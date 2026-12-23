@@ -32,8 +32,8 @@ export async function readTalk(setup: Reads, now: Picked, startsHere: boolean): 
   const source = await setup.chosen();
   if (source === "dictation") return DICTATION;
   const found = await readiness(setup, source);
-  // Where their keys chose Gemini for them, they keep dictation until it works.
-  if (found === "demo" || (found !== "ready" && now.voiceSource === null)) return DICTATION;
+  // Where their keys chose Gemini for them, they keep dictation until it works, or silence once they turned it off.
+  if (found === "demo" || (found !== "ready" && now.voiceSource === null && now.voiceOn !== false)) return DICTATION;
   const ready = found !== "unset"; // not known, the bridge says what is missing
   return { source, ready, startsWithBar: ready && startsHere && leftOn(source, now) };
 }
@@ -47,7 +47,7 @@ export class TalkReader {
   private readonly setup: Reads;
 
   constructor(setup: Reads & Pick<VoiceSetupApi, "watchDownload">, private now: Picked, private readonly startsHere: boolean, private readonly tell: (talk: Talk) => void) {
-    this.setup = { chosen: setup.chosen, key: setup.key, models: async () => this.models ?? this.look(setup) };
+    this.setup = { chosen: setup.chosen, key: setup.key, models: async () => (this.models === null ? this.look(setup) : this.models) };
     setup.watchDownload((at) => at === null && this.read());
     this.read();
   }

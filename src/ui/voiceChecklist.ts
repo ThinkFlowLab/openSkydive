@@ -1,5 +1,5 @@
 import type { VoiceProvider, VoiceSource } from "../core/protocol";
-import { PROVIDER_LIST } from "../core/providers";
+import { PROVIDER_LIST, type ProviderInfo } from "../core/providers";
 import { el, setShown, setText } from "./dom";
 
 export type { VoiceSource };
@@ -183,7 +183,7 @@ export class VoiceChecklist {
 
   private drawTitle(): void {
     const left = this.gaps().filter((gap) => gap === true).length;
-    const checking = this.key === null || (this.models === null && this.source?.id !== "gpt-live");
+    const checking = this.key === null || (this.models === null && !this.modelsItem.hidden);
     setText(this.title, checking ? "Checking what cloud voice needs"
       : left > 0 ? `Cloud voice is off. ${left} ${left === 1 ? "thing" : "things"} left to set up`
       : this.ready === null ? "Couldn't check all that cloud voice needs" : "Cloud voice is ready");
@@ -222,15 +222,14 @@ export class VoiceChecklist {
     const { id, keyName } = this.source as CloudSource;
     if (id === "qwen") return this.workspaceForm(missing.includes(QWEN_KEY));
     const variable = KEY_VARIABLES[id as keyof typeof KEY_VARIABLES];
-    const provider = PROVIDER_LIST.find(({ keyVariable }) => keyVariable === variable);
-    return this.keyField(id as VoiceSource, variable, keyName, provider?.keyPage ?? null);
+    const provider = PROVIDER_LIST.find(({ keyVariable }) => keyVariable === variable) as ProviderInfo;
+    return this.keyField(id as VoiceSource, variable, keyName, provider.keyPage);
   }
 
   /** The workspace is saved first: the core checks it, and a refused one stores no key. */
   private async keepWorkspace(workspace: QwenWorkspace, pasted: string): Promise<void> {
     await this.api.saveWorkspace(workspace);
-    if (pasted !== "") await this.api.storeKey(QWEN_KEY, pasted);
-    await this.choose("qwen");
+    await this.choose("qwen", async () => void (pasted !== "" && (await this.api.storeKey(QWEN_KEY, pasted))));
   }
 
   private workspaceForm(needsKey: boolean): HTMLElement[] {
@@ -243,7 +242,7 @@ export class VoiceChecklist {
       const pasted = key.value.trim();
       const gap = workspaceGap(needsKey && pasted === "", region.value);
       const workspace = { region: region.value as QwenWorkspace["region"], id: id.value.trim() };
-      setText(error, gap || ((await this.change(() => this.keepWorkspace(workspace, pasted))) ?? ""));
+      setText(error, gap || (await this.change(() => this.keepWorkspace(workspace, pasted))));
     };
     return [
       el("span", {}, [`${needsKey ? "Needs" : "Uses"} your DashScope key and the workspace it is for, from Alibaba Cloud Model Studio. The key is kept in the system keychain. A key set in your shell wins over it.`]),
@@ -256,10 +255,7 @@ export class VoiceChecklist {
     const save = (): void => {
       const key = input.value.trim();
       if (key === "") return input.focus();
-      void this.changeKey(async () => {
-        await this.api.storeKey(variable, key);
-        await this.choose(source);
-      });
+      void this.changeKey(() => this.choose(source, () => this.api.storeKey(variable, key)));
     };
     input.addEventListener("keydown", (event) => {
       if (event.key === "Enter") save();
@@ -267,19 +263,22 @@ export class VoiceChecklist {
     return [`Needs your ${keyName} key.${page === null ? "" : ` Get one at ${page}.`} It is kept in the system keychain. A key set in your shell wins over it.`, input, action("Save key", save)];
   }
 
-  private async choose(source: VoiceSource): Promise<void> {
-    await this.api.choose(source);
+  /** Stores what the voice needs and picks it. For the voice in use already this is no new pick, so it ends no stop. */
+  private async choose(source: VoiceSource, store = async (): Promise<void> => {}): Promise<void> {
+    const inUse = (await this.api.chosen()) === source; // asked first: a stored key can make Gemini the voice by itself
+    await store();
+    if (!inUse) await this.api.choose(source);
     this.chose(source);
   }
 
   private async changeKey(make: () => Promise<void>): Promise<void> {
     const refused = await this.change(make);
-    if (refused !== null) this.drawKey(refused);
+    if (refused !== "") this.drawKey(refused);
   }
 
   /** Makes one change to the key, its boxes off meanwhile, and shows what is true after. Returns why it was refused,
-   *  or null, also when another voice was picked meanwhile. */
-  private async change(make: () => Promise<void>): Promise<string | null> {
+   *  or "", also when another voice was picked meanwhile. */
+  private async change(make: () => Promise<void>): Promise<string> {
     const asked = this.source;
     const boxes = [...this.keyItem.querySelectorAll<HTMLButtonElement | HTMLInputElement | HTMLSelectElement>("button, input, select")];
     for (const box of boxes) box.disabled = true;
@@ -287,10 +286,10 @@ export class VoiceChecklist {
       await make();
     } catch (error) {
       for (const box of boxes) box.disabled = false;
-      return this.source === asked ? reasonOf(error) : null;
+      return this.source === asked ? reasonOf(error) : "";
     }
     if (this.source === asked) await this.checkKey();
-    return null;
+    return "";
   }
 
   private drawModels(): void {

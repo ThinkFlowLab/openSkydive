@@ -411,7 +411,7 @@ function addSharedApp(into: HTMLElement, initial: Settings, running: Promise<str
  * `voice` says whether speech recognition exists here; without it the mic switch is greyed out and the mic shortcut says why
  * (`voiceWhy`, when known). `onDevice`: speech becomes text on this computer only.
  */
-export async function createSettingsView(root: HTMLElement, api: SettingsApi, initial: string, voice: boolean, voiceWhy?: string, onDevice?: boolean): Promise<SettingsView> {
+export async function createSettingsView(root: HTMLElement, api: SettingsApi, initial: string, voice: boolean, voiceWhy?: string | null, onDevice?: boolean): Promise<SettingsView> {
   const stored = new StoredSettings(await api.load(), (next) => api.save(next));
   const follow = (draw: Draw): void => stored.follow(draw);
   let pane: Pane = isPane(initial) ? initial : "models";

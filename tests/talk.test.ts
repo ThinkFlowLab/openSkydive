@@ -127,6 +127,8 @@ describe("what is set up", () => {
     setup.broken = true;
     expect(await readTalk(setup, { voiceSource: "gemini", voiceOn: false }, true)).toMatchObject({ source: "gemini", ready: true });
     expect(await readTalk(setup, { voiceSource: null, voiceOn: null }, true)).toEqual(DICTATION);
+    // They turned Gemini off: a failed check brings no dictation back.
+    expect(await readTalk(setup, { voiceSource: null, voiceOn: false }, true)).toMatchObject({ source: "gemini", startsWithBar: false });
   });
 
   it("starts no voice with the bar where none can", async () => {

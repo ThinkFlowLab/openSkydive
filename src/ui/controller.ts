@@ -12,6 +12,7 @@ import {
   SETTINGS_UNREAD,
   picturesOf,
   takesDictation,
+  talksThrough,
   type Talk,
   takesSteering,
   taskMode,
@@ -343,6 +344,11 @@ export class Controller {
   private toggleMic(): void {
     this.apply({ type: "ui/toggleMic" });
     if (this.state.micOn) return;
+    if (talksThrough(this.state).source !== "dictation") {
+      // Dictation listened in the place of a cloud voice, which would start again with the next bar.
+      this.voiceDeclined = true;
+      this.saved(this.deps.keepVoice?.on(null));
+    }
     this.closingVoice = this.micTurnedOff = true;
     this.barVoice = null;
     this.closeVoice("switch");

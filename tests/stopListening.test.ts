@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DICTATION, takesDictation, type Preferences, type Talk } from "../src/core/overlayState";
 import type { AgentCommand, AgentEvent } from "../src/core/protocol";
 import { micIntent } from "../src/core/shortcutRouter";
-import { Controller } from "../src/ui/controller";
+import { Controller, type VoiceKeeper } from "../src/ui/controller";
 
 const GEMINI: Talk = { source: "gemini", ready: true, startsWithBar: true };
 const OFF: Talk = { ...GEMINI, startsWithBar: false };
@@ -20,9 +20,9 @@ const reopen = (): void => {
 };
 const quiet = (): Promise<void> => new Promise((done) => setTimeout(done, 20));
 
-const load = (preferences: Preferences): Controller =>
+const load = (preferences: Preferences, keepVoice?: Pick<VoiceKeeper, "on">): Controller =>
   new Controller({
-    preferences,
+    preferences, keepVoice,
     transport: { send: (command) => sent.push(command), onEvent: (listener) => { deliver = listener; return () => {}; } },
     render: () => {}, clock: () => 0, newTaskId: () => "t1", openPane: () => {},
     voiceOnOpen: async () => (bar.current.talk.startsWithBar ? "gemini" : null),
@@ -117,6 +117,32 @@ it("stays stopped when the answer to an earlier start comes after the stop", asy
   reopen();
   await quiet();
   expect([starts() - already, takesDictation(bar.current)]).toEqual([0, false]);
+});
+
+it("saves the voice as off when the dictation in its place is stopped, so a restart does not start it", async () => {
+  bar.handle({ type: "close" });
+  bar.dispose();
+  const kept: unknown[] = [];
+  bar = load({}, { on: async (source) => void kept.push(source) });
+  bar.setTalk({ ...GEMINI, startsWithBar: true });
+  bar.handle({ type: "open" });
+  await vi.waitFor(() => expect(bar.current.liveVoice.opening).toBe("gemini"));
+  says(true);
+  deliver({ type: "live_voice", voice_provider: "gemini", on: false, connected: false, spent_usd: 0, reason: "bad key" });
+  expect(takesDictation(bar.current)).toBe(true);
+  pressMic();
+  expect([takesDictation(bar.current), kept]).toEqual([false, [null]]);
+  bar.setTalk(DICTATION);
+  bar.wantVoice();
+  reopen();
+  pressMic(); // plain dictation: there is no cloud voice to keep off
+  expect(kept).toEqual([null]);
+});
+
+it("takes no wish for a voice as a stop of the dictation that listens", () => {
+  bar.setTalk(DICTATION);
+  bar.wantVoice();
+  expect([bar.current.micOn, bar.current.micTaken]).toEqual([true, false]);
 });
 
 it("listens to nothing before the settings were read, and then starts the voice an open bar waits for", async () => {
