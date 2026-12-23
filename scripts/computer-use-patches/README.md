@@ -38,6 +38,9 @@ Each patch's note says what it does in full. In short:
 - `0008-prestart-a-clean-worker-after-reset.patch`: with `COMPUTER_USE_PRESTART_WORKER=1` (the bridge sets it on
   macOS and Linux), a reset starts the next clean worker and its native connection, so the next task's first call
   does not wait for them. Not on Windows: that worker's native driver would start without the session's input guard.
+- `0009-check-an-element-before-acting-on-it-by-number.patch`: with `COMPUTER_USE_ELEMENT_BASELINE=1`, an action on an
+  element by number is not sent when its role or name changed since the host's model last saw it. Off otherwise; the
+  bridge turns it on where the driver has it and marks the calls whose reads count.
 
 ## Adding a patch
 

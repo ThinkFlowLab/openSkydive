@@ -150,11 +150,15 @@ class ElementLabels:
         # person answers a question about one of them, so such an item is not asked about (authorizer.MENU_CLOSES).
         self._menu: OrderedDict[int, None] = OrderedDict()
 
-    def saw(self, result: Any) -> None:
-        """A call's or a read's result: the words of each element in the tree it holds, if any."""
+    def saw(self, result: Any, *, element: bool | None = None) -> None:
+        """A call's or a read's result: the words of each element in the tree it holds, if any.
+
+        A read of one element (``element``, or a part of the result ``without_element_reads`` leaves out) gives its words
+        only: it shows nothing around the element, so it does not say whether the element is still an item of a menu."""
         text = _text(result)
         if "Tree:" not in text or len(text) > MAX_TEXT:
             return
+        windows = "" if element else without_element_reads(text)  # where a menu can be seen whole
         for number, labels in _tree_labels(text).items():
             if labels.ordinary:
                 earlier = self._words.pop(number, [])
@@ -167,7 +171,7 @@ class ElementLabels:
                 self._risky[number] = (earlier + [w for w in labels.risky if w not in earlier])[:RISKY_PER_ELEMENT]
             elif number in self._risky:
                 self._risky.move_to_end(number)  # seen again: let go no sooner than the ordinary table would
-        for number, in_menu in _menu_items(text).items():
+        for number, in_menu in (_menu_items(windows) if "Tree:" in windows else {}).items():
             self._menu.pop(number, None)
             if in_menu:
                 self._menu[number] = None
@@ -177,6 +181,10 @@ class ElementLabels:
             self._words.popitem(last=False)  # the numbers not seen for longest
         while len(self._risky) > MAX_RISKY:
             self._risky.popitem(last=False)
+
+    def words(self, number: int) -> list[str]:
+        """Every label this element number had in the trees seen so far."""
+        return self._risky.get(number, []) + self._words.get(number, [])
 
     def of(self, code: str) -> str:
         """Every label the elements this code names had in the trees seen so far, one line each."""
@@ -215,6 +223,29 @@ def _menu_items(tree: str) -> dict[int, bool]:
     return found
 
 
+_ELEMENT_HEAD = re.compile(r"^Element \d+[ \t]*:[ \t]*$")
+_TREE_LINE = re.compile(r"^Tree: ")
+
+
+def without_element_reads(text: str) -> str:
+    """The text without its reads of one element: each runs from an "Element N:" line (unindented, any line ending,
+    spaces around the colon) that a "Tree: " line follows, as the driver writes one, to the next window, app or
+    section heading, or the next such read. What is left is what shows whole windows; a result can hold both
+    (``print(app.element(26).read())`` and then a click's observation). Page text that only looks like such a head
+    (indented, or with no "Tree: " line after it) cuts nothing."""
+    kept: list[str] = []
+    inside = False
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        if _ELEMENT_HEAD.match(line) and index + 1 < len(lines) and _TREE_LINE.match(lines[index + 1]):
+            inside = True
+        elif _HEADER_START.match(line) or _PART.match(line):
+            inside = False
+        if not inside:
+            kept.append(line)
+    return "\n".join(kept)
+
+
 def result_text(result: Any) -> str:
     """The text of a call's or a read's result, as ``saw`` reads it (an image block's data is not text)."""
     return _text(result)
@@ -233,3 +264,26 @@ def _text(result: Any) -> str:
         if value is not None:
             return _text(value)
     return ""
+
+
+# The driver's attributes after an element's name ("Value: ...", "Secondary Actions: ..."), and a child written
+# on the same line ("[24 container ...]"): what changes as the element is used, not which element it is.
+_ATTRIBUTE = re.compile(r", [A-Z][A-Za-z ]*: ")
+# The driver's fields that change as an element is used. With no name before them they follow the role with a space,
+# not a comma ('text field Value: "abc"'), so they are cut wherever they start.
+_USED_FIELD = re.compile(r"(?:^| )(?:Value|Selected text): ")
+_INLINE_CHILD = re.compile(r" \[\d+ .*$")
+_STATES = re.compile(r" ?\([^()]*\)")
+
+
+def identity(words: str) -> str:
+    """An element's role and name (what identifies it), as the driver writes them before its attributes, without its
+    states and without what changes as it is used (a field's value, its selected text)."""
+    head = _ATTRIBUTE.split(_INLINE_CHILD.sub("", words), 1)[0]
+    head = _USED_FIELD.split(head, 1)[0]
+    return " ".join(_STATES.sub("", head, count=1).split())
+
+
+def same_element(before: list[str], now: list[str]) -> bool:
+    """Whether two reads show the same element: a role and name in common."""
+    return bool({identity(w) for w in before} & {identity(w) for w in now})

@@ -380,4 +380,5 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
     your computer, amounts and times only, in `live-voice-spend.jsonl` in openSkydive's application data
     (`~/Library/Application Support/dev.thinkflowlab.openskydive/` on macOS), so a restart does not reset it.
   - Run logs record that a sentence was heard and what was done, with text lengths and how loud it was,
-    never your words.
+    never your words. When two hearings of a number differ, they record how many numbers each had, which one
+    differed and how (a sign, a digit), never the numbers.
