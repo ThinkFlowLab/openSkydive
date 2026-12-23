@@ -2118,7 +2118,7 @@ class LiveVoice:
                 self._alert(f"{STOPPED_AFTER}: \u201c{heard}\u201d")
                 turn.loss_told = True
             elif name in TAKES_TEXT and turn.faint:
-                done, note = False, self._too_quiet(heard)
+                done, note = False, self._too_quiet(turn, heard)
             elif name in TAKES_TEXT and heard and self._numbers_differ(turn, heard, model_text, quoted=ear is not None):
                 done, note, submit = False, NUMBERS_ZH if _SYLLABLE.search(heard) else NUMBERS_EN, False
                 self._alert(note)
@@ -2201,10 +2201,11 @@ class LiveVoice:
             self._ask_which(turn, heard, question)
         return question, CLARIFY
 
-    def _too_quiet(self, heard: str) -> str:
+    def _too_quiet(self, turn: _Turn, heard: str) -> str:
         note = TOO_QUIET_ZH if _SYLLABLE.search(heard) else TOO_QUIET_EN
-        if not (self._hands.soft_held() or self._hands.paused()):  # else ``_undelivered`` says it
+        if not (self._hands.soft_held() or self._hands.paused()):  # else ``_tell_lost`` says it
             self._alert(note)
+            turn.loss_told = True
         return note
 
     @staticmethod
@@ -2587,19 +2588,21 @@ class LiveVoice:
         return turn if not settled_here and self._is_lost(turn) else self._owed_pause
 
     def _is_lost(self, turn: "_Turn") -> bool:
-        """Whether it asked for something that was not taken, or the ear made no call for it. The app's own echo and
-        faint speech lose nothing, and a refused "continue" may simply be said again. In your hands' pause a few
+        """Whether it asked for something that was not taken, or the ear made no call for it. The app's own echo loses
+        nothing, and a refused "continue" may simply be said again. In your hands' pause faint speech or a few
         transcribed words with no call ("hmm") are no loss: they paused nothing."""
-        if turn.asked or turn.faint or self._echo(turn):
+        if turn.asked or self._echo(turn):
             return False
         if turn.intents:
             return any(i in TAKES_TEXT and i not in turn.done for i in turn.intents)
-        short = 0 < vd.syllables(" ".join(turn.heard)) <= vd.HOLD_MAX_SYLLABLES
-        return not self._handled(turn) and not (short and self._hands.paused_by_hands())
+        slight = turn.faint or 0 < vd.syllables(" ".join(turn.heard)) <= vd.HOLD_MAX_SYLLABLES
+        return not self._handled(turn) and not (slight and self._hands.paused_by_hands())
 
     def _remember_lost(self, turn: "_Turn") -> None:
-        """The task is paused already: nothing pauses it again, and the bar says what was lost, once."""
-        self._retry_after = max(self._retry_after, turn.n)
+        """The task is paused already: nothing pauses it again, and the bar says what was lost, once. Speech too faint
+        to count is told, and "continue" still goes on after it (the user's decision, 2026-12-23)."""
+        if not turn.faint:
+            self._retry_after = max(self._retry_after, turn.n)
         if not turn.loss_told:
             self._tell_lost(turn, turn)
 

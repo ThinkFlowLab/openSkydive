@@ -6,7 +6,8 @@ import pytest
 
 
 
-from openskydive_bridge.live_voice import NUMBERS_EN, RESUME, SAY_AGAIN, STOPPED_AFTER, UNDELIVERED_EN
+from openskydive_bridge.live_voice import (NUMBERS_EN, QUIET_PAUSED_EN, RESUME, SAY_AGAIN, STOPPED_AFTER, TOO_QUIET_EN,
+                                           UNDELIVERED_EN)
 from openskydive_bridge.arbiter import user_input
 
 from .test_live_voice import App, FakeBackend, LiveEvent, call
@@ -536,5 +537,36 @@ async def test_a_change_lost_while_the_task_runs_pauses_it_and_the_panel_shows_t
         shown = app.of("voice_intent")[-1].fields
         assert holder(app) == "voice"
         assert shown == {"intent": "pause", "text": "", "heard": CHANGE, "done": True, "note": UNDELIVERED_EN}
+    finally:
+        await app.session.close()
+
+
+@pytest.mark.parametrize("paused_by, note", [(paused_app, QUIET_PAUSED_EN), (hands_paused_app, TOO_QUIET_EN)])
+@pytest.mark.parametrize("heard", [True, False])
+async def test_a_change_too_quiet_to_take_in_a_pause_is_told_once_and_blocks_no_continue(paused_by, note, heard):
+    app = await paused_by()
+    try:
+        app.live._spotter = FakeSpotter(CHANGE.upper())
+        await spoken(app)
+        app.live._pending[0].faint = True
+        before = len(app.of("voice_alert"))
+        await app.backend.says(*([LiveEvent("heard", text=CHANGE)] if heard else []), ear("change", CHANGE),
+                               LiveEvent("turn_done"))
+        told = [e.fields["text"] for e in app.of("voice_alert")[before:]]
+        assert len(told) == 1 and told[0].startswith(note if heard else QUIET_PAUSED_EN)
+        await sentence(app, *CLEAR_CONTINUE)
+        assert holder(app) is None
+    finally:
+        await app.session.close()
+
+
+async def test_faint_noise_in_a_mouse_pause_says_nothing():
+    app = await hands_paused_app()
+    try:
+        app.live._spotter = FakeSpotter(CHANGE.upper())
+        await spoken(app)
+        app.live._pending[0].faint = True
+        await app.backend.says(LiveEvent("turn_done"))
+        assert not app.of("voice_alert")
     finally:
         await app.session.close()
