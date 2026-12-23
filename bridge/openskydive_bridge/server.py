@@ -119,7 +119,7 @@ def let_go_within(
     """End the process, and say why, unless the returned function is called within ``seconds``.
 
     An agent that ignores its cancellation could act again as soon as the arbiter opens for the next run: only the end of
-    its process rules that out. The app starts a new one with the user's next request, and by nothing else.
+    its process rules that out. No request and no step of the old one goes to a new one by itself.
     """
 
     def give_up() -> None:

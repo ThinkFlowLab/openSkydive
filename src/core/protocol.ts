@@ -126,7 +126,7 @@ export type AgentEvent =
   | { type: "voice_queue"; text: string; count: number }
   /** Voice could not pass on something the person said; the bar shows it for a few seconds. */
   | { type: "voice_alert"; text: string }
-  /** The bridge ends, since a run that was ended did not let go. The next request starts another one. */
+  /** The bridge ends, since a run that was ended did not let go. What waited for it does not run by itself. */
   | { type: "helper_ended"; reason: string };
 
 const VOICE_STATES = ["listening", "hearing", "thinking", "speaking"] as const;
