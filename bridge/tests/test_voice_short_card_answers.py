@@ -25,6 +25,8 @@ async def reading_the_card(answers=True):
     app.overlay = Overlay(app)
     await app.send("set_live_voice", on=True, voice_provider="qwen", voice_answers=answers)
     await app.live._loading
+    for block in [QUIET] * 100:  # the microphone has heard the room before anybody speaks
+        await app.live.listen(block)
     await app.start()
     await until(app, "confirm")
     await app.speak("现在怎么样")
