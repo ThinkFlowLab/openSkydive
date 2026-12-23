@@ -316,7 +316,7 @@ class QwenLive(TaskRules):
             # Keep one final transcript with its own audio item until LiveVoice expects it.
             item = event.get("item_id")
             target = next((p for p in self.pending if item and p.item == item), None)
-            if target and not target.interrupted and target.transcript is None:
+            if target and target.transcript is None:
                 target.transcript = event["transcript"]
                 if target is turn:
                     await self._say_heard(target)
@@ -342,11 +342,12 @@ class QwenLive(TaskRules):
                 await self.emit(LiveEvent("turn_done"))
             if self.emit and self.pending:
                 following = self.pending[0]
-                if not following.interrupted and following.transcript is not None:
+                if following.transcript is not None:
                     await self._say_heard(following)
             if self.emit and turn.continue_after and not turn.interrupted and not self.speaking and not self.pending:
                 await self._continue()
-        elif turn.response and event.get("response_id") == turn.response and not turn.interrupted:
+        elif (turn.response and event.get("response_id") == turn.response
+              and (not turn.interrupted or kind == "response.function_call_arguments.done")):
             if kind == "response.audio.delta":
                 turn.audio_started = True
                 await self.emit(LiveEvent("audio", data=base64.b64decode(event["delta"], validate=True)))
@@ -369,8 +370,8 @@ class QwenLive(TaskRules):
 
     async def _finish_steer(self, turn):
         call, turn.waiting_steer = turn.waiting_steer, None
-        # A pause or stop still goes when the reply was cut: it can only hold the task (``live_voice._model_control``).
-        if call is not None and (not turn.interrupted or call.name in (PAUSE, STOP)) and self.emit:
+        # Spoken over or not: LiveVoice decides what of it still counts, a request or a change but no resume (``_call``).
+        if call is not None and self.emit:
             await self.emit(call)
 
     def interrupt_playback(self):
@@ -378,7 +379,7 @@ class QwenLive(TaskRules):
         turn = self.pending[-1] if self.pending else None
         if turn is None or not turn.audio_started or turn.interrupted:
             return
-        turn.interrupted = True  # suppress late audio and calls immediately, keep response.done for usage
+        turn.interrupted = True  # suppress late audio immediately, keep response.done for usage
         self._cancelling = asyncio.create_task(self._cancel_playback(turn))
 
     async def _cancel_playback(self, turn):
