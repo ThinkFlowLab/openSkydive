@@ -138,6 +138,7 @@ class Session:
         scope: Scope,
         foreground: Foreground | None = None,
         front_title: Callable[[], str | None] | None = None,
+        bar_in_front: Callable[[], bool] | None = None,
         show: Shower | None = None,
         hands_timeout: float = HANDS_TIMEOUT,
         on_app_gone: Callable[[], None] = lambda: None,
@@ -164,6 +165,7 @@ class Session:
         self._driving = driving
         self._foreground = foreground
         self._front_title = front_title  # the front window's title, where ``foreground`` cannot name its app (Windows)
+        self._bar_in_front = bar_in_front  # whether keys would go into the bar, where ``foreground`` is None
         self._show = show  # brings the app a task acts on forward in Act mode; None in the demo
         self._driver: Driver | None = None
         self._mode = DEFAULT_MODE
@@ -775,6 +777,7 @@ class Session:
             hands_only_taking_over=self._background,
             app_input_takes_over=APP_INPUT_TAKES_OVER,
             foreground=self._foreground,
+            bar_in_front=self._bar_in_front,
             pictures=pictures,
             # Guiding or a dry run acts on no app; Background mode acts on it where it is.
             show=self._show if self._mode == "act" and not self._background else None,

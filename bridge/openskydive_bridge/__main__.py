@@ -7,9 +7,10 @@ import sys
 from typing import Mapping
 
 from .agent_port import AgentPort
+from .area_stream import own_app_pid
 from .driver import Desktop, Driving
 from .fake_agent import DEMO_SCRIPT, DemoDesktop, FakeAgent
-from .foreground import app_shower, desktop_foreground, front_title_reader
+from .foreground import app_shower, bar_in_front_reader, desktop_foreground, front_title_reader
 from .hands_off import HandsOff, desktop_idle
 from .locate_model import preload_asked
 from .pointer import screen_size
@@ -238,6 +239,7 @@ async def _run(args, redactor: Redactor) -> None:
         scope=_scope(args),
         foreground=None if args.fake else desktop_foreground(),
         front_title=None if args.fake else front_title_reader(),
+        bar_in_front=None if args.fake else bar_in_front_reader(own_app_pid),
         show=_show(args),
         on_app_gone=lambda: end_within(CLOSE_SECONDS),
         live_voice=live_voice,
