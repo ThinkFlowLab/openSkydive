@@ -15,6 +15,7 @@ from . import test_live_gemini as live_gemini_socket
 from . import test_live_openai_realtime as realtime_socket
 from .test_live_voice import SLOW, App, LiveEvent, Steerable, ear
 from .test_local_words import FakeSpotter, spoken, to_model
+from .test_voice_whole_transcript import LOUD
 from .test_voice_undelivered import Refusing, holder
 
 STEPS = [("Reading", "app.read()")] * 30
@@ -119,8 +120,11 @@ async def test_a_stop_while_the_app_asks_which_one_is_no_answer_to_it():
     await app.session.close()
 
 
-@pytest.mark.parametrize("said, pictures", [("Stop the timer", 0), ("Open the timer", 1), (WAIT_EN, 1)])
-async def test_a_short_sentence_with_a_holding_word_takes_no_picture_of_the_screen_along(said, pictures):
+# After 2 s a sentence goes to the model while it is said; the first words of the long one are a hold then.
+@pytest.mark.parametrize("said, seconds, pictures", [
+    ("Stop the timer", 0.5, 0), ("Stop the timer", 2.1, 0), ("Open the timer", 0.5, 1), ("Open the timer", 2.1, 1),
+    (WAIT_EN, 0.5, 1), (WAIT_EN, 2.1, 0)])
+async def test_a_short_sentence_with_a_holding_word_takes_no_picture_of_the_screen_along(said, seconds, pictures):
     app = app_hearing(said)
     app.live.providers = {"qwen": app.live._factory}
 
@@ -130,8 +134,9 @@ async def test_a_short_sentence_with_a_holding_word_takes_no_picture_of_the_scre
     app.live._hands = replace(app.live._hands, picture=picture, may_show_idle=lambda: True)
     await app.voice_on(voice_provider="qwen")
     await app.live.speech_start()
-    await app.live.audio(b"\1" * 640)
+    await app.live.audio(b"\1" * 640, speech_s=0.1)
     await asyncio.sleep(0.01)  # the picture is taken as you speak
+    await app.live.audio(LOUD, speech_s=seconds)
     await app.live.speech_end()
     await app.backend.says(LiveEvent("heard", text=said), ear("request", said), LiveEvent("turn_done"))
     assert [s[0] for s in app.backend.sent].count("frame") == pictures

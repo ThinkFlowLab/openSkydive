@@ -1797,18 +1797,24 @@ class LiveVoice:
         at most once."""
         task = turn.picture
         if (task is None or not task.done() or turn.framed or turn.local or turn.withheld or turn.spoken
-                or self._turn is not turn or self._backend is None or vd.hold(turn.local_words or turn.partial)):
+                or self._turn is not turn or self._backend is None):
             return
         turn.framed = True
         jpeg = None if task.cancelled() else task.result()
         # The switch it was taken under must still allow it: a picture of the whole screen never goes as the task's,
         # nor the task's window once the task ended.
-        if not jpeg or not (self._hands.may_show() if turn.picture_of_task else self._hands.may_show_idle()):
+        if not jpeg or not self._may_show_with(turn):
             return
         sent_before = self._last_frame
         await self._send(self.frame, jpeg)
         if self._last_frame != sent_before:
             self._mark("live_picture", turn=turn.n, bytes=len(jpeg), task=self._hands.running())
+
+    def _may_show_with(self, turn: _Turn) -> bool:
+        """Whether its picture may go, by the switch it was taken under; never with a short sentence that has a holding
+        word in it."""
+        may = self._hands.may_show if turn.picture_of_task else self._hands.may_show_idle
+        return may() and not vd.hold(turn.local_words or turn.partial)
 
     async def frame(self, jpeg: bytes) -> None:
         """Only a changed screen goes, only while connected (no connection is opened for a frame), and only while
