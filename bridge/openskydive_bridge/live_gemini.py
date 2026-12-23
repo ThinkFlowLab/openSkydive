@@ -202,6 +202,7 @@ class Sentence:
 
 
 BEGUN = frozenset({"interrupted", "modelTurn", "outputTranscription", "generationComplete"})  # a reply's end follows
+REPLY = BEGUN | {"turnComplete"}
 
 
 class Leftover(Enum):
@@ -288,7 +289,7 @@ class GeminiLive(TaskRules):
         turn = self.pending[0] if self.pending else None
         if self._is_left_over(turn, message, content):
             turn = None
-        if turn is not None and (message.get("toolCall") or content.get("turnComplete") or BEGUN & content.keys()):
+        if turn is not None and (message.get("toolCall") or REPLY & content.keys()):
             turn.started = True
         activity = (message.get("voiceActivity") or {}).get("type")
         if activity == "ACTIVITY_START":
@@ -337,16 +338,19 @@ class GeminiLive(TaskRules):
         if "goAway" in message:
             await self._emit(LiveEvent("going_away", reason=str((message.get("goAway") or {}).get("timeLeft") or "")))
 
+    def _is_its_own(self, turn: Sentence, message: Mapping[str, Any], content: Mapping[str, Any]) -> bool:
+        """Whether a message shows that the next sentence's own reply came: its transcript, a call, or a cut when nothing
+        of the question came and that sentence was spoken over too."""
+        cut = self._leftover is Leftover.MAYBE and content.get("interrupted") and turn.interrupted
+        return bool(content.get("inputTranscription") or message.get("toolCall") or cut)
+
     def _is_left_over(self, turn: Sentence | None, message: Mapping[str, Any], content: Mapping[str, Any]) -> bool:
         """Whether a message is part of a reply that no sentence waits for. The next sentence's own reply begins with its
         transcript or a call."""
         if self._leftover is Leftover.NONE:
             return False
-        if turn is not None and (content.get("inputTranscription") or message.get("toolCall")):
+        if turn is not None and self._is_its_own(turn, message, content):
             self._leftover = Leftover.NONE
-            return False
-        if self._leftover is Leftover.MAYBE and content.get("interrupted") and turn is not None and turn.interrupted:
-            self._leftover = Leftover.NONE  # nothing of the question came, and the next sentence was spoken over too
             return False
         if BEGUN & content.keys():
             self._leftover = Leftover.ENDS
