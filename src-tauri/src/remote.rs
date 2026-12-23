@@ -12,12 +12,16 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use crate::callers::Caller;
+
 /// What a client asked for, after checking it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RemoteAction {
     RunTask {
         text: String,
         mode: String,
+        /// The seconds the calling agent waits for the result; 0 when it does not wait.
+        wait: u64,
     },
     /// The calling agent will drive the task itself, one step at a time.
     Begin {
@@ -36,6 +40,10 @@ pub enum RemoteAction {
     },
     Stop,
     SetMode(String),
+    /// The calling agent is back for the task it asked for.
+    Follow(String),
+    /// The connection of the calling agent closed; no line says it.
+    Leave,
 }
 
 impl RemoteAction {
@@ -44,16 +52,28 @@ impl RemoteAction {
         matches!(self, RemoteAction::RunTask { .. } | RemoteAction::Begin { .. })
     }
 
+    /// How long the calling agent stays with the task it asks for. A task it drives needs it to the end.
+    pub fn stays(&self) -> Duration {
+        match self {
+            RemoteAction::Begin { .. } => Duration::MAX,
+            RemoteAction::RunTask { wait, .. } => Duration::from_secs(*wait),
+            _ => Duration::ZERO,
+        }
+    }
+
     /// The request for the overlay, for the actions that go through it.
     pub fn overlay_request(&self) -> Option<Value> {
         let request = match self {
-            RemoteAction::RunTask { text, mode } => {
+            RemoteAction::RunTask { text, mode, .. } => {
                 serde_json::json!({ "type": "run_task", "text": text, "mode": mode })
             }
             RemoteAction::Begin { text, mode } => serde_json::json!({ "type": "drive", "text": text, "mode": mode }),
             RemoteAction::Stop => serde_json::json!({ "type": "stop" }),
             RemoteAction::SetMode(mode) => serde_json::json!({ "type": "set_mode", "mode": mode }),
-            RemoteAction::Step { .. } | RemoteAction::Finish { .. } => return None,
+            RemoteAction::Step { .. }
+            | RemoteAction::Finish { .. }
+            | RemoteAction::Follow(_)
+            | RemoteAction::Leave => return None,
         };
         Some(request)
     }
@@ -192,7 +212,7 @@ pub fn task_taken_up(line: &str) -> Option<String> {
 }
 
 /// The task of a bridge line saying the agent took the person's new words for it (`steer`, `taken`).
-fn steered(line: &str) -> Option<String> {
+pub fn steered(line: &str) -> Option<String> {
     let value: Value = serde_json::from_str(line).ok()?;
     if value.get("dir").and_then(Value::as_str) != Some("event") {
         return None;
@@ -206,12 +226,13 @@ const MODES: [&str; 3] = ["act", "dry", "guide"];
 pub fn parse_action(line: &str) -> Option<RemoteAction> {
     let value: Value = serde_json::from_str(line).ok()?;
     match value.get("type")?.as_str()? {
-        "run_task" => task_request(&value).map(|(text, mode)| RemoteAction::RunTask { text, mode }),
+        "run_task" => run_task(&value),
         "begin" => task_request(&value).map(|(text, mode)| RemoteAction::Begin { text, mode }),
         "step" => step(&value),
         "finish" => finish(&value),
         "stop" => Some(RemoteAction::Stop),
-        "set_mode" => Some(RemoteAction::SetMode(mode_of(&value, None)?)),
+        "follow" => filled(&value, "task").map(RemoteAction::Follow),
+        "set_mode" => mode_of(&value, None).map(RemoteAction::SetMode),
         _ => None,
     }
 }
@@ -231,6 +252,11 @@ fn filled(value: &Value, key: &str) -> Option<String> {
 /// The text and mode of a task to start; the mode is act unless named.
 fn task_request(value: &Value) -> Option<(String, String)> {
     Some((filled(value, "text")?, mode_of(value, Some("act"))?))
+}
+
+fn run_task(value: &Value) -> Option<RemoteAction> {
+    let wait = value.get("wait").and_then(Value::as_u64).unwrap_or(0);
+    task_request(value).map(|(text, mode)| RemoteAction::RunTask { text, mode, wait })
 }
 
 fn step(value: &Value) -> Option<RemoteAction> {
@@ -255,6 +281,11 @@ const NO_SHARED_APP: &str = "Private mode is on and no app is picked. Pick one i
 /// What a remote client hears when the overlay did not take its task up (it was still showing another one).
 pub const NOT_TAKEN: &str = "The overlay could not start it now. Check the app, then try again.";
 
+
+/// A reply that this task is the client's.
+pub fn accepted(task: &str) -> String {
+    serde_json::json!({ "type": "accepted", "task": task }).to_string()
+}
 
 /// A reply that turns a task from another agent down for this reason.
 pub fn rejected(reason: &str) -> String {
@@ -409,13 +440,16 @@ pub fn write_connection_file(path: &Path, port: u16, token: &str) -> std::io::Re
 
 type Clients = Arc<Mutex<Vec<TcpStream>>>;
 
-/// A line back to the one client that sent a request.
+/// The client that sent a request: a line back to it alone, and what its task is tied to.
 #[derive(Clone)]
-pub struct Reply(Arc<Mutex<TcpStream>>);
+pub struct Reply {
+    stream: Arc<Mutex<TcpStream>>,
+    pub caller: Caller,
+}
 
 impl Reply {
     pub fn send(&self, line: &str) {
-        let mut stream = self.0.lock().unwrap();
+        let mut stream = self.stream.lock().unwrap();
         let _ = writeln!(stream, "{line}").and_then(|_| stream.flush());
     }
 }
@@ -483,6 +517,11 @@ impl RemoteHub {
                 own.pop_front();
             }
         }
+    }
+
+    /// A client is back for its task, which a door opened meanwhile has not heard of.
+    pub fn followed(&self, task: &str) {
+        self.started(task, true);
     }
 
     /// Sends a line from the bridge to every client as `for_remote` makes it, and nothing when it makes none.
@@ -553,8 +592,14 @@ impl Hub {
         }
         let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
         self.register(stream);
-        let reply = Reply(Arc::new(Mutex::new(replies)));
+        let reply = Reply { stream: Arc::new(Mutex::new(replies)), caller: Caller::default() };
         reply.send(HELLO);
+        self.listen(reader, &reply);
+        (self.on_action)(RemoteAction::Leave, reply);
+    }
+
+    /// Takes a client's requests until its connection ends or the hub closes.
+    fn listen(&self, reader: BufReader<TcpStream>, reply: &Reply) {
         for line in reader.lines().map_while(Result::ok) {
             if self.closed.load(Ordering::SeqCst) {
                 return;
@@ -579,6 +624,8 @@ impl Hub {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::callers::{comes_or_goes, Callers};
+    use crate::live_task::LiveTask;
     use std::sync::mpsc;
     use std::time::Duration;
 
@@ -1065,7 +1112,8 @@ mod tests {
             parse_action(r#"{"type":"run_task","text":"Export it","mode":"dry"}"#),
             Some(RemoteAction::RunTask {
                 text: "Export it".into(),
-                mode: "dry".into()
+                mode: "dry".into(),
+                wait: 0,
             })
         );
     }
@@ -1076,7 +1124,8 @@ mod tests {
             parse_action(r#"{"type":"run_task","text":"Export it"}"#),
             Some(RemoteAction::RunTask {
                 text: "Export it".into(),
-                mode: "act".into()
+                mode: "act".into(),
+                wait: 0,
             })
         );
     }
@@ -1284,6 +1333,79 @@ mod tests {
         line.clear();
         reader.read_line(&mut line).unwrap();
         assert_eq!(line.trim(), r#"{"type":"accepted","task":"t1"}"#);
+    }
+
+    /// The app as far as agents that come and go: what passes on to the overlay, and what was heard of the task.
+    fn door(callers: &Arc<Mutex<Callers>>, live: &Arc<Mutex<LiveTask>>) -> (RemoteHub, mpsc::Receiver<(String, Reply)>) {
+        let (tx, rx) = mpsc::channel();
+        let (tx, callers, live) = (Mutex::new(tx), callers.clone(), live.clone());
+        let hub = RemoteHub::start("secret".into(), move |action, reply| {
+            let say = |what: String| tx.lock().unwrap().send((what, reply.clone())).unwrap();
+            let follows = |task: &str| say(format!("{task} is followed"));
+            let left = |task: String| say(format!("{task} was left"));
+            if let Some(action) = comes_or_goes(action, &reply, &callers, &live, follows, left) {
+                say(format!("{action:?}"));
+            }
+        });
+        (hub.unwrap(), rx)
+    }
+
+    #[test]
+    fn a_task_is_left_when_its_client_disconnects_or_the_door_closes_and_a_new_connection_can_follow_it() {
+        for door_closes in [false, true] {
+            let (callers, live) = (Arc::<Mutex<Callers>>::default(), Arc::<Mutex<LiveTask>>::default());
+            let (hub, heard) = door(&callers, &live);
+            let (mut stream, _) = connect(hub.port(), "secret");
+            writeln!(stream, r#"{{"type":"begin","text":"Mail it"}}"#).unwrap();
+            let (begin, asked) = heard.recv_timeout(WAIT).unwrap();
+            assert!(begin.starts_with("Begin"), "{begin}");
+            live.lock().unwrap().sent(r#"{"dir":"command","type":"drive","task":"t1","text":"Mail it","mode":"act"}"#, 0);
+            assert_eq!(callers.lock().unwrap().began("t1", asked.caller, Duration::MAX, Instant::now()), None);
+            let _still_open: (Option<RemoteHub>, Option<TcpStream>) = match door_closes {
+                true => {
+                    drop(hub);
+                    (None, Some(stream))
+                }
+                false => {
+                    drop(stream);
+                    (Some(hub), None)
+                }
+            };
+            assert_eq!(heard.recv_timeout(WAIT).unwrap().0, "t1 was left");
+
+            let (hub, heard) = door(&callers, &live);
+            let (mut stream, mut reader) = connect(hub.port(), "secret");
+            let mut answers = Vec::new();
+            for task in ["t1", "persons"] {
+                writeln!(stream, r#"{{"type":"follow","task":"{task}"}}"#).unwrap();
+            }
+            for _ in 0..3 {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                answers.push(serde_json::from_str::<Value>(&line).unwrap());
+            }
+            assert_eq!(answers[1..], [serde_json::json!({"type":"accepted","task":"t1"}), serde_json::json!({"type":"rejected","reason":"over"})]);
+            assert_eq!(heard.recv_timeout(WAIT).unwrap().0, "t1 is followed");
+            assert!(heard.try_recv().is_err());
+        }
+    }
+
+    #[test]
+    fn a_door_opened_again_relays_a_followed_task_in_full() {
+        let (hub, _stream, mut reader) = listening_hub();
+        hub.followed("user-1");
+        assert!(heard_of(&hub, &mut reader).contains("120k"));
+    }
+
+    #[test]
+    fn reads_how_long_an_agent_waits_and_that_it_is_back() {
+        let stays = |line: &str| parse_action(line).unwrap().stays();
+        assert_eq!(stays(r#"{"type":"run_task","text":"Export it","wait":570}"#), Duration::from_secs(570));
+        assert_eq!(stays(r#"{"type":"run_task","text":"Export it"}"#), Duration::ZERO);
+        assert_eq!(stays(r#"{"type":"begin","text":"Mail it"}"#), Duration::MAX);
+        assert_eq!(stays(r#"{"type":"stop"}"#), Duration::ZERO);
+        assert_eq!(parse_action(r#"{"type":"follow","task":"t1"}"#), Some(RemoteAction::Follow("t1".into())));
+        assert_eq!(parse_action(r#"{"type":"follow"}"#), None);
     }
 
     #[test]

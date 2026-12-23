@@ -60,8 +60,9 @@ _OPTIONAL: Mapping[str, Callable[[object], bool]] = {
     "early": lambda value: isinstance(value, bool),
     # start, drive and set_mode in the overlay's Background mode: Act, with the task's app left where it is.
     "background": lambda value: isinstance(value, bool),
-    # voice_device_failed: the core's own words for why the microphone or speaker stopped, and whether it was the
-    # microphone permission (only then does the panel point to System Settings).
+    # The core's own words. stop: why the core ends the task, which then says so (``failed``); none for a stop by the
+    # user. voice_device_failed: why the microphone or speaker stopped, and whether it was the microphone permission
+    # (only then does the panel point to System Settings).
     "reason": lambda value: isinstance(value, str) and len(value) <= 300,
     "denied": lambda value: isinstance(value, bool),
     # set_live_voice off: what the overlay turned voice off for (the run log says it; nothing else reads it).

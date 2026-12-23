@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
 use tauri::menu::{Menu, MenuBuilder};
@@ -19,6 +19,7 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use crate::agent::{bridge_dir, Agent};
 use crate::backend::Invocation;
 use crate::bar_spot::SpotFile;
+use crate::callers::{self, Callers, GRACE};
 use crate::esc_esc::EscEsc;
 use crate::live_task::LiveTask;
 use crate::focus::{system_focus, SystemFocus};
@@ -76,8 +77,11 @@ struct Core {
     /// Present while other agents may connect (Settings → Privacy and safety).
     remote: Mutex<Option<RemoteHub>>,
     /// The client whose run_task or begin is waiting for the overlay to start it.
-    /// Another agent's request to start a task, while the overlay has yet to take it up.
-    pending_remote: remote::Waiting<Reply>,
+    /// Another agent's request to start a task, while the overlay has yet to take it up, and how long that agent waits
+    /// for the task.
+    pending_remote: remote::Waiting<(Reply, Duration)>,
+    /// The agent the running task is tied to.
+    callers: Mutex<Callers>,
     /// Other agents' requests for the bar's page, held until the page listens for them.
     bar_inbox: Mutex<BarInbox>,
     /// Step id to the client that sent the step, until the bridge answers it.
@@ -294,6 +298,8 @@ fn send_command(app: AppHandle, core: tauri::State<'_, Core>, line: String) {
     // A task another agent started is followed in full by remote clients; one the person started or continued
     // here is theirs, and remote clients learn only where it stands.
     if let Some(task) = remote::task_taken_up(&command.line) {
+        // Before the task is tied below, when it is another agent's.
+        core.callers.lock().unwrap().taken_over(&task);
         if let Some(hub) = core.remote.lock().unwrap().as_ref() {
             hub.started(&task, command.remote.is_some());
         }
@@ -301,15 +307,48 @@ fn send_command(app: AppHandle, core: tauri::State<'_, Core>, line: String) {
     let language = crate::language::for_request(command.remote.is_some(), core.store.load().language);
     let line = crate::language::with_language(with_app_notes(&core, command.line), language);
     let _ = core.commands.lock().unwrap().send(line);
-    if let Some((task, reply)) = command.remote {
-        reply.send(&serde_json::json!({ "type": "accepted", "task": task }).to_string());
+    if let Some((task, (reply, stays))) = command.remote {
+        reply.send(&remote::accepted(&task));
+        let left = core.callers.lock().unwrap().began(&task, reply.caller, stays, Instant::now());
+        end_unless_followed(&app, left);
     }
+}
+
+/// Hands on what other agents ask for, but for what they say of their coming and going (`callers::comes_or_goes`).
+fn with_callers<F>(app: &AppHandle, next: F) -> impl Fn(RemoteAction, Reply) + Send + Sync
+where
+    F: Fn(RemoteAction, Reply) + Send + Sync,
+{
+    let app = app.clone();
+    move |action, reply| {
+        let core = app.state::<Core>();
+        let follows = |task: &str| core.remote.lock().unwrap().iter().for_each(|hub| hub.followed(task));
+        let left = |task| end_unless_followed(&app, Some(task));
+        if let Some(action) = callers::comes_or_goes(action, &reply, &core.callers, &core.live, follows, left) {
+            next(action, reply);
+        }
+    }
+}
+
+/// Ends a task whose agent left, unless that agent is back for it, or the person took it over, within `GRACE`.
+fn end_unless_followed(app: &AppHandle, task: Option<String>) {
+    let Some(task) = task else { return };
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(GRACE);
+        let core = app.state::<Core>();
+        let mut callers = core.callers.lock().unwrap();
+        let stop = callers.ending(&task, &mut core.live.lock().unwrap(), Instant::now(), clock_ms());
+        if let Some(stop) = stop {
+            let _ = core.commands.lock().unwrap().send(stop);
+        }
+    });
 }
 
 /// The overlay did not take up another agent's task (it was still showing one): that agent hears so now.
 #[tauri::command]
 fn remote_declined(core: tauri::State<'_, Core>, request: String) {
-    if let Some(reply) = core.pending_remote.take(&request, Instant::now()) {
+    if let Some((reply, _)) = core.pending_remote.take(&request, Instant::now()) {
         reply.send(&remote::rejected(remote::NOT_TAKEN));
     }
 }
@@ -473,7 +512,7 @@ fn bar_listening(app: AppHandle, core: tauri::State<'_, Core>) {
         if let Some(id) = &held.start {
             let settings = core.store.load();
             if let Some(line) = remote::rejection(core.agent.is_busy(), settings.shared_app()) {
-                if let Some(reply) = core.pending_remote.take(id, now) {
+                if let Some((reply, _)) = core.pending_remote.take(id, now) {
                     reply.send(&line);
                 }
                 continue;
@@ -503,7 +542,7 @@ fn show_live_task(app: &AppHandle, core: &Core) {
 /// Turns down the starts with these ids that still wait: the overlay will not see them.
 fn turn_down(core: &Core, starts: Vec<String>) {
     for id in starts {
-        if let Some(reply) = core.pending_remote.take(&id, Instant::now()) {
+        if let Some((reply, _)) = core.pending_remote.take(&id, Instant::now()) {
             reply.send(&remote::rejected(remote::NOT_TAKEN));
         }
     }
@@ -1795,7 +1834,7 @@ fn set_remote(app: &AppHandle, on: bool) {
     }
     let token = remote::new_token();
     let handle = app.clone();
-    let hub = RemoteHub::start(token.clone(), move |action, reply| {
+    let hub = RemoteHub::start(token.clone(), with_callers(app, move |action, reply| {
         let core = handle.state::<Core>();
         if core.remote.lock().unwrap().is_none() {
             return;
@@ -1813,9 +1852,9 @@ fn set_remote(app: &AppHandle, on: bool) {
             if let Some(line) = remote::rejection(core.agent.is_busy(), settings.shared_app()) {
                 return reply.send(&line);
             }
-            match core.pending_remote.hold(reply, Instant::now()) {
+            match core.pending_remote.hold((reply, action.stays()), Instant::now()) {
                 Ok(id) => request_id = Some(id),
-                Err(reply) => return reply.send(&remote::rejected("busy")),
+                Err((reply, _)) => return reply.send(&remote::rejected("busy")),
             }
         }
         // New work taken from another agent, or a stop, ends any area agreement; a task turned down leaves it.
@@ -1839,7 +1878,7 @@ fn set_remote(app: &AppHandle, on: bool) {
                 None => {}
             }
         }
-    });
+    }));
     match hub {
         Ok(hub) => {
             if remote::write_connection_file(&core.mcp_file, hub.port(), &token).is_ok() {
@@ -1993,6 +2032,7 @@ pub fn run() {
                     }
                     return;
                 }
+                sink_handle.state::<Core>().callers.lock().unwrap().heard(&line);
                 if let Some(hub) = sink_handle.state::<Core>().remote.lock().unwrap().as_ref() {
                     // Cut down to what remote clients may learn; see remote::for_remote.
                     hub.relay(&line);
@@ -2045,6 +2085,7 @@ pub fn run() {
                 bound: Mutex::new(HashMap::new()),
                 remote: Mutex::new(None),
                 pending_remote: remote::Waiting::default(),
+                callers: Mutex::default(),
                 bar_inbox: Mutex::new(BarInbox::default()),
                 pending_steps: Mutex::new(HashMap::new()),
                 placed: Mutex::new(None),

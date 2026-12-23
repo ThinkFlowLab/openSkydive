@@ -599,3 +599,43 @@ async def test_a_users_name_that_is_also_a_protocol_word_leaves_the_events_proto
 def test_the_caller_scrub_reads_known_keys_from_the_environment():
     scrub = for_caller(Redactor.from_env({"ANTHROPIC_API_KEY": KNOWN_KEY}))
     assert scrub(f"key {KNOWN_KEY} at /Users/Mara Lee/x") == "key [redacted] at ~/x"
+
+
+def sent(app, kind):
+    return [message for message in app.received if message["type"] == kind]
+
+
+async def test_an_agent_whose_connection_broke_goes_on_with_the_task_it_drives():
+    async with FakeApp() as app:
+        remote, _ = await begun(app)
+        await app.drop_clients()
+        await until(lambda: remote.state.current.finished)
+        acting = asyncio.create_task(remote.act("Look", "computer.read()"))
+        await until(lambda: app.steps())
+        assert sent(app, "follow") == [{"type": "follow", "task": "app-1"}]
+        await app.answer_step(app.steps()[0][0])
+        assert (await asyncio.wait_for(acting, 2)).status == {"task": "app-1", "outcome": "ran", "phase": "working"}
+        await remote.close()
+
+
+async def test_a_task_that_is_over_once_the_agent_is_back_stays_lost_and_is_asked_for_once():
+    async with FakeApp() as app:
+        remote, _ = await begun(app)
+        await app.drop_clients()
+        await until(lambda: remote.state.current.finished)
+        app.busy = False
+        for _ in range(2):
+            result = await remote.act("Look", "computer.read()")
+            assert result.status["outcome"] == "failed" and result.status["phase"] == "lost"
+        assert len(sent(app, "follow")) == 1 and not app.steps()
+        await remote.close()
+
+
+async def test_a_step_after_the_app_went_away_for_good_says_that_the_connection_was_lost():
+    async with FakeApp() as app:
+        endpoint = Endpoint(app.port, TOKEN)
+        remote = RemoteControl(lambda: AppLink.open(endpoint))
+        await remote.begin("Mail it", "act")
+    await until(lambda: remote.state.current.finished)
+    result = await remote.act("Look", "computer.read()")
+    assert result.status["failure"] == "The connection to openSkydive was lost"

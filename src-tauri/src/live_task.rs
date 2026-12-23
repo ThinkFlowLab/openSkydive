@@ -104,6 +104,10 @@ impl LiveTask {
         self.task.is_some()
     }
 
+    pub fn runs_task(&self, id: &str) -> bool {
+        self.task.as_ref().is_some_and(|task| task.id == id)
+    }
+
     /// What a page that knows nothing of the task needs to show it.
     pub fn picked_up(&self, now_ms: u64) -> Option<Value> {
         let task = self.task.as_ref()?;

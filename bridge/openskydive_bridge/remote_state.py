@@ -77,8 +77,12 @@ class RemoteState:
         handler(self._view(task_id), event)
 
     def accepted(self, task_id: str) -> TaskView:
-        """The app took a task up under this id; its events may not have begun yet."""
-        return self._view(task_id)
+        """The app took a task up under this id, or says that it still runs; its events may not have begun yet."""
+        view = self._view(task_id)
+        if view.phase == LOST:
+            view._move(WORKING)
+            view.failure = None
+        return view
 
     def lost(self) -> None:
         """The app went away: whatever was running can no longer be followed."""
