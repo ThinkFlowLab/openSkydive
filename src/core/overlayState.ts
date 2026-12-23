@@ -1005,12 +1005,12 @@ function reduceActivity(state: OverlayState, { state: now, text, resumes }: Extr
   return state.liveVoice.on ? { ...state, liveVoice: { ...state.liveVoice, activity: { state: now, text, resumes } } } : state;
 }
 
-/** The words an event puts on the bar for a few seconds, or "". */
-export const alertIn = (event: AgentEvent): string => (event.type === "restarting" ? event.reason : event.type === "voice_alert" ? event.text : "");
+/** The words an event puts on the bar for a few seconds, if it is one that does. */
+export const alertIn = (event: AgentEvent): string | null => (event.type === "restarting" ? event.reason : event.type === "voice_alert" ? event.text : null);
 
 function reduceAlert(state: OverlayState, event: Extract<AgentEvent, { type: "restarting" | "voice_alert" }>): OverlayState {
-  const said = alertIn(event);
-  return said !== "" && (event.type === "restarting" || state.liveVoice.on) ? { ...state, voiceAlert: said } : state;
+  if (event.type === "restarting") return { ...state, voiceAlert: event.reason };
+  return state.liveVoice.on && event.text !== "" ? { ...state, voiceAlert: event.text } : state;
 }
 
 /** The whole behaviour of the overlay: what it shows after each thing that happens. */
