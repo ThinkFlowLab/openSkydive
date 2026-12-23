@@ -31,7 +31,7 @@ reading openJiuwen's source. It was not tested on each system.
 
 An edit by hand that leaves out a brace, for example, makes `settings.json` unreadable. openSkydive then keeps a copy of
 the file as `settings-unreadable.json` in the same folder. The bar says so when openSkydive starts, when you open the bar,
-and after a change in Settings. While a task runs, it waits until you dismiss the task's result.
+and after a change in Settings. While a task or its result is on the bar, that waits until you dismiss the result.
 
 - **When openSkydive starts**, Private mode is on with no app picked, and nothing is written to History. The values that
   can still be read are kept. Where the switches for asking cannot be read, it asks before every step. Choose again in
@@ -43,8 +43,9 @@ and after a change in Settings. While a task runs, it waits until you dismiss th
   If you start openSkydive again before that, it uses its defaults: Private mode off, "Ask before every click" off and
   History on.
 
-To use a file you repaired by hand, start openSkydive again before you change a setting. A change you save first replaces
-the repaired file, which is then kept as `settings-unreadable.json`. There is one such copy: a later one takes its place.
+After you repair the file by hand, start openSkydive again. It reads the repaired file at once, but the bar, an open
+Settings window and an agent that already started still have the choices from before. A change you save there replaces the
+repaired file, which is then kept as `settings-unreadable.json`. There is one such copy: a later one takes its place.
 
 ## What Private mode does not guarantee
 

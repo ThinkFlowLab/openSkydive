@@ -600,6 +600,76 @@ describe("settings that could not be read", () => {
     expect(last()).toMatchObject({ ...card, detail: "Late." });
   });
 
+  const done = { type: "done", task: "t1", summary: "ok", steps: 1 } as const;
+  const dismissed = async (): Promise<OverlayState> => {
+    controller.handle({ type: "dismiss" });
+    await settle();
+    return last();
+  };
+
+  it.each([
+    ["Retry", { type: "retry" }, "act"],
+    ["Run for real", { type: "runForReal" }, "dry"],
+  ] as const)("are kept through %s, which leaves the result and starts a task at once", async (_name, again, mode) => {
+    controller.handle({ type: "open" });
+    controller.handle({ type: "setMode", mode });
+    controller.handle({ type: "submit", text: "Export" });
+    await settle();
+    transport.deliver({ type: "step", task: "t1", n: 1, title: "Export", dry: mode === "dry" });
+    transport.deliver(done);
+    untold = ["Broken meanwhile."];
+    controller.handle(again);
+    await settle();
+    expect(last().phase).toBe("thinking");
+    transport.deliver(done);
+    expect(await dismissed()).toMatchObject({ ...card, detail: "Broken meanwhile." });
+    expect((await dismissed()).phase).toBe("idle");
+  });
+
+  it("come back after another agent's task took their place, and not after the person sent a request from them", async () => {
+    untold = ["Told."];
+    await controller.tellUnreadSettings();
+    controller.handle({ type: "submit", text: "From an agent", remote: "r1" });
+    expect(last().phase).toBe("thinking");
+    transport.deliver(done);
+    expect(await dismissed()).toMatchObject({ ...card, detail: "Told." });
+    controller.handle({ type: "submit", text: "Mine" });
+    transport.deliver(done);
+    expect((await dismissed()).phase).toBe("idle");
+  });
+
+  it.each([
+    [{ phase: "done", message: "ok" }, done],
+    [{ phase: "failed", message: "no" }, { type: "failed", task: "t1", reason: "no", detail: "" }],
+  ] as const)("do not cover a result when a setting is changed while it shows: %o", async (result, ending) => {
+    start();
+    await settle();
+    transport.deliver(ending);
+    untold = ["Your last change replaced it."];
+    await controller.tellUnreadSettings();
+    expect(last()).toMatchObject(result);
+    expect(await dismissed()).toMatchObject({ ...card, detail: "Your last change replaced it." });
+  });
+
+  it("are asked for as the bar opens, not at each key typed in it", async () => {
+    controller.handle({ type: "open" });
+    await settle();
+    untold = ["Not asked for."];
+    controller.handle({ type: "typed", text: "E" });
+    await settle();
+    expect(untold).toHaveLength(1);
+  });
+
+  it("give way to newer words while they show", async () => {
+    untold = ["First."];
+    await controller.tellUnreadSettings();
+    await controller.tellUnreadSettings();
+    expect(last()).toMatchObject({ ...card, detail: "First." });
+    untold = ["Second."];
+    await controller.tellUnreadSettings();
+    expect(last()).toMatchObject({ ...card, detail: "Second." });
+  });
+
   it("change nothing when the core cannot be asked", async () => {
     const said = vi.spyOn(console, "error").mockImplementation(() => {});
     controller = new Controller({ transport, render: (state) => shown.push(state), clock: () => now, newTaskId: () => "t1", openPane: () => {}, unreadSettings: () => Promise.reject(new Error("gone")) });

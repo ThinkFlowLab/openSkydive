@@ -181,11 +181,13 @@ pub struct FileStore {
 /// What the app remembers of the file while it runs.
 #[derive(Default)]
 struct Known {
-    /// The choices last read from the file or saved to it, and the file as it was then.
+    /// The choices last read from the file or saved to it, or the defaults without one; and the file as it was then.
     good: Option<Settings>,
     bytes: Vec<u8>,
-    /// The choices in use since the file could not be read, until a save replaces it or the app starts again.
+    /// The choices in use while the file cannot be read.
     instead: Option<Settings>,
+    /// Whether the file was wrong since the last save.
+    was_wrong: bool,
     /// Where the file was wrong, until the person is told.
     untold: Option<String>,
 }
@@ -537,41 +539,47 @@ impl FileStore {
 }
 
 impl SettingsStore for FileStore {
-    /// Once the file could not be read, the choices used then stay in use until a save or the next start.
+    /// A file that cannot be read, or was deleted while the app runs, changes no choice.
     fn load(&self) -> Settings {
         let read = fs::read(&self.path);
-        let mut known = self.known.lock().unwrap();
-        if let Some(instead) = &known.instead {
-            return instead.clone();
-        }
+        let known = &mut *self.known.lock().unwrap();
         let (readable, place) = match read {
             Ok(bytes) => match parse(&bytes) {
                 Parsed::Whole(settings) => {
+                    if known.instead.take().is_some() {
+                        known.untold = None; // put right by hand before the person was told
+                    }
                     known.bytes = bytes;
                     return known.good.insert(settings).clone();
                 }
                 Parsed::Damaged { readable, place } => (readable, place),
             },
-            // One deleted while the app runs changes no choice.
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return known.good.clone().unwrap_or_default(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return known.instead.as_ref().unwrap_or(known.good.get_or_insert_default()).clone();
+            }
             Err(error) => (Settings::careful(), error.to_string()),
         };
-        known.untold = Some(place);
-        let used = known.good.clone().unwrap_or(readable);
-        known.instead.insert(used).clone()
+        if known.instead.is_none() {
+            known.untold = Some(place);
+            known.was_wrong = true;
+        }
+        known.instead.get_or_insert(known.good.clone().unwrap_or(readable)).clone()
     }
 
-    /// Keeps a copy of a file that is not as this app last read or wrote it, and saves.
+    /// Saves, and keeps a copy of a file that was wrong since the last save, or is not as this app last read or wrote it.
     fn save(&self, settings: &Settings) -> io::Result<()> {
         let mut known = self.known.lock().unwrap();
         match fs::read(&self.path) {
-            Ok(bytes) if bytes != known.bytes => self.keep_copy(&bytes)?,
+            Ok(bytes) if known.was_wrong || bytes != known.bytes => self.keep_copy(&bytes)?,
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
             Ok(_) | Err(_) => {}
         }
-        known.bytes = self.write(settings)?;
-        known.good = Some(settings.clone());
-        known.instead = None;
+        *known = Known {
+            good: Some(settings.clone()),
+            bytes: self.write(settings)?,
+            untold: known.untold.take(),
+            ..Known::default()
+        };
         Ok(())
     }
 }
@@ -1024,19 +1032,48 @@ mod tests {
     }
 
     #[test]
-    fn a_file_put_right_by_hand_is_kept_when_a_save_replaces_it_and_read_at_the_next_start() {
+    fn a_file_put_right_by_hand_is_used_at_once_and_kept_when_a_save_replaces_it() {
+        for started_damaged in [false, true] {
+            let (_dir, store) = store();
+            let private = written(&store);
+            store.save(&Settings { private_mode: false, ..guarded() }).unwrap();
+            fs::write(&store.path, "{").unwrap();
+            let store = if started_damaged { restarted(&store) } else { store };
+            let shown = store.load();
+            assert_eq!(shown.private_mode, started_damaged);
+            assert!(store.untold_problem().is_some());
+            fs::write(&store.path, &private).unwrap();
+            for _ in 0..2 {
+                assert_eq!(store.load(), guarded(), "Private mode turned on by hand is on at once");
+            }
+            store.save(&Settings { mode: OverlayMode::Dry, ..shown }).unwrap();
+            let copy = store.path.with_file_name(UNREADABLE_COPY);
+            assert_eq!(fs::read_to_string(&copy).unwrap(), private);
+            fs::remove_file(&copy).unwrap();
+            store.save(&guarded()).unwrap();
+            assert!(!copy.exists(), "only the first save after the damage");
+        }
+    }
+
+    #[test]
+    fn a_file_put_right_before_the_person_was_told_is_not_told_as_wrong() {
         let (_dir, store) = store();
         let good = written(&store);
         fs::write(&store.path, "{").unwrap();
-        let store = restarted(&store);
-        let shown = store.load();
-        store.untold_problem();
-        fs::write(&store.path, &good).unwrap();
-        assert_eq!(restarted(&store).load(), guarded());
-        assert_eq!(store.load(), shown, "every window goes on with what it shows");
-        store.save(&Settings { mode: OverlayMode::Dry, ..shown.clone() }).unwrap();
-        assert_eq!(store.load(), Settings { mode: OverlayMode::Dry, ..shown });
-        assert_eq!(fs::read_to_string(store.path.with_file_name(UNREADABLE_COPY)).unwrap(), good);
+        store.load();
+        fs::write(&store.path, good).unwrap();
+        assert_eq!(store.untold_problem(), None);
+    }
+
+    #[test]
+    fn a_damaged_file_made_where_there_was_none_changes_no_choice() {
+        let (_dir, store) = store();
+        assert_eq!(store.load(), Settings::default());
+        fs::create_dir_all(store.path.parent().unwrap()).unwrap();
+        fs::write(&store.path, "{").unwrap();
+        assert_eq!(store.load(), Settings::default());
+        let told = store.untold_problem().unwrap();
+        assert!(told.contains("goes on with the choices it had before") && !told.contains("Private mode"), "{told}");
     }
 
     #[test]
