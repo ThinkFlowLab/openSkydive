@@ -138,7 +138,7 @@ export type UiFeature = "confirm_picture";
 export const OVERLAY_UI: UiFeature[] = ["confirm_picture"];
 
 /**
- * `remote` on a start or drive: the id of the other agent's request it takes up. `retry_of`: the task a start tries
+ * `remote` on a start or drive: the id of the other agent's request it takes up. `retry_of`: the task a request tries
  * again, "" for a request that never became one. The core takes both off.
  */
 export type AgentCommand =
@@ -155,6 +155,7 @@ export type AgentCommand =
       steer?: true;
       /** As on `start`: the first words of a sentence still being said. */
       early?: true;
+      retry_of?: string;
       ui: UiFeature[];
     }
   | { type: "stop"; task: string }

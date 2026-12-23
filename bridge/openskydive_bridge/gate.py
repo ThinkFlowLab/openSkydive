@@ -235,6 +235,11 @@ def risky_words(text: str) -> bool:
                                or _PASSWORD_HINDI.search(text))
 
 
+def risky_verb(word: str) -> bool:
+    """Whether the word itself says to do something hard to take back, in a language with spaces between words."""
+    return any(verbs.fullmatch(word) for verbs in (_RISKY_LABEL, _RISKY_ELSEWHERE, _RISKY_HINDI))
+
+
 _PRESS_KEY = re.compile(r"\.press_key\s*\(")
 
 # The computer-use SDK sends desktop-wide input (it moves your pointer, types into the app in
