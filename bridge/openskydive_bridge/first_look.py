@@ -73,11 +73,12 @@ def _starts(name: str) -> list[str]:
 
 
 def _ends(name: str, others: tuple[str, ...]) -> list[str]:
-    """The ends of one of an app's names (``others``: all its names) that start at a word's start and that the app's program is called by too: "Edge" for
-    "Microsoft Edge" with "msedge" beside it, "Word" for "Microsoft Word" with "WINWORD". The end alone is not enough:
-    many names end in a plain word ("Telegram Desktop"). So a program's name (one run of letters and digits: not
-    "Microsoft.Media.Player") must end with it, and have none of the words before it ("FindMy" is the whole name
-    again). Nor is an end in lower case one: Linux lists programs ("gnome-photos"), and "photos" is a word."""
+    """The ends of one of an app's names (``others``: all its names) that start at a word's start and that the app's
+    program is called by too: "Edge" for "Microsoft Edge" with "msedge" beside it, "Word" for "Microsoft Word" with
+    "WINWORD". The end alone is not enough: many names end in a plain word ("Telegram Desktop"). So a program's name
+    (one run of letters and digits: not "Microsoft.Media.Player") must end with it, and have none of the words before
+    it ("FindMy" is the whole name again). Nor is an end in lower case one: Linux lists programs ("gnome-photos"), and
+    "photos" is a word."""
     words = list(_WORD.finditer(name))
     programs = [each.casefold() for each in others if each.isalnum()]
     ends = []
