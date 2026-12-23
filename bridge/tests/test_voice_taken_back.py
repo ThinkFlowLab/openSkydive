@@ -224,7 +224,7 @@ async def test_another_agents_task_without_words_is_not_taken_for_the_request():
     await app.session.close()
 
 
-async def test_a_card_stays_open_after_a_cancel_and_the_task_waits():
+async def test_a_card_stays_open_after_a_cancel_and_its_step_does_not_run():
     app = App(FakeAgent([("Send the report", "app.click('Send')")]), scope=EveryApp())
     await app.voice_on()
     await app.start()
@@ -234,6 +234,13 @@ async def test_a_card_stays_open_after_a_cancel_and_the_task_waits():
     await app.speak("算了")
     await app.backend.says(ear("cancel_queued", "算了"), DONE)
     assert app.session._confirmations.waiting and holder(app) == "voice"
+    await app.speak("继续")
+    await app.backend.says(ear("resume", "继续"), DONE)
+    await app.send("answer", task="t1", id=app.of("confirm")[-1].fields["id"], allow=True)
+    async with asyncio.timeout(2):
+        while not app.of("done"):
+            await asyncio.sleep(0.01)
+    assert app.of("done")[-1].fields["steps"] == 0
     await app.session.close()
 
 

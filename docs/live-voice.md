@@ -133,7 +133,8 @@ Every change to cloud voice is checked against this rule.
   Several queued requests start one after another, in the order you said them.
   The ear's cancel_queued ("那个不要了", "算了", "never mind") and the cancel button beside it drop it; a failure drops it
   too. A pause or a stop keeps it. With nothing queued, cancel_queued pauses the running task and does
-  not end it. At an open card the card stays, and after your answer the step also needs "继续".
+  not end it. At an open card the card stays, but its step does
+  not run after the pause, whatever you answer: say "继续", and the agent asks again if it still needs the step.
 - **A request can be taken back before it begins.** One that waits for the sentence you are saying does not start when
   the ear calls that sentence a stop, a pause or cancel_queued ("算了，不用了", the whole sentence quoted). One already sent
   to start begins paused. After a sentence the ear calls unclear, the request begins paused too and the bar says so: say
