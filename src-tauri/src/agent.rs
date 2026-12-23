@@ -143,10 +143,9 @@ impl Agent {
         self.tracker.lock().unwrap().is_busy()
     }
 
-    /// Whether a new task would be started now: none runs, and no update installs.
-    pub fn takes_a_task(&self) -> bool {
-        let tracker = self.tracker.lock().unwrap();
-        !tracker.is_busy() && !self.closed.load(Ordering::SeqCst)
+    /// Whether a new task would be turned down now: one runs, or an update installs.
+    pub fn refuses_tasks(&self) -> bool {
+        self.is_busy() || self.closed.load(Ordering::SeqCst)
     }
 
     /// Ends the bridge and starts none until `open`, so that an update can replace its files. False, with nothing
@@ -159,13 +158,12 @@ impl Agent {
             }
             self.closed.store(true, Ordering::SeqCst);
         }
-        self.replace(false);
+        self.restart();
         true
     }
 
     /// Takes tasks again after `close`.
     pub fn open(&self) {
-        let _tracker = self.tracker.lock().unwrap();
         self.closed.store(false, Ordering::SeqCst);
     }
 
@@ -505,10 +503,10 @@ mod tests {
         rx.recv_timeout(WAIT).unwrap();
         assert_eq!(rx.recv_timeout(WAIT).unwrap(), START);
         assert!(!agent.close());
-        assert!(!agent.takes_a_task());
+        assert!(agent.refuses_tasks());
         agent.send(DONE);
         assert_eq!(rx.recv_timeout(WAIT).unwrap(), DONE, "the task's bridge was ended");
-        assert!(agent.takes_a_task());
+        assert!(!agent.refuses_tasks());
     }
 
     #[test]
@@ -518,7 +516,7 @@ mod tests {
         let first = rx.recv_timeout(WAIT).unwrap();
         rx.recv_timeout(WAIT).unwrap();
         assert!(agent.close());
-        assert!(!agent.takes_a_task());
+        assert!(agent.refuses_tasks());
         assert!(agent.running.lock().unwrap().is_none());
         agent.send(r#"{"dir":"command","type":"set_mode","mode":"act"}"#);
         agent.start(|_| true);
@@ -528,7 +526,7 @@ mod tests {
         assert_eq!((&refused["type"], &refused["task"]), (&"failed".into(), &"t1".into()));
         assert_eq!(refused["reason"], "openSkydive is installing an update");
         agent.open();
-        assert!(agent.takes_a_task());
+        assert!(!agent.refuses_tasks());
         agent.send(START);
         let second = rx.recv_timeout(WAIT).unwrap();
         assert!(second.starts_with("pid ") && second != first, "{first} then {second}");

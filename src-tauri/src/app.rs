@@ -2,10 +2,10 @@
 //! Decisions live in the tested modules; this file only connects them to the OS.
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
 use tauri::menu::{Menu, MenuBuilder};
@@ -476,7 +476,7 @@ fn bar_listening(app: AppHandle, core: tauri::State<'_, Core>) {
     for held in fresh {
         if let Some(id) = &held.start {
             let settings = core.store.load();
-            if let Some(line) = remote::rejection(!core.agent.takes_a_task(), settings.shared_app()) {
+            if let Some(line) = remote::rejection(core.agent.refuses_tasks(), settings.shared_app()) {
                 if let Some(reply) = core.pending_remote.take(id, now) {
                     reply.send(&line);
                 }
@@ -849,18 +849,9 @@ fn update_status(app: AppHandle) -> serde_json::Value {
         "current": app.package_info().version.to_string(),
         "available": available,
         "lastCheck": last_check,
-        "canInstall": available.is_some_and(|update| update.signed) && can_install(),
+        "canInstall": available.is_some_and(|update| install::offered(&update, install::here())),
         "install": core.installer.state(),
     })
-}
-
-/// Whether this copy can replace itself. Releases have update files for Apple silicon and Windows x64 only.
-fn can_install() -> bool {
-    let built = cfg!(any(
-        all(target_os = "macos", target_arch = "aarch64"),
-        all(windows, target_arch = "x86_64")
-    ));
-    built && std::env::current_exe().is_ok_and(|exe| install::can_install(Os::current(), &exe, install::UPDATE_KEY))
 }
 
 /// A click on Install and restart beside `version`. The page follows it through `update-install` events.
@@ -868,10 +859,7 @@ fn can_install() -> bool {
 fn install_update(app: AppHandle, version: String) -> Result<(), String> {
     let core = app.state::<Core>();
     let found = core.update.lock().unwrap().clone();
-    let update = found.filter(|update| update.signed && can_install()).ok_or("No update can be installed here.")?;
-    if update.version != version {
-        return Err(format!("{} is out now. Click Check now, then install it.", update.version));
-    }
+    let update = install::chosen(found, &version, install::here())?;
     let version = version.trim_start_matches('v').to_string();
     install_from(&app, update.manifest(), version)
 }
@@ -880,6 +868,18 @@ fn install_update(app: AppHandle, version: String) -> Result<(), String> {
 fn cancel_install(core: tauri::State<'_, Core>) {
     core.installer.cancel();
 }
+
+/// For qa/update/in_app.py: installs without a click what the test serves.
+#[cfg(feature = "update-test")]
+fn install_test_update(app: &AppHandle) {
+    let Ok(manifest) = std::env::var("OPENSKYDIVE_TEST_UPDATE") else { return };
+    if let Err(error) = install_from(app, manifest, app.package_info().version.to_string()) {
+        eprintln!("openSkydive: update: {error}");
+    }
+}
+
+/// How often it is looked, 100 ms apart, whether the closed agent's programs have ended.
+const AGENT_ENDS_WITHIN: u32 = 50;
 
 /// Installs the update `manifest` names, on a thread of its own.
 fn install_from(app: &AppHandle, manifest: String, version: String) -> Result<(), String> {
@@ -890,24 +890,18 @@ fn install_from(app: &AppHandle, manifest: String, version: String) -> Result<()
         return Err(install::OTHERS_OPEN.into());
     }
     let core = app.state::<Core>();
-    if !core.installer.begin() {
-        return Ok(());
+    let folder = install::app_folder(&exe);
+    let host = InstallHost { app: app.clone(), manifest, version, folder };
+    if core.installer.begin() {
+        std::thread::spawn(move || {
+            let core = host.app.state::<Core>();
+            // Locked to the end, so that a quick next click finds what this one leaves.
+            let mut ready = core.ready_update.lock().unwrap();
+            let kept = ready.take().filter(|kept| kept.is(&host.version));
+            *ready = install::run(&host, kept);
+        });
     }
-    let host = InstallHost { app: app.clone(), manifest, version, folder: app_folder(&exe) };
-    std::thread::spawn(move || {
-        let core = host.app.state::<Core>();
-        // Locked to the end, so that a quick next click finds what this one leaves.
-        let mut ready = core.ready_update.lock().unwrap();
-        let kept = ready.take().filter(|kept| kept.version() == host.version);
-        *ready = install::run(&host, kept);
-    });
     Ok(())
-}
-
-/// What an update replaces: the app bundle on a Mac, the install folder on Windows.
-fn app_folder(exe: &Path) -> PathBuf {
-    let bundle = exe.ancestors().find(|path| path.extension().is_some_and(|extension| extension == "app"));
-    bundle.or(exe.parent()).unwrap_or(exe).to_path_buf()
 }
 
 #[derive(Clone)]
@@ -951,24 +945,15 @@ impl install::Host for InstallHost {
 
     /// The agent's own programs may take a moment to end after it is closed.
     fn others_open(&self) -> Result<bool, String> {
-        let until = Instant::now() + Duration::from_secs(5);
-        while crate::programs::runs_from(&self.folder)? {
-            if Instant::now() > until {
-                return Ok(true);
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        Ok(false)
+        crate::programs::stays(AGENT_ENDS_WITHIN, || crate::programs::runs_from(&self.folder))
     }
 
     /// On Windows the installer ends this app and starts the new one.
     fn install(&self, package: &install::Package) -> Result<(), String> {
         package.install()?;
-        install::start_after_exit(&self.folder).map_err(|error| {
+        install::reopen_after_exit(&self.folder, |code| self.app.exit(code)).map_err(|error| {
             format!("The update is installed, but openSkydive could not start it: {error}. Quit and open it again.")
-        })?;
-        self.app.exit(0);
-        Ok(())
+        })
     }
 
     fn reopen(&self) {
@@ -1938,7 +1923,7 @@ fn set_remote(app: &AppHandle, on: bool) {
         let mut request_id = None;
         if action.starts_task() {
             let settings = core.store.load();
-            if let Some(line) = remote::rejection(!core.agent.takes_a_task(), settings.shared_app()) {
+            if let Some(line) = remote::rejection(core.agent.refuses_tasks(), settings.shared_app()) {
                 return reply.send(&line);
             }
             match core.pending_remote.hold(reply, Instant::now()) {
@@ -2201,11 +2186,7 @@ pub fn run() {
             let watcher = handle.clone();
             std::thread::spawn(move || watch_updates(watcher, nudges));
             #[cfg(feature = "update-test")]
-            if let Ok(manifest) = std::env::var("OPENSKYDIVE_TEST_UPDATE") {
-                if let Err(error) = install_from(&handle, manifest, app.package_info().version.to_string()) {
-                    eprintln!("openSkydive: update: {error}");
-                }
-            }
+            install_test_update(&handle);
             place_mascot(&handle);
             start_bridge(&handle);
             if !demo_from_env() {

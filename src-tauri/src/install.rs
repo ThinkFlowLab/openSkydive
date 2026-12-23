@@ -1,7 +1,7 @@
 //! Installs a newer release over this app after a click: the download, its signature check, then the swap.
 
 use std::future::{poll_fn, Future};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -13,7 +13,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Runtime, Url};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
-use crate::update::Os;
+use crate::update::{Os, Update as Release};
 
 /// The public half of the key releases are signed with (docs/building.md). Empty until the maintainers made one: the
 /// app then offers only the browser download.
@@ -121,6 +121,37 @@ pub fn can_install(os: Os, exe: &Path, key: &str) -> bool {
     installed && !key.trim().is_empty()
 }
 
+/// Releases have update files for Apple silicon and Windows x64 only.
+const BUILT_FOR_UPDATES: bool = cfg!(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(windows, target_arch = "x86_64")
+));
+
+/// Whether the copy that runs now can replace itself.
+pub fn here() -> bool {
+    BUILT_FOR_UPDATES && std::env::current_exe().is_ok_and(|exe| can_install(Os::current(), &exe, UPDATE_KEY))
+}
+
+/// Whether Settings offers to install `release`, given `here`.
+pub fn offered(release: &Release, here: bool) -> bool {
+    release.signed && here
+}
+
+/// The release a click beside `shown` installs. The daily check may have found a newer one since the page was drawn.
+pub fn chosen(found: Option<Release>, shown: &str, here: bool) -> Result<Release, String> {
+    match found.filter(|release| offered(release, here)) {
+        Some(release) if release.version == shown => Ok(release),
+        Some(newer) => Err(format!("{} is out now. Click Check now, then install it.", newer.version)),
+        None => Err("No update can be installed here.".into()),
+    }
+}
+
+/// What an update replaces: the app bundle on a Mac, the install folder on Windows.
+pub fn app_folder(exe: &Path) -> PathBuf {
+    let bundle = exe.ancestors().find(|path| path.extension().is_some_and(|extension| extension == "app"));
+    bundle.or(exe.parent()).unwrap_or(exe).to_path_buf()
+}
+
 /// The install under way, if any, and how to end its download.
 #[derive(Default)]
 pub struct Installer {
@@ -179,8 +210,9 @@ pub struct Package {
 }
 
 impl Package {
-    pub fn version(&self) -> &str {
-        &self.update.version
+    /// Whether this is the file of `version`.
+    pub fn is(&self, version: &str) -> bool {
+        self.update.version == version
     }
 
     pub fn bytes(&self) -> &[u8] {
@@ -267,12 +299,14 @@ async fn fetch<R: Runtime>(
     Ok(Package { update, bytes })
 }
 
-/// Opens the Mac app `bundle` once this process has ended, as a person opens it: started by this process, the new app
-/// would count as part of the old one for macOS's permissions.
-pub fn start_after_exit(bundle: &Path) -> std::io::Result<()> {
+/// Quits, and opens the Mac app `bundle` once this process has ended, as a person opens it: started by this process, the
+/// new app would count as part of the old one for macOS's permissions.
+pub fn reopen_after_exit(bundle: &Path, quit: impl FnOnce(i32)) -> std::io::Result<()> {
     const WAIT: &str = r#"for _ in $(/usr/bin/seq 150); do /bin/kill -0 "$0" 2>/dev/null || break; /bin/sleep 0.2; done
         exec /usr/bin/open "$1""#;
     let mut command = std::process::Command::new("/bin/sh");
     command.args(["-c", WAIT]).arg(std::process::id().to_string()).arg(bundle);
-    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(drop)
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
+    quit(0);
+    Ok(())
 }

@@ -20,6 +20,17 @@ pub fn runs_from(place: &Path) -> Result<bool, String> {
     Ok(places.iter().any(|place| another_in(&list, std::process::id(), place)))
 }
 
+/// Whether `busy` is still true after `looks` looks, 100 ms apart. It returns as soon as it is not.
+pub fn stays(looks: u32, mut busy: impl FnMut() -> Result<bool, String>) -> Result<bool, String> {
+    for _ in 0..looks {
+        if !busy()? {
+            return Ok(false);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Ok(true)
+}
+
 #[cfg(windows)]
 fn lister() -> Command {
     let mut command = Command::new("powershell");
