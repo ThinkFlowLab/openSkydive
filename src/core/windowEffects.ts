@@ -42,7 +42,7 @@ function record(prev: OverlayState, next: OverlayState): WindowEffect[] {
 /** Phases where the bar may hold the keyboard; leaving them for the agent's work hands it back. */
 const YOUR_MOVE: readonly Phase[] = ["prompt", "paused", "confirm"];
 
-/** True while the bar holds the keyboard: the prompt, or a panel the person opened. */
+/** True while the bar holds the keyboard: the prompt, or a panel the person opened or typed in. */
 const holdsKeyboard = (state: OverlayState): boolean => state.phase !== "idle" && state.focused;
 
 /** The agent goes on after the person's move, unless they are in the middle of words in the bar. */
@@ -56,7 +56,7 @@ export function windowEffects(prev: OverlayState, next: OverlayState): WindowEff
   const wasRunning = isRunning(prev.phase);
   const running = isRunning(next.phase);
   if (prev.phase === "idle" && next.phase !== "idle") effects.push({ type: "show" });
-  if (holdsKeyboard(next) && !holdsKeyboard(prev)) effects.push({ type: "takeFocus" });
+  if (holdsKeyboard(next) && !holdsKeyboard(prev) && !isTyping(next)) effects.push({ type: "takeFocus" });
   const letGo = holdsKeyboard(prev) && !holdsKeyboard(next) && next.phase !== "idle";
   // A stopped task's notice stays on screen a few seconds, but the keyboard goes back at once, as when the bar hid.
   const stoppedNow = next.phase === "stopped" && prev.phase !== "stopped";

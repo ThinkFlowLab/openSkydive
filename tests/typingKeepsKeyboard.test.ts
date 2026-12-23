@@ -114,6 +114,26 @@ describe("while the person types a change in the panel", () => {
     },
   );
 
+  it("gives it back on Esc after the picture question that opened the panel is gone", () => {
+    controller.handle({ type: "close" });
+    say({ ...ASKED, preview: PIXEL });
+    type("not Word but");
+    say(GIVEN_UP);
+    const esc = new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true });
+    expect(moves(() => box().dispatchEvent(esc))).toEqual(["return_focus"]);
+    expect(document.contains(document.querySelector("[data-part=input]"))).toBe(false);
+  });
+
+  it("moves neither the keyboard nor the cursor at the first words in a panel that opened by itself", () => {
+    controller.handle({ type: "close" });
+    say({ ...ASKED, preview: PIXEL });
+    box().focus();
+    box().value = "but not Word";
+    box().setSelectionRange(4, 4);
+    expect(moves(() => box().dispatchEvent(new Event("input", { bubbles: true })))).toEqual([]);
+    expect([box().selectionStart, box().selectionEnd]).toEqual([4, 4]);
+  });
+
   it("keeps it when the change just sent withdraws the question and the next one is begun", () => {
     say(ASKED);
     type("PDF, not Word");

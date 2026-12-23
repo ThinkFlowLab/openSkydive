@@ -202,7 +202,7 @@ export interface OverlayState {
   view: View;
   /** The view a task goes to once it is sent, chosen in settings. */
   defaultView: View;
-  /** True while the bar holds the keyboard: the prompt, or a panel opened by the person. */
+  /** True while the bar holds the keyboard: the prompt, or a panel the person opened or typed in. */
   focused: boolean;
   /** Cloud voice turned the mic off, not the person: opening the closed bar turns it on again. */
   micTaken: boolean;
@@ -680,8 +680,10 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
     case "ui/draft":
       // The prompt, or a finished task's box, where words run as its follow-up.
       return takesRequest(state.phase) ? { ...state, draft: boxed(action.text), typed: false } : state;
-    case "ui/typed":
-      return { ...state, draft: action.text, typed: action.text.trim() !== "", typing: action.text.trim() !== "" };
+    case "ui/typed": {
+      const typed = action.text.trim() !== "";
+      return { ...state, draft: action.text, typed, typing: typed, focused: state.focused || typed };
+    }
     case "ui/goOn":
       return { ...state, typing: false };
     case "ui/stop":
