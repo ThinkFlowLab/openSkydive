@@ -29,7 +29,7 @@
 {"dir":"command","type":"follow_up","task":"t1","text":"now email it to","previous_request":"Export this report as a PDF","previous_summary":"Saved Q3-revenue.pdf to Desktop","early":true}
 {"dir":"command","type":"follow_up","task":"t1","text":"Not 30, make it 20","steer":true,"ui":["confirm_picture"]}
 {"dir":"command","type":"stop","task":"t1"}
-{"dir":"command","type":"stop","task":"t6","reason":"The agent that asked for this task left, so it was ended."}
+{"dir":"command","type":"stop","task":"t6","reason":"The agent that asked for this task left or gave it up, so it was ended."}
 {"dir":"command","type":"pause","task":"t1"}
 {"dir":"command","type":"resume","task":"t1"}
 {"dir":"command","type":"answer","task":"t1","id":"c1","allow":true}

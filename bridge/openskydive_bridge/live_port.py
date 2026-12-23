@@ -131,6 +131,19 @@ class LiveEvent:
 OnEvent = Callable[[LiveEvent], Awaitable[None]]
 
 
+@dataclass
+class HeldCalls:
+    """The calls of a reply that wait for the words of its sentence. ``LiveVoice`` says which of them count."""
+
+    held: LiveEvent | None = None
+    later: list[LiveEvent] = field(default_factory=list)  # the calls after ``held``, in order
+
+    def take(self) -> list[LiveEvent]:
+        calls = [] if self.held is None else [self.held, *self.later]
+        self.held, self.later = None, []
+        return calls
+
+
 class SetupRefused(ConnectionError):
     """The provider was reached and refused the settings it was given, such as a language it does not know. Any other
     failed connection (no network, a timeout, a refused key) says nothing about the settings."""
