@@ -22,6 +22,11 @@ class Sink:
     async def close(self):
         pass
 
+    async def ping(self):
+        pong = asyncio.get_running_loop().create_future()
+        pong.set_result(0.0)
+        return pong
+
     async def emit(self, event):
         self.events.append(event)
 
