@@ -10,8 +10,8 @@ interface Ending {
   /** It never said that it listens. */
   mute?: true;
 }
-/** The waits before the second and the third try. */
-const WAITS = [1000, 3000];
+/** The longest wait before a try, in seconds. */
+const LONGEST_WAIT_S = 3;
 /** More starts than any test needs: a restart loop ends here. */
 const ROUNDS = 50;
 
@@ -39,7 +39,7 @@ class Recognition {
 /** The recogniser ends `times` times this way, as long as it is started again. */
 function ends(times: number, { error, after = 5, hears, mute }: Ending): void {
   for (let round = 0; round < Math.min(times, ROUNDS); round++) {
-    for (const wait of WAITS) if (current === null) vi.advanceTimersByTime(wait);
+    for (let second = 0; second < LONGEST_WAIT_S && current === null; second++) vi.advanceTimersByTime(1000);
     if (current === null) return;
     const recognition: Recognition = current;
     current = null;
