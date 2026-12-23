@@ -1,0 +1,131 @@
+"""Runs scripts/ci_jobs.py as tests.yml does: on a pull request's event file, in a git repository."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parents[1] / "ci_jobs.py"
+EVERY_JOB = {"actionlint", "overlay", "overlay-macos", "overlay-windows", "core", "core-windows", "bridge",
+             "bridge-jiuwen", "bridge-macos", "bridge-linux-stream", "bridge-windows", "linux-remote-start", "qa-demo",
+             "ui-linux-smoke", "driver-patches", "demo-replay"}
+OVERLAY = {"overlay", "overlay-macos", "overlay-windows"}
+APP = {"linux-remote-start", "ui-linux-smoke"}
+BRIDGE = {"bridge", "bridge-jiuwen", "bridge-macos", "bridge-linux-stream", "bridge-windows"}
+CORE = {"core", "core-windows"}
+
+
+class CiJobsTest(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.git("init", "-q")
+        self.commit("start.txt")
+        self.base = self.git("rev-parse", "HEAD")
+
+    def git(self, *arguments: str) -> str:
+        identity = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+        return subprocess.check_output(["git", *identity, *arguments], cwd=self.root, text=True).strip()
+
+    def commit(self, *paths: str) -> None:
+        for path in paths:
+            (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / path).write_text(path, encoding="utf-8")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "change")
+
+    def pull_request(self, changed_files: int, draft: bool, base: str) -> dict:
+        return {"pull_request": {"draft": draft, "changed_files": changed_files, "base": {"sha": base},
+                                 "head": {"sha": self.git("rev-parse", "HEAD")}}}
+
+    def run_jobs(self, event_name: str, event: dict) -> set[str]:
+        path = self.root / ".git" / "event.json"
+        path.write_text(json.dumps(event), encoding="utf-8")
+        environment = {**os.environ, "GITHUB_EVENT_NAME": event_name, "GITHUB_EVENT_PATH": str(path)}
+        line = subprocess.check_output([sys.executable, str(SCRIPT)], cwd=self.root, env=environment, text=True)
+        name, _, value = line.strip().partition("=")
+        self.assertEqual(name, "skip")
+        skipped = set(json.loads(value))
+        self.assertLessEqual(skipped, EVERY_JOB)
+        return EVERY_JOB - skipped
+
+    def jobs_for(self, *paths: str) -> set[str]:
+        self.git("checkout", "-q", "--detach", self.base)
+        self.commit(*paths)
+        return self.run_jobs("pull_request", self.pull_request(len(paths), False, self.base))
+
+    def test_a_change_runs_the_jobs_that_read_it(self) -> None:
+        bridge_code = BRIDGE | APP | {"core", "driver-patches", "demo-replay"}
+        cases = {
+            "docs/using.md": set(),
+            "bridge/tests/fixtures/driver/README.md": set(),
+            "assets/demo/clip.gif": set(),
+            "README.md": {"core"},
+            ".github/pull_request_template.md": {"core"},
+            ".github/workflows/build.yml": {"actionlint", "core"},
+            ".github/workflows/bridge-jiuwen.yml": {"actionlint", "bridge-jiuwen"},
+            "src/ui/view.ts": OVERLAY | APP,
+            "tests/view.test.ts": OVERLAY,
+            "src-tauri/src/ring.rs": CORE | APP,
+            "src-tauri/src/app.rs": CORE | APP | {"bridge"},
+            "bridge/openskydive_bridge/gate.py": bridge_code,
+            "bridge/openskydive_bridge/providers.json": bridge_code | OVERLAY | CORE,
+            "bridge/openskydive_bridge/languages.py": bridge_code | CORE,
+            "bridge/tests/test_gate.py": BRIDGE,
+            "bridge/tests/jiuwen_stand_ins.py": BRIDGE | {"linux-remote-start"},
+            "bridge/tests/test_background_input.py": BRIDGE | {"driver-patches"},
+            "bridge/openskydive_bridge/watch_area.py": bridge_code | {"qa-demo"},
+            "bridge/openskydive_bridge/agent_choice.py": bridge_code | {"qa-demo"},
+            "protocol/fixtures.jsonl": OVERLAY | CORE | BRIDGE,
+            "qa/demo/run_demo.py": {"qa-demo", "demo-replay"},
+            "qa/replay/duplex_native.rs": CORE | {"bridge"},
+            "scripts/run-times.py": {"core"},
+            "scripts/computer-use.ref": {"core", "bridge-jiuwen", "driver-patches", "linux-remote-start", "demo-replay"},
+        }
+        for path, jobs in cases.items():
+            with self.subTest(path):
+                self.assertEqual(self.jobs_for(path), jobs)
+
+    def test_several_files_run_the_jobs_of_each(self) -> None:
+        self.assertEqual(self.jobs_for("docs/using.md", "tests/view.test.ts", "scripts/run-times.py"),
+                         OVERLAY | {"core"})
+
+    def test_a_file_no_rule_names_or_the_workflow_itself_runs_every_job(self) -> None:
+        for path in ("new-folder/tool.py", "docs2/a.txt", "qa/new/check.py", ".github/workflows/tests.yml",
+                     "scripts/ci_jobs.py"):
+            with self.subTest(path):
+                self.assertEqual(self.jobs_for("docs/using.md", path), EVERY_JOB)
+
+    def test_a_file_moved_out_of_a_folder_runs_that_folders_jobs(self) -> None:
+        self.commit("tests/old.test.ts")
+        base = self.git("rev-parse", "HEAD")
+        (self.root / "docs").mkdir()
+        self.git("mv", "tests/old.test.ts", "docs/old.txt")
+        self.git("commit", "-qm", "move")
+        # GitHub counts a rename as one changed file; git --no-renames lists two.
+        self.assertGreaterEqual(self.run_jobs("pull_request", self.pull_request(1, False, base)), OVERLAY)
+
+    def test_a_push_or_a_manual_run_runs_every_job(self) -> None:
+        for event in ("push", "workflow_dispatch"):
+            self.assertEqual(self.run_jobs(event, {}), EVERY_JOB)
+
+    def test_a_diff_that_cannot_be_read_in_full_runs_every_job(self) -> None:
+        self.commit("docs/using.md")
+        for event in ({}, self.pull_request(2, False, self.base), self.pull_request(1, False, "0" * 40)):
+            self.assertEqual(self.run_jobs("pull_request", event), EVERY_JOB)
+        self.git("checkout", "-q", "--detach", self.base)
+        self.assertEqual(self.run_jobs("pull_request", self.pull_request(0, False, self.base)), EVERY_JOB)
+
+    def test_a_draft_runs_nothing(self) -> None:
+        self.commit("src/ui/view.ts")
+        self.assertEqual(self.run_jobs("pull_request", self.pull_request(1, True, self.base)), set())
+
+
+if __name__ == "__main__":
+    unittest.main()
