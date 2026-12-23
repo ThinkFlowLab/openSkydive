@@ -516,3 +516,41 @@ def test_a_type_step_with_a_lone_surrogate_is_refused_as_invalid_not_a_codec_err
     with pytest.raises(InvalidStep, match="lone UTF-16 surrogate"):
         read_step(bad, None)
     assert _plan_of({**bad, "text": json.loads('"\\ud83d\\ude00"')}).steps[0].text == "😀"  # a whole pair is fine
+
+
+def test_a_check_found_only_inside_typed_text_is_the_plans_input():
+    from openskydive_bridge.plan_steps import check_is_input, read_step
+
+    typed = [read_step({"kind": "type", "title": "Name", "text": "Ada", "expect": {"kind": "none"}}, None)]
+    before, after = 'text field Name, Value: ""', 'text field Name, Value: "Hello Ada!"'
+    assert check_is_input("Hello Ada!", typed, before, after)  # the field shows the typed name, and more
+    assert not check_is_input("Saved", typed, before, after + "\nstatic text Saved")
+
+
+def test_quoted_button_names_and_decimal_element_ids_still_need_the_right_label():
+    assert labels_match("button +", 'button "+"')
+    assert labels_match('button "+"', "button +")
+    assert not labels_match("button +", 'button "++"')
+    assert not labels_match("button 1", 'button "12"')
+    assert read_plan(plan(step(element="93", label="7")), CALC).steps[0].element == 93
+    for bad in ("9.3", "-93", " 93", True, "9" * 10000):
+        with pytest.raises(InvalidStep):
+            read_plan(plan(step(element=bad, label="7")), CALC)
+    with pytest.raises(InvalidStep, match="in the tree"):
+        read_plan(plan(step(element="94", label="7")), CALC)
+
+
+def test_short_expect_keeps_the_requested_check():
+    click = step(element=93, label="7", expect="screen_change")
+    assert read_plan(plan(click), CALC).steps[0].expect.kind == "screen_change"
+    for bad in ("tree_text", "unknown", None):
+        with pytest.raises(InvalidStep):
+            read_plan(plan(dict(click, expect=bad)), CALC)
+
+
+def test_a_caption_cannot_receive_text_for_the_field_next_to_it():
+    tree = '1 City | 2 text field (text-input) City, Value: ""'
+    edit = step(kind="type", text="Paris", label="City", element=1)
+    with pytest.raises(InvalidStep, match="text field.*2"):
+        read_plan(plan(edit), tree)
+    assert read_plan(plan(dict(edit, element=2)), tree).steps[0].element == 2
