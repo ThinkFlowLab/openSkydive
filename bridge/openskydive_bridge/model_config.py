@@ -166,9 +166,10 @@ def _resolve(provider: str, model: str, env: Mapping[str, str]) -> ModelSettings
     if name not in _PROVIDERS:
         raise UnknownProvider(provider)
     api_base, key_env = _PROVIDERS[name]
-    api_base = gateway(env) or api_base
-    if key_env is not None and not _is_set(env, key_env):
-        raise MissingKey(key_env, f"Set {key_env} to use the {name} provider.")
+    if key_env is not None:
+        api_base = gateway(env) or api_base
+        if not _is_set(env, key_env):
+            raise MissingKey(key_env, f"Set {key_env} to use the {name} provider.")
     if name == "anthropic":
         return ModelSettings(api_base=api_base, api_key_env=key_env, model=model, client_provider=ANTHROPIC_CLIENT)
     if name == "google":

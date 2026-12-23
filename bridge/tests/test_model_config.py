@@ -239,6 +239,13 @@ def test_a_gateway_that_would_show_the_key_is_refused(address):
     assert "secret" not in str(refused.value)
 
 
+@pytest.mark.parametrize("provider", ["ollama", "lmstudio"])
+def test_a_model_on_this_computer_is_never_sent_to_a_gateway(provider):
+    env = {"OPENSKYDIVE_PROVIDER": provider, "OPENSKYDIVE_MODEL": "m"}
+    assert from_env({**env, "OPENSKYDIVE_GATEWAY_URL": "https://gateway.example/v1"}) == from_env(env)
+    assert from_env({**env, "OPENSKYDIVE_GATEWAY_URL": "http://gateway.example/v1"}) == from_env(env)
+
+
 def test_your_own_server_keeps_its_own_address():
     env = {"OPENSKYDIVE_PROVIDER": "custom", "OPENSKYDIVE_API_BASE": "http://localhost:1/v1",
            "OPENSKYDIVE_GATEWAY_URL": "https://gateway.example/v1"}

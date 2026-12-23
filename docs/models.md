@@ -27,7 +27,8 @@ For a standalone Python bridge, set `OPENSKYDIVE_PROVIDER` and `OPENSKYDIVE_MODE
 
 To reach the chosen provider through a gateway of yours, set `OPENSKYDIVE_GATEWAY_URL` where the bridge starts. The
 provider's requests, its key included, then go to that address instead of the provider's own. It must be `https://`, or
-`http://` on this computer. Custom server keeps the address you entered.
+`http://` on this computer. The address serves whichever provider with a key is chosen: when you choose another, change it
+or unset it, or that provider's key goes there too. Ollama, LM Studio and Custom server keep their own address.
 
 | Provider | Key |
 | --- | --- |
