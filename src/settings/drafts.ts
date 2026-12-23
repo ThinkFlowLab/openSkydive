@@ -49,7 +49,8 @@ export class Drafts<Id> {
     const cursor = this.shown === id ? keepCursor(this.body) : () => {};
     this.shown = id;
     this.body.replaceChildren(...page);
-    putBack(this.body, this.values.get(id) ?? new Map());
+    const typed = this.values.get(id);
+    if (typed !== undefined) putBack(this.body, typed);
     cursor();
   }
 

@@ -319,3 +319,26 @@ it("shows the page asked for last, whichever is read first", async () => {
   await slow;
   expect([heading(), find("nav [aria-current=page]").textContent]).toEqual(["Models", "Models"]);
 });
+
+it("still says why a change was refused on the page shown last, when one asked for before it is read first", async () => {
+  await open("privacy");
+  const { save, history, updateStatus } = api;
+  let refuse: () => void = () => {};
+  const answers: (() => void)[] = [];
+  api.save = () => new Promise((_, reject) => (refuse = () => reject(new Error("disk full"))));
+  api.history = () => new Promise((done) => answers.push(() => done(history())));
+  api.updateStatus = () => new Promise((done) => answers.push(() => done(updateStatus())));
+  find<HTMLInputElement>(".pane input[type=checkbox]").click();
+  await flush();
+  const loads = [view.show("history"), view.show("updates")];
+  refuse();
+  await flush();
+  for (const answer of answers) {
+    answer();
+    await flush();
+  }
+  await Promise.all(loads);
+  Object.assign(api, { save, history, updateStatus });
+  expect(heading()).toBe("Updates");
+  expect([...root.querySelectorAll("[role=alert]")].map((said) => said.textContent)).toEqual(["Your last change was not saved: disk full"]);
+});
