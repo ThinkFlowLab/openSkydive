@@ -60,8 +60,9 @@ function noteFor(settings: Settings): string {
   if (isDemoModel(settings.model)) return "Demo is on, so a scripted task plays in any mode.";
   if (effective(settings) !== "gemini-live") return "";
   switch (settings.voiceSource) {
+    case null: // Streaming uses the Gemini key, so Gemini is the voice too.
     case "gemini":
-      return "To talk to it, turn on Cloud voice in the panel. Typed tasks work too.";
+      return "Gemini listens when you open the bar, once it is set up under Voice there. Typed tasks work too.";
     case "dictation":
       return "Typed tasks work now. To talk to it, open Voice in the panel and turn on Gemini.";
     default:
@@ -163,7 +164,7 @@ export async function createTaskModes({ api, settings, pick }: TaskModesDeps): P
     setText(saved, "");
     const done = await pick(value);
     sync(); // after a refusal this shows the mode still in effect
-    if (done) setText(saved, "Saved. It applies from the next task. If Cloud voice was on, turn it on again in the panel.");
+    if (done) setText(saved, "Saved. It applies from the next task. If Cloud voice was on, turn it on again in the panel, or open the bar again for Gemini.");
   };
   for (const { value, input } of [configured, streaming, qwen]) {
     input.addEventListener("change", () => input.checked && void picked(value));

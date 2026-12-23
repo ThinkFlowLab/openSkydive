@@ -7,7 +7,7 @@ import { createSettingsView, type SettingsView } from "../src/settings/settingsV
 new Date(0).toLocaleString(); // The first call loads the locale's data: on a slow Windows runner that is longer than a test may take.
 
 const DEFAULTS: Settings = {
-  model: { provider: "openrouter", model: "anthropic/claude-haiku-5.5" },
+  model: { provider: "openrouter", model: "qwen/qwen4-35b-a3b" },
   customAddress: null,
   taskModel: "configured",
   appearance: "pill",
@@ -275,7 +275,7 @@ describe("models", () => {
   it("shows the model in use", async () => {
     await open("models");
     expect(byLabel<HTMLSelectElement>("Provider").value).toBe("openrouter");
-    expect(byLabel<HTMLInputElement>("Model").value).toBe("anthropic/claude-haiku-5.5");
+    expect(byLabel<HTMLInputElement>("Model").value).toBe("qwen/qwen4-35b-a3b");
     expect(text()).toContain("OPENROUTER_API_KEY is set");
   });
 
@@ -606,7 +606,8 @@ describe("how tasks run", () => {
     await open("models");
     expect(note()).toBe("");
     for (const [voiceSource, said] of [
-      ["gemini", "turn on Cloud voice in the panel"],
+      ["gemini", "Gemini listens when you open the bar"],
+      [null, "Gemini listens when you open the bar"],
       ["dictation", "turn on Gemini"],
       ["openai", "Your voice goes to OpenAI and your tasks to Google"],
     ] as const) {
@@ -1172,6 +1173,12 @@ describe("history", () => {
   it("says when there is nothing yet", async () => {
     await open("history");
     expect(text()).toContain("No tasks yet");
+  });
+
+  it("shows a spoken request as a sentence", async () => {
+    api.entries = [{ atMs: 1, request: "GO TO MY CALENDAR", mode: "act", outcome: "done", summary: "Done", steps: 1 }];
+    await open("history");
+    expect(root.querySelector("[data-part=history] .request")?.textContent).toBe("Go to my calendar");
   });
 
   it("lists what was asked and how it ended", async () => {

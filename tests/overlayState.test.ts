@@ -1173,3 +1173,20 @@ describe("a past request put back in the box", () => {
     expect(reduce(running, { type: "ui/reuse", text: "Two" })).toBe(running);
   });
 });
+
+describe("what voice heard and did, as a note", () => {
+  const note = (over: object): string => {
+    const event = { type: "voice_intent", intent: "steer", text: "", heard: "", done: true, note: "", ...over } as OverlayInput;
+    return reduce(initialState(), event).liveVoice.note;
+  };
+
+  it.each([
+    [{ text: "OPEN MY NOTES", heard: "OPEN MY NOTES" }, 'Heard "Open my notes": steer "Open my notes"'],
+    [{ text: "Open it", heard: "", done: false, note: "busy" }, 'steer "Open it" (not done: busy)'],
+    [{ intent: "resume" }, "resume"],
+    [{ intent: "answer", note: "allowed" }, "allowed"],
+    [{ intent: "answer" }, "answer"],
+    [{ intent: "answer", done: false, note: "say yes or no" }, "answer (not done: say yes or no)"],
+    [{ intent: "resume", note: "allowed" }, "resume"],
+  ])("%j", (over, said) => expect(note(over)).toBe(said));
+});

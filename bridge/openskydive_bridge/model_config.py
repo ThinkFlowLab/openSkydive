@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Mapping, TypedDict
 
 DEFAULT_PROVIDER = "openrouter"
-DEFAULT_MODEL = "anthropic/claude-haiku-5.5"
+DEFAULT_MODEL = "qwen/qwen4-35b-a3b"
 PROVIDER_VARIABLE = "OPENSKYDIVE_PROVIDER"
 MODEL_VARIABLE = "OPENSKYDIVE_MODEL"
 CUSTOM_BASE_VARIABLE = "OPENSKYDIVE_API_BASE"

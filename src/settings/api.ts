@@ -33,8 +33,8 @@ export interface Settings {
   pauseOnInput: boolean;
   /** A spoken yes or no through Qwen cloud voice may answer the question on screen. On by default; can be turned off here. */
   voiceApprovals: boolean;
-  /** How the person talks. A provider here may use its key for voice; cloud voice still starts off. */
-  voiceSource: VoiceSource;
+  /** The voice the person picked, which may use its key; null until they pick one, and then their keys decide. */
+  voiceSource: VoiceSource | null;
   /** Sent with each request and with cloud voice turned on; local speech recognition listens for it. */
   language: Language;
   /** Windows only. Send input directly to supported app controls. */

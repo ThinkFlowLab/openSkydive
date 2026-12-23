@@ -28,7 +28,7 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   | LM Studio | `http://localhost:1234/v1` (your computer) | none |
   | Custom server | the address you enter | `OPENSKYDIVE_API_KEY`, optional |
 
-  OpenRouter passes a request on to a company that runs the model you chose. For `qwen/qwen4-35b-a3b` openSkydive names
+  OpenRouter passes a request on to a company that runs the model you chose. For the default, `qwen/qwen4-35b-a3b`, openSkydive names
   the companies to try first (PrimeIntellect, Inworld, DeepInfra). `OPENSKYDIVE_HOSTS` names others, or `default` none.
 - **Early start** (on by default with Cloud voice; `OPENSKYDIVE_EARLY_START=0` turns it off) sends your task model the words
   of a sentence while you still say it, from its first three words on, when no task runs. This includes words meant for
@@ -87,8 +87,8 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   user and system environment variables in the Windows registry, or from your login shell on Linux. Nothing is sent.
 - **A Cloud voice key** goes to its provider only while Cloud voice is on (with Streaming, the Gemini key also goes to Google for each task). The app looks a provider's variables up in your
   environment, login shell or keychain when **Voice** or the setup window's voice page shows that provider, and when it
-  starts the bridge with that voice saved. It hands them to the bridge after you click **Use this key**, **Save key** or,
-  in setup, **Save and continue**, except in Private mode. Your task model's key also works for the same company's voice.
+  starts the bridge with that voice saved. It looks up the Gemini key also when no voice is picked, at that start and as you open the bar. It hands them to the bridge after you click **Use this key**, **Save key** or,
+  in setup, **Save and continue**, and a Gemini key you gave the app also when no voice is picked, except in Private mode. Your task model's key also works for the same company's voice.
   The bridge sees every variable the app itself was started with, whatever you pick.
 - **The speech models for Cloud voice** are downloaded from `github.com` (which redirects to GitHub's file servers) when
   you click **Download**, and at no other time. The request has no key and nothing about you or your tasks. The files are
@@ -147,7 +147,7 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   `OPENSKYDIVE_MCP_FILE` names another place for it. `live-voice-spend.jsonl` and, unless `OPENSKYDIVE_RUN_LOGS` names a
   folder, `runs` then go to the same folder as that file.
 - **Run logs** of the agent stay on your computer: one JSONL file per task, kept 7 days (at most 2000), in the `runs` folder of
-  openSkydive's application data (`~/Library/Application Support/dev.thinkflowlab.openskydive/runs` on macOS). They hold timings, step kinds, the model's id, token counts and generation ids, not your task, window titles, trees or code; typed
+  openSkydive's application data (`~/Library/Application Support/dev.thinkflowlab.openskydive/runs` on macOS). They hold timings, step kinds, what paused or resumed the task (your mouse or keyboard, a button, your voice), the model's id, token counts and generation ids, not your task, window titles, trees or code; typed
   text only by its length. `OPENSKYDIVE_RUN_LOGS=off` turns them off, and a folder name there moves them.
 - **The driver's own log** is a second log, kept apart from the run logs, and it also stays on your computer. The
   computer-use driver writes one JSONL file per session to `.computer-use/logs` in your user folder
@@ -243,8 +243,19 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
 
 ## Cloud voice
 
-- **Cloud voice** is off by default. Only you can start it from the panel before a task. Closing the overlay or
-  choosing Private mode stops it. The microphone and both picture permissions require separate choices.
+- **Cloud voice** starts in two ways, both yours: the switch under **Voice**, before a task, or, with Gemini as your voice, opening the bar.
+  Another agent's request never starts it. Closing the overlay or choosing Private mode stops it. The microphone and
+  both picture permissions require separate choices.
+- **Gemini starts with the bar** when it is your voice, its key is there and both speech models are downloaded. It is your
+  voice if you picked it under **Voice** or in setup. If you never picked a voice, it is also yours once you gave
+  openSkydive a Gemini key: one saved in the app, or the one your Google task model or Streaming uses. A
+  `GEMINI_API_KEY` that is only in your environment does not count until you click **Use this key**. From then on Google
+  gets what you say while the bar is open, billed to your key, with no picture of your screen. Pick **Dictation** under **Voice** to stop this for good.
+  A key given to the app changes nothing if a version from before this default saved your settings, or if setup saved
+  **Dictation**: pick Gemini under **Voice** once.
+  **Turn off** keeps it off until you turn it on or restart the app. It does not start in Demo, in Private mode, on
+  Linux, or with **Settings → Appearance → Microphone on when the bar opens** off (or the mic turned off in the panel); dictation is used where it can be.
+  Dictation also takes over when Gemini has not connected within 10 seconds of opening, or ends by itself.
 - **GPT-Live-1.2 preview** (macOS, `scripts/start.sh --gpt-live`). The bridge uses `OPENAI_API_KEY` to open a
   session at `https://api.openai.com/v1/live/sessions`. WebRTC negotiation includes local network candidates.
   Once connected, OpenAI receives continuous microphone audio, including silence, background speech and short

@@ -258,7 +258,7 @@ function howItWorks(api: WelcomeApi, shortcut: string, missing: string[], button
   const talks = api.voice !== null || api.dictation;
   const voice = api.voice === null
     ? "Cloud voice and Streaming are not available on Linux yet."
-    : "Cloud voice stays off until you turn it on under Voice in the panel.";
+    : "If Gemini is your voice, it listens whenever you open the bar. Other cloud voices wait until you turn them on under Voice.";
   const lines: (string | HTMLElement)[][] = [
     ["Press ", el("kbd", {}, [shortcut]), `, then ${talks ? "say or type" : "type"} what to do.`],
     ["It sees your screen and uses your mouse and keyboard. Use them yourself, and it pauses."],
@@ -292,7 +292,10 @@ function withoutCloud(api: WelcomeApi): [title: string, about: string] {
   return ["Dictation", `${where} Free.`];
 }
 
-/** How the person talks. Picking cloud voice keeps the choice and turns no microphone on. */
+const speechGoes = ({ id, maker }: CloudSource): string =>
+  id === "gemini" ? "Gemini listens whenever you open the bar, and gets your speech." : `When you turn it on, your speech goes to ${maker}.`;
+
+/** How the person talks. Picking cloud voice keeps the choice and turns no microphone on here. */
 function voicePage(
   api: VoiceSetupApi,
   streaming: StreamingApi | null,
@@ -316,8 +319,8 @@ function voicePage(
     setShown(details, online);
     setShown(list, cloud.box.checked);
     setText(goes, stream.box.checked
-      ? "For typed tasks too, Google gets your request, window text and screenshots. It gets your speech once you turn Cloud voice on."
-      : `When you turn it on, your speech goes to ${picked().maker}.`);
+      ? "For typed tasks too, Google gets your request, window text and screenshots. It gets your speech whenever you open the bar."
+      : speechGoes(picked()));
     checklist.show(online ? picked() : null);
   }
   async function keep(): Promise<void> {

@@ -94,7 +94,7 @@ describe("model picker", () => {
     expect(control("Provider").value).toBe("openai");
     expect(control("Model").value).toBe("my-model");
     await pick("openrouter");
-    expect(control("Model").value).toBe("anthropic/claude-haiku-5.5");
+    expect(control("Model").value).toBe("qwen/qwen4-35b-a3b");
     await pick("openai");
     expect(control("Model").value).toBe("my-model");
   });
@@ -102,7 +102,7 @@ describe("model picker", () => {
   it("starts at the first provider and its suggested model when Demo is on", async () => {
     await open({ provider: "demo", model: "scripted" });
     expect(control("Provider").value).toBe("openrouter");
-    expect(control("Model").value).toBe("anthropic/claude-haiku-5.5");
+    expect(control("Model").value).toBe("qwen/qwen4-35b-a3b");
   });
 
   it("leaves the model empty with an example when none was tested", async () => {

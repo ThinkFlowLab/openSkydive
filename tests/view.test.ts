@@ -2048,7 +2048,7 @@ describe("changing course while the task works", () => {
       ]),
     );
     expect(rows()).toEqual(["Typing 30", "New instruction: Not 30, make it 20", "Typing 20"]);
-    expect(root.querySelector("[data-part=steps] li[data-kind=instruction]")).not.toBeNull();
+    expect(root.querySelector("[data-part=steps] li[data-kind=instruction]")?.hasAttribute("data-dry")).toBe(false);
     expect(note()).toBe("The agent has your change.");
   });
 
@@ -2319,6 +2319,8 @@ describe("the request cloud voice queued", () => {
     expect(root.querySelector("[data-part=cloud-next]")?.hasAttribute("hidden")).toBe(true);
     show(reduce(on, { type: "voice_queue", text: "<b>open notes</b>", count: 3 }));
     expect(text("[data-part=cloud-next]")).toContain("Next: <b>open notes</b> (+2)");
+    show(reduce(on, { type: "voice_queue", text: "OPEN MY NOTES", count: 1 }));
+    expect(text("[data-part=cloud-next]")).toMatch(/^Next: Open my notes(?! \()/);
     expect(root.querySelector("[data-part=cloud-next] b")).toBeNull();
     (root.querySelector("[aria-label='Cancel next request']") as HTMLElement).click();
     expect(intents.at(-1)).toEqual({ type: "cancelVoiceQueue" });
@@ -2417,6 +2419,15 @@ describe("what cloud voice does now", () => {
     expect(root.querySelector("textarea")?.placeholder).toBe("open the calc");
     show(state([...open, activity("hearing", "open the calc"), activity("thinking")]));
     expect(root.querySelector("textarea")?.placeholder).toBe("Speak or type. Speak over a reply to interrupt.");
+  });
+
+  it("shows the recognizer's capitals as a sentence, in the box, on the bar and in the panel", () => {
+    show(state([...open, activity("hearing", "OPEN THE CALCULATOR")]));
+    expect(root.querySelector("textarea")?.placeholder).toBe("Open the calculator");
+    show(state([...working, paused("Holding…"), activity("hearing", "NO THE OTHER ONE")]));
+    expect(title()).toBe("“No the other one”");
+    show(state([{ type: "ui/open" }, { type: "ui/submit", task: "t1", text: "GO TO MY CALENDAR", at: 0 }, { type: "thinking", task: "t1" }, { type: "ui/open" }]));
+    expect(text("[data-part=request]")).toBe("Go to my calendar");
   });
 
   it("shows the words over a held task, and keeps Resume and Stop", () => {
@@ -2756,6 +2767,16 @@ describe("the History drawer", () => {
   beforeEach(() => {
     read = vi.fn(async () => [entry({}), entry({ request: "Fill in the form", outcome: "stopped", summary: "", mode: "dry", steps: 1, durationMs: null })]);
     show = createView(root, (intent) => intents.push(intent), () => NO_KEY_LABELS, true, read);
+  });
+
+  it("shows a spoken request as a sentence, and puts that in the box to run again", async () => {
+    read.mockResolvedValue([entry({ request: "GO TO MY CALENDAR" })]);
+    show(state(open));
+    await settle();
+    expect(root.querySelector(".past-request")?.textContent).toBe("Go to my calendar");
+    head(0).click();
+    (root.querySelector(".past-reuse") as HTMLElement).click();
+    expect(JSON.stringify(intents.at(-1))).toContain("Go to my calendar");
   });
 
   it("reads the finished tasks each time it opens, not while it stays open", async () => {

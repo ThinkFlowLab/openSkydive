@@ -3,8 +3,8 @@
 use openskydive_lib::brain;
 use openskydive_lib::keys::KeyVault;
 use openskydive_lib::model_ref::ModelRef;
-use openskydive_lib::settings::{Settings, VoiceSource};
-use openskydive_lib::voice_setup::{credentials, download, key, models, KeyState, Models, NO_ANSWER};
+use openskydive_lib::settings::{Settings, TaskModel, VoiceSource};
+use openskydive_lib::voice_setup::{credentials, download, in_use, key, models, on_open, KeyState, Models, NO_ANSWER};
 use std::sync::Mutex;
 
 struct Vault(&'static [&'static str]);
@@ -19,7 +19,7 @@ impl KeyVault for Vault {
 }
 
 fn picked(voice_source: VoiceSource) -> Settings {
-    Settings { voice_source, ..Settings::default() }
+    Settings { voice_source: Some(voice_source), ..Settings::default() }
 }
 
 fn state(source: VoiceSource, settings: &Settings, shell: &dyn Fn(&str) -> Option<String>) -> (KeyState, Vec<&'static str>) {
@@ -84,7 +84,7 @@ fn demo_is_named_because_cloud_voice_is_off_in_it() {
     let demo = Settings { model: ModelRef { provider: "demo".into(), model: "demo".into() }, ..Settings::default() };
     assert!(key(VoiceSource::Gemini, &demo, &everything, &Vault(&[])).demo);
     assert!(!key(VoiceSource::Gemini, &Settings::default(), &everything, &Vault(&[])).demo);
-    assert_eq!(credentials(&Settings { voice_source: VoiceSource::Gemini, ..demo }, &everything, &Vault(&[])), vec![]);
+    assert_eq!(credentials(&Settings { voice_source: Some(VoiceSource::Gemini), ..demo }, &everything, &Vault(&[])), vec![]);
 }
 
 /// A bridge folder whose Python prints `lines` when it runs with `arguments` and nothing otherwise, and exits with `code`.
@@ -112,14 +112,17 @@ fn the_models_answer_is_read_past_other_output() {
 }
 
 #[test]
-fn a_file_without_a_voice_or_with_an_unknown_one_reads_as_dictation_and_keeps_the_rest() {
+fn a_file_keeps_the_picked_voice_and_an_unknown_one_reads_as_dictation() {
     let read = |text: &str| serde_json::from_str::<Settings>(text).unwrap();
-    assert_eq!(read(r#"{"privateMode":true}"#).voice_source, VoiceSource::Dictation);
+    assert_eq!(read(r#"{"privateMode":true}"#).voice_source, None);
+    assert_eq!(read(r#"{"voiceSource":"dictation"}"#).voice_source, Some(VoiceSource::Dictation));
+    let unpicked = serde_json::to_string(&Settings::default()).unwrap();
+    assert_eq!(read(&unpicked).voice_source, None);
     let newer = read(r#"{"voiceSource":"someday","privateMode":true}"#);
-    assert_eq!((newer.voice_source, newer.private_mode), (VoiceSource::Dictation, true));
+    assert_eq!((newer.voice_source, newer.private_mode), (Some(VoiceSource::Dictation), true));
     let kept = serde_json::to_string(&picked(VoiceSource::OpenAi)).unwrap();
     assert!(kept.contains(r#""voiceSource":"openai""#));
-    assert_eq!(read(&kept).voice_source, VoiceSource::OpenAi);
+    assert_eq!(read(&kept).voice_source, Some(VoiceSource::OpenAi));
 }
 
 #[test]
@@ -142,4 +145,68 @@ fn a_download_tells_its_progress_and_how_it_ended() {
     assert_eq!(failed, (vec![(1, 2)], Err("Couldn't download the models: disk full".into())));
     let cut = run("{\"done\": 1, \"total\": 2}", 0);
     assert_eq!(cut.1, Err("The download stopped before it finished. Try again.".into()));
+}
+
+fn google() -> Settings {
+    Settings { model: ModelRef { provider: "google".into(), model: "m".into() }, ..Settings::default() }
+}
+
+const PASTED: Vault = Vault(&["GEMINI_API_KEY"]);
+const EMPTY: Vault = Vault(&[]);
+
+#[test]
+fn gemini_is_the_voice_once_its_key_was_given_to_the_app_and_dictation_otherwise() {
+    let streaming = Settings { task_model: TaskModel::GeminiLive, ..Settings::default() };
+    assert_eq!(in_use(&Settings::default(), &nothing, &PASTED), VoiceSource::Gemini);
+    assert_eq!(in_use(&google(), &everything, &EMPTY), VoiceSource::Gemini);
+    assert_eq!(in_use(&streaming, &everything, &EMPTY), VoiceSource::Gemini);
+    assert_eq!(in_use(&google(), &nothing, &EMPTY), VoiceSource::Dictation);
+    // A key set in the shell for another tool is no wish to talk to Gemini.
+    assert_eq!(in_use(&Settings::default(), &everything, &EMPTY), VoiceSource::Dictation);
+}
+
+#[test]
+fn a_picked_voice_stays_whatever_key_there_is() {
+    for source in [VoiceSource::Dictation, VoiceSource::OpenAi] {
+        assert_eq!(in_use(&picked(source), &everything, &PASTED), source);
+    }
+}
+
+#[test]
+fn the_default_voices_key_is_ready_and_reaches_the_bridge() {
+    let settings = Settings::default();
+    assert_eq!(key(VoiceSource::Gemini, &settings, &nothing, &PASTED).state, KeyState::Ready);
+    assert_eq!(credentials(&settings, &nothing, &PASTED), [("GEMINI_API_KEY".to_string(), "kept".to_string())]);
+}
+
+#[test]
+fn only_gemini_with_its_key_and_the_models_starts_with_the_bar() {
+    let there = || Ok(Models { missing_bytes: 0, problem: None });
+    let starts = |settings: &Settings, vault: &Vault| on_open(|| settings.clone(), &nothing, vault, there);
+    assert_eq!(starts(&Settings::default(), &PASTED), Ok(Some(VoiceSource::Gemini)));
+    assert_eq!(starts(&picked(VoiceSource::Gemini), &PASTED), Ok(Some(VoiceSource::Gemini)));
+    assert_eq!(starts(&picked(VoiceSource::Gemini), &EMPTY), Ok(None));
+    assert_eq!(starts(&picked(VoiceSource::Dictation), &PASTED), Ok(None));
+    assert_eq!(starts(&picked(VoiceSource::OpenAi), &Vault(&["OPENAI_API_KEY"])), Ok(None));
+    assert_eq!(starts(&Settings { private_mode: true, ..Settings::default() }, &PASTED), Ok(None));
+    let demo = ModelRef { provider: "demo".into(), model: "demo".into() };
+    assert_eq!(starts(&Settings { model: demo, ..Settings::default() }, &PASTED), Ok(None));
+}
+
+#[test]
+fn gemini_does_not_start_with_the_bar_without_the_speech_models() {
+    let with = |models: Result<Models, String>| on_open(Settings::default, &nothing, &PASTED, || models);
+    assert_eq!(with(Ok(Models { missing_bytes: 5, problem: None })), Ok(None));
+    assert_eq!(with(Ok(Models { missing_bytes: 0, problem: Some("no package".into()) })), Ok(None));
+    assert_eq!(with(Err(NO_ANSWER.into())), Err(NO_ANSWER.into()));
+}
+
+#[test]
+fn a_voice_picked_while_the_models_are_looked_for_wins() {
+    let now = Mutex::new(Settings::default());
+    let starts = on_open(|| now.lock().unwrap().clone(), &nothing, &PASTED, || {
+        *now.lock().unwrap() = picked(VoiceSource::Dictation);
+        Ok(Models { missing_bytes: 0, problem: None })
+    });
+    assert_eq!(starts, Ok(None));
 }

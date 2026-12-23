@@ -230,7 +230,7 @@ Details for OpenAI Skydive are from OpenAI's [access guide](https://learn.chatgp
 
 - **Built for long tasks.** The agent reads each app's accessibility tree as well as screenshots, and its
   harness is made for long work across several apps ([paper](https://arxiv.org/abs/2611.36988)).
-- **Voice or text.** Speak while the bar is open, or type. A finished sentence starts the task. With the opt-in
+- **Voice or text.** Speak while the bar is open, or type. A finished sentence starts the task. With
   [Cloud voice](docs/live-voice.md) (macOS and Windows, experimental), you can talk over a running task to change it.
 - **[Four modes](docs/using.md#modes).** Act does the task with the app in front. Background does it without bringing
   the app to the front. Dry run shows each step and clicks nothing, then offers to run it for real. Guide shows you each step to do yourself.
@@ -313,7 +313,8 @@ Its harness is described in [Towards Hyper Agents for Long-Horizon Computer Use]
   instead.
 - **Voice** is turned into text on your Mac on macOS. On Windows, the speech recognition may send your audio to
   Microsoft.
-- **Cloud voice** is off by default. It sends your speech to the provider you choose: Google, OpenAI,
+- **Cloud voice** with Gemini starts when you open the bar, once you have given the app a Gemini key and downloaded the speech
+  models, unless **Dictation** is picked under **Voice** (settings saved by an earlier version may have it picked). Without them, and with the other providers, it is off until you turn it on. It sends your speech to the provider you choose: Google, OpenAI,
   OpenRouter (which passes it on to OpenAI) or Alibaba Cloud. Google also gets a task's result and its approval questions, to read them aloud, unless you mute it.
   While you speak and no task runs, your model provider gets your words too, also words meant for somebody else.
   Pictures of your screen go with it only if you turn that on. The GPT-Live preview, which you start from a

@@ -171,3 +171,31 @@ def test_a_quiet_sentence_cannot_allow_or_go_on_but_can_deny():  # #294
     assert decide(said("answer", "确认", answer="allow"), quiet)[0] == DEFAULT
     assert decide(said("answer", "不要", answer="deny"), quiet)[0] == ANSWER
     assert decide(said("resume", "继续"), State(running=True, voice_paused=True, quiet=True))[0] == DEFAULT
+
+
+# No cloud transcript came: a resume goes on when the ear's quote is all that this computer heard (the user's decision,
+# 2026-12-23: "continue" was refused three times running, understood by both).
+HANDS_BEFORE = State(running=True, hands_paused=True, paused_at_start=True)
+
+
+@pytest.mark.parametrize("evidence, local, state, action", [
+    ("continue", "CONTINUE", HANDS_BEFORE, RESUME),
+    ("继续", "继续", VOICE_PAUSED, RESUME),
+    ("continue", "CONTINU", VOICE_PAUSED, DEFAULT),  # cut off here: not the same words
+    ("continue", "DON'T CONTINUE", VOICE_PAUSED, DEFAULT),
+    ("继续", "可以继续吗？", VOICE_PAUSED, DEFAULT),
+    ("continue", "CONTINUE?", VOICE_PAUSED, DEFAULT),
+    ("continue", "", VOICE_PAUSED, DEFAULT),  # one hearing alone
+    ("", "CONTINUE", VOICE_PAUSED, DEFAULT),
+    ("continue", "CONTINUE", HANDS_PAUSED, DEFAULT),  # the pause button, or hands after the sentence began
+    ("continue", "CONTINUE", State(running=True, voice_paused=True, quiet=True), DEFAULT),
+    ("continue", "CONTINUE", State(running=True, voice_paused=True, echo=True), DEFAULT),
+])
+def test_a_resume_with_no_transcript_needs_both_hearings_to_agree(evidence, local, state, action):
+    assert decide(Heard(kind="resume", evidence=evidence, local=local), state)[0] == action
+
+
+@pytest.mark.parametrize("kind, state", [("answer", CARD), ("stop", VOICE_PAUSED), ("change", RUNNING)])
+def test_nothing_but_a_resume_goes_by_this_computers_hearing(kind, state):
+    heard = Heard(kind=kind, evidence="yes", local="YES", answer="allow")
+    assert decide(heard, state)[0] in (DEFAULT, PAUSE)

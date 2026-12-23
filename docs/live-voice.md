@@ -4,8 +4,10 @@
 
 ## Try full-duplex voice (experimental)
 
-> **Experimental (preview).** Full-duplex Cloud voice is off by default, and its behaviour and settings may
-> change. It will become the default in a later release.
+> **Experimental (preview).** Its behaviour and settings may change. With a Gemini key given to the app and the two
+> speech models downloaded, Gemini is the default voice and listens when you open the bar. Otherwise the bar uses
+> dictation, and Cloud voice is off until you turn it on. To keep dictation, pick **Dictation** under **Voice**
+> ([when it starts](privacy.md#cloud-voice)).
 
 With Cloud voice on, you talk to the agent while it works. You can change the task, queue the next one, pause
 it, or answer its questions, without the mouse. This section repeats the test we ran on macOS. It works the same
@@ -55,7 +57,7 @@ on Windows.
 
    The pictures go to the ear's provider. With neither box ticked, the ear hears you but sees nothing; Cloud voice
    works either way.
-7. Click **Turn on cloud voice**. Allow the microphone if asked, and wait a second while the local models load. While a
+7. Click **Turn on cloud voice** (Gemini, once set up, turns on by itself the next time you open the bar, with both boxes off). Allow the microphone if asked, and wait a second while the local models load. While a
    model or the key is missing, the panel lists it with a button that gets it, and this button stays off.
 8. Say a task, then talk while it works: change it, pause it ("停", "wait"), go on ("继续"), or stop it ("取消").
    A stop always pauses first; to end the task, say so again while it is paused, or use the panel's button. When
@@ -123,7 +125,8 @@ Every change to cloud voice is checked against this rule.
   with your words quoted, and only from a pause voice made. With Approve confirmations by voice on, "批准粘贴", "同意粘贴",
   "嗯，可以" answer the card yes and "跳过" no: the ear's answer, quoting your whole sentence, which is not a question. A
   part of it is no answer ("可以" quoted out of "不可以"), nor is a question ("可以吗？"), for the card that was open
-  when you began. This machine's words alone do neither.
+  when you began. This machine's words alone do neither. When no cloud transcript comes, going on (never an answer) needs
+  this machine to have heard the same whole sentence that the ear quotes.
 - **What you say while a task runs:** a change goes to the task; a new request is queued: the panel shows it
   ("Next: …"), and it starts by itself, as a typed task in your words, when the current task ends with its answer.
   The ear's cancel_queued ("那个不要了", "算了", "never mind") and the cancel button beside it drop it; a failure drops it
@@ -245,7 +248,7 @@ answers without a gap can still confuse playback.
    entered. **Streaming** (experimental) uses one Gemini Live session to hear you and to act: it is faster, but it may
    get steps wrong, or say that a step is done when it is not. On Windows, setup offers it too. It is not available on Linux yet. It needs a Gemini API key, and shares one session with your voice only when the ear is **Gemini**.
    **Qwen Omni (realtime)**, under **Another realtime model**, needs the DashScope variables above. A change applies
-   from the next task, and turns Cloud voice off: turn it on again in the panel.
+   from the next task, and turns Cloud voice off: turn it on again in the panel, or with Gemini, close and open the bar.
 4. **Choose the mode** in the panel: **Act** (⌘1 / Ctrl+1) or **Background** (⌘2 / Ctrl+2). In Act, the app a task
    works in comes to the front, and touching the mouse or keyboard pauses the task: say "继续" or press ⌘P. In Background, the app stays
    where it is and your mouse and keyboard don't pause it, except during a step that takes them over (asked

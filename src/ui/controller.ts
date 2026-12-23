@@ -5,13 +5,14 @@ import {
   initialState,
   isRunning,
   reduce,
+  takesDictation,
   takesSteering,
   type OverlayInput,
   type OverlayState,
   type Preferences,
   type Chosen,
 } from "../core/overlayState";
-import { OVERLAY_UI, agentMode, isVoiceEar, type AgentCommand, type VoiceOffWhy } from "../core/protocol";
+import { OVERLAY_UI, agentMode, isVoiceEar, type AgentCommand, type AgentEvent, type VoiceOffWhy, type VoiceProvider } from "../core/protocol";
 import type { AgentTransport } from "../transport/transport";
 import type { Intent, Pane, PanelIntent } from "../core/intent";
 import { routeShortcut } from "../core/shortcutRouter";
@@ -21,6 +22,8 @@ const TICK_MS = 1000;
 export const NOTICE_MS = 4000;
 /** How long the pill shows what voice could not pass on. */
 export const VOICE_ALERT_MS = 4000;
+/** How long a voice that started with the bar may take to connect before dictation gets the microphone back. */
+export const VOICE_CONNECT_MS = 10_000;
 
 export interface ControllerDeps {
   transport: AgentTransport;
@@ -33,6 +36,8 @@ export interface ControllerDeps {
   declineRemote?: (request: string) => void;
   /** Keeps the speaker button's choice for the next start. */
   saveVoiceSound?: (on: boolean) => void;
+  /** The cloud voice that starts when the person opens the bar, or null for dictation. */
+  voiceOnOpen?: () => Promise<VoiceProvider | null>;
   preferences?: Preferences;
 }
 
@@ -49,6 +54,14 @@ const soundField = (state: OverlayState): { voice_sound?: false } => (state.voic
 export class Controller {
   private state: OverlayState;
   private closingVoice = false;
+  /** The person turned cloud voice off with its switch: opening the bar does not turn it on until they do. */
+  private voiceDeclined = false;
+  /** Set while cloud voice was last started by the bar, not by its switch: when it ends, dictation listens again. */
+  private barVoice: "connecting" | "connected" | null = null;
+  /** Runs from that start until the voice connects. */
+  private connectTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The bar was opened again before the bridge said the last voice is off: the voice starts once it is. */
+  private reopened = false;
   /** When the task shown last ended, while the bar still shows it fresh. */
   private endedAt: number | null = null;
   private readonly unsubscribe: () => void;
@@ -66,10 +79,7 @@ export class Controller {
       if (event.type === "voice_request") this.spoken(event.text, event.submit, event.early);
       if (event.type === "voice_steer") this.spokenSteer(event.task, event.text);
       if (event.type === "voice_answer") this.spokenAnswer(event.task, event.id, event.allow);
-      // Turned on just before the overlay closed: it does not listen unseen either.
-      if (event.type === "live_voice" && event.on && (this.state.phase === "idle" || this.closingVoice)) {
-        this.deps.transport.send({ type: "set_live_voice", on: false, why: "overlay_closed" });
-      }
+      if (event.type === "live_voice") this.followVoice(event);
     });
     this.ticker = setInterval(() => this.tick(), TICK_MS);
     deps.render(this.state);
@@ -88,7 +98,7 @@ export class Controller {
   handle(intent: Intent): void {
     switch (intent.type) {
       case "open":
-        return this.apply({ type: "ui/open" });
+        return this.open(intent.remote === true);
       case "close":
         return this.apply({ type: "ui/close" });
       case "submit":
@@ -181,7 +191,79 @@ export class Controller {
     if (closed) this.closeVoice("overlay_closed");
   }
 
+  private open(remote: boolean): void {
+    this.apply({ type: "ui/open" });
+    if (remote) return;
+    this.reopened = this.closingVoice && this.state.liveVoice.on;
+    void this.startVoice();
+  }
+
+  /**
+   * What the bridge says of the voice. A slow bridge may still answer for an earlier opening ("on", then "off") before
+   * the last one, so only the switch ends `barVoice`.
+   */
+  private followVoice({ on, connected }: Extract<AgentEvent, { type: "live_voice" }>): void {
+    if (on) this.refuseLateVoice();
+    // A cold bridge says "off" before it takes the request up: the voice is still opening then.
+    if (this.state.liveVoice.opening) return;
+    if (on && !connected) return this.limitConnecting();
+    this.stopConnectTimer();
+    if (this.barVoice !== null) this.barVoice = on ? "connected" : "connecting";
+    if (!on) this.voiceEnded();
+  }
+
+  /** Turned on just before the overlay closed: it does not listen unseen either. */
+  private refuseLateVoice(): void {
+    if (this.state.phase !== "idle" && !this.closingVoice) return;
+    this.deps.transport.send({ type: "set_live_voice", on: false, why: "overlay_closed" });
+  }
+
+  private limitConnecting(): void {
+    if (this.barVoice !== "connecting" || this.connectTimer !== null) return;
+    this.connectTimer = setTimeout(() => this.giveUpVoice(), VOICE_CONNECT_MS);
+  }
+
+  private voiceEnded(): void {
+    if (this.barVoice !== null && this.state.micTaken && this.state.phase !== "idle") this.apply({ type: "ui/toggleMic" });
+    const { reopened } = this;
+    this.reopened = false;
+    if (reopened) void this.startVoice();
+  }
+
+  private stopConnectTimer(): void {
+    if (this.connectTimer !== null) clearTimeout(this.connectTimer);
+    this.connectTimer = null;
+  }
+
+  private giveUpVoice(): void {
+    this.closeVoice("not_connected");
+    this.apply({ type: "ui/voiceNotConnected" });
+    this.voiceEnded();
+  }
+
+  /** Whether cloud voice may take over from dictation: it listens, and nothing was said to it yet. */
+  private awaitsVoice(): boolean {
+    const { liveVoice, sharing, draft } = this.state;
+    return !this.voiceDeclined && takesDictation(this.state) && liveVoice.opening === undefined && sharing.kind === "all" && draft === "";
+  }
+
+  /** Turns on the voice that starts with the bar, if there is one and dictation still waits for the first word. */
+  private async startVoice(): Promise<void> {
+    const { voiceOnOpen } = this.deps;
+    if (voiceOnOpen === undefined || !this.awaitsVoice()) return;
+    try {
+      const provider = await voiceOnOpen();
+      if (provider === null || !this.awaitsVoice()) return;
+      this.toggleLiveVoice({ type: "toggleLiveVoice", provider });
+      this.barVoice = "connecting";
+      this.limitConnecting();
+    } catch (error) {
+      console.error("openSkydive: could not tell whether cloud voice starts with the bar", error);
+    }
+  }
+
   private closeVoice(why: VoiceOffWhy): void {
+    this.stopConnectTimer();
     if (!this.state.liveVoice.opening && !this.state.liveVoice.on) return;
     if (this.state.liveVoice.opening) this.apply({ type: "ui/openingVoice", provider: null });
     // Keep rejecting delayed actions until the person explicitly switches on again.
@@ -234,14 +316,20 @@ export class Controller {
   }
 
   /**
-   * Turning cloud voice on is for the person alone: never in Private mode, and never while a task runs, when the
-   * agent's own clicks could reach the switch. Turning it off works at any time.
+   * Turning cloud voice on is for the person alone, with its switch or by opening the bar: never in Private mode, and
+   * never while a task runs, when the agent's own clicks could reach the switch. Turning it off works at any time.
    */
   private toggleLiveVoice({ provider, continuous, screen, screenIdle }: Extract<Intent, { type: "toggleLiveVoice" }>): void {
-    if (this.state.liveVoice.opening || this.state.liveVoice.on) return this.closeVoice("switch");
+    if (this.state.liveVoice.opening || this.state.liveVoice.on) {
+      this.voiceDeclined = true;
+      this.barVoice = null;
+      return this.closeVoice("switch");
+    }
     if (this.state.sharing.kind !== "all" || isRunning(this.state.phase)) return;
     if (provider === "gpt-live" && (continuous !== true || this.state.phase === "idle")) return;
     this.closingVoice = false;
+    this.voiceDeclined = false;
+    this.barVoice = null;
     this.apply({ type: "ui/openingVoice", provider: provider ?? "gemini" });
     const pictures = isVoiceEar(provider) || provider === "gpt-live";
     this.deps.transport.send({

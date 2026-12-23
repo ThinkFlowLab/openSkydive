@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::backend::{pump, Invocation};
 use crate::keys::{self, key_variable, KeyVault};
 use crate::login_env;
+use crate::brain::Brain;
 use crate::settings::{Settings, VoiceSource};
 use crate::update::hide_console;
 
@@ -28,7 +29,47 @@ fn needs(source: VoiceSource) -> &'static [&'static str] {
     }
 }
 
-/// The picked voice's variables for the bridge, where they were found; none in Private mode or Demo, which keep voice off.
+/// Whether the person gave openSkydive this voice's key: pasted here, or in use for tasks. One that is only in the
+/// shell may be there for another tool.
+fn given(source: VoiceSource, settings: &Settings, vault: &dyn KeyVault) -> bool {
+    let task_key = key_variable(&settings.model.provider);
+    let streams = source == VoiceSource::Gemini && settings.brain() == Some(Brain::GeminiLive);
+    streams || needs(source).iter().all(|name| task_key == Some(*name) || keys::find_key(name, &|_| None, vault).is_some())
+}
+
+/// The voice the person picked, or else Gemini once they gave its key, and dictation without it.
+pub fn in_use(settings: &Settings, shell: &dyn Fn(&str) -> Option<String>, vault: &dyn KeyVault) -> VoiceSource {
+    let gemini = || {
+        given(VoiceSource::Gemini, settings, vault)
+            && needs(VoiceSource::Gemini).iter().all(|name| keys::find_key(name, shell, vault).is_some())
+    };
+    match settings.voice_source {
+        Some(picked) => picked,
+        None if gemini() => VoiceSource::Gemini,
+        None => VoiceSource::Dictation,
+    }
+}
+
+/// The cloud voice that starts when the person opens the bar: Gemini, with its key and the speech models there.
+/// Looking for the models takes a moment in which the person may pick another voice, so `settings` is read again after.
+pub fn on_open(
+    settings: impl Fn() -> Settings,
+    shell: &dyn Fn(&str) -> Option<String>,
+    vault: &dyn KeyVault,
+    models: impl FnOnce() -> Result<Models, String>,
+) -> Result<Option<VoiceSource>, String> {
+    let gemini = || {
+        let now = settings();
+        in_use(&now, shell, vault) == VoiceSource::Gemini && !credentials(&now, shell, vault).is_empty()
+    };
+    if !gemini() {
+        return Ok(None);
+    }
+    let Models { missing_bytes, problem } = models()?;
+    Ok((missing_bytes == 0 && problem.is_none() && gemini()).then_some(VoiceSource::Gemini))
+}
+
+/// The variables of the voice in use for the bridge, where they were found; none in Private mode or Demo, which keep voice off.
 pub fn credentials(
     settings: &Settings,
     shell: &dyn Fn(&str) -> Option<String>,
@@ -37,7 +78,7 @@ pub fn credentials(
     if settings.private_mode || settings.model.is_demo() {
         return vec![];
     }
-    needs(settings.voice_source)
+    needs(in_use(settings, shell, vault))
         .iter()
         .filter_map(|name| keys::find_key(name, shell, vault).map(|value| ((*name).into(), value)))
         .collect()
@@ -72,7 +113,7 @@ pub fn key(
     let missing: Vec<&'static str> =
         needs(source).iter().copied().filter(|name| keys::find_key(name, shell, vault).is_none()).collect();
     let task_key = key_variable(&settings.model.provider);
-    let given = settings.voice_source == source || needs(source).iter().all(|name| task_key == Some(name));
+    let given = in_use(settings, shell, vault) == source || needs(source).iter().all(|name| task_key == Some(name));
     let (state, variables) = match (missing.is_empty(), given) {
         (false, _) => (KeyState::Missing, missing),
         (true, true) => (KeyState::Ready, needs(source).to_vec()),

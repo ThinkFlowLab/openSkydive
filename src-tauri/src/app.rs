@@ -951,10 +951,28 @@ async fn voice_key(app: AppHandle, source: VoiceSource) -> voice_setup::VoiceKey
     voice_setup::key(source, &settings, &login_env::lookup, &SystemVault)
 }
 
-/// Keeps the voice the person picked, and with it the consent to use its key. Cloud voice stays off.
+/// The voice the person talks with: the one they picked, or the one their keys decide.
+#[tauri::command]
+async fn voice_in_use(app: AppHandle) -> VoiceSource {
+    voice_setup::in_use(&app.state::<Core>().store.load(), &login_env::lookup, &SystemVault)
+}
+
+/// The cloud voice to turn on as the person opens the bar, if any. It may start the bridge's Python (`voice_models`).
+#[tauri::command]
+async fn voice_on_open(app: AppHandle) -> Result<Option<VoiceSource>, String> {
+    let dir = bridge_dir(app.path().resource_dir().ok());
+    tauri::async_runtime::spawn_blocking(move || {
+        let settings = || app.state::<Core>().store.load();
+        voice_setup::on_open(settings, &login_env::lookup, &SystemVault, || voice_setup::models(&dir))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// Keeps the voice the person picked, and with it the consent to use its key.
 #[tauri::command]
 fn choose_voice(app: AppHandle, core: tauri::State<'_, Core>, source: VoiceSource) -> Result<(), String> {
-    let settings = Settings { voice_source: source, ..core.store.load() };
+    let settings = Settings { voice_source: Some(source), ..core.store.load() };
     save_settings(app, core, settings)
 }
 
@@ -2011,6 +2029,8 @@ pub fn run() {
             store_key,
             voice_key,
             choose_voice,
+            voice_in_use,
+            voice_on_open,
             voice_models,
             download_voice_models,
             open_settings,

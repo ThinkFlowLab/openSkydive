@@ -6,7 +6,8 @@ import pytest
 
 
 
-from openskydive_bridge.live_voice import RESUME
+from openskydive_bridge.live_voice import RESUME, _Turn
+from openskydive_bridge.live_port import STEER
 
 from .test_live_voice import App, FakeBackend, LiveEvent, call
 from .test_local_words import FakeSpotter, spoken
@@ -185,4 +186,61 @@ async def test_a_short_fragment_waiting_for_a_connection_is_not_noise():
         assert holder(app) == "voice" and not app.of("resumed")
     finally:
         opening.set()
+        await app.session.close()
+
+
+@pytest.mark.parametrize("local, resumes", [("CONTINUE", True), ("NEVER CONTINUE", False)])
+async def test_continue_with_no_transcript_goes_on_only_when_this_computer_heard_the_same(local, resumes):
+    app = await paused_app()
+    try:
+        app.live._spotter = FakeSpotter(local)
+        await spoken(app)
+        await app.backend.says(ear("resume", "continue"), LiveEvent("turn_done"))
+        assert (holder(app) is None) is resumes and len(app.of("resumed")) == resumes
+    finally:
+        await app.session.close()
+
+
+@pytest.mark.parametrize("transcript", [(), (LiveEvent("heard", text="Continue."),)])
+async def test_continue_does_not_go_on_past_a_change_that_was_lost_while_paused(transcript):
+    app = await paused_app()
+    try:
+        app.live._spotter = FakeSpotter("USE THE SECOND ROW OF THE TABLE")
+        await spoken(app)
+        await app.backend.says(ear("change", "use the second row of the table"), LiveEvent("turn_done"))
+        app.live._spotter = FakeSpotter("CONTINUE")
+        await spoken(app)
+        await app.backend.says(*transcript, ear("resume", "continue"), LiveEvent("turn_done"))
+        assert holder(app) == "voice" and not app.of("resumed")
+    finally:
+        await app.session.close()
+
+
+async def test_a_refused_continue_does_not_block_the_next_one():
+    app = await paused_app()
+    try:
+        app.live._spotter = FakeSpotter("CONTINU")
+        await spoken(app)
+        await app.backend.says(ear("resume", "continue"), LiveEvent("turn_done"))
+        assert holder(app) == "voice"
+        app.live._spotter = FakeSpotter("CONTINUE")
+        await spoken(app)
+        await app.backend.says(ear("resume", "continue"), LiveEvent("turn_done"))
+        assert holder(app) is None
+    finally:
+        await app.session.close()
+
+
+@pytest.mark.parametrize("turn, paused, lost", [
+    ({}, True, True), ({"intents": [STEER]}, True, True), ({"intents": [RESUME]}, True, False),
+    ({"intents": [STEER], "done": [STEER]}, True, False),
+    ({}, False, False), ({"held": True}, True, False), ({"asked": True}, True, False), ({"handled": True}, True, False),
+])
+async def test_what_counts_as_words_lost_during_a_voice_pause(turn, paused, lost):
+    app = await paused_app()
+    try:
+        if not paused:
+            app.session._voice_hands().resume()
+        assert app.live._lost_while_paused(_Turn(9, heard=["use the second row"], **turn)) is lost
+    finally:
         await app.session.close()

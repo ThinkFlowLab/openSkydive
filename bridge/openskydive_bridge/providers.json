@@ -6,8 +6,8 @@
     "keyVariable": "OPENROUTER_API_KEY",
     "keyPage": "openrouter.ai/keys",
     "keyOptional": false,
-    "suggestedModel": "anthropic/claude-haiku-5.5",
-    "exampleModel": "anthropic/claude-haiku-5.5",
+    "suggestedModel": "qwen/qwen4-35b-a3b",
+    "exampleModel": "qwen/qwen4-35b-a3b",
     "about": ""
   },
   {
