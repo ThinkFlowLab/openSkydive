@@ -327,12 +327,17 @@ mod tests {
     }
 
     fn played(rx: &Output) -> Vec<u8> {
-        (0..20_000).map_while(|_| rx.try_recv().ok()).flat_map(|(_, pcm)| pcm).collect()
+        (0..20_000)
+            .map_while(|_| rx.try_recv().ok())
+            .flat_map(|(_, pcm)| pcm)
+            .collect()
     }
 
     #[test]
     fn a_long_reply_waits_whole_and_in_order_at_any_packet_size() {
-        let reply: Vec<u8> = (0..150 * 24000).flat_map(|n| ((n % 30000) as i16).to_le_bytes()).collect();
+        let reply: Vec<u8> = (0..180 * 24000)
+            .flat_map(|n| ((n % 30000) as i16).to_le_bytes())
+            .collect();
         for packet_ms in [10, 20, 40, 100, 200] {
             let device = Duplex::default();
             let (rx, _) = waiting(&device);

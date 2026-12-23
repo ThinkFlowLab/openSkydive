@@ -93,7 +93,7 @@ async def replay(args):
             playing_until = max(playing_until, now) + samples / 24000
             stats["samples"] += samples
             first_at = first_at or now
-            spoken.append(pcm)
+            spoken.append(int.from_bytes(pcm[:2], "little"))
         elif event.type == "voice_cut":
             stats["cuts"] += 1
             if playing_until > now:
@@ -163,7 +163,7 @@ async def replay(args):
         await session.close()
         await asyncio.gather(*tasks)
         stats["usd"] = live._ledger.hour()
-        stats["whole"] = whole = args.reply_s == 1 or spoken == long_reply(args.reply_s)
+        stats["whole"] = whole = args.reply_s == 1 or spoken == [*long_reply(args.reply_s)]
         print(json.dumps(stats))
     return whole and all(stats.get(k) for k in PASSES[args.earlier])
 

@@ -17,9 +17,9 @@ WORDS = {
 PACKET_MS, SPEED = 100, 4  # of a long reply: chosen here, no provider's packets were measured
 
 
-def long_reply(seconds: float) -> list[bytes]:
-    """Its packets: every sample of one is its number, so a player can tell a missing one."""
-    return [(1000 + n).to_bytes(2, "little") * (24 * PACKET_MS) for n in range(int(seconds * 1000 / PACKET_MS))]
+def long_reply(seconds: float) -> range:
+    """The number of each of its packets, which is also the value of every sample in it: a missing one shows."""
+    return range(1000, 1000 + int(seconds * 1000 / PACKET_MS))
 
 
 class Peer:
@@ -57,7 +57,8 @@ class Peer:
             self.done()
 
     async def speak(self, reply):
-        for pcm in long_reply(self.reply_s):
+        for number in long_reply(self.reply_s):
+            pcm = number.to_bytes(2, "little") * (24 * PACKET_MS)
             self.push("response.audio.delta", response_id=reply, delta=base64.b64encode(pcm).decode())
             await asyncio.sleep(PACKET_MS / 1000 / SPEED)
         self.done()
