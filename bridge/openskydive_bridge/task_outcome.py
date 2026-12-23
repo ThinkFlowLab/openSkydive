@@ -3,6 +3,7 @@
 Only handle unambiguous forms. Never use an observation to grant permission or replay input.
 """
 import ast
+import copy
 import re
 import sys
 from collections import Counter
@@ -29,7 +30,11 @@ _CLICK = r'\s*(?:点击?|按下|click)?\s*[“"]?'
 # A single negation can govern several actions: "不要提交或发送", "don't save or submit".
 _NEGATIVE = (r"(?:不(?:要|用|能|必|需要|允许)?|别|禁止|勿|不要再|do not|don['’]t|without|never)"
              + r'(?:' + _CLICK + _VERB + r'[”"]?\s*(?:、|或者|或|以及|和|与|and|or)){0,3}' + _CLICK)
+_QUOTED_TEXT = re.compile(r'[“"](?!\s*' + _VERB + r'\s*[”"])[^”"\n]*[”"]', re.I)
+_NOT = re.compile(r"[不别勿没]|禁止|\b(?:not|never|no|without)\b|n['’]t\b", re.I)
 _SAVE_KEY = re.compile(r'(?:cmd|command|ctrl|control)\+(?:shift\+)?s\b', re.I)
+_ACTION_ONLY = re.compile(r"(?:(?:but|and|then|now|please|但|也|请|并且?|然后|现在|再)\s*)*(?:" + _NEGATIVE + "|" + _CLICK + ")" + _VERB
+                          + r'[”"]?\s*(?:it|them|它|吧|了|按钮|button)?', re.I)
 _ENTERED_TEXT = re.compile(r'(改成|改为|替换为|换成|填成|填为|填写为|输入|填写|填入|写入|type|fill)\s*[“"][^”"\n]*[”"]', re.I)
 
 
@@ -137,42 +142,113 @@ def _form_goals(request: str) -> tuple[dict[str, str], dict[str, bool], set[str]
     return edits, checks, required
 
 
+def _label(name: str) -> str:
+    return re.sub(r'(?:栏|字段|输入框)$', '', name)
+
+
+def actions_in(words: str) -> tuple[set[str], set[str]]:
+    """The actions these words forbid, and those they name without forbidding them."""
+    # Text being entered (for example “保存”) is not an instruction to press a button.
+    instruction = _ENTERED_TEXT.sub(r'\1', words)
+    denied = {name for name, pattern in _ACTIONS.items()
+              if re.search(_NEGATIVE + f"(?:{pattern})", instruction, re.I)}
+    return denied, {name for name, pattern in _ACTIONS.items() if re.search(pattern, instruction, re.I)} - denied
+
+
+def commands_in(change: str) -> str:
+    """The words of a change without its quoted texts, unless the quote is just the name of an action."""
+    return _QUOTED_TEXT.sub('""', change)
+
+
+def _allowed_by(words: str) -> set[str]:
+    """The actions named with no negation beside them: "I told you not to send it" allows nothing."""
+    return {name for clause in _clauses(words) if not _NOT.search(clause) for name in actions_in(clause)[1]}
+
+
+def only_actions(words: str) -> bool:
+    """Whether the words do no more than allow or forbid actions, so that every value asked for before still counts."""
+    return all(not clause or _ACTION_ONLY.fullmatch(clause) for clause in _clauses(words))
+
+
 class TaskOutcome:
     def __init__(self, request: str, shared_app: str | None = None):
         self.shared_app = shared_app
-        self.request = request
-        # Text being entered (for example “保存”) is not an instruction to press a button.
-        instruction = _ENTERED_TEXT.sub(r'\1', request)
-        denied = {name for name, pattern in _ACTIONS.items()
-                  if re.search(_NEGATIVE + f"(?:{pattern})", instruction, re.I)}
-        self.restricted = denied.copy()
-        if _EDIT.search(instruction):
-            self.restricted.update(name for name, pattern in _ACTIONS.items() if not re.search(pattern, instruction, re.I))
-        self.save_requested = any(re.search(_ACTIONS[name], instruction, re.I) and name not in denied
-                                  for name in ("save", "overwrite"))
-        if self.save_requested and "overwrite" not in denied:
-            self.restricted.discard("overwrite")
-        self.edits, self.checks, required = _form_goals(request)
-        self.targets: dict[str, bool] = dict.fromkeys(required, False)
-        self._owners: dict[str, str] = {}
-        self.boxes: dict[str, str] = {}
+        self.request = ""
+        self.forbidden: set[str] = set()
+        self.named: set[str] = set()
+        self.editing = False
         self.actions: dict[str, set[str]] = {}
         self.blocked_action = ""
         self.overwrite = False
-        self.active = bool(self.restricted or self.save_requested or self.edits or self.checks
-                           or "计算器" in request)
-        calculations = []
-        if "计算器" in request:
-            calculations = _CALC.findall(_arithmetic(request))
+        self._drop_values()
+        self._take_actions(request, request)
+        self._take_values(request)
+
+    def _drop_values(self) -> None:
+        self.edits: dict[str, str] = {}
+        self.checks: dict[str, bool] = {}
+        self.targets: dict[str, bool] = {}
+        self._owners: dict[str, str] = {}
+        self.boxes: dict[str, str] = {}
+        self._take_sum("")
+
+    def _take_sum(self, words: str) -> None:
+        calculations = _CALC.findall(_arithmetic(words)) if "计算器" in words else []
         self.calc = calculations[0] if len(calculations) == 1 else None
-        self.longer = _longer(request, self.calc)
+        self.longer = _longer(words, self.calc)
+        self.targets.pop("calculation", None)
         self.digits: dict[str, str] = {}
         self.equals: set[str] = set()
         self.operators: set[str] = set()
         self.pending = ""
         self.expression = ""
         self.start = None
-        self.chinese = bool(re.search(r'[一-龥]', request))
+
+    def _take_actions(self, words: str, commands: str) -> None:
+        """Add the request, or a change to it: the newest words about an action count."""
+        denied, named = actions_in(commands)
+        self.forbidden = self.forbidden - _allowed_by(commands) | denied
+        self.named = (self.named | named) - self.forbidden
+        self.editing = self.editing or _EDIT.search(_ENTERED_TEXT.sub(r'\1', words)) is not None
+        self.restricted = self.forbidden | (_ACTIONS.keys() - self.named if self.editing else set())
+        self.save_requested = bool(self.named & {"save", "overwrite"})
+        if self.save_requested and "overwrite" not in self.forbidden:
+            self.restricted.discard("overwrite")
+        if self.blocked_action not in self.restricted:
+            self.blocked_action = ""
+
+    def _take_values(self, words: str) -> None:
+        """Add the request, or a change to it: the newest words about a field, a box or a sum count."""
+        edits, checks, required = _form_goals(words)
+        labels = set(map(_label, edits))
+        for name in [name for name in self.edits if _label(name) in labels]:
+            del self.edits[name]
+            self.targets.pop("edit:" + name, None)
+        self.edits.update(edits)
+        self.checks.update(checks)
+        self.targets.update(dict.fromkeys(required, False))
+        if "计算器" in words:
+            self._take_sum(words)
+        self.request = f"{self.request}\n{words}".strip()
+        self.active = any((self.restricted, self.save_requested, self.edits, self.checks, "计算器" in self.request))
+        self.chinese = bool(re.search(r'[一-龥]', self.request))
+
+    def after(self, change: str) -> "TaskOutcome":
+        """The check of the same task once the person has changed it. Other words can revise any value asked for before."""
+        changed = copy.deepcopy(self)
+        if not self._keeps_values(change):
+            changed._drop_values()
+        changed._take_actions(change, commands_in(change))
+        changed._take_values(change)
+        return changed
+
+    @staticmethod
+    def _keeps_values(change: str) -> bool:
+        """Whether every clause names an action or a control, so that none can revise another value."""
+        for clause in filter(None, _clauses(change)):
+            if not _ACTION_ONLY.fullmatch(clause) and not _form_goals(clause)[2]:
+                return False
+        return True
 
     def needs_readback(self) -> bool:
         return bool(self.targets or self.edits)
@@ -219,7 +295,7 @@ class TaskOutcome:
                         self.targets.setdefault("edit:" + name, False)
                 for name, expected in self.edits.items():
                     # "城市栏" can refer to "城市", but prefer an exact control named "城市栏".
-                    label = name if name in values else re.sub(r'(?:栏|字段|输入框)$', '', name)
+                    label = name if name in values else _label(name)
                     if label in values:
                         self._owners["edit:" + name] = app
                         self.targets["edit:" + name] = values[label] == expected

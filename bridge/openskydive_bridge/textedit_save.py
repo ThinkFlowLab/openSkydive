@@ -3,6 +3,7 @@
 Only use observations already shared with the agent. Never open a path from a request or a window.
 """
 import ast
+import copy
 import json
 import posixpath
 import re
@@ -12,6 +13,7 @@ from pathlib import PurePosixPath
 from urllib.parse import unquote
 
 from .element_labels import MAX_TEXT, result_text
+from .task_outcome import actions_in, commands_in, only_actions
 
 _GUIDANCE = (
     "If using macOS TextEdit, use plain text (check Format first). Preserve the exact case of the requested "
@@ -90,8 +92,14 @@ def _editor_text(tree: str) -> str | None:
     return "\n".join(_shown(line.split("| ", 1)[1]) for line in match[2].splitlines()[1:])
 
 
+def overwritten_place(save: "TextEditSave | None", shared_app: str | None) -> str:
+    """What the overwrite question names: the requested path while it is sure, else the app the task may use."""
+    return save.path if save and not save.revised else shared_app or ""
+
+
 class TextEditSave:
     guidance = _GUIDANCE
+    revised = False  # the person's later words may have changed the place or the text
 
     @classmethod
     def requested(cls, mode: str, text: str):
@@ -156,10 +164,21 @@ class TextEditSave:
         if self.blocked:
             return ("没有权限保存到指定位置。请提供一个可写的文件夹。" if self.chinese else
                     "TextEdit denied permission to save here. Please choose a writable folder.")
-        if self.sheet and not self.verified:
+        if self.revised or not self.sheet:
+            return None
+        if not self.verified:
             return ("无法确认文件已保存到指定位置。请检查文件夹、文件名和扩展名。" if self.chinese else
                     "Could not verify the save location. Check the folder, filename and extension.")
-        if self.sheet and not self._written():
+        if not self._written():
             return ("无法核实正文与要求完全一致，请检查大小写和内容。" if self.chinese else
                     "Could not verify the exact text. Check the content and capitalization.")
         return None
+
+    def after(self, change: str) -> "TextEditSave":
+        """The check of the same save once the person has changed the task."""
+        if (renamed := TextEditSave.requested("act", change)) is not None:
+            return renamed
+        changed = copy.copy(self)
+        changed.blocked = False
+        changed.revised = self.revised or not only_actions(change) or "save" in actions_in(commands_in(change))[0]
+        return changed

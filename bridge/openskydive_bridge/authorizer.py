@@ -34,7 +34,7 @@ from .gate import (
 from .element_labels import ElementLabels, result_text
 from .hands_off import OWN_SLACK, HandsOff
 from .task_outcome import TaskOutcome
-from .textedit_save import TextEditSave
+from .textedit_save import TextEditSave, overwritten_place
 from .redact import Redactor
 from .run import Run
 
@@ -413,6 +413,7 @@ class Authorizer:
         self._missed = hands_only_taking_over and app_input_takes_over
         self.outcome: TaskOutcome | None = None
         self.save: TextEditSave | None = None
+        self.changes: list[str] = []  # taken from the person while the task runs
         # The user's own words for this task, as typed or said, without what the session puts around them: the
         # agent's first look (first_look.py) names the app from them. Set by the session; "" when there are none.
         self.asked_for = ""
@@ -485,7 +486,7 @@ class Authorizer:
             return why
         if self.outcome and self.outcome.overwrite:
             always_ask = True
-            destination = self.save.path if self.save else self.outcome.shared_app or ""
+            destination = overwritten_place(self.save, self.outcome.shared_app)
             title = (f"覆盖已有内容 {destination}" if self.outcome.chinese else
                      f"Overwrite existing content {destination}").strip()
         if self.save and (why := self.save.refusal(code)):
