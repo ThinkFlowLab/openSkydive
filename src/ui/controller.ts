@@ -2,6 +2,7 @@ import {
   adoptedRequest,
   canAllow,
   canRunForReal,
+  guideFinished,
   initialState,
   isRunning,
   reduce,
@@ -72,10 +73,14 @@ export interface ControllerDeps {
   preferences?: Preferences;
   /** What the core has yet to say about a settings file it could not read; it says it once. */
   unreadSettings?: (() => Promise<string | null>) | undefined;
+  /** The overlay's part of the settings in force. */
+  settingsNow?: (() => Promise<Chosen>) | undefined;
 }
 
 /** Nothing is on the bar that the card about the settings would cover. */
 const RESTS: readonly Phase[] = ["idle", "prompt"];
+/** Where Retry is offered. */
+const ENDED: readonly Phase[] = ["done", "failed"];
 const onCard = (state: OverlayState): boolean => state.phase === "failed" && state.message === SETTINGS_UNREAD;
 const takesCard = (state: OverlayState): boolean => RESTS.includes(state.phase) || onCard(state);
 
@@ -109,6 +114,8 @@ export class Controller {
   private waitedLong = false;
   /** The bar was opened again before the bridge said the last voice is off: the voice starts once it is. */
   private reopened = false;
+  /** The bridge was told to keep the queue's request until the guide on screen is over, and not yet that it is. */
+  private waitsForGuide = false;
   /** When the task shown last ended, while the bar still shows it fresh. */
   private endedAt: number | null = null;
   /** What the core said about the settings, until the person dismisses the card or sends a request from it. */
@@ -346,9 +353,15 @@ export class Controller {
     this.moved(before, next.phase);
   }
 
-  /** The bar closed or opened, and there may be something to say about the settings. */
+  /** The person is through a guide, and the next request may start; or there may be something to say about the settings. */
   private moved(from: Phase, to: Phase): void {
+    if (from === "guiding" && to !== "guiding") this.waitForGuide(false);
     if (from !== to && RESTS.includes(to)) void this.tellUnreadSettings();
+  }
+
+  private waitForGuide(on: boolean): void {
+    if (on || this.waitsForGuide) this.deps.transport.send({ type: "voice_queue_wait", on });
+    this.waitsForGuide = on;
   }
 
   private open(remote: boolean): void {
@@ -389,6 +402,7 @@ export class Controller {
   }
 
   private voiceEnded(): void {
+    this.waitsForGuide = false; // the bridge dropped its queue
     if (this.barVoice !== null && this.state.micTaken && this.state.phase !== "idle") this.apply({ type: "ui/micBack" });
     const { reopened } = this;
     this.reopened = false;
@@ -563,11 +577,24 @@ export class Controller {
 
   /** A task asked for aloud: the same path as typed text, so the same mode, sharing and questions. */
   private spoken(text: string, submit: boolean, early?: true): void {
-    if (this.closingVoice || !this.state.liveVoice.on || this.state.sharing.kind !== "all") return;
-    if (isRunning(this.state.phase) || text.trim() === "") return;
+    const words = text.trim();
+    if (this.closingVoice || !this.state.liveVoice.on || this.state.sharing.kind !== "all" || words === "") return;
+    if (guideFinished(this.state)) return this.spokenOverGuide(words, submit, early);
+    if (!isRunning(this.state.phase)) this.takeSpoken(words, submit, early);
+  }
+
+  private takeSpoken(words: string, submit: boolean, early?: true): void {
     this.apply({ type: "ui/open" });
-    if (submit) this.submit(text.trim(), false, undefined, early ? { early } : {});
-    else this.apply({ type: "ui/draft", text: text.trim() });
+    if (submit) this.submit(words, false, undefined, early ? { early } : {});
+    else this.apply({ type: "ui/draft", text: words });
+  }
+
+  /** The bridge is done with a guide while the person still goes through its pointers. */
+  private spokenOverGuide(words: string, submit: boolean, early?: true): void {
+    // The queue's request: starting now would take away pointers the person has not followed yet.
+    if (this.state.voiceNext?.text.trim() === words) return this.waitForGuide(true);
+    this.apply({ type: "ui/endGuide", early: early === true });
+    this.takeSpoken(words, submit, early);
   }
 
   /** A change said aloud while the task runs: the same path as typed words, so one at a time, kept with the task. */
@@ -619,8 +646,21 @@ export class Controller {
     this.apply({ type: "ui/answer", allow });
   }
 
-  /** Runs the task again as last asked, with the changes the agent read. A follow-up stays one, in its conversation. */
+  /** Asks for the settings first: the core may have taken up an edit of their file by hand, and the bar shows them with the task. */
   private retry(): void {
+    const { settingsNow } = this.deps;
+    if (settingsNow === undefined) return this.tryAgain();
+    const { task } = this.state;
+    void settingsNow()
+      .then((chosen) => this.setPreferences(chosen))
+      .catch((error: unknown) => console.error("openSkydive: could not read the settings before a retry", error))
+      .then(() => {
+        if (this.state.task === task && ENDED.includes(this.state.phase)) this.tryAgain();
+      });
+  }
+
+  /** Runs the task again as last asked, with the changes the agent read. A follow-up stays one, in its conversation. */
+  private tryAgain(): void {
     const { fromAgent, task, turns } = this.state; // pressing Retry does not make another agent's words the person's
     const request = adoptedRequest(this.state);
     const taskId = turns.length === 0 || task === null ? this.deps.newTaskId : (): string => task;

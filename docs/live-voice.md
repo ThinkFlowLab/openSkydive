@@ -133,6 +133,8 @@ Every change to cloud voice is checked against this rule.
   Several queued requests start one after another, in the order you said them.
   The ear's cancel_queued ("那个不要了", "算了", "never mind") and the cancel button beside it drop it; a failure drops it
   too. A pause or a stop keeps it.
+- **What you say while a finished guide is on screen:** a new request ends the guide and starts. A request that was queued
+  while the guide was prepared stays queued until you are through the pointers, and later requests wait behind it.
 - **Anything else unclear takes one default.** A sentence the ear made no call for, one whose quoted words you did not
   say, a question, chat: a running task stays paused and the bar says so ("没听清，任务已暂停，请再说一遍"). Only the ear's
   ack ("嗯", "好的") or the ear's word of no speech lets it go on. A vague change ("点它", the ear's `needs_which`) is
@@ -422,7 +424,9 @@ desktop agent still uses its own model and sharing settings.
   renewed after 50 minutes (Google sends `goAway` near the hour). GPT Realtime's too: the current rules again every 120 s
   (OpenAI's idle limit is not documented and not measured), renewed after 50 minutes (a session ends at 60). OpenRouter's is told the same way and renewed after 25 minutes (a session ends at 30, or after 5 with nothing sent). Audio still goes only while you speak: an open connection carries no silence. If the line is so slow that this computer falls a second behind your voice, the sentence being said is dropped (none of it reaches the model), the task is held and the bar says "Slow network"; voice stays on and the next sentence is heard (`live_input_behind`). A connection that fails while a sentence
   is sent (its start, its audio or its end) is closed; the sentence goes on here, unsent, and ends when you stop,
-  as one with no reply, so a holding word in it still keeps the task paused. A reply to anything said before a task began never acts on it.
+  as one with no reply, so a holding word in it still keeps the task paused. Said to a running task, a sentence that no connection has any more
+  (it ended while one was opening, or its connection went before the reply) is told as lost when you speak again. The task is
+  then paused, unless what you say next is a change it takes. A reply to anything said before a task began never acts on it.
 - **"Go on" means go on.** A spoken resume needs a word for it (继续, continue, go on…), English ones as whole words
   ("go online", "discontinue" are not), and no word that says no (不, 别, don't, not, stop, wait…): "不要继续" keeps the
   task paused.
