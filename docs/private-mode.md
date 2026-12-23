@@ -43,9 +43,13 @@ and after a change in Settings. While a task or its result is on the bar, that w
   If you start openSkydive again before that, it uses its defaults: Private mode off, "Ask before every click" off and
   History on.
 
-After you repair the file by hand, start openSkydive again. It reads the repaired file at once, but the bar, an open
-Settings window and an agent that already started still have the choices from before. A change you save there replaces the
-repaired file, which is then kept as `settings-unreadable.json`. There is one such copy: a later one takes its place.
+After you repair the file by hand, start openSkydive again. It reads the repaired file at once, but the bar keeps the
+choices from before until the next change is saved. An agent that already started keeps them until openSkydive starts again
+or a setting it starts with is changed, such as Private mode or the model. If openSkydive started with the damaged file, that
+agent shares no app and refuses every step on the screen.
+
+The first change you save after the damage replaces the repaired file, which is then kept as `settings-unreadable.json`.
+There is one such copy: a later one takes its place.
 
 ## What Private mode does not guarantee
 

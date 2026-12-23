@@ -172,6 +172,8 @@ pub trait SettingsStore: Send + Sync {
 
 /// Where a file that could not be read is copied before a save replaces it.
 const UNREADABLE_COPY: &str = "settings-unreadable.json";
+/// Said wherever the place of the mistake is: the bar and a started agent do not take up a repaired file.
+const REPAIRED: &str = "If you repair the file, start openSkydive again.";
 
 pub struct FileStore {
     path: PathBuf,
@@ -468,7 +470,7 @@ impl FileStore {
         if known.instead.is_none() {
             return Some(format!(
                 "{unread} Your last change replaced it, and the replaced file is kept as {UNREADABLE_COPY}. \
-                 Check your choices in Settings."
+                 Check your choices in Settings. {REPAIRED}"
             ));
         }
         let used = match known.good {
@@ -480,7 +482,7 @@ impl FileStore {
         };
         Some(match fs::read(&self.path).and_then(|bytes| self.keep_copy(&bytes)) {
             Ok(()) => format!(
-                "{used} {unread} A copy of it is kept as {UNREADABLE_COPY}, and saving a change replaces it."
+                "{used} {unread} A copy of it is kept as {UNREADABLE_COPY}, and saving a change replaces it. {REPAIRED}"
             ),
             Err(why) => format!(
                 "{used} No change can be saved yet: openSkydive cannot read and replace settings.json ({why}). Give your \
@@ -926,6 +928,7 @@ mod tests {
         assert!(store.problem().is_some_and(|place| place.contains("line 1")));
         let told = store.untold_problem().unwrap();
         assert!(told.contains("goes on with the choices it had before") && !told.contains("Private mode"), "{told}");
+        assert!(told.contains("If you repair the file, start openSkydive again."), "{told}");
         store.save(&Settings { mode: OverlayMode::Dry, ..store.load() }).unwrap();
         assert_eq!(restarted(&store).load(), Settings { mode: OverlayMode::Dry, ..mine });
     }
@@ -950,6 +953,7 @@ mod tests {
             store.save(&Settings { private_mode: false, ..store.load() }).unwrap();
             let told = store.untold_problem().unwrap();
             assert!(told.contains("Your last change replaced it"), "{told}");
+            assert!(told.contains("If you repair the file, start openSkydive again."), "{told}");
             assert!(!told.contains("Private mode on") && !told.contains("goes on"), "{told}");
             assert_eq!(store.untold_problem(), None);
         }
@@ -995,7 +999,13 @@ mod tests {
                 if way_out == "access" {
                     mode(&store.path, 0o600);
                     let store = restarted(&store);
-                    assert_eq!(store.untold_problem().is_none(), text == "good");
+                    let named = store.untold_problem();
+                    assert_eq!(named.is_none(), text == "good");
+                    if let Some(told) = named {
+                        assert!(told.contains("If you repair the file, start openSkydive again."), "{told}");
+                        fs::write(&store.path, &good).unwrap();
+                        assert_eq!(restarted(&store).load(), guarded());
+                    }
                     store.save(&Settings { private_mode: false, ..store.load() }).unwrap();
                     assert_eq!(restarted(&store).load().shared_app(), None, "tasks start again");
                     continue;
