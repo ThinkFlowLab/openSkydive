@@ -1,8 +1,10 @@
 """Cross-check numbers before a spoken request or change reaches the desktop agent."""
 
 import itertools
+import math
 import re
 import unicodedata
+from decimal import Decimal
 from typing import NamedTuple
 
 _FIELD = re.compile(r"(?P<account>账号|帐号|账户|帐户|卡号|account|card)|"
@@ -28,8 +30,20 @@ def _whole(text: str) -> int:
     for unit, scale in (("万", 10000), ("千", 1000), ("百", 100), ("十", 10)):
         if unit in text:
             left, right = text.split(unit, 1)
-            return _whole(left or "1") * scale + _whole(right)
+            last = scale // 10 if len(right) == 1 and right.isdigit() else 1  # "一万二" is 12000, "一万零二" is 10002
+            return _whole(left or "1") * scale + _whole(right) * last
     return int(text or "0")
+
+
+_BELOW_WAN = r"(?:\d?千)?(?:0?\d?百)?(?:0?\d?十)?0?\d?"
+# The digits after the last unit are written out in full ("3万500", "2千300"), or one digit stands for the next smaller unit.
+_ONE_HAN_NUMBER = re.compile(rf"(?:(?:{_BELOW_WAN}|\d+)万)?(?:{_BELOW_WAN}|\d{{4}})|(?:{_BELOW_WAN}|\d+)万\d{{2,3}}"
+                             r"|(?:\d+万)?\d千\d{2,3}|\d百\d{2}")
+
+
+def _in_one(text: str) -> str:
+    """A number with units (万千百十) and its digits in 0-9, as digits; unchanged when it is no one number ("1百1百")."""
+    return str(_whole(text)) if _ONE_HAN_NUMBER.fullmatch(text) else text
 
 
 def _numbers(text: str) -> list[re.Match[str]]:
@@ -67,7 +81,7 @@ def _values(text: str) -> list[_Value]:
                 raw = raw.rstrip("0").rstrip(".")
             whole = raw.lstrip("-").partition(".")[0]
             if len(whole) <= 16 and not whole.isdigit():  # keep unit parsing bounded
-                raw = raw.replace(whole, str(_whole(whole)), 1)
+                raw = raw.replace(whole, _in_one(whole), 1)
         as_hyphen = bool(values) and _AS_HYPHEN.fullmatch(" ".join(between.split())) is not None
         values.append(_Value(kind, raw, between == "-", as_hyphen, match[0].startswith("负")))
     return values
@@ -212,36 +226,97 @@ _UNITS = {word: n for n, word in enumerate(
 _SCALE_OF = {"hundred": 100, "thousand": 1000, "million": 1_000_000}
 _NAME = "|".join([*_UNITS, *_SCALE_OF])
 _SPELLED = re.compile(rf"\b(?:a (?=hundred|thousand|million))?(?:{_NAME})(?:(?:[\s-]+|\s+and\s+)(?:{_NAME}))*\b")
-_HAN_NUMBER = re.compile(r"[零〇一幺二两三四五六七八九十百千万]{1,16}")
+# A number with a point or commas, and the units after it, is read as one or left as it is.
+_HAN_NUMBER = re.compile(rf"[0-9]+(?:[.,][0-9]+)+[{_ANY_DIGIT[3:]}]*|[{_ANY_DIGIT}]{{1,64}}")
+_DECIMAL_WITH_UNIT = re.compile(r"(\d+\.\d+)([百千万])")
+_DIGIT_MEETS_HAN = re.compile(rf"(?<=[0-9])(?=[{_ONES[3:]}])|(?<=[{_ONES[3:]}])(?=[0-9])")
 _SIGNS = {"+": " plus ", "=": " equals ", "×": " times ", "÷": " divided by ", "%": " percent ", "&": " and "}
+
+
+_FIGURE = r"\d+(?:,\d+)*(?:\.\d+)?"
+_SIGNED_PRICE = re.compile(rf"([$€£¥]) ?({_FIGURE})")
+_THOUSANDS = re.compile(r"(?<![\d.,])\d{1,3}(?:,\d{3})+(?![\d,])")
+_CURRENCY = {"$": "dollars", "€": "euros", "£": "pounds", "¥": "元"}
+# A number, a Chinese, Japanese or Korean character, a word, or a sign that is no sentence punctuation ("%", "-"). A point,
+# a comma or a colon right before a digit belongs to the number (".50", "1:50").
+_TOKEN = re.compile(rf"{_FIGURE}|[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]|[^\W\d_]+(?:'[^\W\d_]+)?|[.,:](?=\d)"
+                    r"|[^\w\s.,!?;:。、\"“”']")
+_SAID = re.compile(rf"(?<!\d )(?<!\d){_SPELLED.pattern}")  # "5 thousand" stays as it is: "thousand" is no number of its own
+
+
+def _in_figures(text: str) -> str:
+    """``text`` with its numbers in digits, three or more digits said one by one as one number, and "$50" as "50 dollars"."""
+    def figures(number: re.Match) -> str:
+        found = _spelled(number)
+        return found.replace(" ", "") if re.fullmatch(r"\d(?: \d){2,}", found) else found
+    text = "".join(f" {sign} " if unicodedata.category(sign) == "No" else sign for sign in text)  # "5½" is no 51/2
+    said = han_digits(_THOUSANDS.sub(lambda number: number[0].replace(",", ""), _SAID.sub(figures, _plain(text))))
+    return _SIGNED_PRICE.sub(lambda price: f"{price[2]} {_CURRENCY[price[1]]}", said)
+
+
+def one_form(text: str) -> tuple[str, ...]:
+    """The words and numbers of a text without its capitals and sentence punctuation. Two texts with the same form name
+    the same amounts."""
+    return tuple(_TOKEN.findall(_in_figures(text)))
+
+
+def find_hearing_conflict(*texts: str) -> Conflict | None:
+    """Where the hearings of one sentence differ in a number, or None. This computer's recognizer writes "FIFTY DOLLARS"
+    where the other writes "$50": they agree if the whole sentences are the same once their numbers are in digits. Any
+    other word may change an amount ("cents", "half", "twice"), so a difference in one keeps the conflict."""
+    found = find_conflict(*map(in_digits, texts))
+    if found is None:
+        return None
+    return found if len({one_form(text) for text in texts if text.strip()}) > 1 else None
+
+
+def _of_next(scale: int, group: int, smallest: float) -> int | None:
+    """What a scale word leaves of the number being said for the next one, "three" in "two thousand three thousand"; None
+    when it goes on with the same number."""
+    if scale == 100:
+        return group % 100 if group >= 100 else None
+    return group if scale >= smallest else None
 
 
 def _spelled(match: re.Match) -> str:
     """An English number in digits; words that make no one number ("five five", "one two") stay apart, in order."""
-    said, total, group, last = [], 0, 0, 0
-    begun = False
+    said, total, group = [], 0, 0
+    last = 100  # any word may begin a number
+    smallest = math.inf  # the smallest scale over a hundred said in this number
     for word in re.findall(r"[a-z]+", match[0]):
         if word in _SCALE_OF:
             scale = _SCALE_OF[word]
+            if (rest := _of_next(scale, group, smallest)) is not None:
+                said.append(total + group - rest)
+                total, group = 0, rest
             if scale == 100:
                 group = (group or 1) * 100
             else:
-                total, group = total + (group or 1) * scale, 0
-            last, begun = scale, True
+                total, group, smallest = total + (group or 1) * scale, 0, scale
+            last = scale
         elif word in _UNITS:
             value = _UNITS[word]
-            fits = not begun or last >= 100 or (20 <= last < 100 and 0 < value < 10)
+            fits = last >= 100 or (last >= 20 and 0 < value < 10)
             if not fits:
                 said.append(total + group)
-                total = group = 0
-            group, last, begun = group + value, value or 1, True
+                total, group, smallest = 0, 0, math.inf
+            group, last = group + value, value
     return " ".join(str(n) for n in [*said, total + group])
 
 
 def han_digits(text: str) -> str:
-    """Use the same Chinese digits for speech comparison and checking the displayed result."""
-    return _HAN_NUMBER.sub(lambda m: str(_whole(m[0].translate(_DIGITS))) if re.search("[十百千万]", m[0])
-                           else m[0].translate(_DIGITS), text)
+    """Use the same Chinese digits for speech comparison and checking the displayed result. "5万" is 50000."""
+    def digits(number: re.Match) -> str:
+        if (decimal := _DECIMAL_WITH_UNIT.fullmatch(number[0])) is not None:
+            return f"{(Decimal(decimal[1]) * _whole(decimal[2])).normalize():f}"
+        if re.search("[.,]", number[0]):
+            return number[0]
+        apart = _DIGIT_MEETS_HAN.sub(" ", number[0]).translate(_DIGITS)  # "5一" is no 51
+        if re.search("[十百千万]", apart) is None:
+            return apart
+        one = _in_one(number[0].translate(_DIGITS))
+        return one if one.isdigit() else number[0]
+    return _HAN_NUMBER.sub(digits, text)
 
 
 def joined_signs(text: str) -> str:
