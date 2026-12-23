@@ -29,9 +29,9 @@ PASSES = {"ack": CHANGED, "question": (*CHANGED, "paused", "waited_s")}
 TAKEN_BACK = ("interrupted", "held", "paused", "waited_s")
 
 
-def taken_back(args, stats):
-    """The end of a replay with no change in it: the task stayed paused for the second it is watched."""
-    return args.passes == TAKEN_BACK and "waited_s" in stats
+def ended(args, live, agent, stats):
+    """Row two was read or voice went off; with no change said, the task stayed paused for the second it is watched."""
+    return not live.on or 2 in agent.read or (args.passes == TAKEN_BACK and "waited_s" in stats)
 
 
 def clip(path):
@@ -157,7 +157,7 @@ async def replay(args):
             await asyncio.sleep(max(0, started+(n+1)*.02-time.monotonic()))
             if change is not None and session._arbiter.paused and stats["cuts"] >= 2:
                 stats["held"] = True
-            if not live.on or 2 in agent.read or taken_back(args, stats):
+            if ended(args, live, agent, stats):
                 break
         await asyncio.sleep(1)
         stats["changed"] = agent.changed
