@@ -26,7 +26,7 @@ from .hands import READY_TIMEOUT as HANDS_TIMEOUT
 from .keys import READY_TIMEOUT
 from .protocol import Command, Event, StepAnswer
 from . import live_openai, voice_screen
-from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, LiveVoice, VoiceHands
+from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, WITHDRAWN, LiveVoice, VoiceHands
 from .scope import OneApp, Scope
 from .hands_off import HandsOff
 from .task_outcome import TaskOutcome
@@ -83,6 +83,10 @@ def _with_notes(command: Command, text: str, scope: Scope) -> str:
     """The request with the notes of the apps it is for, from those the app sent with it."""
     notes = command.fields.get("notes", {})
     return with_app_notes(scope.notes_for(notes, text, command.fields.get("front_app", "")), text)
+
+
+# How a voice request ends that is over as its task begins (``LiveVoice.held_at_start``).
+ENDS_AT_START: dict[str | None, Callable[[Run], None]] = {"stop": Run.stopped, WITHDRAWN: Run.withdrawn}
 
 
 def _shown_when_refused(mode: str, run: Run) -> Callable[[str, str], None]:
@@ -587,7 +591,7 @@ class Session:
             return f"{n} step{'s' if n != 1 else ''} so far; the last one: {title}"
 
         return VoiceHands(
-            running=self._running, status=status, pause=pause, resume=resume, stop=self._halt, steer=steer,
+            running=self._running, status=status, pause=pause, resume=resume, stop=self._halt, withdraw=self._withdraw, steer=steer,
             last_request=lambda: self._last_request,
             soft_hold=soft_hold,
             release_soft_hold=release_soft_hold,
@@ -749,9 +753,8 @@ class Session:
         self._asked_for = asked_for  # the user's own words: what is said about this task is in their language
         self._authorize = authorize
         said_before = self.live.held_at_start(asked_for) if self.live is not None else None  # as said, no preamble
-        if said_before == "stop":  # the user cancelled this voice request before it began: it ends as it begins
-            await self._halt()
-            self.live.forget()
+        if said_before in ENDS_AT_START:  # cancelled by the user, or given up by voice, before it began
+            await self._end_at_start(ENDS_AT_START[said_before])
             return
         if self._mode == "act" and asked_for:
             authorize.outcome = self._outcome(asked_for)
@@ -779,11 +782,22 @@ class Session:
 
         The agent is cancelled even when saying "stopped" fails: once the app is gone every event fails, and a run
         left going would carry on to its next model call and its next input with nobody watching."""
+        await self._end_run(Run.stopped)
+
+    async def _withdraw(self) -> None:
+        """``_halt`` for a task that voice began by itself, on words that asked for none."""
+        await self._end_run(Run.withdrawn)
+
+    async def _end_at_start(self, say_ended: Callable[[Run], None]) -> None:
+        await self._end_run(say_ended)
+        self.live.forget()
+
+    async def _end_run(self, say_ended: Callable[[Run], None]) -> None:
         worker, self._worker = self._worker, None
         try:
             if self._run is not None:
                 self._arbiter.signal(stop())
-                self._run.stopped()
+                say_ended(self._run)
         finally:
             if worker is not None:
                 worker.cancel()

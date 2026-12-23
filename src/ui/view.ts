@@ -557,6 +557,9 @@ export function taskModelLabel(state: Pick<OverlayState, "taskModel">): { text: 
 
 export const CLOUD_ON = "Cloud voice on";
 
+/** What voice could not pass on, first on the open panel's line; the pill has it as its title. */
+const lostWords = (state: OverlayState): string => state.voiceAlert && `${state.voiceAlert}. `;
+
 /** The active destination and the provider's cost or budget reservation. */
 export function cloudLine(state: OverlayState): string {
   const { liveVoice } = state;
@@ -574,7 +577,7 @@ export function cloudLine(state: OverlayState): string {
   const spent = `$${liveVoice.spentUsd.toFixed(2)} so far`;
   const { provider = "gemini", note } = liveVoice;
   const { maker, keyName } = CLOUD_SOURCES[provider];
-  return `${CLOUD_ON}: your microphone is on. Speech goes to ${maker}, billed to your ${keyName} key, ${spent}.${note && ` ${note}`}`;
+  return `${lostWords(state)}${CLOUD_ON}: your microphone is on. Speech goes to ${maker}, billed to your ${keyName} key, ${spent}.${note && ` ${note}`}`;
 }
 
 const cloudBadge = (): HTMLElement => el("span", { class: "cloud-badge", "data-part": "cloud-badge" }, [CLOUD_ON]);

@@ -16,6 +16,7 @@
 {"dir":"event","type":"done","task":"t1","summary":"Saved Q3-revenue.pdf to Desktop","steps":4}
 {"dir":"event","type":"failed","task":"t1","reason":"Couldn't find Export in Ledger","detail":"nothing changed"}
 {"dir":"event","type":"stopped","task":"t1"}
+{"dir":"event","type":"stopped","task":"t5","withdrawn":true}
 {"dir":"event","type":"steer","task":"t1","state":"taken"}
 {"dir":"event","type":"steer","task":"t1","state":"read"}
 {"dir":"event","type":"steer","task":"t1","state":"not_taken"}

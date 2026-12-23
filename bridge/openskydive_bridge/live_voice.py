@@ -169,6 +169,7 @@ SAY_AGAIN = "Didn't catch that request: say it again"  # a request or change wit
 # A sentence begun this soon after the one whose request started the running task is its rest (a breath split it):
 # that task gets the whole sentence (v8.1 test, turns 2 and 3).
 JOIN_GAP_S = 1.5
+WITHDRAWN = "withdrawn"  # a start that voice gave up before its task began (``held_at_start``)
 STEER_NOT_TAKEN = "not taken: repeat the instruction or press Resume"
 # A change or request said mid-task that was not delivered: the task stays paused, never goes on with the old plan
 # (a customer's requirement, 2026-12-21). On the bar (``voice_alert``) and in the panel.
@@ -275,6 +276,7 @@ class VoiceHands:
     pause: Callable[[], bool]
     resume: Callable[[], bool]
     stop: Callable[[], Awaitable[None]]
+    withdraw: Callable[[], Awaitable[None]]  # end the task that a sentence's first words began: nobody asked for it
     steer: Callable[[str], Awaitable[bool]]  # whether the agent took it, once the app sent it on
     soft_hold: Callable[[], bool]  # hold the hands while the user speaks
     release_soft_hold: Callable[[], bool]  # only the speaking hold; any other hold stays
@@ -572,7 +574,7 @@ class LiveVoice:
         self._rest_task: asyncio.Task | None = None  # that steer, once the task began
         self._steering = 0  # spoken changes on their way to the task, not yet taken
         # A request on its way to start when the user said pause or stop: its task is held the moment it begins
-        # (``held_at_start``), or ends as stopped (a stop said), as (its words, when, PAUSE or STOP).
+        # (``held_at_start``), or ends as stopped (a stop said), as (its words, when, PAUSE, STOP or WITHDRAWN).
         self._hold_start: tuple[str, float, str] | None = None
         self._activity: tuple[str, str, bool] | None = None  # what the bar was last told (``_show_activity``)
         self._stop_said = 0  # the last ended sentence that said, or may have said, pause or stop (``_stopped``)
@@ -1091,8 +1093,8 @@ class LiveVoice:
 
     def held_at_start(self, request: str) -> str | None:
         """A task begins (Session): PAUSE when it is the voice request the user said pause to before it began (it
-        begins held), STOP when they cancelled it (it ends as it begins), else None. Only that request, and only
-        within ``START_WAIT_S`` of the words: a task the user starts themselves is theirs."""
+        begins held), STOP when they cancelled it or WITHDRAWN when voice gave it up (either ends as it begins), else
+        None. Only that request, and only within ``START_WAIT_S`` of the words: a task the user starts themselves is theirs."""
         self._began_words = request.strip()  # which task runs: the rest of a sentence goes only to the one it began
         rest, self._rest_on_start = self._rest_on_start, None
         if rest is not None and rest[0].strip() == request.strip() and self._clock() - rest[2] < START_WAIT_S:
@@ -1405,7 +1407,7 @@ class LiveVoice:
         while turn.early and self._starting():
             if not self.on or self._clock() >= until:
                 turn.early, turn.task_epoch = False, NO_EPOCH
-                self._hold_start = (self._started_words, self._clock(), STOP)
+                self._hold_start = (self._started_words, self._clock(), WITHDRAWN)
                 self._started_at = None
                 return
             await asyncio.sleep(0.02)
@@ -1425,7 +1427,7 @@ class LiveVoice:
         turn.early = False
         self._mark("live_early_dropped", turn=turn.n)
         if self._hands.running() and turn.task_epoch == self._task_epoch:
-            await self._hands.stop()
+            await self._hands.withdraw()
             self._keep_said(turn, turn.task_epoch)
         if self.on and not turn.heard:
             self._alert(SAY_AGAIN)

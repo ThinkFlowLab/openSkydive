@@ -1,13 +1,16 @@
 import importlib
+import io
 import json
 import os
 import subprocess
 import sys
 import tempfile
 from collections.abc import Iterator
+from email.message import Message
 from importlib.machinery import ModuleSpec
 from pathlib import Path
 from types import ModuleType
+from urllib.error import HTTPError
 from urllib.request import Request
 
 import pytest
@@ -369,6 +372,19 @@ def test_a_failed_ping_says_why_in_plain_words(error: Exception, reason: str) ->
     result = probe(True, OPENROUTER, READY, fails(error))
     assert result.ping is not None and not result.ping.ok
     assert result.ping.reason.startswith(reason)
+
+
+@pytest.mark.parametrize("body, reason", [
+    (json.dumps([{"error": {"code": 404, "message": "Use models/new."}}], indent=2), "Use models/new."),  # as Google sends it
+    ("<html>proxy</html>", "HTTP Error 404: Not Found"),
+    ("[" * 200_000, "HTTP Error 404: Not Found"),
+], ids=["google", "html", "nested"])
+def test_a_refused_ping_gives_the_providers_explanation(monkeypatch: pytest.MonkeyPatch, body: str, reason: str) -> None:
+    def refuse(request: Request, timeout: float) -> None:
+        raise HTTPError(request.full_url, 404, "Not Found", Message(), io.BytesIO(body.encode()))
+
+    monkeypatch.setattr(doctor, "urlopen", refuse)
+    assert probe(True, OPENROUTER, READY, doctor.send_request).ping == Ping(ok=False, reason=reason)
 
 
 def test_a_reply_that_is_not_a_chat_answer_fails_the_ping() -> None:

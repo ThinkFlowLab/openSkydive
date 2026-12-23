@@ -75,7 +75,8 @@ export type AgentEvent =
   | { type: "undone"; task: string; summary: string }
   | { type: "done"; task: string; summary: string; steps: number }
   | { type: "failed"; task: string; reason: string; detail: string }
-  | { type: "stopped"; task: string }
+  /** `withdrawn`: voice ended the task it had begun on a sentence's first words, which nobody had asked for in full. */
+  | { type: "stopped"; task: string; withdrawn?: true }
   /**
    * What became of a new instruction sent while the task runs (`follow_up`): `taken` by the agent, which reads it
    * before its next step, and any question then open was withdrawn, answered no; `read` once the agent has it;
@@ -274,9 +275,11 @@ export function isTarget(value: unknown): value is string {
   return typeof value === "string" && chars(value) <= TARGET_MAX_CHARS;
 }
 
-/** Only a voice request that is a sentence still being said has it; anything but `true` is left out. */
-function keepEarly(event: Record<string, unknown>, json: Record<string, unknown>): void {
-  if (event["type"] === "voice_request" && json["early"] === true) event["early"] = true;
+/** The one event type each optional mark belongs to; anything but `true` is left out. */
+const MARKS = { early: "voice_request", withdrawn: "stopped" } as const;
+
+function keepMarks(event: Record<string, unknown>, json: Record<string, unknown>): void {
+  for (const [mark, type] of Object.entries(MARKS)) if (event["type"] === type && json[mark] === true) event[mark] = true;
 }
 
 /** Events whose `state` must be a word this overlay knows. */
@@ -310,7 +313,7 @@ export function parseEvent(line: string): AgentEvent | null {
     if (isScreenText(json["screen_text"])) event["screen_text"] = [...json["screen_text"]];
     if (isTarget(json["target"])) event["target"] = json["target"];
   }
-  keepEarly(event, json);
+  keepMarks(event, json);
   const known = KNOWN_STATES[event["type"] as string];
   if (known && !known.includes(event["state"])) return null;
   if (event["type"] === "live_voice" && VOICE_PROVIDERS.includes(json["voice_provider"] as VoiceProvider)) {

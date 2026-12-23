@@ -101,6 +101,10 @@ class Run:
     def stopped(self) -> None:
         self._end("stopped")
 
+    def withdrawn(self) -> None:
+        """Voice began this task on a sentence's first words and takes it back: the whole sentence asked for none."""
+        self._end("stopped", withdrawn=True)
+
     def step_over(self) -> None:
         """Nothing of the step is left to run: the app may take back Esc and the bar."""
         self.keys.release()

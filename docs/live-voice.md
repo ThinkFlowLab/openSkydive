@@ -313,7 +313,9 @@ desktop agent still uses its own model and sharing settings.
   its text goes to the model once you have finished ([what is sent](privacy.md#model-providers)). The end of the sentence does not stop the step under way if
   it only goes on from the words the agent already had. It does stop it when the words were heard differently, or when a
   word such as "no", "keep" or "except" follows. If the ear decides that the sentence was no request, or voice goes off
-  before you have finished, the task ends. Speech too faint to start a task starts none early either.
+  before you have finished, the task ends (`stopped` with `"withdrawn": true`): the panel is open, Cloud voice goes on
+  listening, and the history has a record only if the task had taken a step. The Stop button and its shortcut still turn
+  Cloud voice off. Speech too faint to start a task starts none early either.
 - OpenRouter (`voice_provider` `openrouter`): `OPENROUTER_API_KEY`, the same extra, model, rules and prices as GPT Realtime.
   OpenRouter relays the session (`/api/alpha/realtime`) and refuses to transcribe it, so each sentence also goes to its
   transcription endpoint with `gpt-4o-mini-transcribe`. Every sentence waits for that text at most 3 s after its reply ended;
