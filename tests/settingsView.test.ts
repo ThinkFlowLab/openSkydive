@@ -1444,11 +1444,6 @@ describe("a change that is refused or still being saved", () => {
   it("keeps two shortcuts recorded before the first is saved", async () => {
     await open("shortcuts");
     const answer = holdSaves();
-    const press = (action: string, code: string): void => {
-      const recorder = root.querySelector<HTMLElement>(`[data-action="${action}"]`);
-      recorder?.click();
-      recorder?.dispatchEvent(new KeyboardEvent("keydown", { code, key: code.slice(-1), metaKey: true, bubbles: true, cancelable: true }));
-    };
     press("pause", "KeyJ");
     press("mic", "KeyL");
     await flush();
@@ -1486,6 +1481,96 @@ describe("a change that is refused or still being saved", () => {
     api.runningApps = async () => ((asked += 1), []);
     view.update({ ...api.settings, privateMode: true });
     expect(asked).toBe(0);
+  });
+
+  const press = (action: string, code: string, modifiers: KeyboardEventInit = { metaKey: true }): HTMLElement => {
+    const recorder = root.querySelector<HTMLElement>(`[data-action="${action}"]`) as HTMLElement;
+    recorder.click();
+    recorder.dispatchEvent(new KeyboardEvent("keydown", { code, key: code.slice(-1).toLowerCase(), bubbles: true, cancelable: true, ...modifiers }));
+    return recorder;
+  };
+  const alerts = (): (string | null)[] =>
+    [...root.querySelectorAll("[role=alert]")].map((said) => said.textContent).filter((said) => said !== "");
+
+  it.each([
+    ["another action's keys", "KeyP", { metaKey: true }, "⌘P is used by Open or close and Pause or resume"],
+    ["no modifier", "KeyK", {}, "The open shortcut needs Ctrl, ⌥, ⇧ or ⌘ with the key."],
+  ])("says under a shortcut why it was refused: %s", async (_why, code, modifiers, reason) => {
+    await open("shortcuts");
+    const recorder = press("toggle", code, modifiers);
+    expect(beside(recorder)).toBe(reason);
+    press("toggle", "KeyJ");
+    await flush();
+    expect(alerts()).toEqual([]);
+  });
+
+  it.each([
+    ["the model", () => holdSaves(), "disk full", "disk full"],
+    ["its key", () => {
+      let refuse: (error: Error) => void = () => {};
+      api.storeKey = () => new Promise((_, reject) => (refuse = reject));
+      return async (reason: string) => (refuse(new Error(reason)), await flush());
+    }, "locked", "Could not confirm that OPENROUTER_API_KEY was saved. Check your system keychain and try again."],
+  ] as const)("says on the page now open that %s from the model form was refused", async (_what, hold, refusal, reason) => {
+    await open("models");
+    const answer = hold();
+    root.querySelector<HTMLInputElement>("form.model-picker input[type=password]")!.value = "a key";
+    button("Save").click();
+    await flush();
+    await view.show("updates");
+    await answer(refusal);
+    expect(alerts()).toEqual([`Your last change was not saved: ${reason}`]);
+  });
+
+  it("says a refused model once, in its form, while the form is on the page", async () => {
+    await open("models");
+    api.rejectWith = "disk full";
+    button("Save").click();
+    await flush();
+    expect(alerts()).toEqual(["disk full"]);
+  });
+
+  it.each([
+    ["a switch", "privacy", () => change(byLabel("Private mode"), true)],
+    ["the model form", "models", () => button("Save").click()],
+  ])("still says why %s was refused once the page that was loading is there", async (_what, from, act) => {
+    await open(from);
+    const answer = holdSaves();
+    act();
+    let load: () => void = () => {};
+    api.updateStatus = () => new Promise((resolve) => (load = () => resolve(api.update)));
+    const loaded = view.show("updates");
+    await flush();
+    await answer("disk full");
+    expect(alerts()).toEqual(["disk full"]);
+    load();
+    await loaded;
+    expect(root.querySelector("h1")?.textContent).toBe("Updates");
+    expect(alerts()).toEqual(["Your last change was not saved: disk full"]);
+    change(byLabel("Check for updates"), false);
+    expect(alerts()).toEqual([]);
+  });
+
+  it("does not say a reason again on the next page once it was said on its own", async () => {
+    await open("privacy");
+    api.rejectWith = "disk full";
+    change(byLabel("Private mode"), true);
+    await flush();
+    expect(alerts()).toEqual(["disk full"]);
+    await view.show("updates");
+    expect(alerts()).toEqual([]);
+  });
+
+  it("brings into view why Never send notes was refused", async () => {
+    const seen: (string | null)[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+      seen.push(this.textContent);
+    };
+    await open("notes");
+    api.refuseNote = "Your app notes could not be saved: disk full";
+    change(byLabel("Never send notes"), true);
+    await flush();
+    expect(seen).toEqual([api.refuseNote]);
   });
 
   it("shows what another window saved", async () => {

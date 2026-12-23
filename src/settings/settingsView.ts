@@ -92,6 +92,48 @@ function explain(reason: string, control: HTMLElement, page: HTMLElement): HTMLE
   return said;
 }
 
+/** Why changes were refused, said where the person looks. */
+class Refusals {
+  private said: HTMLElement[] = [];
+  /** Those said on a page that another one is about to replace. */
+  private late: [string, HTMLElement][] = [];
+  private loading = 0;
+
+  constructor(private readonly page: HTMLElement) {}
+
+  clear(): void {
+    for (const said of this.said) said.remove();
+    this.said = [];
+    this.late = [];
+  }
+
+  say(reason: string, control: HTMLElement): void {
+    this.sayAgainIfReplaced(reason, control);
+    this.said.push(explain(reason, control, this.page));
+  }
+
+  /** The model form says its own reasons, which are lost with its page. */
+  sayForForm(reason: string, form: HTMLElement): void {
+    if (form.isConnected) this.sayAgainIfReplaced(reason, form);
+    else this.say(reason, form);
+  }
+
+  /** Replaces the page once `load` is done, and says again there what was refused meanwhile. */
+  async whileLoading(load: () => Promise<void>): Promise<void> {
+    this.loading += 1;
+    try {
+      await load();
+    } finally {
+      this.loading -= 1;
+    }
+    for (const [reason, control] of this.late.splice(0)) this.say(reason, control);
+  }
+
+  private sayAgainIfReplaced(reason: string, control: HTMLElement): void {
+    if (this.loading > 0) this.late.push([reason, control]);
+  }
+}
+
 /** One choice out of a few, side by side in one row. */
 function segments<K extends "appearance" | "defaultView">(name: K, label: string, options: [Settings[K], string][], { follow, save }: Saving, hint: string): HTMLElement {
   const buttons = options.map(([value, text]) => {
@@ -238,20 +280,14 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
   /** Looks again, on the open Models page, which modes can be picked: a key may have been saved elsewhere. */
   let refreshModes = async (): Promise<void> => {};
 
-  let reasons: HTMLElement[] = [];
-  const clearReasons = (): void => {
-    for (const reason of reasons) reason.remove();
-    reasons = [];
-  };
-  const refuse = (reason: string, control: HTMLElement): void => void reasons.push(explain(reason, control, body));
-
+  const refusals = new Refusals(body);
   const save = async (change: Change, control: HTMLElement): Promise<boolean> => {
-    clearReasons();
+    refusals.clear();
     try {
       await stored.change(change);
       return true;
     } catch (error) {
-      refuse(messageOf(error), control);
+      refusals.say(messageOf(error), control);
       return false;
     }
   };
@@ -305,7 +341,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       const input = el("input", { type: "checkbox" });
       input.checked = on;
       input.addEventListener("change", async () => {
-        clearReasons();
+        refusals.clear();
         const asked = input.checked;
         // Locked until fill() draws a fresh switch, so a second change cannot be compared with the first one's answer.
         input.disabled = true;
@@ -313,13 +349,13 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           await api.setStartAtLogin(asked);
         } catch (error) {
           await fill();
-          refuse(messageOf(error), row);
+          refusals.say(messageOf(error), row);
           return;
         }
         // The system can accept a change and keep the item as it was, for example one it cannot remove.
         const now = await fill();
         if (now !== null && now !== asked) {
-          refuse(`The system did not change Start at login. It is still ${now ? "on" : "off"}.`, row);
+          refusals.say(`The system did not change Start at login. It is still ${now ? "on" : "off"}.`, row);
         }
       });
       row.replaceChildren(field(label, input, "Opens openSkydive when you sign in. The microphone stays off and no task starts."));
@@ -356,7 +392,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           },
           saveModel: async (change) => {
             await stored.change(() => change);
-            clearReasons();
+            refusals.clear();
           },
         },
         {
@@ -366,6 +402,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           saved: ({ model }) => {
             saved.textContent = `Saved ${formatModelRef(model)}. It applies from the next task.`;
           },
+          refused: (reason) => refusals.sayForForm(reason, picker),
         },
       );
       picker.addEventListener("input", () => (saved.textContent = ""));
@@ -415,14 +452,14 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     async shortcuts(into) {
       const bindings = (await api.bindings()) as Bindings;
       const platform = api.platform();
+      const recorderOf = (action: Action): HTMLElement => into.querySelector(`[data-action="${action}"]`) as HTMLElement;
       const store = async (action: Action, change: (shortcuts: Record<string, string>) => Record<string, string>): Promise<void> => {
-        const recorder = into.querySelector(`[data-action="${action}"]`) as HTMLElement;
-        if (await save((now) => ({ shortcuts: change(now.shortcuts) }), recorder)) await show("shortcuts");
+        if (await save((now) => ({ shortcuts: change(now.shortcuts) }), recorderOf(action))) await show("shortcuts");
       };
       const record = (action: Action, pressed: string): void => {
-        into.querySelector("[role=alert]")?.remove();
+        refusals.clear();
         const refused = refusal(action, pressed, bindings, platform);
-        if (refused !== null) return void into.append(alert(refused));
+        if (refused !== null) return refusals.say(refused, recorderOf(action));
         void store(action, (shortcuts) => ({ ...shortcuts, [action]: pressed }));
       };
       const reset = (action: Action): void => void store(action, ({ [action]: _dropped, ...rest }) => rest);
@@ -542,8 +579,10 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     const label = PANES.find(([id]) => id === pane)?.[1] ?? "";
     const content = el("div", { class: "pane-body" });
     const shown = stored.startPage();
-    await panes[pane](content);
-    body.replaceChildren(el("h1", {}, [label]), content);
+    await refusals.whileLoading(async () => {
+      await panes[pane](content);
+      body.replaceChildren(el("h1", {}, [label]), content);
+    });
     shown();
   };
 
