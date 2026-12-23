@@ -4,6 +4,8 @@ import asyncio
 
 import pytest
 
+from openskydive_bridge.live_voice import WORD_PAUSED_EN, WORD_PAUSED_ZH
+
 from .test_live_voice import SLOW, App, LiveEvent, Steerable, ear
 
 ASKED = "打开计算器算一下三加五"
@@ -129,6 +131,29 @@ async def test_a_holding_word_holds_the_new_task_as_soon_as_it_is_heard(words, b
     assert holder(app) == held
     await app.live.audio(b"\1" * 640)
     assert sum(name == "live_cut_at_once" for name, _ in app.marks) == (held == "voice")
+    await app.session.close()
+
+
+@pytest.mark.parametrize("words, stop, told", [
+    ("打开计时器，然后把它停下来", "把它停下来", WORD_PAUSED_ZH), ("open the timer and then stop it", "stop it", WORD_PAUSED_EN)])
+async def test_a_request_with_a_stop_in_the_same_sentence_begins_paused_and_the_bar_says_why(words, stop, told):
+    app = await listening()
+    app.here.words = words
+    await app.speak()
+    await app.backend.says(LiveEvent("heard", text=words), ear("request", words), ear("stop", stop), DONE)
+    assert [e.fields["text"] for e in app.of("voice_alert")] == [told]
+    await begins(app, words)
+    assert holder(app) == "voice"
+    await app.session.close()
+
+
+async def test_a_stop_beside_an_ack_with_nothing_on_its_way_says_nothing_of_a_pause():
+    app = await listening()
+    words = "好的，那个先别做了"
+    app.here.words = words
+    await app.speak()
+    await app.backend.says(LiveEvent("heard", text=words), ear("ack", "好的"), ear("stop", "那个先别做了"), DONE)
+    assert not any(e.fields["text"] == WORD_PAUSED_ZH for e in app.of("voice_alert"))
     await app.session.close()
 
 

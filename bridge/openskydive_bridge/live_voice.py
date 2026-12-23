@@ -2815,6 +2815,8 @@ class LiveVoice:
         request did not get through, unless the first call took text: that one had the whole sentence."""
         if name in (PAUSE, STOP) and not self._hands.running():
             self._stop_waiting(turn)  # it takes back the request that has not begun
+            if self._hold_start is not None:  # sent to the app already: it begins paused
+                self._alert(WORD_PAUSED_ZH if _SYLLABLE.search(" ".join(turn.heard)) else WORD_PAUSED_EN)
         elif name in (PAUSE, STOP) and PAUSE not in turn.done and self._hands.pause():
             await self._did(turn, PAUSE, True, " ".join(turn.heard), STOP_IS_PAUSE if name == STOP else "")
         elif name in TAKES_TEXT and not set(TAKES_TEXT) & set(turn.intents):
