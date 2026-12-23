@@ -179,8 +179,9 @@ impl Fetch for Answers {
 struct Recorder {
     switch: RefCell<VecDeque<bool>>,
     clock: RefCell<VecDeque<SystemTime>>,
-    nudge: RefCell<Option<Sender<()>>>,
+    nudge: RefCell<Option<Sender<Wake>>>,
     shown: RefCell<Vec<Option<String>>>,
+    checked: RefCell<Vec<LastCheck>>,
     logged: RefCell<Vec<CheckError>>,
 }
 
@@ -203,21 +204,25 @@ impl Host for Recorder {
     fn show(&self, update: Option<Update>) {
         self.shown.borrow_mut().push(update.map(|u| u.version));
     }
+    fn checked(&self, outcome: LastCheck) {
+        self.checked.borrow_mut().push(outcome);
+    }
     fn log(&self, error: &CheckError) {
         self.logged.borrow_mut().push(error.clone());
     }
 }
 
-/// Runs the watcher over these rounds, `hours` after the first, with `nudges` waiting from the start.
-fn watched(switch: &[bool], hours: &[u32], nudges: usize, answers: Vec<Result<(u16, String), CheckError>>) -> Recorder {
-    let (nudge, wakes) = mpsc::channel();
-    (0..nudges).for_each(|_| nudge.send(()).unwrap());
+/// Runs the watcher over these rounds, `hours` after the first, with `wakes` waiting from the start.
+fn watched(switch: &[bool], hours: &[u32], wakes: Vec<Wake>, answers: Vec<Result<(u16, String), CheckError>>) -> Recorder {
+    let (nudge, woken) = mpsc::channel();
+    wakes.into_iter().for_each(|wake| nudge.send(wake).unwrap());
     let t0 = SystemTime::UNIX_EPOCH + 1000 * HOUR;
     let host = Recorder {
         switch: RefCell::new(switch.iter().copied().collect()),
         clock: RefCell::new(hours.iter().map(|h| t0 + *h * HOUR).collect()),
         nudge: RefCell::new(Some(nudge)),
         shown: RefCell::default(),
+        checked: RefCell::default(),
         logged: RefCell::default(),
     };
     let fetch = Answers(Mutex::new(answers.into()));
@@ -225,26 +230,26 @@ fn watched(switch: &[bool], hours: &[u32], nudges: usize, answers: Vec<Result<(u
         every: DAILY.every,
         tick: Duration::from_millis(1),
     };
-    watch(&host, &fetch, v("0.1.0"), Os::Linux, &wakes, timing);
+    watch(&host, &fetch, v("0.1.0"), Os::Linux, &woken, timing);
     assert!(fetch.0.lock().unwrap().is_empty(), "some answers were never asked for");
     host
 }
 
 #[test]
 fn the_check_runs_at_launch_and_again_only_after_a_day() {
-    let host = watched(&[true], &[0, 1, 25], 0, vec![Ok((200, json("v0.1.0"))), Ok((200, json("v0.2.0")))]);
+    let host = watched(&[true], &[0, 1, 25], vec![], vec![Ok((200, json("v0.1.0"))), Ok((200, json("v0.2.0")))]);
     assert_eq!(*host.shown.borrow(), vec![Some("v0.2.0".to_string())]);
 }
 
 #[test]
 fn a_nudge_checks_at_once() {
-    let host = watched(&[true], &[0, 0], 1, vec![Ok((200, json("v0.1.0"))), Ok((200, json("v0.2.0")))]);
+    let host = watched(&[true], &[0, 0], vec![Wake::SwitchChanged], vec![Ok((200, json("v0.1.0"))), Ok((200, json("v0.2.0")))]);
     assert_eq!(*host.shown.borrow(), vec![Some("v0.2.0".to_string())]);
 }
 
 #[test]
 fn a_newer_release_is_shown_once_while_it_stays_the_newest() {
-    let host = watched(&[true], &[0, 25], 0, vec![Ok((200, json("v0.2.0"))), Ok((200, json("v0.2.0")))]);
+    let host = watched(&[true], &[0, 25], vec![], vec![Ok((200, json("v0.2.0"))), Ok((200, json("v0.2.0")))]);
     assert_eq!(*host.shown.borrow(), vec![Some("v0.2.0".to_string())]);
     assert!(host.logged.borrow().is_empty());
 }
@@ -256,15 +261,69 @@ fn a_failed_check_keeps_the_update_shown_and_is_logged_once() {
         Err(network(28, "timed out after 1006 milliseconds")),
         Err(network(28, "timed out after 1002 milliseconds")),
     ];
-    let host = watched(&[true], &[0, 25, 50], 0, answers);
+    let host = watched(&[true], &[0, 25, 50], vec![], answers);
     assert_eq!(*host.shown.borrow(), vec![Some("v0.2.0".to_string())]);
     assert_eq!(*host.logged.borrow(), vec![network(28, "timed out after 1006 milliseconds")]);
 }
 
 #[test]
 fn switching_checks_off_hides_the_update_and_asks_nothing() {
-    let host = watched(&[true, false], &[0, 0], 1, vec![Ok((200, json("v0.2.0")))]);
+    let host = watched(&[true, false], &[0, 0], vec![Wake::SwitchChanged], vec![Ok((200, json("v0.2.0")))]);
     assert_eq!(*host.shown.borrow(), vec![Some("v0.2.0".to_string()), None]);
+}
+
+/// A click on Check now, and where the click hears that its check is over.
+fn click() -> (Wake, mpsc::Receiver<()>) {
+    let (done, over) = mpsc::channel();
+    (Wake::CheckNow(done), over)
+}
+
+#[test]
+fn check_now_asks_github_when_the_daily_check_is_off() {
+    let (wake, over) = click();
+    let host = watched(&[false], &[0, 0], vec![wake], vec![Ok((200, json("v0.2.0")))]);
+    assert_eq!(*host.shown.borrow(), vec![Some("v0.2.0".to_string())]);
+    assert_eq!(*host.checked.borrow(), vec![LastCheck::Done]);
+    assert_eq!(over.recv(), Ok(()));
+}
+
+#[test]
+fn what_check_now_found_stays_and_the_daily_check_stays_off() {
+    let (wake, _over) = click();
+    let host = watched(&[false], &[0, 0, 25, 50], vec![wake], vec![Ok((200, json("v0.2.0")))]);
+    assert_eq!(*host.shown.borrow(), vec![Some("v0.2.0".to_string())]);
+}
+
+#[test]
+fn clicks_that_wait_together_make_one_request_and_all_hear_its_end() {
+    let ((first, first_over), (second, second_over)) = (click(), click());
+    let host = watched(&[false], &[0, 0], vec![first, second], vec![Ok((200, json("v0.1.0")))]);
+    assert_eq!(*host.checked.borrow(), vec![LastCheck::Done]);
+    assert_eq!((first_over.recv(), second_over.recv()), (Ok(()), Ok(())));
+}
+
+#[test]
+fn a_failed_check_reports_its_reason_each_time_and_a_working_one_clears_it() {
+    let failed = || Err(network(28, "timed out"));
+    let host = watched(&[true], &[0, 25, 50], vec![], vec![failed(), failed(), Ok((200, json("v0.1.0")))]);
+    let reason = LastCheck::Failed("could not reach GitHub: timed out".into());
+    assert_eq!(*host.checked.borrow(), vec![reason.clone(), reason, LastCheck::Done]);
+}
+
+#[test]
+fn check_now_counts_as_the_days_check() {
+    let (wake, _over) = click();
+    let answers = vec![Ok((200, json("v0.1.0"))), Ok((200, json("v0.1.0"))), Ok((200, json("v0.2.0")))];
+    let host = watched(&[true], &[0, 20, 25, 44], vec![wake], answers);
+    assert_eq!(host.checked.borrow().len(), 3);
+}
+
+#[test]
+fn the_last_check_reaches_the_page_as_it_reads_it() {
+    let json = |outcome: LastCheck| serde_json::to_value(outcome).unwrap();
+    assert_eq!(json(LastCheck::NotYet), "notYet");
+    assert_eq!(json(LastCheck::Done), "done");
+    assert_eq!(json(LastCheck::Failed("why".into())), serde_json::json!({ "failed": "why" }));
 }
 
 #[test]

@@ -443,7 +443,7 @@ Its harness is described in [Towards Hyper Agents for Long-Horizon Computer Use]
 - **Other agents through MCP** are off by default. They get step titles, questions and results, which can name what
   is on your screen. An agent that drives also gets the screenshots and text its steps return.
   Whatever they get also goes to their own model provider.
-- **GitHub** gets one request at launch and once a day, to check for updates. You can turn it off.
+- **GitHub** gets one request at launch and once a day, to check for updates, and one when you click **Check now**. You can turn the daily check off.
 - **Your keys** go only to the provider they belong to.
 
 **Text the agent types is kept on your computer in plain text, passwords included.** The computer-use driver writes it to
