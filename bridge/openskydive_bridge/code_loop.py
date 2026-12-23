@@ -42,8 +42,7 @@ import logging
 import re
 from typing import Any, Awaitable, Callable
 
-from .gate import is_input
-from .input_names import INPUT_METHODS, KEPT
+from .gate import INPUT_METHODS, is_input
 
 _LOG = logging.getLogger(__name__)
 
@@ -534,7 +533,6 @@ async def limited(start: Callable[[], Awaitable[Any]], code: str, held: Callable
         if before_dispatch is not None and (note := before_dispatch()):
             return Cut(note, started=False)
         started = True
-        KEPT.note(code)  # noted when it was allowed too, but a reset under way then has cleared that since
         return await start()
 
     if worker is not None:
@@ -605,8 +603,7 @@ class Worker:
 
     async def reset(self) -> Any:
         """The driver's reset, as ``limited`` asks for it: a worker it reset is fresh, and the imports earlier calls
-        made and the names they kept are gone from it (code_check.KNOWN, input_names.KEPT); one it did not confirm is
-        said (``cleared_note``, ``told``).
+        made are gone from it (code_check.KNOWN); one it did not confirm is said (``cleared_note``, ``told``).
 
         The reset counts as not confirmed from the moment it is asked for, so one that outlasts the bridge's wait
         (``RESET_WAIT``) is said and tried again before the next call, as a failed one is (review 12-18: it was
@@ -626,7 +623,6 @@ class Worker:
             from .code_check import KNOWN  # code_check imports this module
 
             KNOWN.clear()
-            KEPT.clear()
             self.fresh = True
         self.unconfirmed = False
         return result

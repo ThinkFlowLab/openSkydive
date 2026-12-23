@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import json
 
 import pytest
@@ -289,6 +290,57 @@ async def test_a_dry_run_looks_but_only_shows_the_input_it_would_send(step):
         event("step", n=2, title="Clicking Export", dry=True),
         event("done", summary="Finished 1 of 2 steps", steps=2),
     ]
+
+
+class Clicked:
+    """An app whose every method is a click it counts, except the reads."""
+
+    def __init__(self):
+        self.clicks = 0
+
+    def app(self, name):
+        return self
+
+    def element(self, number):
+        return self
+
+    def read(self):
+        return "Tree: full"
+
+    def click(self, *args):
+        self.clicks += 1
+
+
+PREPARED = [
+    ["press = app.element(3).click", "press()"],
+    ['press = getattr(app, "click")', "press()"],
+    ["def go():\n    app.click()", "go()"],
+    ["def go():\n    press()", "press = app.click", "go()"],
+    ["go = lambda: app.click()", "go()"],
+    ["steps = []", "steps.append(app.click)", "steps[0]()"],
+    ["button = app.element(3)", "press = button.click", "press()"],
+    ["press = 5", "press = app.click", "press()"],
+]
+
+
+@pytest.mark.parametrize("mode", ["dry", "guide", "act"])
+@pytest.mark.parametrize("steps", PREPARED)
+async def test_no_step_leaves_a_click_for_a_later_one_in_a_mode_that_does_not_act(mode, steps):
+    """The driver's worker keeps a step's names: here each allowed step runs in one namespace, as it does there."""
+    desktop = Clicked()
+    names = {"computer": desktop}
+
+    async def run(on_event, authorize):
+        for code in ['app = computer.app("Ledger")\nprint(app.read())', *steps]:
+            if await authorize("Next step", code) is None:
+                with contextlib.suppress(NameError, IndexError, TypeError):  # a name an earlier, refused step would bind
+                    exec(code, names)
+        return "ok"
+
+    overlay = Overlay(Scripted(run), confirm=False)
+    await overlay.start(mode=mode)
+    await overlay.until("done")
+    assert desktop.clicks == (1 if mode == "act" else 0)
 
 
 def guidance(n, title):

@@ -33,7 +33,6 @@ from .gate import (
 )
 from .element_labels import ElementLabels, result_text
 from .hands_off import OWN_SLACK, HandsOff
-from .input_names import KEPT
 from .task_outcome import TaskOutcome
 from .textedit_save import TextEditSave
 from .redact import Redactor
@@ -556,7 +555,6 @@ class Authorizer:
         self._step = code if taking_over or continuing else None
         self._step_repeats = agreed
         self._drags |= drags_held(code) if taking_over else set()
-        KEPT.note(code)
         self._on_allowed(title, code)
         self._listing = _lists_apps(code)
         if repeat is not None:

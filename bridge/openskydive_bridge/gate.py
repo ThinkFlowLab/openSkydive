@@ -8,12 +8,17 @@ from functools import lru_cache
 from typing import Any
 
 from .driver_options import background_input
-from .input_names import INPUT_METHODS, KEPT, parsed, takes_input_method
 from .protocol import MODES
 from .scope import Scope
 
 # Methods of the computer-use SDK that send input or change an application.
+INPUT_METHODS = (
+    "click", "double_click", "right_click", "drag", "begin_drag", "drag_point", "release", "move_to", "move_and_observe",
+    "scroll", "paste", "type_text", "press_key", "perform_action", "invoke", "open_menu", "close", "close_window", "focus",
+    "reopen", "create",
+)
 _INPUT_CALL = re.compile(r"\.(?:" + "|".join(INPUT_METHODS) + r")\s*\(")
+_INPUT_NAMED = re.compile(r"\b(?:getattr|" + "|".join(INPUT_METHODS) + r")\b")
 
 # Words that name something hard to take back or private.
 _RISKY = re.compile(
@@ -281,11 +286,33 @@ class OutOfScope:
 def is_input(code: str) -> bool:
     """Whether this code may send input to the desktop, as opposed to only looking.
 
-    An input method counts wherever the code takes it from an object, called there or not (``press = app.click``), and
-    so does a name an earlier call kept that can reach one (``KEPT``). A method's name in a text, a comment or a variable
-    of the code's own does not, so a read may look for "close"."""
-    return (bool(_INPUT_CALL.search(code)) or takes_over_input(code) or takes_input_method(code)
-            or KEPT.used_by(code))
+    An input method counts wherever the code takes it from an object, called there or not (``press = app.click``).
+    Its name in a text, a comment or a variable of the code's own does not, so a read may look for "close"."""
+    return bool(_INPUT_CALL.search(code)) or takes_over_input(code) or _takes_input_method(code)
+
+
+def _takes_input_method(code: str) -> bool:
+    """Whether the code takes an input method from an object, as an attribute or through ``getattr``."""
+    try:
+        nodes = list(ast.walk(ast.parse(code)))
+    except (SyntaxError, ValueError):
+        return bool(_INPUT_NAMED.search(code))  # the driver's Python may read what this one cannot
+    looks = {id(node.func) for node in nodes if isinstance(node, ast.Call) and _looks_up_no_input(node)}
+    return any(
+        (isinstance(node, ast.Attribute) and node.attr in INPUT_METHODS)
+        or (isinstance(node, ast.Name) and node.id == "getattr" and id(node) not in looks)
+        for node in nodes
+    )
+
+
+def _looks_up_no_input(call: ast.Call) -> bool:
+    """Whether a ``getattr`` call written like this one names its attribute, and it is not an input method."""
+    match call.args:
+        case [ast.Starred(), *_]:
+            return False
+        case [_, ast.Constant(value=str(name)), *_]:
+            return name not in INPUT_METHODS
+    return False
 
 
 def takes_over_input(code: str) -> bool:
@@ -495,10 +522,17 @@ def _computer_call_nodes(tree: ast.AST, methods: frozenset[str]) -> list[ast.Cal
     return found
 
 
+def _parsed(code: str) -> ast.AST | None:
+    try:
+        return ast.parse(code)
+    except (SyntaxError, ValueError):
+        return None
+
+
 def points_at_screen(code: str) -> bool:
     """Whether the code clicks, scrolls or drags through ``computer`` at whatever is at a point now:
     every such call but ``click(target=...)``, which exposes its target's window first."""
-    tree = parsed(code)
+    tree = _parsed(code)
     if tree is None:
         return False
     for call in _computer_call_nodes(tree, POINTER_METHODS | {"scroll"}):
@@ -509,7 +543,7 @@ def points_at_screen(code: str) -> bool:
 
 def drags_held(code: str) -> set[str]:
     """Names this code binds to a drag it starts through ``computer`` (``g = computer.begin_drag(p)``)."""
-    tree = parsed(code)
+    tree = _parsed(code)
     if tree is None:
         return set()
     starts = set(map(id, _computer_call_nodes(tree, frozenset(("begin_drag",)))))
@@ -525,7 +559,7 @@ def drags_held(code: str) -> set[str]:
 def continues_drag(code: str, held: set[str]) -> bool:
     """Whether this code calls a method of a drag an earlier step started (``g.release()``), as the driver
     teaches: the same take-over, already asked about, going on."""
-    tree = parsed(code)
+    tree = _parsed(code)
     if tree is None or not held:
         return False
     return any(
