@@ -333,8 +333,8 @@ desktop agent still uses its own model and sharing settings.
   and the local check come from the same recognizer, so one cannot catch the other's mistake. For the same reason a
   misheard "continue", or "yes" to a number read back, is not caught. A reply may take 20 s.
 - Gemini speaks when you ask it a question and no task runs, when it asks you something back (which one you meant, or, with one session for the voice and the actions, whether it heard a number right), when a step needs
-  your OK, and when a task ends with a result. GPT Realtime speaks only to answer a question and to ask which one you meant. To
-  small talk, and next to their calls, they say nothing you hear; the run log keeps only how long that was. The answer
+  your OK, and when a task ends with a result. GPT Realtime speaks only to answer a question and to ask which one you meant.
+  If the model ends its reply without saying "which one?", the bar shows the question. To small talk, and next to their calls, they say nothing you hear; the run log keeps only how long that was. The answer
   comes from what the model knows: it does not look at your screen, and it can start nothing. Whether you asked it or somebody else in
   the room is the model's judgement. A question said while a task runs pauses the task, as before, and is not answered.
 - **The speaker button** by the panel's status mutes spoken replies at once, also during a reply. Cloud voice still hears you.
@@ -478,8 +478,9 @@ desktop agent still uses its own model and sharing settings.
   ("接着上一个任务（打开计算器）：算一下三加五"), at once. If you stopped the task, it failed, or
   another one began meanwhile, nothing starts and the panel says your words were not passed on.
 - **Short speech over an answer does not cut it.** Under 0.6 s, and no holding word ("嗯嗯", "好的", "Mm-hmm"), by its
-  length alone: the answer goes on and the task is left as it was. Longer speech cuts it, and the ear decides what it
-  was.
+  length alone: the answer goes on and the task is left as it was. While the app asks which one you mean over a
+  running task, the question goes on, the task is paused, and the next sentence that is no hum answers it. Longer
+  speech cuts it, and the ear decides what it was.
 - **The app's own voice coming back is not you.** With laptop speakers the app can hear itself (a Windows test,
   2026-12-22: echo heard as "好。" joined a vague request and started it). Speech that begins while the app plays the
   voice model's audio, or within 0.5 s after it seems to end (speakers and Bluetooth play a little later than the app

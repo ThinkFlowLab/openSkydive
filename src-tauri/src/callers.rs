@@ -1,5 +1,5 @@
-//! Which agent a task from the remote door is tied to. The task ends when that agent's connection closes. A task of the
-//! person is never tied.
+//! Which agent a task from the remote door is tied to. The task ends when that agent's connection closes, or when that
+//! agent says that it gave the task up. A task of the person is never tied.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -12,9 +12,9 @@ use crate::live_task::LiveTask;
 use crate::remote::{steered, task_taken_up, RemoteAction, Reply};
 
 /// What the bar shows once the task ended for that.
-pub const LEFT: &str = "The agent that asked for this task left, so it was ended.";
+pub const LEFT: &str = "The agent that asked for this task left or gave it up, so it was ended.";
 
-/// One connection of another agent, and whether it closed.
+/// One connection of another agent, and whether that agent left or gave its task up.
 #[derive(Clone, Default)]
 pub struct Caller(Arc<AtomicBool>);
 
@@ -82,6 +82,9 @@ pub fn from_webview<R>(
 /// Notes that an agent left, which calls `left`, and gives back every other request.
 pub fn note_leaving(action: RemoteAction, reply: &Reply, left: impl FnOnce()) -> Option<RemoteAction> {
     if action != RemoteAction::Leave {
+        if action.starts_task() {
+            reply.caller.0.store(false, Ordering::SeqCst); // it is here, whatever it gave up before
+        }
         return Some(action);
     }
     reply.caller.0.store(true, Ordering::SeqCst);
