@@ -149,16 +149,47 @@ function segments<K extends "appearance" | "defaultView">(name: K, label: string
   ]);
 }
 
-/** The running version, and the newer release with its Download button when there is one. */
-function updateLine(status: UpdateStatus, download: () => Promise<void>): HTMLElement {
-  const line = el("div", { "data-part": "update" }, [el("p", {}, [`openSkydive ${status.current}`])]);
-  if (status.available === null) return line;
-  const button = el("button", { type: "button", class: "btn primary" }, ["Download"]);
-  button.addEventListener("click", () => {
+/** What the last check says: that this is the latest version, that there is a newer one, or why it is not known. */
+function checkResult({ available, lastCheck }: UpdateStatus): HTMLElement[] {
+  const lines: HTMLElement[] = [];
+  if (typeof lastCheck === "object") lines.push(el("p", { class: "warn" }, [`Could not check: ${lastCheck.failed}`]));
+  if (available !== null) lines.push(el("p", { class: "ok" }, [`Update available: ${available.version}`]));
+  if (lines.length > 0) return lines;
+  return [el("p", { class: "hint" }, [lastCheck === "notYet" ? "Not checked yet" : "Up to date"])];
+}
+
+/** The running version, the last check's result and its buttons. While a check is `running`, `check` returns that one. */
+function updateLine(status: UpdateStatus, running: boolean, check: () => Promise<UpdateStatus>, download: () => Promise<void>): HTMLElement {
+  const line = el("div", { "data-part": "update" });
+  const result = el("div", { role: "status" });
+  const checkNow = el("button", { type: "button", class: "btn" }, ["Check now"]);
+  const open = el("button", { type: "button", class: "btn primary" }, ["Download"]);
+  open.addEventListener("click", () => {
     line.querySelector("[role=alert]")?.remove();
-    download().catch((error: unknown) => line.append(alert(error instanceof Error ? error.message : String(error))));
+    download().catch((error: unknown) => line.append(alert(messageOf(error))));
   });
-  line.append(el("p", { class: "ok" }, [`Update available: ${status.available.version}`]), button);
+  const show = (found: UpdateStatus): void => {
+    result.replaceChildren(...checkResult(found));
+    line.replaceChildren(
+      el("p", {}, [`openSkydive ${found.current}`]),
+      result,
+      el("div", { class: "actions" }, found.available === null ? [checkNow] : [open, checkNow]),
+    );
+  };
+  const askNow = (): void => {
+    checkNow.disabled = true;
+    result.replaceChildren(el("p", { class: "hint" }, ["Checking…"]));
+    void check()
+      .catch((error: unknown): UpdateStatus => ({ ...status, lastCheck: { failed: messageOf(error) } }))
+      .then((found) => {
+        status = found;
+        show(status);
+        checkNow.disabled = false;
+      });
+  };
+  checkNow.addEventListener("click", askNow);
+  show(status);
+  if (running) askNow();
   return line;
 }
 
@@ -290,6 +321,13 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       refusals.say(messageOf(error), control);
       return false;
     }
+  };
+
+  let checking: Promise<UpdateStatus> | null = null;
+  /** One check at a time, also when the pane is left and opened again while it runs. */
+  const checkForUpdate = (): Promise<UpdateStatus> => {
+    checking ??= api.checkForUpdate().finally(() => (checking = null));
+    return checking;
   };
 
   type Switch = "showMascot" | "confirmRisky" | "confirmAll" | "pauseOnInput" | "backgroundInput" | "voiceApprovals" | "earlyStart" | "keepHistory" | "mcpEnabled" | "micOn" | "showShortcutHints" | "checkUpdates";
@@ -555,7 +593,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     },
     async updates(into) {
       into.append(
-        updateLine(await api.updateStatus(), () => api.openUpdate()),
+        updateLine(await api.updateStatus(), checking !== null, checkForUpdate, () => api.openUpdate()),
         toggle("Check for updates", "checkUpdates", "Asks GitHub once a day for the latest release. It never installs anything."),
       );
     },

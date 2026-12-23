@@ -31,6 +31,10 @@ SCREEN_STREAM = (*BRIDGE, "scripts/build-screen-stream.sh", "scripts/build-exe.p
 APP = (*PAGE, "src-tauri/", *BRIDGE_CODE, "scripts/linux-packages.txt", "qa/live/")
 DRIVER = ("scripts/computer-use.ref", "scripts/computer-use-patches/", "scripts/computer_use_patches.py")
 
+SIGN_MAC = ("scripts/helper_hashes.py", "scripts/sign-mac.sh", "scripts/sign-mac-release.sh",
+            "scripts/import-mac-certificate.sh", "scripts/throwaway-mac-certificate.sh",
+            "scripts/tests/test_sign_mac.py")
+
 READS = {
     "actionlint": (".github/workflows/",),
     "overlay": OVERLAY,
@@ -41,7 +45,7 @@ READS = {
     "core-windows": CORE,
     "bridge": (*SCREEN_STREAM, "scripts/computer-use-patches/", "src-tauri/src/app.rs", "qa/live/", "qa/replay/"),
     "bridge-jiuwen": (*BRIDGE, *DRIVER, ".github/workflows/bridge-jiuwen.yml"),
-    "bridge-macos": SCREEN_STREAM,
+    "bridge-macos": (*SCREEN_STREAM, *SIGN_MAC),
     "bridge-linux-stream": SCREEN_STREAM,
     "bridge-windows": BRIDGE,
     "linux-remote-start": (*APP, *DRIVER, "bridge/tests/__init__.py", "bridge/tests/jiuwen_stand_ins.py",

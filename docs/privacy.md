@@ -224,9 +224,9 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   started yourself, an agent learns only that the task is working, waiting for you, paused or over. No agent gets
   the picture or window text shown with a question, where a guide mark sits on your screen, what voice heard, or
   the keys you use.
-- **The update check** is one GET request to `api.github.com` for the latest release, at launch, once a day and when you
-  turn the check on. It has the user agent `openSkydive-update-check` and nothing else about you. GitHub sees your IP
-  address, as any server you connect to does. Turn it off in Settings → Updates. openSkydive installs nothing itself:
+- **The update check** is one GET request to `api.github.com` for the latest release, at launch, once a day, when you
+  turn the check on and when you click **Check now**. It has the user agent `openSkydive-update-check` and nothing else about you. GitHub sees your IP
+  address, as any server you connect to does. Turn it off in Settings → Updates; **Check now** still asks when you click it. openSkydive installs nothing itself:
   choosing the update opens its `github.com` address in your browser.
 - **Start at login** is in Settings → Appearance and is off by default. Turning it on adds a login item for your
   account only, and turning it off removes it. On Windows the item is the value `openSkydive` under

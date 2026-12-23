@@ -1,7 +1,7 @@
 //! Whether a newer release exists, and where this system downloads it. It never installs anything.
 
 use std::process::{Command, Stdio};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, SendError, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SendError, Sender};
 use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
@@ -177,6 +177,33 @@ pub fn check(fetch: &dyn Fetch, current: Version, os: Os) -> Result<Option<Updat
     newer(current, &release, os)
 }
 
+/// How the last check ended, as Settings shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LastCheck {
+    NotYet,
+    Done,
+    Failed(String),
+}
+
+impl From<&Result<Option<Update>, CheckError>> for LastCheck {
+    fn from(result: &Result<Option<Update>, CheckError>) -> LastCheck {
+        match result {
+            Ok(_) => LastCheck::Done,
+            Err(error) => LastCheck::Failed(error.to_string()),
+        }
+    }
+}
+
+/// What wakes the watcher before its next tick.
+#[derive(Debug)]
+pub enum Wake {
+    /// The Settings switch "Check for updates" was turned on or off.
+    SwitchChanged,
+    /// A click on Check now, which hears here that its check is over.
+    CheckNow(Sender<()>),
+}
+
 /// What the watcher needs from the app around it.
 pub trait Host {
     /// The Settings switch "Check for updates".
@@ -184,43 +211,112 @@ pub trait Host {
     fn now(&self) -> SystemTime;
     /// Called when the update to show changes; `None` hides it.
     fn show(&self, update: Option<Update>);
+    /// Called after every check, before a click on Check now hears that it is over, and when the switch is turned off.
+    fn checked(&self, outcome: LastCheck);
     fn log(&self, error: &CheckError);
 }
 
-/// Checks at once and on every nudge, otherwise when a check is due, until the nudge sender is dropped.
-pub fn watch(host: &dyn Host, fetch: &dyn Fetch, current: Version, os: Os, nudges: &Receiver<()>, timing: Timing) {
-    let mut failures = Failures::default();
-    let mut shown = None;
-    let mut last = None;
+/// Checks at once, when a check is due and on every wake, until the wake sender is dropped.
+/// With the switch off it checks only for Check now, and what that found stays shown.
+pub fn watch(host: &dyn Host, fetch: &dyn Fetch, current: Version, os: Os, wakes: &Receiver<Wake>, timing: Timing) {
+    let mut watcher = Watcher::default();
+    let mut woken = Woken::default();
     loop {
-        let now = host.now();
-        let found = match host.checks_on() {
-            false => None,
-            true if due(last, now, timing.every) => {
-                last = Some(now);
-                let result = check(fetch, current, os);
-                failures.log_new(host, &result);
-                result.unwrap_or_else(|_| shown.clone())
-            }
-            true => shown.clone(),
-        };
-        if found != shown {
-            host.show(found.clone());
-            shown = found;
+        if woken.switched && !host.checks_on() {
+            // With nothing shown and no check, "up to date" would be a guess.
+            watcher.show(host, None);
+            host.checked(LastCheck::NotYet);
         }
-        match nudges.recv_timeout(timing.tick) {
-            Ok(()) => last = None,
-            Err(RecvTimeoutError::Timeout) => {}
+        if watcher.must_check(host, &woken, timing.every) {
+            watcher.note(host, check(fetch, current, os));
+        }
+        woken.answer();
+        woken = match wakes.recv_timeout(timing.tick) {
+            Ok(first) => std::iter::once(first).chain(wakes.try_iter()).collect(),
+            Err(RecvTimeoutError::Timeout) => Woken::default(),
             Err(RecvTimeoutError::Disconnected) => return,
+        };
+    }
+}
+
+/// What the watcher remembers from one check to the next.
+#[derive(Default)]
+struct Watcher {
+    failures: Failures,
+    shown: Option<Update>,
+    last: Option<SystemTime>,
+}
+
+impl Watcher {
+    /// A click checks always; the switch, turned on, checks at once and then when a check is due.
+    fn must_check(&mut self, host: &dyn Host, woken: &Woken, every: Duration) -> bool {
+        let now = host.now();
+        let last = self.last.filter(|_| !woken.switched);
+        let must = !woken.clicks.is_empty() || (host.checks_on() && due(last, now, every));
+        if must {
+            self.last = Some(now);
+        }
+        must
+    }
+
+    fn note(&mut self, host: &dyn Host, result: Result<Option<Update>, CheckError>) {
+        self.failures.log_new(host, &result);
+        host.checked(LastCheck::from(&result));
+        if let Ok(found) = result {
+            self.show(host, found);
+        }
+    }
+
+    fn show(&mut self, host: &dyn Host, found: Option<Update>) {
+        if found != self.shown {
+            host.show(found.clone());
+            self.shown = found;
         }
     }
 }
 
+/// The wakes that came in together: one check answers them all.
+#[derive(Default)]
+struct Woken {
+    switched: bool,
+    clicks: Vec<Sender<()>>,
+}
+
+impl FromIterator<Wake> for Woken {
+    fn from_iter<I: IntoIterator<Item = Wake>>(wakes: I) -> Woken {
+        let mut woken = Woken::default();
+        for wake in wakes {
+            match wake {
+                Wake::SwitchChanged => woken.switched = true,
+                Wake::CheckNow(done) => woken.clicks.push(done),
+            }
+        }
+        woken
+    }
+}
+
+impl Woken {
+    /// A click whose window has closed no longer listens, which is no error.
+    fn answer(self) {
+        for done in self.clicks {
+            let _ = done.send(());
+        }
+    }
+}
+
+/// Has the watcher check now and waits until it has. An error means the watcher has stopped.
+pub fn check_now(wake: &Sender<Wake>) -> Result<(), String> {
+    const STOPPED: &str = "the update check is not running";
+    let (done, over) = mpsc::channel();
+    wake.send(Wake::CheckNow(done)).map_err(|_| STOPPED)?;
+    over.recv().map_err(|_| STOPPED.to_string())
+}
+
 /// Wakes the watcher when the switch changed. An error means the watcher has stopped.
-pub fn nudge_on_change(nudge: &Sender<()>, was_on: bool, is_on: bool) -> Result<(), SendError<()>> {
+pub fn nudge_on_change(nudge: &Sender<Wake>, was_on: bool, is_on: bool) -> Result<(), SendError<Wake>> {
     match was_on == is_on {
         true => Ok(()),
-        false => nudge.send(()),
+        false => nudge.send(Wake::SwitchChanged),
     }
 }
 
