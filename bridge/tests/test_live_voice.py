@@ -1817,6 +1817,77 @@ async def test_a_new_request_said_while_a_task_runs_waits_and_runs_after_done():
     await app.session.close()
 
 
+async def _behind_a_guide():
+    """A guide ended, and the app gave its queued request back: the user still goes through the pointers."""
+    agent = _Answers()
+    app = await _queued(agent)
+    app.live._clock = _Clock()
+    agent.finish.set()
+    for _ in range(50):
+        if app.of("voice_request"):
+            break
+        await asyncio.sleep(0.01)
+    await app.send("voice_queue_wait", on=True)
+    return app
+
+
+def _requests(app):
+    return [e.fields["text"] for e in app.of("voice_request")]
+
+
+FIRST, SECOND = "然后帮我打开备忘录写下明天开会", "然后打开计算器算一下九加一"
+
+
+async def test_requests_wait_until_the_user_is_through_a_guide_and_start_one_by_one():
+    app = await _behind_a_guide()
+    assert app.of("voice_queue")[-1].fields == {"text": FIRST, "count": 1}
+    await app.speak(SECOND)
+    await app.backend.says(call("start_task", text="打开计算器"), LiveEvent("turn_done"))
+    app.live._clock.now += live_voice.START_WAIT_S + 1
+    await app.speak("嗯嗯好的")
+    await app.backend.says(LiveEvent("turn_done"))
+    assert _requests(app) == [FIRST] and app.of("voice_queue")[-1].fields == {"text": FIRST, "count": 2}
+    await app.send("voice_queue_wait", on=False)
+    assert _requests(app) == [FIRST, FIRST] and app.of("voice_queue")[-1].fields == {"text": SECOND, "count": 1}
+    app.live.forget()  # the first one ran
+    app.live.task_ended(True)
+    assert _requests(app) == [FIRST, FIRST, SECOND]
+    await app.session.close()
+
+
+async def test_a_request_said_after_the_waiting_one_was_dropped_starts_at_once():
+    app = await _behind_a_guide()
+    await app.send("voice_queue_cancel")
+    await app.speak(SECOND)
+    await app.backend.says(call("start_task", text="打开计算器"), LiveEvent("turn_done"))
+    assert _requests(app) == [FIRST, SECOND]
+    await app.send("voice_queue_wait", on=False)
+    assert _requests(app) == [FIRST, SECOND]
+    await app.session.close()
+
+
+async def test_a_task_that_begins_over_the_guide_ends_the_wait():
+    app = await _behind_a_guide()
+    app.live.forget()
+    app.live.task_ended(True)
+    assert _requests(app) == [FIRST, FIRST]
+    await app.session.close()
+
+
+@pytest.mark.parametrize("on", [True, False])
+async def test_a_wait_with_nothing_on_its_way_or_with_voice_off_changes_nothing(on):
+    app = App()
+    await app.send("voice_queue_wait", on=on)
+    assert not app.of("voice_queue") and not app.of("voice_request")
+    app = await _behind_a_guide()
+    await app.send("set_live_voice", on=False, why="switch")
+    before = len(app.events)
+    app.live._started_at = app.live._clock()
+    await app.send("voice_queue_wait", on=on)
+    assert len(app.events) == before and not app.live._queued
+    await app.session.close()
+
+
 async def test_a_change_said_while_a_task_runs_still_steers():
     agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
     app = App(agent)

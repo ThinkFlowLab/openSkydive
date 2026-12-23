@@ -33,6 +33,8 @@ _REQUIRED: Mapping[str, Mapping[str, tuple]] = {
     "voice_device_failed": {},
     # Only the overlay sends it, on the user's click: drops the requests said while a task ran (``voice_queue``).
     "voice_queue_cancel": {},
+    # Only the overlay sends it: the queue's request waits (on) until the user is through the guide on screen (off).
+    "voice_queue_wait": {"on": _BOOLEAN},
     # Only the overlay sends it: whether voice may be heard. Off, it still listens, and says things on screen only.
     "voice_sound": {"on": _BOOLEAN},
     "private_mode": {"on": _BOOLEAN},

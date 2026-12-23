@@ -27,7 +27,6 @@ const TICK_MS = 1000;
 export const NOTICE_MS = 4000;
 /** How long the pill shows what voice could not pass on. */
 export const VOICE_ALERT_MS = 4000;
-const AFTER_GUIDE = "Your next request is in the box: press Run after this guide";
 /** How long a voice that started with the bar may take to connect before dictation gets the microphone back. */
 export const VOICE_CONNECT_MS = 10_000;
 
@@ -96,8 +95,6 @@ export class Controller {
   private connectTimer: ReturnType<typeof setTimeout> | null = null;
   /** The bar was opened again before the bridge said the last voice is off: the voice starts once it is. */
   private reopened = false;
-  /** The finished guide over which a sentence's first words began a task: it shows again if they were no request. */
-  private guideLeft: OverlayState | null = null;
   /** When the task shown last ended, while the bar still shows it fresh. */
   private endedAt: number | null = null;
   /** What the core said about the settings, until the person dismisses the card or sends a request from it. */
@@ -258,11 +255,9 @@ export class Controller {
     this.moved(before, next.phase);
   }
 
-  /** The bar closed or opened, and there may be something to say about the settings, or a guide to go back to. */
+  /** The person is through a guide, and the next request may start; or there may be something to say about the settings. */
   private moved(from: Phase, to: Phase): void {
-    // Only a task that voice took back leaves the prompt open.
-    if (this.guideLeft !== null && isRunning(from) && to === "prompt") return this.backToGuide(this.guideLeft);
-    if (!isRunning(to)) this.guideLeft = null;
+    if (from === "guiding" && to === "done" && this.state.voiceNext !== null) this.deps.transport.send({ type: "voice_queue_wait", on: false });
     if (from !== to && RESTS.includes(to)) void this.tellUnreadSettings();
   }
 
@@ -473,23 +468,10 @@ export class Controller {
 
   /** The bridge is done with a guide while the person still goes through its pointers. */
   private spokenOverGuide(words: string, submit: boolean, early?: true): void {
-    const guide = this.state;
-    // It waited for the guide to be explained: starting now would take away pointers the person has not followed yet.
-    if (guide.voiceNext?.text.trim() === words) return this.keepForAfterGuide(words);
-    this.apply({ type: "ui/endGuide" });
+    // The queue's request: starting now would take away pointers the person has not followed yet.
+    if (this.state.voiceNext?.text.trim() === words) return this.deps.transport.send({ type: "voice_queue_wait", on: true });
+    this.apply({ type: "ui/endGuide", early: early === true });
     this.takeSpoken(words, submit, early);
-    if (early) this.guideLeft = guide;
-  }
-
-  private keepForAfterGuide(words: string): void {
-    this.apply({ type: "ui/afterGuide", text: words });
-    this.apply({ type: "voice_alert", text: AFTER_GUIDE });
-    this.expireVoiceAlert(AFTER_GUIDE);
-  }
-
-  private backToGuide(guide: OverlayState): void {
-    this.guideLeft = null;
-    this.apply({ type: "ui/backToGuide", guide });
   }
 
   /** A change said aloud while the task runs: the same path as typed words, so one at a time, kept with the task. */

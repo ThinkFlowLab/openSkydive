@@ -198,6 +198,7 @@ class Session:
             "voice_pcm": self._voice_pcm,
             "voice_device_failed": self._device_failed,
             "voice_queue_cancel": self._voice_queue_cancel,
+            "voice_queue_wait": self._voice_queue_wait,
             "voice_sound": self._voice_sound,
             "private_mode": self._private_mode,
         }
@@ -449,6 +450,10 @@ class Session:
     async def _voice_queue_cancel(self, command: Command) -> None:
         if self.live is not None:
             self.live.cancel_queue()
+
+    async def _voice_queue_wait(self, command: Command) -> None:
+        if self.live is not None:
+            self.live.wait_for_guide(command.on)
 
     async def _voice_sound(self, command: Command) -> None:
         if self.live is not None:

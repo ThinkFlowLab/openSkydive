@@ -190,6 +190,8 @@ export interface OverlayState {
   guide: GuideMark | null;
   guides: GuideMark[];
   guideIndex: number;
+  /** The finished guide over which a sentence's first words began this task: it shows again if they were no request. */
+  guideLeft: OverlayState | null;
   confirm: ConfirmRequest | null;
   /** The one line the pill shows for paused, undone, done, failed and stopped. */
   message: string;
@@ -280,12 +282,8 @@ type KeptChoice =
 
 type GuideAction =
   | { type: "ui/guideNext" }
-  /** Something new was asked aloud over a finished guide: its pointers go. */
-  | { type: "ui/endGuide" }
-  /** What began over a finished guide was no request: the guide shows again as it was. */
-  | { type: "ui/backToGuide"; guide: OverlayState }
-  /** A request to run once the person is through the guide on screen. */
-  | { type: "ui/afterGuide"; text: string };
+  /** Something new was asked aloud over a finished guide: its pointers go. `early`: only a sentence's first words yet. */
+  | { type: "ui/endGuide"; early: boolean };
 
 export type UiAction =
   | { type: "ui/open" }
@@ -354,6 +352,7 @@ export function initialState(preferences: Preferences = {}): OverlayState {
     guide: null,
     guides: [],
     guideIndex: 0,
+    guideLeft: null,
     confirm: null,
     message: "",
     fresh: false,
@@ -420,9 +419,15 @@ const stopped = (state: OverlayState): OverlayState =>
       }
     : toIdle(state);
 
-/** Voice took back a task it had begun itself: the panel stays open and the microphone on, the keyboard where it was. */
-const withdrawn = (state: OverlayState): OverlayState =>
-  ({ ...toIdle(unsent({ ...state, phase: "prompt" })), liveVoice: state.liveVoice, phase: "prompt", view: "panel", focused: state.focused });
+/**
+ * Voice took back a task it had begun itself: the panel stays open and the microphone on, the keyboard where it was. A
+ * guide that was on screen before it shows again.
+ */
+function withdrawn(state: OverlayState): OverlayState {
+  const open: OverlayState =
+    { ...toIdle(unsent({ ...state, phase: "prompt" })), liveVoice: state.liveVoice, phase: "prompt", view: "panel", focused: state.focused };
+  return state.guideLeft === null ? open : backToGuide(open, state.guideLeft);
+}
 
 const endedUnfinished = (state: OverlayState, event: Extract<AgentEvent, { type: "stopped" }>): OverlayState =>
   event.withdrawn ? withdrawn(state) : stopped(state);
@@ -467,6 +472,7 @@ function submit(state: OverlayState, action: Extract<UiAction, { type: "ui/submi
     ...toIdle(state),
     // The microphone session survives a typed task and follow-ups. Its first frame is reported only once.
     liveVoice: state.liveVoice,
+    guideLeft: state.guideLeft,
     ...sentDraft(state, text),
     phase: "thinking",
     task: state.task ?? action.task,
@@ -576,30 +582,20 @@ function nextGuide(state: OverlayState): OverlayState {
 const GUIDE_FINISHED = "Guide finished";
 
 const endGuide = (state: OverlayState): OverlayState =>
-  ({ ...state, phase: "done", fresh: true, guide: null, guides: [], guideIndex: 0, message: state.message || GUIDE_FINISHED });
+  ({ ...state, phase: "done", fresh: true, guide: null, guides: [], guideIndex: 0, guideLeft: null, message: state.message || GUIDE_FINISHED });
 
-/** The guide's own part of the state; settings, voice and the box stay as they are now. */
+/** The guide's own part of the state; settings, voice, the box and the keyboard stay as they are now. */
 function backToGuide(state: OverlayState, before: OverlayState): OverlayState {
   const { phase, task, request, followUp, fromAgent, steering, instructions, step, steps, guide, guides, guideIndex } = before;
-  const { message, startedAt, elapsedMs, view, focused, turns, shared, taskModel } = before;
+  const { message, startedAt, elapsedMs, view, turns, shared, taskModel } = before;
   return {
     ...state, phase, task, request, followUp, fromAgent, steering, instructions, step, steps, guide, guides, guideIndex,
-    message, startedAt, elapsedMs, view, focused, turns, shared, taskModel,
+    message, startedAt, elapsedMs, view, turns, shared, taskModel,
   };
 }
 
-function reduceGuide(state: OverlayState, action: GuideAction): OverlayState {
-  switch (action.type) {
-    case "ui/guideNext":
-      return nextGuide(state);
-    case "ui/endGuide":
-      return endGuide(state);
-    case "ui/backToGuide":
-      return backToGuide(state, action.guide);
-    case "ui/afterGuide":
-      return { ...state, ...giveBack(state, action.text) };
-  }
-}
+const reduceGuide = (state: OverlayState, action: GuideAction): OverlayState =>
+  action.type === "ui/guideNext" ? nextGuide(state) : { ...endGuide(state), guideLeft: action.early ? state : null };
 
 function addGuide(state: OverlayState, mark: GuideMark): OverlayState {
   const guides = [...state.guides, mark];
@@ -607,8 +603,8 @@ function addGuide(state: OverlayState, mark: GuideMark): OverlayState {
 }
 
 function finish(state: OverlayState, summary: string): OverlayState {
-  if (state.phase === "guiding") return { ...state, message: summary || GUIDE_FINISHED };
-  return { ...state, phase: "done", fresh: true, message: summary, detail: "", guide: null, confirm: null };
+  if (state.phase === "guiding") return { ...state, message: summary || GUIDE_FINISHED, guideLeft: null };
+  return { ...state, phase: "done", fresh: true, message: summary, detail: "", guide: null, guideLeft: null, confirm: null };
 }
 
 function reuse(state: OverlayState, text: string): OverlayState {
@@ -683,8 +679,7 @@ function reduceKeptChoice(state: OverlayState, action: KeptChoice): OverlayState
 
 type Work = Extract<UiAction, { type: "ui/submit" | "ui/pickUp" | "ui/steer" }>;
 const isWork = (action: Work | KeptChoice): action is Work => ["ui/submit", "ui/pickUp", "ui/steer"].includes(action.type);
-const isGuideAction = (action: UiAction): action is GuideAction =>
-  ["ui/guideNext", "ui/endGuide", "ui/backToGuide", "ui/afterGuide"].includes(action.type);
+const isGuideAction = (action: UiAction): action is GuideAction => ["ui/guideNext", "ui/endGuide"].includes(action.type);
 
 /** What gives the bar a task, or the task new words. */
 function reduceWork(state: OverlayState, action: Work): OverlayState {
@@ -698,7 +693,7 @@ function reduceWork(state: OverlayState, action: Work): OverlayState {
   }
 }
 
-const reduceAction = (state: OverlayState, action: UiAction): OverlayState =>
+const reduceBar = (state: OverlayState, action: UiAction): OverlayState =>
   isGuideAction(action) ? reduceGuide(state, action) : reduceUi(state, action);
 
 function reduceUi(state: OverlayState, action: Exclude<UiAction, GuideAction>): OverlayState {
@@ -864,7 +859,7 @@ function reduceTaskEvent(
     case "done":
       return unsent(finish(state, event.summary));
     case "failed":
-      return unsent({ ...state, phase: "failed", fresh: true, message: event.reason, detail: event.detail, guide: null, confirm: null });
+      return unsent({ ...state, phase: "failed", fresh: true, message: event.reason, detail: event.detail, guide: null, guideLeft: null, confirm: null });
     case "stopped":
       return endedUnfinished(state, event);
   }
@@ -913,7 +908,7 @@ function reduceActivity(state: OverlayState, { state: now, text, resumes }: Extr
 
 /** The whole behaviour of the overlay: what it shows after each thing that happens. */
 export function reduce(state: OverlayState, input: OverlayInput): OverlayState {
-  if (isUiAction(input)) return settle(reduceAction(state, input));
+  if (isUiAction(input)) return settle(reduceBar(state, input));
   if (input.type === "live_voice") return reduceLiveVoice(state, input);
   if (input.type === "voice_queue") {
     const voiceNext = input.count > 0 && input.text !== "" ? { text: input.text, count: input.count } : null;

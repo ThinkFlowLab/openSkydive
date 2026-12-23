@@ -1,6 +1,7 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it } from "vitest";
 import type { AgentCommand, AgentEvent } from "../src/core/protocol";
-import { Controller, VOICE_ALERT_MS } from "../src/ui/controller";
+import { Controller } from "../src/ui/controller";
+import { createShellSync } from "../src/ui/shellSync";
 
 const MARK = { type: "guide", task: "t1", total: 0, shape: "circle", x: 1, y: 2, w: 3, h: 4, label: "" } as const;
 const NEXT = "Open the notes app";
@@ -8,6 +9,7 @@ const NEXT = "Open the notes app";
 let sent: AgentCommand[];
 let deliver: (event: AgentEvent) => void;
 let bar: Controller;
+let shell: [string, unknown][];
 
 const says = (more: { submit?: boolean; early?: true } = {}): void =>
   deliver({ type: "voice_request", text: NEXT, heard: NEXT, submit: true, ...more });
@@ -24,11 +26,12 @@ const explained = (summary = "That's how you export"): void => {
 };
 
 beforeEach(() => {
-  vi.useFakeTimers();
   sent = [];
+  shell = [];
+  const sync = createShellSync({ invoke: async (command, args) => void shell.push([command, args]) });
   bar = new Controller({
     transport: { send: (command) => void sent.push(command), onEvent: (listener) => { deliver = listener; return () => {}; } },
-    render: () => {}, clock: () => 0, newTaskId: () => "t1", openPane: () => {}, preferences: { mode: "guide" },
+    render: sync, clock: () => 0, newTaskId: () => "t1", openPane: () => {}, preferences: { mode: "guide" },
   });
   deliver({ type: "live_voice", voice_provider: "gemini", on: true, connected: true, spent_usd: 0, reason: "" });
   bar.handle({ type: "open" });
@@ -37,7 +40,6 @@ beforeEach(() => {
 });
 afterEach(() => {
   bar.dispose();
-  vi.useRealTimers();
 });
 
 it.each(["That's how you export", ""])("a request said once the guide is explained starts, as a follow-up of the guide (summary: %j)", (summary) => {
@@ -56,30 +58,101 @@ it("a request to check first is put in the box, ready to run", () => {
   expect(bar.current).toMatchObject({ phase: "done", fresh: true, draft: NEXT, guide: null, guides: [], guideIndex: 0 });
 });
 
-it("a request that waited for the guide does not take its pointers away: it is in the box once the person is through", () => {
+/** What was told to History, the newest last. */
+const recorded = (): unknown[] => shell.filter(([command]) => command === "record_history").map(([, args]) => {
+  const { request, outcome, summary } = (args as { entry: { request: string; outcome: string; summary: string } }).entry;
+  return [request, outcome, summary];
+});
+const GUIDE_ENTRY = ["Show me how to export", "done", "That's how you export"];
+const waits = (): unknown[] => sent.flatMap((line) => (line.type === "voice_queue_wait" ? [line.on] : []));
+
+it("a request that waited for the guide leaves its pointers, stays the next one, and starts once the person is through", () => {
   deliver({ type: "voice_queue", text: NEXT, count: 1 });
   explained();
   says();
+  expect([started(), waits(), bar.current.phase, bar.current.guide?.title]).toEqual([[], [true], "guiding", "Click Export"]);
   deliver({ type: "voice_queue", text: "", count: 0 });
-  expect([started(), bar.current.phase, bar.current.guide?.title]).toEqual([[], "guiding", "Click Export"]);
-  expect(bar.current.voiceAlert).toContain("press Run after this guide");
-  vi.advanceTimersByTime(VOICE_ALERT_MS);
-  expect(bar.current.voiceAlert).toBe("");
+  deliver({ type: "voice_queue", text: NEXT, count: 1 });
+  bar.handle({ type: "guideNext" });
+  expect(waits()).toEqual([true]);
+  bar.handle({ type: "guideNext" });
+  expect([waits(), bar.current.phase]).toEqual([[true, false], "done"]);
+  says();
+  expect([started(), bar.current.draft]).toEqual([[["follow_up", NEXT]], ""]);
+});
+
+it("ending a guide tells the bridge nothing when no request waits", () => {
+  explained();
   clicksThrough();
-  expect([bar.current.phase, bar.current.draft]).toEqual(["done", NEXT]);
-  bar.handle({ type: "submit", text: bar.current.draft });
-  expect(started()).toEqual([["follow_up", NEXT]]);
+  expect([bar.current.phase, waits()]).toEqual(["done", []]);
+});
+
+it("a request over a guide puts the guide in History once, before the request", () => {
+  explained();
+  says();
+  expect(recorded()).toEqual([GUIDE_ENTRY]);
+  deliver({ type: "done", task: "t1", summary: "Opened", steps: 1 });
+  expect(recorded()).toEqual([GUIDE_ENTRY, [NEXT, "done", "Opened"]]);
+});
+
+it("a guide that comes back is in History once, when the person is through", () => {
+  explained();
+  says({ early: true });
+  expect(recorded()).toEqual([]);
+  deliver({ type: "stopped", task: "t1", withdrawn: true });
+  expect(recorded()).toEqual([]);
+  clicksThrough();
+  expect(recorded()).toEqual([GUIDE_ENTRY]);
+});
+
+it("a task taken back after a step is in History beside the guide that comes back", () => {
+  explained();
+  says({ early: true });
+  deliver({ type: "step", task: "t1", n: 1, title: "Look at the screen", dry: false });
+  deliver({ type: "stopped", task: "t1", withdrawn: true });
+  expect(recorded()).toEqual([[NEXT, "stopped", ""]]);
+});
+
+it.each<[string, () => void, unknown[]]>([
+  ["is done", () => deliver({ type: "done", task: "t1", summary: "Opened", steps: 1 }), [NEXT, "done", "Opened"]],
+  ["fails", () => deliver({ type: "failed", task: "t1", reason: "No", detail: "" }), [NEXT, "failed", "No"]],
+  ["is stopped", () => bar.handle({ type: "stop" }), [NEXT, "stopped", ""]],
+])("a sentence that was a request puts the guide in History when its task %s", (_, ends, entry) => {
+  explained();
+  says({ early: true });
+  ends();
+  expect([recorded(), bar.current.guideLeft]).toEqual([[GUIDE_ENTRY, entry], null]);
+});
+
+it("a sentence that asked for another guide puts the first in History once the second is explained", () => {
+  explained();
+  says({ early: true });
+  deliver({ ...MARK, n: 1, title: "Click Notes" });
+  expect(recorded()).toEqual([]);
+  deliver({ type: "done", task: "t1", summary: "That's Notes", steps: 1 });
+  expect([recorded(), bar.current.guide?.title]).toEqual([[GUIDE_ENTRY], "Click Notes"]);
+  bar.handle({ type: "guideNext" });
+  expect(recorded()).toEqual([GUIDE_ENTRY, [NEXT, "done", "That's Notes"]]);
+});
+
+it("the other windows do not get the guide that is set aside", () => {
+  explained();
+  says({ early: true });
+  expect(bar.current.guideLeft).not.toBeNull();
+  expect(shell.filter(([command]) => command === "forward_state").at(-1)?.[1]).toMatchObject({ state: { guideLeft: null } });
 });
 
 it("the first words of a sentence start the task, and the guide comes back when they were no request", () => {
   explained();
   bar.handle({ type: "guideNext" });
-  const { view, turns } = bar.current;
+  bar.handle({ type: "open" });
+  const { view, turns, focused } = bar.current;
+  expect(focused).toBe(true);
   says({ early: true });
   expect(sent.at(-1)).toMatchObject({ type: "follow_up", text: NEXT, early: true });
   deliver({ type: "step", task: "t1", n: 1, title: "Look at the screen", dry: false });
   deliver({ type: "stopped", task: "t1", withdrawn: true });
-  expect(bar.current).toMatchObject({ phase: "guiding", request: "Show me how to export", guide: { title: "Choose PDF" }, message: "That's how you export", view, turns });
+  expect(bar.current).toMatchObject({ phase: "guiding", request: "Show me how to export", guide: { title: "Choose PDF" }, message: "That's how you export", view, turns, focused: false, guideLeft: null });
   expect(bar.current.liveVoice.on).toBe(true);
   says();
   expect(started()).toHaveLength(2);
