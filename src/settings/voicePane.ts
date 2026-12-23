@@ -17,6 +17,8 @@ export interface VoicePaneDeps {
 type VoiceSettings = Pick<Settings, "voiceOn" | "voicePictures" | "privateMode">;
 
 const SOURCES: VoiceSource[] = ["dictation", "gemini", "openai", "openrouter", "qwen", "gpt-live", "asr-chat"];
+/** The voices the bridge can open a session with just to see whether it opens (`voice_check.NAMES`). */
+const TESTED: VoiceSource[] = ["gemini", "openai", "openrouter", "qwen"];
 const BUSY = "Voice is on or a task runs. Stop it in the panel to change this page.";
 const PRIVATE = "Cloud voice is off in Private mode.";
 
@@ -39,6 +41,48 @@ class Tick {
   }
 }
 
+/** One session opened and closed on a click, and how that ended. */
+class ConnectionTest {
+  private readonly said = el("p", { role: "status" });
+  private readonly button = el("button", { type: "button", class: "btn" }, ["Test connection"]);
+  readonly node = el("div", { "data-part": "voice-check" }, [
+    this.button, this.said, el("p", { class: "hint" }, ["The test opens a connection and closes it. It sends no sound."]),
+  ]);
+  /** The test that runs, by what `forget` makes stale; null when none does. */
+  private running: object | null = null;
+
+  constructor(private readonly check: VoiceSetupApi["check"], private readonly source: () => VoiceSource, private readonly changed: () => void) {
+    this.button.addEventListener("click", () => void this.run());
+  }
+
+  draw(usable: boolean): void {
+    this.button.disabled = !usable || this.running !== null;
+  }
+
+  /** Another voice or key: what is known of the last one says nothing about it. */
+  forget(): void {
+    this.running = null;
+    this.say("hint", "");
+  }
+
+  private async run(): Promise<void> {
+    const mine = (this.running = {});
+    this.say("hint", "Connecting…");
+    this.changed();
+    const problem = await this.check(this.source()).then(() => null, reasonOf);
+    if (this.running !== mine) return;
+    this.running = null;
+    if (problem === null) this.say("ok", "Connected. The connection is closed again.");
+    else this.say("warn", problem);
+    this.changed();
+  }
+
+  private say(kind: string, words: string): void {
+    this.said.className = kind;
+    setText(this.said, words);
+  }
+}
+
 /** Made once for the window, so what was typed stays while another page is open. */
 export class VoicePane {
   readonly node: HTMLElement;
@@ -48,6 +92,7 @@ export class VoicePane {
   private readonly locked = el("p", { class: "warn", role: "status", "data-part": "voice-locked" });
   private readonly unsaved = el("p", { class: "alert", role: "alert", "data-part": "voice-unsaved" });
   private readonly checklist: VoiceChecklist;
+  private readonly test: ConnectionTest;
   private readonly listens = new Tick("voiceOn", "Listen when the bar opens", () => this.keepListening());
   private readonly task = new Tick("pictureTask", "Show the task's window", () => this.keepPictures());
   private readonly idle = new Tick("pictureIdle", "Show my screen when no task runs", () => this.keepPictures());
@@ -63,10 +108,12 @@ export class VoicePane {
   constructor(private readonly deps: VoicePaneDeps) {
     this.checklist = new VoiceChecklist(deps.setup, () => this.redraw(), (source) => {
       this.saved = source;
+      this.test.forget();
       this.redraw();
     });
+    this.test = new ConnectionTest((source) => deps.setup.check(source), () => this.picked, () => this.redraw());
     this.cloud = el("div", { "data-part": "voice-cloud" }, [
-      this.checklist.node, this.listens.row, el("h3", {}, ["Pictures"]), this.task.row, this.idle.row,
+      this.checklist.node, this.test.node, this.listens.row, el("h3", {}, ["Pictures"]), this.task.row, this.idle.row,
     ]);
     this.fields = el("fieldset", {}, [
       el("label", { class: "field-row" }, [el("span", { class: "label" }, ["Talk through"]), this.list, this.goes]),
@@ -79,6 +126,8 @@ export class VoicePane {
 
   /** Looks again at what is set up, as the page opens, unless something typed there waits to be saved. */
   open(): void {
+    this.test.forget();
+    this.redraw();
     const typed = [...this.checklist.node.querySelectorAll("input")].some(({ value }) => value !== "");
     if (!typed) this.checklist.show(this.source);
   }
@@ -112,6 +161,7 @@ export class VoicePane {
     this.saved = kept;
     if (this.picked !== kept) {
       this.list.value = kept;
+      this.test.forget();
       this.checklist.show(this.source);
     }
     this.redraw();
@@ -121,6 +171,7 @@ export class VoicePane {
     const { picked } = this;
     this.picks++;
     setText(this.unsaved, "");
+    this.test.forget();
     this.checklist.show(this.source);
     this.redraw();
     await this.keep(async () => {
@@ -162,6 +213,8 @@ export class VoicePane {
     if (source === null) return setText(this.goes, this.deps.dictation);
     const inUse = this.saved === source.id;
     setText(this.goes, `${speechGoes(source)}. ${inUse ? source.billing : "Not in use yet: finish the setup below."}`);
+    setShown(this.test.node, TESTED.includes(source.id));
+    this.test.draw(inUse && this.checklist.keyReady);
     // GPT-Live asks before each session.
     setShown(this.listens.row, this.deps.startsWithBar && source.id !== "gpt-live");
     this.drawListening(source, inUse);

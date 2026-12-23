@@ -26,6 +26,7 @@ export const tauriVoiceSetup: VoiceSetupApi = {
   storeKey: (variable, key) => readable(invoke<void>("store_key", { variable, key })),
   workspace: async () => (await readable(invoke<Settings>("get_settings"))).qwenWorkspace,
   saveWorkspace: (workspace) => readable(invoke<void>("save_qwen_workspace", { workspace })),
+  check: (source) => readable(invoke<void>("check_voice", { source })),
   models: () => readable(invoke<VoiceModels>("voice_models")),
   download: () => readable(invoke<void>("download_voice_models")),
   watchDownload: (heard) => void listenJson<{ done: number; total: number } | null>("voice-models", heard),
