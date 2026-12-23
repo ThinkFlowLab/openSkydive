@@ -184,8 +184,11 @@ function savedNote(follow: Saving["follow"]): SavedNote {
   return { node, say, clear };
 }
 
-/** The model form under its title. It folds away when a realtime model takes over the tasks, unless it has unsaved text. */
-function modelSection(follow: Saving["follow"], form: HTMLElement, content: HTMLElement[]): HTMLElement {
+/** Whether folding the section would hide something: typed text, a save that is still running, or why one was refused. */
+const isBusy = (section: HTMLElement): boolean => hasUnsaved(section) || section.querySelector("fieldset:disabled, .alert:not(:empty)") !== null;
+
+/** The model form under its title. It folds away when a realtime model takes over the tasks, unless it is busy. */
+function modelSection(follow: Saving["follow"], content: HTMLElement[]): HTMLElement {
   const title = el("h3");
   const why = el("span", { class: "hint" });
   const node = el("details", { class: "model-form", "data-part": "model-form" }, [el("summary", {}, [title, why]), ...content]);
@@ -195,7 +198,7 @@ function modelSection(follow: Saving["follow"], form: HTMLElement, content: HTML
     title.textContent = configuredName(now.model);
     why.textContent = instead === null ? "" : ` (not used while ${instead} is on)`;
     const used = instead === null;
-    if (used !== wasUsed) node.open = used || hasUnsaved(form);
+    if (used !== wasUsed) node.open = used || isBusy(node);
     wasUsed = used;
   });
   return node;
@@ -568,7 +571,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       });
       into.append(
         modes.node,
-        modelSection(follow, picker, [
+        modelSection(follow, [
           demoOn,
           picker,
           el("p", { class: "hint" }, [

@@ -977,11 +977,36 @@ describe("how tasks run", () => {
     expect([modelForm().open, formTitle()]).toEqual([true, "Your model (not used while Streaming is on)"]);
   });
 
-  it("shows what a save did outside the form, which folds away when that save turned Demo off", async () => {
+  it.each([["as suggested", null], ["typed", "claude-haiku-5-5"]])("keeps the form open, with the cursor on Save, when saving a model %s turns Demo off", async (_how, typed) => {
     api.settings = { ...api.settings, taskModel: "gemini-live", model: { provider: "demo", model: "scripted" } };
     await open("models");
+    if (typed !== null) change(byLabel("Model"), typed);
     button("Save").click();
     await flush();
+    expect([modelForm().open, formTitle()]).toEqual([true, "Cloud model (not used while Streaming is on)"]);
+    expect(document.activeElement).toBe(button("Save"));
+  });
+
+  it.each(["Save", "Use Demo"])("keeps in sight why %s was refused when Streaming is picked before the answer", async (name) => {
+    await open("models");
+    const save = api.save.bind(api);
+    let refuse: () => void = () => {};
+    api.save = () => new Promise((_done, reject) => (refuse = () => reject(new Error("The disk is full"))));
+    button(name).click();
+    await flush();
+    change(radio("gemini-live"), true);
+    api.save = save;
+    refuse();
+    await flush();
+    expect(picked()).toEqual(["gemini-live"]);
+    expect(modelForm().textContent).toContain("The disk is full");
+    expect(modelForm().open).toBe(true);
+  });
+
+  it("shows what a save did outside the form, which folds away once Streaming is picked", async () => {
+    await open("models");
+    await saveLocal();
+    await pick("gemini-live");
     expect(modelForm().open).toBe(false);
     expect(savedModel()).toContain("It is not in use yet.");
     expect(modelForm().querySelector("[data-part=model-saved]")).toBeNull();
