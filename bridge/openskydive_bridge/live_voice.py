@@ -2408,7 +2408,9 @@ class LiveVoice:
             self._tell_left_out(turn)
 
     def _tell_left_out(self, turn: _Turn) -> None:
-        if self._hands.pause() or self._hands.paused():
+        if self._hands.paused():
+            self._remember_lost(turn)
+        elif self._hands.pause():
             self._undelivered(turn, turn)
         elif not self._hands.paused_by_hands():  # there the end of the sentence says it (``_lost_while_paused``)
             self._alert(SAY_AGAIN_ZH if _SYLLABLE.search(" ".join(turn.heard)) else SAY_AGAIN)
