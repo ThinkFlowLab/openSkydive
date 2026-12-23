@@ -97,6 +97,7 @@ from .speech_detect import BLOCK_BYTES, BLOCK_MS, FloorDetector, _rms
 from . import voice_decide as vd
 from .voice_numbers import (Conflict, find_conflict, find_quote_conflict, heard_once, in_digits, is_yes, needs_checking,
                             read_back)
+from .reply_sound import ReplySound
 from .voice_overlap import Overlap, faint_audio, possible_ack
 
 log = logging.getLogger(__name__)
@@ -628,6 +629,7 @@ class LiveVoice:
         # What the app's voice said in its last replies (the ear's own transcript of them), by the sentence each
         # answers: only to tell its echo (``_echo``). Kept in memory, never logged.
         self._app_said: dict[int | None, str] = {}
+        self._reply_sound = ReplySound()  # how far each of them was played: only that comes back as an echo
         self._preview_words = ""
         self._preview_spotting = False
         self._lines: deque[str] = deque(maxlen=SUMMARY_LINES)  # the user's own words only
@@ -1150,6 +1152,7 @@ class LiveVoice:
     def forget(self) -> None:
         """A task ended: the user's earlier words go, so a later connection is not told them, and a reply to anything
         said until now acts on no later task."""
+        self._reply_sound.cut(self._clock())
         self._overlap.reset()
         self._preview_words = ""
         if self.on:
@@ -1220,6 +1223,7 @@ class LiveVoice:
             self._hands.release_soft_hold()
 
     def _cut_reply(self) -> None:
+        self._reply_sound.cut(self._clock())
         self._overlap.reset()
         self._emit(Event("voice_cut"))
         interrupt = getattr(self._backend, "interrupt_playback", None)
@@ -1802,6 +1806,7 @@ class LiveVoice:
             log.info("Cloud voice close failed: %s", type(error).__name__)
 
     async def _close(self) -> None:
+        self._reply_sound.cut(self._clock())
         self._overlap.reset()
         self._show_unsaid_question()
         backend, self._backend = self._backend, None
@@ -1892,6 +1897,14 @@ class LiveVoice:
             pcm = data[start:start + 9600]
             self._emit(Event("voice_audio", {"pcm": base64.b64encode(pcm).decode("ascii")}))
 
+    def _reply_audio(self, turn: _Turn, data: bytes) -> None:
+        """Audio of the reply to a sentence: played only for the sentence in progress, or one spoken over by a hum."""
+        self._reply_sound.audio(turn.n, len(self._app_said.get(turn.n, "")), len(data) / REPLY_BYTES_PER_S)
+        if (self.on and turn.task_epoch == self._task_epoch and (turn is self._turn or turn.n == self._overlap.reply)):
+            self._play_audio(data)
+            if self.sound:
+                self._reply_sound.played(turn.n, self._clock(), self._overlap.until)
+
     async def _on_event(self, source: LiveBackend, event: LiveEvent) -> None:
         if source is not self._backend:  # a connection that is closed or replaced: nothing it says counts
             if event.kind == "usage":
@@ -1906,13 +1919,13 @@ class LiveVoice:
                 if turn is not None:
                     turn.reply_bytes += len(event.data)
                     turn.speaking = asyncio.get_running_loop().time()
-                if (self.on and turn is not None and turn.task_epoch == self._task_epoch
-                        and (turn is self._turn or turn.n == self._overlap.reply)):
-                    self._play_audio(event.data)
+                    self._reply_audio(turn, event.data)
             case "said":
                 if self._pending:
                     self._pending[0].said_chars += len(event.text)
                 key = self._pending[0].n if self._pending else None
+                if key is not None:
+                    self._reply_sound.said(key, len(self._app_said.get(key, "")))
                 self._app_said[key] = self._app_said.pop(key, "") + event.text
                 while len(self._app_said) > APP_SAID_KEPT:
                     del self._app_said[next(iter(self._app_said))]
@@ -1968,6 +1981,7 @@ class LiveVoice:
                 if not self.on or not self._pending:
                     return  # no sentence is owed a reply: nothing of it ends a turn
                 answered = self._pending.popleft()
+                self._reply_sound.done(answered.n)
                 if answered is self._turn and answered.asking and getattr(source, "respond", None) is not None:
                     # The question is said in the next reply: the sentence is owed that one too, and waits for it.
                     answered.asking = False
@@ -2393,12 +2407,13 @@ class LiveVoice:
         return True, "allowed" if allow else "denied"
 
     def _echo(self, turn: _Turn) -> bool:
-        """Begun over the app's own audio or just after it, and saying a part of what the app just said: its echo
+        """Begun over the app's own audio or just after it, and saying a part of what the app was just heard to say: its echo
         (the user's decision, 2026-12-22). Anything else is the user's own speech, even said over the app's voice."""
         return self._echoes(turn, " ".join(turn.heard))
 
     def _echoes(self, turn: _Turn, words: str) -> bool:
-        return turn.near_playback and vd.echoes(words, turn.local_words, self._app_said.values())
+        return turn.near_playback and vd.echoes(words, turn.local_words,
+                                                self._reply_sound.heard(self._app_said, turn.ended or self._clock()))
 
     def _state(self, turn: _Turn) -> vd.State:
         h = self._hands

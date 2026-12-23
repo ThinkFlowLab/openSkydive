@@ -149,6 +149,8 @@ async def test_the_echo_of_an_answer_starts_no_task_and_the_user_s_own_words_aft
     await app.backend.says(LiveEvent("heard", text=PARIS), ear("question", PARIS), LiveEvent("turn_done"),
                            LiveEvent("said", text="The capital of France is Paris."),
                            LiveEvent("audio", data=b"\1\7" * 48000), LiveEvent("turn_done"))
+    now = app.live._clock
+    app.live._clock = lambda: now() + 1.5  # of the 2 s that the answer lasts
     await app.say("The capital of France is")
     assert app.live._turn.near_playback and not app.of("voice_request") and not app.session._running()
     await app.say("The capital of France is wrong so open the browser")
